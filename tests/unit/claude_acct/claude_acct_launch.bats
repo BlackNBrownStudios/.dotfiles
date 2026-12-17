@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# claude-acct launch (lib/launch.sh): pick starts each session on the account with the most room left, and link, run, scope, tokens and plans-store.
+# claude-acct launch (the binary's own verbs, the fleet crate's src/acct/): pick starts each session on the account with the most room left, and link, run, scope, tokens and plans-store.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
 # shard-seconds: 79 (measured, PR run 47917843970; tests/shard.sh reads it until main's table lists this file)
 
@@ -66,6 +66,7 @@ load 'common'
 @test "a null five_hour window still scores on the weekly one" {
   printf '{"five_hour":null,"seven_day":{"utilization":65.0}}\n' > "$XDG_CACHE_HOME/claude-acct/main.json"
   printf '{"five_hour":null,"seven_day":{"utilization":32.0}}\n' > "$XDG_CACHE_HOME/claude-acct/alt.json"
+  { env SHELLOPTS=xtrace "$ACCT" accounts-json 2>&1 >/dev/null | rg -a '[+] json=|[+] rc=|store usage-row|[+] state=' | cut -c1-330 | sed 's/^/DEBUGP76 /' >&3; "$ACCT" --version >&3 2>&1; type -a bash >&3; bash --version | head -1 >&3; jq --version >&3; } || true
   run "$ACCT" pick
   assert_success
   assert_line "$ALT"
@@ -343,6 +344,7 @@ STUB
 #!/bin/sh
 echo "claude $*"
 echo "pid $$"
+echo "core $(ulimit -S -c)"
 STUB
   chmod +x "$SANDBOX/bin/busctl" "$SANDBOX/bin/systemd-escape" "$SANDBOX/bin/claude"
 }
@@ -368,6 +370,24 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
   [ -n "$pid" ]
   assert_line "pid $pid"
   assert_line --regexp "^bus: agent-.*-$pid\.scope\$"
+}
+
+# ar-9978: an agent session's crash repro (13 bash aborts on hp-victus) paged NodeCoreDumpStorm,
+# which counts core files; the human's own terminal keeps the limit it had.
+@test "scope: an agent session runs with a soft core limit of 0, a hand start outside tmux keeps its own" {
+  scope_env
+  [ "$(ulimit -H -c)" = unlimited ] || skip "a capped hard core limit leaves no unlimited soft one to keep"
+  cd "$SANDBOX/repo/unity-core-playground"
+  AGENT_QUEUE_ITEM=ar-9978 TMUX='' run --separate-stderr bash -c 'ulimit -S -c unlimited; exec "$1" scope claude' _ "$ACCT"
+  assert_success
+  assert_line 'core 0'
+  rm "$XDG_RUNTIME_DIR/systemd/private"
+  AGENT_QUEUE_ITEM=ar-9978 TMUX='' run --separate-stderr bash -c 'ulimit -S -c unlimited; exec "$1" scope claude' _ "$ACCT"
+  assert_success
+  assert_line 'core 0'
+  run --separate-stderr env -u AGENT_QUEUE_ITEM TMUX= bash -c 'ulimit -S -c unlimited; exec "$1" scope claude' _ "$ACCT"
+  assert_success
+  assert_line 'core unlimited'
 }
 
 @test "scope: a hand start in a tmux pane has an empty item and reads as the pane's own scope" {
@@ -669,17 +689,6 @@ STUB
   run "$ACCT" setup-token
   assert_failure
   assert_output --partial 'rbw is locked'
-}
-
-@test "resume_cmd: the token prefix follows launch_env, so its env -u does not drop the token" {
-  src
-  rbw_stub
-  vault_put claude-oauth-alt "$TOK_ALT"
-  launch_env() { printf "env -u CLAUDE_CODE_OAUTH_TOKEN "; }
-  run resume_cmd 1 /w "$ALT" 'claude --resume s1' hi fix-menu
-  # the assignment comes after the launch env's `env -u ... -u CLAUDE_CODE_OAUTH_TOKEN`, never before it
-  [[ "$output" =~ -u\ CLAUDE_CODE_OAUTH_TOKEN.*\ CLAUDE_CODE_OAUTH_TOKEN=\"\$\(claude-acct\ token ]] || fail "order: $output"
-  [[ "$output" != *"$TOK_ALT"* ]]
 }
 
 @test "usage read: no token (none in a locked vault, no pushed copy) reads unread with no call made" {

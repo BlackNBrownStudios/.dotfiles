@@ -2,6 +2,27 @@ use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, Notify};
 
+/// `new_state` over its own event channel, as `main` builds it: what `app_on` routes, and what a
+/// test of the state alone (`warm::kept`) reads.
+pub(crate) fn state(
+    sessions: auth::Sessions,
+    sites: Arc<sites::Sites>,
+    phone: phone::Config,
+) -> AppState {
+    let (events, _) = broadcast::channel(16);
+    let (stop, stopping) = watch::channel(false);
+    std::mem::forget(stop);
+    new_state(
+        auth::OAuth::for_test(BASE),
+        sessions,
+        sites,
+        phone,
+        events,
+        stopping,
+        WatchOff::default(),
+    )
+}
+
 /// The response headers `path` gets from `app` when the browser takes br.
 async fn headers_br(app: Router, path: &str) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -109,6 +130,29 @@ async fn a_stop_answers_the_request_in_flight_and_ends_the_live_stream() {
     assert!(out.starts_with("HTTP/1.1 200"), "{out}");
     assert!(out.ends_with("answered"), "{out}");
     server.await.unwrap().unwrap();
+}
+
+#[test]
+fn a_view_on_home_leaves_the_decisions_whole() {
+    let state = serde_json::json!({
+        "sessions": [
+            {"bucket": "NEEDS", "target": "hub/a:1", "project": "a", "idle_min": 9},
+            {"bucket": "NEEDS", "target": "hub/b:1", "project": "b", "idle_min": 1},
+        ],
+    });
+    let mut home = hub_core::home::build(Some(&state), None, None, None, hub_core::jobs::now());
+    home.decisions = home.needs.split_off(1);
+    let q = HomeQuery {
+        q: "project:zzz".into(),
+        ..Default::default()
+    };
+    let out = serde_json::to_value(home_shown(home, &q)).unwrap();
+    assert_eq!(out["needs"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        out["decisions"].as_array().unwrap().len(),
+        1,
+        "a search on Needs you does not narrow the Decide fold"
+    );
 }
 
 #[test]
@@ -486,7 +530,6 @@ fn classifies_watched_paths() {
     for p in [
         "/h/.local/state/agentctl/runs.jsonl",
         "/h/.agent/dispatch/verdicts.jsonl",
-        "/h/.agent/dispatch/log.md",
     ] {
         assert_eq!(
             classify(Path::new(p)).as_deref(),
@@ -704,8 +747,8 @@ mod phone_routes {
     use std::sync::OnceLock;
     use tower::ServiceExt;
 
-    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
-    const LAN: &str = "192.168.7.7:5000";
+    pub(super) const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+    pub(super) const LAN: &str = "192.168.7.7:5000";
     const POD: &str = "10.42.0.9:5000";
 
     /// Stub `notes` programs and the audit log, written once before any test runs one: a script
@@ -738,7 +781,7 @@ mod phone_routes {
     }
 
     /// The router over `new_state`, and a signed-in session's cookie.
-    fn app(token: Option<&str>, notes: &str) -> (Router, String) {
+    pub(super) fn app(token: Option<&str>, notes: &str) -> (Router, String) {
         app_on(token, notes, Arc::new(sites::Sites::none()))
     }
 
@@ -748,9 +791,6 @@ mod phone_routes {
         notes: &str,
         sites: Arc<sites::Sites>,
     ) -> (Router, String) {
-        let (events, _) = broadcast::channel(16);
-        let (stop, stopping) = watch::channel(false);
-        std::mem::forget(stop);
         let sessions =
             auth::Sessions::at(stubs().join(format!("sessions-{}", auth::random_hex(6).unwrap())));
         let cookie = format!(
@@ -758,22 +798,18 @@ mod phone_routes {
             auth::SESSION_COOKIE,
             sessions.create("kblack0610").unwrap()
         );
-        let state = Arc::new(new_state(
-            auth::OAuth::for_test(BASE),
+        let state = Arc::new(state(
             sessions,
             sites,
             phone::Config::new(
                 token.map(String::from),
                 &stubs().join(notes).to_string_lossy(),
             ),
-            events,
-            stopping,
-            WatchOff::default(),
         ));
         (router(state), cookie)
     }
 
-    async fn call(
+    pub(super) async fn call(
         app: &Router,
         method: &str,
         path: &str,
@@ -801,7 +837,7 @@ mod phone_routes {
         (code, String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn bearer() -> String {
+    pub(super) fn bearer() -> String {
         format!("Bearer {TOKEN}")
     }
 
@@ -941,7 +977,7 @@ mod phone_routes {
         assert_eq!(code, StatusCode::FORBIDDEN, "a cookie write with no Origin");
     }
 
-    fn app_without_token() -> (Router, String) {
+    pub(super) fn app_without_token() -> (Router, String) {
         app(None, "ok")
     }
 
@@ -1141,6 +1177,12 @@ mod hosts {
         // A machine route still answers: it needs no site.
         let (code, ..) = send(&app, "GET", Some("10.0.0.5:8799"), "/healthz", &[]).await;
         assert_eq!(code, StatusCode::OK);
+        let (code, ..) = send(&app, "GET", Some("10.0.0.5:8799"), "/healthz/phone", &[]).await;
+        assert_eq!(
+            code,
+            StatusCode::OK,
+            "the phone health route is a machine route"
+        );
         // Its prefix is a path boundary, not a string prefix.
         let (code, ..) = send(&app, "GET", Some("10.0.0.5"), "/healthzx", &[]).await;
         assert_eq!(code, StatusCode::NOT_FOUND);
@@ -1163,7 +1205,7 @@ mod hosts {
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| r["section"].as_str().unwrap())
+            .map(|r| r["section"]["text"].as_str().unwrap())
             .collect();
         titles.dedup();
         assert_eq!(titles, ["Public", "Agents", "Ops", "Other"]);
@@ -1181,7 +1223,7 @@ mod hosts {
             .as_array()
             .unwrap()
             .iter()
-            .map(|r| r["section"].as_str().unwrap())
+            .map(|r| r["section"]["text"].as_str().unwrap())
             .collect();
         assert!(
             !shown.is_empty() && shown.iter().all(|s| *s == "Ops"),
@@ -1426,4 +1468,8 @@ fn a_put_or_a_delete_is_a_write_and_a_read_or_typing_is_not() {
     }
 }
 mod handoff;
+mod health;
+mod kept_probe;
+mod refusals;
 mod warm_list;
+mod widget_bar;

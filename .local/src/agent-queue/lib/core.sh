@@ -4,6 +4,25 @@
 
 die() { echo "agent-queue: $*" >&2; exit 1; }
 
+# lazy_lib <file>... -> a stub for each function a file defines at column 0, which sources that file on its first
+# call and then runs the real function, so a run loads the libs it calls, not all of them (sourcing every lib
+# was about 40 ms of each start; ar-9957). A load inside a $(...) is lost with its subshell, so the next call
+# loads the file again. What a lazy lib must keep: tests/unit/agent_queue/lazy_libs.bats.
+lazy_lib() {
+  local stubs
+  stubs=$(awk -v q="'" '/^[A-Za-z_][A-Za-z0-9_]*\(\)/ { n = $0; sub(/\(\).*/, "", n)
+    printf "%s() { lazy_lib_load %s || return; %s \"$@\"; }\n", n, q FILENAME q, n }' "$@") || die "lazy_lib: cannot read $*"
+  eval "$stubs"
+}
+# lazy_lib_load <file>: sources it once a shell. A second call means the file left a stub of its own standing
+# (a guard returned before the definitions), which would call itself forever: it fails instead.
+lazy_lib_load() {
+  case ":${_LAZY_LOADED-}:" in *":$1:"*) die "lazy_lib: $1 is loaded and still did not define ${FUNCNAME[1]}" ;; esac
+  _LAZY_LOADED="${_LAZY_LOADED-}:$1"
+  # shellcheck source=/dev/null
+  . "$1"
+}
+
 # The store core is Rust: `agent-queue store <op>` (the fleet crate's src/queue/), which these wrappers
 # call with the queue's dir, lock wait, miss log and the pids a miss line names. A write's lock is the
 # binary's flock on this shell's fd 8: an flock belongs to the open file description, so it is held
@@ -27,6 +46,10 @@ store_rc() {
   [ "$BASHPID" = "$$" ] || kill -s "$AQ_TWIN_SIG" "$$"
   exit 1
 }
+
+# An op that calls `notes` (the story row, the taken rows) runs with fd 8, the queue lock, closed, as the notes
+# function below does, so a board write's detached lab-refresh never inherits it.
+aq_story() { aq_store "$@" 8>&-; }
 
 # Mutations take one lock, so the web page, the shepherd and the dispatcher never interleave.
 # The wait is a timeout guard, not a delay: a writer holds it for milliseconds.
@@ -84,7 +107,7 @@ find_item() { aq_store find "$1" ${2:+"$2"} ${AQ_HELD:+--held} || store_rc $?; }
 
 # latest_done <slug> -> the most recently finished item with this slug (by finished, then mtime, then
 # path), empty when there is none. newest_done -> of the done item files on stdin, one a line, the one
-# finished last (row_last_done too).
+# finished last.
 latest_done() { aq_store latest-done "$1" || store_rc $? || return 0; }
 newest_done() { aq_store newest-done || store_rc $? || return 0; }
 
@@ -110,16 +133,17 @@ own_session() {
   printf '%s:%s\n' "$(basename "${TMUX%%,*}")" "$name"
 }
 
+# names_sid <file> <id>: the item's sessions: lists Claude session <id> (claim, show --sid).
+names_sid() { case " $(fm_get "$1" sessions) " in *" $2 "*) return 0 ;; esac; return 1; }
+
 # The Claude session id of the caller, which every reader of a session (outcomes, fleet-bench,
 # day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
 
 # The caller's Claude account as fleet-dispatch start records it: its name in the accounts file
-# (name_of, .local/lib/accounts.sh). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
+# (`store account-name`, agent-core's account.rs). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
 # session's outcome row, the other way to one, lands only when the session ends.
-# shellcheck source=../../../lib/accounts.sh
-. "$SPLIT_BIN/../lib/accounts.sh"
-claude_account() { name_of "${CLAUDE_CONFIG_DIR:-}"; }
+claude_account() { aq_store account-name "${CLAUDE_CONFIG_DIR:-}" || store_rc $?; }
 
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act
@@ -160,19 +184,20 @@ hand_start() {
 # this_host -> this machine's fleet name, as fleet-hosts.sh reads it.
 this_host() { printf '%s\n' "${FLEET_HOST:-$(uname -n | cut -d. -f1)}"; }
 
-# hand_host <session> -- this machine's fleet name when a session was recorded here, this machine is a
-# fleet worker (in the roster) and not the lease holder; else nothing. The session hand_start records
-# lives in this machine's tmux, and the holder's fleet-dispatch reap checks a session on its own tmux
-# unless the item says `host:` (as a dispatched item on a worker does): without it a live session on a
-# worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh 2026-11-23). `fleet-lease held`
-# exit 1 (another machine holds it, or this one never may) says non-holder; 2, no holder known, records
-# none. The roster test keeps a host the reap cannot reach (one not in the roster) off the item, since
-# reap reads an unlisted host as a gone session.
+# hand_host -> this machine's fleet name when it is a fleet worker (in the roster), whoever holds the lease;
+# else nothing. The item's run is on this machine, in a tmux session hand_start records or only as the Claude
+# ids it claims (a hub window, the main checkout), and a holder's fleet-dispatch reap reads an item with no
+# `host:` as its own: a live session on a worker read as gone and its item failed (ar-5957, ar-2000-prom-zsh
+# 2026-11-23), and one with no tmux session was read by the holder's own agent-panel and processes, so
+# razer-laptop settled four live workstation sessions on 2026-12-07 and started a second session on one
+# (ar-4935 P3). The holder records itself too: the lease moves, and an item its holder started with no `host:`
+# read as the next holder's own, so on 2026-12-08 the workstation, holder from 15:45, failed razer-laptop's
+# live plesa-wlak-me-through-expressive-p16 at 15:51 and 32 reaps in 7 days found no transcript to name an
+# end by (uncaused_close_share). A reader on the machine `host:` names reads it as its own (item_sessions).
+# The roster test keeps a host the reap cannot reach (one not in the roster) off the item, since reap reads an
+# unlisted host as a gone session.
 hand_host() {
-  local rc=0 me
-  [ -n "${1:-}" ] || return 0
-  fleet-lease held >/dev/null 2>&1 || rc=$?
-  [ "$rc" = 1 ] || return 0
+  local me
   me="$(this_host)"
   # shellcheck source=../lib/fleet-hosts.sh
   declare -F fleet_host >/dev/null || . "${FLEET_HOSTS_LIB:-$AQ_BIN/../lib/fleet-hosts.sh}"
@@ -181,9 +206,15 @@ hand_host() {
 }
 
 # --- the file format ---
-# `key: value` lines, a `---` line, then the task as typed.
+# `key: value` lines, a `---` line, then the task as typed, and last any `## Comments` block (COMMENTS_AWK).
 # fm_get and fm_set are frontmatter.sh's. fm_body reads the file by redirect for the same reason (ar-3455).
-fm_body() { awk 'f { print } $0 == "---" { f = 1 }' 2>/dev/null <"$1"; }
+# fm_body <file> -> the task, the comment block cut; fm_comments <file> -> the block's comment lines, none without one.
+fm_part() {
+  awk -v part="$2" "$COMMENTS_AWK"'f { b = b (n++ ? "\n" : "") $0 } $0 == "---" { f = 1 }
+    END { c = cm_split(b); if (part == "comments") { if (c) print CM } else if (c) print CM_TASK; else if (n) print b }' 2>/dev/null <"$1"
+}
+fm_body() { fm_part "$1" task; }
+fm_comments() { fm_part "$1" comments; }
 
 # item_row <file> -> the "<board>:<key>" of the row the item works, as ITEM_JQ reads `row`: its
 # `row:`, else the board row it was promoted from (`from: board:`), else nothing. Every reader of an
@@ -207,30 +238,33 @@ item_event() {
   local -a rec=("$@")
   for ((i = 0; i + 1 < ${#rec[@]}; i++)); do [ "${rec[i]}" = --to ] && to=${rec[i + 1]}; done
   case "$action:$to" in item-added:queued | *:done) dispatch_wake "$action $(fm_get "$f" slug)" ;; esac
+  local rc=0
   row="$(item_row "$f")" title="$(fm_get "$f" title)"
   chain_event queue "$action" "$(fm_get "$f" project)" "${title:-$(fm_body "$f" | awk 'NR==1')}" \
     --item "$(fm_get "$f" slug)" --id "${row:+${row#*:}}" --pr "$(fm_get "$f" pr)" \
-    --sha "$(fm_get "$f" merged)" "$@"
+    --sha "$(fm_get "$f" merged)" "$@" || rc=$?
+  # On a worker that wake reaches no kick; this one reaches the lease holder's, marked after the record line
+  # so the holder's minute import of that line wakes nothing more (dispatch_wake_worker). An add waits for the
+  # holder's store to pull it (store-sync's wake_on_pull), so only a close goes.
+  [ "$to" != done ] || dispatch_wake_holder "$action $(fm_get "$f" slug)"
+  return "$rc"
 }
 
 # An explicit --slug is a join key a caller looks up by, so it is cut only at a filename-safe length.
 AQ_SLUG_MAX=200
 
-# slugify <text> [max]: text as a slug, cut to max characters (default 40, the cap on a slug derived from
-# a title). add passes AQ_SLUG_MAX for an explicit --slug: a name a caller computes (fleet-dispatch
+# slugify <text> [max]: the first line of text as a slug, cut to max characters (default 40, the cap on a slug
+# derived from a title). add passes AQ_SLUG_MAX for an explicit --slug: a name a caller computes (fleet-dispatch
 # validate's validate-<item>-<head8>, which agent-land stores on the author item) must come back whole.
-slugify() {
-  printf '%s' "${1%%$'\n'*}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | tr -s '-' \
-    | sed 's/^-//; s/-$//' | cut -c1-"${2:-40}" | sed 's/-$//'
-}
+# Rust: fleet src/queue/takes.rs. The text goes on stdin: a task text can pass the 128 KiB one argument may hold.
+slugify() { printf '%s' "$1" | aq_store slugify --max "${2:-40}" || store_rc $?; }
 
 # memo <key> <cmd...> -> sets MEMO_V to the command's output, cached in LIST_MEMO when the caller
-# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each hold
-# and each project's weight once. Without one it just runs the command, so a check after a
-# move never reads a stale answer. Sets a variable, not stdout, so the cache survives the call.
-# 8>&-: a check runs gh, rbw, agent-ask or agent-hold under the queue lock, and a daemon one of them
-# starts (rbw-agent) would inherit the lock's fd and hold the lock for its whole life, so every
-# writer timed out (2026-11-16, the first rbw call after a boot).
+# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each project's
+# weight once (weight_of; the holds have their own, src/queue/hold.rs). Without one it just runs the
+# command. Sets a variable, not stdout, so the cache survives the call. 8>&-: a command run under the
+# queue lock must not hold the lock's fd, or a daemon it starts holds the lock for its whole life
+# (2026-11-16, rbw-agent after a boot).
 memo() {
   local k="$1"; shift
   if [ -z "${LIST_MEMO_ON-}" ]; then MEMO_V="$("$@" 8>&-)"; return; fi
@@ -278,23 +312,15 @@ project_resolve() {
   [ -n "$name" ] && [ -n "$(project_repo_path "$name")" ] && printf '%s\n' "$name"
 }
 
-project_of_cwd() {
-  local top
-  top="$(main_checkout .)" || return 0
-  [ -f "$AQ_MAP" ] && jq -r --arg r "$top" '.paths[$r] // empty' "$AQ_MAP" 2>/dev/null
-}
+# project_of_cwd -> the project the map registers the working directory's main checkout under, else nothing
+# (src/queue/additem.rs cwd_project).
+project_of_cwd() { aq_store cwd-project --map "$AQ_MAP" || store_rc $?; }
 
 # aq_project_board <project> -> "<board><TAB><profile><TAB><row code>" of the lab sheet the project's rows
 # go on: the project its `owner` names (dotfiles: its work counts on agent-runtime), else its `board`
 # (dotfiles-private -> agent-runtime), else its own, the order project_board in project-name.sh uses (named apart: the same name would let that file replace this one).
-# Profile and code are empty when that board has no sheet.
-aq_project_board() {
-  jq -r --arg p "$1" '((.trackers[$p] | objects | (.owner // .board)) // $p) as $b
-    | (.trackers[$b] | objects) // {} | [$b, .lab // "", .code // ""] | @tsv' "$AQ_MAP" 2>/dev/null
-}
-
-# bare_words < text -> each line without markers or #tags: a row's words, as the board compares them.
-bare_words() { sed -E 's/<!--[^>]*-->//g; s/(^| )#[A-Za-z][A-Za-z0-9_/:.-]*//g; s/ +/ /g; s/^ //; s/ $//'; }
+# Profile and code are empty when that board has no sheet. The store op project-board is the one reader (fleet src/queue/story.rs).
+aq_project_board() { aq_store project-board --project "$1" --map "$AQ_MAP" || store_rc $?; }
 
 # notes runs with 8>&- wherever it is called, since much of it runs under a queue lock (item_event, mark_row,
 # the row edits): a board write spawns a detached lab-refresh (notes-cli lab_refresh::kick) that would hold .lock
@@ -302,83 +328,33 @@ bare_words() { sed -E 's/<!--[^>]*-->//g; s/(^| )#[A-Za-z][A-Za-z0-9_/:.-]*//g; 
 # `command -v notes` still answers for the binary.
 if type -P notes >/dev/null; then notes() { command notes "$@" 8>&-; }; fi
 
-# mark_row <file> <run|start> -- the item's board row records its queue state, through notes, the rows'
-# one writer: `run` adds run:MMDD (the sweep puts the row in Now), `start` takes it off again (Next up).
-# The item is the state and the row its view, so a row the write cannot reach warns and the move stands.
-# Each row the item `takes:` is marked the same way (mark_takes).
-mark_row() {
-  local row prof flag=()
-  row="$(item_row "$1")" prof="$(fm_get "$1" profile)"
-  mark_takes "$1" "$2"
-  [ -n "$row" ] && command -v notes >/dev/null || return 0
-  case "$(fm_get "$1" lane)" in '' | agent) flag=(--agent) ;; esac
-  notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$2" "${row#*:}" >/dev/null 2>&1 ||
-    echo "agent-queue: board row ${row#*:} on ${row%%:*} not marked $2: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $2 ${row#*:}" >&2
-}
+# The board rows an item stands for are Rust (fleet src/queue/takes.rs, ops in takesops.rs), each of which
+# writes through notes, the rows' one writer. The item is the state and the row its view, so a row a write
+# cannot reach warns on stderr and the move stands.
+# mark_row <file> <run|start> -- the item's board row records its queue state: `run` adds run:MMDD (the sweep
+# puts the row in Now), `start` takes it off again (Next up); each row it `takes:` is marked first (mark_takes).
+mark_row() { aq_story mark-row --file "$1" --verb "$2" || store_rc $?; }
+
+# mark_takes <file> <run|start> -- mark_row's verb on each row the item takes.
+mark_takes() { aq_story mark-takes --file "$1" --verb "$2" || store_rc $?; }
 
 # item_takes <file> -> the `<board>:<id>` of each row the item takes besides its own, one a line: the rows
 # its landing closes and that no other item may work (live_owner row). Its own `row:` is never listed twice.
-item_takes() {
-  local t own
-  own="$(item_row "$1")"
-  for t in $(fm_get "$1" takes); do [ "$t" = "$own" ] || printf '%s\n' "$t"; done
-}
+item_takes() { aq_store item-takes --file "$1" || store_rc $?; }
 
-# takes_feed <board> <id> <feed> -> "<profile><US><lane>" of the open or started row <id> on <board> in a
-# `notes board --json` feed, nothing when no row matches; US is \x1f, so an empty profile keeps its place.
-takes_feed() {
-  jq -r --arg p "$1" --arg k "$2" 'first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing"))
-    | [.profile // "", .lane // "agent"] | join("\u001f")) // empty' <<<"$3" 2>/dev/null
-}
-
-# takes_do <verb> <ids...> -> each taken row <board>:<id> gets `notes ptask <verb> <id>` on its own sheet and
-# lane (the human sheet for a human row: no --agent), found in one `notes board --json` read. A row no longer
-# open is skipped, one a write cannot reach warns, and neither stops the move: the item is the state.
+# takes_do <verb> <board>:<id>... -- `notes ptask <verb> <id>` on each taken row still open or started, on its
+# own sheet and lane (the human sheet for a human row: no --agent), found in one `notes board --json` read.
 takes_do() {
-  local verb=$1 t feed hit prof lane flag
+  local verb=$1
   shift
-  [ $# -gt 0 ] && command -v notes >/dev/null || return 0
-  feed="$(notes board --json 2>/dev/null)" || { echo "agent-queue: taken rows not marked $verb: notes board --json failed" >&2; return 0; }
-  for t in "$@"; do
-    hit="$(takes_feed "${t%%:*}" "${t#*:}" "$feed")"
-    [ -n "$hit" ] || continue
-    IFS=$'\x1f' read -r prof lane <<<"$hit"
-    flag=()
-    [ "$lane" != agent ] || flag=(--agent)
-    notes ${prof:+--profile "$prof"} ptask "${t%%:*}" "${flag[@]}" "$verb" "${t#*:}" >/dev/null 2>&1 ||
-      echo "agent-queue: taken row ${t#*:} on ${t%%:*} not marked $verb: notes ${prof:+--profile $prof }ptask ${t%%:*} ${flag[*]} $verb ${t#*:}" >&2
-  done
+  [ $# -gt 0 ] || return 0
+  aq_story takes-do --verb "$verb" --rows "$*" || store_rc $?
 }
 
-# mark_takes <file> <run|start> -- mark_row's verb on each row the item takes.
-mark_takes() {
-  local -a ids
-  mapfile -t ids < <(item_takes "$1")
-  takes_do "$2" ${ids[@]+"${ids[@]}"}
-}
-
-# takes_resolve <ids> [<lenient>] -> the ids as `<board>:<id>`, one a line, each the one open or started row
-# of that id on a board (`<board>:<id>`, or a bare `<code>-<n>` on whichever board holds it), as --row finds
-# one. A word that names no such row, or two, dies naming it. With <lenient> it is left out, and only an open
-# row counts, not one already started: a plan phase's rows that a landing closed or someone works.
-takes_resolve() {
-  local id feed p k hit
-  command -v notes >/dev/null || die "--takes: no notes on PATH"
-  feed="$(notes board --json 2>/dev/null)" && [ -n "$feed" ] || die "--takes: notes board --json failed, so no row is known"
-  for id in $(word_list "${1//$'\n'/ }"); do
-    id="${id,,}"
-    [[ "$id" =~ ^([a-z0-9_-]+:)?[a-z0-9]+-[0-9]+$ ]] || die "takes names rows as <board>:<id> or <code>-<N>, not $id"
-    p="" k="$id"
-    [[ "$id" != *:* ]] || { p="${id%%:*}" k="${id#*:}"; }
-    hit="$(jq -r --arg p "$p" --arg k "$k" --arg d "${2:-}" '[.rows[]? | select(.id == $k and (.state == "open" or (.state == "doing" and $d == "")) and ($p == "" or .project == $p)) | .project]
-      | unique | if length == 1 then .[0] else "" end' <<<"$feed" 2>/dev/null)"
-    if [ -z "$hit" ]; then
-      [ -n "${2:-}" ] || die "takes $id: not one open row on any board${p:+ (on $p)}"
-      continue
-    fi
-    printf '%s:%s\n' "$hit" "$k"
-  done
-}
+# takes_resolve <ids> -> the ids as `<board>:<id>`, one a line, each the one open or started row of that id on a
+# board (`<board>:<id>`, or a bare `<code>-<n>` on whichever board holds it), as --row finds one. A word that
+# names no such row, or two, dies naming it.
+takes_resolve() { aq_story takes-resolve --takes "$1" || store_rc $?; }
 
 # word_list <value> -> a comma or space list as one line of words split by single spaces, each once:
 # the form `tags:` and `after:` store.
@@ -387,8 +363,8 @@ word_list() {
 }
 
 # pr_list <value> -> word_list with each forge PR URL (https://<host>/<owner>/<repo>/pull/<n>, or Forgejo's
-# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: front_sync, agent-land
-# and reap read only that, and a URL stored as given left #4530 without ci-front (2026-12-02, ar-7472).
+# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: agent-land
+# and reap read only that (2026-12-02, ar-7472).
 pr_list() {
   word_list "$(printf '%s' "$1" | tr ',' ' ' | sed -E 's|https?://[^/ ]+/([^/ ]+/[^/ ]+)/pulls?/([0-9]+)[^ ]*|\1#\2|g')"
 }
@@ -404,4 +380,14 @@ pr_list() {
 store_hook() {
   [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
     trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
+}
+
+# fresh_item <slug>: bring this clone's copy of item <slug> up to origin (store-sync fresh) before a caller
+# decides on it. Run outside the queue lock: fresh can run a full sync, whose merges call agent-queue.
+# Same guards as store_hook, and a slug that is not a word reads nothing. Fresh bounds its own wait on
+# the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point), a show --sid whose copy does not name that session, and a show
+# that finds no item (cmd_show).
+fresh_item() {
+  [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${1:-}" != [A-Za-z0-9]* ]] ||
+    AGENT_STORE_HOOK=1 store-sync fresh "$1" 8>&- </dev/null >/dev/null 2>&1 || true
 }

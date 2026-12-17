@@ -32,9 +32,14 @@ pub struct Entry {
     /// Epoch seconds.
     pub at: i64,
     pub actor: String,
-    pub action: String,
+    /// `<noun>.<verb>`, a key; the ledger names it `action`.
+    #[serde(rename = "action")]
+    pub verb: String,
     pub target: String,
-    pub outcome: String,
+    /// `ok` or `failed: <why>`, a state; the ledger names it `outcome`. No page sends it:
+    /// `actions::parse_audit` words it into an action's text.
+    #[serde(rename = "outcome")]
+    pub result: String,
     /// `web`, `hub` or `cli`.
     pub via: String,
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -49,9 +54,9 @@ impl Entry {
         Entry {
             at: crate::jobs::now(),
             actor: actor.into(),
-            action: action.into(),
+            verb: action.into(),
             target: cut(target),
-            outcome: "ok".into(),
+            result: "ok".into(),
             via: via.into(),
             from: Value::Null,
             to: Value::Null,
@@ -80,19 +85,19 @@ impl Entry {
 
     pub fn outcome_of<T>(mut self, r: &Result<T, String>) -> Entry {
         if let Err(e) = r {
-            self.outcome = failed(e);
+            self.result = failed(e);
         }
         self
     }
 
     pub fn ok(&self) -> bool {
-        self.outcome == "ok"
+        self.result == "ok"
     }
 }
 
 /// `failed: <why>`, on one line and clipped.
 pub fn failed(why: &str) -> String {
-    let one: String = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one: String = agent_core::lines::one_line(why);
     format!("failed: {}", cut(&one))
 }
 
@@ -154,7 +159,7 @@ pub fn append_to(path: &std::path::Path, e: &Entry) -> Result<(), String> {
 /// agent-web), never silently: the change itself already happened.
 pub fn record(e: &Entry) {
     if let Err(err) = write_path().and_then(|p| append_to(&p, e)) {
-        eprintln!("audit: {} {} not recorded: {err}", e.action, e.target);
+        eprintln!("audit: {} {} not recorded: {err}", e.verb, e.target);
     }
 }
 
@@ -174,6 +179,8 @@ pub fn past(verb: &str) -> String {
         "park-cancel-ci" => "parked-ci-canceled".into(),
         "spin-down" => "spun-down".into(),
         "spin-up" => "spun-up".into(),
+        // A row's lane change (`ptask lane`): `board.lane-moved`, not "laned".
+        "lane" => "lane-moved".into(),
         // A `<thing>-run` row's noun is the thing: `sentinel.ran`.
         v if v == "run" || v.ends_with("-run") => "ran".into(),
         v => match v.rsplit_once('-') {
@@ -272,7 +279,7 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         assert_eq!(back.len(), 2);
-        assert_eq!(back[0].outcome, "failed: agent-queue: no such item");
+        assert_eq!(back[0].result, "failed: agent-queue: no such item");
         assert_eq!(
             back[0].to["text"].as_str().unwrap().len(),
             TEXT_MAX + "...".len()

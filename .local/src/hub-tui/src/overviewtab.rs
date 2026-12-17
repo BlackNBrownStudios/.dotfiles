@@ -7,6 +7,7 @@
 //! local file, so the page reads it each time it draws and always shows the copy agent-web kept last.
 
 use hub_core::cards::Card;
+use hub_core::display::Shown;
 use hub_core::home::Level;
 use hub_core::infra::Infra;
 use hub_core::sites::Directory;
@@ -23,8 +24,9 @@ pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Ve
 }
 
 /// A site root's page (the Agents and Ops tabs): the site's headline cards (`hub_core::cards::site`),
-/// red first, and on Agents the vitals or why there are none above them, where the vitals line
-/// starts. A site with no card says so.
+/// red first, under the site's category headings when it has them (`hub_core::cards::groups`: Ops
+/// reads Infra, then Alerts, then Delivery). On Agents the vitals, or why there are none, lead,
+/// where the vitals line starts. A site with no card says so.
 pub fn site_page(
     site: &str,
     infra: Option<&Infra>,
@@ -43,7 +45,19 @@ pub fn site_page(
     if cards.is_empty() {
         out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
     } else {
-        out.extend(crate::hometab::cards(&cards, p, w));
+        let groups = hub_core::cards::groups(&cards, site);
+        if groups.is_empty() {
+            out.extend(crate::hometab::cards(&cards, p, w));
+        }
+        for g in groups {
+            out.push(Line::styled(g.title.to_uppercase(), p.head()));
+            let under: Vec<Card> = g
+                .cards
+                .iter()
+                .filter_map(|id| cards.iter().find(|c| c.tab == *id).cloned())
+                .collect();
+            out.extend(crate::hometab::cards(&under, p, w));
+        }
     }
     (out, at)
 }
@@ -102,13 +116,13 @@ fn directory(dir: &Result<Directory, String>, p: Palette, w: usize) -> Vec<Line<
     // The rows come in the list's section order, so each run of one section is that section.
     for hosts in d.rows.chunk_by(|a, b| a.section == b.section) {
         out.push(Line::from(vec![
-            Span::raw(format!("  {}", hosts[0].section)),
+            Span::raw(format!("  {}", hosts[0].section.full())),
             Span::styled(format!("  {}", hosts.len()), p.dim()),
         ]));
         for h in hosts {
             out.push(clip_line(
                 Line::from(vec![
-                    Span::raw(format!("    {:<NAME_W$} ", h.name)),
+                    Span::raw(format!("    {:<NAME_W$} ", h.name.full())),
                     Span::styled(h.host.clone(), p.dim()),
                 ]),
                 w,
@@ -118,7 +132,10 @@ fn directory(dir: &Result<Directory, String>, p: Palette, w: usize) -> Vec<Line<
     if !d.skipped.is_empty() {
         out.push(clip_line(
             Line::styled(
-                format!("Left out, no URL to open: {}", d.skipped.join(", ")),
+                format!(
+                    "Left out, no URL to open: {}",
+                    Shown::joined(&d.skipped, ", ")
+                ),
                 p.warn(),
             ),
             w,
@@ -128,7 +145,7 @@ fn directory(dir: &Result<Directory, String>, p: Palette, w: usize) -> Vec<Line<
         let line = format!(
             "No host in the site list, {}: {}",
             hub_core::reading::NOT_READ,
-            d.unlisted.join(", ")
+            Shown::joined(&d.unlisted, ", ")
         );
         out.push(clip_line(Line::styled(line, p.warn()), w));
     }
@@ -148,7 +165,7 @@ fn vitals_or_why(infra: Option<&Infra>, p: Palette, w: usize) -> Vec<Line<'stati
             None => vec![Line::styled(
                 format!(
                     "VITALS    not read: Prometheus {}",
-                    i.error.as_deref().unwrap_or("did not answer")
+                    i.error.as_ref().map_or("did not answer", |e| e.full())
                 ),
                 p.warn(),
             )],
@@ -170,7 +187,7 @@ pub fn vitals(v: &Vitals, p: Palette, w: usize) -> Vec<Line<'static>> {
     let head = if v.all_ok { p.good() } else { p.warn() };
     let mut out = vec![Line::from(vec![
         Span::styled("VITALS    ", p.head()),
-        Span::styled(v.head.clone(), head),
+        Span::styled(v.head.full().to_string(), head),
     ])];
     if v.all_ok {
         return out;
@@ -181,12 +198,12 @@ pub fn vitals(v: &Vitals, p: Palette, w: usize) -> Vec<Line<'static>> {
         } else {
             p.dim()
         };
-        let lead = format!("  {:<8}{}  ", r.question, r.mark());
+        let lead = format!("  {:<8}{}  ", r.question.text(), r.mark());
         let room = w.saturating_sub(lead.len());
         let parts = if r.text().len() <= room {
             vec![r.text()]
         } else {
-            r.parts.clone()
+            r.parts.iter().map(|s| s.full().to_string()).collect()
         };
         for (i, part) in parts.into_iter().enumerate() {
             let label = if i == 0 {
@@ -211,13 +228,13 @@ mod tests {
     fn fleet_vitals() -> Vitals {
         use hub_core::vitals::Row;
         let row = |q: &str, level, parts: &[&str]| Row {
-            question: q.into(),
+            question: Shown::name(q),
             level,
-            parts: parts.iter().map(|s| s.to_string()).collect(),
+            parts: Shown::notes(parts),
         };
         Vitals {
-            head: "1 of 2 off target".into(),
-            line: "1 of 2 off target: Outcome".into(),
+            head: Shown::sub("1 of 2 off target"),
+            line: Shown::note("1 of 2 off target: Outcome"),
             all_ok: false,
             rows: vec![
                 row("Cost", Level::Ok, &["$12.54 per merged item"]),
@@ -231,6 +248,24 @@ mod tests {
     }
 
     const NO_LIST: Result<Directory, String> = Err(String::new());
+
+    #[test]
+    fn the_ops_root_heads_infra_before_alerts() {
+        let cards = hub_core::cards::grid(&Default::default());
+        let (lines, _) = site_page("ops", None, cards, Palette { no_color: true }, 100);
+        let text = lines.iter().map(plain).collect::<Vec<_>>().join("\n");
+        let at = |h: &str| text.lines().position(|l| l == h);
+        let (infra, alerts, delivery) = (at("INFRA"), at("ALERTS"), at("DELIVERY"));
+        let (infra, alerts, delivery) = (
+            infra.expect(&text),
+            alerts.expect(&text),
+            delivery.expect(&text),
+        );
+        assert!(
+            infra < alerts && alerts < delivery,
+            "Infra, Alerts, Delivery: {text}"
+        );
+    }
 
     fn dir_text(dir: &Result<Directory, String>) -> String {
         directory(dir, Palette { no_color: true }, 80)
@@ -259,8 +294,8 @@ mod tests {
         let t = dir_text(&Err("no site list on this machine".into()));
         assert_eq!(t, "DIRECTORY\nno site list on this machine");
         let skipped = Directory {
-            skipped: vec!["Status".into()],
-            unlisted: vec!["Ops".into()],
+            skipped: vec![Shown::name("Status")],
+            unlisted: vec![Shown::name("Ops")],
             ..Directory::default()
         };
         assert!(dir_text(&Ok(skipped)).contains(
@@ -302,7 +337,7 @@ mod tests {
     #[test]
     fn vitals_all_on_target_is_one_line() {
         let v = Vitals {
-            head: "2 of 2 on target".into(),
+            head: Shown::sub("2 of 2 on target"),
             all_ok: true,
             ..fleet_vitals()
         };
@@ -316,7 +351,7 @@ mod tests {
         assert!(none(page_of(None, vec![], &NO_LIST, p, 80))
             .contains("\nAGENTS\nReading Prometheus...\n"));
         let down = Infra {
-            error: Some("timed out".into()),
+            error: Some(hub_core::display::Shown::note("timed out")),
             ..Default::default()
         };
         assert!(none(page_of(Some(&down), vec![], &NO_LIST, p, 80))

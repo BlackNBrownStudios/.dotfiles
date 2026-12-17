@@ -5,7 +5,15 @@
 //! CI job are `waiting`. The KPI tile labels both surfaces draw are here too ([`TILES`]).
 
 pub use agent_core::vocab::Vocab;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+/// The words two or more tables print the same way: the state filter that keeps every row, the
+/// human (a hold's owner, a check that only a person signs off), a source that is not there, and a
+/// check that does not exist yet (a TODO, never a failure: rule 6).
+pub const ALL: &str = "all";
+pub const HUMAN: &str = "human";
+pub const MISSING: &str = "missing";
+pub const NOT_YET: &str = "not yet";
 
 /// The Queue table's STATE words that need saying: an item not started (`queue::State::Queued`),
 /// and a running or review item that is stuck (`queue::QueueRow::state_word`).
@@ -20,8 +28,8 @@ pub const QUEUE: &[(&str, &str)] = &[
     ),
     ("stalled", "its session is STALLED"),
     ("no session", "running 10m+, and no session works it"),
-    ("PR red, escalated", "its fix-ci tries are spent; an agent row (#red #escalate) on its board owns it"),
-    ("PR green, escalated", "its land tries are spent; an agent row (#red #escalate) on its board owns it"),
+    ("PR red, escalated", "its fix-ci tries are spent; it waits on your answer to one ask: retry or close"),
+    ("PR green, escalated", "its land tries are spent; it waits on your answer to one ask: retry or close"),
 ];
 
 /// A job that has not started (`jobs::State::Queued`), the Jobs table's STATE.
@@ -95,7 +103,7 @@ pub fn tile(key: &str) -> &'static str {
 }
 
 /// What one row's state means, for its colour (docs/dashboards.md rule 5).
-#[derive(Serialize, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     Bad,
@@ -206,6 +214,7 @@ mod tests {
     fn defines<R: Row>(rows: &[R], col: &str) {
         let (_, s) = View::new::<R>("", "", "", "").summary(rows);
         let legend = s.legend.expect("the table carries its legend");
+        let legend = legend.full();
         for (word, _) in R::LEGEND {
             assert!(legend.contains(&format!("{word}: ")), "{legend}");
             // A word that is also a chip is read on that chip: the default view drops a finished row.
@@ -261,7 +270,7 @@ mod tests {
         defines(&rows, "state");
         assert!(rows[0].in_state("waiting"));
         let (_, s) = View::new::<Job>("", "", "", "").summary(&rows);
-        assert!(s.states.iter().all(|c| c.name != "queued"));
+        assert!(s.states.iter().all(|c| c.state != "queued"));
     }
 
     #[test]
@@ -271,6 +280,7 @@ mod tests {
         assert!(s
             .legend
             .unwrap()
+            .full()
             .starts_with("waiting: a CI job waiting for a runner"));
         // Negative control: the runners table defines no state word and sends no `legend` key.
         let (_, s) = View::new::<Slot>("", "", "", "").summary(&[Slot::default()]);
@@ -297,14 +307,16 @@ mod tests {
             ..Queued::default()
         }];
         let (_, s) = View::new::<Queued>("", "", "", "").summary(&rows);
-        let chip = |n: &str| s.states.iter().find(|c| c.name == n).unwrap();
+        let chip = |n: &str| s.states.iter().find(|c| c.state == n).unwrap();
         // `all` is plain; `stuck` holds the one row with no runner, so it is red and carries its
         // legend line; `free` holds none, so it is plain whatever its word.
-        assert_eq!((chip("all").tone, chip("all").means), (None, None));
+        assert_eq!((chip("all").tone, chip("all").means.as_ref()), (None, None));
         assert_eq!((chip("stuck").n, chip("stuck").tone), (1, Some(Level::Bad)));
         assert!(chip("stuck")
             .means
+            .as_ref()
             .unwrap()
+            .full()
             .starts_with("the chip for a job"));
         assert_eq!(chip("free").tone, None);
         // On the wire a plain chip sends neither key.

@@ -17,13 +17,14 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   local ids id
   ids=$( {
     grep -oE 'kind=[a-z-]+(;|$)' "$L/queue.sh" | sed -E 's/kind=//; s/;$//'
-    grep -h 'item_skip ' "$L"/*.sh | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
+    grep -hE '(item|head)_skip ' "$L"/*.sh | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
     grep -hoE 'item_skip "[^"]*" [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
+    grep -hoE 'head_skip [a-z-]+' "$L"/*.sh | awk '{ print $NF }'
     sed -n '/^gate_id() {/,/^}/p' "$L/pace.sh" | grep -oE 'echo [a-z-]+' | cut -d' ' -f2
     sed -n "/^ROW_GATE_JQ=/,/;'\$/p" "$L/status.sh" | grep -oE '(: |then )"[a-z-]+"' | grep -oE '"[a-z-]+"' | tr -d '"'
   } | sort -u)
   # NEGATIVE CONTROL: the extraction finds ids from each source, so an empty match cannot pass.
-  for id in judge unlisted hold room units pass-cap usage; do grep -qx "$id" <<<"$ids" || fail "no $id found in the source"; done
+  for id in judge unlisted hold room units usage hidden state; do grep -qx "$id" <<<"$ids" || fail "no $id found in the source"; done
   while read -r id; do
     awk -F'\t' -v g="$id" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" || fail "gate id $id is not in $DISPATCH_GATES"
   done <<<"$ids"
@@ -72,4 +73,58 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   assert_line --partial '--from game --id go-13 --why gate=judge judge_call=0123456789ab --by fleet-dispatch -- fix(game): a judge skip'
   refute_output --partial 'writes prod data'
   [ "${#lines[@]}" -eq 2 ] || fail "expected one event per row over two passes, got: $output"
+}
+
+@test "a pass that cannot read the live count and an item hidden on this machine each write one skipped event with their gate" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug mine --priority high "fix the game" >/dev/null
+  rm -f "$FLEET_STATE_FILE"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'live sessions unreadable'
+  run skipped
+  assert_output 'notes ingest record --stage dispatch --action skipped --from game --item mine --why gate=state --by fleet-dispatch -- fix the game'
+  # The state reads again and the project is a client's, hidden here: one more event, for the hidden gate.
+  fleet_state 0
+  jq '. + {clients: {acme: {profile: "acmework"}}} | .trackers.game.client = "acme"' "$DISPATCH_PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$DISPATCH_PROJECT_MAP"
+  export PROJECT_MACHINE_PROFILE=personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run skipped
+  assert_line --index 1 --partial '--item mine --why gate=hidden --by fleet-dispatch -- mine'
+  [ "${#lines[@]}" -eq 2 ] || fail "expected two skipped events, got: $output"
+}
+
+# 2026-12-15 (ar-9880): validate-ar-9120-19fe819e, queued for a new head of .dotfiles#5702, sat 3h behind the area rule
+# (fixed by ar-9852) and no line named it, since runnable dropped it before any pick read it.
+@test "a re-queued validate item for a new PR head is runnable; an item runnable holds is named once with its gate and holder (ar-9880)" {
+  started_item validate-ar-9120-fa7575d0 '' '' validate auto:validate running agent-runtime
+  started_item validate-ar-9120-19fe819e '' '' validate auto:validate queued agent-runtime
+  sed -i '/^---$/i tags: validate\nreview_pr: o/x#5702' "$AGENT_QUEUE_DIR"/running/*-validate-ar-9120-fa7575d0.md "$AGENT_QUEUE_DIR"/queued/*-validate-ar-9120-19fe819e.md
+  started_item holder '' '' views '' running agent-runtime
+  started_item waiter '' '' views '' queued agent-runtime
+  started_item again '' '' '' '' queued agent-runtime
+  sed -i '/^---$/i sessions: conv-live' "$AGENT_QUEUE_DIR"/queued/*-again.md
+  mkdir -p "$HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-live"}' "$$" > "$HOME/.claude/sessions/$$.json"
+  # A client's project, hidden here: its held item is named by slug alone, never by headline or area.
+  project game beta "$SANDBOX/repos/game"
+  started_item game-holder '' '' play '' running game
+  started_item game-waiter '' '' play '' queued game
+  jq '. + {clients: {acme: {profile: "acmework"}}} | .trackers.game.client = "acme"' "$DISPATCH_PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$DISPATCH_PROJECT_MAP"
+  export PROJECT_MACHINE_PROFILE=personal
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | paste -sd,)" 'validate-ar-9120-19fe819e'
+  # Two passes: each names what runnable held, and the second writes nothing new.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run skipped
+  assert_line 'notes ingest record --stage dispatch --action skipped --from agent-runtime --item waiter --why gate=area --by fleet-dispatch -- waiter (area agent-runtime/views is held by holder)'
+  assert_line 'notes ingest record --stage dispatch --action skipped --from agent-runtime --item again --why gate=live --by fleet-dispatch -- again (session conv-live is still live)'
+  assert_line 'notes ingest record --stage dispatch --action skipped --from game --item game-waiter --why gate=hidden --by fleet-dispatch -- game-waiter'
+  [ "${#lines[@]}" -eq 3 ] || fail "expected one event an item over two marks, got: $output"
+  refute_output --partial 'area game/play'
+  # NEGATIVE CONTROL: the validate item runnable lists is not marked held.
+  refute_output --partial validate-ar-9120
 }

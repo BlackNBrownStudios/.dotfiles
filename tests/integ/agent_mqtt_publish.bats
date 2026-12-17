@@ -525,6 +525,30 @@ sessions_figures() {
   grep -qxF "agents/testhost/runner/alpha"$'\t' "$PUBLOG"
 }
 
+# A --runner run is agentctl's hook inside a runner unit: behind a whole snapshot's lock (30-60s on
+# --full) it gives up within 2s rather than spend the hook's 5s budget, and leaves its runner in
+# pending/ for the next run that holds the lock (ar-8477).
+@test "--runner behind a held lock gives up within 2s; the next locked run sends that runner" {
+  "$PUB" --quiet
+  : > "$PUBLOG"
+  seed_status alpha error '' '' 1789700300
+  exec {held}>"$HOME/.local/state/agent-mqtt/lock"
+  flock "$held"
+  local t0=$SECONDS
+  run "$PUB" --runner alpha
+  exec {held}>&-
+  assert_success
+  assert_output --partial "lock busy"
+  [ $((SECONDS - t0)) -lt 5 ] # under agentctl's 5s publish budget
+  [ ! -s "$PUBLOG" ]
+  [ -e "$HOME/.local/state/agent-mqtt/pending/alpha" ]
+  # A --bar run reads no runner of its own, so alpha goes out only through pending/.
+  run "$PUB" --quiet --bar
+  assert_success
+  assert_equal "$(jq -r .state <<< "$(payload agents/testhost/runner/alpha)")" error
+  [ ! -e "$HOME/.local/state/agent-mqtt/pending/alpha" ]
+}
+
 @test "--runner: a runner with no conf sends nothing; a name that is not one is refused" {
   "$PUB" --quiet
   : > "$PUBLOG"
@@ -575,6 +599,25 @@ sessions_figures() {
   assert_equal "$(jq -c '[.tripped, .stale]' <<< "$t")" '[true,false]'
   assert_equal "$(jq -c '[.tripped, .stale]' <<< "$f")" '[false,false]'
   assert_equal "$(jq -c '[.tripped, .stale]' <<< "$d")" '[false,true]'
+}
+
+@test "a watch whose lib calls fail publishes stale, quarantined and severity as null, never false (ar-8863)" {
+  local now lib; now="$(date +%s)"
+  lib="$SANDBOX/badlib.sh"   # the real lib with its fleet-bench store call failing (status 3, so the reader sees 2)
+  printf '. %q\n_WATCH_BIN=store_fails\nstore_fails() { return 3; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$lib"
+  printf '%s' "$now" > "$WATCH_STATE_DIR/skill-drift.lastrun"
+  SENTINEL_WATCH_LIB="$lib" run "$PUB" --quiet
+  assert_success
+  assert_equal "$(jq -c '[.state, .stale, .quarantined, .severity, .severity_rank]' <<< "$(payload agents/testhost/watch/skill_drift)")" '["TRIP",null,null,null,null]'
+}
+
+@test "a paused watch with a leftover TRIP state publishes quarantined false even when lib calls fail (ar-8863)" {
+  local lib="$SANDBOX/badlib.sh"   # the real lib with its fleet-bench store call failing (status 3, so the reader sees 2)
+  printf '. %q\n_WATCH_BIN=store_fails\nstore_fails() { return 3; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$lib"
+  mv "$WATCH_DIR/skill-drift.yaml" "$WATCH_DIR/skill-drift.yaml.paused"
+  SENTINEL_WATCH_LIB="$lib" run "$PUB" --quiet
+  assert_success
+  assert_equal "$(jq -c '[.state, .paused, .stale, .quarantined]' <<< "$(payload agents/testhost/watch/skill_drift)")" '["PAUSED",true,false,false]'
 }
 
 # The command-center catch-all weights a tripped watch by this rank: a low watch warns,
@@ -937,6 +980,27 @@ seed_bar() {
   age_reads bar "2 minutes ago"
   "$PUB" --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 2
+}
+
+# agent-mqtt-bar.timer runs --bar every minute, so the chain chips can call a document past three
+# missed minutes stale: it reads hub bar even inside READER_TTL, sends that one topic, and deletes nothing.
+@test "--bar sends a fresh summary/bar alone and deletes nothing; a peer sends nothing" {
+  seed_bar
+  "$PUB" --quiet
+  : > "$PUBLOG"
+  rm "$AGENTCTL_CONF_DIR/alpha.conf"
+  run "$PUB" --quiet --bar
+  assert_success
+  assert_equal "$(cut -f1 "$PUBLOG")" agents/testhost/summary/bar
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 2
+  # NEGATIVE CONTROL: off the lease it reads no hub and sends nothing, not even a retraction.
+  : > "$PUBLOG"
+  FLEET_LEASE_RC=1 run "$PUB" --quiet --bar
+  assert_success
+  [ ! -s "$PUBLOG" ]
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 2
+  run "$PUB" --runner alpha --bar
+  assert_failure 2
 }
 
 # ar-7707: `hub projects --json` rides retained on summary/projects, from the lease holder only, read by

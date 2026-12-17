@@ -42,15 +42,16 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({}) }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "board.js", "jobs.js", "watch.js", "shepherd.js", "sessions.js", "fleet.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "board.js", "jobs.js", "watch.js", "shepherd.js", "sessions.js", "fleet.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
+const shown = (role, text) => ({ role, text });
 const call = (id, o = {}) => ({ id, at: 1793942659, ms: 3222, ok: true, model: "claude-sonnet-5-5", cost: 0.0871, tokens: 30457, link: `https://lf/project/P/sessions/${id}`, ...o });
 const worker = (name, registry) => ({
-  name, lane: "observe", description: "", schedule: "", enabled: true, state: "idle", running_since: null, usual_s: null, overdue: false, last: null,
+  name, lane: "observe", description: shown("note", ""), schedule: "", enabled: true, state: "idle", running_since: null, usual_s: null, overdue: false, last: null,
   runs_24h: 0, failed_24h: 0, why: null, next: null, score: null, detail: "",
   registry: {
-    kind: "call", trigger: "called by its caller", role: "distill", role_desc: "reads and returns data",
-    caps: "write no, task no, bash no, mcp none", model: "claude-sonnet-5-5", effect: "acts",
+    kind: "call", trigger: shown("sub", "called by its caller"), role: "distill", role_desc: shown("note", "reads and returns data"),
+    caps: shown("note", "write no, task no, bash no, mcp none"), model: "claude-sonnet-5-5", effect: "acts",
     prompt: "/home/k/.config/agent-ask/policy.md",
     calls: { n_24h: 14, errors_24h: 1, cost_24h: 0.12, tokens_24h: 864905, p95_ms: 7100, prompt_sha: "3fa1c2d", recent: [call("s1"), call("s2", { ok: false, link: "" })] },
     eval: null,
@@ -60,12 +61,12 @@ const worker = (name, registry) => ({
 const judge = { agree: 0, disagree: 0, deferred: 0, pending: 0, unscored: 0, precision: null, kappa: null, prompt: "3fa1c2d",
   week: { live_pct: 25, coverage: 40, precision: 91 },
   verdicts: [
-    { id: "a", project: "ucp", question: "land it?", type: "ship_deploy", rule: "ship_deploy", said: "answered", judge: "a", reason: "merged, not live", evidence: "merged", you: "kept", score: "right", at: 1793942659 },
-    { id: "b", project: "trader", question: "which login?", type: "human_fact", rule: "knowledge", said: "passed", judge: "", reason: "only you know", evidence: "your login", you: "pending", score: "pending", at: 1793942600 },
-    { id: "c", project: "ucp", question: "quarantine it?", type: "ci_capacity_ops", rule: "ci_capacity_ops", said: "would answer", judge: "a", reason: "rule says so", evidence: "", you: "b", score: "wrong", at: 1793942500 },
+    { id: "a", project: "ucp", question: shown("note", "land it?"), type: "ship_deploy", rule: "ship_deploy", said: "answered", judge: shown("note", "a"), reason: shown("note", "merged, not live"), evidence: shown("note", "merged"), you: shown("note", "kept"), score: "right", at: 1793942659 },
+    { id: "b", project: "trader", question: shown("note", "which login?"), type: "human_fact", rule: "knowledge", said: "passed", judge: shown("note", ""), reason: shown("note", "only you know"), evidence: shown("note", "your login"), you: shown("note", "pending"), score: "pending", at: 1793942600 },
+    { id: "c", project: "ucp", question: shown("note", "quarantine it?"), type: "ci_capacity_ops", rule: "ci_capacity_ops", said: "would answer", judge: shown("note", "a"), reason: shown("note", "rule says so"), evidence: shown("note", ""), you: shown("note", "b"), score: "wrong", at: 1793942500 },
   ],
   // hub_core::fleet::Judge::view's summary, counted over every verdict, not only the three sent.
-  table: { q: "", state: "", sort: "", dir: "desc", total: 120, shown: 120, facets: [], legend: "passed: it left the ask to you",
+  table: { q: "", state: "", sort: "", dir: "desc", total: 120, shown: 120, facets: [], legend: shown("note", "passed: it left the ask to you"),
     states: [{ name: "all", n: 120 }, { name: "answered", n: 40 }, { name: "would answer", n: 50 }, { name: "passed", n: 30 }, { name: "wrong", n: 7, tone: "bad" }],
     columns: ["when", "project", "type", "said", "question", "why", "you"].map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc", role: key === "question" ? "lead" : ["said", "why", "you"].includes(key) ? "glance" : "" })) },
   cells: [
@@ -89,7 +90,7 @@ const data = {
         ],
       },
     }),
-    worker("dream", { kind: "oneshot", trigger: "*-*-* 03:00:00", calls: { n_24h: 0, errors_24h: 0, cost_24h: null, tokens_24h: 0, p95_ms: null, prompt_sha: "", recent: [] } }),
+    worker("dream", { kind: "oneshot", trigger: shown("sub", "*-*-* 03:00:00"), calls: { n_24h: 0, errors_24h: 0, cost_24h: null, tokens_24h: 0, p95_ms: null, prompt_sha: "", recent: [] } }),
   ],
 };
 
@@ -137,8 +138,8 @@ test("Log's verdict lists draw the server's pages under their pagers, clamp long
   const s = vm.runInContext("st", ctx), vs = vm.runInContext("vst", ctx), per = 20;
   Object.assign(s, { tab: "log", arg: "judges" });
   s.views.log = "";
-  const verdicts = Array.from({ length: per }, (_, i) => ({ ...judge.verdicts[0], id: `v${i}`, question: `question-${i}?` }));
-  const recent = Array.from({ length: per }, (_, i) => ({ ts: 1793942659, project: "p", key: `row-${i}`, verdict: "skip", reason: "tier 3", tier: 3, clear: false }));
+  const verdicts = Array.from({ length: per }, (_, i) => ({ ...judge.verdicts[0], id: `v${i}`, question: shown("note", `question-${i}?`) }));
+  const recent = Array.from({ length: per }, (_, i) => ({ ts: 1793942659, project: "p", key: `row-${i}`, verdict: "skip", reason: shown("note", "tier 3"), tier: 3, clear: false }));
   vs.data = { ...data, judge: { ...judge, verdicts, table: { ...judge.table, shown: per + 4, pager: { page: 1, pages: 2, per } } },
     dispatch: { ...data.dispatch, recent, table: dispatchTable(per + 2, per + 2, { page: 1, pages: 2, per }) } };
   vs.render();
@@ -169,7 +170,7 @@ test("Log's verdict lists draw the server's pages under their pagers, clamp long
 const st = vm.runInContext("st", ctx);
 // The Runners inner tab shown, its table and no runner page.
 const onRunners = () => { st.tab = "sessions"; st.arg = "runners"; st.page = ""; st.sel = null; };
-const wrow = (o) => ({ tier: 2, kind: "observe", who: "ask-judge", state: "idle", since: 1793942000, for: "Answers asks it can", doing: "next 14:00", under: "called by dream", ...o });
+const wrow = (o) => ({ tier: 2, kind: "observe", who: "ask-judge", state: "idle", since: 1793942000, for: shown("note", "Answers asks it can"), doing: shown("note", "next 14:00"), under: shown("sub", "called by dream"), ...o });
 const COLS = ["kind", "who", "state", "cost", "since", "for", "doing", "under"];
 const table = (o = {}) => ({
   q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3,
@@ -179,9 +180,9 @@ const table = (o = {}) => ({
   ...o,
 });
 const people = [
-  wrow({ tier: 1, kind: "lead", who: "fleet-dispatch", for: "Starts a one-shot session per small agent row", under: "2 sessions" }),
-  wrow({ state: "failed", cost_24h: 4.5, doing: "no gateway route (2 failed 24h)" }),
-  wrow({ who: "inbox-triage", for: "files the inbox", under: "" }),
+  wrow({ tier: 1, kind: "lead", who: "fleet-dispatch", for: shown("note", "Starts a one-shot session per small agent row"), under: shown("sub", "2 sessions") }),
+  wrow({ state: "failed", cost_24h: 4.5, doing: shown("note", "no gateway route (2 failed 24h)") }),
+  wrow({ who: "inbox-triage", for: shown("note", "files the inbox"), under: shown("sub", "") }),
 ];
 // What hub_core::links sends beside those rows (`Who::link`); the page builds no `#...` itself.
 const links = [
@@ -189,7 +190,7 @@ const links = [
   { who: "#sessions/runners/ask-judge" },
   { who: "#sessions/runners/inbox-triage" },
 ];
-const fleetData = { ...data, who: people, legend: ["lead runs or watches the sessions", "observe reports"], table: table({ links }), hidden: 0 };
+const fleetData = { ...data, who: people, legend: [shown("note", "lead runs or watches the sessions"), shown("note", "observe reports")], table: table({ links }), hidden: 0 };
 
 test("a runner row opens its page on Sessions' Runners, and a lead counts the sessions it oversees", () => {
   onRunners();
@@ -199,7 +200,7 @@ test("a runner row opens its page on Sessions' Runners, and a lead counts the se
   const h = box.innerHTML;
   assert.match(h, /<tr class="wr" data-href="#sessions\/runners\/fleet-dispatch"><td class="muted">lead<\/td>/);
   assert.match(h, /<a class="tl" href="#sessions\/runners\/ask-judge">ask-judge<\/a>/);
-  assert.match(h, /<td class="bad">failed<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">Failed<\/span><\/td>/);
   assert.match(h, /<td class="muted"><div class="c12" title="2 sessions">2 sessions<\/div><\/td>/);
   assert.doesNotMatch(h, /data-fold|#sessions\/lab/, "no fold and no session rows: the sessions are the Sessions inner tab's");
   // A row the server sent no link for draws its text and opens nothing.
@@ -226,11 +227,11 @@ test("the Runners table is drawn only while its inner tab shows", () => {
 
 test("a held runner reads red and the held chip counts it", () => {
   onRunners();
-  const held = wrow({ state: "held", doing: "budget: over its daily budget: $5.03 of $5" });
+  const held = wrow({ state: "held", doing: shown("note", "budget: over its daily budget: $5.03 of $5") });
   vm.runInContext("fst", ctx).data = { ...fleetData, who: [held], table: table({ states: [{ name: "all", n: 1 }, { name: "held", n: 1 }] }) };
   ctx.renderRunners();
   const h = box.innerHTML;
-  assert.match(h, /<td class="bad">held<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">Held<\/span><\/td>/);
   assert.match(h, /data-ts="held"><span class="tl">held<\/span><span class="tv">1</);
 });
 
@@ -262,7 +263,7 @@ test("KIND and FOR say what each row is and why it is deployed, under the lanes.
   ctx.renderRunners();
   assert.match(box.innerHTML, /<div class="muted legend">-<\/div>/, "no lanes.tsv reads as -");
   assert.doesNotMatch(box.innerHTML, /cline warn/, "every session has a lead: no line");
-  vm.runInContext("fst", ctx).data = { ...fleetData, unled: "2 sessions no lead oversees" };
+  vm.runInContext("fst", ctx).data = { ...fleetData, unled: shown("note", "2 sessions no lead oversees") };
   ctx.renderRunners();
   assert.match(box.innerHTML, /<div class="cline warn"><a class="tl" href="#sessions\/sessions">2 sessions no lead oversees<\/a><\/div>/, "the sessions no lead takes, a line over the table");
 });
@@ -357,6 +358,7 @@ const totals = (o) => ({ calls: 0, errors: 0, tokens: 0, cost: null, p50_ms: nul
 const LIST_COLS = {
   runs: ["started", "took", "result", "detail"], activity: ["when", "outcome", "text"], recent_calls: ["when", "took", "model", "cost", "tokens", "ok", "trace"],
   rules: ["rule", "calls", "scored", "precision", "false_defer", "live"], cells: ["type", "level", "verdicts", "scored", "precision", "pending", "live", "audited", "raised"],
+  steps: ["when", "action", "project", "id", "line", "why", "lane", "by"],
 };
 // One list as agent-web infra.rs `paged` sends it: page 1 of `shown` rows, its summary counting all.
 const listTable = (rows, cols, shown) => {
@@ -369,18 +371,20 @@ const listTable = (rows, cols, shown) => {
 const served = (p) => {
   const { runs = [], activity = [], ...out } = p;
   const { recent = [], ...calls } = p.calls;
-  const lists = { runs, activity, recent_calls: recent, rules: p.registry.eval?.rules || [], cells: p.extras.judge?.cells || [] };
+  const lists = { runs, activity, recent_calls: recent, rules: p.registry.eval?.rules || [], cells: p.extras.judge?.cells || [], steps: p.extras.steps || [] };
   if (p.registry.eval) { const { rules, ...e } = p.registry.eval; out.registry = { ...p.registry, eval: e }; }
-  if (p.extras.judge) { const { cells, ...j } = p.extras.judge; out.extras = { ...p.extras, judge: j }; }
+  out.extras = p.extras;
+  if (p.extras.judge) { const { cells, ...j } = p.extras.judge; out.extras = { ...out.extras, judge: j }; }
+  if (p.extras.steps) { const { steps, ...x } = out.extras; out.extras = x; }
   out.tables = Object.fromEntries(Object.entries(lists).map(([k, rows]) => [k, listTable(rows, LIST_COLS[k], p.shown)]));
   return { ...out, calls };
 };
 const rawRunner = (name, o = {}) => ({
-  at: 1793942659, name, errors: [], lane: "observe", description: "files the inbox", enabled: true, state: "idle", running_since: null,
-  next: 1793946000, registry: worker(name, { kind: "persistent", trigger: "always on" }).registry,
+  at: 1793942659, name, errors: [], lane: "observe", description: shown("note", "files the inbox"), enabled: true, state: "idle", running_since: null,
+  next: 1793946000, registry: worker(name, { kind: "persistent", trigger: shown("sub", "always on") }).registry,
   conf: [{ key: "KIND", value: "persistent" }, { key: "DETAIL", value: "ingest" }, { key: "API_TOKEN", value: "(set)" }],
   status: { state: "idle", detail: "3 filed; retry 14:20", next: "1793946000", updated: "1793942000" },
-  activity: [{ word: "WORKED", ok: true, at: 1793942000, text: "3 filed" }],
+  activity: [{ word: "WORKED", ok: true, at: 1793942000, text: shown("note", "3 filed") }],
   runs: [
     { source: "agentctl", name, state: "done", ok: false, result: "FAILED", started: 1793941000, finished: 1793941060, secs: 60, detail: "inv 1a2b3c4d", runs: 1,
       log: { kind: "runner", invocation: "1a2b3c4d", out: [0, 120], err: [0, 0] } },
@@ -389,14 +393,15 @@ const rawRunner = (name, o = {}) => ({
   runs_total: 2, failed_total: 1,
   days: Array.from({ length: 14 }, (_, i) => ({ day: `11-${String(i + 1).padStart(2, "0")}`, runs: i === 13 ? 2 : 0, failed: i === 13 ? 1 : 0 })),
   calls: { day: totals({ calls: 4, errors: 1, tokens: 12000, cost: 0.42, p50_ms: 2100 }), week: totals({ calls: 30, tokens: 90000, cost: 3.1, p50_ms: 2400 }), partial: true, recent: [call("s9")] },
-  extras: { kind: "ingest", counts_7d: { filed: 5, routed: 2 }, partial: false, steps: [{ ts: "2026-11-06T10:00:00Z", action: "filed", from: "inbox", to: "board", lane: "", text: "fix the thing", id: "ar-9", why: "model: names the hub", row: "fix the thing on the hub", by: "inbox-triage" }] },
+  extras: { kind: "ingest", counts_7d: { filed: 5, routed: 2 }, partial: false, steps: [{ ts: "2026-11-06T10:00:00Z", action: "filed", from: "inbox", to: "board", lane: "", text: { role: "note", text: "fix the thing" }, id: "ar-9", why: { role: "note", text: "model: names the hub" }, row: { role: "title", text: "fix the thing on the hub" }, by: "inbox-triage" }] },
   ...o,
 });
 const runnerPage = (name, o = {}) => served(rawRunner(name, o));
 const answer = (body, status = 200) => ({ ok: status < 400, status, statusText: "", headers: { get: () => (status < 400 ? "application/json" : "text/plain") }, json: async () => body, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
 const flush = () => new Promise((r) => setImmediate(r));
 let asked = [];
-const serve = (pages) => { asked = []; ctx.fetch = async (url) => { asked.push(url); const m = url.match(/^\/api\/fleet\/runner\?name=([^&]*)/); if (m) { const p = pages[decodeURIComponent(m[1])]; return p ? answer(p) : answer(`no runner named ${decodeURIComponent(m[1])}`, 404); } if (url.startsWith("/api/jobs/log?ref=")) return answer("run log text"); return answer(url === "/api/fleet" ? fleetData : {}); }; };
+const serve = (pages) => { asked = []; vm.runInContext("QUERY.clear()", ctx); // each test reads afresh, as on a new page
+  ctx.fetch = async (url) => { asked.push(url); const m = url.match(/^\/api\/fleet\/runner\?name=([^&]*)/); if (m) { const p = pages[decodeURIComponent(m[1])]; return p ? answer(p) : answer(`no runner named ${decodeURIComponent(m[1])}`, 404); } if (url.startsWith("/api/jobs/log?ref=")) return answer("run log text"); return answer(url === "/api/fleet" ? fleetData : {}); }; };
 const openPage = async (name, pages) => { serve(pages); ctx.setTab("sessions", "runners", "", "runners/" + name); await flush(); return box.innerHTML; };
 
 test("the Runners table is read only on its inner tab, and a runner page only when opened", async () => {
@@ -458,12 +463,12 @@ test("a runner page draws its runs, status next, activity, 24h and 7d calls, ext
   assert.deepEqual(asked.filter((u) => u.includes("/runner")), ["/api/fleet/runner?name=inbox-triage"]);
   assert.match(h, /<span class="tl">runs 14d<\/span><span class="tv">2<\/span><span class="ts1">1 failed<\/span>/);
   assert.match(h, /status: 3 filed; retry 14:20/);
-  assert.match(h, /<td class="bad">FAILED<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">FAILED<\/span><\/td>/, "a run's RESULT is the Jobs pill (jobs.js resultCell, ui.md rule 4)");
   assert.match(h, /<td>7d<\/td><td class="n">30\+<\/td>/, "a partial week is a floor");
   assert.match(h, /Calls<\/h2><div class="cline warn">7d is a floor: the week starts past the tail read<\/div>/, "the floor is said once, under the head");
   assert.match(h, /<span class="tl">filed<\/span><span class="tv">5<\/span>/);
-  assert.match(h, /<td>filed <span class="muted">ar-9<\/span><\/td><td class="muted">inbox -&gt; board<\/td><td class="muted">inbox-triage<\/td>/, "an intake step names its id, route and writer");
-  assert.match(h, /fix the thing<div class="muted">=&gt; fix the thing on the hub<\/div><\/td><td class="wrap muted">model: names the hub<\/td>/, "and the row it became and why");
+  assert.match(h, /<td>filed <span class="muted">ar-9<\/span><\/td><td class="muted">inbox -&gt; board<\/td>/, "an intake step names its id and route");
+  assert.match(h, /fix the thing<div class="muted">=&gt; fix the thing on the hub<\/div><\/td><td class="wrap muted">model: names the hub<\/td><td class="muted">inbox-triage<\/td>/, "and the row it became, why and its writer");
   assert.match(h, /<td>API_TOKEN<\/td><td class="wrap muted">\(set\)<\/td>/);
   assert.match(h, /href="#sessions\/runners">All runners<\/a>/);
   // Each head is its title and a count; a failed run or call tones it, and what fed the
@@ -483,12 +488,13 @@ test("a runner page draws its runs, status next, activity, 24h and 7d calls, ext
 
 test("a runner page's lists are tables paged by the server, each under its own keys; only the conf has a +N more", async () => {
   const base = rawRunner("inbox-triage");
-  const act = (i) => ({ word: "WORKED", ok: true, at: 1793942000 - i, text: `line ${i}` });
+  const act = (i) => ({ word: "WORKED", ok: true, at: 1793942000 - i, text: shown("note", `line ${i}`) });
   const page = runnerPage("inbox-triage", { shown: 1, activity: [0, 1, 2].map(act) });
   const h = await openPage("inbox-triage", { "inbox-triage": page });
   assert.match(h, /line 0/);
+  assert.match(h, /<span class="cchip state ok">WORKED<\/span>/, "an activity outcome is a green pill");
   assert.doesNotMatch(h, /line 1/, "the activity stops at the server's page");
-  for (const pre of ["ur", "ua", "uc"]) assert.match(h, new RegExp(`<div data-tbl="${pre}">`), pre);
+  for (const pre of ["ur", "ua", "uc", "us"]) assert.match(h, new RegExp(`<div data-tbl="${pre}">`), pre);
   assert.match(h, /rows 1-1 of 3<\/span><\/nav>/, "a list longer than its page carries a pager");
   assert.deepEqual(h.match(/data-more="[^"]*"/g), ['data-more="conf"'], "the conf alone is cut in place");
   assert.match(h, /data-more="conf">\+2 more</);
@@ -508,7 +514,7 @@ test("a runner page's lists are tables paged by the server, each under its own k
   const e = await openPage("ask-judge", { "ask-judge": evald });
   assert.match(e, /<summary>Per rule, under its current prompt<\/summary>.*<div data-tbl="ue">.*<td>ship_deploy<\/td>/s);
   assert.doesNotMatch(e, /<td>taste<\/td>/);
-  const v = (key) => ({ ts: 1793942000, project: "dotfiles", key, verdict: "skip", tier: 2, clear: true, reason: "r" });
+  const v = (key) => ({ ts: 1793942000, project: "dotfiles", key, verdict: "skip", tier: 2, clear: true, reason: shown("note", "r") });
   const disp = { counts_24h: {}, counts_7d: {}, log_24h: {}, partial: false, recent: [v("row one")], table: dispatchTable(2, 2) }; // the server cut the page to `shown`
   const d = await openPage("dispatch-judge", { "dispatch-judge": runnerPage("dispatch-judge", { shown: 1, extras: { kind: "dispatch-verdicts", dispatch: disp } }) });
   assert.match(d, /row one/);
@@ -517,8 +523,10 @@ test("a runner page's lists are tables paged by the server, each under its own k
   assert.match(d, /<a href="#log\/verdicts">all on Log<\/a>/);
   assert.doesNotMatch(d, /data-more="dispatch"/);
   const step = base.extras.steps[0];
-  const steps = await openPage("inbox-triage", { "inbox-triage": { ...page, extras: { ...base.extras, steps: [step, { ...step, text: "the second step" }] } } });
-  assert.doesNotMatch(steps, /the second step/);
+  const steps = await openPage("inbox-triage", { "inbox-triage": runnerPage("inbox-triage", { shown: 1, extras: { ...base.extras, steps: [step, { ...step, text: "the second step" }] } }) });
+  assert.doesNotMatch(steps, /the second step/, "the intake steps stop at the server's page");
+  assert.match(steps, /rows 1-1 of 2<\/span><\/nav>/);
+  assert.match(steps, /<div data-tbl="us">/);
   assert.match(steps, /<a href="#log\/actions\?q=source:ingest&amp;hours=168">all on Log<\/a>/);
   assert.doesNotMatch(steps, /data-more="steps"/);
   // Negative control: a page whose lists fit draws every row, no pager and no +N more.
@@ -553,8 +561,8 @@ test("an unknown runner shows the server's words, and a judge page carries the m
   const miss = await openPage("nope", {});
   assert.match(miss, /<div class="kb-card err">Could not read fleet \(HTTP 404\): no runner named nope/);
   const disp = { counts_24h: { dispatch: 2, skip: 5 }, counts_7d: { dispatch: 9, skip: 30 }, log_24h: { started: 2, reaped: 1, filled: 4 }, partial: false,
-    recent: [{ ts: 1793942000, project: "dotfiles", lane: "human", key: "fix the thing", verdict: "skip", tier: 2, clear: true, reason: "clear and small" },
-      { ts: 1793941000, project: "dotfiles", key: "an old record", verdict: "dispatch", tier: 2, clear: true, reason: "before lane" }], table: dispatchTable(2, 2) };
+    recent: [{ ts: 1793942000, project: "dotfiles", lane: "human", key: "fix the thing", verdict: "skip", tier: 2, clear: true, reason: shown("note", "clear and small") },
+      { ts: 1793941000, project: "dotfiles", key: "an old record", verdict: "dispatch", tier: 2, clear: true, reason: shown("note", "before lane") }], table: dispatchTable(2, 2) };
   const h = await openPage("dispatch-judge", { "dispatch-judge": runnerPage("dispatch-judge", { extras: { kind: "dispatch-verdicts", dispatch: disp } }) });
   assert.match(h, /<h2 class="sec">Dispatch judge<\/h2>/);
   assert.match(h, /<span class="tl">started<\/span><span class="tv">2<\/span>/);
@@ -622,8 +630,8 @@ test("COST 24H is a runner's dollars linking to Costs, and none is a dash, never
   ctx.renderRunners();
   const h = box.innerHTML;
   assert.match(h, />cost 24h<\/button><\/th>/);
-  assert.match(h, /<td class="bad">failed<\/td><td class="n"><a href="#costs">\$4\.50<\/a><\/td>/);
-  assert.match(h, /<td class="muted">idle<\/td><td class="n">-<\/td>/, "a runner with no spend reads -");
+  assert.match(h, /<td><span class="cchip state bad">Failed<\/span><\/td><td class="n"><a href="#costs">\$4\.50<\/a><\/td>/);
+  assert.match(h, /<td><span class="cchip state">Idle<\/span><\/td><td class="n">-<\/td>/, "a runner with no spend reads -");
   vm.runInContext("fst", ctx).data = { ...fleetData, who: fleetData.who.map((r) => ({ ...r, cost_estimated: r.cost_24h != null })) };
   ctx.renderRunners();
   assert.match(box.innerHTML, /<a href="#costs">~\$4\.50<\/a>/, "an estimated figure is marked on the screen");

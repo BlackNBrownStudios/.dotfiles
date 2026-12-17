@@ -143,6 +143,10 @@ spent() {
   assert_line --index 1 2
   run jq -r '.agent' "$CALLS"
   assert_output dream
+  # the day and hour caps every lane runs on (ar-4732), which no conf copies
+  AGENTCTL_NAME=dream run "$RUN" --role watcher --explain -p x
+  assert_success
+  assert_output --partial 'budget:      dream: $2 a call, $0.25 of $1000 today, 1 of 120 calls this hour'
 }
 
 @test "an agent's conf budget replaces the parent runner's" {

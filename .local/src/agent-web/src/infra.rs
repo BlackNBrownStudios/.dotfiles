@@ -211,11 +211,12 @@ pub fn render(
 }
 
 impl Cache {
-    async fn answer(&self) -> Arc<(Infra, Map<String, Value>)> {
+    /// The kept answer, the `Arc` a view over it keys on (`cache::Same`).
+    pub(crate) async fn answer(&self) -> Arc<(Infra, Map<String, Value>)> {
         let read = async { off(hub_core::infra::gather).await.map(with_base) };
         self.0.get((), read).await.unwrap_or_else(|e| {
             Arc::new(with_base(Infra {
-                error: Some(e),
+                error: Some(hub_core::display::Shown::note(&e)),
                 ..Default::default()
             }))
         })
@@ -346,7 +347,7 @@ impl<T: Send + Sync + 'static> Pages<T> {
 }
 
 /// A kept page as JSON under the request's view, made off the async threads.
-async fn as_json<T: Send + Sync + 'static>(
+pub(crate) async fn as_json<T: Send + Sync + 'static>(
     page: Arc<T>,
     q: ViewQuery,
     json: fn(&T, &ViewQuery) -> String,
@@ -415,7 +416,7 @@ mod tests {
             }],
             slots: vec![hub_core::machine_page::SlotUse {
                 slot: "ws-unity-1".into(),
-                now: "busy".into(),
+                state: "busy".into(),
                 ..Default::default()
             }],
             history: Some(hub_core::host_history::HostHistory::default()),
@@ -452,7 +453,7 @@ mod tests {
                 services: vec!["nfs-server".into()],
                 sessions: vec![hub_core::host_now::Session {
                     project: "dotfiles".into(),
-                    tests: "bats 1.20".into(),
+                    tests: hub_core::display::Shown::note("bats 1.20"),
                     ..Default::default()
                 }],
                 inventory: true,
@@ -600,12 +601,12 @@ mod tests {
         infra.machines = vec![
             hub_core::machines::Machine {
                 host: "a".into(),
-                place: "cloud".into(),
+                site: "cloud".into(),
                 ..Default::default()
             },
             hub_core::machines::Machine {
                 host: "b".into(),
-                place: "local".into(),
+                site: "local".into(),
                 ..Default::default()
             },
         ];

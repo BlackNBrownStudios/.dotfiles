@@ -27,7 +27,7 @@ fn part_key(r: &Share) -> &str {
     if r.other {
         "Other"
     } else {
-        &r.name
+        &r.tool
     }
 }
 
@@ -151,6 +151,10 @@ pub fn langfuse_open(open: Option<bool>) -> bool {
     open.unwrap_or(true)
 }
 
+/// Why the Langfuse block is empty when the snapshot names no reason.
+const NO_LANGFUSE: &str =
+    "the snapshot has no langfuse section: written before the reader, or the run stopped";
+
 /// What Langfuse sees: the newest snapshot's tool latency, tool errors and gateway figures. `open`
 /// is the human's fold (`l`); None is the default, open (dashboards rule 4). The gateway's
 /// dollars are the gateway's alone, never summed with the Claude sessions' (the table).
@@ -194,9 +198,7 @@ pub fn langfuse(
         return out;
     }
     let Some(f) = f else {
-        let why = t.langfuse.why.as_deref().unwrap_or(
-            "the snapshot has no langfuse section: written before the reader, or the run stopped",
-        );
+        let why = t.langfuse.why.as_ref().map_or(NO_LANGFUSE, |w| w.full());
         out.push(clip_line(Line::styled(format!("  {why}"), p.warn()), w));
         return out;
     };
@@ -305,7 +307,7 @@ fn token_table(tools: &[Share], part: &[String], p: Palette, w: usize) -> Vec<Li
                 (false, true) => "- ",
             };
             rows.push(vec![
-                format!("{}{mark}{}", "    ".repeat(depth), r.name).into(),
+                format!("{}{mark}{}", "    ".repeat(depth), r.tool).into(),
                 r.calls.to_string().into(),
                 format!("{} ch", agent_core::fmt::tokens(Some(r.chars as f64))).into(),
                 format!("{:.1}%", r.share * 100.0).into(),
@@ -346,6 +348,7 @@ fn token_table(tools: &[Share], part: &[String], p: Palette, w: usize) -> Vec<Li
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hub_core::display::Shown;
     use hub_core::tokens::Count;
     use hub_core::tokens::{LangfuseView, LfModel, LfTool};
 
@@ -353,7 +356,7 @@ mod tests {
 
     fn token_fixture(stale: bool) -> Tokens {
         let row = |name: &str, chars: u64, share| Share {
-            name: name.into(),
+            tool: name.into(),
             calls: 141_812,
             chars,
             share,
@@ -362,6 +365,7 @@ mod tests {
             timed: 0,
             other: name.starts_with("Other"),
             parts: vec![],
+            slot: None,
         };
         let split = |context| Split {
             days: 7,
@@ -389,6 +393,7 @@ mod tests {
                     ..row("Other (22)", 10_000_000, 0.026)
                 },
             ],
+            table: None,
         };
         Tokens {
             date: "2026-11-05".into(),
@@ -399,6 +404,7 @@ mod tests {
             langfuse: LangfuseView {
                 figures: Some(lf_fixture()),
                 why: None,
+                table: None,
             },
         }
     }
@@ -416,18 +422,18 @@ mod tests {
             tool_errors: 854,
             tool_error_share: Some(0.0219),
             tool_error_classes: vec![Count {
-                name: "ShellError".into(),
+                class: "ShellError".into(),
                 n: 781,
             }],
-            tool_error_line: "ShellError 781".into(),
+            tool_error_line: Shown::note_kept("ShellError 781"),
             gateway_calls: 194,
             gateway_errors: 26,
             gateway_error_share: Some(0.134),
             gateway_error_classes: vec![Count {
-                name: "invalid_key".into(),
+                class: "invalid_key".into(),
                 n: 16,
             }],
-            gateway_error_line: "invalid_key 16".into(),
+            gateway_error_line: Shown::note_kept("invalid_key 16"),
             gateway_cost_usd: 3.59,
             gateway_tokens: 2_271_863,
             gateway_models: vec![LfModel {
@@ -493,7 +499,8 @@ mod tests {
         let mut t = token_fixture(false);
         t.langfuse = LangfuseView {
             figures: None,
-            why: Some("no key (rbw langfuse-api)".into()),
+            why: Some(Shown::note("no key (rbw langfuse-api)")),
+            table: None,
         };
         let l = lf_text(Some(&t), None, 80);
         assert!(l[0].contains("no figures in snapshot 2026-11-05"), "{l:?}");

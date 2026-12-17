@@ -11,8 +11,8 @@ pub const CANDIDATES_SHOWN: usize = 30;
 #[serde(default)]
 pub struct Candidate {
     /// Its place in fleet-dispatch's ranking, from 1: the line it is on (`parse_candidates`), kept
-    /// when the parse moves the human's rows after the backlog.
-    #[serde(skip_deserializing)]
+    /// when the parse moves the human's rows after the backlog; the parse sets it over any a line
+    /// carries, and a kept read reads it back.
     pub rank: usize,
     pub profile: String,
     pub project: String,
@@ -20,12 +20,14 @@ pub struct Candidate {
     pub lane: String,
     /// The row's id (`ucp-408`), or its text when it has none.
     pub key: String,
-    /// The board line as it stands, what a promote passes back.
-    pub text: String,
+    /// The board line as it stands, what a promote passes back; sent as `text`.
+    #[serde(rename = "text")]
+    pub raw_line: String,
     pub stage: String,
     pub priority: String,
-    /// Why it ranks where it does, e.g. "due today, #high, beta".
-    pub why: String,
+    /// Why it ranks where it does, e.g. "due today, beta".
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub why: Shown,
     /// A dispatch worker takes it.
     pub auto: bool,
     /// The judge's cached verdict, or `unjudged`.
@@ -37,7 +39,8 @@ pub struct Candidate {
     pub prio: Option<u8>,
     /// Each reason no worker would start it, as fleet-dispatch words it ("no worker covers
     /// trader", "judge: skip, <reason>"); empty when one would.
-    pub blocked: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes_kept")]
+    pub blocked: Vec<Shown>,
     /// No worker covers it and its repo has a commit in the last day: a gap in cover.
     pub active: bool,
 }
@@ -51,7 +54,7 @@ impl Candidate {
 
     /// The row's words, [`crate::text::clean`] and capped.
     pub fn title(&self) -> String {
-        cap(&crate::text::clean(&self.text).shown(), TITLE_MAX)
+        cap(&crate::text::clean(&self.raw_line).shown(), TITLE_MAX)
     }
 
     /// Each blocked reason as a chip names it: the judge's own reason cut off, so every skip
@@ -59,16 +62,20 @@ impl Candidate {
     pub fn reasons(&self) -> Vec<String> {
         self.blocked
             .iter()
-            .map(|b| b.split(", ").next().unwrap_or(b).to_string())
+            .map(|b| b.full().split(", ").next().unwrap_or(b.full()).to_string())
             .collect()
     }
 
     /// The why, then what blocks it: the WHY cell of both views.
     pub fn why_line(&self) -> String {
         if self.blocked.is_empty() {
-            self.why.clone()
+            self.why.full().to_string()
         } else {
-            format!("{}; blocked: {}", self.why, self.blocked.join("; "))
+            format!(
+                "{}; blocked: {}",
+                self.why.full(),
+                Shown::joined(&self.blocked, "; ")
+            )
         }
     }
 
@@ -91,99 +98,14 @@ impl Candidate {
             project: self.project.clone(),
             lane: self.lane.clone(),
             verb: crate::tasks::Verb::Start {
-                raw: self.text.clone(),
+                raw: self.raw_line.clone(),
             },
         }
     }
 }
 
-impl crate::table::Row for Candidate {
-    /// `blocked` is each reason as `Candidate::reasons` words it, one row holding several.
-    const COLUMNS: &'static [&'static str] =
-        &["rank", "project", "key", "task", "start", "why", "blocked"];
-    /// The table opens on the agent backlog, what its heading counts; `all` adds the human's rows.
-    const STATES: &'static [&'static str] = &["agent", "clear", "blocked", "all"];
-    const FACETS: &'static [&'static str] = &["project", "blocked"];
-    const LEAD: &'static str = "task";
-    const GLANCE: &'static [&'static str] = &["project", "start"];
-    const LEGEND: &'static [(&'static str, &'static str)] = &[
-        (
-            "agent",
-            "the agent backlog: every row but the human's own lane",
-        ),
-        (
-            "clear",
-            "a worker takes it and no judge, size or held area stops it",
-        ),
-        ("blocked", "no worker would start it; BLOCKED says why"),
-    ];
-
-    fn val(&self, col: &str) -> crate::table::Val {
-        use crate::table::Val;
-        let text = |s: &str| match s {
-            "" => Val::None,
-            s => Val::Text(s.to_string()),
-        };
-        match col {
-            "rank" => Val::Num(self.rank as f64),
-            "project" => text(&self.project),
-            "key" => text(&self.key),
-            "task" => Val::Text(self.title()),
-            "start" => Val::Text(self.start_label()),
-            "why" => text(&self.why),
-            "blocked" => self.reasons().first().map_or(Val::None, |r| text(r)),
-            _ => Val::None,
-        }
-    }
-
-    fn vals(&self, col: &str) -> Vec<crate::table::Val> {
-        match col {
-            "blocked" => self
-                .reasons()
-                .into_iter()
-                .map(crate::table::Val::Text)
-                .collect(),
-            _ => vec![self.val(col)],
-        }
-    }
-
-    fn in_default(&self) -> bool {
-        self.in_backlog()
-    }
-
-    fn in_state(&self, s: &str) -> bool {
-        match s {
-            "clear" => self.blocked.is_empty(),
-            "blocked" => !self.blocked.is_empty(),
-            _ => true,
-        }
-    }
-
-    /// A bare word finds the title, project, key, why and each reason in full.
-    fn text(&self) -> String {
-        [
-            self.title(),
-            self.project.clone(),
-            self.key.clone(),
-            self.why.clone(),
-        ]
-        .into_iter()
-        .chain(self.blocked.iter().cloned())
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_lowercase()
-    }
-
-    fn link(&self, col: &str) -> Option<Link> {
-        match col {
-            "project" if !self.project.is_empty() => Some(Link::to(Kind::Project, &self.project)),
-            _ => None,
-        }
-    }
-}
-
 /// The ranked list, every row in rank order, with what its head says about all of them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Candidates {
     pub rows: Vec<Candidate>,
     pub auto: usize,
@@ -193,7 +115,6 @@ pub struct Candidates {
     pub uncovered: Vec<String>,
     /// When the snapshot file was written (its mtime), None when the rows came from no file. Kept
     /// raw so a reader that keeps the parse words it at serve time (`as_of`).
-    #[serde(skip)]
     pub written: Option<std::time::SystemTime>,
 }
 
@@ -266,7 +187,7 @@ pub fn parse_candidates(jsonl: &str) -> Candidates {
             c.urgent_blocked += 1;
         }
         if row.active
-            && row.blocked.iter().any(|r| uncovered_reason(r))
+            && row.blocked.iter().any(|r| uncovered_reason(r.full()))
             && !c.uncovered.contains(&row.project)
         {
             c.uncovered.push(row.project.clone());

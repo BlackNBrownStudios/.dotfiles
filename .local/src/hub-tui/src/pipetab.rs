@@ -3,6 +3,7 @@
 //! Pipelines section draws it. Enter opens the selected row's detail under the table: why it is in
 //! its state, its purpose, crons, jobs and last runs, which `hub_core::pipelines::detail` builds.
 
+use hub_core::display::Shown;
 use hub_core::pipelines::{Detail, Pipeline, Pipelines};
 use hub_core::table::Row;
 use ratatui::style::Style;
@@ -165,8 +166,8 @@ fn row(r: &Pipeline, p: Palette, now: i64) -> Vec<Cell> {
     vec![
         cell(r.state.clone(), state_style(&r.state, p)),
         r.project.clone().into(),
-        r.pipeline.clone().into(),
-        dash(&r.trigger).into(),
+        r.pipeline.full().to_string().into(),
+        dash(&r.on).into(),
         dash(&r.nightly).into(),
         dash(&r.schedule).into(),
         r.next.map_or("-".into(), |t| clock(t, now)).into(),
@@ -184,12 +185,12 @@ pub fn detail(d: &Detail, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> 
     let r = &d.row;
     let mut out = vec![
         crate::fit::clip_line(
-            Line::styled(format!("> {} / {}", r.project, r.pipeline), p.head()),
+            Line::styled(format!("> {} / {}", r.project, r.pipeline.full()), p.head()),
             w,
         ),
         crate::fit::clip_line(
             Line::styled(
-                format!("  {} - {}", r.state, r.why),
+                format!("  {} - {}", r.state, r.why.full()),
                 state_style(&r.state, p),
             ),
             w,
@@ -199,20 +200,23 @@ pub fn detail(d: &Detail, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> 
     let mut part =
         |label: &str, text: &str| out.extend(labelled(label, text, LABEL, width, p.dim()));
     part("File", &r.file);
-    part("Purpose", d.purpose.as_deref().unwrap_or(""));
+    part("Purpose", d.purpose.as_ref().map_or("", Shown::full));
     for c in &d.crons {
-        part("Cron", c);
+        part("Cron", c.full());
     }
     if let Some(runner) = &r.runner {
         part(
             "Night",
-            &format!("{runner}: {}", d.night_title.as_deref().unwrap_or("")),
+            &format!(
+                "{runner}: {}",
+                d.night_title.as_ref().map_or("", Shown::full)
+            ),
         );
     }
-    part("Jobs", &d.jobs);
+    part("Jobs", d.jobs.full());
     for u in &d.runs {
         let took = u.took.map_or("-".into(), |s| dur_secs(s as f64));
-        let result = u.conclusion.as_deref().unwrap_or(&u.state);
+        let result = u.result.as_deref().unwrap_or(&u.state);
         part(
             "Run",
             &format!(
@@ -242,12 +246,12 @@ mod tests {
         // A private field (the Schedules row) leaves only a default to build from.
         let mut r = Pipeline::default();
         r.state = state.into();
-        r.why = format!("{name} is {state}");
+        r.why = Shown::note(&format!("{name} is {state}"));
         r.repo = format!("o/{project}");
         r.project = project.into();
-        r.pipeline = name.into();
+        r.pipeline = Shown::name(name);
         r.file = format!(".github/workflows/{}.yml", name.to_lowercase());
-        r.trigger = "dispatch, cron".into();
+        r.on = "dispatch, cron".into();
         r.nightly = "on".into();
         r.schedule = "02:00 daily".into();
         r.pass = pass;
@@ -260,7 +264,7 @@ mod tests {
     fn sample() -> Pipelines {
         Pipelines {
             at: 1_800_000_000,
-            summary: hub_core::display::Shown::sub("2 pipelines in 2 repos, 1 red"),
+            summary: Shown::sub("2 pipelines in 2 repos, 1 red"),
             red: 1,
             rows: vec![
                 pipe("red", "unity-core-playground", "Tests", Some(40)),
@@ -304,11 +308,11 @@ mod tests {
         let p = sample();
         let mut v = PipelinesView::default();
         v.reselect(&p, Some(row_id(&p.rows[1])));
-        assert_eq!(v.selected(&p).map(|r| r.pipeline.as_str()), Some("CI"));
+        assert_eq!(v.selected(&p).map(|r| r.pipeline.full()), Some("CI"));
         v.table.view.state = "red".into();
         assert_eq!(v.shown(&p).len(), 1);
         v.reselect(&p, Some(row_id(&p.rows[1])));
-        assert_eq!(v.selected(&p).map(|r| r.pipeline.as_str()), Some("Tests"));
+        assert_eq!(v.selected(&p).map(|r| r.pipeline.full()), Some("Tests"));
     }
 
     #[test]
@@ -316,9 +320,9 @@ mod tests {
         let p = sample();
         let d = Detail {
             row: p.rows[0].clone(),
-            purpose: Some("the one full run".into()),
-            crons: vec!["0 2 * * * (02:00 daily)".into()],
-            jobs: "EditMode, PlayMode".into(),
+            purpose: Some(Shown::note("the one full run")),
+            crons: vec![Shown::note("0 2 * * * (02:00 daily)")],
+            jobs: Shown::note("EditMode, PlayMode"),
             night_title: None,
             runs: vec![],
         };

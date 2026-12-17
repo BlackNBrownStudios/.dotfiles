@@ -631,7 +631,7 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
 }
 
 /// A version is due its stage's cadence after the last cut, and only with closed rows; a
-/// project never cut is never due, so its history is rebuilt before any cadence cut.
+/// project never cut is a backlog, so its history is backfilled by week before any cadence cut.
 #[test]
 fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     let s = sandbox("due");
@@ -639,8 +639,8 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     fs::create_dir_all(dir.join("versions")).unwrap();
     let ix = crate::epics::Index::default();
     let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
-    let never = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
-    assert_eq!((never.last_cut, never.due), (None, false));
+    let n = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
+    assert_eq!((n.last_cut, n.due, n.backlog), (None, true, true));
     use chrono::TimeZone;
     let cut = chrono::Local
         .from_local_datetime(&day("2026-11-01").and_hms_opt(12, 0, 0).unwrap())
@@ -1103,9 +1103,10 @@ fn a_gate_that_cannot_run_lets_the_move_through() {
     assert!(fs::read_to_string(&sheet).unwrap().contains("#beta"));
 }
 
-/// A project never cut has no due day even with a Target day: its history is rebuilt first.
+/// A project never cut has no due day even with a Target day: its history is backfilled first,
+/// so it reads as a backlog, never as a cut on the target.
 #[test]
-fn a_target_does_not_make_a_never_cut_project_due() {
+fn a_target_gives_a_never_cut_project_no_due_day() {
     let s = sandbox("due-never");
     let dir = s.root.join("demo");
     fs::create_dir_all(dir.join("versions")).unwrap();
@@ -1114,8 +1115,11 @@ fn a_target_does_not_make_a_never_cut_project_due() {
     let target = Some(((0, 2, 1), day("2026-11-04")));
     for cur in [Some((0, 2, 1)), None] {
         let r = release_due(&dir, 7, 4, &ix, cur, target, day("2026-11-09"));
-        assert_eq!((r.due_on, r.due, r.backlog), (None, false, false));
+        assert_eq!((r.due_on, r.due, r.backlog), (None, true, true));
     }
+    // NEGATIVE CONTROL: never cut with nothing closed has nothing to backfill
+    let empty = release_due(&dir, 7, 0, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
+    assert_eq!((empty.due, empty.backlog), (false, false));
     let _ = fs::remove_dir_all(&s.root);
 }
 
@@ -1245,4 +1249,46 @@ fn the_owner_count_goes_quiet_once_every_open_row_is_tagged() {
         .finding("demo")
         .unwrap()
         .starts_with("owners: 0 human, 2 agent, 1 of them"));
+}
+
+#[test]
+fn row_parts_reads_as_row_kind_row_type_area_and_row_title() {
+    let rows = [
+        "- [ ] feat(ui): menus open #high #size/m <!-- id:gm-1 filed:2026-12-01 -->",
+        "- [x] fix(store): #urgent the cart empties <!-- id:gm-2 done:2026-12-02 -->",
+        "- [ ] research(market): who buys this",
+        "- [ ] bug(store): a title",
+        "- [ ] feat(Store): bad area",
+        "- [ ] feat(ui): ",
+        "- [ ] a plain untyped row #low",
+        "- [ ] ",
+    ];
+    for row in rows {
+        let parts = RowParts::of(row);
+        assert_eq!(parts.kind, row_kind(row), "{row}");
+        assert_eq!(
+            parts.area,
+            row_type_area(row).map(|(_, a)| a).unwrap_or_default(),
+            "{row}"
+        );
+        assert_eq!(parts.title, row_title(row), "{row}");
+    }
+    let typed = RowParts::of(rows[0]);
+    assert_eq!(
+        (
+            typed.kind.as_str(),
+            typed.area.as_str(),
+            typed.title.as_str()
+        ),
+        ("feat", "ui", "menus open")
+    );
+    let plain = RowParts::of(rows[6]);
+    assert_eq!(
+        (
+            plain.kind.as_str(),
+            plain.area.as_str(),
+            plain.title.as_str()
+        ),
+        (UNTYPED, "", "a plain untyped row")
+    );
 }

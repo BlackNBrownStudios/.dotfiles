@@ -1,7 +1,7 @@
 {
   "id": "project-name-husk",
   "project": "dotfiles",
-  "pr": "Kblack0610/.dotfiles#759",
+  "pr": "kblack0610-lab/.dotfiles#759",
   "base": "c39753439342e6adc4fdfcf276d89ade1f758ad4",
   "merge": "cba7b01a79315efc483cef41a2f95f9ddcf3bdbb",
   "task": "fix(project-name): a reaped or husk worktree resolves to its repo by name",

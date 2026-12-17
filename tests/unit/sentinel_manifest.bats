@@ -253,6 +253,35 @@ listprobe() {
   printf 'probe: command\nexpect_cmd: >-\n  %s\n' "$1" >> "$M"
 }
 
+# -- --strict: a ledger read names no literal repo slug (ar-9839) -------------
+
+@test "--strict rejects a literal repo slug passed to a schedules-sync ledger read" {
+  # The dotfiles-pool-queue shape: the slug went stale when the repo moved, and the watch tripped as capacity.
+  local c
+  for c in "v=\$(schedules-sync work kblack0610-lab/.dotfiles | jq -r .) || exit 1" \
+    "bash -c 'r=kblack0610-lab/.dotfiles; runs=\$(schedules-sync runs \"\$r\" --since x) || exit 1'" \
+    "schedules-sync jobs \"\${r}\" --run 5; r=O/r" "schedules-sync sync-prs --wait forgejo:o/r" \
+    "schedules-sync runs git.example.test/o/r" \
+    "r=\$(jq -er .x f) || exit 1; r=o/r; schedules-sync work \"\$r\"" \
+    "schedules-sync work \"\${r:-o/r}\"" "for r in o/a o/b; do schedules-sync work \"\$r\"; done"; do
+    listprobe "$c"
+    run "$SM" validate "$M"
+    assert_success
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial 'to schedules-sync as a literal'
+  done
+}
+
+@test "--strict accepts a ledger read whose repo comes from the project map" {
+  listprobe "r=\$(jq -er .trackers.dotfiles.github \"\$HOME/.config/shared-hooks/project-map.json\") || exit 1; schedules-sync work \"\$r\" | jq -r ."
+  run "$SM" validate --strict "$M"
+  assert_success
+  listprobe "schedules-sync prs all --state open | jq length"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
 @test "--strict rejects a gh api list read without --paginate" {
   # The unity-runners-online shape: page 1 of 54 runners held only offline slots.
   listprobe "n=\$(gh api orgs/O/actions/runners -q '.runners | length'); [ \"\$n\" -ge 1 ]"
@@ -388,7 +417,7 @@ what: >-
   dotfiles-drift reports nothing: no repo behind origin/main, no mirror adrift.
 why: >-
   A merged file goes live only when the tree is on that commit AND stow has run.
-where: ~/.dotfiles and the ~/.dotfiles-private overlay, on this workstation
+where: ~/.dotfiles and the ~/.dotfiles-private overlay, on the machine that runs the check
 action: >-
   Run `dotfiles-drift` for the itemised report; it prints the remedy per finding.
 system: [deploy, tests]
@@ -777,6 +806,18 @@ kube_watch() {
   assert_success
 }
 
+@test "evidence_lines must be an integer from 1 to 1000, so the loop never cuts the evidence to a word" {
+  base; echo 'evidence_lines: 200' >> "$M"
+  run "$SM" validate "$M"
+  assert_success
+  for bad in 0 -3 1001 '"200"' 1.5 true lots; do
+    base; echo "evidence_lines: $bad" >> "$M"
+    run "$SM" validate "$M"
+    assert_failure
+    assert_output --partial 'evidence_lines must be an integer from 1 to 1000'
+  done
+}
+
 @test "labels skips a paused twin of a live manifest and an unreadable file, and keeps going" {
   local d="$BATS_TEST_TMPDIR/watches2"; mkdir -p "$d"
   printf 'name: a\nprobe: http\nbookkeeping: true\nsystem: ci\n' > "$d/a.yaml"
@@ -956,4 +997,31 @@ watch_cmd() {
   run "$SM" runs-here "$BATS_TEST_TMPDIR/none"
   assert_failure 3
   assert_output --partial 'unreadable'
+}
+
+# -- --strict: `where:` names no machine the check runs on (ar-7985) ----------------
+# 23 live watches said "this workstation" or "razer-laptop" while the lease ran them elsewhere, so the text
+# named a machine that did not hold the state it described.
+
+@test "--strict refuses a where that names a machine the check can run on, and plain validate does not" {
+  local text
+  for text in 'this workstation' 'on the Workstation' 'razer-laptop now' 'razer' 'cachyos-x8664-main' 'localhost (the box)' 'the 7900X'; do
+    legible; without where
+    printf 'where: %s\n' "$text" >> "$M"
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial "a machine the check can run on"
+    run "$SM" validate "$M"
+    assert_success
+  done
+}
+
+@test "--strict allows a where that names a machine as the thing watched or only contains a host word" {
+  local text
+  for text in 'mac-mini over ssh, launchctl' 'asus-laptop forgejo-restore-drill.timer' 'the machine that runs the check' 'the tools lease holder (lease: tools)' 'workstations-inc.example.invalid' 'razer-blade.example.invalid'; do
+    legible; without where
+    printf 'where: "%s"\n' "$text" >> "$M"
+    run "$SM" validate --strict "$M"
+    assert_success
+  done
 }

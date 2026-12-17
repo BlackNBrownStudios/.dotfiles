@@ -1,0 +1,15 @@
+[Unit]
+Description=Page what is new on hub Home's NEEDS YOU list (hub needs --page)
+
+[Service]
+Type=oneshot
+# A singleton: only the machine holding the fleet lease runs it, any other skips (fleet-lease).
+ExecCondition=%h/.local/bin/fleet-lease hub-needs-page
+# fleet-state.service starts it after each tick without waiting, so the read of the queue, board
+# and fresh state document never holds the tick past that unit's timeout (ar-646). One page, under
+# the bar and cap in channels.toml [pager.needs]; a missed page leaves the list on Home and in the journal.
+ExecStart=%h/.local/bin/hub needs --page
+# Its lines went to null under fleet-state.service; faults still reach the journal.
+StandardOutput=null
+StandardError=journal
+TimeoutStartSec=120

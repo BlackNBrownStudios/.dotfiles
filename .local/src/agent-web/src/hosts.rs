@@ -107,19 +107,39 @@ pub(crate) async fn same_origin(
     }
     let base = origin_of(&req).unwrap_or_else(|| base.to_string());
     let h = req.headers();
-    let ok = match h.get(header::ORIGIN).map(|v| v.to_str()) {
-        Some(o) => o.is_ok_and(|o| o == base),
+    let origin = h
+        .get(header::ORIGIN)
+        .map(|v| v.to_str().unwrap_or("(origin is not text)"));
+    let ok = match origin {
+        Some(o) => o == base,
         None => crate::auth::cookie(crate::cookie_header(h), crate::auth::SESSION_COOKIE).is_none(),
     };
     if ok {
-        next.run(req).await
-    } else {
-        eprintln!(
-            "agent-web: {} {} refused: origin {:?} is not {base:?}",
-            m,
-            req.uri().path(),
-            h.get(header::ORIGIN)
-        );
-        (StatusCode::FORBIDDEN, "cross-origin request refused").into_response()
+        return next.run(req).await;
     }
+    let seen = origin
+        .unwrap_or("none")
+        .chars()
+        .take(120)
+        .collect::<String>();
+    eprintln!(
+        "agent-web: {} {} refused: origin {seen:?} is not {base:?}",
+        m,
+        req.uri().path()
+    );
+    // The page learns where its writes are accepted from, so it can say so (`static/app.js`).
+    let mut res = (
+        StatusCode::FORBIDDEN,
+        format!("cross-origin request refused: this page's origin is {seen}, writes are accepted only from {base}"),
+    )
+        .into_response();
+    res.extensions_mut().insert(Refused { origin: seen });
+    res
+}
+
+/// Set on the answer `same_origin` refuses with, so `audit::layer` can record a write that came
+/// from a page with no session (a host the cookie is not sent to), which it would otherwise skip.
+#[derive(Clone)]
+pub(crate) struct Refused {
+    pub origin: String,
 }

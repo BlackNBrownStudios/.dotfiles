@@ -552,3 +552,66 @@ STUB
   assert_success
   ! grep -q gateway_cost_usd "$SANDBOX/sets.log" || fail "a tag with no requests wrote \$0"
 }
+
+@test "a transcript another fleet host wrote is read on that host; one asleep holds its session, one cut off by the timeout keeps what it read; one off the roster stays unread (P2 ar-5419)" {
+  # NEGATIVE CONTROL: before this a workstation session observed on the lease holder had no local copy
+  # of its transcript, so its line read transcript:false with no PRs (1,080 of about 3,960 rows in 48h).
+  remote_fixture
+  run "$SUBJECT" run
+  assert_success
+  grep -qx "w1 timeout 300 agentctl-session-outcomes transcript-reads 1" "$SANDBOX/host.calls"
+  assert_equal "$(head -n1 "$SANDBOX/w1.stdin" | jq -c 'keys')" '["sigs"]'
+  assert_equal "$(field r '[.transcript, ([.prs[].number] | join(","))] | join(" ")')" 'true 11'
+  assert_equal "$(field s .session_id) $(field v .session_id)" 'null null'
+  assert_equal "$(field u '[.transcript, ([.prs[].number] | join(","))] | join(" ")')" 'true 11'
+  assert_equal "$(field t '[.transcript, (.prs | length)] | join(" ")')" 'false 0'
+  assert_output --partial "w2 transcripts unread (rc 255): ssh: connect to host w2"
+  assert_output --partial "w3 transcripts unread (rc 124): , 1 read, 1 session(s) held for the next run"
+  assert_output --partial "1 transcript(s) on w9, a host the roster does not list, unread"
+  assert_output --partial "cloud sessions unread"
+  assert_equal "$(field a '[.transcript, ([.prs[].number] | join(","))] | join(" ")')" 'true 10'
+  # w2 wakes, and w3's held session is the first it reads: both are written on the next run.
+  touch "$SANDBOX/w2.awake"
+  run "$SUBJECT" run
+  assert_success
+  assert_equal "$(field s '[.transcript, ([.prs[].number] | join(","))] | join(" ")')" 'true 10'
+  assert_equal "$(field v '[.transcript, ([.prs[].number] | join(","))] | join(" ")')" 'true 10'
+  refute_output --partial "w2 transcripts unread"
+}
+
+@test "with the fleet roster unread, another host's sessions are held, never written transcript:false (P2 ar-5419)" {
+  remote_fixture
+  printf '#!/bin/sh\necho "fleet-hosts: inventory unreadable" >&2\nexit 1\n' > "$SANDBOX/bin/roster-stub"
+  run "$SUBJECT" run
+  assert_success
+  assert_output --partial "fleet roster unread (fleet-hosts: inventory unreadable "
+  assert_equal "$(field r .session_id) $(field t .session_id)" 'null null'
+  [ ! -e "$SANDBOX/host.calls" ] || ! grep -q transcript-reads "$SANDBOX/host.calls"
+}
+
+# remote_fixture: sessions r (w1), s (w2, asleep until $SANDBOX/w2.awake), u and v (w3, whose read prints one
+# line and times out), t (w9, off the roster). The host stub runs transcript-reads here, each /on-<host>/ path
+# read from $SANDBOX/<host>/; the roster stub lists w1 w2 w3.
+remote_fixture() {
+  mkdir -p "$SANDBOX/w1" "$SANDBOX/w2" "$SANDBOX/w3"
+  cp "$TR/b.jsonl" "$SANDBOX/w1/r.jsonl"; cp "$TR/a.jsonl" "$SANDBOX/w2/s.jsonl"
+  cp "$TR/b.jsonl" "$SANDBOX/w3/u.jsonl"; cp "$TR/a.jsonl" "$SANDBOX/w3/v.jsonl"
+  for s in r:w1 s:w2 u:w3 v:w3 t:w9; do
+    jq -cn --arg s "${s%:*}" --arg h "${s#*:}" --argjson u "$STOP" \
+      '{session_id: ("sess-" + $s), project: "proj", transcript: ("/on-" + $h + "/" + $s + ".jsonl"), host: $h,
+        title: ("title " + $s), updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}'
+  done >> "$SO_SESSIONS/proj/sessions.jsonl"
+  printf '#!/bin/sh\nprintf "w1\\nw2\\nw3\\n"\n' > "$SANDBOX/bin/roster-stub"
+  cat > "$SANDBOX/bin/host-stub" <<STUB
+#!/usr/bin/env bash
+echo "\$* \${FLEET_SSH_STDIN:-}" >> "$SANDBOX/host.calls"
+[ "\$1" = w1 ] || [ "\$1" = w3 ] || [ -e "$SANDBOX/\$1.awake" ] || { echo "ssh: connect to host \$1: No route to host" >&2; exit 255; }
+[ "\$4" != headless-rows ] || exit 0
+[ "\$2 \$4 \$5" = "timeout agentctl-session-outcomes transcript-reads" ] || exit 9
+tee "$SANDBOX/\$1.stdin" | sed "s|/on-\$1/|$SANDBOX/\$1/|" | "$SUBJECT" transcript-reads > "$SANDBOX/\$1.out"
+[ "\$1" != w3 ] || { head -n1 "$SANDBOX/w3.out"; exit 124; }
+cat "$SANDBOX/\$1.out"
+STUB
+  chmod +x "$SANDBOX/bin/host-stub" "$SANDBOX/bin/roster-stub"
+  export SO_WORKER_RUN=host-stub SO_WORKERS=roster-stub
+}

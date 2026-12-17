@@ -13,7 +13,7 @@ use hub_core::table::{self, Summary, View};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::cache::{failed, off, ReadCache};
+use crate::cache::{failed, off, Keep, ReadCache};
 use crate::Shared;
 
 /// Folds concurrent tabs, quick reloads and every keystroke in the search into one read.
@@ -96,9 +96,9 @@ fn render(r: &Read, q: &TableQuery) -> String {
 }
 
 impl Cache {
-    /// Its kept read survives a restart (`cache/kept.rs`).
-    pub fn keep_across_restarts(&self) {
-        self.table.keep_across_restarts();
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.table
     }
 
     /// The table's rows: the sessions are the sidebar's read (`live.rs`) and the queue items are
@@ -134,7 +134,7 @@ impl Cache {
                     rows,
                     state,
                     buckets: vocab.buckets().to_vec(),
-                    errors: feed.errors,
+                    errors: feed.errors.iter().map(|e| e.full().to_string()).collect(),
                     silent,
                 }
             })

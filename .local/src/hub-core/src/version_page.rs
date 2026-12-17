@@ -50,7 +50,8 @@ pub struct FeedProject {
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct FeedRow {
     pub id: Option<String>,
-    pub text: String,
+    #[serde(rename = "text")]
+    pub row_text: String,
     /// `open`, `doing`, `done` or `dropped`.
     pub state: String,
     pub priority: String,
@@ -115,7 +116,8 @@ pub fn run_keys(apps: &[&App], runs: &[Run], version: &str) -> Vec<RunKey> {
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct PrCell {
     /// `#12` for the project's repo, else `owner/repo#12`.
-    pub text: String,
+    #[serde(rename = "text")]
+    pub pr_ref: String,
     /// `open`, `merged`, `closed`, or empty for a PR the store does not hold.
     pub state: String,
     pub url: String,
@@ -158,9 +160,11 @@ pub struct AppRelease {
     pub state: String,
     pub level: Level,
     pub tag: String,
-    pub reached_text: String,
-    /// The owners of its red runs, joined; empty when none is red or none is owned.
-    pub fixing: String,
+    pub reached_text: Shown,
+    /// The owners of its red runs (agent session names), joined; empty when none is red or
+    /// none is owned.
+    #[serde(rename = "fixing")]
+    pub fixers: String,
     pub href: String,
     pub page: Option<release_page::Page>,
 }
@@ -174,16 +178,16 @@ pub struct Page {
     pub status: String,
     pub level: Level,
     /// The newest cut: `v0.5.3-dodginballs5 11-19 14:02`, or `no cut`.
-    pub cut_text: String,
-    pub opened_text: String,
-    pub due_text: String,
+    pub cut_text: Shown,
+    pub opened_text: Shown,
+    pub due_text: Shown,
     pub bar: Bar,
     /// Rows by state: doing, open, done, dropped.
     pub rows: Vec<Row>,
     /// Why no row is listed: none is aimed at it, or the rows did not read.
-    pub rows_note: String,
+    pub rows_note: Shown,
     pub apps: Vec<AppRelease>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     pub project_href: String,
 }
 
@@ -230,7 +234,7 @@ fn pr_cell(r: &str, home: &str, prs: &[Pr]) -> Option<PrCell> {
         .iter()
         .find(|p| p.number == n && repo_key(&p.repo) == repo);
     Some(PrCell {
-        text: if repo == home || repo.is_empty() {
+        pr_ref: if repo == home || repo.is_empty() {
             format!("#{n}")
         } else {
             format!("{repo}#{n}")
@@ -249,7 +253,7 @@ fn row(r: &FeedRow, project: &str, items: &[Item], home: &str, prs: &[Pr]) -> Ro
     refs.extend(item.into_iter().flat_map(Item::pr_refs));
     let mut cells: Vec<PrCell> = vec![];
     for c in refs.into_iter().filter_map(|x| pr_cell(x, home, prs)) {
-        if !cells.iter().any(|x| x.text == c.text) {
+        if !cells.iter().any(|x| x.pr_ref == c.pr_ref) {
             cells.push(c);
         }
     }
@@ -265,7 +269,7 @@ fn row(r: &FeedRow, project: &str, items: &[Item], home: &str, prs: &[Pr]) -> Ro
             Link::to(Kind::Row, id.clone()).href()
         },
         id,
-        title: Shown::title(&r.text),
+        title: Shown::title(&r.row_text),
         priority: r.priority.clone(),
         level: match r.state.as_str() {
             "done" | "doing" => Level::Ok,
@@ -277,6 +281,18 @@ fn row(r: &FeedRow, project: &str, items: &[Item], home: &str, prs: &[Pr]) -> Ro
         assignee_href: item.map_or_else(String::new, |i| Link::to(Kind::Queue, &i.slug).href()),
         prs: cells,
     }
+}
+
+/// Each app's release of `version`, its page drawn when it has one.
+fn app_releases(
+    apps: &[&App],
+    runs: &[Run],
+    records: &HashMap<RunKey, Record>,
+    version: &str,
+) -> Vec<AppRelease> {
+    apps.iter()
+        .map(|a| app_release(a, runs, records, version))
+        .collect()
 }
 
 fn app_release(
@@ -312,7 +328,7 @@ fn app_release(
         level,
         tag: p.tag.clone(),
         reached_text: shown.map(|s| s.reached_text.clone()).unwrap_or_default(),
-        fixing: fixing.join(", "),
+        fixers: fixing.join(", "),
         href: release_page::link(&a.project, &p.version).href(),
         page: Some(p),
     }
@@ -381,7 +397,7 @@ pub fn verdict(mark: Option<&str>, cuts: &[&Shipment], lined: bool, overdue: boo
 pub fn cut_text(cuts: &[&Shipment]) -> String {
     cuts.iter().max_by_key(|s| s.at).map_or_else(
         || "no cut".into(),
-        |s| format!("{} {}", s.tag, s.at_text).trim().to_string(),
+        |s| format!("{} {}", s.tag, s.at_text.full()).trim().to_string(),
     )
 }
 
@@ -423,14 +439,12 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
         .collect();
     rows.sort_by_key(|r| state_rank(&r.state));
     let cuts: Vec<_> = i.apps.iter().flat_map(|a| cuts_of(a, &want).1).collect();
-    if cuts.is_empty() && rows.is_empty() && i.mark.is_none() {
+    let apps = app_releases(i.apps, i.runs, i.records, &want);
+    // A failed cut made no tag, but its app draws a page for it.
+    let drawn = apps.iter().any(|a| a.page.is_some());
+    if cuts.is_empty() && rows.is_empty() && i.mark.is_none() && !drawn {
         return None;
     }
-    let apps: Vec<AppRelease> = i
-        .apps
-        .iter()
-        .map(|a| app_release(a, i.runs, i.records, &want))
-        .collect();
     let mut bar = Bar::default();
     for r in &rows {
         match r.state.as_str() {
@@ -459,28 +473,24 @@ pub fn build(project: &str, version: &str, today: &str, i: Inputs) -> Option<Pag
         version: want,
         status: v.status.into(),
         level,
-        cut_text: cut_text(&cuts),
-        opened_text: if opened.is_empty() {
-            "not opened".into()
+        cut_text: Shown::sub(&cut_text(&cuts)),
+        opened_text: Shown::sub(if opened.is_empty() {
+            "not opened"
         } else {
-            opened
-        },
-        due_text: if due.is_empty() {
-            "no due day".into()
-        } else {
-            due
-        },
+            &opened
+        }),
+        due_text: Shown::sub(if due.is_empty() { "no due day" } else { &due }),
         bar,
-        rows_note: if !rows.is_empty() {
-            String::new()
+        rows_note: Shown::note_kept(if !rows.is_empty() {
+            ""
         } else if errors.is_empty() {
-            "no row names this version (#version/)".into()
+            "no row names this version (#version/)"
         } else {
-            "the rows did not read".into()
-        },
+            "the rows did not read"
+        }),
         rows,
         apps,
-        errors,
+        errors: crate::display::Shown::notes(errors),
         project_href: Link::to(Kind::Project, project).href(),
     })
 }
@@ -521,24 +531,27 @@ pub fn read(
             prs: &prs,
         },
     )?;
-    page.errors.extend(pr_errors);
+    page.errors.extend(crate::display::Shown::notes(pr_errors));
     Some(page)
 }
 
 /// The page as text, for the hub TUI: the header and bar, the rows, then each app's cut.
 pub fn lines(p: &Page) -> Vec<String> {
+    let (cut, opened, due, b) = (
+        p.cut_text.full(),
+        p.opened_text.full(),
+        p.due_text.full(),
+        &p.bar,
+    );
     let mut out = vec![
+        format!("Version {} {}: {}, {cut}", p.project, p.version, p.status),
         format!(
-            "Version {} {}: {}, {}",
-            p.project, p.version, p.status, p.cut_text
-        ),
-        format!(
-            "  opened {}  due {}  rows: {} done, {} doing, {} open, {} dropped",
-            p.opened_text, p.due_text, p.bar.done, p.bar.doing, p.bar.open, p.bar.dropped
+            "  opened {opened}  due {due}  rows: {} done, {} doing, {} open, {} dropped",
+            b.done, b.doing, b.open, b.dropped
         ),
     ];
     if !p.rows_note.is_empty() {
-        out.push(format!("  {}", p.rows_note));
+        out.push(format!("  {}", p.rows_note.full()));
     }
     for r in &p.rows {
         let who = if r.assignee.is_empty() {
@@ -549,7 +562,7 @@ pub fn lines(p: &Page) -> Vec<String> {
         let prs: Vec<String> = r
             .prs
             .iter()
-            .map(|c| format!("{} {}", c.text, c.state).trim().to_string())
+            .map(|c| format!("{} {}", c.pr_ref, c.state).trim().to_string())
             .collect();
         out.push(format!(
             "    {}  {}  {}  {}  {}",
@@ -565,14 +578,14 @@ pub fn lines(p: &Page) -> Vec<String> {
         ));
     }
     for a in &p.apps {
-        let fixing = if a.fixing.is_empty() {
+        let fixing = if a.fixers.is_empty() {
             String::new()
         } else {
-            format!(", fixing: {}", a.fixing)
+            format!(", fixing: {}", a.fixers)
         };
         out.push(format!("  {} {} {}{fixing}", a.app, a.tag, a.state));
         if !a.reached_text.is_empty() {
-            out.push(format!("    reached {}", a.reached_text));
+            out.push(format!("    reached {}", a.reached_text.full()));
         }
     }
     for e in &p.errors {
@@ -591,11 +604,11 @@ mod tests {
             tag: tag.into(),
             version: version.into(),
             at: Some(at),
-            at_text: format!("t{at}"),
+            at_text: Shown::note(&format!("t{at}")),
             reached: if reached {
                 vec![Reached {
                     id: "steam".into(),
-                    how: "deploy".into(),
+                    kind: "deploy".into(),
                     at: None,
                     ..Default::default()
                 }]
@@ -650,7 +663,7 @@ mod tests {
     fn item(slug: &str, row: &str, state: State, session: Option<&str>, pr: Option<&str>) -> Item {
         Item {
             slug: slug.into(),
-            row: Some(row.into()),
+            row_id: Some(row.into()),
             state,
             session: session.map(String::from),
             pr: pr.map(String::from),
@@ -689,14 +702,14 @@ mod tests {
             release_from: String::new(),
             ..app("ucp", "o/ucp", vec![])
         };
-        let at = |apps: &[&App], mark| {
+        let at = |apps: &[&App], runs: &[Run], mark| {
             build(
                 "ucp",
                 "0.0.1",
                 "2026-11-20",
                 Inputs {
                     apps,
-                    runs: &[],
+                    runs,
                     records: &HashMap::new(),
                     feed: Ok(Feed::default()),
                     items: &[],
@@ -706,10 +719,16 @@ mod tests {
                 },
             )
         };
-        let p = at(&[&unlined], Some("legacy")).expect("a marked version has a page");
+        let p = at(&[&unlined], &[], Some("legacy")).expect("a marked version has a page");
         assert_eq!((p.status.as_str(), p.level), ("legacy", Level::Neutral));
+        let failed = Run {
+            workflow: "Cut v0.0.1 at 5ea684e1".into(),
+            ..red_run("ucp", "v0.0.1", "")
+        };
+        let p = at(&[&unlined], &[failed], None).expect("a failed cut has a page");
+        assert_eq!(p.apps[0].page.as_ref().unwrap().cuts[0].state, "red");
         // NEGATIVE CONTROL: unmarked, uncut and unaimed, nothing names it.
-        assert!(at(&[&unlined], None).is_none());
+        assert!(at(&[&unlined], &[], None).is_none());
     }
 
     #[test]
@@ -840,7 +859,7 @@ mod tests {
             ("agent-28", "running")
         );
         assert_eq!(fix.assignee_href, "#flow/ar-10");
-        assert_eq!(fix.prs[0].text, "#14");
+        assert_eq!(fix.prs[0].pr_ref, "#14");
         assert_eq!(fix.prs[0].state, "", "a PR the store lacks has no state");
         let wip = &p.rows[0];
         assert_eq!(wip.assignee, "", "xucp-3 and other:ucp-3 are not ucp:ucp-3");
@@ -849,7 +868,7 @@ mod tests {
         assert_eq!(shipped.prs[0].url, "https://github.com/o/ucp/pull/12");
         assert_eq!(shipped.href, "#projects/all?q=id:=ucp-1");
         assert_eq!(
-            (p.opened_text.as_str(), p.due_text.as_str()),
+            (p.opened_text.text(), p.due_text.text()),
             ("2026-11-18", "2026-11-19")
         );
     }
@@ -872,9 +891,9 @@ mod tests {
         assert_eq!((p.status.as_str(), p.level), ("cut", Level::Bad));
         assert_eq!(p.cut_text, "v0.5.3-dodginballs5 t20");
         let d = &p.apps[1];
-        assert_eq!((d.state.as_str(), d.fixing.as_str()), ("red", "agent-31"));
+        assert_eq!((d.state.as_str(), d.fixers.as_str()), ("red", "agent-31"));
         assert_eq!(d.href, "#releases/apps/dodginballs%2F0.5.3");
-        assert_eq!(p.apps[0].fixing, "", "a cut with no red run has no fixer");
+        assert_eq!(p.apps[0].fixers, "", "a cut with no red run has no fixer");
 
         let none = app("ucp", "o/ucp", vec![ship("v0.5.2", "0.5.2", 5, true)]);
         let p = page(&[&none], &[], Ok(feed()), &[], &[]).unwrap();

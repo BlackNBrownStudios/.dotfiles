@@ -20,7 +20,7 @@ jq -cs --slurpfile e "%s/errors.json" "{needs: ., errors: \$e[0]}" "%s/needs.jso
   : > "$SANDBOX/needs.jsonl"; echo '[]' > "$SANDBOX/errors.json"
 }
 
-asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$SUBJECT"; }
+asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$SUBJECT_SRC"; }
 
 @test "asks keep hub Home's ranked order and list the ones holding a live session first" {
   stub_needs

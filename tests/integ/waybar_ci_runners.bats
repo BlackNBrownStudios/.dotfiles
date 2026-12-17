@@ -5,7 +5,7 @@
 # runner or machine down is the health chip's; the hover is each CI node's cells on the title line, the board's head line with the units taken, jobs by kind, then one row per machine (no CI POOL block) with
 # the CPU and memory its pods take and 4 cells of the fuller share (a part cell as an eighth block) and the next waiting job that fits it (red past the load chip's HOT_RATIO), under it one line per
 # run there in words, the 1h and 5h pass rates in the head, the idle Forgejo pods, the RUNS WAITING table, the Unity pool and GitHub's own runners under the parts line, the pods waiting for room on a line, down and
-# long runs; and a failed hub read shows `CI: prom down`, never the last numbers.
+# long runs; a failed hub read shows `CI: prom down` and a failed GitHub read the glance's unread words, never the last numbers or r:0 q:0.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -191,6 +191,14 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   [[ "$(tip | sed -n 3p)" == *", <span color='#ef5734'>runner exporter missed its last scrape: runner rows may be missing</span>" ]]
 }
 
+@test "a failed GitHub read (the glance's unread) shows its words in amber and warns, never r:0 q:0" {
+  glance '{"busy": 0, "queued": 0, "unread": {"role": "note", "text": "GitHub rate-limited until 16:35"}, "feed": {"role": "note", "text": "GitHub rate limit spent: runner jobs and history unread until it resets"}}'
+  run "$MODULE"
+  assert_equal "$(bar)" "<span color='#7f7f7f'>CI: </span><span color='#ffcc2f'>GitHub rate-limited until 16:35</span>"
+  assert_equal "$(jq -r .class <<< "$output")" warning
+  [[ "$(tip | sed -n 3p)" == *"GitHub rate limit spent: runner jobs"* ]]
+}
+
 @test "jobs by kind: running, waiting, oldest, done, usual and pass, no FREE and no WEIGHT; none read is a dash" {
   run "$MODULE"
   run plain
@@ -288,7 +296,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   run "$MODULE"
   assert_equal "$(plain | sed -n 2p)" "41 jobs running, 32 runs (590 jobs) waiting (oldest 1h19m), drains in ~1h50m at 330 jobs/h (github-hosted last), CPU used 91/144 cores (63%), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
   # Negative control: no pace read is a dash and its reason, never an ETA.
-  glance '{"runs": {"running": 9, "waiting": 32}, "drain": {"secs": null, "per_hour": 0, "why": "1h rate unread for unity"}}'
+  glance '{"runs": {"running": 9, "waiting": 32}, "drain": {"secs": null, "per_hour": 0, "why": {"role": "note", "text": "1h rate unread for unity"}}}'
   run "$MODULE"
   assert_equal "$(plain | sed -n 2p)" "2 jobs running, 32 runs (2 jobs) waiting (oldest 15m), drain - (1h rate unread for unity), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
 }
@@ -323,7 +331,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 }
 
 @test "the Unity pool is hub-core's one line, escaped, never a maxRunners sum of its own, and none with no pool" {
-  glance '{"unity": {"running": 3, "ceiling": 14, "sets": [{"name": "test", "running": 2, "max": 12}], "line": "Unity 3 running of 14: test 2/10 trees (maxRunners 12) <&>"}}'
+  glance '{"unity": {"running": 3, "ceiling": 14, "sets": [{"name": "test", "running": 2, "max": 12}], "line": {"role": "note", "text": "Unity 3 running of 14: test 2/10 trees (maxRunners 12) <&>"}}}'
   run "$MODULE"
   run plain
   assert_line "Unity 3 running of 14: test 2/10 trees (maxRunners 12) &lt;&amp;&gt;"

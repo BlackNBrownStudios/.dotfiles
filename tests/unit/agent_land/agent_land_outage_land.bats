@@ -93,7 +93,7 @@ refused() {
   run grep -c 'pr merge 42 --squash --admin --match-head-commit 0123456789abcdef' "$LOG"
   assert_output 1
   # no checks wait, and no catch-up push before the run
-  run grep -c 'pr checks 42 --watch\|^git push' "$LOG"
+  run grep -c 'pr checks 42$\|^git push' "$LOG"
   assert_output 0
   # the ruleset was read, and shape-grow ran here though a workflow names it: CI will not run it
   run grep -c '^gh api repos/o/r/rulesets/7 --jq .current_user_can_bypass$' "$LOG"
@@ -120,7 +120,22 @@ refused() {
   assert_line 'state: queued'
   assert_line 'project: dotfiles'
   assert_line --regexp '^tags: .*at:[0-9-]+T[0-9:]+'
-  assert_output --partial 'ci(main): run tests.yml on main for o/r#42'
+  assert_output --partial 'check(ci): run tests.yml on main for o/r#42'
+  # ar-8942: a green run closed with no PR is no miss; under a ci title (exit pr) it was stamped no-pr.
+  # A real add types the item from its title (notes row parse); the sandbox's notes stub parses no row, so set it.
+  export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  kind=$(grep -m1 -oE '^[a-z]+\([^)]*\): run tests\.yml' <<<"$output"); kind=${kind%%(*}
+  [ "$kind" = check ]
+  agent-queue set outage-ci-42-r "type=$kind" >/dev/null
+  agent-queue move outage-ci-42-r done --status ok >/dev/null
+  run agent-queue show outage-ci-42-r
+  assert_line 'outcome: unrated'
+  # NEGATIVE CONTROL of the mapping (the kind assert above catches a reverted title): the old ci kind closed clean is no-pr
+  agent-queue add --project dotfiles --slug outage-old 'ci(main): run tests.yml on main for o/r#42' >/dev/null
+  agent-queue set outage-old type=ci >/dev/null
+  agent-queue move outage-old done --status ok >/dev/null
+  run agent-queue show outage-old
+  assert_line 'outcome: no-pr'
 }
 
 @test "--outage with no GitHub incident on Actions or Webhooks, or no status page read: refused before any worker" {

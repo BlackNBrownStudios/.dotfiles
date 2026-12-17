@@ -1,65 +1,6 @@
 use super::*;
 
 #[test]
-fn weigh_reads_project_state_and_weight_from_a_git_grep_line() {
-    let w = |l: &str| weigh(l).map(|w| (w.project, w.id, w.state, w.weight));
-    let at = "abc123:personal/projects/current/agent-runtime/agent/README.md:";
-    // A project dir named `agent`, and `/agent/` in the row text, leave the path split alone.
-    assert_eq!(
-            w("abc123:lab/projects/current/agent/agent/README.md:- [ ] fix: see x/agent/y <!-- id:ag-1 -->"),
-            Some(("agent".into(), "ag-1".into(), "open", 1))
-        );
-    assert_eq!(
-        w(&format!("{at}- [ ] fix(x): y #pts/5 <!-- id:ar-1 -->")),
-        Some(("agent-runtime".into(), "ar-1".into(), "open", 5))
-    );
-    assert_eq!(
-        w(&format!("{at}- [/] fix(x): y #size/s <!-- id:ar-2 -->")).map(|t| t.2),
-        Some("open")
-    );
-    assert_eq!(
-        w(&format!(
-            "{at}- [x] fix(x): y #pts/3 <!-- id:ar-3 pr:12 -->"
-        ))
-        .map(|t| (t.2, t.3)),
-        Some(("done", 3))
-    );
-    // Closed undelivered is dropped, never done: a cleanup is not burn.
-    for m in ["dropped: 2026-11-24", "dup:ar-1"] {
-        assert_eq!(
-            w(&format!("{at}- [x] fix(x): y <!-- id:ar-4 {m} -->")).map(|t| (t.2, t.3)),
-            Some(("dropped", 1))
-        );
-    }
-    // No rev prefix (a working-tree grep) reads the same project.
-    assert_eq!(
-        w("bnb/projects/current/dodginballs/agent/README.md:- [ ] a <!-- id:db-9 -->").map(|t| t.0),
-        Some("dodginballs".into())
-    );
-    // Not a task, no id, or not an agent sheet: nothing.
-    assert_eq!(w(&format!("{at}## Tasks")), None);
-    assert_eq!(w(&format!("{at}- [ ] no id")), None);
-    assert_eq!(
-        w("p/projects/current/x/README.md:- [ ] a <!-- id:xy-1 -->"),
-        None
-    );
-    // A version note's rows have no checkbox and are closed: done, or dropped by marker.
-    let v = "abc:personal/projects/current/agent-runtime/agent/versions/v0.2.0.md:";
-    assert_eq!(
-        w(&format!("{v}- fix(x): y #pts/8 <!-- id:ar-5 -->")).map(|t| (t.2, t.3)),
-        Some(("done", 8))
-    );
-    assert_eq!(
-        w(&format!(
-            "{v}- fix(x): y <!-- id:ar-6 dropped: 2026-11-20 -->"
-        ))
-        .map(|t| t.2),
-        Some("dropped")
-    );
-    assert_eq!(w(&format!("{v}## Done")), None);
-}
-
-#[test]
 fn render_strips_the_checkbox_but_keeps_every_word() {
     assert_eq!(
         render("- [ ] agentctl roles (0d) <!-- since:2026-08-05 -->"),
@@ -463,9 +404,9 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
         );
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
-    assert_eq!((proj.epic_open, proj.epic_backlog), (2, 1));
+    assert_eq!((proj.wire.epic_open, proj.wire.epic_backlog), (2, 1));
     let two = [proj, feed_for_dir("bnb", "demo", &dir, today).0];
-    let t = Totals::of(&rows, &two);
+    let t = totals_of(&rows, &two);
     assert_eq!(
         (t.epic_open, t.epic_backlog),
         (4, 2),
@@ -512,7 +453,7 @@ fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
         rows.iter().any(|r| r.parked),
         "the fixture has a parked row"
     );
-    let t = Totals::of(&rows, &[proj]);
+    let t = totals_of(&rows, &[proj]);
     assert_eq!(
         (t.human, t.agent),
         (2, 2),
@@ -561,7 +502,7 @@ fn the_feed_carries_the_sheet_stage() {
     );
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, _) = feed_for_dir("personal", "sketch", &dir, today);
-    assert_eq!(proj.stage.as_deref(), Some("draft"));
+    assert_eq!(proj.wire.stage.as_deref(), Some("draft"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -570,19 +511,22 @@ fn the_feed_carries_the_sheet_stage() {
 fn the_feed_reads_both_lanes_into_one_count() {
     let (dir, proj, rows) = demo_feed("feed-count");
     assert_eq!(
-        (proj.open, proj.agent_open),
+        (proj.wire.open, proj.wire.agent_open),
         (2, 1),
         "the later row and the closed row are not on the board"
     );
-    assert_eq!(proj.version.as_deref(), Some("v0.3.0"));
-    assert_eq!(proj.stage, None, "no stage tag on the sheet");
+    assert_eq!(proj.wire.version.as_deref(), Some("v0.3.0"));
+    assert_eq!(proj.wire.stage, None, "no stage tag on the sheet");
     let mut with_focus = rows.clone();
     with_focus.push(FeedRow {
         lane: "focus",
         ..rows[0].clone()
     });
     assert_eq!(
-        Totals::of(&with_focus, std::slice::from_ref(&proj)).without_profiles(),
+        Totals {
+            profiles: vec![],
+            ..totals_of(&with_focus, std::slice::from_ref(&proj))
+        },
         Totals {
             open: 3,
             doing: 1,
@@ -660,7 +604,7 @@ fn the_feed_parses_each_row_into_one_row_shape() {
 }
 
 // The serialized names of a feed row: the contract the UIs read.
-const FEED_KEYS: [&str; 33] = [
+const FEED_KEYS: [&str; 34] = [
     "profile",
     "project",
     "lane",
@@ -689,6 +633,7 @@ const FEED_KEYS: [&str; 33] = [
     "unbriefed",
     "section",
     "rank",
+    "fault",
     "due",
     "parent",
     "weight",
@@ -731,6 +676,41 @@ fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
     // `#planet` and `#askew` are other words, not the tags.
     let r = row("- [ ] fix(x): c #planet #askew/1 #gone <!-- id:dm-3 -->");
     assert_eq!((r.mode, r.go, r.ask), (None, false, false));
+}
+
+// `fault` is the rank's own fault bit, so a reader (fleet-dispatch's why) labels a fault of any
+// type the same as the rank orders it (hc-2066): a `fix(...)` row and a fault `#why/` reason
+// are faults, a plain or a non-fault reason is not.
+#[test]
+fn a_row_carries_the_rank_fault_bit() {
+    let sheet = std::path::Path::new("agent/README.md");
+    let fault = |line: &str| {
+        let o = Origin {
+            profile: "p",
+            project: Some("demo"),
+            lane: "agent",
+            version: Some("v0.3.0"),
+            sheet,
+            sheet_row: true,
+            aim: None,
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let r = feed_row(&o, (1, line), Vec::new(), today);
+        assert_eq!(serde_json::to_value(&r).unwrap()["fault"], r.fault);
+        r.fault
+    };
+    assert!(fault("- [ ] fix(x): a #high <!-- id:dm-1 -->"));
+    assert!(fault(
+        "- [ ] feat(x): b #high #why/access-hole <!-- id:dm-2 -->"
+    ));
+    assert!(fault(
+        "- [ ] chore(x): c #high #why/blocks-work <!-- id:dm-3 -->"
+    ));
+    // Negative controls: a feat with no reason and one with a non-fault reason.
+    assert!(!fault("- [ ] feat(x): d #high <!-- id:dm-4 -->"));
+    assert!(!fault(
+        "- [ ] feat(x): e #high #why/requested <!-- id:dm-5 -->"
+    ));
 }
 
 // `unbriefed` is doctor's `no brief` test on one row (`needs_brief`), read by
@@ -1100,7 +1080,7 @@ fn a_project_with_no_sheet_is_still_in_the_feed_with_no_rows() {
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("personal", "bare", &dir, today);
     assert!(rows.is_empty());
-    assert_eq!((proj.version, proj.open), (None, 0));
+    assert_eq!((proj.wire.version, proj.wire.open), (None, 0));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

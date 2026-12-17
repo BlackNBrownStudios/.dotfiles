@@ -6,16 +6,17 @@
 # file exists; otherwise it exits $MQTT_SUB_RC: 27 by default, as the real one does when -W passes with
 # no message, or 1 to play a broker it cannot reach. A line is "<topic> <payload>", or a bare payload on
 # agents/h1/summary/bar. Only messages on a -t filter (+ one level) print, with their topic first under
-# -v, as the real one does. -C <n> stops after n messages.
+# -v, as the real one does. -C <n> stops after n messages. -F <fmt> prints each message through fmt,
+# its %t the topic and %p the payload (retained.sh's '{"topic":"%t","doc":%p}').
 set -uo pipefail
 
 fix="${MQTT_SUB_FIXTURE:-}"
 [ -n "$fix" ] || exit "${MQTT_SUB_RC:-27}"
 printf '%s\n' "$*" >> "$fix.args"
 [ -f "$fix" ] || exit "${MQTT_SUB_RC:-27}"
-count=0 prev="" verbose=0 subs=()
+count=0 prev="" verbose=0 fmt="" subs=()
 for a in "$@"; do
-  case "$prev" in -C) count="$a" ;; -t) subs+=("$a") ;; esac
+  case "$prev" in -C) count="$a" ;; -t) subs+=("$a") ;; -F) fmt="$a" ;; esac
   [ "$a" = -v ] && verbose=1
   prev="$a"
 done
@@ -33,7 +34,8 @@ while IFS= read -r line || [ -n "$line" ]; do
   topic=agents/h1/summary/bar msg="$line"
   [[ "$line" == agents/* ]] && topic="${line%% *}" msg="${line#* }"
   on "$topic" || continue
-  if ((verbose)); then printf '%s %s\n' "$topic" "$msg"; else printf '%s\n' "$msg"; fi
+  if [ -n "$fmt" ]; then out="${fmt//\%t/"$topic"}"; printf '%s\n' "${out//\%p/"$msg"}"
+  elif ((verbose)); then printf '%s %s\n' "$topic" "$msg"; else printf '%s\n' "$msg"; fi
   n=$((n + 1))
   ((count > 0 && n >= count)) && break
 done < "$fix"

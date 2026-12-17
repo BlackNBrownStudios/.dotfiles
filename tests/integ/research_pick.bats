@@ -9,10 +9,10 @@ setup() {
   sandbox_init basic
   PICK="$REPO_ROOT/.local/bin/research-pick"
   export RESEARCH_DIR="$SANDBOX/research" RESEARCH_FACETS="$SANDBOX/facets.json" RESEARCH_MAP="$SANDBOX/map.json"
-  # The board: add appends the row (exit 3 on an open twin, like notes), list prints them as ptask list does.
+  # The board: add appends the row (exit 3 when its cause's row is open, like notes), retire logs its arguments.
   stub notes 'b="$NOTES_FIXTURE/board.$2"; touch "$b"; case "$4" in
-    list) while IFS= read -r r; do printf "p\t1\t%s\t%s\n" "$r" "$r"; done < "$b" ;;
-    add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; grep -qxF "$5" "$b" && exit 3; printf "%s\n" "$5" >> "$b" ;;
+    add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; grep -qxF "${@: -1}" "$b" && exit 3; printf "%s\n" "${@: -1}" >> "$b" ;;
+    retire) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;;
   esac; exit 0'
   # The queue: list prints queue.jsonl (exit 1 when it holds "unreadable"), add logs its arguments and the runner name notes would credit as its writer.
   stub agent-queue 'case "$1" in
@@ -169,76 +169,61 @@ repo() {
   assert_not_called 'facet for hot'
 }
 
-@test "no second roster row while one is open" {
+@test "the roster row stays while its project is uncovered, and retires once the roster covers it, filing the next (P6)" {
   "$PICK" run
+  assert_called "--origin research-pick --cause roster:other"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$PICK" run
+  assert_success
+  assert_output --partial 'coverage: other uncovered, a roster row is already open'
+  assert_called 'ptask agent-runtime --agent retire --origin research-pick --within roster: --keep roster:other'
   jq '.exclude += ["other"]' "$RESEARCH_FACETS" > "$SANDBOX/f" && mv "$SANDBOX/f" "$RESEARCH_FACETS"
   jq --arg s "$SANDBOX" '.paths[$s + "/new"] = "new"' "$RESEARCH_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$RESEARCH_MAP"
   mkdir -p "$SANDBOX/new"
   : > "$NOTES_FIXTURE/calls.log"
   run "$PICK" run
   assert_success
-  assert_output --partial 'coverage: new uncovered, a roster row is already open'
-  assert_not_called 'research(roster)'
+  assert_called 'ptask agent-runtime --agent retire --origin research-pick --within roster: --keep roster:new'
+  assert_output --partial 'coverage: filed a roster row for new'
+  assert_not_called 'facet for other'
 }
 
-@test "an open roster row is seen as the board lists it: scope rewritten to the area, text reworded (ar-4422)" {
-  stub notes 'case "$4" in
-    list) printf "p\t1\tr\t- [ ] research(notes): add a x facet to research-facets.json or list it under exclude #research\n" ;;
-    add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;;
-  esac; exit 0'
+@test "a project name past the cause alphabet still names one cause, with no --" {
+  jq --arg s "$SANDBOX" '.paths[$s + "/other"] = "my proj--x"' "$RESEARCH_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$RESEARCH_MAP"
   run "$PICK" run
   assert_success
-  assert_output --partial 'coverage: other uncovered, a roster row is already open'
-  assert_not_called 'ptask agent-runtime --agent add'
-}
-
-@test "an open row that only mentions the roster file is not a roster row (ar-4422)" {
-  stub notes 'case "$4" in
-    list) printf "p\t1\tr\t- [ ] research(notes): document the research-facets.json schema #research\n" ;;
-    add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;;
-  esac; exit 0'
-  run "$PICK" run
-  assert_success
-  assert_output --partial 'coverage: filed a roster row for other'
-}
-
-@test "an open roster row on a long board is seen with SIGPIPE ignored, as under systemd" {
-  # The row comes first and 5000 more follow (about 130 KB, past the 64 KB pipe buffer), so a
-  # reader that stops at the first hit leaves the writer an EPIPE; before, pipefail read that
-  # as "none open" and the log said "picked".
-  stub notes 'case "$4" in
-    list) printf "p\t1\tr\t- [ ] research(notes): add a personal-sites facet to research-facets.json or list it under exclude #research\n"; for i in $(seq 5000); do printf "p\t%s\tr\tfiller row %s\n" "$i" "$i"; done ;;
-    add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 3 ;;
-  esac; exit 0'
-  run bash -c 'trap "" PIPE; exec "$0" run' "$PICK"
-  assert_success
-  assert_output --partial 'coverage: other uncovered, a roster row is already open'
-  refute_output --partial 'filed a roster row'
-  assert_not_called 'research(roster)'
+  assert_called '--cause roster:my_proj-_x'
 }
 
 @test "an open twin (notes exit 3) is said as already open, not as filed" {
-  stub notes 'case "$4" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 3 ;; esac; exit 0'
+  stub notes 'case "$4" in add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 3 ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: other uncovered, a roster row is already open'
   refute_output --partial 'filed a roster row'
 }
 
-@test "an unreadable board files nothing and says so" {
-  stub notes 'case "$4" in list) exit 1 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac; exit 0'
+@test "an unreadable roster files and retires nothing and says so; a refused retire is said and the row still files" {
+  echo 'not json' > "$RESEARCH_MAP"
   run "$PICK" run
   assert_success
-  assert_output --partial 'coverage: other uncovered, the board could not be read, nothing filed'
+  assert_output --partial 'coverage: the roster or the project map is unread, nothing filed or retired'
   assert_not_called 'research(roster)'
+  assert_not_called 'retire'
+  # negative control: a readable roster with a retire that fails
+  jq -n --arg s "$SANDBOX" '{paths: {($s + "/hot"): "hot", ($s + "/cold"): "cold", ($s + "/other"): "other"}}' > "$RESEARCH_MAP"
+  stub notes 'case "$4" in retire) exit 2 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac; exit 0'
+  run "$PICK" run
+  assert_success
+  assert_output --partial 'coverage: the roster rows of covered projects were not all retired'
+  assert_output --partial 'coverage: filed a roster row for other'
 }
 
-@test "an add that fails, even with exit 2, is said as failed, not as an unreadable board" {
-  stub notes 'case "$4" in list) exit 0 ;; add) exit 2 ;; esac; exit 0'
+@test "an add that fails, even with exit 2, is said as failed" {
+  stub notes 'case "$4" in add) exit 2 ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: other uncovered, notes ptask add failed (exit 2)'
-  refute_output --partial 'could not be read'
 }
 
 @test "a full board does not hold the roster row, and the picker never asks fleet-bench" {
@@ -257,6 +242,7 @@ repo() {
   assert_output --partial 'coverage: would file a roster row for other'
   refute_output --partial 'coverage: filed'
   assert_not_called 'add'
+  assert_called 'retire --origin research-pick --within roster: --keep roster:other --dry-run'
   [ ! -e "$RESEARCH_DIR/picks.jsonl" ]
 }
 
@@ -288,7 +274,7 @@ repo() {
 @test "end to end on the real notes: the pick's row waits in the outbox tagged #interrupt, and filed by inbox-triage under a locked sprint it joins it; a #low row without the tag waits for the next window" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
-  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the tools this drives ask `agent-hold` by name (stage and runners holds), on the sandbox HOME; notes reads none
   ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_PROJECT_MAP="$RESEARCH_MAP" AGENT_QUEUE_START=0
   unset AGENT_CALLER_FAKE NOTES_PROFILE

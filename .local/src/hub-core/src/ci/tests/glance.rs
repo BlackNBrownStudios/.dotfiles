@@ -1,5 +1,42 @@
 use super::*;
 
+/// The JSON keys of `hub ci --json`'s glance, in order: readers read them by name.
+const GLANCE_KEYS: &[&str] = &[
+    "alert",
+    "busy",
+    "cpu",
+    "done",
+    "done_1h",
+    "done_5h",
+    "down",
+    "drain",
+    "expected",
+    "feed",
+    "head",
+    "hosted",
+    "idle",
+    "kinds",
+    "level",
+    "long",
+    "machines",
+    "next",
+    "oldest",
+    "parts",
+    "pass",
+    "pass_1h",
+    "pass_5h",
+    "pending",
+    "pending_line",
+    "queued",
+    "runs",
+    "units",
+    "unity",
+    "unread",
+    "up",
+    "waiting",
+    "waiting_more",
+];
+
 /// ar-3326: the glance every surface renders counts each slot once and names what the slots
 /// are doing.
 #[test]
@@ -34,43 +71,7 @@ fn the_glance_counts_each_slot_once() {
     // Readers of `hub ci --json` read these JSON keys by name, so a renamed field shows here first.
     let v = serde_json::to_value(g).unwrap();
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(
-        keys(&v),
-        [
-            "alert",
-            "busy",
-            "cpu",
-            "done",
-            "done_1h",
-            "done_5h",
-            "down",
-            "drain",
-            "expected",
-            "feed",
-            "head",
-            "hosted",
-            "idle",
-            "kinds",
-            "level",
-            "long",
-            "machines",
-            "next",
-            "oldest",
-            "parts",
-            "pass",
-            "pass_1h",
-            "pass_5h",
-            "pending",
-            "pending_line",
-            "queued",
-            "runs",
-            "units",
-            "unity",
-            "up",
-            "waiting",
-            "waiting_more"
-        ]
-    );
+    assert_eq!(keys(&v), GLANCE_KEYS);
     assert_eq!(
         keys(&v["kinds"][0]),
         ["done", "done_1h", "done_5h", "kind", "oldest", "pass", "running", "usual", "waiting"]
@@ -123,6 +124,11 @@ fn the_day_counts_runs_since_midnight_by_outcome_and_a_cancel_or_skip_is_no_pass
         d.pass,
         Some(6.0 / 9.0),
         "passed of passed and failed; a cancel is neither"
+    );
+    assert_eq!(
+        d.cancelled_share,
+        Some(0.25),
+        "cancelled of all 12 finished runs, beside the pass rate"
     );
     assert_eq!((d.local, d.local_pass, d.read), (2, Some(0.5), true));
     assert_eq!(
@@ -214,7 +220,7 @@ fn a_failed_pod_read_says_so_and_names_no_arc_host_a_machine() {
     i.derive();
     let g = &i.ci.glance;
     assert_eq!(
-            g.feed.as_deref(),
+            g.feed.as_ref().map(Shown::full),
             Some("cluster pods unread (job_pods: prom did not answer (curl exit status: 28)): ARC jobs on one cluster row, taken hidden; \
              runner exporter missed its last scrape: runner rows may be missing")
         );
@@ -234,7 +240,14 @@ fn a_failed_pod_read_says_so_and_names_no_arc_host_a_machine() {
     // A read that answers puts the runner back on its pod's node.
     let mut ok = clustered();
     ok.derive();
-    assert_eq!(ok.ci.glance.feed, i.feed().map(String::from));
+    assert_eq!(
+        ok.ci.glance.feed.as_ref().map(Shown::full),
+        i.feed().as_deref()
+    );
+    assert_eq!(
+        ok.ci.glance.unread.as_ref().map(Shown::full),
+        i.unread().as_deref()
+    );
     assert!(ok.ci.glance.units.is_some());
 }
 
@@ -342,6 +355,7 @@ fn the_drain_is_the_queue_over_the_hours_pace_and_says_why_when_it_has_none() {
     assert!(
         i.ci.glance
             .head
+            .full()
             .contains("drains in ~30m at 4 jobs/h (unity last)"),
         "{}",
         i.ci.glance.head
@@ -355,11 +369,17 @@ fn the_drain_is_the_queue_over_the_hours_pace_and_says_why_when_it_has_none() {
     z.derive();
     let d = z.ci.glance.drain.clone().unwrap();
     assert_eq!(d.secs, None);
-    assert_eq!(d.why.as_deref(), Some("no unity job done in 1h"));
+    assert_eq!(
+        d.why.as_ref().map(Shown::full),
+        Some("no unity job done in 1h")
+    );
     let mut u = crate::machines::tests::fleet();
     u.derive();
     let d = u.ci.glance.drain.clone().unwrap();
-    assert_eq!(d.why.as_deref(), Some("1h rate unread for unity"));
+    assert_eq!(
+        d.why.as_ref().map(Shown::full),
+        Some("1h rate unread for unity")
+    );
     // Nothing waiting: nothing to drain.
     let mut n = crate::machines::tests::fleet();
     n.instant
@@ -450,6 +470,7 @@ fn the_head_counts_runs_and_jobs_from_the_exporters_run_totals() {
     );
     assert!(
         g.head
+            .full()
             .starts_with("1 jobs running, 32 runs (2 jobs) waiting"),
         "{}",
         g.head
@@ -458,7 +479,7 @@ fn the_head_counts_runs_and_jobs_from_the_exporters_run_totals() {
     let mut o = crate::machines::tests::fleet();
     o.derive();
     assert_eq!(o.ci.glance.runs, None);
-    assert!(o.ci.glance.head.starts_with("1 running, 2 queued"));
+    assert!(o.ci.glance.head.full().starts_with("1 running, 2 queued"));
 }
 
 /// Each waiting run is one row with its jobs waiting and how long its oldest has waited,
@@ -660,7 +681,7 @@ fn the_unity_pool_ceiling_is_its_trees_not_its_max_runners_summed() {
     let sets: Vec<(&str, u32, u32)> = u
         .sets
         .iter()
-        .map(|s| (s.name.as_str(), s.running, s.max))
+        .map(|s| (s.set.as_str(), s.running, s.max))
         .collect();
     assert_eq!(sets, [("build", 1, 4), ("test", 2, 12), ("wide", 0, 4)]);
     assert_eq!((u.running, u.ceiling), (3, Some(14)));
@@ -774,7 +795,7 @@ fn a_unity_pod_pending_on_taken_trees_waits_for_a_tree() {
     unity_pods(&mut i, 10, "ms-a2");
     let g = &i.ci.glance;
     assert_eq!(
-        g.pending_line.as_deref(),
+        g.pending_line.as_ref().map(Shown::full),
         Some("waiting for a tree: arc-unity-test (10/10 trees taken); waiting for room: arc-org-light (1.69 cpu 1.2G)")
     );
     let t = g
@@ -782,7 +803,7 @@ fn a_unity_pod_pending_on_taken_trees_waits_for_a_tree() {
         .iter()
         .find(|p| p.kind == "arc-unity-test")
         .unwrap();
-    assert_eq!(t.trees.as_deref(), Some("10/10 trees taken"));
+    assert_eq!(t.trees.as_ref().map(Shown::full), Some("10/10 trees taken"));
 
     // No node offering a tree is a wait for a tree too, never `0/0`.
     let mut i = unity_pool();
@@ -790,7 +811,7 @@ fn a_unity_pod_pending_on_taken_trees_waits_for_a_tree() {
     i.instant.insert("unity_trees", series(trees));
     unity_pods(&mut i, 0, "ms-a2");
     assert_eq!(
-        i.ci.glance.pending_line.as_deref(),
+        i.ci.glance.pending_line.as_ref().map(Shown::full),
         Some("waiting for a tree: arc-unity-test (no trees offered); waiting for room: arc-org-light (1.69 cpu 1.2G)")
     );
 }
@@ -804,12 +825,12 @@ fn a_unity_pod_with_a_tree_free_or_unread_waits_for_room() {
         Some("waiting for room: arc-org-light (1.69 cpu 1.2G), arc-unity-test (3.75 cpu 11G)");
     let mut i = unity_pool();
     unity_pods(&mut i, 9, "ms-a2");
-    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+    assert_eq!(i.ci.glance.pending_line.as_ref().map(Shown::full), room);
 
     let mut i = unity_pool();
     i.unread.push(("unity_trees", "timeout".into()));
     unity_pods(&mut i, 10, "ms-a2");
-    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+    assert_eq!(i.ci.glance.pending_line.as_ref().map(Shown::full), room);
 
     let mut i = unity_pool();
     i.instant.insert(
@@ -817,5 +838,64 @@ fn a_unity_pod_with_a_tree_free_or_unread_waits_for_room() {
         vec![crate::jobpods::tests::node_state("ms-a2", "cordoned")],
     );
     unity_pods(&mut i, 10, "ms-a2");
-    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+    assert_eq!(i.ci.glance.pending_line.as_ref().map(Shown::full), room);
+}
+
+/// ar-8796: an ARC scale set registers no runner, so a pool whose only holder is a scale set
+/// read 0 slots and 0 runners while its pods ran and waited. Its pods are counted, and the rows
+/// name the sets; with the pods unread the rows say nothing of pods.
+#[test]
+fn pool_match_counts_the_pods_of_the_scale_set_that_holds_the_labels() {
+    let mut i = unity_pool();
+    i.instant.entry("pools").or_default().extend(series(vec![(
+        json!({"name": "arc-repo-dotfiles", "forge": "github", "scope": "Org/.dotfiles", "labels": "light"}),
+        "5",
+    )]));
+    i.instant.insert(
+        "waiting",
+        series(vec![(
+            json!({"pool": "unity", "stuck": "false", "labels": "arc-unity-test", "repo": "game",
+                "url": "https://github.com/Org/game/actions/runs/1"}),
+            "7200",
+        )]),
+    );
+    // A fixed runner that lacks the labels, so the runners are read.
+    i.instant
+        .entry("runners")
+        .or_default()
+        .extend(series(vec![runner(
+            "mac-1",
+            "mac-1",
+            "idle",
+            "5",
+            "macOS",
+            json!({}),
+        )]));
+    unity_pods(&mut i, 5, "ms-a2");
+    let m = pool_match(&i, 3600);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(
+        (
+            m[0].slots,
+            m[0].runners,
+            m[0].scale.pods,
+            m[0].scale.pending
+        ),
+        (0, 0, Some(5), Some(1))
+    );
+    assert_eq!(m[0].scale.sets, ["arc-unity-test"]);
+    let rows = pool_match_rows(&i, 3600);
+    for want in [
+        "cc:pool_match_runners\tunity\t0\n",
+        "cc:pool_match_pods\tunity\t5\n",
+        "cc:pool_match_pending\tunity\t1\n",
+        "cc:pool_match_sets\tunity/arc-unity-test\t1\n",
+    ] {
+        assert!(rows.contains(want), "{rows}");
+    }
+
+    i.unread.push(("job_pods", "timeout".into()));
+    let rows = pool_match_rows(&i, 3600);
+    assert!(rows.contains("cc:pool_match_runners\tunity\t0\n"), "{rows}");
+    assert!(!rows.contains("cc:pool_match_pods"), "{rows}");
 }

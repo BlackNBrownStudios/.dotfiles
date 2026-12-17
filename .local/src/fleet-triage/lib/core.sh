@@ -8,7 +8,8 @@ triage_canary() {
   case "${1:-}" in
     queue) shift; canary_queue "$@" ;;
     retire) shift; canary_retire "$@" ;;
-    *) say "usage: fleet-triage canary queue [--harness h [--model m [--effort e]]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]] | retire"; return 2 ;;
+    ablate) shift; canary_ablate_queue "$@" ;;
+    *) say "usage: fleet-triage canary queue [--harness h [--model m [--effort e]] [--context full|domain|minimal]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]] | retire | ablate [--dry-run]"; return 2 ;;
   esac
 }
 

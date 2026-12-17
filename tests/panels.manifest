@@ -28,15 +28,12 @@
 #
 # table key   kind         geometry path                                  argv
 root    f     script       WIDE     .local/src/tmux/sessionizer.sh        -
-root    R     script       WIDE     .local/bin/sessions                   search --window
 root    P     bin-symlink  WIDE     .local/src/tmux/servers.sh            pick
 root    A     script       FULL     .local/src/tmux/scratch.sh            open #{q:pane_current_path}
 root    g     rust-bin     FULL     .local/src/agent-panel                -
 root    C-g   script       FULL     .local/src/tmux/fleet.sh              -
-root    S     script       WIDE     .local/src/tmux/pr-viewer.sh          -
 root    p     script       FULL     .local/src/tmux/projects.sh           -
 root    y     script       FULL     .local/src/tmux/questions.sh          -
 tags    l     bin-symlink  SMALL    .local/src/tmux/tags.sh               ls
-root    W     bin-symlink  SMALL    .local/src/tmux/tags.sh               pick
 root    K     script       FULL     .local/bin/keys                       -
 root    k     script       FULL     .local/src/tmux/notes-find.sh         -

@@ -8,7 +8,7 @@
 # (`hub alerts --reasons --json`, the watch's last probe line); this script never reads the watch
 # state files. A watch with nothing past its status header says `no reason recorded`; where the hub
 # answers with no watches (a machine with no watch state, the laptop) the line says `reason on the
-# workstation`, and when the hub gives no answer at all (absent, too old, timed out) `hub gave no answer`.
+# fleet lease holder`, and when the hub gives no answer at all (absent, too old, timed out) `hub gave no answer`.
 #
 # It computes nothing and lists no system: rows and levels come from the cc:* rules (home-config
 # apps/monitoring/prometheus-rules-command-center.yaml), so a new domain shows up by itself and
@@ -68,7 +68,7 @@ fi
 reason_of() {
   local r
   ((hub_ok)) || { printf '%s\n' "hub gave no answer"; return; }
-  [ -n "$reasons" ] || { printf '%s\n' "reason on the workstation"; return; }
+  [ -n "$reasons" ] || { printf '%s\n' "reason on the fleet lease holder"; return; }
   r="$(jq -r --arg k "${1//-/_}" '.[$k] // ""' <<< "$reasons")"
   printf '%s\n' "${r:-no reason recorded}"
 }

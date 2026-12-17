@@ -3,7 +3,6 @@
 //! that says ingest itself is broken files from a runner's own shell.
 
 use super::{add_as, ids, ok, outbox, Home};
-use std::fs;
 
 #[test]
 fn a_former_direct_filers_row_goes_to_the_outbox_and_an_ingest_runners_files() {
@@ -79,42 +78,22 @@ fn a_keyed_proposal_is_written_to_the_outbox_once() {
 }
 
 #[test]
-fn a_red_that_says_ingest_is_broken_files_from_a_runner_and_waits_from_a_session() {
-    let h = Home::new("ingest-bypass");
-    let red = |env: &[(&str, &str)], watch: &str| {
-        let key = format!("check(watch): {watch} tripped since");
-        add_as(
-            &h,
-            env,
-            &["--key", &key],
-            &format!("{key} 2026-11-30 #size/s"),
-        )
-    };
-    let runner = [("AGENTCTL_NAME", "fleet-bench")];
-    ok(&red(&runner, "intake-stuck"));
-    let record = fs::read_to_string(h.0.join(".local/state/notes/ingest.jsonl")).unwrap();
-    assert!(
-        record.lines().any(|l| l.contains(r#""action":"added""#)
-            && l.contains(r#""why":"ingest-bypass:intake-stuck""#)),
-        "{record}"
+fn a_red_that_says_ingest_is_stuck_waits_in_the_outbox_like_any_runner_row() {
+    // The ingest bypass went in ar-8168: no watch red files past the outbox.
+    let h = Home::new("ingest-red");
+    let key = "check(watch): intake-stuck tripped since";
+    let out = add_as(
+        &h,
+        &[("AGENTCTL_NAME", "fleet-bench")],
+        &["--key", key],
+        &format!("{key} 2026-11-30 #size/s"),
     );
-    // NEGATIVE CONTROLS: the same key from a queue item, and a watch off ingest_bypass.
-    let item = [("AGENT_QUEUE_ITEM", "ar-9")];
-    assert_eq!(red(&item, "chain-chain_inbox_drift").status.code(), Some(4));
-    assert_eq!(red(&runner, "fleet-liveness").status.code(), Some(4));
-    assert_eq!(ids(&h.board()).len(), 1, "{}", h.board());
-    // `ingest_bypass` in the config replaces the default list whole.
-    let cfg = h.0.join("config.toml");
-    let body = fs::read_to_string(&cfg).unwrap();
-    fs::write(
-        &cfg,
-        format!("ingest_bypass = [\"fleet-liveness\"]\n{body}"),
-    )
-    .unwrap();
     assert_eq!(
-        red(&runner, "chain-chain_inbox_drift").status.code(),
-        Some(4)
+        out.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
-    ok(&red(&runner, "fleet-liveness"));
-    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
+    assert_eq!(outbox(&h).matches(key).count(), 1, "{}", outbox(&h));
+    assert!(ids(&h.board()).is_empty(), "{}", h.board());
 }

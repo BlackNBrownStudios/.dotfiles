@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::burn::Account;
 use crate::capacity::clock;
 use crate::costs::Call;
-use crate::display::{Role, Shown};
+use crate::display::{Notes, Role, Shown, When};
 use crate::fleet::runner::Watch;
 use crate::home::{self, Home, Kind, Need};
 use crate::jobs::{self, Job};
@@ -33,6 +33,7 @@ use crate::text::cap;
 use agent_core::fmt::usd;
 use agent_core::fmt::{age, plural};
 
+mod details;
 mod shipped;
 use shipped::*;
 
@@ -100,8 +101,10 @@ impl Level {
 pub struct Area {
     pub name: &'static str,
     pub level: Level,
-    pub line: String,
-    pub details: Vec<String>,
+    /// One note (`display::Shown`): cut at the role's cap, the uncut words in `full`.
+    pub line: Shown,
+    /// One note per fact; a run-on (a failed item's whole task) is cut as `line` is.
+    pub details: Vec<Shown>,
     /// The hub tab that owns the fact (`layout.rs` ids), with its filter when it has one.
     pub link: &'static str,
 }
@@ -113,24 +116,27 @@ pub struct Briefing {
     /// The agent briefing's headline: needs, and yesterday's merges and spend.
     pub headline: crate::display::Shown,
     /// The overview's headline: needs, and what yesterday landed.
-    pub overview: String,
-    pub needs: Vec<String>,
-    /// The daily batch: each ask below critical and each plan approval, with its pick, then the
+    pub overview: Shown,
+    /// One `next` per line of Needs you.
+    pub needs: Vec<Shown>,
+    /// The daily batch: each ask below critical (an approval too) and each plan approval, with its pick, then the
     /// one-reply line. Empty when none waits. The overview only (`markdown`).
-    pub decisions: Vec<String>,
-    /// Overview sections, one markdown bullet body per line.
-    pub landed: Vec<String>,
+    pub decisions: Vec<Shown>,
+    /// Overview sections, one note per markdown bullet body.
+    pub landed: Vec<Shown>,
     /// One line per project that merged, went red or shipped (`by_project`, not `projects`: the
     /// page guard reads a field by its name, and other pages carry a `projects` of their own).
-    pub by_project: Vec<String>,
-    pub builds: Vec<String>,
-    pub overnight: Vec<String>,
-    pub money: Vec<String>,
+    pub by_project: Vec<Shown>,
+    pub builds: Vec<Shown>,
+    pub overnight: Vec<Shown>,
+    pub money: Vec<Shown>,
     pub areas: Vec<Area>,
-    /// Markdown lines under `## Details`.
-    pub details: Vec<String>,
+    /// Detail facts for the UI, without the agent document's layout.
+    pub details: Vec<Shown>,
+    #[serde(skip)]
+    pub(crate) details_markdown: details::Document,
     /// What could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// What `build` reads. None is a source that could not be read; its reason is in `errors`.
@@ -164,14 +170,14 @@ pub struct Inputs {
     /// claude-acct's source rows (the Costs tab's Burn rows); None when unread or stale.
     pub sources: Option<Vec<Account>>,
     /// comms' one-line inbox summary.
-    pub mail_stats: Option<String>,
+    pub mail_stats: Option<Shown>,
     /// What the app stores and Steam made yesterday (`store-sales`); None when it could not run, or for
     /// a caller that renders no Money section.
     pub sales: Option<Vec<crate::money::Source>>,
     /// What the trader's paper accounts made yesterday (`money::trader`); None for a caller that
     /// renders no Money section.
     pub trader: Option<Vec<crate::money::Source>>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The local date `days` before the one holding `t`, `YYYY-MM-DD`.
@@ -226,7 +232,7 @@ fn id_tail(n: &Need) -> String {
 /// One Needs you line for a row.
 fn need_line(n: &Need, now: i64) -> String {
     let waited = n.since.map(|s| age(now - s));
-    let text = n.text.trim_end_matches('.');
+    let text = n.text.full().trim_end_matches('.');
     match n.kind {
         Kind::Ask => {
             let mut meta: Vec<String> = vec![];
@@ -235,7 +241,7 @@ fn need_line(n: &Need, now: i64) -> String {
             meta.extend(
                 n.recommend
                     .as_ref()
-                    .map(|r| format!("recommend {}", cap(r, 12))),
+                    .map(|r| format!("recommend {}", cap(r.full(), 12))),
             );
             meta.push(format!("ask {}", n.id));
             next_line(
@@ -324,12 +330,12 @@ fn pick(n: &Need) -> Option<String> {
     n.recommend
         .as_ref()
         .filter(|r| !r.is_empty())
-        .map(|r| cap(r, 40))
+        .map(|r| cap(r.full(), 40))
 }
 
 /// One Decisions line: the pick first, then the question and where it is answered.
 fn decision_line(n: &Need, now: i64) -> String {
-    let text = n.text.trim_end_matches('.');
+    let text = n.text.full().trim_end_matches('.');
     if n.kind == Kind::Session {
         let tail = format!(" (session {})", cap(home::tmux_name(&n.id), 30));
         return next_line(&format!("Approve the plan: {text}"), &tail);
@@ -346,9 +352,10 @@ fn decision_line(n: &Need, now: i64) -> String {
 }
 
 /// Decisions: what waits on the human and can wait a day (`Need::is_decision`: an ask the judge
-/// levelled below critical, a plan approval), in Home's rank order, one line each with its pick,
+/// levelled below critical, an approval included, or a plan approval), in Home's rank order, one line each with its pick,
 /// then the line that answers them all. `agent-ask batch` (agentctl-briefing, before this reader)
-/// parks the asks the last batch listed and nobody answered, so each shows once, never twice.
+/// parks, once per ask, what the last batch listed and nobody answered; back from that park, an
+/// ask is listed here each day until it is answered or closed.
 pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
     let rows: Vec<&Need> = rows.iter().filter(|n| n.is_decision()).collect();
     if rows.is_empty() {
@@ -366,10 +373,29 @@ pub fn decisions(rows: &[Need], now: i64) -> Vec<String> {
         ));
     }
     lines.push(
-        "Reply once: Take all picks (Briefing, agent-web) answers each ask with its pick; the rest park."
+        "Reply once: Take all picks (Briefing, agent-web); the rest park once, then return daily."
             .into(),
     );
     lines
+}
+
+/// The overview's lines as `make` holds them, none left empty. Each keeps its uncut words in
+/// `full`, which the markdown writer reads.
+fn shown(lines: &[String], make: fn(&str) -> Shown) -> Vec<Shown> {
+    lines
+        .iter()
+        .map(|l| make(l))
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// An area's detail lines, each one note.
+fn notes(lines: impl IntoIterator<Item = String>) -> Vec<Shown> {
+    lines
+        .into_iter()
+        .map(|l| Shown::note(&l))
+        .filter(|n| !n.is_empty())
+        .collect()
 }
 
 fn infra(i: &Inputs) -> Area {
@@ -391,7 +417,7 @@ fn infra(i: &Inputs) -> Area {
             if !new.is_empty() {
                 let loud = new
                     .iter()
-                    .any(|w| matches!(w.severity.as_str(), "high" | "urgent"));
+                    .any(|w| crate::alerts::sev_hue(&w.severity) == home::Level::Red);
                 level = level.max(if loud { Level::Bad } else { Level::Warn });
                 parts.push(format!(
                     "{} since {}",
@@ -407,15 +433,15 @@ fn infra(i: &Inputs) -> Area {
                     let at = w
                         .since
                         .map_or_else(String::new, |s| format!(" at {}", clock(s)));
-                    format!("{} {what}{at}", w.name)
+                    format!("{} {what}{at}", w.watch)
                 }));
             }
             if !stale.is_empty() {
                 let named: Vec<String> = stale
                     .iter()
                     .map(|w| match w.since {
-                        Some(s) => format!("{} {}", w.name, age(i.now - s)),
-                        None => w.name.clone(),
+                        Some(s) => format!("{} {}", w.watch, age(i.now - s)),
+                        None => w.watch.clone(),
                     })
                     .collect();
                 parts.push(format!(
@@ -439,7 +465,7 @@ fn infra(i: &Inputs) -> Area {
                 home::Level::Warn => "warn",
                 _ => crate::reading::NO_DATA,
             };
-            format!("{} {word}", c.name)
+            format!("{} {word}", c.domain)
         })
         .collect();
     if !chips.is_empty() {
@@ -456,8 +482,8 @@ fn infra(i: &Inputs) -> Area {
     Area {
         name: "Infra",
         level,
-        line: parts.join("; "),
-        details,
+        line: Shown::note(&parts.join("; ")),
+        details: notes(details),
         link: "#infra",
     }
 }
@@ -485,7 +511,7 @@ fn sessions(i: &Inputs) -> Area {
         return Area {
             name: "Sessions",
             level: Level::Warn,
-            line: "no fleet state yet".into(),
+            line: Shown::note("no fleet state yet"),
             details: vec![],
             link: "#sessions",
         };
@@ -528,11 +554,12 @@ fn sessions(i: &Inputs) -> Area {
     Area {
         name: "Sessions",
         level,
-        line,
-        details: stuck
-            .iter()
-            .map(|(n, m)| format!("Idle {}: {n}", age(m * 60)))
-            .collect(),
+        line: Shown::note(&line),
+        details: notes(
+            stuck
+                .iter()
+                .map(|(n, m)| format!("Idle {}: {n}", age(m * 60))),
+        ),
         link: "#sessions",
     }
 }
@@ -540,8 +567,8 @@ fn sessions(i: &Inputs) -> Area {
 /// Each runner's newest run in the window, by name.
 fn newest(runs: &[Job]) -> BTreeMap<&str, &Job> {
     let mut m: BTreeMap<&str, &Job> = BTreeMap::new();
-    for j in runs.iter().filter(|j| j.name != SELF) {
-        let e = m.entry(j.name.as_str()).or_insert(j);
+    for j in runs.iter().filter(|j| j.job != SELF) {
+        let e = m.entry(j.job.as_str()).or_insert(j);
         if j.finished > e.finished {
             *e = j;
         }
@@ -569,7 +596,7 @@ fn workers(i: &Inputs) -> Area {
         return Area {
             name: "Workers overnight",
             level: Level::Warn,
-            line: "the runner ledger could not be read".into(),
+            line: Shown::note("the runner ledger could not be read"),
             details: vec![],
             link: "#sessions/runners",
         };
@@ -580,8 +607,8 @@ fn workers(i: &Inputs) -> Area {
     // A run that ended BLOCKED (a gate or a budget) did not do its work: not ok, not failed.
     let blocked: Vec<String> = last
         .values()
-        .filter(|j| j.ok.is_none() && !stops.contains(&j.name))
-        .map(|j| j.name.clone())
+        .filter(|j| j.ok.is_none() && !stops.contains(&j.job))
+        .map(|j| j.job.clone())
         .collect();
     let not_ok = last.values().filter(|j| j.ok != Some(true)).count();
     let mut line = if last.is_empty() {
@@ -598,7 +625,7 @@ fn workers(i: &Inputs) -> Area {
         level = Level::Bad;
         let named: Vec<String> = failed
             .iter()
-            .map(|j| format!("{} {}", j.name, j.finished.map(clock).unwrap_or_default()))
+            .map(|j| format!("{} {}", j.job, j.finished.map(clock).unwrap_or_default()))
             .collect();
         line += &format!(". Failed: {}", names(&named, 3));
     }
@@ -613,18 +640,15 @@ fn workers(i: &Inputs) -> Area {
     Area {
         name: "Workers overnight",
         level,
-        line,
-        details: failed
-            .iter()
-            .map(|j| {
-                format!(
-                    "{} ended {} at {}",
-                    j.name,
-                    j.result,
-                    j.finished.map(clock).unwrap_or_default()
-                )
-            })
-            .collect(),
+        line: Shown::note(&line),
+        details: notes(failed.iter().map(|j| {
+            format!(
+                "{} ended {} at {}",
+                j.job,
+                j.result,
+                j.finished.map(clock).unwrap_or_default()
+            )
+        })),
         link: if failed.is_empty() {
             "#sessions/runners"
         } else {
@@ -672,7 +696,7 @@ fn nightly(i: &Inputs) -> Area {
         .into_iter()
         .flatten()
         .map(|m| {
-            details.push(cap(m["reason"].as_str().unwrap_or(""), AREA_MAX - 4));
+            details.push(m["reason"].as_str().unwrap_or("").to_string());
             format!("{} red", m["repo"].as_str().unwrap_or("?"))
         })
         .collect();
@@ -688,8 +712,8 @@ fn nightly(i: &Inputs) -> Area {
     Area {
         name: "Nightly",
         level,
-        line: parts.join("; "),
-        details,
+        line: Shown::note(&parts.join("; ")),
+        details: notes(details),
         link: "#infra",
     }
 }
@@ -782,8 +806,8 @@ fn delivery(i: &Inputs) -> Area {
     Area {
         name: "Delivery",
         level,
-        line: parts.join("; "),
-        details,
+        line: Shown::note(&parts.join("; ")),
+        details: notes(details),
         link: "#flow",
     }
 }
@@ -822,14 +846,14 @@ fn costs(i: &Inputs) -> Area {
                 let (Some(s), Some(b)) = (a.usd_used, a.usd_budget) else {
                     // a gateway key or pool claude-acct could not read says so, never drops out
                     if a.kind.starts_with("litellm") {
-                        parts.push(format!("{} unknown", a.name));
+                        parts.push(format!("{} unknown", a.account));
                     }
                     continue;
                 };
                 if b > 0.0 && s >= b * SPEND_WARN {
                     level = level.max(Level::Warn);
                 }
-                parts.push(format!("{} {} of {}", a.name, usd(s), usd(b)));
+                parts.push(format!("{} {} of {}", a.account, usd(s), usd(b)));
             }
         }
         None => parts.push("sources unknown".into()),
@@ -837,7 +861,7 @@ fn costs(i: &Inputs) -> Area {
     Area {
         name: "Costs",
         level,
-        line: parts.join(", "),
+        line: Shown::note(&parts.join(", ")),
         details: vec![],
         link: "#costs",
     }
@@ -871,7 +895,7 @@ fn as_of(i: &Inputs, n: usize, d: usize) -> String {
         0 => String::new(),
         d => format!(", plus {d} daily decisions"),
     };
-    format!("As of {}: {needs}{decided}.", day_clock(i.now))
+    format!("As of {}: {needs}{decided}.", When::day_clock(i.now).text())
 }
 
 fn headline(i: &Inputs, n: usize, d: usize) -> String {
@@ -892,92 +916,6 @@ fn headline(i: &Inputs, n: usize, d: usize) -> String {
         s.push('.');
     }
     s
-}
-
-/// The per-runner overnight table and the lines no area carries.
-fn details(i: &Inputs, areas: &[Area]) -> Vec<String> {
-    let mut out = vec![];
-    for a in areas.iter().filter(|a| !a.details.is_empty()) {
-        out.push(format!("### {}", a.name));
-        out.push(String::new());
-        out.extend(
-            a.details
-                .iter()
-                .take(DETAILS_MAX)
-                .map(|d| format!("- {}", cap(d, AREA_MAX - 2))),
-        );
-        if a.details.len() > DETAILS_MAX {
-            out.push(format!("- and {} more", a.details.len() - DETAILS_MAX));
-        }
-        out.push(String::new());
-    }
-    if let Some(runs) = &i.runs {
-        let last = newest(runs);
-        if !last.is_empty() {
-            let mut count: BTreeMap<&str, usize> = BTreeMap::new();
-            for j in runs.iter().filter(|j| j.name != SELF) {
-                *count.entry(j.name.as_str()).or_default() += 1;
-            }
-            let mut cost: BTreeMap<&str, f64> = BTreeMap::new();
-            for c in i.calls.iter().flatten() {
-                *cost.entry(c.runner.as_str()).or_default() += c.cost.unwrap_or(0.0);
-            }
-            out.push(format!("### Runners since {}", clock(i.since)));
-            out.push(String::new());
-            out.push("| Runner | Runs | Last | Ended | Spent |".into());
-            out.push("|---|---|---|---|---|".into());
-            for (name, j) in &last {
-                out.push(format!(
-                    "| {name} | {} | {} | {} | {} |",
-                    count[name],
-                    j.finished.map(clock).unwrap_or_default(),
-                    j.result,
-                    cost.get(name).map_or_else(|| "-".into(), |c| usd(*c))
-                ));
-            }
-            out.push(String::new());
-        }
-    }
-    let mut also = vec![];
-    if let Some(ws) = &i.watches {
-        let back: Vec<String> = ws
-            .iter()
-            .filter(|w| w.state == "OK" && w.since.is_some_and(|s| s >= i.since))
-            .map(|w| w.name.clone())
-            .collect();
-        if !back.is_empty() {
-            also.push(format!(
-                "Back to OK since {}: {}.",
-                clock(i.since),
-                names(&back, 6)
-            ));
-        }
-    }
-    if let Some(m) = &i.mail_stats {
-        also.push(format!("Email: {}.", m.trim().trim_end_matches('.')));
-    }
-    if !also.is_empty() {
-        out.push("### Also".into());
-        out.push(String::new());
-        out.extend(also.iter().map(|l| format!("- {}", cap(l, AREA_MAX - 2))));
-        out.push(String::new());
-    }
-    if !i.errors.is_empty() || !i.home.errors.is_empty() {
-        out.push("### Could not read".into());
-        out.push(String::new());
-        out.extend(
-            i.home
-                .errors
-                .iter()
-                .chain(&i.errors)
-                .map(|e| format!("- {}", cap(e, AREA_MAX - 2))),
-        );
-        out.push(String::new());
-    }
-    while out.last().is_some_and(String::is_empty) {
-        out.pop();
-    }
-    out
 }
 
 pub fn build(i: &Inputs) -> Briefing {
@@ -1004,22 +942,24 @@ pub fn build(i: &Inputs) -> Briefing {
         costs(i),
     ];
     let (landed, summary) = landed(i);
+    let (details, details_markdown) = details::build(i, &areas);
     Briefing {
         at: i.now,
         since: i.since,
         headline: crate::display::Shown::note(&headline(i, n, d)),
-        overview: match summary {
+        overview: Shown::note(&match summary {
             Some(s) => format!("{} {s}", as_of(i, n, d)),
             None => as_of(i, n, d),
-        },
-        needs,
-        decisions,
-        landed,
-        by_project: projects(i),
-        builds: builds(i),
-        overnight: overnight(i),
-        money: money_lines(i),
-        details: details(i, &areas),
+        }),
+        needs: shown(&needs, Shown::next),
+        decisions: shown(&decisions, Shown::next),
+        landed: shown(&landed, Shown::note),
+        by_project: shown(&projects(i), Shown::note),
+        builds: shown(&builds(i), Shown::note),
+        overnight: shown(&overnight(i), Shown::note),
+        money: shown(&money_lines(i), Shown::note),
+        details,
+        details_markdown,
         areas,
         errors: i.home.errors.iter().chain(&i.errors).cloned().collect(),
     }
@@ -1045,7 +985,7 @@ impl Briefing {
             s += "- nothing\n";
         }
         for d in &self.decisions {
-            s += &format!("- {d}\n");
+            s += &format!("- {}\n", d.full());
         }
         s
     }
@@ -1056,7 +996,7 @@ impl Briefing {
             s += "- nothing\n";
         }
         for n in &self.needs {
-            s += &format!("- {n}\n");
+            s += &format!("- {}\n", n.full());
         }
         s
     }
@@ -1065,7 +1005,7 @@ impl Briefing {
     /// yesterday, Projects, Builds and releases, Overnight, Money, then one line to the agent briefing.
     /// notes-cli's Morning block reads the `As of ` line and the `- ` items under Needs you.
     pub fn markdown(&self) -> String {
-        let mut s = self.top("Briefing", &self.overview, "the agents briefing");
+        let mut s = self.top("Briefing", self.overview.full(), "the agents briefing");
         s += &self.needs_md();
         s += &self.decisions_md();
         for (title, lines) in [
@@ -1077,7 +1017,7 @@ impl Briefing {
         ] {
             s += &format!("\n## {title}\n\n");
             for l in lines {
-                s += &format!("- {l}\n");
+                s += &format!("- {}\n", l.full());
             }
         }
         s += &format!("\n## Agents\n\n{}\n", agents_line(&self.areas));
@@ -1092,12 +1032,12 @@ impl Briefing {
         s += &self.decisions_md();
         s += "\n## Areas\n\n";
         for a in &self.areas {
-            let line = format!("{}: {}, {}", a.name, a.level.word(), a.line);
+            let line = format!("{}: {}, {}", a.name, a.level.word(), a.line.full());
             s += &format!("- {}\n", cap(&line, AREA_MAX - 2));
         }
-        if !self.details.is_empty() {
+        if !self.details_markdown.text().is_empty() {
             s += "\n## Details\n\n";
-            s += &self.details.join("\n");
+            s += self.details_markdown.text();
             s += "\n";
         }
         s
@@ -1130,10 +1070,13 @@ pub struct NightRow {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Fix {
     pub project: &'static str,
-    pub task: String,
+    /// The words the queue item is filed with, sent back as written when the fix is queued.
+    #[serde(rename = "task")]
+    pub item_text: String,
     /// The open queue item already carrying this area's fix for this window, so neither
     /// surface, nor a reload, queues it twice.
-    pub queued: Option<String>,
+    #[serde(rename = "queued")]
+    pub queue_item: Option<String>,
 }
 
 /// Home's "Since last night" section on both surfaces (dashboards rules 4 and 8): the areas
@@ -1144,18 +1087,19 @@ pub struct Night {
     pub at: i64,
     pub since: i64,
     /// "Thu 18:00": when the window starts.
-    pub since_label: String,
+    pub since_label: When,
     pub rows: Vec<NightRow>,
     /// "Infra, Delivery, Costs ok", "all 6 areas ok", or empty when none is.
-    pub ok_line: String,
-    pub errors: Vec<String>,
+    pub ok_line: Shown,
+    pub errors: Vec<Shown>,
 }
 
 /// The task a bad area queues: what it says, its detail and the tab that has the facts.
 pub fn fix_task(a: &Area, since: i64) -> String {
-    let mut s = format!("{} {}.", fix_head(a.name, since), a.line);
+    let mut s = format!("{} {}.", fix_head(a.name, since), a.line.full());
     if !a.details.is_empty() {
-        s += &format!(" Detail: {}.", a.details.join("; "));
+        let all: Vec<&str> = a.details.iter().map(Shown::full).collect();
+        s += &format!(" Detail: {}.", all.join("; "));
     }
     s += &format!(
         " The facts are on the hub's {} tab. Find the cause and fix it; if it is already fixed, close this with the proof.",
@@ -1168,15 +1112,8 @@ pub fn fix_task(a: &Area, since: i64) -> String {
 fn fix_head(name: &str, since: i64) -> String {
     format!(
         "Fix what the briefing's {name} area reads bad since {}:",
-        day_clock(since)
+        When::day_clock(since).text()
     )
-}
-
-fn day_clock(t: i64) -> String {
-    Local
-        .timestamp_opt(t, 0)
-        .single()
-        .map_or_else(String::new, |d| d.format("%a %H:%M").to_string())
 }
 
 /// The briefing over `i`, cut to Home's section.
@@ -1184,36 +1121,42 @@ pub fn night(i: &Inputs) -> Night {
     let b = build(i);
     let (ok, rows): (Vec<Area>, Vec<Area>) =
         b.areas.into_iter().partition(|a| a.level == Level::Ok);
-    let ok_line = match (ok.len(), rows.is_empty()) {
+    let ok_line = Shown::note(&match (ok.len(), rows.is_empty()) {
         (0, _) => String::new(),
         (n, true) => format!("all {n} areas ok"),
         _ => format!(
             "{} ok",
             ok.iter().map(|a| a.name).collect::<Vec<_>>().join(", ")
         ),
-    };
+    });
     let queued = |name: &str| {
         let head = fix_head(name, i.since);
         i.queue.as_ref().and_then(|q| {
             q.items
                 .iter()
-                .find(|it| it.state != queue::State::Done && it.task.starts_with(&head))
+                .find(|it| it.state != queue::State::Done && it.item_text.starts_with(&head))
                 .map(|it| it.slug.clone())
         })
     };
     Night {
         at: i.now,
         since: i.since,
-        since_label: day_clock(i.since),
+        since_label: When::day_clock(i.since),
         rows: rows
             .into_iter()
-            .map(|a| NightRow {
-                fix: (a.level == Level::Bad).then(|| Fix {
+            .map(|mut a| {
+                // The fix task names every detail; the row keeps `DETAILS_MAX` of them.
+                let fix = (a.level == Level::Bad).then(|| Fix {
                     project: FIX_PROJECT,
-                    task: fix_task(&a, i.since),
-                    queued: queued(a.name),
-                }),
-                area: a,
+                    item_text: fix_task(&a, i.since),
+                    queue_item: queued(a.name),
+                });
+                let more = a.details.len().saturating_sub(DETAILS_MAX);
+                if more > 0 {
+                    a.details.truncate(DETAILS_MAX);
+                    a.details.push(Shown::note(&format!("and {more} more")));
+                }
+                NightRow { fix, area: a }
             })
             .collect(),
         ok_line,
@@ -1313,11 +1256,11 @@ pub fn gather(since: i64, now: i64) -> Inputs {
     });
     match money.join() {
         Ok(m) => {
-            i.errors.extend(m.unread());
+            i.errors.extend(Shown::notes(m.unread()));
             i.sales = m.sales.ok();
             i.trader = Some(m.trader);
         }
-        Err(_) => i.errors.push("money: panicked".into()),
+        Err(_) => i.errors.note("money: panicked"),
     }
     i
 }
@@ -1326,6 +1269,14 @@ pub fn gather(since: i64, now: i64) -> Inputs {
 /// infra, the hub TUI holds the fleet state and the queue), so nothing is read twice.
 pub fn since_last_night(now: i64, state: Value, queue: Queue, home: Home) -> Night {
     night(&gather_from(last_night(now), now, || (state, queue, home)))
+}
+
+/// comms' one-line inbox summary (`stats-summary.txt`), None when unread or empty.
+fn mail_stats(comms: &std::path::Path) -> Option<Shown> {
+    std::fs::read_to_string(comms.join("stats-summary.txt"))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| Shown::note(&s))
 }
 
 /// The inputs, with Home's from `home`, which runs beside the done list and the Prometheus read.
@@ -1375,7 +1326,7 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         .ok();
     // Channel rows only: the briefing says drift and deploys, no release's rows.
     let rel = crate::releases::read(&System, &[]);
-    errors.extend(rel.errors.iter().cloned());
+    errors.extend(rel.errors.iter().map(|e| e.full().to_string()));
     let releases = rel.errors.is_empty().then_some(rel.rows);
     let sources = sources
         .map_err(|e| errors.push(format!("claude-acct sources: {e}")))
@@ -1431,12 +1382,10 @@ fn gather_from(since: i64, now: i64, home: impl FnOnce() -> (Value, Queue, Home)
         releases,
         drill: drill_links(&home_dir),
         sources,
-        mail_stats: std::fs::read_to_string(comms.join("stats-summary.txt"))
-            .ok()
-            .filter(|s| !s.trim().is_empty()),
+        mail_stats: mail_stats(&comms),
         sales: None,
         trader: None,
-        errors,
+        errors: Shown::notes(errors),
         home,
     }
 }

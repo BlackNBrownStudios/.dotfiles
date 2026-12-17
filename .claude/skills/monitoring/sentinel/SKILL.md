@@ -46,7 +46,7 @@ manifest CRUD; the running service does the watching.
   `~/.local/state/watch-companion/<name>.state`.
 - Runbook (schema, probe types, cost model): `~/.config/agentctl/SENTINEL.md`.
 - Templates: copy the nearest live manifest of the same probe kind in `~/.agent/watches/`; `~/.config/agentctl/sentinel-watches.examples/` keeps only the bake-watch (`pmp-bake.yaml`).
-- One signal per failure: a failed `agentctl@<runner>.service` is reported by `fleet-liveness` once the runner's FAILED or STALLED outcome holds for two passes in a row (one bad pass pages nothing, since its verdict stands until the next pass even after a fix lands; its timer, persistent, never-reported, PENDING and no-run faults also page only on a second pass in a row, `fleet-runners`), so `systemd-user-failed` skips `agentctl@*` (and desktop `app-*` units and every transient systemd-run unit: fleet-triage triage resets a failed transient service, auto-named or `--unit` named, and files a failed scope as a `fix(unit)` row) and watches every other user unit (`user-units-failed --exclude ... --exclude-transient`).
+- One signal per failure: a failed `agentctl@<runner>.service` is reported by `fleet-liveness` once the runner's FAILED or STALLED outcome holds for two passes in a row (one bad pass pages nothing, since its verdict stands until the next pass even after a fix lands; every other liveness line, the lease line included, also pages only on a second pass in a row, `fleet-runners`), so `systemd-user-failed` skips `agentctl@*` (and desktop `app-*` units and every transient systemd-run unit: fleet-triage triage resets a failed transient service, auto-named or `--unit` named, and files a failed scope as a `fix(unit)` row) and watches every other user unit (`user-units-failed --exclude ... --exclude-transient`).
 
 ## Hard constraints (read first, non-negotiable)
 
@@ -87,7 +87,7 @@ A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (rout
 
 A watch whose trip has one known fix sets `row: <type>(<area>)`, such as `row: fix(tests)`: triage then files each trip as `<type>(<area>): <name> flipped red <day>, expected: ...` in place of `check(watch): <name> tripped since`, one row a trip (a pass on the same trip refreshes it, a new trip files a new one), and its triage-routes line matches that shape (`^fix\(tests\): <name> flipped red`). `--strict` checks the shape; a value of another shape files the plain `check(watch)` row.
 
-A watch that many unrelated faults trip sets `fault: '<ERE>'`, whose first capture group on its probe's first red line joins the red's triage cause, so each fault gets its own fix ladder and spent ask (fleet-liveness `'^([^:]+):'`, one cause a runner; ar-7122). Its rules are in the docstring of `.local/bin/sentinel-manifest`.
+A watch that many unrelated faults trip sets `fault: '<ERE>'`, whose first capture group on its probe's first red line joins the red's triage cause, so each fault gets its own fix ladder and spent ask (fleet-liveness `'^([^:]+):'`, one cause a runner; ar-7122). Its rules are in the docstring of `.local/bin/sentinel-manifest`. A watch with no `fault:` whose probe prints `RED` lines is keyed on its first one with each hex id an H and every number an N (a run id, sha, date, count or age is not part of it), so a new failure on the same watch is a new cause with its own fix item, not a red that came back (`watch_red_sig` in `.local/src/fleet/src/bench/routes.rs`; ar-9099).
 
 A standing watch's Command Center domain is its `system:`: home-config's `apps/monitoring/prometheus-rules-command-center.yaml` (`~/dev/home/home-config`, Forgejo) groups watches by the `mqtt_system_<id>` gauge below, one domain per system, so a new watch lands in its system's domain with no edit there. A tripped watch is down and turns the health heart red, unless its manifest says `bookkeeping: true` or `severity: low`, which can only warn (weight 1). A watch that must warn and is neither is a name in a `cc:watch_warn_only` group of that file, with a case in `apps/monitoring/tests/command-center.test.yaml`, as its own home-config PR opened beside this one. That rules file is the only home for a warn-only name, and a manifest field is the only other thing that caps a weight. A watch with no `system:` lands in `other`, down on its first trip unless one of those caps applies.
 
@@ -100,7 +100,7 @@ renders and what a page carries, and a watch nobody can read is a watch nobody a
 |---|---|---|
 | `what` | what does it assert? | in plain language, not the probe's syntax |
 | `why` | what does it cost when this breaks? | name the incident that bought it, if there was one |
-| `where` | which system does it point at? | cluster / repo / URL / host. **8 of 10 live watches are `probe: command`, which has no `target`** - this is the only place that fact exists |
+| `where` | which system does it point at? | cluster / repo / URL / host. Never a machine the check can run on (the workstation, razer-laptop, localhost): the lease picks the host, and `validate --strict` refuses it. **8 of 10 live watches are `probe: command`, which has no `target`** - this is the only place that fact exists |
 | `action` | what should a human do on a trip? | it is appended to the notification verbatim |
 
 `who` is the existing `source:` field - don't add another.
@@ -132,7 +132,7 @@ sentinel-manifest validate --strict ~/.agent/watches/<name>.yaml
 fleet-triage triage --coverage    # standing watch: no `watch <name>` line once its route is in
 ```
 
-`--strict` is the write-time lint that requires the four fields, a `system:` (the system the watch is about, ids of `systems.md`; its red loads that system's skills), an explicit `expiry`, `--paginate` on a `gh api` read of a list endpoint in `expect_cmd` (one page is 30 items: ar-2393), and an aggregation (`max(...)`, `sum(...)`) on a Prometheus query it reads by `.result[0]` (one series per exporter pod after a rollout: ar-3437); plain `validate` (what the daemon
+`--strict` is the write-time lint that requires the four fields, a `system:` (the system the watch is about, ids of `systems.md`; its red loads that system's skills), an explicit `expiry`, `--paginate` on a `gh api` read of a list endpoint in `expect_cmd` (one page is 30 items: ar-2393), a repo for a `schedules-sync` ledger read taken from the project map (`jq -er .trackers.<project>.github`), never a literal slug (a repo move blinds it: ar-9839), and an aggregation (`max(...)`, `sum(...)`) on a Prometheus query it reads by `.result[0]` (one series per exporter pod after a rollout: ar-3437); plain `validate` (what the daemon
 runs every pass) does not, so a manifest missing them fails here and NOT at runtime - deliberately,
 because a runtime failure notifies, and a documentation gap must never page. Use a folded scalar
 (`>-`) for a long value, never `|-`: the value must stay one line.

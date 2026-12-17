@@ -5,15 +5,15 @@
 //! its Stage page, Esc clears the view and then goes back to the list. This file reads nothing.
 
 use hub_core::reading::NOT_READ;
-use hub_core::stages::{Ladder, Project, Requirement, HUMAN};
-use hub_core::vocab::Level;
+use hub_core::stages::{Ladder, Project, Requirement};
+use hub_core::vocab::{Level, HUMAN, NOT_YET};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, Cell, Table};
-use crate::fmt::{dash, Palette};
+use crate::fmt::{dash, rows_beyond, Palette};
 use crate::projtab::{wrapped, ProjView};
 use crate::tasktab::TaskView;
 
@@ -117,10 +117,10 @@ pub fn page(
         out[0].spans[0].style = p.bad();
     }
     for (lead, says, level) in [
-        ("Gate   ", &l.gate_says, l.gate_level),
-        ("Filer  ", &l.filer_says, l.filer_level),
-        ("Kinds  ", &l.kinds_says, l.kinds_level),
-        ("Doc    ", &hub_core::stages::DOC.to_string(), Level::Ok),
+        ("Gate   ", l.gate_says.full(), l.gate_level),
+        ("Filer  ", l.filer_says.full(), l.filer_level),
+        ("Kinds  ", l.kinds_says.full(), l.kinds_level),
+        ("Doc    ", hub_core::stages::DOC, Level::Ok),
     ] {
         out.extend(wrapped(lead, says, tone(level, p), p, w));
     }
@@ -133,7 +133,7 @@ pub fn page(
         .map(|r| prow(r, p))
         .collect();
     let none = if !l.projects_says.is_empty() {
-        l.projects_says.clone()
+        l.projects_says.full().to_string()
     } else if l.projects.is_empty() {
         "No project is at dev or later.".into()
     } else {
@@ -180,7 +180,7 @@ pub fn page(
         .map(|r| rrow(r, p))
         .collect();
     let none = if !l.requirements_says.is_empty() {
-        l.requirements_says.clone()
+        l.requirements_says.full().to_string()
     } else if l.requirements.is_empty() {
         "stages.md has no Requirements rows.".into()
     } else {
@@ -268,12 +268,7 @@ pub(crate) fn section(
     }
     out.append(&mut lines);
     let (before, after) = (top, n - top - seen);
-    if before + after > 0 {
-        out.push(Line::styled(
-            format!("  {before} above, {after} below"),
-            p.dim(),
-        ));
-    }
+    out.extend(rows_beyond(before, after, p));
 }
 
 /// A project's cells, the same words as agent-web's row: a check that could not run says so in
@@ -291,28 +286,28 @@ fn prow(r: &Project, p: Palette) -> Vec<Cell> {
         ),
     };
     vec![
-        r.name.clone().into(),
+        r.project.clone().into(),
         dash(r.kind.as_deref().unwrap_or("")).into(),
         dash(&r.stage).into(),
         dash(r.next.text()).into(),
-        dash(&r.met_says).into(),
+        dash(r.met_says.full()).into(),
         failing,
-        r.filed_says.clone().into(),
+        r.filed_says.full().into(),
     ]
 }
 
 /// A requirement's cells: its check kind as the doc's word, a human one amber, a not-yet one dim.
 fn rrow(r: &Requirement, p: Palette) -> Vec<Cell> {
-    let style = match r.says {
+    let style = match &*r.check_kind {
         HUMAN => p.warn(),
-        hub_core::stages::NOT_YET => p.dim(),
+        NOT_YET => p.dim(),
         _ => Style::default(),
     };
     vec![
         r.stage.clone().into(),
         r.applies.join(" ").into(),
-        r.requirement.clone().into(),
-        cell(r.says, style),
+        r.requirement.full().into(),
+        cell(&*r.check_kind, style),
         dash(r.skills.join(" ")).into(),
     ]
 }
@@ -320,19 +315,20 @@ fn rrow(r: &Requirement, p: Palette) -> Vec<Cell> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hub_core::display::Shown;
 
     fn ladder() -> Ladder {
         let p = |name: &str, fail: u32, error: Option<&str>, state: &'static str| Project {
-            name: name.into(),
+            project: name.into(),
             profile: "bnb".into(),
             stage: "dev".into(),
             next: hub_core::display::Shown::next("alpha"),
             fail,
             todo: 2,
-            error: error.map(Into::into),
-            state,
-            met_says: "3/5".into(),
-            filed_says: "2/1".into(),
+            error: error.map(Shown::note),
+            state: state.into(),
+            met_says: Shown::chip("3/5"),
+            filed_says: Shown::chip("2/1"),
             ..Default::default()
         };
         Ladder {
@@ -343,15 +339,15 @@ mod tests {
             requirements: vec![Requirement {
                 stage: "prod".into(),
                 applies: vec!["game".into(), "store".into()],
-                requirement: "Store page signed off, with every listing field, screenshot, rating and price filled in".into(),
-                check: "human".into(),
-                says: HUMAN,
+                requirement: Shown::note("Store page signed off, with every listing field, screenshot, rating and price filled in"),
+                check: Shown::note_kept("human"),
+                check_kind: HUMAN.into(),
                 ..Default::default()
             }],
-            gate_says: "report only until 2026-11-19 (in 6 days)".into(),
+            gate_says: Shown::note("report only until 2026-11-19 (in 6 days)"),
             gate_level: Level::Warn,
-            filer_says: "nightly, last 04:30 today: 2 filed".into(),
-            kinds_says: "on fix feat; off legal".into(),
+            filer_says: Shown::note("nightly, last 04:30 today: 2 filed"),
+            kinds_says: Shown::note("on fix feat; off legal"),
             failing: 2,
             ..Default::default()
         }
@@ -425,7 +421,7 @@ mod tests {
         let l = ladder();
         let cards = [hub_core::projects::Card {
             profile: "bnb".into(),
-            name: "busy".into(),
+            project: "busy".into(),
             ..Default::default()
         }];
         assert!(pv.lkey(&mut tv, KeyEvent::from(KeyCode::Char('t')), &cards, &l, 10));

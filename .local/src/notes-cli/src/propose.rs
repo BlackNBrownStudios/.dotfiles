@@ -4,6 +4,7 @@
 
 use anyhow::Result;
 
+use crate::agent_sheet::{owner_or, Lane};
 use crate::{config, md, projects};
 
 /// A label that reads like a type and is not one.
@@ -67,9 +68,19 @@ pub fn untyped_report() -> Result<Vec<String>> {
             continue;
         };
         for (name, dir) in projects::indexed_dirs(&p) {
-            let Ok(board) = std::fs::read_to_string(crate::agent_sheet::sheet_path(&dir)) else {
+            // On one sheet the agent's rows are the ones it owns there; a blank keeps the line
+            // numbers a row with no id is named by.
+            let one = crate::agent_sheet::one_sheet(&dir);
+            let sheet = crate::project_tasks::task_sheet(&Lane::Agent.dir(&dir));
+            let Some(board) = sheet.and_then(|s| std::fs::read_to_string(s).ok()) else {
                 continue;
             };
+            let mine = |l| !one || owner_or(l, Lane::Human) == Lane::Agent;
+            let board: Vec<&str> = board
+                .lines()
+                .map(|l| if mine(l) { l } else { "" })
+                .collect();
+            let board = board.join("\n");
             for (row, proposal) in untyped_rows(&board, &name) {
                 out.push(format!("{profile}/{name}\t{row}\t{proposal}"));
             }

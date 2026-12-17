@@ -26,7 +26,7 @@ pub(crate) fn root() -> PathBuf {
 
 /// The stowed plan reader, `~/.local/lib/plan-phases.sh`.
 pub(crate) fn lib() -> PathBuf {
-    crate::config::home().join(".local/lib/plan-phases.sh")
+    agent_core::session::home().join(".local/lib/plan-phases.sh")
 }
 
 /// The plan directories a board's plans are in: `_live` (every session's), the board's own, and

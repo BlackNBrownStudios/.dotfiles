@@ -86,11 +86,11 @@ cmd_list() {
         [[ -n "$a" ]] || continue
         f=$(repo_api "contents/apps/$a/flags.properties?ref=$REF")
         sha=$(repo_api "commits?path=apps/$a/flags.properties&sha=$REF&limit=1&stat=false&verification=false&files=false" | jq -c '.[0] // {} | {sha: (.sha // "")[0:9], at: (.created // ""), by: (.commit.author.name // ""), what: ((.commit.message // "") | split("\n")[0])}')
-        rows=$(flags_of "$(jq -r .content <<< "$f" | base64 -d)" | jq -Rsc --argjson ask "$(jq -c .confirm "$CONF")" --arg app "$a" --arg path "apps/$a/flags.properties" --argjson commit "$sha" --argjson live "$live" '
-            [split("\n")[] | select(. != "") | split("\t") | {name: .[0], value: .[1], gates: (.[2] // ""), confirm: (($app + "/" + .[0]) as $k | $ask | index($k) != null)}] as $flags
-            | {app: $app, path: $path, commit: $commit, flags: $flags,
-               rollout: (if $live == "unread" or ($live[$app] == null) then "unread"
-                         elif all($flags[]; . as $f | $live[$app][$f.name] == $f.value) then "applied" else "pending" end)}')
+        rows=$(flags_of "$(jq -r .content <<< "$f" | base64 -d)" | jq -Rsc --slurpfile ask <(printf '%s\n' "$(jq -c .confirm "$CONF")") --arg app "$a" --arg path "apps/$a/flags.properties" --slurpfile commit <(printf '%s\n' "$sha") --slurpfile live <(printf '%s\n' "$live") '
+            [split("\n")[] | select(. != "") | split("\t") | {name: .[0], value: .[1], gates: (.[2] // ""), confirm: (($app + "/" + .[0]) as $k | $ask[0] | index($k) != null)}] as $flags
+            | {app: $app, path: $path, commit: $commit[0], flags: $flags,
+               rollout: (if $live[0] == "unread" or ($live[0][$app] == null) then "unread"
+                         elif all($flags[]; . as $f | $live[0][$app][$f.name] == $f.value) then "applied" else "pending" end)}')
         apps+="$rows"$'\n'
     done <<< "$names"
     [[ -n "$apps" ]] || die "no apps/*/flags.properties on $REPO $REF"

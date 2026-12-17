@@ -28,23 +28,34 @@ if [ -z "${MEM0_API_KEY:-}" ] && [ -r "$HOME/.local/lib/mem0.sh" ]; then
     if [ -n "$MEM0_API_KEY" ]; then export MEM0_API_KEY; else unset MEM0_API_KEY; fi
 fi
 
-# Claude Code entry point — two-case permission cycle (pairs with settings.json
-# "defaultMode": "plan", which boots every session into plan mode):
-#   Default (corporate-safe): bypass is NOT offered. Boots in plan; one
-#     Shift+Tab toggles plan <-> default (Manual). acceptEdits also sits in
-#     the ring — Claude Code has no setting to hide it.
-#   CLAUDE_YOLO set (personal): adds bypassPermissions to the cycle via
-#     --allow-dangerously-skip-permissions (available, NOT auto-activated), so
-#     it still boots in plan and one Shift+Tab lands on bypass.
-# Opt in per-machine in an UNTRACKED file (e.g. ~/.bash_profile) with:
-#     export CLAUDE_YOLO=1
-# Corporate machines leave it unset (the default) — bypass never appears.
+# Claude Code entry point: every start offers bypassPermissions in the Shift+Tab cycle
+# (--allow-dangerously-skip-permissions, available, not activated), on every machine, work
+# included. settings.json "defaultMode": "plan" still boots each session in plan.
+# --- Machine role ------------------------------------------------------------
+# ~/.config/dotfiles/machine.env (untracked) marks a work machine: DOTFILES_ROLE=work, and
+# CLAUDE_ORG, the one claude.ai organization Claude may run under there. docs/operations/work-machine.md.
+# shellcheck source=/dev/null
+[ -r "${DOTFILES_MACHINE_ENV:-$HOME/.config/dotfiles/machine.env}" ] && . "${DOTFILES_MACHINE_ENV:-$HOME/.config/dotfiles/machine.env}"
+
+# _claude_org_ok [claude args] -> 0 unless this is a work machine whose Claude is logged in to an
+# organization other than $CLAUDE_ORG; then it names both and returns 1. It reads ~/.claude.json and
+# writes nothing. Not logged in at all passes (Claude asks for a login), and so do the subcommands
+# that fix or inspect a login (auth, mcp, update, doctor, --version), so the wrong account can be
+# swapped from here.
+_claude_org_ok() {
+    [ "${DOTFILES_ROLE:-}" = work ] && [ -n "${CLAUDE_ORG:-}" ] || return 0
+    case "${1:-}" in auth | login | logout | setup-token | mcp | update | doctor | -v | --version | -h | --help) return 0 ;; esac
+    local org
+    org="$(jq -r '.oauthAccount.organizationName // empty' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null)"
+    [ -z "$org" ] || [ "$org" = "$CLAUDE_ORG" ] && return 0
+    echo "claude: logged in to '$org', and this work machine runs only '$CLAUDE_ORG'." >&2
+    echo "claude: switch with: claude auth login (pick $CLAUDE_ORG), then start again." >&2
+    return 1
+}
+
 claude() {
-    if [ -n "$CLAUDE_YOLO" ]; then
-        _claude_launch --allow-dangerously-skip-permissions "$@"
-    else
-        _claude_launch "$@"
-    fi
+    _claude_org_ok "$@" || return 1
+    _claude_launch --allow-dangerously-skip-permissions "$@"
 }
 
 # Claude Code reads OTEL_RESOURCE_ATTRIBUTES once, at start, so the project of the directory
@@ -64,8 +75,14 @@ _claude_launch() {
 # `claude mcp`, `claude update` and the like.
 # Every hand start opens in plan mode, where the human almost always begins; Shift+Tab still
 # reaches bypass, and `cl --permission-mode <mode>` overrides it (the last flag wins).
+# On a work machine cl is plain claude in plan mode on the one logged-in account: no account registry,
+# no Lazer; bypass is offered as everywhere else.
 unalias cl 2>/dev/null
 cl() {
+    if [ "${DOTFILES_ROLE:-}" = work ]; then
+        claude --permission-mode plan "$@"
+        return
+    fi
     local acct=()
     case "${1:-}" in
         --acct) acct=(--acct "${2:?cl: --acct needs an account name}"); shift 2 ;;

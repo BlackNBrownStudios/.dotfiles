@@ -4,12 +4,12 @@
 //! owns the join and derives every step; this module only types it and says the flow line, so
 //! agent-web and the hub TUI print the same words and compute nothing.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::session_actions::Runner;
 
 /// How many of each artifact the project has, in chain order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Flow {
     pub ideas: u32,
@@ -22,27 +22,31 @@ pub struct Flow {
 }
 
 /// Open rows with no epic above them, and active queue items whose plan names no epic.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Unlinked {
-    pub rows: Vec<String>,
+    /// The open rows' ids.
+    #[serde(rename = "rows")]
+    pub row_ids: Vec<String>,
     pub plans: Vec<String>,
 }
 
 /// A plan whose `epic:` line names the epic: its phases ticked of total, the open ones by name,
 /// and how many of those an active queue item carries.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Plan {
     pub file: String,
     pub done: u32,
     pub total: u32,
-    pub open: Vec<String>,
+    /// The open phases by name.
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub open: Vec<crate::display::Shown>,
     pub queued: u32,
 }
 
 /// A leaf row under the epic (through `#of/`, up to three levels).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Row {
     pub id: String,
@@ -55,26 +59,30 @@ pub struct Row {
 }
 
 /// A queue item made from one of the epic's rows.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Item {
     pub slug: String,
     pub state: String,
     pub pr: Option<String>,
-    pub row: String,
+    /// The row's id.
+    #[serde(rename = "row")]
+    pub row_id: String,
 }
 
 /// The epic's finish estimate, epoch seconds; `cal_p50` once its basis has scored epics.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Eta {
     pub p50: i64,
     pub slow: i64,
-    pub basis: String,
+    /// The method the estimate came from (`queue`, `pace`, `project-median(232) x1.12`).
+    #[serde(rename = "basis")]
+    pub eta_basis: String,
     pub cal_p50: Option<i64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Epic {
     pub id: String,
@@ -92,21 +100,25 @@ pub struct Epic {
     pub open_weight: u32,
     pub done_weight: u32,
     /// `epic`, `brief`, `plan`, `rows`, `landed` or `verified`: derived, never stored.
-    pub step: String,
-    pub brief: Option<String>,
+    #[serde(rename = "step")]
+    pub chain_step: String,
+    /// The brief's path.
+    #[serde(rename = "brief")]
+    pub brief_path: Option<String>,
     pub plans: Vec<Plan>,
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
     pub prs: Vec<String>,
     pub eta: Option<Eta>,
     /// Why an open epic has no ETA.
-    pub no_eta: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub no_eta: Option<crate::display::Shown>,
     /// `on track` or `behind` its frozen baseline, once it has one.
     pub track: Option<String>,
 }
 
 /// One project's chain.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Chain {
     pub project: String,
@@ -200,6 +212,8 @@ mod tests {
     fn the_chain_reads_one_project_from_fleet_bench_and_types_its_join() {
         let r = Fixed(OUT, Default::default());
         let c = chain(&r, "agent-runtime").unwrap();
+        // agent-web keeps every chain across a restart, so a chain reads back whole.
+        crate::assert_reads_back(&c);
         assert_eq!(
             *r.1.borrow(),
             [
@@ -211,11 +225,12 @@ mod tests {
             ]
         );
         assert_eq!(c.flow.rows, 13);
-        assert_eq!(c.unlinked.rows, ["ar-10", "ar-100"]);
+        assert_eq!(c.unlinked.row_ids, ["ar-10", "ar-100"]);
         assert_eq!(c.unlinked.plans.len(), 1);
         let e = &c.epics[0];
-        assert_eq!((e.id.as_str(), e.step.as_str()), ("ar-374", "rows"));
-        assert_eq!(e.brief.as_deref(), Some("/b/brief.md"));
+        assert_eq!((e.id.as_str(), e.chain_step.as_str()), ("ar-374", "rows"));
+        assert_eq!(e.brief_path.as_deref(), Some("/b/brief.md"));
+        assert_eq!(e.plans[0].open, ["P3 join"]);
         assert_eq!((e.plans[0].done, e.plans[0].total), (4, 8));
         assert_eq!(e.rows[0].prs, ["1093"]);
         assert_eq!(e.items[0].pr, None);

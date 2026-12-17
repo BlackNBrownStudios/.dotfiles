@@ -5,11 +5,11 @@
 # Designed to be piped from a fetch tool (no clone required up-front):
 #
 #   # Via gh (works through corporate proxies that block raw.githubusercontent.com):
-#   gh api repos/Kblack0610/.dotfiles/contents/.local/src/installation_scripts/bootstrap.sh \
+#   gh api repos/BlackNBrownStudios/.dotfiles/contents/.local/src/installation_scripts/bootstrap.sh \
 #     --jq '.content' | base64 -d | bash
 #
 #   # Via curl (simpler, no gh auth):
-#   curl -fsSL https://raw.githubusercontent.com/Kblack0610/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/src/installation_scripts/bootstrap.sh | bash
 #
 # What this does:
 #   1. Installs git via the system package manager if missing.
@@ -20,7 +20,7 @@
 
 set -euo pipefail
 
-DOTFILES_REPO="${DOTFILES_REPO:-https://github.com/Kblack0610/.dotfiles.git}"
+DOTFILES_REPO="${DOTFILES_REPO:-https://github.com/BlackNBrownStudios/.dotfiles.git}"
 CHECKOUT="${DOTFILES:-$HOME/.dotfiles}"
 
 step() { printf '\033[0;34m==> %s\033[0m\n' "$*"; }

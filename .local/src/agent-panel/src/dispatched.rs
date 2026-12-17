@@ -81,13 +81,13 @@ pub fn save(file: &Path, view: View) -> std::io::Result<()> {
 }
 
 /// The view the panel was last left in.
-pub fn saved() -> View {
-    state_file().map(|f| load(&f)).unwrap_or_default()
+pub fn saved_view() -> View {
+    crate::sort::left_in(state_file(), load)
 }
 
 /// A-d: step the saved view and print its border label for fzf's `transform-border-label`.
 pub fn run_step() -> anyhow::Result<()> {
-    let view = saved().next();
+    let view = saved_view().next();
     if let Some(file) = state_file() {
         save(&file, view)?;
     }

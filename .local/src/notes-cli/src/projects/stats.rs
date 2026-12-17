@@ -163,6 +163,7 @@ pub fn print_view(
     stats_: bool,
     sprints: Option<&str>,
     version: Option<&str>,
+    only: Option<&str>,
     json: bool,
 ) -> Result<bool> {
     match (sprints, stats_) {
@@ -170,7 +171,7 @@ pub fn print_view(
             Some(v) => show_sprint_page(p, n, v, json)?,
             None => show_sprints(p, n, json)?,
         },
-        (None, true) => stats(json)?,
+        (None, true) => stats(only, json)?,
         (None, false) => return Ok(false),
     }
     Ok(true)
@@ -275,7 +276,10 @@ pub(super) struct ProjectStats {
     pub(super) intake: &'static str,
     /// `off` while the head carries `#inbox/off` (inbox-triage leaves the project's inbox), else `on`.
     pub(super) inbox: &'static str,
-    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), else `on`.
+    /// `off` while the head carries `#dispatch/off` (dispatch starts none of its rows), `core` while
+    /// it carries `#dispatch/core` (dispatch starts only its core rows), `backfill`
+    /// while it carries `#dispatch/backfill` (dispatch takes its rows once no other board has one
+    /// that qualifies), else `on`.
     pub(super) dispatch: &'static str,
     /// The percent of `#dispatch/share/<percent>`, null with no cap.
     pub(super) share: Option<u32>,
@@ -334,8 +338,9 @@ pub(super) struct ProjectStats {
 }
 
 /// When a project's open version is due to be cut (`stages.md`, "Versions"): its stage's
-/// cadence after the last cut, and only with closed rows in it. Read by `agentctl-wave-roll`,
-/// which cuts it, and by `fleet-bench chain` (`release_overdue`), which flags one left uncut.
+/// cadence after the last cut, and only with closed rows in it; a project never cut is due, as a
+/// backlog, once it has any. Read by `agentctl-wave-roll`, which cuts it or backfills it, and by
+/// `fleet-bench chain` (`release_overdue`), which flags one left uncut.
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub(crate) struct ReleaseDue {
     pub cadence_days: i64,
@@ -345,12 +350,12 @@ pub(crate) struct ReleaseDue {
     /// `last_cut` plus the cadence, or the open version's `Target:` day when that comes first
     /// ([`crate::window::due_on`]); `None` when never cut.
     pub due_on: Option<String>,
-    /// Past `due_on` with at least one closed row in the open version.
+    /// At least one closed row in the open version, and past `due_on` or never cut.
     pub due: bool,
-    /// Due and a whole cadence past the cadence's own day, not `due_on`: a promised early cut is
-    /// one window of work, not a backlog. The open version holds more than one window of
-    /// work, which a cadence cut would fold into one version. `agentctl-wave-roll` leaves it
-    /// to `projects --backfill`, which splits it by week, or a hand `notes-roll`.
+    /// Due and never cut, or a whole cadence past the cadence's own day, not `due_on` (a
+    /// promised early cut is one window of work, not a backlog). The open version holds more
+    /// than one window of work, which a cadence cut would fold into one version, so
+    /// `agentctl-wave-roll` runs `projects --backfill`, which splits it by week.
     pub backlog: bool,
     /// Whether the cut is a `minor` or a `patch` ([`derived_bump`]).
     pub bump: &'static str,
@@ -429,11 +434,15 @@ pub(super) fn release_due(
     } else {
         "patch"
     };
-    let due = closed > 0 && due_on.is_some_and(|d| d <= today);
+    // A project never cut has no due day, but its closed rows are a backlog: the backfill
+    // dates them by week and stamps the cut the cadence then runs from.
+    let never_cut = last.is_none();
+    let due = closed > 0 && (never_cut || due_on.is_some_and(|d| d <= today));
     // A short window (a day in playtest week) is not "a cadence behind" after two quiet days:
     // the backfill splits by week, so a backlog is more than a week of work.
     let span = cadence_days.max(BACKLOG_FLOOR_DAYS);
-    let backlog = due && by_cadence.is_some_and(|d| d + chrono::Duration::days(span) <= today);
+    let backlog =
+        due && (never_cut || by_cadence.is_some_and(|d| d + chrono::Duration::days(span) <= today));
     ReleaseDue {
         cadence_days,
         last_cut: last.map(|d| d.to_string()),
@@ -583,11 +592,12 @@ pub(crate) struct LeafRow {
 
 impl LeafRow {
     pub(super) fn of(line: &str) -> LeafRow {
+        let RowParts { kind, area, title } = RowParts::of(line);
         LeafRow {
             id: md::row_id(line).unwrap_or_default(),
-            kind: row_kind(line),
-            area: row_type_area(line).map(|(_, a)| a).unwrap_or_default(),
-            title: row_title(line),
+            kind,
+            area,
+            title,
             parent: crate::epics::parent_of(line).unwrap_or_default(),
             size: size_name(line).unwrap_or_default(),
             weight: size_weight(line),
@@ -732,12 +742,19 @@ impl Progress {
 
     /// Count a row filed in the last 28 days toward scope growth.
     pub(super) fn filed(&mut self, line: &str, weight: u32, today: chrono::NaiveDate) {
+        self.filed_as(line, None, weight, today);
+    }
+
+    /// [`Progress::filed`] for a row whose kind its [`LeafRow`] already read: a row's text is
+    /// parsed once, not once per count (ar-10008).
+    fn filed_as(&mut self, line: &str, kind: Option<&str>, weight: u32, today: chrono::NaiveDate) {
         let on = project_tasks::filed_on(line)
             .and_then(|d| chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok())
             .or_else(|| md::find_since(line, today));
         if on.is_some_and(|d| (0..28).contains(&(today - d).num_days())) {
             self.filed_weight_28d += weight;
-            self.kind(&row_kind(line)).filed_28d += 1;
+            let kind = kind.map_or_else(|| row_kind(line), str::to_string);
+            self.kind(&kind).filed_28d += 1;
         }
     }
 
@@ -757,7 +774,9 @@ impl Progress {
             if !l.starts_with("- [") || !in_version(l, cur, ver) || !ix.counts(l) {
                 continue;
             }
-            self.rows.push(LeafRow::of(l));
+            let row = LeafRow::of(l);
+            let kind = row.kind.clone();
+            self.rows.push(row);
             let size = size_of(l);
             let w = size.unwrap_or(1);
             self.open += 1;
@@ -766,7 +785,7 @@ impl Progress {
                 self.unsized_open += 1;
             }
             let prio = md::task_priority(l);
-            let k = self.kind(&row_kind(l));
+            let k = self.kind(&kind);
             k.open += 1;
             k.open_weight += w;
             match prio {
@@ -776,7 +795,7 @@ impl Progress {
                 Some("#low") => k.low += 1,
                 _ => {}
             }
-            self.filed(l, w, today);
+            self.filed_as(l, Some(&kind), w, today);
         }
         self.closed(
             project_tasks::done_rows(content)
@@ -795,7 +814,9 @@ impl Progress {
         today: chrono::NaiveDate,
     ) {
         for l in rows.filter(|l| !md::is_dropped(l) && ix.counts(l)) {
-            self.rows.push(LeafRow::of(l));
+            let row = LeafRow::of(l);
+            let kind = row.kind.clone();
+            self.rows.push(row);
             let size = size_of(l);
             let w = size.unwrap_or(1);
             self.done += 1;
@@ -803,10 +824,9 @@ impl Progress {
             if size.is_none() {
                 self.unsized_done += 1;
             }
-            let kind = row_kind(l);
             self.kind(&kind).done += 1;
             self.close(&kind, project_tasks::done_on(l), w, today);
-            self.filed(l, w, today);
+            self.filed_as(l, Some(&kind), w, today);
         }
     }
 
@@ -936,6 +956,23 @@ pub(super) fn goal_line(content: &str) -> String {
     head_field(content, "Goal:").unwrap_or_default().to_string()
 }
 
+/// The STATUS block of the project's `summary.md`, empty when it has none.
+fn summary_status(dir: &Path) -> StatusNote {
+    status_note(&read_or_empty(Some(dir.join("summary.md"))))
+}
+
+/// `notes projects --status-date <name>`: the `_YYYY-MM-DD_` date its STATUS line opens with,
+/// or an empty line when it has none. The date `--stats --json` carries as `status_date`, read
+/// from the one project, so a check of one date does not build every project's stats.
+pub fn status_date(p: &Profile, name: &str) -> Result<()> {
+    println!("{}", status_date_of(&project_dir(p, name)?));
+    Ok(())
+}
+
+pub(super) fn status_date_of(dir: &Path) -> String {
+    split_status_date(&summary_status(dir).headline).0
+}
+
 pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectStats {
     let sheet = project_tasks::task_sheet(dir);
     let content = read_or_empty(sheet.clone());
@@ -943,7 +980,7 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
     let c = sheet_counts(&content, cur);
     let ix = crate::epics::Index::of(dir, cur);
     let summary = dir.join("summary.md");
-    let note = status_note(&read_or_empty(Some(summary.clone())));
+    let note = summary_status(dir);
     let (status_date, status) = split_status_date(&note.headline);
     let today = chrono::Local::now().date_naive();
     let stage = stage_of(dir).unwrap_or_default();
@@ -1093,6 +1130,11 @@ pub(super) fn stats_row(s: &ProjectStats) -> String {
     )
 }
 
+/// Whether `--stats NAME` reads this project: every project with no `only`, else the one named.
+pub(super) fn wanted(only: Option<&str>, name: &str) -> bool {
+    only.is_none_or(|o| o == name)
+}
+
 /// `notes projects --stats` — every profile's indexed projects with their open work, as
 /// TSV: `profile<TAB>name<TAB>stage<TAB>version<TAB>open<TAB>urgent<TAB>high<TAB>low<TAB>
 /// planned<TAB>agent<TAB>sheet`. With `json`, one JSON array of [`ProjectStats`], which
@@ -1100,14 +1142,19 @@ pub(super) fn stats_row(s: &ProjectStats) -> String {
 ///
 /// One call for the whole projects popup, across every profile like `focus --all`, so the
 /// switcher opens without a process per project. A profile that does not resolve is
-/// skipped: one broken profile must not blank the list.
-pub fn stats(json: bool) -> Result<()> {
+/// skipped: one broken profile must not blank the list. With `only`, just the project of that
+/// name (in every profile that has one) is read: `project_stats` is the cost, so a caller that
+/// wants one project skips the other nineteen.
+pub fn stats(only: Option<&str>, json: bool) -> Result<()> {
     let mut rows = Vec::new();
     for profile in config::all_profile_names()? {
         let Ok(p) = config::resolve(Some(&profile)) else {
             continue;
         };
         for (name, summary) in indexed(&p) {
+            if !wanted(only, &name) {
+                continue;
+            }
             if let Some(dir) = summary.parent() {
                 rows.push(project_stats(&profile, &name, dir));
             }

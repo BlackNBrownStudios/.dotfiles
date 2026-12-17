@@ -8,7 +8,7 @@
 # Bar: the node's chip word in the label colour and its count, amber past its age bound, red when
 # stopped or unread, plain otherwise; a count over 999 is shortened (1.4k), and a sub-count of
 # stuck runs shows as xN. A count hub-core could not read is `-`, never 0. No document, or one
-# older than LATE_SECS, reads `?` in amber with why (rule 6).
+# older than STALE_SECS, reads `?` in amber with why (rule 6). The broker read is retained.sh's.
 # Hover: the stage and its count, why when not ok, the node's summary lines (the Running node's one
 # line per machine, from hub-core's `.hosts` figures), the node's rows (worst first, at most 8, then
 # +N more) with its list as a column table under hub-core's head, and what hub-core could not read.
@@ -24,16 +24,16 @@ set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # shellcheck source=pango.sh
 . "$here/pango.sh"
+# shellcheck source=retained.sh
+. "$here/retained.sh"
 
 key="${1:?usage: chain.sh <state>}"
 now="${CHAIN_NOW:-$EPOCHSECONDS}"
 
-# The publisher resends the document every minute with a new as_of, so five missed runs is a
-# stopped publisher, not a slow one.
-LATE_SECS=300
-# How long mosquitto_sub listens at most once subscribed; --retained-only ends it sooner. Retained
-# copies arrive with the subscribe, so 1s reads them all (2.0s a read from the workstation, 1.0s of it the connect, 2026-11-21).
-WAIT_SECS=1
+# The lease holder sends summary/bar every minute (agent-mqtt-bar.timer, `agent-mqtt-publish --bar`), so
+# three missed sends is a stopped publisher, not a slow one. needs.sh and projects.sh keep retained.sh's
+# longer bound: their documents come on the 5-minute --full run.
+STALE_SECS=180
 # The chain chips tick together: the first takes the broker read under the lock and the rest take its
 # copy while it is this young, so a tick is one read, not one per chip.
 SHARE_SECS=10
@@ -53,22 +53,15 @@ done < <(sed -n '/^\[channel\.bar\]/,/^\[/{/^max_line/p}' \
   "${COMMS_CHANNELS:-$here/../comms-lint/channels.toml}" 2>/dev/null)
 LINES="${LINES:-45}" WIDTH="${WIDTH:-120}"
 
-# broker_read: "ok <as_of>" then the newest retained summary/bar document, or "no <why>". Only the
-# lease holder sends it, but a former holder switched off keeps its retained copy, so the newest
-# as_of wins. mosquitto_sub exits 27 when -W ends, and 1 when it cannot connect.
+# broker_read: "ok <as_of>" then the newest retained summary/bar document, or "no <why>" (retained.sh:
+# the newest as_of wins over a former lease holder's copy, and one past STALE_SECS is a why).
 broker_read() {
-  local conf="${AGENT_MQTT_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agent-mqtt.env}" host port raw rc best
-  host="${AGENT_MQTT_HOST:-$(sed -n 's/^AGENT_MQTT_HOST=//p' "$conf" 2>/dev/null)}"
-  port="${AGENT_MQTT_PORT:-$(sed -n 's/^AGENT_MQTT_PORT=//p' "$conf" 2>/dev/null)}"
-  [ -n "$host" ] || { echo "no no broker: set AGENT_MQTT_HOST in $conf"; return; }
-  command -v mosquitto_sub >/dev/null 2>&1 || { echo "no mosquitto_sub is not installed"; return; }
-  raw="$(timeout $((WAIT_SECS + 3)) mosquitto_sub -h "$host" -p "${port:-1883}" -v \
-    -t 'agents/+/summary/bar' --retained-only -W "$WAIT_SECS" 2>/dev/null)"
-  rc=$?
-  if [ -z "$raw" ] && ((rc != 0 && rc != 27)); then echo "no cannot reach the broker $host:${port:-1883}"; return; fi
-  best="$(jq -rnR '[inputs | capture("^agents/[^/ ]+/summary/bar (?<m>.*)$")? | .m | fromjson? | objects
-    | select(.as_of | type == "number")] | max_by(.as_of) // empty | "ok \(.as_of | floor)", tojson' <<< "$raw")"
-  printf '%s\n' "${best:-no no summary/bar on $host}"
+  RETAINED_STALE_SECS=$STALE_SECS RETAINED_NOW=$now
+  if retained_newest bar '.as_of | type == "number"' summary/bar; then
+    printf 'ok %s\n%s\n' "$RETAINED_AS_OF" "$(jq -c .doc <<< "$RETAINED")"
+  else
+    printf 'no %s\n' "$RETAINED_WHY"
+  fi
 }
 
 # The shared copy: a young one is read as it is (mv replaces it whole); an old one is re-read under
@@ -97,7 +90,6 @@ not_read() {
 }
 # On a failed read the line after the status is the why.
 [ "${status:-}" = ok ] || not_read "${at:-cannot read the shared copy $CACHE}"
-((now - at > LATE_SECS)) && not_read "summary/bar is $(((now - at) / 60))m old: is agent-mqtt-publish running on the lease holder?"
 
 # The node and what is around it, a line each on the unit separator (it is not IFS whitespace, so
 # an empty field keeps its place): node, sum, row, err.
@@ -134,6 +126,7 @@ while IFS=$'\x1f' read -r kind a b c d e f g; do
     tab) rows+=($'\x02'"$a") ;;
     err) errs+=("$a") ;;
   esac
+# bounded: a numeric setting
 done < <(jq -r --arg k "$key" --argjson w "$WIDTH" "$JQ" <<< "$doc")
 [ -n "$node" ] || not_read "summary/bar has no $key node in .chain${errs[0]:+: ${errs[0]}}"
 

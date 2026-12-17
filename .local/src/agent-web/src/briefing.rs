@@ -2,10 +2,13 @@
 //! over the state, queue and Home that `/api/home` reads (`home_inputs`), so the two never join
 //! the fleet state twice. It reads the runs, calls, day records and Prometheus, none of which
 //! pushes, so it is cached as the gauge read is (pipeline.rs) and Home's own refresh re-reads it.
+//! It is kept across a restart (`warm::kept`): cold under load it took 9 s, and Home waited on it
+//! (plan why-are-load-times-jiggly-breeze, P7d). Right after a restart Home shows the kept answer,
+//! written at the stop, until the refresh behind it lands, as every kept read does.
 
 use std::future::Future;
 
-use crate::cache::{off, ReadCache};
+use crate::cache::{off, Keep, ReadCache};
 
 pub struct Cache(ReadCache<String, { hub_core::briefing::NIGHT_REFRESH.as_secs() }>);
 
@@ -16,6 +19,11 @@ impl Default for Cache {
 }
 
 impl Cache {
+    /// Its read, kept across a restart (`warm::kept`).
+    pub(crate) fn keep(&self) -> &dyn Keep {
+        &self.0
+    }
+
     /// A failed read is not kept: the next reload tries again. `inputs` is awaited only when
     /// nothing is kept.
     pub async fn get(

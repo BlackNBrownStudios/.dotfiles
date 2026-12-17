@@ -99,10 +99,10 @@ function skillRow(r) {
 }
 
 function skillDetail(r) {
-  const finds = (r.drift || []).map((f) => `<div><span class="warn">${esc(f.kind)}</span> ${esc(f.item)} <span class="muted">${esc(f.detail)}</span></div>`).join("");
+  const finds = (r.drift || []).map((f) => `<div><span class="warn">${esc(f.kind)}</span> ${esc(f.item)} <span class="muted">${esc(shownFull(f.detail))}</span></div>`).join("");
   const ran = (r.ran || []).map((x) => `<div><a href="${esc(x.link)}">${esc(shownFull(x.title) || x.session_id.slice(0, 8))}</a> <span class="muted">${esc(x.project)}, ${x.calls} call${x.calls === 1 ? "" : "s"}, ${esc(x.updated)}</span></div>`).join("");
   return `<tr class="wdet"><td colspan="${Object.keys(SKILL_COLS).length}"><div class="sdet">` +
-    `<div>${esc(r.description || "no description")}</div>` +
+    `<div>${esc(shownFull(r.description) || "no description")}</div>` +
     kvLine("Loads on", esc((r.paths || []).join(", "))) + kvLine("Drift", finds) + kvLine("Ran in", ran) +
     kvLine("Spend", `<a href="${hrefTo("skill_cost", r.name)}">Costs, Spend by skill</a>`) + `</div></td></tr>`;
 }
@@ -113,9 +113,9 @@ const flowDocs = {};
 let flowOpen = null;
 function flowRow(r) {
   const open = r.flow === flowOpen;
-  const row = `<tr class="jf${open ? " sel" : ""}" data-flow="${esc(r.flow)}" title="${esc((r.why || []).join("; "))}">${stackCell(r.flow)}${stackCell(r.question, "wrap muted")}` +
+  const row = `<tr class="jf${open ? " sel" : ""}" data-flow="${esc(r.flow)}" title="${esc((r.why || []).map(shownFull).join("; "))}">${stackCell(r.flow)}${stackCell(shownFull(r.question), "wrap muted")}` +
     `${stackCell((r.source || "").replace(/^~\//, ""), "wrap muted")}${stackCell((r.picture || "").split("/").pop(), "muted")}` +
-    `${stackCell((r.checked || []).map((t) => t.split("/").pop()).join(", ") || "none", r.checked?.length ? "muted" : "warn")}${stackCell(r.state, levelClass(r.level))}</tr>`;
+    `${stackCell((r.checked || []).map((t) => t.split("/").pop()).join(", ") || "none", r.checked?.length ? "muted" : "warn")}<td>${statePill(r.state, r.level)}</td></tr>`;
   return open ? row + flowDetail(r) : row;
 }
 // An opened flow: the head reads the row the table shows (name, state, question, then the
@@ -126,7 +126,7 @@ function flowHead(r) {
   const picture = flowDocs[r.flow]?.picture === false ? "" : (r.picture || "").split("/").pop();
   const checked = (r.checked || []).map((t) => t.split("/").pop()).join(", ") || "none";
   return `<div class="fhead"><div class="ftitle">${secHead("", r.flow, null, r.level, "h3")}${statePill(r.state, r.level)}</div>` +
-    (r.question ? `<div class="muted fq">${esc(r.question)}</div>` : "") +
+    (shownFull(r.question) ? `<div class="muted fq">${esc(shownFull(r.question))}</div>` : "") +
     facts([["Defined in", (r.source || "").replace(/^~\//, "")], ["Checked by", checked], ["Picture", picture]]) + `</div>`;
 }
 function flowDetail(r) {
@@ -136,14 +136,14 @@ function flowDetail(r) {
   return `<tr class="wdet"><td colspan="${Object.keys(FLOW_COLS).length}"><div class="sdet flowdoc">${flowHead(r)}${why}${body}</div></td></tr>`;
 }
 async function flowLoad(name) {
-  try { flowDocs[name] = await api(`/api/stack/flow?name=${encodeURIComponent(name)}`); }
+  try { flowDocs[name] = await query(`/api/stack/flow?name=${encodeURIComponent(name)}`); }
   catch (e) { flowDocs[name] = { err: e.message }; }
   stk.render();
 }
 const flowsBody = (d) => `<div class="muted">From the Flows table of ARCHITECTURE.md; checked by a test that fails when the code leaves the doc.</div>` +
   stackList("Flows", d.flows, FLOW_COLS, flowRow, "No flows match.", "ARCHITECTURE.md lists no flows.");
 
-const agentRow = (r) => `<tr title="${esc(r.description)}"><td>${esc(r.name)}</td>${stackCell(r.model || "inherit", r.model ? "" : "muted")}` +
+const agentRow = (r) => `<tr title="${esc(shownFull(r.description))}"><td>${esc(r.name)}</td>${stackCell(r.model || "inherit", r.model ? "" : "muted")}` +
   `${stackCell(r.tools, "wrap muted")}${stackCell(r.repo, "muted")}</tr>`;
 const agentsBody = (d) => stackList("Subagents", d.agents, AGENT_COLS, agentRow, "No subagents match.", "No subagents are defined.");
 
@@ -155,8 +155,8 @@ const hookRules = (r) => r.rules
   : stackCell("-", "n muted");
 const hooksBody = (d) => stackList("Hooks", d.hooks, HOOK_COLS, hookRow, "No hooks match.", "No hooks are configured.");
 
-const ruleRow = (r) => `<tr title="${esc(r.why || r.today)}">${stackCell(r.rule, "wrap")}${stackCell(r.kind, "muted")}${stackCell(r.number, "wrap")}` +
-  `${stackCell(r.confidence, "muted")}${stackCell(r.state, levelClass(r.level))}${stackCell(r.source, "wrap muted")}</tr>`;
+const ruleRow = (r) => `<tr title="${esc(shownFull(r.why) || shownFull(r.today))}">${stackCell(shownFull(r.rule), "wrap")}${stackCell(r.kind, "muted")}${stackCell(r.number, "wrap")}` +
+  `${stackCell(shownFull(r.confidence), "muted")}<td>${statePill(r.state, r.level)}</td>${stackCell(r.source, "wrap muted")}</tr>`;
 
 const rulesBody = (d) => stackList("Rules", d.rules, RULE_COLS, ruleRow, "No rules match.", "No rules are recorded.");
 
@@ -183,8 +183,4 @@ $("stack").addEventListener("click", (e) => {
   stk.render();
 });
 
-const pollStack = poll("stack", stk.refresh, STACK_REFRESH_MS);
-TABS.stack = {
-  show() { stk.render(); pollStack(); },
-  onEvent(ev) { if (ev.kind === "resync" && st.tab === "stack") stk.refresh(); },
-};
+TABS.stack = tblReads(stk, { ms: STACK_REFRESH_MS });

@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,15 +44,45 @@ DEFAULT_KINDS = ("slash", "skill", "agent", "intent", "prompt")
 
 
 # bypass: a Bash call that ran (no hook denied it) matching a hand-typed form some skill's
-# metadata.replaces names, keyed by that skill (hand_methods.py owns the rows and the match).
+# metadata.replaces names, keyed by that skill (hand_methods.py owns the rows and the match),
+# counted from the time the row's match took its current form (row_since).
 # Not a use: skill-drift reads it beside the use kinds for BYPASSED and RETIRE.
 # denied: the same match on a call a PreToolUse hook refused, yielded with bypass; a deny row
 # that holds reads bypass 0 and denied N, so N is demand the skill still has (not RETIRE).
-STATS_KINDS = DEFAULT_KINDS + USE_KINDS + ("bypass", "denied")
+# prerow: the same match on a call made before its row took that form. The row could not see it,
+# so it is no bypass, but it is the work done by hand, so RETIRE reads it beside bypass and denied.
+HAND_KINDS = ("bypass", "denied", "prerow")
+STATS_KINDS = DEFAULT_KINDS + USE_KINDS + HAND_KINDS
 
 
 # How a tool_result reads when a PreToolUse hook denied the call, so it never ran.
 DENIED = "PreToolUse:Bash hook error:"
+
+
+def row_since(mod, rule):
+    """When a replaces row's match took its current form, in UTC: the last commit that changed how
+    often its SKILL.md holds that text. A call made before then was judged by a row that did not
+    exist, so it is no bypass. "" (count every call) when the file is not in git or never held it."""
+    f = (mod.skills_dir() / rule["skill"] / "SKILL.md").resolve()
+    try:
+        out = subprocess.run(["git", "-C", str(f.parent), "log", "-1", "--format=%cd",
+                              "--date=format-local:%Y-%m-%dT%H:%M:%S", "-S", rule["match"], "--", f.name],
+                             capture_output=True, text=True, timeout=30, env={**os.environ, "TZ": "UTC"})
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    since = out.stdout.strip() if out.returncode == 0 else ""
+    if out.returncode == 0 and not since:
+        # In git, yet no commit holds the text (a multi-line or escaped match): say so, never silently.
+        print(f"claude-recall stats: no commit in {f} holds row {rule['id']}'s match, so every call counts",
+              file=sys.stderr)
+    return since
+
+
+def bypass_skills(hand, cmd, cwd, stamp):
+    """(skill, kind) for each replaces row one Bash call made at stamp hits: bypass from the row's
+    row_since on, prerow before it."""
+    return dict.fromkeys((r["skill"], "bypass" if stamp[:19] >= r.get("_since", "") else "prerow")
+                         for r in hand[0].matches(cmd, cwd, hand[1]))
 
 
 SKILL_PATH_RE = re.compile(r"skills/([\w.@+-]+(?:/[\w.@+-]+)*)")
@@ -204,7 +235,7 @@ def stats_events(path, since, kinds=(), names=frozenset(), hand=None):
     sub = "subagents" in path.parts
     tools = {"read", "script", "mention"} & set(kinds)
     body = "body" in kinds
-    bypass = hand if {"bypass", "denied"} & set(kinds) and hand and hand[1] else None
+    bypass = hand if set(HAND_KINDS) & set(kinds) and hand and hand[1] else None
     # A bypass is a hand form that RAN: a call a PreToolUse hook refused (hand_methods.py's own
     # deny included) is recorded too, so each match waits here for its tool_result and is
     # dropped when that result is a hook denial. A deny row then reads zero once it holds.
@@ -259,10 +290,9 @@ def stats_events(path, since, kinds=(), names=frozenset(), hand=None):
                                 yield kind, key, origin, ts, ""
                     if bypass and b.get("name") == "Bash":
                         cmd = str(inp.get("command") or "")
-                        for skill in dict.fromkeys(r["skill"] for r in
-                                                   bypass[0].matches(cmd, rec.get("cwd"), bypass[1])):
+                        for skill, kind in bypass_skills(bypass, cmd, rec.get("cwd"), stamp):
                             pending.setdefault(b.get("id") or id(b), []).append(
-                                ("bypass", skill, origin, ts, cmd))
+                                (kind, skill, origin, ts, cmd))
         elif rtype == "user":
             text = user_text(rec)
             if not text:
@@ -308,9 +338,9 @@ def cmd_stats(a):
     covers = {name: skills for name, skills, _ in intents}
     names = frozenset(skill_names()) if kinds & set(USE_KINDS) else frozenset()
     hand = None
-    if {"bypass", "denied"} & kinds:
+    if set(HAND_KINDS) & kinds:
         mod = hook_module("hand_methods")  # owns metadata.replaces
-        hand = (mod, mod.load_rules())
+        hand = (mod, [{**r, "_since": row_since(mod, r)} for r in mod.load_rules()])
     agg = {}
     used = {}  # session -> skills and slash commands it ran, for intent coverage
     # skill -> the sessions that used it by any counted use kind, so one session that calls a
@@ -389,7 +419,7 @@ def cmd_stats(a):
         # did its work by hand with the skill never loaded.
         **({"covered_sessions": sum(1 for x in r["sessions"]
                                     if key in used.get(x, set()) or x in skill_sessions.get(key, ()))}
-           if k in ("bypass", "denied") else {}),
+           if k in HAND_KINDS else {}),
     } for (k, key, b), r in agg.items() if len(r["sessions"]) >= a.min]
     rows.sort(key=lambda r: (STATS_KINDS.index(r["kind"]), r["bucket"],
                              -r["sessions"], -r["calls"], r["key"]))
@@ -430,7 +460,7 @@ def cmd_stats(a):
             by = ",".join(r["covered_by"]) or "no skill"
             cov = f"skill ran in {r['covered_sessions']}/{r['sessions']} ({by})"
             key = f"{key}  {c(DIM, cov)}"
-        elif r["kind"] in ("bypass", "denied"):
+        elif r["kind"] in HAND_KINDS:
             cov = f"skill used in {r['covered_sessions']}/{r['sessions']} | {r['example']}"
             key = f"{key}  {c(DIM, cov)}"
         print(f"  {r['sessions']:>8} {r['calls']:>6} {r['interactive_sessions']:>6} "

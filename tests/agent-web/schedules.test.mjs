@@ -34,7 +34,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "jobs.js", "schedules.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "actions.js", "jobs.js", "ci.js", "schedules.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const schst = run("schst");
 
@@ -45,17 +45,19 @@ const table = {
   columns: ["kind", "name", "state", "schedule", "next", "last", "took", "passed", "failed", "streak", "triage", "result", "repo"].map(col),
   facets: [{ key: "kind", on: [], clear: "", values: [{ value: "ci", n: 2, pct: 50, on: false, q: "kind:ci" }] }],
 };
-const row = (kind, name, o = {}) => ({ kind, name, state: "failing", state_level: "bad", state_why: "", repo: "", schedule: "02:00 daily", purpose: "", last: 1793942659, result: "failure", ok: false, streak: -6, streak_level: "bad", streak_word: "red 6", red_since: 1793442659, ok_at: null, fail_at: 1793942659, took: 2520, every: 86400, triage: "-", next: null, inside: "", before: "", after: [], open: [], runs: [], page: "", status: "", ...o });
+// A display::Shown as the page sends it.
+const sh = (text) => ({ role: "note", text });
+const row = (kind, name, o = {}) => ({ kind, name, state: "failing", state_level: "bad", state_why: sh(""), repo: "", schedule: "02:00 daily", purpose: sh(""), last: 1793942659, result: "failure", ok: false, streak: -6, streak_level: "bad", streak_word: sh("red 6"), red_since: 1793442659, ok_at: null, fail_at: 1793942659, took: 2520, every: 86400, triage: sh("-"), next: null, inside: sh(""), before: sh(""), after: [], open: [], runs: [], page: "", status: "", ...o });
 const run1 = (n) => ({ at: 1793942659 - n, result: "failure", ok: false, failed: ["PlayMode 2", "PlayMode 8"], url: `https://ci/${n}`, took: 2520 });
 const nightly = row("ci", "playground / Tests", {
-  purpose: "the only full run of every class on main", triage: "queued nightly-triage-1", status: "failing since 11-01, triage queued, next 02:00",
-  inside: "Plan -> PlayMode 1..8", before: "cron 0 10 * * * UTC", after: ["Sentinel playground-nightly (pages urgent)", "triage agent fix-ci"], open: ["nightly-triage-1 (queued)"],
+  purpose: sh("the only full run of every class on main"), triage: sh("queued nightly-triage-1"), status: "failing since 11-01, triage queued, next 02:00",
+  inside: sh("Plan -> PlayMode 1..8"), before: sh("cron 0 10 * * * UTC"), after: [sh("Sentinel playground-nightly (pages urgent)"), sh("triage agent fix-ci")], open: [sh("nightly-triage-1 (queued)")],
   runs: [run1(0), run1(1), run1(2), run1(3)],
 });
 const data = { at: 1793942700, summary: "4 scheduled: 2 failing, 0 stale, 0 never ran, 1 off, 1 no purpose, CI read 7m ago", errors: [], table,
   rows: [nightly, row("timer", "journal-sync"),
-    row("agentctl", "dream", { page: "dream", purpose: "nightly memory", result: "WORKED", ok: true, streak: 9, streak_level: "ok", streak_word: "green 9", state: "ok", state_level: "ok", ok_at: 1793942659, fail_at: null }),
-    row("agentctl", "old-sweep", { page: "old-sweep", purpose: "retired", state: "off", state_level: "neutral", streak: 0, streak_level: "ok", streak_word: "", last: null, fail_at: null, took: null })] };
+    row("agentctl", "dream", { page: "dream", purpose: sh("nightly memory"), result: "WORKED", ok: true, streak: 9, streak_level: "ok", streak_word: sh("green 9"), state: "ok", state_level: "ok", ok_at: 1793942659, fail_at: null }),
+    row("agentctl", "old-sweep", { page: "old-sweep", purpose: sh("retired"), state: "off", state_level: "neutral", streak: 0, streak_level: "ok", streak_word: sh(""), last: null, fail_at: null, took: null })] };
 
 const target = (attrs, tr = null) => ({ dataset: attrs, closest: (sel) => (sel === "tr.jr" ? tr : (sel === "[data-tsort]" && "tsort" in attrs) || (sel === "[data-ts]" && "ts" in attrs) ? { dataset: attrs } : null) });
 const show = () => { run("st.tab = 'schedules'"); Object.assign(schst, { data, err: null, sel: null }); run("schst.render()"); };
@@ -70,11 +72,11 @@ test("the table draws its head, the mock's columns and a missing purpose", () =>
   assert.doesNotMatch(h, /<span class="tl">read</, "a time is not a count");
   for (const c of ["kind", "name", "state", "schedule", "next", "last", "took", "passed", "failed", "streak", "triage"]) assert.match(h, new RegExp(`data-tsort="${c}"`));
   for (const c of ["result", "repo"]) assert.doesNotMatch(h, new RegExp(`data-tsort="${c}"`), `${c} sorts and filters without a column`);
-  assert.match(h, /<td class="bad" title="[^"]*">failing<\/td>/, "a failing row says so in red");
-  assert.match(h, /<td class="muted" title="">off<\/td>/, "a runner turned off reads off, plain");
+  assert.match(h, /<td title="[^"]*"><span class="cchip state bad">Failing<\/span><\/td>/, "a failing row says so in a red pill");
+  assert.match(h, /<td title=""><span class="cchip state neutral">Off<\/span><\/td>/, "a runner turned off reads off, grey");
   assert.match(h, /<td class="n">42m<\/td>/, "how long the last run took");
-  assert.match(h, /<td class="bad">red 6<\/td>/);
-  assert.match(h, /<td class="">green 9<\/td>/);
+  assert.match(h, /<td><span class="cchip state bad">Red 6<\/span><\/td>/);
+  assert.match(h, /<td><span class="cchip state ok">Green 9<\/span><\/td>/);
   assert.match(h, /journal-sync <span class="warn"[^>]*>no purpose<\/span>/, "a missing purpose is amber");
   assert.match(h, /queued nightly-triage-1/);
   assert.match(h, /<button class="kb-tile on[^"]*"(?: data-tone="\w+")? data-ts=""[^>]*><span class="tl">failing<\/span><span class="tv">2<\/span><\/button>/);
@@ -103,6 +105,7 @@ test("a row opens its detail and folds runs past the second", () => {
   assert.match(h, /<b>After<\/b> Sentinel playground-nightly \(pages urgent\); triage agent/);
   assert.match(h, /<b>Open triage<\/b> nightly-triage-1 \(queued\)/);
   assert.match(h, /PlayMode 2, PlayMode 8/);
+  assert.match(h, /<span class="cchip state bad">Failure<\/span>/, "a failed run's result is a red pill");
   assert.match(h, /<span class="muted">in 42m<\/span>/, "each run says how long it took");
   assert.match(h, /<summary class="muted">\+2 older<\/summary>/);
   assert.equal((h.match(/Open run/g) || []).length, 4);

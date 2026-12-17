@@ -37,7 +37,7 @@ pub struct SchedulesView {
 pub type RowId = (String, String);
 
 pub fn row_id(r: &Schedule) -> RowId {
-    (r.kind.clone(), r.name.clone())
+    (r.kind.clone(), r.id.clone())
 }
 
 impl SchedulesView {
@@ -63,12 +63,7 @@ impl SchedulesView {
             Line::styled(s.summary.full().to_string(), p.head()),
             Line::from(spans),
         ];
-        if !s.errors.is_empty() {
-            out.push(Line::styled(
-                format!("unread: {}", s.errors.join("; ")),
-                p.warn(),
-            ));
-        }
+        out.extend(crate::fmt::unread(&s.errors, p));
         out
     }
 
@@ -140,7 +135,7 @@ fn row(r: &Schedule, p: Palette, now: i64, name: usize) -> Vec<Cell> {
         r.kind.clone().into(),
         // Amber says it has no purpose; the pane and the `no-purpose` chip say it in words.
         cell(
-            short(&r.name, name),
+            short(&r.id, name),
             if r.purpose.is_empty() {
                 p.warn()
             } else {
@@ -156,14 +151,14 @@ fn row(r: &Schedule, p: Palette, now: i64, name: usize) -> Vec<Cell> {
         day(r.ok_at),
         day(r.fail_at),
         streak,
-        r.triage.clone().into(),
+        r.triage.full().to_string().into(),
     ]
 }
 
 /// The pane: the row's status, then each part that has anything to say, wrapped to `w`.
 pub fn detail(r: &Schedule, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![
-        Line::styled(format!("> {}", r.name), p.head()),
+        Line::styled(format!("> {}", r.id), p.head()),
         Line::styled(format!("  {}", r.status), p.dim()),
     ];
     if r.purpose.is_empty() {
@@ -175,14 +170,14 @@ pub fn detail(r: &Schedule, p: Palette, now: i64, w: usize) -> Vec<Line<'static>
     let width = w.saturating_sub(LABEL + 3).max(20);
     let mut part =
         |label: &str, text: &str| out.extend(labelled(label, text, LABEL, width, p.dim()));
-    part("Why it exists", &r.purpose);
-    part("Inside", &r.inside);
-    part("Before", &r.before);
+    part("Why it exists", r.purpose.full());
+    part("Inside", r.inside.full());
+    part("Before", r.before.full());
     for a in &r.after {
-        part("After", a);
+        part("After", a.full());
     }
     for o in &r.open {
-        part("Open triage", o);
+        part("Open triage", o.full());
     }
     for u in &r.runs {
         let at = u.at.map_or("-".into(), |t| clock(t, now));
@@ -206,6 +201,7 @@ pub fn detail(r: &Schedule, p: Palette, now: i64, w: usize) -> Vec<Line<'static>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hub_core::display::Shown;
     use hub_core::reading::JobState;
     use hub_core::schedules::Run;
 
@@ -214,7 +210,7 @@ mod tests {
         let row = |kind: &str, name: &str, streak: i32, purpose: &str| {
             let mut r = blank.clone();
             r.kind = kind.into();
-            r.name = name.into();
+            r.id = name.into();
             r.schedule = "02:00 daily".into();
             r.streak = streak;
             r.state = if streak > 0 {
@@ -225,8 +221,8 @@ mod tests {
             r.state_level = r.state.level();
             r.ok = Some(streak > 0);
             r.result = if streak > 0 { "success" } else { "failure" }.into();
-            r.purpose = purpose.into();
-            r.triage = "-".into();
+            r.purpose = Shown::note(purpose);
+            r.triage = Shown::note_kept("-");
             r
         };
         Schedules {
@@ -236,7 +232,7 @@ mod tests {
                 row("ci", "app / Tests", -3, "the one full run"),
                 row("timer", "journal", 9, ""),
             ],
-            errors: vec!["k8s: prometheus down".into()],
+            errors: vec![hub_core::display::Shown::note("k8s: prometheus down")],
         }
     }
 
@@ -264,9 +260,9 @@ mod tests {
     #[test]
     fn the_table_fits_eighty_columns_and_keeps_the_exception_columns() {
         let mut s = sample();
-        s.rows[0].name = "unity-core-playground / Perf round".into();
+        s.rows[0].id = "unity-core-playground / Perf round".into();
         s.rows[0].schedule = "02:20, 08:20, 14:20, 20:20 daily".into();
-        s.rows[0].triage = "no fix ar-485".into();
+        s.rows[0].triage = Shown::note_kept("no fix ar-485");
         let t = SchedulesView::default().table(&s, Palette::default(), 80, false);
         let head = text(&t[0]);
         for col in ["NAME", "STATE", "STREAK", "TRIAGE"] {
@@ -329,8 +325,8 @@ mod tests {
         let s = sample();
         let mut r = s.rows[0].clone();
         r.status = "red since 11-01, next 02:00".into();
-        r.purpose = "word ".repeat(40);
-        r.after = vec!["Sentinel n (pages urgent)".into()];
+        r.purpose = Shown::note(&"word ".repeat(40));
+        r.after = vec![Shown::note_kept("Sentinel n (pages urgent)")];
         r.runs = vec![Run {
             at: Some(s.at),
             result: "failure".into(),

@@ -16,7 +16,7 @@ pub fn bump(runner: &dyn Runner, slug: &str, priority: &str) -> Result<String, S
     if !is_slug(slug) {
         return Err("bad slug".into());
     }
-    if !crate::priority::is_word(priority) {
+    if !agent_core::priority::is_word(priority) {
         return Err("priority is urgent, high, normal or low".into());
     }
     runner.run(&argv(&[CLI, "bump", slug, priority]))
@@ -42,13 +42,14 @@ pub struct Add {
     /// arguments. Empty for any other mode, and refused there.
     #[serde(default)]
     pub run: String,
-    /// The task's words. A `job` item may leave it empty: agent-queue titles it from its `run`.
-    #[serde(default)]
-    pub task: String,
+    /// The task's words, passed to agent-queue as written; read as `task`. A `job` item may
+    /// leave it empty: agent-queue titles it from its `run`.
+    #[serde(rename = "task", default)]
+    pub item_text: String,
     /// Hold the item until each named item or board row closed ok (`--after`): slugs or row ids,
-    /// a comma or space list.
-    #[serde(default)]
-    pub after: String,
+    /// a comma or space list; read as `after`.
+    #[serde(rename = "after", default)]
+    pub deps: String,
 }
 
 /// A job's `run`: slug words (the characters a runner name, a version, a tag, a sha or a player
@@ -96,24 +97,21 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     if job && !is_run(&a.run) {
         return Err("a job's run is a runner and its arguments, as words");
     }
-    if !crate::priority::is_word(priority) {
+    if !agent_core::priority::is_word(priority) {
         return Err("priority is urgent, high, normal or low");
     }
     if !is_tags(&a.tags) {
         return Err("tags are words, or at:HH:MM");
     }
-    let links = links(priority, &a.after)?;
-    let task = a.task.trim();
+    let links = links(priority, &a.deps)?;
+    let task = a.item_text.trim();
     if task.is_empty() && !job {
         return Err("type the task");
     }
     let mut args = argv(&[CLI, "add", "--from", "human", "--project", &a.project]);
     args.extend(["--mode".into(), mode.into()].into_iter().chain(links));
     if job {
-        args.extend([
-            "--run".into(),
-            a.run.split_whitespace().collect::<Vec<_>>().join(" "),
-        ]);
+        args.extend(["--run".into(), agent_core::lines::one_line(&a.run)]);
     }
     if !a.tags.trim().is_empty() {
         args.extend(["--tags".into(), a.tags.trim().into()]);

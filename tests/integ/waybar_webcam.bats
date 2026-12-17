@@ -55,8 +55,10 @@ hold() { # hold <node>: a process with the node open, like a camera app
   # The fd is opened by bash itself, after the exec of setpriv into it, so the holder's name is
   # `bash` from the open on. A `3<` on `setpriv ... sleep` opened it before the exec, and the
   # module's comm read raced it: it named `setpriv` on a loaded runner (PR 3431, integ 3/4).
-  # Its sleep child has the fd closed and ends on the TERM that ends the holder.
-  "${DIE_WITH_RUN[@]}" bash -c 'exec 3< "$1"; sleep 1000 3<&- & trap "kill \$!" TERM; wait' _ "$DEV/$1" &
+  # Its sleep child starts before the open, so it never holds the fd: forked after it, the child
+  # held fd 3 until its `3<&-`, and a scan in that gap named `sleep` too (PR 5954, integ 4/10).
+  # Its `3<&-` closes the bats fd 3 it would inherit; it ends on the TERM that ends the holder.
+  "${DIE_WITH_RUN[@]}" bash -c 'sleep 1000 3<&- & trap "kill \$!" TERM; exec 3< "$1"; wait' _ "$DEV/$1" &
   HOLDER=$!
 }
 

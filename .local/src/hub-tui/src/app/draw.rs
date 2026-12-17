@@ -296,7 +296,7 @@ impl App {
             Tab::Releases => format!(
                 "<-/-> view  Enter open  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Settings => format!("<-/-> part  j/k PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"),
+            Tab::Settings => self.on.tables.footer(self.on.settings, tabs),
             Tab::Stack if self.stv.typing() => QUERY_HINT.into(),
             Tab::Stack if self.stv.open => {
                 "Esc close  J/K scroll pane  j/k move  <-/-> view  q quit".into()
@@ -368,7 +368,7 @@ impl App {
             Tab::Flow => format!(
                 "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  H stage hold  / f s S x table  a actions  c cancel  +/- priority  C candidates  p promote  I inbox  m approve  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Projects => self.projects_hint(),
+            Tab::Projects | Tab::Tasks => self.projects_hint(),
             Tab::Overview | Tab::Agents | Tab::Ops => self.root_hint(tabs),
             Tab::Home => self.home_hint(tabs),
         }
@@ -502,7 +502,13 @@ impl App {
                 let (mut l, at) = match &self.shepherd {
                     None => self.reading("the shepherd's ledger"),
                     Some(d) => (
-                        fleettab::shepherd_page(d, self.shepherd_pass.as_ref(), self.p, now, w),
+                        fleettab::shepherd_page(
+                            d,
+                            self.shepherd_pass.data.as_ref(),
+                            self.p,
+                            now,
+                            w,
+                        ),
                         vec![("shepherd", 1)],
                     ),
                 };
@@ -613,9 +619,9 @@ impl App {
             let cards = self.cards().cards;
             if let Some(c) = cards
                 .iter()
-                .find(|c| c.profile == *profile && c.name == *name)
+                .find(|c| c.profile == *profile && c.project == *name)
             {
-                let pg = self.proj_page.as_ref().filter(|pg| pg.project == c.name);
+                let pg = self.proj_page.as_ref().filter(|pg| pg.project == c.project);
                 let (page, at) = projtab::open_lines(
                     c,
                     pg,
@@ -689,6 +695,7 @@ impl App {
                 crate::settingstab::lines(
                     self.polls.settings.data.as_ref(),
                     self.on.settings,
+                    &self.on.tables,
                     self.p,
                     w,
                 ),
@@ -744,8 +751,8 @@ impl App {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let strip = crate::innertabs::strip(
-            infra_tab(),
+        let strip = innertabs::strip(
+            innertabs::of("infra"),
             self.infra_inner,
             &self.infra_flagged(self.infra.as_ref()),
             self.p,
@@ -760,9 +767,8 @@ impl App {
 
     /// Infra before Prometheus is read: the strip over the reading line.
     fn infra_reading(&self, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let tab = infra_tab();
-        let strip =
-            crate::innertabs::strip(tab, self.infra_inner, &self.infra_flagged(None), self.p, w);
+        let tab = innertabs::of("infra");
+        let strip = innertabs::strip(tab, self.infra_inner, &self.infra_flagged(None), self.p, w);
         let (mut l, at) = self.reading("Prometheus");
         l.insert(0, strip);
         (l, at)
@@ -776,14 +782,14 @@ impl App {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let tab = infra_tab();
+        let tab = innertabs::of("infra");
         let shown = if self.infra_all {
             tab.sections
         } else {
             hub_core::layout::inner_tab(tab, Some(self.infra_inner)).map_or(&[][..], |i| i.sections)
         };
         let mut secs = self.infra_secs(i, shown, now, w);
-        let strip = crate::innertabs::strip(
+        let strip = innertabs::strip(
             tab,
             self.infra_inner,
             &self.infra_flagged(Some(i)),
@@ -929,15 +935,15 @@ impl App {
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let head = |t: String| crate::fit::clip_line(Line::styled(t, self.p.head()), w);
-        let mut l = vec![crate::innertabs::strip(
-            log_tab(),
+        let mut l = vec![innertabs::strip(
+            innertabs::of("log"),
             self.log_inner,
             &[],
             self.p,
             w,
         )];
         let mut at: Vec<(&'static str, usize)> = vec![];
-        let shown = hub_core::layout::inner_tab(log_tab(), Some(self.log_inner));
+        let shown = hub_core::layout::inner_tab(innertabs::of("log"), Some(self.log_inner));
         for name in shown.map_or(&[][..], |i| i.sections) {
             l.push(Line::raw(""));
             at.push((name, l.len()));
@@ -1117,7 +1123,7 @@ impl App {
         let on = self.rv.on();
         let w = area.width as usize;
         let flagged = releases::flagged(s);
-        let strip = crate::innertabs::strip(releases::tab(), on, &flagged, self.p, w);
+        let strip = innertabs::strip(innertabs::of("releases"), on, &flagged, self.p, w);
         if on == "flags" {
             let lines = releases::flags_page(strip, self.p, w);
             f.render_widget(Paragraph::new(lines), area);

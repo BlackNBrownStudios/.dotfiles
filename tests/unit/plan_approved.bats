@@ -63,8 +63,7 @@ proposing() {
 echo "$* [${CLAUDE_CODE_SESSION_ID:-}]" >> "$CALLS"
 case "$1" in
   log) [ -z "${LOG_FAIL:-}" ] || { echo "$LOG_FAIL" >&2; exit 2; }
-       [ -s "$TRACE" ] || { echo "no event in the record matches '$3' (it keeps 7 days)" >&2; exit 1; }
-       cat "$TRACE" ;;
+       [ ! -s "$TRACE" ] || cat "$TRACE" ;;
   ptask) printf '%s\n' "$ADD_OUT"; exit "$ADD_RC" ;;
 esac
 SH
@@ -192,4 +191,103 @@ answering() { # $1=the ask's answer
   ! grep -q 'agent-queue' "$CALLS"
   [ ! -e "$PLAN_LEDGER" ]
   grep -q '^epic: new' "$HOME/plans/p.md"
+}
+
+# A plan with more than one open phase is a chain: its phases go to the queue at approval (ar-8289).
+# chaining <caller json>: a stub agent-panel answers as that caller, a stub agent-queue records its argv and answers $AQ_RC/$AQ_OUT.
+chaining() {
+  export CALLS="$BATS_TEST_TMPDIR/calls" AQ_RC=0 AQ_OUT='queued 2 items'
+  : > "$CALLS"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\necho %s\n' "'$1'" > "$BATS_TEST_TMPDIR/bin/agent-panel"
+  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> "$CALLS"\necho "$AQ_OUT"\nexit "$AQ_RC"\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  chmod +x "$BATS_TEST_TMPDIR/bin/agent-panel" "$BATS_TEST_TMPDIR/bin/agent-queue"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  printf '# P\n\nepic: ag-1\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+}
+HUMAN='{"kind":"human","claude":true,"headless":false}'
+
+@test "a human's own session files the chain at approval and keeps the first open phase running" {
+  chaining "$HUMAN"
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'is in the queue, phase 1 running under this session'
+  run cat "$CALLS"
+  assert_output "agent-queue add --plan $HOME/plans/p.md --project agame --from auto:plans --keep 1"
+  # ar-9990: the started line goes before the add, so a killed hook still leaves one; each line carries the open count
+  run jq -c '[.outcome, .open, .rc, .project, .session]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["started",2,null,"agame","s-1"]\n["filed",2,0,"agame","s-1"]'
+}
+
+@test "a session that works a queue item keeps no phase: every phase goes to a fresh session" {
+  chaining '{"kind":"session","item":"x-p1","claude":true,"headless":false}'
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  run cat "$CALLS"
+  assert_output "agent-queue add --plan $HOME/plans/p.md --project agame --from auto:plans"
+}
+
+@test "a plan with one open phase files nothing" {
+  chaining "$HUMAN"
+  printf '# P\n\nepic: ag-1\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  [ ! -s "$CALLS" ] || fail "agent-queue called: $(cat "$CALLS")"
+  run jq -c '[.outcome, .open]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output '["not a chain",1]'
+}
+
+@test "a plan already queued says nothing on a second approval; a held or failed add is told only when it failed" {
+  chaining "$HUMAN"
+  AQ_RC=1 AQ_OUT='agent-queue: the phases of p.md are already queued or filed: x-p1 (nothing was added)' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output ''
+  AQ_RC=5 AQ_OUT='held: epic waits' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_output ''
+  AQ_RC=1 AQ_OUT='agent-queue: unknown project: agame' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'was not queued (agent-queue exit 1)'
+  assert_output --partial 'File it with agent-queue add --plan'
+  run jq -c 'select(.outcome != "started") | [.outcome, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["already queued",1]\n["held",5]\n["refused",1]'
+}
+
+# ar-9990: an add that runs past its bound is told at once, naming reap, and logged as timed out.
+# The lock-held case runs the real queue: tests/integ/agent_queue/agent_queue_plan.bats.
+@test "an add killed past its bound is told and logged timed out" {
+  chaining "$HUMAN"
+  AQ_RC=124 AQ_OUT='' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'was not queued: agent-queue gave up'
+  assert_output --partial 'past 60s'
+  assert_output --partial 'fleet-dispatch reap files it'
+  run jq -c '[.outcome, .open, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["started",2,null]\n["timed out",2,124]'
+}
+
+@test "an epic: new plan is proposed and its chain waits behind the proposal: no add" {
+  chaining "$HUMAN"
+  proposing 0 '- [ ] epic(ui): a lobby #plan/p <!-- id:ag-9 -->'
+  printf '# P\n\nepic: new epic(ui): a lobby\n\n## Reviewed\n\n- Overlap: ag-1 and ag-2 are other work.\n- Standards: none\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> "$CALLS"\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  run grep -c 'agent-queue' "$CALLS"
+  assert_output 0
+}
+
+# ar-10006: an unknown epic verdict skips file_chain, so it must still log a chain_note and tell the session the chain was not queued.
+@test "an epic: new chain with an unknown verdict logs a chain_note and tells the session the chain was not queued" {
+  chaining "$HUMAN"
+  proposing 0 'unused'
+  printf '# P\n\nepic: new epic(ui): a lobby\n\n## Reviewed\n\n- Overlap: ag-1 and ag-2 are other work.\n- Standards: none\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> "$CALLS"\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  LOG_FAIL='notes: index locked' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'could not read whether it already was'
+  assert_output --partial 'was not queued'
+  run grep -c 'ptask\|agent-queue' "$CALLS"
+  assert_output 0
+  run jq -c '[.outcome, .open, .project, .session]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output '["epic unknown",2,"agame","s-1"]'
 }

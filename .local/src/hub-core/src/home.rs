@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::boards;
+use crate::display::{Notes, Shown};
 use crate::fleet::ts;
 use crate::infra::Infra;
 use crate::proposals::Proposal;
@@ -275,7 +276,7 @@ pub struct Need {
     /// Its place in `needs`' order, from 1, whatever a view does to the rows.
     pub rank: usize,
     pub project: String,
-    pub text: String,
+    pub text: Shown,
     /// What the row acts on: the ask id, the session's tmux target, the queue slug, the sheet
     /// row's id (its text when it has none), the repo or the red item.
     pub id: String,
@@ -287,7 +288,7 @@ pub struct Need {
     pub since: Option<i64>,
     /// An ask's recommended option, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub recommend: Option<String>,
+    pub recommend: Option<Shown>,
     /// What the row counted, for an ask, a session, a queue item or a sheet row; a condition
     /// (Stopped, Hold to Red) is not a wait, and has none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -298,8 +299,8 @@ pub struct Need {
     pub ask: Option<boards::Ask>,
     /// The queue item the row stands for (an ask's, a session's, a waiting item's own), so a
     /// surface that lists the item draws this row's card for it (`Home::needs_for`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub item: Option<String>,
+    #[serde(rename = "item", skip_serializing_if = "Option::is_none")]
+    pub queue_item: Option<String>,
 }
 
 /// A row as the pages receive it: the row, and the words every surface draws it with, so no page
@@ -378,7 +379,7 @@ impl Need {
     /// Why it sits where it does: what it holds, or a sheet row's `#priority`.
     pub fn holds(&self) -> String {
         match &self.score {
-            Some(s) if !s.holds.is_empty() => s.holds.clone(),
+            Some(s) if !s.holds.is_empty() => s.holds.full().to_string(),
             Some(Score {
                 priority: Some(p), ..
             }) => format!("#{p}"),
@@ -424,7 +425,7 @@ impl crate::table::Row for Need {
             // Earlier is bigger, so a header's first click puts the longest wait on top.
             "waited" => self.since.map_or(Val::None, |s| Val::Num(-(s as f64))),
             "holds" => Val::word(&self.holds()),
-            "what" => Val::word(&self.text),
+            "what" => Val::word(self.text.full()),
             _ => Val::None,
         }
     }
@@ -439,7 +440,7 @@ impl crate::table::Row for Need {
             self.need.label(),
             &self.project,
             &self.holds(),
-            &self.text,
+            self.text.full(),
             &self.id,
         ]
         .join("\n")
@@ -461,9 +462,11 @@ fn machine_can_answer(kind: &str, judge: &str) -> bool {
 /// One running queue item, with its plan's progress when its session has a checklist, and each
 /// thing it links to, joined at read time from the store that owns it (lifecycle.md: nothing
 /// stores a link): its board row and that row's epic (`#of/`), its session's PR and CI.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Running {
     pub slug: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub title: crate::display::Shown,
     pub project: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -473,8 +476,8 @@ pub struct Running {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phases: Option<boards::Phases>,
     /// The board row's id (`ar-1494`): the item's `row:`, else its `from: board:`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub row: Option<String>,
+    #[serde(rename = "row", skip_serializing_if = "Option::is_none")]
+    pub row_id: Option<String>,
     /// The epic the row's `#of/` names, when the board feed was read and has the row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub epic: Option<String>,
@@ -500,105 +503,6 @@ pub struct Running {
     /// checklist of its own.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub overdue: bool,
-}
-
-impl Running {
-    /// `2/4`, or empty with no checklist.
-    pub fn phase(&self) -> String {
-        self.phases.as_ref().map_or(String::new(), |p| p.shown())
-    }
-
-    /// fleet-sessions writes the PR's CI as `PASS`, `FAIL`, `PENDING` or `NONE` (fleet-states.md).
-    pub fn ci_failing(&self) -> bool {
-        self.ci.as_deref() == Some("fail")
-    }
-}
-
-impl crate::table::Row for Running {
-    const COLUMNS: &'static [&'static str] = &[
-        "item", "project", "row", "epic", "phase", "eta", "pr", "ci", "since",
-    ];
-    const STATES: &'static [&'static str] = &["all", "Overdue", "CI failing", "No session"];
-    const FACETS: &'static [&'static str] = &["project", "epic", "ci"];
-    const HIDE_EMPTY: bool = true;
-    const LEAD: &'static str = "item";
-    const GLANCE: &'static [&'static str] = &["project", "eta", "since"];
-
-    fn val(&self, col: &str) -> crate::table::Val {
-        use crate::table::Val;
-        let text = |s: Option<&str>| s.map_or(Val::None, Val::word);
-        match col {
-            "item" => text(Some(self.title.full())),
-            "project" => text(Some(&self.project)),
-            "row" => text(self.row.as_deref()),
-            "epic" => text(self.epic.as_deref()),
-            "phase" => text(Some(&self.phase())),
-            "eta" => self
-                .phases
-                .as_ref()
-                .and_then(|p| p.eta_epoch)
-                .map_or(Val::None, |e| Val::Num(e as f64)),
-            "pr" => text(self.pr.as_deref()),
-            "ci" => text(self.ci.as_deref()),
-            "since" => text(self.started.as_deref()),
-            _ => Val::None,
-        }
-    }
-
-    /// The phase sorts by how far through it is, not by its text (`10/12` after `2/4`).
-    fn rank(&self, col: &str) -> crate::table::Val {
-        use crate::table::Val;
-        match (col, &self.phases) {
-            ("phase", Some(p)) if p.total > 0 => Val::Num(p.done as f64 / p.total as f64),
-            _ => self.val(col),
-        }
-    }
-
-    /// The item opens its session, else its queue item; project, row and epic their own homes; PR
-    /// and CI their forge pages.
-    fn link(&self, col: &str) -> Option<crate::links::Link> {
-        use crate::links::{Kind, Link};
-        let some = |s: Option<&str>| s.filter(|s| !s.is_empty()).map(String::from);
-        match col {
-            "item" => Some(match some(self.target.as_deref()) {
-                Some(t) => Link::To(Kind::Session, t),
-                None => Link::to(Kind::Queue, &self.slug),
-            }),
-            "project" => some(Some(&self.project)).map(|p| Link::To(Kind::Project, p)),
-            "row" => some(self.row.as_deref()).map(|r| Link::To(Kind::Row, r)),
-            "epic" => some(self.epic.as_deref()).map(|e| Link::To(Kind::Row, e)),
-            "pr" => some(self.pr_url.as_deref()).map(Link::Url),
-            "ci" => some(self.ci_url.as_deref()).map(Link::Url),
-            _ => None,
-        }
-    }
-
-    fn in_state(&self, s: &str) -> bool {
-        match s {
-            "Overdue" => self.overdue,
-            "CI failing" => self.ci_failing(),
-            "No session" => self.target.is_none(),
-            _ => false,
-        }
-    }
-
-    /// A bare word searches the title, the slug, the project, the row, the epic and the next phase.
-    fn text(&self) -> String {
-        let next = self.phases.as_ref().and_then(|p| p.next.as_deref());
-        [
-            Some(self.title.full()),
-            Some(self.slug.as_str()),
-            Some(self.project.as_str()),
-            self.row.as_deref(),
-            self.epic.as_deref(),
-            next,
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_lowercase()
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -681,7 +585,8 @@ impl Level {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Chip {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub domain: String,
     #[serde(flatten, serialize_with = "toned")]
     pub level: Level,
 }
@@ -699,9 +604,13 @@ pub struct Home {
     /// batch lists them, and Needs you, its count and the pager never do (ar-4072).
     #[serde(serialize_with = "need_rows")]
     pub decisions: Vec<Need>,
+    /// The asks the human parked until a date (`agent-ask park`), soonest back first: Needs you's
+    /// Parked part counts them, and none is a row of `needs` or `decisions`. One that came back
+    /// is a pending ask again and is counted there, never here.
+    pub parked: Vec<Parked>,
     /// What analysis streams propose, newest first, and their count worded once.
     pub proposals: Vec<Proposal>,
-    pub proposals_head: String,
+    pub proposals_head: Shown,
     pub proposals_failed: bool,
     /// No read has answered yet, so nothing can be said about what is open.
     pub proposals_unread: bool,
@@ -711,7 +620,7 @@ pub struct Home {
     /// them on Alerts.
     pub health: Vec<Chip>,
     /// What could not be read, so a short list never reads as an all-clear.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// The tmux targets of the sessions the Sessions card counts: live (`session_table::is_live`)
     /// and nobody's fleet session (`session_table::is_machine`). `waiting_sessions` keeps only
     /// these, so the Needs you card's Sessions part counts the set the Sessions card does.
@@ -761,16 +670,18 @@ impl Home {
             .collect();
         Home {
             live_sessions,
+            parked: parked_of(state.unwrap_or(&Value::Null)),
             ..Home::default()
         }
     }
 
     /// The Needs you rows that stand for queue item `slug` (each of its pending asks, its session's
     /// dialog), in the list's order and as the pages receive a row, for a surface that lists the
-    /// item and answers it in place (the Flow tab's waiting part); empty when none does.
+    /// item and answers it in place (the Flow tab's waiting part); empty when none does. A
+    /// day's decision stands for its item too, listed after the rows to act on now.
     pub fn needs_for(&self, slug: &str) -> Vec<Value> {
-        (self.needs.iter())
-            .filter(|n| n.item.as_deref() == Some(slug))
+        (self.needs.iter().chain(&self.decisions))
+            .filter(|n| n.queue_item.as_deref() == Some(slug))
             .filter_map(|n| serde_json::to_value(NeedRow::of(n)).ok())
             .collect()
     }
@@ -799,6 +710,11 @@ impl Home {
         let w = self.waiting();
         parts.push((ONLY_YOU, w.human));
         parts.push((SESSIONS, w.sessions));
+        // Every pending ask is in exactly one of Question (the kind split), Decide or Parked
+        // (a test fails when one is in none or two), so the parts add up to the open asks plus
+        // the plans waiting on approval, which Decide also counts (`Need::is_decision`).
+        parts.push((DECIDE, self.decisions.len()));
+        parts.push((PARKED, self.parked.len()));
         parts
     }
 }
@@ -812,6 +728,58 @@ pub const ONLY_YOU: &str = "Only you";
 /// The Needs you part that counts the sessions its rows stand for (`Waiting::sessions`), the
 /// number the Sessions card's Need you reads; always there, 0 included, like `ONLY_YOU`.
 pub const SESSIONS: &str = "Sessions";
+
+/// The Needs you part that counts the day's decisions (`Home::decisions`): pending asks the judge
+/// levelled below critical and plans waiting on approval. Listed on Home's Decide fold, never in
+/// the headline.
+pub const DECIDE: &str = "Decide";
+
+/// The Needs you part that counts the asks parked until a date (`Home::parked`), kept out of the
+/// headline so a parked ask never pages.
+pub const PARKED: &str = "Parked";
+
+/// One parked ask, as Needs you counts it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Parked {
+    pub id: String,
+    pub project: String,
+    /// Until when (UTC, as `agent-ask list` words it).
+    pub parked_until: String,
+    pub title: crate::display::Shown,
+}
+
+impl Home {
+    /// When the soonest parked ask comes back, as "Dec 9"; None with none parked.
+    pub fn parked_next(&self) -> Option<String> {
+        let at = (self.parked.iter())
+            .map(|p| p.parked_until.as_str())
+            .filter(|u| !u.is_empty())
+            .min()?;
+        let day = at.get(..10).unwrap_or(at);
+        Some(
+            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+                .map_or_else(|_| day.to_string(), |d| d.format("%b %-d").to_string()),
+        )
+    }
+}
+
+/// The parked asks of `state["parked"]` (`boards::state`, split from the pending ones in one
+/// read), soonest back first.
+fn parked_of(state: &Value) -> Vec<Parked> {
+    let mut out: Vec<Parked> = state["parked"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| Parked {
+            id: str_of(a, "id").into(),
+            project: str_of(a, "project").into(),
+            parked_until: str_of(a, "parked_until").into(),
+            title: crate::display::Shown::title(str_of(a, "question")),
+        })
+        .collect();
+    out.sort_by(|a, b| a.parked_until.cmp(&b.parked_until));
+    out
+}
 
 /// The count of Needs you rows and the link that opens them.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -837,7 +805,7 @@ pub(crate) fn tmux_name(s: &str) -> &str {
 /// The board row a queue item works, `<project>:<id>`: its ledger `row`, else its `from:
 /// board:<project>:<id>`.
 fn item_row(i: &Item) -> Option<&str> {
-    i.row
+    i.row_id
         .as_deref()
         .or_else(|| i.from.as_deref().and_then(|f| f.strip_prefix("board:")))
 }
@@ -896,7 +864,7 @@ pub(crate) fn waits_on_parked(s: &Value) -> bool {
 /// The first line, whitespace squeezed, capped at `TEXT_MAX` chars.
 fn short(s: &str) -> String {
     let line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    let t = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = agent_core::lines::one_line(line);
     if t.chars().count() <= TEXT_MAX {
         return t;
     }
@@ -941,7 +909,9 @@ fn said_lower(live: Option<&Value>, k: &str) -> Option<String> {
 
 /// The running queue items, each with its session's plan progress when it has a checklist and
 /// the links a row opens: the Queue's running state and each Projects card's in-flight list. `board`
-/// gives each row's epic; without it the epic is left blank, never guessed.
+/// gives each row's epic; without it the epic is left blank, never guessed. A hand-typed
+/// `<slug> P6: <words>` title is its words ([`crate::plans::words`]): the ui channel forbids a title
+/// led by a plan slug and phase.
 pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
     let sessions: Vec<&Value> = state["sessions"]
         .as_array()
@@ -970,13 +940,13 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
             let ci = said_lower(live, "ci").filter(|_| pr.is_some());
             Running {
                 slug: i.slug.clone(),
-                title: crate::display::Shown::name(&i.title()),
+                title: crate::display::Shown::name(crate::plans::words(&i.title())),
                 project: i.project.clone(),
                 started: i.started.clone(),
                 overdue: live.is_some_and(|s| s["overdue"].is_object()),
                 phases,
                 target,
-                row: board_row.map(|(_, id)| id.to_string()),
+                row_id: board_row.map(|(_, id)| id.to_string()),
                 epic,
                 area,
                 ci_url: ci
@@ -1006,16 +976,16 @@ fn ask_need(
     }
     let recommend = str_of(a, "recommend");
     Need {
-        item: item.map(|i| i.slug.clone()),
+        queue_item: item.map(|i| i.slug.clone()),
         kind: Kind::Ask,
         need: NeedKind::Ask,
         rank: 0,
         ask: boards::Ask::deserialize(a).ok(),
         project: str_of(a, "project").into(),
-        text: short(str_of(a, "question")),
+        text: Shown::note(&short(str_of(a, "question"))),
         id: str_of(a, "id").into(),
         score: Some(score),
-        recommend: (!recommend.is_empty()).then(|| recommend.into()),
+        recommend: (!recommend.is_empty()).then(|| Shown::note(recommend)),
         target,
         since,
     }
@@ -1171,12 +1141,12 @@ impl Home {
     pub fn set_proposals(&mut self, open: &Result<Vec<Proposal>, String>) {
         match open {
             Ok(p) => {
-                self.proposals_head = crate::proposals::heading(p);
+                self.proposals_head = Shown::sub(&crate::proposals::heading(p));
                 self.proposals = p.clone();
             }
             Err(e) => {
                 self.proposals_failed = true;
-                self.errors.push(format!("{e}, so no proposals are shown"));
+                self.errors.note(format!("{e}, so no proposals are shown"));
             }
         }
     }
@@ -1207,17 +1177,17 @@ fn hold_needs(state: &Value) -> Vec<Need> {
     rows.map(|h| {
         let resource = str_of(h, "resource");
         Need {
-            item: None,
+            queue_item: None,
             kind: Kind::Hold,
             need: NeedKind::of_condition(Kind::Hold),
             rank: 0,
             ask: None,
             project: String::new(),
-            text: short(&format!(
+            text: Shown::note(&short(&format!(
                 "Hold {resource}, {}: {}. Release it once its work is done: Release on its card in Home or Settings (agent-web).",
                 str_of(h, "held"),
                 str_of(h, "reason").trim_end_matches('.')
-            )),
+            ))),
             id: format!("hold:{resource}"),
             target: None,
             since: h["since"].as_i64(),
@@ -1243,9 +1213,9 @@ pub fn build(
         Value::Null => Reading::Never,
         _ => Reading::of_age(s["generated_epoch"].as_i64(), now, FLEET_STATE_STALE_SECS),
     }) {
-        None => h.errors.push("fleet state: reading".into()),
+        None => h.errors.note("fleet state: reading"),
         Some(Reading::Live) => {}
-        Some(r) => h.errors.push(format!(
+        Some(r) => h.errors.note(format!(
             "{} (fleet-state.timer writes it every minute)",
             r.words("fleet state")
         )),
@@ -1259,16 +1229,16 @@ pub fn build(
     {
         let what = match u {
             "agent-ask" => "no asks are shown",
-            "notes" => "no janitor lines are shown",
+            "ntfy" => "no janitor lines are shown",
             "agentctl" => "no budget stops are shown",
             "holds" => "no standing holds are shown",
             _ => continue,
         };
-        h.errors.push(format!("{u} could not be read, so {what}"));
+        h.errors.note(format!("{u} could not be read, so {what}"));
     }
     if let Some(Err(e)) = board {
         h.errors
-            .push(format!("{e}, so no human-sheet rows are shown"));
+            .note(format!("{e}, so no human-sheet rows are shown"));
     }
     let (human, routed) = by_owner(needs(
         state,
@@ -1283,10 +1253,10 @@ pub fn build(
     }
 
     match infra {
-        None => h.errors.push("Prometheus: reading".into()),
-        Some(i) if !i.ok => h.errors.push(format!(
+        None => h.errors.note("Prometheus: reading"),
+        Some(i) if !i.ok => h.errors.note(format!(
             "Prometheus: {}",
-            i.error.as_deref().unwrap_or("did not answer")
+            i.error_text().unwrap_or("did not answer")
         )),
         Some(i) => {
             h.health = i.health();
@@ -1296,5 +1266,9 @@ pub fn build(
     h
 }
 
+#[cfg(test)]
+mod parked_tests;
+#[cfg(test)]
+mod running_tests;
 #[cfg(test)]
 mod tests;

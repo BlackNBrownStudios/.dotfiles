@@ -50,13 +50,13 @@ mod tests {
     #[test]
     fn a_drawn_card_keeps_three_rows_worst_first_with_the_verdict_and_counts_the_rest() {
         let row = |text: &str, level| First {
-            text: text.into(),
-            sub: String::new(),
+            text: Shown::name(text),
+            sub: Shown::default(),
             level,
             link: None,
         };
         let list = |head: &str, rows: Vec<First>| Rows {
-            head: head.into(),
+            head: Shown::name(head),
             rows,
         };
         let mut c = Card::new("queue", "Queue", "items");
@@ -79,8 +79,8 @@ mod tests {
             .iter()
             .map(|l| {
                 (
-                    l.head.as_str(),
-                    l.rows.iter().map(|f| f.text.as_str()).collect(),
+                    l.head.text(),
+                    l.rows.iter().map(|f| f.text.text()).collect(),
                 )
             })
             .collect();

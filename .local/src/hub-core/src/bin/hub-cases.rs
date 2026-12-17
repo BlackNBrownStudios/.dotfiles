@@ -329,7 +329,7 @@ fn class_history_main(args: &[String]) -> ExitCode {
         print!("{}", report.says(all, class.as_deref()));
     }
     for e in &report.errors {
-        eprintln!("hub-cases: could not read {e}");
+        eprintln!("hub-cases: could not read {}", e.full());
     }
     ExitCode::from(!report.errors.is_empty() as u8)
 }
@@ -397,7 +397,7 @@ fn main() -> ExitCode {
         eprintln!("  {line}");
     }
     for e in &report.errors {
-        eprintln!("hub-cases: {e}");
+        eprintln!("hub-cases: {}", e.full());
     }
     if report.errors.is_empty() {
         ExitCode::SUCCESS

@@ -263,6 +263,18 @@ NS
   assert_success
 }
 
+@test "ledger is a kept read: a later read answers from the first until --live reads now (kept.sh, ar-7988)" {
+  export BENCH_KEPT_MAX_S=86400 BENCH_KEPT_DIR="$SANDBOX/kept"
+  run bash -c '"$0" ledger --json 2>/dev/null | jq -c "[.runners, .timers]"' "$SUBJECT"
+  assert_output '[2,2]'
+  printf "NAME=gamma\nKIND=oneshot\nSCHEDULE='*-*-* 04:00'\n" > "$LEDGER_CONF_DIR/gamma.conf"
+  run bash -c '"$0" ledger --json 2>/dev/null | jq -c "[.runners, .timers]"' "$SUBJECT"
+  assert_output '[2,2]'
+  # The negative control: --live reads the third runner now.
+  run bash -c '"$0" ledger --json --live 2>/dev/null | jq -c "[.runners, .timers]"' "$SUBJECT"
+  assert_output '[3,3]'
+}
+
 @test "a launch in a tool folder's lib is held by its file's row or its tool's row, and another tool's row does not hold it" {
   mkdir -p "$LEDGER_SRC/.local/src/runner/lib" "$LEDGER_SRC/.local/src/other/lib"
   printf '#!/bin/sh\nclaude -p "do it"\n' > "$LEDGER_SRC/.local/src/runner/lib/launch.sh"

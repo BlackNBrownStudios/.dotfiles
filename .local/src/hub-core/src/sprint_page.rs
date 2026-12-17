@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::areas::Areas;
+use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::project_sprints::{self, Past};
 use crate::session_actions::Runner;
@@ -26,24 +27,27 @@ pub struct SprintRow {
     #[serde(alias = "area")]
     pub scope: Option<String>,
     /// The row's words after its prefix.
-    #[serde(rename = "title")]
-    pub name: String,
+    #[serde(rename = "title", deserialize_with = "crate::display::read::name")]
+    pub name: Shown,
     pub pts: u32,
     /// The row as it stands now (`open`, `doing`, `done`, `dropped`, `deferred`, `gone`).
     pub state: String,
-    /// `delivered`, `carried`, `open` (while the window runs) or `dropped`.
-    pub outcome: String,
+    /// `delivered`, `carried`, `open` (while the window runs) or `dropped`. Sent as `outcome`.
+    #[serde(rename = "outcome")]
+    pub result: String,
     /// Done in the window but not committed: it entered after the lock.
     pub interrupt: bool,
-    /// The scope's group (`crate::areas`).
-    #[serde(skip_deserializing)]
-    pub group: String,
+    /// The scope's group (`crate::areas`). Sent as `group`.
+    #[serde(rename = "group", skip_deserializing)]
+    pub area_group: String,
 }
 
 /// One group's line of the By area table.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct AreaLine {
-    pub group: String,
+    /// Sent as `group`.
+    #[serde(rename = "group")]
+    pub area_group: String,
     pub rows: usize,
     pub delivered: usize,
     /// Still open, or carried once the window is cut.
@@ -55,7 +59,7 @@ pub struct AreaLine {
     #[serde(skip)]
     pub pts_total: u32,
     /// `48/80`, points delivered of the group's: the cell both surfaces draw.
-    pub pts: String,
+    pub pts: Shown,
 }
 
 /// The head of a column of area groups: By area's, its rows' and By area across sprints'.
@@ -101,8 +105,12 @@ pub struct Page {
     pub opened: String,
     pub due: Option<String>,
     pub locked: Option<String>,
-    pub cut: Option<String>,
-    pub timing: Option<String>,
+    /// When the window was cut. Sent as `cut`.
+    #[serde(rename = "cut")]
+    pub cut_at: Option<String>,
+    /// `on time` or `late by 1 day`, once it is cut.
+    #[serde(deserialize_with = "crate::display::read::sub_opt")]
+    pub timing: Option<Shown>,
     pub committed: usize,
     pub delivered: usize,
     /// Committed rows still open (carried once the window is cut).
@@ -114,7 +122,7 @@ pub struct Page {
     pub rows: Vec<SprintRow>,
     /// The window's dates and its counts, one line each, as both surfaces print them.
     #[serde(skip_deserializing)]
-    pub head: Vec<String>,
+    pub head: Vec<Shown>,
     #[serde(skip_deserializing)]
     pub by_area: Vec<AreaLine>,
     #[serde(skip_deserializing)]
@@ -123,7 +131,7 @@ pub struct Page {
     pub next: Option<Link>,
     /// What could not be read: the groups file, or the neighbouring versions.
     #[serde(skip_deserializing)]
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// A sprint's page: `<profile>/<project>/<version>`.
@@ -141,11 +149,11 @@ pub fn safe_version(v: &str) -> bool {
 pub fn rollup(rows: &[SprintRow]) -> Vec<AreaLine> {
     let mut out: Vec<AreaLine> = Vec::new();
     for r in rows {
-        let at = match out.iter().position(|a| a.group == r.group) {
+        let at = match out.iter().position(|a| a.area_group == r.area_group) {
             Some(i) => i,
             None => {
                 out.push(AreaLine {
-                    group: r.group.clone(),
+                    area_group: r.area_group.clone(),
                     ..Default::default()
                 });
                 out.len() - 1
@@ -154,7 +162,7 @@ pub fn rollup(rows: &[SprintRow]) -> Vec<AreaLine> {
         let a = &mut out[at];
         a.rows += 1;
         a.pts_total += r.pts;
-        match r.outcome.as_str() {
+        match r.result.as_str() {
             "delivered" => {
                 a.delivered += 1;
                 a.pts_done += r.pts;
@@ -164,7 +172,7 @@ pub fn rollup(rows: &[SprintRow]) -> Vec<AreaLine> {
         }
     }
     for a in &mut out {
-        a.pts = format!("{}/{}", a.pts_done, a.pts_total);
+        a.pts = Shown::chip(&format!("{}/{}", a.pts_done, a.pts_total));
     }
     by_weight(&mut out);
     out
@@ -173,11 +181,11 @@ pub fn rollup(rows: &[SprintRow]) -> Vec<AreaLine> {
 /// The biggest group by points first, then by rows, and Unsorted last.
 fn by_weight(lines: &mut [AreaLine]) {
     lines.sort_by(|a, b| {
-        (a.group == crate::areas::UNSORTED)
-            .cmp(&(b.group == crate::areas::UNSORTED))
+        (a.area_group == crate::areas::UNSORTED)
+            .cmp(&(b.area_group == crate::areas::UNSORTED))
             .then(b.pts_total.cmp(&a.pts_total))
             .then(b.rows.cmp(&a.rows))
-            .then(a.group.cmp(&b.group))
+            .then(a.area_group.cmp(&b.area_group))
     });
 }
 
@@ -185,7 +193,9 @@ fn by_weight(lines: &mut [AreaLine]) {
 /// version, None where the window had no row of the group.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct AcrossLine {
-    pub group: String,
+    /// Sent as `group`.
+    #[serde(rename = "group")]
+    pub area_group: String,
     pub cells: Vec<Option<String>>,
 }
 
@@ -204,7 +214,7 @@ pub struct Across {
     pub heads: Vec<AcrossHead>,
     pub lines: Vec<AcrossLine>,
     /// What could not be read: the history, the groups file, or a window.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// The table over `pages`, already in version order, grouped and rolled up by `build`; the
@@ -212,13 +222,13 @@ pub struct Across {
 pub fn across(pages: &[Page], profile: &str, project: &str) -> Across {
     let mut total: Vec<AreaLine> = Vec::new();
     for a in pages.iter().flat_map(|p| &p.by_area) {
-        match total.iter_mut().find(|t| t.group == a.group) {
+        match total.iter_mut().find(|t| t.area_group == a.area_group) {
             Some(t) => {
                 t.rows += a.rows;
                 t.pts_total += a.pts_total;
             }
             None => total.push(AreaLine {
-                group: a.group.clone(),
+                area_group: a.area_group.clone(),
                 rows: a.rows,
                 pts_total: a.pts_total,
                 ..Default::default()
@@ -229,8 +239,8 @@ pub fn across(pages: &[Page], profile: &str, project: &str) -> Across {
     let cell = |p: &Page, group: &str| {
         p.by_area
             .iter()
-            .find(|a| a.group == group)
-            .map(|a| a.pts.clone())
+            .find(|a| a.area_group == group)
+            .map(|a| a.pts.full().to_string())
     };
     Across {
         heads: pages
@@ -243,8 +253,8 @@ pub fn across(pages: &[Page], profile: &str, project: &str) -> Across {
         lines: total
             .iter()
             .map(|t| AcrossLine {
-                group: t.group.clone(),
-                cells: pages.iter().map(|p| cell(p, &t.group)).collect(),
+                area_group: t.area_group.clone(),
+                cells: pages.iter().map(|p| cell(p, &t.area_group)).collect(),
             })
             .collect(),
         errors: Vec::new(),
@@ -281,7 +291,9 @@ pub fn read_across(
 ) -> Across {
     if !crate::projects::safe_name(profile) || !crate::projects::safe_name(project) {
         return Across {
-            errors: vec![format!("refusing {profile}/{project}")],
+            errors: vec![crate::display::Shown::note(&format!(
+                "refusing {profile}/{project}"
+            ))],
             ..Default::default()
         };
     }
@@ -320,12 +332,12 @@ pub fn read_across(
         .filter_map(|r| r.map_err(|e| errors.push(e)).ok())
         .collect();
     let mut out = across(&pages, profile, project);
-    out.errors = errors;
+    out.errors = crate::display::Shown::notes(errors);
     out
 }
 
 /// The dates line and the counts line, and the frozen score when the live counts moved off it.
-fn head_lines(p: &Page) -> Vec<String> {
+fn head_lines(p: &Page) -> Vec<Shown> {
     let mut dates = vec![format!("opened {}", p.opened)];
     if let Some(l) = &p.locked {
         dates.push(format!("locked {l}"));
@@ -333,8 +345,8 @@ fn head_lines(p: &Page) -> Vec<String> {
     if let Some(d) = &p.due {
         dates.push(format!("due {d}"));
     }
-    match (&p.cut, &p.timing) {
-        (Some(c), Some(t)) => dates.push(format!("cut {c} ({t})")),
+    match (&p.cut_at, &p.timing) {
+        (Some(c), Some(t)) => dates.push(format!("cut {c} ({})", t.full())),
         (Some(c), None) => dates.push(format!("cut {c}")),
         _ => {}
     }
@@ -353,11 +365,11 @@ fn head_lines(p: &Page) -> Vec<String> {
     if let Some(s) = p
         .score
         .as_ref()
-        .filter(|s| (s.delivered, s.dropped) != (p.delivered, p.dropped))
+        .filter(|s| (s.window.delivered, s.window.dropped) != (p.delivered, p.dropped))
     {
-        out.push(format!("score at the cut: {}", s.line));
+        out.push(format!("score at the cut: {}", s.window.line));
     }
-    out
+    out.iter().map(|l| Shown::note_lines(l)).collect()
 }
 
 /// The version names a read may pass to notes, oldest first, each once.
@@ -395,7 +407,7 @@ pub fn build(
     let mut p: Page = serde_json::from_str(json)
         .map_err(|e| format!("notes projects --sprints --version --json: {e}"))?;
     for r in &mut p.rows {
-        r.group = areas.group(r.scope.as_deref());
+        r.area_group = areas.group(r.scope.as_deref());
     }
     p.by_area = rollup(&p.rows);
     p.head = head_lines(&p);
@@ -428,7 +440,7 @@ fn known(
 ) -> Vec<String> {
     let mut all = windows.to_vec();
     match project_sprints::past(runner, project) {
-        Ok(h) => all.extend(h.into_iter().map(|p| p.version)),
+        Ok(h) => all.extend(h.into_iter().map(|p| p.window.version)),
         Err(e) => errors.push(e),
     }
     all
@@ -463,7 +475,7 @@ pub fn read(
     let known = known(runner, project, windows, &mut errors);
     let groups = groups_or_none(areas, &mut errors);
     let mut p = build(&out, &groups, profile, project, known)?;
-    p.errors = errors;
+    p.errors = crate::display::Shown::notes(errors);
     Ok(p)
 }
 
@@ -494,23 +506,76 @@ impl Row for SprintRow {
             "id" => opt(&self.id),
             "type" => opt(&self.kind),
             "scope" => opt(&self.scope),
-            "group" => text(&self.group),
-            "title" => text(&self.name),
+            "group" => text(&self.area_group),
+            "title" => text(self.name.full()),
             "pts" => Val::Num(f64::from(self.pts)),
-            "outcome" => text(&self.outcome),
+            "outcome" => text(&self.result),
             "state" => text(&self.state),
             "interrupt" => Val::Text(if self.interrupt { "yes" } else { "no" }.into()),
             _ => Val::None,
         }
     }
     fn in_state(&self, s: &str) -> bool {
-        self.outcome == s
+        self.result == s
     }
     fn link(&self, col: &str) -> Option<Link> {
         match col {
             "id" => self.id.as_ref().map(|i| Link::to(Kind::Row, i.clone())),
             _ => None,
         }
+    }
+}
+
+/// The By area table on a window's page: one line per group, the biggest by points first until
+/// a header click sorts it; PTS sorts by the points delivered.
+impl Row for AreaLine {
+    const COLUMNS: &'static [&'static str] =
+        &["group", "rows", "delivered", "pending", "dropped", "pts"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "group";
+    const GLANCE: &'static [&'static str] = &["rows", "delivered", "pts"];
+
+    fn val(&self, col: &str) -> Val {
+        let n = |v: usize| Val::Num(v as f64);
+        match col {
+            "group" => Val::word(&self.area_group),
+            "rows" => n(self.rows),
+            "delivered" => n(self.delivered),
+            "pending" => n(self.pending),
+            "dropped" => n(self.dropped),
+            "pts" => Val::word(self.pts.text()),
+            _ => Val::None,
+        }
+    }
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "pts" => Val::Num(f64::from(self.pts_done)),
+            _ => self.val(col),
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        false
+    }
+}
+
+/// The By area across sprints table. Its window columns differ per project, and a [`Row`]'s
+/// columns are fixed, so the table's one column is the group: the search and the sort are on it,
+/// and each surface draws a window's cells (`cells`, in `Across::heads` order) after it.
+impl Row for AcrossLine {
+    const COLUMNS: &'static [&'static str] = &["group"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "group";
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "group" => Val::word(&self.area_group),
+            _ => Val::None,
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        false
     }
 }
 
@@ -562,12 +627,12 @@ mod tests {
             .iter()
             .map(|a| {
                 (
-                    a.group.as_str(),
+                    a.area_group.as_str(),
                     a.rows,
                     a.delivered,
                     a.pending,
                     a.dropped,
-                    a.pts.clone(),
+                    a.pts.text().to_string(),
                 )
             })
             .collect();
@@ -596,17 +661,17 @@ mod tests {
     fn the_head_says_the_dates_the_counts_and_a_score_that_moved() {
         let p = built();
         assert_eq!(
-            p.head[0],
+            p.head[0].full(),
             "opened 2026-11-19  locked 2026-11-19 09:00  due 2026-11-21  cut 2026-11-22 (late by 1 day)"
         );
         assert_eq!(
-            p.head[1],
+            p.head[1].full(),
             "committed 4  delivered 2  carried 1  dropped 1  interrupts 1"
         );
         assert_eq!(p.head.len(), 2, "the live counts match the frozen score");
         let moved = PAGE.replace("\"delivered\":2,\"open\":1", "\"delivered\":3,\"open\":0");
         let p = build(&moved, &areas(), "bnb", "unity", vec![]).unwrap();
-        assert_eq!(p.head[2], "score at the cut: 2/4");
+        assert_eq!(p.head[2].full(), "score at the cut: 2/4");
     }
 
     #[test]
@@ -654,6 +719,32 @@ mod tests {
         assert_eq!(table.total, 5, "the count is the whole window's");
         let (kept, _) = View::new::<SprintRow>("", "dropped", "", "").summary(&p.rows);
         assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn the_by_area_table_finds_a_group_and_sorts_pts_by_points_delivered() {
+        let p = built();
+        let (kept, table) = View::new::<AreaLine>("engine", "", "", "").summary(&p.by_area);
+        let groups: Vec<&str> = kept.iter().map(|a| a.area_group.as_str()).collect();
+        assert_eq!(groups, ["Engine"], "a bare word finds a group");
+        assert_eq!(table.total, p.by_area.len());
+        let (kept, _) = View::new::<AreaLine>("", "", "pts", "desc").summary(&p.by_area);
+        assert_eq!(kept[0].pts_done, 3, "Tests delivered 3 points, the most");
+    }
+
+    #[test]
+    fn the_across_table_finds_a_group_and_keeps_its_cells() {
+        let mut a = built();
+        a.version = "v0.5.4".into();
+        let pages = [a, built()];
+        let t = across(&pages, "bnb", "unity");
+        let (kept, table) = View::new::<AcrossLine>("group:Engine", "", "", "").summary(&t.lines);
+        assert_eq!(kept.len(), 1, "a group term keeps only that group");
+        assert_eq!(kept[0].cells.len(), 2, "one cell per window");
+        assert_eq!(table.total, t.lines.len());
+        let (kept, _) = View::new::<AcrossLine>("unsorted", "", "", "").summary(&t.lines);
+        let groups: Vec<&str> = kept.iter().map(|l| l.area_group.as_str()).collect();
+        assert_eq!(groups, ["Unsorted"], "a bare word finds a group");
     }
 
     #[test]
@@ -705,7 +796,7 @@ mod tests {
             p.prev.unwrap().href(),
             "#projects/bnb%2Funity/sprint/v0.5.4"
         );
-        assert_eq!(p.rows[0].group, "ci", "no map: the scope stands alone");
+        assert_eq!(p.rows[0].area_group, "ci", "no map: the scope stands alone");
     }
 
     #[test]
@@ -733,7 +824,7 @@ mod tests {
             .iter()
             .map(|l| {
                 (
-                    l.group.as_str(),
+                    l.area_group.as_str(),
                     l.cells
                         .iter()
                         .map(|c| c.as_deref().unwrap_or("-"))
@@ -752,9 +843,9 @@ mod tests {
         );
         for (p, col) in [(&p4, 0), (&p5, 1)] {
             for l in &a.lines {
-                let on_page = p.by_area.iter().find(|x| x.group == l.group);
+                let on_page = p.by_area.iter().find(|x| x.area_group == l.area_group);
                 assert_eq!(
-                    on_page.map(|x| x.pts.as_str()),
+                    on_page.map(|x| x.pts.text()),
                     l.cells[col].as_deref(),
                     "the table and the page agree"
                 );

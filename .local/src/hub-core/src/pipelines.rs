@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 
 use crate::builds::{self, Run};
+use crate::display::{Notes, Shown};
 use crate::links::{Kind, Link};
 use crate::schedules::{self, CiRepo, CiState, CiWorkflow, Starts};
 use crate::session_actions::Runner;
@@ -35,16 +36,19 @@ pub struct Pipeline {
     /// `red`, `amber`, `ok` or `off`.
     pub state: String,
     /// Why it is in that state: `last run on main failed 11-11 22:04`.
-    pub why: String,
+    pub why: Shown,
     pub forge: String,
     /// The repo's slug; `project` is what the column draws.
     pub repo: String,
     pub project: String,
-    pub pipeline: String,
+    /// Its name: the night set's run title, the workflow's `name:`, else its file's.
+    pub pipeline: Shown,
     /// The workflow's file in the repo (`.github/workflows/test.yml`); the column draws its name.
     pub file: String,
-    /// What started its runs, most first (`dispatch, pr`), and `cron` when it has one.
-    pub trigger: String,
+    /// What started its runs, most first (`dispatch, pr`), and `cron` when it has one: event
+    /// words, the facet `trigger:cron` reads.
+    #[serde(rename = "trigger")]
+    pub on: String,
     /// `on` in the night step, `wide` in the step after it, `held` out of the night, empty when not a member.
     pub nightly: String,
     /// Its crons in words, or the night runner's schedule.
@@ -108,25 +112,20 @@ impl Row for Pipeline {
     ];
 
     fn val(&self, col: &str) -> Val {
-        let text = |s: &str| match s {
-            "" | "-" => Val::None,
-            s => Val::Text(s.to_string()),
-        };
-        let num = |v: Option<i64>| v.map_or(Val::None, |v| Val::Num(v as f64));
         match col {
-            "state" => text(&self.state),
-            "repo" => text(&self.project),
-            "pipeline" => text(&self.pipeline),
-            "file" => text(self.file_name()),
-            "trigger" => text(&self.trigger),
-            "nightly" => text(&self.nightly),
-            "schedule" => text(&self.schedule),
-            "next" => num(self.next),
-            "last" => num(self.last),
+            "state" => Val::dash(&self.state),
+            "repo" => Val::dash(&self.project),
+            "pipeline" => Val::dash(self.pipeline.full()),
+            "file" => Val::dash(self.file_name()),
+            "trigger" => Val::dash(&self.on),
+            "nightly" => Val::dash(&self.nightly),
+            "schedule" => Val::dash(&self.schedule),
+            "next" => Val::int(self.next),
+            "last" => Val::int(self.last),
             "pass" => self.pass.map_or(Val::None, |p| Val::Num(f64::from(p))),
             "runs" => Val::Num(self.runs as f64),
-            "usual" => num(self.usual),
-            "p90" => num(self.p90),
+            "usual" => Val::int(self.usual),
+            "p90" => Val::int(self.p90),
             "running" if self.running > 0 => Val::Num(self.running as f64),
             _ => Val::None,
         }
@@ -136,7 +135,7 @@ impl Row for Pipeline {
     fn vals(&self, col: &str) -> Vec<Val> {
         match col {
             "trigger" => self
-                .trigger
+                .on
                 .split(", ")
                 .filter(|t| !t.is_empty())
                 .map(|t| Val::Text(t.to_string()))
@@ -166,16 +165,15 @@ impl Row for Pipeline {
     fn text(&self) -> String {
         [
             &self.state,
-            &self.repo,
+            self.repo.as_str(),
             &self.project,
-            &self.pipeline,
+            self.pipeline.full(),
             &self.file,
-            &self.trigger,
+            &self.on,
             &self.nightly,
             &self.schedule,
-            &self.why,
+            self.why.full(),
         ]
-        .map(String::as_str)
         .join("\n")
         .to_lowercase()
     }
@@ -190,20 +188,20 @@ pub struct Pipelines {
     pub red: usize,
     pub rows: Vec<Pipeline>,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// An opened pipeline: what it is for, what it is made of, and its last runs.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Detail {
     pub row: Pipeline,
-    pub purpose: Option<String>,
+    pub purpose: Option<Shown>,
     /// Each cron and its words: `0 9 * * 1 (09:00 Mon)`.
-    pub crons: Vec<String>,
+    pub crons: Vec<Shown>,
     /// Its jobs by layer (`schedules::layers`).
-    pub jobs: String,
+    pub jobs: Shown,
     /// The run title the night set starts it as, for a member.
-    pub night_title: Option<String>,
+    pub night_title: Option<Shown>,
     pub runs: Vec<DetailRun>,
 }
 
@@ -216,7 +214,9 @@ pub struct DetailRun {
     pub event: String,
     pub title: crate::display::Shown,
     pub state: String,
-    pub conclusion: Option<String>,
+    /// Its conclusion (`success`, `failure`); none while it runs.
+    #[serde(rename = "conclusion")]
+    pub result: Option<String>,
     pub took: Option<i64>,
     /// Its record (`links::Kind::CiRun`).
     pub link: Link,
@@ -225,7 +225,7 @@ pub struct DetailRun {
 impl DetailRun {
     /// Its conclusion, or its state while it has none.
     fn result(&self) -> &str {
-        self.conclusion.as_deref().unwrap_or(&self.state)
+        self.result.as_deref().unwrap_or(&self.state)
     }
 }
 
@@ -272,7 +272,7 @@ pub struct Sources {
     /// A repo's slug to the runner that starts its night set (`Registry::night_runner`).
     pub runners: BTreeMap<String, String>,
     pub starts: Vec<Starts>,
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
     pub at: i64,
     /// The local zone, seconds east of UTC.
     pub off: i32,
@@ -293,7 +293,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
         .and_then(|t| schedules::ci_state(&t))
     {
         Ok(ci) => s.ci = ci,
-        Err(e) => s.errors.push(format!("schedules-sync: {e}")),
+        Err(e) => s.errors.note(format!("schedules-sync: {e}")),
     }
     let night: Vec<&CiRepo> = s.ci.repos.iter().filter(|r| r.night.is_some()).collect();
     if night.is_empty() {
@@ -305,7 +305,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
             Some(n) => {
                 s.runners.insert(r.repo.clone(), n);
             }
-            None => s.errors.push(format!(
+            None => s.errors.note(format!(
                 "registry: {} has a night set but no nightRunner",
                 r.repo
             )),
@@ -314,7 +314,7 @@ pub fn sources(runner: &dyn Runner) -> Sources {
     let names: Vec<&str> = s.runners.values().map(String::as_str).collect();
     let (starts, e) = schedules::runner_starts(&crate::fleet::Paths::from_env(), runner, &names);
     s.starts = starts;
-    s.errors.extend(e);
+    s.errors.extend(crate::display::Shown::notes(e));
     s
 }
 
@@ -399,8 +399,8 @@ fn base_of(repo: &CiRepo) -> &str {
 fn built<'a>(s: &'a Sources, runs: &'a [Run], errors: &mut Vec<String>) -> Vec<Built<'a>> {
     let mut out = vec![];
     for repo in &s.ci.repos {
-        if let Some(e) = repo.error.as_deref().filter(|e| !e.is_empty()) {
-            errors.push(format!("{}: {e}", repo.repo));
+        if let Some(e) = repo.error.as_ref().filter(|e| !e.is_empty()) {
+            errors.push(format!("{}: {}", repo.repo, e.full()));
         }
         let mine: Vec<&Run> = runs
             .iter()
@@ -481,7 +481,7 @@ fn step_end(s: &Sources, slug: &str, base: &str, files: &[(File, Vec<&Run>)]) ->
     let fired = s
         .runners
         .get(slug)
-        .and_then(|n| s.starts.iter().find(|st| &st.name == n))
+        .and_then(|n| s.starts.iter().find(|st| &st.runner == n))
         .and_then(|st| st.fired)?;
     let step: Vec<&Run> = files
         .iter()
@@ -501,7 +501,8 @@ fn step_end(s: &Sources, slug: &str, base: &str, files: &[(File, Vec<&Run>)]) ->
 /// `step_end`) is `LATE_SECS` past with no run since, or
 /// its newest base run stopped before a verdict (cancelled), or it is scheduled and nothing
 /// finished on the base in the window; `ok` its newest base run passed, or it runs only on
-/// branches; `off` nothing ran it.
+/// branches; `off` nothing ran it. A run that failed only in setup (`Run::setup_only`) is no red
+/// and no ok either (`standing`): the row stays `amber`.
 fn one<'a>(
     s: &Sources,
     slug: &str,
@@ -521,16 +522,16 @@ fn one<'a>(
         nightly: f.night.map(|(w, _)| w.to_string()).unwrap_or_default(),
         ..Default::default()
     };
-    row.pipeline = match (f.night, f.wf) {
+    row.pipeline = Shown::name(&match (f.night, f.wf) {
         (Some((_, t)), _) => t.to_string(),
-        (None, Some(w)) if !w.name.is_empty() => w.name.clone(),
+        (None, Some(w)) if !w.workflow.is_empty() => w.workflow.clone(),
         _ => one_title(&runs).unwrap_or_else(|| {
             base_name(f.path)
                 .trim_end_matches(".yml")
                 .trim_end_matches(".yaml")
                 .to_string()
         }),
-    };
+    });
 
     // The trigger: what started its runs, most first, and `cron` for a schedule not yet run.
     let mut events: BTreeMap<&str, usize> = BTreeMap::new();
@@ -543,7 +544,7 @@ fn one<'a>(
     if !crons.is_empty() && !trigger.contains(&"cron") {
         trigger.push("cron");
     }
-    row.trigger = trigger.join(", ");
+    row.on = trigger.join(", ");
 
     // When it is due: a night member by its runner, anything else by its crons.
     let wide = f.night.is_some_and(|(w, _)| w == "wide");
@@ -551,7 +552,7 @@ fn one<'a>(
     let start = on
         .then(|| s.runners.get(slug))
         .flatten()
-        .and_then(|n| s.starts.iter().find(|st| &st.name == n));
+        .and_then(|n| s.starts.iter().find(|st| &st.runner == n));
     if on {
         row.runner = s.runners.get(slug).cloned();
     }
@@ -563,7 +564,7 @@ fn one<'a>(
         meets = "workflow_dispatch";
         row.schedule = st.schedule.clone();
         row.next = st.next;
-        row.next_row = st.name.clone();
+        row.next_row = st.runner.clone();
         // A `wide` member is due `LATE_SECS` after the night step finished, not after the start.
         let from = if wide { step_end } else { st.fired };
         due = st
@@ -579,7 +580,7 @@ fn one<'a>(
             .iter()
             .filter_map(|c| schedules::cron_next(c, s.at))
             .min();
-        row.next_row = format!("{short} / {}", f.wf.map_or("", |w| w.name.as_str()));
+        row.next_row = format!("{short} / {}", f.wf.map_or("", |w| w.workflow.as_str()));
         due = crons
             .iter()
             .filter_map(|c| schedules::cron_prev(c, s.at - LATE_SECS))
@@ -590,7 +591,7 @@ fn one<'a>(
     let finished: Vec<&Run> = runs
         .iter()
         .copied()
-        .filter(|r| r.done() && r.conclusion.as_deref() != Some("skipped"))
+        .filter(|r| r.done() && r.result.as_deref() != Some("skipped"))
         .collect();
     row.runs = t.runs;
     row.usual = t.usual.map(|u| u.median);
@@ -598,13 +599,13 @@ fn one<'a>(
     row.running = t.running;
     row.pass = finished
         .iter()
-        .any(|r| builds::verdict(r.conclusion.as_deref()).is_some())
+        .any(|r| builds::verdict(r.result.as_deref()).is_some())
         .then_some(t.pass);
     let on_base = finished.iter().find(|r| r.branch == base);
     if let Some(r) = on_base.or(finished.first()) {
         row.last = Some(r.started);
         row.last_id = Some(r.id);
-        row.last_result = r.conclusion.clone().unwrap_or_default();
+        row.last_result = r.result.clone().unwrap_or_default();
     }
 
     let when = |t: i64| schedules::local(t, s.off, "%m-%d %H:%M");
@@ -615,40 +616,91 @@ fn one<'a>(
     });
     let scheduled = start.is_some() || !crons.is_empty();
     let held = f.night.is_some_and(|(w, _)| w == "held");
-    let verdict = on_base.map(|r| builds::verdict(r.conclusion.as_deref()));
-    let (state, why) = match (verdict, late) {
-        _ if held && crons.is_empty() => ("off", "held from the night".to_string()),
-        (Some(Some(false)), _) => {
-            let r = on_base.expect("a verdict is a run's");
-            (
-                "red",
-                format!("last run on {base} failed {}", when(r.started)),
-            )
-        }
-        (_, Some(d)) => ("amber", format!("no run since the start due {}", when(d))),
-        (Some(None), _) => {
-            let r = on_base.expect("a verdict is a run's");
-            let c = r.conclusion.as_deref().unwrap_or("stopped");
-            (
-                "amber",
-                format!("last run on {base} {c} {}", when(r.started)),
-            )
-        }
-        (Some(Some(true)), _) => ("ok", format!("last run on {base} passed")),
-        (None, _) if scheduled => ("amber", format!("no finished run on {base} in the window")),
-        (None, _) if !runs.is_empty() => ("ok", format!("runs only on branches, none on {base}")),
-        (None, _) => ("off", "no run in the window".to_string()),
-    };
+    let (state, mut why) = standing(
+        &finished,
+        &Standing {
+            base,
+            off: held && crons.is_empty(),
+            late,
+            scheduled,
+            any_runs: !runs.is_empty(),
+        },
+        &when,
+    );
     row.state = state.into();
-    row.why = why;
     if on && start.is_none() {
-        row.why.push_str(", no night runner read");
+        why.push_str(", no night runner read");
     }
+    row.why = Shown::note(&why);
     Built {
         row,
         wf: f.wf,
         title: f.night.map(|(_, t)| t.to_string()),
         runs,
+    }
+}
+
+/// What `standing` reads of a row besides its finished runs.
+struct Standing<'a> {
+    base: &'a str,
+    /// Held from the night with no cron of its own.
+    off: bool,
+    /// The start it was due and has not had since (`LATE_SECS` past).
+    late: Option<i64>,
+    scheduled: bool,
+    any_runs: bool,
+}
+
+/// A row's state and why, from its finished runs (newest first) and `Standing`. A red that failed
+/// only in setup (`Run::setup_only`, ar-8046) says nothing about the code, so the newest base run
+/// before it decides a red, as main-state.sh's MAIN_STREAKS passes over it; but nothing has tested
+/// the code since, so a base run that is the newest and setup-only holds the row at amber, as a
+/// cancelled one does, and never at ok.
+fn standing(
+    finished: &[&Run],
+    st: &Standing,
+    when: &dyn Fn(i64) -> String,
+) -> (&'static str, String) {
+    let base = st.base;
+    let newest = finished.iter().copied().find(|r| r.branch == base);
+    let decided = finished
+        .iter()
+        .copied()
+        .find(|r| r.branch == base && !r.setup_only);
+    let verdict = decided.map(|r| builds::verdict(r.result.as_deref()));
+    if st.off {
+        return ("off", "held from the night".to_string());
+    }
+    if let (Some(r), Some(false)) = (decided, verdict.flatten()) {
+        return (
+            "red",
+            format!("last run on {base} failed {}", when(r.started)),
+        );
+    }
+    if let Some(d) = st.late {
+        return ("amber", format!("no run since the start due {}", when(d)));
+    }
+    if let Some(r) = newest.filter(|r| r.setup_only) {
+        return (
+            "amber",
+            format!(
+                "last run on {base} failed only in setup {}",
+                when(r.started)
+            ),
+        );
+    }
+    match (decided, verdict) {
+        (Some(r), Some(None)) => {
+            let c = r.result.as_deref().unwrap_or("stopped");
+            (
+                "amber",
+                format!("last run on {base} {c} {}", when(r.started)),
+            )
+        }
+        (_, Some(Some(true))) => ("ok", format!("last run on {base} passed")),
+        _ if st.scheduled => ("amber", format!("no finished run on {base} in the window")),
+        _ if st.any_runs => ("ok", format!("runs only on branches, none on {base}")),
+        _ => ("off", "no run in the window".to_string()),
     }
 }
 
@@ -663,7 +715,7 @@ fn one_title(runs: &[&Run]) -> Option<String> {
 
 /// Every pipeline in `s` against the ledger's `runs`, red first.
 pub fn pipelines(s: &Sources, runs: &[Run]) -> Pipelines {
-    let mut errors = s.errors.clone();
+    let mut errors: Vec<String> = s.errors.iter().map(|e| e.full().to_string()).collect();
     let mut rows: Vec<Pipeline> = built(s, runs, &mut errors)
         .into_iter()
         .map(|b| b.row)
@@ -673,7 +725,7 @@ pub fn pipelines(s: &Sources, runs: &[Run]) -> Pipelines {
         (
             r.rank(),
             lower(&r.project),
-            lower(&r.pipeline),
+            lower(r.pipeline.full()),
             r.file.clone(),
         )
     });
@@ -693,7 +745,7 @@ pub fn pipelines(s: &Sources, runs: &[Run]) -> Pipelines {
         )),
         red,
         rows,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 
@@ -707,13 +759,12 @@ pub fn detail(s: &Sources, runs: &[Run], repo: &str, file: &str) -> Option<Detai
     Some(Detail {
         purpose: wf.and_then(|w| w.purpose.clone()),
         crons: wf.map_or(vec![], |w| {
-            w.crons
-                .iter()
-                .map(|c| format!("{c} ({})", schedules::cron_words(c, s.off)))
-                .collect()
+            Shown::notes(
+                (w.crons.iter()).map(|c| format!("{c} ({})", schedules::cron_words(c, s.off))),
+            )
         }),
-        jobs: wf.map_or(String::new(), |w| schedules::layers(&w.jobs)),
-        night_title: b.title,
+        jobs: Shown::note(&wf.map_or(String::new(), |w| schedules::layers(&w.jobs))),
+        night_title: b.title.as_deref().map(Shown::name),
         runs: b
             .runs
             .iter()
@@ -726,7 +777,7 @@ pub fn detail(s: &Sources, runs: &[Run], repo: &str, file: &str) -> Option<Detai
                 event: r.event.clone(),
                 title: r.title.clone(),
                 state: r.state.clone(),
-                conclusion: r.conclusion.clone(),
+                result: r.result.clone(),
                 took: r.took,
                 link: Link::to(Kind::CiRun, format!("{}/{}", b.row.project, r.id)),
             })
@@ -793,7 +844,7 @@ mod tests {
             ci: state(),
             runners: BTreeMap::from([("Org/game".into(), "game-night".into())]),
             starts: vec![Starts {
-                name: "game-night".into(),
+                runner: "game-night".into(),
                 schedule: "22:00 daily".into(),
                 next: Some(NOW + 10 * H),
                 fired: Some(fired),
@@ -931,6 +982,11 @@ mod tests {
         builds::parse(&text, NOW).0
     }
 
+    /// A row's state reason, as the tests read it.
+    fn why(r: &Pipeline) -> &str {
+        r.why.full()
+    }
+
     fn row<'a>(p: &'a Pipelines, name: &str) -> &'a Pipeline {
         p.rows
             .iter()
@@ -944,7 +1000,7 @@ mod tests {
         let order: Vec<(&str, &str)> = p
             .rows
             .iter()
-            .map(|r| (r.state.as_str(), r.pipeline.as_str()))
+            .map(|r| (r.state.as_str(), r.pipeline.full()))
             .collect();
         assert_eq!(
             order,
@@ -966,7 +1022,7 @@ mod tests {
         assert_eq!(p.red, 1);
 
         let t = row(&p, "Tests (all)");
-        assert_eq!((t.nightly.as_str(), t.trigger.as_str()), ("on", "dispatch"));
+        assert_eq!((t.nightly.as_str(), t.on.as_str()), ("on", "dispatch"));
         assert_eq!(
             (t.schedule.as_str(), t.next),
             ("22:00 daily", Some(NOW + 10 * H))
@@ -978,7 +1034,7 @@ mod tests {
             (1, Some(0)),
             "the PR's affected run is not the nightly"
         );
-        assert!(t.why.starts_with("last run on main failed"), "{}", t.why);
+        assert!(why(t).starts_with("last run on main failed"), "{}", t.why);
         assert_eq!(
             t.link("next").unwrap().href(),
             "#schedules?q=name:=game-night"
@@ -991,7 +1047,7 @@ mod tests {
 
         let m = row(&p, "Multi (all)");
         assert_eq!(
-            (m.nightly.as_str(), m.why.as_str()),
+            (m.nightly.as_str(), m.why.full()),
             ("held", "held from the night")
         );
         assert_eq!(
@@ -1002,11 +1058,11 @@ mod tests {
 
         let g = row(&p, "Drop gates");
         assert!(
-            g.why.starts_with("no run since the start due 11-12 06:00"),
+            why(g).starts_with("no run since the start due 11-12 06:00"),
             "{}",
             g.why
         );
-        assert_eq!(g.trigger, "cron");
+        assert_eq!(g.on, "cron");
         // A push on main since the missed slot is no scheduled start: still late. Only a
         // `schedule` run on the base clears it (negative control).
         let mut pushed = runs(28 * H);
@@ -1050,7 +1106,7 @@ mod tests {
 
         let c = row(&p, "Checks");
         assert_eq!(
-            (c.trigger.as_str(), c.last_id, c.pass),
+            (c.on.as_str(), c.last_id, c.pass),
             ("pr, push", Some(6), Some(66))
         );
         assert_eq!(
@@ -1060,7 +1116,7 @@ mod tests {
 
         let f = row(&p, "checks.yaml");
         assert_eq!(
-            (f.forge.as_str(), f.why.as_str()),
+            (f.forge.as_str(), f.why.full()),
             ("forgejo", "last run on master cancelled 11-12 11:00")
         );
         assert_eq!(row(&p, "ios").why, "no run in the window");
@@ -1139,11 +1195,14 @@ mod tests {
             (word.as_str(), runner.as_deref()),
             ("wide", Some("game-night"))
         );
-        assert!(why.starts_with("no run since the start due"), "{why}");
+        assert!(
+            why.full().starts_with("no run since the start due"),
+            "{why}"
+        );
         // Negative controls: the step ended 2h50 ago, still runs 4h in, or never started.
         for text in [core(3 * H, true), core(4 * H, false), String::new()] {
             let (_, _, why) = hd(&text);
-            assert!(!why.starts_with("no run since"), "{why}");
+            assert!(!why.full().starts_with("no run since"), "{why}");
         }
     }
 
@@ -1154,12 +1213,12 @@ mod tests {
         assert_eq!(t.state, "red", "a red last run outranks late");
         let mut green = runs(28 * H);
         let one = green.iter_mut().find(|r| r.id == 1).unwrap();
-        one.conclusion = Some("success".into());
+        one.result = Some("success".into());
         let late = pipelines(&sources(NOW - 4 * H), &green);
         let t = row(&late, "Tests (all)");
         assert_eq!(t.state, "amber");
         assert!(
-            t.why.starts_with("no run since the start due 11-12 08:00"),
+            why(t).starts_with("no run since the start due 11-12 08:00"),
             "{}",
             t.why
         );
@@ -1178,7 +1237,39 @@ mod tests {
             (t.schedule.as_str(), t.next, t.state.as_str()),
             ("", None, "ok")
         );
-        assert!(t.why.ends_with(", no night runner read"), "{}", t.why);
+        assert!(why(&t).ends_with(", no night runner read"), "{}", t.why);
+    }
+
+    #[test]
+    fn a_red_that_failed_only_in_setup_is_not_a_red_row_and_the_run_before_it_decides() {
+        let night = 14 * H - 60;
+        let at = sources(NOW - 14 * H);
+        let mut r = runs(night);
+        // Negative control: the same red, not stamped, is the red row it always was.
+        assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");
+        r.iter_mut().find(|r| r.id == 1).unwrap().setup_only = true;
+        let p = pipelines(&at, &r);
+        let t = row(&p, "Tests (all)");
+        assert_eq!(t.state, "amber");
+        assert!(
+            why(t).starts_with("last run on main failed only in setup"),
+            "{}",
+            t.why
+        );
+        assert_eq!((t.last_id, t.last_result.as_str()), (Some(1), "failure"));
+        assert_eq!(p.red, 0);
+        // An older green does not make it ok: nothing has tested the code since, as after a cancelled run.
+        let mut old = r.iter().find(|r| r.id == 1).unwrap().clone();
+        old.id = 9;
+        old.setup_only = false;
+        old.result = Some("success".into());
+        old.started -= 20 * H;
+        r.push(old);
+        let p = pipelines(&at, &r);
+        assert_eq!(row(&p, "Tests (all)").state, "amber");
+        // A real red newer than that green is red again.
+        r.iter_mut().find(|r| r.id == 1).unwrap().setup_only = false;
+        assert_eq!(row(&pipelines(&at, &r), "Tests (all)").state, "red");
     }
 
     /// This account's pipelines as JSON: `cargo test real_pipelines -- --ignored --nocapture`;
@@ -1196,11 +1287,17 @@ mod tests {
     fn an_opened_pipeline_has_its_purpose_crons_jobs_and_its_own_runs() {
         let (s, r) = (sources(NOW - 14 * H), runs(14 * H - 60));
         let d = detail(&s, &r, "org/GAME", "vuln-scan.yml").unwrap();
-        assert_eq!(d.purpose.as_deref(), Some("Scan the lockfiles"));
+        assert_eq!(
+            d.purpose.as_ref().map(Shown::full),
+            Some("Scan the lockfiles")
+        );
         assert_eq!(d.crons, ["0 9 * * 1 (09:00 Mon)"]);
-        assert_eq!(d.jobs, schedules::layers(&s.ci.repos[0].workflows[0].jobs));
+        assert_eq!(
+            d.jobs.full(),
+            schedules::layers(&s.ci.repos[0].workflows[0].jobs)
+        );
         let t = detail(&s, &r, "Org/game", ".github/workflows/test.yml").unwrap();
-        assert_eq!(t.night_title.as_deref(), Some("Tests (all)"));
+        assert_eq!(t.night_title.as_ref().map(Shown::full), Some("Tests (all)"));
         let ids: Vec<u64> = t.runs.iter().map(|r| r.id).collect();
         assert_eq!(ids, [1]);
         assert!(t.runs[0].link.href().starts_with("#infra/runs/"));
@@ -1218,7 +1315,7 @@ mod tests {
             event: "push".into(),
             title: crate::display::Shown::title(title),
             state: "running".into(),
-            conclusion: c.map(str::to_string),
+            result: c.map(str::to_string),
             took: Some(600),
             link: Link::to(Kind::CiRun, format!("game/{id}")),
         };

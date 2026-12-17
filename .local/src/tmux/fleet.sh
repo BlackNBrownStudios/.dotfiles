@@ -37,16 +37,16 @@
 set -uo pipefail
 SELF="$(realpath "$0")"
 
-AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
+# shellcheck source=../../lib/settings.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/settings.sh"   # AGENTCTL_CONF_DIR
 # Both names, same precedence as .local/bin/agentctl - see the note there.
 AGENTCTL_STATE_DIR="${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"
 # Staleness is judged once, in the shared lib, so this view and the MQTT/Prometheus
 # publisher cannot disagree about which watches are stale.
-_WATCH_LIB="${SENTINEL_WATCH_LIB:-$HOME/.local/lib/sentinel-watch.sh}"
-[ -r "$_WATCH_LIB" ] || _WATCH_LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/sentinel-watch.sh"
+# The lib beside this script, so the two always come from one checkout.
+_WATCH_LIB="${SENTINEL_WATCH_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/sentinel-watch.sh}"
 # shellcheck source=/dev/null
-. "$_WATCH_LIB"
-WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
+. "$_WATCH_LIB"   # WATCH_STATE_DIR too
 
 # Same palette as panel-lib.sh so the surfaces read as one system.
 C_HEAD=$'\033[1;37m' # section header (bold white)
@@ -216,7 +216,7 @@ runners() {
 # ── watches: sentinel's declarative manifests joined to their poll state ─────
 watches() {
   head_row 'watches · sentinel'
-  local y name state lastrun desc glyph col age stale
+  local y name state lastrun desc glyph col age stale rc
   local any=0 now dir; now="$(date +%s)"
   dir="$(watch_dir)" || return 2
   for y in "$dir"/*.yaml; do
@@ -235,10 +235,14 @@ watches() {
     esac
     age="$(_age "$lastrun")"
     stale=''
-    if watch_is_stale "$y" "$lastrun" "$now"; then
-      stale=" ${C_INP}STALE${C_OFF}"
-      [ "$state" = OK ] && { glyph="$G_ATTN"; col="$C_INP"; }
-    fi
+    # Status 2 is "could not read" (sentinel-watch.sh), neither fresh nor stale: shown as UNKNOWN.
+    watch_is_stale "$y" "$lastrun" "$now"; rc=$?
+    case "$rc" in
+      0) stale=" ${C_INP}STALE${C_OFF}" ;;
+      1) ;;
+      *) stale=" ${C_INP}freshness UNKNOWN${C_OFF}" ;;
+    esac
+    [ -n "$stale" ] && [ "$state" = OK ] && { glyph="$G_ATTN"; col="$C_INP"; }
 
     row watch "$name" "$y" "$state" \
       "$(printf '  %s%s %-24s%s %s%-5s%s %s%s%s%s' \

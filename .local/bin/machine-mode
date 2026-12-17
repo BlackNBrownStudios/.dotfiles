@@ -95,6 +95,7 @@ json() {
   IFS='|' read -r part window want _ <<< "$(clock_part)"
   by="$(state_value MODE_BY)"
   [ -z "$by" ] && [ -n "$(state_value MACHINE_MODE)" ] && by=hand
+  # bounded: the machine modes, a few rows
   jq -n --arg mode "$(current_mode)" --arg level "$(machine_level)" --arg by "${by:-clock}" \
     --arg part "$part" --arg window "$window" --arg want "$want" --arg dispatch "$(dispatch_holder)" --arg undo "$(undo_at)" \
     --argjson modes "$(mode_rows | jq -R 'split("|") | {name: .[0], level: .[1]}' | jq -s .)" \

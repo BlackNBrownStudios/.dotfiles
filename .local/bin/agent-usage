@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agent-usage - what a Claude session actually cost: tokens, models, wall time, USD.
 #
-#   agent-usage session <id> [--json]        one session's rollup
+#   agent-usage session <id> [--json]        one session's rollup, with its first request's loaded parts
 #   agent-usage rows <project> [--since E]   TSV for the cockpit (registry, no recompute)
 #   agent-usage rollup [--project P] [--since E] [--until E]   per-project totals + TOTAL
 #   agent-usage changelog <project> --since E [--until E]   markdown for a version note
@@ -200,6 +200,16 @@ _from_prom() { # $1=session id
   printf '%s %s %s %s %s %s %s\n' "$i" "$o" "$cc" "$cr" "${cost:-0}" "${models:--}" "${by_model:--}"
 }
 
+# first_request_of <transcript> [text] -> the first request the session recorded, its parts in chars and its tool count
+# (agent_usage_requests.py): what the launch loaded. JSON, null with none; with text, the session view's `first req` line,
+# nothing with none.
+first_request_of() {
+  local j=null
+  [ -z "$1" ] || j=$(python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent_usage_requests.py" "$1" 2>/dev/null) || j=null
+  [ -n "${2:-}" ] || { printf '%s\n' "$j"; return 0; }
+  [ "$j" = null ] || printf 'first req %s\n' "$(jq -r '"\([.parts | to_entries[] | "\(.key) \(.value)"] | join(", ")) chars; \(.tools) tools"' <<<"$j")"
+}
+
 cmd_session() {
   local id="" json=0
   while [ $# -gt 0 ]; do
@@ -233,28 +243,29 @@ cmd_session() {
   local total=$(( in + out + cw + cr ))
 
   if [ "$json" -eq 1 ]; then
+    # bounded: a number, flag or timestamp; a number or flag with a null or zero default
     jq -nc \
       --arg id "$id" --arg src "$source" --arg models "$models" \
       --arg cost "${cost:-}" --argjson partial "$partial" \
       --arg by_model "$by_model" \
-      --argjson i "$in" --argjson o "$out" --argjson cw "$cw" --argjson cr "$cr" \
-      --argjson total "$total" --argjson d "${duration:-0}" --argjson n "${nreq:-0}" \
+      --argjson i "$in" --slurpfile o <(printf '%s\n' "$out") --argjson cw "$cw" --slurpfile cr <(printf '%s\n' "$cr") \
+      --argjson total "$total" --argjson d "${duration:-0}" --argjson n "${nreq:-0}" --argjson first "$(first_request_of "$t")" \
       '{session_id:$id,
         cost_usd:(if $cost == "" then null else ($cost | tonumber) end),
         usage_source:$src, usage_partial:$partial, duration_s:$d, requests:$n,
         models:($models | split(",") | map(select(. != "-"))),
         cost_by_model:(if $by_model == "-" then null
                        else $by_model | split(",") | map(split("=") | {key: .[0], value: (.[1] | tonumber * 10000 | round / 10000)}) | from_entries end),
-        tokens:{input:$i, output:$o, cacheCreation:$cw, cacheRead:$cr, total:$total}}'
+        tokens:{input:$i, output:$o[0], cacheCreation:$cw, cacheRead:$cr[0], total:$total}, first_request:$first}'
     return 0
   fi
 
   printf 'session   %s\n' "$id"
   printf 'models    %s\n' "$models"
-  printf 'tokens    in %s  out %s  cacheWrite %s  cacheRead %s  (total %s)\n' \
-    "$(human "$in")" "$(human "$out")" "$(human "$cw")" "$(human "$cr")" "$(human "$total")"
+  printf 'tokens    in %s  out %s  cacheWrite %s  cacheRead %s  (total %s)\n' "$(human "$in")" "$(human "$out")" "$(human "$cw")" "$(human "$cr")" "$(human "$total")"
   printf 'requests  %s\n' "$nreq"
   printf 'duration  %s\n' "$(dur "$duration")"
+  first_request_of "$t" text
   if [ "$partial" = true ]; then
     printf 'cost      -  (no telemetry for this session; tokens above are main thread only)\n'
   else
@@ -325,6 +336,7 @@ cmd_rows() {
   local f="$SESS_ROOT/$project/sessions.jsonl"
   [ -f "$f" ] || return 0
 
+  # bounded: a number, flag or timestamp; a numeric setting
   jq -rc --argjson since "$since" --argjson until "$ROW_UNTIL_MAX" "$ROW_JQ" "$f" 2>/dev/null \
   | sort -t"$TAB" -k2,2rn \
   | { [ "$limit" -gt 0 ] 2>/dev/null && head -n "$limit" || cat; }
@@ -364,6 +376,7 @@ cmd_rollup() {
     while IFS= read -r -d '' f; do
       [ -f "$f" ] || continue
       p="${f%/sessions.jsonl}"; p="${p##*/}"
+      # bounded: a number, flag or timestamp
       jq -rc --argjson since "$since" --argjson until "$until" "$ROW_JQ" "$f" 2>/dev/null \
       | awk -F'\t' -v p="$p" '
           { n++; e += $3; c += $4; t += $6; if ($5 == "1") u++ }
@@ -471,6 +484,7 @@ cmd_backfill() {
       # rows backfill exists to repair, and every one of them was skipped. Measured when
       # this was found: 14 of 1068 rows carried a cost, and no amount of re-running
       # backfill could ever raise it.
+      # bounded: a number, flag or timestamp
       skip="$(printf '%s' "$line" | jq -r --argjson since "$since" '
         if (.cost_usd != null) and has("title") then "1"
         elif ((.tokens.total // 0) > 0) and has("title") and ((.updated // 0) < $since) then "1"
@@ -485,10 +499,10 @@ cmd_backfill() {
         title="$([ -n "$tx" ] && tac "$tx" 2>/dev/null | grep -m1 '"type":"ai-title"' \
                  | jq -rc '.aiTitle // empty' 2>/dev/null \
                  | tr '\n' ' ' | cut -c1-100 | sed 's/[[:space:]]*$//')"
-        printf '%s' "$line" | jq -c --argjson u "$u" --arg title "$title" \
-          '. + {cost_usd:$u.cost_usd, usage_source:$u.usage_source,
-                usage_partial:$u.usage_partial, tokens:$u.tokens, models:$u.models,
-                duration_s:$u.duration_s}
+        printf '%s' "$line" | jq -c --slurpfile u <(printf '%s\n' "$u") --arg title "$title" \
+          '. + {cost_usd:$u[0].cost_usd, usage_source:$u[0].usage_source,
+                usage_partial:$u[0].usage_partial, tokens:$u[0].tokens, models:$u[0].models,
+                duration_s:$u[0].duration_s}
              + (if $title == "" then {} else {title:$title} end)' >> "$tmp" 2>/dev/null \
           || printf '%s\n' "$line" >> "$tmp"
         n=$(( n + 1 ))
@@ -588,6 +602,7 @@ cmd_wakes() {
   local rows
   rows="$([ ${#files[@]} -gt 0 ] && _wake_rows "$iso" "${files[@]}")"
   local out
+  # bounded: an element count
   out="$(printf '%s' "$rows" | jq -Rn --arg since "$since" --argjson files "${#files[@]}" '
     def pct($a; $p): ($a | length) as $n | if $n == 0 then null else $a[(($n * $p) | ceil) - 1] end;
     def med($a): ($a | length) as $n | if $n == 0 then null

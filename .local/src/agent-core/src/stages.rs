@@ -35,7 +35,10 @@ pub struct ArrowDef {
     pub id: String,
     pub from: String,
     pub to: String,
-    /// The agent-hold resource that stops the arrow while it is held.
+    /// The agent-hold resource that stops the arrow while it is held. Empty: the arrow has no
+    /// fleet-wide switch (intake, whose only valves are a board's `#intake/paused` and the inbox runners'
+    /// `ENABLED`), so a view draws it with none.
+    #[serde(default)]
     pub hold: String,
     /// The per-project tag that is the arrow's switch for one board, when it has one.
     #[serde(default)]
@@ -43,7 +46,7 @@ pub struct ArrowDef {
     /// Who moves work along it, in the registry's words: what its hold stops.
     #[serde(default)]
     pub owner: String,
-    /// What goes through while its hold stands (intake: the human's own adds), when anything does.
+    /// What goes through while its hold stands, when anything does.
     #[serde(default)]
     pub passes: Option<String>,
     /// What the arrow is for, in a sentence: its Flow panel says it under the title.
@@ -107,8 +110,8 @@ pub fn file() -> PathBuf {
     }
 }
 
-/// The registry `text` holds. No states, a state or arrow without an id, or an arrow without a hold is
-/// refused: a view drawn from such a list would leave an arrow out or show a switch nobody can read.
+/// The registry `text` holds. No states, or a state or arrow without an id, is refused: a view drawn
+/// from such a list would leave an arrow out. An arrow with no hold is drawn with no switch.
 pub fn parse(text: &str) -> Result<Registry, String> {
     let r: Registry = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if r.states.is_empty() {
@@ -117,12 +120,8 @@ pub fn parse(text: &str) -> Result<Registry, String> {
     if let Some(s) = r.states.iter().find(|s| s.id.is_empty()) {
         return Err(format!("a state has no id (label {:?})", s.label));
     }
-    if let Some(s) = r
-        .arrows
-        .iter()
-        .find(|s| s.id.is_empty() || s.hold.is_empty())
-    {
-        return Err(format!("arrow {:?} has no id or no hold", s.id));
+    if let Some(s) = r.arrows.iter().find(|s| s.id.is_empty()) {
+        return Err(format!("an arrow has no id (from {:?})", s.from));
     }
     // An arrow is drawn before the state it feeds, so one feeding no state would vanish from the views.
     if let Some(s) = r
@@ -169,12 +168,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_fixture_names_states_in_order_and_a_hold_per_arrow() {
+    fn the_fixture_names_states_in_order_and_a_hold_per_arrow_but_intake() {
         let r = fixture();
         let states: Vec<_> = r.states.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(states.first(), Some(&"inbox"));
         assert_eq!(states.last(), Some(&"done"));
-        assert!(r.arrows.iter().all(|s| !s.hold.is_empty()));
+        assert!(r
+            .arrows
+            .iter()
+            .all(|s| s.hold.is_empty() == (s.id == "intake")));
         assert_eq!(r.label("waiting"), "waiting");
         assert_eq!(r.label("want"), "want");
     }
@@ -207,8 +209,15 @@ mod tests {
     #[test]
     fn a_registry_a_view_cannot_draw_is_refused() {
         assert!(parse(r#"{"states": [], "arrows": []}"#).is_err());
-        let no_hold = r#"{"states": [{"id": "done", "label": "done"}], "arrows": [{"id": "land", "from": "review", "to": "done", "hold": ""}]}"#;
-        assert!(parse(no_hold).unwrap_err().contains("land"));
+        let no_id = r#"{"states": [{"id": "done", "label": "done"}], "arrows": [{"id": "", "from": "review", "to": "done", "hold": "land"}]}"#;
+        assert!(parse(no_id).unwrap_err().contains("review"));
+        // An arrow with no hold, or an empty one, is drawn with no switch.
+        let no_hold = r#"{"states": [{"id": "done", "label": "done"}], "arrows": [{"id": "land", "from": "review", "to": "done"}, {"id": "x", "from": "review", "to": "done", "hold": ""}]}"#;
+        assert!(parse(no_hold)
+            .unwrap()
+            .arrows
+            .iter()
+            .all(|a| a.hold.is_empty()));
         let to_typo = r#"{"states": [{"id": "done", "label": "done"}], "arrows": [{"id": "land", "from": "review", "to": "dnoe", "hold": "land"}]}"#;
         assert!(parse(to_typo).unwrap_err().contains("dnoe"));
         assert!(parse("not json").is_err());

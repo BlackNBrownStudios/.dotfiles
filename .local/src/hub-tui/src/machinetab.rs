@@ -8,11 +8,11 @@ use hub_core::host_history::{HostHistory, Hour, DAYS};
 use hub_core::host_now::{bytes, HostNow, Proc, Session, HOT_C};
 use hub_core::machine_page::{MachinePage, RecentJob};
 use hub_core::table::Row as _;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
 use crate::controls::page_field;
 use crate::fit::{self, cell, clip_line, Table};
-use crate::fmt::{clock, dash, heading, Palette};
+use crate::fmt::{clock, dash, heading, history_head, page_head, Palette};
 use agent_core::fmt::dur_secs;
 
 /// The page's own keys, as its heading says them.
@@ -56,17 +56,7 @@ pub fn page(
         Some(Ok(m)) => m,
     };
     let mut out = vec![clip_line(
-        Line::from(vec![
-            Span::styled(page.host.to_uppercase(), p.head()),
-            Span::styled(
-                format!(
-                    "  {}  read {}  {PAGE_KEYS}",
-                    page.head,
-                    clock(page.at as i64, now)
-                ),
-                p.dim(),
-            ),
-        ]),
+        page_head(&page.host, &page.head, page.at as i64, PAGE_KEYS, now, p),
         w,
     )];
     for e in &page.errors {
@@ -134,19 +124,19 @@ fn slots(page: &MachinePage, p: Palette, w: usize) -> Vec<Line<'static>> {
                 .slots
                 .iter()
                 .map(|s| {
-                    let name = if s.now.is_empty() {
+                    let name = if s.state.is_empty() {
                         cell(s.slot.clone(), p.dim())
                     } else {
                         s.slot.clone().into()
                     };
                     vec![
                         name,
-                        if s.now == "off" {
-                            cell(s.now.clone(), p.warn())
+                        if s.state == "off" {
+                            cell(s.state.clone(), p.warn())
                         } else {
-                            s.now.clone().into()
+                            s.state.clone().into()
                         },
-                        if s.now.is_empty() {
+                        if s.state.is_empty() {
                             "".into()
                         } else {
                             dash(&s.job).into()
@@ -212,21 +202,15 @@ fn running(page: &MachinePage, p: Palette, w: usize) -> Vec<Line<'static>> {
 
 /// Its CPU over the window, one block per bucket of hours, an empty hour a `.`.
 fn history(h: &HostHistory, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let days = (h.to.saturating_sub(h.from) / 86_400).max(1);
-    let mut out = vec![heading(
-        &format!("{days} DAYS"),
-        format!(
-            "  cpu by hour from {}, {} readings",
-            clock(h.from as i64, now),
-            h.readings
-        ),
+    let mut out = history_head(
+        (h.from, h.to),
+        h.readings,
+        "cpu by hour",
+        h.hours.is_empty(),
+        now,
         p,
-    )];
+    );
     if h.hours.is_empty() {
-        out.push(Line::styled(
-            format!("  {} in the window", hub_core::reading::NO_DATA),
-            p.dim(),
-        ));
         return out;
     }
     // One column per bucket of hours, so the whole window fits the width.
@@ -344,7 +328,7 @@ fn sensors(live: &HostNow, p: Palette, w: usize) -> Vec<Line<'static>> {
                             hot.into()
                         },
                         dash(d.readings()).into(),
-                        dash(&d.chip).into(),
+                        dash(&d.driver).into(),
                     ]
                 })
                 .collect(),
@@ -416,7 +400,7 @@ fn procs(rows: &[Proc], image: bool, p: Palette, w: usize) -> Vec<Line<'static>>
             .take(LIVE_ROWS)
             .map(|x| {
                 vec![
-                    dash(&x.name).into(),
+                    dash(&x.process).into(),
                     if image {
                         dash(&x.image).into()
                     } else {
@@ -448,10 +432,10 @@ fn sessions(rows: &[Session], p: Palette, w: usize) -> Vec<Line<'static>> {
             .map(|x| {
                 vec![
                     dash(&x.project).into(),
-                    dash(&x.item).into(),
+                    dash(&x.queue_item).into(),
                     cores(x.cpu).into(),
                     x.mem.map_or("-".into(), |m| bytes(m).into()),
-                    dash(&x.tests).into(),
+                    dash(x.tests.full()).into(),
                 ]
             })
             .collect(),
@@ -563,11 +547,11 @@ fn downtime(h: &HostHistory, p: Palette, now: i64, w: usize) -> Vec<Line<'static
                         clock(d.to as i64, now).into(),
                         dur_secs(d.to.saturating_sub(d.from) as f64).into(),
                         if d.in_state("unexplained") {
-                            cell(&d.cause, p.warn())
+                            cell(&d.down_cause, p.warn())
                         } else {
-                            d.cause.clone().into()
+                            d.down_cause.clone().into()
                         },
-                        d.why.clone().into(),
+                        d.why.full().to_string().into(),
                     ]
                 })
                 .collect(),
@@ -597,7 +581,7 @@ fn recent(rows: &[RecentJob], p: Palette, now: i64, w: usize) -> Vec<Line<'stati
                 .iter()
                 .take(RECENT_ROWS)
                 .map(|j| {
-                    let c = match j.conclusion.as_str() {
+                    let c = match j.result.as_str() {
                         "" => cell("running", p.dim()),
                         "failure" => cell("failure", p.bad()),
                         "success" => cell("success", p.good()),
@@ -684,7 +668,7 @@ mod tests {
     fn fixture() -> MachinePage {
         MachinePage {
             host: "workstation".into(),
-            head: "workstation, local, up".into(),
+            head: hub_core::display::Shown::sub("workstation, local, up"),
             parts: vec![
                 Part::new("Now", "cpu 62%, load 12.0 of 24 cores"),
                 Part::new("Grafana", "its fleet board").link(Link::Url(
@@ -692,24 +676,24 @@ mod tests {
                 )),
             ],
             cores: Some(24.0),
-            slots_head: "1 of 2 runners busy, 2 pods".into(),
+            slots_head: hub_core::display::Shown::note("1 of 2 runners busy, 2 pods"),
             slots: vec![
                 SlotUse {
                     slot: "ms-a2-unity-1".into(),
-                    now: "busy".into(),
+                    state: "busy".into(),
                     job: "playground / test PlayMode".into(),
                     ..SlotUse::default()
                 },
                 SlotUse {
                     slot: "arc-org-light".into(),
-                    now: "busy".into(),
+                    state: "busy".into(),
                     job: "2 pods".into(),
                     cores: Some(2.8),
                     mem: Some(11.2 * GIB),
                 },
                 SlotUse {
                     slot: "ms-a2-unity-2".into(),
-                    now: "idle".into(),
+                    state: "idle".into(),
                     ..SlotUse::default()
                 },
                 SlotUse {
@@ -744,15 +728,15 @@ mod tests {
                     from: 3600,
                     to: 7200,
                     id: "workstation@1970-01-01T01:00:00Z".into(),
-                    cause: "power".into(),
-                    why: "13 hosts rebooted".into(),
+                    down_cause: "power".into(),
+                    why: hub_core::display::Shown::note("13 hosts rebooted"),
                 }],
                 ..HostHistory::default()
             }),
             live: Some(HostNow {
                 devices: vec![Device {
                     device: "cpu".into(),
-                    chip: "k10temp".into(),
+                    driver: "k10temp".into(),
                     hottest: Some(96.0),
                     temps: vec![("Tctl".into(), 96.0), ("Tccd1".into(), 91.0)],
                     fans: vec![],
@@ -765,14 +749,14 @@ mod tests {
                 }],
                 services: vec!["nfs-server".into(), "tailscaled".into()],
                 containers: vec![Proc {
-                    name: "mailpit".into(),
+                    process: "mailpit".into(),
                     image: "axllent/mailpit".into(),
                     cpu: Some(0.01),
                     mem: Some(30e6),
                     count: None,
                 }],
                 processes: vec![Proc {
-                    name: "Unity".into(),
+                    process: "Unity".into(),
                     cpu: Some(3.5),
                     mem: Some(8e9),
                     count: Some(2.0),
@@ -781,10 +765,10 @@ mod tests {
                 processes_total: Some(612.0),
                 sessions: vec![Session {
                     project: "dotfiles".into(),
-                    item: "ar-4859".into(),
+                    queue_item: "ar-4859".into(),
                     cpu: Some(1.5),
                     mem: Some(2e9),
-                    tests: "bats 1.20".into(),
+                    tests: hub_core::display::Shown::note("bats 1.20"),
                 }],
                 inventory: true,
                 unread: Default::default(),
@@ -794,7 +778,7 @@ mod tests {
                 repo: "dotfiles".into(),
                 job: "bats".into(),
                 runner: "workstation-1".into(),
-                conclusion: "failure".into(),
+                result: "failure".into(),
                 ..RecentJob::default()
             }],
             ..MachinePage::default()
@@ -863,7 +847,8 @@ mod tests {
             empty.contains("no record in the window (one is written once a downtime ends)"),
             "{empty}"
         );
-        page.history.as_mut().unwrap().down_unread = Some("Loki answer 503".into());
+        page.history.as_mut().unwrap().down_unread =
+            Some(hub_core::display::Shown::note("Loki answer 503"));
         let unread = text(&page_lines(&page));
         assert!(
             unread.contains("DOWNTIME  not read: Loki answer 503"),

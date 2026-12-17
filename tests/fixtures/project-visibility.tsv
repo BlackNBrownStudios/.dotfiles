@@ -8,6 +8,8 @@ personal	project	acme-platform	no
 personal	project	globex_bot	no
 personal	project	typo-client	no
 personal	project	unregistered	yes
+personal	project	false-client	yes
+acmework	project	false-client	yes
 acmework	project	acme_kiosk	yes
 acmework	project	acme-platform	yes
 acmework	project	dotfiles	yes

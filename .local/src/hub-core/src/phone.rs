@@ -39,7 +39,9 @@ pub struct Row {
     /// The section: red, error, needs, done, agents, queue, ci or projects. A section's first row is its head line,
     /// `Title: value`, and the widget bolds what is before the colon.
     pub head: &'static str,
-    pub text: String,
+    /// A line the widget shows as is: a string in the JSON, its words cleaned as a note's.
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub text: crate::display::Shown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -75,7 +77,7 @@ fn row(level: Level, head: &'static str, text: impl Into<String>) -> Row {
     Row {
         level,
         head,
-        text: text.into(),
+        text: crate::display::Shown::note(&text.into()),
     }
 }
 
@@ -149,7 +151,11 @@ fn needs(home: &Home, now: i64) -> Vec<Row> {
         .filter_map(|n| n.since.map(|s| (s, n)))
         .min_by_key(|(s, _)| *s)
     {
-        let line = format!("oldest {}: {}", age(now - since), cap(&n.text, ASK_MAX));
+        let line = format!(
+            "oldest {}: {}",
+            age(now - since),
+            cap(n.text.full(), ASK_MAX)
+        );
         out.push(row(Level::Ok, "needs", line));
     }
     out
@@ -392,11 +398,11 @@ fn project(c: &Card) -> String {
         s
     };
     let mut tail = rest("running", "waiting");
-    if c.name.chars().count() + tail.chars().count() > LINE_MAX {
+    if c.project.chars().count() + tail.chars().count() > LINE_MAX {
         tail = rest("run", "wait");
     }
     let room = LINE_MAX.saturating_sub(tail.chars().count());
-    format!("{}{tail}", cap(&c.name, room))
+    format!("{}{tail}", cap(&c.project, room))
 }
 
 /// "Projects: 4 in flight of 25", then the first `CARDS` in flight, one line each, in the
@@ -417,7 +423,7 @@ fn projects(p: &Projects) -> Vec<Row> {
         },
     )];
     out.extend(flying.iter().take(CARDS).map(|c| {
-        let hue = crate::projects::state_level(c.state).map_or(Level::Ok, Level::from);
+        let hue = crate::projects::state_level(&c.state).map_or(Level::Ok, Level::from);
         row(hue, "projects", project(c))
     }));
     out
@@ -426,14 +432,19 @@ fn projects(p: &Projects) -> Vec<Row> {
 /// "CI: 4 running, 3 queued, 12/12 up, aws-burst-1 offline, 1 no runner": the glance the bar and the Infra
 /// tab read, red only while a runner is down or a queued job has no runner (`Glance::alert`),
 /// naming what is down. With no runner read it still says what runs and waits, at no verdict
-/// (`-/- up`); no row only when there is nothing to say.
+/// (`-/- up`); no row only when there is nothing to say. With GitHub's reads failed
+/// (`Glance::unread`) the count is its words, "CI: GitHub rate-limited until 16:35", at warn.
 fn ci(infra: &Infra) -> Option<Row> {
     let g = &infra.ci.glance;
-    if g.alert == Level::Nodata && g.busy == 0 && g.queued == 0 {
+    if g.alert == Level::Nodata && g.busy == 0 && g.queued == 0 && g.unread.is_none() {
         return None;
     }
-    let mut said = vec![format!("CI: {} running", g.busy)];
-    if g.queued > 0 {
+    // A failed GitHub read leaves no job count: say why in the counts' place, never "0 running".
+    let mut said = match &g.unread {
+        Some(why) => vec![format!("CI: {why}")],
+        None => vec![format!("CI: {} running", g.busy)],
+    };
+    if g.unread.is_none() && g.queued > 0 {
         said.push(format!("{} queued", g.queued));
     }
     said.push(format!("{} up", g.up_line()));
@@ -451,7 +462,10 @@ fn ci(infra: &Infra) -> Option<Row> {
     if !infra.ci.red.is_empty() {
         said.push(format!("{} no runner", infra.ci.red.len()));
     }
-    let level = g.alert;
+    let level = match (&g.unread, g.alert) {
+        (Some(_), Level::Ok | Level::Nodata) => Level::Warn,
+        (_, l) => l,
+    };
     Some(row(level, "ci", said.join(", ")))
 }
 
@@ -470,7 +484,7 @@ pub fn build(home: &Home, i: &Inputs) -> Phone {
     rows.extend(
         home.errors
             .iter()
-            .map(|e| row(Level::Warn, "error", cap(e, ASK_MAX))),
+            .map(|e| row(Level::Warn, "error", cap(e.full(), ASK_MAX))),
     );
     if !i.state.is_null() {
         rows.extend(needs(home, i.now));

@@ -7,6 +7,7 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::session_actions::Runner;
 use agent_core::fmt::usd;
 
@@ -21,22 +22,28 @@ pub struct Amount {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Source {
-    pub name: String,
+    /// The store or trader account (`App Store`, `Alpaca (paper)`): which source this is.
+    #[serde(rename = "name")]
+    pub account: String,
     /// What the amount is: `proceeds` (after the store's cut), `charged` (what buyers paid),
     /// `net` (Steam: after refunds and tax, before Valve's cut) or `P&L` (`PNL`: a trader
     /// account's change in equity over the day).
-    #[serde(default)]
-    pub basis: String,
+    #[serde(default, rename = "basis")]
+    pub kind: String,
     /// None when the source could not be read; empty when it was and nothing sold.
     #[serde(default)]
     pub made: Option<Vec<Amount>>,
     #[serde(default)]
     pub sales: u64,
     /// Titles sold, most units first.
+    #[serde(default, deserialize_with = "crate::display::read::names")]
+    pub titles: Vec<Shown>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
+    /// The store has not published the day's report yet (`store-sales` says when one is due): not
+    /// read, but no fault, so `unread` leaves it out and the briefing does not fail on it.
     #[serde(default)]
-    pub titles: Vec<String>,
-    #[serde(default)]
-    pub error: Option<String>,
+    pub pending: bool,
 }
 
 #[derive(Deserialize)]
@@ -55,7 +62,10 @@ pub fn apps(runner: &dyn Runner, day: &str) -> Result<Vec<Source>, String> {
             r.sources
                 .into_iter()
                 .map(|s| Source {
-                    error: s.error.as_deref().map(crate::reading::failure),
+                    error: s
+                        .error
+                        .as_ref()
+                        .map(|e| Shown::note(&crate::reading::failure(e.full()))),
                     ..s
                 })
                 .collect()
@@ -105,6 +115,11 @@ pub type At<'a> = dyn Fn(&str, i64) -> Result<Option<f64>, String> + 'a;
 /// What each trader account made over `day`, read through `at`.
 pub fn trader(at: &At, day: &str) -> Vec<Source> {
     let bounds = day_bounds(day).ok_or_else(|| format!("{day} has no local midnight"));
+    trader_between(at, bounds)
+}
+
+/// What each trader account made from `bounds`' first instant to its second, read through `at`.
+fn trader_between(at: &At, bounds: Result<(i64, i64), String>) -> Vec<Source> {
     // The source's value at `t`, unless Prometheus has none then or it was read too long before.
     let value_at = |value: &str, age: &str, t: i64| -> Result<f64, String> {
         let when = crate::fleet::local_minute(t);
@@ -133,11 +148,11 @@ pub fn trader(at: &At, day: &str) -> Vec<Source> {
                     }]),
                     None,
                 ),
-                Err(e) => (None, Some(e)),
+                Err(e) => (None, Some(Shown::note(&e))),
             };
             Source {
-                name: name.to_string(),
-                basis: PNL.into(),
+                account: name.to_string(),
+                kind: PNL.into(),
                 made,
                 error,
                 ..Default::default()
@@ -148,13 +163,29 @@ pub fn trader(at: &At, day: &str) -> Vec<Source> {
 
 /// The trader's sources for `day`, read from Prometheus (`CC_PROM_URL`).
 pub fn trader_from_prom(day: &str) -> Vec<Source> {
+    prom_at(|at| trader(at, day))
+}
+
+/// What each trader account has made today so far, local midnight to `now`, read through `at`:
+/// the Trader card's read (`cards::trader`).
+pub fn trader_today(at: &At, now: i64) -> Vec<Source> {
+    trader_between(at, Ok((crate::text::local_day_start(now), now)))
+}
+
+/// [`trader_today`] read from Prometheus (`CC_PROM_URL`).
+pub fn trader_today_from_prom(now: i64) -> Vec<Source> {
+    prom_at(|at| trader_today(at, now))
+}
+
+/// `read` over Prometheus's instant query.
+fn prom_at(read: impl FnOnce(&At) -> Vec<Source>) -> Vec<Source> {
     let base = crate::prom::base();
     let at = |q: &str, t: i64| -> Result<Option<f64>, String> {
         let b = base.as_ref().map_err(String::clone)?;
         crate::prom::query(b, "query", &[("query", q.into()), ("time", t.to_string())])
             .map(|s| s.first().and_then(|x| x.value))
     };
-    trader(&at, day)
+    read(&at)
 }
 
 /// What was made on one day, every source read together: the briefing's Money section and the
@@ -168,11 +199,16 @@ pub struct Read {
 }
 
 impl Read {
-    /// Why each source that could not be read was not, `source: why`.
+    /// Why each source that could not be read was not, `source: why`; a pending report is none.
     pub fn unread(&self) -> Vec<String> {
         let mut out: Vec<String> = self.sales.as_ref().err().cloned().into_iter().collect();
         let sources = self.sales.iter().flatten().chain(&self.trader);
-        out.extend(sources.filter_map(|s| s.error.as_ref().map(|e| format!("{}: {e}", s.name))));
+        let faults = sources.filter(|s| !s.pending);
+        out.extend(faults.filter_map(|s| {
+            s.error
+                .as_ref()
+                .map(|e| format!("{}: {}", s.account, e.full()))
+        }));
         out
     }
 }
@@ -191,9 +227,9 @@ pub fn read(day: &str) -> Read {
             TRADER
                 .iter()
                 .map(|(name, ..)| Source {
-                    name: name.to_string(),
-                    basis: PNL.into(),
-                    error: Some("panicked".into()),
+                    account: name.to_string(),
+                    kind: PNL.into(),
+                    error: Some(Shown::note("panicked")),
                     ..Default::default()
                 })
                 .collect()
@@ -214,35 +250,44 @@ fn amounts(made: &[Amount]) -> String {
         .join(" + ")
 }
 
-/// One Money line: what the source made yesterday, that nothing sold, or why it was not read.
+/// One Money line: what the source made yesterday, that nothing sold, that its report is not out
+/// yet, or why it was not read.
 pub fn line(s: &Source) -> String {
+    if s.pending {
+        return match s.error.as_ref().map(|e| e.full().trim_end_matches('.')) {
+            Some(why) if !why.is_empty() => format!("{}: not out yet, {why}.", s.account),
+            _ => format!("{}: not out yet.", s.account),
+        };
+    }
     let made = match (&s.made, &s.error) {
         (Some(m), None) => m,
         (_, e) => {
             return format!(
                 "{}: not read, {}.",
-                s.name,
-                e.as_deref().unwrap_or("no amount").trim_end_matches('.')
+                s.account,
+                e.as_ref()
+                    .map_or("no amount", |e| e.full())
+                    .trim_end_matches('.')
             )
         }
     };
-    if s.basis == PNL {
+    if s.kind == PNL {
         let d: f64 = made.iter().map(|a| a.amount).sum();
         return match d {
-            d if d.abs() < 0.005 => format!("{}: flat yesterday.", s.name),
-            d if d > 0.0 => format!("{}: made {} yesterday.", s.name, usd(d)),
-            d => format!("{}: lost {} yesterday.", s.name, usd(-d)),
+            d if d.abs() < 0.005 => format!("{}: flat yesterday.", s.account),
+            d if d > 0.0 => format!("{}: made {} yesterday.", s.account, usd(d)),
+            d => format!("{}: lost {} yesterday.", s.account, usd(-d)),
         };
     }
     if made.is_empty() {
-        return format!("{}: no sales yesterday.", s.name);
+        return format!("{}: no sales yesterday.", s.account);
     }
     if s.sales == 0 {
         return format!(
             "{}: {} {} from refunds, no sales.",
-            s.name,
+            s.account,
             amounts(made),
-            s.basis
+            s.kind
         );
     }
     let sales = if s.sales == 1 {
@@ -254,7 +299,7 @@ pub fn line(s: &Source) -> String {
         .titles
         .iter()
         .take(TITLES_SHOWN)
-        .cloned()
+        .map(Shown::text)
         .collect::<Vec<_>>()
         .join(", ");
     if s.titles.len() > TITLES_SHOWN {
@@ -262,9 +307,9 @@ pub fn line(s: &Source) -> String {
     }
     format!(
         "{}: {} {} from {sales} ({titles}).",
-        s.name,
+        s.account,
         amounts(made),
-        s.basis
+        s.kind
     )
 }
 
@@ -279,8 +324,8 @@ mod tests {
         error: Option<&str>,
     ) -> Source {
         Source {
-            name: "App Store".into(),
-            basis: "proceeds".into(),
+            account: "App Store".into(),
+            kind: "proceeds".into(),
             made: made.map(|m| {
                 m.into_iter()
                     .map(|(c, a)| Amount {
@@ -290,8 +335,9 @@ mod tests {
                     .collect()
             }),
             sales,
-            titles: titles.iter().map(|t| t.to_string()).collect(),
-            error: error.map(String::from),
+            titles: titles.iter().map(|t| Shown::name(t)).collect(),
+            error: error.map(Shown::note),
+            pending: false,
         }
     }
 
@@ -329,6 +375,34 @@ mod tests {
             "App Store: not read, no rbw entry store_sales_asc."
         );
         assert!(!line(&s).contains('$'));
+    }
+
+    #[test]
+    fn a_pending_report_says_not_out_yet_and_is_no_fault() {
+        let s = Source {
+            pending: true,
+            ..src(
+                None,
+                0,
+                &[],
+                Some("Apple publishes the 2026-11-09 report by 5am Pacific"),
+            )
+        };
+        assert_eq!(
+            line(&s),
+            "App Store: not out yet, Apple publishes the 2026-11-09 report by 5am Pacific."
+        );
+        let fault = src(None, 0, &[], Some("HTTP 404: Report is not available yet."));
+        let r = Read {
+            day: "2026-11-09".into(),
+            sales: Ok(vec![s, fault]),
+            trader: vec![],
+        };
+        // negative control: the same store not read past its publish time is still a fault
+        assert_eq!(
+            r.unread(),
+            ["App Store: HTTP 404: Report is not available yet."]
+        );
     }
 
     #[test]
@@ -420,6 +494,23 @@ mod tests {
     }
 
     #[test]
+    fn trader_today_reads_from_local_midnight_to_now() {
+        let now = crate::home::day_start("2026-11-13").unwrap() + 5 * 3600;
+        let start = crate::text::local_day_start(now);
+        // Equity is the instant itself, so what was made is how long the day has run.
+        let at = |q: &str, t: i64| -> Result<Option<f64>, String> {
+            assert!(t == start || t == now, "read at {t}, not midnight or now");
+            Ok(Some(if q.contains("age") { 60.0 } else { t as f64 }))
+        };
+        let v = trader_today(&at, now);
+        assert_eq!(v.len(), TRADER.len());
+        for s in &v {
+            assert_eq!(s.error, None, "{}", s.account);
+            assert_eq!(s.made.as_ref().unwrap()[0].amount, (5 * 3600) as f64);
+        }
+    }
+
+    #[test]
     fn a_trader_day_without_a_reading_at_either_end_is_not_read() {
         // negative control: the series began after the day's start, so the day is not read,
         // never "flat" or $0
@@ -468,8 +559,8 @@ mod tests {
         let v = trader(&at, "2026-11-13");
         assert_eq!(v.len(), TRADER.len());
         assert!(v.iter().all(|s| s.made.is_none()
-            && s.error.as_deref() == Some("cannot read http://prom")
-            && s.basis == PNL));
+            && s.error.as_ref().map(Shown::full) == Some("cannot read http://prom")
+            && s.kind == PNL));
     }
 
     #[test]

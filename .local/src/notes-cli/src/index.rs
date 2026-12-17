@@ -3,7 +3,7 @@
 //! `scan` is shared with `doctor` for dead-link / orphan detection.
 
 use crate::config::{self, Profile};
-use crate::logging::Logger;
+use agent_core::cli::Logger;
 use anyhow::Result;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;

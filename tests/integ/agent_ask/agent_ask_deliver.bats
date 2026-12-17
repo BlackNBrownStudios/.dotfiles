@@ -12,7 +12,7 @@ load 'common'
   mkdir -p "$HOME/.dotfiles" "$HOME/.claude/projects/p"
   printf '{"type":"user","cwd":"%s","sessionId":"sid-8"}\n' "$HOME/.dotfiles" >"$HOME/.claude/projects/p/sid-8.jsonl"
   printf '#!/usr/bin/env bash\nprintf "fleet-dispatch %%s\\n" "$*" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
-  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\n[ -f "$NOTES_FIXTURE/live" ] && echo "{\\"session_id\\":\\"sid-8\\",\\"pane\\":\\"%%1\\"}"; exit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
+  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\n[ -f "$NOTES_FIXTURE/unread" ] && exit 3\n[ -f "$NOTES_FIXTURE/live" ] && echo "{\\"session_id\\":\\"sid-8\\",\\"pane\\":\\"%%1\\"}"; exit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/fleet-dispatch" "$SANDBOX/bin/agent-panel"
   id="$(CLAUDE_CODE_SESSION_ID=sid-8 post demo 'ship it?')"
   run "$AGENT_ASK" reopen-on-answer "$id"
@@ -41,6 +41,21 @@ load 'common'
   assert_not_called 'fleet-dispatch start'
   assert_not_called 'agent-queue add'
   rm "$NOTES_FIXTURE/live"
+  # ar-8356: a panel that cannot be read shows no session, and unseen is not gone: nothing reopens a second copy.
+  # The resume that runs reopen is spent, so a board row carries the answer and names the rerun.
+  : >"$NOTES_FIXTURE/calls.log"; : >"$NOTES_FIXTURE/unread"
+  run "$AGENT_ASK" reopen "$id"
+  assert_failure
+  assert_output --partial 'is unseen'
+  assert_called "ship it? -> answered: go; agent-panel list failed, so sid-8 went unseen and did not reopen: agent-ask reopen $id once it reads"
+  assert_not_called 'fleet-dispatch start'
+  assert_not_called 'agent-queue add'
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$AGENT_ASK" target --reopen "$id"
+  assert_failure
+  assert_output --partial 'unseen, not ended'
+  assert_not_called 'fleet-dispatch start'
+  rm "$NOTES_FIXTURE/unread"
   # A queue item tagged with the ask is the queue's to restart.
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   "$AGENT_ASK_QUEUE_CMD" add --project demo --slug held --tags "ask:$id" "the next phase" >/dev/null

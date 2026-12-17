@@ -44,18 +44,8 @@
 
 set -euo pipefail
 
-# --- resolve this script's real directory, following symlinks (macOS has no
-#     GNU `readlink -f`; deck is invoked via a symlink in ~/.local/bin). --------
-SOURCE="${BASH_SOURCE[0]}"
-while [[ -h "$SOURCE" ]]; do
-  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
-  SOURCE="$(readlink "$SOURCE")"
-  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
-done
-SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
-
 die()   { printf 'deck: %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,/^$/p' "$SOURCE" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 # --- resolve the theme-set directory -----------------------------------------
 # Preference: explicit env -> stowed skill path -> in-repo path (relative to src).
@@ -63,7 +53,7 @@ resolve_themes_dir() {
   local candidates=(
     "${DECK_THEMES_DIR:-}"
     "$HOME/.claude/skills/marp-slide/assets/themes"
-    "$SCRIPT_DIR/../../../.claude/skills/authoring/marp-slide/assets/themes"
+    "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.claude/skills/authoring/marp-slide/assets/themes"
   )
   local d
   for d in "${candidates[@]}"; do

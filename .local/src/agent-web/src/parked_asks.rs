@@ -50,7 +50,7 @@ mod tests {
             id: id.into(),
             project: project.into(),
             parked_until: until.into(),
-            question: format!("question {id}"),
+            question: hub_core::display::Shown::note(&format!("question {id}")),
             ..Ask::default()
         }
     }

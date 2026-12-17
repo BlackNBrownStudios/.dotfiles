@@ -29,7 +29,7 @@ fn channel(id: &str, history: Vec<(&str, &str, i64)>, pin: Option<(&str, i64)>) 
             ..Default::default()
         },
         pinned: Side {
-            value: pin.map(|p| p.0.into()),
+            version: pin.map(|p| p.0.into()),
             at: pin.map(|p| p.1),
             ..Default::default()
         },
@@ -53,7 +53,7 @@ fn a_tag_reaches_the_channels_that_deployed_or_pin_it() {
     let got = reached(&t, std::slice::from_ref(&t), &chans);
     let ids: Vec<(&str, Option<i64>, &str)> = got
         .iter()
-        .map(|x| (x.id.as_str(), x.at, x.how.as_str()))
+        .map(|x| (x.id.as_str(), x.at, x.kind.as_str()))
         .collect();
     // The earliest ok deploy, a pin with its date; a failed deploy and another version never.
     assert_eq!(
@@ -65,7 +65,7 @@ fn a_tag_reaches_the_channels_that_deployed_or_pin_it() {
 #[test]
 fn a_tag_nothing_recorded_says_so() {
     let line = Line {
-        line: "build".into(),
+        kind: "build".into(),
         tags: vec![tag("v0.5.0-game3", "0.5.0-game3", 100)],
         ..Default::default()
     };
@@ -138,7 +138,7 @@ fn item(slug: &str, project: &str, pr: &str, session: &str, row: &str) -> Item {
         project: project.into(),
         pr: Some(pr.into()),
         session: Some(session.into()),
-        row: Some(row.into()),
+        row_id: Some(row.into()),
         merged: Some("abc".into()),
         finished: Some("2026-11-10T12:00:00Z".into()),
         ..Default::default()
@@ -169,7 +169,10 @@ fn registry() -> Registry {
 #[test]
 fn refs_and_repos_read_one_key_whatever_the_form() {
     assert_eq!(repo_key("git.example.com/acme/infra"), "acme/infra");
-    assert_eq!(repo_key("Kblack0610/.dotfiles"), "kblack0610/.dotfiles");
+    assert_eq!(
+        repo_key("Kblack0610-lab/.dotfiles"),
+        "kblack0610-lab/.dotfiles"
+    );
     assert_eq!(pr_ref("Acme/app#12"), Some((Some("acme/app".into()), 12)));
     assert_eq!(
         pr_ref("https://git.example.com/acme/infra/pulls/7"),
@@ -306,7 +309,7 @@ fn a_run_is_the_release_its_deploy_names_else_the_tag_it_ran_on() {
     lines.insert(
         "app".to_string(),
         Line {
-            line: "release".into(),
+            kind: "release".into(),
             repo: Some("Acme/app".into()),
             tags: vec![t],
             ..Default::default()
@@ -352,7 +355,7 @@ fn a_run_is_the_release_its_deploy_names_else_the_tag_it_ran_on() {
         Some("https://github.com/Acme/app/actions/runs/55")
     );
     assert_eq!(
-        (h[0].prs_text.as_str(), h[0].rows_text.as_str()),
+        (h[0].prs_text.text(), h[0].rows_text.text()),
         ("#7", "ar-1")
     );
 }
@@ -361,21 +364,21 @@ fn a_run_is_the_release_its_deploy_names_else_the_tag_it_ran_on() {
 fn a_live_reading_counts_as_reached_and_history_cells_carry_their_date() {
     let t = tag("v0.5.0-game3", "0.5.0-game3", 1_794_000_000);
     let line = Line {
-        line: "build".into(),
+        kind: "build".into(),
         tags: vec![t],
         ..Default::default()
     };
     let mut prod = channel("steam-default", vec![], None);
     prod.status = "ok".into();
-    prod.live.value = Some("v0.5.0-game3".into());
+    prod.live.version = Some("v0.5.0-game3".into());
     let h = history(&line, std::slice::from_ref(&prod));
     assert_eq!(
-        (h[0].reached[0].how.as_str(), h[0].reached[0].at),
+        (h[0].reached[0].kind.as_str(), h[0].reached[0].at),
         ("live", None)
     );
     assert_eq!(h[0].reached_text, "steam-default (live)");
-    assert_eq!(h[0].at_text, dated(1_794_000_000));
-    assert_eq!(h[0].at_text.len(), "11-11 00:16".len());
+    assert_eq!(h[0].at_text, dated(1_794_000_000).as_str());
+    assert_eq!(h[0].at_text.text().len(), "11-11 00:16".len());
     // negative control: an unread channel's reading, and another build live, never reach.
     prod.status = "unknown".into();
     assert_eq!(
@@ -383,7 +386,7 @@ fn a_live_reading_counts_as_reached_and_history_cells_carry_their_date() {
         "not recorded"
     );
     prod.status = "ok".into();
-    prod.live.value = Some("v0.5.0-game2".into());
+    prod.live.version = Some("v0.5.0-game2".into());
     assert_eq!(history(&line, &[prod])[0].reached_text, "not recorded");
 }
 
@@ -409,7 +412,7 @@ fn a_run_joins_the_tag_its_title_or_log_names_and_an_upload_the_run_it_uploads()
     lines.insert(
         "game".to_string(),
         Line {
-            line: "build".into(),
+            kind: "build".into(),
             repo: Some("Acme/app".into()),
             tags: vec![
                 tag("v0.5.0-game7", "0.5.0-game7", 100),
@@ -498,6 +501,79 @@ fn a_run_joins_the_tag_its_title_or_log_names_and_an_upload_the_run_it_uploads()
 }
 
 #[test]
+fn a_cut_run_name_names_the_tag_the_cut_makes() {
+    assert_eq!(cut_version("Cut v0.5.8 at 5ea684e1"), Some("0.5.8"));
+    assert_eq!(cut_version("Cut v0.0.0-test"), Some("0.0.0-test"));
+    assert_eq!(cut_version("Cut"), None, "a cut from before the run name");
+    assert_eq!(cut_version("Cut vv0.5.5"), None, "a version not X.Y.Z");
+    assert_eq!(cut_version("Cut views"), None);
+    assert_eq!(cut_version("Cut v2 rollout"), None, "a word, not a version");
+    assert_eq!(cut_version("Cut v0.5"), None);
+}
+
+/// cut.yml's run name (`Cut v<version>[ at <sha>]`, ucp#3567) joins the tag the cut made; a cut
+/// that made none (it failed) joins that tag of its repo's one release line, and none in a repo
+/// with several, where the line is unknown.
+#[test]
+fn a_cut_run_joins_the_tag_its_name_makes_even_when_it_failed_to_make_it() {
+    let line = |p: &str, kind: &str, repo: &str, t: Option<&str>| {
+        let tags = t.map(|t| tag(t, &t[1..], 100)).into_iter().collect();
+        let l = Line {
+            kind: kind.into(),
+            repo: Some(repo.into()),
+            tags,
+            ..Default::default()
+        };
+        (p.to_string(), l)
+    };
+    let lines = HashMap::from([
+        line("ucp", "release", "Acme/app", Some("v0.5.8")),
+        line("game", "build", "Acme/app", Some("v0.5.8-game1")),
+        line("web", "release", "Acme/mono", None),
+        line("site", "release", "Acme/mono", None),
+    ]);
+    let live = HashMap::new();
+    let g = Graph::new(Inputs {
+        lines: &lines,
+        channels: &[],
+        items: &[],
+        prs: &[],
+        live: &live,
+        registry: None,
+        since: 0,
+        run_tags: &[],
+    });
+    let cut = |repo: &str, id, name: &str| Run {
+        workflow: name.into(),
+        ..run(repo, id, "main", "x", "")
+    };
+    let mut runs = vec![
+        cut(
+            "Acme/app",
+            1,
+            "Cut v0.5.8 at 5ea684e11e97ff430e709e6268ec1169e43f065a",
+        ),
+        cut("Acme/app", 2, "Cut v0.5.9"),
+        cut("Acme/mono", 3, "Cut v1.0.0"),
+        cut("Acme/app", 4, "Cut"),
+    ];
+    g.join(&mut runs);
+    let got: Vec<Option<String>> = runs
+        .iter()
+        .map(|r| {
+            r.release
+                .as_ref()
+                .map(|x| format!("{} {}", x.project, x.tag))
+        })
+        .collect();
+    let want = |s: &str| Some(s.to_string());
+    assert_eq!(
+        got,
+        vec![want("ucp v0.5.8"), want("ucp v0.5.9"), None, None]
+    );
+}
+
+#[test]
 fn the_run_tags_file_reads_what_it_can_and_says_what_it_could_not() {
     let dir = std::env::temp_dir().join(format!("hub-run-tags-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -511,7 +587,8 @@ fn the_run_tags_file_reads_what_it_can_and_says_what_it_could_not() {
     let (tags, errors) = read_run_tags(&f);
     assert_eq!(tags.len(), 1);
     assert_eq!(tags[0].tag.as_deref(), Some("v1"));
-    assert!(errors[0].contains("2 unreadable"), "{errors:?}");
+    // id 6 is a log that named no tag (kept so it is read once): no tag, and not unreadable
+    assert!(errors[0].contains("1 unreadable"), "{errors:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -724,7 +801,7 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     lines.insert(
         "app".to_string(),
         Line {
-            line: "release".into(),
+            kind: "release".into(),
             repo: Some("Acme/app".into()),
             tags: vec![new.clone(), old],
             ..Default::default()
@@ -733,7 +810,7 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     lines.insert(
         "early".to_string(),
         Line {
-            line: "build".into(),
+            kind: "build".into(),
             repo: Some("Acme/app".into()),
             tags: vec![new],
             ..Default::default()
@@ -742,7 +819,7 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     lines.insert(
         "lib".to_string(),
         Line {
-            line: "none".into(),
+            kind: "none".into(),
             glob: Some("lib-v*".into()),
             repo: Some("Acme/lib".into()),
             ..Default::default()
@@ -840,14 +917,14 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     );
     let deploy_run = |id, conclusion: &str| Run {
         path: ".github/workflows/deploy.yml".into(),
-        conclusion: Some(conclusion.into()),
+        result: Some(conclusion.into()),
         ..run("Acme/app", id, "main", "s", &ts(since + 20))
     };
     let runs = vec![deploy_run(70, "success"), deploy_run(71, "failure")];
     let mut synced = HashMap::new();
     let sync = |at: Option<i64>, error: Option<&str>| Synced {
         synced_at: at.map(ts),
-        error: error.map(String::from),
+        error: error.map(Shown::note),
     };
     synced.insert("Acme/app".to_string(), sync(Some(now - 60), None));
     synced.insert("Acme/lib".to_string(), sync(Some(now - 4000), None));
@@ -910,7 +987,7 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     // A release before the day with no row is history nothing recorded, never a red.
     let h = g.history("app", &chans);
     assert_eq!(
-        h.iter().map(|s| s.rows_text.as_str()).collect::<Vec<_>>(),
+        h.iter().map(|s| s.rows_text.text()).collect::<Vec<_>>(),
         ["ar-1", "before 2026-11-11"]
     );
     assert_eq!(h[1].prev_text, "first tag");
@@ -931,7 +1008,7 @@ fn a_pr_on_no_items_record_reaches_its_item_by_its_body() {
     lines.insert(
         "app".to_string(),
         Line {
-            line: "release".into(),
+            kind: "release".into(),
             repo: Some("Acme/app".into()),
             tags: vec![t],
             ..Default::default()
@@ -939,7 +1016,7 @@ fn a_pr_on_no_items_record_reaches_its_item_by_its_body() {
     );
     let named = |n, slug: &str| Pr {
         author: Some("kb".into()),
-        items: vec![slug.into()],
+        item_ids: vec![slug.into()],
         ..pr("Acme/app", n, "x", "2026-11-05T00:00:00Z", None, None)
     };
     let prs = vec![named(16, "a"), named(17, "gone")];
@@ -998,7 +1075,7 @@ fn the_link_checks_skip_what_came_before_the_line_starts() {
     let mut hand = tag("app-v1.3.0", "1.3.0", since + 20);
     hand.provenance = "outside".into();
     let mut line = Line {
-        line: "release".into(),
+        kind: "release".into(),
         repo: Some("Acme/app".into()),
         tags: vec![hand, before],
         ..Default::default()
@@ -1145,7 +1222,7 @@ fn a_deploy_run_on_the_proof_tag_that_recorded_no_deployment_is_no_red() {
     );
     let deploy_run = |id, branch: &str| Run {
         path: ".github/workflows/deploy.yml".into(),
-        conclusion: Some("success".into()),
+        result: Some("success".into()),
         ..run("Acme/app", id, branch, "s", &ts)
     };
     let runs = vec![deploy_run(70, "main"), deploy_run(72, "v0.0.0-test")];

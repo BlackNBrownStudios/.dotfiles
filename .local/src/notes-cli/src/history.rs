@@ -314,7 +314,7 @@ fn regex_escape(id: &str) -> String {
 }
 
 /// `git -C <repo> <args> <paths>`, its stdout when it exits 0.
-fn git(repo: &Path, args: &[&str], paths: &[PathBuf]) -> Option<String> {
+pub(crate) fn git(repo: &Path, args: &[&str], paths: &[PathBuf]) -> Option<String> {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(repo)

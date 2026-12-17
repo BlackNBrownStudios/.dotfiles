@@ -10,16 +10,15 @@
 //! web nav lists as places.
 
 use crate::session_actions::Runner;
+use agent_core::lines::ROLLUP_START;
 use serde::{Deserialize, Serialize};
-
-/// What `notes rollup` writes ahead of the mirrored block (`notes-cli` `md::ROLLUP_START`).
-const ROLLUP_START: &str = "<!-- rollup:start -->";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Link {
     pub target: String,
-    pub label: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub label: crate::display::Shown,
     pub exists: bool,
 }
 
@@ -36,21 +35,27 @@ pub struct Note {
     pub title: crate::display::Shown,
     pub exists: bool,
     pub date: Option<String>,
-    pub prev: Option<String>,
-    pub next: Option<String>,
+    #[serde(rename = "prev")]
+    pub prev_target: Option<String>,
+    /// The next day's note as a link target: an address, not words.
+    #[serde(rename = "next")]
+    pub next_target: Option<String>,
     /// The base `notes put --base` takes to save over this read.
     pub hash: String,
-    pub markdown: String,
+    /// The note's markdown source, whole.
+    #[serde(rename = "markdown")]
+    pub body_md: String,
     pub links: Vec<Link>,
     /// The day's briefing as a link target, on a daily note whose day has one.
-    pub brief: Option<String>,
+    #[serde(rename = "brief")]
+    pub brief_target: Option<String>,
 }
 
 /// One task line: `state` is `' '` open, `'/'` doing, `'x'` done; `depth` its indent level.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Item {
     pub state: char,
-    pub text: String,
+    pub text: crate::display::Shown,
     pub depth: usize,
 }
 
@@ -59,10 +64,13 @@ pub struct Item {
 /// of line `i` of `markdown`, which skips the placeholder rows and the blank ends it leaves out.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Lane {
-    pub name: String,
+    /// The lane its `###` heading names (`Urgent`, `Done`): the surfaces key rows and tints on it.
+    #[serde(rename = "name")]
+    pub lane: String,
     pub line: usize,
     pub lines: Vec<usize>,
-    pub markdown: String,
+    #[serde(rename = "markdown")]
+    pub body_md: String,
     pub items: Vec<Item>,
     pub open: usize,
     pub done: usize,
@@ -76,14 +84,16 @@ pub struct Section {
     pub title: crate::display::Shown,
     pub line: usize,
     pub lines: Vec<usize>,
-    pub markdown: String,
+    #[serde(rename = "markdown")]
+    pub body_md: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Focus {
     pub lanes: Vec<Lane>,
     /// The mirrored block below the rollup sentinel, markdown; empty when there is none.
-    pub rollup: String,
+    #[serde(rename = "rollup")]
+    pub rollup_md: String,
     pub open: usize,
     pub done: usize,
 }
@@ -127,7 +137,12 @@ fn around(runner: &dyn Runner, mut v: View) -> View {
     let read_bare = |t: &str| show(runner, t).and_then(|j| parse(&j)).ok();
     if let Some(date) = v.note.date.clone() {
         v.places = Some(v.note.links.clone());
-        v.brief = v.note.brief.as_deref().and_then(read_bare).map(Box::new);
+        v.brief = v
+            .note
+            .brief_target
+            .as_deref()
+            .and_then(read_bare)
+            .map(Box::new);
         v.reports = crate::reports::day_line(runner, &date);
         if v.reports.is_some() {
             drop_index_link(&mut v.sections, &date);
@@ -151,14 +166,14 @@ fn drop_index_link(sections: &mut Vec<Section>, date: &str) {
             .lines
             .iter()
             .copied()
-            .zip(s.markdown.lines())
+            .zip(s.body_md.lines())
             .filter(|l| !index(l.1))
             .collect();
         let (markdown, lines) = block(&kept);
-        s.markdown = markdown;
+        s.body_md = markdown;
         s.lines = lines;
     }
-    sections.retain(|s| !(s.title == "Refs" && s.markdown.is_empty()));
+    sections.retain(|s| !(s.title == "Refs" && s.body_md.is_empty()));
 }
 
 /// The view of one `notes show --json` object, the shape `notes put` prints too.
@@ -180,7 +195,7 @@ fn item(l: &str) -> Option<Item> {
     }
     Some(Item {
         state,
-        text: text.to_string(),
+        text: crate::display::Shown::note(text),
         depth: indent / 2,
     })
 }
@@ -219,10 +234,10 @@ fn lane(name: &str, line: usize, lines: &[Ln]) -> Lane {
     let done = tops.clone().filter(|i| i.state == 'x').count();
     let (markdown, lines) = block(&lines);
     Lane {
-        name: name.to_string(),
+        lane: name.to_string(),
         line,
         lines,
-        markdown,
+        body_md: markdown,
         open: tops.count() - done,
         done,
         items,
@@ -233,24 +248,24 @@ fn lane(name: &str, line: usize, lines: &[Ln]) -> Lane {
 /// end stays in it. Until the next sweep files them, a note can hold such lines, and a past day
 /// keeps them; a note with no Low lane gets one ahead of Done, on the `## Focus` line.
 fn fold_into_low(top: Lane, lanes: &mut Vec<Lane>) {
-    if top.markdown.is_empty() {
+    if top.body_md.is_empty() {
         return;
     }
     let Some(low) = lanes
         .iter_mut()
-        .find(|l| l.name.eq_ignore_ascii_case("low"))
+        .find(|l| l.lane.eq_ignore_ascii_case("low"))
     else {
         let at = lanes
             .iter()
-            .position(|l| l.name.eq_ignore_ascii_case("done"))
+            .position(|l| l.lane.eq_ignore_ascii_case("done"))
             .unwrap_or(lanes.len());
-        let name = "Low".to_string();
-        lanes.insert(at, Lane { name, ..top });
+        let lane = "Low".to_string();
+        lanes.insert(at, Lane { lane, ..top });
         return;
     };
-    low.markdown = match low.markdown.as_str() {
-        "" => top.markdown,
-        own => format!("{}\n{own}", top.markdown),
+    low.body_md = match low.body_md.as_str() {
+        "" => top.body_md,
+        own => format!("{}\n{own}", top.body_md),
     };
     low.lines.splice(0..0, top.lines);
     low.items.splice(0..0, top.items);
@@ -283,7 +298,7 @@ fn focus(head: usize, lines: &[Ln]) -> Focus {
     let done = lanes.iter().map(|l| l.done).sum();
     Focus {
         lanes,
-        rollup,
+        rollup_md: rollup,
         open,
         done,
     }
@@ -291,7 +306,7 @@ fn focus(head: usize, lines: &[Ln]) -> Focus {
 
 /// Split a note into its Focus and its other sections.
 pub fn build(note: Note) -> View {
-    let md = note.markdown.clone();
+    let md = note.body_md.clone();
     let mut lines: Vec<Ln> = md.lines().enumerate().collect();
     // Front matter is for tools, not for reading.
     if lines.first().map(|l| l.1.trim()) == Some("---") {
@@ -325,7 +340,7 @@ pub fn build(note: Note) -> View {
                 title: crate::display::Shown::name(title),
                 line: head,
                 lines,
-                markdown,
+                body_md: markdown,
             });
         }
     };
@@ -373,7 +388,7 @@ mod tests {
 
     fn note(md: &str) -> Note {
         Note {
-            markdown: md.into(),
+            body_md: md.into(),
             exists: true,
             ..Default::default()
         }
@@ -383,7 +398,7 @@ mod tests {
     fn the_daily_focus_comes_apart_into_its_lanes_with_counts() {
         let v = build(note(NOTE));
         let f = v.focus.expect("a focus");
-        let names: Vec<&str> = f.lanes.iter().map(|l| l.name.as_str()).collect();
+        let names: Vec<&str> = f.lanes.iter().map(|l| l.lane.as_str()).collect();
         assert_eq!(names, ["Urgent", "High", "Low", "Done"]);
         assert_eq!((f.open, f.done), (2, 2));
         let urgent = &f.lanes[0];
@@ -391,21 +406,21 @@ mod tests {
         assert_eq!(urgent.items[1].depth, 1);
         assert_eq!(urgent.items[2].state, '/');
         assert!(
-            !f.lanes[2].markdown.contains("---"),
+            !f.lanes[2].body_md.contains("---"),
             "the Done rule is layout"
         );
-        assert_eq!(f.rollup, "### bnb\n- [ ] a bnb row");
+        assert_eq!(f.rollup_md, "### bnb\n- [ ] a bnb row");
     }
 
     #[test]
     fn the_lines_above_the_lanes_read_as_low() {
         let note_md = "## Focus\n- [ ] typed on top\nstray line\n\n### Urgent\n- [ ] fire #urgent\n\n### Low\n- [ ] someday #low\n\n---\n### Done\n";
         let f = build(note(note_md)).focus.expect("a focus");
-        let names: Vec<&str> = f.lanes.iter().map(|l| l.name.as_str()).collect();
+        let names: Vec<&str> = f.lanes.iter().map(|l| l.lane.as_str()).collect();
         assert_eq!(names, ["Urgent", "Low", "Done"]);
         let low = &f.lanes[1];
         assert_eq!(
-            low.markdown,
+            low.body_md,
             "- [ ] typed on top\nstray line\n- [ ] someday #low"
         );
         assert_eq!(low.lines, [1, 2, 8], "each row keeps its note line");
@@ -419,19 +434,19 @@ mod tests {
         let f = build(note("## Focus\n- [ ] a task\n\n---\n### Done\n- [x] b\n"))
             .focus
             .unwrap();
-        let names: Vec<&str> = f.lanes.iter().map(|l| l.name.as_str()).collect();
+        let names: Vec<&str> = f.lanes.iter().map(|l| l.lane.as_str()).collect();
         assert_eq!(names, ["Low", "Done"]);
         assert_eq!(f.lanes[0].line, 0, "the `## Focus` line");
         let f = build(note("## Focus\n- [ ] only\n")).focus.unwrap();
         assert_eq!(f.lanes.len(), 1);
-        assert_eq!(f.lanes[0].name, "Low");
+        assert_eq!(f.lanes[0].lane, "Low");
     }
 
     #[test]
     fn an_empty_slot_above_the_lanes_is_no_lane() {
         let f = build(note("## Focus\n- [ ] \n\n### Low\n")).focus.unwrap();
         assert_eq!(f.lanes.len(), 1);
-        assert_eq!(f.lanes[0].markdown, "");
+        assert_eq!(f.lanes[0].body_md, "");
     }
 
     #[test]
@@ -440,10 +455,10 @@ mod tests {
         let titles: Vec<&str> = v.sections.iter().map(|s| s.title.text()).collect();
         assert_eq!(titles, ["Notes", "Refs", "Links"]);
         assert!(v.sections[2]
-            .markdown
+            .body_md
             .starts_with("- Backlog: [[journal/backlogs/fun]]"));
         assert!(
-            !v.sections.iter().any(|s| s.markdown.contains("date: 2026")),
+            !v.sections.iter().any(|s| s.body_md.contains("date: 2026")),
             "front matter is dropped"
         );
     }
@@ -460,7 +475,7 @@ mod tests {
                 title: crate::display::Shown::name(""),
                 line: 0,
                 lines: vec![2],
-                markdown: "One per line.".into()
+                body_md: "One per line.".into()
             }
         );
         assert_eq!(v.sections[1].title, "Outbox");
@@ -471,19 +486,19 @@ mod tests {
         let v = build(note("## Focus\n- [ ] one\n- [x] two\npasted prose\n"));
         let f = v.focus.unwrap();
         assert_eq!(f.lanes.len(), 1);
-        assert_eq!(f.lanes[0].name, "Low");
+        assert_eq!(f.lanes[0].lane, "Low");
         assert_eq!((f.open, f.done), (1, 1));
-        assert!(f.lanes[0].markdown.contains("pasted prose"));
+        assert!(f.lanes[0].body_md.contains("pasted prose"));
     }
 
     /// Each line of every lane's and section's markdown is the note line its map names.
     fn lines_match(v: &View) {
-        let note: Vec<&str> = v.note.markdown.lines().collect();
+        let note: Vec<&str> = v.note.body_md.lines().collect();
         let f = v.focus.as_ref().map_or(vec![], |f| f.lanes.clone());
         let blocks = f
             .iter()
-            .map(|l| (&l.markdown, &l.lines))
-            .chain(v.sections.iter().map(|s| (&s.markdown, &s.lines)));
+            .map(|l| (&l.body_md, &l.lines))
+            .chain(v.sections.iter().map(|s| (&s.body_md, &s.lines)));
         for (md, lines) in blocks {
             assert_eq!(md.lines().count(), lines.len(), "{md:?}");
             for (m, &n) in md.lines().zip(lines) {
@@ -517,9 +532,9 @@ mod tests {
         ));
         lines_match(&v);
         let f = v.focus.unwrap();
-        assert_eq!(f.lanes[0].markdown, "- [ ] a\n\n- [ ] b");
+        assert_eq!(f.lanes[0].body_md, "- [ ] a\n\n- [ ] b");
         assert_eq!(f.lanes[0].lines, [5, 7, 8]);
-        assert_eq!((f.lanes[1].name.as_str(), f.lanes[1].line), ("Low", 1));
+        assert_eq!((f.lanes[1].lane.as_str(), f.lanes[1].line), ("Low", 1));
         assert_eq!(f.lanes[1].lines, [2]);
     }
 
@@ -587,7 +602,7 @@ mod tests {
         assert_eq!(r.text, "1 report, 1 unread, 1 digest");
         assert_eq!(r.link.href(), "#reports/2026-11-05");
         let refs = v.sections.iter().find(|s| s.title == "Refs").unwrap();
-        assert_eq!(refs.markdown, "- [[lab/mine]]", "the human's line stays");
+        assert_eq!(refs.body_md, "- [[lab/mine]]", "the human's line stays");
         assert_eq!(refs.lines, [7], "and keeps its note line");
         // Only the index link: Refs goes, the count line stands in for it.
         let only = r##"{"rel":"journal/daily/2026-11-05","date":"2026-11-05","exists":true,"markdown":"# Thu\n\n## Refs\n- [[journal/refs/2026-11-05/_index]]\n"}"##;
@@ -598,7 +613,7 @@ mod tests {
         assert!(v.reports.is_none());
         let refs = v.sections.iter().find(|s| s.title == "Refs").unwrap();
         assert!(refs
-            .markdown
+            .body_md
             .starts_with("- [[journal/refs/2026-11-05/_index]]"));
     }
 

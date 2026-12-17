@@ -40,30 +40,30 @@ load 'common'
 # the outbox 17 times and never ran, so ConvergenceDrift fired on 8 hosts.
 @test "agent-land's merge-owed step (a land caller) goes in from an item's session; without the pull it is board-only" {
   # NEGATIVE CONTROL: the same add with no pull is an item's follow-up, and the queue does not take it
-  run env -u AGENT_CALLER_FAKE AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-1-game "chore(after-merge): apply (left by o/game#1)"
+  run env -u AGENT_CALLER_FAKE AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-1-game "check(deploy): apply (left by o/game#1)"
   assert_failure
   assert_output --partial "only the board fills the queue"
-  run env AGENT_CALLER_FAKE='{"kind":"land"}' AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-2-game "chore(after-merge): apply (left by o/game#2)"
+  run env AGENT_CALLER_FAKE='{"kind":"land"}' AGENT_QUEUE_ITEM='' "$AQ" add --project game --priority high --from item:ship --slug after-merge-a-2-game "check(deploy): apply (left by o/game#2)"
   assert_success
   [ "$(field "$(item queued after-merge-a-2-game)" from)" = item:ship ]
 }
 
-# ar-7743: with intake held, a queue item's session filing the landing of its open PR went board-only, and notes
-# refused the kept row at the hold, so the landing was lost (20 times, 2026-12-05).
-@test "with intake held, a queue item's landing of an open PR goes in, logged under-way; its follow-up and a merged PR's landing are refused" {
+# ar-7743: with intake closed, a queue item's session filing the landing of its open PR went board-only, and notes
+# refused the kept row at the gate, so the landing was lost (20 times, 2026-12-05).
+@test "on a board paused for intake, a queue item's landing of an open PR goes in, logged under-way; its follow-up and a merged PR's landing are refused" {
   story_notes
   "$AQ" add --project level --slug one "feat(menu): one" >/dev/null
   "$AQ" add --project level --slug ship --running "feat(menu): the item's own work" >/dev/null
   "$AQ" set ship open_pr=o/level#5 >/dev/null
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"; mkdir -p "$AGENT_QUEUE_PR_CACHE"
   echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_5"; echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_6"; echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_9"; echo MERGED > "$AGENT_QUEUE_PR_CACHE/o_level_7"
-  # The intake hold, as notes enforces it: an add naming no origin is refused (EXIT_GATED).
+  # A paused board, as notes enforces it: an add naming no origin is refused (EXIT_GATED).
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-story"
   cat > "$SANDBOX/bin/notes" <<'STUB'
 #!/usr/bin/env bash
 case " $* " in
 ' row parse ') exec notes-shared "$@" ;;
-*' add '*) [[ " $* " == *' --origin '* ]] || { printf 'notes %s\n' "$*" >> "$NOTES_FIXTURE/calls.log"; echo "intake is closed for every board" >&2; exit 6; } ;;
+*' add '*) [[ " $* " == *' --origin '* ]] || { printf 'notes %s\n' "$*" >> "$NOTES_FIXTURE/calls.log"; echo "level is paused for intake (#intake/paused on its project page)" >&2; exit 6; } ;;
 esac
 exec notes-story "$@"
 STUB
@@ -122,7 +122,7 @@ STUB
   # The row it filed is on stdout, the one line a filer reads; stderr is prose for the log.
   rc=0; out=$("$AQ" add --project level --from shepherd --slug nudge2 "fix(menu): a second follow-up" 2>/dev/null) || rc=$?
   assert_equal "$rc" 5
-  assert_equal "$out" "held nudge2 -> level:lv-9"
+  assert_equal "$out" "held nudge2 -> level:lv-10"
   # A board origin without dispatch's pull files no second row: the row it names stays put.
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --from board:level:lv-7 --slug lv-7 "feat(menu): seven"
@@ -168,8 +168,8 @@ STUB
   # full and the first phase can start; the held second phase is not counted.
   assert_equal "$("$AQ" admission --json | jq -r .runnable)" 2
   assert_called "ptask level --agent add --detail=Phase 1 of the plan $SANDBOX/orphan.md: one."
-  assert_called "--detail=item: orphan-p1 --origin plan -- one (P1, P)"
-  assert_called "--detail=item: orphan-p2 --origin plan -- two (P2, P)"
+  assert_called "--detail=item: orphan-p1 --origin plan --why epic-turn -- one (P1, P)"
+  assert_called "--detail=item: orphan-p2 --origin plan --why epic-turn -- two (P2, P)"
   assert_not_called "Run the open phases"
   assert_not_called "#after/"
   # A filer that names no priority files its phases at normal; NEGATIVE CONTROL: the add default (high) tagged them before.
@@ -260,6 +260,7 @@ STUB
   # A plan whose every phase already landed queues nothing and leaves its rows: line alone.
   printf '# one\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/one.md"
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/one.md" --project level --slug one >/dev/null
+  AQ_PR_PROVEN=1 "$AQ" set one-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move one-p1 done --status ok >/dev/null
   cp "$SANDBOX/one.md" "$SANDBOX/one.orig"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/one.md" --project level --from board:level:lv-6 --slug one

@@ -47,6 +47,9 @@ junit_mk  = $(if $(junit_on),mkdir -p $(call junit_dir,$(1)) &&)
 # Wall-clock cap for the ui tier (seconds). Generous enough for a cold container on a slow
 # runner, short enough that a blocked test fails the job instead of hanging it.
 UI_TIMEOUT  ?= 420
+# The ui files to run, relative to tests/ (tests.yml passes the ones tests/pick.sh ui picked); unset,
+# every file. Why: a pick of one file of 28 ran all 202 tests (ar-9862).
+UI_FILES    ?=
 
 .PHONY: test test-fast test-pr test-unit test-integ test-files test-ui test-ui-inner test-container \
         test-docker test-rust lint fmt bootstrap clean clean-vendor help
@@ -56,7 +59,7 @@ help:
 	@echo ""
 	@echo "host-safe (no tmux server started):"
 	@echo "  make test-pr      the files the PR gate picks for this change (PR_BASE=<rev>, default the merge-base with origin/main)"
-	@echo "  make test-fast    unit + integ, every file (the daily schedule and a manual run run it; CI shards it: shard.sh)"
+	@echo "  make test-fast    unit + integ, every file (the three-hourly schedule and a manual run run it; CI shards it: shard.sh)"
 	@echo "  make test-files   FILES=... only these (CI's shards call it)"
 	@echo "  make test-unit    sourced-function tests"
 	@echo "  make test-integ   --verb contract tests"
@@ -64,7 +67,7 @@ help:
 	@echo "  make test-rust    cargo test/clippy/fmt over the tracked Rust crates (CRATES=<dirs> for some, CLIPPY=0 skips clippy, RUST_JOBS=<n> gates n at once)"
 	@echo ""
 	@echo "container-only (real tmux servers; NEVER runs on this machine):"
-	@echo "  make test-ui      the tmux ui tier, inside docker"
+	@echo "  make test-ui      the tmux ui tier, inside docker (UI_FILES=\"ui/a.bats ...\" for some)"
 	@echo "  make test-docker  the whole suite inside docker"
 	@echo "  make test         test-fast here, then test-ui in docker"
 	@echo ""
@@ -104,9 +107,24 @@ test-integ: $(BATS)
 
 # CI's entry (one shard.sh shard) and a session's by hand (the files tests/pick.sh picks).
 # One bats run over every file, in parallel like test-unit and test-integ, so one report names
-# every red.
+# every red. SHARD_DEADLINE (epoch seconds; tests.yml sets it on main) stops the run there with
+# one INT, which run-bats.sh hands to bats as it would a Ctrl-C, so bats still writes the JUnit of
+# every file that finished; shard.sh --unfinished then reports each other file as cut, for the
+# gate's weights table. Why: a shard cut at its job timeout uploaded no JUnit, so a file the table
+# underweighed was never timed and was cut again on every run (ar-7879). Only with bats --jobs: a
+# serial run keeps a partial suite of the file it stopped in, which would read as that file's time.
+# A stop before the deadline (an OOM kill is also 137) is not reported as cut.
 test-files: $(BATS)
+ifeq ($(and $(SHARD_DEADLINE),$(FAST_PAR)),)
 	@$(call junit_mk,files) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,files) $(FILES)
+else
+	@$(call junit_mk,files) start=$$(date +%s); left=$$(( $(SHARD_DEADLINE) - start )); \
+	timeout --foreground -s INT -k 15 $$(( left > 1 ? left : 1 )) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,files) $(FILES) || { \
+	  rc=$$?; { [ $$rc -eq 124 ] || [ $$rc -eq 137 ]; } && [ $$(date +%s) -ge $(SHARD_DEADLINE) ] || exit $$rc; wall=$$(( $$(date +%s) - start )); \
+	  echo "test-files stopped at the shard deadline after $${wall}s" >&2; \
+	  $(if $(junit_on),mkdir -p $(call junit_dir,cut) && $(HERE)shard.sh --unfinished $$wall $(UNIT_JOBS) $(call junit_dir,files) $(FILES) >$(call junit_dir,cut)/report.xml;) \
+	  exit $$rc; }
+endif
 
 # The local gate: the fast-tier files tests/pick.sh picks for the change from PR_BASE to the
 # working tree (untracked files too), the set the PR's CI gate runs. Why: sessions ran the whole
@@ -146,7 +164,9 @@ test-ui-inner: $(BATS)
 	@# attaching code path (`tmux attach` with no terminal) blocks FOREVER rather than
 	@# failing - one such test wedged a run for 10 minutes before it was caught. Without
 	@# this a hung test burns the whole CI job and reports nothing useful.
-	@$(call junit_mk,ui) PATH=/opt/ui/bin:$$PATH timeout --foreground $(UI_TIMEOUT) $(BATS) $(BATS_FLAGS) $(call junit,ui) -r $(HERE)ui \
+	@# No core dumps (ar-9326): a container's cores go to the host's coredump store. run-bats.sh does
+	@# the same for the other tiers.
+	@ulimit -S -c 0; $(call junit_mk,ui) PATH=/opt/ui/bin:$$PATH timeout --foreground $(UI_TIMEOUT) $(BATS) $(BATS_FLAGS) $(call junit,ui) $(if $(strip $(UI_FILES)),$(addprefix $(HERE),$(UI_FILES)),-r $(HERE)ui) \
 	  || { rc=$$?; [ $$rc -eq 124 ] && { echo "ui tier TIMED OUT after $(UI_TIMEOUT)s (a test is probably blocked on an attach)" >&2; \
 	       $(if $(junit_on),printf '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites><testsuite name="timeout" tests="1" failures="1" errors="0" skipped="0"><testcase classname="ui" name="ui tier timed out after $(UI_TIMEOUT)s"><failure message="timed out; a test is probably blocked on an attach"/></testcase></testsuite></testsuites>\n' >$(call junit_dir,ui)/report.xml;) }; exit $$rc; }
 

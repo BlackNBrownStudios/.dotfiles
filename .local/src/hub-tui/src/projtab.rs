@@ -11,19 +11,21 @@
 use hub_core::deliverables::{Deliverable, Deliverables};
 use hub_core::departments::{self, Coverage};
 use hub_core::display::Shown;
-use hub_core::layout::{self, Inner, Tab};
+use hub_core::layout::{self, Inner};
 use hub_core::page::{NeedGroup, Page, System};
 use hub_core::projects::{self, Card, Projects, Stats};
 use hub_core::session_actions::Runner;
 use hub_core::sprint_page::{self, SprintRow};
 use hub_core::stages::Ladder;
 use hub_core::tasks::Feed;
+use hub_core::vocab::ALL;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::{Line, Span};
 
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, wrap, Cell, Table};
-use crate::fmt::{dash, Palette};
+use crate::fmt::{dash, rows_beyond, Palette};
+use crate::innertabs;
 use crate::tasktab::TaskView;
 
 mod sprint;
@@ -166,12 +168,17 @@ impl ProjView {
 
     /// Open one project's page on Overview, or with None every project's rows.
     pub fn open(&mut self, tv: &mut TaskView, c: Option<&Card>) {
-        tv.project = c.map(|c| (c.profile.clone(), c.name.clone()));
+        tv.project = c.map(|c| (c.profile.clone(), c.project.clone()));
         tv.table.clear();
         tv.said = None;
         self.open = true;
         self.inner = OVERVIEW;
-        self.tabs = c.map(|c| c.dept_tabs.clone()).unwrap_or_default();
+        // The card's tabs as layout's own ids, which the tab bar holds as `&'static str`.
+        self.tabs = c.map_or_else(Vec::new, |c| {
+            layout::dept_tab_ids()
+                .filter(|id| c.dept_tabs.iter().any(|t| t == id))
+                .collect()
+        });
         self.dept = self.tabs.first().copied().unwrap_or("");
         self.needs = false;
         self.legacy = false;
@@ -201,7 +208,7 @@ impl ProjView {
 
     /// `[` and `]` step the open department chip, wrapping at the ends.
     fn step_dept(&mut self, back: bool) {
-        let to = crate::innertabs::step_of(
+        let to = innertabs::step_of(
             &layout::project_depts(&self.tabs),
             self.dept().unwrap_or(""),
             back,
@@ -268,7 +275,7 @@ impl ProjView {
         let Some(on) = self.top(tv) else {
             return false;
         };
-        self.set_top(tv, crate::innertabs::step(projects_tab(), on, back));
+        self.set_top(tv, innertabs::step(innertabs::of("projects"), on, back));
         true
     }
 
@@ -293,11 +300,8 @@ impl ProjView {
             if self.bv.typing.is_none()
                 && self.sprint.as_ref().is_none_or(|s| s.rows.typing.is_none())
             {
-                self.inner = crate::innertabs::step_of(
-                    &self.page_tabs(),
-                    self.inner,
-                    k.code == KeyCode::Left,
-                );
+                self.inner =
+                    innertabs::step_of(&self.page_tabs(), self.inner, k.code == KeyCode::Left);
                 return true;
             }
         }
@@ -422,14 +426,14 @@ impl ProjView {
     /// id or section (`all`, `board`, `deliverables`) is the tab's inner tab, never a project:
     /// one of that name opens as `<profile>/<name>`, as on agent-web.
     pub fn go(&mut self, tv: &mut TaskView, cards: &[Card], name: &str) {
-        if let Some(id) = crate::innertabs::named(projects_tab(), name) {
+        if let Some(id) = innertabs::named(innertabs::of("projects"), name) {
             self.set_top(tv, id);
             return;
         }
         // `all <search>` (links::Link::tab_args for a row or an epic's rows): Board searched to it,
         // as the web's `#projects/all?q=<search>`.
         if let Some((first, q)) = name.split_once(char::is_whitespace) {
-            if crate::innertabs::named(projects_tab(), first) == Some(ALL) {
+            if innertabs::named(innertabs::of("projects"), first) == Some(ALL) {
                 self.set_top(tv, ALL);
                 // A row's link opens on the default chip, which lists the row an `id:=` term names
                 // (hub-core `Row::PIN`); any other search spans every lane, as `Kind::Children`'s
@@ -450,8 +454,8 @@ impl ProjView {
             _ => (name, None),
         };
         let is_card = |name: &str, c: &Card| {
-            c.name.eq_ignore_ascii_case(name)
-                || format!("{}/{}", c.profile, c.name).eq_ignore_ascii_case(name)
+            c.project.eq_ignore_ascii_case(name)
+                || format!("{}/{}", c.profile, c.project).eq_ignore_ascii_case(name)
         };
         // A project named like an inner tab (`bnb/ops`) is the project, not a chip of `bnb`.
         let (name, target) = if cards.iter().any(|c| is_card(name, c)) {
@@ -564,7 +568,7 @@ impl ProjView {
 
 /// The card a deliverable's project is.
 fn same(c: &Card, r: &Deliverable) -> bool {
-    c.profile == r.profile && c.name == r.project
+    c.profile == r.profile && c.project == r.project
 }
 
 /// The warning style when `b`, else none.
@@ -577,17 +581,11 @@ fn warn_if(b: bool, p: Palette) -> ratatui::style::Style {
 }
 
 const LIST: &str = "list";
-const ALL: &str = "all";
 const SPRINTS: &str = "sprints";
 const SPRINT: &str = "sprint";
 const DELIVERABLES: &str = "deliverables";
 const LADDER: &str = "ladder";
 const COVERAGE: &str = "coverage";
-
-/// Projects in `layout`, whose `inner` is the list, Board, Sprints, Deliverables, Coverage and Ladder.
-fn projects_tab() -> &'static Tab {
-    layout::resolve("projects").expect("layout has Projects")
-}
 
 /// The strip over the tab's inner tabs, each with its total once read: Board the feed's
 /// `totals.agent` (`tasks::Totals`, the agent board the tiers line under it names and
@@ -615,7 +613,7 @@ pub fn top_strip(
         LADDER => ladder.map(|l| l.failing),
         _ => None,
     };
-    crate::innertabs::strip_totals(projects_tab().inner, on, total, p, w)
+    innertabs::strip_totals(innertabs::of("projects").inner, on, total, p, w)
 }
 
 const OVERVIEW: &str = "overview";
@@ -690,7 +688,7 @@ fn state_style(c: &Card, p: Palette) -> ratatui::style::Style {
     if c.state == projects::FLOW {
         return ratatui::style::Style::default();
     }
-    projects::state_level(c.state).map_or_else(|| p.dim(), |l| crate::releases::level(l, p))
+    projects::state_level(&c.state).map_or_else(|| p.dim(), |l| crate::releases::level(l, p))
 }
 
 /// The opened card's first line, a breadcrumb: `Projects > name`, its state in its hue (none
@@ -698,7 +696,7 @@ fn state_style(c: &Card, p: Palette) -> ratatui::style::Style {
 fn head(c: &Card, p: Palette, w: usize) -> Line<'static> {
     let spans = vec![
         Span::styled("Projects > ", p.dim()),
-        Span::styled(c.name.clone(), p.head()),
+        Span::styled(c.project.clone(), p.head()),
         Span::styled(
             if c.state.is_empty() {
                 String::new()
@@ -849,8 +847,8 @@ fn pickable(project: Option<&(String, String)>, pg: &Page, feed: Option<&Feed>) 
     let (open, queued) = windows(feed, project);
     let mut out: Vec<String> = open.into_iter().chain(queued).map(|r| r.version).collect();
     for s in &pg.sprint_past {
-        if !out.contains(&s.version) {
-            out.push(s.version.clone());
+        if !out.contains(&s.window.version) {
+            out.push(s.window.version.clone());
         }
     }
     out
@@ -898,14 +896,14 @@ pub fn open_lines(
     p: Palette,
     w: usize,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let key = format!("{}/{}", c.profile, c.name);
+    let key = format!("{}/{}", c.profile, c.project);
     let prod = cov.and_then(|cv| cv.product(&key));
     let mut out = vec![head(c, p, w)];
     out.extend(bar_lines(c, p, w));
     let (goal, style) = if c.goal.is_empty() {
         ("no goal set", p.dim())
     } else {
-        (c.goal.as_str(), Default::default())
+        (c.goal.full(), Default::default())
     };
     out.extend(wrapped("  goal     ", goal, style, p, w));
     for v in &c.versions {
@@ -914,7 +912,7 @@ pub fn open_lines(
     }
     if let Some(pg) = page {
         if let Some(f) = &pg.flow_line {
-            out.extend(wrapped("  flow     ", f, Default::default(), p, w));
+            out.extend(wrapped("  flow     ", f.full(), Default::default(), p, w));
         }
         if let Some(b) = &pg.releases {
             out.extend(wrapped(
@@ -946,26 +944,26 @@ pub fn open_lines(
         let failing = pg.gate.as_ref().is_some_and(|g| g.fail > 0);
         out.extend(wrapped(
             "  next     ",
-            &pg.next_says,
+            pg.next_says.full(),
             warn_if(failing, p),
             p,
             w,
         ));
         for e in &pg.errors {
-            out.extend(wrapped("  ", e, p.warn(), p, w));
+            out.extend(wrapped("  ", e.full(), p.warn(), p, w));
         }
     }
     out.push(Line::raw(""));
-    out.extend(crate::innertabs::strip_flow(
+    out.extend(innertabs::strip_flow(
         &pv.page_tabs(),
         pv.inner,
         |i| inner_count(page, prod, &pv.tabs, i.id),
-        crate::innertabs::HINT,
+        innertabs::HINT,
         p,
         w,
     ));
     if let Some(d) = pv.dept() {
-        out.extend(crate::innertabs::strip_flow(
+        out.extend(innertabs::strip_flow(
             &layout::project_depts(&pv.tabs),
             d,
             |i| inner_count(page, prod, &pv.tabs, i.id),
@@ -1029,8 +1027,8 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
         cell(n.to_string(), style)
     };
     vec![
-        c.name.clone().into(),
-        cell(dash(c.state), state_style(c, p)),
+        c.project.clone().into(),
+        cell(dash(&*c.state), state_style(c, p)),
         c.profile.clone().into(),
         dash(&c.stage).into(),
         dash(c.version.as_deref().unwrap_or_default()).into(),
@@ -1138,12 +1136,7 @@ fn deliverables(
                 }
                 out.append(&mut t);
                 let (before, after) = (top, shown.len() - top - seen.len());
-                if before + after > 0 {
-                    out.push(Line::styled(
-                        format!("  {before} above, {after} below"),
-                        p.dim(),
-                    ));
-                }
+                out.extend(rows_beyond(before, after, p));
             }
             out.push(clip_line(
                 Line::styled(format!("{}; {}", d.coverage_says, d.legend), p.dim()),
@@ -1168,10 +1161,10 @@ fn drow(r: &Deliverable, p: Palette) -> Vec<Cell> {
         r.project.clone().into(),
         r.title.text().into(),
         dash(&r.system).into(),
-        dash(&r.step).into(),
-        r.brief_says.clone().into(),
-        dash(&r.plan_says).into(),
-        r.done_says.clone().into(),
+        dash(&r.chain_step).into(),
+        r.brief_says.text().into(),
+        dash(r.plan_says.text()).into(),
+        r.done_says.text().into(),
         r.prs.to_string().into(),
         dash(&r.eta_day).into(),
         cell(dash(&r.track), warn_if(r.track == "behind", p)),
@@ -1235,7 +1228,7 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
         .view
         .states(&pr.cards)
         .iter()
-        .find(|c| c.name == "in flight")
+        .find(|c| c.state == "in flight")
         .map_or(0, |c| c.n);
     let mut out = vec![clip_line(
         Line::from(vec![
@@ -1250,7 +1243,7 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
         w,
     )];
     for e in &pr.errors {
-        out.extend(wrapped("", e, p.warn(), p, w));
+        out.extend(wrapped("", e.full(), p.warn(), p, w));
     }
     out.push(clip_line(Line::from(pv.table.status(&pr.cards, p)), w));
     out.push(Line::raw(""));
@@ -1296,7 +1289,7 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
             w,
         ));
         for u in &pr.unlinked {
-            out.extend(wrapped("  ", u, p.dim(), p, w));
+            out.extend(wrapped("  ", u.full(), p.dim(), p, w));
         }
     }
     (out, at)

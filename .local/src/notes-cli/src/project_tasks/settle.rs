@@ -197,12 +197,8 @@ pub(super) fn settle_children(
             let mut ids: HashSet<String> = ix.descendants(&id).into_iter().collect();
             ids.insert(id.clone());
             for row in live_rows(p, name)?.iter().filter(|l| child_of(l, &ids)) {
-                if is_running(row) {
-                    bail!(
-                        "{} under {id} is running as a queue item, so its session closes it; \
-                         pass --children <id> to move the open children instead",
-                        md::row_id(row).unwrap_or_else(|| md::task_text(row))
-                    );
+                if let Some(why) = started_refusal(row, &id) {
+                    bail!("{why}");
                 }
                 check(row)?;
                 refuse_row_edit(row, &written(row, close(row)))?;
@@ -213,28 +209,58 @@ pub(super) fn settle_children(
     Ok(())
 }
 
+/// Why `--children drop` under `parent` leaves `row` open: a started row (`[/]`) is closed by
+/// whoever started it, its queue item (queued, or running with `run:`) or a person's `start`.
+fn started_refusal(row: &str, parent: &str) -> Option<String> {
+    let who = if is_running(row) {
+        "is running as a queue item, so its session closes it"
+    } else {
+        "is started (its queue item is queued, or a person started it), so its starter closes it"
+    };
+    md::is_in_progress(row).then(|| {
+        format!(
+            "{} under {parent} {who}; pass --children <id> to move the open children instead",
+            md::row_id(row).unwrap_or_else(|| md::task_text(row))
+        )
+    })
+}
+
 /// Close each open parent, from `parent` up, whose last open child just closed: a parent whose
 /// children carry its work is done when they are, so it is never the reason a finished or
 /// unneeded row stays open. Done (`children: <ids>`) when any child was done, dropped when every
 /// one was. An epic never closes this way ([`crate::epics::Index::spent`]), nor does a row a
-/// queue item is running (its session closes it).
+/// live queue item holds, queued or running (its session closes it), nor `dup` when the climb
+/// reaches it, the row a drop folded its work into. Why: `drop ar-9487 --dup ar-9066` closed its parent ar-9066 while an
+/// item was queued on it (ar-9515).
 pub(super) fn close_spent_parents(
     p: &Profile,
     log: &Logger,
     name: &str,
     mut parent: Option<String>,
     day: chrono::NaiveDate,
+    dup: Option<&str>,
 ) -> Result<()> {
     let dir = projects::project_dir(p, name)?;
     let mut seen = HashSet::new();
     while let Some(id) = parent.take() {
-        if !seen.insert(id.clone()) {
+        if !seen.insert(id.clone()) || dup == Some(id.as_str()) {
             break;
         }
         let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
         let Some(spent) = ix.spent(&id) else {
             break;
         };
+        // Fails closed: a parent left open costs a hand close, one closed under an item loses its work.
+        match held(&id, &queue_bin()) {
+            Ok(false) => {}
+            Ok(true) => break,
+            Err(e) => {
+                eprintln!(
+                    "{id} stays open: could not ask the queue whether a live item works it: {e}"
+                );
+                break;
+            }
+        }
         let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str()) && !is_running(l);
         let rows = if spent.done == 0 {
             let stamp = "dropped: every child was dropped or moved";
@@ -262,8 +288,9 @@ pub(super) fn close_spent_parents(
     Ok(())
 }
 
-/// The live sheets a project's tree is read from ([`crate::epics::Index::of`]): its two lanes,
-/// then those of the projects it versions, each as (sheet, project, lane).
+/// The live sheets a project's tree is read from ([`crate::epics::Index::of`]): its two lanes (one
+/// on one sheet, [`Lane::sheets`]), then those of the projects it versions, each as (sheet,
+/// project, lane).
 pub(super) fn live_sheets(p: &Profile, name: &str) -> Result<Vec<(PathBuf, String, Lane)>> {
     let dir = projects::project_dir(p, name)?;
     let mut dirs = vec![(dir.clone(), name.to_string())];
@@ -275,7 +302,7 @@ pub(super) fn live_sheets(p: &Profile, name: &str) -> Result<Vec<(PathBuf, Strin
     }));
     let mut out = Vec::new();
     for (d, n) in dirs {
-        for lane in [Lane::Human, Lane::Agent] {
+        for &lane in Lane::sheets(&d) {
             if let Some(sheet) = task_sheet(&lane.dir(&d)) {
                 out.push((sheet, n.clone(), lane));
             }
@@ -395,13 +422,17 @@ pub(super) fn fit_title(text: &str) -> (String, Option<String>) {
 
 /// `notes ptask <name> edit <query> --brief <text>` - replace the first matching open row's
 /// brief ([`md::replace_brief`]): its detail lines become `brief`, its child rows stay. The row
-/// owns its task's brief, so a correction lands here and a queue item re-snapshots it.
+/// owns its task's brief, so a correction lands here and a queue item re-snapshots it. A brief
+/// that leaves an open agent row with no brief is refused and nothing is written
+/// ([`left_unbriefed`]), as `split` refuses a row that is not ready, unless `allow_unbriefed`
+/// (`--allow-unbriefed`): a writer copying text another record owns.
 pub fn rebrief(
     p: &Profile,
     log: &Logger,
     name: &str,
     pick: &Pick,
     brief: &str,
+    allow_unbriefed: bool,
     lane: Lane,
 ) -> Result<i32> {
     let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
@@ -412,6 +443,11 @@ pub fn rebrief(
         eprintln!("no open task matches '{pick}' in {name}");
         return Ok(1);
     };
+    if let Some((row, why)) =
+        left_unbriefed(&new, lane, |l| pick.hits(l)).filter(|_| !allow_unbriefed)
+    {
+        bail!("the new brief leaves {row} unbriefed: {why}, so nothing was written");
+    }
     write_sheet(&sheet, &new)?;
     log.info(
         "ptask",
@@ -624,6 +660,14 @@ pub(super) fn write_details(
         eprintln!("no open task matches '{pick}' in {name}");
         return Ok(Some(1));
     };
+    // Every detail already under the row: nothing to write or record.
+    if new == content {
+        if only_details {
+            println!("already detailed '{pick}'");
+            return Ok(Some(0));
+        }
+        return Ok(None);
+    }
     write_sheet(&sheet, &new)?;
     log.info(
         "ptask",

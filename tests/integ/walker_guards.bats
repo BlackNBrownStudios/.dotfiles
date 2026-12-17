@@ -72,6 +72,14 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   denied_by python-write-guard
 }
 
+@test "a guard run alone, as a hook of its own, loads forge-guard and still denies" {
+  for g in checkout-guard release-guard; do
+    case $g in checkout-guard) c='git checkout -b feat/x' d=$T/dots ;; *) c='git tag v0.5.5' d=$T/game ;; esac
+    run bash -c 'jq -nc --arg c "$1" --arg d "$2" --arg s "$3" '"'"'{tool_name:"Bash", session_id:$s, cwd:$d, tool_input:{command:$c}}'"'"' | python3 "$4"' _ "$c" "$d" "$ME" "$HOOKS/$g.py"
+    denied_by "$g"
+  done
+}
+
 @test "a command two guards refuse names both in the one deny; a plain command passes with no output" {
   run at "$T/game" 'git tag v0.5.5 && gh auth logout'
   denied_by release-guard

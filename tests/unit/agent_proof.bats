@@ -108,6 +108,21 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   done
 }
 
+# agentctl-steps passes its longest bad step's count; anything that is not a count adds one as before.
+@test "PROOF_BAD_STREAK sets a bad pass's count, and a value that is no count falls back to adding one" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  local d="$AGENTCTL_STATE_DIR/demo-runner"
+  _pass demo-runner; PROOF_BAD_STREAK=3 proof_outcome demo-runner FAILED "step down"
+  assert_equal "$(cat "$d/bad_streak")" 3
+  _pass demo-runner; PROOF_BAD_STREAK=0 proof_outcome demo-runner FAILED "step down"
+  assert_equal "$(cat "$d/bad_streak")" 4
+  _pass demo-runner; PROOF_BAD_STREAK=x proof_outcome demo-runner FAILED "step down"
+  assert_equal "$(cat "$d/bad_streak")" 5
+  # Negative control: a good pass ends the count whatever the override says.
+  _pass demo-runner; PROOF_BAD_STREAK=3 proof_outcome demo-runner WORKED ok
+  assert [ ! -e "$d/bad_streak" ]
+}
+
 # A BLOCKED pass did no work, so FAILED, BLOCKED, FAILED is a fault that stood through the hold.
 @test "a BLOCKED pass leaves the bad streak as it is" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
@@ -152,13 +167,13 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   assert_equal "$(cat "$d/bad_streak")" 1
 }
 
-# 2026-11-26/27 (ar-4387): run-floor starts kept the hold, so a 9h Stopped line stood over 43 starts.
+# 2026-11-26/27 (ar-4387): floor starts kept the hold, so a 9h Stopped line stood over 43 starts.
 @test "a WORKED pass ends the hold even past a closed gate, and the next BLOCKED pass starts a new one" {
   export AGENTCTL_STATE_DIR="$SANDBOX/state"
   local d="$AGENTCTL_STATE_DIR/demo-runner"
   proof_outcome demo-runner BLOCKED "no account has room"
   echo 1000 > "$d/held_since"
-  PROOF_HELD_KEEP=1 proof_report demo-runner WORKED "started on the run floor"
+  PROOF_HELD_KEEP=1 proof_report demo-runner WORKED "started on the red floor"
   assert [ ! -e "$d/held_since" ]
   assert [ ! -e "$d/held_why" ]
   proof_outcome demo-runner BLOCKED "no account has room"

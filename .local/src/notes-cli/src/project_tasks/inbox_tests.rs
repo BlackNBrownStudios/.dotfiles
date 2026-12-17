@@ -1,6 +1,8 @@
+mod causes;
 mod edits;
 mod file_steps;
 mod overlaps;
+mod owners;
 mod triage_off;
 mod twins_children;
 mod unfile;
@@ -14,7 +16,7 @@ fn near_twin<'a>(content: &'a str, text: &str) -> Option<&'a str> {
 }
 
 pub(crate) struct Vault {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     pub(crate) p: Profile,
     pub(crate) log: Logger,
 }
@@ -26,10 +28,10 @@ impl Drop for Vault {
 }
 
 impl Vault {
-    fn sheet(&self) -> PathBuf {
+    pub(crate) fn sheet(&self) -> PathBuf {
         self.root.join("projects/scratch/README.md")
     }
-    fn read(&self) -> String {
+    pub(crate) fn read(&self) -> String {
         fs::read_to_string(self.sheet()).unwrap()
     }
 }

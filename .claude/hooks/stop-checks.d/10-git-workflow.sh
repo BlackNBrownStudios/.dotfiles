@@ -17,18 +17,22 @@ BRANCH=$(git branch --show-current 2>/dev/null)
 MAIN_BRANCH="$(merge_proof_branch .)" || MAIN_BRANCH=main
 [ "$BRANCH" = "$MAIN_BRANCH" ] && exit 0
 
+# hook.git-workflow.MODE report: the unpushed commits are still reported (pre-stop-checks logs the block and lets
+# the Stop through), but nothing is pushed and no branch is recorded on the item.
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/settings.sh" 2>/dev/null || hook_mode() { echo deny; }
+MODE=$(hook_mode git-workflow)
+
 FAILED=0
 WARN=0
 
 # A turn that ends while this session's own background run (its gate, a test run) is still
 # going is not the end of the work: the run's notice wakes the session and that Stop checks
-# again. Claude Code points a background run's stdout at
-# <tmp>/claude-<uid>/<cwd>/<session>/tasks/<id>.output, so a live run is a process holding
-# that file open. 2026-10-29..11-05: 205 of the 207 unpushed-commit blocks came mid-run.
-inflight() {
-  [ -n "${STOP_SESSION_ID:-}" ] || return 1
-  [ -n "$(find /proc/[0-9]*/fd -lname "*/${STOP_SESSION_ID}/tasks/*.output" -print -quit 2>/dev/null)" ]
-}
+# again (hook_inflight). 2026-10-29..11-05: 205 of the 207 unpushed-commit blocks came mid-run.
+# shellcheck source=../../../.local/lib/stop-hook-context.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
+  { echo "10-git-workflow: cannot source stop-hook-context.sh, so the git check did not run" >&2; exit 0; }
+inflight() { hook_inflight "${STOP_SESSION_ID:-}"; }
 
 unpushed() {
   if inflight; then
@@ -94,7 +98,7 @@ else
   what="Branch '$BRANCH' has $AHEAD unpushed commit(s)"
 fi
 if [ "${AHEAD:-0}" -gt 0 ] 2>/dev/null; then
-  if [ -z "$ITEM" ] || inflight; then
+  if [ -z "$ITEM" ] || [ "$MODE" = report ] || inflight; then
     unpushed "$what"
   elif [ -n "$UPSTREAM" ] && [ "${UPSTREAM#*/}" = "$BRANCH" ]; then
     push_item "${UPSTREAM%%/*}" "$BRANCH" "$what"

@@ -32,21 +32,22 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "queue.js", "infra.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "triage.js", "queue.js", "infra.js", "jobs.js", "ci.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const intakeTab = run("intakeTab");
 
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const table = { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "refused", n: 1 }], columns: ["when", "state", "reached", "project", "line"].map(col), facets: [] };
-const step = (o = {}) => ({ phase: "inbox", at: 1764500000, word: "captured from outbox", tone: undefined, by: "x", n: 1, last: 1764500000, ...o });
+const note = (text) => ({ role: "note", text });
+const step = (o = {}) => ({ phase: "inbox", at: 1764500000, word: note("captured from outbox"), tone: undefined, by: "x", n: 1, last: 1764500000, ...o });
 const refused = {
-  id: "fix <it>", line: "fix <it>", project: "demo", state: "refused", reached: "gate", when: 1764500600,
-  stopped: "turned away by the daily cap: demo has taken its 10 new agent rows for today",
-  steps: [step({ phase: "gate", word: "turned away by the daily cap", tone: "bad", why: "demo has taken its 10 new agent rows for today", n: 3, last: 1764500600 })],
+  id: "fix <it>", line: note("fix <it>"), project: "demo", state: "refused", reached: "gate", when: 1764500600,
+  stopped: note("turned away by the daily cap: demo has taken its 10 new agent rows for today"),
+  steps: [step({ phase: "gate", word: note("turned away by the daily cap"), tone: "bad", why: note("demo has taken its 10 new agent rows for today"), n: 3, last: 1764500600 })],
 };
 const landed = {
-  id: "de-1", line: "fix the door", project: "demo", state: "landed", reached: "pr", when: 1764501000,
-  steps: [step(), step({ phase: "row", word: "row de-1 opened", link: "#projects/all?q=id:=de-1" }), step({ phase: "pr", word: "merged o/r#9", tone: "ok", link: "#infra/runs?bq=pr:=o%2Fr%239" })],
+  id: "de-1", line: note("fix the door"), project: "demo", state: "landed", reached: "pr", when: 1764501000,
+  steps: [step(), step({ phase: "row", word: note("row de-1 opened"), link: "#projects/all?q=id:=de-1" }), step({ phase: "pr", word: note("merged o/r#9"), tone: "ok", link: "#infra/runs?bq=pr:=o%2Fr%239" })],
 };
 const data = { rows: [refused, landed], errors: [], days: 2, table };
 

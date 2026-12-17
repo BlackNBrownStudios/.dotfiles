@@ -5,12 +5,15 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::display::Shown;
+
 /// A running item's own session in fleet-sessions' state: its bucket, idle minutes and why.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Health {
     pub bucket: String,
     pub idle_min: Option<i64>,
-    pub reason: String,
+    /// Why it sits in its bucket, as fleet-sessions words it.
+    pub reason: Shown,
     /// Its tmux window, `lab/dotfiles-agent-10:1` (the record's `target`).
     pub target: String,
     /// Its PR's CI state as fleet-sessions words it (`open_pr_ci`: PASS, PENDING, FAIL, NOSTART),
@@ -24,7 +27,7 @@ impl Health {
         let idle = self
             .idle_min
             .map_or(String::new(), |m| format!(" {m}m idle"));
-        format!("{}{idle}: {}", self.bucket, self.reason)
+        format!("{}{idle}: {}", self.bucket, self.reason.full())
     }
 }
 
@@ -35,14 +38,13 @@ impl Health {
 /// one slug, one that is not STALLED wins: the item is being worked, and the row's session and CI
 /// cells show that one.
 pub fn sessions(path: &std::path::Path, now: i64) -> Option<HashMap<String, Health>> {
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    let at = doc["generated_epoch"].as_i64()?;
-    let silent = doc["silent"].as_array().is_some_and(|a| !a.is_empty());
-    if now - at > crate::home::FLEET_STATE_STALE_SECS || silent {
+    let doc = agent_core::fleet_state::FleetState::read(path)?;
+    let at = doc.generated_epoch()?;
+    if now - at > crate::home::FLEET_STATE_STALE_SECS || !doc.silent().is_empty() {
         return None;
     }
     let mut out: HashMap<String, Health> = HashMap::new();
-    for s in doc["sessions"].as_array()? {
+    for s in doc.sessions()? {
         if s["item"]["is"].as_str() != Some("own") {
             continue;
         }
@@ -51,7 +53,7 @@ pub fn sessions(path: &std::path::Path, now: i64) -> Option<HashMap<String, Heal
         let h = Health {
             bucket: s["bucket"].as_str().unwrap_or_default().to_string(),
             idle_min: s["idle_min"].as_i64(),
-            reason: s["reason"].as_str().unwrap_or_default().to_string(),
+            reason: Shown::note(s["reason"].as_str().unwrap_or_default()),
             target: s["target"].as_str().unwrap_or_default().to_string(),
             ci: s["ci"]
                 .as_str()

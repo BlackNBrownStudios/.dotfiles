@@ -1,0 +1,16 @@
+[Unit]
+Description=Answer due asks: armed waits passed, checks that pass, expiry (agent-ask assume-due)
+
+[Service]
+Type=oneshot
+# A singleton: only the machine holding the fleet lease runs it, any other skips (fleet-lease).
+ExecCondition=%h/.local/bin/fleet-lease agent-ask-due
+# fleet-state.service starts it each pass without waiting, so its ask checks (each up to
+# AGENT_ASK_CHECK_TIMEOUT, run one after another) and its one judge retry never hold the tick past
+# that unit's timeout (ar-646). A start while one runs joins it, so passes never pile up. What it
+# answers shows on the next tick, a minute later: before ar-646 it ran ahead of the same tick.
+ExecStart=%h/.local/bin/agent-ask assume-due
+# Its lines went to null under fleet-state.service; faults still reach the journal.
+StandardOutput=null
+StandardError=journal
+TimeoutStartSec=300

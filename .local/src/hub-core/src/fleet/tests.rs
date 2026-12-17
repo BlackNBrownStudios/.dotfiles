@@ -5,7 +5,7 @@ const T: i64 = 1_762_200_000; // 2025-11-03T12:00:00-08:00
 
 fn conf(name: &str, enabled: bool) -> Conf {
     Conf {
-        name: name.into(),
+        runner: name.into(),
         enabled,
         ..Default::default()
     }
@@ -40,10 +40,10 @@ fn a_judge_block_links_to_the_runner_whose_conf_names_it() {
         "/home/k",
         Path::new("/st"),
     );
-    assert_eq!(c.detail, "dispatch-verdicts");
+    assert_eq!(c.extras_block, "dispatch-verdicts");
     let w = |name: &str, detail: &str| Worker {
-        name: name.into(),
-        detail: detail.into(),
+        runner: name.into(),
+        extras_block: detail.into(),
         ..Default::default()
     };
     let ws = [w("dream", ""), w("dispatch-judge", "dispatch-verdicts")];
@@ -71,7 +71,7 @@ fn a_conf_reads_its_keys_and_defaults_the_rest() {
         c.inbox,
         PathBuf::from("/home/k/.local/state/agentctl/brief")
     );
-    assert_eq!(c.detail, "", "no DETAIL= is no extras block");
+    assert_eq!(c.extras_block, "", "no DETAIL= is no extras block");
     assert!(
         !c.instructed(),
         "no SCORE or PROMPT: judge-eval lists no such lane"
@@ -79,9 +79,12 @@ fn a_conf_reads_its_keys_and_defaults_the_rest() {
     let lane = |text: &str| parse_conf("j", text, "/home/k", Path::new("/st"));
     assert!(lane("SCORE=ask-answers\n").instructed());
     let p = lane("PROMPT=\"$HOME/p.md\"\n");
-    assert_eq!(p.prompt, "/home/k/p.md");
+    assert_eq!(p.prompt_path, "/home/k/p.md");
     let ws = workers(vec![p, c], &[], &HashMap::new(), &HashMap::new(), 0);
-    let got: Vec<(&str, bool)> = ws.iter().map(|w| (w.name.as_str(), w.instructed)).collect();
+    let got: Vec<(&str, bool)> = ws
+        .iter()
+        .map(|w| (w.runner.as_str(), w.instructed))
+        .collect();
     assert_eq!(
         got,
         [("brief", false), ("j", true)],
@@ -101,7 +104,7 @@ fn an_activity_line_parses() {
     let o =
         parse_activity("[2026-11-03T19:48:08-08:00] outcome=NOOP interactive shepherd live (3m)")
             .unwrap();
-    assert_eq!(o.word, "NOOP");
+    assert_eq!(o.verdict, "NOOP");
     assert_eq!(o.ok, Some(true));
     assert_eq!(o.text, "interactive shepherd live (3m)");
     assert_eq!(o.at, ts("2026-11-03T19:48:08-08:00"));
@@ -153,7 +156,7 @@ fn the_ledger_aggregates_per_runner() {
         &timers,
         T,
     );
-    let names: Vec<_> = w.iter().map(|w| w.name.as_str()).collect();
+    let names: Vec<_> = w.iter().map(|w| w.runner.as_str()).collect();
     assert_eq!(
         names,
         ["dream", "sentinel", "idle", "off"],
@@ -168,7 +171,7 @@ fn the_ledger_aggregates_per_runner() {
     );
     let last = dream.last.as_ref().unwrap();
     assert_eq!(
-        (last.word.as_str(), last.ok, last.at),
+        (last.verdict.as_str(), last.ok, last.at),
         ("exit-code exit=1", Some(false), Some(T - 600))
     );
     assert_eq!(dream.next, Some(T + 900));
@@ -177,12 +180,12 @@ fn the_ledger_aggregates_per_runner() {
     let s = &w[1];
     assert_eq!((s.runs_24h, s.failed_24h), (1, 1), "STALLED is a failure");
     assert_eq!(s.running_since, Some(T - 5));
-    assert_eq!(s.last.as_ref().unwrap().word, "STALLED");
+    assert_eq!(s.last.as_ref().unwrap().verdict, "STALLED");
 
     let idle = &w[2];
     assert_eq!(idle.runs_24h, 0);
     assert_eq!(
-        idle.last.as_ref().unwrap().word,
+        idle.last.as_ref().unwrap().verdict,
         "NOOP",
         "no run in the week: its activity line"
     );
@@ -251,13 +254,21 @@ fn verdicts_count_by_window() {
 }
 
 #[test]
-fn log_lines_count_by_verb_since_a_minute() {
-    let text = "# fleet-dispatch\n- 2026-11-02 10:39 started a\n- 2026-11-03 09:00 started b\n- 2026-11-03 09:00 reaped c: gone\n- 2026-11-03 16:09 filled 3 rows\nfree text\n";
+fn dispatch_events_count_by_verb_since_a_time() {
+    let text = r#"{"ts":"2026-11-02T10:39:00-08:00","action":"started","from":"a","stage":"dispatch"}
+{"ts":"2026-11-03T09:00:00-08:00","action":"started","from":"b","stage":"dispatch"}
+{"ts":"2026-11-03T09:00:00-08:00","action":"reaped","from":"c","stage":"dispatch"}
+{"ts":"2026-11-03T09:01:00-08:00","action":"skipped","from":"c","stage":"dispatch"}
+{"ts":"2026-11-03T16:09:00-08:00","action":"promoted","from":"d","stage":"promote"}
+{"ts":"2026-11-03T16:10:00-08:00","action":"settled","from":"d","stage":"land"}
+{"ts":"2026-11-03T16:11:00-08:00","action":"item-moved","from":"d","stage":"queue"}
+free text"#;
     assert_eq!(
-        log_counts(text, "2026-11-03 09:00"),
+        dispatch_counts(text, ts("2026-11-03T09:00:00-08:00").unwrap()),
         BTreeMap::from([
             ("filled".into(), 1),
             ("reaped".into(), 1),
+            ("settled".into(), 1),
             ("started".into(), 1)
         ])
     );
@@ -283,11 +294,11 @@ fn the_answer_judge_tiles_are_judge_evals_numbers() {
         (2, 1, 4, 1, 2)
     );
     assert_eq!((j.precision, j.kappa), (Some(66.7), Some(0.12)));
-    assert_eq!(j.prompt, "60c840b");
+    assert_eq!(j.prompt_sha, "60c840b");
     assert_eq!(j.week.live_pct, Some(25.0));
     let v = &j.verdicts[0];
     assert_eq!(
-        (v.kind.as_str(), v.you.as_str(), v.at),
+        (v.kind.as_str(), v.you.full(), v.at),
         ("ship_deploy", "no", Some(1_700_000_000))
     );
     // Each cell is judge-eval's, untouched: nothing here recounts it.
@@ -331,9 +342,9 @@ fn the_answer_judge_tiles_are_judge_evals_numbers() {
 #[test]
 fn the_verdict_tiles_count_every_verdict_past_the_page() {
     let v = |said: &str, score: &str, question: &str| AskVerdict {
-        said: said.into(),
+        state: said.into(),
         score: score.into(),
-        question: question.into(),
+        question: Shown::note(question),
         ..Default::default()
     };
     let mut j = Judge {
@@ -350,7 +361,7 @@ fn the_verdict_tiles_count_every_verdict_past_the_page() {
     let t = cut.table.as_ref().unwrap();
     assert_eq!((t.total, t.shown), (60, 55));
     assert_eq!(t.pager.map(|p| (p.page, p.pages)), Some((6, 6)));
-    let n = |name: &str| t.states.iter().find(|c| c.name == name).unwrap();
+    let n = |name: &str| t.states.iter().find(|c| c.state == name).unwrap();
     assert_eq!(
         [
             ASK_FILTERS[0],
@@ -424,7 +435,7 @@ fn each_lanes_score_cell_and_title_are_judge_evals_score_7d_as_written() {
     let (_, _, scores) = judges(json).unwrap();
     let cell = |a: &str| {
         let s = &scores[a];
-        (s.text.as_str(), s.title.text())
+        (s.text.full(), s.title.text())
     };
     assert_eq!(
         cell("inbox-triage"),
@@ -464,11 +475,11 @@ fn each_judge_gets_its_per_rule_table_from_the_one_judge_eval_read() {
           {"agent":"dispatch-judge","prompt_sha":"bbbbbbbbb","total":{"verdicts":16,"errors":2,"tp":0,"fp":0,"fn":0,"tn":0}}]}"#;
     let (_, evals, _) = judges(json).unwrap();
     let a = &evals["ask-judge"];
-    assert_eq!(a.live, vec!["ship_deploy".to_string()]);
+    assert_eq!(a.live_rules, vec!["ship_deploy".to_string()]);
     assert_eq!(a.total.verdicts, 40);
     assert_eq!(
         (
-            a.rules[0].rule.as_str(),
+            a.rules[0].judge_rule.as_str(),
             a.rules[0].scored,
             a.rules[0].precision,
             a.rules[0].live
@@ -499,8 +510,8 @@ fn a_conf_names_its_registry_and_its_role_names_what_it_takes_away() {
             c.kind.as_str(),
             c.role.as_str(),
             c.model.as_str(),
-            c.prompt.as_str(),
-            c.effect.as_str()
+            c.prompt_path.as_str(),
+            c.effect_mode.as_str()
         ),
         (
             "call",
@@ -619,7 +630,7 @@ fn exceptions_come_first_failed_then_past_their_usual_length() {
         &runs,
         at,
     );
-    let order: Vec<&str> = ws.iter().map(|w| w.name.as_str()).collect();
+    let order: Vec<&str> = ws.iter().map(|w| w.runner.as_str()).collect();
     assert_eq!(order, ["bad", "late", "on-time", "z-quiet", "a-quiet"]);
     assert!(ws[1].overdue, "500s against a usual 100s");
     assert!(!ws[2].overdue, "90s against a usual 100s is on time");
@@ -686,7 +697,7 @@ fn a_conf_reads_its_caller() {
         &HashMap::new(),
         T,
     );
-    let by = |n: &str| w.iter().find(|w| w.name == n).unwrap().called_by.clone();
+    let by = |n: &str| w.iter().find(|w| w.runner == n).unwrap().called_by.clone();
     assert_eq!(by("ask-sweep").as_deref(), Some("dream"));
     assert_eq!(by("dream"), None, "a runner has no caller");
 }

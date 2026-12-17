@@ -8,6 +8,8 @@ import os
 import re
 import subprocess
 import sys
+import zlib
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 
 from .base import GhError, iso, job_record, older, parse_iso, read_sync, when
@@ -20,7 +22,9 @@ from .config import (
     GAP_MIN_SLICE,
     GH_BUDGET,
     GH_CALL_TIMEOUT_S,
+    JOBS_KEEP,
     JOBS_LEDGER,
+    JOBS_PAGE,
     KEEP,
     KUBECTL,
     LEDGER,
@@ -32,6 +36,56 @@ from .config import (
 from .forge import gh
 from .forgejo import FjGone, fj_public, fj_web
 from .workflows import read_map
+
+# A job archive reader's raw-line pick (pr_checks, work): every run id a line names, nested ones too, so the pick is a superset.
+RUN_ID_RE = re.compile(r'"run_id":\s*"?(\d+)')
+
+
+def run_id_pick(ids):
+    """-> read_ledger's pick for the job archive lines of the runs in <ids> (str run ids)."""
+    return lambda line: any(i in ids for i in RUN_ID_RE.findall(line))
+
+
+class Packed(Sequence):
+    """A job record's `jobs` list held zlib-packed: the sync pass keeps the whole 90-day archive in
+    memory, and parsed it held 2.2 GB at 74k records (Python objects, not the 690 MB file) and was the
+    process the kernel killed when the user slice ran out (ar-9664); packed it is under 200 MB. A read
+    unpacks a fresh copy, so a caller that edits jobs stores them back; it compares equal to the list
+    it holds, and write_ledger writes that list."""
+
+    __slots__ = ("_z", "_n")
+
+    def __init__(self, items):
+        self._z, self._n = zlib.compress(json.dumps(items, separators=(",", ":")).encode(), 1), len(items)
+
+    def __len__(self):
+        return self._n
+
+    def __iter__(self):
+        return iter(json.loads(zlib.decompress(self._z)))
+
+    def __getitem__(self, i):
+        return list(self)[i]
+
+    def __eq__(self, other):
+        if not isinstance(other, (list, Packed)):
+            return NotImplemented
+        return len(other) == self._n and list(self) == list(other)
+
+    __hash__ = None
+
+
+def pack(rec):
+    """-> the job record `rec` with its jobs Packed, in place."""
+    if rec.get("jobs"):
+        rec["jobs"] = Packed(rec["jobs"])
+    return rec
+
+
+def _unpacked(o):
+    if isinstance(o, Packed):
+        return list(o)
+    raise TypeError(f"{type(o).__name__} is not JSON serializable")
 
 
 def run_key(r):
@@ -51,7 +105,7 @@ def repo_run_costs(classes, last, rows, forge, repo, jlast):
     return classes.price_runs(mine.values(), jlast, job_key)
 
 
-def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None):
+def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None, prep=None):
     """-> ({key: last row}, rows read, whether the file ends mid-line); None for no ledger. With
     <repo> (owner/name) only lines naming it are parsed: a reader of one repo skips the rest. With
     <pick> (raw line -> bool, a superset of the rows wanted) a line it refuses is not parsed either:
@@ -60,7 +114,9 @@ def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None):
     The run ledger by default; the job archive with path=JOBS_LEDGER, key=job_key. With a list in
     <stale> (the PR store), a key keeps its newest row by updated_at (`older`) and the key of each
     older row that follows it is added to the list: store-sync merges *.jsonl as a union, which puts a
-    peer's older OPEN rows after the MERGED row (dotfiles#3104, #3271, #3377, #3387; ar-5949)."""
+    peer's older OPEN rows after the MERGED row (dotfiles#3104, #3271, #3377, #3387; ar-5949).
+    With <prep> (row -> row) each row kept goes through it as it is read: the sync pass reclassifies
+    and packs the job archive one row at a time, never holding it parsed whole (ar-9664)."""
     try:
         f = open(path or LEDGER)
     except OSError:
@@ -79,10 +135,27 @@ def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None):
                 if stale is not None and k in last and older(r, last[k]):
                     stale.append(k)
                     continue
-                last[k] = r
             except (ValueError, KeyError, TypeError):
                 continue  # a torn last line, or not a row
+            last[k] = prep(r) if prep else r  # outside the try: a fault in prep stops the pass, it never drops a row
     return last, n, bool(line) and not line.endswith("\n")
+
+
+def read_archive(classes, last):
+    """The job archive for the sync pass, each row reclassified against the run ledger `last` and
+    packed as it is read, so the archive is never held parsed whole (ar-9664) -> (rows by job key or
+    None, rows read, whether the file ends mid-line, whether any row of either ledger changed under
+    the rules `classes`: both files are then rewritten whole once)."""
+    redo, by = classes.reclass_runs(last, job_key)
+    dirty = {}  # job key -> whether its row changed; a later line of a key replaces an earlier one, as in the archive
+
+    def prep(j):
+        dirty[job_key(j)] = classes.reclass_job(j, by, job_key)
+        return pack(j)
+
+    jlast, jn, jtorn = read_ledger(path=JOBS_LEDGER, key=job_key, prep=prep)
+    redo = classes.restamp_runs(last, jlast or {}, job_key) | redo | any(dirty.values())
+    return jlast, jn, jtorn, redo
 
 
 def write_ledger(last, n, torn, rows, t, path=None, key=run_key, keep=KEEP, rewrite=False):
@@ -98,7 +171,7 @@ def write_ledger(last, n, torn, rows, t, path=None, key=run_key, keep=KEEP, rewr
             changed.append(r)
     live = dict(last) if keep is None else {k: r for k, r in last.items() if (when(r.get("created_at")) or t) >= t - keep}
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    line = lambda r: json.dumps(r, separators=(",", ":")) + "\n"
+    line = lambda r: json.dumps(r, separators=(",", ":"), default=_unpacked) + "\n"
     if rewrite or len(live) < len(last) or n + len(changed) - len(live) > len(live):
         tmp = f"{path}.{os.getpid()}"
         with open(tmp, "w") as f:
@@ -111,6 +184,47 @@ def write_ledger(last, n, torn, rows, t, path=None, key=run_key, keep=KEEP, rewr
         with open(path, "a") as f:
             f.write(("\n" if torn else "") + "".join(line(r) for r in changed))
     return n + len(changed)
+
+
+def refile_moved(current, last, jlast):
+    """Refile the GitHub rows of a moved repo under its current slug, in the run ledger `last` and the
+    job archive `jlast`, in place -> {old slug: new slug}. A row keeps the slug its repo had when it
+    was written, so after a move every reader by slug missed the repo's earlier runs and jobs. A slug
+    outside `current` (the GitHub repos the pass reads), in any case, has moved to the one current slug
+    the ledger lists any of its run ids under: GitHub run ids are unique across repos, and a pass lists
+    a moved repo's runs under its new slug, so the move is seen on the pass after the first one that
+    wrote a row under it. A row the current slug already holds is kept over its old twin, unless only
+    the old one is a complete job record. Only these two files are refiled: other state keyed by slug
+    (sync.json, the PR store) is per-repo state a pass rebuilds or prunes."""
+    now = {r.lower() for r in current}
+    owner = {r["id"]: r["repo"] for r in last.values() if r["forge"] == "github" and r["repo"].lower() in now}
+    to = {}
+    for r in [*last.values(), *jlast.values()]:
+        rid = r.get("id", r.get("run_id"))
+        if r["forge"] == "github" and r["repo"].lower() not in now and rid in owner:
+            to.setdefault(r["repo"].lower(), set()).add(owner[rid])
+    moved = {old: new.pop() for old, new in to.items() if len(new) == 1}  # two would be no rename: leave it
+    done = {}
+    for rows, key in ((last, run_key), (jlast, job_key)):
+        for k, r in [(k, r) for k, r in rows.items() if r["forge"] == "github" and r["repo"].lower() in moved]:
+            del rows[k]
+            nr = {**r, "repo": moved[r["repo"].lower()]}
+            had = rows.get(key(nr))
+            if had is None or nr.get("complete") and not had.get("complete"):
+                rows[key(nr)] = nr
+            done[r["repo"]] = nr["repo"]
+    return done
+
+
+def refile_written(current, last, n, torn, jlast, jn, jtorn, t):
+    """refile_moved, then, once per move, both files rewritten whole, the archive first (a crash re-reads
+    the ledger) -> (n, torn, jn, jtorn), write_ledger's counts and torn flags for each."""
+    moved = refile_moved(current, last, jlast)
+    if moved:
+        jn, jtorn = write_ledger(jlast, jn, jtorn, [], t, JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=True), False
+        n, torn = write_ledger(last, n, torn, [], t, rewrite=True), False
+        print("schedules-sync: refiled " + ", ".join(f"{o} under {m}" for o, m in sorted(moved.items())), file=sys.stderr)
+    return n, torn, jn, jtorn
 
 
 def feed_get(cursor):
@@ -269,7 +383,7 @@ def gone_attempt(r):
 def fetch_jobs(repo, run, budget):
     """Every job of one GitHub run's attempt, paged -> (jobs, complete), or None when the first
     page fails or the budget ([calls spent, limit]) is spent."""
-    base = f"repos/{repo}/actions/runs/{run['id']}/attempts/{run['attempt']}/jobs?per_page=100"
+    base = f"repos/{repo}/actions/runs/{run['id']}/attempts/{run['attempt']}/jobs?per_page={JOBS_PAGE}"
     jobs, page = [], 1
     while True:
         if budget[0] >= budget[1]:
@@ -373,8 +487,23 @@ def jobs(argv):
         return 1, f"no job archive at {JOBS_LEDGER}"
     rows = [r for r in last.values() if r["repo"].lower() == name and (run is None or r["run_id"] == run)
             and not (since and (when(r.get("created_at")) or since) < since)]
+    if run is not None and not rows:
+        rows = [r for r in moved_run_rows(name, run) if not (since and (when(r.get("created_at")) or since) < since)]
     rows.sort(key=lambda r: (r.get("created_at") or "", r["run_id"], r["attempt"]))
     return 0, json.dumps(rows, separators=(",", ":"))
+
+
+def moved_run_rows(name, run):
+    """The archive's records of GitHub run `run`, filed under the slug its repo had before a move, shown
+    under `name` -> list. Only when the run ledger lists the run under `name`: run ids are unique across
+    GitHub repos, and a pass lists a moved repo's runs under its new slug, so it is the same repo (the
+    premise of refile_moved, which files these rows under `name` for good on the pass after)."""
+    own, _, _ = read_ledger(path=LEDGER, pick=lambda ln: f'"id":{run}' in ln)  # a superset of the lines: filtered below
+    slug = next((r["repo"] for r in (own or {}).values() if r["forge"] == "github" and r["id"] == run and r["repo"].lower() == name), None)
+    if slug is None:
+        return []
+    old, _, _ = read_ledger(path=JOBS_LEDGER, key=job_key, pick=lambda ln: f'"run_id":{run}' in ln)
+    return [{**r, "repo": slug} for r in (old or {}).values() if r["forge"] == "github" and r["run_id"] == run]
 
 
 def fj_log_text(steps, got):

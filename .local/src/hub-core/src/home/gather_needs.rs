@@ -12,6 +12,7 @@ use super::{
     waits_on_parked, worked_rows, Kind, Need, NeedKind, Score, NIGHT_WINDOW_SECS,
 };
 use crate::boards;
+use crate::display::Shown;
 use crate::fleet::ts;
 use crate::infra::Infra;
 use crate::queue::{Item, State, Wait};
@@ -138,13 +139,13 @@ impl<'a> Ctx<'a> {
 pub(super) fn stopped_needs(state: &Value) -> Vec<Need> {
     let rows = state["stopped"].as_array().into_iter().flatten();
     rows.map(|st| Need {
-        item: None,
+        queue_item: None,
         kind: Kind::Stopped,
         need: NeedKind::Stopped,
         rank: 0,
         ask: None,
         project: String::new(),
-        text: short(str_of(st, "line")),
+        text: Shown::note(&short(str_of(st, "line"))),
         id: format!("stopped:{}", str_of(st, "runner")),
         target: None,
         since: st["since"].as_i64(),
@@ -214,13 +215,15 @@ pub(super) fn session_needs(ctx: &Ctx, claimed: &mut Claimed) -> Vec<Need> {
         let item = ctx.item_of(name);
         let since = ctx.now.zip(s["idle_min"].as_i64()).map(|(g, m)| g - m * 60);
         out.push(Need {
-            item: item.map(|i| i.slug.clone()),
+            queue_item: item.map(|i| i.slug.clone()),
             kind: Kind::Session,
             need: NeedKind::of_dialog(str_of(s, "dialog")),
             rank: 0,
             ask: None,
             project: item.map_or_else(|| str_of(s, "project").to_string(), |i| i.project.clone()),
-            text: short(&item.map_or_else(|| str_of(s, "reason").to_string(), |i| i.title())),
+            text: Shown::note(&short(
+                &item.map_or_else(|| str_of(s, "reason").to_string(), |i| i.title()),
+            )),
             id: target.into(),
             target: Some(target.into()),
             since,
@@ -251,13 +254,13 @@ pub(super) fn queue_needs(ctx: &Ctx, claimed: &Claimed) -> Vec<Need> {
                 .and_then(|s| target_in(&ctx.sessions, tmux_name(s)));
             let since = i.waiting.as_deref().or(i.started.as_deref()).and_then(ts);
             Need {
-                item: Some(i.slug.clone()),
+                queue_item: Some(i.slug.clone()),
                 kind: Kind::Queue,
                 need: NeedKind::Blocked,
                 rank: 0,
                 ask: None,
                 project: i.project.clone(),
-                text: short(&i.title()),
+                text: Shown::note(&short(&i.title())),
                 id: i.slug.clone(),
                 score: Some(Score::new(
                     true,
@@ -290,14 +293,14 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
         let mut score = Score::new(true, false, 0, 0, ctx.age_min(since));
         score.priority = Some(r.priority.clone());
         out.push(Need {
-            item: None,
+            queue_item: None,
             kind: Kind::Sheet,
             need: NeedKind::Todo,
             rank: 0,
             ask: None,
             project,
-            text: short(&r.text),
-            id: r.id.clone().unwrap_or_else(|| short(&r.text)),
+            text: Shown::note(&short(&r.row_text)),
+            id: r.id.clone().unwrap_or_else(|| short(&r.row_text)),
             target: None,
             since,
             recommend: None,
@@ -310,13 +313,13 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
 /// A condition row of `kind`: no project, no score, `text` kept short.
 fn condition(kind: Kind, id: String, text: String, since: Option<i64>) -> Need {
     Need {
-        item: None,
+        queue_item: None,
         kind,
         need: NeedKind::of_condition(kind),
         rank: 0,
         ask: None,
         project: String::new(),
-        text: short(&text),
+        text: Shown::note(&short(&text)),
         id,
         target: None,
         since,
@@ -354,7 +357,7 @@ pub(super) fn night_needs(ctx: &Ctx) -> Vec<Need> {
     let failed = ctx.items.iter().filter(|i| pr_item_failed(i) && recent(i));
     failed
         .map(|i| Need {
-            item: None,
+            queue_item: None,
             project: i.project.clone(),
             ..condition(
                 Kind::Night,
@@ -395,13 +398,13 @@ pub(super) fn janitor_needs(state: &Value) -> Vec<Need> {
 pub(super) fn main_needs(state: &Value) -> Vec<Need> {
     let rows = state["main"].as_array().into_iter().flatten();
     rows.map(|m| Need {
-        item: None,
+        queue_item: None,
         kind: Kind::Nightly,
         need: NeedKind::Red,
         rank: 0,
         ask: None,
         project: str_of(m, "repo").into(),
-        text: short(str_of(m, "reason")),
+        text: Shown::note(&short(str_of(m, "reason"))),
         id: str_of(m, "repo").into(),
         target: None,
         since: None,
@@ -426,13 +429,13 @@ pub(super) fn red_needs(infra: Option<&Infra>) -> Vec<Need> {
     red.dedup();
     red.into_iter()
         .map(|r| Need {
-            item: None,
+            queue_item: None,
             kind: Kind::Red,
             need: NeedKind::Red,
             rank: 0,
             ask: None,
             project: String::new(),
-            text: r.into(),
+            text: Shown::note(r),
             id: r.into(),
             target: None,
             since: None,

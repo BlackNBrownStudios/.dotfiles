@@ -142,7 +142,8 @@ pub struct Document {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Push {
-    pub register: String,
+    #[serde(rename = "register")]
+    pub register_url: String,
 }
 
 impl Document {
@@ -196,12 +197,12 @@ pub fn document(cards: &[Card], missing: &[&str], now: i64, base: Option<&str>) 
 pub fn figures(cards: &[Card]) -> BTreeMap<String, i64> {
     let mut m = BTreeMap::new();
     for c in cards.iter().filter(|c| c.error.is_none()) {
-        if let Some(n) = figure_value(&c.big) {
+        if let Some(n) = figure_value(c.big.full()) {
             m.insert(format!("{}_headline", c.tab), n);
         }
         for p in &c.parts {
-            if let Some(n) = figure_value(&p.value) {
-                m.insert(figure_name(c.tab, &p.label), n);
+            if let Some(n) = figure_value(p.value.full()) {
+                m.insert(figure_name(c.tab, p.label.full()), n);
             }
         }
     }
@@ -209,11 +210,15 @@ pub fn figures(cards: &[Card]) -> BTreeMap<String, i64> {
 }
 
 /// The whole number a card shows: a count (`12`), or dollars as the Costs card writes them
-/// (`usd_est`: `$573`, `$1,303`, `$5.23`; `~$1,303` for a projection), rounded to whole dollars. Anything else (`3/5`, `-`, a word) is no figure.
+/// (`usd_est`: `$573`, `$1,303`, `$5.23`; `~$1,303` for a projection), or signed as the Trader card writes them (`+$12.50`, `-$3.10`), rounded to whole dollars. Anything else (`3/5`, `-`, a word) is no figure.
 pub fn figure_value(v: &str) -> Option<i64> {
     if let Ok(n) = v.parse::<i64>() {
         return Some(n);
     }
+    let (neg, v) = match v.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, v.strip_prefix('+').unwrap_or(v)),
+    };
     let usd = v
         .strip_prefix('~')
         .unwrap_or(v)
@@ -222,7 +227,8 @@ pub fn figure_value(v: &str) -> Option<i64> {
     if usd.is_empty() || !usd.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return None;
     }
-    usd.parse::<f64>().ok().map(|d| d.round() as i64)
+    let d = usd.parse::<f64>().ok()?.round() as i64;
+    Some(if neg { -d } else { d })
 }
 
 /// A part's figure name: `<tab>_<label>`, the label lowercase with every other character `_`.
@@ -250,7 +256,7 @@ fn section(c: &Card, base: Option<&str>) -> Section {
         items,
     };
     let counted = (!c.counted.is_empty()).then(|| Item::Text {
-        text: cap(&c.counted, TEXT_MAX),
+        text: cap(c.counted.full(), TEXT_MAX),
     });
     // `Card::failed`'s big word: the reader answered nothing at all.
     let no_data = NO_DATA.to_uppercase();
@@ -262,7 +268,7 @@ fn section(c: &Card, base: Option<&str>) -> Section {
                 level: Level::Bad,
             },
             Item::Text {
-                text: cap(why, TEXT_MAX),
+                text: cap(why.full(), TEXT_MAX),
             },
         ];
         items.extend(counted);
@@ -278,7 +284,7 @@ fn section(c: &Card, base: Option<&str>) -> Section {
     let mut items = vec![];
     if !c.big.is_empty() {
         items.push(Item::Metric {
-            value: cap(&c.big, VALUE_MAX),
+            value: cap(c.big.full(), VALUE_MAX),
             unit: cap(&c.unit, UNIT_MAX),
             level,
         });
@@ -296,14 +302,14 @@ fn section(c: &Card, base: Option<&str>) -> Section {
         });
     }
     items.extend(c.parts.iter().map(|p| Item::Pill {
-        label: cap(&p.label, LABEL_MAX),
-        value: cap(&p.value, VALUE_MAX),
+        label: cap(p.label.full(), LABEL_MAX),
+        value: cap(p.value.full(), VALUE_MAX),
         level: p.level.into(),
         actions: p.link.as_ref().map_or(vec![], |l| open(l, base)),
     }));
     if let Some(why) = &c.error {
         items.push(Item::Row {
-            text: cap(why, ROW_MAX),
+            text: cap(why.full(), ROW_MAX),
             sub: String::new(),
             level: Level::Warn,
             actions: vec![],
@@ -312,12 +318,12 @@ fn section(c: &Card, base: Option<&str>) -> Section {
     for list in c.lists.iter().filter(|l| !l.rows.is_empty()) {
         if !list.head.is_empty() {
             items.push(Item::Text {
-                text: cap(&list.head, TEXT_MAX),
+                text: cap(list.head.full(), TEXT_MAX),
             });
         }
         items.extend(list.rows.iter().map(|f| Item::Row {
-            text: cap(&f.text, ROW_MAX),
-            sub: cap(&f.sub, ROW_MAX),
+            text: cap(f.text.full(), ROW_MAX),
+            sub: cap(f.sub.full(), ROW_MAX),
             level: f.level.into(),
             actions: f.link.as_ref().map_or(vec![], |l| open(l, base)),
         }));
@@ -359,10 +365,10 @@ mod tests {
 
     fn card() -> Card {
         let mut c = Card::reading("alerts", "Alerts");
-        c.big = "3".into();
+        c.big = Shown::note("3");
         c.unit = "firing".into();
         c.level = HubLevel::Red;
-        c.counted = "tripped watches".into();
+        c.counted = Shown::note("tripped watches");
         c.bar = vec![
             Seg {
                 level: HubLevel::Ok,
@@ -375,23 +381,23 @@ mod tests {
         ];
         c.parts = vec![
             Part {
-                label: "Offline".into(),
-                value: "2".into(),
+                label: Shown::name("Offline"),
+                value: Shown::note("2"),
                 level: HubLevel::Warn,
                 link: None,
             },
             Part {
-                label: "Question".into(),
-                value: "1".into(),
+                label: Shown::name("Question"),
+                value: Shown::note("1"),
                 level: HubLevel::Warn,
                 link: Some(Link::to(crate::links::Kind::Needs, "Question")),
             },
         ];
         c.lists = vec![Rows {
-            head: "Where to look first".into(),
+            head: Shown::name("Where to look first"),
             rows: vec![First {
-                text: "dotfiles: unit tests".into(),
-                sub: String::new(),
+                text: Shown::name("dotfiles: unit tests"),
+                sub: Shown::default(),
                 level: HubLevel::Red,
                 link: Some(Link::to(crate::links::Kind::Alert, "ci-red")),
             }],
@@ -445,13 +451,13 @@ mod tests {
     #[test]
     fn figures_are_the_whole_numbers_by_card_and_label_and_never_a_failed_cards() {
         let mut c = card();
-        c.big = "7".into();
+        c.big = Shown::note("7");
         c.parts.truncate(1);
-        c.parts[0].label = "Shipped today".into();
-        c.parts[0].value = "12".into();
+        c.parts[0].label = Shown::name("Shipped today");
+        c.parts[0].value = Shown::note("12");
         c.parts.push(Part {
-            label: "Pass".into(),
-            value: "3/5".into(),
+            label: Shown::name("Pass"),
+            value: Shown::note("3/5"),
             level: HubLevel::Ok,
             link: None,
         });
@@ -472,11 +478,13 @@ mod tests {
     #[test]
     fn the_costs_figures_survive_an_error_of_a_source_only_the_tab_draws() {
         let mut k = crate::costs::Costs::default();
-        k.burn.level = "ok";
-        k.fleet_cost.usd = "$573".into();
-        k.fleet_cost.cash = "$12".into();
-        k.fleet_cost.burn = "$561".into();
-        k.errors = vec!["fleet-bench models: invalid type: null, expected f64".into()];
+        k.burn.level = "ok".into();
+        k.fleet_cost.usd = crate::display::Shown::chip("$573");
+        k.fleet_cost.cash = crate::display::Shown::chip("$12");
+        k.fleet_cost.burn = crate::display::Shown::chip("$561");
+        k.errors = vec![Shown::note(
+            "fleet-bench models: invalid type: null, expected f64",
+        )];
         let f = figures(&[crate::cards::costs(&k)]);
         assert_eq!(
             [
@@ -487,7 +495,7 @@ mod tests {
             [Some(&573), Some(&12), Some(&561)]
         );
         // Negative control: an error of a source the card draws still drops its figures.
-        k.card_errors = vec!["Prometheus: timed out".into()];
+        k.card_errors = vec![Shown::note("Prometheus: timed out")];
         assert!(figures(&[crate::cards::costs(&k)]).is_empty());
     }
 
@@ -524,6 +532,9 @@ mod tests {
             ("$1.2k", None),
             ("about 5", None),
             ("about $1,303", None),
+            ("+$12.50", Some(13)),
+            ("-$3.10", Some(-3)),
+            ("+", None),
         ] {
             assert_eq!(figure_value(v), want, "{v}");
         }
@@ -532,9 +543,9 @@ mod tests {
     #[test]
     fn the_costs_card_publishes_the_fleet_cost_and_its_named_parts_in_whole_dollars() {
         let mut k = crate::costs::Costs::default();
-        k.fleet_cost.usd = "$1,203".into();
-        k.fleet_cost.cash = "$403".into();
-        k.fleet_cost.burn = "$800".into();
+        k.fleet_cost.usd = crate::display::Shown::chip("$1,203");
+        k.fleet_cost.cash = crate::display::Shown::chip("$403");
+        k.fleet_cost.burn = crate::display::Shown::chip("$800");
         let figs = figures(&[crate::cards::costs(&k)]);
         let got =
             ["costs_headline", "costs_api_cash", "costs_sub_burn"].map(|n| figs.get(n).copied());
@@ -548,7 +559,7 @@ mod tests {
     fn a_partial_read_keeps_its_data_at_warn_with_the_reason() {
         let mut c = card();
         c.level = HubLevel::Ok;
-        c.error = Some("pipeline: timed out".into());
+        c.error = Some(Shown::note("pipeline: timed out"));
         let d = document(&[c], &[], 0, None);
         let s = &d.sections[0];
         assert_eq!(s.level, Level::Warn);
@@ -573,8 +584,8 @@ mod tests {
     #[test]
     fn a_cost_that_could_not_be_read_is_bad_and_keeps_the_bills() {
         let mut k = crate::costs::Costs::default();
-        k.budget.spent = "$1,013".into();
-        k.fleet_cost.why = Some("fleet-cost: file missing".into());
+        k.budget.spent = crate::display::Shown::chip("$1,013");
+        k.fleet_cost.why = Some(crate::display::Shown::note("fleet-cost: file missing"));
         let s = &document(&[crate::cards::costs(&k)], &[], 0, None).sections[0];
         assert_eq!(s.level, Level::Bad);
         assert!(
@@ -606,6 +617,12 @@ mod tests {
         let (releases, schedules, projects) =
             (Default::default(), Default::default(), Default::default());
         let waits = Default::default();
+        let rail = crate::flow::tests::rail::fixture();
+        let trader = vec![crate::money::Source {
+            account: "Alpaca (paper)".into(),
+            made: Some(vec![]),
+            ..Default::default()
+        }];
         let reads = Reads {
             sessions: Some(Ok(&sessions[..])),
             waits: Some(Ok(&waits)),
@@ -621,10 +638,14 @@ mod tests {
             releases: Some(Ok(&releases)),
             schedules: Some(Ok(&schedules)),
             projects: Some(Ok(&projects)),
+            rail: Some(&rail),
+            needs: Some(0),
+            trader: Some(Ok(&trader)),
         };
         let home = crate::home::Home::default();
         let mut all = vec![cards::needs(&home), cards::main_red(&home)];
         all.extend(cards::grid(&reads));
+        let mut all = cards::with_bar(all);
         all.push(Card::reading("health", "Health"));
         assert_eq!(all.len(), cards::ORDER.len() + 1);
         let d = document(&all, &[], 0, None);
@@ -654,8 +675,8 @@ mod tests {
     #[test]
     fn strings_are_clipped_to_the_schema_caps() {
         let mut c = card();
-        c.big = "1234567890123456789".into();
-        c.lists[0].rows[0].text = "x".repeat(300);
+        c.big = Shown::note("1234567890123456789");
+        c.lists[0].rows[0].text = Shown::name(&"x".repeat(300));
         let d = document(&[c], &[], 0, None);
         let Item::Metric { value, .. } = &d.sections[0].items[0] else {
             panic!()
@@ -679,7 +700,7 @@ mod tests {
             document(&[card()], &[], 99, None).content_key()
         );
         let mut c = card();
-        c.big = "4".into();
+        c.big = Shown::note("4");
         assert_ne!(a.content_key(), document(&[c], &[], 0, None).content_key());
     }
 
@@ -700,16 +721,25 @@ mod tests {
     fn dump_for_schema_check() {
         let out = std::env::var("TILECAST_DOC_OUT").expect("TILECAST_DOC_OUT");
         let mut long = card();
-        long.big = "9".repeat(40);
-        long.lists[0].rows[0].text = "y".repeat(400);
+        long.big = Shown::note(&"9".repeat(40));
+        long.lists[0].rows[0].text = Shown::name(&"y".repeat(400));
         let mut partial = card();
-        partial.error = Some("pipeline: timed out".into());
+        partial.error = Some(Shown::note("pipeline: timed out"));
         let cards = [
             card(),
             long,
             partial,
             Card::failed("costs", "Costs", "", "ccusage: timed out"),
             Card::reading("infra", "Infra"),
+            crate::cards::flow(&crate::flow::tests::rail::fixture(), Some(3)),
+            crate::cards::trader(&[crate::money::Source {
+                account: "Alpaca (paper)".into(),
+                made: Some(vec![crate::money::Amount {
+                    currency: "USD".into(),
+                    amount: -3.1,
+                }]),
+                ..Default::default()
+            }]),
         ];
         let mut d = document(
             &cards,
@@ -718,7 +748,7 @@ mod tests {
             Some("https://agents.example.com"),
         );
         d.push = Some(Push {
-            register: "https://agents.example.com/widget/push-register".into(),
+            register_url: "https://agents.example.com/widget/push-register".into(),
         });
         std::fs::write(out, serde_json::to_string_pretty(&d).unwrap()).unwrap();
     }

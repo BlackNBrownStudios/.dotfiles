@@ -7,7 +7,7 @@
 # hover's head and RUNS WAITING table: a run with any job started is in_progress, so a run count misses
 # most of the queue), nothing else, plain like the queue chip; when the queue drains is the hover's, since the bar has no room. A runner or
 # machine down is the health chip's (cc:domain_status{domain="ci"} goes down on a runners-online watch),
-# so this bar neither counts runners nor turns red; its class is ok unless the read itself fails.
+# so this bar neither counts runners nor turns red; its class is ok unless a read fails (critical for hub, warning for GitHub).
 # A job no online runner can take (hub ci's red lines) is the hover's first line under the parts.
 # Hover: the title with each CI node's cells (BAR of them, the fuller of its booked CPU and memory
 # shares, a part cell as an eighth block on the dim colour, the rest dim), then the board's head
@@ -27,7 +27,8 @@
 # (the load chip's own line). Then the job pods no node has room for, the runners that are down, the
 # jobs running long, WAITING (the first waiting jobs, where each fits and about when it starts) and
 # where every runner is listed.
-# A failed read shows `CI: prom down`, never the last numbers.
+# A failed read shows `CI: prom down`, never the last numbers; a failed GitHub read (the glance's
+# unread: rate limit spent, GitHub down, a stale exporter) shows its words in amber, never r:0 q:0.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -49,8 +50,11 @@ raw="$(timeout "$HUB_TIMEOUT" "$HUB" ci --json 2>"$err")" || {
 }
 jq -e '.glance' <<< "$raw" >/dev/null 2>&1 || prom_down "hub ci: no glance in its output"
 
+# bounded: a numeric setting
 jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM" --arg lc "$(label_colour)" --argjson hot "$HOT_RATIO" '
   def esc: tostring | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+  # A hub_core display::Shown as its uncut words; a plain string (an older hub) as it is.
+  def words: if type == "object" then (.full // .text) else . end;
   def paint($c): "<span color='"'"'\($c)'"'"'>\(.)</span>";
   def pad($n): tostring | . + (" " * ([$n - length, 0] | max));
   def lpad($n): tostring | (" " * ([$n - length, 0] | max)) + .;
@@ -124,7 +128,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
      + (if $g.queued > 0 and $g.oldest != null then " (oldest \($g.oldest | dur))" else "" end)
      + (if $g.drain == null then ""
         elif $g.drain.secs != null then ", drains in ~\($g.drain.secs | dur) at \($g.drain.per_hour) jobs/h" + (if ($g.drain.pool // "") == "" then "" else " (\($g.drain.pool | esc) last)" end)
-        else ", drain - (\($g.drain.why // "no pace"))" end)
+        else ", drain - (\($g.drain.why | words // "no pace"))" end)
      + (if $g.cpu == null then "" else ", CPU used \($g.cpu.used | round)/\($g.cpu.cores | round) cores (\($g.cpu.used / $g.cpu.cores * 100 | round)%)" end)
      + (if $g.units == null then "" else ", \($g.units.brief)" end)
      + (if $g.done_1h == null then "" else ", \($g.done_1h) done 1h" + ($g.pass_1h | wpass) end)
@@ -134,7 +138,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
         else "" end)) as $head
   | ((if ($g.parts | length) == 0 then ["no data"]
       else $g.parts | map(.level as $l | "\(.name | esc) " + ($l | word | paint($colour[$l | lvl]))) end)
-     + (if $g.feed then [$g.feed | esc | paint($red)] else [] end)) as $parts
+     + (if $g.feed then [$g.feed | words | esc | paint($red)] else [] end)) as $parts
   | ([$g.kinds[].kind | length] + [4] | max) as $kw
   # RUNNING is the jobs of the kind running, USUAL how long one of them usually runs (hub_core::machines::Pool).
   | ([$g.kinds[] | ((.kind | pad($kw) | esc) + " " + (.running | num | lpad(7))
@@ -190,16 +194,17 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
     ) as $body
   | ([$ms[] | bbar | select(. != "")] | join(" ")) as $cells
   | {
-      text: (("CI r:" | paint($lc)) + "\($g.busy) " + ("q:" | paint($lc))
-             + "\($g.queued)"),
+      text: (if $g.unread then ("CI: " | paint($lc)) + ($g.unread | words | esc | paint($yel))
+             else (("CI r:" | paint($lc)) + "\($g.busy) " + ("q:" | paint($lc))
+             + "\($g.queued)") end),
       tooltip: ("<b>CI runners</b>" + (if $cells == "" then "" else "  " + $cells end) + "\n\($head)\nci: \($parts | join(", "))\n"
-        + ([$nobody[] | esc | paint($red) | . + "\n"] | join(""))
+        + ([$nobody[] | words | esc | paint($red) | . + "\n"] | join(""))
         + (if ($g.idle // 0) == 0 then ""
            else "Forgejo \($g.idle) idle, waiting for a job\n" end)
-        + (if $g.unity == null then "" else ($g.unity.line | esc) + "\n" end)
+        + (if $g.unity == null then "" else ($g.unity.line | words | esc) + "\n" end)
         + (if ($g.hosted // []) == [] then ""
            else "github-hosted running: " + ($g.hosted | map("\(.repo) \(.n)") | join(", ") | esc) + "\n" end)
         + "<tt>\($body | join("\n"))</tt>"),
-      class: "ok"
+      class: (if $g.unread then "warning" else "ok" end)
     }
 ' <<< "$raw" || prom_down "hub ci: unreadable glance"

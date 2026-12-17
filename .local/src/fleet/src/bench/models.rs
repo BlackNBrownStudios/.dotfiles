@@ -4,7 +4,7 @@
 //! trainee_section, parity_kpi). Each prints what the jq it replaced printed, byte for byte.
 //!
 //! The run-type profiles (run-types.json) are read here as `run_type_jq` writes them as jq defs.
-//! A mode's `item_match` is a jq filter, so bash tags each item with `run_mode_canary` first.
+//! A mode's `item_match` is a jq filter, so bash (models_items) tags each item with `canary` first.
 //! `lane_runs` is the fold lib/lane-runs.jq holds for fleet-dispatch's trainee-rollup, which
 //! still reads the log through that file until it is ported.
 
@@ -194,6 +194,14 @@ fn itemkey(v: &Value) -> String {
     )
 }
 
+/// The entry's `canon($mv)`: a lowercase owner/repo#N key under the slug its repo moved to, so a
+/// PR recorded under two slugs of a moved repo is one key (ar-9451).
+fn canon(k: &str, mv: &Value) -> String {
+    let (repo, n) = k.split_at(k.find('#').unwrap_or(k.len()));
+    let to = mv.at(repo).as_str().unwrap_or(repo);
+    format!("{}{n}", to.to_ascii_lowercase())
+}
+
 /// The entry's `prkeys`: every PR an item names (`pr` and `prs`, owner/repo#N or a pull URL), as
 /// lowercase owner/repo#N; a bare number names no repo, so it credits nothing.
 fn prkeys(v: &Value) -> Vec<String> {
@@ -259,7 +267,7 @@ fn is_landed(v: &Value) -> bool {
 }
 
 fn canary(v: &Value) -> bool {
-    v.at("run_mode_canary").truthy()
+    v.at("canary").truthy()
 }
 
 /// `metered`: the item carries a gateway cost.
@@ -284,7 +292,7 @@ fn finished_since(v: &Value, t: i64) -> bool {
     }
 }
 
-fn sids(v: &Value) -> Vec<&str> {
+pub(super) fn sids(v: &Value) -> Vec<&str> {
     let s = v.at("sessions").as_str().unwrap_or("");
     s.split(' ').filter(|x| !x.is_empty()).collect()
 }
@@ -318,6 +326,7 @@ struct Ctx<'a> {
     o: HashMap<&'a str, &'a Value>,
     rix: HashMap<String, &'a Value>,
     cix: HashMap<String, &'a Value>,
+    moved: &'a Value,
     sp: HashMap<&'a str, &'a Value>,
     cl: bool,
     ln: bool,
@@ -511,7 +520,7 @@ impl<'a> Ctx<'a> {
 /// What models_json reads.
 pub struct Inputs<'a> {
     pub rt: &'a RunTypes,
-    /// The queue items finished in the window, each tagged with `run_mode_canary`.
+    /// models_items' cut of the queue items, each tagged with `canary`.
     pub items: &'a [Value],
     /// outcomes_latest's `{session_id: row}`.
     pub outcomes: &'a Value,
@@ -519,6 +528,8 @@ pub struct Inputs<'a> {
     pub lane_log: &'a str,
     pub voids: &'a str,
     pub ci: &'a [Value],
+    /// ci_moved's map: lowercase old slug -> the slug its repo moved to (null: none moved).
+    pub moved: &'a Value,
     /// source_attr's `.sessions`: `{session_id: {points}}`.
     pub sessions: &'a Value,
     pub by: &'a str,
@@ -543,10 +554,10 @@ fn voided(voids: &str) -> HashSet<String> {
         .collect()
 }
 
-fn ci_index(ci: &[Value]) -> HashMap<String, &Value> {
+fn ci_index<'a>(ci: &'a [Value], mv: &Value) -> HashMap<String, &'a Value> {
     ci.iter()
         .filter(|c| matches!(c, Value::Obj(_)) && c.at("repo").truthy() && c.at("number").truthy())
-        .map(|c| (itemkey(c), c))
+        .map(|c| (canon(&itemkey(c), mv), c))
         .collect()
 }
 
@@ -640,7 +651,8 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         rt: i.rt,
         o: entries(i.outcomes),
         rix,
-        cix: ci_index(i.ci),
+        cix: ci_index(i.ci, i.moved),
+        moved: i.moved,
         sp: entries(i.sessions),
         cl: bys.contains(&"class"),
         ln: bys.contains(&"lane"),
@@ -854,7 +866,11 @@ fn cost_fields(ctx: &Ctx, h: &str, ia: &[&It], it: &[&It]) -> Result<Obj, String
 
 /// The CI rows of the PRs the pair landed.
 fn ci_fields(ctx: &Ctx, li: &[&It]) -> Obj {
-    let mut keys: Vec<String> = li.iter().flat_map(|x| prkeys(x.v)).collect();
+    let mut keys: Vec<String> = li
+        .iter()
+        .flat_map(|x| prkeys(x.v))
+        .map(|k| canon(&k, ctx.moved))
+        .collect();
     keys.sort_unstable();
     keys.dedup();
     let cr: Vec<&Value> = keys
@@ -1224,6 +1240,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pr_key_is_canon_under_the_slug_its_repo_moved_to() {
+        let mv = v(r#"{"old/r":"New/R"}"#);
+        assert_eq!(canon("old/r#5", &mv), "new/r#5");
+        assert_eq!(canon("o/r#5", &mv), "o/r#5");
+        assert_eq!(canon("old/r#5", &Value::Null), "old/r#5");
+        let ci = [v(r#"{"repo":"Old/R","number":5,"ci_red":1}"#)];
+        assert!(ci_index(&ci, &mv).contains_key("new/r#5"));
+    }
+
+    #[test]
     fn a_model_is_aliased_to_its_family() {
         assert_eq!(alias("claude-opus-4-1"), "opus");
         assert_eq!(alias("claude-sonnet-5-5"), "sonnet");
@@ -1314,6 +1340,7 @@ mod tests {
             lane_log: log,
             voids: "",
             ci: &[],
+            moved: &Value::Null,
             sessions: sa,
             by,
             now: 1_796_000_000,
@@ -1332,7 +1359,7 @@ mod tests {
             r#"{"slug":"b","model":"claude-opus-4-1","outcome":"failed","finished":"2026-12-01T00:00:00Z","sessions":"s3","gateway_cost_usd":"0.5"}"#,
             r#"{"slug":"c","model":"gpt","harness":"codex","outcome":"no-pr","finished":"2026-12-02T00:00:00Z","sessions":"s4"}"#,
             r#"{"slug":"d","model":"gpt","harness":"codex","outcome":"cancelled","end_reason":"returned","finished":"2026-12-02T00:00:00Z"}"#,
-            r#"{"slug":"e","model":"opus","outcome":"landed","finished":"2026-12-02T00:00:00Z","run_mode_canary":true}"#,
+            r#"{"slug":"e","model":"opus","outcome":"landed","finished":"2026-12-02T00:00:00Z","canary":true}"#,
         ]
         .iter()
         .map(|s| v(s))
@@ -1349,7 +1376,7 @@ mod tests {
             concat!(
                 r#"{"days":28,"escape_days":28,"models":["#,
                 r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":0,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":null,"priced":0,"cost_per_pr":null,"source":"-","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
-                r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":2.25,"priced":1,"cost_per_pr":1.75,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
+                r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
             )
         );
     }
