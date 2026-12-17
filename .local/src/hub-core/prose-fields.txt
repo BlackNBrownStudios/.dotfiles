@@ -195,6 +195,7 @@ key kind
 key known_tests
 key labels
 key ladder
+key landed_on # the local day (YYYY-MM-DD) a landed queue item finished (spend_work.rs)
 key lane
 key langfuse
 key last_closed
