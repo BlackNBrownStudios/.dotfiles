@@ -59,9 +59,12 @@ done
 
 # One shim per name, each match PATH holds for it baked in, so a call costs one bash start.
 # The shim cannot exec (it logs the end), so a caller's kill reaches the shim, not the command: it
-# forwards TERM, INT and HUP, or an orphaned reader holds its pipe open and the caller hangs. `<&0`
-# keeps stdin, which bash points at /dev/null for a background child, and `trap - INT QUIT` undoes the
-# ignore bash sets on one (a signal ignored when the shim started stays ignored, as it would untraced).
+# forwards TERM, INT and HUP, or an orphaned reader holds its pipe open and the caller hangs. The traps
+# go in before the fork and one that fires before the child's pid is known is sent once it is: set after
+# it, a kill landing first ended the shim and orphaned the child (1 run in 40 on one busy core). `<&0`
+# keeps stdin, which bash points at /dev/null for a background child, and `trap - TERM INT HUP QUIT`
+# drops the shim's traps and the INT and QUIT ignore bash sets on one (a signal ignored when the shim
+# started stays ignored, as it would untraced).
 # When the child dies by a signal (rc 129 to 159), the shim dies by the same one, so a calling bash
 # stops on a Ctrl-C as it would untraced. A child that exits 130 by itself reads the same way. Only a
 # signal whose default action ends the process is re-raised, by name since the numbers vary by arch:
@@ -105,8 +108,10 @@ for n in "${names[@]}"; do
       [[ $n == "$cname" ]] && cvar=$v creals=("${reals[@]}")
     fi
     printf '%s\n' \
-      "(trap - INT QUIT; export PATH_TRACE_DEPTH=\$((d+1))$kx; exec \"\${r[k]}\" \"\$@\") <&0 & c=\$!" \
-      'for g in TERM INT HUP; do trap "kill -$g $c 2>/dev/null" "$g"; done' \
+      'c= q=' \
+      'for g in TERM INT HUP; do trap "if [[ \$c ]]; then kill -$g \$c 2>/dev/null; else q=$g; fi" "$g"; done' \
+      "(trap - TERM INT HUP QUIT; export PATH_TRACE_DEPTH=\$((d+1))$kx; exec \"\${r[k]}\" \"\$@\") <&0 & c=\$!" \
+      '[[ $q ]] && kill -"$q" "$c" 2>/dev/null' \
       'wait "$c"; rc=$?' \
       'while kill -0 "$c" 2>/dev/null; do wait "$c"; rc=$?; done'
     printf 'a=%q; (( k )) && a+=" (${r[k]})"\n' "$n"
@@ -134,9 +139,11 @@ if [[ -n $cvar ]]; then
   done
 fi
 t0=$EPOCHREALTIME
-(trap - INT QUIT; export PATH="$dir/shims:$PATH" PATH_TRACE_LOG="$log" PATH_TRACE_DEPTH=0 "${cenv[@]}"; exec "$top" "${@:2}") <&0 &
+c= q=
+for g in TERM INT HUP; do trap "if [[ \$c ]]; then kill -$g \$c 2>/dev/null; else q=$g; fi" "$g"; done
+(trap - TERM INT HUP QUIT; export PATH="$dir/shims:$PATH" PATH_TRACE_LOG="$log" PATH_TRACE_DEPTH=0 "${cenv[@]}"; exec "$top" "${@:2}") <&0 &
 c=$!
-for g in TERM INT HUP; do trap "kill -$g $c 2>/dev/null" "$g"; done
+[[ $q ]] && kill -"$q" "$c" 2>/dev/null
 wait "$c"; rc=$?
 while kill -0 "$c" 2>/dev/null; do wait "$c"; rc=$?; done
 t1=$EPOCHREALTIME
