@@ -21,7 +21,7 @@ languages, .bats left out). Prints `path:line copy <what>, also <path>:<line>` f
 change adds of code that already exists: a function name it defines that another file of its language defines; an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
 significant lines it adds that exist elsewhere (blank, comment, import and keyword-only lines do
-not count; a constant a changed file stops defining was moved, and the constants in the `# >>> fleet-split` block each split entry carries are no copy; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
+not count; a constant a changed file stops defining was moved, and the constants in the `# >>> tool libs` block each tool entry carries are no copy; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
 history before it has one; CI and pre-push never pass it.
 
 Coupling: only in a repo whose <base> has COUPLING_CONF, over the fleet tools it puts in layers (a
@@ -37,16 +37,21 @@ function, to an UPPER_CASE name that function does not declare local: the global
 sets for another (`conf-load` functions, the tool's settings, left out). Two placement rules,
 with the same conf: a new `.local/lib/*.sh` that fewer than 2 tools source prints `path new lib sourced by N
 tool(s)`, and a new `.local/bin` or `.local/lib` file named `<tool>-*` for a tool whose `.local/bin`
-entry links into a `.local/src/<tool>/` prints `path new file of <tool>, which has a folder`.
---coupling prints each pair's ratcheted call sites (`edge A -> B n`) and each tool's writes (`upper
-T n`) at <ref> (HEAD): the debt that only shrinks. Why: the fleet tools call each other up and across layers, dispatch and
+entry links into a `.local/src/<tool>/` prints `path new file of <tool>, which has a folder`. And
+`<tool> fleet_bash_lines grew base->head code lines` when the change adds lines of shell code to a tool
+(a line with code once comments are blanked; comments and blank lines are free): fleet bash only
+shrinks, new logic goes in the fleet crate (what-coudl-we-cut-tidy-fairy P4: the crate grew to 64,870
+lines of Rust while fleet-dispatch's bash still grew by 3,728, since nothing stopped new logic landing in bash).
+--coupling prints each pair's ratcheted call sites (`edge A -> B n`), each tool's writes (`upper
+T n`) and its bash code lines (`bash T n`) at <ref> (HEAD): the debt that only shrinks. Why: the fleet tools call each other up and across layers, dispatch and
 the queue both ways, and fleet-dispatch's functions pass state in global writes, so a change to one
 runs code nobody reviewed with it (plan pasted-content-id-e0d8-92-plan-cheerful-stardust, P1; the
 map and the counts at its base are that plan, "Concern map at 24381e1e9").
 
-Escape: only a copy has one. --body names a file, or - for stdin (the PR body; pre-push passes the pushed
+Escape: only a copy and grown fleet bash have one. --body names a file, or - for stdin (the PR body; pre-push passes the pushed
 commit messages), whose lines "Dup: <row id> <name or path>..." cover the copies they list (a copy's name is
-the function, the constant, or for a block the path it copies). A grown function, file or call site has no
+the function, the constant, or for a block the path it copies), and "Bash: <row id> <tool>..." the tools
+whose bash it grows (the row is the one that carries the tool to Rust, which then owes the lines). A grown function, file or call site has no
 escape: the epic's allowance for one ("Split:") ended with its last phase (ar-6688 P11), so the fix is the
 split. A covered line is printed with its escape and does not fail. That the row is open on a board and
 names each one is checked by agent-land, the only reader of the boards.
@@ -61,8 +66,8 @@ the new logic as a pure function (inputs in, result out) and call it: a helper t
 shared state only moves the length, and makes the caller order-dependent. Use or extend the
 existing copy instead of adding one. A function moved to another file (gone from a file the change
 touches, one that becomes a link too) is measured against its length there, so a move that does not lengthen it is clean; a
-function or block moved is no copy. The block fleet-split generates into each entry (`# >>> fleet-split` to
-`# <<< fleet-split`) is no constant or block copy. Measured
+function or block moved is no copy. The block each tool entry sources its libs in (`# >>> tool libs` to
+`# <<< tool libs`) is no constant or block copy. Measured
 2026-11-04..18: 291 of 1660 dotfiles merges and 22 of 789 home-config merges would have tripped the
 grow check, 85% of the dotfiles ones on 10 functions. Why: 2026-11-18 ci-runner-governor's decide()
 grew from 34 to 269 lines across 35 sessions, each PR adding a few lines to one function, and no
@@ -123,7 +128,7 @@ CONST = {
     'sh': re.compile(r'^(?:readonly\s+|export\s+|declare\s+-[a-zA-Z]+\s+)?([A-Z][A-Z0-9_]{2,})=(.+)$'),
     'rs': re.compile(r'^(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+([A-Z][A-Z0-9_]{2,})\s*:[^=]+=\s*(.+?);?$'),
 }
-SPLIT_BLOCK = '# >>> fleet-split'
+LIBS_OPEN, LIBS_CLOSE = '# >>> tool libs', '# <<< tool libs'
 # A `# bounded: <why>` line is the argjson lint's marker (tests/lint-argjson.py): it is no code, so it
 # does not make a shell function longer.
 BOUNDED_MARK = re.compile(r'\s*#\s*bounded:\s*\S')
@@ -507,9 +512,9 @@ def top_defs(path, text):
 
 
 def in_generated(raw, gen):
-    """Whether line `raw` is inside the block fleet-split generates into every split tool's entry (that block is one text by
+    """Whether line `raw` is inside the block every tool entry sources its libs in (that block is one text by
     design, not a copy); `gen` is the answer for the line before."""
-    return raw.startswith('# >>> fleet-split') or (gen and not raw.startswith('# <<< fleet-split'))
+    return raw.startswith(LIBS_OPEN) or (gen and not raw.startswith(LIBS_CLOSE))
 
 
 def consts(lang, text):
@@ -1055,11 +1060,22 @@ def coupling_hits(files, base, head, cwd):
         if n > u_old.get(tool, 0):
             hits.append(('Grow', f'upper:{tool}', f'{tool} upper {u_old.get(tool, 0)}->{n} un-local UPPER writes: '
                          'make each local, or return the value'))
+    b_old, b_new = bash_lines(old), bash_lines(new)
+    for tool, n in sorted(b_new.items()):
+        if n > b_old.get(tool, 0):
+            hits.append(('Bash', tool, f'{tool} fleet_bash_lines grew {b_old.get(tool, 0)}->{n} code lines: '
+                         'put the new logic in the fleet crate, or delete as many lines of this tool\'s bash'))
     return hits
 
 
+def bash_lines(texts):
+    """tool -> its lines of shell code: a line with anything left once sh_code blanks its comments (a quoted
+    or heredoc line still counts), so a comment is free and logic is not."""
+    return {tool: sum(1 for _, code in pairs for ln in code.split('\n') if ln.strip()) for tool, pairs in texts.items()}
+
+
 def coupling_main(argv):
-    """--coupling [-C <dir>] [<ref>]: each tool's ratcheted edges and UPPER writes at <ref> (HEAD)."""
+    """--coupling [-C <dir>] [<ref>]: each tool's ratcheted edges, UPPER writes and bash code lines at <ref> (HEAD)."""
     cwd = '.'
     if argv[:1] == ['-C'] and len(argv) >= 2:
         cwd, argv = argv[1], argv[2:]
@@ -1073,6 +1089,8 @@ def coupling_main(argv):
         print(f'edge {src} -> {dst} {n}')
     for tool, n in sorted(upper_writes(texts, conf).items()):
         print(f'upper {tool} {n}')
+    for tool, n in sorted(bash_lines(texts).items()):
+        print(f'bash {tool} {n}')
     return 0
 
 
@@ -1293,12 +1311,12 @@ def stock_main(argv):
 # --- escapes and the run -------------------------------------------------------------------------
 
 # The same grammar as agent-land's shape_gate reads, so a line one of them skips the other skips too.
-ESCAPE = re.compile(r'^[ \t]*(Dup):[ \t]*([a-z]+-[0-9]+)(?![a-z0-9-])(.*)$', re.M)
+ESCAPE = re.compile(r'^[ \t]*(Dup|Bash):[ \t]*([a-z]+-[0-9]+)(?![a-z0-9-])(.*)$', re.M)
 
 
 def escapes(body):
-    """'Dup' -> {name: row id} from the body's escape lines; a grown file, function or call has none."""
-    out = {'Dup': {}}
+    """'Dup' and 'Bash' -> {name: row id} from the body's escape lines; a grown file, function or call has none."""
+    out = {'Dup': {}, 'Bash': {}}
     for kind_, row, rest in ESCAPE.findall(body):
         for name in re.split(r'[\s,]+', rest.strip()):
             if name:
@@ -1346,7 +1364,9 @@ def main(argv):
         print('shape-grow: fix each line above in this change. A grown function: extract the new logic as a pure '
               'function and call it. A grown file: put the new code in a new file (the tool\'s folder under .local/src, or '
               '.local/lib when two tools share it). A copy: use or extend the one it names instead of adding a second; a namesake that does another job: rename it. Only a copy that '
-              'cannot be avoided here has an escape: the PR body names an open board row that names it, "Dup: <row id> <name or path>..."; '
+              'cannot be avoided here has an escape: the PR body names an open board row that names it, "Dup: <row id> <name or path>...". '
+              'Grown fleet bash: write the logic in the fleet crate, or delete as many lines of the tool; a fix that cannot shrink it names '
+              'the open row that carries the tool to Rust and names it, "Bash: <row id> <tool>..."; '
               'CI reads the body when its lint job runs, so push or re-run that job after adding the line', file=sys.stderr)
     return 1 if failed else 0
 

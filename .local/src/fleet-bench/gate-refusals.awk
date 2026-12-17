@@ -1,6 +1,6 @@
 # fleet-bench rules_gates: the refusal lines a diff adds, "<file><TAB><line no><TAB><text>" each; -v re=GATE_REFUSE_ERE.
-# A refusal line the same diff removes is a moved line (fleet-split moves a tool's functions into
-# .local/src/<tool>/lib), marked already at the base: it is waived once per removal.
+# A refusal line the same diff removes is a moved line (a function moved between a tool's entry and
+# its .local/src/<tool>/lib files), marked already at the base: it is waived once per removal.
 function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
 /^\+\+\+ b\// { file = substr($0, 7); next }
 /^--- / { next }

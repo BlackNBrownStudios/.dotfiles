@@ -322,7 +322,7 @@ esac; exit 0'
   run reconcile_plans
   assert_success
   assert_equal "$(adds)" 1
-  grep -qxF -- '- [ ] P2 close out ar-92: fix(x): the item found this (takes ar-92)' "$SANDBOX/orphan.md"
+  grep -qxF -- '- [ ] P2 close out ar-92: fix(x): the item found this (takes ar-92) (independent)' "$SANDBOX/orphan.md"
   assert_equal "$(grep -c 'close out' "$SANDBOX/orphan.md")" 1
   grep -q 'filed orphan.md a phase for each loose row (ar-92)' "$FLEET_DISPATCH_JOURNAL"
   # a second pass: the row is taken, the plan is carried by its filing record, nothing more is filed
@@ -349,7 +349,7 @@ esac; exit 0'
   run reconcile_plans
   assert_success
   assert_equal "$(adds)" 1
-  grep -qxF -- '- [ ] P3 close out ar-91: fix(x): found under the epic (takes ar-91)' "$SANDBOX/orphan.md"
+  grep -qxF -- '- [ ] P3 close out ar-91: fix(x): found under the epic (takes ar-91) (independent)' "$SANDBOX/orphan.md"
   grep -q 'filed orphan.md a phase for each loose row (ar-91)' "$FLEET_DISPATCH_JOURNAL"
   # the KPI reads 0: nothing is loose after the pass
   run plans_loose

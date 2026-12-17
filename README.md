@@ -20,7 +20,7 @@ Personal dotfiles managed with GNU Stow. Beyond plain config, this repo also hos
 | `.opencode/`, `.cursor/`, `.codeium/` | Per-tool runtime state |
 | `.local/bin/` | Personal scripts on `$PATH` |
 | `.local/src/installation_scripts/` | Bootstrap installers (`install.sh`, `bootstrap.sh`, `linux/install_arch.sh`, `linux/install_debian.sh`, `linux/install_wsl.sh`, `mac/`, `windows/`, `android/`) |
-| `.local/src/{adb-controller,android-suite,gungan,profile-switch,theme,tmux,system,systemd}/` | Local tooling and helper scripts |
+| `.local/src/{android-suite,gungan,profile-switch,theme,tmux,system,systemd}/` | Local tooling and helper scripts |
 | `.githooks/` | Repo-local git hooks: `pre-commit` (token scan), `pre-push` (the offline lint, fmt and clippy steps of `tests.yml`, picked by the pushed paths), `post-*` |
 | `.fonts/` | Bundled fonts |
 | `Media/` | Wallpapers / lock screen assets |

@@ -590,9 +590,24 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # and changes nothing, so it neither holds an area nor waits on one. Why: every validate item is filed with area
 # validate and no pr:, so the area rule ran them one at a time fleet-wide, and high chains handed off at a p90 of
 # 316m against a 60m bound (ar-9852).
+# Nor does an item whose kind opens no PR (its type's kinds.json `exit` is set and not pr: a check reports, a design
+# writes a doc and an ask) while it has no work in flight: it changes no code, so it cannot collide. One that opened a
+# PR of its own holds as any other. An item with no type, or a type kinds.json does not register, keeps the rule
+# (kind_opens_pr's default). Why: agent-land files every After deploy: step as check(deploy), so from the area rule's
+# landing (#5857, 12-14) 52 unrelated deploy checks ran one at a time behind a check parked 44h on a human ask, and
+# 112 of 126 unheld queued items sat out of runnable on 2026-12-17 with 65 run units free.
+# area_jq prints AREA_JQ with that kind list (load_kinds; empty with no registry, which keeps the rule for every item).
 AREA_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
-    def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null;'
+    def no_pr_kind: (.type // "" | tostring) as $k | $k != "" and (no_pr_kinds | index($k)) != null;
+    def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null
+      and ((no_pr_kind | not) or in_flight);'
+area_jq() {
+  local k list=()
+  load_kinds
+  for k in "${!KIND_EXIT[@]}"; do [ -z "${KIND_EXIT[$k]}" ] || [ "${KIND_EXIT[$k]}" = pr ] || list+=("$k"); done
+  printf 'def no_pr_kinds: %s; %s' "$(jq -cn '$ARGS.positional' --args ${list[@]+"${list[@]}"})" "$AREA_JQ"
+}
 area_holders() {
   local f k gone=() q m rest out closed='[]'
   for f in "$DIR"/stuck/*; do
@@ -615,7 +630,7 @@ area_holders() {
     case $? in 0 | 1) closed=$(jq -c 'map("\(.repo)#\(.number)" | ascii_downcase)' <<<"$out" 2>/dev/null) || closed='[]' ;; esac
     [ -n "$closed" ] || closed='[]'
   fi
-  jq -r --slurpfile closed <(printf '%s\n' "$closed") "$PARTIAL_REST_JQ$AREA_JQ$m"'
+  jq -r --slurpfile closed <(printf '%s\n' "$closed") "$PARTIAL_REST_JQ$(area_jq)$m"'
     def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
     def rest_settled: any(.pr, .open_pr; words | length > 0) and (partial_rest | map(ascii_downcase | IN($closed[0][]) | not) | any | not);
     select(works_area and (.state != "queued" or in_flight))

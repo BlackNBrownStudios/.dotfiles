@@ -60,7 +60,8 @@ on:
   # shards, which still go hosted first up to CI_HOSTED_CAP as a same-repo PR's do (SHARD_FORK is
   # empty here). agent-land's enqueue (gh pr merge --auto) needs the repo's allow_auto_merge on. It
   # picks against the group's base (the pick base step; fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cache: its ref is a
-  # gh-readonly-queue branch no other run reads.
+  # gh-readonly-queue branch no other run reads. The one save it makes is the fleet fronts, which the
+  # registry keys by tree content, not ref, so the private repo's jobs read it (queue-bin).
   merge_group:
     types: [checks_requested]
   schedule:
@@ -570,16 +571,14 @@ jobs:
       # whole tier, 202 tests, for a pick of one file of 28 (ar-9862); the schedule runs every file (no base). fail-before needs a pull request titled fix whose
       # diff adds or changes a tests/unit or tests/integ file. The title comes from the API, so a
       # whole rerun after a retitle sees it; a --failed rerun reuses these outputs. A fix whose diff
-      # touches FRONT_INPUTS gets the base's own fleet fronts built (fail-before-base, ar-8489).
+      # touches what the fleet fronts build from (fleet-bin.sh inputs, queue-bin's key list) gets
+      # the base's own fleet fronts built (fail-before-base, ar-8489).
       - name: Pick the rust crates, the notes files and the fix tests
         id: jobs
         env:
           GH_TOKEN: ${{ github.token }}
           PR_API: ${{ github.event.pull_request.url }}
           EVENT_TITLE: ${{ github.event.pull_request.title }}
-          # What the fleet fronts are built from: queue-bin's cache key list, plus each outside path
-          # tests/rust-inputs.txt lists for their crates (unit/ci_front_inputs.bats holds it to both).
-          FRONT_INPUTS: .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .local/src/fleet-sessions .config/agent-stores/stores.json .local/lib/board-keys.sh .config/agent-panel/*.conf .config/priority/priorities.json tests/fixtures/flow/flow.json tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
         run: |
           base=$PICK_BASE fix= fixnotes= fixbase= idle=()
           crates=$(tests/pick.sh rust $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
@@ -612,8 +611,10 @@ jobs:
               done
               # git diff exits 1 on a difference; anything above is an error, not a difference.
               rc=0
+              # What the fleet fronts build from: queue-bin's key list.
+              fronts_in=$(.github/actions/fleet-bin/fleet-bin.sh inputs)
               # shellcheck disable=SC2086
-              [ -z "$fix" ] || (set -f; git diff --quiet HEAD^1 HEAD -- $FRONT_INPUTS) || rc=$?
+              [ -z "$fix" ] || git diff --quiet HEAD^1 HEAD -- $fronts_in || rc=$?
               case $rc in 0) ;; 1) fixbase=true ;; *) echo "fail-before: git diff of the fronts' inputs failed ($rc)" >&2; exit 1 ;; esac
             else
               echo "fail-before: not a fix pull request, nothing to check: $title" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1276,8 +1277,8 @@ jobs:
   # editors images have no toolchain. This job builds them once in the rust stage, or restores them
   # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
   # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
-  # job waits on it only when weights is done first. Only a run that is not a pull request saves, as
-  # notes does.
+  # job waits on it only when weights is done first. Only a run that is not a pull request saves; the
+  # same registry copy is what the private repo's jobs fetch (.github/actions/fleet-bin).
   queue-bin:
     name: fleet front binaries
     needs: image
@@ -1292,20 +1293,23 @@ jobs:
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
-      # Keyed like the notes binary: the crates, plus each file outside them that an include_str! or
-      # build.rs reads (unit/ci_bin_keys.bats checks the list).
+      # Keyed by fleet-bin.sh on the git ids of the crates, the toolchain and each file outside them
+      # that an include_str! or build.rs reads (unit/ci_bin_keys.bats checks the list), so the
+      # private repo's jobs find the same fronts from a sparse checkout (.github/actions/fleet-bin).
+      - name: The fronts' key
+        id: key
+        run: |
+          echo "key=$(.github/actions/fleet-bin/fleet-bin.sh key)" >>"$GITHUB_OUTPUT"
+          { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
       - name: Restore the front binaries
         id: bin
-        uses: actions/cache/restore@v4
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            .local/src/fleet/target/release/agent-queue
-            .local/src/fleet/target/release/claude-acct
-            .local/src/fleet/target/release/agent-ask
-            .local/src/fleet/target/release/fleet-bench
-            .local/src/fleet/target/release/fleet-sessions
-            .local/src/fleet/target/release/fleet-forge
-          key: queue-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/project-map/**', '.local/src/fleet/**', '.local/src/agent-queue/**', '.local/src/claude-acct/**', '.local/src/agent-ask/**', '.local/src/fleet-bench/**', '.local/src/fleet-sessions/**', '.config/agent-stores/stores.json', '.local/lib/board-keys.sh', '.config/agent-panel/*.conf', '.config/priority/priorities.json', 'tests/fixtures/flow/flow.json', 'tests/fixtures/time-use-commands.tsv', 'tests/fixtures/typed-prompts.tsv', '!.local/src/*/target/**') }}
+          name: fleet-bin
+          paths: ${{ steps.key.outputs.paths }}
+          key: ${{ steps.key.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -1320,18 +1324,6 @@ jobs:
         env:
           DOCKER_NETWORK: bridge
         run: tests/docker.sh --run cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml --bins
-      - name: Save the front binaries
-        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            .local/src/fleet/target/release/agent-queue
-            .local/src/fleet/target/release/claude-acct
-            .local/src/fleet/target/release/agent-ask
-            .local/src/fleet/target/release/fleet-bench
-            .local/src/fleet/target/release/fleet-sessions
-            .local/src/fleet/target/release/fleet-forge
-          key: ${{ steps.bin.outputs.cache-primary-key }}
       # Exit 3 when a binary was built against other bash than this checkout's: the bats jobs
       # would test a front that a node refuses.
       - name: The fronts match this checkout's bash
@@ -1345,18 +1337,27 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: fleet-bin
-          path: |
-            .local/src/fleet/target/release/agent-queue
-            .local/src/fleet/target/release/claude-acct
-            .local/src/fleet/target/release/agent-ask
-            .local/src/fleet/target/release/fleet-bench
-            .local/src/fleet/target/release/fleet-sessions
-            .local/src/fleet/target/release/fleet-forge
+          path: ${{ steps.key.outputs.paths }}
           if-no-files-found: error
           # A failed-jobs rerun does not rebuild this job, so its consumers download this run's artifact: it
           # must outlive a PR parked over a day (ar-8803). 14 days matches the junit and screens artifacts;
           # a rerun past it needs a fresh push.
           retention-days: 14
+      # A merge_group run saves too, so the tree that lands on main is in the registry before the
+      # Forgejo mirror shows it to the private repo's jobs. There a failed save shows as an error on
+      # the step but does not fail the merge: this run's own jobs read the artifact, and a private
+      # job that finds no copy fails with the remedy (fleet-bin.sh). The schedule's save stays red.
+      - name: Save the front binaries
+        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
+        uses: ./.github/actions/cargo-cache
+        with:
+          mode: save
+          name: fleet-bin
+          paths: ${{ steps.key.outputs.paths }}
+          key: ${{ steps.key.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The merge base's own fleet fronts, for fail-before (ar-8489): its worktree of the base has the
   # tracked links into the crate's build and no build, and this checkout's build would run a fix to
