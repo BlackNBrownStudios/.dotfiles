@@ -210,7 +210,7 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # set so a later settings.sh load skips the registry read until a setting is asked for.
 _SETTINGS_LAZY=1
 lazy_lib "$AQ_BIN/../lib/settings.sh" "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}" \
-  "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}" "$AQ_BIN"/../lib/{dispatch-wake,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof}.sh
+  "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}" "$AQ_BIN"/../lib/{dispatch-wake,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof,scratch}.sh
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
 # shellcheck source=../lib/plan-phases.sh
 . "${PLAN_PHASES_LIB:-$AQ_BIN/../lib/plan-phases.sh}"
@@ -693,6 +693,10 @@ AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss drop-evide
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
+# Every temp a verb makes goes under one scratch dir its EXIT trap removes, so a timeout, a systemd stop or a
+# SIGPIPE cannot leak it into tmpfs /tmp (4,600 listing dumps, 8.3 GiB, ar-10121). After store_hook: its plain
+# trap would replace this one, and exit_trap_add (scratch.sh) keeps it.
+scratch_open agent-queue || die "no scratch dir under ${TMPDIR:-/tmp}"
 trap 'exit 1' "$AQ_TWIN_SIG"
 # A transition reads origin's copy of its item first (fresh_item). Decided on a clone a sync interval
 # behind, a start, claim or close of an item another host had already moved went to lost/ and tripped
