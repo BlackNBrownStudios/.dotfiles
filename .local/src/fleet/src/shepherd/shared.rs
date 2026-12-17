@@ -676,6 +676,7 @@ mod tests {
             Some("board:ucp:ucp-1".into())
         );
         assert_eq!(added("inboxed shared-red-A.B -> inbox"), None);
+        assert_eq!(added("queued  -> /q/x.md"), None, "no slug names no owner");
         assert_eq!(
             added("agent-queue: shared-red-A.B is already in the queue: shared-red-A.B"),
             None

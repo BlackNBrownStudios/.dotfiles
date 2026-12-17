@@ -152,9 +152,12 @@ pub fn lease(ctx: &Ctx) -> i32 {
     }
     let holder = env_set("FLEET_SHEPHERD_HOLDER").unwrap_or_else(|| "interactive".into());
     let sid = env_set("CLAUDE_CODE_SESSION_ID").unwrap_or_else(|| "-".into());
+    // A lease that was not written is not advertised: the tag would show a shepherd no lease backs.
     let rc = write_lease(ctx, &holder, &sid);
-    tag_pane(ctx, now() + ctx.lease_min * 60, None);
-    rc
+    if rc != 0 {
+        return rc;
+    }
+    tag_pane(ctx, now() + ctx.lease_min * 60, None)
 }
 
 pub fn write_lease(ctx: &Ctx, holder: &str, sid: &str) -> i32 {
@@ -202,7 +205,7 @@ pub fn tag_pane(ctx: &Ctx, expires: i64, pane: Option<&str>) -> i32 {
         }
     }
     let val = expires.to_string();
-    if let Some(p) = pane {
+    if let Some(p) = pane.filter(|p| !p.is_empty()) {
         sys::quiet(tmux(
             Some(&ctx.server),
             &["set-option", "-p", "-t", p, "@shepherd", &val],

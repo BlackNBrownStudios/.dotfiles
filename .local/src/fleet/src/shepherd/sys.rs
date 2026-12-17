@@ -261,12 +261,13 @@ pub fn age_secs(p: &Path) -> Option<i64> {
     Some(now() - at)
 }
 
-/// `touch`: the file exists after it, created empty when missing.
+/// `touch`: the file exists after it, created empty when missing, and its mtime is now.
 pub fn touch(p: &Path) -> bool {
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(p)
+        .and_then(|f| f.set_modified(std::time::SystemTime::now()))
         .is_ok()
 }
 

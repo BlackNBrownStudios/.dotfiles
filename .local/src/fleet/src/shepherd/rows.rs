@@ -229,6 +229,139 @@ mod tests {
         assert!(!d.takeover_row(&row(r#"{"bucket":"WORKING","nudged":true}"#)));
     }
 
+    // The fixture's axes: every bucket, close, sent and asks value crossed, and a keep and a run
+    // value turned through by row number.
+    const BUCKETS: [&str; 8] = [
+        "",
+        r#","bucket":null"#,
+        r#","bucket":"DONE""#,
+        r#","bucket":"LANDED""#,
+        r#","bucket":"STALLED""#,
+        r#","bucket":"CHAT""#,
+        r#","bucket":"PARKED""#,
+        r#","bucket":"WORKING""#,
+    ];
+    const CLOSES: [&str; 4] = [
+        "",
+        r#","close":{"verdict":"now"}"#,
+        r#","close":{"verdict":"keep"}"#,
+        r#","close":{}"#,
+    ];
+    const SENTS: [&str; 4] = [
+        "",
+        r#","close_sent":true"#,
+        r#","close_sent":false"#,
+        r#","close_sent":null"#,
+    ];
+    const ASKS: [&str; 4] = [
+        "",
+        r#","own_asks":0"#,
+        r#","own_asks":2"#,
+        r#","own_asks":null"#,
+    ];
+    const KEEPS: [&str; 7] = [
+        "",
+        r#","in_manual_mode":true"#,
+        r#","in_manual_mode":"yes""#,
+        r#","labels":["stay"]"#,
+        r#","labels":["x","manual"]"#,
+        r#","labels":["other"]"#,
+        r#","labels":null"#,
+    ];
+    const RUNS: [&str; 5] = [
+        "",
+        r#","harness":"opencode","session_id":"ses_eval9""#,
+        r#","harness":"opencode","session_id":"ses_other""#,
+        r#","harness":"claude","session_id":"ses_eval9""#,
+        r#","harness":"opencode""#,
+    ];
+
+    fn fixture_rows() -> Vec<String> {
+        let mut rows = Vec::new();
+        for b in BUCKETS {
+            for c in CLOSES {
+                for t in SENTS {
+                    for a in ASKS {
+                        let i = rows.len();
+                        let (k, g) = (KEEPS[i % KEEPS.len()], RUNS[i % RUNS.len()]);
+                        rows.push(format!(r#"{{"i":{i}{b}{c}{t}{a}{k}{g}}}"#));
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    /// The jq the bash reads: the entry's FIN_JQ, CLOSE_NUDGE_JQ and GATEWAY_RUN_JQ, and kept.jq.
+    fn bash_predicates() -> String {
+        let entry = include_str!("../../../fleet-shepherd/fleet-shepherd");
+        // A single-quoted bash value runs to the next quote: jq text with none in it.
+        let var = |name: &str| {
+            let head = format!("\n{name}='");
+            let at = entry
+                .find(&head)
+                .unwrap_or_else(|| panic!("{name} left the entry"))
+                + head.len();
+            let len = entry[at..].find('\'').unwrap();
+            entry[at..at + len].to_string()
+        };
+        let kept_jq: Vec<&str> = include_str!("../../../../lib/kept.jq")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .collect();
+        format!(
+            "{} {} {} {}",
+            var("FIN_JQ"),
+            var("CLOSE_NUDGE_JQ"),
+            kept_jq.join("\n"),
+            var("GATEWAY_RUN_JQ")
+        )
+    }
+
+    /// Each row's `[finished, close_nudge, kept, gateway_run]` as the bash's jq reads it.
+    fn jq_answers(rows: &[String]) -> Vec<String> {
+        use std::io::Write;
+        let text = format!(
+            r#"{{"vocab":{{"finished":["DONE","LANDED"]}},"sessions":[{}]}}"#,
+            rows.join(",")
+        );
+        let prog = format!(
+            "{} .sessions[] | [finished, close_nudge, kept, gateway_run] | @json",
+            bash_predicates()
+        );
+        let mut jq = std::process::Command::new("jq")
+            .args(["-r", &prog])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("jq runs");
+        jq.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        let out = jq.wait_with_output().unwrap();
+        assert!(out.status.success(), "jq failed on the fixture");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// finished, close_nudge, kept and gateway_run keep a jq form that check.sh and pass.sh read
+    /// until P22 moves those libs here and deletes it. Every fixture row must read the same from both.
+    #[test]
+    fn the_predicates_agree_with_the_jq_the_bash_still_reads() {
+        let rows = fixture_rows();
+        let want = jq_answers(&rows);
+        let d = doc(&rows.join(","));
+        assert_eq!(want.len(), d.sessions().len());
+        for (r, want) in d.sessions().iter().zip(want) {
+            let nudge = d
+                .close_nudge(r)
+                .map_or("null".to_string(), |n| format!("\"{n}\""));
+            let got = format!("[{},{nudge},{},{}]", d.finished(r), kept(r), gateway_run(r));
+            assert_eq!(got, want, "row {}", r.to_json());
+        }
+    }
+
     #[test]
     fn a_fact_is_written_as_its_ledger_line_keeps_it() {
         assert_eq!(fact(&row(r#"{"fact":"a\tb\nc"}"#)), "a b c");

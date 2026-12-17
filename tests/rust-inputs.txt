@@ -52,6 +52,7 @@
 .local/src/fleet       .local/src/fleet-sessions/
 .local/src/fleet       .local/src/fleet-shepherd/
 .local/src/fleet       .local/lib/board-keys.sh
+.local/src/fleet       .local/lib/kept.jq
 .local/src/project-map .config/shared-hooks/project-name.sh
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv

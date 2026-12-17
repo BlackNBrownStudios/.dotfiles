@@ -133,9 +133,13 @@ fn budget_row(ctx: &Ctx, costs: &Value, r: &Value, dispatch: &str) {
     };
     let Some(item) = show(slug) else { return };
     let (size, cap_text) = item_budget(ctx, s(item.at("task")));
-    let Some(cap) = cap_text.parse::<f64>().ok().filter(|c| *c > 0.0) else {
+    let Ok(cap) = cap_text.parse::<f64>() else {
+        eprintln!("fleet-shepherd: the {size} budget {cap_text:?} is not a number, so {slug} has no checkpoint (runner.shepherd budget settings)");
         return;
     };
+    if cap <= 0.0 {
+        return;
+    }
     let u = item_spend(costs, &item, r);
     let usd = num((u * 100.0).round() / 100.0);
     let n = (u / cap).floor() as i64;
