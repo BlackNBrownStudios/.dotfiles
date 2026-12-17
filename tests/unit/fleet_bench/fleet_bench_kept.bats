@@ -11,7 +11,7 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
-  export BENCH_KEPT_MAX_S=86400 BENCH_KEPT_FRESH_S=600 BENCH_KEPT_WAIT_S=5 BENCH_KEPT_KEEP_S=21600 BENCH_KEPT_VERBS=kpi
+  export BENCH_KEPT_MAX_S=86400 BENCH_KEPT_FRESH_S=600 BENCH_KEPT_WAIT_S=5   # BENCH_KEPT_KEEP_S and BENCH_KEPT_VERBS: kept.sh defaults
   export BENCH_KEPT_DIR="$SANDBOX/kept" KEPT_SRC="$SANDBOX/kpi.src" KEPT_RUNS="$SANDBOX/kpi.runs" KEPT_FAIL="$SANDBOX/kpi.fail"
   mkdir -p "$SANDBOX/kept-bin"
   SUBJECT="$SANDBOX/kept-bin/fleet-bench"
@@ -20,7 +20,10 @@ setup() {
 BENCH_BIN=\$(dirname "\$0")
 say() { printf '%s\n' "\$*" >&2; }
 . "$REPO_ROOT/.local/src/fleet-bench/kept.sh"
-cmd_kpi() { echo "\$*" >> "\$KEPT_RUNS"; [ ! -e "\$KEPT_FAIL" ] || { echo broken; return 3; }; cat "\$KEPT_SRC"; }
+set -u
+cmd_kpi() { echo "\$*" >> "\$KEPT_RUNS"; [ ! -e "\$KEPT_FAIL" ] || { echo broken; exit 3; }; cat "\$KEPT_SRC"; }
+cmd_ledger() { echo ledger; }
+cmd_rules() { echo rules; }
 if [ "\$1" = step ]; then kept_step; else verb=\$1; shift; kept "\$verb" "\$@"; fi
 EOF
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ "$1" != -f ] || shift\nexec "$@"\n' "$SANDBOX/setsid.log" > "$SANDBOX/bin/setsid"
@@ -138,10 +141,11 @@ kept_files() { find "$BENCH_KEPT_DIR" -type f ! -name '*.lock' -printf '%f\n' | 
 }
 
 @test "kept_step refreshes the read tried longest ago once past BENCH_KEPT_KEEP_S or never kept, one a pass, in the foreground" {
-  run "$SUBJECT" step
+  run "$SUBJECT" step   # kept.sh's own defaults, under set -u: kpi is the first verb
   assert_success
   assert_output 'kept: kpi refreshed'
   assert_equal "$(cat "$KEPT_RUNS")" ''
+  export BENCH_KEPT_VERBS=kpi
   "$SUBJECT" step
   assert_equal "$(cat "$KEPT_RUNS")" $'\n--json'
   assert_equal "$(kept_files)" 'kpi.out kpi_json.out '
@@ -160,7 +164,8 @@ kept_files() { find "$BENCH_KEPT_DIR" -type f ! -name '*.lock' -printf '%f\n' | 
   assert_equal "$(runs)" 3
 }
 
-@test "kept_step: a failed refresh keeps the last read, counts as a try so the next pass takes another, and none runs under the lock" {
+@test "kept_step: a failed refresh (the read exits) keeps the last read and the step goes on, counts as a try so the next pass takes another, and none runs under the lock" {
+  export BENCH_KEPT_VERBS=kpi
   "$SUBJECT" step >/dev/null; "$SUBJECT" step >/dev/null
   touch -d '-8 hours' "$BENCH_KEPT_DIR/kpi.out"
   touch -d '-7 hours' "$BENCH_KEPT_DIR/kpi_json.out"

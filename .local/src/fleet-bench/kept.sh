@@ -8,6 +8,8 @@
 : "${BENCH_KEPT_MAX_S:=86400}"   # one older, up to this, is still the answer while one refresh runs behind; past it the read runs now; 0 keeps nothing (tests) # mechanism: a day, past which a count is no answer for a daily read
 : "${BENCH_KEPT_WAIT_S:=300}"   # how long a read with no kept result waits on one already running before it runs its own # mechanism: twice the slowest seen, kpi 112 s
 : "${BENCH_KEPT_DIR:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet-bench/kept}"   # <verb>[_<option>].out a kept read; derived, so host-local and out of the agent store
+: "${BENCH_KEPT_KEEP_S:=21600}"   # kept_step refreshes a kept read this old, or never kept, one a sample pass # mechanism: six reads at one a 10-min pass all refresh within an hour, so missed passes still leave each under BENCH_KEPT_MAX_S
+: "${BENCH_KEPT_VERBS:=kpi ledger rules}"   # the verbs main answers through kept, which kept_step refreshes, plain and --json
 
 # kept <verb> [options] [--live] -> what cmd_<verb> prints, and its status. Only the plain and --json reads are kept:
 # every other option (--check, --at, --trend, --scenarios ...) is a probe or a past time and runs now. --live runs
@@ -62,7 +64,7 @@ kept_print() {
 kept_run() {
   local f=$1 verb=$2 rc=0
   shift 2
-  "cmd_$verb" "$@" >"$f.$$" 9>&- || rc=$?
+  ("cmd_$verb" "$@") >"$f.$$" 9>&- || rc=$?   # a subshell: an exit in the read is its status here, and kept_step's sampler goes on
   if [ "$rc" = 0 ]; then mv -f -- "$f.$$" "$f"; rm -f -- "$f.err"; cat -- "$f"; else cat -- "$f.$$"; rm -f -- "$f.$$"; fi
   return "$rc"
 }
@@ -78,7 +80,8 @@ kept_refresh() {
 # tried longest ago, once that is BENCH_KEPT_KEEP_S or it was never tried. Otherwise only a read refreshes a read, so
 # one made once a day found its file past BENCH_KEPT_MAX_S and ran now: kpi 37 s, ledger 18 s on the holder (ar-10065).
 # A failed refresh counts as a try (its .err), so a read that keeps failing waits its turn and does not hold the others.
-# Not detached as kept_behind is: the runner's unit ends with the pass and takes its processes with it.
+# Not detached as kept_behind is: the runner's unit ends with the pass and takes its processes with it. No timeout of
+# its own: the runner's MAX_RUNTIME (20 min) bounds the pass, as nothing bounds the same read run by hand.
 kept_step() {
   local v o f t pick='' pick_o='' pick_t=-1
   [ "$BENCH_KEPT_MAX_S" != 0 ] && mkdir -p "$BENCH_KEPT_DIR" 2>/dev/null || return 0
