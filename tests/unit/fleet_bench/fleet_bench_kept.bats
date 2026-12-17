@@ -4,7 +4,11 @@
 # case says how many times the read ran; setsid is a stub that logs each start and runs the refresh behind in the
 # foreground, so the test reads its result with no wait; `step` runs kept_step, the sampler's refresh (ar-10065).
 # The wiring in fleet-bench's main: consolidation_ledger.bats.
-# shard-seconds: 10 (an estimate: nine stub cases, about 1 s a test)
+# Off the lease holder, kpi plain or --json is the holder's answer over ssh (kept_hop, ar-10106): holder_remote and
+# fleet_host_run are stubs here, the holder named by $SANDBOX/holder and ssh refused while $SANDBOX/refused exists.
+# shard-seconds: 11 (an estimate: twelve stub cases, about 1 s a test)
+
+bats_require_minimum_version 1.5.0
 
 setup() {
   load '../../vendor/bats-support/load'
@@ -20,6 +24,13 @@ setup() {
 BENCH_BIN=\$(dirname "\$0")
 say() { printf '%s\n' "\$*" >&2; }
 . "$REPO_ROOT/.local/src/fleet-bench/kept.sh"
+. "$REPO_ROOT/.local/lib/fleet-hosts.sh"   # fleet_ssh_why, the one reader of ssh's failure text
+holder_remote() { [ -s "$SANDBOX/holder" ] && cat "$SANDBOX/holder"; }
+fleet_host_run() {
+  echo "\$FLEET_SSH_TIMEOUT \$*" >> "$SANDBOX/hop.log"
+  [ ! -e "$SANDBOX/refused" ] || { echo "kblack0610@192.0.2.1: Permission denied (publickey)." >&2; return 255; }
+  echo "from \$1"
+}
 set -u
 cmd_kpi() { echo "\$*" >> "\$KEPT_RUNS"; [ ! -e "\$KEPT_FAIL" ] || { echo broken; exit 3; }; cat "\$KEPT_SRC"; }
 cmd_ledger() { echo ledger; }
@@ -186,4 +197,50 @@ kept_files() { find "$BENCH_KEPT_DIR" -type f ! -name '*.lock' -printf '%f\n' | 
   assert_success
   assert_output --partial 'is being read now'
   assert_equal "$(runs)" 4
+}
+
+hops() { grep -c '' "$SANDBOX/hop.log" 2>/dev/null || echo 0; }
+
+@test "off the lease holder, kpi plain and --json are the holder's answer over ssh, never this machine's read (ar-10106)" {
+  # NEGATIVE CONTROL: no other machine holds the lease, so the read runs here
+  run "$SUBJECT" kpi
+  assert_output one
+  assert_equal "$(hops)" 0
+  echo holder > "$SANDBOX/holder"
+  run "$SUBJECT" kpi
+  assert_success
+  assert_output 'from holder'
+  run "$SUBJECT" kpi --json --live
+  assert_output 'from holder'
+  assert_equal "$(hops)" 2
+  run cat "$SANDBOX/hop.log"
+  assert_line --index 0 '3 holder env BENCH_HOLDER_HOP=1 fleet-bench kpi'
+  assert_line --index 1 '3 holder env BENCH_HOLDER_HOP=1 fleet-bench kpi --json --live'
+  assert_equal "$(runs)" 1
+  assert_equal "$(kept_files)" 'kpi.out '
+}
+
+@test "off the lease holder, a probe, the holder's own hop and a verb off BENCH_HOP_VERBS run here (ar-10106)" {
+  echo holder > "$SANDBOX/holder"
+  run "$SUBJECT" kpi --check
+  assert_output --partial one
+  run env BENCH_HOLDER_HOP=1 "$SUBJECT" kpi
+  assert_output one
+  run "$SUBJECT" ledger
+  assert_output ledger
+  assert_equal "$(hops)" 0
+}
+
+@test "a holder that refuses ssh makes kpi unreadable with the reason, and no local read runs (ar-10106)" {
+  echo holder > "$SANDBOX/holder"
+  touch "$SANDBOX/refused"
+  run --separate-stderr "$SUBJECT" kpi
+  assert_failure 2
+  assert_output "unreadable: kpi answers on the fleet lease holder, and holder refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra) (rc 255)"
+  # --json: the line is on stderr, so a reader of stdout parses nothing it did not ask for
+  run --separate-stderr "$SUBJECT" kpi --json
+  assert_failure 2
+  assert_output ''
+  [[ $stderr == *"unreadable: kpi answers on the fleet lease holder"* ]]
+  assert_equal "$(runs)" 0
 }
