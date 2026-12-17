@@ -818,12 +818,12 @@ pull_closed_after() {
 # kept), whatever the queue's room, and picks starts it there as the committed work a cleared gate makes it. A
 # bare #ask/<id> clears on any answer, so it approves nothing. A current skip naming a capabilities.md key
 # (physical, pay, ...) keeps it on the sheet: an answer settles a decision, not an act only the human can do. So
-# does a row on the human-merge list (t3_skip_set), whose merge is the human's, and a row of a project
+# does a row on the human-merge list (t3_skip_into), whose merge is the human's, and a row of a project
 # before dev or off (exits_eligible), as its agent rows would. On 2026-12-03 nine rows of one app the human
 # answered take-all on 12-01 still sat on their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
 take_approved_rows() {
   [ -z "$GATES_FAILED" ] && ! stage_held promote >/dev/null || return 0
-  local board elig id tags c g gs ok rows v keys d raw pj prof sh why
+  local board elig id tags c g gs ok rows v keys d raw pj prof sh why skip
   board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
   elig=$(exits_eligible)
   # bounded: a number, flag or timestamp
@@ -837,7 +837,7 @@ take_approved_rows() {
   keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(length > 0))')
   while IFS=$'\t' read -r -u 3 id tags c; do
     raw=$(jq -r .raw <<<"$c"); pj=$(jq -r .project <<<"$c"); prof=$(jq -r .profile <<<"$c"); sh=$(jq -r .lane <<<"$c")
-    t3_skip_set "$raw"; [ -z "$T3SKIP" ] || continue
+    t3_skip_into skip "$raw"; [ -z "$skip" ] || continue
     gs='' ok=''
     for g in $tags; do
       [ -n "${GATE_ST[$g]+x}" ] || continue
@@ -885,14 +885,14 @@ cmd_fill() {
 
 # t3_rows <judged> -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft_scope)
 # that a worker may not take because of tier alone: no tier tag below 3 and not on the human-merge list
-# (t3_skip_set). `order` is the
+# (t3_skip_into). `order` is the
 # row's place on its board, newest first; `rank` puts what the human asked for, then observer rows,
 # first (cleanup rows rank by kinds.json like any other, in t3_picks).
 # A row with a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is
 # `gated` (cmd_candidates); none when the gates could not be read (GATES_FAILED). ONLY_PROJECT: that project alone.
 t3_rows() {
   local judged="$1" prof name sheet _v stage draft scope repo key text body t line n x planned dj dsig board gates pidle recs
-  local prio priority cleanup sprint uncommitted rsize
+  local prio priority cleanup sprint uncommitted rsize skip
   held_load "$judged"
   if ! declare -p DET >/dev/null 2>&1; then
     local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
@@ -925,7 +925,7 @@ t3_rows() {
         row_tier_set "$text"; t=$TIER
         [ -z "$t" ] || [ "$t" = 3 ] || continue
         body=${text#- \[ \] }
-        { t3_skip_set "$body"; [ -n "$T3SKIP" ] || row_human_owned "$body"; } && continue   # human-merge, or the human's
+        { t3_skip_into skip "$body"; [ -n "$skip" ] || row_human_owned "$body"; } && continue   # human-merge, or the human's
         [ -z "${PLN["$name"$'\t'agent$'\t'"$key"]:-}" ] || continue
         row_off_set "$name" "$key" "$text"; [ -z "$OFF" ] || continue
         gates=${GAT["$name"$'\t'agent$'\t'"$key"]:-}
