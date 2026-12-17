@@ -917,12 +917,13 @@ fn episode(g: &[&Value], rs: Option<&Vec<&Value>>, t: f64, l: &Limits) -> Value 
 }
 
 /// health_rows' join: `parts` (sentinel-manifest parts, one a line) and `tags` (`watch TAB part TAB
-/// state` lines, the state already read STALE, UNKNOWN or TRIP/Q by the bash) as `part TAB verdict TAB
-/// watch=STATE, ...` per part in its order, the worst reading deciding (a STALE or UNKNOWN reading counts
-/// as ERROR; a watch with no reading yet shows beside its part but does not cover it), then `! TAB
+/// state` lines, the state already read STALE, UNKNOWN, TRIP/Q or PENDING by the bash) as `part TAB
+/// verdict TAB watch=STATE, ...` per part in its order, the worst reading deciding (a STALE or UNKNOWN
+/// reading counts as ERROR; a watch with no reading yet shows beside its part but does not cover it,
+/// and one Sentinel has not had time to read, PENDING, makes it PENDING, not UNCOVERED), then `! TAB
 /// watch TAB name` for a `flows:` name that is no part.
 pub fn health_rows(parts: &str, tags: &str) -> String {
-    const NAMES: [&str; 5] = ["UNCOVERED", "OK", "TRIP/Q", "TRIP", "ERROR"];
+    const NAMES: [&str; 6] = ["UNCOVERED", "PENDING", "OK", "TRIP/Q", "TRIP", "ERROR"];
     let order: Vec<&str> = parts.split_terminator('\n').collect();
     let mut list: HashMap<&str, String> = HashMap::new();
     let mut worst: HashMap<&str, usize> = HashMap::new();
@@ -941,10 +942,11 @@ pub fn health_rows(parts: &str, tags: &str) -> String {
         let l = list.entry(p).or_default();
         *l += &format!("{}{w}={s}", if l.is_empty() { "" } else { ", " });
         let r = match s {
-            "ERROR" | "STALE" | "UNKNOWN" => 4,
-            "TRIP" => 3,
-            "TRIP/Q" => 2,
-            "OK" => 1,
+            "ERROR" | "STALE" | "UNKNOWN" => 5,
+            "TRIP" => 4,
+            "TRIP/Q" => 3,
+            "OK" => 2,
+            "PENDING" => 1,
             _ => 0,
         };
         let m = worst.entry(p).or_default();
@@ -1267,5 +1269,11 @@ mod tests {
             "A\tTRIP\tw1=OK, w2=TRIP\nB\tUNCOVERED\tw3=new\nC\tERROR\tw5=STALE\nD\tTRIP/Q\tw6=TRIP/Q, w7=OK\nE\tUNCOVERED\t-\nF\tERROR\tw8=UNKNOWN, w9=OK\n!\tw4\tGhost\n"
         );
         assert_eq!(health_rows("A\n", ""), "A\tUNCOVERED\t-\n");
+        // A watch Sentinel has not had time to read leaves its part PENDING, below any reading it has.
+        let tags = "w1\tA\tPENDING\nw2\tB\tPENDING\nw3\tB\tOK\nw4\tC\tPENDING\nw5\tC\tTRIP\nw6\tD\tnew\nw7\tD\tPENDING\n";
+        assert_eq!(
+            health_rows("A\nB\nC\nD\n", tags),
+            "A\tPENDING\tw1=PENDING\nB\tOK\tw2=PENDING, w3=OK\nC\tTRIP\tw4=PENDING, w5=TRIP\nD\tPENDING\tw6=new, w7=PENDING\n"
+        );
     }
 }

@@ -7,17 +7,25 @@
 # health: the fleet's parts joined to the watches that probe them. The parts list and each watch's
 # `flows:` names come from sentinel-manifest, a watch's reading from Sentinel's own <watch>.state
 # (the files triage reads), so this runs no probe and asks no model. A watch with no reading yet
-# (state "new") is not a live probe: it shows beside its part but does not make it covered.
-# Rows: "<part> TAB <OK|TRIP/Q|TRIP|ERROR|UNCOVERED> TAB <watch=STATE, ...>", then "! TAB <watch> TAB <name>"
+# (state "new") is not a live probe: it shows beside its part but does not make it covered, unless
+# Sentinel's state is younger than that watch's stale window, when it is PENDING (below).
+# Rows: "<part> TAB <OK|TRIP/Q|TRIP|ERROR|PENDING|UNCOVERED> TAB <watch=STATE, ...>", then "! TAB <watch> TAB <name>"
 # for a `flows:` name that is no part (a renamed Flows row, or a part left out of the list).
 health_rows() {
-  local parts tags w p s lastrun err rc
+  local parts tags w p s lastrun err rc began
   err=$(mktemp) || return 1
   # stderr stays out of the data and is shown only when the command fails
   parts=$($HEALTH_MANIFEST_CMD parts 2>"$err") || { say "health: cannot read the parts list: $(cat "$err")"; rm -f "$err"; return 1; }
   [ -n "$parts" ] || { rm -f "$err"; say "health: the parts list is empty"; return 1; }
   tags=$($HEALTH_MANIFEST_CMD tags "$TRIAGE_WATCHES" 2>"$err") || { say "health: cannot read the watch tags: $(cat "$err")"; rm -f "$err"; return 1; }
   rm -f "$err"
+  # When Sentinel's state began: its oldest <watch>.since, which watch-companion-loop writes only on a
+  # state change, so on a dir weeks old it is weeks old. A lease holder that starts with an empty dir
+  # reads every watch once in name order, and a watch it has not reached yet has no state. Until that
+  # watch's stale window has passed since the state began (watch_is_stale, the same rule as a reading),
+  # it is PENDING, not new: fleet-health-coverage ran 10 minutes into such a sweep and named 16 parts
+  # with live watches as unprobed (2026-12-17, ar-10182). No .since at all is no start, so "new" stands.
+  began=$(awk 'FNR == 1 && $1 ~ /^[0-9]+$/ { print $1 }' "$TRIAGE_WATCH_STATE"/*.since 2>/dev/null | sort -n | head -n1)
   # A dead Sentinel leaves every .state frozen, so a reading older than the watch's poll window
   # (sentinel-watch.sh, the rule every reader of a watch shares) is STALE, and counts as ERROR; so does an UNKNOWN one (below).
   tags=$(while IFS=$'\t' read -r w p; do
@@ -27,7 +35,9 @@ health_rows() {
     # Status 2 from either test is "could not read" (sentinel-watch.sh), so the reading is UNKNOWN, an ERROR
     # like STALE: never OK because the test failed, never TRIP because it could not look for a quarantine.
     case "$s" in OK|TRIP|ERROR) watch_is_stale "$TRIAGE_WATCHES/$w.yaml" "$lastrun" "${BENCH_NOW:-}"; rc=$?
-      case "$rc" in 0) s=STALE ;; 1) ;; *) s=UNKNOWN ;; esac ;; esac
+      case "$rc" in 0) s=STALE ;; 1) ;; *) s=UNKNOWN ;; esac ;;
+    new) if [ -n "$began" ]; then watch_is_stale "$TRIAGE_WATCHES/$w.yaml" "$began" "${BENCH_NOW:-}"; rc=$?
+      case "$rc" in 0) ;; 1) s=PENDING ;; *) s=UNKNOWN ;; esac; fi ;; esac
     # A quarantined red (sentinel-watch.sh) is a warning, TRIP/Q: above OK, below TRIP, and the verdict
     # reads GAPS, not RED. A STALE or UNKNOWN reading still wins over it: a dead Sentinel is an ERROR.
     if [ "$s" = TRIP ]; then
@@ -51,7 +61,12 @@ cmd_health() {
   done
   rows=$(health_rows) || return 1
   if [ "$cov" = 1 ]; then
-    rows=$(awk -F'\t' '$1 == "!" { print "stale flows name: " $2 " names " $3; next } $2 == "UNCOVERED" { print $1 }' <<<"$rows")
+    # A PENDING part is "not read yet": its `unreadable:` line makes watch-companion-loop read the probe
+    # UNKNOWN, not TRIP. It prints only when no part is UNCOVERED and no name stale, so it never hides a gap.
+    rows=$(awk -F'\t' '$1 == "!" { gap[++g] = "stale flows name: " $2 " names " $3; next }
+      $2 == "UNCOVERED" { gap[++g] = $1; next }
+      $2 == "PENDING" { wait[++n] = "unreadable: " $1 ": no reading yet from " $3 " since Sentinel'\''s state began" }
+      END { if (g) for (i = 1; i <= g; i++) print gap[i]; else for (i = 1; i <= n; i++) print wait[i] }' <<<"$rows")
     [ -z "$rows" ] || { echo "$rows"; return 1; }
     return 0
   fi
@@ -60,9 +75,10 @@ cmd_health() {
     { n++; c[$2]++; if ($2 == "TRIP" || $2 == "ERROR") bad = bad (bad == "" ? "" : ", ") $1
       if ($2 == "TRIP/Q") q = q (q == "" ? "" : ", ") $1 }
     END {
-      v = (c["TRIP"] + c["ERROR"] > 0) ? "RED" : (c["UNCOVERED"] + c["TRIP/Q"] + stale > 0) ? "GAPS" : "GREEN"
+      v = (c["TRIP"] + c["ERROR"] > 0) ? "RED" : (c["UNCOVERED"] + c["TRIP/Q"] + c["PENDING"] + stale > 0) ? "GAPS" : "GREEN"
       printf "fleet health %s: %d parts, %d OK, %d TRIP, %d ERROR, %d UNCOVERED", v, n, c["OK"], c["TRIP"], c["ERROR"], c["UNCOVERED"]
       if (c["TRIP/Q"] > 0) printf ", %d TRIP/Q", c["TRIP/Q"]
+      if (c["PENDING"] > 0) printf ", %d PENDING", c["PENDING"]
       if (bad != "") printf " (down: %s)", bad
       if (q != "") printf " (quarantined: %s)", q
       if (stale > 0) printf ", %d stale flows names", stale

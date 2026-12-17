@@ -308,3 +308,32 @@ watch() {
   refute_output --partial 'None'
   refute_output --partial "{"
 }
+
+@test "health: a watch with no reading while Sentinel's state is younger than its stale window is PENDING, and --coverage says unreadable" {
+  # A lease holder that started on an empty dir: its oldest reading began a minute ago (ar-10182).
+  date -d '-1 minute' +%s > "$TRIAGE_WATCH_STATE/queue-watch.since"
+  rm "$TRIAGE_WATCH_STATE/runner-watch.state"
+  run "$SUBJECT" health
+  assert_success
+  assert_line --regexp '^Runners +PENDING +runner-watch=PENDING$'
+  assert_line --partial ', 1 PENDING'
+  # A real gap still trips, and the pending part does not hide it.
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_output 'Lifecycle'
+  watch life-watch OK '[Lifecycle]'
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_output "unreadable: Runners: no reading yet from runner-watch=PENDING since Sentinel's state began"
+}
+
+@test "health negative control: a watch with no reading on a state older than its stale window stays UNCOVERED" {
+  date -d '-1 day' +%s > "$TRIAGE_WATCH_STATE/queue-watch.since"
+  rm "$TRIAGE_WATCH_STATE/runner-watch.state"
+  run "$SUBJECT" health
+  assert_line --regexp '^Runners +UNCOVERED +runner-watch=new$'
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_line 'Runners'
+  refute_output --partial 'unreadable:'
+}
