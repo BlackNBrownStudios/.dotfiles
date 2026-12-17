@@ -1617,12 +1617,14 @@ jobs:
   # The base's links into the fleet crate's build get the base's own fronts (FAIL_BEFORE_BASE_BUILD,
   # ar-8489): queue-bin-base's build for a fix that touches their inputs, else queue-bin's, whose
   # inputs are the base's. A base build that is missing leaves those links dangling, which the
-  # verdict names, so only fleet-bin-base's download may fail without failing the job; queue-bin
-  # passed, so a fleet-bin that does not download is a CI fault, not a verdict.
+  # verdict names, so only fleet-bin-base's download may fail without failing the job. The job waits
+  # on queue-bin's success only when it downloads fleet-bin, so a fleet-bin that does not download is
+  # a CI fault, not a verdict; on the fleet-bin-base path a failed or skipped queue-bin does not hide
+  # its verdict (the gate needs queue-bin itself, so that red still fails the pull request).
   fail-before:
     name: fix tests fail on the base
     needs: [image, picks, queue-bin, queue-bin-base]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.picks.outputs.fail-before == 'true' }}
+    if: ${{ !cancelled() && needs.image.result == 'success' && (needs.queue-bin.result == 'success' || needs.picks.outputs.fail-before-base == 'true') && needs.picks.outputs.fail-before == 'true' }}
     runs-on: *pool
     timeout-minutes: 10
     env:
