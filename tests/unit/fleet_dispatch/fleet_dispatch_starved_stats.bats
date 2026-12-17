@@ -598,21 +598,21 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c '[to_entries[] | select(.value | type == "string")] | length' <<<"$output")" 0
 }
 
-@test "stats: passes_cut counts the newest passes stopped before their queue step, and a pass that got there ends the run" {
+@test "stats: passes_cut counts the newest passes stopped having started nothing, and a pass that started one ends the run" {
   mkdir -p "$FLEET_DISPATCH_DIR"
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c .passes_cut <<<"$output")" 0
   # 2026-12-17: passes on the failover host ran out their 30 min in reap and started nothing.
   printf '%s\n' \
-    '{"ts":"t1","host":"a","secs":250,"stopped":false,"steps":"reap wait 0s, queue (0 started) 20s, fill 35s"}' \
-    '{"ts":"t2","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, reap sessions 558s"}' \
-    '{"ts":"t3","host":"b","secs":1800,"stopped":true,"steps":"reap wait 7s, reap rows 51s"}' > "$PASS_STEPS_LOG"
+    '{"ts":"t1","host":"a","secs":250,"stopped":false,"steps":"reap wait 0s, queue (0 started) 20s","started":0}' \
+    '{"ts":"t2","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, reap sessions 558s","started":0}' \
+    '{"ts":"t3","host":"b","secs":1800,"stopped":true,"steps":"reap wait 7s, reap rows 51s","started":0}' > "$PASS_STEPS_LOG"
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c .passes_cut <<<"$output")" 2
-  # NEGATIVE CONTROL: a stopped pass that reached its queue step did start work, so it cuts nothing.
-  printf '%s\n' '{"ts":"t4","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, queue (3 started) 20s, fill 9s"}' >> "$PASS_STEPS_LOG"
+  # NEGATIVE CONTROL: a pass stopped inside its queue step, before the step's mark, that started 3 cuts nothing.
+  printf '%s\n' '{"ts":"t4","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, floors 1s","started":3}' >> "$PASS_STEPS_LOG"
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c .passes_cut <<<"$output")" 0

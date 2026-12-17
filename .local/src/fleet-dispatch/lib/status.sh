@@ -1296,7 +1296,7 @@ starve_fresh() {
 # not hold, which dispatch ranks as its own), rows_out (done), opened, due, slots (`--slots`, null without) and days_left (due minus
 # the board's today, negative once overdue, null with no due day), left out with the totals; board_projects, the agent board per project (lib/board-projects.jq, ar-3461); held_s, how long a
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s);
-# passes_cut, the newest passes in a row systemd stopped before their queue step (pass_steps_cut), so the hub says
+# passes_cut, the newest passes in a row systemd stopped having started nothing (pass_steps_cut), so the hub says
 # no pass is starting work rather than that a limit holds it (2026-12-17: four passes on ctl-hel1 ran out their 30 min in reap).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the

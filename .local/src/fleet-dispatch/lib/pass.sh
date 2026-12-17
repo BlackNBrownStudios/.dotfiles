@@ -191,24 +191,25 @@ triage_pass() {
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 
-# pass_steps_record <stopped 0|1> -- one {ts, host, secs, stopped, steps, open} line for a real pass in PASS_STEPS_LOG, the
-# last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark, the step still running when
-# systemd stopped it. The journal holds the same words, but only on the lease holder; this file syncs with the store, so
+# pass_steps_record <stopped 0|1> -- one {ts, host, secs, stopped, steps, open, started} line for a real pass in PASS_STEPS_LOG, the
+# last PASS_STEPS_KEEP kept: its pass_mark steps, `open` the seconds since the last mark, the step still running when
+# systemd stopped it, and `started` the sessions it started (STARTED), so a stopped pass says whether it started any. The journal holds the same words, but only on the lease holder; this file syncs with the store, so
 # any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker could read which step).
 pass_steps_record() {
   local line
-  # bounded: a 0 or 1 flag and two second counts
+  # bounded: a 0 or 1 flag, two second counts and a start count
   line=$(jq -cn --arg ts "$(date -Is)" --arg h "${FLEET_HOST:-}" --argjson s "$SECONDS" --argjson k "$1" --arg st "$PASS_TIMES" \
-    --argjson o "$(( SECONDS - PASS_MARK ))" '{ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o}') || return 0
+    --argjson o "$(( SECONDS - PASS_MARK ))" --argjson n "${STARTED:-0}" \
+    '{ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o, started: $n}') || return 0
   { tail -n "$(( PASS_STEPS_KEEP - 1 ))" "$PASS_STEPS_LOG" 2>/dev/null; printf '%s\n' "$line"; } > "$PASS_STEPS_LOG.$$" &&
     mv -f "$PASS_STEPS_LOG.$$" "$PASS_STEPS_LOG" || rm -f "$PASS_STEPS_LOG.$$"
 }
 
-# pass_steps_cut -> how many of the newest PASS_STEPS_LOG passes in a row were stopped before their queue step, so
-# started nothing (0 with none or no log): stats publishes it as passes_cut for the hub's dispatch line.
+# pass_steps_cut -> how many of the newest PASS_STEPS_LOG passes in a row were stopped having started nothing (0 with
+# none or no log; a line from before `started` was recorded ends the run): stats publishes it as passes_cut.
 pass_steps_cut() {
   [ -s "$PASS_STEPS_LOG" ] || { echo 0; return 0; }
-  jq -n '[inputs] | reverse | map(.stopped == true and ((.steps // "") | test("(^|, )queue ") | not))
+  jq -n '[inputs] | reverse | map(.stopped == true and .started == 0)
     | first(range(length) as $i | select(.[$i] | not) | $i) // length' "$PASS_STEPS_LOG" 2>/dev/null || echo 0
 }
 

@@ -129,21 +129,19 @@ fn promote_says(trip: &str, rows: i64) -> String {
     }
 }
 
-/// The line for room the last pass left: passes systemd stopped before their queue step
-/// started nothing, so they say so in red (2026-12-17: four on ctl-hel1, cut in reap); else
-/// room with runnable work is a warning that names no limit, since none binds while it is there.
+/// The line for room the last pass left, said only while runnable work fits it: passes systemd
+/// stopped having started nothing say so in red (2026-12-17: four on ctl-hel1, cut in reap); else
+/// it is a warning that names no limit, since none binds while the room is there.
 fn room_line(cut: Option<i64>, could: Option<i64>) -> Option<(Level, String, &'static str)> {
     let (cut, could) = (cut.unwrap_or(0), could.unwrap_or(0));
-    if cut > 0 {
-        let what = format!(
-            "The last {cut} pass(es) were stopped at their time cap before starting anything"
-        );
+    if could <= 0 {
+        None
+    } else if cut > 0 {
+        let what = format!("The last {cut} pass(es) were stopped before starting anything");
         Some((Level::Red, what, "cut"))
-    } else if could > 0 {
+    } else {
         let what = format!("{could} more fit the room, but the last pass left them unstarted");
         Some((Level::Warn, what, "could"))
-    } else {
-        None
     }
 }
 
@@ -1124,10 +1122,15 @@ pub(crate) mod tests {
         assert_eq!(
             texts(&v, &Ready::default()),
             [
-                "The last 4 pass(es) were stopped at their time cap before starting anything | Read the newest lines of ~/.agent/dispatch/pass-steps.jsonl",
+                "The last 4 pass(es) were stopped before starting anything | Read the newest lines of ~/.agent/dispatch/pass-steps.jsonl",
             ]
         );
         assert_eq!(v.exceptions[0].level, Level::Red);
+        // NEGATIVE CONTROL: cut passes with no runnable work to fit the room say nothing.
+        let idle = judge(&["summary_dispatch.passes_cut=4"]);
+        assert!(!texts(&idle, &Ready::default())
+            .iter()
+            .any(|t| t.contains("were stopped")));
         // NEGATIVE CONTROL: with no pass cut, the same room is the room line, as a warning.
         let room = judge(&[
             "summary_dispatch.passes_cut=0",
