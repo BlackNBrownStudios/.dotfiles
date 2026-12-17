@@ -9,11 +9,17 @@
 //! reasons from the claude-acct textfile. Prometheus is where every host sees the same numbers,
 //! and the host whose pass ran last is the source: only the lease holder runs a pass, and a peer
 //! with a frozen store clone once sent 622 queued (ar-4306), so its series are dropped.
+//!
+//! The holder's last pass itself comes from the synced dispatch store (`pass_health`), not the
+//! broker: a holder that never publishes still writes it. A pass its unit stopped is raised on the
+//! dispatch node, amber for one and red for two or more in a row, and while it stands no Run now is
+//! offered, since a pass started by hand would stop the same way (ar-10155).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::display::Shown;
 use crate::home::Level;
+use crate::pass_health::Pass;
 use crate::prom::Series;
 use agent_core::fmt::{dur_min, dur_secs};
 
@@ -142,7 +148,7 @@ fn act(key: &str) -> &'static str {
         "assess" => "Run fleet-assess",
         "account" => "Run claude-acct status",
         "blocked" | "starved" => "Run agentctl start fleet-dispatch, then read its verdicts",
-        "flapping" | "failed" | "failing" => "Run agentctl logs fleet-dispatch",
+        "flapping" | "failed" | "failing" | "stopped" => "Run agentctl logs fleet-dispatch",
         "late" => "Run systemctl --user status agentctl-fleet-dispatch.timer",
         "shepherd" => "Use the shepherd skill, triage",
         "stalled" => "Run fleet-sessions close",
@@ -173,7 +179,7 @@ fn to(key: &str) -> &'static str {
         "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved"
         | "unnamed" | "twin" => UP_NEXT,
         "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
-        "flapping" | "failed" | "failing" | "late" | "nofeed" => "#sessions/runners",
+        "flapping" | "failed" | "failing" | "stopped" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" | "stalled" => "#sessions/shepherd",
         _ => "",
     }
@@ -212,8 +218,11 @@ pub struct Verdict {
     pub accounts: Vec<(String, String)>,
     /// The source host's facts by `<kind>.<key>`: counts, 0/1s and epochs, and the load and its cap.
     pub facts: BTreeMap<String, f64>,
-    /// Why Prometheus could not be read; the verdict is then that one line.
+    /// Why Prometheus could not be read; the verdict is then that line and the pass's.
     pub error: Option<Shown>,
+    /// The lease holder's last pass when it is not an exception (`with_pass`): a finished pass's Ok
+    /// line, or why the pass could not be read. None when none is recorded or it stopped.
+    pub pass: Option<Line>,
 }
 
 /// A line of the verdict as a surface draws it, an exception among them: the text, its Do (empty
@@ -277,15 +286,80 @@ impl Line {
 }
 
 impl Verdict {
-    /// Read the facts now and judge them at `now`.
+    /// Read the facts and the holder's last pass now and judge them at `now`.
     pub fn read(now: i64) -> Verdict {
-        match crate::prom::base().and_then(|b| crate::prom::instant(&b, &query())) {
+        let v = match crate::prom::base().and_then(|b| crate::prom::instant(&b, &query())) {
             Ok(s) => Verdict::from_series(&s, now),
             Err(e) => Verdict {
                 error: Some(Shown::note(&e)),
                 ..Verdict::default()
             },
+        };
+        v.with_pass(crate::pass_health::read(&crate::pass_health::path()), now)
+    }
+
+    /// The verdict with the holder's last pass judged at `now`: a stopped pass is an exception
+    /// (amber for one, red for two or more in a row) and takes the Run now off every line, since a
+    /// pass started by hand stops the same way; a finished pass is an Ok line with its age, run
+    /// time, outcome and starts.
+    pub fn with_pass(mut self, pass: Result<Option<Pass>, String>, now: i64) -> Verdict {
+        let p = match pass {
+            Ok(Some(p)) => p,
+            Ok(None) => return self,
+            Err(e) => {
+                self.pass = Some(Line {
+                    node: "dispatch",
+                    ..Line::plain(Level::Warn, format!("No pass health: {e}"))
+                });
+                return self;
+            }
+        };
+        let (run, age) = (
+            dur_secs(p.secs as f64),
+            p.epoch
+                .map_or("-".into(), |e| dur_secs((now - e).max(0) as f64)),
+        );
+        if !p.stopped {
+            let outcome = p.outcome.as_deref().unwrap_or("no outcome");
+            let text = format!(
+                "Last pass on {} {age} ago: ran {run}, {outcome}, {} started",
+                p.host, p.started
+            );
+            self.pass = Some(Line {
+                node: "dispatch",
+                ..Line::plain(Level::Ok, text)
+            });
+            return self;
         }
+        let slow = p.slowest.as_ref().map_or(String::new(), |s| {
+            format!(", slowest step {} {}", s.name, dur_secs(s.secs as f64))
+        });
+        let (level, what) = match p.stops_in_row {
+            n if n >= 2 => (
+                Level::Red,
+                format!(
+                    "{}'s last {n} dispatch passes were stopped before they ended: the last ran {run}{slow}",
+                    p.host
+                ),
+            ),
+            _ => (
+                Level::Warn,
+                format!(
+                    "{}'s last dispatch pass was stopped at {run}, {age} ago{slow}",
+                    p.host
+                ),
+            ),
+        };
+        let cannot = format!(
+            "{} cannot finish a pass, so a Run now would stop the same way",
+            p.host
+        );
+        for e in self.exceptions.iter_mut().filter(|e| !e.run.is_empty()) {
+            e.run = "";
+            e.act = Shown::next(&cannot);
+        }
+        self.exceptions.push(Line::of(level, what, "stopped"));
+        self
     }
 
     /// A fact of the source host floored, None when the feed lacks it.
@@ -487,28 +561,35 @@ impl Verdict {
         self.exceptions.iter().position(|e| rank(e.level) == top)
     }
 
-    /// The level the queue wears: the worst exception's, ok with none, amber with no read.
+    /// The level the queue wears: the worst exception's, ok with none, amber with no read unless a
+    /// stopped pass is red.
     pub fn level(&self) -> Level {
-        if self.error.is_some() {
-            return Level::Warn;
+        let worst = self.head().map(|i| self.exceptions[i].level);
+        match (worst, self.error.is_some()) {
+            (Some(Level::Red), _) => Level::Red,
+            (_, true) => Level::Warn,
+            (w, false) => w.unwrap_or(Level::Ok),
         }
-        self.head().map_or(Level::Ok, |i| self.exceptions[i].level)
     }
 
     /// The lines every surface draws, each a sentence, in order: the head (the worst exception, or
     /// "Flowing"), the item a hold or starve keeps waiting (from `ready`, the start order, built only
     /// when something waits), each other exception, the gate that paused a pass nothing else names,
-    /// and each account with no room. A gate pause that starved the queue is one line: the gate,
-    /// then the item.
+    /// each account with no room, and the holder's finished pass. A gate pause that starved the queue
+    /// is one line: the gate, then the item.
     pub fn lines<R: std::borrow::Borrow<crate::bar::Ready>>(
         &self,
         ready: impl FnOnce() -> R,
     ) -> Vec<Line> {
         if let Some(e) = &self.error {
-            return vec![Line::plain(
+            // The pass is read from the store, so it still stands when Prometheus does not.
+            let mut out = vec![Line::plain(
                 Level::Warn,
                 format!("No flow verdict: {}", e.full()),
             )];
+            out.extend(self.exceptions.iter().cloned());
+            out.extend(self.pass.clone());
+            return out;
         }
         let head = self.head();
         let starved = self.starved_dispatch();
@@ -550,6 +631,7 @@ impl Verdict {
             node: "dispatch",
             ..Line::plain(Level::Nodata, String::new())
         }));
+        out.extend(self.pass.clone());
         out
     }
 
@@ -1220,5 +1302,94 @@ pub(crate) mod tests {
             ..Verdict::default()
         };
         assert_eq!(unread.lines(Ready::default)[0].node, "");
+    }
+
+    /// The verdict over `kv` with the holder's last pass read from `steps`, judged at that pass's
+    /// end plus `after` seconds.
+    fn with_steps(kv: &[&str], steps: &str, after: i64) -> Verdict {
+        let p = crate::pass_health::last(steps).unwrap();
+        let now = p.epoch.unwrap() + after;
+        judge(kv).with_pass(Ok(Some(p)), now)
+    }
+
+    #[test]
+    fn a_holder_whose_passes_stop_in_a_row_is_red_and_its_run_now_is_withdrawn() {
+        let stops = crate::pass_health::tests::STOPPED_ON_HEL1;
+        let v = with_steps(&["runner_fleet_dispatch.blocked=1"], stops, 60);
+        assert_eq!(v.level(), Level::Red);
+        let l = v.lines(Ready::default);
+        assert_eq!(
+            l[0].text.full(),
+            "ctl-hel1's last 4 dispatch passes were stopped before they ended: the last ran 30m, slowest step reap sessions 12m"
+        );
+        assert_eq!((l[0].node, l[0].run), ("dispatch", ""));
+        assert_eq!(l[0].to, "#sessions/runners");
+        let blocked = l
+            .iter()
+            .find(|l| l.text.full() == "The last pass started nothing")
+            .unwrap();
+        assert_eq!(blocked.run, "");
+        assert_eq!(
+            blocked.act.full(),
+            "ctl-hel1 cannot finish a pass, so a Run now would stop the same way"
+        );
+        // NEGATIVE CONTROL: with no pass read, the same blocked line keeps its Run now.
+        let alone = judge(&["runner_fleet_dispatch.blocked=1"]).with_pass(Ok(None), NOW);
+        assert_eq!(alone.lines(Ready::default)[0].run, "fleet-dispatch");
+        assert!(alone.pass.is_none());
+    }
+
+    #[test]
+    fn one_stopped_pass_is_amber_with_its_age() {
+        let one: Vec<_> = crate::pass_health::tests::STOPPED_ON_HEL1
+            .lines()
+            .take(2)
+            .collect();
+        let v = with_steps(&[], &one.join("\n"), 300);
+        assert_eq!(v.level(), Level::Warn);
+        assert_eq!(
+            texts(&v, &Ready::default()),
+            ["ctl-hel1's last dispatch pass was stopped at 30m, 5m ago, slowest step reap settle-after 9m | Run agentctl logs fleet-dispatch"]
+        );
+    }
+
+    #[test]
+    fn a_finished_pass_is_an_ok_line_after_flowing() {
+        let fin = r#"{"ts":"2026-12-17T13:30:00-08:00","host":"razer-laptop","secs":257,"stopped":false,"steps":"reap rows 1s","open":0,"outcome":"WORKED","reason":"started queue item a","started":3}"#;
+        let v = with_steps(&[], fin, 180);
+        assert_eq!(v.level(), Level::Ok);
+        assert_eq!(
+            texts(&v, &Ready::default()),
+            [
+                "Flowing",
+                "Last pass on razer-laptop 3m ago: ran 4m, WORKED, 3 started"
+            ]
+        );
+        assert_eq!(v.lines(Ready::default)[1].node, "dispatch");
+    }
+
+    #[test]
+    fn the_pass_still_stands_and_a_stop_stays_red_when_prometheus_is_unread() {
+        let unread = Verdict {
+            error: Some(Shown::note("down")),
+            ..Verdict::default()
+        };
+        let stops = crate::pass_health::tests::STOPPED_ON_HEL1;
+        let p = crate::pass_health::last(stops).unwrap();
+        let v = unread.clone().with_pass(Ok(Some(p)), NOW);
+        assert_eq!(v.level(), Level::Red);
+        let l = v.lines(Ready::default);
+        assert_eq!(l[0].text.full(), "No flow verdict: down");
+        assert!(l[1]
+            .text
+            .full()
+            .starts_with("ctl-hel1's last 4 dispatch passes"));
+        // An unreadable file is an amber line of its own, never a silent gap.
+        let v = unread.with_pass(Err("pass-steps.jsonl: denied".into()), NOW);
+        assert_eq!(v.level(), Level::Warn);
+        assert_eq!(
+            v.lines(Ready::default)[1].text.full(),
+            "No pass health: pass-steps.jsonl: denied"
+        );
     }
 }

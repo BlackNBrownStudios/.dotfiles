@@ -131,4 +131,6 @@ load 'run'
   log="$FLEET_DISPATCH_DIR/pass-steps.jsonl"
   # The finished pass, then the stopped one, stopped inside its starts: its steps end before the rest of the pass.
   assert_equal "$(jq -r '[.stopped, (.steps | test("reap wait [0-9]+s")), (.steps | test("rest \\(")), (.open >= 0 and .open <= .secs)] | @tsv' "$log")" $'false\ttrue\ttrue\ttrue\ntrue\ttrue\tfalse\ttrue'
+  # The finished pass carries the outcome it settled and its starts; the stopped one settled none (ar-10155).
+  assert_equal "$(jq -r '[.outcome, (.reason | type), .started] | @tsv' "$log")" $'WORKED\tstring\t1\n\tnull\t0'
 }

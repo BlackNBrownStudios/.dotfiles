@@ -1,0 +1,251 @@
+//! The lease holder's pass health: how its last `fleet-dispatch run` pass ended, read from
+//! `pass-steps.jsonl` in the synced dispatch store (`pass_steps_record`, fleet-dispatch
+//! `docs/contract.md`). Only the lease holder runs a pass, so the newest line is the holder's, and
+//! the file syncs with the store, so every machine reads the same pass. The verdict draws it on the
+//! dispatch node (`queue_verdict`) and the Dispatch now panel shows it (`dispatch_now`). Why: the
+//! holder's own logs are local, and ctl-hel1's passes stopped at the unit's 30 minutes for hours
+//! while every other machine showed nothing wrong (ar-10155).
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use chrono::DateTime;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::display::Shown;
+
+/// How much of the end of the file is read: a line is under 2 KB, so this holds the holder's last
+/// several passes however long the file has grown.
+const TAIL_BYTES: u64 = 64 * 1024; // mechanism: a read bound, no operator choice
+
+/// One step of a pass as its steps line says it: `reap settle-after 483s`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Step {
+    pub name: String,
+    pub secs: u64,
+}
+
+/// The holder's last pass.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Pass {
+    /// The machine that ran it: the lease holder.
+    pub host: String,
+    /// When it ended, as the line stamps it.
+    pub at: String,
+    pub epoch: Option<i64>,
+    /// How long it ran.
+    pub secs: u64,
+    /// The unit stopped it before it ended (RuntimeMaxSec).
+    pub stopped: bool,
+    /// The outcome it settled last (WORKED, NOOP, BLOCKED, FAILED); None for a stopped pass and
+    /// for a line written before the field was.
+    pub outcome: Option<String>,
+    pub reason: Shown,
+    pub started: u64,
+    /// Its slowest step; for a stopped pass the step it was in counts, named after the one before.
+    pub slowest: Option<Step>,
+    /// How many of this host's passes in a row, newest back, stopped: 0 when the last one ended.
+    pub stops_in_row: u32,
+}
+
+/// The dispatch store's pass-steps file (`FLEET_DISPATCH_DIR`, as fleet-dispatch reads it).
+pub fn path() -> PathBuf {
+    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch").join("pass-steps.jsonl")
+}
+
+/// The last `TAIL_BYTES` of a file as text, from the start of its first whole line.
+pub(crate) fn tail(path: &Path) -> Result<String, String> {
+    let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    let from = len.saturating_sub(TAIL_BYTES);
+    f.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(if from > 0 {
+        text.split_once('\n')
+            .map_or(String::new(), |(_, r)| r.to_string())
+    } else {
+        text
+    })
+}
+
+/// The steps of a steps line, `reap wait 50s, ..., headroom, candidates and hosts 19s`: a step ends
+/// at its `<N>s`, so a comma inside a step's name stays in the name.
+pub fn steps(line: &str) -> Vec<Step> {
+    let (mut out, mut name) = (vec![], String::new());
+    for part in line.split(", ") {
+        if !name.is_empty() {
+            name.push_str(", ");
+        }
+        name.push_str(part);
+        let timed = name.rsplit_once(' ').and_then(|(n, t)| {
+            let secs = t.strip_suffix('s')?.parse::<u64>().ok()?;
+            Some((n.to_string(), secs))
+        });
+        if let Some((n, secs)) = timed {
+            out.push(Step { name: n, secs });
+            name.clear();
+        }
+    }
+    out
+}
+
+/// The slowest step of a line; a stopped pass's open step counts, named after the step before it.
+fn slowest(v: &Value) -> Option<Step> {
+    let mut all = steps(v["steps"].as_str().unwrap_or_default());
+    if v["stopped"] == true {
+        let open = v["open"].as_u64().unwrap_or(0);
+        let name = all.last().map_or("the first step".into(), |s| {
+            format!("the step after {}", s.name)
+        });
+        all.push(Step { name, secs: open });
+    }
+    // The first of the slowest: max_by_key keeps the last of equals, so reverse first.
+    all.into_iter().rev().max_by_key(|s| s.secs)
+}
+
+/// The holder's last pass from the file's text: the newest line, and that host's lines before it
+/// for the stops in a row. None when no line parses.
+pub fn last(text: &str) -> Option<Pass> {
+    let mut lines = text
+        .lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok());
+    let v = lines.next()?;
+    let host = v["host"].as_str().unwrap_or_default().to_string();
+    let stopped = v["stopped"] == true;
+    let stops_in_row = if stopped {
+        let before = lines
+            .filter(|l| l["host"].as_str() == Some(host.as_str()))
+            .take_while(|l| l["stopped"] == true)
+            .count();
+        u32::try_from(before + 1).unwrap_or(u32::MAX)
+    } else {
+        0
+    };
+    let at = v["ts"].as_str().unwrap_or_default().to_string();
+    Some(Pass {
+        epoch: DateTime::parse_from_rfc3339(&at)
+            .ok()
+            .map(|t| t.timestamp()),
+        at,
+        secs: v["secs"].as_u64().unwrap_or(0),
+        stopped,
+        outcome: v["outcome"].as_str().map(str::to_string),
+        reason: Shown::note(v["reason"].as_str().unwrap_or_default()),
+        started: v["started"].as_u64().unwrap_or(0),
+        slowest: slowest(&v),
+        stops_in_row,
+        host,
+    })
+}
+
+/// The holder's last pass read from `path`, None when no pass is recorded yet, or why it could not
+/// be read.
+pub fn read(path: &Path) -> Result<Option<Pass>, String> {
+    match tail(path) {
+        Ok(t) => Ok(last(&t)),
+        Err(_) if !path.exists() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// The store's file on 2026-12-17, lines 193 to 197 as written: razer-laptop's last pass before
+    /// the lease moved (a line older than the outcome field), then ctl-hel1's four, each stopped
+    /// by its unit, three at 1800 s.
+    pub(crate) const STOPPED_ON_HEL1: &str = concat!(
+        r#"{"ts":"2026-12-17T10:35:59-08:00","host":"razer-laptop","secs":257,"stopped":false,"steps":"reap wait 0s, reap rows 1s, reap jobs 0s, reap settle-after 14s, reap ask-held 0s, reap landed 1s, reap sessions 23s, reap replays 0s, reap orphans 2s, reap held rows 2s, reap answered gates 2s, reap moved gates 1s, reap plans 5s, reap epics 3s, scan 1s, gates 1s, pulled 1s, jobs 0s, triage 38s, beside 3s, pace 0s, room 15s, hosts 1s, candidates 9s, asks 1s, preempt 0s, top-ups 3s, floors 16s, queue (0 started) 20s, fill 35s, rest (0 started) 16s, share 10s, exits 0s, route 14s, adopt 0s, judge 0s, headroom, candidates and hosts 19s","open":0}"#,
+        "\n",
+        r#"{"ts":"2026-12-17T11:16:47-08:00","host":"ctl-hel1","secs":1800,"stopped":true,"steps":"reap wait 2s, reap rows 120s, reap jobs 30s, reap settle-after 574s, reap ask-held 39s, reap landed 62s, reap sessions 558s, reap replays 3s, reap orphans 85s, reap held rows 72s, reap answered gates 120s, reap moved gates 63s","open":68}"#,
+        "\n",
+        r#"{"ts":"2026-12-17T11:21:56-08:00","host":"ctl-hel1","secs":292,"stopped":true,"steps":"reap wait 4s, reap rows 146s, reap jobs 18s","open":98}"#,
+        "\n",
+        r#"{"ts":"2026-12-17T12:25:37-08:00","host":"ctl-hel1","secs":1800,"stopped":true,"steps":"reap wait 2s, reap rows 36s, reap jobs 11s, reap settle-after 567s, reap ask-held 9s, reap landed 15s, reap sessions 177s, reap replays 1s, reap orphans 67s, reap held rows 140s, reap answered gates 120s, reap moved gates 179s","open":469}"#,
+        "\n",
+        r#"{"ts":"2026-12-17T12:56:26-08:00","host":"ctl-hel1","secs":1802,"stopped":true,"steps":"reap wait 7s, reap rows 51s, reap jobs 10s, reap settle-after 483s, reap ask-held 52s, reap landed 178s, reap sessions 774s, reap replays 2s, reap orphans 75s, reap held rows 29s, reap answered gates 63s, reap moved gates 48s","open":15}"#,
+        "\n",
+    );
+
+    #[test]
+    fn a_step_ends_at_its_seconds_so_a_comma_in_its_name_stays() {
+        let s = steps("reap wait 50s, queue (5 started) 140s, headroom, candidates and hosts 19s");
+        let names: Vec<_> = s.iter().map(|s| (s.name.as_str(), s.secs)).collect();
+        assert_eq!(
+            names,
+            [
+                ("reap wait", 50),
+                ("queue (5 started)", 140),
+                ("headroom, candidates and hosts", 19)
+            ]
+        );
+        assert_eq!(steps(""), []);
+    }
+
+    #[test]
+    fn the_newest_line_is_the_holder_and_its_stops_in_a_row_count_back_to_a_finished_one() {
+        let p = last(STOPPED_ON_HEL1).unwrap();
+        assert_eq!(
+            (p.host.as_str(), p.secs, p.stopped),
+            ("ctl-hel1", 1802, true)
+        );
+        assert_eq!(p.stops_in_row, 4, "all four of ctl-hel1's passes stopped");
+        assert_eq!(p.outcome, None, "a stopped pass settled no outcome");
+        let s = p.slowest.unwrap();
+        assert_eq!((s.name.as_str(), s.secs), ("reap sessions", 774));
+        // A pass of another host between two stops ends neither host's run of them.
+        let mixed: Vec<_> = STOPPED_ON_HEL1.lines().skip(1).collect();
+        let finished_between = format!(
+            "{}\n{}\n{}",
+            mixed[2],
+            STOPPED_ON_HEL1.lines().next().unwrap(),
+            mixed[3]
+        );
+        assert_eq!(last(&finished_between).unwrap().stops_in_row, 2);
+    }
+
+    #[test]
+    fn a_stopped_pass_whose_open_step_ran_longest_names_it_after_the_step_before() {
+        let one = r#"{"ts":"2026-12-17T12:00:00-08:00","host":"ctl-hel1","secs":1800,"stopped":true,"steps":"reap wait 4s, reap rows 146s","open":1650}"#;
+        let p = last(one).unwrap();
+        assert_eq!(p.stops_in_row, 1);
+        let s = p.slowest.unwrap();
+        assert_eq!(
+            (s.name.as_str(), s.secs),
+            ("the step after reap rows", 1650)
+        );
+    }
+
+    #[test]
+    fn a_finished_pass_has_no_stops_and_carries_its_outcome() {
+        let fin = r#"{"ts":"2026-12-17T14:00:00-08:00","host":"razer-laptop","secs":678,"stopped":false,"steps":"reap wait 0s, triage 11s","open":0,"outcome":"WORKED","reason":"started queue item a","started":3}"#;
+        let p = last(&format!("{STOPPED_ON_HEL1}{fin}\n")).unwrap();
+        assert_eq!(
+            (p.host.as_str(), p.stopped, p.stops_in_row),
+            ("razer-laptop", false, 0)
+        );
+        assert_eq!(p.outcome.as_deref(), Some("WORKED"));
+        assert_eq!((p.reason.full(), p.started), ("started queue item a", 3));
+        // NEGATIVE CONTROL: a line older than the outcome field reads as no outcome, not as a stop.
+        let p = last(STOPPED_ON_HEL1.lines().next().unwrap()).unwrap();
+        assert_eq!((p.outcome, p.stopped, p.stops_in_row), (None, false, 0));
+    }
+
+    #[test]
+    fn a_missing_file_is_no_pass_and_the_tail_drops_a_cut_first_line() {
+        let d = std::env::temp_dir().join(format!("pass-health-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("pass-steps.jsonl");
+        assert_eq!(read(&f), Ok(None), "no pass recorded yet is not an error");
+        let pad = format!("{}\n", "x".repeat(TAIL_BYTES as usize));
+        std::fs::write(&f, format!("{pad}{STOPPED_ON_HEL1}")).unwrap();
+        assert_eq!(read(&f).unwrap().unwrap().host, "ctl-hel1");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

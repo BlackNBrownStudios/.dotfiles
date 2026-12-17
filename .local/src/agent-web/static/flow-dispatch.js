@@ -57,14 +57,19 @@ const DNOW_PATH = "/api/dispatch/now";
 const DNOW_TONE = { WORKED: "", NOOP: "muted", BLOCKED: "warn", FAILED: "bad", STALLED: "bad" };
 const DNOW_WAITS = { off: "starts none of its rows", core: "starts only its core rows", backfill: "taken once no other board has a row" };
 
+// The lease holder's last pass (hub_core::pass_health), the same on every machine: a pass the unit
+// stopped is amber, two or more in a row red, as the dispatch node judges it.
 function dnowPass(d) {
   if (d.pass_error) return errPanel(errText(d.pass_error), { card: true });
   const p = d.last_pass;
-  if (!p) return `<div class="muted">No dispatch pass is recorded on this machine.</div>`;
+  if (!p) return `<div class="muted">No dispatch pass is recorded in the dispatch store.</div>`;
   const when = p.epoch ? `${clock(p.epoch * 1e3)}, ${ago(p.epoch)} ago` : p.at;
-  const why = shownFull(p.reason) || (p.gate ? `stopped at ${p.gate}` : "");
-  return `<div><span class="${DNOW_TONE[p.outcome] ?? ""}">${esc(p.outcome)}</span> <span class="muted">${esc(when)}${p.started ? `, started ${p.started}` : ""}</span></div>` +
-    (why ? `<div class="wrap muted">${esc(why)}</div>` : "");
+  const slow = p.slowest ? `slowest step ${p.slowest.name} ${durSecs(p.slowest.secs)}` : "";
+  const head = p.stopped
+    ? `<span class="${p.stops_in_row > 1 ? "bad" : "warn"}">stopped</span> <span class="muted">${esc(p.host)}, ${esc(when)}, at ${durSecs(p.secs)}${p.stops_in_row > 1 ? `, ${p.stops_in_row} in a row` : ""}</span>`
+    : `<span class="${DNOW_TONE[p.outcome] ?? ""}">${esc(p.outcome || "no outcome")}</span> <span class="muted">${esc(p.host)}, ${esc(when)}, ran ${durSecs(p.secs)}${p.started ? `, started ${p.started}` : ""}</span>`;
+  const why = [shownFull(p.reason), slow].filter(Boolean).join("; ");
+  return `<div>${head}</div>` + (why ? `<div class="wrap muted">${esc(why)}</div>` : "");
 }
 
 // Ready and held are the rail's own counts (hub_core::queue::Queued): `-` when agent-queue sent none.

@@ -62,6 +62,7 @@ settle() {
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || { PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0; return 0; }
   if [ "${KICK:-0}" = 0 ]; then
+    PASS_OUT=$1 PASS_WHY=$2   # the last outcome a pass settles is the one its pass-steps line carries
     proof_outcome fleet-dispatch "$1" "$2" 2>/dev/null || true
     pass_record "$1" "$2"
   else
@@ -191,15 +192,19 @@ triage_pass() {
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 
-# pass_steps_record <stopped 0|1> -- one {ts, host, secs, stopped, steps, open} line for a real pass in PASS_STEPS_LOG, the
-# last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark, the step still running when
-# systemd stopped it. The journal holds the same words, but only on the lease holder; this file syncs with the store, so
-# any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker could read which step).
+# pass_steps_record <stopped 0|1> -- one {ts, host, secs, stopped, steps, open, outcome, reason, started} line for a real
+# pass in PASS_STEPS_LOG, the last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark,
+# the step still running when systemd stopped it. outcome and reason are the last ones the pass settled (null for a stopped
+# pass, which settles none), started its starts. The journal holds the same words, but only on the lease holder; this file
+# syncs with the store, so any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker
+# could read which step) and how the holder's last pass ended (the dispatch node, hub-core pass_health, ar-10155).
 pass_steps_record() {
   local line
-  # bounded: a 0 or 1 flag and two second counts
+  # bounded: a 0 or 1 flag, three counts, an outcome word and one settle reason
   line=$(jq -cn --arg ts "$(date -Is)" --arg h "${FLEET_HOST:-}" --argjson s "$SECONDS" --argjson k "$1" --arg st "$PASS_TIMES" \
-    --argjson o "$(( SECONDS - PASS_MARK ))" '{ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o}') || return 0
+    --argjson o "$(( SECONDS - PASS_MARK ))" --arg out "${PASS_OUT:-}" --arg why "${PASS_WHY:-}" --argjson n "${STARTED:-0}" \
+    '{ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o,
+      outcome: (if $k == 1 or $out == "" then null else $out end), reason: (if $k == 1 then null else $why end), started: $n}') || return 0
   { tail -n "$(( PASS_STEPS_KEEP - 1 ))" "$PASS_STEPS_LOG" 2>/dev/null; printf '%s\n' "$line"; } > "$PASS_STEPS_LOG.$$" &&
     mv -f "$PASS_STEPS_LOG.$$" "$PASS_STEPS_LOG" || rm -f "$PASS_STEPS_LOG.$$"
 }
@@ -227,7 +232,7 @@ pass_stopped() {
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
-  HUMAN_PASS=0 PLANS_STARTED=''
+  HUMAN_PASS=0 PLANS_STARTED='' PASS_OUT='' PASS_WHY=''
   QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
   NO_ROUTE=(); unset NEXT_QUEUED   # set once a pass has read the queue (the trainee floor), even to nothing
 }

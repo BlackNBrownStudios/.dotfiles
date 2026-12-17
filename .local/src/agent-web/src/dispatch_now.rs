@@ -1,13 +1,15 @@
 //! Flow's dispatch link block "Dispatch now" (`GET /api/dispatch/now`, `hub_core::dispatch_now`):
-//! the last pass, the limits it judged, the queue's counts and the projects dispatch leaves
+//! the lease holder's last pass, the limits it judged, the queue's counts and the projects dispatch leaves
 //! waiting. It starts no CLI of its own: the limits ride the header's cached read of the last
 //! pass's `headroom.json` (`sessions::Cache::capacity`), the counts the queue's cached read, the
-//! projects the settings page's cached read, and the pass is the tail of two small logs. The page
+//! projects the settings page's cached read, and the pass is `pass_health`'s read of the synced
+//! `pass-steps.jsonl`, the same on every machine. The page
 //! asks for it only while the dispatch link shows (dashboards rule 10).
 
 use axum::extract::State;
 use axum::Json;
 use hub_core::dispatch_now::{self, DispatchNow};
+use hub_core::pass_health;
 use serde_json::Value;
 
 use crate::cache::off;
@@ -28,7 +30,7 @@ pub async fn get(State(s): State<Shared>) -> ApiResult<Json<DispatchNow>> {
         s.session_table.capacity(),
         s.queue.queue(),
         crate::settings::read(),
-        off(|| dispatch_now::read_pass(&dispatch_now::state_dir())),
+        off(|| pass_health::read(&pass_health::path())),
     );
     let pass = pass.and_then(|r| r).map_err(|e| format!("last pass: {e}"));
     // Each source fails on its own: a failed capacity read is the limits' error alone.
