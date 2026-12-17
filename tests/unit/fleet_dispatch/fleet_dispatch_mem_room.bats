@@ -82,12 +82,12 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   touch -d '10 minutes ago' "$app/agent-game-fix-1.scope"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
   assert_success
-  assert_line --index 0 'mem 67108864 62914560 2097152 9437184 4194304 0'
+  assert_line --index 0 'mem 67108864 62914560 2097152 9437184 4194304 0 0'
   assert_line --index 1 --regexp '^s 102400 (600|601|602)$'
   assert_equal "${#lines[@]}" 2
   # NEGATIVE CONTROL: no cgroup tree (a machine with no k3s, no slice cap, no session) reads - for each.
   DISPATCH_CGROUP="$SANDBOX/none" run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
-  assert_output 'mem 67108864 62914560 - - - 0'
+  assert_output 'mem 67108864 62914560 - - - 0 -'
 }
 
 @test "fleet-dispatch mem in a container with no user slice reads its own cgroup's memory.max and use, not the host's MemAvailable (ar-8538)" {
@@ -97,7 +97,7 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
   assert_success
   # 4 GiB limit, 1 GiB held (2 GiB current less 1 GiB file cache: no session is live, so the active file nets off), against the fixture host's 60 GiB available.
-  assert_line --index 0 'mem 67108864 62914560 - 4194304 1048576 0'
+  assert_line --index 0 'mem 67108864 62914560 - 4194304 1048576 0 0'
   # The room follows that limit: 4.0 less the 20% floor and the 1.0 held is 2.2 GiB, not the host's 60.
   DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
   assert_output --regexp '^2 0 .* its slice MemoryMax 4\.0 GiB '
@@ -105,16 +105,16 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   local slice=$cg/user.slice/user-$(id -u).slice
   mkdir -p "$slice"; echo $(( 3 * 1073741824 )) > "$slice/memory.current"; : > "$slice/memory.stat"; echo 9663676416 > "$slice/memory.max"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
-  assert_line --index 0 'mem 67108864 62914560 - 9437184 3145728 0'
+  assert_line --index 0 'mem 67108864 62914560 - 9437184 3145728 0 0'
   rm -r "$cg/user.slice"
   # An unlimited container (memory.max is "max") reads its use and no limit.
   echo max > "$cg/memory.max"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
-  assert_line --index 0 'mem 67108864 62914560 - - 1048576 0'
+  assert_line --index 0 'mem 67108864 62914560 - - 1048576 0 0'
   # NEGATIVE CONTROL: a cgroup root with no memory.max (the host) leaves the slice unread.
   rm "$cg/memory.max" "$cg/memory.current" "$cg/memory.stat"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
-  assert_line --index 0 'mem 67108864 62914560 - - - 0'
+  assert_line --index 0 'mem 67108864 62914560 - - - 0 -'
 }
 
 @test "a full slice whose pages are mostly active file reads no room: the working set stays charged (ar-8758)" {
@@ -125,7 +125,7 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   echo 9663676416 > "$slice/memory.max"; echo 9600000000 > "$slice/memory.current"
   printf 'active_file 6442450944\ninactive_file 536870912\n' > "$slice/memory.stat"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
-  assert_line --index 0 'mem 67108864 62914560 - 9437184 8850712 0'
+  assert_line --index 0 'mem 67108864 62914560 - 9437184 8850712 0 0'
   assert_line --index 1 --regexp '^s 102400 '
   DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
   assert_output --regexp '^0 1 0 its slice MemoryMax 9\.0 GiB '
@@ -138,7 +138,7 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   rm -r "$slice/user@$(id -u).service/app.slice/agent-game-fix-1.scope"
   printf 'active_file 6442450944\ninactive_file 536870912\n' > "$slice/memory.stat"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
-  assert_line --index 0 'mem 67108864 62914560 - 9437184 2559256 0'
+  assert_line --index 0 'mem 67108864 62914560 - 9437184 2559256 0 0'
   DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
   assert_output --regexp '^[1-9]'
 }
@@ -153,4 +153,24 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   assert_output --partial '5/5 free	open; its slice MemoryMax 9.0 GiB less the 20% floor and the 2.0 it holds: 5.2 GiB, 5 sessions of 1024 MiB'
   refute_output --partial 'under the 20% floor'
+}
+
+@test "a slice held mostly by tmpfs says so in its room line, so a starved pass names /tmp (ar-10135)" {
+  local slice=$DISPATCH_CGROUP/user.slice/user-$(id -u).slice
+  mkdir -p "$slice"
+  # razer-laptop 2026-12-17: a 20 GiB slice holding 16 GiB, 11 GiB of it leaked /tmp files (no swap), so 0 run units.
+  echo 21474836480 > "$slice/memory.max"; echo 17179869184 > "$slice/memory.current"
+  printf 'anon 5368709120\nshmem 11811160064\n' > "$slice/memory.stat"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
+  assert_line --index 0 'mem 67108864 62914560 - 20971520 16777216 0 11534336'
+  DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
+  assert_output --regexp '^0 0 0 its slice MemoryMax 20\.0 GiB less the 20% floor and the 16\.0 it holds, 11\.0 of it tmpfs \(/tmp, /dev/shm\): '
+  # NEGATIVE CONTROL: 1 GiB of tmpfs in the same slice is no quarter of it, and the line names none.
+  printf 'anon 5368709120\nshmem 1073741824\n' > "$slice/memory.stat"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
+  DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
+  refute_output --partial 'tmpfs'
+  # NEGATIVE CONTROL: a worker on an older fleet-dispatch sends no shmem field and reads as before.
+  DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room 'mem 67108864 62914560 - 20971520 16777216 0'
+  assert_output --regexp '^0 0 0 its slice MemoryMax 20\.0 GiB less the 20% floor and the 16\.0 it holds: '
 }

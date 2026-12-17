@@ -113,6 +113,27 @@ setup() {
   assert_success
 }
 
+# docs/architecture.md "Rust or bash" gives every .local/src/<tool>/lib/*.sh a verdict and an owner
+# (ar-8548). A lib added with no row, or a row left naming a lib a port deleted, fails here, so the
+# PR that changes the libs edits the map. A lib in two rows is a second verdict, and fails too.
+@test "Rust or bash: every .local/src/*/lib/*.sh has one row in docs/architecture.md, and every row names a file" {
+  local map tree missing stale twice
+  map=$(awk '/^### Rust or bash$/ { on = 1; next } on && /^#/ { exit } on && /^\| `/' "$REPO_ROOT/docs/architecture.md" |
+    awk -F'|' '{ tool = $2; gsub(/[` ]/, "", tool); n = split($3, a, "`")
+      for (i = 2; i <= n; i += 2) if (a[i] ~ /\.sh$/) print ".local/src/" tool "/lib/" a[i] }' | sort)
+  tree=$(git -C "$REPO_ROOT" ls-files ':(glob).local/src/*/lib/*.sh' | sort)
+  # An empty read on either side is a broken parse, not a clean map.
+  [ "$(grep -c . <<<"$map")" -gt 50 ] || fail "read $(grep -c . <<<"$map") libs from the Rust or bash table; its heading or row shape changed"
+  [ "$(grep -c . <<<"$tree")" -gt 50 ] || fail "git ls-files found $(grep -c . <<<"$tree") libs under .local/src/*/lib"
+  missing=$(comm -13 <(sort -u <<<"$map") - <<<"$tree")
+  stale=$(comm -23 <(sort -u <<<"$map") - <<<"$tree")
+  twice=$(uniq -d <<<"$map")
+  [ -z "$missing$stale$twice" ] || fail "docs/architecture.md \"Rust or bash\" is out of date: give each lib one row (verdict, carried by, system)
+no row: ${missing:-none}
+no file: ${stale:-none}
+in two rows: ${twice:-none}"
+}
+
 # The picker reads a test's dependencies from the names in it, and a directory only as
 # `<dir>/`. A recursive grep, find, rg, git grep or git ls-files over $REPO_ROOT that names no
 # such directory depends on files the picker cannot see, so it belongs in this file.
