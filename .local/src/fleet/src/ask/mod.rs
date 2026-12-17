@@ -24,6 +24,7 @@ pub mod relay;
 pub mod reopen;
 pub mod reply;
 pub mod route;
+pub mod scope;
 pub mod set;
 pub mod settle;
 pub mod state;
