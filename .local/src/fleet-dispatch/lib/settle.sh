@@ -1325,6 +1325,41 @@ reap_settle_after() {
   [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
 }
 
+# reap_after_rows -- a queued plan phase held only on after: items goes back to its board row gated #after/<their
+# rows> (agent-queue return writes the gates, return_gates), so the queue holds only work that can start now. Its
+# row comes back when the phase before it closes ok (agent-queue pull_after), or on the next pass once that phase
+# records an open PR: the gate then reads clear stacked (gate.rs open_row), pull_closed_after pulls the row and
+# promote puts the stack slug on its after:. add --plan still files every phase as an item: a session's story row
+# goes through intake, so no row id exists to gate on at the add (ar-7422). A phase whose after: item has no row
+# yet waits for triage to file it; only a chain's root is returned, and return takes the queued items after it.
+# A phase whose after: item records a PR stays queued: its gate would read clear stacked, promote would queue it
+# again and the next pass return it, every pass (hold.rs after_hold holds one it cannot stack, such as two open PRs).
+# Why: 49 of 194 queued items were later phases nothing could start (2026-12-17, ar-10196).
+reap_after_rows() {
+  local slug out
+  while IFS= read -r slug; do
+    [ -n "$slug" ] || continue
+    if out=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "a later plan phase waits on its board row, gated on the phase before it, not in the queue" </dev/null 2>&1); then
+      logline "reap: plan phase $slug returned to its board row, gated on the row of each item it waits after: ${out//$'\n'/; }"
+    else
+      logline "reap: plan phase $slug stays queued: agent-queue return failed: ${out##*$'\n'}"
+    fi
+  done < <(active_items | jq -rs '
+    # A returnable phase: queued, a plan and a row, held only on live items that each have a row and no PR.
+    # Then, to a fixed point, drop one a queued item outside the set waits after: return would take that one too.
+    def keep($q): . as $s | ($s | map(.slug)) as $in
+      | ($s | map(select(.slug as $x | all($q[]; (.slug | IN($in[])) or ((.after // "") | split(" ") | index([$x])) == null))))
+      | if length == ($s | length) then . else keep($q) end;
+    (map({key: .slug, value: ((.row // "") != "" and (.open_pr // "") == "" and (.pr // "") == "")}) | from_entries) as $gates
+    | map(select(.state == "queued")) as $q
+    | [$q[] | select((.plan // "") != "" and (.row // "") != "")
+        | ((.hold // "") | capture("^after (?<d>[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*)$").d // null) as $d
+        | select($d != null) | {slug, deps: ($d | split(" "))}
+        | select(all(.deps[]; $gates[.] == true))] | keep($q) as $c
+    | ($c | map(.slug)) as $cs
+    | $c[] | select(any(.deps[]; IN($cs[])) | not) | .slug' 2>/dev/null)
+}
+
 # reap_done_rows -- the row of a board item cancelled or failed with no session of its own (cancelled
 # while queued, say), today's and yesterday's (settle_row). Each board is read once and settle_row runs only for
 # an item whose row is started, the one row it acts on: one settle_row per done item, each a queue read and a
@@ -1359,6 +1394,7 @@ reap_steps() {
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
   reap_settle_after; pass_mark "reap settle-after"
+  reap_after_rows; pass_mark "reap after-rows"
   reap_ask_held; pass_mark "reap ask-held"
   settle_landed; pass_mark "reap landed"
 }

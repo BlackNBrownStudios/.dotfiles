@@ -166,3 +166,46 @@ load 'common'
   cmd_reap >/dev/null; cmd_reap >/dev/null
   [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-busy.md 2>/dev/null)" ] || fail "a dead pid kept the item"
 }
+
+
+# ar-10196: 49 of 194 queued items were later plan phases held after the phase before, work nothing could start.
+# NEGATIVE CONTROLS: an after: item with no row, one that records a PR, an item with no plan, and a phase a queued
+# item outside the chain waits after each stay queued.
+@test "reap: a queued plan phase held after a phase with a row goes back to its row gated #after/, the phases after it too; no row, a PR, no plan or an outside follower keeps it (ar-10196)" {
+  project game beta "$SANDBOX/repos/game"
+  plan="$SANDBOX/chain-plan.md"
+  printf '# p\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n' > "$plan"
+  # q <slug> <row id or -> <after or -> [plan phase]
+  q() {
+    agent-queue add --project game --slug "$1" "work $1" >/dev/null
+    [ "$2" = - ] || agent-queue set "$1" "row=game:$2" >/dev/null
+    [ "$3" = - ] || agent-queue set "$1" "after=$3" >/dev/null
+    [ -z "${4:-}" ] || agent-queue set "$1" "plan=$plan" "phases=$4" >/dev/null
+  }
+  q gp-p1 gm-1 -
+  q gp-p2 gm-2 gp-p1 2
+  q gp-p3 gm-3 gp-p2 3
+  q nr-p1 - -
+  q nr-p2 gm-5 nr-p1 2
+  q pr-p1 gm-6 -
+  agent-queue set pr-p1 open_pr=o/game#12 >/dev/null
+  q pr-p2 gm-7 pr-p1 2
+  q np gm-8 gp-p1
+  q of-p1 gm-9 -
+  q of-p2 gm-10 of-p1 2
+  q of-x - of-p2
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  grep -q 'reap: plan phase gp-p2 returned to its board row' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the return"
+  assert_called 'tag --add after/gm-1 gm-2'
+  assert_called 'tag --add after/gm-2 gm-3'
+  for s in gp-p2 gp-p3; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
+  for s in gp-p1 nr-p1 nr-p2 pr-p1 pr-p2 np of-p1 of-p2 of-x; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
+  # Nothing left to return: the next pass gates no row.
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_equal "$(grep -c 'returned to its board row' "$FLEET_DISPATCH_JOURNAL")" 1
+  ! grep -q 'tag --add after/' "$NOTES_FIXTURE/calls.log" || fail "a second pass gated a row again"
+}
