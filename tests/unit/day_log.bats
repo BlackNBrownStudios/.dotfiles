@@ -12,7 +12,7 @@ setup() {
   sandbox_init basic
   export TZ=America/Los_Angeles
   export DAYLOG_DIR="$HOME/.agent/daylog" DAYLOG_REFS_DIR="$HOME/refs"
-  export DAYLOG_STATE="$SANDBOX/state.json" DAYLOG_WATCH_LOG="$SANDBOX/watch.log"
+  export DAYLOG_STATE="$SANDBOX/state.json" DAYLOG_WATCH_LOG="$SANDBOX/watch.log" DAYLOG_FRESH_S=0   # json and show gather, as a test changes inputs between calls
   export DAYLOG_GROUPS="$SANDBOX/groups" DAYLOG_OUTCOMES_DIR="$HOME/.agent/outcomes"
   export SCHEDULES_SYNC=ss-stub DAYLOG_AUTHOR=Kblack0610 DAYLOG_AUTHORS="$SANDBOX/authors" DAYLOG_BENCH_CMD=bench-stub DAYLOG_USAGE_CMD=usage-stub
   echo fleet-worker > "$SANDBOX/authors"
@@ -630,6 +630,24 @@ PROM
   run --separate-stderr "$SUBJECT" json
   assert_success
   [[ "$stderr" == *"gathered 180 min ago"* ]]
+}
+
+@test "json and show read today's record when the timer gathered it under DAYLOG_FRESH_S ago, and gather it when older (ar-10066)" {
+  export DAYLOG_FRESH_S=600
+  mkdir -p "$DAYLOG_DIR"
+  local rec="$DAYLOG_DIR/2026-10-28.json"
+  echo '{"schema":2,"date":"2026-10-28","gathered_at":"2026-10-28T15:55:00-0700","merged":[]}' > "$rec"   # 5 min before DAYLOG_NOW
+  run "$SUBJECT" json
+  assert_success
+  assert_output "$(cat "$rec")"
+  [ ! -e "$GHD/calls" ]
+  run "$SUBJECT" show
+  [ ! -e "$GHD/calls" ]
+  jq '.gathered_at = "2026-10-28T15:49:00-0700"' "$rec" > "$rec.new" && mv "$rec.new" "$rec"   # 11 min
+  run "$SUBJECT" json
+  assert_success
+  [ -e "$GHD/calls" ]
+  [ "$(jq -r .gathered_at <<<"$output")" != 2026-10-28T15:49:00-0700 ]
 }
 
 @test "a fleet-lease that fails past its own exit codes writes no record of today and says why" {
