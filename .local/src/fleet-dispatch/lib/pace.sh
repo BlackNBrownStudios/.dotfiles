@@ -664,10 +664,18 @@ record_read() {
   [ -n "${SCRATCH:-}" ] && [ -d "$SCRATCH" ] && key=$(stat -c '%i.%s.%.9Y' "$NOTES_INGEST" 2>/dev/null) ||
     { notes log --days 2 --json 2>/dev/null; return; }
   f=$SCRATCH/log.$key
-  [ ! -e "$f" ] || { cat "$f"; return 0; }
-  t=$f.$BASHPID   # named here: in the command's own redirect, $BASHPID would expand in its forked child
+  # A copy another reader just replaced is gone before cat opens it: read afresh then.
+  [ ! -e "$f" ] || ! cat "$f" 2>/dev/null || return 0
+  t=$SCRATCH/part.$key.$BASHPID   # named here: in the command's own redirect, $BASHPID would expand in its forked child
   notes log --days 2 --json >"$t" 2>/dev/null; rc=$?
-  if [ "$rc" = 0 ]; then mv -f "$t" "$f" && cat "$f"; else rm -f "$t"; return "$rc"; fi
+  [ "$rc" = 0 ] || { rm -f "$t"; return "$rc"; }
+  mv -f "$t" "$f" || return 1
+  # One copy a command: a copy under an older key is a record no reader keys again, so it goes now (a reader that
+  # opened it keeps reading). Why: a long kick kept one 6.8 MB copy per record change, 59 copies and 376 MiB of
+  # razer's tmpfs /tmp in 8 min (2026-12-17, ar-10135).
+  local old
+  for old in "$SCRATCH"/log.*; do [ "$old" = "$f" ] || rm -f "$old"; done
+  cat "$f"
 }
 
 # record_unread -> the words for a record record_read could not read, which a reader that fails closed says.

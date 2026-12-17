@@ -436,9 +436,6 @@ return_chain() {
 # item's dead hold names: the tick's guard (fleet-dispatch reap) for a failed close that settled nothing.
 cmd_settle_after() {
   local usage="usage: agent-queue settle-after <slug> [<ask id>] | --all"
-  # Every way in opens the scratch its err files go under: the verb, and move's failed close, which runs this in
-  # a subshell (its trap then removes the dir when that subshell ends). A per-verb open missed the move (#6089 review).
-  [ -n "${SCRATCH-}" ] || scratch_open agent-queue || return 1
   [ "${1:-}" != --all ] || { settle_after_all; return; }
   local slug="${1:?$usage}" aid="${2:-}" g i have="" row end left="" why="" rowless="" human="" SF
   local -a chain=() files=()

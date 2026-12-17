@@ -596,12 +596,25 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # (kind_opens_pr's default). Why: agent-land files every After deploy: step as check(deploy), so from the area rule's
 # landing (#5857, 12-14) 52 unrelated deploy checks ran one at a time behind a check parked 44h on a human ask, and
 # 112 of 126 unheld queued items sat out of runnable on 2026-12-17 with 65 run units free.
+# The items a merge leaves are the exception both ways (agent-land deploy_steps and after_merge_steps, slugs
+# after-deploy-<N>-... and after-merge-<sha7>-<N>-...): area_keys gives each its merge's own key, <project>/deploy-pr-<N>,
+# and an after-merge apply <project>/after-merge too. So one merge's After deploy: steps run one at a time and only
+# once that merge's apply is done, and a project's applies run one at a time, while steps of different merges run at
+# once and none waits on a code change in area deploy. Why: one merge's steps can be a migrate then a restart, and a
+# step checks what its apply made live (the /code-review of #6099); the no-PR-kind rule alone ran them all at once.
+# Two repos of one project can share a PR number: those merges then wait on each other too.
 # area_jq prints AREA_JQ with that kind list (load_kinds; empty with no registry, which keeps the rule for every item).
 AREA_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
     def no_pr_kind: (.type // "" | tostring) as $k | $k != "" and (no_pr_kinds | index($k)) != null;
     def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null
-      and ((no_pr_kind | not) or in_flight);'
+      and ((no_pr_kind | not) or in_flight);
+    def merge_pr: [.slug // "" | (capture("^after-deploy-(?<n>[0-9]+)-"), capture("^after-merge-[0-9a-f]{7}-(?<n>[0-9]+)-")) | .n][0];
+    def area_keys: merge_pr as $n
+      | if $n == null then (if works_area then ["\(.project)/\(.area)"] else [] end)
+        elif (.slug | startswith("after-deploy-")) then ["\(.project)/deploy-pr-\($n)"]
+        else ["\(.project)/after-merge", "\(.project)/deploy-pr-\($n)"] end
+      | map(ascii_downcase);'
 area_jq() {
   local k list=()
   load_kinds
@@ -633,9 +646,9 @@ area_holders() {
   jq -r --slurpfile closed <(printf '%s\n' "$closed") "$PARTIAL_REST_JQ$(area_jq)$m"'
     def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
     def rest_settled: any(.pr, .open_pr; words | length > 0) and (partial_rest | map(ascii_downcase | IN($closed[0][]) | not) | any | not);
-    select(works_area and (.state != "queued" or in_flight))
+    select((area_keys | length > 0) and (.state != "queued" or in_flight))
     | select((parked_partial and rest_settled) or (.state == "review" and (partial | not) and landed and marked("watch")) | not)
-    | "\(.slug)\t\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
+    | "\(.slug)\t\(area_keys[])"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
 }
 queue_areas() { area_holders | cut -f2; return 0; }
 

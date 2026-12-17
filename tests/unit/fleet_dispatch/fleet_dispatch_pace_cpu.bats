@@ -213,6 +213,9 @@ export DISPATCH_CPUS_ALLOWED=0-3
   run pending_load 4
   assert_output "3 12.0"
   assert_equal "$(reads)" 3
+  # Three record changes keep one copy, the newest, and no part file: a long kick never fills tmpfs /tmp.
+  run bash -c 'ls "$1" | wc -l' _ "$SCRATCH"
+  assert_output 1
   # A failed read is not kept: the next reader tries again and counts the starts once it reads.
   dispatch_started now d
   touch "$NOTES_FIXTURE/log.fail"
