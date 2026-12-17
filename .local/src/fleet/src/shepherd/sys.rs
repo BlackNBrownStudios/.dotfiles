@@ -22,7 +22,9 @@ fn rc_of(s: ExitStatus) -> i32 {
 }
 
 fn text(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).trim_end_matches('\n').to_string()
+    String::from_utf8_lossy(b)
+        .trim_end_matches('\n')
+        .to_string()
 }
 
 pub fn cmd(argv: &[&str]) -> Command {
@@ -272,7 +274,10 @@ mod tests {
 
     #[test]
     fn last_reason_is_the_tail_after_the_last_colon_space() {
-        assert_eq!(last_reason("claude-acct: park: busy mid-turn"), "busy mid-turn");
+        assert_eq!(
+            last_reason("claude-acct: park: busy mid-turn"),
+            "busy mid-turn"
+        );
         assert_eq!(last_reason("no colon here"), "no colon here");
     }
 

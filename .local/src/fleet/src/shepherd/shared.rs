@@ -42,7 +42,8 @@ fn tooling(title: &str) -> bool {
         t[i] == b'.'
             && (word_byte(t[i - 1]) || t[i - 1] == b'-')
             && ["sh", "py", "yaml", "yml", "ps1"].iter().any(|ext| {
-                t[i + 1..].starts_with(ext.as_bytes()) && t.get(i + 1 + ext.len()).is_none_or(|&b| !word_byte(b))
+                t[i + 1..].starts_with(ext.as_bytes())
+                    && t.get(i + 1 + ext.len()).is_none_or(|&b| !word_byte(b))
             })
     })
 }
@@ -90,7 +91,10 @@ fn cell(v: &Value) -> String {
 }
 
 fn values(text: &str) -> Vec<Value> {
-    crate::json::stream(text).map_while(Result::ok).map(|(v, _)| v).collect()
+    crate::json::stream(text)
+        .map_while(Result::ok)
+        .map(|(v, _)| v)
+        .collect()
 }
 
 /// The owner `.shared` holds for a fact: its last line's.
@@ -106,7 +110,10 @@ fn owner_of(items: &str, fact: &str) -> Option<String> {
 /// Main's quarantine entries that have not ended. A lane whose last read failed is skipped: its
 /// entries may have left main since.
 fn quarantine(path: &std::path::Path) -> Vec<Value> {
-    let Some(q) = std::fs::read_to_string(path).ok().and_then(|t| crate::json::parse(&t)) else {
+    let Some(q) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| crate::json::parse(&t))
+    else {
         return vec![];
     };
     let today = crate::clock::local_day(now());
@@ -153,7 +160,12 @@ impl Shared<'_> {
             .quarantine
             .iter()
             .filter(|q| q.at("test").as_str().is_some_and(|x| x == test || x == t))
-            .filter_map(|q| q.at("row").as_str().filter(|r| !r.is_empty()).map(String::from))
+            .filter_map(|q| {
+                q.at("row")
+                    .as_str()
+                    .filter(|r| !r.is_empty())
+                    .map(String::from)
+            })
             .collect();
         let mut out: Vec<String> = self
             .active
@@ -188,7 +200,11 @@ impl Shared<'_> {
         }
         self.active
             .iter()
-            .filter(|i| s(i.at("project")) == self.proj() && s(i.at("priority")) != "low" && s(i.at("type")) == "fix")
+            .filter(|i| {
+                s(i.at("project")) == self.proj()
+                    && s(i.at("priority")) != "low"
+                    && s(i.at("type")) == "fix"
+            })
             .filter(|i| word_in(s(i.at("title")), c) && !tooling(s(i.at("title"))))
             .map(|i| s(i.at("slug")).to_string())
             .collect()
@@ -217,7 +233,10 @@ impl Shared<'_> {
         let c = class(test);
         !c.is_empty()
             && (self.class_owners(c).iter().any(|o| o == owner)
-                || self.sibling_owners(c, fact).iter().any(|(o, t)| o == owner && self.owners(t).iter().any(|x| x == owner)))
+                || self
+                    .sibling_owners(c, fact)
+                    .iter()
+                    .any(|(o, t)| o == owner && self.owners(t).iter().any(|x| x == owner)))
     }
 
     /// The one owner a red in that class goes to, or none.
@@ -231,20 +250,29 @@ impl Shared<'_> {
         if let Some(o) = self.class_owners(c).into_iter().next() {
             return Some(o);
         }
-        let worked: Vec<&str> = self.active.iter().filter_map(|i| i.at("row").as_str()).collect();
-        self.board.as_ref()?.at("rows").items().iter().find_map(|r| {
-            let (p, id) = (r.at("project").as_str()?, r.at("id").as_str()?);
-            let key = format!("{p}:{id}");
-            let text = s(r.at("text"));
-            (p == self.proj()
-                && s(r.at("lane")) == "agent"
-                && s(r.at("type")) == "fix"
-                && s(r.at("priority")) != "low"
-                && !worked.contains(&key.as_str())
-                && word_in(text, c)
-                && !tooling(text))
+        let worked: Vec<&str> = self
+            .active
+            .iter()
+            .filter_map(|i| i.at("row").as_str())
+            .collect();
+        self.board
+            .as_ref()?
+            .at("rows")
+            .items()
+            .iter()
+            .find_map(|r| {
+                let (p, id) = (r.at("project").as_str()?, r.at("id").as_str()?);
+                let key = format!("{p}:{id}");
+                let text = s(r.at("text"));
+                (p == self.proj()
+                    && s(r.at("lane")) == "agent"
+                    && s(r.at("type")) == "fix"
+                    && s(r.at("priority")) != "low"
+                    && !worked.contains(&key.as_str())
+                    && word_in(text, c)
+                    && !tooling(text))
                 .then(|| format!("board:{key}"))
-        })
+            })
     }
 
     /// The board from `notes board --json`, read once a sample unless `again` (a row filed since
@@ -271,11 +299,19 @@ impl Shared<'_> {
             .items()
             .iter()
             .find(|r| r.at("project").as_str() == Some(p) && r.at("id").as_str() == Some(k))
-            .and_then(|r| r.at("profile").as_str().filter(|x| !x.is_empty()).map(String::from))
+            .and_then(|r| {
+                r.at("profile")
+                    .as_str()
+                    .filter(|x| !x.is_empty())
+                    .map(String::from)
+            })
     }
 
     fn item(&self, slug: &str) -> Option<Value> {
-        self.active.iter().find(|i| i.at("slug").as_str() == Some(slug)).cloned()
+        self.active
+            .iter()
+            .find(|i| i.at("slug").as_str() == Some(slug))
+            .cloned()
     }
 
     /// Append a red's evidence to the owner of its class. A queued item is retasked, so its
@@ -303,10 +339,21 @@ impl Shared<'_> {
             }
             let it = item.clone().unwrap_or(Value::Null);
             if s(it.at("state")) == "queued" {
-                let r = sys::run_both(cmd(&["agent-queue", "retask", o, &format!("{}\n\n{line}", s(it.at("task")))]));
+                let r = sys::run_both(cmd(&[
+                    "agent-queue",
+                    "retask",
+                    o,
+                    &format!("{}\n\n{line}", s(it.at("task"))),
+                ]));
                 out = r.out;
                 if r.rc == 0 {
-                    note(ctx, &format!("shared red: {reason}; appended to {}, which owns a red in {c}", owner_name(o)));
+                    note(
+                        ctx,
+                        &format!(
+                            "shared red: {reason}; appended to {}, which owns a red in {c}",
+                            owner_name(o)
+                        ),
+                    );
                     return;
                 }
             }
@@ -321,10 +368,31 @@ impl Shared<'_> {
             }
             match prof {
                 Some(prof) => {
-                    let r = sys::run_both(cmd(&["notes", "--profile", &prof, "ptask", p, "--agent", "edit", id, "--detail", &line]));
+                    let r = sys::run_both(cmd(&[
+                        "notes",
+                        "--profile",
+                        &prof,
+                        "ptask",
+                        p,
+                        "--agent",
+                        "edit",
+                        id,
+                        "--detail",
+                        &line,
+                    ]));
                     if r.rc == 0 {
-                        let on = if item.is_some() { format!(" on its row {id}") } else { String::new() };
-                        note(ctx, &format!("shared red: {reason}; appended to {}{on}, which owns a red in {c}", owner_name(o)));
+                        let on = if item.is_some() {
+                            format!(" on its row {id}")
+                        } else {
+                            String::new()
+                        };
+                        note(
+                            ctx,
+                            &format!(
+                                "shared red: {reason}; appended to {}{on}, which owns a red in {c}",
+                                owner_name(o)
+                            ),
+                        );
                         return;
                     }
                     out = r.out;
@@ -366,10 +434,15 @@ impl Shared<'_> {
         let items = sys::slurp(&self.items);
         let mut keep = String::new();
         for [fact, test, _] in &self.rows {
-            let Some(slug) = owner_of(&items, fact).filter(|o| !fact.is_empty() && !o.is_empty()) else {
+            let Some(slug) = owner_of(&items, fact).filter(|o| !fact.is_empty() && !o.is_empty())
+            else {
                 continue;
             };
-            let now = if slug.starts_with("board:") { self.board_owner(&slug) } else { Some(slug.clone()) };
+            let now = if slug.starts_with("board:") {
+                self.board_owner(&slug)
+            } else {
+                Some(slug.clone())
+            };
             match now {
                 Some(n) if n == slug && slug.starts_with("board:") => keep.push_str(&format!("{fact}\t{slug}\n")),
                 Some(n) if self.owners(test).contains(&n) || self.class_owned(&n, test, fact) => {
@@ -409,7 +482,10 @@ impl Shared<'_> {
             return Ok(slug);
         }
         // Taken, slugs being cut to 40 characters: another test's item, or this one's at low.
-        let taken = r.out.lines().find_map(|l| l.rfind("already in the queue: ").map(|i| l[i + 22..].to_string()));
+        let taken = r.out.lines().find_map(|l| {
+            l.rfind("already in the queue: ")
+                .map(|i| l[i + 22..].to_string())
+        });
         if let Some(t) = taken.filter(|t| !t.is_empty() && self.owners(test).contains(t)) {
             return Ok(t);
         }
@@ -458,7 +534,10 @@ pub fn shared_sample(ctx: &Ctx) -> i32 {
     if a.rc != 0 {
         return 0;
     }
-    let Some(doc) = std::fs::read_to_string(&ctx.state).ok().and_then(|t| crate::json::parse(&t)) else {
+    let Some(doc) = std::fs::read_to_string(&ctx.state)
+        .ok()
+        .and_then(|t| crate::json::parse(&t))
+    else {
         return 0;
     };
     let rows = doc
@@ -512,9 +591,15 @@ pub fn shared_sample(ctx: &Ctx) -> i32 {
         match owner {
             Ok(o) => {
                 let _ = sys::append(&items, &format!("{fact}\t{o}\n"));
-                note(ctx, &format!("shared red: {reason}; owned by {}", owner_name(&o)));
+                note(
+                    ctx,
+                    &format!("shared red: {reason}; owned by {}", owner_name(&o)),
+                );
             }
-            Err(why) => note(ctx, &format!("shared red: could not file an owner for {test}: {why}")),
+            Err(why) => note(
+                ctx,
+                &format!("shared red: could not file an owner for {test}: {why}"),
+            ),
         }
     }
     0
@@ -528,7 +613,10 @@ mod tests {
     fn a_word_stands_alone() {
         assert!(word_in("fix Foo.Bar red", "Foo.Bar"));
         assert!(word_in("Foo.Bar", "Foo.Bar"));
-        assert!(!word_in("fix NS.Foo.Bar", "Foo.Bar"), "a dot before is part of a longer name");
+        assert!(
+            !word_in("fix NS.Foo.Bar", "Foo.Bar"),
+            "a dot before is part of a longer name"
+        );
         assert!(!word_in("fix Foo.Barn", "Foo.Bar"));
         assert!(word_in("Foo.Bar(1)", "Foo.Bar"));
         assert!(word_in("xFoo Foo", "Foo"), "a later occurrence counts");
@@ -557,15 +645,27 @@ mod tests {
 
     #[test]
     fn added_reads_the_owner_the_queue_printed() {
-        assert_eq!(added("queued shared-red-A.B -> /q/x.md"), Some("shared-red-A.B".into()));
-        assert_eq!(added("held shared-red-A.B -> ucp:ucp-1 (board)"), Some("board:ucp:ucp-1".into()));
+        assert_eq!(
+            added("queued shared-red-A.B -> /q/x.md"),
+            Some("shared-red-A.B".into())
+        );
+        assert_eq!(
+            added("held shared-red-A.B -> ucp:ucp-1 (board)"),
+            Some("board:ucp:ucp-1".into())
+        );
         assert_eq!(added("inboxed shared-red-A.B -> inbox"), None);
-        assert_eq!(added("agent-queue: shared-red-A.B is already in the queue: shared-red-A.B"), None);
+        assert_eq!(
+            added("agent-queue: shared-red-A.B is already in the queue: shared-red-A.B"),
+            None
+        );
     }
 
     #[test]
     fn owner_names_read_for_a_human() {
-        assert_eq!(owner_name("row:ucp:ucp-9"), "board row ucp:ucp-9 (quarantined on main)");
+        assert_eq!(
+            owner_name("row:ucp:ucp-9"),
+            "board row ucp:ucp-9 (quarantined on main)"
+        );
         assert_eq!(owner_name("board:ucp:ucp-9"), "board row ucp-9 on ucp");
         assert_eq!(owner_name("ar-1"), "queue item ar-1");
     }
@@ -585,11 +685,16 @@ mod tests {
             ),
             board: None,
             board_read: false,
-            quarantine: values(r#"{"test":"NS.Cls.Meth","row":"ucp-7"} {"test":"NS.Cls.Meth(2)","row":"ucp-8"} {"test":"X.Y.Z","row":"ucp-9"}"#),
+            quarantine: values(
+                r#"{"test":"NS.Cls.Meth","row":"ucp-7"} {"test":"NS.Cls.Meth(2)","row":"ucp-8"} {"test":"X.Y.Z","row":"ucp-9"}"#,
+            ),
             rows: vec![],
             items: PathBuf::from("/nonexistent/.shared"),
         };
-        assert_eq!(sh.owners("NS.Cls.Meth(2)"), ["a", "e", "row:ucp-7", "row:ucp-8"]);
+        assert_eq!(
+            sh.owners("NS.Cls.Meth(2)"),
+            ["a", "e", "row:ucp-7", "row:ucp-8"]
+        );
         assert_eq!(sh.class_owners("Cls"), ["f"]);
         assert_eq!(sh.class_owner("Cls"), Some("f".into()));
         assert_eq!(sh.class_owner("Other"), None);

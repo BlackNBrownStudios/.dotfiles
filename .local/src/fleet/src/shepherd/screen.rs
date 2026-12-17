@@ -5,7 +5,10 @@
 /// (3e7d9635 sat closable 11h on one). A screen with no rule is read whole.
 pub fn working_footer(screen: &str) -> bool {
     let lines: Vec<&str> = screen.split('\n').collect();
-    let from = lines.iter().rposition(|l| l.starts_with('─')).map_or(0, |i| i + 1);
+    let from = lines
+        .iter()
+        .rposition(|l| l.starts_with('─'))
+        .map_or(0, |i| i + 1);
     lines[from..].iter().any(|l| l.contains("esc to inter"))
 }
 
@@ -57,8 +60,14 @@ mod tests {
         assert!(idle_prompt(&screen("❯\u{a0}", "  ? for shortcuts")));
         assert!(idle_prompt(&screen("❯ ", "")));
         assert!(!idle_prompt(&screen("❯ fix the thing", "")));
-        assert!(idle_prompt(&screen("❯ Resend your message to try again", "")));
-        assert!(!idle_prompt(&screen("❯ Resend your message to try again now", "")));
+        assert!(idle_prompt(&screen(
+            "❯ Resend your message to try again",
+            ""
+        )));
+        assert!(!idle_prompt(&screen(
+            "❯ Resend your message to try again now",
+            ""
+        )));
     }
 
     #[test]
@@ -72,7 +81,9 @@ mod tests {
     #[test]
     fn only_the_footer_says_a_turn_runs() {
         assert!(working_footer(&format!("x\n{RULE}\n esc to interr")));
-        assert!(!working_footer(&format!("quoted: esc to interrupt\n{RULE}\n ? for shortcuts")));
+        assert!(!working_footer(&format!(
+            "quoted: esc to interrupt\n{RULE}\n ? for shortcuts"
+        )));
         assert!(working_footer("no rule, esc to interrupt anywhere"));
     }
 }

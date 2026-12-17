@@ -27,7 +27,8 @@ fn day_stamp(t: i64) -> String {
 }
 
 fn mkdir_ledger(ctx: &Ctx) -> Result<(), String> {
-    std::fs::create_dir_all(&ctx.ledger).map_err(|_| format!("cannot create {}", ctx.ledger.display()))
+    std::fs::create_dir_all(&ctx.ledger)
+        .map_err(|_| format!("cannot create {}", ctx.ledger.display()))
 }
 
 /// One line in log.md, stamped now: the rundown's only writer of times. A model that types the
@@ -129,7 +130,10 @@ fn rundown(ctx: &Ctx, title: &str) -> i32 {
     if sys::replace(&f, &text).is_err() {
         return die(&format!("cannot write {}", f.display()));
     }
-    let file = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let file = f
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let _ = sys::append(
         &ctx.ledger.join("log.md"),
         &format!("- {}: rundown: {title} (rundowns/{file})\n", line_stamp(t)),
@@ -190,13 +194,19 @@ pub fn tag_pane(ctx: &Ctx, expires: i64, pane: Option<&str>) -> i32 {
             let mut f = line.trim().splitn(2, char::is_whitespace);
             let (pid, val) = (f.next().unwrap_or(""), f.next().unwrap_or("").trim());
             if !val.is_empty() {
-                sys::quiet(tmux(Some(&srv), &["set-option", "-p", "-t", pid, "-u", "@shepherd"]));
+                sys::quiet(tmux(
+                    Some(&srv),
+                    &["set-option", "-p", "-t", pid, "-u", "@shepherd"],
+                ));
             }
         }
     }
     let val = expires.to_string();
     if let Some(p) = pane {
-        sys::quiet(tmux(Some(&ctx.server), &["set-option", "-p", "-t", p, "@shepherd", &val]));
+        sys::quiet(tmux(
+            Some(&ctx.server),
+            &["set-option", "-p", "-t", p, "@shepherd", &val],
+        ));
         return 0;
     }
     if env_set("TMUX").is_none() {
@@ -236,7 +246,11 @@ pub fn holds(ctx: &Ctx) -> i32 {
     }
     if !sys::live_sids(ctx).iter().any(|s| s == id) {
         let pass = sys::slurp(&ctx.ledger.join(".pass"));
-        let cur = pass.lines().next().and_then(|l| l.split_whitespace().next()).unwrap_or("");
+        let cur = pass
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().next())
+            .unwrap_or("");
         if !(id == cur && now() - at < ctx.lease_min * 60) {
             return 0;
         }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-shepherd pass (lib/pass.sh, lib/core.sh): run and the scheduled pass in its tmux pane: the debounce, the run lock, the lease, scoring, the launcher and the log.
+# fleet-shepherd pass (lib/pass.sh, src/shepherd/ledger.rs): run and the scheduled pass in its tmux pane: the debounce, the run lock, the lease, scoring, the launcher and the log.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
 # shard-seconds: 71 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 

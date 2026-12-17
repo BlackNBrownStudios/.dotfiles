@@ -3,8 +3,8 @@
 //! libs (check.sh, pass.sh) reach them through `fleet-shepherd store <op>` (cli), one-line
 //! wrappers in the entry, until the check and the pass are ported.
 
-pub mod cli;
 mod budget;
+pub mod cli;
 mod close;
 mod ledger;
 mod rows;

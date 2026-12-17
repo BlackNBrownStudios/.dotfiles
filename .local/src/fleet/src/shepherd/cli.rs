@@ -85,19 +85,29 @@ fn ctx(c: &Call) -> Result<Ctx, String> {
 }
 
 fn need<'a>(c: &'a Call, name: &str) -> Result<&'a str, String> {
-    c.flag(name).filter(|v| !v.is_empty()).ok_or(format!("{} needs {name}", c.op))
+    c.flag(name)
+        .filter(|v| !v.is_empty())
+        .ok_or(format!("{} needs {name}", c.op))
 }
 
 fn exactly(c: &Call, lo: usize, hi: usize) -> Result<(), String> {
     if (lo..=hi).contains(&c.words.len()) {
         Ok(())
     } else {
-        Err(format!("{} takes {lo} to {hi} word(s), got {}", c.op, c.words.len()))
+        Err(format!(
+            "{} takes {lo} to {hi} word(s), got {}",
+            c.op,
+            c.words.len()
+        ))
     }
 }
 
 fn dispatch(c: &Call) -> Result<i32, String> {
-    let extra: &[&str] = if c.op == "pane-capture" { &["--target", "--pane"] } else { &[] };
+    let extra: &[&str] = if c.op == "pane-capture" {
+        &["--target", "--pane"]
+    } else {
+        &[]
+    };
     c.refuse_unless(|k| SHARED.contains(&k) || extra.contains(&k))?;
     let ctx = ctx(c)?;
     let words = &c.words;
@@ -121,7 +131,9 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         }
         "tag-pane" => {
             exactly(c, 1, 2)?;
-            let at = words[0].parse().map_err(|_| format!("tag-pane: {:?} is not an epoch", words[0]))?;
+            let at = words[0]
+                .parse()
+                .map_err(|_| format!("tag-pane: {:?} is not an epoch", words[0]))?;
             ledger::tag_pane(&ctx, at, words.get(1).map(String::as_str))
         }
         "holds" => {
@@ -228,13 +240,30 @@ pub(crate) mod tests {
     #[test]
     fn an_unknown_op_a_stray_flag_and_a_bad_number_are_refused() {
         assert_eq!(run_args(&[]), EX_USAGE);
-        assert_eq!(run_args(&["nope", "--ledger", "/l", "--state", "/s"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["nope", "--ledger", "/l", "--state", "/s"]),
+            EX_USAGE
+        );
         assert_eq!(run_args(&["holds", "--nope", "x"]), EX_USAGE);
-        assert_eq!(run_args(&["holds", "--ledger", "/l", "--lease-min", "ten"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["holds", "--ledger", "/l", "--lease-min", "ten"]),
+            EX_USAGE
+        );
         assert_eq!(run_args(&["holds", "--ledger", "/l", "extra"]), EX_USAGE);
-        assert_eq!(run_args(&["close-sample", "--ledger", "/l"]), EX_USAGE, "no --state");
-        assert_eq!(run_args(&["pane-capture", "--target", "hub/d:1"]), EX_USAGE, "no --pane");
-        assert_eq!(run_args(&["write-lease", "--ledger", "/l", "runner"]), EX_USAGE);
+        assert_eq!(
+            run_args(&["close-sample", "--ledger", "/l"]),
+            EX_USAGE,
+            "no --state"
+        );
+        assert_eq!(
+            run_args(&["pane-capture", "--target", "hub/d:1"]),
+            EX_USAGE,
+            "no --pane"
+        );
+        assert_eq!(
+            run_args(&["write-lease", "--ledger", "/l", "runner"]),
+            EX_USAGE
+        );
         assert_eq!(run_args(&["tag-pane", "soon"]), EX_USAGE);
     }
 
@@ -244,7 +273,10 @@ pub(crate) mod tests {
         let led = s.0.join("ledger");
         std::fs::create_dir_all(&led).unwrap();
         let led = led.to_string_lossy().into_owned();
-        assert_eq!(run_args(&["write-lease", "--ledger", &led, "runner", "abc"]), 0);
+        assert_eq!(
+            run_args(&["write-lease", "--ledger", &led, "runner", "abc"]),
+            0
+        );
         let lease = std::fs::read_to_string(Path::new(&led).join(".lease")).unwrap();
         let f: Vec<&str> = lease.split_whitespace().collect();
         assert_eq!((f[0], f[2], f.len()), ("runner", "abc", 3));

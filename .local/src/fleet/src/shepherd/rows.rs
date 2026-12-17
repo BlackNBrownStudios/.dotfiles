@@ -29,7 +29,9 @@ impl Doc {
 
     fn finished(&self, r: &Value) -> bool {
         let b = r.at("bucket");
-        self.fin.iter().any(|f| matches!(b, Value::Str(s) if s == f))
+        self.fin
+            .iter()
+            .any(|f| matches!(b, Value::Str(s) if s == f))
     }
 
     /// `close_nudge`: the close a row is due, `None` when it is none or was sent.
@@ -78,8 +80,7 @@ fn n(v: &Value) -> f64 {
 /// kept.jq: a session the human keeps (manual mode, or a `manual` or `stay` label).
 pub fn kept(r: &Value) -> bool {
     matches!(r.at("in_manual_mode"), Value::Bool(true))
-        || r
-            .at("labels")
+        || r.at("labels")
             .items()
             .iter()
             .any(|l| matches!(l.as_str(), Some("manual" | "stay")))
@@ -163,13 +164,17 @@ mod tests {
         assert!(kept(&row(r#"{"in_manual_mode":true}"#)));
         assert!(kept(&row(r#"{"labels":["x","stay"]}"#)));
         assert!(kept(&row(r#"{"labels":["manual"]}"#)));
-        assert!(!kept(&row(r#"{"in_manual_mode":"yes","labels":["other"]}"#)));
+        assert!(!kept(&row(
+            r#"{"in_manual_mode":"yes","labels":["other"]}"#
+        )));
     }
 
     #[test]
     fn close_nudge_names_the_close_a_row_is_due() {
         let d = doc("");
-        let due = |extra: &str| d.close_nudge(&row(&format!(r#"{{"close":{{"verdict":"now"}}{extra}}}"#)));
+        let due = |extra: &str| {
+            d.close_nudge(&row(&format!(r#"{{"close":{{"verdict":"now"}}{extra}}}"#)))
+        };
         assert_eq!(due(r#","bucket":"PARKED""#), Some("PARKED"));
         assert_eq!(due(r#","bucket":"CHAT","own_asks":1"#), Some("CLOSE"));
         assert_eq!(due(r#","bucket":"CHAT""#), Some("CHAT"));
@@ -177,15 +182,26 @@ mod tests {
         assert_eq!(due(r#","bucket":"STALLED""#), Some("DONE"));
         assert_eq!(due(r#","bucket":"WORKING""#), None);
         assert_eq!(due(r#","bucket":"PARKED","close_sent":true"#), None);
-        assert_eq!(d.close_nudge(&row(r#"{"bucket":"PARKED","close":{"verdict":"keep"}}"#)), None);
+        assert_eq!(
+            d.close_nudge(&row(r#"{"bucket":"PARKED","close":{"verdict":"keep"}}"#)),
+            None
+        );
     }
 
     #[test]
     fn close_refused_is_a_sent_close_still_due_on_a_row_not_working() {
-        assert!(close_refused(&row(r#"{"close_sent":true,"close":{"verdict":"now"},"bucket":"CHAT"}"#)));
-        assert!(close_refused(&row(r#"{"close_sent":true,"close":{"verdict":"now"}}"#)));
-        assert!(!close_refused(&row(r#"{"close_sent":true,"close":{"verdict":"now"},"bucket":"WORKING"}"#)));
-        assert!(!close_refused(&row(r#"{"close":{"verdict":"now"},"bucket":"CHAT"}"#)));
+        assert!(close_refused(&row(
+            r#"{"close_sent":true,"close":{"verdict":"now"},"bucket":"CHAT"}"#
+        )));
+        assert!(close_refused(&row(
+            r#"{"close_sent":true,"close":{"verdict":"now"}}"#
+        )));
+        assert!(!close_refused(&row(
+            r#"{"close_sent":true,"close":{"verdict":"now"},"bucket":"WORKING"}"#
+        )));
+        assert!(!close_refused(&row(
+            r#"{"close":{"verdict":"now"},"bucket":"CHAT"}"#
+        )));
     }
 
     #[test]
@@ -200,8 +216,16 @@ mod tests {
         assert!(!t(r#","nudged":true,"labels":["stay"]"#));
         assert!(!t(r#","nudged":true,"in_plan_mode":true"#));
         assert!(!t(r#","nudged":true,"own_asks":2"#));
-        assert!(t(r#","nudged":true,"close_sent":true"#), "a sent close no longer due holds nothing");
-        assert!(!d.takeover_row(&row(r#"{"bucket":"STALLED","nudged":true,"close":{"verdict":"now"}}"#)), "a close is due");
+        assert!(
+            t(r#","nudged":true,"close_sent":true"#),
+            "a sent close no longer due holds nothing"
+        );
+        assert!(
+            !d.takeover_row(&row(
+                r#"{"bucket":"STALLED","nudged":true,"close":{"verdict":"now"}}"#
+            )),
+            "a close is due"
+        );
         assert!(!d.takeover_row(&row(r#"{"bucket":"WORKING","nudged":true}"#)));
     }
 

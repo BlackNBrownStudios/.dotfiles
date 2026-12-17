@@ -13,9 +13,9 @@ pub mod hash;
 pub mod json;
 pub mod queue;
 pub mod sessions;
-pub mod shepherd;
 pub mod sha1;
 pub mod sha256;
+pub mod shepherd;
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
@@ -448,7 +448,13 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["claude-acct", "agent-ask", "fleet-bench", "fleet-sessions", "fleet-shepherd"] {
+        for other in [
+            "claude-acct",
+            "agent-ask",
+            "fleet-bench",
+            "fleet-sessions",
+            "fleet-shepherd",
+        ] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("agent-land"), None);

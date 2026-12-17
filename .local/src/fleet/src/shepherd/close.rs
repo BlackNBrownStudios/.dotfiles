@@ -27,7 +27,7 @@ use std::path::Path;
 /// The closes the shepherd types, each a mode the wind-down skill names (typed_prefixes.bats).
 const CLOSE_AUTO: &str = "/wind-down auto";
 const CLOSE_QUIET: &str = "/wind-down quiet";
-const EX_TEMPFAIL: i32 = 75;
+use crate::call::EX_TEMPFAIL;
 
 fn has_line(p: &Path, line: &str) -> bool {
     sys::slurp(p).lines().any(|l| l == line)
@@ -39,15 +39,27 @@ fn item_rows(doc: &Doc, idle_close_min: i64) -> Vec<[String; 3]> {
     for r in doc.sessions() {
         let items = r.at("close").at("items").items();
         let n = |k: &str| r.at(k).as_f64().unwrap_or(0.0);
-        let idle = if rows::s(r.at("bucket")) == "PARKED" { n("idle_min") } else { n("idle_min").min(n("age_min")) };
-        if !matches!(r.at("host"), Value::Null) || items.is_empty() || !matches!(r.at("wake"), Value::Null) || idle < idle_close_min as f64 {
+        let idle = if rows::s(r.at("bucket")) == "PARKED" {
+            n("idle_min")
+        } else {
+            n("idle_min").min(n("age_min"))
+        };
+        if !matches!(r.at("host"), Value::Null)
+            || items.is_empty()
+            || !matches!(r.at("wake"), Value::Null)
+            || idle < idle_close_min as f64
+        {
             continue;
         }
         let (Some(sid), Some(target)) = (clean(r.at("session_id")), clean(r.at("target"))) else {
             continue;
         };
         for it in items {
-            out.push([sid.to_string(), target.to_string(), rows::tsv(&rows::tostring(it))]);
+            out.push([
+                sid.to_string(),
+                target.to_string(),
+                rows::tsv(&rows::tostring(it)),
+            ]);
         }
     }
     out
@@ -74,11 +86,24 @@ fn close_items_sample(ctx: &Ctx, doc: &Doc) {
             c.args(argv).env("AGENT_QUEUE_START", "0");
             c
         };
-        let out = sys::run_both(mv(&["done", "--status", "ok", "--if", "running", "--why", "shepherd close: every phase of its plan is done or queued, nothing left to land"]));
+        let out = sys::run_both(mv(&[
+            "done",
+            "--status",
+            "ok",
+            "--if",
+            "running",
+            "--why",
+            "shepherd close: every phase of its plan is done or queued, nothing left to land",
+        ]));
         match out.rc {
             0 => {
                 acted = Some(now());
-                note(ctx, &format!("close: {target}: closed its item {slug}, every phase is done or queued"));
+                note(
+                    ctx,
+                    &format!(
+                        "close: {target}: closed its item {slug}, every phase is done or queued"
+                    ),
+                );
             }
             // The item left running meanwhile: nothing to close.
             3 => {}
@@ -93,7 +118,10 @@ fn close_items_sample(ctx: &Ctx, doc: &Doc) {
                 match sys::quiet(mv(&["review", "--if", "running"])) {
                     0 => {
                         acted = Some(now());
-                        note(ctx, &format!("close: {target}: parked its item {slug} in review, {why}"));
+                        note(
+                            ctx,
+                            &format!("close: {target}: parked its item {slug} in review, {why}"),
+                        );
                     }
                     3 => {}
                     _ => {
@@ -104,7 +132,15 @@ fn close_items_sample(ctx: &Ctx, doc: &Doc) {
             }
             _ => {
                 let _ = std::fs::write(&marker, "");
-                let last: String = out.out.trim_end_matches('\n').lines().last().unwrap_or("").chars().take(200).collect();
+                let last: String = out
+                    .out
+                    .trim_end_matches('\n')
+                    .lines()
+                    .last()
+                    .unwrap_or("")
+                    .chars()
+                    .take(200)
+                    .collect();
                 note(ctx, &format!("close: {target}: could not close its item {slug} ({last}); the nudge carries it"));
             }
         }
@@ -131,13 +167,18 @@ fn close_page(ctx: &Ctx, sid: &str, target: &str, fact: &str) {
         &format!("{target}: its window will not close"),
         "-r",
         &format!("tmux:{target}"),
-        &format!("Closing the window of {target} failed ({fact}). Look at it and close it by hand."),
+        &format!(
+            "Closing the window of {target} failed ({fact}). Look at it and close it by hand."
+        ),
     ]);
     if !taken {
         return;
     }
     let _ = sys::append(&paged, &format!("{sid}\n"));
-    note(ctx, &format!("close-failed: {target}: paged, closing its window failed ({fact})"));
+    note(
+        ctx,
+        &format!("close-failed: {target}: paged, closing its window failed ({fact})"),
+    );
 }
 
 /// When agent-panel's list shows the pane's session went idle: its first entry for the pane that
@@ -171,7 +212,13 @@ fn still_quiet(ctx: &Ctx, host: &str, at: &str, target: &str) -> bool {
         return true;
     }
     let hm = crate::clock::utc_z(since);
-    note(ctx, &format!("close: {target}: active since this pass read it (idle since {}Z), kept", &hm[11..16]));
+    note(
+        ctx,
+        &format!(
+            "close: {target}: active since this pass read it (idle since {}Z), kept",
+            &hm[11..16]
+        ),
+    );
     false
 }
 
@@ -184,7 +231,11 @@ fn still_quiet(ctx: &Ctx, host: &str, at: &str, target: &str) -> bool {
 /// that item on the answer (ar-4271: lab/dotfiles-agent-4 refused its close every pass on ask
 /// poGHJB).
 fn reopen_own_asks(sid: &str, asks: &str, nasks: i64) -> bool {
-    let ids: Vec<&str> = if asks == "-" { vec![] } else { asks.split(',').collect() };
+    let ids: Vec<&str> = if asks == "-" {
+        vec![]
+    } else {
+        asks.split(',').collect()
+    };
     if (ids.len() as i64) < nasks {
         return false;
     }
@@ -208,22 +259,37 @@ struct Row {
 /// The rows due a close: the nudge close_nudge names, or WINDOW for a close typed and refused.
 fn open_ask(b: &Value) -> Option<&str> {
     let id = b.as_str()?.strip_prefix("open ask ")?;
-    (!id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')).then_some(id)
+    (!id.is_empty()
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
+    .then_some(id)
 }
 
 fn close_rows(doc: &Doc) -> Vec<Row> {
     doc.sessions()
         .iter()
         .filter_map(|r| {
-            let close = doc.close_nudge(r).or_else(|| rows::close_refused(r).then_some("WINDOW"))?;
-            let asks: Vec<&str> = r.at("blockers").items().iter().filter_map(open_ask).collect();
+            let close = doc
+                .close_nudge(r)
+                .or_else(|| rows::close_refused(r).then_some("WINDOW"))?;
+            let asks: Vec<&str> = r
+                .at("blockers")
+                .items()
+                .iter()
+                .filter_map(open_ask)
+                .collect();
             Some(Row {
                 sid: clean(r.at("session_id"))?.to_string(),
                 target: clean(r.at("target"))?.to_string(),
                 pane: clean(r.at("pane"))?.to_string(),
                 close,
                 fact: rows::fact(r),
-                asks: if asks.is_empty() { "-".into() } else { asks.join(",") },
+                asks: if asks.is_empty() {
+                    "-".into()
+                } else {
+                    asks.join(",")
+                },
                 nasks: r.at("asks").as_f64().map_or(0, |f| f.floor() as i64),
             })
         })
@@ -239,7 +305,14 @@ pub fn close_sample(ctx: &Ctx) -> i32 {
     let failed = ctx.ledger.join(".close-failed");
     let mut acted = None;
     for row in close_rows(&doc) {
-        let Row { sid, target, pane, close, fact, .. } = &row;
+        let Row {
+            sid,
+            target,
+            pane,
+            close,
+            fact,
+            ..
+        } = &row;
         let (sid, target, pane, close) = (sid.as_str(), target.as_str(), pane.as_str(), *close);
         if sid.contains('/') || sid == "." || sid == ".." {
             continue;
@@ -249,13 +322,34 @@ pub fn close_sample(ctx: &Ctx) -> i32 {
         if server.is_empty() || !pane.starts_with('%') || (host != "-" && !sys::hosts_ok(ctx)) {
             continue;
         }
-        let st = sys::run(sys::pane_tmux(ctx, host, server, &["display-message", "-p", "-t", pane, "#{pane_in_mode} #{session_attached} #{window_active} #{pane_current_command}"]));
+        let st = sys::run(sys::pane_tmux(
+            ctx,
+            host,
+            server,
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                pane,
+                "#{pane_in_mode} #{session_attached} #{window_active} #{pane_current_command}",
+            ],
+        ));
         if st.rc != 0 {
             continue;
         }
         let mut f = st.out.split_whitespace();
-        let (mode, att, wa, fg) = (f.next().unwrap_or("1"), f.next().unwrap_or("1"), f.next().unwrap_or("1"), f.next().unwrap_or(""));
-        let screen = sys::run(sys::pane_tmux(ctx, host, server, &["capture-pane", "-p", "-t", pane]));
+        let (mode, att, wa, fg) = (
+            f.next().unwrap_or("1"),
+            f.next().unwrap_or("1"),
+            f.next().unwrap_or("1"),
+            f.next().unwrap_or(""),
+        );
+        let screen = sys::run(sys::pane_tmux(
+            ctx,
+            host,
+            server,
+            &["capture-pane", "-p", "-t", pane],
+        ));
         if screen.rc != 0 {
             continue;
         }
@@ -263,14 +357,22 @@ pub fn close_sample(ctx: &Ctx) -> i32 {
         let how = if close == "PARKED" {
             "parked: its claude is gone and nothing is left to land, so there is no prompt to type into".to_string()
         } else if close == "WINDOW" {
-            let Some(at) = std::fs::metadata(ctx.ledger.join(".closed").join(sid)).and_then(|m| m.modified()).ok() else {
+            let Some(at) = std::fs::metadata(ctx.ledger.join(".closed").join(sid))
+                .and_then(|m| m.modified())
+                .ok()
+            else {
                 continue;
             };
-            let at = at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            let at = at
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
             if start - at < ctx.idle_close_min * 60 {
                 continue;
             }
-            format!("still due {}m after its close was typed", ctx.idle_close_min)
+            format!(
+                "still due {}m after its close was typed",
+                ctx.idle_close_min
+            )
         } else if mode != "0" || !idle_prompt(&screen) {
             "its prompt not idle (a draft, a dialog, tmux mode or an unreadable screen), kept in its saved scrollback".to_string()
         } else {
@@ -318,10 +420,16 @@ pub fn close_sample(ctx: &Ctx) -> i32 {
             }
             continue;
         }
-        if !still_quiet(ctx, host, &at, target) || sys::quiet(cmd(&["fleet-sessions", "mark", "--close", sid])) != 0 {
+        if !still_quiet(ctx, host, &at, target)
+            || sys::quiet(cmd(&["fleet-sessions", "mark", "--close", sid])) != 0
+        {
             continue;
         }
-        let typed = if close == "CHAT" { CLOSE_QUIET } else { CLOSE_AUTO };
+        let typed = if close == "CHAT" {
+            CLOSE_QUIET
+        } else {
+            CLOSE_AUTO
+        };
         let release = || sys::quiet(cmd(&["fleet-sessions", "mark", "--release", sid])) == 0;
         let min = ctx.idle_close_min;
         // --wait 0: a pane another send holds is not waited on, so the screen just read is the one
@@ -371,25 +479,35 @@ mod tests {
 
     #[test]
     fn item_rows_need_a_local_quiet_row_with_items() {
-        let d = doc(r#"{"session_id":"a","target":"hub/d:1","close":{"items":["ar-1","ar-2"]},"idle_min":40,"age_min":50},
+        let d = doc(
+            r#"{"session_id":"a","target":"hub/d:1","close":{"items":["ar-1","ar-2"]},"idle_min":40,"age_min":50},
             {"session_id":"b","target":"hub/d:2","close":{"items":["ar-3"]},"idle_min":40,"age_min":5},
             {"session_id":"c","target":"hub/d:3","close":{"items":["ar-4"]},"bucket":"PARKED","idle_min":40,"age_min":5},
             {"session_id":"d","target":"razer@a/d:4","host":"razer","close":{"items":["ar-5"]},"idle_min":40,"age_min":50},
             {"session_id":"e","target":"hub/d:5","close":{"items":["ar-6"]},"wake":"x","idle_min":40,"age_min":50},
-            {"session_id":"f\tg","target":"hub/d:6","close":{"items":["ar-7"]},"idle_min":40,"age_min":50}"#);
+            {"session_id":"f\tg","target":"hub/d:6","close":{"items":["ar-7"]},"idle_min":40,"age_min":50}"#,
+        );
         let got: Vec<String> = item_rows(&d, 30).iter().map(|r| r.join(" ")).collect();
         assert_eq!(got, ["a hub/d:1 ar-1", "a hub/d:1 ar-2", "c hub/d:3 ar-4"]);
     }
 
     #[test]
     fn close_rows_read_asks_from_blockers() {
-        let d = doc(r#"{"session_id":"a","target":"hub/d:1","pane":"%1","bucket":"CHAT","close":{"verdict":"now"},"blockers":["open ask x1","open ask bad id","other"],"asks":2.7},
+        let d = doc(
+            r#"{"session_id":"a","target":"hub/d:1","pane":"%1","bucket":"CHAT","close":{"verdict":"now"},"blockers":["open ask x1","open ask bad id","other"],"asks":2.7},
             {"session_id":"b","target":"hub/d:2","pane":"%2","bucket":"DONE","close_sent":true,"close":{"verdict":"now"}},
-            {"session_id":"c","target":"hub/d:3","pane":"%3","bucket":"WORKING","close_sent":true,"close":{"verdict":"now"}}"#);
+            {"session_id":"c","target":"hub/d:3","pane":"%3","bucket":"WORKING","close_sent":true,"close":{"verdict":"now"}}"#,
+        );
         let r = close_rows(&d);
         assert_eq!(r.len(), 2);
-        assert_eq!((r[0].close, r[0].asks.as_str(), r[0].nasks), ("CHAT", "x1", 2));
-        assert_eq!((r[1].close, r[1].asks.as_str(), r[1].nasks), ("WINDOW", "-", 0));
+        assert_eq!(
+            (r[0].close, r[0].asks.as_str(), r[0].nasks),
+            ("CHAT", "x1", 2)
+        );
+        assert_eq!(
+            (r[1].close, r[1].asks.as_str(), r[1].nasks),
+            ("WINDOW", "-", 0)
+        );
     }
 
     #[test]

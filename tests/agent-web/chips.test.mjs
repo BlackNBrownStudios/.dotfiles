@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 const root = new URL("../../", import.meta.url);
 const WAYBAR = ".config/waybar/";
 const TMUX = ".local/src/tmux/";
-const BINS = [".local/bin/agent-mqtt-publish", ".local/bin/day-log", ".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/board-links.sh", ".local/src/fleet-bench/canary-lanes.sh", ".local/src/fleet-bench/chain-plans.sh", ".local/src/fleet-bench/gates.sh", ".local/src/fleet-bench/prio-defaults.sh", ".local/src/fleet-bench/upsert-rows.sh", ".local/src/fleet-shepherd/lib/check.sh", ".local/src/fleet-shepherd/lib/core.sh", ".local/src/fleet-shepherd/lib/pass.sh", ".local/src/fleet-shepherd/lib/samples.sh", ".local/src/agent-ask/lib/queue.sh", ".local/src/agent-ask/lib/session.sh", ".local/src/agent-ask/lib/store.sh"];
+const BINS = [".local/bin/agent-mqtt-publish", ".local/bin/day-log", ".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/board-links.sh", ".local/src/fleet-bench/canary-lanes.sh", ".local/src/fleet-bench/chain-plans.sh", ".local/src/fleet-bench/gates.sh", ".local/src/fleet-bench/prio-defaults.sh", ".local/src/fleet-bench/upsert-rows.sh", ".local/src/fleet-shepherd/lib/check.sh", ".local/src/fleet-shepherd/lib/pass.sh", ".local/src/agent-ask/lib/queue.sh", ".local/src/agent-ask/lib/session.sh", ".local/src/agent-ask/lib/store.sh"];
 // A split tool's entry is .local/src/<tool>/<tool>, which its .local/bin link (or its Rust front) runs; its functions live in its lib/ folder.
 const LIBS = [".local/src/fleet-bench/lib/", ".local/src/fleet-triage/lib/"];
 const BOARD = process.env.AGENT_BOARD_FILE || `${homedir()}/.notes/lab/projects/current/agent-runtime/agent/README.md`;
@@ -141,10 +141,10 @@ test("negative control: a tmux script or a figure CLI with its own count fails",
   const real = files();
   const tmux = [".local/src/tmux/new.sh", "asks=$(agent-ask list --pending | grep -c .)"];
   assert.deepEqual(check([...real, tmux]), [".local/src/tmux/new.sh fn main: 1 site(s) at 1, none allowed"]);
-  const shep = real.map(([f, t]) => [f, f === ".local/src/fleet-shepherd/lib/core.sh" ? t + "\nn=\"$(hub needs --json | jq '[.needs[] | select(.score.human)] | length')\"" : t]);
+  const shep = real.map(([f, t]) => [f, f === ".local/src/fleet-shepherd/lib/check.sh" ? t + "\nn=\"$(hub needs --json | jq '[.needs[] | select(.score.human)] | length')\"" : t]);
   const bad = check(shep);
   assert.equal(bad.length, 1);
-  assert.match(bad[0], /fleet-shepherd\/lib\/core\.sh fn main: 1 site\(s\)/);
+  assert.match(bad[0], /fleet-shepherd\/lib\/check\.sh fn main: 1 site\(s\)/);
 });
 
 test("negative control: an entry whose site is gone, or whose by names no open row, fails", () => {

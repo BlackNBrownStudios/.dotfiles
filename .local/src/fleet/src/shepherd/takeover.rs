@@ -59,14 +59,22 @@ fn blocker(ctx: &Ctx, row: &Row, ledger: &str) -> Result<Option<String>, Unreach
         return why("its tree has uncommitted changes");
     }
     let host = row.host.as_str();
-    let rc = sys::quiet(sys::pane_run(ctx, host, &["git", "-C", &row.cwd, "rev-parse", "-q", "--verify", "HEAD"]));
+    let rc = sys::quiet(sys::pane_run(
+        ctx,
+        host,
+        &["git", "-C", &row.cwd, "rev-parse", "-q", "--verify", "HEAD"],
+    ));
     if host != "-" && rc == 255 {
         return Err(Unreachable);
     }
     if rc != 0 {
         return why("its checkout cannot be read");
     }
-    let out = sys::run(sys::pane_run(ctx, host, &["git", "-C", &row.cwd, "branch", "-r", "--contains", "HEAD"]));
+    let out = sys::run(sys::pane_run(
+        ctx,
+        host,
+        &["git", "-C", &row.cwd, "branch", "-r", "--contains", "HEAD"],
+    ));
     if host != "-" && out.rc == 255 {
         return Err(Unreachable);
     }
@@ -75,7 +83,10 @@ fn blocker(ctx: &Ctx, row: &Row, ledger: &str) -> Result<Option<String>, Unreach
     }
     let n = closes_of(ledger, &row.branch);
     if n >= ctx.takeover_tries {
-        return Ok(Some(format!("branch {} was taken over {n} times and stalled again", row.branch)));
+        return Ok(Some(format!(
+            "branch {} was taken over {n} times and stalled again",
+            row.branch
+        )));
     }
     Ok(None)
 }
@@ -107,7 +118,10 @@ fn unpage(ctx: &Ctx, file: &Path) {
     }
     let body = if keep.is_empty() { keep } else { keep + "\n" };
     if sys::replace(file, &body).is_err() {
-        eprintln!("fleet-shepherd: takeover_unpage could not rewrite {}", file.display());
+        eprintln!(
+            "fleet-shepherd: takeover_unpage could not rewrite {}",
+            file.display()
+        );
     }
 }
 
@@ -129,15 +143,23 @@ fn unpaged(doc: &Doc, ledger: &str) -> String {
         .filter(|line| {
             let f: Vec<&str> = line.split('\t').collect();
             let sid = f.get(1).copied().unwrap_or("");
-            let Some((_, r)) = rows.iter().find(|(s, _)| *s == sid).filter(|_| f[0] == "page") else {
+            let Some((_, r)) = rows
+                .iter()
+                .find(|(s, _)| *s == sid)
+                .filter(|_| f[0] == "page")
+            else {
                 return true;
             };
             if rows::fact(r) != f.get(2).copied().unwrap_or("") {
                 return false;
             }
-            let at = f.get(3).filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()));
+            let at = f
+                .get(3)
+                .filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()));
             match (gen, r.at("idle_min").as_f64(), at) {
-                (Some(g), Some(idle), Some(at)) => g - idle * 60.0 <= at.parse::<f64>().unwrap_or(f64::MAX),
+                (Some(g), Some(idle), Some(at)) => {
+                    g - idle * 60.0 <= at.parse::<f64>().unwrap_or(f64::MAX)
+                }
                 _ => true,
             }
         })
@@ -258,11 +280,17 @@ pub fn takeover_sample(ctx: &Ctx) -> i32 {
             if rc == 0 {
                 let (target, idle) = (&row.target, row.idle);
                 if row.canary != "-" {
-                    let _ = sys::append(&file, &format!("close\t{}\t{start}\t{}\n", row.canary, row.sid));
+                    let _ = sys::append(
+                        &file,
+                        &format!("close\t{}\t{start}\t{}\n", row.canary, row.sid),
+                    );
                     note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; canary {} has no work to save, reap settles it", row.canary));
                 } else {
                     let n = closes_of(&ledger, &row.branch);
-                    let _ = sys::append(&file, &format!("close\t{}\t{start}\t{}\n", row.branch, row.sid));
+                    let _ = sys::append(
+                        &file,
+                        &format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
+                    );
                     note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; item {} takes branch {} over (try {} of {})", row.item, row.branch, n + 1, ctx.takeover_tries));
                 }
                 acted = Some(now());
@@ -289,8 +317,14 @@ pub fn takeover_sample(ctx: &Ctx) -> i32 {
         if !taken {
             continue;
         }
-        let _ = sys::append(&file, &format!("page\t{}\t{}\t{}\n", row.sid, row.fact, now()));
-        note(ctx, &format!("takeover-failed: {}: paged, {why}", row.target));
+        let _ = sys::append(
+            &file,
+            &format!("page\t{}\t{}\t{}\n", row.sid, row.fact, now()),
+        );
+        note(
+            ctx,
+            &format!("takeover-failed: {}: paged, {why}", row.target),
+        );
     }
     if let Some(t) = acted {
         sys::state_refresh(ctx, t + 1);
@@ -304,20 +338,32 @@ mod tests {
 
     fn doc(sessions: &str) -> Doc {
         Doc {
-            doc: crate::json::parse(&format!(r#"{{"generated_epoch":1000,"sessions":[{sessions}]}}"#)).unwrap(),
+            doc: crate::json::parse(&format!(
+                r#"{{"generated_epoch":1000,"sessions":[{sessions}]}}"#
+            ))
+            .unwrap(),
             fin: vec![],
         }
     }
 
     #[test]
     fn unpage_drops_a_page_whose_session_moved_on() {
-        let d = doc(r#"{"session_id":"a","fact":"f1","idle_min":5},{"session_id":"b","fact":"f2","idle_min":1},{"session_id":"c","fact":"other","idle_min":0},{"session_id":"z","blind":true,"fact":"q"}"#);
+        let d = doc(
+            r#"{"session_id":"a","fact":"f1","idle_min":5},{"session_id":"b","fact":"f2","idle_min":1},{"session_id":"c","fact":"other","idle_min":0},{"session_id":"z","blind":true,"fact":"q"}"#,
+        );
         let ledger = "close\tbr\t1\ta\npage\ta\tf1\t600\npage\tb\tf2\t500\npage\tc\tf3\t1\npage\tz\tzz\t1\npage\tgone\tf\t1\npage\ta\tf1\n";
         // a: same fact, active at 1000-300=700 > 600: dropped. b: active at 940 > 500: dropped.
         // c: on another fact: dropped. z: blind, kept. gone: not shown, kept. a with no epoch: kept.
-        assert_eq!(unpaged(&d, ledger), "close\tbr\t1\ta\npage\tz\tzz\t1\npage\tgone\tf\t1\npage\ta\tf1");
+        assert_eq!(
+            unpaged(&d, ledger),
+            "close\tbr\t1\ta\npage\tz\tzz\t1\npage\tgone\tf\t1\npage\ta\tf1"
+        );
         let quiet = doc(r#"{"session_id":"a","fact":"f1","idle_min":10}"#);
-        assert_eq!(unpaged(&quiet, "page\ta\tf1\t600"), "page\ta\tf1\t600", "quiet since its page: kept");
+        assert_eq!(
+            unpaged(&quiet, "page\ta\tf1\t600"),
+            "page\ta\tf1\t600",
+            "quiet since its page: kept"
+        );
     }
 
     #[test]
@@ -329,11 +375,25 @@ mod tests {
 
     #[test]
     fn takeover_rows_write_their_fields_as_the_ledger_reads_them() {
-        let d = doc(r#"{"session_id":"s","target":"razer@agents/d:1","pane":"%3","bucket":"STALLED","nudged":true,"idle_min":70.6,"branch":"agent-1","dirty":0,"item":{"slug":"ar-1"}},{"session_id":"t","target":"hub/d:2","pane":"%4","bucket":"STALLED"}"#);
+        let d = doc(
+            r#"{"session_id":"s","target":"razer@agents/d:1","pane":"%3","bucket":"STALLED","nudged":true,"idle_min":70.6,"branch":"agent-1","dirty":0,"item":{"slug":"ar-1"}},{"session_id":"t","target":"hub/d:2","pane":"%4","bucket":"STALLED"}"#,
+        );
         let r = takeover_rows(&d);
         assert_eq!(r.len(), 1, "the un-nudged row is not one");
         let r = &r[0];
-        assert_eq!((r.idle, r.host.as_str(), r.dirty.as_str(), r.cwd.as_str(), r.canary.as_str()), (70, "razer", "0", "-", "-"));
-        assert_eq!((r.fact.as_str(), r.item.as_str(), r.headless), ("-", "ar-1", false));
+        assert_eq!(
+            (
+                r.idle,
+                r.host.as_str(),
+                r.dirty.as_str(),
+                r.cwd.as_str(),
+                r.canary.as_str()
+            ),
+            (70, "razer", "0", "-", "-")
+        );
+        assert_eq!(
+            (r.fact.as_str(), r.item.as_str(), r.headless),
+            ("-", "ar-1", false)
+        );
     }
 }

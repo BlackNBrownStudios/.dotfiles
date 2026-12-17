@@ -102,7 +102,10 @@ pub fn budget_sample(ctx: &Ctx) -> i32 {
             .collect();
         sids.sort_unstable();
         sids.dedup();
-        let u: f64 = sids.iter().map(|sid| costs.at(sid).as_f64().unwrap_or(0.0)).sum();
+        let u: f64 = sids
+            .iter()
+            .map(|sid| costs.at(sid).as_f64().unwrap_or(0.0))
+            .sum();
         let usd = num((u * 100.0).round() / 100.0);
         let n = (u / cap).floor() as i64;
         let ledger = sys::slurp(&file);
@@ -126,13 +129,18 @@ pub fn budget_sample(ctx: &Ctx) -> i32 {
             }
             match bucket {
                 "WORKING" if n < ctx.budget_extend => {
-                    let line = format!("budget: {target} ({why}), still working: carries on to {}x", n + 1);
+                    let line = format!(
+                        "budget: {target} ({why}), still working: carries on to {}x",
+                        n + 1
+                    );
                     budget_mark(ctx, slug, n, "extended", &line);
                     continue;
                 }
                 "WORKING" | "STALLED" => {}
                 _ => {
-                    let line = format!("budget: {target} ({why}), {bucket}: not parked, it is not spending");
+                    let line = format!(
+                        "budget: {target} ({why}), {bucket}: not parked, it is not spending"
+                    );
                     budget_mark(ctx, slug, n, "left", &line);
                     continue;
                 }
@@ -140,7 +148,13 @@ pub fn budget_sample(ctx: &Ctx) -> i32 {
         }
         let out = sys::run_both(cmd(&["claude-acct", "park", target, "--why", "budget"]));
         if out.rc == 0 {
-            budget_mark(ctx, slug, n, "parked", &format!("budget: parked {target} ({why}, {bucket})"));
+            budget_mark(
+                ctx,
+                slug,
+                n,
+                "parked",
+                &format!("budget: parked {target} ({why}, {bucket})"),
+            );
             if !pending {
                 budget_page(ctx, &format!("Session parked at its budget: {target}"), &format!("{why}, {bucket}. Resume it with claude-acct unpark {target}; it runs one more budget before the next checkpoint."));
             }
@@ -148,10 +162,19 @@ pub fn budget_sample(ctx: &Ctx) -> i32 {
             if pending {
                 continue;
             }
-            budget_mark(ctx, slug, n, "pending", &format!("budget: {target} ({why}, {bucket}) parks once its turn ends"));
+            budget_mark(
+                ctx,
+                slug,
+                n,
+                "pending",
+                &format!("budget: {target} ({why}, {bucket}) parks once its turn ends"),
+            );
             budget_page(ctx, &format!("Session past its budget: {target}"), &format!("{why}, {bucket}. It parks once its turn ends; claude-acct unpark {target} resumes it."));
         } else {
-            let line = format!("budget: could not park {target} ({why}): {}", last_reason(&out.out));
+            let line = format!(
+                "budget: could not park {target} ({why}): {}",
+                last_reason(&out.out)
+            );
             budget_mark(ctx, slug, n, "left", &line);
         }
     }
@@ -181,7 +204,8 @@ fn budget_page(ctx: &Ctx, title: &str, msg: &str) {
 fn pr_ref(t: &str) -> bool {
     let name = |p: &str| {
         !p.is_empty()
-            && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
     };
     let Some((repo, n)) = t.split_once('#') else {
         return false;
@@ -207,7 +231,8 @@ fn pr_park_rows(doc: &Doc, idle: i64) -> Vec<[String; 5]> {
                 && matches!(s(r.at("bucket")), "WORKING" | "STALLED")
                 && s(r.at("pr_state")) == "OPEN"
                 && !matches!(r.at("ci").as_str(), Some("FAIL"))
-                && (matches!(r.at("ci").as_str(), Some("PENDING")) || !matches!(r.at("wait_min"), Value::Null))
+                && (matches!(r.at("ci").as_str(), Some("PENDING"))
+                    || !matches!(r.at("wait_min"), Value::Null))
                 && r.at("own_asks").as_f64().unwrap_or(0.0) == 0.0
                 && !r.at("in_plan_mode").truthy()
                 && !r.at("attached").truthy()
@@ -272,10 +297,21 @@ pub fn pr_park_sample(ctx: &Ctx) -> i32 {
             .lines()
             .find_map(|l| {
                 let f: Vec<&str> = l.split('\t').collect();
-                (f.len() > 1 && f[0] == sid && f[1] == reff).then(|| f.get(2).unwrap_or(&"").to_string())
+                (f.len() > 1 && f[0] == sid && f[1] == reff)
+                    .then(|| f.get(2).unwrap_or(&"").to_string())
             })
             .unwrap_or_default();
-        let out = sys::run_both(cmd(&["claude-acct", "park", &target, "--why", "pr", "--for", &slug, "--pr", &reff]));
+        let out = sys::run_both(cmd(&[
+            "claude-acct",
+            "park",
+            &target,
+            "--why",
+            "pr",
+            "--for",
+            &slug,
+            "--pr",
+            &reff,
+        ]));
         if out.rc == 0 {
             pr_park_mark(ctx, &sid, &reff, "-", &format!("pr park: parked {target} on {reff}, waiting on its checks or its landing turn ({slug})"));
         } else if busy(&out.out) {
@@ -283,7 +319,16 @@ pub fn pr_park_sample(ctx: &Ctx) -> i32 {
                 pr_park_mark(ctx, &sid, &reff, "pending", &format!("pr park: {target} waits on {reff} ({slug}) and parks once its turn and background shells end"));
             }
         } else if st != "left" {
-            pr_park_mark(ctx, &sid, &reff, "left", &format!("pr park: could not park {target} on {reff} ({slug}): {}", last_reason(&out.out)));
+            pr_park_mark(
+                ctx,
+                &sid,
+                &reff,
+                "left",
+                &format!(
+                    "pr park: could not park {target} on {reff} ({slug}): {}",
+                    last_reason(&out.out)
+                ),
+            );
         }
     }
     0
@@ -316,8 +361,16 @@ mod tests {
         assert_eq!(size_tag("fix it #size/m #size/l"), "m");
         assert_eq!(size_tag("#size/S. trailing dot"), "S");
         assert_eq!(size_tag("fix it <!-- #size/l -->"), "");
-        assert_eq!(size_tag("fix#size/m glued"), "", "a tag after no space is none");
-        assert_eq!(size_tag("x #size/... #size/xl"), "xl", "a dots-only tag is skipped");
+        assert_eq!(
+            size_tag("fix#size/m glued"),
+            "",
+            "a tag after no space is none"
+        );
+        assert_eq!(
+            size_tag("x #size/... #size/xl"),
+            "xl",
+            "a dots-only tag is skipped"
+        );
     }
 
     #[test]
@@ -337,8 +390,14 @@ mod tests {
             fin: vec![],
         };
         let rows = |extra: &str| pr_park_rows(&doc(extra), 20);
-        assert_eq!(rows(r#","pr":7"#)[0], ["s1", "hub/d:1", "x", "7", "-"].map(String::from));
-        assert_eq!(rows(r#","wait_pr":9,"wait_repo":"kb/r""#)[0][3..], ["9".to_string(), "kb/r".to_string()]);
+        assert_eq!(
+            rows(r#","pr":7"#)[0],
+            ["s1", "hub/d:1", "x", "7", "-"].map(String::from)
+        );
+        assert_eq!(
+            rows(r#","wait_pr":9,"wait_repo":"kb/r""#)[0][3..],
+            ["9".to_string(), "kb/r".to_string()]
+        );
         assert!(rows(r#","ci":"FAIL""#).is_empty());
         assert!(rows(r#","ci":null"#).is_empty(), "not pending and no wait");
         assert!(!rows(r#","ci":null,"wait_min":3"#).is_empty());

@@ -15,8 +15,9 @@ use std::process::Stdio;
 /// and agent-ask settle-session took one for the human's answer and dropped the session from its
 /// ask (ar-6756).
 const NUDGE: &str = "Shepherd nudge: ";
-const EX_TEMPFAIL: i32 = 75;
-const USAGE: &str = r#"usage: fleet-shepherd say <host>@<server>/%<pane>|<target> [--fact <fact>] "<text>""#;
+use crate::call::EX_TEMPFAIL;
+const USAGE: &str =
+    r#"usage: fleet-shepherd say <host>@<server>/%<pane>|<target> [--fact <fact>] "<text>""#;
 
 /// Whether the pane is in no tmux mode at an idle prompt. A pane on this machine in a mode (copy
 /// mode, the choose-tree picker, stacked) that no client shows, its session detached or its window
@@ -25,26 +26,55 @@ const USAGE: &str = r#"usage: fleet-shepherd say <host>@<server>/%<pane>|<target
 /// shown pane keeps its mode, and a worker's pane in one is not touched (leave_mode runs tmux
 /// here). The caller has checked the pane quiet.
 pub fn pane_takes_keys(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool {
-    let st = sys::run(sys::pane_tmux(ctx, host, server, &["display-message", "-p", "-t", pane, "#{pane_in_mode} #{session_attached} #{window_active}"]));
+    let st = sys::run(sys::pane_tmux(
+        ctx,
+        host,
+        server,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{pane_in_mode} #{session_attached} #{window_active}",
+        ],
+    ));
     if st.rc != 0 {
         return false;
     }
     let mut f = st.out.split_whitespace();
-    let (mode, att, wa) = (f.next().unwrap_or("1"), f.next().unwrap_or("1"), f.next().unwrap_or("1"));
+    let (mode, att, wa) = (
+        f.next().unwrap_or("1"),
+        f.next().unwrap_or("1"),
+        f.next().unwrap_or("1"),
+    );
     if mode != "0" {
         if host != "-" || (att != "0" && wa == "1") || !sys::leave_mode(ctx, server, pane) {
             return false;
         }
         // Not the verb "takeover": shepherd_stats counts that verb, and this line is no takeover (ar-4619).
-        note(ctx, &format!("mode-left: {server}/{pane}: left its tmux mode on an unwatched pane"));
+        note(
+            ctx,
+            &format!("mode-left: {server}/{pane}: left its tmux mode on an unwatched pane"),
+        );
     }
-    idle_prompt(&sys::run(sys::pane_tmux(ctx, host, server, &["capture-pane", "-p", "-t", pane])).out)
+    idle_prompt(
+        &sys::run(sys::pane_tmux(
+            ctx,
+            host,
+            server,
+            &["capture-pane", "-p", "-t", pane],
+        ))
+        .out,
+    )
 }
 
 /// The pane form of a row's ref: `<target's head>/<pane>`, else its target.
 fn say_ref(r: &Value) -> String {
     match r.at("pane").as_str().filter(|p| !p.is_empty()) {
-        Some(p) => format!("{}/{p}", rows::s(r.at("target")).split('/').next().unwrap_or("")),
+        Some(p) => format!(
+            "{}/{p}",
+            rows::s(r.at("target")).split('/').next().unwrap_or("")
+        ),
         None => rows::s(r.at("target")).to_string(),
     }
 }
@@ -67,10 +97,18 @@ fn match_row(doc: &Doc, rf: &str) -> Result<[String; 4], usize> {
     let hits: Vec<&Value> = doc
         .sessions()
         .iter()
-        .filter(|r| r.at("target").as_str().is_some_and(|t| t == rf) || (r.at("target").as_str().is_some() && say_ref(r) == rf))
+        .filter(|r| {
+            r.at("target").as_str().is_some_and(|t| t == rf)
+                || (r.at("target").as_str().is_some() && say_ref(r) == rf)
+        })
         .collect();
     match hits[..] {
-        [r] => Ok([field(r.at("session_id")), field(r.at("target")), field(r.at("pane")), field(r.at("fact"))]),
+        [r] => Ok([
+            field(r.at("session_id")),
+            field(r.at("target")),
+            field(r.at("pane")),
+            field(r.at("fact")),
+        ]),
         _ => Err(hits.len()),
     }
 }
@@ -103,13 +141,19 @@ pub fn say_op(ctx: &Ctx, words: &[String]) -> i32 {
     let [sid, target, pane, own] = match match_row(&doc, rf) {
         Ok(row) => row,
         Err(0) => return die(&format!("say: no session row is {rf} in {state}")),
-        Err(n) => return die(&format!("say: {n} session rows match {rf}; name its pane, <host>@<server>/%<pane>")),
+        Err(n) => {
+            return die(&format!(
+                "say: {n} session rows match {rf}; name its pane, <host>@<server>/%<pane>"
+            ))
+        }
     };
     if fact.is_empty() {
         fact = own;
     }
     if sid == "-" || fact == "-" {
-        return die(&format!("say: the row {rf} has no session id or fact to mark"));
+        return die(&format!(
+            "say: the row {rf} has no session id or fact to mark"
+        ));
     }
     let host = sys::pane_host(&target);
     let server = sys::pane_server(&target);
@@ -124,11 +168,26 @@ pub fn say_op(ctx: &Ctx, words: &[String]) -> i32 {
     }
     // One say at a time, and the ledger (not the state document, a minute old) read under that
     // lock, so a retry or a second call before the document refreshes types nothing twice.
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(ctx.ledger.join("say.lock"));
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(ctx.ledger.join("say.lock"));
     let Ok(lock) = lock.and_then(|f| f.lock().map(|()| f)) else {
         return die(&format!("cannot lock {}/say.lock", ctx.ledger.display()));
     };
-    let rc = send(ctx, &Row { sid: &sid, target: &target, pane: &pane, host, server, fact: &fact }, &format!("{NUDGE}{text}"));
+    let rc = send(
+        ctx,
+        &Row {
+            sid: &sid,
+            target: &target,
+            pane: &pane,
+            host,
+            server,
+            fact: &fact,
+        },
+        &format!("{NUDGE}{text}"),
+    );
     drop(lock);
     rc
 }
@@ -156,7 +215,12 @@ fn send(ctx: &Ctx, r: &Row, text: &str) -> i32 {
         return 1;
     }
     // ssh's own 255 is told apart from a pane that cannot take keys: only the first is `unreachable`.
-    let rc = sys::quiet(sys::pane_tmux(ctx, r.host, r.server, &["display-message", "-p", "-t", r.pane, "#{pane_id}"]));
+    let rc = sys::quiet(sys::pane_tmux(
+        ctx,
+        r.host,
+        r.server,
+        &["display-message", "-p", "-t", r.pane, "#{pane_id}"],
+    ));
     if r.host != "-" && rc == 255 {
         println!("unreachable: {}", r.host);
         return EX_TEMPFAIL;
@@ -170,7 +234,11 @@ fn send(ctx: &Ctx, r: &Row, text: &str) -> i32 {
         return EX_TEMPFAIL;
     }
     let at = format!("{}/{}", r.server, r.pane);
-    match sys::quiet(sys::pane_run(ctx, r.host, &["agent-panel", "send", "--wait", "0", "--pane", &at, text])) {
+    match sys::quiet(sys::pane_run(
+        ctx,
+        r.host,
+        &["agent-panel", "send", "--wait", "0", "--pane", &at, text],
+    )) {
         0 => {
             if sessions(&["mark", r.sid, r.fact]) != 0 {
                 eprintln!("fleet-shepherd: {target}: sent, but its mark was not recorded");
@@ -211,10 +279,18 @@ mod tests {
 
     #[test]
     fn a_ref_names_a_row_by_target_or_by_pane() {
-        let d = doc(r#"{"session_id":"a","target":"razer@agents/d:1","pane":"%3","fact":"f\tx"},{"session_id":"b","target":"hub/d:2","pane":"%4","fact":7},{"target":"hub/d:3"},{"target":9,"pane":"%9"}"#);
-        assert_eq!(match_row(&d, "razer@agents/%3").unwrap(), ["a", "razer@agents/d:1", "%3", "f x"].map(String::from));
+        let d = doc(
+            r#"{"session_id":"a","target":"razer@agents/d:1","pane":"%3","fact":"f\tx"},{"session_id":"b","target":"hub/d:2","pane":"%4","fact":7},{"target":"hub/d:3"},{"target":9,"pane":"%9"}"#,
+        );
+        assert_eq!(
+            match_row(&d, "razer@agents/%3").unwrap(),
+            ["a", "razer@agents/d:1", "%3", "f x"].map(String::from)
+        );
         assert_eq!(match_row(&d, "hub/d:2").unwrap()[3], "7");
-        assert_eq!(match_row(&d, "hub/d:3").unwrap(), ["-", "hub/d:3", "-", "-"].map(String::from));
+        assert_eq!(
+            match_row(&d, "hub/d:3").unwrap(),
+            ["-", "hub/d:3", "-", "-"].map(String::from)
+        );
         assert_eq!(match_row(&d, "nope"), Err(0));
         let two = doc(r#"{"target":"hub/d:1","pane":"%1"},{"target":"hub/d:1","pane":"%2"}"#);
         assert_eq!(match_row(&two, "hub/d:1"), Err(2));
