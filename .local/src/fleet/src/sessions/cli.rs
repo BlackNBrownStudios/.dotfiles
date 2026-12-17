@@ -21,9 +21,15 @@
 //!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left` (rows on
 //!   stdin), `labels-of SID`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
 //!   `prune-labels --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
+//! - The fact reads (facts): `pending-asks --root R` (exit 1 when the store cannot be read), and
+//!   over its lines in the file P: `asks-for --pending P SID`, `parked-of --pending P IDS`,
+//!   `handed-asks --pending P SID` (qheld on stdin), `held-asks --pending P REL` and
+//!   `item-asks --pending P --panel F REL SID` (items on stdin); `heavy-panes --assess A`,
+//!   `restored-panes` and `parked-lines --dir D` (panel rows on stdin), `quiet-before HOST PANE
+//!   SINCE` (restored panes on stdin), `store-tops STORE...`.
 
 use super::ledger::{Ledger, Live, Refused};
-use super::{browsers, git, prs};
+use super::{browsers, facts, git, prs};
 use crate::call::Call;
 use std::io::Write;
 use std::path::Path;
@@ -81,6 +87,12 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "train-of" | "queued-in" | "queue-depth" | "queue-place" | "re-quote" => prs_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
         | "release-left" | "labels-of" | "resolve-sid" | "label" | "prune-labels" => ledger_op(c),
+        "pending-asks" | "asks-for" | "parked-of" | "handed-asks" | "held-asks" | "item-asks" => {
+            asks_op(c)
+        }
+        "heavy-panes" | "restored-panes" | "quiet-before" | "parked-lines" | "store-tops" => {
+            panes_op(c)
+        }
         op => Err(format!("no op {op}")),
     }
 }
@@ -290,6 +302,103 @@ fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String
         }
         op => return Err(format!("no op {op}")),
     })
+}
+
+/// Output that is already whole lines, each with its newline (none for no answer).
+fn put(text: &str) {
+    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+}
+
+fn stdin_text(c: &Call) -> Result<String, String> {
+    let mut b = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::stdin(), &mut b)
+        .map_err(|e| format!("{}: stdin: {e}", c.op))?;
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The text of the file a flag names (a bash process substitution, `/dev/fd/N`).
+fn file_text(c: &Call, name: &str) -> Result<String, String> {
+    let f = need(c, name)?;
+    std::fs::read(f)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map_err(|e| format!("{}: {name} {f}: {e}", c.op))
+}
+
+/// The ask reads of `facts`: the pending asks, then which of them a session waits on.
+fn asks_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    if c.op == "pending-asks" {
+        only(c, &["--root"])?;
+        exactly(c, 0)?;
+        let Some(text) = facts::pending_asks(Path::new(need(c, "--root")?), now() as u64) else {
+            return Ok(NO_ANSWER);
+        };
+        put(&text);
+        return Ok(0);
+    }
+    let item = c.op == "item-asks";
+    only(
+        c,
+        if item {
+            &["--pending", "--panel"]
+        } else {
+            &["--pending"]
+        },
+    )?;
+    exactly(c, if item { 2 } else { 1 })?;
+    let pending = file_text(c, "--pending")?;
+    match c.op.as_str() {
+        "asks-for" => put(&facts::asks_for(&pending, w(0))),
+        "parked-of" => emit(&facts::parked_of(&pending, w(0)).to_string()),
+        "handed-asks" => put(&facts::handed_asks(&pending, &stdin_text(c)?, w(0))),
+        "held-asks" => put(&facts::held_asks(&pending, &stdin_text(c)?, w(0))),
+        "item-asks" => {
+            let panel = file_text(c, "--panel")?;
+            put(&facts::item_asks(
+                &pending,
+                &stdin_text(c)?,
+                w(0),
+                w(1),
+                &panel,
+            ))
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+/// The pane and store reads of `facts`.
+fn panes_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    match c.op.as_str() {
+        "heavy-panes" => {
+            only(c, &["--assess"])?;
+            exactly(c, 0)?;
+            put(&facts::heavy_panes(need(c, "--assess")?));
+        }
+        "restored-panes" => {
+            only(c, &[])?;
+            exactly(c, 0)?;
+            put(&facts::restored_panes(&stdin_text(c)?));
+        }
+        "quiet-before" => {
+            only(c, &[])?;
+            exactly(c, 3)?;
+            emit(&facts::quiet_before(&stdin_text(c)?, w(0), w(1), w(2)));
+        }
+        "parked-lines" => {
+            only(c, &["--dir"])?;
+            exactly(c, 0)?;
+            let dir = need(c, "--dir")?;
+            put(&facts::parked_lines(&stdin_text(c)?, Path::new(dir)));
+        }
+        "store-tops" => {
+            only(c, &[])?;
+            emit(&facts::store_tops(&c.words));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
 }
 
 pub fn run(args: &[String]) -> i32 {
