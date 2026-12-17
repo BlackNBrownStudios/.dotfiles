@@ -212,10 +212,14 @@ reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
 # reap_close_ok holds for its watch (watch_wait) stays in review, which that close needs. A post that fails is tried again on the
 # next pass. $DIR/stuck/<slug> holds "<first epoch> <asked 0|1>" and the title; each pass rewrites it, so
 # a marker no pass has seen in a day is pruned by cmd_reap. reap_unstuck clears it once the item settles.
+# Its asked bit holds only while the item records the ask (`ask:`, which ask_stuck alone writes): a marker from
+# before ar-9811 says asked for a board row that has since closed, and ucp-4319 sat in review from 2026-12-07
+# with no ask ever posted (ar-10202).
 reap_stuck() {
   local f="$DIR/stuck/$1" first='' filed=0 was='' now where park=''
   now=$(date +%s)
   { read -r first filed && IFS= read -r was; } 2>/dev/null < "$f"
+  [ "$filed" != 1 ] || [ -n "$(jq -r '.ask // ""' <<<"$2" 2>/dev/null)" ] || filed=0
   if [ "$was" != "$5" ] || [ -z "$first" ]; then first=$now filed=0; logline "$4"; fi
   if [ "$filed" != 1 ] && [ $(( now - first )) -ge $(( $3 * 3600 )) ]; then
     if where=$(ask_stuck "$1" "$2" "$(item_cause "$2" "$1")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
@@ -649,10 +653,22 @@ after_cleared_since() {
 PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing' PARTIAL_LAND_TITLE='chore(land): '
 settle_partial() {
   local cleared='' merged='' since head v a
+  if [ "$st" = review ]; then
+    since=$(jq -r '.review // ""' <<<"$it")
+    cleared=$(after_cleared_since "$it" "$since") || cleared=''
+    [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
+  fi
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
   # a requeue starts a session with nothing to do, and a second end files a stuck row (ar-5237, ar-5334).
+  # Once the rest of its PRs merged, a verdict has nothing left to merge, and the validate item, held on this
+  # one by its after:, never starts: it is cancelled, and the unpark below runs. Why: ar-8975 sat in review
+  # from 2026-12-15 on validate-ar-8975-94ecfb67 after .dotfiles#5618 merged (ar-10202).
   v=$(live_validate "$1" "$it")
-  if [ -n "$v" ]; then
+  if [ -n "$v" ] && [ -n "$merged" ]; then
+    agent-queue cancel "$v" --as moot --why "its author $1's PR $merged merged without its verdict" >/dev/null 2>&1 ||
+      { logline "reaped $2: queue item $1 left: its validate item $v, moot since $merged merged, did not cancel"; return 0; }
+    logline "reaped $2: cancelled validate item $v: $merged merged without its verdict"
+  elif [ -n "$v" ]; then
     [ "$st" != review ] || return 0
     reap_move "$1" review --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2 ended; $v lands its final landing"
@@ -676,11 +692,6 @@ settle_partial() {
     note_add "$1" "$it" "session $2 ended; its final landing waits on ask ${a%%=*}, whose answer requeues it"
     logline "reaped $2: queue item $1 waiting: its final landing waits on ask ${a%%=*}"
     return 0
-  fi
-  if [ "$st" = review ]; then
-    since=$(jq -r '.review // ""' <<<"$it")
-    cleared=$(after_cleared_since "$it" "$since") || cleared=''
-    [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
   # Handed off awaiting its open PR's checks: parked on that PR; one no longer open goes on below like any other run.
   [ "$st" != review ] || [ -n "$cleared$merged" ] || partial_owned "$it" || ! awaits_checks "$it" ||
