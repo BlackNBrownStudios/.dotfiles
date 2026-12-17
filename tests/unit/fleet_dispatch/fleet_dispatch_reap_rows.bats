@@ -520,6 +520,7 @@ STUB
   routed rt3 human-rt3 'human 2026-12-08: close it, a duplicate of sh-1'
   printf 'routed_cancelled: 2026-12-08T20:00:00-0800\n' >> "$d/rt3.md"
   routed rt4 human-rt4 'dropped by the human'
+  printf 'routed_cancelled: 2026-12-08T20:00:00-0800\n' >> "$d/rt4.md"
   routed rt5 human-Held 'human 2026-12-08: close it, not needed now'
   printf 'routed_cancelled: 2026-12-08T20:00:00-0800\n' >> "$d/rt5.md"
   # routed to a sheet row (ar-8573): no hold to follow, the row stands for the act whatever agent-hold says
