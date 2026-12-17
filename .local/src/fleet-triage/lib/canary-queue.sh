@@ -288,7 +288,7 @@ canary_ablate_queue() {
       missing=''; for id in ${only_ids//,/ }; do
         grep -qE "^check\(canary\): $id [0-9]{4}w[0-9]{2} claude#$ctx$([ "$rep" -lt 2 ] || echo "~$rep")\$" <<<"$CANARY_KNOWN" || { missing+="${missing:+,}$id"; cells+="${cells:+, }$id $ctx r$rep"; w=$((w + 1)); }
       done
-      [ -n "$missing" ] && [ -z "$dry" ] || continue   # every task of this cell already has a run, in any week
+      [ -n "$missing" ] && [ -z "$dry" ] || continue   # a dry run, or every task of this cell already has a run
       CANARY_QUIET=1 only_ids=$missing canary_lane_queue claude "" "" 0 "$ctx" "$([ "$rep" -lt 2 ] || echo "$rep")" && n=$((n + CANARY_ADDED)) || { rc=1; say "canary ablate: rep $rep of $ctx could not be queued"; }
     done
   done
