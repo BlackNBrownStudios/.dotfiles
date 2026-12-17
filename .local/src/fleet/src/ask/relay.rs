@@ -3,12 +3,15 @@
 //! an attended session gives to record the human's answer, and `said`, the same check for a command
 //! that takes the human's word for something no ask carries (agent-hold set --by human).
 
-use super::answer::{self, first, named_option, session_sets, BAD_BY, BY};
+use super::answer::{self, first, session_sets, BAD_BY, BY};
+use super::due::SHEET_Q;
 use super::reply::{oneline, quote_picks};
 use super::sys::{self, Env, Opt, EX_NO_RUN};
 use super::{EX_BAD_CALL, EX_MISSING};
 use crate::json;
+use agent_core::asks::named_options;
 use agent_core::lines::one_line;
+use std::collections::HashSet;
 
 /// The caller as `agent-panel caller --json` derives it (agent-core caller.rs): the process's
 /// cgroup, its claude ancestor and the fleet tool above it, never a variable a caller sets. With no
@@ -116,11 +119,12 @@ pub fn human_words(c: &Caller, quote: &str, since: &str) -> Result<Vec<Hit>, Str
 /// unless the session read which option their words mean), or what is missing. The quote passes
 /// `human_words` since the ask was posted, so a go typed before the ask was shown counts; only an
 /// ask at the human floor also needs its id in that entry's words or in what they were shown. The
-/// answer is one of the ask's options when it has any, and the words do not contradict it: neither
-/// the quote nor the human's whole entry names another option ("don't keep them, drop them" does
-/// not pick keep). Words that name no option ("yes, go off your recs") are the human answering in
-/// the session, which reads which option they mean. Only a pending ask, or one the judge or a hold
-/// answered, takes it.
+/// answer is one of the ask's options when it has any (on a decision sheet, one per line:
+/// `answer_picks`), and the words do not contradict it: neither the quote nor the human's whole
+/// entry names another option ("don't keep them, drop them" does not pick keep). Words that name no
+/// option ("yes, go off your recs") are the human answering in the session, which reads which
+/// option they mean; an answer of several options takes no reading. Only a pending ask, or one the
+/// judge or a hold answered, takes it.
 fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Result<String, String> {
     let f = env.find(id).ok_or(format!("no ask '{id}'"))?;
     let ask = env.ask(&f);
@@ -138,9 +142,9 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     }
     let (opts, notes) = (ask.get("options"), ask.get("option_notes"));
     let (picked, mut reading) = if opts.is_empty() {
-        (String::new(), false)
+        (Vec::new(), false)
     } else {
-        quote_reading(opts, notes, id, said, quote)?
+        quote_reading(ask.get("question"), opts, notes, id, said, quote)?
     };
     let hits = human_words(c, quote, &made)?;
     if !opts.is_empty() && entries_pick(opts, notes, &picked, id, &hits)? {
@@ -162,55 +166,116 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
         }
     }
     Ok(if reading {
-        format!("the session's reading of their words as '{picked}': ")
+        format!(
+            "the session's reading of their words as '{}': ",
+            picked.join(", ")
+        )
     } else {
         String::new()
     })
 }
 
-/// The option the answer `said` names and whether the session reads it (true when the quote names
-/// no option and misses its note), or why the quote refuses it.
+/// The options the answer `said` names and whether the session reads them (true when the quote
+/// names no option and misses its note), or why the quote refuses them.
 fn quote_reading(
+    question: &str,
     opts: &str,
     notes: &str,
     id: &str,
     said: &str,
     quote: &str,
-) -> Result<(String, bool), String> {
-    let picked = named_option(opts, said).ok_or(format!(
+) -> Result<(Vec<String>, bool), String> {
+    let picked = answer_picks(question, opts, said).ok_or(format!(
         "the answer '{said}' names none (or more than one) of ask {id}'s options: {opts}"
     ))?;
-    match quote_picks(opts, notes, &picked, quote) {
+    match quote_picks_all(opts, notes, &picked, quote) {
         Ok(()) => Ok((picked, false)),
-        Err((2, _)) => Ok((picked, true)),
+        Err((2, _)) if picked.len() == 1 => Ok((picked, true)),
         Err((_, why)) => Err(format!(
-            "the quote '{quote}' does not pick '{picked}': {why}"
+            "the quote '{quote}' does not pick '{}': {why}",
+            picked.join(", ")
         )),
     }
 }
 
-/// Whether one of the human's entries picks `picked` in its own words, or why one names another
+/// The options of `opts` an answer `said` names, or None when it names none or more than it may:
+/// one, except on a decision sheet (its question opens with SHEET_Q), whose answer gives one option
+/// per line, as fleet-dispatch's sheet_pick reads it: "demo inbox, rest leave-all" is project demo's
+/// line and the rest's. Why (ar-10104): such a relayed answer named two options and was refused.
+fn answer_picks(question: &str, opts: &str, said: &str) -> Option<Vec<String>> {
+    let names = named_options(opts, said);
+    let per_line = question.starts_with(SHEET_Q)
+        && names
+            .iter()
+            .map(|o| sheet_line(o))
+            .collect::<HashSet<_>>()
+            .len()
+            == names.len();
+    (names.len() == 1 || (names.len() > 1 && per_line)).then_some(names)
+}
+
+/// The decision-sheet line an option answers: a project line's "demo inbox" is line demo's, a
+/// one-word option (recs, start-all, sheet-all, leave-all) the rest's, so two of them clash.
+fn sheet_line(opt: &str) -> String {
+    opt.split_once(' ')
+        .map_or(String::new(), |(w, _)| w.to_ascii_lowercase())
+}
+
+/// `quote_picks` for every option of one answer: one is `quote_picks`; several need the words to
+/// name exactly those (code 1 when they name others, 2 when none), so the human said each one.
+fn quote_picks_all(
+    opts: &str,
+    notes: &str,
+    picked: &[String],
+    quote: &str,
+) -> Result<(), (i32, String)> {
+    if let [one] = picked {
+        return quote_picks(opts, notes, one, quote);
+    }
+    let mut names = named_options(opts, quote);
+    if names.is_empty() {
+        return Err((2, format!("they name none of {}", picked.join(", "))));
+    }
+    let mut want = picked.to_vec();
+    names.sort();
+    want.sort();
+    if names == want {
+        Ok(())
+    } else {
+        Err((
+            1,
+            format!(
+                "they name {}, not {}",
+                names.join(" and "),
+                want.join(" and ")
+            ),
+        ))
+    }
+}
+
+/// Whether one of the human's entries picks the options `picked` in its own words, or why one names another
 /// option. Lines naming the id that name no option ("<id>:" then "keep" below it) are read as the
 /// whole entry.
 fn entries_pick(
     opts: &str,
     notes: &str,
-    picked: &str,
+    picked: &[String],
     id: &str,
     hits: &[Hit],
 ) -> Result<bool, String> {
     let mut picks = false;
     for h in hits {
         let (mine, whole) = id_lines(&h.text, id);
-        let mut r = quote_picks(opts, notes, picked, &mine);
+        let mut r = quote_picks_all(opts, notes, picked, &mine);
         if matches!(r, Err((2, _))) && mine != whole {
-            r = quote_picks(opts, notes, picked, &whole);
+            r = quote_picks_all(opts, notes, picked, &whole);
         }
         match r {
             Ok(()) => picks = true,
             Err((1, why)) => {
                 return Err(format!(
-                    "the human's whole message does not pick '{picked}': {why}"
+                    "the human's whole message does not pick '{}': {why}",
+                    picked.join(", ")
                 ))
             }
             Err(_) => {}
@@ -366,8 +431,8 @@ fn relay(env: &Env, c: &Caller, id: &str, words: &[String], quote: &str) -> i32 
     let ask = env.ask(&f);
     // An option that sets a who: human key is the human's own pick: a relay would close it with
     // nothing applied.
-    if let Some(line) = named_option(ask.get("options"), &said).and_then(|o| session_sets(&ask, &o))
-    {
+    let picks = answer_picks(ask.get("question"), ask.get("options"), &said).unwrap_or_default();
+    if let Some(line) = picks.iter().find_map(|o| session_sets(&ask, o)) {
         eprintln!("{line}");
         return EX_MISSING;
     }
@@ -422,6 +487,51 @@ mod tests {
             )
         );
         assert_eq!(id_lines("yes,\tgo", "Ab12").0, "yes, go");
+    }
+
+    #[test]
+    fn a_sheet_answer_takes_one_option_per_line_and_any_other_ask_one() {
+        let (q, opts) = (
+            "Decision sheet: start each?",
+            "recs|leave-all|demo start|demo inbox",
+        );
+        let picks = |q: &str, said: &str| answer_picks(q, opts, said);
+        assert_eq!(
+            picks(q, "demo inbox, rest leave-all"),
+            Some(vec!["leave-all".into(), "demo inbox".into()])
+        );
+        assert_eq!(picks(q, "demo start"), Some(vec!["demo start".into()]));
+        assert_eq!(picks(q, "demo start, demo inbox"), None, "two for one line");
+        assert_eq!(picks(q, "recs, rest leave-all"), None, "two for the rest");
+        assert_eq!(picks(q, "go"), None);
+        assert_eq!(
+            picks("Start each?", "demo inbox, rest leave-all"),
+            None,
+            "not a sheet"
+        );
+        let both: Vec<String> = vec!["leave-all".into(), "demo inbox".into()];
+        assert_eq!(
+            quote_picks_all(opts, "", &both, "Demo inbox, rest leave-all"),
+            Ok(())
+        );
+        assert_eq!(
+            quote_picks_all(opts, "", &both, "demo inbox")
+                .unwrap_err()
+                .0,
+            1
+        );
+        assert_eq!(
+            quote_picks_all(opts, "", &both, "go off your recs")
+                .unwrap_err()
+                .0,
+            1
+        );
+        assert_eq!(
+            quote_picks_all(opts, "", &both, "sure thing")
+                .unwrap_err()
+                .0,
+            2
+        );
     }
 
     #[test]
