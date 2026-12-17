@@ -10,8 +10,8 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners, store, story,
-    storyops, tags, takesops,
+    addops, addstepops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners,
+    store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -649,6 +649,7 @@ pub fn run(args: &[String]) -> i32 {
         if let Some(r) = gateops::op(&c)
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
+            .or_else(|| addstepops::op(&c))
             .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))

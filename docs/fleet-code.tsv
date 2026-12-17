@@ -79,7 +79,6 @@ agent-queue	gate_row	.local/src/agent-queue/lib/holds.sh
 agent-queue	return_gates	.local/src/agent-queue/lib/holds.sh
 agent-queue	pending_gates	.local/src/agent-queue/lib/holds.sh
 agent-queue	add_gates	.local/src/agent-queue/lib/holds.sh
-agent-queue	board_gates	.local/src/agent-queue/lib/holds.sh
 agent-queue	check_after	.local/src/agent-queue/lib/holds.sh
 agent-queue	check_tags	.local/src/agent-queue/lib/holds.sh
 agent-queue	waits_on	.local/src/agent-queue/lib/holds.sh
@@ -90,13 +89,11 @@ agent-queue	held_days_setting	.local/src/agent-queue/lib/holds.sh
 agent-queue	admission_log	.local/src/agent-queue/lib/holds.sh
 agent-queue	running_from	.local/src/agent-queue/lib/holds.sh
 agent-queue	pull_ok	.local/src/agent-queue/lib/holds.sh
-agent-queue	land_step	.local/src/agent-queue/lib/holds.sh
 agent-queue	overflow_row	.local/src/agent-queue/lib/holds.sh
 agent-queue	add_board_hold	.local/src/agent-queue/lib/holds.sh
 agent-queue	story_refused	.local/src/agent-queue/lib/holds.sh
 agent-queue	job_check	.local/src/agent-queue/lib/holds.sh
 agent-queue	job_admit	.local/src/agent-queue/lib/holds.sh
-agent-queue	job_keep_gates	.local/src/agent-queue/lib/holds.sh
 agent-queue	row_door	.local/src/agent-queue/lib/holds.sh
 agent-queue	row_guard	.local/src/agent-queue/lib/holds.sh
 agent-queue	pr_listed_open	.local/src/agent-queue/lib/glue.sh
@@ -107,7 +104,6 @@ agent-queue	row_last_done	.local/src/agent-queue/lib/add.sh
 agent-queue	row_reopened	.local/src/agent-queue/lib/add.sh
 agent-queue	row_prios	.local/src/agent-queue/lib/add.sh
 agent-queue	row_prio_write	.local/src/agent-queue/lib/add.sh
-agent-queue	project_credit	.local/src/agent-queue/lib/add.sh
 agent-queue	row_brief	.local/src/agent-queue/lib/add.sh
 agent-queue	story_owed	.local/src/agent-queue/lib/add.sh
 agent-queue	file_story	.local/src/agent-queue/lib/add.sh
@@ -124,12 +120,10 @@ agent-queue	named_row	.local/src/agent-queue/lib/add.sh
 agent-queue	prior_story	.local/src/agent-queue/lib/add.sh
 agent-queue	board_row_priority	.local/src/agent-queue/lib/add.sh
 agent-queue	add_row_prio	.local/src/agent-queue/lib/add.sh
-agent-queue	landing_after	.local/src/agent-queue/lib/add.sh
 agent-queue	cmd_add	.local/src/agent-queue/lib/add.sh
 agent-queue	start_at_add	.local/src/agent-queue/lib/add.sh
 agent-queue	cmd_start	.local/src/agent-queue/lib/add.sh
 agent-queue	weight_of	.local/src/agent-queue/lib/add.sh
-agent-queue	unity_weight	.local/src/agent-queue/lib/add.sh
 agent-queue	own_plan_pointer	.local/src/agent-queue/lib/add.sh
 agent-queue	own_plan_item	.local/src/agent-queue/lib/add.sh
 agent-queue	plan_landed	.local/src/agent-queue/lib/plan.sh

@@ -96,7 +96,7 @@ const ITEM: [&str; 31] = [
 ];
 
 /// The project map `--map` names (the entry's AQ_MAP), else the one every reader finds.
-fn map(c: &Call) -> Option<Registry> {
+pub(super) fn map(c: &Call) -> Option<Registry> {
     match v(c, "--map") {
         "" => Registry::from_path(&project_map::map_path()),
         m => Registry::from_path(Path::new(m)),
@@ -104,7 +104,7 @@ fn map(c: &Call) -> Option<Registry> {
 }
 
 /// A program's exit and its trimmed stdout, stdin and stderr shut.
-fn sh(prog: &str, args: &[&str]) -> (i32, String) {
+pub(super) fn sh(prog: &str, args: &[&str]) -> (i32, String) {
     hold::run(prog, args, &[])
 }
 
