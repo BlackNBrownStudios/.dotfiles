@@ -536,7 +536,11 @@ else
   validate_gate
   [ "$outage" -eq 0 ] || outage_note
   foreign_merge
-  out=$(pr_merge "$head" 3>&2 2>&1) || fail merge "$(lastline "$out")"
+  if ! out=$(pr_merge "$head" 3>&2 2>&1); then
+    merr=$(lastline "$out")
+    validate_merge_handoff "$head" "$merr"
+    fail merge "$merr"
+  fi
   mark_partial
   state=$(pr_view state .state 2>&1) || fail merge "$api pr view: $(lastline "$state")"
   [ "$state" = MERGED ] || fail merge "#$pr reads $state, not MERGED"
