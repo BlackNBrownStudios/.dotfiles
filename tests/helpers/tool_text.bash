@@ -1,4 +1,4 @@
-# A tool split into a folder (.local/src/<tool>/<tool> plus lib/*.sh, by fleet-split) keeps its text in
+# A tool split into a folder (.local/src/<tool>/<tool> plus lib/*.sh) keeps its text in
 # several files. A test that reads the tool's source, to grep it or to edit a copy of it, reads it whole:
 #   tool_file <tool>   writes the entry and then each lib to $BATS_TEST_TMPDIR/<tool>.all and prints that path
 tool_file() {
