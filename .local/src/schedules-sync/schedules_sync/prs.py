@@ -416,6 +416,14 @@ def stored_names(synced, want):
     return [k for k in synced if k.lower().rsplit("/", 1)[-1] == want]
 
 
+def store_miss(arg, want, names):
+    """Why `names`, what `arg` read from the store, is no answer (exit 3), or None."""
+    if not names:
+        return f"{arg} is not in the PR store (schedules-sync repos)"
+    if want != "all" and len(names) > 1:
+        return f"{arg} is ambiguous in the PR store: {', '.join(sorted(names))}"
+
+
 def prs(argv, t):
     """`prs <repo|all> [--state S] [--since T] [--branch B] [--checks] [--by-repo]` -> (exit code, JSON, reason).
     With all, a stale repo is named in the reason (exit 1) and the rest still print, so one broken repo never
@@ -448,10 +456,9 @@ def prs(argv, t):
         names = sorted(k for k in synced if listed is None or k.lower() in listed)
     else:
         names = stored_names(synced, want)
-        if len(names) > 1 and "/" not in want:
-            return 3, "", f"{argv[0]} is ambiguous in the PR store: {', '.join(sorted(names))}"
-    if not names:
-        return 3, "", f"{argv[0]} is not in the PR store (schedules-sync repos)"
+    miss = store_miss(argv[0], want, names)
+    if miss:
+        return 3, "", miss
     out, stale, groups = [], [], []
     for name in names:
         entry, at = synced[name], when(synced[name].get("synced_at"))
