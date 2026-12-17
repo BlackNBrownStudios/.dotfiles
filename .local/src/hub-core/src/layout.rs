@@ -314,7 +314,7 @@ pub const TABS: [Tab; 18] = [
             },
         ],
     },
-    // Every dollar figure the other tabs showed is here, cut eight ways; they keep a one-line
+    // Every dollar figure the other tabs showed is here, cut nine ways; they keep a one-line
     // badge that links in.
     Tab {
         id: "costs",
