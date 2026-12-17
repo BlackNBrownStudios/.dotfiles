@@ -6,7 +6,11 @@ pass and the next one measure the same way. Not on a render path: it reads every
 transcript touched in the window (minutes for a week of a busy fleet).
 
 Sources and what each one is trusted for:
-  transcripts  $PROJECTS_ROOT/**/*.jsonl, main and subagent threads. Tokens, models,
+  transcripts  $PROJECTS_ROOT/**/*.jsonl, main and subagent threads, here and on every fleet peer
+               (fleet_peers; each runs `agent-usage burn --transcripts-json` over fleet-host-run while
+               this machine scans, and its paths gain a `host:` prefix). A transcript stays on the
+               machine it ran on, so a worker's sessions count only through its peer scan; a peer
+               that cannot be read is named in `peers.unread`. Tokens, models,
                turns, triggers, tool calls. One assistant message is counted once, by
                message id (streamed chunks repeat the same usage). A hand session (claude-recall's
                session_kind) also counts its human prompts and responses up to its first
@@ -16,8 +20,8 @@ Sources and what each one is trusted for:
   cost         every dollar figure (per merged PR, by origin, by session) is fleet_cost(): billed
                sessions keep their bill, the rest are priced at rates fitted to the billed ones.
                A window starting inside Prometheus's history (about a week) reads Prometheus; an
-               older one reads VictoriaMetrics (prom.sh vm_q, two years), since a session that ran
-               on a worker host has no transcript here and its bill is its only cost. The store
+               older one reads VictoriaMetrics (prom.sh vm_q, two years), whose bills cover every
+               host; a bill whose session no scan read counts in sessions_billed_no_transcript. The store
                down means no dollar figure and a cost_error, never the billed-only sum.
   outcomes     $OUTCOMES_ROOT/*/*.jsonl. Merged PRs, one per repo#number merged in the window,
                and which session merged them (the zero-merge share is over transcript context).
@@ -58,6 +62,7 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from agent_store import store_dir  # noqa: E402
 from agent_usage_requests import Parts, Requests  # noqa: E402
+from agent_usage_peers import acc_shard, merge_peers, peers_line, start_peers  # noqa: E402
 
 # A plain wait: a sleep, an until-loop, a read of a background task's output. A CI wait is a
 # `gate` line of time-use.conf (time_use_class).
@@ -881,6 +886,15 @@ def other_harnesses(start, end, root):
     return out, rows, unpriced
 
 
+def coverage(sess, tokens_all, tokens_est):
+    """How much of fleet_cost is estimated, and how many billed sessions no transcript scan (here or a peer's) read."""
+    billed = [s for s in sess.values() if s["measured"] > 0]
+    return {"tokens": tokens_all, "tokens_estimated": tokens_est,
+            "estimated_token_share": round(tokens_est / tokens_all, 4) if tokens_all else None,
+            "sessions": len(sess), "sessions_estimated": len(sess) - len(billed),
+            "sessions_billed": len(billed), "sessions_billed_no_transcript": sum(1 for s in billed if not s["tokens"])}
+
+
 def fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home):
     """The one estimate of what the whole fleet spent: billed sessions keep their billed cost, the rest are
     priced from their tokens, every figure says which it is."""
@@ -999,9 +1013,7 @@ def fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home):
         "rates_from": {m: r["from"] for m, r in carried.items() if by["model"][m]["estimated"] > 0},
         "unpriced": {m: {"tokens": v["tokens"], "sessions": len(v["sessions"]), "why": unfit.get(m, "no billed sessions")}
                      for m, v in unpriced.items()},
-        "coverage": {"tokens": tokens_all, "tokens_estimated": tokens_est,
-                     "estimated_token_share": round(tokens_est / tokens_all, 4) if tokens_all else None,
-                     "sessions": len(sess), "sessions_estimated": sum(1 for s in sess.values() if s["measured"] <= 0)},
+        "coverage": coverage(sess, tokens_all, tokens_est),
         "total": {"usd": round(total_usd, 2),
                   "measured": round(measured_usd + gateway, 2), "claude_measured": round(measured_usd, 2),
                   "estimated": round(estimated_usd + helper_usd + priced_other, 2),
@@ -1033,6 +1045,8 @@ def print_fleet_cost(d):
           f"(API cash ${t['cash']:,.0f}, subscription burn ${t['burn']:,.0f}; ${t['measured']:,.0f} measured, ${t['estimated']:,.0f} estimated)")
     if c["estimated_token_share"] is not None:
         print(f"{c['estimated_token_share']:.0%} of tokens estimated: {c['sessions_estimated']} of {c['sessions']} sessions have no cost telemetry")
+    print(f"{c['sessions_billed_no_transcript']} of {c['sessions_billed']} billed sessions have no transcript here or on a peer read")
+    print(peers_line(d["peers"]))
     for k, v in d["by_origin"].items():
         print(f"  {k:<14} ${v['usd']:>9,.2f}  {v['sessions']:>4} sessions, ${v['measured']:,.2f} measured")
     for k, v in d["other_harness"].items():
@@ -1055,6 +1069,8 @@ def burn_parser():
                     help="order of the by-session table and its --json: fleet cost (default), turns, or context tokens")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--fleet-cost", action="store_true", help="the whole fleet's dollars: API cash and subscription burn, each measured or estimated")
+    ap.add_argument("--transcripts-json", action="store_true",
+                    help="this machine's transcript scan of the window as JSON, all a peer's burn reads from it")
     return ap
 
 
@@ -1194,6 +1210,8 @@ def burn_report_head(start, end, acc, d, cost_error, src, ctx_all):
         "window": {"start": dt.datetime.fromtimestamp(start).isoformat(timespec="minutes"),
                    "end": dt.datetime.fromtimestamp(end).isoformat(timespec="minutes"),
                    "transcripts": len(set().union(*acc["kind_files"].values()))},
+        # the fleet peers whose transcripts are in every figure below, and each one that is not, with why
+        "peers": acc["peers"],
         "cost": ({"usd": t["usd"], "measured": t["measured"], "estimated": t["estimated"],
                   "estimated_token_share": d["coverage"]["estimated_token_share"]} if d else None),
         "cost_error": cost_error,
@@ -1267,7 +1285,8 @@ def print_burn_head(out, d, cost_error, src):
     """Print the burn's opening lines: window, cost, registry, context, and the five by-tables."""
     t = d["total"] if d else None
     w = out["window"]
-    print(f"burn {w['start']} -> {w['end']}  ({w['transcripts']} transcripts with turns in the window)\n")
+    print(f"burn {w['start']} -> {w['end']}  ({w['transcripts']} transcripts with turns in the window)")
+    print(peers_line(out["peers"]) + "\n")
     pr_usd = out["per_merged_pr"]["cost_usd"]
     print(f"cost: about ${t['usd']:,.0f} (measured ${t['measured']:,.0f}, estimated ${t['estimated']:,.0f}, "
           f"{d['coverage']['estimated_token_share'] or 0:.0%} of tokens estimated)" if t else f"cost: unknown ({cost_error})")
@@ -1331,7 +1350,15 @@ def main():
     start, end = burn_window(ap, a)
     env = os.environ
     home = os.path.expanduser("~")
-    acc = scan_burn(env.get("PROJECTS_ROOT", f"{home}/.claude/projects"), start, end)
+    proj_root = env.get("PROJECTS_ROOT", f"{home}/.claude/projects")
+    if a.transcripts_json:   # a peer's half: its own transcripts only, so a peer never asks its peers
+        json.dump(acc_shard(scan_burn(proj_root, start, end)), sys.stdout)
+        print()
+        return
+    peers, deadline, unread = start_peers(start, end, env)
+    acc = scan_burn(proj_root, start, end)
+    read, unread = merge_peers(acc, peers, deadline, unread)
+    acc["peers"] = {"read": read, "unread": unread}
     items = queue_items(env.get("AGENT_QUEUE_DIR") or store_dir("queue"))
     src = load_sources(start, end, env, home, items)
     ctx_all = sum(b["input"] + b["cache_write"] + b["cache_read"] for b in acc["kind"].values())
@@ -1344,6 +1371,7 @@ def main():
     if a.fleet_cost:
         if cost_error:
             sys.exit(f"agent-usage fleet-cost: {cost_error}")
+        d["peers"] = acc["peers"]
         print(json.dumps(d, default=float) if a.json else "", end="\n" if a.json else "")
         if not a.json:
             print_fleet_cost(d)
