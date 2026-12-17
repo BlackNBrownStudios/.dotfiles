@@ -1,6 +1,7 @@
 //! fleet-sessions' leaves: the agent browsers a tick closes, the git facts a pass caches per
 //! checkout (slug, forge remote, default base, fetch), the PR-queue reads over the files a pass
-//! writes beside its PR cache, and the shepherd ledger and session labels (mark, escalate, label).
+//! writes beside its PR cache, the shepherd ledger and session labels (mark, escalate, label), and
+//! the views over the state document (explain, close, the list, a worker's copy).
 //! The bash reaches them through `fleet-sessions store <op>` (cli), one-line wrappers in its libs,
 //! until the passes that call them are ported.
 
@@ -9,3 +10,4 @@ pub mod cli;
 pub mod git;
 pub mod ledger;
 pub mod prs;
+pub mod views;
