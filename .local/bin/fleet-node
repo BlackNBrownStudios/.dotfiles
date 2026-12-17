@@ -641,7 +641,8 @@ peers_homes() {
   return "$bad"
 }
 
-scratch_open fleet-node || exit 1
+# A scratch dir it cannot make warns and goes on: scratch_mktemp then falls back to TMPDIR, as agent-queue does (#6111).
+scratch_open fleet-node || echo "fleet-node: no scratch dir under ${TMPDIR:-/tmp}" >&2
 case "${1:-}" in
   publish) publish ;;
   files)
@@ -661,7 +662,8 @@ case "${1:-}" in
     ;;
   install)
     shift
-    exec bash "$dotfiles/.local/src/installation_scripts/install.sh" --yes --only base,fleet,dotfiles "$@"
+    # Not exec: an exec skips the EXIT trap, which removes the scratch dir.
+    bash "$dotfiles/.local/src/installation_scripts/install.sh" --yes --only base,fleet,dotfiles "$@"; exit
     ;;
   signin)
     out=$(missing)
