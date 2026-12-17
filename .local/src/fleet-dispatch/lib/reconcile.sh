@@ -195,11 +195,40 @@ unstart_orphans() {
 reap_reconcile() {
   reap_replays; pass_mark "reap replays"
   unstart_orphans; pass_mark "reap orphans"
+  cancel_shaped_away; pass_mark "reap shaped rows"
   ask_failed_rows; pass_mark "reap held rows"
   settle_answered_gates; pass_mark "reap answered gates"
   follow_moved_gates; pass_mark "reap moved gates"
   reconcile_plans; pass_mark "reap plans"
   reconcile_epics; pass_mark "reap epics"
+  return 0
+}
+
+# cancel_shaped_away -- a queued shaping item (route_rows `shape`) whose row reads closed by id (done, or dropped: a
+# split by hand, the human's drop) is cancelled as moot, its why the row's marker: its brief is to rewrite or split
+# a row no board shows open any more, so a start would only find that out, and left queued it reads as live work.
+# Only a queued one: a started item's session is the one shaping, and closes its own item. A row the id read does not
+# return, a read that fails, or a row with no id changes nothing. Why: on 2026-12-17 a plan session split ar-8625 into
+# ar-10136 and ar-10137 while its shaping item sat queued, and it stayed queued until a session cancelled it by hand (ar-10153).
+cancel_shaped_away() {
+  local items closed slug id why out
+  local -a ids=()
+  ! settle_held || return 0
+  items=$(agent-queue list --json --state queued 2>/dev/null | jq -c 'select(((" " + (.tags // "") + " ") | contains(" shaping "))
+    and ((.row // "") | test(":[a-z]{2,4}-[0-9]+$"))) | {slug, id: (.row | split(":")[-1])}') || return 0
+  [ -n "$items" ] || return 0
+  while IFS= read -r id; do ids+=(--id "$id"); done < <(jq -r .id <<<"$items" | sort -u)
+  closed=$(notes board --json "${ids[@]}" 2>/dev/null | jq -c '[.rows[]? | select(.id != null)] | group_by(.id)
+    | map(select(all(.state == "done")) | {key: .[0].id, value: ((.[0].marker // "") | (capture("(?<d>dropped: .*)$").d // "done"))}) | from_entries') || return 0
+  while IFS=$'\x1f' read -r slug id why; do
+    [ -n "$slug" ] || continue
+    if ! out=$(agent-queue cancel "$slug" --as moot --why "row $id closed before its shaping started${why:+ ($why)}" </dev/null 2>&1); then
+      say "cancel_shaped_away: could not cancel shaping item $slug of closed row $id: $(tail -n 1 <<<"$out")"
+      continue
+    fi
+    logline "cancelled shaping item $slug: its row $id closed${why:+ ($why)}"
+    echo "cancelled shaping item $slug (row $id closed${why:+: $why})"
+  done < <(jq -r --slurpfile c <(printf '%s\n' "$closed") 'select($c[0][.id] != null) | [.slug, .id, $c[0][.id]] | join("\u001f")' <<<"$items")
   return 0
 }
 
