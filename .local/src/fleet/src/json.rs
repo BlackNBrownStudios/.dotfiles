@@ -11,7 +11,8 @@
 //!   The `arbitrary_precision` feature keeps the written text, but cargo unifies a feature across
 //!   the build, so it would also reach agent-core's own use of serde_json.
 //! - NaN: no `Number` holds one, and `Value::from(f64::NAN)` is `null`. jq sorts nan below every
-//!   number but above null, which `cmp` keeps with `Value::Num(NAN)`.
+//!   number but above null. `Value::Num(NAN)` at least ranks with the numbers in `cmp`, though
+//!   `cmp` treats it as equal to any number rather than below them.
 //! - Sites: about 1,300 matches on this enum's variants in 56 files would each change, and the
 //!   ports' parity tests run only in CI, so a miss shows after the push.
 //!
