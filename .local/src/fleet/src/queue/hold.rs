@@ -802,28 +802,10 @@ impl<'a> Eval<'a> {
 
     /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
     /// since it never releases. A validate item stacked on the PR it reviews waits on none, and one
-    /// whose after: names no author but itself is dead: start refuses it (validate_self_why), so a
-    /// pass that picked it failed a start every pass (2026-12-16: four with after: cleared, ar-10087).
+    /// with no author is dead (no_author_hold).
     fn after_hold(&mut self, after: &str, tags: &str, file: &str, dep: &str) -> Hold {
-        // An add or return passes no file, so its own slug is unread there: an empty after: is enough.
-        if has_word(tags, "validate") {
-            let own = if file.is_empty() {
-                String::new()
-            } else {
-                head(file, "slug")
-            };
-            if !after.split_whitespace().any(|s| s != own) {
-                let own = if own.is_empty() {
-                    "<slug>"
-                } else {
-                    own.as_str()
-                };
-                return Hold {
-                    dead: true,
-                    why: format!("a validate item whose after: names no author item, so it validates nothing: dead (cancel it: agent-queue cancel {own} --why \"<its author closed, or its PR landed>\")"),
-                    ..Hold::default()
-                };
-            }
+        if let Some(h) = no_author_hold(after, tags, file) {
+            return h;
         }
         let mut h = Hold {
             stack: self.review_stack(dep, tags, after),
@@ -1016,6 +998,33 @@ struct TagClock {
 pub(crate) fn plan_phase_item(f: &Path) -> bool {
     store::header(f, "plan").is_some_and(|p| !p.is_empty())
         || phase_brief(&body(f)).is_some_and(|p| Path::new(p).is_file())
+}
+
+/// no_author_hold: a dead hold for a validate item whose after: names no author but itself: start
+/// refuses it (validate_self_why), so a pass that picked it failed a start every pass (2026-12-16: four
+/// with after: cleared, ar-10087). An add or return passes no file, so an empty after: is enough there.
+fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
+    if !has_word(tags, "validate") {
+        return None;
+    }
+    let own = if file.is_empty() {
+        String::new()
+    } else {
+        head(file, "slug")
+    };
+    if after.split_whitespace().any(|s| s != own) {
+        return None;
+    }
+    let own = if own.is_empty() {
+        "<slug>"
+    } else {
+        own.as_str()
+    };
+    Some(Hold {
+        dead: true,
+        why: format!("a validate item whose after: names no author item, so it validates nothing: dead (cancel it: agent-queue cancel {own} --why \"<its author closed, or its PR landed>\")"),
+        ..Hold::default()
+    })
 }
 
 #[cfg(test)]

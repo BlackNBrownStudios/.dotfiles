@@ -120,11 +120,18 @@ check_set_enum() {
   esac
 }
 
-# set_tags_after <slug> <key=value>... -> the tags the item has once this set is written: its tags= if it has one, else the active item's.
-set_tags_after() {
-  local slug=$1 a; shift
-  for a in "$@"; do case "$a" in tags=*) printf '%s' "${a#tags=}"; return 0 ;; esac; done
-  fm_get "$(find_item "$slug")" tags 2>/dev/null
+# set_after_check <slug> <--file or empty> <after value> <key=value>... -- cmd_set's check of an after=: each slug
+# known and not the item (check_after), and never empty on a validate item, which reviews its after: author's PR:
+# cleared, it validates nothing and every start refuses it (ar-10087). Its tags are a tags= in the same set, else the
+# active item's; a --file record is done and starts nothing.
+set_after_check() {
+  local slug=$1 file=$2 after a tags=''; after="$(word_list "$3")"; shift 3
+  check_after "$after" "$slug"
+  [ -z "$file" ] && [ -z "$after" ] || return 0
+  for a in "$@"; do case "$a" in tags=*) tags=" ${a#tags=} " ;; esac; done
+  [ -n "$tags" ] || tags=" $(fm_get "$(find_item "$slug")" tags 2>/dev/null) "
+  [[ "$tags" != *" validate "* ]] ||
+    die "$slug is a validate item: after= leaves it no author to review, so no start would take it; cancel it instead (agent-queue cancel $slug --why \"<its author closed, or its PR landed>\")"
 }
 
 # cmd_set <slug> [--file <done item file>] <key=value>... -- --file names one finished item of the slug by its file
@@ -143,12 +150,7 @@ cmd_set() {
     [ "$k" != takes ] || [ -z "${kv#*=}" ] || takes_set="$(takes_resolve "${kv#*=}" | paste -sd" ")" || exit 1
     [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
     [ "$k" != priority ] || prio_rank "${kv#*=}" >/dev/null || die "priority is $PRIO_LIST, not ${kv#*=}"
-    [ "$k" != after ] || check_after "$(word_list "${kv#*=}")" "$slug"
-    # A validate item reviews its after: author's PR: cleared, it validates nothing and every start refuses it (ar-10087).
-    # The tags it ends with: a tags= in this call, else the active item's; a --file record is done and starts nothing.
-    [ "$k" != after ] || [ -n "$file" ] || [ -n "$(word_list "${kv#*=}")" ] ||
-      [[ " $(set_tags_after "$slug" "$@") " != *" validate "* ]] ||
-      die "$slug is a validate item: after= leaves it no author to review, so no start would take it; cancel it instead (agent-queue cancel $slug --why \"<its author closed, or its PR landed>\")"
+    [ "$k" != after ] || set_after_check "$slug" "$file" "${kv#*=}" "$@"
     # phases: the plan checklist numbers the item holds, as add --plan writes them (ar-2905).
     [ "$k" != phases ] || [[ "$(word_list "${kv#*=}")" =~ ^([0-9]+( [0-9]+)*)?$ ]] || die "phases is plan checklist numbers such as 3 4, not ${kv#*=}"
     # merged: the merge commit of each PR in pr:, in step; a PR ref here (fix-ci-ghw, 2026-11-13) failed merge proof every reap.
