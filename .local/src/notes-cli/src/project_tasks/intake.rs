@@ -48,18 +48,7 @@ pub(crate) fn file(
     // Who writes decides first: a row from an inboxing writer, on either lane and an epic too,
     // is a proposal for inbox-triage, and only a direct agent-lane write is refused an epic.
     let inbox = writer.inboxes_row(text, &row_details);
-    if !inbox {
-        refuse_epic_on_board(lane, &[text])?;
-    }
-    // An approved plan's epic skips the outbox, so it meets here, before anything is written, the
-    // system and standing-epic checks a session's own epic meets with triage off.
-    if !inbox && writer.approved_plan_epic(text) {
-        let canon = proj_dir
-            .file_name()
-            .map_or(name.into(), |n| n.to_string_lossy());
-        refuse_unknown_system(text, &canon, systems)?;
-        session_grammar(&format!("- [ ] {text}"))?;
-    }
+    writer.refuse_direct(inbox, lane, text, (name, &proj_dir), systems)?;
     if lane == Lane::Agent && !projects::is_typed(text) {
         bail!("'{text}' is not `type(area): title` (README \"The task row\"); the agent board takes typed rows only, so nothing was added");
     }

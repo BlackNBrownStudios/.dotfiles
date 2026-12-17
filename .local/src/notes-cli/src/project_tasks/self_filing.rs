@@ -172,6 +172,31 @@ impl Writer {
         admission::exempt(admission::PLAN_APPROVED_EPIC) && approved_in(ledger, session, text)
     }
 
+    /// The refusals a row that skips the outbox meets before anything is written: an epic on the
+    /// agent board ([`refuse_epic_on_board`]), and for an approved plan's epic
+    /// ([`Writer::approved_plan_epic`]) the system and standing-epic checks a session's own epic
+    /// meets with triage off. `board` is the board's name and project dir.
+    pub(super) fn refuse_direct(
+        &self,
+        inbox: bool,
+        lane: Lane,
+        text: &str,
+        board: (&str, &Path),
+        systems: Option<&str>,
+    ) -> Result<()> {
+        if inbox {
+            return Ok(());
+        }
+        refuse_epic_on_board(lane, &[text])?;
+        if self.approved_plan_epic(text) {
+            let (name, dir) = board;
+            let canon = dir.file_name().map_or(name.into(), |n| n.to_string_lossy());
+            refuse_unknown_system(text, &canon, systems)?;
+            session_grammar(&format!("- [ ] {text}"))?;
+        }
+        Ok(())
+    }
+
     fn walk_story(&self, details: &[String]) -> bool {
         self.name.as_deref() == Some(crate::ingest::ORIGIN_STORY)
             && details.iter().any(|d| {
