@@ -625,10 +625,7 @@ promote() {
     task="${task%%$'\n'*}"$'\n'"$brief$rest"
   fi
   tags=$(row_item_tags "$tags" "$line" "$task")
-  local prr
-  for prr in legal-pr auth-pr; do
-    ! pr_rule_verdict "$prr" "$project" "$lane" "$key" || [[ " $tags " == *" $prr "* ]] || tags="${tags:+$tags }$prr"
-  done
+  tags=$(pr_rule_tags "$project" "$lane" "$key" "$tags")
   # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order reads the tag.
   sprint_rows_ready
   [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"
@@ -886,6 +883,13 @@ cmd_fill() {
   [ -z "$unj" ] || jq -r '"unjudged  \(.project) (\(.stage)) \(.lane): \(.key)"' <<<"$unj"
 }
 
+# t3_held <project> <key> <row body> [judging] -> rc 0 when the tier-3 gate leaves the row with the human: a
+# DISPATCH_T3_SKIP word (the human-merge list) the auth-pr rule does not take (authpr_row), or the human owns it.
+t3_held() {
+  local b="${3%%<!--*}"
+  { re_icase "$b" "$DISPATCH_T3_SKIP" && ! authpr_row "$1" "$2" "$b" "${4:-}"; } || row_human_owned "$3"
+}
+
 # t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft_scope)
 # that a worker may not take because of tier alone: no tier tag below 3 and none of DISPATCH_T3_SKIP
 # (the human-merge list), save an auth row authpr_row lets through (judging: unjudged_rows, so the judge sees it). `order` is the
@@ -928,9 +932,7 @@ t3_rows() {
         row_tier_set "$text"; t=$TIER
         [ -z "$t" ] || [ "$t" = 3 ] || continue
         body=${text#- \[ \] }
-        # human-merge, unless policy.md's auth-pr rule takes the auth row (authpr_row); or the human's
-        { { re_icase "${body%%<!--*}" "$DISPATCH_T3_SKIP" && ! authpr_row "$name" "$key" "${body%%<!--*}" "$judging"; } ||
-          row_human_owned "$body"; } && continue
+        t3_held "$name" "$key" "$body" "$judging" && continue   # human-merge (save an auth-pr row), or the human's
         [ -z "${PLN["$name"$'\t'agent$'\t'"$key"]:-}" ] || continue
         row_off_set "$name" "$key" "$text"; [ -z "$OFF" ] || continue
         gates=${GAT["$name"$'\t'agent$'\t'"$key"]:-}

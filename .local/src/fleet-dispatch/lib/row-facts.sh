@@ -98,15 +98,14 @@ untagged_reads() {
 # An auth row (authpr_row) the judge dispatched under auth-pr is the gate's, so status leaves it off the human sheet.
 # nobody_why_set <workers> <lane> <text> [project] [key] sets NOBODY.
 nobody_why_set() {
-  local lane="$2" text="$3" covers=0 t m   # lane: the row's owner (row_worker)
+  local lane="$2" text="$3" covers=0 t m via=''   # lane: the row's owner (row_worker)
   ! untagged_reads "$1" "$lane" || covers=1
   row_tier_set "$text"; t=$TIER
   if [ "$lane" = agent ] && { [ "$t" = 3 ] || { [ -z "$t" ] && [ "$covers" = 0 ]; }; }; then
     m=$(grep -oiE -m1 -- "$DISPATCH_T3_SKIP" <<<"${text%%<!--*}" | awk 'NR==1')
-    if [ -n "$m" ] && [ -n "${5:-}" ] && authpr_row "${4:-}" "$5" "${text%%<!--*}"; then
-      NOBODY="tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges"
-    elif [ -n "$m" ]; then NOBODY="tier3 skip: $m"
-    elif [ "$t" = 3 ]; then NOBODY="tier3 only: the tier-3 gate takes it"
+    [ -z "$m" ] || [ -z "${5:-}" ] || ! authpr_row "${4:-}" "$5" "${text%%<!--*}" || { m='' via=' under auth-pr, as a PR the human merges'; }
+    if [ -n "$m" ]; then NOBODY="tier3 skip: $m"
+    elif [ "$t" = 3 ] || [ -n "$via" ]; then NOBODY="tier3 only: the tier-3 gate takes it$via"
     else NOBODY="tier3 only: no day worker reads the $lane lane"; fi
     return 0
   fi

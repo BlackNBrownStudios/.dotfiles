@@ -610,6 +610,14 @@ pr_rule_verdict() {
       'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == $r)' >/dev/null
 }
 
+# pr_rule_tags <project> <lane> <key> <tags> -> the tags plus each PR-only rule (legal-pr, auth-pr) the row's
+# verdict names (pr_rule_verdict), each once: promote's tags for the item.
+pr_rule_tags() {
+  local r t="$4"
+  for r in legal-pr auth-pr; do ! pr_rule_verdict "$r" "$1" "$2" "$3" || [[ " $t " == *" $r "* ]] || t="${t:+$t }$r"; done
+  printf '%s' "$t"
+}
+
 # auth_words_only <text> -- rc 0 when the text names a DISPATCH_T3_SKIP word and every one it names is an auth word
 # (DISPATCH_T3_AUTHPR): login or access-control work, with no secret, key, prod, money or release word beside it.
 auth_words_only() {

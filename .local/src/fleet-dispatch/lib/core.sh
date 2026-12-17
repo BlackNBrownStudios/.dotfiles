@@ -277,12 +277,11 @@ load_kinds() {
 #  - cleanup_not: a row that touches what policy.md's tier 3 calls shared infrastructure is never cleanup,
 #    whatever its kind (review of #1222, 2026-11-06). Matched case-blind.
 load_tier3_policy() {
-  local s o c
-  if [ -z "${DISPATCH_T3_SKIP:-}" ] || [ -z "${DISPATCH_T3_OBSERVER:-}" ] || [ -z "${DISPATCH_CLEANUP_NOT:-}" ]; then
-    IFS=$'\001' read -r s o c < <(jq -j '.tier3 | (.skip // ""), "\u0001", (.observer // ""), "\u0001", (.cleanup_not // "")' "$DISPATCH_CLASSES")
-    : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}"
+  local s o c a
+  if [ -z "${DISPATCH_T3_SKIP:-}" ] || [ -z "${DISPATCH_T3_OBSERVER:-}" ] || [ -z "${DISPATCH_CLEANUP_NOT:-}" ] || [ -z "${DISPATCH_T3_AUTHPR+x}" ]; then
+    IFS=$'\001' read -r s o c a < <(jq -j '.tier3 | (.skip // ""), "\u0001", (.observer // ""), "\u0001", (.cleanup_not // ""), "\u0001", (.authpr // "")' "$DISPATCH_CLASSES")
+    : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}" "${DISPATCH_T3_AUTHPR=$a}"
   fi
-  [ -n "${DISPATCH_T3_AUTHPR+x}" ] || DISPATCH_T3_AUTHPR=$(jq -r '.tier3.authpr // ""' "$DISPATCH_CLASSES")
   [ -n "$DISPATCH_T3_SKIP" ] && [ -n "$DISPATCH_T3_OBSERVER" ] && [ -n "$DISPATCH_CLEANUP_NOT" ] ||
     { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit "$EX_CONFIG"; }
 }
