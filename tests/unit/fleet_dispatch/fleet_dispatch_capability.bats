@@ -71,31 +71,49 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   assert_failure
 }
 
-@test "row-state: a needs-person skip naming a decision class goes to the sheet like an act key: one decision sheet, no drop, no second ask (2026-12-06, plan naur P4)" {
+# A decision class is a choice, which is an ask and never a sheet row (capabilities.md): 30 lines recommended the human
+# sheet for capability external alone, and a recs answer moved them there (plan show-me-all-347-keen-karp P4).
+@test "row-state: a sheet line cites a capabilities.md key; a skip naming a decision class or any other non-key goes to an ask by a shaping item (plan show-me-all-347 P4)" {
   cap_fixture
   row game agent gc-4 "- [ ] check(game): run it gc-4 #low $T <!-- id:gc-4 -->"; board_row game agent gc-4 '[]' '[]'
   SKIPV_CAP=taste skipv gc-1 needs-person 'how the menu should feel'
   SKIPV_CAP=external skipv gc-4 needs-person 'posts to the store'
   sheet_asks
   run moves
-  assert_output $'gc-1 sheet\ngc-2 sheet\ngc-3 shape\ngc-4 sheet'
+  assert_output $'gc-1 shape\ngc-2 sheet\ngc-3 shape\ngc-4 shape'
+  { cmd_row_state --dry-run --json || true; } > "$SANDBOX/rs.json"
+  assert_equal "$(jq -r '.rows[] | select(.project == "game") | "\(.key)=\(.rec // "-")/\(.cap // "-")"' "$SANDBOX/rs.json" | sort | paste -sd,)" \
+    'gc-1=ask/taste,gc-2=sheet, capability: physical/physical,gc-3=-/-,gc-4=ask/external'
+  # a capability that is no key and no class (a stale verdict's label) is no sheet line either
+  SKIPV_CAP=prod-write skipv gc-4 needs-person 'posts to the store'
+  run moves
+  assert_output $'gc-1 shape\ngc-2 sheet\ngc-3 shape\ngc-4 shape'
+  SKIPV_CAP=external skipv gc-4 needs-person 'posts to the store'
+  # a doc with no key read is unreadable, never every keyed row turned into an ask
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md" run cmd_row_state --dry-run --json
+  assert_equal "$status" 2
+  assert_output --partial 'unreadable: no key in the human-only table'
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
   assert_success
-  # three human rows, one sheet: the first posts it, the other two join it as lines
+  # one sheet, one line: the keyed row alone
   run grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   run grep -c '^agent-ask line sheet1 ' "$NOTES_FIXTURE/calls.log"
-  assert_output 2
-  run grep '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial '--kind approval'
-  refute_output --partial 'drop='
-  local k; for k in gc-1 gc-2 gc-4; do
-    grep -q "#ask/sheet1/line <!-- id:$k -->" "$NOTES_FIXTURE/rows.game.agent" || fail "$k not on the sheet: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  assert_output 0
+  grep -q ' - gc-2 (sheet, capability: physical): ' "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
+  run grep -E 'gc-1|gc-4|taste|external' "$HOME/.agent/asks/game/sheet1.md"
+  assert_failure
+  # each class row is a shaping item whose brief posts the decision as one ask and gates the row on it
+  local k; for k in gc-1 gc-4; do
+    grep -q "Its human step is a decision, which is an ask (capabilities.md), never a sheet line\..*agent-ask post --recommend.*tag --add ask/<its id> $k" "$(qitem queued "$k")" ||
+      fail "no ask brief for $k: $(cat "$(qitem queued "$k")" 2>/dev/null)"
   done
-  grep -q ' - gc-1 (sheet, capability: taste): ' "$HOME/.agent/asks/game/sheet1.md"
-  grep -q ' - gc-4 (sheet, capability: external): ' "$HOME/.agent/asks/game/sheet1.md"
-  # NEGATIVE CONTROL: nothing moves lanes or drops before the human answers
+  # NEGATIVE CONTROL: the no-capability shaping row gets the plain split brief, no ask
+  run grep -c 'which is an ask' "$(qitem queued gc-3)"
+  assert_output 0
+  grep -q 'Split it into agent rows' "$(qitem queued gc-3)"
+  # nothing moves lanes or drops
   run grep -E 'lane human|ptask game .*drop' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
