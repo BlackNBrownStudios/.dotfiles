@@ -296,7 +296,7 @@ load 'common'
   assert_output --partial "$c takes an agent's answer"
   # A returned ask still refuses the agent; the human's answer lands.
   run env CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" answer "$a" merge
-  assert_failure 1
+  assert_failure 4
   run "$AGENT_ASK" answer "$a" change
   assert_success
   run "$AGENT_ASK" show "$a"; assert_line 'answered_by: human'; assert_line 'answer: change'
