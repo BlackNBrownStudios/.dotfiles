@@ -1267,12 +1267,12 @@ gm_row() { notes --profile personal ptask game --agent list | awk -F'\t' -v w="$
 @test "end to end: the next pass held on a time files its own row, and pass 9's running row takes no gate" {
   real_notes_game
   words='run the usage-cleanup skill; the baseline is'
-  run "$AQ" add --project game --running --slug usage-cleanup-p9 "usage-cleanup pass 9: $words"
+  run "$AQ" add --project game --running --slug usage-cleanup-p9 "chore(usage): usage-cleanup pass 9: $words"
   assert_success
   p9="$(gm_row 'pass 9:')"
   [[ "$p9" == '- [/] '* ]] || fail "pass 9's row is not started: $p9"
   unset AGENT_CALLER_FAKE # a filer's add: the board takes it, held on its time
-  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p10 --tags at:2026-12-22T09:00 "usage-cleanup pass 10: $words"
+  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p10 --tags at:2026-12-22T09:00 "chore(usage): usage-cleanup pass 10: $words"
   assert_failure 5
   assert_output --regexp 'held usage-cleanup-p10 -> game:gm-[0-9]+'
   refute_output --partial "$(grep -o 'id:gm-[0-9]*' <<<"$p9" | sed 's/id:/game:/') "
@@ -1281,7 +1281,7 @@ gm_row() { notes --profile personal ptask game --agent list | awk -F'\t' -v w="$
   [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"
   # NEGATIVE CONTROL: words notes still matches to the running row (the same pass again) are refused with
   # exit 8 (AQ_EX_OWNED), and that row stays ungated; before ar-9798 this printed held -> pass 9's row.
-  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p9b --tags at:2026-12-22T09:00 "usage-cleanup pass 9: $words"
+  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p9b --tags at:2026-12-22T09:00 "chore(usage): usage-cleanup pass 9: $words"
   assert_failure 8
   assert_output --partial 'is not held: its words name a row already started'
   [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"
