@@ -159,11 +159,9 @@ eval_jq() {
 
 # eval_json <agents> <any-prompt 0|1> <days or empty> -> the whole report as one JSON object
 eval_json() {
-  local tmp rc=0
-  tmp="$(mktemp -d)" || return 1
-  eval_collect "$tmp" && eval_jq "$tmp" "$1" "$2" "$3" 'report($days)' || rc=$?
-  rm -rf "$tmp"
-  return "$rc"
+  local tmp
+  tmp="$(mktemp -d "$JE_TMP/eval.XXXXXX")" || return 1
+  eval_collect "$tmp" && eval_jq "$tmp" "$1" "$2" "$3" 'report($days)'
 }
 
 # JQ_EVAL: the scoring, over the slurped sources above.
@@ -507,13 +505,11 @@ report() {
 # kpi_json: {kpi: {"7d": v, "28d": v}} for fleet-bench, as comms-lint kpi gives its own. Both windows
 # are scored from one read of the sources and one build of the verdicts, inside one jq.
 kpi_json() {
-  local tmp rc=0
-  tmp="$(mktemp -d)" || return 1
+  local tmp
+  tmp="$(mktemp -d "$JE_TMP/kpi.XXXXXX")" || return 1
   # -c: one line, as fleet-bench and comms-lint kpi print theirs.
   # bounded: one label per KPI; a numeric setting
-  eval_collect "$tmp" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR" || rc=$?
-  rm -rf "$tmp"
-  return "$rc"
+  eval_collect "$tmp" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR"
 }
 
 # JQ_KPI: the KPIs of both windows, appended to JQ_EVAL.
@@ -842,4 +838,10 @@ main() {
   if [ "$json" = 1 ]; then printf '%s\n' "$out"; else report "$out"; fi
 }
 
+# JE_TMP: the run's one scratch dir, which eval_json and kpi_json collect under. The traps remove it however the
+# run ends: a TERM, INT or HUP with no trap of its own skips EXIT, and a killed run's eval dirs stayed in /tmp
+# (9 on hp-victus, ar-10138). Each signal trap then dies of its signal, so a caller still reads the kill.
+JE_TMP="$(mktemp -d)" || exit 1
+trap 'rm -rf -- "$JE_TMP"' EXIT
+for je_sig in TERM INT HUP; do trap "rm -rf -- \"\$JE_TMP\"; trap - $je_sig EXIT; kill -$je_sig \$\$" "$je_sig"; done
 main "$@"

@@ -385,6 +385,18 @@ store_hook() {
     trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
 }
 
+# anon_file <wvar> <rvar>: a scratch file with no name, open for writing on fd $<wvar> and for reading from its
+# start on fd $<rvar>. It is unlinked as it opens, so the kernel frees it when its last fd closes, however the
+# run ends (a kill -9 included); a child that wants a path writes /dev/fd/$<wvar>. The caller closes both.
+# Why: a listing killed before its own rm left 5,518 record files of 10 MB in razer's tmpfs /tmp, and the user
+# slice was OOM-killed 21 times (2026-12-12 to 12-16, ar-10138).
+anon_file() {
+  local _af
+  _af="$(mktemp)" || return 1
+  eval "exec {$1}>\"\$_af\" {$2}<\"\$_af\"" || { rm -f -- "$_af"; return 1; }
+  rm -f -- "$_af"
+}
+
 # fresh_item <slug>: bring this clone's copy of item <slug> up to origin (store-sync fresh) before a caller
 # decides on it. Run outside the queue lock: fresh can run a full sync, whose merges call agent-queue.
 # Same guards as store_hook, and a slug that is not a word reads nothing. Fresh bounds its own wait on
