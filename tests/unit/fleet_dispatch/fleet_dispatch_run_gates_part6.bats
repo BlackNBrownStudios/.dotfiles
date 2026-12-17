@@ -37,6 +37,8 @@ load 'fleet_dispatch_run_gates'
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: the queue is unreadable, so no lane is topped up'; exit 1"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ ! -e "$FLEET_DISPATCH_DIR/canary-idle" ] || fail "a failed top-up wrote the idle stamp: $(cat "$FLEET_DISPATCH_DIR/canary-idle")"
+  # A pass with no stamp reads none quietly: the open error went to the runner log every pass (ar-10208).
+  refute_output --partial 'canary-idle'
 }
 
 
