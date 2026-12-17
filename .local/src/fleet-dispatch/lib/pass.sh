@@ -196,10 +196,10 @@ pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s
 # systemd stopped it, and `started` the sessions it started (STARTED), so a stopped pass says whether it started any. The journal holds the same words, but only on the lease holder; this file syncs with the store, so
 # any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker could read which step).
 pass_steps_record() {
-  local line
+  local line n=${STARTED:-0}   # mechanism: no start counted yet is none
   # bounded: a 0 or 1 flag, two second counts and a start count
   line=$(jq -cn --arg ts "$(date -Is)" --arg h "${FLEET_HOST:-}" --argjson s "$SECONDS" --argjson k "$1" --arg st "$PASS_TIMES" \
-    --argjson o "$(( SECONDS - PASS_MARK ))" --argjson n "${STARTED:-0}" \
+    --argjson o "$(( SECONDS - PASS_MARK ))" --argjson n "$n" \
     '{ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o, started: $n}') || return 0
   { tail -n "$(( PASS_STEPS_KEEP - 1 ))" "$PASS_STEPS_LOG" 2>/dev/null; printf '%s\n' "$line"; } > "$PASS_STEPS_LOG.$$" &&
     mv -f "$PASS_STEPS_LOG.$$" "$PASS_STEPS_LOG" || rm -f "$PASS_STEPS_LOG.$$"
