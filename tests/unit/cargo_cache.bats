@@ -39,10 +39,26 @@ $P-20261105T000000Z-${K}0"
   assert_output ''
 }
 
+@test "pick with empty restore-keys takes the exact key or nothing (the fleet-bin fetch)" {
+  local k=fleet-bin-abc K O
+  K=$(h16 "$k") O=$(h16 fleet-bin-old)
+  run "$SUBJECT" pick "$k" '' <<<"$(h16 '')-20261101T000000Z-$K"
+  assert_success
+  assert_output "$(h16 '')-20261101T000000Z-$K exact"
+  # Negative control: an older key's tag under the same empty prefix is not taken.
+  run "$SUBJECT" pick "$k" '' <<<"$(h16 '')-20261102T000000Z-$O"
+  assert_success
+  assert_output ''
+}
+
 @test "paths lists what the cache holds, and an unknown mode is a usage error" {
   run "$SUBJECT" paths
   assert_success
   assert_output $'.cargo-ci/registry\n.cargo-ci/git\n.local/src/*/target'
+  # CACHE_PATHS replaces them, blank lines dropped.
+  CACHE_PATHS=$'a/b\n\n  \nc' run "$SUBJECT" paths
+  assert_success
+  assert_output $'a/b\nc'
   run "$SUBJECT" fetch
   assert_failure 2
 }
