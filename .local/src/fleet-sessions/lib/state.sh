@@ -802,9 +802,7 @@ json_rows() {
       context_window: ((.[55] // "0") | tonumber | if . > 0 then . else null end),
       open_job: (if (.[56] // "-") == "-" then null else .[56] end),
       wait_min: (if (.[57] // "-") == "-" then null else .[57] | tonumber end),
-      landing_queue: (if (.[58] // "-") == "-" then null else .[58] | tonumber end),
-      # The PRs holding the landing slot of that same repo (landing_of), with landing_queue the depth of the repo the gate lands in.
-      landing_slot: (if (.[76] // "-") == "-" then null else .[76] | split(",") end),
+      landing_queue: (if (.[58] // "-") == "-" then null else .[58] | tonumber end), landing_slot: (if (.[76] // "-") == "-" then null else .[76] | split(",") end),
       phase_runner: (if (.[59] // "-") == "-" then null else .[59] end),
       phase_queued: ((.[60] // "-") == "1"),
       wake: (if (.[61] // "-") == "-" then null else .[61] end),
