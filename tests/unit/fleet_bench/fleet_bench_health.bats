@@ -223,6 +223,9 @@ watch() {
   run "$SUBJECT" health
   assert_failure
   assert_output --partial 'cannot read the parts list'
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_line 'unreadable: fleet-bench health could not join the parts to their watches'
 }
 
 @test "health: an unknown flag is a usage error" {
@@ -366,4 +369,13 @@ watch() {
   assert_failure
   assert_line 'Runners'
   refute_output --partial 'unreadable: Runners'
+}
+
+@test "health: on a state dir with no reading and no .since yet, every part is PENDING and --coverage says unreadable" {
+  rm "$TRIAGE_WATCH_STATE"/*.state
+  watch life-watch new '[Lifecycle]'; rm "$TRIAGE_WATCH_STATE/life-watch.state"
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_line --partial 'unreadable: Runners: no reading yet'
+  refute_line 'Runners'
 }

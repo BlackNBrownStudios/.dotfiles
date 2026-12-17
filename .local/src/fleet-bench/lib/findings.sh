@@ -50,7 +50,7 @@ cmd_health() {
     esac
     shift
   done
-  rows=$(health_rows) || return 1
+  rows=$(health_rows) || { [ "$cov" = 0 ] || echo "unreadable: fleet-bench health could not join the parts to their watches"; return 1; }
   if [ "$cov" = 1 ]; then
     rows=$(bench_store health-coverage --rows <(printf '%s\n' "$rows")) || { echo "unreadable: fleet-bench store health-coverage failed"; return 1; }
     [ -z "$rows" ] || { echo "$rows"; return 1; }

@@ -969,7 +969,8 @@ pub fn health_rows(parts: &str, tags: &str) -> String {
 /// deleted watch's leftover file would pin it old); watch-companion-loop writes `.since` only on a state
 /// change, so on a dir weeks old it is weeks old. A lease holder that starts on an empty dir reads every
 /// watch once in name order: fleet-health-coverage ran 10 minutes into such a sweep and named 16 parts
-/// with live watches unprobed (2026-12-17, ar-10182). No `.since` at all is no start, so `new` stands.
+/// with live watches unprobed (2026-12-17, ar-10182). watch-companion-loop writes `.since` beside every
+/// reading, so with no `.since` and no reading in the lines the state has not begun: it began `now`.
 pub fn pending_tags(tags: &str, watches: &str, state: &str, now: i64) -> String {
     let since =
         |w: &str| watch::cat(&format!("{state}/{w}.since")).and_then(|s| s.parse::<i64>().ok());
@@ -977,7 +978,12 @@ pub fn pending_tags(tags: &str, watches: &str, state: &str, now: i64) -> String 
         .split_terminator('\n')
         .map(|l| l.split('\t').collect())
         .collect();
-    let began = lines.iter().filter_map(|f| since(f[0])).min();
+    let unread = lines.iter().all(|f| f.get(2) == Some(&"new"));
+    let began = lines
+        .iter()
+        .filter_map(|f| since(f[0]))
+        .min()
+        .or(unread.then_some(now));
     let mut out = String::new();
     for f in &lines {
         let mut f = f.clone();
@@ -1354,8 +1360,13 @@ mod tests {
         write(&w.join("hourly.yaml"), "interval: 1h\n");
         write(&w.join("fast.yaml"), "interval: 5m\n");
         let now = 1_000_000;
+        // Nothing read and no .since: the state begins now, so every watch is PENDING.
+        assert_eq!(
+            pending_tags("hourly\tA\tnew\nfast\tB\tnew\n", ws, ss, now),
+            "hourly\tA\tPENDING\nfast\tB\tPENDING\n"
+        );
         let tags = "hourly\tA\tnew\nfast\tB\tnew\nread\tC\tOK\n";
-        // No .since at all: no start, so every `new` stands.
+        // A reading with no .since is no start Sentinel wrote, so every `new` stands.
         assert_eq!(pending_tags(tags, ws, ss, now), tags);
         // The state began 20 minutes ago: inside the hourly watch's 3h window, past the 5m one's 15m.
         write(&st.join("read.since"), &(now - 1200).to_string());
