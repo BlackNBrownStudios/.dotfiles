@@ -260,14 +260,16 @@ epics_section() {
 # bottleneck_data <now> [scope]: the Bottlenecks rows as one JSON object, {rows, branches}, the one
 # computation the report (bottleneck_section) and `bottleneck --check` both read. A row is {key, what,
 # h, unit, detail} (a session row also carries `top`: its three biggest sessions as {target, h}); h is
-# null when its source is unreadable. A pool's job-hours are the queue waits of the jobs that finished
-# in the last 24h whatever the window, from the runner exporter's job records
-# (github_job_queue_seconds_sum, the list fleet-bench throughput's quantiles come from): the sampled
-# cc:pool_waiting gauge summed to 7,308 personal job-hours a day on 2026-12-12 against 4,298 the
-# job archive held (ar-9454). Waits on GitHub's runners are pool github-hosted (POOL_HOSTED). Its detail counts those jobs and names the workflow whose jobs waited
+# null when its source is unreadable. A pool's job-hours are the full queue waits of the jobs of completed
+# runs created in the last 24h whatever the window, from the runner exporter's job records
+# (github_job_queue_seconds_sum, the list fleet-bench throughput's quantiles come from). A run created
+# earlier or still going is not in it, so it is not the wait inside a day, which is the sampled
+# cc:pool_waiting gauge's job-hours: on 2026-12-12 the gauge read 6,979 personal job-hours (within 3% of
+# GitHub's job records) and the archive 4,298, short an overnight backlog created before its window
+# (ar-9454, ar-9470). Waits on GitHub's runners are pool github-hosted (POOL_HOSTED). Its detail counts those jobs and names the workflow whose jobs waited
 # the most of those hours. Low-water hours come from fleet-dispatch stats' under_low_water gauge, sampled every 10 minutes.
 # `pools` reads only the pool rows. A pool answer with no series ({}) is zero waited hours, not an unreadable
-# source: the exporter lists only jobs that finished in the last 24h, so a restart or a pool idle that long
+# source: the exporter lists only the jobs of completed runs created in the last 24h, so a restart or a pool idle that long
 # leaves it empty (ar-9658). Only a failed query (Prometheus down or an error reply) leaves the rows null.
 # A low-water answer with no series is unreadable, though: every dispatch stats run publishes the gauge,
 # 0 or 1, so an empty read means the publisher or Prometheus is gone, not a full queue (ar-9453).
@@ -327,14 +329,14 @@ bottleneck_check_now() {
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
-POOL_WAIT_WINDOW_H=24   # the runner exporter's finished-job list, which the pool rows read, is the last 24h
+POOL_WAIT_WINDOW_H=24   # the runner exporter's job list, which the pool rows read, is completed runs created in the last 24h
 
-# bottleneck_check_pools <now>: every pool's mean queue wait a finished job over the last 24h (its job-hours
+# bottleneck_check_pools <now>: every pool's mean queue wait a job over the completed runs created in the last 24h (its job-hours
 # over its jobs, bottleneck_data) against the one bound pool_wait_mean_minutes_max, in minutes. A mean and
 # not the hours summed: job-hours grow with the jobs a day, so 24 job-hours tripped on volume (ask fk1NdO).
 # One line naming each pool past it, the longest mean first, with its jobs, their mean wait and the
 # workflow that waited most, and exit 1; exit 2 when the bound is unset or a Prometheus query failed; an
-# empty finished-job list is no wait, exit 0. A pool under 0.1 job-hours has no row, so it never trips.
+# empty job list is no wait, exit 0. A pool under 0.1 job-hours has no row, so it never trips.
 bottleneck_check_pools() {
   local t="$1" max data out rc
   max=$(bottleneck_bound pool_wait_mean_minutes_max) || { say "bottleneck --check pools: no pool_wait_mean_minutes_max in $KPI_THRESHOLDS"; return 2; }

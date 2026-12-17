@@ -108,8 +108,8 @@
 #                                the human (NEEDS) in the newest sample has waited, unbroken, past
 #                                waiting_session_hours_max (held not counted), naming each, 2 on a stale
 #                                sampler or no bound (stalled too); a run older than the window reads whole;
-#                                --check pools (the pool-wait watch) exits 1 when any pool's finished jobs
-#                                waited a mean past pool_wait_mean_minutes_max minutes a job over 24h, naming each pool
+#                                --check pools (the pool-wait watch) exits 1 when any pool's jobs of completed runs
+#                                created in the last 24h waited a mean past pool_wait_mean_minutes_max minutes a job, naming each pool
 #                                with its jobs and the workflow that waited most, 2 on no bound or a failed Prometheus query (an empty list is no wait);
 #                                --check stalled exits 1 when a session STALLED in the newest sample has
 #                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
