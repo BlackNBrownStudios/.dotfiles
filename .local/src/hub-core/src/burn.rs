@@ -659,10 +659,7 @@ pub fn build(series: &[Series], drip: Drip, at: i64) -> Burn {
         ..Burn::default()
     };
     b.head = Shown::note(&b.head_text());
-    b.drip_line = Shown::note(&format!(
-        "{} started in 1h, {} in 24h",
-        b.drip.hour, b.drip.day
-    ));
+    b.drip_line = Shown::note(&b.drip.line());
     b.pace = b.pace_of();
     b
 }
@@ -782,6 +779,13 @@ impl Burn {
             format!("; if idle: all by {}{rest}", time(t))
         });
         format!("at this burn: {burn}{idle}")
+    }
+}
+
+impl Drip {
+    /// The starts as the Drip line says them.
+    fn line(&self) -> String {
+        format!("{} started in 1h, {} in 24h", self.hour, self.day)
     }
 }
 

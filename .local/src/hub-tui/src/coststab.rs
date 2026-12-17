@@ -670,9 +670,7 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
         ]),
         w,
     ));
-    let wrote = a
-        .as_of
-        .map_or(b.no_data.text().to_string(), |t| clock(t, b.at));
+    let wrote = a.as_of.map_or(b.no_data.to_string(), |t| clock(t, b.at));
     let lag = if a.lagging {
         format!("claude-acct's figures are for the allowance before this one (wrote them {wrote}); they catch up on its next run")
     } else if a.as_of.is_some() {

@@ -426,22 +426,10 @@ fn a_long_list_never_cuts_the_hold_that_explains_the_node() {
     );
     // The hold is the why, outside the row cap, and the rows are the list's.
     let n = node(&c, "queued");
-    assert!(
-        n.why
-            .as_ref()
-            .map(Shown::full)
-            .unwrap()
-            .starts_with("held by human"),
-        "{:?}",
-        n.why
-    );
-    assert!(
-        n.rows
-            .iter()
-            .all(|r| !r.full().starts_with("held by human")),
-        "{:?}",
-        n.rows
-    );
+    let why = n.why.as_ref().map_or("", Shown::full);
+    assert!(why.starts_with("held by human"), "{:?}", n.why);
+    let held = |r: &Shown| r.full().starts_with("held by human");
+    assert!(!n.rows.iter().any(held), "{:?}", n.rows);
     assert_eq!(n.rows.len(), ROWS_MAX);
 }
 

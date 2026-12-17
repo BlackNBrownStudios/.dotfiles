@@ -2,9 +2,26 @@ use super::*;
 use crate::session_table::{SessionRow, Source};
 
 mod bar;
+mod board;
 mod ci_unread;
 mod flow_trader;
 mod need_you;
+
+impl Card {
+    /// Each part as (label, value), as a person reads them.
+    fn counts(&self) -> Vec<(&str, &str)> {
+        (self.parts.iter())
+            .map(|p| (p.label.full(), p.value.full()))
+            .collect()
+    }
+
+    /// The value of the part labelled `label`, if the card has one.
+    fn value(&self, label: &str) -> Option<&str> {
+        (self.parts.iter())
+            .find(|p| p.label == label)
+            .map(|p| p.value.full())
+    }
+}
 
 /// The Queue card's Flow rows: its last list.
 fn flow(c: &Card) -> &[First] {
@@ -104,13 +121,7 @@ fn ready_to_close_counts_live_finished_rows_and_the_fleets_own_sit_outside() {
         },
     ];
     let c = by_needs(&rows);
-    let part = |l: &str| {
-        c.parts
-            .iter()
-            .find(|p| p.label == l)
-            .map(|p| p.value.full().to_string())
-    };
-    assert_eq!(part("Ready to close").as_deref(), Some("1"));
+    assert_eq!(c.value("Ready to close"), Some("1"));
     assert_eq!(c.big, "2");
     assert_eq!(
         crate::widget_doc::figures(&[c]).get("sessions_ready_to_close"),
@@ -205,177 +216,6 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         (g[6].link.href(), g[0].link.href()),
         ("#flow".to_string(), "#infra".to_string())
     );
-}
-
-#[test]
-fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
-    use crate::tasks::{Feed, Row};
-    let r = |id: &str, section: &str, rank: u64| Row {
-        profile: "personal".into(),
-        project: Some("db".into()),
-        lane: "agent".into(),
-        state: "open".into(),
-        id: Some(id.into()),
-        title: crate::display::Shown::name(&format!("row {id}")),
-        section_id: Some(section.into()),
-        rank,
-        ..Default::default()
-    };
-    // The big number and doing are the feed's `totals` (notes' one count), never a recount
-    // of the rows the card ranks.
-    let mut f = Feed {
-        day: "2026-11-18".into(),
-        totals: Some(crate::tasks::Totals {
-            open: 5,
-            doing: 1,
-            agent: 5,
-            ..Default::default()
-        }),
-        rows: vec![
-            r("db-1", "now", 1),
-            r("db-2", "next", 2),
-            r("db-3", "backlog", 3),
-            r("db-4", "backlog", 4),
-            r("db-5", "next", 5),
-        ],
-        done: vec![Row {
-            state: "done".into(),
-            closed: Some("2026-11-18".into()),
-            ..r("db-9", "done", 9)
-        }],
-        ..Default::default()
-    };
-    f.rows[0].state = "doing".into();
-    f.rows[2].requested = true;
-    f.rows[3].due = Some("2026-11-17".into());
-    let c = board(&f);
-    assert_eq!((c.big.full(), c.unit.as_str()), ("5", "open"));
-    // Negative control: a feed with no totals (an older notes) is a failed card, never a 0.
-    let none = board(&Feed {
-        totals: None,
-        ..f.clone()
-    });
-    assert_eq!(none.big, NO_DATA.to_uppercase());
-    assert!(none
-        .error
-        .as_ref()
-        .is_some_and(|e| e.full().contains("no totals")));
-    assert_eq!(c.level, Level::Red);
-    let parts: Vec<_> = c
-        .parts
-        .iter()
-        .map(|p| (p.label.full(), p.value.full()))
-        .collect();
-    assert_eq!(parts, [("Doing", "1"), ("Requested", "1"), ("Late", "1")]);
-    // A recorded release window adds the tiers line's Sprint after the other parts, 0 open
-    // included; none recorded (above, and committed 0 with rows open) adds no part.
-    let with_sprint = |open, committed| {
-        let mut w = f.clone();
-        w.totals.as_mut().unwrap().sprint = crate::tasks::Sprint { open, committed };
-        board(&w)
-            .parts
-            .into_iter()
-            .map(|p| (p.label.full().to_string(), p.value.full().to_string()))
-            .collect::<Vec<_>>()
-    };
-    let counts = parts.iter().map(|(l, v)| (l.to_string(), v.to_string()));
-    let and = |s: &str| {
-        let mut v: Vec<_> = counts.clone().collect();
-        v.push(("Sprint".into(), s.into()));
-        v
-    };
-    assert_eq!(with_sprint(3, 4), and("3/4"));
-    assert_eq!(with_sprint(0, 4), and("0/4"));
-    assert_eq!(with_sprint(2, 0), counts.clone().collect::<Vec<_>>());
-    // The windows by project ride in the card's (i), one line each, none with none recorded.
-    assert!(
-        !c.counted.full().contains("Sprint by project"),
-        "{}",
-        c.counted
-    );
-    let mut w = f.clone();
-    w.sprints = vec![crate::tasks::SprintLine {
-        line: "db v0.3.0 1/2 cut Thu 14:00 build held".into(),
-        ..Default::default()
-    }];
-    assert!(
-        board(&w)
-            .counted
-            .full()
-            .ends_with("Sprint by project:\ndb v0.3.0 1/2 cut Thu 14:00 build held"),
-        "{}",
-        board(&w).counted
-    );
-    // Late, then requested; Up next rows wait until neither is left, and doing is never listed.
-    let first: Vec<_> = c.lists[0]
-        .rows
-        .iter()
-        .map(|f| (f.text.full(), f.level))
-        .collect();
-    assert_eq!(first, [("row db-4", Level::Red), ("row db-3", Level::Warn)]);
-    assert_eq!(c.lists[0].head, "Where to look first");
-    // A late row already started is still late.
-    f.rows[3].state = "doing".into();
-    assert_eq!(board(&f).lists[0].rows[0].text, "row db-4");
-    f.rows[3].state = "open".into();
-    assert_eq!(c.lists[0].rows[0].sub, "db - backlog, due 11-17");
-    assert_eq!(
-        c.lists[0].rows[0].link.as_ref().unwrap().href(),
-        "#projects/all?q=id:=db-4"
-    );
-    // Nothing late or asked for: the card says what is up next.
-    f.rows[2].requested = false;
-    f.rows[3].due = None;
-    let c = board(&f);
-    assert_eq!((c.lists[0].head.full(), c.level), ("Up next", Level::Ok));
-    assert_eq!(c.lists[0].rows[0].text, "row db-2");
-}
-
-// A row held to a future `#at/` date is no place to look: it stays off the Board card's late and
-// requested counts and its lists until its date, when the feed stops carrying `held_until`.
-#[test]
-fn board_leaves_a_held_row_out_of_the_places_to_look() {
-    use crate::tasks::{Feed, Row};
-    let r = |id: &str| Row {
-        profile: "bnb".into(),
-        project: Some("db".into()),
-        lane: "agent".into(),
-        state: "open".into(),
-        id: Some(id.into()),
-        title: crate::display::Shown::name(&format!("row {id}")),
-        section_id: Some("next".into()),
-        requested: true,
-        due: Some("2026-11-17".into()),
-        ..Default::default()
-    };
-    let mut f = Feed {
-        day: "2026-11-18".into(),
-        totals: Some(crate::tasks::Totals {
-            open: 1,
-            ..Default::default()
-        }),
-        rows: vec![r("db-1"), r("db-2")],
-        ..Default::default()
-    };
-    f.rows[1].due = None;
-    f.rows[1].held_until = Some("2026-12-08T12:15".into());
-    let c = board(&f);
-    let texts: Vec<_> = c.lists[0].rows.iter().map(|x| x.text.full()).collect();
-    assert_eq!(texts, ["row db-1"], "the held row is not listed");
-    let part = |c: &Card, l: &str| {
-        c.parts
-            .iter()
-            .find(|p| p.label == l)
-            .map(|p| p.value.full().to_string())
-    };
-    assert_eq!(part(&c, "Late").as_deref(), Some("1"));
-    assert_eq!(part(&c, "Requested").as_deref(), Some("0"));
-    // Negative control: once its date has passed the feed drops `held_until`, and the row is back.
-    f.rows[1].held_until = None;
-    let c = board(&f);
-    assert_eq!(part(&c, "Late").as_deref(), Some("1"));
-    assert_eq!(part(&c, "Requested").as_deref(), Some("1"));
-    assert_eq!(c.lists[0].rows.len(), 2);
 }
 
 #[test]
@@ -774,19 +614,8 @@ fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
     let c = alerts(&a);
     assert_eq!((c.level, c.big.full()), (Level::Red, "1"));
     assert_eq!(c.unit, "unfixed");
-    let part = |l: &str| {
-        c.parts
-            .iter()
-            .find(|p| p.label == l)
-            .unwrap()
-            .value
-            .full()
-            .to_string()
-    };
-    assert_eq!(
-        (part("Being fixed"), part("Firing")),
-        ("1".into(), "2".into())
-    );
+    let parts = (c.value("Being fixed"), c.value("Firing"));
+    assert_eq!(parts, (Some("1"), Some("2")));
     let first: Vec<(&str, &str, Level)> = c.lists[0]
         .rows
         .iter()
