@@ -914,7 +914,7 @@ close_fixture() {
   kpi_setup
   printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
   close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
-  printf '#!/usr/bin/env bash\ncase $1 in held) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
+  printf '#!/usr/bin/env bash\ncase $1 in held|tenure) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
   # ar-10106 hops a plain kpi --json to the holder (fleet_bench_kept.bats); this test is this machine's own read, the one
   # --check and a kept refresh take, so no verb hops here (an empty value would take the := default)
   export FLEET_LEASE=lease-off BENCH_HOP_VERBS=none
