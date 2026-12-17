@@ -10,6 +10,9 @@
 #   systemctl.active.<unit>              present: `is-active <unit>` reads active (exit 0), else inactive (exit 3)
 #   systemctl.show.<unit>.<Property>     the value for one property of one unit
 #   systemctl.show-all                   the whole output of `show '*'` (every loaded unit)
+#   systemctl.fail.<verb>                present: `<verb>` (start, ...) exits 1
+# `show` with more than one -p prints a Prop=value block per unit, blank-line separated, as real show
+# does; Id is the unit's name unless its fixture says otherwise.
 # A missing file yields an empty value, which is exactly what real `show` does for a unit
 # that was never installed -- the branch fleet.sh renders as an idle runner.
 set -uo pipefail
@@ -19,15 +22,18 @@ printf 'systemctl %s\n' "$*" >> "$FIX/calls.log"
 
 unit=""
 prop=""
+props=()
 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --user|--value) shift ;;
-    -p) prop="${2:-}"; shift 2 ;;
-    --property=*) prop="${1#--property=}"; shift ;;
+    --user|--value|--) shift ;;
+    -p) prop="${2:-}"; props+=("$prop"); shift 2 ;;
+    --property=*) prop="${1#--property=}"; props+=("$prop"); shift ;;
     *)  args+=("$1"); shift ;;
   esac
 done
+
+[ -n "${args[0]:-}" ] && [ -e "$FIX/systemctl.fail.${args[0]}" ] && exit 1
 
 # agentctl reads next-run times from `list-timers`; served whole from one fixture file.
 # exec, so a reader that closes the pipe early kills the stub with SIGPIPE like the real one.
@@ -49,6 +55,21 @@ fi
 # blocks of Prop=value lines separated by a blank line, as real show prints them.
 if [ "${args[0]:-}" = show ] && [ "${args[1]:-}" = '*' ]; then
   [ -f "$FIX/systemctl.show-all" ] && exec cat "$FIX/systemctl.show-all"
+  exit 0
+fi
+
+if [ "${args[0]:-}" = show ] && [ "${#props[@]}" -gt 1 ]; then
+  first=1
+  for unit in "${args[@]:1}"; do
+    [ -n "$first" ] || echo
+    first=
+    for prop in "${props[@]}"; do
+      f="$FIX/systemctl.show.$unit.$prop"
+      if [ -f "$f" ]; then printf '%s=%s\n' "$prop" "$(cat "$f")"
+      elif [ "$prop" = Id ]; then printf 'Id=%s\n' "$unit"
+      else printf '%s=\n' "$prop"; fi
+    done
+  done
   exit 0
 fi
 
