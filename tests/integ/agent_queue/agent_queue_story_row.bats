@@ -1276,9 +1276,8 @@ gm_row() { notes --profile personal ptask game --agent list | awk -F'\t' -v w="$
   assert_failure 5
   assert_output --partial 'inboxed usage-cleanup-p10 -> inbox'
   refute_output --partial "$(grep -o 'id:gm-[0-9]*' <<<"$p9" | sed 's/id:/game:/')"
-  run grep -rlF 'usage-cleanup pass 10' "$HOME/.notes"
-  assert_success
-  refute_output --partial 'game/README.md'
+  run awk '/^## / { s = $0 } index($0, "usage-cleanup pass 10") { print s }' "$dir/README.md"
+  assert_output '## Inbox' # its own line, for intake to file as a row
   [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"
   # NEGATIVE CONTROL: words notes still matches to the running row (the same pass again) are refused with
   # exit 8 (AQ_EX_OWNED), and that row stays ungated; before ar-9798 this printed held -> pass 9's row.
