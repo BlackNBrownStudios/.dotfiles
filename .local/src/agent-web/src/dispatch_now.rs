@@ -30,7 +30,7 @@ pub async fn get(State(s): State<Shared>) -> ApiResult<Json<DispatchNow>> {
         s.session_table.capacity(),
         s.queue.queue(),
         crate::settings::read(),
-        off(|| pass_health::read(&pass_health::path())),
+        off(|| pass_health::read(&pass_health::path(), chrono::Utc::now().timestamp())),
     );
     let pass = pass.and_then(|r| r).map_err(|e| format!("last pass: {e}"));
     // Each source fails on its own: a failed capacity read is the limits' error alone.

@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::display::Shown;
+use crate::queue_verdict::PASS_LATE_SECS;
 
 /// How much of the end of the file is read: a line is under 2 KB, so this holds the holder's last
 /// several passes however long the file has grown.
@@ -49,8 +50,22 @@ pub struct Pass {
     pub slowest: Option<Step>,
     /// How many of this host's passes in a row, newest back, stopped: 0 when the last one ended.
     pub stops_in_row: usize,
-    /// STOPS_RED or more stops in a row: the holder cannot finish a pass (red on every surface).
+    /// STOPS_RED or more stops in a row, not stale: the holder cannot finish a pass (red on every
+    /// surface).
     pub red: bool,
+    /// A stop older than PASS_LATE_SECS at the time it is judged (`at`), or one with no time: no
+    /// newer line followed it (the lease moved or the timer stopped), so it says nothing about a
+    /// pass started now; it is amber history and a Run now stays.
+    pub stale: bool,
+}
+
+impl Pass {
+    /// The pass judged at `now`: a stale stop is never red.
+    pub fn at(mut self, now: i64) -> Pass {
+        self.stale = self.stopped && self.epoch.is_none_or(|e| now - e > PASS_LATE_SECS);
+        self.red &= !self.stale;
+        self
+    }
 }
 
 /// The dispatch store's pass-steps file.
@@ -122,14 +137,15 @@ pub fn last(text: &str) -> Option<Pass> {
         slowest: slowest(&v),
         stops_in_row,
         red: stops_in_row >= STOPS_RED,
+        stale: false,
         host,
     })
 }
 
-/// The holder's last pass read from `path`, None when no pass is recorded yet, or why it could not
-/// be read.
-pub fn read(path: &Path) -> Result<Option<Pass>, String> {
-    crate::fleet::tail(path, TAIL_BYTES).map(|(t, _)| last(&t))
+/// The holder's last pass read from `path` and judged at `now`, None when no pass is recorded yet,
+/// or why it could not be read.
+pub fn read(path: &Path, now: i64) -> Result<Option<Pass>, String> {
+    crate::fleet::tail(path, TAIL_BYTES).map(|(t, _)| last(&t).map(|p| p.at(now)))
 }
 
 #[cfg(test)]
@@ -217,14 +233,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_stop_past_the_pass_cadence_is_stale_and_never_red() {
+        let p = last(STOPPED_ON_HEL1).unwrap();
+        let end = p.epoch.unwrap();
+        let fresh = p.clone().at(end + PASS_LATE_SECS);
+        assert_eq!((fresh.red, fresh.stale), (true, false));
+        let old = p.clone().at(end + PASS_LATE_SECS + 1);
+        assert_eq!((old.red, old.stale, old.stops_in_row), (false, true, 4));
+        let undated = Pass { epoch: None, ..p }.at(end);
+        assert_eq!((undated.red, undated.stale), (false, true));
+        // NEGATIVE CONTROL: a finished pass is never stale, however old.
+        let fin = last(STOPPED_ON_HEL1.lines().next().unwrap()).unwrap();
+        assert!(!fin.at(end + 86_400).stale);
+    }
+
+    #[test]
     fn a_missing_file_is_no_pass_and_the_tail_drops_a_cut_first_line() {
         let d = std::env::temp_dir().join(format!("pass-health-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let f = d.join("pass-steps.jsonl");
-        assert_eq!(read(&f), Ok(None), "no pass recorded yet is not an error");
+        assert_eq!(
+            read(&f, 0),
+            Ok(None),
+            "no pass recorded yet is not an error"
+        );
         let pad = format!("{}\n", "x".repeat(TAIL_BYTES as usize));
         std::fs::write(&f, format!("{pad}{STOPPED_ON_HEL1}")).unwrap();
-        assert_eq!(read(&f).unwrap().unwrap().host, "ctl-hel1");
+        assert_eq!(read(&f, 0).unwrap().unwrap().host, "ctl-hel1");
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

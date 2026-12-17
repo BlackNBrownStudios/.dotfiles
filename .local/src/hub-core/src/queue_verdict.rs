@@ -12,8 +12,9 @@
 //!
 //! The holder's last pass itself comes from the synced dispatch store (`pass_health`), not the
 //! broker: a holder that never publishes still writes it. A pass its unit stopped is raised on the
-//! dispatch node, amber for one and red for two or more in a row, and while it stands no Run now is
-//! offered, since a pass started by hand would stop the same way (ar-10155).
+//! dispatch node, amber for one and red for two or more in a row, and until it is older than
+//! PASS_LATE_SECS no Run now is offered, since a pass started by hand would stop the same way
+//! (ar-10155).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,8 +24,9 @@ use crate::pass_health::Pass;
 use crate::prom::Series;
 use agent_core::fmt::{dur_min, dur_secs};
 
-/// fleet-dispatch runs every 15 minutes; three missed passes is a stopped timer, not a slow one.
-const PASS_LATE_SECS: i64 = 2700;
+/// fleet-dispatch runs every 15 minutes; three missed passes is a stopped timer, not a slow one, and
+/// a stopped pass no newer line followed in that time is stale (`Pass::at`).
+pub(crate) const PASS_LATE_SECS: i64 = 2700;
 /// claude-acct-usage.timer writes the accounts' textfile every 15 minutes; three missed is stale.
 const ROOM_LATE_SECS: i64 = 2700;
 
@@ -295,12 +297,16 @@ impl Verdict {
                 ..Verdict::default()
             },
         };
-        v.with_pass(crate::pass_health::read(&crate::pass_health::path()), now)
+        v.with_pass(
+            crate::pass_health::read(&crate::pass_health::path(), now),
+            now,
+        )
     }
 
     /// The verdict with the holder's last pass judged at `now` (pass_says): a stopped pass is an
     /// exception and takes the Run now off every line, since a pass started by hand stops the same
-    /// way; a finished pass is the dispatch node's own line.
+    /// way; a finished pass, or a stale stop (Pass::at), is the dispatch
+    /// node's own line.
     pub fn with_pass(mut self, pass: Result<Option<Pass>, String>, now: i64) -> Verdict {
         let p = match pass {
             Ok(Some(p)) => p,
@@ -314,7 +320,7 @@ impl Verdict {
             }
         };
         let (level, what) = pass_says(&p, now);
-        if !p.stopped {
+        if !p.stopped || p.stale {
             self.pass = Some(Line {
                 node: "dispatch",
                 ..Line::plain(level, what)
@@ -719,7 +725,8 @@ fn accounts(series: &[Series]) -> Vec<(String, String)> {
 }
 
 /// The holder's last pass in words at `now`, with its level: a finished pass is Ok with its age, run
-/// time, outcome, gate and starts; a stopped one is amber, or red for two or more stops in a row.
+/// time, outcome, gate and starts; a stopped one is amber, or red for two or more stops in a row,
+/// and amber again once stale (Pass::at).
 fn pass_says(p: &Pass, now: i64) -> (Level, String) {
     let (run, age) = (
         dur_secs(p.secs as f64),
@@ -741,15 +748,20 @@ fn pass_says(p: &Pass, now: i64) -> (Level, String) {
     let slow = p.slowest.as_ref().map_or(String::new(), |s| {
         format!(", slowest step {} {}", s.name, dur_secs(s.secs as f64))
     });
+    if p.stale {
+        let text = format!(
+            "{}'s last dispatch pass, {age} ago, was stopped at {run}{slow}; no pass has ended since",
+            p.host
+        );
+        return (Level::Warn, text);
+    }
     if p.red {
         let n = p.stops_in_row;
-        return (
-            Level::Red,
-            format!(
-                "{}'s last {n} dispatch passes were stopped before they ended: the last ran {run}{slow}",
-                p.host
-            ),
+        let text = format!(
+            "{}'s last {n} dispatch passes were stopped before they ended: the last ran {run}, {age} ago{slow}",
+            p.host
         );
+        return (Level::Red, text);
     }
     (
         Level::Warn,
@@ -1322,7 +1334,7 @@ pub(crate) mod tests {
     fn with_steps(kv: &[&str], steps: &str, after: i64) -> Verdict {
         let p = crate::pass_health::last(steps).unwrap();
         let now = p.epoch.unwrap() + after;
-        judge(kv).with_pass(Ok(Some(p)), now)
+        judge(kv).with_pass(Ok(Some(p.at(now))), now)
     }
 
     #[test]
@@ -1333,7 +1345,7 @@ pub(crate) mod tests {
         let l = v.lines(Ready::default);
         assert_eq!(
             l[0].text.full(),
-            "ctl-hel1's last 4 dispatch passes were stopped before they ended: the last ran 30m, slowest step reap sessions 12m"
+            "ctl-hel1's last 4 dispatch passes were stopped before they ended: the last ran 30m, 1m ago, slowest step reap sessions 12m"
         );
         assert_eq!((l[0].node, l[0].run), ("dispatch", ""));
         assert_eq!(l[0].to, "#sessions/runners");
@@ -1367,6 +1379,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_stop_older_than_the_pass_cadence_is_amber_and_keeps_run_now() {
+        let stops = crate::pass_health::tests::STOPPED_ON_HEL1;
+        let v = with_steps(
+            &["runner_fleet_dispatch.blocked=1"],
+            stops,
+            PASS_LATE_SECS + 60,
+        );
+        let l = v.lines(Ready::default);
+        assert_eq!(l[0].text.full(), "The last pass started nothing");
+        assert_eq!(l[0].run, "fleet-dispatch");
+        let p = v.pass.as_ref().unwrap();
+        assert_eq!((p.level, p.node), (Level::Warn, "dispatch"));
+        assert_eq!(
+            p.text.full(),
+            "ctl-hel1's last dispatch pass, 46m ago, was stopped at 30m, slowest step reap sessions 12m; no pass has ended since"
+        );
+        // NEGATIVE CONTROL: the same stops inside the cadence withdraw the Run now.
+        let fresh = with_steps(&["runner_fleet_dispatch.blocked=1"], stops, PASS_LATE_SECS);
+        assert_eq!(fresh.lines(Ready::default)[1].run, "");
+    }
+
+    #[test]
     fn a_finished_pass_is_an_ok_line_after_flowing() {
         let fin = r#"{"ts":"2026-12-17T13:30:00-08:00","host":"razer-laptop","secs":257,"stopped":false,"steps":"reap rows 1s","open":0,"outcome":"NOOP","gate":"at the pace target","started":3}"#;
         let v = with_steps(&[], fin, 180);
@@ -1389,7 +1423,8 @@ pub(crate) mod tests {
         };
         let stops = crate::pass_health::tests::STOPPED_ON_HEL1;
         let p = crate::pass_health::last(stops).unwrap();
-        let v = unread.clone().with_pass(Ok(Some(p)), NOW);
+        let now = p.epoch.unwrap() + 60;
+        let v = unread.clone().with_pass(Ok(Some(p.at(now))), now);
         assert_eq!(v.level(), Level::Red);
         let l = v.lines(Ready::default);
         assert_eq!(l[0].text.full(), "No flow verdict: down");
