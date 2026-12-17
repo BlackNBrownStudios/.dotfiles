@@ -61,10 +61,13 @@ pub struct Section {
 #[serde(default)]
 pub struct Host {
     pub host: String,
-    pub name: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub name: Shown,
     pub url: String,
     pub api: bool,
-    pub section: String,
+    /// The id of its section in `sections`.
+    #[serde(rename = "section")]
+    pub section_id: String,
 }
 
 /// The list as read: the sites in `layout::SITES` order, the sections in `order` (one per id), the hosts as
@@ -93,8 +96,9 @@ fn each<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
 /// One system the Directory links to, under its section's title.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct DirHost {
-    pub name: String,
-    pub section: String,
+    pub name: Shown,
+    /// Its section's title.
+    pub section: Shown,
     pub host: String,
     pub url: String,
 }
@@ -110,8 +114,8 @@ impl Row for DirHost {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "system" => Val::word(&self.name),
-            "section" => Val::word(&self.section),
+            "system" => Val::word(self.name.full()),
+            "section" => Val::word(self.section.full()),
             "host" => Val::word(&self.host),
             _ => Val::None,
         }
@@ -130,8 +134,8 @@ impl Row for DirHost {
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Directory {
     pub rows: Vec<DirHost>,
-    pub skipped: Vec<String>,
-    pub unlisted: Vec<String>,
+    pub skipped: Vec<Shown>,
+    pub unlisted: Vec<Shown>,
 }
 
 /// The heading of hosts whose section the list does not name.
@@ -197,11 +201,11 @@ impl List {
 
     /// The title of each `layout::SITES` site the list gives no host, in `SITES` order: a site
     /// whose tabs no host serves.
-    pub fn unlisted(&self) -> Vec<String> {
+    pub fn unlisted(&self) -> Vec<Shown> {
         crate::layout::SITES
             .iter()
             .filter(|l| !self.sites.iter().any(|s| s.id == l.id))
-            .map(|l| l.title.to_string())
+            .map(|l| Shown::name(l.title))
             .collect()
     }
 
@@ -221,21 +225,25 @@ impl List {
         for h in &self.hosts {
             let Some(h) = h.as_ref().filter(|h| !h.api) else {
                 if h.is_none() {
-                    d.skipped.push(UNREADABLE.into());
+                    d.skipped.push(Shown::name(UNREADABLE));
                 }
                 continue;
             };
-            let name = if h.name.is_empty() { &h.host } else { &h.name };
+            let name = if h.name.is_empty() {
+                Shown::name(&h.host)
+            } else {
+                h.name.clone()
+            };
             if !openable(&h.url) {
-                d.skipped.push(name.clone());
+                d.skipped.push(name);
                 continue;
             }
-            let id = Some(h.section.as_str()).filter(|s| known.contains(s));
+            let id = Some(h.section_id.as_str()).filter(|s| known.contains(s));
             by.push((
                 id,
                 DirHost {
-                    name: name.clone(),
-                    section: String::new(),
+                    name,
+                    section: Shown::default(),
                     host: h.host.clone(),
                     url: h.url.clone(),
                 },
@@ -252,7 +260,7 @@ impl List {
         for (id, title) in heads.chain([(None, Shown::name(OTHER))]) {
             d.rows
                 .extend(by.iter().filter(|(of, _)| *of == id).map(|(_, h)| DirHost {
-                    section: title.text().to_string(),
+                    section: title.clone(),
                     ..h.clone()
                 }));
         }
@@ -323,8 +331,8 @@ mod tests {
         let mut out: Vec<(&str, Vec<&str>)> = vec![];
         for h in &d.rows {
             match out.last_mut() {
-                Some((s, names)) if *s == h.section => names.push(&h.name),
-                _ => out.push((&h.section, vec![&h.name])),
+                Some((s, names)) if *s == h.section.text() => names.push(h.name.text()),
+                _ => out.push((h.section.text(), vec![h.name.text()])),
             }
         }
         out
@@ -351,7 +359,7 @@ mod tests {
         let d = List::parse(TEST_LIST).unwrap().directory();
         let names = |q: &str| {
             let (rows, t) = crate::table::View::new::<DirHost>(q, "", "", "").summary(&d.rows);
-            (rows.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), t)
+            (rows.iter().map(|h| h.name.text()).collect::<Vec<_>>(), t)
         };
         let (all, t) = names("");
         assert_eq!(
@@ -449,7 +457,7 @@ mod tests {
     fn a_list_with_no_sections_or_hosts_still_reads() {
         let l = List::parse(r#"{"sites": [{"id": "ops", "host": "ops.example"}]}"#).unwrap();
         let d = l.directory();
-        let unlisted = ["Overview", "Work", "Agents"].map(String::from).to_vec();
+        let unlisted = ["Overview", "Work", "Agents"].map(Shown::name).to_vec();
         assert_eq!(
             d,
             Directory {

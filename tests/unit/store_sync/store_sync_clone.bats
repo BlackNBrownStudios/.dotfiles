@@ -67,17 +67,63 @@ SH
   assert_equal "$(tip "$BACKUP")" "$(tip "$ORIGIN")"
 }
 
-@test "a clone with commits origin lacks is replaced by a fresh clone and the old one is kept" {
+@test "a clone with commits origin lacks is replaced by a fresh clone that merges them, and the old one is kept" {
   git clone -q "$ORIGIN" "$SANDBOX/a"
   echo stale > "$SANDBOX/a/queue/stale.md"
   git -C "$SANDBOX/a" add -A && git -C "$SANDBOX/a" commit -q -m stale
+  local before; before=$(tip "$ORIGIN")
   run on a join
   assert_success
   assert_output --partial "fresh peer clone"
   assert_output --partial "the old store is kept at $SANDBOX/a.pre-peer-"
-  [ ! -e "$SANDBOX/a/queue/stale.md" ]
+  assert_output --partial "merged the old store's writes"
   ls "$SANDBOX"/a.pre-peer-*/queue/stale.md
-  [ "$(tip "$ORIGIN")" = "$(git -C "$SANDBOX/a" rev-parse HEAD)" ]
+  assert_equal "$(cat "$SANDBOX/a/queue/stale.md")" stale
+  git -C "$SANDBOX/a" merge-base --is-ancestor "$before" HEAD
+  run on a
+  assert_success
+  assert_equal "$(show "$ORIGIN" queue/stale.md)" stale
+}
+
+@test "a stale store's join re-adds none of the files and rows origin deleted, and carries its own writes (ar-9342)" {
+  peer b
+  # Before a's clone: a file and a row origin adds and then drops, which a still holds by hand later.
+  mkdir -p "$SANDBOX/b/gone" && echo early > "$SANDBOX/b/gone/early.md"
+  printf '{"n":0}\n{"n":"old"}\n' > "$SANDBOX/b/queue/events.jsonl"
+  on b >/dev/null
+  rm -r "$SANDBOX/b/gone"
+  printf '{"n":0}\n{"n":1}\n' > "$SANDBOX/b/queue/events.jsonl"
+  mkdir -p "$SANDBOX/b/sessions/agent" && printf '{"s":1}\n' > "$SANDBOX/b/sessions/agent/sessions.jsonl"
+  on b >/dev/null
+  git clone -q "$ORIGIN" "$SANDBOX/a"
+  # After it: origin deletes sessions/agent and a row, and appends one.
+  rm -r "$SANDBOX/b/sessions/agent"
+  printf '{"n":0}\n{"n":2}\n' > "$SANDBOX/b/queue/events.jsonl"
+  on b >/dev/null
+  local before; before=$(tip "$ORIGIN")
+  # The stale store: the dropped file and rows back as dirty and untracked leftovers, beside its own writes.
+  mkdir -p "$SANDBOX/a/gone" && echo early > "$SANDBOX/a/gone/early.md"
+  printf '{"n":"old"}\n{"n":"a"}\n' >> "$SANDBOX/a/queue/events.jsonl"
+  printf '{"s":"a"}\n' >> "$SANDBOX/a/sessions/agent/sessions.jsonl"
+  echo own > "$SANDBOX/a/queue/own.md"
+  run on a join
+  assert_success
+  assert_output --partial "fresh peer clone"
+  assert_output --partial "left out 2 path(s) and 2 row(s) origin had deleted"
+  run on a
+  assert_success
+  assert_output --partial "COMPLETE"
+  # Since origin's deletions, the first sync's commits add only a's own file and row.
+  assert_equal "$(git -C "$ORIGIN" diff --name-only --diff-filter=A "$before" master)" queue/own.md
+  run show "$ORIGIN" sessions/agent/sessions.jsonl
+  assert_failure
+  run show "$ORIGIN" gone/early.md
+  assert_failure
+  assert_equal "$(show "$ORIGIN" queue/events.jsonl | sort)" "$(printf '{"n":"a"}\n{"n":0}\n{"n":2}\n' | sort)"
+  assert_equal "$(show "$ORIGIN" queue/own.md)" own
+  # The old store keeps all of it.
+  grep -qF '{"s":"a"}' "$SANDBOX"/a.pre-peer-*/sessions/agent/sessions.jsonl
+  grep -qF '{"n":"old"}' "$SANDBOX"/a.pre-peer-*/queue/events.jsonl
 }
 
 @test "a fresh-clone join keeps the machine's no-lease marker, so the new peer never takes the lease" {
@@ -536,6 +582,34 @@ EOF
   assert_equal "$(show "$ORIGIN" bench/progress.jsonl)" '{"x":1}'
 }
 
+@test "a hold set and released on one machine reaches the other with each --now push, with no bulk pass (ar-8390)" {
+  peer a; peer b
+  mkdir -p "$SANDBOX/a/holds"
+  printf 'by: fleet-dispatch\nreason: pod docker\n' > "$SANDBOX/a/holds/arc-pod-docker"
+  # A write in flight: agent-hold and fm_set write a temp beside the hold and rename it over.
+  echo 'by: half' > "$SANDBOX/a/holds/.arc-pod-docker.Ab12Cd"
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" holds/arc-pod-docker)" "$(printf 'by: fleet-dispatch\nreason: pod docker')"
+  run git -C "$ORIGIN" cat-file -e master:holds/.arc-pod-docker.Ab12Cd
+  assert_failure
+  rm "$SANDBOX/a/holds/.arc-pod-docker.Ab12Cd"
+  # b is the lease holder: its own next write hook pulls what a pushed.
+  echo 'state: queued' > "$SANDBOX/b/queue/one.md"
+  run on b --now
+  assert_success
+  [ -f "$SANDBOX/b/holds/arc-pod-docker" ]
+  rm "$SANDBOX/a/holds/arc-pod-docker"
+  run on a --now
+  assert_success
+  run git -C "$ORIGIN" cat-file -e master:holds/arc-pod-docker
+  assert_failure
+  echo 'state: running' > "$SANDBOX/b/queue/one.md"
+  run on b --now
+  assert_success
+  [ ! -e "$SANDBOX/b/holds/arc-pod-docker" ]
+}
+
 @test "the write hook does nothing when the coordination paths are clean" {
   peer a
   echo '{"x":1}' > "$SANDBOX/a/bench/progress.jsonl"
@@ -565,26 +639,26 @@ EOF
 }
 
 @test "agent-queue and agent-ask start the write hook only for the store's own state" {
-  # agent-queue arms it for a write verb alone (a read verb starts none: agent_queue_read_sync.bats), so its
-  # calls here are a set of an item that does not exist: it dies, and the hook still runs as it exits.
+  # Each arms it for a write verb alone (a read verb starts none: agent_queue_read_sync.bats,
+  # agent_ask_read_sync.bats), so its calls here write to an id that does not exist: it dies, and the hook still runs as it exits.
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\necho "$0 $*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
   export AGENT_STORE_DIR="$HOME/.agent"
   mkdir -p "$HOME/.agent/queue"
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
-  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
+  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" cancel nosuch >/dev/null 2>&1 || true
   run cat "$SANDBOX/hook.log"
   assert_equal "${#lines[@]}" 2
   assert_line --index 0 --partial "store-sync --now --bg"
   : > "$SANDBOX/hook.log"
   mkdir -p "$SANDBOX/elsewhere/queue"
   AGENT_QUEUE_DIR="$SANDBOX/elsewhere/queue" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
-  AGENT_ASK_ROOT="$SANDBOX/elsewhere/asks" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
+  AGENT_ASK_ROOT="$SANDBOX/elsewhere/asks" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" cancel nosuch >/dev/null 2>&1 || true
   assert_equal "$(cat "$SANDBOX/hook.log")" ""
   # Run under the hook's own sync (AGENT_STORE_HOOK), neither starts another one (ar-4050).
   AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
-  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
+  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" cancel nosuch >/dev/null 2>&1 || true
   assert_equal "$(cat "$SANDBOX/hook.log")" ""
 }
 
@@ -640,10 +714,10 @@ echo "\$*" >> "$SANDBOX/hook.log"
 [ "\$(wc -l < "$SANDBOX/hook.log")" -ge 5 ] || "\$WRITER" \$WRITE_ARGS >/dev/null 2>&1
 EOF
   chmod +x "$SANDBOX/bin/store-sync"
-  # Each writer by a verb that arms its hook: agent-queue's list no longer does (agent_queue_read_sync.bats).
+  # Each writer by a verb that arms its hook: neither list does (agent_queue_read_sync.bats, agent_ask_read_sync.bats).
   for w in agent-queue agent-ask; do
     : > "$SANDBOX/hook.log"
-    if [ "$w" = agent-queue ]; then WRITE_ARGS="set nosuch note=x"; else WRITE_ARGS=list; fi
+    if [ "$w" = agent-queue ]; then WRITE_ARGS="set nosuch note=x"; else WRITE_ARGS="cancel nosuch"; fi
     export WRITE_ARGS
     # shellcheck disable=SC2086 # WRITE_ARGS is a word list
     WRITER="$REPO_ROOT/.local/bin/$w" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/$w" $WRITE_ARGS >/dev/null 2>&1 || true
@@ -690,6 +764,45 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: done'
   run flock -n "$SANDBOX/a/.sync/now-wait" true
   assert_success
+}
+
+@test "a bulk pass that finds the lock busy leaves its paths to the next --now sync (ar-8782)" {
+  # flock keeps no turn order: on 2026-12-08 every 15-minute pass lost the lock to 80 s --now syncs,
+  # and the paths outside NOW_PATHS sat uncommitted for an hour.
+  peer a
+  mkdir -p "$SANDBOX/a/sessions/p" "$SANDBOX/a/.sync"
+  echo 'bulk 1' > "$SANDBOX/a/sessions/p/note.md"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  # Negative control: with no bulk pass waiting, a --now sync leaves a bulk path uncommitted.
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: done'
+  run show "$ORIGIN" sessions/p/note.md
+  assert_failure
+  exec 7>"$SANDBOX/a/.sync/lock"
+  flock 7
+  STORE_SYNC_LOCK_WAIT_S=1 run on a
+  assert_success
+  assert_output --partial "the first sync through it carries this pass's paths"
+  assert [ -e "$SANDBOX/a/.sync/bulk-want" ]
+  exec 7>&-
+  echo 'state: review' > "$SANDBOX/a/queue/item.md"
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" sessions/p/note.md)" 'bulk 1'
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: review'
+  assert [ ! -e "$SANDBOX/a/.sync/bulk-want" ]
+  # A full sync that gets the lock takes its own request, so the next --now stays narrow.
+  echo 'bulk 2' > "$SANDBOX/a/sessions/p/note.md"
+  : > "$SANDBOX/a/.sync/bulk-want"
+  run on a
+  assert_success
+  assert [ ! -e "$SANDBOX/a/.sync/bulk-want" ]
+  echo 'bulk 3' > "$SANDBOX/a/sessions/p/note.md"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" sessions/p/note.md)" 'bulk 2'
 }
 
 @test "a full sync pushes its write though a --now one waits, so a caller that needs origin to hold it gets it (ar-3439)" {
@@ -748,7 +861,55 @@ EOF
   assert [ -f "$SANDBOX/b/queue/done/2026-12-03/20261203-103536-x-2.md" ]
 }
 
-@test "agent-queue reads origin before a transition of the store's own items, never before a read (ar-3439)" {
+@test "fresh with no slug: origin in HEAD costs a fetch, origin ahead merges it with the backup push left out, origin gone fails (ar-8263)" {
+  peer a
+  peer b
+  on a >/dev/null; on b >/dev/null
+  # Negative control: backup refuses every push, as GitHub did the 160 MB bundles (2026-12-08).
+  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  mkdir -p "$SANDBOX/a/queue/queued"
+  printf 'slug: x\n---\ntask\n' > "$SANDBOX/a/queue/queued/20261208-100000-x.md"
+  on a >/dev/null
+  assert [ -f "$R/backup-tries" ]
+  local tries n; tries=$(wc -l < "$R/backup-tries")
+  # b is behind origin: the sync merges it, and never pushes to backup.
+  n=$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")
+  run on b fresh
+  assert_success
+  assert [ -f "$SANDBOX/b/queue/queued/20261208-100000-x.md" ]
+  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
+  assert_equal "$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")" $((n + 1))
+  run grep 'COMPLETE.*backup left to the timer' "$SANDBOX/b/.sync/sync.log"
+  assert_success
+  assert [ ! -e "$SANDBOX/b/.sync/backup-failures" ]
+  # b now holds origin: the next one costs the fetch alone, no sync.
+  run on b fresh
+  assert_success
+  assert_equal "$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")" $((n + 1))
+  assert_equal "$(git -C "$SANDBOX/b" for-each-ref refs/store-sync | wc -l)" 0
+  # Origin gone: nothing says this clone is current.
+  mv "$ORIGIN" "$R/origin.down"
+  run on b fresh
+  assert_failure
+  mv "$R/origin.down" "$ORIGIN"
+}
+
+@test "fresh with no slug fails on a clone that never joined, and on the notes store pulls what origin holds (ar-8263)" {
+  git clone -q "$ORIGIN" "$SANDBOX/lone"
+  run on lone fresh
+  assert_failure
+  notes_clone n; notes_clone m
+  echo 'from m' > "$SANDBOX/m/today.md"
+  notes_on m >/dev/null
+  run notes_on n fresh
+  assert_success
+  assert_equal "$(cat "$SANDBOX/n/today.md")" "from m"
+  run notes_on n fresh slug
+  assert_failure
+}
+
+@test "agent-queue reads origin before a transition of the store's own items, never before a read it can answer (ar-3439)" {
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\necho "$*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
@@ -761,6 +922,9 @@ EOF
     assert_output 1
     : > "$SANDBOX/hook.log"
   done
+  # A show that finds the item here answers from this clone; only a miss reads origin (agent_queue_read_sync.bats, ar-8035).
+  mkdir -p "$HOME/.agent/queue/queued"
+  printf 'slug: some-item\nproject: dotfiles\nmode: oneshot\npriority: normal\nfrom: human\nagent: claude\nqueued: 2026-12-07T20:00:00Z\n---\ntask\n' > "$HOME/.agent/queue/queued/20261207-120000-some-item.md"
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" show some-item >/dev/null 2>&1 || true
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" move --help >/dev/null 2>&1 || true
   run grep -c fresh "$SANDBOX/hook.log"
@@ -786,6 +950,49 @@ EOF
   run cat "$SANDBOX/ssh.args"
   assert_line "$SANDBOX/id key"
   assert_line IdentitiesOnly=yes
+  assert_line ControlMaster=auto
+  assert_line --regexp "^ControlPath=$XDG_RUNTIME_DIR/store-ssh-"
+}
+
+# A master answers with the key that opened it, and a Forgejo deploy key opens one repo: the notes store's fetch
+# through the agent key's master was refused, and every dispatch fill held from 2026-12-15 20:40. So each key gets
+# its own shared connection, and the same key keeps sharing one.
+@test "two deploy keys never share one ssh connection; one key keeps its own" {
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexit 255\n' "$SANDBOX/ssh.args" > "$SANDBOX/bin/ssh"
+  chmod +x "$SANDBOX/bin/ssh"
+  peer a
+  touch "$SANDBOX/id_agent" "$SANDBOX/id_notes"
+  conf "ssh://git@forge.invalid:2222/x/store.git"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  local p1 p2 p3
+  STORE_SYNC_SSH_KEY="$SANDBOX/id_agent" PATH="$SANDBOX/bin:$PATH" on a --now >/dev/null 2>&1 || true
+  p1=$(grep '^ControlPath=' "$SANDBOX/ssh.args")
+  echo 'state: notes' > "$SANDBOX/a/queue/item.md"
+  STORE_SYNC_SSH_KEY="$SANDBOX/id_notes" PATH="$SANDBOX/bin:$PATH" on a --now >/dev/null 2>&1 || true
+  p2=$(grep '^ControlPath=' "$SANDBOX/ssh.args")
+  echo 'state: agent' > "$SANDBOX/a/queue/item.md"
+  STORE_SYNC_SSH_KEY="$SANDBOX/id_agent" PATH="$SANDBOX/bin:$PATH" on a --now >/dev/null 2>&1 || true
+  p3=$(grep '^ControlPath=' "$SANDBOX/ssh.args")
+  [ -n "$p1" ] && [ -n "$p2" ]
+  [ "$p1" != "$p2" ]
+  assert_equal "$p3" "$p1"
+}
+
+# A shared connection's socket needs a dir only this user writes: with no XDG_RUNTIME_DIR, /tmp would be the
+# only place, so each call connects on its own (ar-9667).
+@test "with no runtime dir, a store call keeps its ssh connection to itself" {
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexit 255\n' "$SANDBOX/ssh.args" > "$SANDBOX/bin/ssh"
+  chmod +x "$SANDBOX/bin/ssh"
+  peer a
+  conf "ssh://git@forge.invalid:2222/x/store.git"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  XDG_RUNTIME_DIR='' PATH="$SANDBOX/bin:$PATH" run on a --now
+  assert_success
+  run cat "$SANDBOX/ssh.args"
+  assert_line BatchMode=yes
+  refute_line ControlMaster=auto
 }
 
 @test "an origin that refuses every push still leaves the write on backup, and says so" {
@@ -828,6 +1035,32 @@ EOF
   assert_output --partial "COMPLETE"
 }
 
+@test "join reports the origin clone's real error, not 'origin unreachable', when origin answered and only its clone failed" {
+  # Origin answers (a real clone of it would work), but cloning it fails with an
+  # invalid pack, so join falls back to backup and must report the clone's real
+  # stderr line instead of saying origin is unreachable.
+  local real; real=$(command -v git)
+  mkdir -p "$SANDBOX/bin"
+  cat > "$SANDBOX/bin/git" <<SH
+#!/bin/bash
+for a; do
+  if [ "\$a" = clone ]; then
+    for u; do
+      [ "\$u" = "$ORIGIN" ] && { echo 'fatal: invalid index-pack output' >&2; exit 128; }
+    done
+  fi
+done
+exec "$real" "\$@"
+SH
+  chmod +x "$SANDBOX/bin/git"
+  PATH="$SANDBOX/bin:$PATH" run on new join
+  assert_success
+  assert_output --partial "fatal: invalid index-pack output"
+  refute_output --partial "origin unreachable"
+  [ -d "$SANDBOX/new/.git" ]
+  assert_equal "$(git -C "$SANDBOX/new" remote get-url origin)" "$ORIGIN"
+}
+
 @test "the notes store syncs with no join and logs where notes doctor reads it" {
   notes_clone n
   echo 'a note' > "$SANDBOX/n/today.md"
@@ -859,6 +1092,20 @@ EOF
   assert_equal "$(pages)" 1
 }
 
+@test "two hosts' renders of a generated status page merge with no conflict, keeping the local copy" {
+  notes_clone a; notes_clone b
+  mkdir -p "$SANDBOX/a/status" "$SANDBOX/b/status"
+  printf -- '---\nid: status-inbox\ngenerated: true\n---\n\n# Inbox\n\nfrom a\n' > "$SANDBOX/a/status/inbox.md"
+  printf -- '---\nid: status-inbox\ngenerated: true\n---\n\n# Inbox\n\nfrom b\n' > "$SANDBOX/b/status/inbox.md"
+  echo 'b note' > "$SANDBOX/b/today.md"
+  notes_on a >/dev/null
+  run notes_on b
+  assert_success
+  assert_equal "$(show "$ORIGIN" today.md)" "b note"
+  grep -q 'from b' "$SANDBOX/b/status/inbox.md"
+  assert_equal "$(pages)" 0
+}
+
 @test "a dead backup pages once after an hour, not while offline, and once on recovery" {
   notes_clone n
   local fails="$SANDBOX/home-n/.local/state/notes-sync/backup-failures"
@@ -882,11 +1129,87 @@ EOF
   assert_equal "$(pages)" 1
   grep -q 'agent-notify.*-p high.*has not taken a write.*for 6[0-9] minutes' "$NOTES_FIXTURE/calls.log"
   rm "$BACKUP/hooks/pre-receive"
+  touch -d '-31 minutes' "${fails%/*}/backup-tried"
   run notes_on n
   assert_output --partial "backup at"
   assert_equal "$(pages)" 2
   grep -q 'agent-notify.*-p normal.*took HEAD again' "$NOTES_FIXTURE/calls.log"
   [ ! -e "$fails" ]
+}
+
+@test "a backup that keeps refusing HEAD is retried once per half hour, and origin still syncs" {
+  notes_clone n
+  local tried="$SANDBOX/home-n/.local/state/notes-sync/backup-tried"
+  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  # The sync that starts the streak tries backup; the next one already waits.
+  echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  local tries; tries=$(wc -l < "$R/backup-tries")
+  echo 3 > "$SANDBOX/n/today.md"
+  run notes_on n
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "retried every 30 min"
+  assert_equal "$(show "$ORIGIN" today.md)" "3"
+  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
+  # Past the half hour the next sync tries backup again.
+  touch -d '-31 minutes' "$tried"
+  echo 4 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
+}
+
+@test "a backup that cannot take a file in history it lacks is not pushed, and origin still syncs" {
+  notes_clone n
+  printf '#!/bin/sh\necho try >> "%s"\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
+  assert_equal "$(wc -l < "$R/backup-tries")" 1
+  head -c 2048 /dev/zero > "$SANDBOX/n/big file.bin"
+  run env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "backup failed: 1 file(s) in history it lacks are over its"
+  assert_output --partial "first big file.bin (0 MB); not pushed"
+  assert_equal "$(show "$ORIGIN" today.md)" "1"
+  git -C "$ORIGIN" cat-file -e "master:big file.bin"
+  assert_equal "$(wc -l < "$R/backup-tries")" 1
+}
+
+@test "a clone that never fetched backup checks what backup lacks before its first push there" {
+  notes_clone n
+  printf '#!/bin/sh\necho try >> "%s"\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  ! git -C "$SANDBOX/n" rev-parse -q --verify refs/remotes/backup/master
+  head -c 2048 /dev/zero > "$SANDBOX/n/big.bin"
+  run env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "first big.bin (0 MB); not pushed"
+  [ ! -e "$R/backup-tries" ]
+}
+
+@test "a --now sync with a backup retry due leaves it to the timer's bulk pass, so the write is not held behind it (hc-2065)" {
+  peer a
+  local tried="$SANDBOX/a/.sync/backup-tried"
+  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
+  chmod +x "$BACKUP/hooks/pre-receive"
+  # A bulk sync starts the streak: its own backup push fails, so backup is behind from here on.
+  echo 'state: open' > "$SANDBOX/a/queue/one.md"
+  on a >/dev/null
+  local tries; tries=$(wc -l < "$R/backup-tries")
+  # Past the half hour the retry is due, but a --now sync (a write hook's) never waits on it: each
+  # try holds the lock for its whole upload, and a worker's queue item queued behind one reached
+  # the fleet home 7 minutes after the notes sync had carried its started row (2026-12-11).
+  touch -d '-31 minutes' "$tried"
+  echo 'state: running' > "$SANDBOX/a/queue/one.md"
+  run on a --now
+  assert_success
+  assert_output --partial "COMPLETE: origin at"
+  assert_output --partial "retried every 30 min by the bulk pass"
+  assert_equal "$(show "$ORIGIN" queue/one.md)" "state: running"
+  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
+  # The stamp was left untouched, so the retry is still due: the timer's bulk pass tries backup.
+  [ -z "$(find "$tried" -mmin -30)" ]
+  echo 'state: done' > "$SANDBOX/a/queue/one.md"
+  on a >/dev/null
+  [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
 }
 
 @test "a backup conflict pages once while origin keeps syncing" {

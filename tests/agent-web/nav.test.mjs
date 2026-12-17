@@ -92,7 +92,7 @@ test("Reports on Archive lists Today and Archive, never Today's sections", () =>
 });
 
 test("an inner tab with no anchor of its own is still listed (Releases' Flow)", () => {
-  show("releases", [anchor("sec-releases", "Releases")]);
+  show("releases", [anchor("sec-releases", "Apps")]);
   const want = JSON.parse(vm.runInContext("JSON.stringify(INNER_TABS.releases.tabs.map((t) => t[1]))", ctx));
   assert.ok(want.includes("Flow"));
   assert.deepEqual(entries().map((e) => e[2]), want);
@@ -214,4 +214,14 @@ test("the browser title is the open tab's name, then the site's from the server'
   Object.assign(doc.getElementById("tab-home"), { dataset: { title: "Needs you" }, firstChild: { textContent: "Home" } });
   vm.runInContext('setTab("home")', ctx);
   assert.equal(doc.title, "Needs you - Agents", "a data-title wins, as on the bar");
+});
+
+test("Ops opens Infra first, then Alerts, and keeps moved health links", () => {
+  const ops = JSON.parse(vm.runInContext('JSON.stringify(TAB_NAMES.filter((n) => TAB_SITE[n] === "ops"))', ctx));
+  assert.deepEqual(ops, ["infra", "alerts", "ops", "releases", "schedules"]);
+  for (const [hash, section] of [["#infra/health", "health"], ["#infra/red", "firing"]]) {
+    const moved = JSON.parse(vm.runInContext(`JSON.stringify(route(${JSON.stringify(hash)}))`, ctx));
+    assert.equal(moved.tab, "alerts");
+    assert.equal(moved.section, section);
+  }
 });

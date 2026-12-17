@@ -27,14 +27,14 @@ bash_decision() {
   if [ -z "$out" ]; then echo allow; else jq -r .hookSpecificOutput.permissionDecision <<<"$out"; fi
 }
 
-@test "a Read with no limit of a file over 2,000 lines is denied, the reason naming the hook and rg" {
+@test "a Read with no limit of a file over 2,000 lines is denied, the reason naming the hook and rgs" {
   run read_decision "{\"file_path\":\"$D/big.txt\"}"
   assert_output deny
   run read_decision "{\"file_path\":\"$D/big.txt\",\"offset\":100}"
   assert_output deny
   run bash -c "jq -nc --arg f '$D/big.txt' '{tool_name:\"Read\", tool_input:{file_path:\$f}}' | python3 '$HOOK' | jq -r .hookSpecificOutput.permissionDecisionReason"
   assert_output --partial 'large-read-guard: '
-  assert_output --partial 'rg -n -C 8'
+  assert_output --partial 'rgs <pattern>'
 }
 
 @test "negative control: a Read with a limit, a short file, a binary and a missing file are allowed" {

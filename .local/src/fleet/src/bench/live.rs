@@ -13,7 +13,7 @@ use std::path::Path;
 
 /// fmt.sh JQ_EPOCH's `epoch` on a string: `fromdateiso8601` of its first 19 characters and a `Z`,
 /// less the first `+hh:mm` or `-hhmm` offset after them; `None` for "" or a head that does not
-/// parse. iso_epoch cuts a `.digits`, which `epoch` does not, so a head holding one is `None`.
+/// parse. jq_epoch cuts a `.digits`, which `epoch` does not, so a head holding one is `None`.
 pub(super) fn epoch(s: &str) -> Option<i64> {
     if s.is_empty() {
         return None;
@@ -24,7 +24,7 @@ pub(super) fn epoch(s: &str) -> Option<i64> {
         return None;
     }
     let rest: Vec<char> = s.chars().skip(19).collect();
-    Some(clock::iso_epoch(&head)? - offset(&rest))
+    Some(clock::jq_epoch(&head)? - offset(&rest))
 }
 
 /// `capture("(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2})")` on `r`, as seconds east; 0 with no match.
@@ -93,9 +93,9 @@ fn ask(line: &str) -> Option<Ask> {
         a: epoch(or(8)),
         x: epoch(or(13)),
         chat: or(23).starts_with("in session") || or(14).contains("replied in session"),
-        batched: at(4) != Some("approval")
-            && or(32).is_empty()
-            && ["self", "repo", "fleet"].contains(&or(33)),
+        // The daily batch's own test: an approval the judge levelled is listed there and answered
+        // in that sitting, so it is no one-at-a-time touch.
+        batched: crate::ask::list::batched(line),
     })
 }
 
@@ -219,6 +219,7 @@ pub struct Inputs {
     pub starts: Vec<Value>,
     pub calls: Option<Vec<Value>>,
     pub pool: Option<Vec<Value>>,
+    pub close: Vec<Value>,
     pub churn: Option<Churn>,
     pub owners: Vec<Value>,
     pub parity: Vec<Value>,
@@ -250,9 +251,12 @@ pub fn report(i: &Inputs, t: i64) -> Value {
             .map(|c| sandbox(c, t))
             .unwrap_or_default(),
         i.pool.as_deref().map(pool).unwrap_or_default(),
-        churn::live(i.churn.as_ref(), t),
     ];
     for (k, v) in parts.into_iter().flatten() {
+        put(&mut o, &k, v);
+    }
+    merge(&mut o, &i.close, false);
+    for (k, v) in churn::live(i.churn.as_ref(), t) {
         put(&mut o, &k, v);
     }
     merge(&mut o, &i.owners, true);
@@ -312,6 +316,39 @@ mod tests {
     }
 
     #[test]
+    fn asks_leave_a_levelled_approval_to_the_batch() {
+        // ar-9620: the daily batch lists an approval the judge levelled below critical and the
+        // human answers it there by name, so it is no touch; unlevelled or an audit, it is one.
+        let t = 1_796_741_527;
+        let row = |kind: &str, level: &str, audit: &str| {
+            let mut f = vec![""; 34];
+            (f[3], f[11], f[8], f[17], f[4]) = (
+                "answered",
+                "2026-12-08T13:52:07Z",
+                "2026-12-08T14:22:07Z",
+                "human",
+                kind,
+            );
+            (f[32], f[33]) = (audit, level);
+            f.join("\t")
+        };
+        let touches = |rows: &[String]| {
+            Value::Obj(asks(&rows.join("\n"), t))
+                .at("human_answered_per_day")
+                .to_json()
+        };
+        let none = r#"{"7d":0,"28d":0}"#;
+        assert_eq!(touches(&[row("approval", "repo", "")]), none);
+        assert_eq!(touches(&[row("approval", "fleet", "")]), none);
+        assert_eq!(touches(&[row("question", "self", "")]), none);
+        // negative controls: the same answer is a touch when the batch does not carry its ask
+        let one = r#"{"7d":0.1,"28d":0}"#;
+        assert_eq!(touches(&[row("approval", "", "")]), one);
+        assert_eq!(touches(&[row("approval", "critical", "")]), one);
+        assert_eq!(touches(&[row("approval", "repo", "j1")]), one);
+    }
+
+    #[test]
     fn sandbox_reads_each_lanes_newest_call() {
         let t = 1_796_741_527;
         let calls: Vec<Value> = [
@@ -337,6 +374,7 @@ mod tests {
             starts: vec![],
             calls: None,
             pool: Some(vec![obj(r#"{"-":0.12345}"#), obj("{}")]),
+            close: Vec::new(),
             churn: None,
             owners: vec![obj(r#"{"owner_debt":2,"note":"x"}"#)],
             parity: vec![obj(r#"{"comms_x":3}"#)],

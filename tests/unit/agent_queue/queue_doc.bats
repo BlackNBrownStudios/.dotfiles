@@ -81,10 +81,15 @@ doc_states() {
 }
 
 @test "Fleet lease: the lanes with no conf are the units gated on fleet-lease by name" {
-  local units doc
+  local units doc verbs
+  # A word fleet-lease dispatches as its own verb (`fleet-lease held` gates agent-mqtt-bar.service) is
+  # no lane: only its last arm, cmd_gate, takes a lane name. The verbs are read from its dispatch case.
+  verbs=$(sed -nE '/^case "\$\{1:-\}" in$/,/^esac$/s/^  ([a-z][a-z0-9-]*)\) .*/\1/p' "$FL")
+  [ -n "$verbs" ] || { echo "found no verbs in fleet-lease's dispatch case"; return 1; }
   units=$(for r in "$PUB" "$PRIV"; do
     git -C "$r" ls-files -z '.config/systemd/user/*.service' | (cd "$r" && xargs -0 cat)
-  done | sed -nE 's#^ExecCondition=%h/\.local/bin/fleet-lease ([a-z0-9-]+)$#\1#p; s#^ExecStart=.*if %h/\.local/bin/fleet-lease ([a-z0-9-]+); then .*#\1#p' | sort -u)
+  done | sed -nE 's#^ExecCondition=%h/\.local/bin/fleet-lease ([a-z0-9-]+)$#\1#p; s#^ExecStart=.*if %h/\.local/bin/fleet-lease ([a-z0-9-]+); then .*#\1#p' |
+    grep -vxF -f <(echo "$verbs") | sort -u)
   [ -n "$units" ]
   doc=$(section 'The fleet lease' | grep -m1 -oE 'A lane with no conf \([^)]*\)' |
     sed -E 's/.*\(//; s/\)$//' | tr ',' '\n' | tr -d ' ' | sort)
@@ -130,8 +135,9 @@ intake_files() {
 @test "Doors: every file the table names exists in one of the repos" {
   local f
   [ -n "$(intake_files)" ]
+  # -L too: a tracked link into a crate build (.local/bin/agent-queue) is in the repo while it dangles.
   for f in $(intake_files); do
-    [ -e "$PUB/$f" ] || [ -e "$PRIV/$f" ] || { echo "QUEUE.md Doors names a file that is gone: $f"; return 1; }
+    [ -e "$PUB/$f" ] || [ -L "$PUB/$f" ] || [ -e "$PRIV/$f" ] || { echo "QUEUE.md Doors names a file that is gone: $f"; return 1; }
   done
 }
 
@@ -149,8 +155,6 @@ intake_files() {
   grep -rqF 'agent_core::caller::current' "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer derives the caller"; return 1; }
   grep -qF '`AGENTCTL_NAME`' <<<"$body" || { echo "Doors does not name AGENTCTL_NAME"; return 1; }
   grep -rqF '"AGENTCTL_NAME"' "$PUB/.local/src/notes-cli/src" || { echo "notes-cli no longer reads AGENTCTL_NAME"; return 1; }
-  grep -qF 'ingest_bypass' <<<"$body" || { echo "Doors does not name ingest_bypass"; return 1; }
-  grep -qF 'fn ingest_bypass' "$PUB/.local/src/notes-cli/src/config.rs" || { echo "notes-cli no longer reads ingest_bypass"; return 1; }
 }
 
 @test "Flows: every ARCHITECTURE.md row defined in QUEUE.md names a heading that exists" {
@@ -219,13 +223,13 @@ alert_named() {
   run outbox_named "$DOC" "$PRIV"
   assert_success
   grep -qF 'inboxed <slug> -> inbox' <<<"$(subsection 'Outbox to board')" || { echo "Outbox to board no longer quotes the inboxed line"; return 1; }
-  grep -rqF 'echo "inboxed $8 -> inbox"' "$PUB/.local/src/agent-queue/lib" || { echo "agent-queue no longer prints 'inboxed <slug> -> inbox'"; return 1; }
+  grep -qF 'format!("inboxed {name} -> inbox")' "$PUB/.local/src/fleet/src/queue/admit.rs" || { echo "agent-queue (fleet src/queue/admit.rs overflow_said) no longer prints 'inboxed <slug> -> inbox'"; return 1; }
 }
 
-@test "Red triage: the routes file is tracked and lib/triage-routes.sh's default, --coverage is a triage flag, routes_unresolved a KPI" {
+@test "Red triage: the routes file is tracked and the fleet crate's TRIAGE_ROUTES default, --coverage is a triage flag, routes_unresolved a KPI" {
   run triage_named "$DOC" "$PRIV"
   assert_success
-  grep -qF ': "${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}"' "$PUB/.local/lib/triage-routes.sh" || { echo "lib/triage-routes.sh (fleet-bench and fleet-dispatch source it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
+  grep -qF '("TRIAGE_ROUTES", "$HOME/.config/agentctl/triage-routes")' "$PUB/.local/src/fleet/src/bench/routes.rs" || { echo "routes::SETTINGS (fleet-bench, fleet-dispatch and hub-core read it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
   grep -qE '^ +--coverage\)' "$PUB/.local/src/fleet-triage/lib/triage.sh" || { echo "fleet-triage triage has no --coverage"; return 1; }
   grep -qF 'echo "routes_unresolved=' "$PUB/.local/src/fleet-bench/lib/chain.sh" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
 }

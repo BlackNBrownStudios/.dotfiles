@@ -19,7 +19,7 @@ pub(super) fn sprint(
     if let Some(so) = &pv.sprint {
         return sprint_open(so, p, w);
     }
-    let project = (c.profile.clone(), c.name.clone());
+    let project = (c.profile.clone(), c.project.clone());
     let (open, queued) = windows(feed, Some(&project));
     let picked = pickable(Some(&project), pg, feed);
     let picked = picked.get(pv.ssel.min(picked.len().saturating_sub(1)));
@@ -78,26 +78,10 @@ pub(super) fn sprint(
         out.extend(across_section(pv, p, w));
         return (out, at);
     }
-    let dash = opt_dash;
     let cells = pg
         .sprint_past
         .iter()
-        .map(|s| {
-            vec![
-                s.version.clone().into(),
-                dash(&s.opened).into(),
-                dash(&s.cut).into(),
-                s.committed.to_string().into(),
-                s.delivered.to_string().into(),
-                s.carried.to_string().into(),
-                s.dropped.to_string().into(),
-                s.interrupted.to_string().into(),
-                cell(
-                    dash(&s.timing),
-                    warn_if(s.timing.as_deref().is_some_and(|t| t != "on time"), p),
-                ),
-            ]
-        })
+        .map(|s| past_cells(&s.window, p))
         .collect();
     let from = out.len();
     out.extend(
@@ -116,7 +100,10 @@ pub(super) fn sprint(
     pick(
         &mut out,
         from,
-        pg.sprint_past.iter().map(|s| s.version.as_str()).collect(),
+        pg.sprint_past
+            .iter()
+            .map(|s| s.window.version.as_str())
+            .collect(),
     );
     out.extend(across_section(pv, p, w));
     (out, at)
@@ -146,7 +133,7 @@ pub(super) fn across_lines(a: &sprint_page::Across, p: Palette, w: usize) -> Vec
     let mut out: Vec<Line<'static>> = a
         .errors
         .iter()
-        .flat_map(|e| wrapped("  ", e, p.warn(), p, w))
+        .flat_map(|e| wrapped("  ", e.full(), p.warn(), p, w))
         .collect();
     if a.lines.is_empty() {
         out.push(Line::styled("  No window has a row yet.", p.dim()));
@@ -158,7 +145,7 @@ pub(super) fn across_lines(a: &sprint_page::Across, p: Palette, w: usize) -> Vec
         .map(|h| cell(h, p.head()))
         .collect();
     let rows = a.lines.iter().map(|l| {
-        std::iter::once(Cell::from(l.group.clone()))
+        std::iter::once(Cell::from(l.area_group.clone()))
             .chain(l.cells.iter().map(|c| match c {
                 Some(pts) => pts.clone().into(),
                 None => cell("-", p.dim()),
@@ -201,10 +188,10 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
         Some(Ok(pg)) => pg,
     };
     for l in &pg.head {
-        out.extend(wrapped("  ", l, Default::default(), p, w));
+        out.extend(wrapped("  ", l.full(), Default::default(), p, w));
     }
     for e in &pg.errors {
-        out.extend(wrapped("  ", e, p.warn(), p, w));
+        out.extend(wrapped("  ", e.full(), p.warn(), p, w));
     }
     out.push(Line::raw(""));
     out.push(sec_head("BY AREA", &pg.by_area.len().to_string(), "", p, w));
@@ -217,12 +204,12 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
                 .iter()
                 .map(|a| {
                     vec![
-                        a.group.clone().into(),
+                        a.area_group.clone().into(),
                         a.rows.to_string().into(),
                         a.delivered.to_string().into(),
                         a.pending.to_string().into(),
                         a.dropped.to_string().into(),
-                        a.pts.clone().into(),
+                        a.pts.text().to_string().into(),
                     ]
                 })
                 .collect(),
@@ -253,10 +240,10 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
                     dash(&r.id).into(),
                     dash(&r.kind).into(),
                     dash(&r.scope).into(),
-                    r.group.clone().into(),
-                    r.name.clone().into(),
+                    r.area_group.clone().into(),
+                    r.name.text().to_string().into(),
                     r.pts.to_string().into(),
-                    cell(r.outcome.clone(), warn_if(r.outcome == "dropped", p)),
+                    cell(r.result.clone(), warn_if(r.result == "dropped", p)),
                     r.state.clone().into(),
                     (if r.interrupt { "yes" } else { "-" }).into(),
                 ]
@@ -277,12 +264,7 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
     }
     out.append(&mut t);
     let (before, after) = (top, shown.len() - top - seen.len());
-    if before + after > 0 {
-        out.push(Line::styled(
-            format!("  {before} above, {after} below"),
-            p.dim(),
-        ));
-    }
+    out.extend(rows_beyond(before, after, p));
     (out, Some(at))
 }
 
@@ -313,11 +295,29 @@ pub(super) fn sprints(
     for l in &last {
         out.extend(wrapped(
             &format!("  {:<14} {:<8} ", l.project, l.version),
-            &l.line,
+            l.line.full(),
             p.dim(),
             p,
             w,
         ));
     }
     out
+}
+
+/// A scored window's cells in the PAST table, its timing warned when it was not on time.
+fn past_cells(s: &agent_core::board_feed::Past, p: Palette) -> Vec<crate::fit::Cell> {
+    vec![
+        s.version.clone().into(),
+        opt_dash(&s.opened).into(),
+        opt_dash(&s.cut).into(),
+        s.committed.to_string().into(),
+        s.delivered.to_string().into(),
+        s.carried.to_string().into(),
+        s.dropped.to_string().into(),
+        s.interrupted.to_string().into(),
+        cell(
+            opt_dash(&s.timing),
+            warn_if(s.timing.as_deref().is_some_and(|t| t != "on time"), p),
+        ),
+    ]
 }

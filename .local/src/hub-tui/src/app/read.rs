@@ -94,6 +94,7 @@ impl App {
     /// The tabs no file feeds read on entering and on `r`, and on the tick only once their refresh
     /// has passed.
     pub fn read_polled(&mut self, tab: Tab, tick: bool) {
+        self.read_trader_due(tab);
         match tab {
             Tab::Stack if !tick || self.polls.stack.due(STACK_REFRESH) => self.read_stack(),
             Tab::Settings if !tick || self.polls.settings.due(SETTINGS_REFRESH) => {
@@ -231,7 +232,8 @@ impl App {
                 &project,
                 &open,
             );
-            a.errors.extend(note);
+            a.errors
+                .extend(note.map(|n| hub_core::display::Shown::note(&n)));
             let _ = tx.send(Msg::SprintAcross(scope, Box::new(a)));
         });
     }
@@ -454,7 +456,7 @@ impl App {
             let records = hub_core::release_page::records(&jobs, &keys);
             let r = hub_core::release_page::build(&a, &runs, &records, &version)
                 .ok_or_else(|| format!("{} has no tag of version {version}", a.project));
-            let _ = tx.send(Msg::Page(Box::new(releases::PageRead::Release(want, r))));
+            let _ = tx.send(Msg::Page(releases::PageRead::Release(want, Box::new(r))));
         });
     }
 
@@ -508,7 +510,7 @@ impl App {
             .ok_or_else(|| {
                 format!("{project} has no cut of version {version} and no row names it")
             });
-            let _ = tx.send(Msg::Page(Box::new(releases::PageRead::Version(want, r))));
+            let _ = tx.send(Msg::Page(releases::PageRead::Version(want, Box::new(r))));
         });
     }
 
@@ -660,7 +662,7 @@ impl App {
     /// Log reads only what its shown inner tab draws (dashboards rule 10; the day, changes and
     /// rundowns come with the board files).
     pub(super) fn read_log_tab(&mut self) {
-        let shown = hub_core::layout::inner_tab(log_tab(), Some(self.log_inner));
+        let shown = hub_core::layout::inner_tab(innertabs::of("log"), Some(self.log_inner));
         for name in shown.map_or(&[][..], |i| i.sections) {
             match *name {
                 "work" => self.read_work(),
@@ -675,7 +677,7 @@ impl App {
 
     /// Whether Log shows the inner tab holding section `sec`.
     pub(super) fn log_shows(&self, sec: &str) -> bool {
-        crate::innertabs::named(log_tab(), sec) == Some(self.log_inner)
+        innertabs::named(innertabs::of("log"), sec) == Some(self.log_inner)
     }
 
     /// Show Log's inner tab `id` at its top, and read what it draws. The tables give their keys
@@ -823,25 +825,6 @@ impl App {
         }
     }
 
-    /// Shepherd reads `fleet-shepherd`'s ledger only while it is shown (dashboards rule 10).
-    pub fn read_shepherd(&mut self) {
-        if self.shepherd_read.want() {
-            let tx = self.tx.clone();
-            let dir = self.files.shepherd.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(Msg::Shepherd(Box::new(shepherd_read(&dir))));
-            });
-        }
-    }
-
-    pub(super) fn took_shepherd(&mut self, (due, pass): ShepherdRead) {
-        self.shepherd = Some(due);
-        self.shepherd_pass = pass;
-        if self.shepherd_read.done() {
-            self.read_shepherd();
-        }
-    }
-
     /// The shown Sessions inner tab's read, and only its: the sessions and their forecast, the
     /// runners (or the open runner's page), or the shepherd's ledger.
     pub fn read_sessions_shown(&mut self) {
@@ -866,7 +849,13 @@ impl App {
 
     /// Sessions' inner tab strip, the tab's first line.
     pub(super) fn sessions_strip(&self, w: usize) -> Line<'static> {
-        crate::innertabs::strip(sessions_tab(), self.sessions_inner, &[], self.p, w)
+        innertabs::strip(
+            innertabs::of("sessions"),
+            self.sessions_inner,
+            &[],
+            self.p,
+            w,
+        )
     }
 
     /// `hub --once --tab sessions [word]`: the inner tab or runner page `q` names, read now.
@@ -881,15 +870,11 @@ impl App {
             return;
         }
         self.sessions_inner = q
-            .and_then(|q| crate::innertabs::named(sessions_tab(), q))
+            .and_then(|q| innertabs::named(innertabs::of("sessions"), q))
             .unwrap_or(self.sessions_inner);
         match self.sessions_inner {
             "runners" => self.fleet = Some(hub_core::fleet::files(&paths)),
-            "shepherd" => {
-                let (due, pass) = shepherd_read(&self.files.shepherd);
-                self.shepherd = Some(due);
-                self.shepherd_pass = pass;
-            }
+            "shepherd" => self.shepherd_once(),
             _ => {}
         }
     }
@@ -1100,6 +1085,7 @@ impl App {
             let r = action_table::find(a.name())
                 .ok_or_else(|| format!("no action {}", a.name()))
                 .and_then(|def| action_table::run(&def, &args, true, &ctx).map_err(String::from));
+            queuedue::forget_memo(runner.as_ref());
             let action = format!("session.{}", hub_core::audit::past(a.name()));
             audited(
                 entry(&action, &target).to(serde_json::json!({ "account": account })),
@@ -1111,8 +1097,9 @@ impl App {
     }
 
     /// The queue is read through agent-queue (hub_core::queue), never from its files: on
-    /// start (Home counts it), on a write under the queue dir, on `r`, after an action,
-    /// and on the tick when there is no file watch.
+    /// start (Home counts it), on a write under the queue dir (`queue_files`), on `r`, after an
+    /// action, and on the tick when there is no file watch. `r` and an action `forget` the held
+    /// memo's list first, so they show the store as it is.
     pub fn read_queue(&mut self) {
         if self.queue_read.want() {
             let tx = self.tx.clone();
@@ -1148,6 +1135,7 @@ impl App {
         let runner = self.runner.clone();
         std::thread::spawn(move || {
             let r = f(runner.as_ref());
+            queuedue::forget_memo(runner.as_ref());
             audited(e, &r);
             let r = said(&label, r);
             let _ = tx.send(Msg::QueueActed(r));
@@ -1248,12 +1236,13 @@ impl App {
         std::thread::spawn(move || {
             let add = hub_core::queue::Add {
                 project: fix.project.into(),
-                task: fix.task,
+                item_text: fix.item_text,
                 ..Default::default()
             };
             let r = hub_core::queue::add(runner.as_ref(), &add).map(|o| o.trim().to_string());
+            queuedue::forget_memo(runner.as_ref());
             audited(
-                entry("queue.added", &add.project).to(serde_json::json!({ "task": add.task })),
+                entry("queue.added", &add.project).to(serde_json::json!({ "task": add.item_text })),
                 &r,
             );
             let _ = tx.send(Msg::FixQueued(name, r));
@@ -1285,6 +1274,7 @@ impl App {
             } else {
                 (proposals::reject(runner.as_ref(), &id), "proposal.rejected")
             };
+            queuedue::forget_memo(runner.as_ref());
             audited(entry(action, &id), &r);
             let _ = tx.send(Msg::ProposalActed(said("proposal", r)));
         });
@@ -1371,7 +1361,7 @@ impl App {
             Ok(s) => s.as_slice(),
             Err(e) => {
                 return hub_core::projects::Projects {
-                    errors: vec![e.clone()],
+                    errors: vec![hub_core::display::Shown::note(e)],
                     ..Default::default()
                 }
             }
@@ -1480,7 +1470,7 @@ impl App {
             let tx = self.tx.clone();
             let paths = self.paths.clone();
             let opts = Opts {
-                name: self.jv.history.clone(),
+                job: self.jv.history.clone(),
                 ..Default::default()
             };
             std::thread::spawn(move || {

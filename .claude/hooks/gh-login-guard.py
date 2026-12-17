@@ -167,17 +167,12 @@ def redirects(cmd, cwd):
 def decide(data):
     # gate: hook-gh-login-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    global FORGE
-    if data.get("tool_name", "Bash") != "Bash":
+    cmd = hooklib.bash_command(data)
+    if cmd is None or not (re.search(PREFILTER, cmd) or any(d in cmd for d in gh_dir_list())):
         return None
-    cmd = (data.get("tool_input") or {}).get("command") or ""
-    if not (re.search(PREFILTER, cmd) or any(d in cmd for d in gh_dir_list())):
-        return None
-    FORGE = FORGE or hooklib.load("forge-guard")
-    cwd = data.get("cwd") or os.getcwd()
-    r = FORGE.reason(cmd, cwd, check)
+    r = hooklib.forge_reason(globals(), cmd, data)
     try:
-        r = r or redirects(FORGE._strip_heredocs()(cmd), cwd)
+        r = r or redirects(FORGE._strip_heredocs()(cmd), hooklib.cwd_of(data))
     except ValueError:  # an unbalanced quote: no shell would run it either
         pass
     return r

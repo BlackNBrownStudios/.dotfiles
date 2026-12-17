@@ -11,12 +11,14 @@ use serde::{Deserialize, Serialize};
 use chrono::{Local, TimeZone};
 
 use crate::capacity::clock;
+use crate::display::Shown;
 
 /// One reason work stops at a step and how many items or passes it covers, counted by
 /// fleet-bench from the step's own record (`why` on a step).
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Reason {
-    pub reason: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub reason: Shown,
     pub n: u64,
 }
 
@@ -24,27 +26,33 @@ pub struct Reason {
 /// largest score past 1. The snapshot owns the choice, so no surface derives its own.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Headline {
-    pub step: String,
+    /// The step's registry id.
+    #[serde(rename = "step")]
+    pub chain_step: String,
     pub verdict: String,
     pub score: Option<f64>,
     /// `dispatch, held 1h04m (106% of 1h): load 18.4. Clears when the machine's load falls.`
-    pub text: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub text: Shown,
 }
 
 /// One subject that went wrong at a step in the last 24 hours (`notes log --steps`).
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Problem {
     pub ts: String,
-    pub subject: String,
+    /// The row or item it happened to, as the record names it.
+    #[serde(rename = "subject")]
+    pub target: String,
     pub kind: String,
     /// Empty when the record holds no cause.
-    pub why: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub why: Shown,
     pub n: usize,
 }
 
-/// One dispatch gate and the work it passed over (fleet-bench `pipeline_gates`, from the chain event
-/// log's `skipped` events): how many rows or items it holds now, the oldest of those, and the waits
-/// that ended in the last 24 hours.
+/// One dispatch gate and the work it passed over (`fleet-bench store pipeline-json`, from the chain
+/// event log's `skipped` events): how many rows or items it holds now, the oldest of those, and the
+/// waits that ended in the last 24 hours.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct GateWait {
     pub gate: String,
@@ -53,25 +61,6 @@ pub struct GateWait {
     pub ended_24h: u64,
     pub wait_p50_min: Option<f64>,
     pub wait_p90_min: Option<f64>,
-}
-
-/// One board's intake today: the new agent rows its cap admitted and the ones it refused.
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
-pub struct CapRow {
-    pub project: String,
-    pub admitted: u64,
-    pub refused: u64,
-}
-
-/// Today's intake cap counts (`notes ingest cap`, read by fleet-bench), every board the cap touched,
-/// the most refused first.
-#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
-pub struct CapToday {
-    /// The local day the counts are for, `YYYY-MM-DD`.
-    pub date: String,
-    pub admitted: u64,
-    pub refused: u64,
-    pub rows: Vec<CapRow>,
 }
 
 /// One board's promotions over 24h.
@@ -85,13 +74,15 @@ pub struct BoardCount {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct PromoteWhy {
     /// `held` or `refused`.
-    pub action: String,
-    pub why: String,
+    #[serde(rename = "action")]
+    pub state: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub why: Shown,
     pub n: u64,
 }
 
-/// The promote stage's own events over 24h (fleet-bench `pipeline_gates`, from the chain event
-/// log), with the low water that bounds it and the machine that runs it.
+/// The promote stage's own events over 24h (`fleet-bench store pipeline-json`, from the chain
+/// event log), with the low water that bounds it and the machine that runs it.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct PromoteDay {
     pub promoted: u64,
@@ -110,20 +101,26 @@ pub struct PromoteDay {
     /// The queued step's count when the snapshot was taken.
     pub queued: Option<u64>,
     /// The fleet lease holder, the machine that promotes; None when unread.
-    pub holder: Option<String>,
+    #[serde(rename = "holder")]
+    pub lease_holder: Option<String>,
 }
 
 /// One step (a registry state) or stage of the snapshot, as `pipeline_json` names its fields.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Step {
     /// The state's or stage's registry id: a stage row names it `stage`.
-    #[serde(alias = "stage")]
-    pub step: String,
+    #[serde(rename = "step", alias = "stage")]
+    pub stage: String,
     pub wip: Option<u64>,
+    /// The median age of what it holds now, in minutes (the strip's wait).
+    pub age_p50_min: Option<f64>,
     pub age_p90_min: Option<f64>,
     pub oldest_min: Option<f64>,
     pub in_24h: Option<u64>,
     pub out_24h: Option<u64>,
+    /// Minutes of work the step held in the last 24h, stock times wait (notes-cli `steps`
+    /// `work_min_24h`): the Flow head's bottleneck is the in-flight step with the most.
+    pub work_min_24h: Option<f64>,
     pub bound: Option<f64>,
     pub ratio: Option<f64>,
     /// What was measured over its bound (`step_age_p90_<step>_max` or the step's own); None with no
@@ -135,9 +132,11 @@ pub struct Step {
     #[serde(default)]
     pub why: Vec<Reason>,
     /// What ends a stop, in the words of the gate that holds (dispatch).
-    pub clears: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::next_opt")]
+    pub clears: Option<Shown>,
     /// The gate holding the main lane right now, and its kind (dispatch).
-    pub held: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub held: Option<Shown>,
     pub held_kind: Option<String>,
     /// What the score measured and the bound it was taken against: minutes, or rows for promote.
     pub measure: Option<f64>,
@@ -145,15 +144,13 @@ pub struct Step {
     pub problems_n: Option<usize>,
     #[serde(default)]
     pub problems: Vec<Problem>,
-    /// A stage row's forward moves over 24h (fleet-bench `ingest_flow`); None when it could not count.
+    /// A stage row's forward moves over 24h (`fleet-bench store pipeline-json`); None when it
+    /// could not count.
     #[serde(default)]
     pub moves_24h: Option<u64>,
     /// The dispatch stage's gates, the most held first; None when the chain event log could not be read.
     #[serde(default)]
     pub gates: Option<Vec<GateWait>>,
-    /// The intake stage's cap counts today; None when `notes ingest cap` could not be read.
-    #[serde(default)]
-    pub cap_today: Option<CapToday>,
     /// The promote stage's 24h counts; None when the chain event log could not be read.
     #[serde(default)]
     pub promote_24h: Option<PromoteDay>,
@@ -174,6 +171,23 @@ pub struct Pipeline {
     pub loops: Option<BTreeMap<String, u64>>,
     /// Each registry exit's moves over 24h by its id; None as `loops`.
     pub exits: Option<BTreeMap<String, u64>>,
+    /// Each item the record holds open, with its minutes per step in 24h (notes-cli `steps`
+    /// `lanes`); None when the record could not be read.
+    pub lanes: Option<Vec<Lane>>,
+}
+
+/// One item the record holds open, and where its time in the last 24h went.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
+pub struct Lane {
+    #[serde(rename = "item")]
+    pub queue_item: String,
+    /// The step it is in now.
+    #[serde(rename = "step")]
+    pub chain_step: String,
+    /// Minutes in that step so far, the whole stay.
+    pub here_min: i64,
+    /// Minutes in each step inside the last 24h, its current stay included.
+    pub min: BTreeMap<String, i64>,
 }
 
 /// The summary from the snapshot's text. None when it has no steps: fleet-bench could not build
@@ -189,6 +203,7 @@ pub fn parse(text: &str) -> Result<Option<Pipeline>, String> {
         headline: Option<Headline>,
         loops: Option<BTreeMap<String, u64>>,
         exits: Option<BTreeMap<String, u64>>,
+        lanes: Option<Vec<Lane>>,
     }
     let raw: Raw =
         serde_json::from_str(text).map_err(|e| format!("snapshot cannot be read: {e}"))?;
@@ -202,6 +217,7 @@ pub fn parse(text: &str) -> Result<Option<Pipeline>, String> {
         as_of: raw.as_of,
         loops: raw.loops,
         exits: raw.exits,
+        lanes: raw.lanes,
     }))
 }
 
@@ -216,6 +232,14 @@ fn read_file(path: &Path) -> Result<Option<Pipeline>, String> {
 /// The snapshot. Ok(None) when fleet-bench has written none.
 pub fn read() -> Result<Option<Pipeline>, String> {
     read_file(&crate::boards::pipeline_snapshot())
+}
+
+/// When the snapshot `read` reads was last written, or None with none: a reader that keeps what it
+/// drew from the snapshot keys it by this.
+pub fn written() -> Option<std::time::SystemTime> {
+    std::fs::metadata(crate::boards::pipeline_snapshot())
+        .and_then(|m| m.modified())
+        .ok()
 }
 
 /// The stamp: a clock time for today, with the date when the snapshot was last written on an
@@ -243,16 +267,17 @@ impl Pipeline {
         self.steps
             .iter()
             .chain(&self.stages)
-            .find(|s| s.step == name)
+            .find(|s| s.stage == name)
     }
 
     /// The headline as one line, `Bottleneck: needs you, age p90 9h (137% of 4h): ...`, with the
     /// step in the surface's words (`name`) where the snapshot has the record's.
     pub fn headline_line(&self, name: impl Fn(&str) -> String) -> Option<String> {
         let h = self.headline.as_ref()?;
-        Some(match h.text.strip_prefix(&format!("{}, ", h.step)) {
-            Some(rest) => format!("Bottleneck: {}, {rest}", name(&h.step)),
-            None => format!("Bottleneck: {}", h.text),
+        let text = h.text.full();
+        Some(match text.strip_prefix(&format!("{}, ", h.chain_step)) {
+            Some(rest) => format!("Bottleneck: {}, {rest}", name(&h.chain_step)),
+            None => format!("Bottleneck: {text}"),
         })
     }
 
@@ -287,8 +312,7 @@ pub(crate) mod tests {
                 let key = if is_stage(step) { "stage" } else { "step" };
                 serde_json::json!({key: step, "wip": wip, "age_p90_min": p90,
                     "bound": p90 / ratio, "ratio": ratio, "score": ratio, "verdict": verdict,
-                    "problems_n": null, "gates": [],
-                    "cap_today": {"date": "", "admitted": 0, "refused": 0, "rows": []}})
+                    "problems_n": null, "gates": []})
             })
             .partition(|r| r.get("stage").is_some());
         let dur = |m: f64| agent_core::fmt::dur_min(Some(m.round() as i64));
@@ -321,7 +345,7 @@ pub(crate) mod tests {
     #[test]
     fn the_snapshots_choice_stands_and_no_headline_is_none() {
         let p = snapshot(&[("queued", 3, 90.0, 1.5), ("waiting", 2, 540.0, 3.0)]);
-        assert_eq!(p.headline.unwrap().step, "waiting");
+        assert_eq!(p.headline.unwrap().chain_step, "waiting");
         let p = snapshot(&[("waiting", 2, 90.0, 0.9), ("running", 1, 60.0, 0.5)]);
         assert_eq!(p.headline_line(str::to_string), None);
         // The reader derives nothing: a snapshot whose steps are over but names no headline has none.
@@ -351,7 +375,11 @@ pub(crate) mod tests {
             (Some(7), Some("stopped"), Some(1.06), 2)
         );
         assert_eq!(
-            (d.held_kind.as_deref(), d.clears.as_deref(), d.why[0].n),
+            (
+                d.held_kind.as_deref(),
+                d.clears.as_ref().map(Shown::full),
+                d.why[0].n
+            ),
             (Some("slots"), Some("Clears when a session ends"), 14)
         );
         assert_eq!(p.step("running"), None);

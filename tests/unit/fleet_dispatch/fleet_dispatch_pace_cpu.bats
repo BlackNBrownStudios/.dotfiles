@@ -126,15 +126,12 @@ export DISPATCH_CPUS_ALLOWED=0-3
   echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
   echo "$(( now - 100 )) 0 0 0-3" > "$DISPATCH_CPU_SAMPLES"   # a span of 100 s
   echo 'cpu  60 20 20 900 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  # starts 3 and 0 min ago: the logged minute is the least age (59 s less), so ages are taken as 121 and 0 s
-  { printf -- '- %s started s1 on agents (hand) for app: queue item a\n' "$(date -d '-3 min' '+%Y-%m-%d %H:%M')"
-    printf -- '- %s started s2 on agents (hand) for app: queue item b\n' "$(date '+%Y-%m-%d %H:%M')"; } > "$FLEET_DISPATCH_DIR/log.md"
+  # starts 3 and 0 min ago, aged by their recorded second: 180 and 0 s
+  dispatch_started '-3 min' a; dispatch_started now b
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
-  # the start 3 min old is in the busy reading's 100 s (counts nothing); the one this minute counts whole
-  # A run that crosses into the next minute makes that start a second or two old (age 1 of 100 s reads 3.96), so the
-  # load is checked as whole to within a few seconds' decay, never to the digit (CI read 3.9 on 2026-12-02).
+  # the start 3 min old is past the busy reading's 100 s (counts nothing); the new one counts whole, less the decay of
+  # the second or two the run takes (age 1 of 100 s reads 3.96), so it is checked to within a few seconds, never to the digit.
   assert_equal "$(jq -r '.starting' <<<"$output")" 1
   jq -e '.load_pending <= 4.0 and .load_pending >= 3.5' <<<"$output" >/dev/null || fail "load_pending read $(jq -r .load_pending <<<"$output")"
   # negative control: the load average is the lower reading, so no start is shown yet and both count whole

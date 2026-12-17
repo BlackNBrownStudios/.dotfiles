@@ -39,7 +39,7 @@
 #   gather --tag <t> --into <session>   move every tagged window into a session
 #   next --tag <t>                      cycle to the next window in the group
 #   kill --tag <t> [--force]            kill the group, honouring pinned/important
-#   pick                                fzf picker over ALL windows (Prefix+W);
+#   pick                                fzf picker over ALL windows;
 #                                       C-i/C-p/C-a/C-x tag the row under the
 #                                       cursor, Enter jumps
 #
@@ -525,7 +525,6 @@ cmd_pickrows() {
 # tmux has no user-bindable key table for choose-tree, so this popup - not
 # Prefix+w - is where cursor-directed tagging can live. Each toggle re-runs
 # `pickrows`, so the tag column updates in place without losing your position.
-# Bound to Prefix+W via display-popup.
 cmd_pick() {
     command -v fzf >/dev/null 2>&1 || die "pick needs fzf"
     local out

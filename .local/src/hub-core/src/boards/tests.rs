@@ -36,23 +36,10 @@ fn the_log_view_stamps_every_pr_with_its_project_and_carries_the_grid() {
 }
 
 #[test]
-fn each_bench_session_is_named_by_its_plans_heading_else_its_plans_file_name() {
-    let dir = std::env::temp_dir().join(format!("hub-core-bench-names-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plan = dir.join("ucp-145.md");
-    std::fs::write(
-        &plan,
-        "# ucp-145: first premium sets, Legends and own heroes\n",
-    )
-    .unwrap();
-    let rec = serde_json::json!({"bench": {"sessions": [
-            {"plan": plan.to_str().unwrap()}, {"plan": "/nowhere/quiet-ocean"}, {"target": "a:1"}]}});
+fn the_log_view_leaves_the_bench_sessions_to_their_own_table_and_keeps_its_headline() {
+    let rec = serde_json::json!({"bench": {"headline": "h", "sessions": [{"target": "a:1"}]}});
     let v = log_view(rec, &chrono::Utc);
-    let ss = &v["bench"]["sessions"];
-    assert_eq!(ss[0]["name"], "ucp-145: first premium sets");
-    assert_eq!(ss[1]["name"], "quiet-ocean");
-    assert_eq!(ss[2]["name"], Value::Null, "no plan, no name");
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(v["bench"], serde_json::json!({"headline": "h"}));
 }
 
 #[test]
@@ -156,8 +143,8 @@ fn phases_are_keyed_by_target_and_skip_a_plan_with_no_checklist() {
         Phases {
             done: 3,
             total: 6,
-            next: Some("4: weight tags".into()),
-            eta: Some("18:20 p150".into()),
+            next: Some(crate::display::Shown::next("4: weight tags")),
+            eta: Some(crate::display::Shown::note("18:20 p150")),
             eta_epoch: Some(1793900000),
             overdue: Some(serde_json::json!({"phase": "phase 4/6", "age_min": 90})),
         }
@@ -199,7 +186,7 @@ fn rundowns_come_newest_first_with_same_minute_records_in_order() {
     let titles: Vec<&str> = got.iter().map(|r| r.title.text()).collect();
     assert_eq!(titles, vec!["tenth", "second", "first", "yesterday"]);
     assert_eq!(got[0].stamp, "2026-11-03 12:01 UTC");
-    assert_eq!(got[0].body, "line one\n\nline two");
+    assert_eq!(got[0].body_md, "line one\n\nline two");
     assert_eq!(rundowns(&dir, 1).len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(rundowns(&dir, 5).is_empty(), "a missing dir is no rundowns");
@@ -210,7 +197,7 @@ fn a_rundown_in_another_shape_keeps_its_text() {
     let r = parse_rundown("x.md", "just some notes\nwith no heading\n");
     assert_eq!(r.title, "x.md");
     assert_eq!(r.stamp, "");
-    assert_eq!(r.body, "just some notes\nwith no heading");
+    assert_eq!(r.body_md, "just some notes\nwith no heading");
 }
 
 #[test]
@@ -254,10 +241,10 @@ fn new_and_gone_rows_carry_their_session_id_apart_from_the_text() {
         .unwrap();
     assert_eq!((n.kind, n.to.as_deref()), ("new", Some("WORKING")));
     assert_eq!(n.sid.as_deref(), Some("c5f42bb7-69d2"));
-    assert_eq!(n.text, "new: WORKING (busy)");
+    assert_eq!(n.log_line, "new: WORKING (busy)");
     let g = parse_transition("2026-10-29 10:52  dotfiles:5  gone sid=abc").unwrap();
     assert_eq!(
-        (g.kind, g.sid.as_deref(), g.text.as_str()),
+        (g.kind, g.sid.as_deref(), g.log_line.as_str()),
         ("gone", Some("abc"), "gone")
     );
     // a change row is never read for an id
@@ -385,11 +372,12 @@ fn history_reads_days_in_order_and_skips_bad_files() {
 struct Fixed(Result<String, String>);
 impl Runner for Fixed {
     fn run(&self, argv: &[String]) -> Result<String, String> {
-        if argv[0] == "notes" {
-            return Ok("/nonexistent".into());
+        // The janitor's topic: quiet, so these tests read asks alone.
+        if argv[0] == "curl" {
+            return Ok(String::new());
         }
         match argv.join(" ").as_str() {
-            "agent-ask list --all --pending" => self.0.clone(),
+            "agent-ask list --all --open" => self.0.clone(),
             // The answered read: the same failure, else none answered.
             "agent-ask list --all --answered --since 14d" => self.0.clone().map(|_| String::new()),
             other => panic!("unexpected command: {other}"),
@@ -434,21 +422,24 @@ fn state_reads_asks_live_and_names_a_failed_read() {
         confs: dir.clone(),
         agentctl: dir.clone(),
         holds: dir.join("holds"),
+        janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let state = |f: &Path, r: &Fixed| state_with(f, r, &signals, 0, (vec![], vec![]));
     let s = state(&f, &Fixed(Ok(tsv.into())));
     assert_eq!(s["asks"].as_array().unwrap().len(), 1);
     assert_eq!(s["asks"][0]["id"], "new");
-    assert_eq!(s["asks"][0]["question"], "Which one?");
+    assert_eq!(s["asks"][0]["question"]["text"], "Which one?");
     assert_eq!(s["asks"][0]["created"], 1_793_916_000);
     assert_eq!(s["asks"][0]["session"], "dotfiles-agent-1");
     assert_eq!(s["asks"][0]["task"], "");
     assert_eq!(s["asks"][0]["recommend"], "a");
     assert_eq!(s["asks"][0]["judge"], "take-recommend");
     assert_eq!(s["answered_asks"], json!([]));
+    assert_eq!(s["parked"], json!([]));
     let s = state(&f, &Fixed(Err("agent-ask: not found".into())));
     assert_eq!(s["asks"], json!([]));
     assert_eq!(s["answered_asks"], json!([]));
+    assert_eq!(s["parked"], json!([]));
     assert_eq!(
         s["unreadable"],
         json!(["agent-ask"]),
@@ -462,6 +453,40 @@ fn state_reads_asks_live_and_names_a_failed_read() {
     let answered = (vec![live("hub/a:1", '~', None)], vec![]);
     let s = state_with(&f, &Fixed(Ok(tsv.into())), &signals, 0, answered);
     assert_eq!(s["sessions"][0]["bucket"], "WORKING");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn state_splits_one_open_read_into_pending_and_parked() {
+    let dir = std::env::temp_dir().join(format!("hub-core-split-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("surface")).unwrap();
+    let f = dir.join("state.json");
+    std::fs::write(&f, r#"{"sessions":[]}"#).unwrap();
+    let signals = crate::signals::Paths {
+        comms: dir.clone(),
+        confs: dir.clone(),
+        agentctl: dir.clone(),
+        holds: dir.join("holds"),
+        janitor_topic: Some("http://ntfy.test/janitor/json".into()),
+    };
+    let ruled = "R1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\thuman\tjudge\t\t\t\ttaste\tonly you know\tin session: b\t\t";
+    // R2 is parked, R1 is not (parked_until is empty on an ask that is not parked).
+    let tsv = format!(
+        "{ruled}\n{}\t2026-12-18T02:00:00Z\n",
+        ruled.replacen("R1", "R2", 1)
+    );
+    let s = state_with(&f, &Fixed(Ok(tsv)), &signals, 0, (vec![], vec![]));
+    let ids = |k: &str| -> Vec<String> {
+        s[k].as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["id"].as_str().unwrap().into())
+            .collect()
+    };
+    assert_eq!(
+        (ids("asks"), ids("parked")),
+        (vec!["R1".into()], vec!["R2".into()])
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -578,7 +603,7 @@ fn a_lane_runs_from_its_first_bucket_to_the_one_state_shows_now() {
     let keys: Vec<_> = a
         .segs
         .iter()
-        .map(|g| (g.key.as_str(), g.span.as_str()))
+        .map(|g| (g.key.as_str(), g.clock_range.as_str()))
         .collect();
     assert_eq!(
         keys,
@@ -634,14 +659,14 @@ fn due_reads_the_shepherd_ledger_and_an_empty_dir_reads_as_nothing() {
             key: "nudge STALLED: a:1".into(),
             role: "shepherd".into(),
             first_seen: 1000,
-            line: "nudge STALLED: a:1 idle 30m".into(),
+            ledger_line: "nudge STALLED: a:1 idle 30m".into(),
             unhandled: true,
         }
     );
     assert!(!d.due[1].unhandled);
     assert_eq!(
         (
-            d.due[2].line.as_str(),
+            d.due[2].ledger_line.as_str(),
             d.due[2].role.as_str(),
             d.due[2].first_seen
         ),
@@ -654,24 +679,42 @@ fn due_reads_the_shepherd_ledger_and_an_empty_dir_reads_as_nothing() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An approval is batched like any ask the judge levelled below critical; critical and unlevelled
+/// ones still page (ar-8001).
+#[test]
+fn a_levelled_approval_is_batchable_and_a_critical_or_unlevelled_one_is_not() {
+    let ask = |lv: &str, audit_of: &str| Ask {
+        kind: "approval".into(),
+        judge_level: lv.into(),
+        audit_of: audit_of.into(),
+        ..Ask::default()
+    };
+    for lv in ["self", "repo", "fleet"] {
+        assert!(ask(lv, "").batchable(), "{lv}");
+        assert!(!ask(lv, "d1").batchable(), "an audit of {lv}");
+    }
+    assert!(!ask("critical", "").batchable());
+    assert!(!ask("", "").batchable());
+}
+
 #[test]
 fn parses_ask_rows() {
     let tsv = "Y3g\tbnb\t\tpending\tgate\tShip it?\tapprove|hold\t\t\t\tapprove\nshort\trow\n";
     let asks = parse_asks(tsv);
     assert_eq!(asks.len(), 1);
-    assert_eq!(asks[0].options, vec!["approve", "hold"]);
-    assert_eq!(asks[0].recommend, "approve");
+    assert_eq!(asks[0].choices, vec!["approve", "hold"]);
+    assert_eq!(asks[0].recommended, "approve");
     assert_eq!(
         (asks[0].kind.as_str(), asks[0].status.as_str()),
         ("gate", "pending")
     );
-    assert_eq!(asks[0].judge, "");
+    assert_eq!(asks[0].judge_call, "");
     let judged = "J1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\tsid\tanswer:b\t\n";
-    assert_eq!(parse_asks(judged)[0].judge, "answer:b");
+    assert_eq!(parse_asks(judged)[0].judge_call, "answer:b");
     let full = "F1\tbnb\t\tpending\tquestion\tShip it? CI is green.\ta|b\ttr-50\t\t\ta\t2026-11-05T05:51:30-0800\tshepherd\t\t\tsid\t\t\n";
     let a = &parse_asks(full)[0];
     assert_eq!(
-        (a.title.text(), a.body.as_str()),
+        (a.title.text(), a.body_md.as_str()),
         ("Ship it?", "CI is green.")
     );
     assert_eq!(
@@ -679,20 +722,20 @@ fn parses_ask_rows() {
             a.created,
             a.session.as_str(),
             a.claude_session.as_str(),
-            a.task.as_str()
+            a.queue_item.as_str()
         ),
         (Some(1_793_886_690), "shepherd", "sid", "tr-50")
     );
     assert_eq!(asks[0].created, None);
     let q = format!("{}fix? More after it.", "which ".repeat(30));
     let a = &parse_asks(&format!("L1\tbnb\t\tpending\tquestion\t{q}\ta|b\n"))[0];
-    assert_eq!((a.title.full(), a.body.as_str()), (q.as_str(), ""));
+    assert_eq!((a.title.full(), a.body_md.as_str()), (q.as_str(), ""));
     // option_notes, context and recommend_why trail the row (agent-ask list appends only).
     let noted = "N1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\t\t\tdo a|do b\tthe background\tit is cheaper\n";
     let a = &parse_asks(noted)[0];
     assert_eq!(a.notes, vec!["do a", "do b"]);
     assert_eq!(
-        (a.context.as_str(), a.why.as_str()),
+        (a.context_md.as_str(), a.why.text()),
         ("the background", "it is cheaper")
     );
     // judge_rule, judge_reason and answer_note after them, for the Details fold.
@@ -700,15 +743,15 @@ fn parses_ask_rows() {
     let a = &parse_asks(ruled)[0];
     assert_eq!(
         (
-            a.judge.as_str(),
+            a.judge_call.as_str(),
             a.answered_by.as_str(),
-            a.rule.as_str(),
-            a.reason.as_str(),
-            a.answer_note.as_str()
+            a.judge_rule.as_str(),
+            a.reason.text(),
+            a.answer_note.text()
         ),
         ("human", "judge", "taste", "only you know", "in session: b")
     );
-    assert_eq!(parse_asks(noted)[0].rule, "");
+    assert_eq!(parse_asks(noted)[0].judge_rule, "");
     // assume_at after them, for the card's deadline.
     let armed = format!("{}\t2026-11-06T14:30:00-0800\n", ruled.trim_end());
     assert_eq!(parse_asks(&armed)[0].assume_at, "2026-11-06T14:30:00-0800");
@@ -735,7 +778,7 @@ fn parses_ask_rows() {
     assert!(levelled("self", "gate").batchable());
     assert!(!levelled("critical", "question").batchable());
     assert!(!levelled("", "question").batchable());
-    assert!(!levelled("fleet", "approval").batchable());
+    assert!(levelled("fleet", "approval").batchable());
     // state() writes the asks to JSON and home::ask_need reads them back: the round trip keeps
     // the title and the level, so a levelled question stays a decision (2026-11-30).
     let a = levelled("fleet", "question");
@@ -753,9 +796,9 @@ fn parses_ask_rows() {
 #[test]
 fn an_ask_says_what_the_judge_did_or_would_do() {
     let ask = |judge: &str, by: &str| Ask {
-        judge: judge.into(),
+        judge_call: judge.into(),
         answered_by: by.into(),
-        recommend: "a".into(),
+        recommended: "a".into(),
         ..Ask::default()
     };
     assert_eq!(ask("", "").judge_words(), "");
@@ -778,8 +821,8 @@ fn an_ask_says_what_the_judge_did_or_would_do() {
     );
     let mut armed = ask("take-recommend", "");
     armed.assume_at = "2026-11-06T14:30:00-0800".into();
-    armed.rule = "taste".into();
-    armed.reason = "cheap".into();
+    armed.judge_rule = "taste".into();
+    armed.reason = crate::display::Shown::note("cheap");
     assert_eq!(
         armed.judge_words(),
         "Judge: assumes \"a\" at 14:30 unless you reply (taste) - cheap"
@@ -854,7 +897,7 @@ fn a_trace_is_worded_in_rows_and_a_missing_call_says_none() {
         ]
     );
     assert_eq!(
-        (full.langfuse.as_deref(), full.raw.as_str()),
+        (full.langfuse.as_deref(), full.call_json.as_str()),
         (Some("https://lf/x"), "ok")
     );
     let javascript = ask_trace(

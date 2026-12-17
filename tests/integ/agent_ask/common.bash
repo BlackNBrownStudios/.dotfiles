@@ -96,3 +96,21 @@ live_post() {
 
 # due <id>: its wait has passed.
 due() { sed -i 's/^assume_at: .*/assume_at: 2026-01-01T00:00:00+0000/' "$(ask_file "$1")"; }
+
+# sheet_row <ask id> <project> <question> [mark]: the run( row a routed ask filed, as notes wrote it on the
+# project's lab sheet (the notes stub writes none). mark is ' ' (open, the default) or x (closed).
+sheet_row() {
+  local dir="$HOME/.notes/lab/projects/current/$2"
+  mkdir -p "$dir"
+  printf '%s\n' "- [${4:- }] run($2): $3 (agent-ask $1; close this row when done) #high <!-- id:sh-9 -->" >> "$dir/README.md"
+}
+
+# close_row <project>: the human ticks every row of the project's sheet.
+close_row() { sed -i 's/^- \[ \]/- [x]/' "$HOME/.notes/lab/projects/current/$1/README.md"; }
+
+# in_loop_stub on|off: AGENT_ASK_SETTINGS_CMD as a settings command whose `get human.in_loop` prints the value.
+in_loop_stub() {
+  printf '#!/usr/bin/env bash\n[ "$1 $2" = "get human.in_loop" ] && { echo %s; exit 0; }\nexit 1\n' "$1" > "$BATS_TEST_TMPDIR/settings-stub"
+  chmod +x "$BATS_TEST_TMPDIR/settings-stub"
+  export AGENT_ASK_SETTINGS_CMD="$BATS_TEST_TMPDIR/settings-stub"
+}

@@ -142,7 +142,8 @@ pub struct Document {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Push {
-    pub register: String,
+    #[serde(rename = "register")]
+    pub register_url: String,
 }
 
 impl Document {
@@ -209,11 +210,15 @@ pub fn figures(cards: &[Card]) -> BTreeMap<String, i64> {
 }
 
 /// The whole number a card shows: a count (`12`), or dollars as the Costs card writes them
-/// (`usd_est`: `$573`, `$1,303`, `$5.23`; `~$1,303` for a projection), rounded to whole dollars. Anything else (`3/5`, `-`, a word) is no figure.
+/// (`usd_est`: `$573`, `$1,303`, `$5.23`; `~$1,303` for a projection), or signed as the Trader card writes them (`+$12.50`, `-$3.10`), rounded to whole dollars. Anything else (`3/5`, `-`, a word) is no figure.
 pub fn figure_value(v: &str) -> Option<i64> {
     if let Ok(n) = v.parse::<i64>() {
         return Some(n);
     }
+    let (neg, v) = match v.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, v.strip_prefix('+').unwrap_or(v)),
+    };
     let usd = v
         .strip_prefix('~')
         .unwrap_or(v)
@@ -222,7 +227,8 @@ pub fn figure_value(v: &str) -> Option<i64> {
     if usd.is_empty() || !usd.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return None;
     }
-    usd.parse::<f64>().ok().map(|d| d.round() as i64)
+    let d = usd.parse::<f64>().ok()?.round() as i64;
+    Some(if neg { -d } else { d })
 }
 
 /// A part's figure name: `<tab>_<label>`, the label lowercase with every other character `_`.
@@ -472,11 +478,13 @@ mod tests {
     #[test]
     fn the_costs_figures_survive_an_error_of_a_source_only_the_tab_draws() {
         let mut k = crate::costs::Costs::default();
-        k.burn.level = "ok";
-        k.fleet_cost.usd = "$573".into();
-        k.fleet_cost.cash = "$12".into();
-        k.fleet_cost.burn = "$561".into();
-        k.errors = vec!["fleet-bench models: invalid type: null, expected f64".into()];
+        k.burn.level = "ok".into();
+        k.fleet_cost.usd = crate::display::Shown::chip("$573");
+        k.fleet_cost.cash = crate::display::Shown::chip("$12");
+        k.fleet_cost.burn = crate::display::Shown::chip("$561");
+        k.errors = vec![Shown::note(
+            "fleet-bench models: invalid type: null, expected f64",
+        )];
         let f = figures(&[crate::cards::costs(&k)]);
         assert_eq!(
             [
@@ -487,7 +495,7 @@ mod tests {
             [Some(&573), Some(&12), Some(&561)]
         );
         // Negative control: an error of a source the card draws still drops its figures.
-        k.card_errors = vec!["Prometheus: timed out".into()];
+        k.card_errors = vec![Shown::note("Prometheus: timed out")];
         assert!(figures(&[crate::cards::costs(&k)]).is_empty());
     }
 
@@ -524,6 +532,9 @@ mod tests {
             ("$1.2k", None),
             ("about 5", None),
             ("about $1,303", None),
+            ("+$12.50", Some(13)),
+            ("-$3.10", Some(-3)),
+            ("+", None),
         ] {
             assert_eq!(figure_value(v), want, "{v}");
         }
@@ -532,9 +543,9 @@ mod tests {
     #[test]
     fn the_costs_card_publishes_the_fleet_cost_and_its_named_parts_in_whole_dollars() {
         let mut k = crate::costs::Costs::default();
-        k.fleet_cost.usd = "$1,203".into();
-        k.fleet_cost.cash = "$403".into();
-        k.fleet_cost.burn = "$800".into();
+        k.fleet_cost.usd = crate::display::Shown::chip("$1,203");
+        k.fleet_cost.cash = crate::display::Shown::chip("$403");
+        k.fleet_cost.burn = crate::display::Shown::chip("$800");
         let figs = figures(&[crate::cards::costs(&k)]);
         let got =
             ["costs_headline", "costs_api_cash", "costs_sub_burn"].map(|n| figs.get(n).copied());
@@ -573,8 +584,8 @@ mod tests {
     #[test]
     fn a_cost_that_could_not_be_read_is_bad_and_keeps_the_bills() {
         let mut k = crate::costs::Costs::default();
-        k.budget.spent = "$1,013".into();
-        k.fleet_cost.why = Some("fleet-cost: file missing".into());
+        k.budget.spent = crate::display::Shown::chip("$1,013");
+        k.fleet_cost.why = Some(crate::display::Shown::note("fleet-cost: file missing"));
         let s = &document(&[crate::cards::costs(&k)], &[], 0, None).sections[0];
         assert_eq!(s.level, Level::Bad);
         assert!(
@@ -606,6 +617,12 @@ mod tests {
         let (releases, schedules, projects) =
             (Default::default(), Default::default(), Default::default());
         let waits = Default::default();
+        let rail = crate::flow::tests::rail::fixture();
+        let trader = vec![crate::money::Source {
+            account: "Alpaca (paper)".into(),
+            made: Some(vec![]),
+            ..Default::default()
+        }];
         let reads = Reads {
             sessions: Some(Ok(&sessions[..])),
             waits: Some(Ok(&waits)),
@@ -621,10 +638,14 @@ mod tests {
             releases: Some(Ok(&releases)),
             schedules: Some(Ok(&schedules)),
             projects: Some(Ok(&projects)),
+            rail: Some(&rail),
+            needs: Some(0),
+            trader: Some(Ok(&trader)),
         };
         let home = crate::home::Home::default();
         let mut all = vec![cards::needs(&home), cards::main_red(&home)];
         all.extend(cards::grid(&reads));
+        let mut all = cards::with_bar(all);
         all.push(Card::reading("health", "Health"));
         assert_eq!(all.len(), cards::ORDER.len() + 1);
         let d = document(&all, &[], 0, None);
@@ -710,6 +731,15 @@ mod tests {
             partial,
             Card::failed("costs", "Costs", "", "ccusage: timed out"),
             Card::reading("infra", "Infra"),
+            crate::cards::flow(&crate::flow::tests::rail::fixture(), Some(3)),
+            crate::cards::trader(&[crate::money::Source {
+                account: "Alpaca (paper)".into(),
+                made: Some(vec![crate::money::Amount {
+                    currency: "USD".into(),
+                    amount: -3.1,
+                }]),
+                ..Default::default()
+            }]),
         ];
         let mut d = document(
             &cards,
@@ -718,7 +748,7 @@ mod tests {
             Some("https://agents.example.com"),
         );
         d.push = Some(Push {
-            register: "https://agents.example.com/widget/push-register".into(),
+            register_url: "https://agents.example.com/widget/push-register".into(),
         });
         std::fs::write(out, serde_json::to_string_pretty(&d).unwrap()).unwrap();
     }

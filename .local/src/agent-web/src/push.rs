@@ -418,8 +418,11 @@ pub async fn run(s: Shared) {
     let mut last_key: Option<String> = None;
     let mut next_read: Option<Instant> = None;
     let mut backoff = Backoff::default();
+    // When the oldest poke no read has answered came, so one put off by the card floor is kept.
+    let mut unread: Option<i64> = None;
     loop {
         s.push.poke.notified().await;
+        let poked = *unread.get_or_insert_with(hub_core::jobs::now);
         if let Some(t) = next_read {
             // A rate limit, not a wait for a signal: pokes that come meanwhile fold into this one.
             tokio::time::sleep_until(t).await;
@@ -429,7 +432,15 @@ pub async fn run(s: Shared) {
         if registered().is_ok_and(|eps| eps.is_empty()) {
             continue;
         }
-        let cards = crate::cards::read(&s).await;
+        let (cards, at) = crate::cards::read(&s).await;
+        // A full read from before the poke may not hold what it is about: it is kept, and read
+        // again when the card floor lets a new full read start.
+        if at < poked {
+            next_read = Some(Instant::now() + crate::cards::due(at, hub_core::jobs::now()));
+            s.push.poke.notify_one();
+            continue;
+        }
+        unread = None;
         let key = hub_core::widget_doc::document(&cards, &[], 0, None).content_key();
         if last_key.as_deref() == Some(key.as_str()) {
             next_read = Some(Instant::now() + backoff.next_read(None));
@@ -445,24 +456,28 @@ pub async fn run(s: Shared) {
         if sent.sent > 0 {
             last_key = Some(key);
         }
-        if let Some(why) = &sent.error {
-            eprintln!(
-                "agent-web: push failed to {} of {}: {why}{}",
-                sent.failed,
-                sent.endpoints,
-                if sent.throttled {
-                    format!(", next try in {} s", wait.as_secs())
-                } else {
-                    String::new()
-                }
-            );
-        }
-        let value = serde_json::to_value(&sent).unwrap_or_default();
-        let wrote =
-            tokio::task::spawn_blocking(move || widget::record(&result_file(), &value)).await;
-        if let Ok(Err(e)) = wrote {
-            eprintln!("agent-web: push result not recorded: {e}");
-        }
+        report(&sent, wait).await;
+    }
+}
+
+/// Logs a send that failed anywhere and records its result for the push watch (`result_file`).
+async fn report(sent: &Sent, wait: Duration) {
+    if let Some(why) = &sent.error {
+        eprintln!(
+            "agent-web: push failed to {} of {}: {why}{}",
+            sent.failed,
+            sent.endpoints,
+            if sent.throttled {
+                format!(", next try in {} s", wait.as_secs())
+            } else {
+                String::new()
+            }
+        );
+    }
+    let value = serde_json::to_value(sent).unwrap_or_default();
+    let wrote = tokio::task::spawn_blocking(move || widget::record(&result_file(), &value)).await;
+    if let Ok(Err(e)) = wrote {
+        eprintln!("agent-web: push result not recorded: {e}");
     }
 }
 

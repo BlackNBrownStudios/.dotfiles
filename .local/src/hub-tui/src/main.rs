@@ -65,6 +65,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub bar --json
        hub alerts --reasons --json
        hub providers --json
+       hub booked --json
        hub ci [--pods | --json | --pool-match SECS]
        hub ci pass [--since WHEN] [--until WHEN] [--branch B]
        hub ci hosts [--since WHEN] [--until WHEN] [--last N]
@@ -105,11 +106,12 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           every card, one section each, with `updated_at`, read cold; the cards' whole numbers come
           from agent-web's `/widget.json?figures=true`, over the reads it keeps
   phone   the phone widget's rows as {state, rows}: what agent-mqtt-publish sends Home Assistant
-  needs   Home's NEEDS YOU as {needs, errors, figures}, ranked, each row with the score it counted;
-          figures are the Needs you card's whole numbers (needs_headline, needs_only_you, ...)
+  needs   Home's NEEDS YOU as {needs, decisions, parked, errors, figures}, ranked, each row with the score it
+          counted; `decisions` and `parked` are the asks behind the Decide and Parked parts; figures are the
+          Needs you card's whole numbers (needs_headline, needs_only_you, needs_decide, needs_parked, ...)
           --page sends one grouped page for the new critical asks that hold work, over the
           bar in channels.toml [pager.needs], and once more for an ask still open in its
-          repage window (fleet-state.service runs it after every pass); a decision (an ask
+          repage window (hub-needs-page.service runs it after every fleet-state pass); a decision (an ask
           below critical, a plan approval) waits for the briefing's daily Decisions batch
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
@@ -122,6 +124,10 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
   providers the third-party services we depend on as {at, error, level, says, rows}
           (hub_core::providers): provider-status --json, kept 5 minutes on this machine. The
           waybar providers chip reads it
+  booked  what every k3s node owes its pods as {node: {cpu, cpu_alloc, mem, mem_alloc}}: every
+          pod's CPU (cores) and memory (bytes) requests against the node's allocatable, CI node
+          or not (hub_core::jobpods::nodes_booked). fleet-dispatch's worker room reads it. Exits
+          1 when Prometheus or kube-state-metrics did not answer
   briefing the human overview (what needs you, what landed, a line per project, builds and
           releases, overnight, money) for the window from WHEN (epoch seconds or RFC 3339, default 12h ago); --md is
           the file agentctl-briefing writes as briefing.md, and --agents-md FILE writes the agent
@@ -152,8 +158,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           each owner row whose quarantine entries end within hub_core::quarantine::SOON_DAYS
           of today and have not ended, soonest first, as repo<TAB>row<TAB>entries<TAB>ends<TAB>
           days_left (quarantine.json, which schedules-sync writes; the quarantine-expiry watch
-          reads it). No file prints nothing. Exits 2 when the file cannot be read, 1 when an
-          end is not a date (the other rows still print)
+          reads it). No file prints nothing. Exits 2 when the file cannot be read, or when a
+          lane's last read failed (an `unreadable: <repo>:` stderr line; its old rows are not
+          listed, the other lanes' are), 1 when an end is not a date (the other rows still print)
   actions what the fleet's machinery did since WHEN (epoch seconds or RFC 3339): counts per
           actor and the escalations, trips and failed runs, or {actions, counts, errors} with
           --json. Exits 1 when a ledger could not be read.";
@@ -162,8 +169,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
 type Verb = fn(Vec<String>) -> i32;
 
 /// The verbs that take their own arguments and exit with their own code.
-const VERBS: [(&str, Verb); 11] = [
+const VERBS: [(&str, Verb); 12] = [
     ("actions", actions),
+    ("booked", booked),
     ("cards", cards),
     ("phone", phone),
     ("vitals", vitals),
@@ -311,19 +319,53 @@ fn actions(args: Vec<String>) -> i32 {
     } else {
         hub_core::actions::gather(&paths, since, &items)
     };
-    g.errors.extend(err);
+    g.errors
+        .extend(err.map(|e| hub_core::display::Shown::note(&e)));
     if records {
-        let lines = g.actions.iter().map(serde_json::to_string);
+        // Each action as its ledger wrote it (`Action::record`): comms-lint's fleet-log channel
+        // grades the writer's own words, not the page's cleaned line.
+        let lines = g
+            .actions
+            .iter()
+            .map(|a| a.record().and_then(|v| serde_json::to_string(&v)));
         for line in lines.chain(g.rejects.iter().map(serde_json::to_string)) {
             println!("{}", line.unwrap_or_default());
         }
-        g.errors.iter().for_each(|e| eprintln!("hub actions: {e}"));
+        g.errors
+            .iter()
+            .for_each(|e| eprintln!("hub actions: {}", e.full()));
     } else if json {
         println!("{}", serde_json::to_string(&g).unwrap_or_default());
     } else {
         print!("{}", hub_core::actions::digest(&g));
     }
     i32::from(!g.errors.is_empty())
+}
+
+/// `hub booked --json`: what every k3s node owes its pods, `{node: {cpu, cpu_alloc, mem, mem_alloc}}`
+/// (`hub_core::jobpods::nodes_booked`: CPU in cores, memory in bytes, every pod's request against
+/// allocatable). fleet-dispatch's worker room reads it. Exits 1, saying why, when it is unread.
+fn booked(args: Vec<String>) -> i32 {
+    if args != ["--json"] {
+        die(USAGE);
+    }
+    match hub_core::jobpods::read_nodes() {
+        Ok(by) => {
+            let doc: serde_json::Map<String, serde_json::Value> = by
+                .into_iter()
+                .map(|(n, b)| {
+                    let v = serde_json::json!({"cpu": b.cpu, "cpu_alloc": b.cpu_alloc, "mem": b.mem, "mem_alloc": b.mem_alloc});
+                    (n, v)
+                })
+                .collect();
+            println!("{}", serde_json::Value::Object(doc));
+            0
+        }
+        Err(e) => {
+            eprintln!("hub booked: {e}");
+            1
+        }
+    }
 }
 
 /// `hub providers --json`: `hub_core::providers`' answer, which the waybar providers chip reads.
@@ -373,10 +415,10 @@ fn ui_text(args: Vec<String>) -> i32 {
     // A page that could not be read has no texts, so say so: a grade over fewer pages is not clean.
     let mut failed = briefing.errors.clone();
     if let Err(e) = &board {
-        failed.push(format!("board: {e}"));
+        failed.push(hub_core::display::Shown::note(&format!("board: {e}")));
     }
     for f in &failed {
-        eprintln!("hub ui-text: could not read {f}");
+        eprintln!("hub ui-text: could not read {}", f.full());
     }
     i32::from(!failed.is_empty())
 }
@@ -404,12 +446,25 @@ fn needs(args: Vec<String>) -> i32 {
         let mut card = hub_core::cards::needs(&home);
         card.error = None;
         let figures = hub_core::widget_doc::figures(&[card]);
-        let out =
-            serde_json::json!({"needs": home.needs, "errors": home.errors, "figures": figures});
+        // `decisions` and `parked` are the rows behind the Decide and Parked figures: with `needs`,
+        // every open ask is listed once.
+        let out = serde_json::json!({
+            "needs": home.needs,
+            "decisions": home.decisions,
+            "parked": home.parked,
+            "errors": home.errors,
+            "figures": figures,
+        });
         println!("{out}");
         return 0;
     }
-    let paths = hub_core::pager::Paths::from_env();
+    let paths = match hub_core::pager::Paths::from_env() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("hub needs --page: {e}");
+            return 1;
+        }
+    };
     let now = chrono::Utc::now().timestamp();
     match hub_core::pager::run(
         &home.needs,
@@ -419,7 +474,7 @@ fn needs(args: Vec<String>) -> i32 {
         &hub_core::session_actions::System,
     ) {
         Ok(Some(p)) => {
-            println!("paged ({}): {}", p.priority, p.text);
+            println!("paged ({}): {}", p.priority, p.text.full());
             0
         }
         Ok(None) => 0,
@@ -527,7 +582,8 @@ fn ci(args: Vec<String>) -> i32 {
             "hub ci: {}",
             infra
                 .error
-                .as_deref()
+                .as_ref()
+                .map(|e| e.full())
                 .unwrap_or("Prometheus did not answer")
         );
         return 1;
@@ -687,9 +743,13 @@ fn releases_cmd(args: Vec<String>) -> i32 {
             let paths = hub_core::builds::Paths::from_env();
             let b = hub_core::builds::read(&paths, Some(join), hub_core::jobs::now());
             r.with_builds(&b.rows);
+            r.errors.extend(
+                b.errors
+                    .iter()
+                    .map(|e| hub_core::display::Shown::note(&format!("build runs: {}", e.full()))),
+            );
             r.errors
-                .extend(b.errors.iter().map(|e| format!("build runs: {e}")));
-            r.errors.extend(queue_error);
+                .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
             match serde_json::to_string(&r) {
                 Ok(s) => println!("{s}"),
                 Err(e) => die(&format!("hub releases --json: {e}")),
@@ -711,8 +771,8 @@ fn releases_cmd(args: Vec<String>) -> i32 {
 }
 
 /// `hub quarantine soon`: each owner row whose entries end within `SOON_DAYS`, one TSV line each.
-/// No file is no quarantine, as on Infra's Tests; a file that does not parse exits 2, an end that
-/// is not a date 1, so the watch still notes the rows that parsed.
+/// No file is no quarantine, as on Infra's Tests; a file that does not parse or a lane whose last
+/// read failed exits 2, an end that is not a date 1, so the watch still notes the rows that parsed.
 fn quarantine_cmd(args: Vec<String>) -> i32 {
     if args != ["soon"] {
         die(USAGE);
@@ -732,17 +792,17 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
             }
         },
     };
-    let (rows, errors) = hub_core::quarantine::ending(&lanes, chrono::Local::now().date_naive());
-    for r in &rows {
+    let soon = hub_core::quarantine::ending(&lanes, chrono::Local::now().date_naive());
+    for r in &soon.rows {
         println!(
             "{}\t{}\t{}\t{}\t{}",
-            r.repo, r.row, r.entries, r.ends, r.days_left
+            r.repo, r.row_id, r.entries, r.ends, r.days_left
         );
     }
-    for e in &errors {
+    for e in soon.stderr() {
         eprintln!("hub quarantine soon: {e}");
     }
-    i32::from(!errors.is_empty())
+    soon.exit()
 }
 
 /// `hub vitals`: the one-line summary, then a row per question, for tmux, waybar and the briefing;
@@ -764,9 +824,9 @@ fn vitals(args: Vec<String>) -> i32 {
         println!("{}", serde_json::to_string(&v).unwrap_or_default());
         return 0;
     }
-    println!("{}", v.line);
+    println!("{}", v.line.full());
     for r in &v.rows {
-        println!("{:<8}{}  {}", r.question, r.mark(), r.text());
+        println!("{:<8}{}  {}", r.question.text(), r.mark(), r.text());
     }
     0
 }
@@ -828,11 +888,16 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     a.open_query(section);
     let mut b = read_runs(a, &items, now);
     s.with_builds(&b.rows);
-    s.errors.extend(queue_error.clone());
-    b.errors.extend(queue_error);
+    s.errors.extend(
+        queue_error
+            .clone()
+            .map(|e| hub_core::display::Shown::note(&e)),
+    );
+    b.errors
+        .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
     let on = a.rv.on();
     let mut lines = vec![innertabs::strip(
-        releases::tab(),
+        innertabs::of("releases"),
         on,
         &releases::flagged(&s),
         a.p,
@@ -934,9 +999,13 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
     printonce::print_default_tabs(&mut a, o, &mut out)
 }
 
-/// The interactive hub: its Queue tab draws a `pts` column, so its lists join points (ar-7707).
+/// The interactive hub: its Queue tab draws a `pts` column, so its lists join points (ar-7707),
+/// and every queue write wakes it, so its memo holds a list for its TTL (ar-9437).
 fn tui(start: tabreq::Req, popup: bool) -> std::io::Result<()> {
+    // Before any thread: every read runs on a thread of its own (app/read.rs).
+    agent_core::heap::cap_arenas_or_say("hub");
     hub_core::queue::join_points();
+    hub_core::queue::Memo::system().hold();
     run(start, popup)
 }
 
@@ -994,8 +1063,8 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         if !app::is_write(&e.kind) {
             return;
         }
-        if e.paths.iter().any(|p| app::is_job_file(&probe, p)) {
-            let _ = files.send(Msg::Files);
+        if let Some(m) = app::job_msg(&probe, &e) {
+            let _ = files.send(m);
         }
         if e.paths.iter().any(|p| boards.is_token_file(p)) {
             let _ = files.send(Msg::TokenFiles);
@@ -1029,7 +1098,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         }
     });
     // Kept alive until hub exits; dropping it ends the watch.
-    let _watcher = match watcher {
+    let mut watcher = match watcher {
         Ok(mut w) => {
             watch_all(&mut w, paths, &mut app);
             Some(w)
@@ -1072,10 +1141,10 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         loop {
             term.draw(|f| app.draw(f))?;
             let Ok(m) = rx.recv() else { break };
-            app.handle(m);
+            take(m, &mut app, &mut watcher);
             // Drain what is already queued so a burst draws once.
             while let Ok(m) = rx.try_recv() {
-                app.handle(m);
+                take(m, &mut app, &mut watcher);
             }
             if app.quit {
                 break;
@@ -1088,6 +1157,15 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         let _ = std::fs::remove_file(tabreq::dir().join("tab.sock"));
     }
     res
+}
+
+/// Handle one message, first watching a job dir agentctl just made: the watcher lives here, not
+/// in the app.
+fn take(m: Msg, app: &mut App, watcher: &mut Option<impl Watcher>) {
+    if let (Msg::JobDir(d), Some(w)) = (&m, watcher.as_mut()) {
+        watch_all(w, vec![(d.clone(), false)], app);
+    }
+    app.handle(m);
 }
 
 /// Watch each directory. A source that is not installed here has no directory, and its rows

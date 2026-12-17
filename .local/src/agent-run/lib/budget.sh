@@ -17,8 +17,11 @@
 # hour cap without a conf edit. The raise is in the name's state dir and expires at midnight.
 
 BUDGET_DEFAULT_CALL_USD=2
-BUDGET_DEFAULT_DAY_USD=10
-BUDGET_DEFAULT_CALLS_HOUR=20
+# The day and hour caps every lane runs on, the human's call (ar-4732, 2026-11-23): a day cap of 1000
+# and an hour cap of at least 120, caps a lane is unlikely to hit, while each conf's BUDGET_CALL_USD
+# still bounds a runaway call. A conf sets its own only to differ from these.
+BUDGET_DEFAULT_DAY_USD=1000
+BUDGET_DEFAULT_CALLS_HOUR=120
 
 # shellcheck source=../../../lib/agent-proof.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../../../lib/agent-proof.sh"
@@ -26,7 +29,6 @@ BUDGET_DEFAULT_CALLS_HOUR=20
 . "$(dirname "${BASH_SOURCE[0]}")/calls.sh"
 # shellcheck source=../../../lib/settings.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../../../lib/settings.sh"
-AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 budget_state() { printf '%s/%s' "$(proof_state_dir)" "$1"; }
 # The reason a budget stop holds its name with (agent-proof's held_why); a call let through ends it.
 BUDGET_HELD_WHY="at its budget cap"

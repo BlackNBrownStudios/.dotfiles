@@ -124,8 +124,9 @@ check_schema() {
     (if ((.points // []) | all(type == "string")) then empty else "points is not a list of strings" end),
     (.arrows | if type == "array" and length > 0 then empty else "arrows is not a non-empty array" end),
     (.arrows[]? | . as $s
-      | ["id", "from", "to", "owner", "code", "hold"][]
+      | ["id", "from", "to", "owner", "code"][]
       | select(($s[.] | type) != "string" or ($s[.] | length) == 0) | "arrow \($s.id // "?"): no \(.)"),
+    (.arrows[]? | select(has("hold") and ((.hold | type) != "string" or (.hold | length) == 0)) | "arrow \(.id // "?"): hold is not a resource name (leave the key out for an arrow with no switch)"),
     (.arrows[]? | select((has("tag") | not) or ((.tag | type) != "string" and .tag != null)) | "arrow \(.id // "?"): tag is missing or neither a string nor null"),
     (.arrows[]? | select(.from == .to) | "arrow \(.id // "?"): from and to are the same"),
     (.arrows[]? | select((.ledger.actions // []) | any(type != "string")) | "arrow \(.id // "?"): a ledger action is not a string"),
@@ -177,7 +178,7 @@ check_schema() {
         (if ($m.ledger // {}) | fields("where") and fields("unless") and ((has("has") | not) or (.has | strs)) then empty
          else "\($m.kind) \($m.id // "?"): ledger where, unless and has must be field lists of strings" end)),
     ([.arrows[]?.id, .loops[]?.id, .exits[]?.id] | group_by(.)[] | select(length > 1) | "id \(.[0]) is listed twice"),
-    (.arrows | group_by(.hold)[] | select(length > 1) | "hold \(.[0].hold) is shared by \(map(.id) | join(" and ")): one hold an arrow"),
+    ([.arrows[] | select(has("hold"))] | group_by(.hold)[] | select(length > 1) | "hold \(.[0].hold) is shared by \(map(.id) | join(" and ")): one hold an arrow"),
     ([(.arrows[]?.ledger, .ledger_other[]?) | .stage as $st | .actions[]? | "\($st) \(.)"] | group_by(.)[] | select(length > 1) | "ledger action \(.[0]) is listed twice")' "$1"
 }
 
@@ -247,6 +248,17 @@ check_schema() {
   assert_output --partial 'exit dropped: has a to, but an exit leaves the flow'
   assert_output --partial 'id dup is listed twice'
   assert_output --partial 'loop back-to-queue: ledger where, unless and has must be field lists of strings'
+}
+
+@test "an arrow with no hold has no switch and is well formed; an empty or non-string hold is reported" {
+  run jq -r '.arrows[] | select(has("hold") | not) | .id' "$FIXTURE"
+  assert_output 'intake'
+  jq '.arrows[1].hold = ""' "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
+  run check_schema "$BATS_TEST_TMPDIR/t.json"
+  assert_output --partial 'arrow promote: hold is not a resource name'
+  jq '.arrows[1].hold = 7' "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
+  run check_schema "$BATS_TEST_TMPDIR/t.json"
+  assert_output --partial 'arrow promote: hold is not a resource name'
 }
 
 @test "the real registry (the private overlay's copy) is well formed, equals the fixture, and its bounds are kpi keys" {

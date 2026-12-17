@@ -836,29 +836,14 @@ fn move_start(
     Ok(new_cut)
 }
 
-/// The Sprint count of an open window: its rows still open in the version, of the rows it holds.
-/// `committed` is the snapshot plus every interrupt that entered it, so `open` goes down as a row
-/// closes and both go up only when an interrupt enters.
-#[derive(Debug, Default, Clone, Copy, PartialEq, serde::Serialize)]
-pub(crate) struct Sprint {
-    pub open: usize,
-    pub committed: usize,
-}
+/// The Sprint count of an open window, agent-core's shape (the feed carries it).
+pub(crate) use agent_core::board_feed::Sprint;
 
-impl std::ops::AddAssign for Sprint {
-    fn add_assign(&mut self, o: Sprint) {
-        self.open += o.open;
-        self.committed += o.committed;
-    }
-}
-
-impl Sprint {
-    /// The count of a window's [`tasks`]: every one is committed, the open and doing ones open.
-    pub(crate) fn of(tasks: &[Task]) -> Sprint {
-        Sprint {
-            open: tasks.iter().filter(|t| t.is_open()).count(),
-            committed: tasks.len(),
-        }
+/// The count of a window's [`tasks`]: every one is committed, the open and doing ones open.
+pub(crate) fn sprint_of(tasks: &[Task]) -> Sprint {
+    Sprint {
+        open: tasks.iter().filter(|t| t.is_open()).count(),
+        committed: tasks.len(),
     }
 }
 
@@ -909,17 +894,44 @@ impl Task {
 /// in its order, each as its live row stands, then the interrupts that entered since. One row
 /// per key, an open copy ahead of a closed one.
 pub(crate) fn tasks(dir: &Path, cur: V) -> Option<Vec<Task>> {
-    open_window(dir, cur).map(|(tasks, _)| tasks)
+    open_window(dir, cur).map(|w| w.tasks)
 }
 
-/// The open version `cur`'s [`tasks`], and the ids of its rows a sprint moves through without
-/// committing them ([`uncommitted`]): one read of the sheets for both.
-pub(crate) fn open_window(dir: &Path, cur: V) -> Option<(Vec<Task>, Vec<String>)> {
+/// The open version's window as the board reads it ([`open_window`]): one read of the sheets.
+#[derive(Debug, Default)]
+pub(crate) struct WindowRows {
+    /// The rows it holds ([`tasks`]).
+    pub tasks: Vec<Task>,
+    /// The ids of the version's rows a sprint moves through without committing them
+    /// ([`uncommitted`]).
+    pub uncommitted: Vec<String>,
+    /// How many of the version's closed rows it does not hold ([`closed_uncommitted`]).
+    pub closed_uncommitted: usize,
+}
+
+/// The open version `cur`'s [`WindowRows`], `None` when it was never recorded.
+pub(crate) fn open_window(dir: &Path, cur: V) -> Option<WindowRows> {
     let snap = read(dir, cur)?;
     let rows = rows_for(dir, cur, &Index::of(dir, Some(cur)), &snap);
     let tasks = window_tasks(&snap, &rows);
-    let rest = uncommitted(&tasks, &rows);
-    Some((tasks, rest))
+    Some(WindowRows {
+        uncommitted: uncommitted(&tasks, &rows),
+        closed_uncommitted: closed_uncommitted(&snap, &rows),
+        tasks,
+    })
+}
+
+/// How many of the version's closed rows (both lanes, the agent note's Done rows included, never
+/// a dropped one or an epic) the window does not hold, whenever it closed: before the snapshot
+/// was taken or after it, uncommitted. Release-cut cuts a due window that committed no rows
+/// on these, since the snapshot is the score, never the gate on what ships (ar-8891).
+fn closed_uncommitted(snap: &Snapshot, rows: &Rows) -> usize {
+    rows.closed
+        .iter()
+        .filter(|l| !md::is_dropped(l) && !holds(&snap.keys, l))
+        .map(|l| key(l))
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// The ids of the version's unstarted agent-lane rows (`- [ ]`, ones the window counts,
@@ -1109,8 +1121,7 @@ pub(crate) fn page(dir: &Path, cur: V) -> Result<Page> {
 /// files with an `#at/<date>/<HHMM>` gate): held until its time, queued once the time has come,
 /// building while a session has it (`[/]`), built when it closed. `None` when no cut row names
 /// the project: nothing is queued to build it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Build {
     None,
     Held,
@@ -1120,13 +1131,22 @@ pub(crate) enum Build {
 }
 
 impl Build {
-    fn word(self) -> &'static str {
+    /// Its name in the feed ([`agent_core::board_feed::SprintLine`]'s `build`).
+    pub(crate) fn name(self) -> &'static str {
         match self {
-            Build::None => "-",
+            Build::None => "none",
             Build::Held => "held",
             Build::Queued => "queued",
             Build::Building => "building",
             Build::Built => "built",
+        }
+    }
+
+    /// Its word in a sprint line: `-` with no cut row.
+    fn word(self) -> &'static str {
+        match self {
+            Build::None => "-",
+            b => b.name(),
         }
     }
 }

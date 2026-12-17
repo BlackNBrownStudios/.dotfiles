@@ -542,7 +542,6 @@ ask_stub() {
 }
 
 @test "--backlog --priority: each untagged row gets the model's priority through ptask tag, a tagged row is not asked, a bad answer writes nothing" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #low <!-- id:sc-7 -->\n- [ ] the menu flickers #requested #v0.2.0 <!-- id:sc-5 -->\n'
   # a profile with automation = false: its rows never reach the model
   printf '[profile.gig]\nroot = "~/.notes/gig"\nautomation = false\n' >>"$HOME/.config/notes/config.toml"
@@ -552,12 +551,12 @@ ask_stub() {
   gig_before="$(cat "$HOME/.notes/gig/projects/current/gp/README.md")"
   # the open version's rows in sheet order, then sc-5, aimed at a later release (ar-6525): sc-4, sc-6, sc-5
   answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 3, "priority": "high", "why": "requested"}' '{"n": 2, "priority": "medium", "why": "fault"}'
-  # run from a session: the record still names inbox-priority, the lane judge-eval scores these by
+  # run from a session: the record still names the runner, inbox-triage, which judge-eval reads as the pass's
   CLAUDE_CODE_SESSION_ID=feedface0123 AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE" --backlog --priority
   assert_success
   assert_output --partial 'priority: tagged 2, left 0, refused 0'
   run notes log --json --action tagged
-  assert_equal "$(jq -sc 'map([.id, .by, .why])' <<<"$output")" '[["sc-4","inbox-priority","+#why/fault +#normal"],["sc-5","inbox-priority","+#why/requested +#high"]]'
+  assert_equal "$(jq -sc 'map([.id, .by, .why])' <<<"$output")" '[["sc-4","inbox-triage","+#why/fault +#normal"],["sc-5","inbox-triage","+#why/requested +#high"]]'
   grep -qx '3. \[sc-5\] the menu flickers #requested' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
   refute grep -q 'logo\|gig row' "$NOTES_FIXTURE/prompt.txt"
   grep -q "red on main" "$NOTES_FIXTURE/prompt.txt" || fail "the rubric lost its red-on-main clause"
@@ -577,7 +576,6 @@ ask_stub() {
 }
 
 @test "--retag high also asks the #high rows, and a new priority replaces the old one" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow #high <!-- id:sc-4 -->\n- [ ] the menu flickers #high <!-- id:sc-5 -->\n- [ ] the logo #low <!-- id:sc-7 -->\n'
   answer '{"n": 1, "priority": "high", "why": "runtime-fault"}' '{"n": 2, "priority": "urgent", "why": "outage"}'
   run "$TRIAGE" --backlog --priority --retag high --project scratch
@@ -592,7 +590,6 @@ ask_stub() {
 }
 
 @test "--retag high leaves a started row alone, tagged or not (ar-4436)" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow #high <!-- id:sc-4 -->\n- [/] the plan phase in flight #high <!-- id:sc-5 -->\n- [/] the jump is floaty <!-- id:sc-6 -->\n'
   answer '{"n": 1, "priority": "low", "why": "upkeep"}'
   run "$TRIAGE" --backlog --priority --retag high --project scratch
@@ -608,7 +605,6 @@ ask_stub() {
 }
 
 @test "--retag low asks only the #low rows and lifts one the rubric puts higher; the old --retag-high and an unknown word are refused" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] fix(auth): the report route trusts a client-sent admin flag #low <!-- id:sc-4 -->\n- [ ] chore(git): set core.hookspath on the other machines #low <!-- id:sc-5 -->\n- [ ] the menu flickers #high <!-- id:sc-6 -->\n- [ ] feat(ui): a pause menu #normal <!-- id:sc-7 -->\n'
   answer '{"n": 1, "priority": "high", "why": "access-hole"}' '{"n": 2, "priority": "low", "why": "upkeep"}'
   run "$TRIAGE" --backlog --priority --retag low --project scratch
@@ -653,7 +649,6 @@ ask_stub() {
 }
 
 @test "--backlog --link: each unparented row gets the model's system and epic, else its standing epic; a linked row or an epic is not asked" {
-  export INBOX_PRIORITY_CMD=model-stub
   systems ui:menu docs
   sheet '' '- [ ] epic(ui): a pause menu mid-match <!-- id:sc-1 -->\n- [ ] fix(sound): resume flickers #size/s <!-- id:sc-2 -->\n- [ ] feat(menu): a quit button #size/s <!-- id:sc-3 -->\n- [ ] fix(ui): the logo blurs #size/s <!-- id:sc-4 -->\n- [ ] fix(ui): the menu lags #size/s #of/sc-1 <!-- id:sc-5 -->\n- [ ] fix(net): the lobby drops #size/s <!-- id:sc-6 -->\n'
   # rows reach the model in sheet order: sc-2, sc-3, sc-4, sc-6
@@ -676,7 +671,7 @@ ask_stub() {
 }
 
 @test "--backlog --link --dry-run writes nothing and keeps its answers; a second dry run and the apply reuse them with no model call" {
-  export INBOX_PRIORITY_CMD=model-stub; link="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/inbox-triage"
+  link="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/inbox-triage"
   systems ui
   sheet '' '- [ ] fix(sound): resume flickers #size/s <!-- id:sc-2 -->\n- [ ] fix(ui): pause menu #size/m <!-- id:sc-3 -->\n'
   answer '{"n": 1, "system": "ui"}' '{"n": 2, "system": "ui", "epic": "epic(ui): a pause menu mid-match"}'
@@ -710,7 +705,6 @@ ask_stub() {
 }
 
 @test "--backlog --link counts a new epic once, a bad epic not at all, and leaves child rows and a tag-first row as they are" {
-  export INBOX_PRIORITY_CMD=model-stub
   systems ui
   sheet '' '- [ ] feat(ui): pause menu #size/s <!-- id:sc-3 -->\n  - [ ] fix(ui): sub task <!-- id:sc-4 -->\n- [ ] fix(ui): resume button #size/s <!-- id:sc-5 -->\n- [ ] fix(ui): quit lags #size/s <!-- id:sc-6 -->\n- [ ] #high fix(sound): resume flickers <!-- id:sc-2 -->\n'
   answer '{"n": 1, "system": "ui", "epic": "epic(ui): a pause menu mid-match"}' '{"n": 2, "system": "ui", "epic": "epic(ui): a pause menu mid-match"}' \
@@ -731,7 +725,7 @@ ask_stub() {
 
 # A backlog past the 128 KB one argument holds: the rows and the cache must not go to jq as arguments.
 @test "--backlog --link replays its cache for a backlog past 128 KB" {
-  export INBOX_PRIORITY_CMD=model-stub; link="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/inbox-triage"
+  link="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/inbox-triage"
   systems ui
   long="$(printf 'x%.0s' {1..70000})"
   sheet '' "- [ ] fix(ui): pause menu $long #size/s <!-- id:sc-2 -->\n"

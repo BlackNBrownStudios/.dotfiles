@@ -3,6 +3,18 @@
 version = 4
 
 [[package]]
+name = "agent-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "libc",
+ "project-map",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -321,6 +333,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "project-map"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -420,10 +439,10 @@ dependencies = [
 name = "timebox"
 version = "0.1.0"
 dependencies = [
+ "agent-core",
  "anyhow",
  "chrono",
  "clap",
- "libc",
  "serde",
  "serde_json",
  "timebox-core",

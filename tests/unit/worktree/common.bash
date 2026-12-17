@@ -41,6 +41,7 @@ setup() {
   # Read at source time; lets a test match a gc line's shape.
   export PANEL_NO_COLOR=1
   export WT_SYSTEMCTL=true # no pane scopes unless a test lists some; never this machine's
+  export WT_SRT_MASKS='' # no srt placeholder is exempt unless a test lists masks; never this machine's srt
   ss_stub # the PR store answers nothing (no merged PR) unless a test writes one with merged_in_store
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/src/tmux/worktree.sh"

@@ -15,15 +15,20 @@ pub struct Proposal {
     pub project: String,
     #[serde(deserialize_with = "crate::display::read::name")]
     pub title: crate::display::Shown,
-    pub why: String,
-    pub evidence: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub why: crate::display::Shown,
+    /// The file or record the proposal rests on.
+    #[serde(rename = "evidence")]
+    pub evidence_ref: String,
     pub verb: String,
-    /// What an accept will run, from the CLI that runs it.
-    pub does: String,
+    /// What an accept will run, from the CLI that runs it, shown exactly.
+    #[serde(rename = "does")]
+    pub command: String,
     pub created: String,
     pub expires: String,
     /// Why the last accept failed; such a proposal stays open.
-    pub error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<crate::display::Shown>,
 }
 
 impl Proposal {
@@ -228,8 +233,11 @@ mod tests {
     fn read_is_newest_first_and_keeps_what_accept_runs() {
         let rows = read(&fake(Ok(LIST))).unwrap();
         assert_eq!(rows[0].id, "bb");
-        assert_eq!(rows[0].does, "agent-queue add --project playground -- x");
-        assert_eq!(rows[0].error.as_deref(), Some("it failed"));
+        assert_eq!(rows[0].command, "agent-queue add --project playground -- x");
+        assert_eq!(
+            rows[0].error.as_ref().map(crate::display::Shown::full),
+            Some("it failed")
+        );
         assert_eq!(rows[1].error, None);
     }
 

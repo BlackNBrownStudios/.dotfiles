@@ -1,6 +1,9 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
 
+mod bar;
+mod ci_unread;
+mod flow_trader;
 mod need_you;
 
 /// The Queue card's Flow rows: its last list.
@@ -22,7 +25,7 @@ fn by_needs(rows: &[SessionRow]) -> Card {
 fn live(bucket: &str, task: &str) -> SessionRow {
     SessionRow {
         bucket: bucket.into(),
-        task: task.into(),
+        task: crate::display::Shown::name(task),
         project: "p".into(),
         target: format!("hub/{task}:1"),
         source: Source::Live,
@@ -176,19 +179,18 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         costs: Some(Err("prometheus: timeout")),
         ..Default::default()
     });
-    assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
-    assert_eq!((g[5].tab, g[5].big.as_str()), ("done", "0"));
-    assert_eq!(g[5].level, Level::Warn);
+    assert_eq!((g[6].tab, g[6].big.as_str()), ("done", "0"));
+    assert_eq!(g[6].level, Level::Warn);
     assert_eq!(
-        g[5].parts.last().map(|p| p.value.as_str()),
+        g[6].parts.last().map(|p| p.value.as_str()),
         Some(crate::reading::NOT_READ)
     );
     assert_eq!((g[0].big.as_str(), g[0].unit.as_str()), ("-", "reading"));
     assert_eq!(g[0].level, Level::Nodata);
     assert_eq!(
-        (g[7].tab, g[7].big.as_str(), g[7].error.as_deref()),
+        (g[8].tab, g[8].big.as_str(), g[8].error.as_deref()),
         ("costs", "NO DATA", Some("prometheus: timeout"))
     );
     // Every card opens its tab: Done the Queue, Health the Infra tab.
@@ -196,7 +198,7 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         .iter()
         .all(|c| c.link.href() == format!("#{}", opens(c.tab))));
     assert_eq!(
-        (g[5].link.href(), g[0].link.href()),
+        (g[6].link.href(), g[0].link.href()),
         ("#flow".to_string(), "#infra".to_string())
     );
 }
@@ -211,14 +213,14 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
-        section: Some(section.into()),
+        section_id: Some(section.into()),
         rank,
         ..Default::default()
     };
     // The big number and doing are the feed's `totals` (notes' one count), never a recount
     // of the rows the card ranks.
     let mut f = Feed {
-        today: "2026-11-18".into(),
+        day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {
             open: 5,
             doing: 1,
@@ -332,13 +334,13 @@ fn board_leaves_a_held_row_out_of_the_places_to_look() {
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
-        section: Some("next".into()),
+        section_id: Some("next".into()),
         requested: true,
         due: Some("2026-11-17".into()),
         ..Default::default()
     };
     let mut f = Feed {
-        today: "2026-11-18".into(),
+        day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {
             open: 1,
             ..Default::default()
@@ -657,7 +659,7 @@ fn the_old_infra_id_still_names_its_card_now_health() {
 fn health_that_did_not_answer_is_no_data_with_why() {
     let i = crate::infra::Infra {
         ok: false,
-        error: Some("timeout".into()),
+        error: Some(Shown::note("timeout")),
         ..Default::default()
     };
     let c = health(&i);
@@ -701,7 +703,7 @@ fn health_publishes_the_machines_up_and_total_its_big_shows() {
 fn alerts_wear_the_tab_level_and_a_read_error_shows() {
     let mut a = crate::alerts::Alerts {
         level: Level::Nodata,
-        errors: vec!["reds: no answer".into()],
+        errors: vec![Shown::note("reds: no answer")],
         ..Default::default()
     };
     let c = alerts(&a);
@@ -726,7 +728,7 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
         "0",
         "a reds read failure is not Prometheus's"
     );
-    a.errors = vec!["prometheus: timeout".into(), "watches: gone".into()];
+    a.errors = Shown::notes(["prometheus: timeout", "watches: gone"]);
     assert_eq!(says(&a, "Red now"), crate::reading::NOT_READ);
     assert_eq!(says(&a, "Watches tripped"), crate::reading::NOT_READ);
     a.level = Level::Ok;
@@ -745,11 +747,11 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
 fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
     let trip = |what: &str, by: &str| crate::alerts::Alert {
         what: crate::display::Shown::note(what),
-        sev: "high".into(),
+        sev: "urgent".into(),
         source: "sentinel".into(),
         owner: if by.is_empty() { "-" } else { "ar-1 fixing" }.into(),
         state: if by.is_empty() { "no owner" } else { "fixing" }.into(),
-        fixing_by: by.into(),
+        fixer: by.into(),
         ..Default::default()
     };
     let mut a = crate::alerts::Alerts {
@@ -806,7 +808,7 @@ fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
 fn schedules_rank_failing_and_cap_the_list_and_a_missing_purpose_is_no_level() {
     let s = |name: &str, streak: i32, purpose: &str| {
         let mut r = crate::schedules::Schedule::default();
-        r.name = name.into();
+        r.id = name.into();
         r.kind = "timer".into();
         r.streak = streak;
         r.state = if streak < 0 {
@@ -814,7 +816,7 @@ fn schedules_rank_failing_and_cap_the_list_and_a_missing_purpose_is_no_level() {
         } else {
             crate::reading::JobState::Ok
         };
-        r.purpose = purpose.into();
+        r.purpose = crate::display::Shown::note(purpose);
         r
     };
     let sch = crate::schedules::Schedules {
@@ -853,8 +855,8 @@ fn schedules_rank_failing_and_cap_the_list_and_a_missing_purpose_is_no_level() {
 fn schedules_say_an_unread_fleet_bench_red_as_a_count_that_opens_alerts() {
     let sch = crate::schedules::Schedules {
         errors: vec![
-            "fleet-bench reds: exit status: 1".into(),
-            "k8s: prometheus down".into(),
+            crate::display::Shown::note("fleet-bench reds: exit status: 1"),
+            crate::display::Shown::note("k8s: prometheus down"),
         ],
         ..Default::default()
     };
@@ -878,7 +880,7 @@ fn schedules_say_an_unread_fleet_bench_red_as_a_count_that_opens_alerts() {
 #[test]
 fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     let p = |name: &str, waiting: usize, hot: usize, running: usize| crate::projects::Card {
-        name: name.into(),
+        project: name.into(),
         waiting,
         hot,
         running: vec![Default::default(); running],
@@ -938,7 +940,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     assert_eq!((growing.value.as_str(), growing.level), ("0", Level::Ok));
     // A read that failed is said, and a green card never hides it.
     let c = projects(&crate::projects::Projects {
-        errors: vec!["notes projects: exit 1".into()],
+        errors: vec![crate::display::Shown::note("notes projects: exit 1")],
         ..ps
     });
     assert_eq!(
@@ -1028,7 +1030,7 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
     assert_ne!(health(&i).level, Level::Red);
     // A reader that did not answer is no data with why, never a green zero.
     i.ok = false;
-    i.error = Some("timeout".into());
+    i.error = Some(Shown::note("timeout"));
     let c = ci(&i);
     assert_eq!(
         (c.big.as_str(), c.level, c.error.as_deref()),
@@ -1040,17 +1042,17 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
 fn a_release_row_names_the_channel_that_was_not_read() {
     let mut a = crate::releases::App {
         project: "game".into(),
-        status_text: "ok".into(),
+        status_text: crate::display::Shown::chip("ok"),
         level: crate::releases::Level::Warn,
         ..Default::default()
     };
     assert_eq!(app_says(&a), "ok");
     let mut ch = crate::releases::Release {
         status: "unknown".into(),
-        label: "beta game-beta".into(),
+        label: crate::display::Shown::name("beta game-beta"),
         ..Default::default()
     };
-    ch.live.error = Some("no store key".into());
+    ch.live.error = Some(crate::display::Shown::note("no store key"));
     a.channels = vec![ch];
     assert_eq!(app_says(&a), "ok; beta game-beta not read: no store key");
 }
@@ -1058,42 +1060,42 @@ fn a_release_row_names_the_channel_that_was_not_read() {
 #[test]
 fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     let mut k = crate::costs::Costs::default();
-    k.burn.level = "ok";
-    k.fleet_cost.usd = "$573".into();
-    k.budget.needs = vec!["projected over cap".into()];
+    k.burn.level = "ok".into();
+    k.fleet_cost.usd = Shown::chip("$573");
+    k.budget.needs = vec![crate::display::Shown::next("projected over cap")];
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("$573", Level::Warn));
     // The big is the figure alone, so the 4x2 tile shows it whole; the unit says estimate.
     assert_eq!(c.unit, "estimated, 24h");
     // Negative control: a cost that could not be read must not paint green, and a partial
     // read never reads as all clear.
-    k.fleet_cost.why = Some("file missing".into());
+    k.fleet_cost.why = Some(Shown::note("file missing"));
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("-", Level::Nodata));
     // One segment would only repeat the level, so the card has no bar.
     assert!(c.bar.is_empty());
     k.fleet_cost.why = None;
     k.budget.needs.clear();
-    k.card_errors = vec!["Prometheus: timed out".into()];
+    k.card_errors = vec![Shown::note("Prometheus: timed out")];
     let c = costs(&k);
     assert_eq!(c.level, Level::Warn);
     assert_eq!(c.error.as_deref(), Some("Prometheus: timed out"));
     // Negative control: an error of a source only the tab draws neither ambers nor names the card.
     k.card_errors.clear();
-    k.errors = vec!["fleet-bench models: invalid type: null, expected f64".into()];
+    k.errors = Shown::notes(["fleet-bench models: invalid type: null, expected f64"]);
     let c = costs(&k);
     assert_eq!((c.level, c.error), (Level::Ok, None));
 }
 
 fn need(kind: crate::home::Kind, text: &str, since: Option<i64>) -> crate::home::Need {
     crate::home::Need {
-        item: None,
+        queue_item: None,
         kind,
         need: crate::home::NeedKind::Turn,
         rank: 0,
         ask: None,
         project: ".dotfiles".into(),
-        text: text.into(),
+        text: Shown::note(text),
         id: text.into(),
         target: None,
         since,
@@ -1129,7 +1131,13 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
     // Sessions counts the sessions the rows stand for: these rows name none.
     assert_eq!(
         parts,
-        [("Your turn", "4"), ("Only you", "4"), ("Sessions", "0")]
+        [
+            ("Your turn", "4"),
+            ("Only you", "4"),
+            ("Sessions", "0"),
+            ("Decide", "0"),
+            ("Parked", "0")
+        ]
     );
     // Home's Needs you is the one list of asks: the card is a count linking to it, no copy.
     assert!(c.lists.is_empty());
@@ -1148,7 +1156,7 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
     // Negative control: nothing waiting is a green zero, and an unread Home is never green.
     let mut empty = Home::default();
     assert_eq!(needs(&empty).level, Level::Ok);
-    empty.errors = vec!["asks: timed out".into()];
+    empty.errors = vec![Shown::note("asks: timed out")];
     assert_eq!(needs(&empty).level, Level::Warn);
 }
 
@@ -1178,7 +1186,7 @@ fn main_red_names_the_red_repos() {
     assert_eq!(main_red(&Home::default()).level, Level::Ok);
     // Negative control: a Home whose reads failed is no all-clear on main.
     let unread = Home {
-        errors: vec!["Prometheus: timed out".into()],
+        errors: vec![Shown::note("Prometheus: timed out")],
         ..Home::default()
     };
     assert_eq!(main_red(&unread).level, Level::Warn);
@@ -1191,11 +1199,11 @@ fn costs_names_the_top_session_of_the_live_24h() {
         sid: id.into(),
         usd,
         project: Some("p".into()),
-        title: Some(id.into()),
+        title: Some(crate::display::Shown::name(id)),
         ..Default::default()
     };
     let mut k = crate::costs::Costs::default();
-    k.burn.level = "ok";
+    k.burn.level = "ok".into();
     // A nightly day is not the last 24h: its dearer session is no line.
     k.spend_days = vec![Day {
         sessions: std::sync::Arc::new(vec![sess("big-but-old", 90.0)]),
@@ -1213,7 +1221,10 @@ fn costs_names_the_top_session_of_the_live_24h() {
     );
     // A budget need outranks it: with three rows to show, the need stays and the session goes.
     k.burn.head = "burning 2x".into();
-    k.budget.needs = vec!["over cap".into(), "projected over".into()];
+    k.budget.needs = vec![
+        crate::display::Shown::next("over cap"),
+        crate::display::Shown::next("projected over"),
+    ];
     let rows: Vec<_> = costs(&k)
         .lists
         .remove(0)
@@ -1289,7 +1300,7 @@ fn a_card_sends_a_tone_on_the_card_its_bar_parts_and_rows() {
 fn a_pause_with_no_other_exception_is_still_an_exception_never_flowing() {
     let mut q = crate::flow::tests::queue();
     q.verdict = Some(crate::queue_verdict::Verdict {
-        paused: Some("load 37 is over its cap of 36".into()),
+        paused: Some(crate::display::Shown::note("load 37 is over its cap of 36")),
         ..Default::default()
     });
     let c = queue(&q, None, 1000);
@@ -1350,9 +1361,14 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
 
 #[test]
 fn every_card_sits_in_exactly_one_overview_section() {
-    // One row per ORDER card, in ORDER, so a section filters the one order.
+    // One row per ORDER card but the widget-only ones, in ORDER: a new card fails here until it
+    // has a site or is marked widget-only.
     let ids: Vec<&str> = SECTION.iter().map(|(c, _)| *c).collect();
-    assert_eq!(ids, ORDER);
+    let sited = ORDER.iter().filter(|c| !WIDGET_ONLY.contains(c));
+    assert_eq!(ids, sited.copied().collect::<Vec<_>>());
+    assert!(WIDGET_ONLY
+        .iter()
+        .all(|c| ORDER.contains(c) && crate::layout::resolve(opens(c)).is_some()));
     for (card, site) in SECTION {
         let s = crate::layout::site(site).unwrap_or_else(|| panic!("{card}: no site {site}"));
         assert_ne!(s.id, "kblab", "{card}: the Overview does not hold itself");
@@ -1367,7 +1383,7 @@ fn every_card_sits_in_exactly_one_overview_section() {
         .iter()
         .map(|s| in_section(s).count())
         .sum();
-    assert_eq!(all, ORDER.len());
+    assert_eq!(all, ORDER.len() - WIDGET_ONLY.len());
     assert_eq!(in_section("ops").next(), Some("red"));
 }
 
@@ -1390,7 +1406,7 @@ fn the_overview_is_work_agents_then_ops_red_first() {
         "{:?}",
         ids(0)
     );
-    assert_eq!(ids(1), ["queue", "sessions", "done", "costs"]);
+    assert_eq!(ids(1), ["flow", "queue", "sessions", "done", "costs"]);
     assert_eq!(ids(2)[0], "ci", "the red card leads its section");
     assert!(
         !ids(2).contains(&"red"),
@@ -1446,19 +1462,19 @@ fn the_board_card_ranks_only_the_rows_open_counts() {
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
-        section: Some("board".into()),
+        section_id: Some("board".into()),
         ..Default::default()
     };
     let mut parked = row("db-2");
     parked.parked = true;
     parked.requested = true;
     let mut epic = row("db-3");
-    epic.section = Some("epics".into());
+    epic.section_id = Some("epics".into());
     epic.due = Some("2026-11-17".into());
     let mut asked = row("db-4");
     asked.requested = true;
     let f = Feed {
-        today: "2026-11-18".into(),
+        day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {
             open: 2,
             agent: 2,

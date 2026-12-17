@@ -46,18 +46,17 @@ EOF
   git -C "$T/priv" checkout -q main
 }
 
-# land: overlay_gate as agent-land calls it, from the PR's checkout, on its libs with the forge search stubbed.
+# land: overlay_gate as agent-land calls it, from the PR's checkout, on its libs with the forge search stubbed. It runs
+# in a child bash under agent-land's errexit and pipefail: bats' run ignores set -e in the test's own shell.
 land() {
   cd "$T/pub"
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/src/agent-land/lib/overlay.sh"
-  pr_open_naming() { cat "$T/hits.json"; }
-  dry=1 pr=42 pr_ref=${1:-o/r#42} item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
-  overlay_gate
+  T=$T bash -c 'set -eo pipefail
+    . "$0/core.sh"
+    . "$0/gates.sh"
+    . "$0/overlay.sh"
+    pr_open_naming() { printf %s "${2-}" >"$T/owner"; cat "$T/hits.json"; }
+    dry=1 pr=42 pr_ref=$1 item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
+    overlay_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-o/r#42}"
 }
 
 # private_pr [N]: the forge search finds the open private PR #N (7) naming the item.
@@ -72,12 +71,41 @@ private_pr() {
   assert_output --partial 'no open Forgejo .dotfiles-private PR names hc-x'
 }
 
+@test "the default overlay repo is the public repo's current slug, so its PR is gated with no override" {
+  private_pr
+  unset AGENT_LAND_OVERLAY_REPO
+  run land BlackNBrownStudios/.dotfiles#42
+  assert_failure 2
+  assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
+}
+
 @test "a head red against private main is refused, naming the open private PR to land first with --partial" {
   private_pr
   run land
   assert_failure 2
   assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
   assert_output --partial 'agent-land 7 --repo kblack0610/.dotfiles-private --item hc-x --partial'
+}
+
+@test "the private PR is searched under the owner of the private checkout's origin, not the public PR's org" {
+  private_pr
+  git -C "$T/priv" config url."$T/priv.git".insteadOf https://forge.example/kblack0610/.dotfiles-private.git
+  git -C "$T/priv" remote set-url origin https://forge.example/kblack0610/.dotfiles-private.git
+  export AGENT_LAND_OVERLAY_REPO=kblack0610-lab/.dotfiles
+  run land kblack0610-lab/.dotfiles#42
+  assert_failure 2
+  assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
+  assert_equal "$(cat "$T/owner")" kblack0610
+}
+
+@test "a private checkout whose origin names no owner refuses the search, never the public PR's org" {
+  private_pr
+  git -C "$T/priv" remote set-url origin origin-without-owner
+  git -C "$T/priv" config url."$T/priv.git".insteadOf origin-without-owner
+  export AGENT_LAND_OVERLAY_REPO=kblack0610-lab/.dotfiles
+  run land kblack0610-lab/.dotfiles#42
+  assert_failure
+  assert_output --partial 'names no owner'
 }
 
 @test "a head still red with the private PR applied is refused, naming both" {
@@ -129,4 +157,47 @@ private_pr() {
   run land Kblack0610/other#42
   assert_success
   assert_output ''
+}
+
+# forge_down: the private checkout's origin cannot be reached, as the private forge's 403 from 2026-12-12 to 12-14 (ar-9726).
+forge_down() { git -C "$T/priv" remote set-url origin "$T/unreachable.git"; }
+
+@test "the private forge unreachable, the gate reads the cached origin/main, not the local main, and the head lands" {
+  printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
+  cached=$(git -C "$T/priv" rev-parse origin/main)
+  git -C "$T/priv" reset -q --hard HEAD~1
+  forge_down
+  run land
+  assert_success
+  assert_output --partial "fetching private main failed ("
+  assert_output --partial "so the gate reads the cached origin/main ${cached:0:8}, committed 20"
+  assert_output --partial "the queue doc suites pass with #42 against private main ${cached:0:8}"
+}
+
+@test "the private forge unreachable, a head red against the cached main is still refused" {
+  forge_down
+  run land
+  assert_failure 2
+  assert_output --partial 'so the gate reads the cached origin/main'
+  assert_output --partial 'tests/unit/ids.bats: every id the code names is a private row'
+}
+
+@test "the private forge unreachable and no cached origin/main refuses, nothing touched" {
+  forge_down
+  git -C "$T/priv" update-ref -d refs/remotes/origin/main
+  run land
+  assert_failure 2
+  assert_output --partial "has no cached origin/main, nothing touched"
+  [ ! -e "$T/cache/agent-land" ] || [ -z "$(ls -A "$T/cache/agent-land")" ]
+}
+
+@test "a private fetch that hangs is cut at the fetch guard and falls back to the cached main" {
+  printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
+  git -C "$T/priv" config remote.origin.uploadpack 'sleep 5; git-upload-pack'
+  export AGENT_LAND_OVERLAY_FETCH_TIMEOUT=1
+  run land
+  assert_success
+  assert_output --partial 'fetching private main failed (timed out after 1s)'
 }

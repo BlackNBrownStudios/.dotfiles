@@ -33,6 +33,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
+use crate::display::{Notes, Shown};
 use crate::junit::{self, PickRun};
 
 /// The ledger's columns, in order. A reader skips lines that start with `#`.
@@ -232,14 +233,14 @@ fn rows_of(xml: &str, tier: &str, at: &Row) -> Result<(Vec<Row>, usize), String>
     let mut rows = vec![];
     for s in suites {
         for c in s.cases {
-            if !matches!(c.result.as_str(), "passed" | "failed") || c.label == "Cancelled" {
+            if !matches!(c.result.as_str(), "passed" | "failed") || c.nunit_label == "Cancelled" {
                 left += 1;
                 continue;
             }
             rows.push(Row {
                 class: s.suite.clone(),
                 fullname: if c.fullname.is_empty() {
-                    format!("{}.{}", s.suite, c.name)
+                    format!("{}.{}", s.suite, c.test)
                 } else {
                     c.fullname.clone()
                 },
@@ -247,7 +248,7 @@ fn rows_of(xml: &str, tier: &str, at: &Row) -> Result<(Vec<Row>, usize), String>
                 repeat: c.repeat,
                 time: c.time,
                 message: c
-                    .message
+                    .failure_log
                     .lines()
                     .next()
                     .unwrap_or("")
@@ -628,7 +629,7 @@ pub struct Report {
     pub refused: Vec<String>,
     pub none: usize,
     pub left: usize,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// Runs still to read when the cap or the budget stopped the pass.
     pub pending: usize,
     /// The gh wrapper held a read for the budget's reset.
@@ -708,7 +709,7 @@ pub fn ingest(
                 break;
             }
             Err(e) => {
-                rep.errors.push(format!("{tag}: {e}"));
+                rep.errors.note(format!("{tag}: {e}"));
                 continue;
             }
         };
@@ -738,7 +739,7 @@ pub fn ingest(
             Outcome::None => Ok(()),
         };
         if let Err(e) = wrote {
-            rep.errors.push(format!("{tag}: {e}"));
+            rep.errors.note(format!("{tag}: {e}"));
         }
     }
     rep.pruned = prune(root, now);

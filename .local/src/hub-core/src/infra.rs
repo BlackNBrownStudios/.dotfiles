@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::alertmanager::{self, Firing};
 use crate::ci::{self, Ci};
+use crate::display::Shown;
 use crate::home::{Chip, Level, ALWAYS, DOMAINS};
 use crate::jobpods::{self, JobPod};
 use crate::machines::{self, Machine, Pool};
@@ -26,6 +27,24 @@ const LOCAL_FRESH: &str =
 /// fleet-bench's gauges, in one query so `vitals::fetch` can ask for them alone.
 pub const BENCH_QUERY: &str =
     r#"{__name__=~"agent_bench_(waiting_hours|kpi|kpi_limit|kpi_past|kpi_subject|vital)"}"#;
+
+/// The exporter's GitHub budget: `Infra::github_gap` reads both.
+fn rate_queries() -> [(&'static str, String); 2] {
+    [
+        // Calls GitHub says the exporter's token has left this hour, its emptiest bucket. The
+        // budget is per user, shared with every gh session, so 0 is the usual reason GitHub
+        // stops answering (2026-11-03: repos at 0 from 21:25Z, every job unattributed).
+        (
+            "rate_left",
+            "min(github_runner_exporter_rate_remaining)".into(),
+        ),
+        // When the spent bucket resets (epoch seconds), present only while the exporter backs off.
+        (
+            "rate_reset",
+            "max(github_runner_exporter_rate_reset_timestamp)".into(),
+        ),
+    ]
+}
 
 pub fn instant_queries() -> Vec<(&'static str, String)> {
     let mut q = vec![
@@ -54,10 +73,6 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // The exporter's last scrape. 0 or absent means every exporter series went stale, which
         // is a missed scrape, not GitHub down.
         ("exporter_up", r#"max(up{job="github-runner-exporter"})"#.into()),
-        // Calls GitHub says the exporter's token has left this hour, its emptiest bucket. The
-        // budget is per user, shared with every gh session, so 0 is the usual reason GitHub
-        // stops answering (2026-11-03: repos at 0 from 21:25Z, every job unattributed).
-        ("rate_left", "min(github_runner_exporter_rate_remaining)".into()),
         ("gates", "cc:host_local_gate".into()),
         // Each core's busy share, keyed by host and cpu, so it stays out of `cc` (keyed by host).
         ("cores", "cc:host_core_busy_ratio".into()),
@@ -86,6 +101,7 @@ pub fn instant_queries() -> Vec<(&'static str, String)> {
         // A firing owner runaway by host, class and owner (Space's runaway cell); none is no runaway.
         ("runaway", r#"ALERTS{alertname="HostOwnerRunaway",alertstate="firing"}"#.into()),
     ];
+    q.extend(rate_queries());
     // The CI nodes' pods and resources, as the cluster books them (`jobpods::queries`).
     q.extend(crate::jobpods::queries());
     q
@@ -95,6 +111,7 @@ pub const OPTIONAL: &[&str] = &[
     "bench",
     "exporter_up",
     "rate_left",
+    "rate_reset",
     "cores",
     "job_kind",
     "pools",
@@ -118,11 +135,11 @@ pub const OPTIONAL: &[&str] = &[
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Kpi {
     pub name: &'static str,
-    pub value: String,
+    pub value: Shown,
     /// The line under the value.
-    pub detail: String,
+    pub detail: Shown,
     /// The detail with the rollup that gave the hue, the tile's second line on the web.
-    pub sub: String,
+    pub sub: Shown,
     /// The rollup's verdict on its domain; none for a count that gives no verdict (no tone: blue).
     #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Option<Level>,
@@ -132,6 +149,27 @@ pub struct Kpi {
 }
 
 impl Kpi {
+    /// A tile: its sub is the detail with the rollup that gave the hue, each when it says something.
+    fn tile(
+        name: &'static str,
+        value: String,
+        detail: String,
+        rollup: String,
+        level: Option<Level>,
+    ) -> Self {
+        let sub = [detail.as_str(), rollup.as_str()]
+            .into_iter()
+            .filter(|x| !x.is_empty());
+        Kpi {
+            name,
+            value: Shown::note(&value),
+            sub: Shown::sub(&sub.collect::<Vec<_>>().join("; ")),
+            detail: Shown::note(&detail),
+            level,
+            href: None,
+        }
+    }
+
     fn linked(mut self, href: &'static str) -> Self {
         self.href = Some(href);
         self
@@ -142,7 +180,7 @@ impl Kpi {
 pub struct Infra {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub error: Option<Shown>,
     /// When Prometheus was asked, unix seconds.
     pub at: u64,
     /// Grafana's base URL, for the boards' links: `CC_GRAFANA_URL` is a dashboard link (the
@@ -228,7 +266,7 @@ fn prometheus() -> Infra {
     let base = match prom::base() {
         Ok(b) => b,
         Err(e) => {
-            out.error = Some(e);
+            out.error = Some(Shown::note(&e));
             return out;
         }
     };
@@ -277,7 +315,14 @@ pub fn judge(out: &mut Infra, mut errors: Vec<String>) {
         errors.push("no cc:* series (recording rules not loaded?)".into());
     }
     out.ok = errors.is_empty();
-    out.error = (!errors.is_empty()).then(|| errors.join("; "));
+    out.error = (!errors.is_empty()).then(|| Shown::note(&errors.join("; ")));
+}
+
+/// A GitHub read the CI rows rest on that failed (`Infra::github_gap`).
+enum Gap {
+    Scrape,
+    Rate,
+    Api,
 }
 
 impl Infra {
@@ -301,7 +346,7 @@ impl Infra {
         self.space = workload::build(self, &self.machines);
         for m in &mut self.machines {
             m.split = self.space.host(&m.host).map_or_else(Vec::new, |h| {
-                h.classes.iter().map(workload::Use::line).collect()
+                crate::display::Shown::notes(h.classes.iter().map(|u| u.line()))
             });
         }
         self.ci.glance = ci::glance(self);
@@ -325,6 +370,11 @@ impl Infra {
     /// (`cc:component_status{component="watches"}`). No series is no data, never a guess.
     /// Sessions is a count with no verdict: working of total from `sessions`, the one count of
     /// state.json both surfaces read; `?/?` when the document cannot be read.
+    /// The error as a person reads it, when Prometheus did not answer.
+    pub fn error_text(&self) -> Option<&str> {
+        self.error.as_ref().map(Shown::full)
+    }
+
     pub fn kpis(&self) -> Vec<Kpi> {
         let v = self.cc_values();
         let one = |n: &str| v.get(n).copied();
@@ -333,18 +383,7 @@ impl Infra {
         let (sessions_value, sessions_detail) =
             crate::session_table::tile_text(self.sessions.as_ref());
         let domain = |d: &str| Level::of(one(&format!("cc:domain_status/{d}")));
-        let tile = |name: &'static str, value: String, detail: String, rollup: String, level| Kpi {
-            name,
-            value,
-            sub: [detail.as_str(), rollup.as_str()]
-                .into_iter()
-                .filter(|x| !x.is_empty())
-                .collect::<Vec<_>>()
-                .join("; "),
-            detail,
-            level,
-            href: None,
-        };
+        let tile = Kpi::tile;
         let roll = |d: &str| {
             let l = domain(d);
             (Some(l), format!("{d} rollup {}", word(l)))
@@ -455,7 +494,7 @@ impl Infra {
 
     /// The job pod by this name, if a runner is one.
     pub fn pod(&self, name: &str) -> Option<&JobPod> {
-        self.pods.iter().find(|p| p.name == name)
+        self.pods.iter().find(|p| p.pod == name)
     }
 
     /// One query's series, or none.
@@ -531,19 +570,53 @@ impl Infra {
         (named.len() + unnamed) as u32
     }
 
-    /// Why the runner rows may be short, worst first: a missed exporter scrape, GitHub's rate
-    /// limit spent, or GitHub not answering the exporter. Every CI surface says this one line.
-    pub fn feed(&self) -> Option<&'static str> {
+    /// Why GitHub's runner reads are short, worst first: a missed exporter scrape, GitHub's rate
+    /// limit spent, or GitHub not answering the exporter.
+    fn github_gap(&self) -> Option<Gap> {
         let one = |q: &str| self.get(q).first().and_then(|s| s.value);
         if one("exporter_up") != Some(1.0) {
-            Some("runner exporter missed its last scrape: runner rows may be missing")
+            Some(Gap::Scrape)
         } else if one("rate_left") == Some(0.0) {
-            Some("GitHub rate limit spent: runner jobs and history unread until it resets")
+            Some(Gap::Rate)
         } else if one("api") != Some(1.0) {
-            Some("GitHub not answering the exporter: runner rows may be missing")
+            Some(Gap::Api)
         } else {
             None
         }
+    }
+
+    /// ` until 16:35` in the reader's local time, from the exporter's reset stamp; empty with
+    /// none or one already past. Only `unread` says it: the bar runs on the human's machine, and
+    /// a feed line that changed with the stamp would read as a new alert.
+    fn until(&self) -> String {
+        let t = self.get("rate_reset").first().and_then(|s| s.value);
+        t.filter(|t| *t > chrono::Utc::now().timestamp() as f64)
+            .and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
+            .map(|d| format!(" until {}", d.with_timezone(&chrono::Local).format("%H:%M")))
+            .unwrap_or_default()
+    }
+
+    /// Why the runner rows may be short (`github_gap`). Every CI surface says this one line.
+    pub fn feed(&self) -> Option<String> {
+        Some(match self.github_gap()? {
+            Gap::Scrape => {
+                "runner exporter missed its last scrape: runner rows may be missing".into()
+            }
+            Gap::Rate => {
+                "GitHub rate limit spent: runner jobs and history unread until it resets".into()
+            }
+            Gap::Api => "GitHub not answering the exporter: runner rows may be missing".into(),
+        })
+    }
+
+    /// `github_gap` in the few words a one-line surface (the waybar) prints in place of its job
+    /// counts, which rest on GitHub's reads: never a 0 for a read that failed (2026-12-09).
+    pub fn unread(&self) -> Option<String> {
+        Some(match self.github_gap()? {
+            Gap::Scrape => "feed stale".into(),
+            Gap::Rate => format!("GitHub rate-limited{}", self.until()),
+            Gap::Api => "GitHub down".into(),
+        })
     }
 
     /// Why the CI job pods are unread, when `job_pods` or `job_requests` failed: every machine
@@ -560,7 +633,7 @@ impl Infra {
     /// The CI surfaces' one feed line: a failed pod read first, since it makes every machine row
     /// wrong, then `feed`, both when both hold.
     pub fn ci_feed(&self) -> Option<String> {
-        let why: Vec<String> = [self.pods_unread(), self.feed().map(String::from)]
+        let why: Vec<String> = [self.pods_unread(), self.feed()]
             .into_iter()
             .flatten()
             .collect();
@@ -600,7 +673,7 @@ impl Infra {
     pub fn health(&self) -> Vec<Chip> {
         let v = self.cc_values();
         let chip = |d: &str, s: Option<f64>| Chip {
-            name: d.into(),
+            domain: d.into(),
             level: Level::of(s),
         };
         let known = DOMAINS.iter().filter_map(|d| {
@@ -686,7 +759,7 @@ mod tests {
         assert_eq!(by("WATCHES").level, Some(Level::Red));
         assert_eq!(by("WATCHES").href, Some("#alerts/watches"));
         assert_eq!(by("NODES").href, None);
-        assert!(by("WATCHES").sub.ends_with("watches rollup RED"));
+        assert!(by("WATCHES").sub.full().ends_with("watches rollup RED"));
         // Sessions give a count and no verdict, from state.json, and name a host it could not read.
         assert_eq!(by("SESSIONS").value, "3/5");
         assert_eq!(by("SESSIONS").level, None);
@@ -715,7 +788,7 @@ mod tests {
             ],
         );
         let h = i.health();
-        let names: Vec<_> = h.iter().map(|c| c.name.as_str()).collect();
+        let names: Vec<_> = h.iter().map(|c| c.domain.as_str()).collect();
         // printer is no DOMAINS entry: it follows the strip rather than going missing.
         assert_eq!(names, ["k3s", "ci", "projects", "prod", "printer"]);
         assert_eq!(h[4].level, Level::Ok);
@@ -768,15 +841,29 @@ mod tests {
         let mut i = Infra::default();
         let one = |n: &str, v: f64| vec![cc(n, ("job", "x"), v)];
         assert_eq!(
-            i.feed(),
+            i.feed().as_deref(),
             Some("runner exporter missed its last scrape: runner rows may be missing")
         );
+        assert_eq!(i.unread().as_deref(), Some("feed stale"));
         i.instant.insert("exporter_up", one("up", 1.0));
         i.instant.insert("rate_left", one("rate", 0.0));
-        assert!(i.feed().unwrap().starts_with("GitHub rate limit spent"));
+        assert!(i.feed().unwrap().starts_with("GitHub rate limit spent: "));
+        assert_eq!(i.unread().as_deref(), Some("GitHub rate-limited"));
+        // A reset already past says no time; one ahead says when.
+        i.instant
+            .insert("rate_reset", one("reset", 1_765_240_539.0));
+        assert_eq!(i.unread().as_deref(), Some("GitHub rate-limited"));
+        let soon = chrono::Utc::now().timestamp() as f64 + 600.0;
+        i.instant.insert("rate_reset", one("reset", soon));
+        assert!(i
+            .unread()
+            .unwrap()
+            .starts_with("GitHub rate-limited until "));
+        assert!(i.feed().unwrap().starts_with("GitHub rate limit spent: "));
         i.instant.insert("rate_left", one("rate", 40.0));
         i.instant.insert("api", one("api", 1.0));
         assert_eq!(i.feed(), None);
+        assert_eq!(i.unread(), None);
     }
 
     #[test]
@@ -799,6 +886,7 @@ mod tests {
                 "bench",
                 "exporter_up",
                 "rate_left",
+                "rate_reset",
                 "cores",
                 "job_kind",
                 "pools",
@@ -825,9 +913,9 @@ mod tests {
     fn a_kpi_sends_a_tone_only_with_a_verdict() {
         let kpi = |level| Kpi {
             name: "CI",
-            value: "5".into(),
-            detail: String::new(),
-            sub: String::new(),
+            value: Shown::note("5"),
+            detail: Shown::default(),
+            sub: Shown::default(),
             level,
             href: None,
         };

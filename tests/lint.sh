@@ -22,13 +22,16 @@
 #   info     141
 #   style    9
 # Re-measure before each notch down:
-#   docker run --rm -v "$PWD:/work" -w /work <img> shellcheck -x $(tests/lint-files.sh)
+#   docker run --rm -v "$PWD:/work" -w /work <img> sh -c 'tests/lint-files.sh | xargs -n 25 shellcheck -x'
 #
 # This flag CANNOT live in .shellcheckrc: `severity=` is not a supported directive there and
 # is silently ignored. See the comment at the top of .shellcheckrc.
 SEVERITY="${SHELLCHECK_SEVERITY:-error}"
 # The binary; a test points LINT_SHELLCHECK_BIN at a missing path. LINT_REQUIRE_SHELLCHECK=1 makes a missing one a failure.
 SHELLCHECK="${LINT_SHELLCHECK_BIN:-shellcheck}"
+# Files per shellcheck process. One process over all of them held every parse in memory and reached 3.9 GB
+# on a job pod (ar-6186, run 45703442737); batches run one after another, so the peak is one batch's.
+SHELLCHECK_BATCH=25
 
 # No `-e`: this script reports on several tools and accumulates rc, so an individual failure
 # must not abort it. That makes the explicit `|| exit` on cd load-bearing (SC2164).
@@ -163,7 +166,8 @@ fi
 # instead of reporting a clean tree it never read.
 planted=$'@test "planted" {\n  sleep 1\n}'
 # The scan's own status is read before its output: a matcher that failed to run prints nothing,
-# and nothing must not read as a clean tree.
+# and nothing must not read as a clean tree. tests/vendor is pinned bats-core and its libraries,
+# third-party code this repo does not edit.
 sleep_hits=$(find tests -name '*.bats' -not -path 'tests/vendor/*' -print0 \
   | xargs -0 awk -f tests/lint-bare-sleep.awk)
 sleep_rc=$?
@@ -185,7 +189,8 @@ ran+=("house-rules")
 
 # RULE 5: a hard-coded policy default (a shell ${NAME:-<number>} or ${NAME:=<number>}, a Rust int or float const) under
 # .local/{bin,lib,src} is a settings row of its tool, carries a `mechanism: <reason>` comment, or is in
-# tests/policy-defaults.baseline, which only shrinks; tests/lint-policy-defaults.py holds the rule. The
+# tests/policy-defaults.baseline, which only shrinks; on the start path a time limit is measured (measured:
+# p99, tests/start-path-limits.baseline the ones before that rule); tests/lint-policy-defaults.py holds the rule. The
 # base the baseline may not grow against: LINT_BASE, else a pull request's merge commit's first parent
 # (CI), else the merge base with origin/main. The planted default is the negative control.
 if command -v python3 >/dev/null 2>&1; then
@@ -195,9 +200,13 @@ if command -v python3 >/dev/null 2>&1; then
   pd_plant=$(mktemp -d)
   printf 'cap="${NEW_CAP:-10}"\n' >"$pd_plant/planted"
   printf 'cap="${NEW_CAP:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
+  # The start-path plant is #5454's line: a guessed deadline under a mechanism: marker.
+  mkdir -p "$pd_plant/.local/src/fleet-dispatch"
+  printf 'SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived\n' >"$pd_plant/.local/src/fleet-dispatch/start"
   if tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/planted" >/dev/null 2>&1 \
-    || ! tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/marked" >/dev/null 2>&1; then
-    echo "house-rules: FAILED - the policy-default lint missed its planted default or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
+    || ! tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/marked" >/dev/null 2>&1 \
+    || tests/lint-policy-defaults.py --baseline /dev/null --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
+    echo "house-rules: FAILED - the policy-default lint missed a planted default or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
     rc=1
   elif ! tests/lint-policy-defaults.py ${pd_base:+--base "$pd_base"}; then
     rc=1
@@ -252,10 +261,54 @@ fi
 rm -rf "$rn_plant"
 ran+=("retired-names")
 
+# RULE 8: no tracked script sets a RETURN trap. A traced test run (tests/run-bats.sh FN_TRACE) turns on
+# functrace in every bash process and owns the RETURN trap (tests/helpers/fn-trace/hook.bash): one a
+# script set would replace it, and under functrace fire on every nested return, deleting a scratch dir
+# mid-read. Clean up in the caller instead: `local rc=0; body || rc=$?; rm -rf "$tmp"; return "$rc"`.
+# The planted line is the negative control.
+rt_re='^[^#]*(^|[;&|({[:space:]])trap[[:space:]][^#]*[[:space:]]RETURN([[:space:];)]|$)'
+if ! grep -qE "$rt_re" <<<"  trap 'rm -rf \"\$tmp\"' RETURN"; then
+  echo "house-rules: FAILED - the RETURN-trap match missed its planted trap (tests/lint.sh rule 8 is broken)" >&2
+  rc=1
+elif rt_hits=$(git grep -nE "$rt_re" -- . ':!tests/vendor' ':!*.md' ':!tests/helpers/fn-trace'); then
+  echo "house-rules: FAILED - a script sets a RETURN trap (a traced test run owns that trap):" >&2
+  printf '%s\n' "$rt_hits" | sed 's/^/  /' >&2
+  echo "  Clean up in the caller: local rc=0; body || rc=\$?; rm -rf \"\$tmp\"; return \"\$rc\". See tests/lint.sh." >&2
+  rc=1
+else
+  echo "house-rules: no RETURN trap outside the trace hook"
+fi
+ran+=("return-traps")
+
+# RULE 9: a test sources an entry script (.local/bin/<x>, or a tool's own .local/src/<tool>/<tool>) through
+# source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
+# time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
+# untraced, ar-9947). The planted lines are the controls: two bare sources it must catch, one library it must pass.
+su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/(bin/|src/([^/"]+)/\4("|$|[[:space:]]))'
+if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/fleet-dispatch"'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted line (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && x)'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; then
+  echo "house-rules: FAILED - the bare-source match took a library for an entry script (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif su_hits=$(git grep -nE "$su_re" -- tests ':!tests/vendor' ':!tests/lint.sh'); then
+  echo "house-rules: FAILED - a test sources an entry script bare, so bats traces every command it runs:" >&2
+  printf '%s\n' "$su_hits" | sed 's/^/  /' >&2
+  echo "  Use source_untraced \"\$REPO_ROOT/.local/bin/<script>\" (or .local/src/<tool>/<tool>) (tests/helpers/sandbox.bash)." >&2
+  rc=1
+else
+  echo "house-rules: every test sources an entry script through source_untraced"
+fi
+ran+=("untraced-source")
+
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then
-  if "$SHELLCHECK" --severity="$SEVERITY" -x "${FILES[@]}"; then
+  # xargs exits nonzero (123) when any batch did, and no -P: batches never overlap. It stops early only on exit 255 or a signal, which shellcheck does not use; the run is still FAILED then.
+  if printf '%s\0' "${FILES[@]}" | xargs -0 -n "$SHELLCHECK_BATCH" "$SHELLCHECK" --severity="$SEVERITY" -x; then
     echo "shellcheck: clean at severity=$SEVERITY (${#FILES[@]} files)"
     ran+=("shellcheck")
   else

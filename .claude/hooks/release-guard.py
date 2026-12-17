@@ -64,7 +64,6 @@ TAG_LIST = {"-l", "--list", "-d", "--delete", "-v", "--verify", "--contains", "-
 TAG_LIST_EQ = ("--list=", "--contains=", "--no-contains=", "--merged=", "--no-merged=", "--points-at=")
 TAG_OPT_ARG = {"-m", "--message", "-F", "--file", "-u", "--local-user", "--cleanup", "--trailer"}
 PUSH_ALL_TAGS = {"--tags", "--follow-tags", "--mirror"}
-PUSH_OPT_ARG = {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
 WF_FIELD = {"-f", "--raw-field", "-F", "--field"}
 WF_OPT_ARG = {"-R", "--repo", "-r", "--ref", "--json"} | WF_FIELD
 
@@ -125,24 +124,17 @@ def pushes_tag(d, side):
 
 
 def check_push(d, argv, i):
-    args, pos, j = argv[i + 1 :], [], 0
-    while j < len(args):
-        a = args[j]
-        if a in PUSH_ALL_TAGS:
-            return deny("git push %s" % a, "push every local tag, release tags included")
-        if a in PUSH_OPT_ARG:
-            j += 2
-            continue
-        if not a.startswith("-"):
-            pos.append(a)
-        j += 1
-    for spec in pos[1:]:
+    _, specs, flags = FORGE.push_argv(argv[i + 1 :])
+    every = next((a for a in flags if a in PUSH_ALL_TAGS), None)
+    if every:
+        return deny("git push %s" % every, "push every local tag, release tags included")
+    for spec in specs:
         # a glob refspec (`refs/tags/*`, `v*`) pushes every tag it matches: only a branch glob passes
         if any("*" in side and not side.startswith("refs/heads/") for side in spec.lstrip("+").split(":")):
             return deny("git push %s" % spec, "push every tag the pattern matches, release tags included")
-    for k, spec in enumerate(pos[1:], 1):
-        if spec == "tag" and k + 1 < len(pos):
-            spec = pos[k + 1]
+    for k, spec in enumerate(specs):
+        if spec == "tag" and k + 1 < len(specs):
+            spec = specs[k + 1]
         if any(pushes_tag(d, side) for side in spec.lstrip("+").split(":") if side):
             return deny("git push %s" % spec, "push or delete a release tag")
     return None
@@ -368,15 +360,9 @@ def check(head, argv, env, cwd):
 
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    global FORGE
-    if data.get("tool_name", "Bash") != "Bash":
-        return None
-    cmd = (data.get("tool_input") or {}).get("command") or ""
-    if not any(w in cmd for w in ("tag", "push", "workflow", "release", "publish", "ship.sh", "api",
-                                  "rulesets", "environments", "keys", "deploy-key", "secret", "variable", OVERRIDE_ENV)):
-        return None
-    FORGE = FORGE or hooklib.load("forge-guard")
-    return FORGE.reason(cmd, data.get("cwd") or os.getcwd(), check)
+    cmd = hooklib.bash_command(data, ("tag", "push", "workflow", "release", "publish", "ship.sh", "api", "rulesets",
+                                      "environments", "keys", "deploy-key", "secret", "variable", OVERRIDE_ENV))
+    return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
 
 
 if __name__ == "__main__":

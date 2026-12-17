@@ -1,13 +1,48 @@
 //! What agent-web reads at start, so the first visitor after a restart is answered from memory.
 
 use super::*;
+use crate::cache::Keep;
 
-/// The caches a restart loads from disk (`cache/kept.rs`): the ones whose value writes back the
-/// same. Home, the queue list, alerts, builds and schedules skip fields when read back and
-/// projects holds `&'static str`, so each needs a snapshot shape first (an outbox row).
+/// The caches a restart loads from disk (`cache/kept.rs`), so the first visitor after a
+/// landing is answered from memory: each read a tab waits on cold, whose value writes and reads
+/// back the same. One left out holds what does not (a live process list, bytes, a verdict) or
+/// reads cold in well under a second.
+pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
+    let [list, stats, ever] = s.queue.keep();
+    vec![
+        &s.home,
+        list,
+        stats,
+        ever,
+        s.alerts.keep(),
+        s.schedules.keep(),
+        s.session_table.keep(),
+        &projects::GATHERED,
+        &departments::READ,
+        &board::KEPT,
+        &board::STATS,
+        &queue::CANDIDATES,
+        s.inbox.keep(),
+        &costs::LAST,
+        &settings::LAST,
+        &settings::PROJECTS,
+        &settings::APPS,
+        &epics::LAST,
+        &stages::READ,
+        s.jobs.keep(),
+        &builds::READ,
+        s.stack.keep(),
+        s.fleet.keep(),
+        s.briefing.keep(),
+    ]
+}
+
+/// Load every `kept` cache from `kept::dir()`, and write each there as its reads land.
 pub fn keep_across_restarts(s: &AppState) {
-    s.queue.keep_across_restarts();
-    s.session_table.keep_across_restarts();
+    let dir = cache::kept_dir();
+    for c in kept(s) {
+        c.keep_in(&dir);
+    }
 }
 
 /// How long start waits for the sidebar's first read before it binds anyway, so a hung `tmux` or
@@ -43,21 +78,24 @@ async fn bounded<T>(name: &str, max: Duration, read: impl std::future::Future<Ou
 const STEP_MAX: Duration = Duration::from_secs(60);
 
 /// One warm read as its own task, waited on at most `STEP_MAX`; `read` uses its own clone of `s`.
+/// It runs `cache::kept_only`, so a kept read is answered as it is and left for a page to refresh.
 macro_rules! step {
     ($s:ident, $name:literal, $read:expr) => {{
         #[allow(unused_variables)]
         let $s = $s.clone();
-        let read = tokio::spawn(async move {
+        let read = tokio::spawn(crate::cache::kept_only(async move {
             let _ = $read.await;
-        });
+        }));
         bounded($name, STEP_MAX, read).await;
     }};
 }
 
 /// Read once at start what the first page draws (Home, its cards and briefing; the sidebar is
 /// `sidebar`, before the bind) and every kept read a tab blocks on when cold, so the first
-/// visitor after a restart is answered from memory. Which caches it fills, and why each other
-/// one may wait for its first open, is the test `every_cache_is_warmed_or_says_why_it_reads_on_open`.
+/// visitor after a restart is answered from memory. A read loaded from the stop (`kept`) is not
+/// read again here, however old: the page that shows it refreshes it, as it would with no
+/// restart. Which caches it fills, and why each other one may wait for its first open, is the
+/// test `every_cache_is_warmed_or_says_why_it_reads_on_open`.
 ///
 /// One read at a time, Home's first: several of these run `fleet-bench`, whose readers each take
 /// hundreds of MB to 1.7 GB, so started together they summed past 5 GB in agent-web's cgroup and
@@ -76,7 +114,8 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "briefing", s.briefing.get(home_inputs(s.clone())));
     step!(s, "judge-eval", s.fleet.judge_eval());
     step!(s, "shepherd-stats", s.shepherd.stats());
-    step!(s, "worklog", s.work.gathered());
+    step!(s, "queue-ever", s.queue.ever());
+    step!(s, "outbox-steps", s.steps.steps());
     step!(
         s,
         "intake",
@@ -87,6 +126,7 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "epics", epics::chains());
     step!(s, "ranked", outcomes::kept());
     step!(s, "settings", settings::read());
+    step!(s, "settings-projects", settings::projects_read());
     step!(s, "settings-live", settings::live_read());
     step!(s, "builds", async {
         builds::current(s.queue.items().await).await
@@ -96,11 +136,59 @@ pub(crate) async fn rest(s: Shared) {
     });
     step!(s, "providers", infra::providers());
     step!(s, "stack", s.stack.read());
+    step!(s, "board", board::joined(s.queue.reads().await));
+    // After the slow reads it would hold up: a cold Coverage probes each URL up to 5 s.
+    step!(s, "departments", departments::current());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every read whose cold open waited seconds is kept across a restart: P6 of the load-times
+    /// plan found Costs at 18 s, Worklog at 16 s and Settings at 7 s after each landing, and
+    /// ar-8373 Coverage at 5.4 s.
+    #[test]
+    fn the_slow_reads_are_kept_across_a_restart() {
+        let dir = std::env::temp_dir().join(format!("agent-web-kept-list-{}", std::process::id()));
+        let s = crate::tests::state(
+            crate::auth::Sessions::at(dir.join("sessions")),
+            std::sync::Arc::new(crate::sites::Sites::none()),
+            crate::phone::Config::new(None, ""),
+        );
+        let mut names: Vec<&str> = kept(&s).iter().map(|c| c.name()).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "alerts",
+                "board",
+                "board-stats",
+                "briefing",
+                "builds",
+                "costs",
+                "departments",
+                "epics",
+                "home",
+                "inbox",
+                "jobs",
+                "judge-eval",
+                "projects",
+                "queue",
+                "queue-candidates",
+                "queue-ever",
+                "queue-stats",
+                "schedules",
+                "session-table",
+                "settings",
+                "settings-apps",
+                "settings-projects",
+                "stack",
+                "stages",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn the_warm_gives_up_at_its_bound_and_not_before() {

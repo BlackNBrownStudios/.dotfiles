@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # plan-standard.sh - holds plans to four rules of ~/.local/src/docs/planning.md (Epic and its one board, Phases,
-# Chain, Owners), read at the two moments a plan forms:
+# Chain, Owners), read at the two moments a plan forms, and its phase markers at every later edit:
 #   UserPromptSubmit in plan mode: inject those rules.
 #   PreToolUse on ExitPlanMode: deny, naming each gap, before the human sees the plan.
+#   PreToolUse on Edit, Write or MultiEdit of a plan file: deny an edit that breaks its Phases checklist.
 # The doc's Sections table is the written standard and is not checked here (the human released
 # that gate, 2026-11-22). A rule that must be recalled at a trigger does not hold, which is why
 # these four are a check. Fails open: a missing doc or an empty plan passes. "plan-standard:"
@@ -11,11 +12,71 @@
 DOC="$HOME/.local/src/docs/planning.md"
 
 INPUT=$(cat)
+# An edit tool reaches the marker check only on a plan file; any other edit leaves here, before any setup.
+edit_path=''
+case $(jq -r '.tool_name // empty' <<<"$INPUT" 2>/dev/null) in
+  Edit | Write | MultiEdit)
+    edit_path=$(jq -r '.tool_input.file_path // empty' <<<"$INPUT" 2>/dev/null)
+    case "$edit_path" in */.agent/plans/*.md | */.claude*/plans/*.md) ;; *) exit 0 ;; esac ;;
+esac
 # hook.plan-standard.MODE: off does nothing, report logs the gaps it would have denied on and allows
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/settings.sh" 2>/dev/null || hook_mode() { echo deny; }
 MODE=$(hook_mode plan-standard)
 [ "$MODE" != off ] || exit 0
+# deny <reason>: the PreToolUse deny, or in report mode the logged line and an allow.
+deny() {
+  [ "$MODE" != report ] || { hook_report plan-standard "$1"; exit 0; }
+  # gate: hook-plan-standard
+  jq -nc --arg r "$1" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
+  exit 0
+}
+
+# The phase markers: `agent-queue add --plan --check` is the one parser that files phases, so a marker it
+# would refuse (an `(after N)` with no `needs`, a shared-file reason, one on a deferred phase, one that does
+# not parse) is denied here too. marker_error <plan file> prints only its Phases-checklist error (a marker, or
+# two phases with one number): any other failure of the tool leaves the plan to pass.
+aq="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/bin/agent-queue"
+marker_error() {
+  [ -x "$aq" ] || return 0
+  "$aq" add --plan "$1" --check 2>&1 >/dev/null | grep -m1 -oE 'could not read its Phases checklist: .*' |
+    sed 's/^could not read its Phases checklist: //'
+}
+
+# An approved plan is edited after ExitPlanMode (a phase deferred [-], a marker changed), and nothing parsed
+# it again until dispatch filed its next phase: ar-9742's P1 was deferred while P7 still waited on it
+# (after 1), and the chain failed at dispatch (ar-9988). So an edit is checked on the file as it would leave
+# it. Only one that turns a passing checklist into a failing one is denied: a plan already failing can be
+# fixed an edit at a time, and a new file is ExitPlanMode's to check. Fails open: no file, an edit that does
+# not apply (the tool refuses it anyway) or a jq error allows.
+if [ -n "$edit_path" ]; then
+  [ "$(jq -r '.hook_event_name // "PreToolUse"' <<<"$INPUT" 2>/dev/null)" = PreToolUse ] || exit 0
+  [ -f "$edit_path" ] && [ -r "$edit_path" ] || exit 0
+  # The text after the edit: Write's content, or Edit's and MultiEdit's replacements applied in order,
+  # matched as literal strings (split/join) as the tools match them.
+  after=$(jq -r --rawfile cur "$edit_path" '
+    def rep($s; $o; $n; $all):
+      if ($o // "") == "" then error("no old_string")
+      elif $all then $s | split($o) | join($n)
+      else ($s | split($o)) as $p
+        | if ($p | length) < 2 then error("no match") else $p[0] + $n + ($p[1:] | join($o)) end
+      end;
+    .tool_input as $i
+    | if .tool_name == "Write" then $i.content // error("no content")
+      elif .tool_name == "Edit" then rep($cur; $i.old_string; $i.new_string // ""; $i.replace_all // false)
+      else reduce ($i.edits // [])[] as $e ($cur; rep(.; $e.old_string; $e.new_string // ""; $e.replace_all // false))
+      end' <<<"$INPUT" 2>/dev/null) || exit 0
+  awk '/^```/ {f = !f} !f && /^## Phases[ \t]*$/ {found = 1} END {exit !found}' <<<"$after" || exit 0
+  tmpd=$(mktemp -d) || exit 0
+  trap 'rm -rf "$tmpd"' EXIT
+  printf '%s\n' "$after" > "$tmpd/after.md"
+  broke=$(marker_error "$tmpd/after.md")
+  [ -n "$broke" ] || exit 0
+  [ -z "$(marker_error "$edit_path")" ] || exit 0
+  deny "plan-standard: this edit leaves the Phases checklist of $edit_path one agent-queue add --plan refuses, so its chain would stop at dispatch: $broke. Edit it so the checklist still parses; agent-queue add --plan <file> --check is the test."
+fi
+
 event=$(jq -r '.hook_event_name // empty' <<<"$INPUT" 2>/dev/null)
 case "$event" in
   UserPromptSubmit) [ "$(jq -r '.permission_mode // empty' <<<"$INPUT")" = plan ] || exit 0 ;;
@@ -46,6 +107,19 @@ if [ "$event" = UserPromptSubmit ]; then
   rules=$(sed -E 's/ Why: .*//' <<<"$rules")
   verb="ExitPlanMode is denied unless the plan meets these rules:"
   [ "$MODE" != report ] || verb="A plan that does not meet these rules is logged (report mode, nothing is denied):"
+  # The Overlap: shortlist the ExitPlanMode check holds an `epic: new` plan to, as far as the prompt
+  # can tell: shown here the session reads it before it writes the plan, not first in the denial
+  # (ar-8073). Fails open: no notes or an empty shortlist adds nothing.
+  NEAR_TIMEOUT=5 # seconds: a stuck notes must not hold the prompt
+  if epic_checked && command -v notes >/dev/null 2>&1; then
+    board=$(project_board "$project")
+    q=$(jq -r '.prompt // empty' <<<"$INPUT" | tr -s '[:space:]' ' ' | cut -c1-300)
+    near=''
+    [ -z "${q// /}" ] || near=$(timeout "$NEAR_TIMEOUT" notes ptask "$board" similar --epic --json -- "$q" 2>/dev/null |
+      jq -r '[.[]? | select(.id | type == "string" and . != "")] | .[:8][]
+        | "- \(.id) (\(.lane // .kind), \(.percent // 0)%)" + ((.text // "") | tostring | gsub("\\s+"; " ") | if . == "" then "" else ": " + .[:100] end)' 2>/dev/null)
+    [ -z "$near" ] || rules+=$'\n'"The $board rows, epics and plans closest to this prompt (the top 8; the check names every id of the shortlist for your epic title, on the board your plan's rows name, so for an epic: new run notes ptask <board> similar --epic -- \"<your epic title>\" first):"$'\n'"$near"
+  fi
   jq -nc --arg c "Plan standard for $label. $verb
 $rules
 Full text and where to look: $DOC" \
@@ -119,18 +193,12 @@ if . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/row-tags.
   done <<<"$open_phases"
 fi
 
-# The phase markers: `agent-queue add --plan --check` is the one parser that files phases, so a marker it
-# would refuse (an `(after N)` with no `needs`, a shared-file reason, one that does not parse) is denied here
-# too. Only its Phases-checklist error counts (a marker, or two phases with one number): any other failure of
-# the tool leaves the plan to pass.
-aq="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/bin/agent-queue"
-if [ -n "$phased" ] && [ -x "$aq" ] && tmpd=$(mktemp -d); then
+# The phase markers, by the one parser that files phases (marker_error, above).
+if [ -n "$phased" ] && tmpd=$(mktemp -d); then
   trap 'rm -rf "$tmpd"' EXIT
   printf '%s\n' "$plan" > "$tmpd/plan.md"
-  aq_err=$("$aq" add --plan "$tmpd/plan.md" --check 2>&1 >/dev/null) || {
-    marker=$(grep -m1 -oE 'could not read its Phases checklist: .*' <<<"$aq_err" | sed 's/^could not read its Phases checklist: //')
-    [ -z "$marker" ] || gaps+=("Phases checklist: $marker")
-  }
+  marker=$(marker_error "$tmpd/plan.md")
+  [ -z "$marker" ] || gaps+=("Phases checklist: $marker")
 fi
 
 # The doc's Owners: rule. A plan whose ## Changes names code under .local/bin, .local/lib or .local/src
@@ -217,8 +285,4 @@ fi
 reason="plan-standard: ${#gaps[@]} gap(s) for $label. Fix the plan file and call ExitPlanMode again."
 for g in "${gaps[@]}"; do reason+=$'\n'"- $g"; done
 reason+=$'\n'"Standard: $DOC"
-[ "$MODE" != report ] || { hook_report plan-standard "$reason"; exit 0; }
-# gate: hook-plan-standard
-jq -nc --arg r "$reason" \
-  '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
-exit 0
+deny "$reason"

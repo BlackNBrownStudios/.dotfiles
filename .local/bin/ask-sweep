@@ -118,6 +118,7 @@ human_messages() {
   for f in "$@"; do
     from="$(awk -F'\t' -v f="$f" '$1 == f { t = $2 } END { print t }' "$since" 2>/dev/null)"
     [[ "${from:-}" > "$floor" ]] || from="$floor"
+    # bounded: a numeric setting
     jq -Rr --arg from "$from" --arg f "$f" --argjson hp "$HP" '
       fromjson? | objects
       | select(.type == "user" and (.isSidechain | not) and (.isMeta | not)

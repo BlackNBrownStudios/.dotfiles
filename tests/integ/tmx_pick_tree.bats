@@ -27,7 +27,8 @@ setup() {
     $'hub\tdotfiles\t1\t       1* main' \
     $'lab\t\t\tlab  1 session' \
     $'lab\tdotfiles-agent-3\t\t  dotfiles-agent-3  WORKING' \
-    $'work\t\t\twork  not running' > "$TMX_PICK_DIR/rows"
+    $'work\t\t\twork  not running' \
+    $'ssh:razer\t\t\trazer  (fleet ssh)' > "$TMX_PICK_DIR/rows"
 }
 
 shown() { "$TMX" tree-rows "$@" | cut -f4; }
@@ -38,7 +39,8 @@ shown() { "$TMX" tree-rows "$@" | cut -f4; }
   assert_line --index 0 '+ hub  2 sessions'
   assert_line --index 1 '+ lab  1 session'
   assert_line --index 2 '  work  not running'
-  assert_line --index 3 '+ STRANDED  1  no agent, no manifest'
+  assert_line --index 3 '  razer  (fleet ssh)'
+  assert_line --index 4 '+ STRANDED  1  no agent, no manifest'
   refute_output --partial 'daily'
   refute_output --partial 'loose'
 }
@@ -110,4 +112,9 @@ shown() { "$TMX" tree-rows "$@" | cut -f4; }
   "$TMX" tree-fold hub >/dev/null
   run bash -c "'$TMX' tree-rows | awk -F'\t' '\$4 ~ /1\\* main/ {print \$1\"/\"\$2\"/\"\$3}'"
   assert_output 'hub/dotfiles/1'
+}
+
+@test "a fleet ssh row is not foldable and keeps its ssh:<host> target" {
+  run bash -c "'$TMX' tree-rows | awk -F'\t' '\$1==\"ssh:razer\" {print \$1\"|\"\$4\"|\"\$5}'"
+  assert_output 'ssh:razer|  razer  (fleet ssh)|'
 }

@@ -14,6 +14,7 @@ setup() {
   W="$BATS_TEST_TMPDIR/w"
   CALLS="$BATS_TEST_TMPDIR/calls"
   : >"$CALLS"
+  export DOTFILES_MACHINE_ENV="$BATS_TEST_TMPDIR/machine.env" # no role file: a personal machine
   unset PREPUSH_CHANGED GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
   export CARGO_TARGET_DIR="$BATS_TEST_TMPDIR/target"
   # The suite HOME is a throwaway one: the toolchains are the account's (RUSTUP_HOME, CARGO_HOME; rustup proxies need both).
@@ -24,6 +25,7 @@ setup() {
 mkrepo() {
   mkdir -p "$W/.githooks" "$W/tests/unit" "$W/.local/lib"
   cp "$HOOK" "$W/.githooks/pre-push"
+  cp "$REPO/.local/lib/machine-role.sh" "$W/.local/lib/"
   git -C "$W" init -q -b main
   git -C "$W" config user.name t && git -C "$W" config user.email t@t
   printf 'x\n' >"$W/README"
@@ -105,7 +107,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "ledger: a launch with no row in the private launch table refuses the push; no overlay or no scanned path skips it" {
   mkrepo; stubs
-  stub .local/bin/fleet-bench 'echo "fleet-bench $* $LEDGER_PIPELINES" >>"$CALLS"; echo "launch with no PIPELINES.md row: x"; exit 1'
+  stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $* $LEDGER_PIPELINES" >>"$CALLS"; echo "launch with no PIPELINES.md row: x"; exit 1'
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
   PREPUSH_CHANGED=README run --separate-stderr hook
   assert_success
@@ -121,6 +123,17 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   [[ "$stderr" == *"ledger (launch table: $DOTFILES_PRIVATE) FAILED"* && "$stderr" == *"launch with no PIPELINES.md row: x"* ]]
   run cat "$CALLS"
   assert_line "fleet-bench ledger --unlisted $DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
+}
+
+@test "ledger: a work machine, which builds no fleet, skips it" {
+  mkrepo; stubs
+  stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $*" >>"$CALLS"; exit 1'
+  export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$DOTFILES_PRIVATE/.config/agentctl" && : >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
+  echo DOTFILES_ROLE=work >"$DOTFILES_MACHINE_ENV"
+  PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
+  assert_success
+  ! grep -q fleet-bench "$CALLS"
 }
 
 @test "the push range is read from stdin: a new branch is checked against main, a delete and another ref are not" {
@@ -215,11 +228,24 @@ realrepo() {
   grep -q 'lint req=1 --only a.sh' "$CALLS"
   # the real lint.sh, shellcheck pointed at a path that does not exist
   # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
+  # the skipped list may name others first: a checkout with no base (a merge_group run) also skips argjson (ar-9291)
   LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
-  [[ "$output" == *"SKIPPED (not installed): shellcheck"* ]]
+  [[ "$output" == *"shellcheck: NOT INSTALLED (skipped)"* && "$output" =~ "SKIPPED (not installed): "([^,[:space:]]+,)*shellcheck(,|[[:space:]]|$) ]]
   LINT_REQUIRE_SHELLCHECK=1 LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
   assert_failure 1
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
+}
+
+@test "lint.sh runs shellcheck in batches, and one failing batch fails the gate (ar-8476)" {
+  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i
+  # one line per process: how many files it got; the second process fails
+  printf '#!/bin/sh\nn=0; for a; do case $a in -*) ;; *) n=$((n+1));; esac; done\necho "$n" >>"%s"\n[ "$(wc -l <"%s")" -ne 2 ]\n' "$calls" "$calls" >"$sc"
+  chmod +x "$sc"
+  for i in $(seq 1 30); do files+=("$REPO/tests/lint.sh"); done
+  # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
+  LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+  [ "$(paste -sd, "$calls")" = "25,5" ]
+  [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
 }
 
 @test "lint.sh --changed checks only the shell files the branch changes, and a bare file list is refused before any lint (ar-7708)" {

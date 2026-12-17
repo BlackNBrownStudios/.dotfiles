@@ -59,8 +59,8 @@ board_reads() {
   jq -cn --arg n "$n" --arg d "$d" --arg line "$(intake_room)" \
     '{board_open: ($n | tonumber? // null), board_days: ($d | tonumber? // null), line: $line}' > "$c/board.room"
   for k in urgent_per_board stale_urgent_d; do
-    chain=$(cmd_chain --kpi "$k" --json 2>/dev/null | jq -c --argjson a "$chain" --arg k "$k" '$a + {($k): {value: .[$k]["7d"], max: .[$k].threshold}}' 2>/dev/null) \
-      || { warn "board: fleet-bench chain --kpi $k failed, so it reads ?"; chain=$(jq -cn --argjson a "${chain:-{\}}" --arg k "$k" '$a + {($k): {value: null, max: null}}'); }
+    chain=$(cmd_chain --kpi "$k" --json 2>/dev/null | jq -c --slurpfile a <(printf '%s\n' "$chain") --arg k "$k" '$a[0] + {($k): {value: .[$k]["7d"], max: .[$k].threshold}}' 2>/dev/null) \
+      || { warn "board: fleet-bench chain --kpi $k failed, so it reads ?"; chain=$(jq -cn --slurpfile a <(printf '%s\n' "${chain:-{\}}") --arg k "$k" '$a[0] + {($k): {value: null, max: null}}'); }
   done
   printf '%s\n' "$chain" > "$c/board.chain"
 }

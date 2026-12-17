@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::display::Shown;
 use crate::home::Level;
 use crate::prom::Series;
 use agent_core::fmt::{dur_min, dur_secs};
@@ -50,14 +51,14 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
     let (Some(g), Some(i)) = (gate, item) else {
         return (exceptions.to_vec(), false);
     };
-    let mut folded = false;
+    let (gate, mut folded) = (Shown::note(g), false);
     let shown = exceptions
         .iter()
-        .map(|e| match e.text == g {
+        .map(|e| match e.text.full() == gate.full() {
             true => {
                 folded = true;
                 Line {
-                    text: format!("{g}. {i}"),
+                    text: Shown::note(&format!("{g}. {i}")),
                     ..e.clone()
                 }
             }
@@ -67,15 +68,64 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
     (shown, folded)
 }
 
-/// How a starve is said: the gate that paused the pass when one did (its Do is the fix, and the
-/// starve's own cannot help while a gate holds), else the starve itself. The line's key follows.
-fn starve_says<'a>(paused: &Option<String>, gate: &'a str) -> (String, &'a str) {
+/// The queue-starved probe's branches as `fleet-dispatch stats` publishes them (`starve_<branch>`,
+/// the record `fleet-dispatch starved` writes), in the order their lines are raised. Hold and item
+/// are dispatch's (queued -> running); unowned rows, unjudged rows, low water and a held fill are
+/// promote's (backlog -> queued), which a dispatch pass cannot clear. A twin (one slug in two active
+/// queue files) rides its own line too: no pass or gate clears it, only deleting the extra copy. So
+/// does a row-state record that fails to write every pass (`rowstate`), which leaves rows unnamed. Failing
+/// (`failing`: run passes failed more starts than they made) is dispatch's and leads its line: it is
+/// the cause an item or hold trip would otherwise only show the effect of. Stalled (`stalled`: at the
+/// pace target with most live dispatch sessions STALLED) rides its own line on the running sessions,
+/// beside the slots pause it explains: only closing those sessions frees the slots.
+const TRIPS: &[&str] = &[
+    "failing", "stalled", "hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill",
+];
+
+/// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
+/// is a trip the feed names no branch for.
+fn on_dispatch(trip: &str) -> bool {
+    matches!(trip, "failing" | "hold" | "item" | "unnamed")
+}
+
+/// How a dispatch starve is said: the gate that paused the pass when one did (its Do is the fix,
+/// and the starve's own cannot help while a gate holds), else the branch that tripped. The line's
+/// key follows.
+fn starve_says<'a>(paused: &Option<String>, gate: &'a str, trips: &[&str]) -> (String, &'a str) {
     match paused {
         Some(p) => (gate_pause(p), gate),
-        None => (
+        None if trips.contains(&"failing") => (
+            "Dispatch starts are failing: more failed than started in the window".into(),
+            "failing",
+        ),
+        None if trips.contains(&"item") => (
             "An urgent or high item sat ready too long, and nothing started it".into(),
             "starved",
         ),
+        None if trips.contains(&"hold") => (
+            "Dispatch stopped over an hour, and nothing started it".into(),
+            "starved",
+        ),
+        None => (
+            "The queue-starved watch tripped, and the feed does not say on what".into(),
+            "unnamed",
+        ),
+    }
+}
+
+/// The words of a starve off dispatch's sentence (promote's, a twin, stalled sessions), from its
+/// branch and the rows it counts.
+fn promote_says(trip: &str, rows: i64) -> String {
+    match trip {
+        "stalled" => "Dispatch is at its pace target with most of its live sessions STALLED, holding the slots".into(),
+        "rows" => format!(
+            "{rows} board row(s) stuck: unowned two passes with no route move, or on a gate that never clears"
+        ),
+        "unjudged" => "Board rows sat unjudged, and no pass judged any for an hour".into(),
+        "twin" => "A queue item sits in two active files, so no pass can start it".into(),
+        "rowstate" => "The row-state record failed to write on every pass, so no stuck row can be named".into(),
+        "fill" => "The fill held pass after pass on a board behind origin, with rows to pick".into(),
+        _ => "Up next ran low with rows to pick and no start".into(),
     }
 }
 
@@ -83,14 +133,19 @@ fn starve_says<'a>(paused: &Option<String>, gate: &'a str) -> (String, &'a str) 
 /// a renamed command is one edit here.
 fn act(key: &str) -> &'static str {
     match key {
-        "slots" | "other" | "could" => "Run fleet-dispatch headroom",
+        "slots" | "other" | "could" | "low" => "Run fleet-dispatch headroom",
+        "rows" | "rowstate" => "Run fleet-dispatch row-state --dry-run",
+        "unjudged" => "Run agentctl logs fleet-dispatch",
+        "fill" => "Run store-sync, which says why the store cannot reach origin",
+        "unnamed" | "twin" => "Run fleet-dispatch starved",
         "load" => "See the fleet-pace skill",
         "assess" => "Run fleet-assess",
         "account" => "Run claude-acct status",
         "blocked" | "starved" => "Run agentctl start fleet-dispatch, then read its verdicts",
-        "flapping" | "failed" => "Run agentctl logs fleet-dispatch",
+        "flapping" | "failed" | "failing" => "Run agentctl logs fleet-dispatch",
         "late" => "Run systemctl --user status agentctl-fleet-dispatch.timer",
         "shepherd" => "Use the shepherd skill, triage",
+        "stalled" => "Run fleet-sessions close",
         "nofeed" => "Run systemctl --user status agent-mqtt-publish.timer",
         _ => "",
     }
@@ -108,24 +163,29 @@ fn run(key: &str) -> &'static str {
 /// The held work: the Flow tab's one table on up next's chip.
 pub const UP_NEXT: &str = "#flow/state?s=ready";
 
-/// Where each exception's cause shows, for the Queue tab's banner link: the held work, the runner
-/// that failed, the shepherd. Content, like `act`.
+/// The agent backlog: the Flow tab's candidates table, the rows promote moves to up next.
+pub const BACKLOG: &str = "#flow/candidates";
+
+/// Where each exception's cause shows, for the Queue tab's banner link: the held work, the backlog
+/// promote did not move, the runner that failed, the shepherd. Content, like `act`.
 fn to(key: &str) -> &'static str {
     match key {
-        "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved" => {
-            UP_NEXT
-        }
-        "flapping" | "failed" | "late" | "nofeed" => "#sessions/runners",
-        "shepherd" => "#sessions/shepherd",
+        "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved"
+        | "unnamed" | "twin" => UP_NEXT,
+        "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
+        "flapping" | "failed" | "failing" | "late" | "nofeed" => "#sessions/runners",
+        "shepherd" | "stalled" => "#sessions/shepherd",
         _ => "",
     }
 }
 
 /// The rail node each exception is drawn under (`flow.json` state or arrow id): the pass and its gates
-/// are dispatch's, the shepherd's triage is the running sessions'. Content, like `act`.
+/// are dispatch's, a backlog that did not move is promote's, the shepherd's triage is the running
+/// sessions'. Content, like `act`.
 fn node(key: &str) -> &'static str {
     match key {
-        "shepherd" => "running",
+        "shepherd" | "stalled" => "running",
+        "rows" | "rowstate" | "unjudged" | "low" | "fill" => "promote",
         _ => "dispatch",
     }
 }
@@ -147,13 +207,13 @@ pub struct Verdict {
     /// Every exception in the order raised; `head` is the worst of them.
     pub exceptions: Vec<Line>,
     /// The gate that held the last pass in words, when one did.
-    pub paused: Option<String>,
+    pub paused: Option<Shown>,
     /// Each account with no room and why, when the account gate held the pass.
     pub accounts: Vec<(String, String)>,
     /// The source host's facts by `<kind>.<key>`: counts, 0/1s and epochs, and the load and its cap.
     pub facts: BTreeMap<String, f64>,
     /// Why Prometheus could not be read; the verdict is then that one line.
-    pub error: Option<String>,
+    pub error: Option<Shown>,
 }
 
 /// A line of the verdict as a surface draws it, an exception among them: the text, its Do (empty
@@ -161,8 +221,9 @@ pub struct Verdict {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub level: Level,
-    pub text: String,
-    pub act: String,
+    pub text: Shown,
+    /// Its Do, as a next; empty for none.
+    pub act: Shown,
     /// The page that shows the cause, a `#tab/section` link; empty for none.
     pub to: String,
     /// The runner whose Run now answers the line ([`run`]); empty for none.
@@ -186,8 +247,8 @@ impl Line {
     fn of(level: Level, text: String, key: &str) -> Line {
         Line {
             level,
-            text,
-            act: act(key).into(),
+            text: Shown::note(&text),
+            act: Shown::next(act(key)),
             to: to(key).into(),
             run: run(key),
             node: node(key),
@@ -198,8 +259,8 @@ impl Line {
     fn plain(level: Level, text: String) -> Line {
         Line {
             level,
-            text,
-            act: String::new(),
+            text: Shown::note(&text),
+            act: Shown::default(),
             to: String::new(),
             run: "",
             node: "",
@@ -208,9 +269,9 @@ impl Line {
 
     /// The line as one sentence with its Do after it, as the Queue tabs draw it.
     pub fn said(&self) -> String {
-        match self.act.as_str() {
-            "" => format!("{}.", self.text),
-            act => format!("{}. {act}.", self.text),
+        match self.act.full() {
+            "" => format!("{}.", self.text.full()),
+            act => format!("{}. {act}.", self.text.full()),
         }
     }
 }
@@ -221,7 +282,7 @@ impl Verdict {
         match crate::prom::base().and_then(|b| crate::prom::instant(&b, &query())) {
             Ok(s) => Verdict::from_series(&s, now),
             Err(e) => Verdict {
-                error: Some(e),
+                error: Some(Shown::note(&e)),
                 ..Verdict::default()
             },
         }
@@ -242,9 +303,69 @@ impl Verdict {
         self.get("dispatch.held_s").unwrap_or(0)
     }
 
-    /// The queue-starved watch tripped: ready urgent or high work sat too long.
+    /// The queue-starved watch tripped, on any branch.
     fn starved(&self) -> bool {
         self.get("watch.tripped") == Some(1)
+    }
+
+    /// The branches the queue-starved watch tripped on (`TRIPS`), `unnamed` when it tripped and the
+    /// feed names none; empty when it did not trip.
+    fn trips(&self) -> Vec<&'static str> {
+        if !self.starved() {
+            return vec![];
+        }
+        let t: Vec<_> = TRIPS
+            .iter()
+            .copied()
+            .filter(|b| self.get(&format!("dispatch.starve_{b}")).unwrap_or(0) > 0)
+            .collect();
+        if t.is_empty() {
+            vec!["unnamed"]
+        } else {
+            t
+        }
+    }
+
+    /// The watch tripped on a dispatch branch: ready work sat with no start (or the feed does not
+    /// say), so the waiting item and the gate are the starve's.
+    fn starved_dispatch(&self) -> bool {
+        self.trips().into_iter().any(on_dispatch)
+    }
+
+    /// The lines of the branches off dispatch's starve sentence (promote's, and a twin), in `TRIPS`
+    /// order, each with its key.
+    fn promote_starves(&self) -> Vec<(String, &'static str)> {
+        let rows = self.get("dispatch.starve_rows").unwrap_or(0);
+        self.trips()
+            .into_iter()
+            .filter(|t| !on_dispatch(t))
+            .map(|t| (promote_says(t, rows), t))
+            .collect()
+    }
+
+    /// The words of the gate `k` that paused the last pass, with its numbers.
+    fn paused_by(&self, k: &str) -> String {
+        let d = |n: &str| self.get(&format!("dispatch.{n}"));
+        match k {
+            "slots" => format!(
+                "the fleet is at its session target of {}",
+                d("room_max_live").map_or("-".to_string(), |n| n.to_string())
+            ),
+            // The load the gate judged on the pass it held (with its recent starts), never
+            // the live reading, which can sit under the cap beside the hold.
+            "load" => match (
+                self.fact("dispatch.room_load_at_hold"),
+                self.fact("dispatch.room_load_cap"),
+            ) {
+                (Some(l), Some(c)) => {
+                    format!("load {} is over its cap of {}", one_dp(l), one_dp(c))
+                }
+                (_, c) => format!("load is over its cap of {}", c.map_or("-".into(), one_dp)),
+            },
+            "assess" => "the fleet-assess check says the machine is too busy".into(),
+            "account" => "no account has room".into(),
+            _ => "a gate holds it".into(),
+        }
     }
 
     /// The last pass ended BLOCKED: it started nothing.
@@ -261,10 +382,9 @@ impl Verdict {
         let get = |k: &str| v.get(k);
         let d = |k: &str| get(&format!("dispatch.{k}"));
         let (mut paused, mut accounts_of) = (None, vec![]);
-        let dash = |x: Option<i64>| x.map_or("-".to_string(), |n| n.to_string());
         let mut ex: Vec<Line> = vec![];
         let mut flag = |level: Level, what: String, key: &str| ex.push(Line::of(level, what, key));
-        let (starved, blocked, held) = (v.starved(), v.blocked(), v.held());
+        let (starved, blocked, held) = (v.starved_dispatch(), v.blocked(), v.held());
         let mut gate = None;
         if d("runnable").is_none() {
             flag(
@@ -279,28 +399,7 @@ impl Verdict {
                     continue;
                 }
                 gate = Some(*k);
-                paused = Some(match *k {
-                    "slots" => format!(
-                        "the fleet is at its session target of {}",
-                        dash(d("room_max_live"))
-                    ),
-                    // The load the gate judged on the pass it held (with its recent starts), never
-                    // the live reading, which can sit under the cap beside the hold.
-                    "load" => match (
-                        v.fact("dispatch.room_load_at_hold"),
-                        v.fact("dispatch.room_load_cap"),
-                    ) {
-                        (Some(l), Some(c)) => {
-                            format!("load {} is over its cap of {}", one_dp(l), one_dp(c))
-                        }
-                        (_, c) => {
-                            format!("load is over its cap of {}", c.map_or("-".into(), one_dp))
-                        }
-                    },
-                    "assess" => "the fleet-assess check says the machine is too busy".into(),
-                    "account" => "no account has room".into(),
-                    _ => "a gate holds it".into(),
-                });
+                paused = Some(v.paused_by(k));
             }
             if gate == Some("account") {
                 accounts_of = accounts(series);
@@ -320,7 +419,7 @@ impl Verdict {
                     held_key,
                 );
             } else if starved {
-                let (what, key) = starve_says(&paused, held_key);
+                let (what, key) = starve_says(&paused, held_key, &v.trips());
                 flag(Level::Red, what, key);
             } else if blocked {
                 let p = paused.as_ref().map_or(String::new(), |p| format!(": {p}"));
@@ -330,6 +429,9 @@ impl Verdict {
                     held_key,
                 );
             }
+            v.promote_starves()
+                .into_iter()
+                .for_each(|(what, key)| flag(Level::Red, what, key));
             if get("runner.failed") == Some(1) {
                 flag(
                     Level::Red,
@@ -373,7 +475,7 @@ impl Verdict {
         }
         Verdict {
             exceptions: ex,
-            paused,
+            paused: paused.map(|p| Shown::note(&p)),
             accounts: accounts_of,
             ..v
         }
@@ -403,10 +505,13 @@ impl Verdict {
         ready: impl FnOnce() -> R,
     ) -> Vec<Line> {
         if let Some(e) = &self.error {
-            return vec![Line::plain(Level::Warn, format!("No flow verdict: {e}"))];
+            return vec![Line::plain(
+                Level::Warn,
+                format!("No flow verdict: {}", e.full()),
+            )];
         }
         let head = self.head();
-        let starved = self.starved();
+        let starved = self.starved_dispatch();
         let gate_line = self.gate_starve();
         let item = self.stalled_item(ready, gate_line.is_some());
         let (shown, folded) = fold_item(&self.exceptions, gate_line.as_deref(), item.as_deref());
@@ -434,23 +539,24 @@ impl Verdict {
                 out.push(Line {
                     to: UP_NEXT.into(),
                     node: "dispatch",
-                    ..Line::plain(Level::Warn, format!("Paused: {p}"))
+                    ..Line::plain(Level::Warn, format!("Paused: {}", p.full()))
                 });
             }
         }
-        // An account name stays as it is written.
+        // An account name stays as it is written: a clean takes a lead like `max-2:` for an id.
         out.extend(self.accounts.iter().map(|(a, why)| Line {
+            text: Shown::note_led(a, Shown::note(&format!("no room, {why}")).full()),
             to: "#costs/limits".into(),
             node: "dispatch",
-            ..Line::plain(Level::Nodata, format!("{a}: no room, {why}"))
+            ..Line::plain(Level::Nodata, String::new())
         }));
         out
     }
 
     /// The line `from_series` raised for a gate pause that starved the queue (no hold), when one did.
     fn gate_starve(&self) -> Option<String> {
-        let gate = self.paused.as_deref();
-        gate.filter(|_| self.starved() && self.held() == 0)
+        let gate = self.paused.as_ref().map(Shown::full);
+        gate.filter(|_| self.starved_dispatch() && self.held() == 0)
             .map(gate_pause)
     }
 
@@ -461,12 +567,13 @@ impl Verdict {
         ready: impl FnOnce() -> R,
         fold: bool,
     ) -> Option<String> {
-        let stalled = self.held() > 0 || self.starved() || self.blocked();
+        let starved = self.starved_dispatch();
+        let stalled = self.held() > 0 || starved || self.blocked();
         if self.get("dispatch.runnable").is_none() || !stalled {
             return None;
         }
         let verb = if fold { "ready" } else { "waiting" };
-        self.waiting(ready().borrow(), self.starved(), verb)
+        self.waiting(ready().borrow(), starved, verb)
     }
 
     /// The urgent item kept waiting (or with a starve, the oldest high one when no urgent item
@@ -559,7 +666,7 @@ fn accounts(series: &[Series]) -> Vec<(String, String)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::bar::{BarItem, Ready};
 
@@ -623,7 +730,7 @@ mod tests {
             .collect()
     }
 
-    fn judge(kv: &[&str]) -> Verdict {
+    pub(crate) fn judge(kv: &[&str]) -> Verdict {
         Verdict::from_series(&feed(kv), NOW)
     }
 
@@ -632,9 +739,9 @@ mod tests {
             .iter()
             .map(|l| {
                 if l.act.is_empty() {
-                    l.text.clone()
+                    l.text.full().to_string()
                 } else {
-                    format!("{} | {}", l.text, l.act)
+                    format!("{} | {}", l.text.full(), l.act.full())
                 }
             })
             .collect()
@@ -716,7 +823,7 @@ mod tests {
             "Run agentctl start fleet-dispatch, then read its verdicts"
         );
         assert_eq!(
-            (l[1].level, l[1].text.as_str()),
+            (l[1].level, l[1].text.full()),
             (Level::Red, "High item waiting 2h15m: fix(waybar): art")
         );
     }
@@ -751,7 +858,10 @@ mod tests {
             ["Dispatch paused: load 26.5 is over its cap of 19.8. Urgent item ready 12h59m | See the fleet-pace skill"]
         );
         // NEGATIVE CONTROL: with no gate the starve keeps its own words, Do and Run now
-        let none = judge(&["watch_queue_starved.tripped=1"]);
+        let none = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_item=1",
+        ]);
         let l = none.lines(|| ready(&[("high", "art", 135)]));
         assert_eq!(l.len(), 2);
         assert_eq!(
@@ -760,6 +870,204 @@ mod tests {
         );
         assert_eq!(l[0].run, "fleet-dispatch");
         assert_eq!(l[1].text, "High item waiting 2h15m: fix(waybar): art");
+    }
+
+    #[test]
+    fn a_rows_trip_is_promotes_line_with_its_count_and_do_and_names_no_waiting_item() {
+        // 2026-12-07 09:02 PT: queue-starved tripped on 13 unowned board rows while dispatch
+        // started 15 items, and the hub said an urgent or high item sat ready, with a dispatch
+        // pass as its Do.
+        let kv = [
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_rows=13",
+        ];
+        let v = judge(&kv);
+        assert_eq!(v.level(), Level::Red);
+        let l = v.lines(|| ready(&[("high", "art", 135)]));
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert_eq!(
+            l[0].said(),
+            "13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears. Run fleet-dispatch row-state --dry-run."
+        );
+        assert_eq!(
+            (l[0].node, l[0].to.as_str(), l[0].run),
+            ("promote", BACKLOG, "")
+        );
+        // A gate that paused the pass is no cause of a rows trip: it stays its own amber line.
+        let paused = judge(&[kv[0], kv[1], "summary_dispatch.room_held_slots=1"]);
+        assert_eq!(
+            texts(&paused, &Ready::default()),
+            [
+                "13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears | Run fleet-dispatch row-state --dry-run",
+                "Paused: the fleet is at its session target of 24",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_twin_trip_is_its_own_red_dispatch_line_past_a_gate() {
+        // A twin (fix-queue-twin-item-write) is named on its own red dispatch line, never as
+        // "unnamed", and a gate that paused the pass does not swallow it.
+        let twin = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_twin=1",
+            "summary_dispatch.room_held_slots=1",
+        ]);
+        let l = twin.lines(Ready::default);
+        let t = l
+            .iter()
+            .find(|l| l.text.full().contains("two active files"))
+            .unwrap_or_else(|| panic!("{l:?}"));
+        assert_eq!(
+            (t.level, t.act.full(), t.node, t.to.as_str()),
+            (
+                Level::Red,
+                "Run fleet-dispatch starved",
+                "dispatch",
+                UP_NEXT
+            )
+        );
+        assert!(
+            !l.iter()
+                .any(|l| l.text.full().contains("does not say on what")),
+            "{l:?}"
+        );
+    }
+
+    #[test]
+    fn a_held_fill_trip_is_promotes_line_never_unnamed() {
+        // 2026-12-08: 33 passes held their fill on a board behind origin while the queue drained.
+        let fill = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_fill=1",
+        ]);
+        let l = fill.lines(Ready::default);
+        assert_eq!(
+            (l[0].text.full(), l[0].act.full(), l[0].node),
+            (
+                "The fill held pass after pass on a board behind origin, with rows to pick",
+                "Run store-sync, which says why the store cannot reach origin",
+                "promote"
+            )
+        );
+    }
+
+    #[test]
+    fn a_failing_starts_trip_leads_dispatchs_line_never_unnamed() {
+        // 2026-12-12: a guessed 90 s deadline failed 264 starts while some still went.
+        let f = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_failing=1",
+            "summary_dispatch.starve_item=1",
+        ]);
+        let l = f.lines(Ready::default);
+        assert_eq!(
+            (l[0].text.full(), l[0].act.full(), l[0].node),
+            (
+                "Dispatch starts are failing: more failed than started in the window",
+                "Run agentctl logs fleet-dispatch",
+                "dispatch"
+            )
+        );
+    }
+
+    #[test]
+    fn a_stalled_trip_is_its_own_line_beside_the_slots_pause() {
+        // 2026-12-15: idle landers held about 30 of 39 slots and dispatch at its target started nothing.
+        let s = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_stalled=1",
+            "summary_dispatch.room_held_slots=1",
+        ]);
+        let l = s.lines(Ready::default);
+        let t = l
+            .iter()
+            .find(|l| l.text.full().contains("STALLED"))
+            .unwrap_or_else(|| panic!("{l:?}"));
+        assert_eq!(
+            (t.level, t.act.full(), t.node, t.to.as_str()),
+            (
+                Level::Red,
+                "Run fleet-sessions close",
+                "running",
+                "#sessions/shepherd"
+            )
+        );
+        assert!(
+            !l.iter()
+                .any(|l| l.text.full().contains("does not say on what")),
+            "{l:?}"
+        );
+    }
+
+    #[test]
+    fn a_failing_row_state_write_is_promotes_line_never_unnamed() {
+        // ar-9357: a write that fails every pass leaves starved no record to name rows from.
+        let rs = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_rowstate=1",
+        ]);
+        let l = rs.lines(Ready::default);
+        assert_eq!(
+            (l[0].text.full(), l[0].act.full(), l[0].node),
+            (
+                "The row-state record failed to write on every pass, so no stuck row can be named",
+                "Run fleet-dispatch row-state --dry-run",
+                "promote"
+            )
+        );
+    }
+
+    #[test]
+    fn each_promote_branch_rides_promote_and_an_item_trip_leads_on_dispatch() {
+        let kv = [
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_rows=13",
+        ];
+        // Low water and unjudged rows are promote's too.
+        let low = judge(&[kv[0], "summary_dispatch.starve_low=1"]);
+        let l = low.lines(Ready::default);
+        assert_eq!(
+            (l[0].text.full(), l[0].act.full(), l[0].node),
+            (
+                "Up next ran low with rows to pick and no start",
+                "Run fleet-dispatch headroom",
+                "promote"
+            )
+        );
+        let unjudged = judge(&[kv[0], "summary_dispatch.starve_unjudged=1"]);
+        assert_eq!(unjudged.lines(Ready::default)[0].node, "promote");
+        // An item trip beside a rows trip: dispatch's line leads, promote's follows.
+        let both = judge(&[kv[0], kv[1], "summary_dispatch.starve_item=1"]);
+        let l = both.lines(Ready::default);
+        assert_eq!(
+            l.iter().map(|l| (l.level, l.node)).collect::<Vec<_>>(),
+            [
+                (Level::Red, "dispatch"),
+                (Level::Red, "dispatch"),
+                (Level::Red, "promote")
+            ],
+            "{l:?}"
+        );
+        assert_eq!(
+            l[0].text,
+            "An urgent or high item sat ready too long, and nothing started it"
+        );
+        // NEGATIVE CONTROL: a record that says nothing tripped is the watch's word against the
+        // feed: said as such on dispatch, never as an urgent item.
+        let unnamed = judge(&[kv[0]]);
+        assert_eq!(
+            texts(&unnamed, &Ready::default())[0],
+            "The queue-starved watch tripped, and the feed does not say on what | Run fleet-dispatch starved"
+        );
+        // and no trip, no starve line, whatever the stale record says
+        assert_eq!(
+            texts(
+                &judge(&["summary_dispatch.starve_rows=13"]),
+                &Ready::default()
+            ),
+            ["Flowing"]
+        );
     }
 
     #[test]
@@ -838,7 +1146,7 @@ mod tests {
     #[test]
     fn prometheus_unread_is_one_amber_line_never_flowing() {
         let v = Verdict {
-            error: Some("CC_PROM_URL is not set".into()),
+            error: Some(Shown::note("CC_PROM_URL is not set")),
             ..Verdict::default()
         };
         assert_eq!(v.level(), Level::Warn);
@@ -908,7 +1216,7 @@ mod tests {
         assert_eq!(node("shepherd"), "running");
         assert_eq!(judge(&[]).lines(Ready::default)[0].node, "");
         let unread = Verdict {
-            error: Some("down".into()),
+            error: Some(Shown::note("down")),
             ..Verdict::default()
         };
         assert_eq!(unread.lines(Ready::default)[0].node, "");

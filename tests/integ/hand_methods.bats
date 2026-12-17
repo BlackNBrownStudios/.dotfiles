@@ -136,30 +136,6 @@ allowed() { assert_success; assert_output ""; }
   denied
 }
 
-@test "a hand write of the ci-front label is denied, however it is spelled; agent-queue's own call, other labels and quoted mentions are allowed" {
-  run run_guard 'gh pr edit 12 --add-label ci-front'
-  denied
-  run run_guard 'gh pr edit 12 -R o/r --remove-label=ci-front'
-  denied
-  run run_guard 'gh -R o/r pr edit 12 --add-label bug,ci-front'
-  denied
-  run run_guard 'gh pr create --title t --label ci-front'
-  denied
-  run run_guard 'gh label create ci-front --color FBCA04'
-  denied
-  run run_guard 'gh api -X POST repos/o/r/issues/12/labels -f labels[]=ci-front'
-  denied
-  # Negative controls: another label, reading the PR, and a quoted mention.
-  run run_guard 'gh pr edit 12 --add-label bug'
-  allowed
-  run run_guard 'gh pr view 12 --json labels'
-  allowed
-  run run_guard 'gh label create gate-fix --color FBCA04'
-  allowed
-  run run_guard 'git commit -m "gh pr edit --add-label ci-front is agent-queue only"'
-  allowed
-}
-
 @test "the cancel denial carries its full why" {
   run run_guard 'gh run cancel 1'
   denied
@@ -179,6 +155,88 @@ allowed() { assert_success; assert_output ""; }
   allowed
   run run_guard 'git commit -m "never gh run cancel another PR"'
   allowed
+}
+
+# Stub git and gh on PATH: each logs its args; git exits $1 (2: no such ref, 0: live, 128: no
+# access), gh prints $2 as the run's "<event>\t<head branch>".
+REF=gh-readonly-queue/main/pr-42-0123abc
+stub_live() { # <git rc> [gh output]
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\necho "git $*" >>"%s/calls.log"\nexit %s\n' "$BATS_TEST_TMPDIR" "$1" >"$BATS_TEST_TMPDIR/bin/git"
+  printf '#!/bin/sh\necho "gh $*" >>"%s/calls.log"\nprintf "%%b\\n" "%s"\n' "$BATS_TEST_TMPDIR" "${2:-merge_group\\t$REF}" >"$BATS_TEST_TMPDIR/bin/gh"
+  chmod +x "$BATS_TEST_TMPDIR/bin/git" "$BATS_TEST_TMPDIR/bin/gh"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  rm -f "$BATS_TEST_TMPDIR/calls.log"
+}
+
+@test "a dead-queue-ref cancel passes when its ref is gone and the run is that ref's merge_group run" {
+  stub_live 2
+  run run_guard "gh run cancel 7 -R O/r  # dead-queue-ref: $REF"
+  allowed
+  run cat "$BATS_TEST_TMPDIR/calls.log"
+  assert_line --index 0 "git ls-remote --exit-code https://github.com/o/r refs/heads/$REF"
+  assert_line --index 1 "gh api repos/o/r/actions/runs/7 --jq [.event, .head_branch] | @tsv"
+  stub_live 2
+  run run_guard "gh api -X POST repos/o/r/actions/runs/7/cancel # dead-queue-ref: refs/heads/$REF"
+  allowed
+}
+
+@test "a dead-queue-ref cancel is still denied when the ref exists or the run is another one" {
+  stub_live 0
+  run run_guard "gh run cancel 7 -R o/r  # dead-queue-ref: $REF"
+  denied
+  assert_output --partial 'exited 0: the ref is live'
+  run cat "$BATS_TEST_TMPDIR/calls.log"
+  assert_output "git ls-remote --exit-code https://github.com/o/r refs/heads/$REF"
+  stub_live 128
+  run run_guard "gh run cancel 7 -R o/r  # dead-queue-ref: $REF"
+  denied
+  assert_output --partial 'exited 128'
+  # the ref is gone, but run 7 is a pull_request run, or another queue entry's
+  stub_live 2 'pull_request\tfeature'
+  run run_guard "gh run cancel 7 -R o/r  # dead-queue-ref: $REF"
+  denied
+  assert_output --partial 'not the merge_group run of'
+  stub_live 2 'merge_group\tgh-readonly-queue/main/pr-43-fff'
+  run run_guard "gh run cancel 7 -R o/r  # dead-queue-ref: $REF"
+  denied
+}
+
+@test "a dead-queue-ref cancel that does not pin one run on one named repo never reaches the network" {
+  stub_live 2
+  for c in \
+    'gh run cancel 7 -R o/r  # dead-queue-ref: main' \
+    'gh run cancel 7 -R o/r  # dead-queue-ref: gh-readonly-queue/main/pr-42' \
+    "gh run cancel 7 -R o/r  # dead-queue-ref: $REF." \
+    'gh run cancel 7 -R o/r  # dead-queue-ref:' \
+    "gh run cancel 7  # dead-queue-ref: $REF" \
+    "gh run cancel 6 -R o/r; gh run cancel 7 -R o/r  # dead-queue-ref: $REF" \
+    $'gh run cancel 6 -R o/r\ngh run cancel 7 -R o/r  # dead-queue-ref: '"$REF" \
+    'for r in 6 7; do gh run cancel "$r" -R o/r; done  # dead-queue-ref: '"$REF" \
+    "gh run cancel 7 -R o/r  # dead-queue-ref: $REF -R o/s" \
+    "GH_HOST=ghe.example gh run cancel 7 -R o/r  # dead-queue-ref: $REF"; do
+    run run_guard "$c"
+    denied
+  done
+  [ ! -e "$BATS_TEST_TMPDIR/calls.log" ]
+}
+
+@test "the replay reader excuses a well-formed dead-queue-ref cancel, offline, and keeps a malformed one" {
+  stub_live 0
+  count() { python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_methods as h
+print(len(h.matches(sys.argv[2], "/tmp", h.load_rules())))' "$REPO/.claude/hooks" "$1"; }
+  run count "gh run cancel 7 -R o/r # dead-queue-ref: $REF"
+  assert_output 0
+  run count 'gh run cancel 7 -R o/r # dead-queue-ref: x'
+  assert_output 1
+  [ ! -e "$BATS_TEST_TMPDIR/calls.log" ]
+}
+
+@test "an unless_live that is not a known check name is a row problem, not a crash" {
+  run python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_methods as h
+print(h.row_problems({"match": "x", "use": "y", "unless_live": ["dead-queue-ref"]}))' "$REPO/.claude/hooks"
+  assert_success
+  assert_output --partial 'unless_live must be one of dead-queue-ref'
 }
 
 @test "a substitution inside single quotes is literal; one inside double quotes runs" {

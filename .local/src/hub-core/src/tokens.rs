@@ -6,10 +6,12 @@
 //! per tool are the tool cut over the same days.
 
 use chrono::{Days, NaiveDate};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::costs::{Snapshot, ToolDay, STALE_SECS};
+use crate::display::Shown;
+use crate::table::{Keys, Row, Summary, Val};
 
 /// Calendar days the week view sums, the newest snapshot's day the last.
 const WEEK_DAYS: usize = 7;
@@ -19,12 +21,12 @@ const NAMED: usize = 4;
 /// The tool whose parts are the `by_command` heads; every other tool's are its `by_tool_filetype` rows.
 pub const SHELL: &str = "Bash";
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Debug, Default, Clone, PartialEq, Deserialize)]
 pub struct Tokens {
     /// The newest snapshot's day, and when it was written.
     pub date: String,
     pub generated_at: Option<i64>,
-    /// Older than `costs::STALE_SECS` or undated: both surfaces turn the head amber.
+    /// Older than `STALE_SECS` or undated: both surfaces turn the head amber.
     pub stale: bool,
     pub week: Split,
     /// The newest snapshot alone: yesterday, unless the nightly run stopped.
@@ -35,14 +37,55 @@ pub struct Tokens {
 
 /// The newest snapshot's Langfuse section, or why it has none: the reader failed that night
 /// (`why` is its stderr line), or the snapshot predates the reader.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct LangfuseView {
     pub figures: Option<Langfuse>,
-    pub why: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub why: Option<Shown>,
+    /// The slowest tools' summary once a surface asks for a view (`Tokens::view`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<Summary>,
+}
+
+impl Tokens {
+    /// Both windows' tool tables under `tools` and the slowest tools under `slow`, `per` a page:
+    /// the web's Tokens tab. The window switch stays on the page, so one view keys both windows.
+    pub fn view(&mut self, tools: Keys, slow: Keys, per: usize) {
+        self.week.view(tools, per);
+        self.day.view(tools, per);
+        if let Some(f) = self.langfuse.figures.as_mut() {
+            let (rows, table) = slow.cut(&f.tools, per);
+            f.tools = rows;
+            self.langfuse.table = Some(table);
+        }
+    }
+}
+
+/// A tool Langfuse timed: the slowest first, as the reader sends them.
+impl Row for LfTool {
+    const COLUMNS: &'static [&'static str] = &["tool", "calls", "p50", "p95", "total"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "tool";
+    const GLANCE: &'static [&'static str] = &["calls", "p95", "total"];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "tool" => Val::word(&self.tool),
+            "calls" => Val::Num(self.calls as f64),
+            "p50" => Val::Num(self.p50_ms as f64),
+            "p95" => Val::Num(self.p95_ms as f64),
+            "total" => Val::Num(self.total_s as f64),
+            _ => Val::None,
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        true
+    }
 }
 
 /// `agent-usage langfuse`'s answer for one day, as the snapshot keeps it under `.langfuse`.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Langfuse {
     /// Slowest in total first, the reader's own cut.
     pub tools: Vec<LfTool>,
@@ -50,13 +93,16 @@ pub struct Langfuse {
     pub tool_errors: u64,
     pub tool_error_share: Option<f64>,
     pub tool_error_classes: Vec<Count>,
-    /// `tool_error_classes` as both surfaces word them (`classes_line`).
-    pub tool_error_line: String,
+    /// `tool_error_classes` as both surfaces word them (`classes_line`), kept as written: a
+    /// class is a name the reader looks up (`invalid_key`), which the cleaning could take apart.
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub tool_error_line: Shown,
     pub gateway_calls: u64,
     pub gateway_errors: u64,
     pub gateway_error_share: Option<f64>,
     pub gateway_error_classes: Vec<Count>,
-    pub gateway_error_line: String,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub gateway_error_line: Shown,
     pub gateway_cost_usd: f64,
     pub gateway_tokens: u64,
     /// The three dearest upstream models; the rest is `gateway_other_models`.
@@ -66,7 +112,7 @@ pub struct Langfuse {
     pub truncated: bool,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct LfTool {
     pub tool: String,
     pub calls: u64,
@@ -75,7 +121,7 @@ pub struct LfTool {
     pub total_s: u64,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct LfModel {
     pub model: String,
     pub calls: u64,
@@ -83,9 +129,11 @@ pub struct LfModel {
     pub cost_usd: f64,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Count {
-    pub name: String,
+    /// The error class as the reader names it (`ShellError`, `invalid_key`).
+    #[serde(rename = "name")]
+    pub class: String,
     pub n: u64,
 }
 
@@ -95,7 +143,7 @@ pub fn classes_line(cs: &[Count]) -> String {
         return crate::reading::NONE.into();
     }
     cs.iter()
-        .map(|c| format!("{} {}", c.name, c.n))
+        .map(|c| format!("{} {}", c.class, c.n))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -114,12 +162,12 @@ pub fn langfuse(v: &serde_json::Value) -> Option<Langfuse> {
             .as_object()
             .into_iter()
             .flatten()
-            .map(|(name, c)| Count {
-                name: name.clone(),
+            .map(|(class, c)| Count {
+                class: class.clone(),
                 n: n(c),
             })
             .collect();
-        out.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.name.cmp(&b.name)));
+        out.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.class.cmp(&b.class)));
         out
     };
     let (te, gw) = (&v["tool_errors"], &v["gateway"]);
@@ -158,12 +206,12 @@ pub fn langfuse(v: &serde_json::Value) -> Option<Langfuse> {
         tool_errors: n(&te["errors"]),
         tool_error_share: te["share"].as_f64(),
         tool_error_classes: counts(&te["by_class"]),
-        tool_error_line: classes_line(&counts(&te["by_class"])),
+        tool_error_line: Shown::note_kept(&classes_line(&counts(&te["by_class"]))),
         gateway_calls: n(&gw["calls"]),
         gateway_errors: n(&gw["errors"]),
         gateway_error_share: gw["error_share"].as_f64(),
         gateway_error_classes: counts(&gw["by_error"]),
-        gateway_error_line: classes_line(&counts(&gw["by_error"])),
+        gateway_error_line: Shown::note_kept(&classes_line(&counts(&gw["by_error"]))),
         gateway_cost_usd: gw["cost_usd"].as_f64().unwrap_or(0.0),
         gateway_tokens: n(&gw["tokens"]),
         gateway_models: models,
@@ -174,7 +222,7 @@ pub fn langfuse(v: &serde_json::Value) -> Option<Langfuse> {
 }
 
 /// One window's totals and its tool table; each tool row opens to its own rows (`Share::parts`).
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Split {
     /// Snapshots summed, and how many of them name an error or lack `by_tool`.
     pub days: usize,
@@ -184,11 +232,71 @@ pub struct Split {
     /// Share of the context that was carried tool output.
     pub carried_share: f64,
     pub tools: Vec<Share>,
+    /// The tool table's summary once a surface asks for a view (`Tokens::view`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<Summary>,
 }
 
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+impl Split {
+    /// The top-level tool rows under `k`: each named row keeps the chart slot of its place before
+    /// the view, so a sort or a search never recolours a tool. A row's parts stay whole.
+    fn view(&mut self, k: Keys, per: usize) {
+        for (i, r) in self.tools.iter_mut().enumerate() {
+            r.slot = (!r.other).then_some(i);
+        }
+        let (rows, table) = k.cut(&self.tools, per);
+        self.tools = rows;
+        self.table = Some(table);
+    }
+}
+
+/// A tool row of a window. A bare word finds a tool by any part it opens to (`sed` finds Bash).
+impl Row for Share {
+    const COLUMNS: &'static [&'static str] =
+        &["tool", "calls", "output", "share", "carried", "time", "avg"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &[];
+    const LEAD: &'static str = "tool";
+    const GLANCE: &'static [&'static str] = &["calls", "output", "share"];
+
+    fn val(&self, col: &str) -> Val {
+        let timed = |v: u64| {
+            if self.timed == 0 {
+                Val::None
+            } else {
+                Val::Num(v as f64)
+            }
+        };
+        match col {
+            "tool" => Val::word(&self.tool),
+            "calls" => Val::Num(self.calls as f64),
+            "output" => Val::Num(self.chars as f64),
+            "share" => Val::Num(self.share),
+            "carried" => Val::Num(self.carried_tokens as f64),
+            "time" => timed(self.ms),
+            "avg" => timed(self.ms.checked_div(self.timed).unwrap_or(0)),
+            _ => Val::None,
+        }
+    }
+    fn in_state(&self, _: &str) -> bool {
+        true
+    }
+    fn text(&self) -> String {
+        fn names(r: &Share, out: &mut Vec<String>) {
+            out.push(r.tool.to_lowercase());
+            r.parts.iter().for_each(|p| names(p, out));
+        }
+        let mut out = vec![];
+        names(self, &mut out);
+        out.join("\n")
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Share {
-    pub name: String,
+    /// The tool, Bash command head or file type the row counts, or `Other`.
+    #[serde(rename = "name")]
+    pub tool: String,
     pub calls: u64,
     pub chars: u64,
     /// Of all tool output in the window, so a Bash command's reads against the whole.
@@ -203,8 +311,11 @@ pub struct Share {
     /// What the row opens to, every row the snapshots name, largest first: Bash's commands, another
     /// tool's file types, the tools a tool table's Other holds. A row's own Other is the part of it
     /// the snapshots did not name. Empty for a row nothing splits.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Share>,
+    /// A named top-level row's chart colour, its place in the table before a view (`Split::view`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slot: Option<usize>,
 }
 
 /// The newest week of `days` (newest first, as `costs::snapshots` gives them). None with no
@@ -231,7 +342,8 @@ pub fn from_snapshots(days: &[Snapshot], now: i64) -> Option<Tokens> {
         day: split(&found[..1]),
         langfuse: LangfuseView {
             figures: found[0].langfuse.clone(),
-            why: found[0].langfuse_error.clone(),
+            why: found[0].langfuse_error.as_deref().map(Shown::note),
+            table: None,
         },
     })
 }
@@ -277,6 +389,7 @@ fn split(days: &[Snapshot]) -> Split {
         per_response: context.checked_div(responses).unwrap_or(0),
         carried_share: ratio(carried, context),
         tools: rows,
+        table: None,
     }
 }
 
@@ -323,7 +436,7 @@ fn shares(named: &[ToolDay], whole: &ToolDay, all_chars: u64, other: String) -> 
         ..Default::default()
     };
     let row = |c: &ToolDay, other| Share {
-        name: c.tool.clone(),
+        tool: c.tool.clone(),
         calls: c.calls,
         chars: c.chars,
         share: ratio(c.chars, all_chars),
@@ -332,6 +445,7 @@ fn shares(named: &[ToolDay], whole: &ToolDay, all_chars: u64, other: String) -> 
         timed: c.timed,
         other,
         parts: vec![],
+        slot: None,
     };
     named
         .iter()
@@ -355,7 +469,7 @@ mod tests {
     #[test]
     fn an_error_list_is_one_phrase_and_none_when_empty() {
         let c = |name: &str, n| Count {
-            name: name.into(),
+            class: name.into(),
             n,
         };
         assert_eq!(
@@ -427,7 +541,7 @@ mod tests {
         assert_eq!(t.week.context, 2000);
         assert_eq!(t.week.per_response, 100);
         assert_eq!(t.week.carried_share, 0.15);
-        assert_eq!(t.week.tools[0].name, "Bash");
+        assert_eq!(t.week.tools[0].tool, "Bash");
         assert_eq!(t.week.tools[0].chars, 1200);
         assert_eq!(t.day.tools[0].chars, 900);
     }
@@ -508,21 +622,107 @@ mod tests {
             parts,
             ..Default::default()
         }]);
-        let names: Vec<&str> = s.tools.iter().map(|t| t.name.as_str()).collect();
+        let names: Vec<&str> = s.tools.iter().map(|t| t.tool.as_str()).collect();
         assert_eq!(names, ["Bash", "Read", "Grep", "Glob", "Other (2)"]);
         let other = &s.tools[NAMED];
         assert_eq!((other.calls, other.chars, other.share), (2, 5, 0.05));
         assert_eq!(other.carried_tokens, 4);
         // Other opens to every tool it holds, and each of those opens to its own parts.
-        let held: Vec<&str> = other.parts.iter().map(|t| t.name.as_str()).collect();
+        let held: Vec<&str> = other.parts.iter().map(|t| t.tool.as_str()).collect();
         assert_eq!(held, ["Edit", "Write"]);
         let edit: Vec<(&str, u64)> = other.parts[0]
             .parts
             .iter()
-            .map(|p| (p.name.as_str(), p.chars))
+            .map(|p| (p.tool.as_str(), p.chars))
             .collect();
         assert_eq!(edit, [(".rs", 2), ("Other", 1)]);
         assert!(other.parts[1].parts.is_empty(), "nothing splits Write");
+    }
+
+    #[test]
+    fn the_tool_table_finds_a_tool_by_its_parts_and_keeps_each_row_s_slot_under_a_sort() {
+        let c = |name: &str, calls, chars| ToolDay {
+            tool: name.into(),
+            calls,
+            chars,
+            ..Default::default()
+        };
+        let tools = vec![c("Bash", 1, 60), c("Read", 9, 20), c("Grep", 5, 10)];
+        let parts = BTreeMap::from([("Bash".to_string(), vec![c("sed", 1, 30)])]);
+        let view = |q: &str, sort: &str| {
+            let mut s = split(&[Snapshot {
+                tools: tools.clone(),
+                parts: parts.clone(),
+                ..Default::default()
+            }]);
+            s.view(
+                Keys {
+                    q,
+                    sort,
+                    dir: "desc",
+                    ..Default::default()
+                },
+                50,
+            );
+            assert_eq!(s.table.as_ref().unwrap().total, 3);
+            s.tools
+                .into_iter()
+                .map(|t| (t.tool, t.slot))
+                .collect::<Vec<_>>()
+        };
+        let row = |n: &str, i| (n.to_string(), Some(i));
+        assert_eq!(
+            view("sed", ""),
+            [row("Bash", 0)],
+            "a word finds a tool by a part"
+        );
+        assert_eq!(view("tool:grep", ""), [row("Grep", 2)]);
+        assert_eq!(
+            view("", "calls"),
+            [row("Read", 1), row("Grep", 2), row("Bash", 0)],
+            "a sort keeps each tool's colour"
+        );
+    }
+
+    #[test]
+    fn the_slowest_tools_narrow_by_word_and_sort_by_their_times() {
+        let lf = |tool: &str, p95_ms, total_s| LfTool {
+            tool: tool.into(),
+            calls: 1,
+            p95_ms,
+            total_s,
+            ..Default::default()
+        };
+        let view = |q: &str, sort: &str| {
+            let mut t = Tokens {
+                langfuse: LangfuseView {
+                    figures: Some(Langfuse {
+                        tools: vec![
+                            lf("Bash", 900, 30),
+                            lf("Read", 20, 50),
+                            lf("Task", 5000, 10),
+                        ],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let slow = Keys {
+                q,
+                sort,
+                dir: "desc",
+                ..Default::default()
+            };
+            t.view(Keys::default(), slow, 50);
+            crate::assert_reads_back(&t);
+            assert_eq!(t.langfuse.table.as_ref().unwrap().total, 3);
+            let f = t.langfuse.figures.unwrap();
+            f.tools.into_iter().map(|x| x.tool).collect::<Vec<_>>()
+        };
+        assert_eq!(view("task", ""), ["Task"]);
+        assert_eq!(view("", "p95"), ["Task", "Bash", "Read"]);
+        assert_eq!(view("", "total"), ["Read", "Bash", "Task"]);
     }
 
     #[test]
@@ -532,9 +732,9 @@ mod tests {
         day(&d, "2027-01-15", 3_600, 900, 200);
         let t = read(&d.0, NOW, &mut vec![]).unwrap();
         let c = &t.week.tools[0].parts;
-        assert_eq!(c[0].name, "sed");
+        assert_eq!(c[0].tool, "sed");
         assert_eq!(c[0].share, 0.2);
-        assert_eq!((c[1].name.as_str(), c[1].chars), ("Other", 700));
+        assert_eq!((c[1].tool.as_str(), c[1].chars), ("Other", 700));
         assert_eq!((c[1].calls, c[1].carried_tokens), (2, 40));
         assert!(
             t.week.tools[1].parts.is_empty(),
@@ -559,7 +759,7 @@ mod tests {
         }]);
         let p = &s.tools[0].parts;
         assert_eq!(p.len(), 31, "all 30 heads, then Other");
-        assert_eq!((p[29].name.as_str(), p[29].other), ("c29", false));
+        assert_eq!((p[29].tool.as_str(), p[29].other), ("c29", false));
         assert!(p[30].other);
     }
 
@@ -589,13 +789,13 @@ mod tests {
         let p: Vec<(&str, u64, u64)> = bash
             .parts
             .iter()
-            .map(|p| (p.name.as_str(), p.ms, p.timed))
+            .map(|p| (p.tool.as_str(), p.ms, p.timed))
             .collect();
         assert_eq!(p, [("rg", 4_000, 6), ("Other", 1_000, 2)]);
     }
 
     #[test]
-    fn the_costs_answer_does_not_carry_what_only_fleet_reads() {
+    fn a_snapshot_keeps_its_parts_and_reads_back_whole() {
         let text = r#"{"by_tool":[{"tool":"Bash","calls":1,"chars":9,"carried_tokens":2}],
             "by_command":[{"head":"sed","calls":1,"chars":9}],
             "by_tool_filetype":{"Bash":[{"filetype":"code .rs","calls":1,"chars":3}],
@@ -610,10 +810,8 @@ mod tests {
         assert_eq!(s.parts["Read"][0].tool, "prose .md");
         assert_eq!(s.totals.as_ref().unwrap().context, 5);
         assert_eq!(s.errors, 1);
-        let answer = serde_json::to_string(&s).unwrap();
-        for field in ["chars", "parts", "totals", "errors"] {
-            assert!(!answer.contains(field), "{answer}");
-        }
+        // The web gets `costs::Board`, which carries no snapshot; the kept read carries them all.
+        crate::assert_reads_back(&s);
     }
 
     #[test]
@@ -647,7 +845,7 @@ mod tests {
         let classes: Vec<&str> = l
             .tool_error_classes
             .iter()
-            .map(|c| c.name.as_str())
+            .map(|c| c.class.as_str())
             .collect();
         assert_eq!(classes, ["ShellError", "RipgrepTimeoutError"]);
         assert_eq!(
@@ -674,7 +872,7 @@ mod tests {
         assert_eq!(t.langfuse.figures, None);
         // the reason, with no vault entry's name on a page
         assert_eq!(
-            t.langfuse.why.as_deref(),
+            t.langfuse.why.as_ref().map(Shown::text),
             Some(crate::reading::NO_CREDENTIAL)
         );
     }

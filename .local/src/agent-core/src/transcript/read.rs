@@ -6,11 +6,6 @@ use std::path::Path;
 
 use serde_json::Value;
 
-/// Collapse runs of whitespace to single spaces and trim.
-pub(super) fn collapse(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// Truncate to `n` characters (char-safe, never splits a multibyte char).
 pub(super) fn truncate(s: &str, n: usize) -> String {
     s.chars().take(n).collect()

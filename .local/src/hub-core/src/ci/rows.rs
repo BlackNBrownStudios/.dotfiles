@@ -101,7 +101,7 @@ impl Row for Queued {
             "ref" => Val::Text(self.reference()),
             "n" => Val::Num(self.n as f64),
             "wait" => Val::Num(self.wait as f64),
-            "needs" => Val::Text(self.needs.join(", ")),
+            "needs" => Val::Text(self.labels.join(", ")),
             "can" if self.can.is_empty() => Val::None,
             "can" => Val::Text(
                 self.can
@@ -115,7 +115,7 @@ impl Row for Queued {
     }
     fn vals(&self, col: &str) -> Vec<Val> {
         match col {
-            "needs" => self.needs.iter().map(|n| Val::Text(n.clone())).collect(),
+            "needs" => self.labels.iter().map(|n| Val::Text(n.clone())).collect(),
             "can" => self.can.iter().map(|f| Val::Text(f.host.clone())).collect(),
             c => vec![self.val(c)],
         }

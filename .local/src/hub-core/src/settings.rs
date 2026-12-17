@@ -7,11 +7,14 @@
 //! (every key, its schedule and history) is `settings_page`. Spare and allowed points come from
 //! claude-acct's textfile through `burn::Fleet`, so no formula is repeated here.
 
+use std::borrow::Cow;
+
 use chrono::{Local, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::burn::{Allowance as Named, Burn};
+use crate::display::Shown;
 use crate::session_actions::{argv as argv_of, Runner};
 
 /// How far over the sustainable rate the fleet may burn, in percent: the setting Costs > Limits
@@ -25,13 +28,28 @@ pub const NOTE: &str =
 /// The CLI the page runs.
 const CLI: &str = "settings";
 
+/// The one switch for "a person approves before work moves" (`who: human`, `off` by default). Every
+/// view that shows the flow says when it is `on`; the stop itself is another reader's.
+pub const HUMAN_IN_LOOP_KEY: &str = "human.in_loop";
+
+/// Whether `human.in_loop` is `on` (`settings get`, the value in force). A value that cannot be read
+/// is not drawn as on: the switch stays unstated, as it is when off.
+pub fn human_in_loop(runner: &dyn Runner) -> bool {
+    runner
+        .run(&argv_of(&[CLI, "get", HUMAN_IN_LOOP_KEY]))
+        .is_ok_and(|v| v.trim() == "on")
+}
+
 /// One setting as `settings --json` lists it: its registry row plus the value in force.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Setting {
     pub key: String,
-    pub group: String,
-    pub label: Option<String>,
+    /// The registry group it is listed under.
+    #[serde(rename = "group")]
+    pub group_id: String,
+    #[serde(deserialize_with = "crate::display::read::name_opt")]
+    pub label: Option<Shown>,
     /// `int`, `float`, `bool`, `enum`, `list`, or `locked`: a safety switch shown with its `reason`
     /// and `file` and changed only by a PR, never set here.
     #[serde(rename = "type")]
@@ -47,15 +65,24 @@ pub struct Setting {
     pub values: Option<Vec<String>>,
     pub scope: Option<String>,
     pub reader: Option<String>,
-    pub description: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_lines_opt")]
+    pub description: Option<Shown>,
+    /// The longer text behind the one-line `description`, shown on hover and in the opened row.
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub detail: Option<Shown>,
+    /// Why its default is what it is: the comment block above its line in its conf (`settings why`).
+    #[serde(deserialize_with = "crate::display::read::note_lines_opt")]
+    pub why: Option<Shown>,
     /// Who may set it: `human` (the CLI refuses an agent session) or `any`; none on a locked row.
     pub who: Option<String>,
     /// The `rules.jsonl` id that says why it has its `who`, or why it is locked.
-    pub rule: Option<String>,
+    #[serde(rename = "rule")]
+    pub rule_id: Option<String>,
     /// A locked row's code, the file a PR changes to change it.
     pub file: Option<String>,
     /// Why a locked row is locked.
-    pub reason: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_lines_opt")]
+    pub reason: Option<Shown>,
 }
 
 impl Setting {
@@ -92,7 +119,15 @@ pub struct Settings {
 /// Read every setting. `settings` exits 1 when a value cannot be read yet still prints the list, so
 /// that list is parsed; a start failure or any other exit is the error.
 pub fn read(runner: &dyn Runner) -> Result<Settings, String> {
-    let argv = argv_of(&[CLI, "--json"]);
+    read_argv(runner, argv_of(&[CLI, "--json"]))
+}
+
+/// [`read`] for one registry group: the CLI reads that group's conf and overrides only.
+pub fn read_group(runner: &dyn Runner, group: &str) -> Result<Settings, String> {
+    read_argv(runner, argv_of(&[CLI, "--json", "--group", group]))
+}
+
+fn read_argv(runner: &dyn Runner, argv: Vec<String>) -> Result<Settings, String> {
     let (code, out) = runner.output(&argv)?;
     if !matches!(code, 0 | 1) {
         return Err(format!("{CLI} exited {code}"));
@@ -144,7 +179,9 @@ pub fn source_text(k: &Setting) -> String {
 #[serde(deny_unknown_fields)]
 pub struct Set {
     pub key: String,
-    pub value: String,
+    /// The value as the form sent it, checked against the key's type before it reaches the argv.
+    #[serde(rename = "value")]
+    pub to: String,
     /// `@<epoch>` or `YYYY-MM-DDTHH:MM` local, or empty for now.
     #[serde(default)]
     pub from: String,
@@ -245,7 +282,7 @@ fn check(k: &Setting, value: &str) -> Result<(), String> {
 /// inside its bounds, and the times epochs or minutes. The CLI checks the rest (the end in the
 /// future, the span, an overlap) and its words come back as the answer.
 pub fn set_argv(s: &Settings, req: &Set) -> Result<Vec<String>, String> {
-    check(known(s, &req.key)?, &req.value)?;
+    check(known(s, &req.key)?, &req.to)?;
     for (what, t) in [("from", &req.from), ("until", &req.until)] {
         if !t.is_empty() && !is_time(t) {
             return Err(format!(
@@ -256,7 +293,7 @@ pub fn set_argv(s: &Settings, req: &Set) -> Result<Vec<String>, String> {
     if req.until.is_empty() && !req.from.is_empty() {
         return Err("a start needs an end: a standing override starts now".into());
     }
-    let mut a = argv_of(&[CLI, "set", &req.key, &req.value]);
+    let mut a = argv_of(&[CLI, "set", &req.key, &req.to]);
     if !req.from.is_empty() {
         a.extend(["--from".into(), req.from.clone()]);
     }
@@ -288,31 +325,21 @@ pub fn end_argv(s: &Settings, e: &End) -> Result<Vec<String>, String> {
     Ok(a)
 }
 
-/// `settings set`: its line, or why it refused.
-pub fn set(runner: &dyn Runner, req: &Set) -> Result<String, String> {
-    let argv = set_argv(&read(runner)?, req)?;
-    runner.run(&argv)
-}
-
-/// `settings end`: its line, or why it refused.
-pub fn end(runner: &dyn Runner, e: &End) -> Result<String, String> {
-    let argv = end_argv(&read(runner)?, e)?;
-    runner.run(&argv)
-}
-
 /// The burn allowance in force, what it lets through and when it changes.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Allowance {
-    pub key: &'static str,
+    pub key: Cow<'static, str>,
     /// `300%`, or `-` when unreadable.
-    pub in_force: String,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub in_force: Shown,
     /// `default`, `override` or `window to Tue 22:00`.
     pub source: String,
     /// The default, None when it is the value in force (its source says `default` already).
-    pub default: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::chip_opt")]
+    pub default: Option<Shown>,
     /// `ok`, `warn` (burning over the sustainable rate, within the allowance) or `bad` (over the
     /// allowance): the one verdict both surfaces draw for the burn figure beside it.
-    pub level: &'static str,
+    pub level: Cow<'static, str>,
     /// claude-acct's figures predate the value in force (`burn::Allowance::lagging`).
     pub lagging: bool,
     pub allowed: Option<f64>,
@@ -321,13 +348,15 @@ pub struct Allowance {
     pub spare: Option<u32>,
     /// When claude-acct wrote the spare and allowed figures: they lag a change by its timer.
     pub as_of: Option<i64>,
-    pub note: &'static str,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub note: Shown,
 }
 
 /// What a surface draws; `error` says so when `settings` could not be read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct View {
-    pub error: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
     pub allowance: Option<Allowance>,
 }
 
@@ -366,25 +395,25 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
         Ok(s) => s,
         Err(error) => {
             return View {
-                error: Some(error),
+                error: Some(Shown::note(&error)),
                 ..View::default()
             }
         }
     };
     let f = &burn.fleet;
     let allowance = s.key(ALLOWANCE_KEY).map(|k| Allowance {
-        key: ALLOWANCE_KEY,
-        in_force: pct_text(&k.value),
+        key: ALLOWANCE_KEY.into(),
+        in_force: Shown::chip(&pct_text(&k.value)),
         source: source_text(k),
-        default: (k.source != "default").then(|| pct_text(&k.default)),
-        level: level(f.allowed, f.sustain, burn.stale.is_none().then_some(f.burn)),
+        default: (k.source != "default").then(|| Shown::chip(&pct_text(&k.default))),
+        level: level(f.allowed, f.sustain, burn.stale.is_none().then_some(f.burn)).into(),
         lagging: burn.allowance.as_ref().is_some_and(|a| a.lagging),
         allowed: f.allowed,
         sustain: (f.sustain > 0.0).then_some(f.sustain),
         burn: burn.stale.is_none().then_some(f.burn),
         spare: f.spare,
         as_of: f.as_of,
-        note: NOTE,
+        note: Shown::note(NOTE),
     });
     View {
         error: None,
@@ -395,23 +424,19 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
 
-    /// A runner that answers `settings --json` with a fixed document and records the rest.
-    struct Fake {
-        json: String,
-        ran: RefCell<Vec<String>>,
-    }
-
-    impl Runner for Fake {
-        fn run(&self, argv: &[String]) -> Result<String, String> {
-            self.ran.borrow_mut().push(argv.join(" "));
-            Ok(if argv.last().map(String::as_str) == Some("--json") {
-                self.json.clone()
-            } else {
-                "ok".into()
-            })
+    #[test]
+    fn human_in_loop_reads_the_value_in_force_and_only_on_is_on() {
+        struct Says(Result<String, String>);
+        impl Runner for Says {
+            fn run(&self, argv: &[String]) -> Result<String, String> {
+                assert_eq!(argv, ["settings", "get", "human.in_loop"]);
+                self.0.clone()
+            }
         }
+        assert!(human_in_loop(&Says(Ok("on\n".into()))));
+        assert!(!human_in_loop(&Says(Ok("off\n".into()))));
+        assert!(!human_in_loop(&Says(Err("settings exited 1".into()))));
     }
 
     const JSON: &str = r#"{"now":1795516600,"window_max_days":7,"overrides":"/x",
@@ -433,7 +458,7 @@ mod tests {
     fn set_of(key: &str, value: &str, from: &str, until: &str) -> Set {
         Set {
             key: key.into(),
-            value: value.into(),
+            to: value.into(),
             from: from.into(),
             until: until.into(),
         }
@@ -509,7 +534,6 @@ mod tests {
             read(&Dies).unwrap_err(),
             "settings: cannot read the settings registry /x"
         );
-        assert!(set(&Dies, &set_of(B, "300", "", "")).is_err());
     }
 
     #[test]
@@ -609,34 +633,6 @@ mod tests {
     }
 
     #[test]
-    fn set_and_end_read_the_list_first_and_run_only_a_checked_argv() {
-        let fake = Fake {
-            json: JSON.into(),
-            ran: RefCell::new(vec![]),
-        };
-        set(&fake, &set_of(B, "250", "", "2026-11-24T22:00")).unwrap();
-        assert!(set(&fake, &set_of("pace.RESERVE_PCT", "1", "", "")).is_err());
-        end(
-            &fake,
-            &End {
-                key: B.into(),
-                from: Some(1795516000),
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            fake.ran.borrow().as_slice(),
-            [
-                "settings --json",
-                "settings set pace.BURN_OVER_PCT 250 --until 2026-11-24T22:00",
-                "settings --json",
-                "settings --json",
-                "settings end pace.BURN_OVER_PCT @1795516000",
-            ]
-        );
-    }
-
-    #[test]
     fn the_request_bodies_refuse_a_field_they_do_not_know() {
         assert!(serde_json::from_str::<Set>(r#"{"key":"A","value":"1","extra":1}"#).is_err());
         assert!(serde_json::from_str::<End>(r#"{"key":"A","from":1,"x":1}"#).is_err());
@@ -651,13 +647,14 @@ mod tests {
         burn.fleet.allowed = Some(6.3);
         burn.fleet.spare = Some(3);
         let v = view(Ok(conf()), &burn);
+        crate::assert_reads_back(&v);
         let a = v.allowance.unwrap();
         assert_eq!(
-            (a.in_force.as_str(), a.default.as_deref()),
+            (a.in_force.text(), a.default.as_ref().map(Shown::text)),
             ("300%", Some("400%"))
         );
         assert_eq!(a.source, format!("window to {}", at(1795586400)));
-        assert_eq!((a.level, a.lagging), ("warn", false));
+        assert_eq!((&*a.level, a.lagging), ("warn", false));
         assert_eq!((a.allowed, a.spare), (Some(6.3), Some(3)));
     }
 
@@ -682,17 +679,14 @@ mod tests {
         )
         .unwrap();
         let a = view(Ok(c.clone()), &Burn::default()).allowance.unwrap();
-        assert_eq!(
-            (a.in_force.as_str(), a.source.as_str()),
-            ("-", "unreadable")
-        );
+        assert_eq!((a.in_force.text(), a.source.as_str()), ("-", "unreadable"));
         assert!(c.named().is_none());
     }
 
     #[test]
     fn a_failed_read_is_the_views_error_and_never_an_empty_all_clear() {
         let v = view(Err("settings: boom".into()), &Burn::default());
-        assert_eq!(v.error.as_deref(), Some("settings: boom"));
+        assert_eq!(v.error.as_ref().map(Shown::text), Some("settings: boom"));
         assert!(v.allowance.is_none());
     }
 

@@ -5,7 +5,8 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::prompt::typed_prompt;
-use super::read::{collapse, content_blocks, own_turn, read, truncate};
+use super::read::{content_blocks, own_turn, read, truncate};
+use crate::lines::one_line;
 
 const SAID_CHARS: usize = 120;
 
@@ -36,7 +37,7 @@ pub(super) fn doing_said(text: &str) -> (String, String) {
                     let desc = c
                         .pointer("/input/description")
                         .and_then(Value::as_str)
-                        .map(collapse)
+                        .map(one_line)
                         .unwrap_or_default();
                     doing = Some(if desc.is_empty() {
                         name.to_string()
@@ -45,7 +46,7 @@ pub(super) fn doing_said(text: &str) -> (String, String) {
                     });
                 }
                 Some("text") if said.is_none() => {
-                    let t = collapse(c.get("text").and_then(Value::as_str).unwrap_or(""));
+                    let t = one_line(c.get("text").and_then(Value::as_str).unwrap_or(""));
                     if !t.is_empty() {
                         said = Some(truncate(&t, SAID_CHARS));
                     }

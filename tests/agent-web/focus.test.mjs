@@ -33,9 +33,9 @@ const day = {
     target: "daily", profile: "personal", path: "/n/journal/daily/2026-11-05.md", rel: "journal/daily/2026-11-05",
     title: { role: "title", text: "2026-11-05" }, exists: true, date: "2026-11-05", prev: "2026-11-04", next: null, hash: "aa",
     markdown: "# 2026-11-05\n\n## Focus\n- [ ] fix the menu #p:demo\n",
-    links: [{ target: "outbox", label: "outbox", exists: true }, { target: "status/inbox", label: "status/inbox", exists: true },
-      { target: "journal/refs/2026-11-05/briefing", label: "journal/refs/2026-11-05/briefing", exists: true },
-      { target: "lab/projects/index", label: "lab/projects/index", exists: true }, { target: "gone", label: "gone", exists: false }],
+    links: [{ target: "outbox", label: { role: "name", text: "outbox" }, exists: true }, { target: "status/inbox", label: { role: "name", text: "status/inbox" }, exists: true },
+      { target: "journal/refs/2026-11-05/briefing", label: { role: "name", text: "journal/refs/2026-11-05/briefing" }, exists: true },
+      { target: "lab/projects/index", label: { role: "name", text: "lab/projects/index" }, exists: true }, { target: "gone", label: { role: "name", text: "gone" }, exists: false }],
   },
   focus: {
     lanes: [lane("Urgent", "- [ ] fix the menu #p:demo #urgent\n- [/] wire the bar", 2, 0), lane("High", "", 0, 0), lane("Done", "- [x] water plants", 0, 1)],
@@ -65,6 +65,12 @@ test("today's lanes are cards, open but Done, with counts, and the rollup and ot
   assert.match(h, /<details class="cfold" data-k="rollup"><summary><b>Rollup/);
   assert.match(h, /<details class="cfold" data-k="sec:Morning"><summary><b>Morning/);
   assert.match(h, /class="task doing"/, "a [/] line reads as doing");
+});
+
+test("the day's reports line reads its Shown summary, never an object", () => {
+  const h = draw({ ...day, reports: { label: "Reports", link: "#reports/today", text: { role: "note", text: "3 reports, 1 unread" } } });
+  assert.match(h, /<a class="dref" href="#reports\/today"><b>Reports<\/b> <span class="muted">3 reports, 1 unread<\/span><\/a>/);
+  assert.doesNotMatch(h, /\[object Object\]/);
 });
 
 test("a #p: tag opens its project, a wikilink opens its note, a missing one is marked", () => {
@@ -208,7 +214,7 @@ test("Edit opens the note's markdown in a textarea with Save; the reading view h
   assert.match(draw(day), /data-f="edit">Edit<\/button>/);
   const h = editing();
   assert.match(h, /<textarea id="f-edit"[^>]*># 2026-11-05\n\n## Focus\n- \[ \] fix the menu #p:demo\n<\/textarea>/);
-  assert.match(h, /data-f="save">Save<\/button>/);
+  assert.match(h, /data-f="save" data-pending="focus:edit">Save<\/button>/);
   assert.match(h, /data-f="cancel">Cancel<\/button>/);
   assert.doesNotMatch(h, /data-f="raw"/, "no Rendered/Raw while editing");
   assert.doesNotMatch(h, /data-f="edit"/);
@@ -334,9 +340,9 @@ test("a row action while one is saving writes nothing and says so", async () => 
   draw(live);
   const sent = putting();
   ctx.input = { dataset: { ln: "8" }, checked: true };
-  await run("fcs.busy = true");
+  await run(`MUTATE_PENDING.add("focus:note")`);
   assert.equal(await run("tickRow(input)"), false);
-  await run("fcs.busy = false");
+  await run(`MUTATE_PENDING.delete("focus:note")`);
   assert.equal(sent.length, 0);
   assert.match(box("d-note").innerHTML, /Still saving the last change/);
 });

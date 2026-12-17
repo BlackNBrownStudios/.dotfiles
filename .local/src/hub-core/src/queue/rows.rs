@@ -18,6 +18,9 @@ pub struct QueueRow<'a> {
     pub stuck: Option<Stuck>,
     /// It finished since local midnight: the `done` chip is done today, on every surface.
     pub today: bool,
+    /// A review row's PR as the PR store has it now (`pr_live`); None for any other row, or when
+    /// the store was not read or holds none of its refs.
+    pub pr: Option<&'a pr_live::Live>,
 }
 
 /// A running or review row that needs a look: the state cell's amber words.
@@ -27,8 +30,8 @@ pub enum Stuck {
     Stalled,
     /// No session of a fresh, full fleet pass works it, `NO_SESSION_GRACE_MIN` after it started.
     NoSession,
-    /// fleet-dispatch spent its fix-ci tries on the PR and filed an agent row (#red #escalate) for it
-    /// (`fix_human`, a name from when the row went to the human).
+    /// fleet-dispatch spent its fix-ci tries on the PR and asked the human about it (ask_stuck, ar-9811)
+    /// (`fix_human`, a name from when a row went to the human).
     PrRed,
     /// As `PrRed`, but the tries were a lander's (`pr_owner: land`): green, and not merging.
     PrGreen,
@@ -124,6 +127,7 @@ impl Queue {
                     today: item
                         .finished_at()
                         .is_some_and(|f| f.timestamp() >= midnight),
+                    pr: self.prs.as_ref().and_then(|p| p.of(item)),
                 }
             })
             .collect();
@@ -178,7 +182,9 @@ impl QueueRow<'_> {
                 "no session of fleet-sessions' last pass works this item (session: {})",
                 self.item.session.as_deref().unwrap_or("none recorded")
             )),
-            (Some(Stuck::PrRed | Stuck::PrGreen), _) => self.item.note.clone(),
+            (Some(Stuck::PrRed | Stuck::PrGreen), _) => {
+                self.item.note.as_ref().map(|n| n.full().to_string())
+            }
             _ if self.item.cancelled() => Some(self.item.cancel_words()),
             _ => None,
         }
@@ -272,10 +278,17 @@ impl crate::table::Row for QueueRow<'_> {
             "acct" => text(said(&i.account)),
             "mode" => text(Some(i.mode.trim()).filter(|m| !m.is_empty())),
             "pr" => text(said(&i.pr)),
+            // A review row's PR when it is merged, closed or a draft; else its own session's CI
+            // word, fresher than the store's (a 10-minute sync), which is the fallback.
             "ci" => text(
-                self.own()
-                    .and_then(|h| h.ci.as_deref())
-                    .map(str::to_lowercase)
+                self.pr
+                    .and_then(pr_live::Live::settled)
+                    .or_else(|| {
+                        self.own()
+                            .and_then(|h| h.ci.as_deref())
+                            .map(str::to_lowercase)
+                    })
+                    .or_else(|| self.pr.and_then(pr_live::Live::ci_word))
                     .as_deref(),
             ),
             "session" => text(
@@ -283,7 +296,7 @@ impl crate::table::Row for QueueRow<'_> {
                     .map(|h| session_name(&h.target))
                     .filter(|t| !t.is_empty()),
             ),
-            "plan" => text(i.plan_label.as_deref()),
+            "plan" => text(i.plan_label.as_ref().map(Shown::full)),
             "title" => Val::Text(i.title()),
             _ => Val::None,
         }
@@ -309,10 +322,9 @@ impl crate::table::Row for QueueRow<'_> {
             "#" => self.start.map_or(Val::None, |n| Val::Num(-(n as f64))),
             "priority" => match self.item.priority.trim() {
                 "" => Val::None,
-                p => Val::Num(
-                    crate::priority::rank(p)
-                        .map_or(0.5, |i| (crate::priority::words().len() - 1 - i) as f64),
-                ),
+                p => Val::Num(agent_core::priority::rank(p).map_or(0.5, |i| {
+                    (agent_core::priority::words().len() - 1 - i) as f64
+                })),
             },
             c => self.val(c),
         }
@@ -356,7 +368,7 @@ impl crate::table::Row for QueueRow<'_> {
     /// A bare word also finds the slug, the tags and the task the title was cut from.
     fn text(&self) -> String {
         let i = self.item;
-        [i.title.full(), &i.slug, &i.project, &i.tags, &i.task]
+        [i.title.full(), &i.slug, &i.project, &i.tags, &i.item_text]
             .join("\n")
             .to_lowercase()
     }

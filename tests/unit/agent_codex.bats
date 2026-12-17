@@ -58,7 +58,7 @@ remote_sha() { git --git-dir="$SANDBOX/origin.git" rev-parse -q --verify "refs/h
   assert_success
   [ -z "$(remote_sha salvage/cx)" ] || fail "salvaged a checkout at the trunk"
   echo two > b
-  agent-queue set cx pr=acme/game#4 >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set cx pr=acme/game#4 >/dev/null   # arranges an item with a PR, as agent-land records one
   run "$SUBJECT" run "x"
   [ -z "$(remote_sha salvage/cx)" ] || fail "salvaged an item with a PR"
   agent-queue set cx pr= from=canary tags=canary >/dev/null
@@ -121,4 +121,66 @@ remote_sha() { git --git-dir="$SANDBOX/origin.git" rev-parse -q --verify "refs/h
   assert_success
   assert_equal "$(item salvage)" "feat/menu@$(git rev-parse HEAD)"
   [ -z "$(remote_sha salvage/cx)" ] || fail "pushed a salvage copy of work already on origin"
+}
+
+@test "on a worker's clone of the store, the thread a run claims reaches the dispatcher's clone of the item" {
+  # The worker shape: the store is a peer clone (its own .sync/no-lease), its writes reach the dispatcher
+  # only through origin (store_hook's store-sync), never by a shared file. $HOME/.agent is the dispatcher's.
+  # The repo's store-sync on PATH, as tmux-world is: store_hook calls it by name, and a runner has none of its own.
+  printf '#!/bin/sh\nexec "%s/.local/bin/store-sync" "$@"\n' "$REPO_ROOT" > "$SANDBOX/bin/store-sync" && chmod +x "$SANDBOX/bin/store-sync"
+  export STORE_SYNC_CONF="$SANDBOX/store.env" STORE_SYNC_SSH_KEY=/nonexistent
+  git init -q --bare -b master "$SANDBOX/store-origin.git"; git init -q --bare -b master "$SANDBOX/store-backup.git"
+  printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$SANDBOX/store-origin.git" "$SANDBOX/store-backup.git" > "$STORE_SYNC_CONF"
+  local lead="$HOME/.agent" worker="$SANDBOX/worker-store"
+  printf '.sync/\n' > "$lead/.gitignore"
+  git -C "$lead" init -q -b master && git -C "$lead" add -A && git -C "$lead" commit -q -m seed
+  git -C "$lead" push -q "$SANDBOX/store-origin.git" master
+  AGENT_STORE_DIR="$lead" store-sync join >/dev/null
+  git clone -q "$SANDBOX/store-origin.git" "$worker"
+  AGENT_STORE_DIR="$worker" store-sync join >/dev/null
+  mkdir -p "$worker/.sync" && : > "$worker/.sync/no-lease"
+  AGENT_STORE_DIR="$worker" AGENT_QUEUE_DIR="$worker/queue" run "$SUBJECT" run "x"
+  assert_success
+  # The dispatcher brings its clone up to origin as reap does before it reads an item.
+  AGENT_STORE_DIR="$lead" store-sync fresh >/dev/null
+  assert_equal "$(AGENT_STORE_DIR="$lead" item sessions)" th-1
+}
+
+@test "a run or resume in which codex names no thread records end_reason refused, claims nothing, and a later thread clears it" {
+  # codex with no login on its host exits before its first event (razer-laptop, 2026-12-11).
+  printf '#!/usr/bin/env bash\necho "Error: Not logged in. Run \\`codex login\\` or set CODEX_API_KEY."\nexit 1\n' > "$CODEX_BIN"
+  run "$SUBJECT" run "x"
+  assert_failure 1
+  assert_equal "$(item end_reason)" refused
+  assert_equal "$(item sessions)" ''
+  # A resume codex turns away is refused too, and claims no thread it did not name.
+  run "$SUBJECT" resume th-0 "go on"
+  assert_failure 1
+  assert_equal "$(item end_reason) $(item sessions)" 'refused '
+  # A later call in the same run that names its thread clears the refused: its rollout says how the run ended.
+  codex_stub 'exit 1'
+  run "$SUBJECT" run "x"
+  assert_equal "$(item end_reason) $(item sessions)" ' th-1'
+  # Negative control: a run its timeout or a signal ended before codex named a thread records nothing.
+  agent-queue set cx end_reason= >/dev/null
+  printf '#!/usr/bin/env bash\nexit 143\n' > "$CODEX_BIN"
+  run "$SUBJECT" run "x"
+  assert_failure 143
+  assert_equal "$(item end_reason)" ''
+}
+
+@test "a claim that fails while codex runs is made again when it ends; a resume claims its thread even when codex names none" {
+  local real; real=$(command -v agent-queue)
+  mkdir -p "$SANDBOX/shim"
+  printf '#!/usr/bin/env bash\nif [ "$1" = claim ] && [ ! -e "%s/claimed-once" ]; then : > "%s/claimed-once"; exit 1; fi\nexec %q "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$real" > "$SANDBOX/shim/agent-queue"
+  chmod +x "$SANDBOX/shim/agent-queue"
+  PATH="$SANDBOX/shim:$PATH" run "$SUBJECT" run "x"
+  assert_success
+  [ -e "$SANDBOX/claimed-once" ] || fail "the claim while codex ran was not made"
+  assert_equal "$(item sessions)" th-1
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$CODEX_BIN"
+  run "$SUBJECT" resume th-2 "go on"
+  assert_success
+  assert_equal "$(item sessions) $(item end_reason)" 'th-1 th-2 '
 }

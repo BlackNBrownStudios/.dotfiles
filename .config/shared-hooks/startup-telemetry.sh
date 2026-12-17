@@ -100,16 +100,17 @@ startup_record() {
   hook_ms=$hook_age
   [ "$hook_ms" != null ] || hook_ms=$(jq -n "$phases | [.[]] | add" 2>/dev/null) || hook_ms=null
   [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null || return 0
+  # bounded: a number or flag with a null or zero default; a number, flag or timestamp
   jq -nc --arg sid "$2" --arg source "$3" --arg project "$4" --arg hook "$1" \
-     --argjson phases "$phases" --argjson mcp "$mcp" --argjson hook_ms "${hook_ms:-null}" \
-     --argjson c "$claude_age" --argjson h "$hook_age" \
+     --slurpfile phases <(printf '%s\n' "$phases") --slurpfile mcp <(printf '%s\n' "$mcp") --argjson hook_ms "${hook_ms:-null}" \
+     --slurpfile c <(printf '%s\n' "$claude_age") --argjson h "$hook_age" \
      --arg version "${exe##*/}" --arg entry "${CLAUDE_CODE_ENTRYPOINT:-}" \
      --arg attended "${CLAUDE_CODE_SESSION_ATTENDED:-}" --arg host "${HOSTNAME:-$(uname -n)}" '
     def nz: if . == "" then null else . end;
     {ts: (now | todate), epoch: (now | floor), sid: $sid, source: $source, project: $project,
      host: $host, version: ($version | nz), entry: ($entry | nz), attended: ($attended == "1"),
-     process_ms: (if $c != null and $h != null then $c - $h else null end),
-     hook_ms: $hook_ms, ready_ms: $c,
-     hooks: [{name: $hook, ms: $hook_ms, phases: $phases}], mcp: $mcp}' \
+     process_ms: (if $c[0] != null and $h != null then $c[0] - $h else null end),
+     hook_ms: $hook_ms, ready_ms: $c[0],
+     hooks: [{name: $hook, ms: $hook_ms, phases: $phases[0]}], mcp: $mcp[0]}' \
     2>/dev/null >>"$log" || true   # 2> first: a failed open is quiet too
 }

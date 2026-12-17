@@ -7,6 +7,8 @@ name = "agent-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
+ "libc",
  "project-map",
  "serde",
  "serde_json",

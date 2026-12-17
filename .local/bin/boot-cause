@@ -99,11 +99,12 @@ cmd_sample() {
   temp=$(read_tctl)
   if u=$(ups_state); then IFS=$'\t' read -r ups_name ups_status ups_charge <<<"$u"; fi
   local line
+  # bounded: an epoch second or a count; a number, flag or timestamp
   line=$(jq -nc --arg host "$HOST" --arg boot "$BOOT_ID" --argjson epoch "$(date +%s)" \
-    --argjson ac "$ac" --argjson bat "$bat_pct" --arg bats "$bat_status" --arg temp "$temp" \
+    --slurpfile ac <(printf '%s\n' "$ac") --argjson bat "$bat_pct" --arg bats "$bat_status" --arg temp "$temp" \
     --arg load1 "$(cut -d' ' -f1 /proc/loadavg)" --arg kernel "$(uname -r)" \
     --arg un "$ups_name" --arg us "$ups_status" --arg uc "$ups_charge" \
-    '{epoch:$epoch, boot_id:$boot, ac_online:$ac, battery_pct:$bat, battery_status:$bats,
+    '{epoch:$epoch, boot_id:$boot, ac_online:$ac[0], battery_pct:$bat, battery_status:$bats,
       cpu_temp_c:(($temp | tonumber? | . + 0) // null), load1:($load1|tonumber), kernel:$kernel,
       ups:(if $us == "" then null else {name:$un, status:$us, charge_pct:($uc|tonumber? // null)} end)}') || die "sample failed"
   { [ -f "$STATE/samples.log" ] && tail -n "$((SAMPLE_KEEP - 1))" "$STATE/samples.log"; printf '%s\n' "$line"; } >"$STATE/samples.log.tmp" \
@@ -116,9 +117,10 @@ cmd_sample() {
 co_reboot() {
   local json
   json=$(PROM_TIMEOUT=$CURL_TIMEOUT prom_q node_boot_time_seconds) || return 1
-  jq -r --argjson b "$1" --argjson w "$CO_WINDOW" '
+  # bounded: a numeric setting
+  jq -r --slurpfile b <(printf '%s\n' "$1") --argjson w "$CO_WINDOW" '
     [.data.result[]
-     | select((.value[1] | tonumber) as $v | $v >= $b - $w and $v <= $b + $w and $v != $b)
+     | select((.value[1] | tonumber) as $v | $v >= $b[0] - $w and $v <= $b[0] + $w and $v != $b[0])
      | .metric.instance] | unique | length' <<<"$json" 2>/dev/null
 }
 
@@ -167,8 +169,9 @@ cmd_record() {
   # The newest sample from before this boot: the timer may have written this boot's first one already.
   # Used only when taken within SAMPLE_FRESH of the log's end; an older one is a gap, not evidence.
   local sample='null' sample_ac sample_pct sample_ups
-  sample=$(jq -c --argjson b "$boot_epoch" --argjson e "$last_epoch" --argjson f "$SAMPLE_FRESH" \
-    'select(.epoch < $b and ($e - .epoch) <= $f)' "$STATE/samples.log" 2>/dev/null | tail -n1)
+  # bounded: a number, flag or timestamp; a numeric setting
+  sample=$(jq -c --slurpfile b <(printf '%s\n' "$boot_epoch") --argjson e "$last_epoch" --argjson f "$SAMPLE_FRESH" \
+    'select(.epoch < $b[0] and ($e - .epoch) <= $f)' "$STATE/samples.log" 2>/dev/null | tail -n1)
   [ -n "$sample" ] || sample='null'
   # The kernel it ran, on every record, so a run of deaths on one kernel shows (2026-11-19: every boot on
   # 7.3.5 died, the 7.3.4 boot before it ran 40 h clean).
@@ -213,6 +216,7 @@ cmd_record() {
     elif [ "${co_n:-null}" != null ] && [ "$co_n" -ge "$CO_MIN" ]; then
       cause=house-power-event confidence=medium
       evidence+=("$co_n other hosts booted within $((CO_WINDOW / 60)) min of this one")
+    # bounded: a numeric setting
     elif jq -e --argjson h "$FLEET_HOT_TCTL" '(.cpu_temp_c // 0) >= $h' <<<"$sample" >/dev/null 2>&1; then
       cause=thermal-suspect confidence=medium
       evidence+=("last sample read the CPU at $(jq -r .cpu_temp_c <<<"$sample") C, at or over the $FLEET_HOT_TCTL C throttle point, with no other cause")
@@ -229,7 +233,7 @@ cmd_record() {
       evidence+=("last sample: $(jq -c 'del(.boot_id,.host)' <<<"$sample")")
     fi
     local peak
-    peak=$(jq -rs --argjson b "$boot_epoch" '[.[] | select(.epoch < $b)] | select(length > 0)
+    peak=$(jq -rs --slurpfile b <(printf '%s\n' "$boot_epoch") '[.[] | select(.epoch < $b[0])] | select(length > 0)
       | "peak over the last \(length) samples: load \(map(.load1 // 0) | max), CPU \(map(.cpu_temp_c // empty) | max // "unread") C"' \
       "$STATE/samples.log" 2>/dev/null)
     [ -z "$peak" ] || [ "$sample" = null ] || evidence+=("$peak")
@@ -252,14 +256,15 @@ write_record() {
   ev=$(printf '%s\n' "${evidence[@]-}" | jq -R . | jq -sc 'map(select(. != ""))')
   gp=$(printf '%s\n' "${gaps[@]-}" | jq -R . | jq -sc 'map(select(. != ""))')
   lines=$(tail -n "$KEEP_LINES" <<<"${body:-}" | jq -R . | jq -sc .)
+  # bounded: a number, flag or timestamp; a number or flag with a null or zero default; one canary sample record
   jq -nc --arg host "$HOST" --arg boot "$BOOT_ID" --argjson at "$now" --argjson boot_epoch "$boot_epoch" \
     --arg cause "$cause" --arg conf "$confidence" --arg shutdown "$shutdown" \
-    --argjson last "${last_epoch:-0}" --argjson gap "${gap_s:-0}" --argjson ev "$ev" --argjson gaps "$gp" \
-    --argjson co "$co" --argjson sample "${sample:-null}" --argjson log "${lines:-[]}" \
+    --argjson last "${last_epoch:-0}" --argjson gap "${gap_s:-0}" --slurpfile ev <(printf '%s\n' "$ev") --slurpfile gaps <(printf '%s\n' "$gp") \
+    --slurpfile co <(printf '%s\n' "$co") --argjson sample "${sample:-null}" --slurpfile log <(printf '%s\n' "${lines:-[]}") \
     --arg kernel "${kernel:-}" \
     '{host:$host, boot_id:$boot, recorded_epoch:$at, boot_epoch:$boot_epoch,
       previous:{shutdown:$shutdown, last_log_epoch:$last, gap_s:$gap, kernel:(if $kernel == "" then null else $kernel end)},
-      cause:$cause, confidence:$conf, evidence:$ev, gaps:$gaps, hosts_rebooted_with:$co, last_sample:$sample, last_log:$log}' \
+      cause:$cause, confidence:$conf, evidence:$ev[0], gaps:$gaps[0], hosts_rebooted_with:$co[0], last_sample:$sample, last_log:$log[0]}' \
     >>"$DIR/$HOST.jsonl" || die "could not write $DIR/$HOST.jsonl"
   printf 'boot-cause: previous boot ended %s (%s): %s\n' "$cause" "$confidence" "${evidence[0]-}"
 }

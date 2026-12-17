@@ -1,8 +1,8 @@
 //! The one order open rows are worked in: what the sheet's sections are cut from, and what
 //! every reader of `notes board --json` sorts by instead of deriving its own.
 //!
-//! Smaller is sooner: a row due soon, then the priority tag, then a fault (a `fix(area):` row, or one tagged `#why/fault`, `#why/runtime-fault` or
-//! `#why/blocks-work`) before any other row of its priority, then a row the human asked for (`#requested`), then
+//! Smaller is sooner: a row due soon, then the priority tag, then a fault (a `fix(area):` row, or one tagged with a
+//! [`FAULT_WHYS`] reason) before any other row of its priority, then a row the human asked for (`#requested`), then
 //! the oldest `#cMMDD`. Ties keep file order (callers sort stably).
 //! Counted from the row's own tags, so the order explains itself and no model scores it.
 //! One input is not the row's own: a row aimed at the project's targeted version ([`Aim`])
@@ -112,8 +112,23 @@ const REQUESTED: &str = "#requested";
 const FAULT_TYPE: &str = "fix";
 
 /// The `#why/` reasons that make a row a fault whatever its type (hc-1840): a `chore(...)` row
-/// tagged one ranks as a `fix(area):` row does. Slugs of `priority-reasons.tsv`.
-const FAULT_WHYS: [&str; 3] = ["#why/fault", "#why/runtime-fault", "#why/blocks-work"];
+/// tagged one ranks as a `fix(area):` row does, and [`Rank::called_for`] commits it to a window
+/// with the asks. Every fault slug of `priority-reasons.tsv` at every level (hc-2036: a
+/// `feat(...)` tagged access-hole and `check(...)` rows tagged red-main or firing-alert ranked
+/// below plain rows); the rest of its slugs (release-needs, requested, feature, epic-turn, sot,
+/// upkeep) name no fault.
+const FAULT_WHYS: [&str; 10] = [
+    "#why/outage",
+    "#why/live-exposure",
+    "#why/quick-fault",
+    "#why/red-main",
+    "#why/blocks-work",
+    "#why/access-hole",
+    "#why/runtime-fault",
+    "#why/firing-alert",
+    "#why/fault",
+    "#why/minor-fault",
+];
 
 /// Days ahead a due date pulls a row up: the same window `fleet-dispatch` RANK_JQ uses.
 pub(crate) const DUE_SOON_DAYS: i64 = 3;
@@ -340,23 +355,47 @@ mod tests {
     #[test]
     fn a_fault_tag_makes_a_row_of_any_type_a_fault() {
         // hc-1840: hc-1674 (a chore tagged #why/runtime-fault) sat under hc-1589, a plain row of its priority.
-        for why in ["fault", "runtime-fault", "blocks-work"] {
+        // hc-2036: hc-1853 (a feat tagged #why/access-hole) ranked below plain #high rows.
+        for why in [
+            "fault",
+            "runtime-fault",
+            "blocks-work",
+            "access-hole",
+            "red-main",
+            "firing-alert",
+            "outage",
+            "live-exposure",
+            "quick-fault",
+            "minor-fault",
+        ] {
             let l = format!("- [ ] chore(deploy): x #high #why/{why} #c1105");
             assert_eq!(of(&l, d(TODAY)).fault, 0, "{why}");
         }
         let out = sorted(&[
             "- [ ] feat(app): plain #high #requested #c1101",
             "- [ ] chore(deploy): tagged #high #why/runtime-fault #c1105",
+            "- [ ] feat(forgejo): hole #high #why/access-hole #c1106",
         ]);
         assert_eq!(
             out,
             [
                 "chore(deploy): tagged #why/runtime-fault",
+                "feat(forgejo): hole #why/access-hole",
                 "feat(app): plain"
             ]
         );
-        // Negative controls: another reason, and the tag inside the id marker, are no fault.
-        assert_eq!(of("- [ ] chore(a): x #high #why/upkeep", d(TODAY)).fault, 1);
+        // Negative controls: every other reason, and the tag inside the id marker, are no fault.
+        for why in [
+            "release-needs",
+            "requested",
+            "feature",
+            "epic-turn",
+            "sot",
+            "upkeep",
+        ] {
+            let l = format!("- [ ] chore(a): x #high #why/{why}");
+            assert_eq!(of(&l, d(TODAY)).fault, 1, "{why}");
+        }
         assert_eq!(
             of("- [ ] chore(a): x #high <!-- #why/fault -->", d(TODAY)).fault,
             1

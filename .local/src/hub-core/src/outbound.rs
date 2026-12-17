@@ -3,18 +3,19 @@
 //! fold as mkt's `FOLD` (docs/operations/mkt.md). The Marketing tab lists them, and agent-web
 //! serves an ask's preview image only when it lies under this dir.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::costs::DAY;
 
 /// An item in review longer than this turns Marketing amber (the plan's telemetry rule).
 pub const STALE_DAYS: i64 = 7;
 /// How far back the tab lists a sent item.
 pub const SENT_DAYS: i64 = 30;
-
-const DAY: i64 = 86_400;
 
 /// The image types a preview may be, and the content type each is served as.
 const IMAGES: [(&str, &str); 5] = [
@@ -26,28 +27,34 @@ const IMAGES: [(&str, &str); 5] = [
 ];
 
 /// One item, its events folded in file order.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: String,
     pub project: String,
     pub channel: String,
     pub kind: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
     pub title: crate::display::Shown,
-    pub draft: String,
+    /// The draft file's path.
+    #[serde(rename = "draft")]
+    pub draft_path: String,
     pub utm: String,
     /// The review ask's id, its verdict (post, hand, skip, revise) and who gave it.
-    pub ask: String,
+    #[serde(rename = "ask")]
+    pub ask_id: String,
     pub verdict: String,
-    pub reviewed_by: String,
+    #[serde(rename = "reviewed_by")]
+    pub reviewer: String,
     pub url: String,
     pub created: Option<i64>,
     pub asked: Option<i64>,
     pub sent: Option<i64>,
     /// draft, review, approved, revise, skipped or sent: the last step it reached.
-    pub state: &'static str,
+    pub state: Cow<'static, str>,
     /// What `mkt metrics` last recorded for a sent item (docs/operations/mkt.md "Verbs"), one line
     /// for the web and the TUI: "4 search clicks 7d, 9 wishlist adds 7d", "so far" until its week is read.
-    pub results: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub results: crate::display::Shown,
 }
 
 impl Item {
@@ -57,11 +64,11 @@ impl Item {
             ("project", &mut self.project),
             ("channel", &mut self.channel),
             ("kind", &mut self.kind),
-            ("draft", &mut self.draft),
+            ("draft", &mut self.draft_path),
             ("utm", &mut self.utm),
-            ("ask", &mut self.ask),
+            ("ask", &mut self.ask_id),
             ("verdict", &mut self.verdict),
-            ("reviewed_by", &mut self.reviewed_by),
+            ("reviewed_by", &mut self.reviewer),
             ("url", &mut self.url),
         ] {
             if let Some(v) = s(k) {
@@ -93,24 +100,25 @@ impl Item {
                 {
                     r.push_str(&format!(", so far to {to}"));
                 }
-                self.results = r;
+                self.results = crate::display::Shown::note(&r);
             }
             _ => {}
         }
     }
 
     fn settle(&mut self) {
-        self.state = if self.sent.is_some() {
+        let state = if self.sent.is_some() {
             "sent"
         } else {
             match self.verdict.as_str() {
                 "skip" => "skipped",
                 "revise" => "revise",
-                "" if !self.ask.is_empty() => "review",
+                "" if !self.ask_id.is_empty() => "review",
                 "" => "draft",
                 _ => "approved",
             }
         };
+        self.state = state.into();
     }
 
     /// Days it has waited on its review ask, at `now`.
@@ -173,7 +181,7 @@ pub fn read(dir: &Path, project: &str) -> Result<Vec<Item>, String> {
 pub fn shown(items: &[Item], now: i64) -> Vec<Item> {
     let mut out: Vec<Item> = items
         .iter()
-        .filter(|i| match i.state {
+        .filter(|i| match i.state.as_ref() {
             "sent" => i.sent.is_some_and(|t| now - t <= SENT_DAYS * DAY),
             "skipped" => false,
             _ => true,
@@ -306,7 +314,10 @@ mod tests {
     #[test]
     fn events_fold_by_id_into_the_last_state_each_reached() {
         let items = fold(&ledger());
-        let st: Vec<(&str, &str)> = items.iter().map(|i| (i.id.as_str(), i.state)).collect();
+        let st: Vec<(&str, &str)> = items
+            .iter()
+            .map(|i| (i.id.as_str(), i.state.as_ref()))
+            .collect();
         assert_eq!(
             st,
             [
@@ -317,7 +328,7 @@ mod tests {
         );
         let b = &items[1];
         assert_eq!(
-            (b.ask.as_str(), b.verdict.as_str(), b.url.as_str()),
+            (b.ask_id.as_str(), b.verdict.as_str(), b.url.as_str()),
             ("Ef34Gh", "hand", "https://bsky.app/x")
         );
         assert_eq!(items[0].waited_days(T0), Some(14));
@@ -337,6 +348,12 @@ mod tests {
             bare.results, "9 wishlist adds 7d",
             "no day to say \"so far\" to"
         );
+    }
+
+    /// agent-web keeps Coverage, these items in it, across a restart (`warm::kept`, ar-8373).
+    #[test]
+    fn the_items_read_back_from_a_kept_copy() {
+        crate::assert_reads_back(&fold(&ledger()));
     }
 
     #[test]

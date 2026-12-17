@@ -36,7 +36,14 @@ pub(super) fn dept_note(pv: &ProjView, cov: Option<&Coverage>, key: &str) -> Opt
     Some(match cov {
         None => "departments: reading...".into(),
         Some(c) if c.says.is_empty() => format!("departments not read: {key} is not in Coverage"),
-        Some(c) => format!("departments not read: {}", c.says.join(" ")),
+        Some(c) => format!(
+            "departments not read: {}",
+            c.says
+                .iter()
+                .map(hub_core::display::Shown::full)
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
     })
 }
 
@@ -76,7 +83,7 @@ pub(super) fn overview(
         ));
         if pv.needs {
             for i in &g.items {
-                out.extend(wrapped("      ", i, Default::default(), p, w));
+                out.extend(wrapped("      ", i.full(), Default::default(), p, w));
             }
         }
     }
@@ -100,7 +107,7 @@ pub(super) fn overview(
     out.push(Line::raw(""));
     out.push(sec_head(
         "SYSTEMS",
-        &pg.systems_says,
+        pg.systems_says.full(),
         "  j/k pick, Enter opens Deliverables filtered to it",
         p,
         w,
@@ -129,11 +136,11 @@ pub(super) fn overview(
 
 /// Stage: the next stage's checks not met, failing first, then a human's, then the rest.
 pub(super) fn stage(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![sec_head("NEXT STAGE", &pg.next_says, "", p, w)];
+    let mut out = vec![sec_head("NEXT STAGE", pg.next_says.full(), "", p, w)];
     for r in &pg.next_rows {
         out.extend(wrapped(
             &format!("  {:<6} ", r.result),
-            &format!("{} ({})", r.requirement, r.stage),
+            &format!("{} ({})", r.requirement.full(), r.stage),
             warn_if(r.result == "FAIL", p),
             p,
             w,
@@ -151,18 +158,18 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         vec![
             v.version.clone().into(),
             cell(v.status.clone(), crate::releases::alert(v.level, p)),
-            cell(v.line_text.clone(), p.dim()),
-            v.progress_text.clone().into(),
-            cell(v.cut_text.clone(), p.dim()),
+            cell(v.line_text.full(), p.dim()),
+            v.progress_text.full().to_string().into(),
+            cell(v.cut_text.full(), p.dim()),
         ]
     };
     let app = |a: &AppLine| -> Vec<Cell> {
         vec![
             a.app.clone().into(),
-            cell(a.status_text.clone(), crate::releases::alert(a.level, p)),
-            a.live_text.clone().into(),
-            cell(a.released_text.clone(), p.dim()),
-            cell(a.line_text.clone(), p.dim()),
+            cell(a.status_text.full(), crate::releases::alert(a.level, p)),
+            a.live_text.full().to_string().into(),
+            cell(a.released_text.full(), p.dim()),
+            cell(a.line_text.full(), p.dim()),
         ]
     };
     let vers = |vs: &[Version]| {
@@ -193,11 +200,11 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         w,
     )];
     for e in &t.errors {
-        out.extend(wrapped("  ", e, p.bad(), p, w));
+        out.extend(wrapped("  ", e.full(), p.bad(), p, w));
     }
-    out.extend(wrapped("  ", &t.line_text, p.dim(), p, w));
+    out.extend(wrapped("  ", t.line_text.full(), p.dim(), p, w));
     for e in &t.elsewhere {
-        out.extend(wrapped("  ", &e.text, Default::default(), p, w));
+        out.extend(wrapped("  ", e.text.full(), Default::default(), p, w));
     }
     if !t.versions.is_empty() {
         out.extend(vers(&t.versions));
@@ -219,7 +226,7 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         "  F lists them"
     };
     out.push(Line::raw(""));
-    out.push(sec_head("LEGACY", &t.legacy_says, keys, p, w));
+    out.push(sec_head("LEGACY", t.legacy_says.full(), keys, p, w));
     if pv.legacy {
         if !t.legacy_versions.is_empty() {
             out.extend(vers(&t.legacy_versions));
@@ -233,19 +240,22 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
 
 /// Activity: the shipped versions, the dev timeline and the agent's status note.
 pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![sec_head("SHIPPED", &pg.shipped_says, "", p, w)];
+    let mut out = vec![sec_head("SHIPPED", pg.shipped_says.full(), "", p, w)];
     for s in &pg.shipped {
-        out.extend(wrapped("  ", s, Default::default(), p, w));
+        out.extend(wrapped("  ", s.full(), Default::default(), p, w));
     }
     if let Some(t) = &pg.timeline {
         out.push(Line::raw(""));
         out.push(sec_head("TIMELINE", t.says.text(), "", p, w));
         for n in &t.notes {
-            out.extend(wrapped("  ", n, p.dim(), p, w));
+            out.extend(wrapped("  ", n.full(), p.dim(), p, w));
         }
         for l in &t.lines {
             out.push(clip_line(
-                Line::styled(format!("  {}", l.line), crate::releases::alert(l.level, p)),
+                Line::styled(
+                    format!("  {}", l.line.full()),
+                    crate::releases::alert(l.level, p),
+                ),
                 w,
             ));
         }
@@ -273,7 +283,7 @@ pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'s
 }
 
 /// A doc list as `path  title  day` lines under a head: the first `KNOWLEDGE_SHOWN`, then how
-/// many more the page holds (the CLI caps each list itself).
+/// many more the page holds (the CLI lists every entry).
 pub(super) fn doc_lines(
     head: &str,
     docs: &[hub_core::space::Doc],
@@ -397,7 +407,7 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
             Line::styled(
                 format!(
                     "  {:<11} {}  {}",
-                    n.why,
+                    n.via,
                     n.path,
                     n.title.as_ref().map_or("", Shown::full)
                 ),
@@ -432,7 +442,7 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         p,
     ));
     for e in &s.errors {
-        out.extend(wrapped("  ", e, p.dim(), p, w));
+        out.extend(wrapped("  ", e.full(), p.dim(), p, w));
     }
     out
 }

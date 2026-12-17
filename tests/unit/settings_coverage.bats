@@ -34,8 +34,11 @@ hook_surfaces() {
 # source_caps FILE -> source.<name>.<opt> for each cap token on each line of a claude-acct sources
 # file: the tokens claude-acct takes from settings (run_rpm, parent and host are no caps)
 source_caps() {
-  awk '!/^#/ && NF > 3 { for (i = 4; i <= NF; i++) { split($i, t, "="); if (t[1] ~ /^(reserve|max_live|rpm|rpd|run_usd|alert|priority)$/) print "source." $1 "." t[1] } }' "$1" | sort -u
+  awk '!/^#/ && NF > 3 { for (i = 4; i <= NF; i++) { split($i, t, "="); if (t[1] ~ /^(reserve|rpm|rpd|run_usd|priority)$/) print "source." $1 "." t[1] } }' "$1" | sort -u
 }
+
+# source_rows -> each source.<name>.<opt> registry row: source.ALERT is the group's one switch, no cap on a line
+source_rows() { settings_keys source | grep -E '^source\.[^.]+\.[^.]+$' | sort -u; }
 
 # has_row KEY -> exit 0 when a registry row is KEY or under it; a guard's row may drop the -guard
 has_row() { settings_has_row "$1" || settings_has_row "${1%-guard}"; }
@@ -85,10 +88,20 @@ uncovered() {
   local caps rows
   caps=$(source_caps "$REPO_ROOT/.config/claude-acct/sources")
   [ "$(wc -l <<<"$caps")" -gt 10 ] || fail "the sources scan found too few caps: $caps"
-  rows=$(settings_keys source | sort -u)
+  rows=$(source_rows)
   run comm -3 <(echo "$caps") <(echo "$rows")
   assert_success
   assert_output ''
+}
+
+@test "each name in source.ALERT's default is a source in the claude-acct sources file" {
+  local names bad=""
+  [[ -n "$(settings_default source.ALERT)" ]] || fail "source.ALERT has no default"
+  names=$(awk '!/^#/ && NF { print $1 }' "$REPO_ROOT/.config/claude-acct/sources")
+  for n in $(settings_default source.ALERT | tr , ' '); do
+    [[ "$n" == all || "$n" == none ]] || grep -qxF -- "$n" <<<"$names" || bad+="$n "
+  done
+  [[ -z "$bad" ]] || fail "source.ALERT names no source: $bad"
 }
 
 @test "negative control: a planted cap with no row is named, and so is a row whose cap is gone" {
@@ -96,7 +109,7 @@ uncovered() {
   cp "$REPO_ROOT/.config/claude-acct/sources" "$SANDBOX/sources"
   sed -i '/^nim /s/$/ rpd=99/' "$SANDBOX/sources"
   caps=$(source_caps "$SANDBOX/sources")
-  rows=$(settings_keys source | sort -u)
+  rows=$(source_rows)
   run comm -23 <(echo "$caps") <(echo "$rows")
   assert_output 'source.nim.rpd'
   sed -i '/^go /s/ run_usd=[^ ]*//' "$SANDBOX/sources"

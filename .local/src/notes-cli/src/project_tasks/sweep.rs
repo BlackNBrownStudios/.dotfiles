@@ -508,12 +508,12 @@ pub(super) fn append_done_rows(content: &str, section: &str, rows: &[String]) ->
 /// Every sheet write already rolls done rows off past the `[sheet]` window (see [`tidy`]);
 /// this verb is the explicit, whole-board form for the agent lane.
 pub fn archive(p: &Profile, log: &Logger, name: &str, dry_run: bool, lane: Lane) -> Result<i32> {
-    if lane == Lane::Human {
+    let dir = projects::project_dir(p, name)?;
+    if lane == Lane::Human || crate::agent_sheet::one_sheet(&dir) {
         bail!(
-            "archive moves the agent board's done rows (--agent); the human sheet's done rows freeze with `notes projects --release`"
+            "archive moves an agent board's done rows (--agent); a sheet's done rows, a one-sheet project's agent rows too, roll off on each write and freeze with `notes projects --release`"
         );
     }
-    let dir = projects::project_dir(p, name)?;
     let board = crate::agent_sheet::sheet_path(&dir);
     let Ok(content) = fs::read_to_string(&board) else {
         bail!("{name} has no agent board ({})", board.display());

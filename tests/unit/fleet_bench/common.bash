@@ -17,23 +17,25 @@ setup() {
   export BENCH_PROM_TSV=/dev/null BENCH_MERGES_TSV=/dev/null   # no test here reaches Prometheus or a remote
   export BENCH_QUEUE_CMD=false   # nor the real dispatch queue
   export BENCH_TRAINEE_CMD=false   # nor the real trainee pool and floor
+  export BENCH_PROMOTE_CMD=false   # nor the real promotion verdicts of model-lane score
   export DISPATCH_OFF_PROJECTS=   # nor the real project pages' #dispatch/off tags: no project is off unless a test sets one
   export BENCH_SOURCES_CMD=false BENCH_HOLDS_CMD="echo {}" BENCH_HARNESSES="$SANDBOX/no-harnesses.json" BENCH_ROOM_CMD=false BENCH_CANARY_LANES="$SANDBOX/no-canary-lanes" BENCH_DISPATCH_CONF="$SANDBOX/no-dispatch.conf"   # nor the real sources, harnesses, lanes or dispatch conf
   export BENCH_SKILL_CMD=true   # nor the real runner confs: no dangling SKILL unless a test serves one
   export BENCH_SYSTEMS_CMD=false   # nor the real skill tree: systems_no_skill reads ? unless a test serves one
   export BENCH_DUPS_CMD=false   # nor the real homes: dup_pairs reads ? unless a test serves a count
   export BENCH_BRANCHES_CMD=true   # nor the real clones' branches: none unless a test serves them
+  export BENCH_FORGEJO_CMD=true   # nor the real repo list: no Forgejo repo unless a test serves one
   export BENCH_SYNC_CMD=true   # nor the real store syncs: current unless a test serves one behind
   export BENCH_ITEMS_CMD=true BENCH_QUEUE_SLOTS=3   # nor the real agent queue: empty unless a test serves one
+  export BENCH_GRANT_NAMES_CMD=false BENCH_HOLD_CHECK_CMD=true   # nor the real holds: no session is parked on one unless a test serves it
   export BENCH_NEEDS_CMD='echo {"needs":[],"errors":[]}'   # nor the real hub: no needs unless a test serves them
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
   # nor the real boards, epics or doctor: the chain KPIs read ? unless a test serves them
   export BENCH_VERDICTS_CMD=false   # nor the real dispatch judge
-  export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_DOCS_CLEANUP_DIR="$SANDBOX/docs-cleanup" BENCH_INGEST="$SANDBOX/ingest.jsonl"
+  export BENCH_PROFILE=personal BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_STOCK_LAST="$SANDBOX/stock.last" BENCH_INGEST="$SANDBOX/ingest.jsonl"
   export BENCH_STEPS_CMD=false BENCH_MIX_CMD=false   # nor the real chain event log or class mix
   export BENCH_CHURN_MERGES_CMD=false   # nor the real merge log: the churn KPIs read no merges unless a test serves them
   export BENCH_SETTINGS_CMD=false   # nor the real settings: the promote block reads no low water unless a test serves one
-  export BENCH_INTAKE_CMD=false   # nor the real notes ingest record: the cap KPIs read null unless a test serves its day counts
   export BENCH_STOPPED_CMD=false PIPELINE_SNAPSHOT="$SANDBOX/pipeline/pipeline.json" FLEET_LEASE=false   # nor the real dispatch, snapshot or lease (no tick pushes to a peer)
   export BENCH_HEADROOM="$SANDBOX/headroom.json" BENCH_PASSES="$SANDBOX/passes.jsonl" BENCH_INTAKE_DIR="$SANDBOX/inbox-triage"   # nor the real dispatch pass, its record or the intake runner's state
   export BENCH_FLEET_COST_CMD=false BENCH_FLEET_COST_FILE="$SANDBOX/fleet-cost.json" BENCH_HUB_FIGURE_CMD=false   # nor the real estimator or hub
@@ -107,6 +109,7 @@ iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 # need <id> <target or ""> <hours waited> [recommend] [phases left] [question]: one ask row of
 # `hub needs --json`, as hub_core::home::needs scored it
 need() {
+  # bounded: a test fixture value
   jq -nc --arg id "$1" --arg t "$2" --argjson h "$3" --arg r "${4:-}" --argjson ph "${5:-0}" --arg q "${6:-$1 question}" '
     {kind: "ask", id: $id, project: "game", text: $q, target: (if $t == "" then null else $t end),
      since: 0, score: {human: true, session: ($t != ""), phases: $ph, dependents: 0,
@@ -132,10 +135,17 @@ echo "$*" >> "$L"
 [ "$1 $2" != "row parse" ] || exec bash "$S" row parse   # the shared stub's row.parse lookup table (parses)
 if [ "$1" = ptask ] && [ "$3" != --agent ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
-  case "$3" in list) cat "$H" 2>/dev/null ;; add) k=$(tr '[:upper:]' '[:lower:]' <<<"$4"); printf 'board.md\t9\t%s\t- [ ] %s\n' "$k" "$4" >> "$H" ;;
+  # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix
+  case "$3" in list) cat "$H" 2>/dev/null ;;
+    add) k=$(tr '[:upper:]' '[:lower:]' <<<"$4") m= o=; a=("$@")
+       for i in "${!a[@]}"; do case ${a[i]} in --cause) m+=" cause:${a[i+1]}" ;; --origin) o=" origin:${a[i+1]}" ;; esac; done
+       [ -z "$m" ] || m=" <!-- id:ar-8$(( $(cat "$H" 2>/dev/null | wc -l) + 1 ))$m$o -->"
+       printf 'board.md\t9\t%s\t- [ ] %s%s\n' "$k" "$4" "$m" >> "$H" ;;
     reopen) [ ! -e "$B.reopen-fails" ] || exit 1 ;;
-    drop) [ "$5" = --why ] || exit 8; awk -F'\t' -v q="$4" 'index($3, tolower(q)) != 1' "$H" > "$H.new" && mv "$H.new" "$H" ;;
-    done) [ "$5" = --proof ] || exit 8; awk -F'\t' -v q="$4" 'index($3, tolower(q)) != 1' "$H" > "$H.new" && mv "$H.new" "$H" ;; esac
+    edit) [ "$5" = --cause ] && [ "$7" = --origin ] || exit 8
+       awk -F'\t' -v OFS='\t' -v q="$4" -v m=" cause:$6 origin:$8" 'index($4, "<!-- id:" q " ") && $4 !~ / cause:/ { sub(/<!-- id:[^ ]+/, "&" m, $4) } 1' "$H" > "$H.new" && mv "$H.new" "$H" ;;
+    drop|done) case "$3:$5" in drop:--why | done:--proof) ;; *) exit 8 ;; esac
+       awk -F'\t' -v q="$4" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, tolower(q)) == 1) == 0' "$H" > "$H.new" && mv "$H.new" "$H" ;; esac
   exit 0
 fi
 # `notes board --json --id ...`: the rows of $B.feed, the closes the feed holds (improve_closes)
@@ -146,20 +156,39 @@ case "$4" in
   list) cat "$B"; [ "$5" != --all ] || cat "$B.later" 2>/dev/null || : ;;
   # the row `ptask propose` gives a typed text: its words as given (the cut to the board's 80 is notes-cli's, tested there)
   propose) [ "$5" = -- ] || exit 8; printf '%s\n' "$6" ;;
-  add) [ -z "$ADD_RC" ] || exit "$ADD_RC"
+  # ADD_OUT: what a refused add prints on stdout (the owning item's line of an owner refusal, ar-9810)
+  add) [ -z "$ADD_RC" ] || { [ -z "$ADD_OUT" ] || printf '%s\n' "$ADD_OUT"; exit "$ADD_RC"; }
        k=$(sed -E 's/ #(low|high|urgent)$//' <<<"$5" | tr '[:upper:]' '[:lower:]')
-       n=ar-9$(( $(wc -l < "$B") + 1 ))
-       printf 'board.md\t9\t%s\t- [ ] %s <!-- id:%s -->\n' "$k" "$5" "$n" >> "$B"
-       printf -- '- [ ] %s <!-- id:%s -->\n' "$5" "$n" ;;
-  # edit and drop name a row by its id (the marker in field 4) or by a title prefix
-  edit) [ "$6" = --text ] || exit 8
+       n=ar-9$(( $(wc -l < "$B") + 1 )) m=; a=("$@")
+       # a --cause rides in the marker with its --origin, as notes writes it
+       for i in "${!a[@]}"; do case ${a[i]} in --cause) m+=" cause:${a[i+1]}" ;; --origin) o=" origin:${a[i+1]}" ;; esac; done
+       [ -z "$m" ] || m+=$o
+       printf 'board.md\t9\t%s\t- [ ] %s <!-- id:%s%s -->\n' "$k" "$5" "$n" "$m" >> "$B"
+       printf -- '- [ ] %s <!-- id:%s%s -->\n' "$5" "$n" "$m" ;;
+  # edit, drop and done name a row by its id (the marker in field 4) or by a title prefix; an edit
+  # --cause --origin stamps a row whose marker has no cause, as notes does
+  edit) if [ "$6" = --cause ]; then
+          [ "$8" = --origin ] || exit 8
+          awk -F'\t' -v OFS='\t' -v q="$5" -v m=" cause:$7 origin:$9" 'index($4, "<!-- id:" q " ") && $4 !~ / cause:/ { sub(/<!-- id:[^ ]+/, "&" m, $4) } 1' "$B" > "$B.new" && mv "$B.new" "$B"
+          exit 0
+        fi
+        # a symptoms-only edit (board_upsert's cause group) writes detail lines, which this board does not keep
+        [ "$6" != --detail ] || { printf "detailed '%s'\n" "$5"; exit 0; }
+        [ "$6" = --text ] || exit 8
         awk -F'\t' -v OFS='\t' -v q="$5" -v t="$7" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, q)) {
-          m = match($4, /<!-- id:[^ ]+ -->/) ? " " substr($4, RSTART, RLENGTH) : ""; $3 = tolower(t); $4 = "- [ ] " t m } 1' "$B" > "$B.new" && mv "$B.new" "$B" ;;
+          m = match($4, /<!-- id:[^>]*-->/) ? " " substr($4, RSTART, RLENGTH) : ""; $3 = tolower(t); $4 = "- [ ] " t m } 1' "$B" > "$B.new" && mv "$B.new" "$B" ;;
   drop) [ "$6" = --why ] || [ "$6" = --dup ] || exit 8
         awk -F'\t' -v q="$5" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, tolower(q)) == 1) == 0' "$B" > "$B.new" && mv "$B.new" "$B" ;;
+  # retire closes each open [ ] row of the origin whose cause is under --within and not kept, as notes does
+  retire) o= w= keep=" "; a=("${@:5}")
+          for ((i = 0; i < ${#a[@]}; i++)); do case ${a[i]} in --origin) o=${a[++i]} ;; --within) w=${a[++i]} ;; --keep) ;; --dry-run) exit 0 ;; *) keep+="${a[i]} " ;; esac; done
+          [ ! -e "$B.retire-fails" ] || exit 1
+          awk -F'\t' -v o="$o" -v w="$w" -v keep="$keep" '{ c = match($4, / cause:[^ ]+/) ? substr($4, RSTART + 7, RLENGTH - 7) : ""
+            gone = $4 ~ /^- \[ \]/ && index($4, " origin:" o " ") && c != "" && index(c, w) == 1 && !index(keep, " " c " ") }
+            !gone' "$B" > "$B.new" && mv "$B.new" "$B" ;;
   done) [ "$6" = --proof ] || exit 8
         [ ! -e "$B.done-fails" ] || exit 1
-        awk -F'\t' -v q="$5" 'index($3, q) != 1' "$B" > "$B.new" && mv "$B.new" "$B" ;;
+        awk -F'\t' -v q="$5" '(q ~ /^[a-z]+-[0-9]+$/ ? index($4, "<!-- id:" q " ") : index($3, q) == 1) == 0' "$B" > "$B.new" && mv "$B.new" "$B" ;;
 esac
 NS
   chmod +x "$SANDBOX/bin/notes"
@@ -172,14 +201,18 @@ NS
 # claim <subject> <kpi> <from> <bound> <threshold> <days ago>: one effect.jsonl claim line
 claim() {
   mkdir -p "$FLEET_BENCH_DIR"
+  # bounded: a test fixture value
   jq -cn --argjson t "$T0" --arg s "$1" --arg k "$2" --argjson f "$3" --arg b "$4" --argjson h "$5" --argjson d "$6" \
     '{type: "claim", at: ($t - $d * 86400), kpi: $k, subject: $s, from: $f, bound: $b, threshold: $h}' >> "$FLEET_BENCH_DIR/effect.jsonl"
 }
 # closed <jq object, $t is T0 and $ago(d) an ISO time d days back>: one `notes log --json` line
+# bounded: a test fixture value
 closed() { jq -cn --argjson t "$T0" "def ago(\$d): \$t - \$d * 86400 | todate; $1" >> "$NOTES_LOG"; }
 
 # out_row <project dir> <jq object, $t is T0>: one session-outcomes line
+# bounded: a test fixture value
 out_row() { jq -cn --argjson t "$T0" "$2" >> "$BENCH_OUTCOMES_DIR/$1/2026-10.jsonl"; }
+# bounded: a test fixture value
 ci_row() { jq -cn --argjson t "$T0" "$1" >> "$FLEET_BENCH_DIR/pr-ci.jsonl"; }
 
 # h1 inside 7d, h2 only inside 28d, h3 outside both; r1 and r2 are headless and never count
@@ -200,7 +233,7 @@ kpi_fixture() {
 # and manifest dir
 triage_setup() {
   kpi_setup
-  export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true
+  export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true TRIAGE_RED_SINCE_FILE="$SANDBOX/red-since"
   export SENTINEL_QUARANTINE="$SANDBOX/quarantine"   # the store's quarantine dir (sentinel-watch.sh watch_quarantine_dir)
   mkdir -p "$TRIAGE_WATCH_STATE" "$TRIAGE_WATCHES" "$SENTINEL_QUARANTINE"; : > "$SANDBOX/failed"
   printf '#!/usr/bin/env bash\nF=%q\n' "$SANDBOX/failed" > "$SANDBOX/bin/systemctl-stub"
@@ -225,6 +258,7 @@ watch() {
 errlog() {
   local n=$1 off=$2 f="$AGENTCTL_STATE_DIR/$1.stderr.log" a b; shift 2
   a=$(stat -c %s "$f" 2>/dev/null || echo 0); printf '%s\n' "$@" >> "$f"; b=$(stat -c %s "$f")
+  # bounded: a test fixture value
   jq -cn --arg n "$n" --argjson f $((T0 + off)) --argjson a "$a" --argjson b "$b" \
     '{name: $n, finished: $f, outcome: "WORKED", err: [$a, $b]}' >> "$AGENTCTL_STATE_DIR/runs.jsonl"
 }
@@ -250,7 +284,19 @@ log_triage_setup() {
   errlog alpha -7200 '[2026-11-05T01:00:00-08:00] error: lock /run/a/1.lock held by pid 4411' 'just noise'
   errlog alpha -3600 '[2026-11-05T02:00:00-08:00] error: lock /run/b/2.lock held by pid 98' 'fatal: only once'
   errlog alpha -200000 'error: lock /run/c.lock held by pid 7'
+  # bounded: a test fixture value
   jq -cn --argjson f "$T0" '{name: "alpha", finished: $f, err: [0, 999999]}' >> "$AGENTCTL_STATE_DIR/runs.jsonl"
+}
+
+# closed_feed: the board feed's closed rows, as BENCH_BOARD_CMD prints them, from "profile project id closed text" lines
+# (a keyed row with the marker fleet-bench filed it with: caused)
+closed_feed() {
+  local l a
+  for l in "$@"; do a=${l#* * }; printf '%s\t%s\n' "$l" "$(caused "${a#* * }" "${a%% *}")"; done |
+    jq -Rnc '{rows: [], done: [inputs | split("\t") | (.[0] | capture("^(?<profile>[^ ]+) (?<project>[^ ]+) (?<id>[^ ]+) (?<closed>[^ ]+) (?<text>.*)$")) + {marker: .[1], lane: "agent"}]}' > "$SANDBOX/board.json"
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
+  chmod +x "$SANDBOX/bin/board-stub"
+  export BENCH_BOARD_CMD=board-stub
 }
 
 # route <ERE> <route> <skill> <fix> [tags]: one line of the route table
@@ -272,6 +318,7 @@ parses() { printf '%s\t%s\t%s\t%s\t1\n' "$@" >> "$NOTES_FIXTURE/row.parse"; }
 
 # ci <id> <conclusion> <sha> <offset>: one run of main, appended
 ci() {
+  # bounded: a test fixture value
   jq -c --argjson i "$1" --arg c "$2" --arg s "$3" --arg at "$(date -u -d "@$((T0 + $4))" +%FT%TZ)" \
     '. + [{id: $i, event: ($ENV.CI_EVENT // "push"), name: ($ENV.CI_NAME // "shell tests"), status: "completed", conclusion: $c, head_sha: $s, created_at: $at}]' \
     "$GHD/runs" > "$GHD/runs.new" && mv "$GHD/runs.new" "$GHD/runs"
@@ -441,6 +488,7 @@ esac'
 # stop_stub <since> <why> <clears> [line]: `fleet-dispatch stopped --json` says dispatch has been
 # held since <since> for <why>, and exits 1 as the real one does when it prints
 stop_stub() {
+  # bounded: a test fixture value
   jq -cn --argjson s "$1" --arg w "$2" --arg c "$3" --arg l "${4:-Dispatch stopped}" \
     '{runner: "fleet-dispatch", since: $s, line: $l, why: $w, clears: $c}' > "$SANDBOX/stopped.json"
   printf '#!/usr/bin/env bash\ncat "%s"\nexit 1\n' "$SANDBOX/stopped.json" > "$SANDBOX/bin/stopped-stub"
@@ -457,12 +505,36 @@ items_stub() {
 
 # item <slug> <state> <priority> <from> [extra json]: one `agent-queue list --json` row.
 item() {
+  # bounded: a test fixture value
   jq -cn --arg s "$1" --arg st "$2" --arg p "$3" --arg f "$4" --argjson x "${5:-{\}}" \
     '{slug: $s, state: $st, priority: $p, from: $f, project: "game", queued: "2026-11-04T10:00:00Z"} + $x'
 }
 
-# board_row <state> <text>: an open row on the agent board, as `notes ptask --agent list` prints it
-board_row() { printf 'board.md\t5\t%s\t- [%s] %s\n' "${2,,}" "$1" "$2" >> "$BOARD"; }
+# caused <text> <id>: the marker body of a row: its id, and on a keyed text (leading #tags cut, as
+# board_key_rows cuts them) the cause and origin fleet-bench files that key's row with (key_cause of the
+# pass's key, which has no trailing space: runner-rows.sh writes `fix(runner): <name> is`)
+caused() {
+  (
+    # shellcheck source=../../../.local/lib/board-keys.sh
+    . "$REPO_ROOT/.local/lib/board-keys.sh"
+    local t c
+    t=$(sed -E "s/$BOARD_TAGS_ERE//" <<<"${1,,}")
+    [[ $t =~ $BOARD_KEY_ERE ]] && c=$(key_cause "${BASH_REMATCH[1]% }") && c=" cause:$c origin:fleet-bench"
+    printf 'id:%s%s\n' "$2" "$c"
+  )
+}
+
+# board_row <state> <text>: an open row on the agent board, as `notes ptask --agent list` prints it, with
+# the marker fleet-bench files it with (caused; its id given as `<!-- id:X -->` in the text, else ar-5<line>)
+board_row() {
+  local t=${2%% <!-- *} id
+  id=ar-5$(cat "$BOARD" 2>/dev/null | wc -l); [[ $2 =~ \<!--\ id:([^ ]+) ]] && id=${BASH_REMATCH[1]}
+  printf 'board.md\t5\t%s\t- [%s] %s <!-- %s -->\n' "${t,,}" "$1" "$t" "$(caused "$t" "$id")" >> "$BOARD"
+}
+
+# hand_row <state> <text>: an open row written by hand, with no marker: no id and no cause, so no
+# writer's key reads it as its row
+hand_row() { printf 'board.md\t5\t%s\t- [%s] %s\n' "${2,,}" "$1" "$2" >> "$BOARD"; }
 
 # lock_route [tags]: the route of the stale-lock log error; cause_of: that route's cause hash
 lock_route() { route 'lock .* held by pid' agent fix-red 'clear the stale lock #2 in alpha' "${1:--}"; }
@@ -471,6 +543,7 @@ cause_of() { printf '%s' 'lock .* held by pid' | sha256sum | cut -c1-8; }
 # red_item <slug> <state> <title> <queued offset> <finished offset|-> <pr|-> <merged|-> [status] [tags]
 red_item() {
   iso() { [ "$1" = - ] && echo null || echo "\"$(date -u -d "@$((T0 + $1))" +%FT%TZ)\""; }
+  # bounded: a test fixture value
   jq -cn --arg s "$1" --arg st "$2" --arg t "$3" --argjson q "$(iso "$4")" --argjson f "$(iso "$5")" \
     --arg pr "$6" --arg m "$7" --arg ok "${8:-ok}" --arg tags "${9:-red cause:$1}" \
     '{slug: $s, state: $st, title: $t, queued: $q, finished: $f, pr: (if $pr == "-" then null else $pr end),

@@ -23,7 +23,8 @@
 #     its item queued), in whole days since it was filed
 #   urgent_boards (urgent_per_board): the triaged #urgent agent rows not yet started (as urgent), counted
 #     per board, most first; past the cap, urgent no longer says what starts first
-#   done_old (done_inline_old): closed rows past the Done window that the next sweep rolls off
+#   done_old (done_inline_old): closed rows past the Done window that the next sweep rolls off, aged by
+#     the day the nightly sweep last had its chance at (notes-cli project_sweep::swept_day)
 board_links() {
   local t=$1 feed done verdicts active lost later='[]'
   feed=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || return 1
@@ -38,8 +39,9 @@ board_links() {
   active=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || active=null
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F)" 2>/dev/null | jq -sc .) || done=null
   verdicts=$($BENCH_VERDICTS_CMD 2>/dev/null | jq -sc .) || verdicts=null
+  # bounded: a number, flag or timestamp
   jq -c --argjson t "$t" --slurpfile d <(printf '%s' "$done") --slurpfile v <(printf '%s' "$verdicts") \
-     --slurpfile a <(printf '%s' "$active") --argjson later "$later" "$JQ_LIB"'
+     --slurpfile a <(printf '%s' "$active") --slurpfile later <(printf '%s\n' "$later") "$JQ_LIB"'
     def subject: [(capture("^\\s*(?<i>[a-z]{2,4}-[0-9]+)(?!\\s+p[0-9]+:)([:\\s]|$)"; "i") | .i), (capture("[(\\[](?<i>[a-z]{2,4}-[0-9]+)[)\\]][\\s.]*$"; "i") | .i)]
       | map(ascii_downcase) | unique | if length == 1 then .[0] else null end;
     def live: .state == "open" or .state == "doing";
@@ -47,8 +49,8 @@ board_links() {
     | [.rows[] | select(.id != null and live)] as $live
     | ($live | group_by(.id) | map({key: .[0].id, value: .}) | from_entries) as $byid
     | [.rows[] | select(.automation != false)] as $rows
-    | {orphans: (if $d == null or $worked == null or $later == null then null else
-         [($rows[] | select(.id != null and live and .parent != null and $byid[.parent] == null and (.parent | IN($later[]) | not))
+    | {orphans: (if $d == null or $worked == null or $later[0] == null then null else
+         [($rows[] | select(.id != null and live and .parent != null and $byid[.parent] == null and (.parent | IN($later[0][]) | not))
              | {project, id, why: "its parent \(.parent) is closed"}),
           ($d[] | select((.merged // "") != "")
              | ((.title | select(. != "")) // (.task // "" | split("\n")[0]) // "" | subject) as $s | select($s != null) | $byid[$s][]? as $o

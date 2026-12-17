@@ -10,17 +10,17 @@
 //! - inbox switches: `notes projects --switches`, a project at `inbox off` is left by every sweep
 //! - the runner: `inbox-triage` in `agentctl list --json`
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::{Notes, Shown};
 use crate::gateway::Conf;
 use crate::intake::{json, run, RUNNERS};
 use crate::intake_trace::{self, DAYS_MAX};
 use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
-use crate::table::{Row, Val};
-use crate::vocab::Level;
 
 /// The triager, whose verbs the review rows run and whose report the view reads.
 pub const TRIAGE: &str = "agentctl-inbox-triage";
@@ -80,7 +80,7 @@ struct FeedLine {
 const UNREAD_LANE: &str = "agent";
 
 /// One waiting line.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     /// `outbox` or the project whose `## Inbox` it waits in.
     pub from: String,
@@ -88,27 +88,45 @@ pub struct Line {
     /// from; none for an outbox line.
     pub lane: Option<String>,
     /// The line byte for byte, which `notes outbox move|drop` names it by.
-    pub raw: String,
-    pub text: String,
+    #[serde(rename = "raw")]
+    pub raw_line: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub text: Shown,
     /// Who put it there (`source_of`): `red`, `follow-up`, `capture` or `human`.
-    pub source: &'static str,
+    pub source: Cow<'static, str>,
     /// When it came in, in epoch seconds; none when the chain event log's last [`DAYS_MAX`] days
     /// do not hold it (an older line, or one written into a sheet by hand).
     pub since: Option<i64>,
     /// Why it still waits when something holds it: its inbox is off, or what triage said when it
     /// left it. None for a line that waits for the next pass.
-    pub held: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub held: Option<Shown>,
     /// The kept answer's hash, which `--change` and `apply --only` take; none until a dry run.
     pub hash: Option<String>,
     /// The kept answer in the triager's words.
-    pub says: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub says: Option<crate::display::Shown>,
     /// No dry run or apply reads it: its project is switched `#inbox/off`, or it waits on an
     /// agent sheet (`UNREAD_LANE`); `held` says which.
     pub off: bool,
 }
 
+impl Line {
+    /// The line as its writer typed it, without the list bullet: what a form to file it starts
+    /// from, tags and `type(area):` head kept.
+    pub fn written(&self) -> &str {
+        unbulleted(&self.raw_line)
+    }
+}
+
+/// A raw outbox or inbox line without its `- ` or `- [ ] ` bullet.
+fn unbulleted(raw: &str) -> &str {
+    raw.trim_start_matches(['-', '*', ' '])
+        .trim_start_matches("[ ] ")
+}
+
 /// One project inbox the panel shows a switch for: one with lines waiting, or one switched off.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inbox {
     /// The notes profile `notes projects --inbox` writes it under.
     pub profile: String,
@@ -119,79 +137,18 @@ pub struct Inbox {
 
 /// The review: every waiting line, and what the panel's head shows. A part that could not be read
 /// is one of `errors`; the rest still show.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub lines: Vec<Line>,
-    /// The inbox-triage runner's switch, none when `agentctl list` could not be read.
+    /// The inbox-triage runner's live switch (`agentctl list --json`: the settings override over its
+    /// conf), none when that could not be read.
     pub runner_on: Option<bool>,
     /// The projects a line may move to, the board's own.
     pub projects: Vec<String>,
     /// Each project inbox with its `#inbox/off` switch.
     pub inboxes: Vec<Inbox>,
-    pub errors: Vec<String>,
-}
-
-/// Flow's inbox is a table on the shared table (docs/dashboards.md rule 7): a line's state is
-/// `off` when no sweep reads it, `held` when triage left it, `proposed` once a dry run kept an
-/// answer, else `waiting`. `since` is when it came in, so its sort is the line's age.
-impl Row for Line {
-    const COLUMNS: &'static [&'static str] = &[
-        "line", "project", "lane", "source", "since", "held", "answer",
-    ];
-    const STATES: &'static [&'static str] = &["all", "waiting", "proposed", "held", "off"];
-    const FACETS: &'static [&'static str] = &["project", "source", "lane"];
-    const HIDE_EMPTY: bool = true;
-    const PIN: &'static str = "hash";
-    const LEAD: &'static str = "line";
-    const GLANCE: &'static [&'static str] = &["project", "since"];
-    const LEGEND: &'static [(&'static str, &'static str)] = &[
-        ("waiting", "no triage answer kept yet: Propose keeps one"),
-        (
-            "proposed",
-            "a dry run kept an answer: approve and Apply files it",
-        ),
-        ("held", "triage left it, and says why"),
-        (
-            "off",
-            "no sweep reads it: its inbox is off, or it waits on an agent sheet",
-        ),
-    ];
-    const TONES: &'static [(&'static str, Level)] =
-        &[("held", Level::Warn), ("off", Level::Neutral)];
-
-    fn val(&self, col: &str) -> Val {
-        let opt = |s: &Option<String>| s.as_deref().map_or(Val::None, Val::word);
-        match col {
-            "line" => Val::word(&self.text),
-            "project" => Val::word(&self.from),
-            "lane" => opt(&self.lane),
-            "source" => Val::word(self.source),
-            "since" => self.since.map(|t| t as f64).into(),
-            "held" => opt(&self.held),
-            "answer" => opt(&self.says),
-            "hash" => opt(&self.hash),
-            _ => Val::None,
-        }
-    }
-
-    fn in_state(&self, state: &str) -> bool {
-        self.state() == state
-    }
-}
-
-impl Line {
-    /// The one state chip the line is under (`Row::STATES` past `all`).
-    pub fn state(&self) -> &'static str {
-        if self.off {
-            "off"
-        } else if self.held.is_some() {
-            "held"
-        } else if self.hash.is_some() {
-            "proposed"
-        } else {
-            "waiting"
-        }
-    }
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
 }
 
 /// The projects at `inbox off` in `notes projects --switches` (`<project> TAB <switch> TAB <value>`).
@@ -213,10 +170,10 @@ fn join(lines: &mut [Line], kept: Vec<Kept>) {
     for k in kept {
         if let Some(l) = lines
             .iter_mut()
-            .find(|l| l.hash.is_none() && l.from == k.from && l.raw == k.raw)
+            .find(|l| l.hash.is_none() && l.from == k.from && l.raw_line == k.raw)
         {
             l.hash = Some(k.hash);
-            l.says = Some(k.says);
+            l.says = Some(crate::display::Shown::note(&k.says));
         }
     }
 }
@@ -225,9 +182,7 @@ fn join(lines: &mut [Line], kept: Vec<Kept>) {
 /// session's follow-up (`#from/<who>`), a capture from the focus box, else the human's own words.
 fn source_of(raw: &str, trace: Option<&intake_trace::Line>) -> &'static str {
     let mut tags = raw.split_whitespace().filter(|w| w.starts_with('#'));
-    let text = raw
-        .trim_start_matches(['-', '*', ' '])
-        .trim_start_matches("[ ] ");
+    let text = unbulleted(raw);
     if tags.clone().any(|t| t == "#red") || text.starts_with("red(") {
         "red"
     } else if tags.any(|t| t.starts_with("#from/")) {
@@ -252,16 +207,15 @@ fn since_of(t: &intake_trace::Line) -> Option<i64> {
         .or_else(|| t.steps.iter().find_map(at))
 }
 
-/// Each waiting line's record in the chain event log, by its folded words.
-fn traced(lines: &mut [Line], trace: &[intake_trace::Line]) {
+/// Each waiting line's record in the chain event log, by its folded words: `folds` holds each
+/// line's, folded from the feed's text before it was cleaned for show.
+fn traced(lines: &mut [Line], folds: &[String], trace: &[intake_trace::Line]) {
     let by: HashMap<&str, &intake_trace::Line> = (trace.iter())
-        .flat_map(|t| t.words.iter().map(move |w| (w.as_str(), t)))
+        .flat_map(|t| t.fold_keys.iter().map(move |w| (w.as_str(), t)))
         .collect();
-    for l in lines {
-        let t = by
-            .get(agent_core::lines::fold_line(&l.text).as_str())
-            .copied();
-        l.source = source_of(&l.raw, t);
+    for (l, fold) in lines.iter_mut().zip(folds) {
+        let t = by.get(fold.as_str()).copied();
+        l.source = source_of(&l.raw_line, t).into();
         l.since = t.and_then(since_of);
         if l.held.is_none() {
             l.held = t.and_then(|t| t.stopped.clone());
@@ -271,10 +225,15 @@ fn traced(lines: &mut [Line], trace: &[intake_trace::Line]) {
 
 /// The waiting lines and the board's projects from one feed read: each project's switch (one per
 /// profile and name, so a click writes the profile whose lines it counts), every board project
-/// (sorted, one per name) as the move targets.
-fn board(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<(), String> {
+/// (sorted, one per name) as the move targets. Returns each line's folded words, for `traced`.
+fn board(
+    runner: &dyn Runner,
+    off: &BTreeSet<String>,
+    r: &mut Review,
+) -> Result<Vec<String>, String> {
     let mut b: Board = json(BOARD, &run(runner, BOARD)?)?;
     let mut waiting: HashMap<(String, String), usize> = HashMap::new();
+    let mut folds = Vec::new();
     r.lines = (b.inbox.lines.into_iter())
         .map(|l| {
             if let Some(p) = &l.project {
@@ -288,14 +247,15 @@ fn board(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<
             } else {
                 None
             };
+            folds.push(agent_core::lines::fold_line(&l.text));
             Line {
                 off: held.is_some(),
-                held: held.map(str::to_string),
+                held: held.map(Shown::note),
                 from,
                 lane: l.lane,
-                raw: l.raw,
-                text: l.text,
-                source: "human",
+                raw_line: l.raw,
+                text: Shown::note(&l.text),
+                source: "human".into(),
                 since: None,
                 hash: None,
                 says: None,
@@ -320,7 +280,7 @@ fn board(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<
     b.projects.retain(|p| p.stage.as_deref() != Some("draft"));
     b.projects.dedup_by(|a, b| a.project == b.project);
     r.projects = b.projects.into_iter().map(|p| p.project).collect();
-    Ok(())
+    Ok(folds)
 }
 
 pub fn read(runner: &dyn Runner) -> Review {
@@ -328,22 +288,23 @@ pub fn read(runner: &dyn Runner) -> Review {
     let off = run(runner, SWITCHES)
         .map(|o| inbox_off(&o))
         .unwrap_or_else(|e| {
-            r.errors.push(format!("{}: {e}", SWITCHES.join(" ")));
+            r.errors.note(format!("{}: {e}", SWITCHES.join(" ")));
             BTreeSet::new()
         });
-    if let Err(e) = board(runner, &off, &mut r) {
-        r.errors.push(e);
-    }
+    let folds = board(runner, &off, &mut r).unwrap_or_else(|e| {
+        r.errors.note(&e);
+        Vec::new()
+    });
     let trace = intake_trace::read(runner, DAYS_MAX);
     r.errors.extend(trace.errors);
-    traced(&mut r.lines, &trace.lines);
+    traced(&mut r.lines, &folds, &trace.lines);
     match run(runner, REPORT).and_then(|o| json::<Vec<Kept>>(REPORT, &o)) {
         Ok(kept) => join(&mut r.lines, kept),
-        Err(e) => r.errors.push(e),
+        Err(e) => r.errors.note(&e),
     }
     match run(runner, RUNNERS).and_then(|o| json::<Vec<Conf>>(RUNNERS, &o)) {
-        Ok(confs) => r.runner_on = confs.iter().find(|c| c.name == RUNNER).map(|c| c.enabled),
-        Err(e) => r.errors.push(e),
+        Ok(confs) => r.runner_on = confs.iter().find(|c| c.runner == RUNNER).map(|c| c.enabled),
+        Err(e) => r.errors.note(&e),
     }
     r
 }
@@ -361,7 +322,7 @@ pub fn render(r: &Review) -> String {
         "inbox-triage {runner}; {} lines waiting, {kept} with a kept answer",
         r.lines.len()
     )];
-    out.extend(r.errors.iter().map(|e| format!("{NOT_READ}: {e}")));
+    out.extend(r.errors.iter().map(|e| format!("{NOT_READ}: {}", e.full())));
     for l in &r.lines {
         let hash = l.hash.as_deref().unwrap_or("-");
         let held = l.held.as_ref().map_or(String::new(), |h| format!(" ({h})"));
@@ -370,7 +331,7 @@ pub fn render(r: &Review) -> String {
             l.source, l.from, l.text
         ));
         if let Some(s) = &l.says {
-            out.push(format!("{:<39}{s}", ""));
+            out.push(format!("{:<39}{}", "", s.full()));
         }
     }
     out.join("\n")
@@ -451,7 +412,9 @@ mod tests {
     #[test]
     fn every_waiting_line_is_a_row_with_its_source_age_why_and_kept_answer() {
         let r = read(&fake(&all_readers(Ok(KEPT))));
-        assert_eq!(r.errors, Vec::<String>::new());
+        // agent-web keeps the review across a restart, so it reads back whole.
+        crate::assert_reads_back(&r);
+        assert_eq!(r.errors, Vec::<Shown>::new());
         assert_eq!(r.runner_on, Some(false));
         assert_eq!(
             r.projects,
@@ -464,8 +427,8 @@ mod tests {
             .map(|l| {
                 (
                     l.from.as_str(),
-                    l.source,
-                    l.text.as_str(),
+                    &*l.source,
+                    l.text.text(),
                     l.hash.as_deref(),
                     l.off,
                 )
@@ -484,11 +447,11 @@ mod tests {
                 (
                     "outbox",
                     "follow-up",
-                    "same twice #from/ar-12",
+                    "same twice",
                     Some("abcdefabcd"),
                     false
                 ),
-                ("outbox", "red", "red(ci): the nightly", None, false),
+                ("outbox", "red", "the nightly", None, false),
                 ("agent-runtime", "human", "P6 intake review", None, false),
                 ("game", "human", "jump", None, true),
                 ("agent-runtime", "human", "an agent note", None, true),
@@ -525,7 +488,11 @@ mod tests {
     #[test]
     fn each_switch_counts_its_own_profiles_lines_and_the_render_says_why_held() {
         let r = read(&fake(&all_readers(Ok(KEPT))));
-        let held: Vec<Option<&str>> = r.lines.iter().map(|l| l.held.as_deref()).collect();
+        let held: Vec<Option<&str>> = r
+            .lines
+            .iter()
+            .map(|l| l.held.as_ref().map(Shown::text))
+            .collect();
         assert_eq!(
             held,
             [
@@ -582,7 +549,7 @@ mod tests {
         let mut readers = all_readers(Ok("[]"));
         readers[1].1 = Ok(&empty);
         let r = read(&fake(&readers));
-        assert_eq!(r.errors, Vec::<String>::new());
+        assert_eq!(r.errors, Vec::<Shown>::new());
         assert!(r.lines.is_empty());
         assert_eq!(
             r.inboxes.len(),
@@ -590,78 +557,5 @@ mod tests {
             "only the switched-off game, on each of its profiles: {:?}",
             r.inboxes
         );
-    }
-
-    fn row(
-        from: &str,
-        text: &str,
-        source: &'static str,
-        hash: Option<&str>,
-        held: Option<&str>,
-        off: bool,
-    ) -> Line {
-        Line {
-            from: from.into(),
-            lane: (from != OUTBOX).then(|| "human".into()),
-            raw: format!("- {text}"),
-            text: text.into(),
-            source,
-            since: None,
-            held: held.map(Into::into),
-            hash: hash.map(Into::into),
-            says: hash.map(|_| format!("file {text} as a fix row")),
-            off,
-        }
-    }
-
-    #[test]
-    fn the_inbox_filters_by_facet_state_and_kept_answer() {
-        use crate::table::View;
-        let rows = vec![
-            row("outbox", "fix the waybar chip", "human", None, None, false),
-            row(
-                "dotfiles",
-                "red on the gate",
-                "red",
-                Some("a1"),
-                None,
-                false,
-            ),
-            row(
-                "dotfiles",
-                "a held one",
-                "follow-up",
-                Some("b2"),
-                Some("near-dup of ar-1"),
-                false,
-            ),
-            row(
-                "game",
-                "switched off",
-                "capture",
-                None,
-                Some("inbox off"),
-                true,
-            ),
-        ];
-        let n = |q: &str, st: &str| View::new::<Line>(q, st, "", "").apply(&rows).len();
-        assert_eq!(n("", ""), 4);
-        assert_eq!(n("project:dotfiles", ""), 2);
-        assert_eq!(
-            n("source:red source:human", ""),
-            2,
-            "a repeated key is any of them"
-        );
-        assert_eq!(n("-project:outbox", ""), 3);
-        assert_eq!(n("", "waiting"), 1);
-        assert_eq!(n("", "proposed"), 1);
-        assert_eq!(n("", "held"), 1, "a held line with a kept answer is held");
-        assert_eq!(n("", "off"), 1);
-        assert_eq!(
-            n("\"fix row\"", ""),
-            2,
-            "a bare word finds a line by its kept answer"
-        );
-        assert_eq!(n("near-dup", ""), 1, "and by why it is held");
     }
 }

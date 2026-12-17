@@ -11,7 +11,7 @@
 //! of order but a band is under that. The size rubric's minutes (.config/inbox-size/rubric.md) are
 //! provisional on that order. Each prints what the jq it replaced printed, byte for byte.
 
-use super::kpi::{dash, obj, round_to, string};
+use super::kpi::{dash, round_to, string};
 use super::live::epoch;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -67,7 +67,7 @@ pub fn roadmap(project: &str, out: &str, into: &mut HashMap<String, Value>) {
                 if kv.iter().any(|(k, _)| k == "pts") {
                     row.push(("pts", r.at("pts").clone()));
                 }
-                into.insert(format!("{project}:{}", r.at("id").text()), obj(row));
+                into.insert(format!("{project}:{}", r.at("id").text()), Value::obj(row));
             }
         }
     }
@@ -275,7 +275,7 @@ fn size_rows(sz: &[Sz], base_p50: Option<&Value>) -> R<Vec<Value>> {
             }
             _ => Value::Null,
         };
-        sizes.push(obj(vec![
+        sizes.push(Value::obj(vec![
             ("size", s.size.clone()),
             ("weight", s.weight.clone()),
             ("n", Value::Num(s.n as f64)),
@@ -302,7 +302,7 @@ fn kind_rows(all: &[&Row]) -> Vec<Value> {
         .iter()
         .map(|g| {
             let done = g.len() as f64;
-            let row = obj(vec![
+            let row = Value::obj(vec![
                 ("kind", g[0].kind.clone()),
                 ("done", Value::Num(done)),
                 (
@@ -368,7 +368,7 @@ fn bands_obj(i: &Inputs, b: &[(&'static str, (usize, Value))]) -> Value {
         .map(|(k, (n, p50))| {
             (
                 *k,
-                obj(vec![("n", Value::Num(*n as f64)), ("p50", p50.clone())]),
+                Value::obj(vec![("n", Value::Num(*n as f64)), ("p50", p50.clone())]),
             )
         })
         .collect();
@@ -381,7 +381,7 @@ fn bands_obj(i: &Inputs, b: &[(&'static str, (usize, Value))]) -> Value {
         ),
         ("status", string(status)),
     ]);
-    obj(bands)
+    Value::obj(bands)
 }
 
 /// The sizes object, `Err` where its jq failed.
@@ -395,7 +395,7 @@ pub fn report(i: &Inputs) -> R<Value> {
     let base = base_of(&sz);
     let sizes = size_rows(&sz, base.map(|b| &b.p50))?;
     let unsized_n = timed.iter().filter(|r| r.size == string("")).count();
-    Ok(obj(vec![
+    Ok(Value::obj(vec![
         ("days", Value::Num(i.days as f64)),
         ("min_n", Value::Num(i.min as f64)),
         ("base", base.map_or(Value::Null, |b| b.size.clone())),

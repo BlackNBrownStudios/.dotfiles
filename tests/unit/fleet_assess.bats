@@ -7,8 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/bin/fleet-assess"
+  source_untraced "$REPO_ROOT/.local/bin/fleet-assess"
   FLEET_GH_PROBE_TTL_S=0 # every test reads the stubbed bucket fresh; the cache tests set their own
   # No sensor unless a test makes one: a hot CI runner must not flip the probe tests to a critical HOLD.
   export CPU_TEMP_HWMON="$BATS_TEST_TMPDIR/hwmon" CPU_TEMP_THERMAL="$BATS_TEST_TMPDIR/thermal"
@@ -52,7 +51,7 @@ v() { fleet_verdict "$1" 24 "$2" "$3" "$4" | cut -d' ' -f1; }
   assert_output --partial 'HOLD memory 8%'
 }
 
-# fleet-dispatch's plan load floor (assess_why 2) reads the verdict with load's mark out of reach.
+# The verdict with load's mark out of reach still names memory and temperature, each a hold on fleet-dispatch's starts.
 @test "load names the verdict first; with FLEET_HOLD_LOAD_X out of reach, memory and temperature beside it still HOLD" {
   run fleet_verdict 72 24 60 8 0
   assert_output --partial 'HOLD load 3.0x'
@@ -387,24 +386,37 @@ all:
   children:
     fleet_workers:
       hosts:
-        razer-laptop:
-          fleet_max_live: 5
+        razer-laptop: {}
 EOF
   fleet-lease() { return 1; }   # this machine's real lease record must not decide a test
 }
 
-@test "run units: a worker's units are its session count and its size its fleet_max_live" {
+@test "run units: a worker's units are its session count and its size the one the holder's last pass measured; none read is no size series" {
   run_units_fixture
   FLEET_HOST=razer-laptop
+  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
   assert_line 'fleet_run_units 14'
   assert_line 'fleet_run_units_max 5'
+  # NEGATIVE CONTROL: a pass that measured no size for it, or a stale one, publishes its units and no size, never 0.
+  echo '{"live_runs": 7, "max_live": 23, "hosts": {}}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  write_textfile "$OUT"
+  run cat "$OUT/fleet_local.prom"
+  assert_line 'fleet_run_units 14'
+  refute_line --partial 'fleet_run_units_max'
+  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  touch -d '2 hours ago' "$FLEET_DISPATCH_DIR/headroom.json"
+  write_textfile "$OUT"
+  run cat "$OUT/fleet_local.prom"
+  assert_line 'fleet_run_units 14'
+  refute_line --partial 'fleet_run_units_max'
 }
 
 @test "run units: no live session on a worker is 0 units of 5, not an absent series" {
   run_units_fixture
   FLEET_HOST=razer-laptop
+  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   agent_count() { echo 0; }
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
@@ -425,7 +437,7 @@ EOF
 @test "run units: the lease holder in the roster (every lease peer is) publishes its pass; a worker with the holder's synced pass reads its row" {
   run_units_fixture
   FLEET_HOST=razer-laptop
-  echo '{"live_runs": 7, "max_live": 23}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"live_runs": 7, "max_live": 23, "hosts": {"razer-laptop": 5}}' > "$FLEET_DISPATCH_DIR/headroom.json"
   fleet-lease() { [ "$1" = held ]; }
   write_textfile "$OUT"
   run cat "$OUT/fleet_local.prom"
@@ -1053,6 +1065,18 @@ gate_ledger() {
   assert_output 'fleet: no host over 95% busy (1 hosts; busiest workstation 94%)'
 }
 
+@test "busy_line: a CI-only host with its pool queued (ms-a2 97%) is counted, never judged (ar-8355)" {
+  run busy_line ms-a2 deskslim-2 <<<$'workstation 0.54\nms-a2 0.97\ndeskslim-2 0.93'
+  assert_success
+  assert_output 'fleet: no host over 90% busy (3 hosts, 2 CI-only left out; busiest workstation 54%)'
+  run busy_line ms-a2 <<<$'workstation 0.96\nms-a2 0.97'
+  assert_failure
+  assert_output 'fleet: OVER 90% busy: workstation (workstation 96%; of 2 hosts, 1 CI-only left out)'
+  run busy_line ms-a2 <<<$'ms-a2 0.97'
+  assert_success
+  assert_output 'fleet: no host over 90% busy (1 hosts, all CI-only, none judged)'
+}
+
 @test "busy_line: Prometheus not answering is said, and fails nothing" {
   run busy_line </dev/null
   assert_success
@@ -1105,14 +1129,14 @@ case "$*" in
 esac
 STUB
   chmod +x "$SANDBOX/bin/systemctl"
-  FLEET_CAP_DROPIN_DIR="$d" source "$REPO_ROOT/.local/bin/fleet-assess"
+  FLEET_CAP_DROPIN_DIR="$d" source_untraced "$REPO_ROOT/.local/bin/fleet-assess"
   run bash -c "$CAP_PROBE"
   assert_success
   assert_output $'tmux-spawn-a.scope 2-11 18-27\nfleet-b.service 2-15 18-31\ndropin 2-11,18-27 2-15,18-31'
   run cap_line ws 2-11,18-27 <<<"$output"
   assert_output 'cap: ws NOT deployed: drop-ins hold 2-15,18-31, agent_cpus is 2-11,18-27 (1 of 2 units outside)'
   rm -r "$d"
-  FLEET_CAP_DROPIN_DIR="$d" source "$REPO_ROOT/.local/bin/fleet-assess"
+  FLEET_CAP_DROPIN_DIR="$d" source_untraced "$REPO_ROOT/.local/bin/fleet-assess"
   run bash -c "$CAP_PROBE"
   assert_line 'dropin '
 }
@@ -1146,11 +1170,13 @@ STUB
 }
 
 @test "fleet_lines: one cap line per agent host; a host that does not answer is unconfirmed, not a failure" {
-  busy_rows() { echo 'ws 0.4'; }
+  busy_rows() { printf 'ws 0.4\nms-a2 0.97\n'; }
+  fleet_ci_only_hosts() { echo ms-a2; }
   fleet_cap_hosts() { echo '{"name":"ws","dest":"ws","port":22,"agent_cpus":"2-15"}'; echo '{"name":"lap","dest":"lap","port":22,"agent_cpus":"1-7"}'; }
   cap_units() { case "$1" in *'"ws"'*) printf 'tmux-spawn-a.scope 2-15\ndropin 2-15\n' ;; *) return 255 ;; esac; }
   run fleet_lines
   assert_success
+  assert_line 'fleet: no host over 90% busy (2 hosts, 1 CI-only left out; busiest ws 40%)'
   assert_line 'cap: ws 2-15 live on 1 of 1 units'
   assert_line 'cap: lap 1-7 unconfirmed (did not answer)'
   cap_units() { printf 'tmux-spawn-a.scope 0-15\ndropin 2-15\n'; }

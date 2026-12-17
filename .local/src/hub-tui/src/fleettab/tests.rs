@@ -14,9 +14,9 @@ fn who_row(tier: u8, name: &str, state: &str, under: &str) -> Who {
         since: Some(NOW - 600),
         cost_24h: Some(4.5),
         cost_estimated: false,
-        purpose: format!("{name} for"),
-        doing: format!("{name} doing"),
-        under: under.into(),
+        purpose: Shown::note(&format!("{name} for")),
+        doing: Shown::note(&format!("{name} doing")),
+        under: Shown::sub(under),
     }
 }
 
@@ -27,7 +27,7 @@ fn dispatch_fixture() -> Dispatch {
             project: "dotfiles".into(),
             key: "fix the flaky bats test".into(),
             verdict: "dispatch".into(),
-            reason: "clear and small".into(),
+            reason: Shown::note("clear and small"),
             tier: Some(3.0),
             clear: Some(true),
             ts: NOW - 120,
@@ -44,41 +44,41 @@ fn dispatch_fixture() -> Dispatch {
 pub fn fixture() -> Fleet {
     Fleet {
         at: NOW,
-        errors: vec!["dispatch: unreadable".into()],
-        legend: vec!["lead runs the sessions".into(), "observe reports".into()],
-        unled: String::new(),
+        errors: vec![hub_core::display::Shown::note("dispatch: unreadable")],
+        legend: Shown::notes(["lead runs the sessions", "observe reports"]),
+        unled: Shown::default(),
         workers: vec![
             Worker {
-                name: "dream".into(),
+                runner: "dream".into(),
                 lane: "memory".into(),
                 enabled: true,
                 state: "idle".into(),
                 last: Some(Outcome {
-                    word: "FAILED".into(),
+                    verdict: "FAILED".into(),
                     ok: Some(false),
                     at: Some(NOW - 600),
-                    text: String::new(),
+                    text: Shown::default(),
                 }),
                 runs_24h: 3,
                 failed_24h: 1,
                 why: Some(Outcome {
-                    word: "FAILED".into(),
+                    verdict: "FAILED".into(),
                     ok: Some(false),
                     at: Some(NOW - 600),
-                    text: "claude exited 1".into(),
+                    text: Shown::note("claude exited 1"),
                 }),
                 next: Some(NOW + 3600),
                 score: Some(RunnerScore {
-                    text: "81% kept".into(),
+                    text: Shown::chip("81% kept"),
                     title: Shown::note("7d, 34 of 42 right, 0 pending, lessons-kept"),
                 }),
                 registry: Registry {
                     kind: "oneshot".into(),
-                    trigger: "*-*-* 03:00:00".into(),
+                    trigger: Shown::sub("*-*-* 03:00:00"),
                     role: "curate".into(),
-                    caps: "write yes, task no, bash yes, mcp none".into(),
+                    caps: Shown::note("write yes, task no, bash yes, mcp none"),
                     model: "claude-opus-5-5".into(),
-                    prompt: "/home/k/.config/dream/prompt.md".into(),
+                    prompt_path: "/home/k/.config/dream/prompt.md".into(),
                     calls: Calls {
                         n_24h: 14,
                         errors_24h: 1,
@@ -99,7 +99,7 @@ pub fn fixture() -> Fleet {
                         prompt_sha: "3fa1c2d".into(),
                         rules: vec![
                             Score {
-                                rule: "ship_deploy".into(),
+                                judge_rule: "ship_deploy".into(),
                                 verdicts: 9,
                                 scored: 6,
                                 precision: Some(100.0),
@@ -107,7 +107,7 @@ pub fn fixture() -> Fleet {
                                 ..Default::default()
                             },
                             Score {
-                                rule: "taste".into(),
+                                judge_rule: "taste".into(),
                                 verdicts: 31,
                                 scored: 28,
                                 false_defer_pct: Some(18.0),
@@ -121,7 +121,7 @@ pub fn fixture() -> Fleet {
                 ..Default::default()
             },
             Worker {
-                name: "idle-one".into(),
+                runner: "idle-one".into(),
                 enabled: false,
                 ..Default::default()
             },
@@ -140,7 +140,7 @@ pub fn fixture() -> Fleet {
             unscored: 5,
             precision: Some(75.0),
             kappa: Some(0.2),
-            prompt: "60c840b".into(),
+            prompt_sha: "60c840b".into(),
             week: JudgeWeek {
                 live_pct: Some(25.0),
                 coverage: Some(40.0),
@@ -150,25 +150,25 @@ pub fn fixture() -> Fleet {
                 AskVerdict {
                     id: "abc".into(),
                     project: "dotfiles".into(),
-                    question: "land the fleet tab now?".into(),
+                    question: Shown::note("land the fleet tab now?"),
                     kind: "ship_deploy".into(),
-                    rule: "ship_deploy".into(),
-                    said: "would answer".into(),
-                    judge: "yes".into(),
-                    reason: "tests pass".into(),
-                    evidence: "CI green".into(),
-                    you: "wait".into(),
+                    judge_rule: "ship_deploy".into(),
+                    state: "would answer".into(),
+                    judge: Shown::note("yes"),
+                    reason: Shown::note("tests pass"),
+                    evidence: Shown::note("CI green"),
+                    you: Shown::note("wait"),
                     score: "wrong".into(),
                     at: Some(NOW - 60),
                 },
                 AskVerdict {
                     id: "def".into(),
                     project: "trader".into(),
-                    question: "which login?".into(),
-                    rule: "knowledge".into(),
-                    said: "passed".into(),
-                    reason: "only you know it".into(),
-                    you: "pending".into(),
+                    question: Shown::note("which login?"),
+                    judge_rule: "knowledge".into(),
+                    state: "passed".into(),
+                    reason: Shown::note("only you know it"),
+                    you: Shown::note("pending"),
                     score: "pending".into(),
                     at: Some(NOW - 120),
                     ..Default::default()
@@ -280,14 +280,14 @@ fn the_shepherd_page_shows_the_lease_and_each_line_due() {
                 key: "k1".into(),
                 role: "shepherd".into(),
                 first_seen: (NOW - 900) as u64,
-                line: "dotfiles-agent-3 stalled 40m".into(),
+                ledger_line: "dotfiles-agent-3 stalled 40m".into(),
                 unhandled: true,
             },
             DueLine {
                 key: "k2".into(),
                 role: String::new(),
                 first_seen: 0,
-                line: "trader-agent-1 landed #12".into(),
+                ledger_line: "trader-agent-1 landed #12".into(),
                 unhandled: false,
             },
         ],
@@ -295,12 +295,12 @@ fn the_shepherd_page_shows_the_lease_and_each_line_due() {
         lease_at: Some((NOW - 120) as u64),
     };
     let card = || Card {
-        flags: vec!["stuck".into()],
-        why: "no pass for 3h".into(),
-        now: "pass 01234567 working, 5m:".into(),
+        flags: vec![Shown::note("stuck")],
+        why: Shown::note("no pass for 3h"),
+        now: Shown::note("pass 01234567 working, 5m:"),
         attach: "tmux attach -t sh".into(),
-        last: "last verdict WORKED for pass abcdefgh, 2h00m ago".into(),
-        totals: "last 24h: 4 passes".into(),
+        last: Shown::note("last verdict WORKED for pass abcdefgh, 2h00m ago"),
+        totals: Shown::note("last 24h: 4 passes"),
     };
     let p = Palette { no_color: true };
     let s = shepherd_page(&d, Some(&Ok(card())), p, NOW, 120)
@@ -388,7 +388,7 @@ fn the_sessions_no_lead_oversees_are_a_line_over_the_table() {
         !text(&f, 100).contains("no lead oversees"),
         "none unled, no line"
     );
-    f.unled = "2 sessions no lead oversees (no tier 1 runner has OVERSEES=sessions); the Sessions table lists them".into();
+    f.unled = Shown::note("2 sessions no lead oversees (no tier 1 runner has OVERSEES=sessions); the Sessions table lists them");
     let l = lines(&f, &DataTable::default(), 40);
     let at = l
         .iter()
@@ -408,7 +408,7 @@ fn the_selected_line_counts_the_wrapped_legend_and_chips_above_the_rows() {
     let p = Palette { no_color: true };
     let mut f = fixture();
     f.legend = (0..6)
-        .map(|i| format!("kind{i} means a long thing"))
+        .map(|i| Shown::note(&format!("kind{i} means a long thing")))
         .collect();
     let t = DataTable {
         sel: 2,
@@ -495,9 +495,9 @@ pub fn runner_fixture() -> Runner {
     };
     Runner {
         at: NOW,
-        name: "dream".into(),
+        runner: "dream".into(),
         lane: "memory".into(),
-        description: "nightly memory consolidation".into(),
+        description: Shown::note("nightly memory consolidation"),
         enabled: true,
         state: "idle".into(),
         next: Some(NOW + 3_600),
@@ -505,11 +505,11 @@ pub fn runner_fixture() -> Runner {
         conf: vec![
             ConfLine {
                 key: "MODEL".into(),
-                value: "claude-opus-5-5".into(),
+                setting: "claude-opus-5-5".into(),
             },
             ConfLine {
                 key: "DETAIL".into(),
-                value: "dispatch-verdicts".into(),
+                setting: "dispatch-verdicts".into(),
             },
         ],
         status: [
@@ -518,10 +518,10 @@ pub fn runner_fixture() -> Runner {
         ]
         .into(),
         activity: vec![Outcome {
-            word: "WORKED".into(),
+            verdict: "WORKED".into(),
             ok: Some(true),
             at: Some(NOW - 7_200),
-            text: "promoted 3 lessons".into(),
+            text: Shown::note("promoted 3 lessons"),
         }],
         runs: vec![
             run(NOW - 7_200, true, "WORKED"),
@@ -573,7 +573,7 @@ fn a_lanes_instructions_come_last_wrapped_to_the_pane_and_another_runner_has_non
     assert!(!s.contains("INSTRUCTIONS"), "{s}");
     let long = "word ".repeat(30);
     let r = Runner {
-        instructions: format!("=== dream ===\nmodel: sonnet\n\n{long}\n"),
+        prompt_md: format!("=== dream ===\nmodel: sonnet\n\n{long}\n"),
         ..runner_fixture()
     };
     let lines = page_text(Some(&Ok(r)), 60);
@@ -636,7 +636,7 @@ fn a_runner_page_puts_its_summary_first_then_runs_status_calls_registry_extras_a
 #[test]
 fn a_runner_with_no_runs_says_no_run_in_14_days_not_an_error() {
     let r = Runner {
-        name: "dream".into(),
+        runner: "dream".into(),
         enabled: true,
         state: "idle".into(),
         ..Default::default()
@@ -652,7 +652,7 @@ fn a_runner_with_no_runs_says_no_run_in_14_days_not_an_error() {
     let call = Runner {
         registry: Registry {
             kind: "call".into(),
-            trigger: "called by fleet-dispatch".into(),
+            trigger: Shown::sub("called by fleet-dispatch"),
             ..Default::default()
         },
         ..Default::default()
@@ -692,7 +692,7 @@ fn a_page_still_reading_or_unreadable_says_so() {
 fn sentinels_page_counts_its_watches_and_sends_them_to_alerts() {
     let mut r = runner_fixture();
     let watch = |state: &str| hub_core::fleet::runner::Watch {
-        name: "dream".into(),
+        watch: "dream".into(),
         state: state.into(),
         ..Default::default()
     };
@@ -744,7 +744,7 @@ fn the_answer_judges_page_tables_each_type_at_each_level_as_judge_eval_scores_it
     );
     // No prompt reads "none", as the counts line above it does.
     if let Extras::AskJudge { judge } = &mut r.extras {
-        judge.prompt.clear();
+        judge.prompt_sha.clear();
     }
     let lines = page_text(Some(&Ok(r.clone())), 160);
     assert!(
@@ -777,7 +777,7 @@ fn a_narrow_runner_page_fits() {
             judge: Box::new(fixture().judge),
         },
         Extras::sentinel(vec![hub_core::fleet::runner::Watch {
-            name: "claude-spend-hourly".into(),
+            watch: "claude-spend-hourly".into(),
             state: "TRIP".into(),
             severity: "high".into(),
             since: Some(NOW - 600),
@@ -787,10 +787,10 @@ fn a_narrow_runner_page_fits() {
             counts_7d: [("filed".to_string(), 3)].into(),
             steps: vec![hub_core::outbox::Step {
                 ts: "2026-11-06T09:00:00Z".into(),
-                action: "filed".into(),
+                verb: "filed".into(),
                 from: "inbox".into(),
                 to: "agent-runtime".into(),
-                text: "a scheduled docker prune".into(),
+                text: hub_core::display::Shown::note("a scheduled docker prune"),
                 ..Default::default()
             }],
             partial: false,

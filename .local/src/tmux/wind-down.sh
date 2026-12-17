@@ -169,10 +169,12 @@ arm_bg() {
 # --show-toplevel, not <dir> itself: a pane in <worktree>/tests is still in the worktree, but
 # `git worktree remove <worktree>/tests` is simply an error.
 worktree_of() {
-  local top
+  local top root
   [ -n "${1:-}" ] && top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 0
+  # An empty root would make the pattern /*, which every checkout matches.
+  root=$(wt_root) && [ -n "$root" ] || return 0
   case "$top" in
-    "${WT_ROOT:-$HOME/.worktrees}"/*) echo "$top" ;;
+    "$root"/*) echo "$top" ;;
   esac
 }
 
@@ -218,7 +220,9 @@ write_sentinel() {
 # close --server S --pane %N --sid ID: the teardown for a session that was told to close and did
 # not (fleet-shepherd close_refused). The same fire as the Stop hook's: scrollback saved, the window
 # killed, the worktree reaped only when clean and landed. The sentinel is written straight to .fired,
-# so fleet-dispatch restore skips the conversation, as it does one that closed itself.
+# so fleet-dispatch restore skips the conversation, as it does one that closed itself. The id is a Claude
+# session's or a headless opencode run's (ses_..., fleet-dispatch gateway_launch), which fleet-shepherd's
+# takeover closes since no nudge reaches it (ar-9347); only a Claude id has asks and a scratchpad to settle.
 cmd_close() {
   local server='' pane='' sid=''
   while [ $# -gt 0 ]; do
@@ -229,7 +233,7 @@ cmd_close() {
       *) echo "wind-down close: unknown arg '$1'" >&2; return 2 ;;
     esac
   done
-  [[ "$pane" == %* ]] && is_session_id "$sid" || { echo "wind-down close: needs --pane %N and --sid <session id>" >&2; return 2; }
+  [[ "$pane" == %* ]] && { is_session_id "$sid" || [[ "$sid" =~ ^ses_[A-Za-z0-9]+$ ]]; } || { echo "wind-down close: needs --pane %N and --sid <session id>" >&2; return 2; }
   local TM=(tmux) target session windows label sentinel="$SPIN_DIR/$sid.fired"
   [ -n "$server" ] && TM=(tmux -L "$server")
   mkdir -p "$SPIN_DIR"

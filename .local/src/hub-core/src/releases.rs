@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::builds::{self, Run};
+use crate::display::{Notes, Shown};
 use crate::pipeline::{dated, stamp};
 
 use crate::layout;
@@ -56,10 +57,12 @@ pub use crate::vocab::Level;
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct Side {
-    pub value: Option<String>,
+    #[serde(rename = "value")]
+    pub version: Option<String>,
     /// Where the value was read from, as the probe names it; `none` when nothing is probed.
     pub source: String,
-    pub error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
     pub image: Option<String>,
     /// A gitops pin only: when the file took this value (the commit that set it) and the value
     /// it held before.
@@ -69,7 +72,8 @@ pub struct Side {
     /// its Deployment; when both sides have one it decides the status.
     pub build: Option<String>,
     /// Why a channel moved by hand (`source` `manual`) has no recorded deploy, from the registry.
-    pub reason: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub reason: Option<Shown>,
     /// A gitops pin only: the registry's repo and the file in it, which `source` joins with the
     /// ref for display (`hub_core::app_flags` finds an app's flag files by them).
     pub repo: Option<String>,
@@ -98,10 +102,16 @@ impl Side {
     /// tag or a recorded pin nothing has made yet, `none` when this side has no source, `not
     /// read` when a read failed.
     fn text(&self, none: &str) -> String {
-        match &self.value {
+        match &self.version {
             Some(v) => v.clone(),
             None if self.source == "manual" => "manual".into(),
-            None if self.error.as_deref() == Some("no release tag") => "not recorded".into(),
+            None if self
+                .error
+                .as_ref()
+                .is_some_and(|e| e.full() == "no release tag") =>
+            {
+                "not recorded".into()
+            }
             None if self.source == "none" => none.into(),
             None => NOT_READ.into(),
         }
@@ -137,7 +147,8 @@ impl Deploy {
 pub struct Deploys {
     /// The GitHub repo read, `none` when the channel has none to read.
     pub source: String,
-    pub error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
     pub history: Vec<Deploy>,
     /// The version that succeeded before the newest success.
     pub prev: Option<String>,
@@ -189,25 +200,30 @@ pub struct Watch {
     /// `OK`, `TRIP`, `pending`, `paused` or `missing`.
     pub state: String,
     pub since: Option<i64>,
+    /// The manifest's `severity:` (`release-state`); a trip is red only at urgent.
+    pub severity: String,
     #[serde(skip_deserializing)]
     pub level: Level,
 }
 
 impl Watch {
-    /// A watch tripped is broken and one that was never written is a gap; `pending` has simply
+    /// A watch tripped at urgent is broken, any other trip needs a look (`alerts::sev_hue`), and
+    /// one that was never written is a gap; `pending` has simply
     /// not run yet and `paused` was set aside on purpose, which `release-state check` does not
     /// count either; the telemetry cell names each paused one.
     fn judged(&self) -> Level {
         match self.state.as_str() {
-            "TRIP" => Level::Bad,
-            "missing" => Level::Warn,
+            "TRIP" if crate::alerts::sev_hue(&self.severity) == crate::home::Level::Red => {
+                Level::Bad
+            }
+            "TRIP" | "missing" => Level::Warn,
             _ => Level::Ok,
         }
     }
 }
 
 /// Where a status word sorts: worst first, one the reader does not know last.
-fn rank(status: &str) -> usize {
+pub(crate) fn rank(status: &str) -> usize {
     STATUSES
         .iter()
         .position(|(s, _)| *s == status)
@@ -223,7 +239,7 @@ pub struct Release {
     pub id: String,
     pub channel: String,
     #[serde(rename = "where")]
-    pub place: Option<String>,
+    pub location: Option<String>,
     /// A row the collector made from a project's tags, with no declared target.
     pub implicit: bool,
     pub tag: Option<String>,
@@ -251,24 +267,24 @@ pub struct Release {
     pub deploy_level: Level,
     /// The STATUS cell: the collector's word as the tab says it (`not read` for `unknown`).
     #[serde(skip_deserializing)]
-    pub status_text: String,
+    pub status_text: Shown,
     /// The CHANNEL cell: `prod pmp-web-prod`, or `release` on an implicit row.
     #[serde(skip_deserializing)]
-    pub label: String,
+    pub label: Shown,
     #[serde(skip_deserializing)]
-    pub pinned_text: String,
+    pub pinned_text: Shown,
     #[serde(skip_deserializing)]
-    pub live_text: String,
+    pub live_text: Shown,
     #[serde(skip_deserializing)]
-    pub prev_text: String,
+    pub prev_text: Shown,
     #[serde(skip_deserializing)]
-    pub last_deploy_text: String,
+    pub last_deploy_text: Shown,
     /// `2/3` watches OK, `-` with none declared.
     #[serde(skip_deserializing)]
-    pub telemetry_text: String,
+    pub telemetry_text: Shown,
     /// Each dependency with the version pinned on it: `unity-core v0.5.0, audio`.
     #[serde(skip_deserializing)]
-    pub deps_text: String,
+    pub deps_text: Shown,
 }
 
 impl Release {
@@ -299,8 +315,9 @@ impl Release {
     pub fn why_unread(&self) -> String {
         self.live
             .error
-            .as_deref()
-            .or(self.pinned.error.as_deref())
+            .as_ref()
+            .or(self.pinned.error.as_ref())
+            .map(Shown::full)
             .map_or_else(|| "no reason given".into(), crate::reading::failure)
     }
 
@@ -338,16 +355,16 @@ pub struct App {
     /// The worst collector word among the channels read, `unknown` when none was.
     pub status: String,
     /// The STATUS cell: [`App::status`] as the tab says it.
-    pub status_text: String,
+    pub status_text: Shown,
     pub level: Level,
     /// The LIVE cell: `v1.19.0 prod`, the first value in env order, live before pinned.
-    pub live_text: String,
+    pub live_text: Shown,
     /// The CHANNELS cell: `7: 4 ok, 1 released, 2 not read`.
-    pub channels_text: String,
+    pub channels_text: Shown,
     /// The channels the collector could not read.
     pub unread: usize,
     /// The LAST DEPLOY cell: the newest finished deployment of any channel, and its level.
-    pub last_deploy_text: String,
+    pub last_deploy_text: Shown,
     pub deploy_level: Level,
     /// The channels in env order (the headline env first), read before unread and the worst
     /// first within an env.
@@ -356,10 +373,11 @@ pub struct App {
     /// fold under [`App::others_text`].
     pub lead: usize,
     /// The folded envs in one line: `preview 2 ok; beta 1 released; internal 1 not read`.
-    pub others_text: String,
+    pub others_text: Shown,
     /// Which tags the history reads: `release` (its own family), `build` (per-build tags, the
     /// registry's `buildTags`) or `none`.
-    pub line: String,
+    #[serde(rename = "line")]
+    pub tag_line: String,
     /// The repo its tags are in (`owner/repo`, the line's), empty with no line: what joins a
     /// game's app to its repo's project on Releases > Flow (`hub_core::lanes`).
     pub repo: String,
@@ -372,7 +390,10 @@ pub struct App {
     /// The RELEASED cell: the newest tag and when it was made, `v1.19.0 11-10 14:02`; with
     /// none, `none declared` with no tag glob, `not read` when git failed, `not recorded` when
     /// the glob matched none. While a build runs it adds `; building <tag> (<workflow> <elapsed>)`.
-    pub released_text: String,
+    pub released_text: Shown,
+    /// What the release branch holds past the newest tag, `v1.1.2 waiting to cut (3 commits)`
+    /// (`release_graph::Ahead::text`), empty when nothing waits; the RELEASED cell ends with it.
+    pub waiting_text: Shown,
     /// The RELEASED cell's word with no tag, kept for [`Releases::with_builds`].
     #[serde(skip)]
     pub no_release: &'static str,
@@ -382,13 +403,13 @@ pub struct App {
     pub coverage: Coverage,
     /// `prev 6/6, deployed 4/6 (1 manual, 1 not recorded), reached 2/6, rows 2/6 (4 before
     /// 2026-11-11: not recorded)`.
-    pub coverage_text: String,
+    pub coverage_text: Shown,
     /// The lab stage (`draft` .. `prod`), empty when the snapshot names none.
     pub stage: String,
     /// What the stage asks of the deploys: `draft: no deploy needed`,
     /// `alpha: no alpha target deployed`
     /// (`docs/stages.md`, The ladder; facts from `release-state`).
-    pub stage_text: String,
+    pub stage_text: Shown,
     pub stage_level: Level,
     /// Where the stage sits on the ladder, lowest first: what the STAGE column sorts by.
     #[serde(skip)]
@@ -406,26 +427,33 @@ pub struct AppBuild {
     pub tag: String,
     /// The workflow with its tag or run id folded out (`Release builds`, `Steam (dodginballs)`).
     pub workflow: String,
-    /// `queued 2m`, `in progress 14m`, `success`, `failed`, `cancelled`.
-    pub state_text: String,
+    /// `queued`, `in progress`, `success`, `failed`, `cancelled`: what the state facet matches.
+    pub state: String,
+    /// The state with how long a live run has gone: `queued 2m`, `in progress 14m`.
+    pub state_text: Shown,
     pub level: Level,
     /// Queued or in progress.
     pub live: bool,
-    /// When it started (queued: when it was created), with the date.
-    pub started_text: String,
+    /// When it started (queued: when it was created), what the table sorts `started` by.
+    pub started: i64,
+    pub started_text: Shown,
+    /// When it finished, none while it runs; what the table sorts `ended` by.
+    pub ended: Option<i64>,
     /// When it finished, with the date; `-` while it runs.
-    pub ended_text: String,
+    pub ended_text: Shown,
     pub url: String,
 }
 
 /// The RELEASED cell: the newest tag with when it was made, a release line's tag as its version
-/// (`v1.19.0`), a build tag as its own name; and the build running now, if one is.
+/// (`v1.19.0`), a build tag as its own name; the build running now, if one is; and what waits to
+/// be cut ([`App::waiting_text`]).
 fn released_text(
     line: Option<&str>,
     history: &[Shipment],
     builds: &[AppBuild],
     none: &str,
-) -> String {
+    waiting: &str,
+) -> Shown {
     let made = history.first().map(|h| {
         let tag = if line == Some("release") && !h.version.is_empty() {
             format!("v{}", h.version)
@@ -435,16 +463,20 @@ fn released_text(
         format!("{tag} {}", h.at_text)
     });
     let building = builds.iter().find(|b| b.live).map(|b| {
-        let took = b
-            .state_text
-            .strip_prefix("in progress ")
-            .unwrap_or(&b.state_text);
+        let state = b.state_text.full();
+        let took = state.strip_prefix("in progress ").unwrap_or(state);
         format!("building {} ({} {took})", b.tag, b.workflow)
     });
-    match (made, building) {
+    // A running build is the cut that ships what waited; the count is stale until the next refresh.
+    let waiting = Some(waiting).filter(|w| !w.is_empty() && building.is_none());
+    let text = match (made, building) {
         (Some(m), Some(b)) => format!("{m}; {b}"),
         (m, b) => m.or(b).unwrap_or_else(|| none.into()),
-    }
+    };
+    Shown::note(&match waiting {
+        Some(w) => format!("{text}; {w}"),
+        None => text,
+    })
 }
 
 /// One app's checks badge from [`crate::app_status::badges`]: its banner, `no check` when no
@@ -469,7 +501,7 @@ impl Releases {
             a.checks = check_badge(read, &a.project);
         }
         if let Err(e) = read {
-            self.errors.push(format!("app checks: {e}"));
+            self.errors.note(format!("app checks: {e}"));
         }
     }
 
@@ -504,34 +536,48 @@ impl Releases {
                 .filter(|(_, rel)| rel.project == a.project)
                 .map(|(r, rel)| app_build(r, &rel.tag))
                 .collect();
-            let line = Some(a.line.as_str());
-            a.released_text = released_text(line, &a.history, &a.builds, a.no_release);
+            let line = Some(a.tag_line.as_str());
+            a.released_text = released_text(
+                line,
+                &a.history,
+                &a.builds,
+                a.no_release,
+                a.waiting_text.full(),
+            );
         }
     }
 }
 
 fn app_build(r: &Run, tag: &str) -> AppBuild {
     let took = crate::run_detail::took_text(r.took);
-    let state_text = match (r.state.as_str(), r.conclusion.as_deref()) {
-        ("queued", _) => format!("queued {took}"),
-        ("running", _) => format!("in progress {took}"),
+    let state = match (r.state.as_str(), r.result.as_deref()) {
+        ("queued", _) => "queued".into(),
+        ("running", _) => "in progress".into(),
         (_, Some("failure" | "startup_failure")) => "failed".into(),
         (_, Some("timed_out")) => "timed out".into(),
         (_, Some(c)) if !c.is_empty() => c.replace('_', " "),
         (s, _) => s.to_string(),
     };
     let live = matches!(r.state.as_str(), "queued" | "running");
+    let state_text = if live {
+        format!("{state} {took}")
+    } else {
+        state.clone()
+    };
     let ended = (!live)
         .then(|| r.ended_at.as_deref().and_then(crate::fleet::ts))
         .flatten();
     AppBuild {
         tag: tag.to_string(),
         workflow: builds::timed_as(&r.workflow, &r.path),
-        state_text,
+        state,
+        state_text: Shown::note(&state_text),
         level: r.level,
         live,
-        started_text: dated(r.started),
-        ended_text: ended.map_or("-".into(), dated),
+        started: r.started,
+        started_text: Shown::note(&dated(r.started)),
+        ended,
+        ended_text: Shown::note(&ended.map_or("-".into(), dated)),
         url: r.url.clone(),
     }
 }
@@ -589,13 +635,13 @@ impl Row for App {
         match col {
             "project" => text(&self.project),
             "stage" => text(&self.stage),
-            "live" => text(&self.live_text),
+            "live" => text(self.live_text.full()),
             // `not read` is a status word here, not a blank.
-            "status" => Val::Text(self.status_text.clone()),
+            "status" => Val::Text(self.status_text.full().to_string()),
             "checks" => text(self.checks.says.full()),
-            "channels" => text(&self.channels_text),
-            "released" => text(&self.released_text),
-            "last_deploy" => text(&self.last_deploy_text),
+            "channels" => text(self.channels_text.full()),
+            "released" => text(self.released_text.full()),
+            "last_deploy" => text(self.last_deploy_text.full()),
             "channel" => every(|r| r.channel.as_str()),
             "id" => every(|r| r.id.as_str()),
             _ => Val::None,
@@ -609,7 +655,7 @@ impl Row for App {
         match col {
             "channel" => self.channels.iter().map(|r| text(&r.channel)).collect(),
             "id" => self.channels.iter().map(|r| text(&r.id)).collect(),
-            "status" => vec![text(&self.status_text), text(&self.status)],
+            "status" => vec![text(self.status_text.full()), text(&self.status)],
             c => vec![self.val(c)],
         }
     }
@@ -618,26 +664,26 @@ impl Row for App {
     /// so a dep or a version an opened app would show still finds it.
     fn text(&self) -> String {
         let mut parts = vec![
-            self.project.clone(),
-            self.live_text.clone(),
-            self.status_text.clone(),
-            self.checks.says.full().to_string(),
-            self.channels_text.clone(),
-            self.released_text.clone(),
-            self.last_deploy_text.clone(),
+            self.project.as_str(),
+            self.live_text.full(),
+            self.status_text.full(),
+            self.checks.says.full(),
+            self.channels_text.full(),
+            self.released_text.full(),
+            self.last_deploy_text.full(),
         ];
         for r in &self.channels {
             parts.extend([
-                r.channel.clone(),
-                r.id.clone(),
-                r.pinned_text.clone(),
-                r.live_text.clone(),
-                r.status.clone(),
-                r.status_text.clone(),
-                r.deps_text.clone(),
-                r.place.clone().unwrap_or_default(),
+                r.channel.as_str(),
+                r.id.as_str(),
+                r.pinned_text.full(),
+                r.live_text.full(),
+                r.status.as_str(),
+                r.status_text.full(),
+                r.deps_text.full(),
+                r.location.as_deref().unwrap_or(""),
             ]);
-            parts.extend(r.telemetry.iter().map(|t| t.watch.clone()));
+            parts.extend(r.telemetry.iter().map(|t| t.watch.as_str()));
         }
         parts.join("\n").to_lowercase()
     }
@@ -706,10 +752,10 @@ impl Coverage {
             deployed: declared.iter().filter(|r| r.deploys.last.is_some()).count(),
             reached: history.iter().filter(|h| !h.reached.is_empty()).count(),
             merged: merged.len(),
-            rows: merged.iter().filter(|h| !h.rows.is_empty()).count(),
+            rows: merged.iter().filter(|h| !h.row_ids.is_empty()).count(),
             before: merged
                 .iter()
-                .filter(|h| h.rows.is_empty() && h.at.is_some_and(|a| a < since))
+                .filter(|h| h.row_ids.is_empty() && h.at.is_some_and(|a| a < since))
                 .count(),
         }
     }
@@ -762,13 +808,13 @@ impl Coverage {
 pub struct Releases {
     pub at: i64,
     /// The tab's question, from `hub_core::layout`.
-    pub question: String,
+    pub question: Shown,
     /// `17 apps: 1 floating, 8 ok, 4 released, 4 unreleased`.
-    pub summary: crate::display::Shown,
+    pub summary: Shown,
     /// `9 channels not read: steam GetAppBetas failed (6), ...`; empty when every one was read.
-    pub gaps: String,
+    pub gaps: Shown,
     /// Every app's [`Coverage`] summed: `coverage: prev 40/40, deployed 20/30, ...`.
-    pub coverage: String,
+    pub coverage: Shown,
     /// Every app, exceptions first: the tab's rows.
     pub apps: Vec<App>,
     /// Every channel, flat, for the readers that join one (the briefing).
@@ -781,7 +827,7 @@ pub struct Releases {
     /// project's Releases tab lists (`project_releases`).
     #[serde(skip)]
     pub versions: HashMap<String, release_graph::Versions>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 impl Releases {
@@ -827,7 +873,8 @@ pub struct Snapshot {
     /// What each lab project's stage asks of its deploys, keyed by project.
     stages: HashMap<String, StageFacts>,
     /// Why `stages` is empty: `notes` could not say.
-    pub stages_error: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub stages_error: Option<Shown>,
     /// The stage ladder, lowest first (`notes projects --stages`).
     pub ladder: Vec<String>,
     /// The raw facts `hub releases check` holds the links to.
@@ -873,12 +920,12 @@ fn settle(mut rows: Vec<Release>) -> Vec<Release> {
         .map(|r| release_graph::deps_text(&r.deps, &rows))
         .collect();
     for (r, deps_text) in rows.iter_mut().zip(deps) {
-        r.deps_text = deps_text;
+        r.deps_text = Shown::note(&deps_text);
         for w in &mut r.telemetry {
             w.level = w.judged();
         }
         r.status_level = r.word();
-        r.status_text = shown(&r.status).to_string();
+        r.status_text = Shown::chip(shown(&r.status));
         r.watch_level = r
             .telemetry
             .iter()
@@ -902,17 +949,17 @@ fn settle(mut rows: Vec<Release>) -> Vec<Release> {
             Some("outside") => r.level = r.level.min(Level::Warn),
             _ => {}
         }
-        r.label = if r.implicit {
+        r.label = Shown::name(&if r.implicit {
             r.channel.clone()
         } else {
             format!("{} {}", r.channel, r.id)
-        };
-        r.pinned_text = r.pinned.text("not recorded");
-        r.live_text = r.live.text("none declared");
+        });
+        r.pinned_text = Shown::sub(&r.pinned.text("not recorded"));
+        r.live_text = Shown::sub(&r.live.text("none declared"));
         let none = r.no_deploy();
-        r.prev_text = r.deploys.prev_text(none);
-        r.last_deploy_text = r.deploys.last_text(now, none);
-        r.telemetry_text = if r.telemetry.is_empty() {
+        r.prev_text = Shown::sub(&r.deploys.prev_text(none));
+        r.last_deploy_text = Shown::note(&r.deploys.last_text(now, none));
+        r.telemetry_text = Shown::note(&if r.telemetry.is_empty() {
             "none declared".into()
         } else {
             let ok = r.telemetry.iter().filter(|w| w.state == "OK").count();
@@ -921,7 +968,7 @@ fn settle(mut rows: Vec<Release>) -> Vec<Release> {
                 0 => format!("{ok}/{}", r.telemetry.len()),
                 _ => format!("{ok}/{}, {paused} paused", r.telemetry.len()),
             }
-        };
+        });
     }
     rows.sort_by(|a, b| {
         let key = |r: &Release| (r.level, rank(&r.status));
@@ -935,8 +982,22 @@ fn settle(mut rows: Vec<Release>) -> Vec<Release> {
 fn no_release(line: Option<&Line>) -> &'static str {
     match line {
         Some(l) if l.error.is_some() => NOT_READ,
-        Some(l) if l.glob.is_some() || l.line != "none" => "not recorded",
+        Some(l) if l.glob.is_some() || l.kind != "none" => "not recorded",
         _ => "none declared",
+    }
+}
+
+/// What LAST DEPLOY says when no channel recorded one: all pinned by hand, none declared, a
+/// deploy history not read, or nothing recorded.
+fn no_deploy_word(channels: &[Release]) -> &'static str {
+    if channels.iter().all(|r| r.pinned.source == "manual") {
+        "manual"
+    } else if channels.iter().all(|r| r.no_deploy() == "none declared") {
+        "none declared"
+    } else if channels.iter().any(|r| r.deploys.error.is_some()) {
+        NOT_READ
+    } else {
+        "not recorded"
     }
 }
 
@@ -954,7 +1015,7 @@ fn app(
         (env_rank(&a.channel), key(a), &a.id).cmp(&(env_rank(&b.channel), key(b), &b.id))
     });
     // Only a channel that was read speaks for what is live: an unread one's pin is not.
-    let value = |r: &Release| r.live.value.clone().or_else(|| r.pinned.value.clone());
+    let value = |r: &Release| r.live.version.clone().or_else(|| r.pinned.version.clone());
     let head = channels.iter().find(|r| !r.unread() && value(r).is_some());
     let live_text = head.map_or_else(
         || {
@@ -1047,40 +1108,35 @@ fn app(
     } else {
         format!(" ({undeployed})")
     };
-    let no_deploy = if channels.iter().all(|r| r.pinned.source == "manual") {
-        "manual"
-    } else if channels.iter().all(|r| r.no_deploy() == "none declared") {
-        "none declared"
-    } else if channels.iter().any(|r| r.deploys.error.is_some()) {
-        NOT_READ
-    } else {
-        "not recorded"
-    };
+    let no_deploy = no_deploy_word(&channels);
     let no_release = no_release(line);
+    let waiting_text = line.map(Line::waiting_text).unwrap_or_default();
+    let kind = line.map(|l| l.kind.as_str());
     App {
         project: project.to_string(),
-        status_text: shown(&status).to_string(),
+        status_text: Shown::chip(shown(&status)),
         status,
         level,
-        live_text,
-        channels_text: counts(channels.iter().map(|r| r.status.as_str())),
+        live_text: Shown::sub(&live_text),
+        channels_text: Shown::note(&counts(channels.iter().map(|r| r.status.as_str()))),
         unread,
-        last_deploy_text: last.map_or(no_deploy.into(), |r| r.last_deploy_text.clone()),
+        last_deploy_text: last.map_or(Shown::note(no_deploy), |r| r.last_deploy_text.clone()),
         deploy_level: last.map_or(Level::Ok, |r| r.deploy_level),
-        others_text: others.join("; "),
+        others_text: Shown::note(&others.join("; ")),
         lead,
-        released_text: released_text(line.map(|l| l.line.as_str()), &history, &[], no_release),
-        line: line.map_or("none".into(), |l| l.line.clone()),
+        released_text: released_text(kind, &history, &[], no_release, &waiting_text),
+        waiting_text: Shown::note(&waiting_text),
+        tag_line: line.map_or("none".into(), |l| l.kind.clone()),
         repo: line.and_then(|l| l.repo.clone()).unwrap_or_default(),
         release_from: line.and_then(|l| l.from.clone()).unwrap_or_default(),
         no_release,
         builds: vec![],
-        coverage_text: coverage.text(since, &undeployed),
+        coverage_text: Shown::note(&coverage.text(since, &undeployed)),
         coverage,
         history,
         channels,
         stage,
-        stage_text,
+        stage_text: Shown::note(&stage_text),
         stage_level,
         stage_rank: None,
         checks: Badge::new(NOT_READ, Level::Warn),
@@ -1206,7 +1262,7 @@ fn show(runner: &dyn Runner, project: Option<&str>) -> Result<Snapshot, String> 
 /// builds read's rows, put on with [`Releases::with_builds`].
 pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
     let question = layout::resolve("releases")
-        .map(|t| t.question.to_string())
+        .map(|t| Shown::sub(t.question))
         .unwrap_or_default();
     match show(runner, None) {
         Ok(s) => {
@@ -1235,29 +1291,28 @@ pub fn read(runner: &dyn Runner, items: &[Item]) -> Releases {
             for a in &apps {
                 total.add(&a.coverage);
             }
-            let coverage = total.text(s.links.since, "");
+            let coverage = Shown::note(&total.text(s.links.since, ""));
             let versions = s.links.versions;
             Releases {
                 at: s.generated_epoch,
                 question,
-                summary: crate::display::Shown::sub(&says(&apps)),
-                gaps: gaps(&rows),
+                summary: Shown::sub(&says(&apps)),
+                gaps: Shown::note(&gaps(&rows)),
                 coverage,
                 apps,
                 rows,
                 release_runs: None,
                 versions,
-                errors: s
-                    .stages_error
-                    .map(|e| format!("release-state stages: {e}"))
-                    .into_iter()
-                    .collect(),
+                errors: Shown::notes(
+                    s.stages_error
+                        .map(|e| format!("release-state stages: {}", e.full())),
+                ),
             }
         }
         Err(e) => Releases {
             question,
-            summary: crate::display::Shown::sub(NOT_READ),
-            errors: vec![e],
+            summary: Shown::sub(NOT_READ),
+            errors: vec![Shown::note(&e)],
             ..Default::default()
         },
     }
@@ -1318,13 +1373,17 @@ pub fn badge(rows: &[Release]) -> Option<Badge> {
         .into_iter()
         .next()
         .map(|a| {
-            let live = if blank(&a.live_text) {
+            let live = if blank(a.live_text.full()) {
                 String::new()
             } else {
-                format!("{}, ", a.live_text)
+                format!("{}, ", a.live_text.full())
             };
             Badge::new(
-                format!("{live}{}; channels {}", a.status_text, a.channels_text),
+                format!(
+                    "{live}{}; channels {}",
+                    a.status_text.full(),
+                    a.channels_text.full()
+                ),
                 a.level,
             )
         })
@@ -1342,9 +1401,11 @@ pub struct Changelog {
     /// `CHANGELOG.md` or `merged PRs`.
     pub source: String,
     /// `v1.0.0..v1.1.0`, the tag alone when it is the first.
-    pub range: String,
+    #[serde(rename = "range")]
+    pub tag_range: String,
     /// Markdown; empty when the range holds no merged PR.
-    pub text: String,
+    #[serde(rename = "text")]
+    pub changelog_md: String,
     /// Every tag of the project's line, newest first: what the picker offers.
     pub tags: Vec<String>,
 }

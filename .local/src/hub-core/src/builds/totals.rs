@@ -10,14 +10,14 @@
 
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Run, RECENT_SECS};
 use crate::display::Shown;
 use crate::run_detail::money_text;
 
 /// One class's totals over one span of time.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Window {
     pub runs: usize,
     /// Runs among them whose job record was complete, so their minutes are counted.
@@ -28,6 +28,7 @@ pub struct Window {
     /// Minutes of the fetched runs that have no price.
     pub unpriced_min: f64,
     /// `words()` as a note, so no surface words the totals again.
+    #[serde(deserialize_with = "crate::display::read::note")]
     pub says: Shown,
 }
 
@@ -66,7 +67,7 @@ impl Window {
 }
 
 /// One class of runs: its totals over the last 24 hours and the whole window.
-#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct ClassTotal {
     pub class: String,
     pub day: Window,

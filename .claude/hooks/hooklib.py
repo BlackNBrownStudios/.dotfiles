@@ -14,6 +14,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# a heredoc opener: `<<WORD`, `<<-'WORD'`, never a `<<<` here-string
+HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 
 
 def load(name):
@@ -24,12 +26,38 @@ def load(name):
     return mod
 
 
+def bash_command(data, words=()):
+    """The Bash command of one PreToolUse payload, or None when the tool is not Bash or, given words,
+    when the command holds none of them (the cheap prefilter every guard runs before its parse)."""
+    if data.get("tool_name", "Bash") != "Bash":
+        return None
+    cmd = (data.get("tool_input") or {}).get("command") or ""
+    return cmd if not words or any(w in cmd for w in words) else None
+
+
+def cwd_of(data):
+    """The directory the payload's command runs in."""
+    return data.get("cwd") or os.getcwd()
+
+
+def forge_reason(guard, cmd, data):
+    """forge-guard's walk of cmd through the guard's check. A guard passes its own globals(); FORGE
+    there is loaded the first time: walker-guards.py sets it before decide, a hook run alone does not."""
+    guard["FORGE"] = guard["FORGE"] or load("forge-guard")
+    return guard["FORGE"].reason(cmd, cwd_of(data), guard["check"])
+
+
 def deny(reason):
     """Print the PreToolUse deny that carries reason."""
     # Each hook that calls this names its own register row; this file is the plumbing.
     # gate: none
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
+
+
+def context(text):
+    """Print the PostToolUse additionalContext that carries text: a note to the model, never a block."""
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
 
 
 _STORE = {}
@@ -140,16 +168,17 @@ def gate(name, reason):
     return reason if mode == "deny" else None
 
 
-def run(decide, name=None):
-    """A hook's entry point: deny when decide(payload) returns a reason. Fail-open, always exit 0.
-    With `name`, hook.<name>.MODE decides: off skips decide, report logs its reason and allows."""
+def run(decide, name=None, emit=deny):
+    """A hook's entry point: deny (or another `emit`, such as context) when decide(payload) returns a
+    reason. Fail-open, always exit 0. With `name`, hook.<name>.MODE decides: off skips decide, report
+    logs its reason and allows."""
     try:
         if not (name and hook_mode(name) == "off"):
             r = decide(json.load(sys.stdin))
             if r and name:
                 r = gate(name, r)
             if r:
-                deny(r)
+                emit(r)
     except Exception:
         pass
     sys.exit(0)

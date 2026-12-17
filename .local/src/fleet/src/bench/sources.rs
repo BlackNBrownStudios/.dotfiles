@@ -22,7 +22,7 @@
 //! by agentctl-session-outcomes, which `agent-usage budget` sums too. Each part that cannot be read
 //! is null.
 
-use super::kpi::{dash, in_win, obj, ratio, round_to, string, Obj};
+use super::kpi::{dash, in_win, ratio, round_to, string, Obj};
 use super::outcomes;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -294,7 +294,7 @@ fn session_points(ws: &[Ws], pts: &Option<Value>) -> R<Obj> {
             Some(p) if total != 0.0 => Value::Num(p * s.w / total),
             _ => Value::Null,
         };
-        let entry = obj(vec![("source", string(&s.src)), ("points", points)]);
+        let entry = Value::obj(vec![("source", string(&s.src)), ("points", points)]);
         // the ids are the keys of a map, so none repeats
         sessions.push((s.sid.clone(), entry));
     }
@@ -404,7 +404,7 @@ fn source_row(
     } else {
         Value::Null
     };
-    Ok(obj(vec![
+    Ok(Value::obj(vec![
         ("name", string(n)),
         ("kind", r.at("kind").clone()),
         ("parent", r.at("parent").clone()),
@@ -463,11 +463,11 @@ pub fn report(i: &Inputs) -> R<Value> {
         .map(|r| source_row(i, r, &landed, &priced, &parent))
         .collect::<R<Vec<_>>>()?;
     let read = |v: bool| Value::Bool(v);
-    Ok(obj(vec![
+    Ok(Value::obj(vec![
         ("days", Value::Num(i.days as f64)),
         (
             "read",
-            obj(vec![
+            Value::obj(vec![
                 ("sources", read(i.rows.is_some())),
                 ("points", read(i.pts.is_some())),
                 ("points_start", read(i.first.is_some())),

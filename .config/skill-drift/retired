@@ -14,6 +14,8 @@
 # `exempt: <glob>` names a file that quotes old names as history (a git glob pathspec from the
 # checkout root, where `**/` is any directory).
 
+# This file lists the names; a changelog records what each release removed; the private runner
+# ledger's dated delta lines name the runners they retired (delivery-loop, wave-watchdog).
 exempt: .config/skill-drift/retired
 exempt: **/CHANGELOG*
 exempt: .config/agentctl/ledger-baseline
@@ -37,3 +39,5 @@ journal-create | notes today | 2026-12-05, P2 of any-legacy-in-our-dynamic-pasca
 drop_legacy_ledgers | - | 2026-12-05, P2 (ar-7712): no legacy ledger on any host
 migrate_rows | - | 2026-12-05, P2 (ar-7712): every profile's sheets on the new form
 retire_ai_tag | - | 2026-12-05, P2 (ar-7712)
+ingest_bypass | - | 2026-12-08, ar-8168: the ingest exemption went; a watch red goes to the outbox like any row
+notes-inbox-bypass | - | 2026-12-08, ar-8168: its admission.json row went with the exemption

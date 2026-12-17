@@ -257,10 +257,10 @@ fixture_map() {
   assert_equal "${#lines[@]}" 3
 }
 
-@test "negative control: a claude transcript that does not end on an API Error line proves no end_reason, and still its tokens" {
+@test "negative control: a claude transcript with no assistant message proves no end_reason, and still its tokens" {
   fixture_map
   FIX="$BATS_TEST_TMPDIR/fix"; mkdir -p "$FIX"; cp "$REPO_ROOT/tests/fixtures/harness-contract/"* "$FIX/"
-  jq -c 'del(.isApiErrorMessage)' "$REPO_ROOT/tests/fixtures/harness-contract/claude-api-error.jsonl" > "$FIX/claude-api-error.jsonl"
+  jq -c 'select(.type != "assistant")' "$REPO_ROOT/tests/fixtures/harness-contract/claude-api-error.jsonl" > "$FIX/claude-api-error.jsonl"
   run problems "$SANDBOX/harnesses.json"
   assert_line 'lazer-reserve end_reason: true, but the claude-lazer reader gives no value on its fixture'
   assert_line 'claude-lazer end_reason: true, but the claude-lazer reader gives no value on its fixture'

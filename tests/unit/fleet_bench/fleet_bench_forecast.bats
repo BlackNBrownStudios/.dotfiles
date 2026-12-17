@@ -71,7 +71,7 @@ live_merges() {
   jq -n '{status: "success", data: {result: [["unity", "0.9", "2400"], ["unity", "0.5", "0"], ["unity-gate", "0.9", "600"],
     ["unity-gate", "0.5", "0"], ["unity-full", "0.9", "6000"], ["unity-full", "0.5", "420"], ["lone", "0.9", "60"]]
     | map({metric: {pool: .[0], quantile: .[1]}, value: [1, .[2]]})}}' > "$SANDBOX/queue.json"
-  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/slots.json' ;; esac"
+  stub_prom "case \"\$*\" in *query=label_replace\(github_job_queue_seconds,*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/slots.json' ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   assert_line 'pool unity: now 0 waiting, 0 running; finished jobs waited p50 0m, p90 40m (24h)'
@@ -80,7 +80,7 @@ live_merges() {
   refute_line --partial 'wait unity:'
   refute_line --partial 'wait lone'   # a wait missing a quantile is skipped, never a jq error that loses the report
   # the waits are their own query, so an unreadable snapshot still prints them
-  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) exit 7 ;; esac"
+  stub_prom "case \"\$*\" in *query=label_replace\(github_job_queue_seconds,*) cat '$SANDBOX/queue.json' ;; *) exit 7 ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   assert_line 'pool and hosts: prometheus unreadable'
@@ -96,7 +96,7 @@ live_merges() {
   jq -n '{status: "success", data: {result: [["github-hosted", "0.5", "2"], ["github-hosted", "0.9", "147"], ["unity", "0.5", "0"],
     ["unity", "0.9", "2400"], ["unity-gate", "0.5", "0"], ["unity-gate", "0.9", "600"]]
     | map({metric: {pool: .[0], quantile: .[1]}, value: [1, .[2]]})}}' > "$SANDBOX/queue.json"
-  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/snap.json' ;; esac"
+  stub_prom "case \"\$*\" in *query=label_replace\(github_job_queue_seconds,*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/snap.json' ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   # live waiting first, labelled now; the quantile over finished jobs after it, labelled 24h. No running
@@ -111,12 +111,12 @@ live_merges() {
   assert_line --regexp '^pool github-hosted: at [A-Z][a-z]{2} [0-9]{2}:[0-9]{2} 5 waiting, oldest 12m; finished jobs waited p50 0m, p90 2m \(24h\)$'
   # idle, the hosted pool keeps its line from the jobs it ran in 24h, and reads 0 waiting rather than vanishing
   jq '.data.result |= map(select(.metric.__name__ | test("waiting|oldest") | not))' "$SANDBOX/snap.json" > "$SANDBOX/idle.json"
-  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/idle.json' ;; esac"
+  stub_prom "case \"\$*\" in *query=label_replace\(github_job_queue_seconds,*) cat '$SANDBOX/queue.json' ;; *) cat '$SANDBOX/idle.json' ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   assert_line 'pool github-hosted: now 0 waiting; finished jobs waited p50 0m, p90 2m (24h)'
   # Prometheus snapshot unreadable: still exit 0, and the exporter wait prints on its own line
-  stub_prom "case \"\$*\" in *query=github_job_queue_seconds*) cat '$SANDBOX/queue.json' ;; *) exit 7 ;; esac"
+  stub_prom "case \"\$*\" in *query=label_replace\(github_job_queue_seconds,*) cat '$SANDBOX/queue.json' ;; *) exit 7 ;; esac"
   BENCH_NOW=$T0 run "$SUBJECT" throughput
   assert_success
   assert_line 'pool and hosts: prometheus unreadable'
@@ -361,13 +361,13 @@ rowp() {
   assert_line --partial 'queue:game  q2'
 }
 
-@test "forecast reads the slot count from the pace target dispatch published, never the conf's DISPATCH_TARGET_PRESENT (ar-4200)" {
+@test "forecast reads the slot count from the pace target dispatch published, never a conf number (ar-4200)" {
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
   iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
   items_stub \
     '{"slug":"q1","project":"game","mode":"oneshot","state":"queued","queued":"'"$(iso "$T0")"'"}' \
     '{"slug":"q2","project":"game","mode":"oneshot","state":"queued","queued":"'"$(iso "$T0")"'"}'
-  # the accounts carry 2 now, whatever DISPATCH_TARGET_PRESENT says: the slots are the last pass's headroom target, from stats
+  # the accounts carry 2 now: the slots are the last pass's headroom target, from stats
   printf '#!/bin/sh\necho "{\\"room_max_live\\":2}"\n' > "$SANDBOX/bin/stats-stub"; chmod +x "$SANDBOX/bin/stats-stub"
   unset BENCH_QUEUE_SLOTS
   BENCH_DISPATCH_STATS_CMD=stats-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$((T0 + 600)) run bash -c '"$0" forecast --json 2>/dev/null' "$SUBJECT"
@@ -576,6 +576,44 @@ epics_fixture() {
   assert_output '[7200,1]'
 }
 
+@test "epics counts a plan's queued items by its plan: name and by its path in a task, each item once (ar-10008)" {
+  epics_fixture
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  jq -cn --arg p "$SANDBOX/plans/p.md" '
+    {slug: "n1", project: "game", mode: "plan", state: "queued", plan: $p, task: "phase two of \($p)"},
+    {slug: "n2", project: "game", mode: "oneshot", state: "queued", task: "phase 3 of the plan ~/x/plans/p.md"},
+    {slug: "n3", project: "game", mode: "oneshot", state: "done", plan: $p},
+    {slug: "n4", project: "game", mode: "oneshot", state: "queued", task: "see ~/x/plans/xp.md and p.md"}' >> "$SANDBOX/all-items.jsonl"
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
+  assert_success
+  run jq -c '.projects[0].epics | INDEX(.id) | .["gm-1"].plans | map(.queued)' <<<"$output"
+  assert_output '[2]'
+}
+
+@test "epics leaves out a project whose roadmap read is cut off and keeps the others (ar-10008)" {
+  epics_fixture
+  jq -cn --arg d "$SANDBOX/lab/game" '[{name: "game", profile: "lab", dir: $d}, {name: "other", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
+  printf '#!/usr/bin/env bash\ncase "$1" in game) cat "%s" ;; other) printf "[{\\"id\\":\\"x\\"" ;; esac\n' "$RM" > "$SANDBOX/bin/roadmap-stub"
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  BENCH_NOW=$((T0 + 600)) run --separate-stderr "$SUBJECT" epics --json
+  assert_success
+  run jq -c '[.projects[] | {project, epics: (.epics | length)}]' <<<"$output"
+  assert_output '[{"project":"game","epics":3}]'
+  [[ "$stderr" == *"epics: no roadmap for other"* ]]
+}
+
+@test "forecast_items - lets go of the queue read's lock before it writes, so a reader of the same read beside it never waits on it for good (ar-10008)" {
+  epics_fixture
+  # 6000 open items of 300 bytes, 2 MB: a pipe and jq held 0.34 MB and not 0.7 MB on the workstation. The reader takes the first line, so the
+  # writer is under way, then reads the queue through bench_read, as forecast_iphases does beside the forecast's items
+  jq -cn --arg pad "$(printf '%0300d' 0)" 'range(6000) | {slug: "b\(.)", project: "game", mode: "oneshot", state: "queued", task: $pad}' >> "$SANDBOX/all-items.jsonl"
+  run timeout 60 bash -c 'source "$1"
+    side() { forecast_items - | { IFS= read -r _; bench_read $BENCH_ALL_ITEMS_CMD | wc -l; wc -l; }; }
+    with_reads side' items "$SUBJECT_SRC"
+  assert_success
+  assert_output $'6003\n6001'
+}
+
 @test "epics --project reads only that project's roadmap, and a project not listed fails naming it" {
   epics_fixture
   jq -cn --arg d "$SANDBOX/lab/game" '[{name: "game", profile: "lab", dir: $d}, {name: "other", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
@@ -593,6 +631,17 @@ epics_fixture() {
   BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
   run cat "$SANDBOX/roadmap.calls"
   assert_output $'game\nother'
+  # the stats read is asked for the one project too (ar-9942); a notes that filters (the stub) and one that ignores the name give its row alike
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ -z "$1" ] && cat "%s" || jq -c --arg n "$1" "map(select(.name == \$n))" "%s"\n' \
+    "$SANDBOX/projects.calls" "$SANDBOX/projects.json" "$SANDBOX/projects.json" > "$SANDBOX/bin/projects-stub"
+  : > "$SANDBOX/projects.calls"
+  BENCH_NOW=$((T0 + 600)) run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  assert_success
+  one=$(jq -cS '.projects[0] | del(.eta_made, .made_at)' <<<"$output")
+  run cat "$SANDBOX/projects.calls"
+  assert_output 'game'
+  BENCH_NOW=$((T0 + 600)) run bash -c '"$0" epics --json 2>/dev/null' "$SUBJECT"
+  assert_equal "$one" "$(jq -cS '.projects[] | select(.project == "game") | del(.eta_made, .made_at)' <<<"$output")"
   BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json --project nosuch
   assert_failure
   assert_output --partial 'no project nosuch: not listed, or its roadmap could not be read'
@@ -623,6 +672,29 @@ epics_fixture() {
   assert_line --partial 'epics: the agent queue could not be read'
 }
 
+@test "epics runs a failing stats read once a call, not once per section, and answers as stats with no target (ar-9142)" {
+  epics_fixture
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_max_live\\":5}"\nexit 124\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-fail"
+  printf '#!/bin/sh\necho "{}"\n' > "$SANDBOX/bin/stats-none"
+  chmod +x "$SANDBOX/bin/stats-fail" "$SANDBOX/bin/stats-none"
+  unset BENCH_QUEUE_SLOTS
+  : > "$SANDBOX/calls"
+  BENCH_DISPATCH_STATS_CMD=stats-fail BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  assert_success
+  failed=$output
+  run cat "$SANDBOX/calls"
+  assert_output 's'
+  # the next call is a new read scope, so it asks again: one more call, not two
+  BENCH_DISPATCH_STATS_CMD=stats-fail BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  run cat "$SANDBOX/calls"
+  assert_output $'s\ns'
+  # the failure reads as an unknown slot count, even the 5 it printed before it died, the same JSON a stats read with no published target gives
+  BENCH_DISPATCH_STATS_CMD=stats-none BENCH_NOW=$T0 run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  assert_success
+  assert_equal "$failed" "$output"
+}
+
 @test "progress_pace keeps each session's first row and each move of its phases, and a row it cannot split whole (ar-1737)" {
   mkdir -p "$FLEET_BENCH_DIR"
   r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" --argjson t "$4" --arg p "$5" \
@@ -641,6 +713,45 @@ epics_fixture() {
     b=$(forecast_json 100 "" "$i" items | jq -cS .items)
     jq -e ".pace.fleet.basis | test(\"fleet-median\")" <<<"$a" >/dev/null && [ "$a" = "$b" ] && echo same' _ "$SUBJECT_SRC"
   assert_output same
+}
+
+@test "progress_pace keeps a sealed segment's compaction and reads it again as it is, a boundary repeat dropped as one pass drops it (ar-9942)" {
+  mkdir -p "$FLEET_BENCH_DIR/progress.d"
+  r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" '{epoch: $e, session_id: $s, project: "game", phases_done: $d, phases_total: 4, finished: false, plan_file: "pa"}'; }
+  { r a 60 0; r a 120 0; r a 180 1; } > "$FLEET_BENCH_DIR/progress.d/0001.jsonl"
+  { r a 240 1; r a 300 2; r b 310 0; } > "$FLEET_BENCH_DIR/progress.jsonl"
+  export BENCH_PACE_CACHE="$SANDBOX/pace-cache"
+  run bash -c '. "$1"; progress_pace | jq -r "[.epoch, .session_id] | @tsv" | tr "\t\n" " "' _ "$SUBJECT_SRC"
+  # a:240 repeats a:180's phases across the segment boundary
+  assert_output "60 a 180 a 300 a 310 b "
+  run bash -c 'ls "$1"' _ "$BENCH_PACE_CACHE"
+  assert_output --regexp '^0001\.jsonl\.[0-9]+$'
+  # a hit is read from the cache, not the segment: the segment's rows are gone from the log but the cache still gives them
+  cached=$(ls "$BENCH_PACE_CACHE"/*) && printf '%s\n' "$(r z 5 0)" > "$cached"
+  run bash -c '. "$1"; progress_pace | jq -r ".session_id" | tr "\n" " "' _ "$SUBJECT_SRC"
+  assert_output "z a a b "
+  # a segment that changed size is a new key, so the stale cache is not read
+  r a 400 3 >> "$FLEET_BENCH_DIR/progress.d/0001.jsonl"
+  run bash -c '. "$1"; progress_pace | jq -r ".epoch" | tr "\n" " "' _ "$SUBJECT_SRC"
+  assert_output "60 180 400 240 300 310 "
+}
+
+@test "epic_plans reads a store once however many PLAN_DIRS reach it, and a store nested inside another by a link or a dir, but still reads _archive/_live (ar-9942)" {
+  mkdir -p "$SANDBOX/agent/_live" "$SANDBOX/agent/_archive/_live" "$SANDBOX/agent/proj"
+  printf 'epic: gm-1\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/agent/_live/a.md"
+  printf 'epic: gm-2\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/agent/_archive/_live/old.md"
+  printf 'epic: gm-3\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/agent/proj/p.md"
+  ln -s "$SANDBOX/agent/_live" "$SANDBOX/claude-plans"
+  ln -s "$SANDBOX/agent/_live" "$SANDBOX/agent/proj/live"
+  run bash -c '. "$1"; PLAN_DIRS="$2/claude-plans:$2/agent" epic_plans | jq -r "[.file | sub(\".*/\"; \"\")] | .[]" | sort | tr "\n" " "' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output "a.md old.md p.md "
+  # two finds, not three: the linked dir is the store, and the dir that holds it prunes it by its path
+  run bash -c '. "$1"; log="$2/finds"; find() { echo "$*" >> "$log"; command find "$@"; }; PLAN_DIRS="$2/claude-plans:$2/agent/_live:$2/agent" epic_plans >/dev/null; wc -l < "$2/finds"; grep -c -- "-prune" "$2/finds"' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output $'2\n1'
+  # the holding store first: the linked dir inside it is already read, so one find
+  rm -f "$SANDBOX/finds"
+  run bash -c '. "$1"; log="$2/finds"; find() { echo "$*" >> "$log"; command find "$@"; }; PLAN_DIRS="$2/agent:$2/claude-plans" epic_plans >/dev/null; wc -l < "$2/finds"' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output 1
 }
 
 @test "epic_plans reads every plan in one pass of each parser, in file order: the first file of a name wins, a plan with no epic is skipped, a superseded plan lists its open phases as deferred (ar-7871)" {
@@ -668,18 +779,36 @@ epics_fixture() {
     echo '{"action":"dropped","text":"epic(ui): thing b #plan/b","why":"not one"}'
     echo '{"action":"filed","text":"epic(ui): thing c #plan/c"}'
     echo '{"action":"dup","id":"gm-7","text":"epic(ui): thing #plan/cc"}'; } > "$SANDBOX/trace"
-  printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncat "%s/trace"\n' "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
+  printf '#!/bin/sh\necho "$*" >> "%s/calls"\n[ "$1" = board ] && { cat "%s/board" 2>/dev/null; exit 0; }\ncat "%s/trace"\n' "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md c.md d.md e.md; for f in a b c d e; do plan_epic_verdict $f.md; done' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tepic gm-5\nb.md\tdropped not one\nc.md\tpending\nd.md\tnone\nepic gm-5\ndropped not one\npending\nnone'
-  # one trace of the shared prefix for the batch, then each plan alone traces its own tag (e has no proposal)
+  # one read of the board's epics and one trace of the shared prefix for the batch (the epics alone: the whole feed
+  # was 1.7 s on hp-victus, ar-9144), then each plan alone reads the board and traces its own tag (e has no proposal)
   run cat "$SANDBOX/calls"
-  assert_output $'log --trace #plan/ --json\nlog --trace #plan/a --json\nlog --trace #plan/b --json\nlog --trace #plan/c --json\nlog --trace #plan/d --json'
+  assert_output $'board --json --epics\nlog --trace #plan/ --json\nboard --json --epics\nlog --trace #plan/a --json\nboard --json --epics\nlog --trace #plan/b --json\nboard --json --epics\nlog --trace #plan/c --json\nboard --json --epics\nlog --trace #plan/d --json'
+  # --log takes a record read the caller started: no read of its own, and a file that is not there is an unreadable record (ar-9942)
+  : > "$SANDBOX/calls"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts --board /dev/null --log "$2/trace" a.md b.md c.md d.md; plan_epic_verdicts --board /dev/null --log "$2/none" a.md' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output $'a.md\tepic gm-5\nb.md\tdropped not one\nc.md\tpending\nd.md\tnone\na.md\tunknown'
+  run cat "$SANDBOX/calls"
+  assert_output ''
+  # an epic the board names on a was: line settles its plan with no log read, whatever the log says (ar-8334): the
+  # board is synced, the log is the triaging machine's alone; a row that is no epic names nothing
+  jq -n '{rows: [{id: "gm-8", type: "epic", state: "open", text: "epic(ui): thing", details: ["was: epic(ui): thing c #plan/c"]},
+                 {id: "gm-7", type: "epic", state: "open", text: null},
+                 {id: "gm-9", type: "fix", state: "open", text: "fix(ui): x", details: ["was: epic(ui): thing d #plan/d"]}], done: []}' > "$SANDBOX/board"
+  : > "$SANDBOX/calls"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts c.md d.md; plan_epic_verdicts c.md' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output $'c.md\tepic gm-8\nd.md\tnone\nc.md\tepic gm-8'
+  run cat "$SANDBOX/calls"
+  assert_output $'board --json --epics\nlog --trace #plan/d --json\nboard --json --epics'
+  rm "$SANDBOX/board"
   # a record that cannot be read is unknown for every plan, one with no match none
   printf '#!/bin/sh\necho "notes: index locked" >&2; exit 2\n' > "$SANDBOX/bin/notes"
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tunknown\nb.md\tunknown'
-  printf '#!/bin/sh\necho "no event in the record matches" >&2; exit 1\n' > "$SANDBOX/bin/notes"
+  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/notes"   # --json with no event: an empty stream
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tnone\nb.md\tnone'
   # a store where no plan names its epic still reads each filed proposal (an empty id list once hid them all)

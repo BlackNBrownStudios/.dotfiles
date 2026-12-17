@@ -29,8 +29,8 @@
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
-use crate::logging::Logger;
 use crate::{md, project_tasks, projects, sheet};
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use std::fs;
 
@@ -188,8 +188,92 @@ pub(crate) fn put_items(p: &Profile, base: &str, text: &str) -> Result<Put> {
     if out != content {
         md::write_atomic(&p.outbox, &out)?;
         project_tasks::inbox_changed(p);
+        record_put(p, &content, &out);
     }
     Ok(Put::Written(show_json(p, &out)))
+}
+
+/// The lines of `from` that `against` lacks, counted: a line `against` holds once and `from` twice
+/// is one surplus.
+fn surplus<'a>(
+    from: &'a [sheet::InboxLine],
+    against: &[sheet::InboxLine],
+) -> Vec<&'a sheet::InboxLine> {
+    let mut left: Vec<&str> = against.iter().map(|l| l.raw.as_str()).collect();
+    from.iter()
+        .filter(|l| match left.iter().position(|r| *r == l.raw) {
+            Some(i) => {
+                left.swap_remove(i);
+                false
+            }
+            None => true,
+        })
+        .collect()
+}
+
+/// The record of a `put`, which rewrites the whole outbox from the page. A line the page took
+/// out closes as `dropped`, keyed by the words of the line it closes, and a line it put in opens
+/// as `added`, so a line the page reworded is one of each: the old words close and the new open.
+/// Written with no event, the old line would stay open in `notes log --steps` for good.
+fn record_put(p: &Profile, old: &str, new: &str) {
+    let (was, now) = (sheet::lines_in(old, HEADING), sheet::lines_in(new, HEADING));
+    let (gone, came) = (surplus(&was, &now), surplus(&now, &was));
+    // A line only reformatted (spacing, tag order) keeps its words, so it stays the one open line.
+    let reworded = |l: &sheet::InboxLine, others: &[&sheet::InboxLine]| {
+        let key = agent_core::lines::fold_line(&l.text);
+        !others
+            .iter()
+            .any(|o| agent_core::lines::fold_line(&o.text) == key)
+    };
+    for l in gone.iter().filter(|l| reworded(l, &came)) {
+        ingest::record(p, &closing("dropped", "", l, Some(PUT_WHY)));
+    }
+    for l in came.iter().filter(|l| reworded(l, &gone)) {
+        ingest::record(p, &Event::row("added", "outbox", "", "", &l.raw));
+    }
+}
+
+/// The `why` of a `dropped` a page edit records: no triage verdict, so the keyed dedupe
+/// (`project_tasks::proposed_earlier`) does not count it as a proposal triage turned away.
+pub(crate) const PUT_WHY: &str = "edited out of the outbox";
+
+/// The `why` of the `moved` a line left waiting in its project's Inbox records.
+pub(crate) const INBOXED_WHY: &str = "not ready for its board: it waits in its project's Inbox";
+
+/// Whether `e` is a verdict that turned a proposal away, whichever project it was for: triage's
+/// `dropped` of a line (not a page edit's, [`PUT_WHY`], and not the close of a board row: that
+/// row was filed, so its done, dup or drop turned nothing away and a key that trips again is a
+/// new proposal, ar-8910), or the `moved` of a line left waiting in its project's Inbox
+/// ([`INBOXED_WHY`]). The keyed dedupe (`project_tasks::proposed_earlier`) reads these, and the
+/// intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another host's too
+/// (ar-8529).
+pub(crate) fn turns_away(e: &ingest::Event) -> bool {
+    match e.action.as_str() {
+        "dropped" => e.why.as_deref() != Some(PUT_WHY) && !e.is_row_write(),
+        "moved" => e.from == "outbox" && e.why.as_deref() == Some(INBOXED_WHY),
+        _ => false,
+    }
+}
+
+/// [`turns_away`] for a proposal for project `name`: a `dropped` counts only from the outbox or
+/// `name`'s own Inbox (`from == name`; the close of one of its board rows is no [`turns_away`]).
+pub(crate) fn turned_away(e: &ingest::Event, name: &str) -> bool {
+    turns_away(e) && (e.action != "dropped" || e.from == name || e.from == "outbox")
+}
+
+/// `ev`, an intake event that takes the outbox line `line` out of the outbox, joined to that line:
+/// its [`Event::key`] is the line's own words folded, the key the line was opened with, whatever
+/// words `ev` shows for it.
+fn closes(mut ev: Event, line: &sheet::InboxLine) -> Event {
+    ev.key = Some(agent_core::lines::fold_line(&line.text));
+    ev
+}
+
+/// The event that takes the outbox line `line` out of the outbox as `action`.
+fn closing(action: &str, to: &str, line: &sheet::InboxLine, why: Option<&str>) -> Event {
+    let mut ev = Event::new(action, "outbox", to, &md::without_project_tag(&line.text));
+    ev.why = ingest::set(why);
+    closes(ev, line)
 }
 
 /// `notes outbox put --base <hash>`: replace the outbox's items with stdin. Exit 3, with the
@@ -234,6 +318,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
         bail!("nothing to add (provide the item's text)");
     }
     crate::project_tasks::refuse_carried_origin(text)?;
+    crate::project_tasks::refuse_carried_cause(text)?;
     let line = format!("- [ ] {text}");
     append(p, log, std::slice::from_ref(&line))?;
     println!("outbox: {line}");
@@ -266,6 +351,15 @@ pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<Appe
     let content = read(p)?;
     let waiting = sheet::lines_in(&content, HEADING);
     if waiting.iter().any(|l| &l.raw == line) {
+        return Ok(Appended::Waiting);
+    }
+    // A line keyed by a cause already waiting under that cause is the same fault again.
+    let cause = project_tasks::Cause::of(line);
+    if cause.is_some()
+        && waiting
+            .iter()
+            .any(|l| project_tasks::Cause::of(&l.raw) == cause)
+    {
         return Ok(Appended::Waiting);
     }
     if let Some((twin, joined)) = waiting_twin(&waiting, line) {
@@ -307,6 +401,7 @@ fn waiting_twin<'a>(
     };
     let row = self::waiting(&new)?;
     let from = row.from.as_deref()?;
+    let cause = project_tasks::Cause::of(line);
     // Each candidate as a sheet row, its outbox index as the row id, and one `was:` detail per
     // writer it names, since `sibling` reads one `#from/` item a line: a joined line has several.
     let mut rows = format!("## {}\n", sheet::TASKS);
@@ -316,6 +411,10 @@ fn waiting_twin<'a>(
         else {
             continue;
         };
+        // A line keyed by another cause is another fault, however alike its words.
+        if project_tasks::Cause::of(&l.raw).is_some_and(|c| Some(&c) != cause.as_ref()) {
+            continue;
+        }
         rows.push_str(&format!("- [ ] {} <!-- id:ob-{i} -->\n", w.text));
         for f in md::find_hashtags_cased(&l.text)
             .iter()
@@ -405,7 +504,7 @@ pub fn move_line(
     // The project sheet is a ptask sheet, so its write holds the ptask lock too, taken before the
     // outbox's as every ptask verb takes them (`ptask --agent add` appends here under its ptask
     // lock). Taken the other way round, a triage move and an agent add deadlock.
-    let _sheet = project_tasks::lock(p)?;
+    let _sheet = p.lock(project_tasks::LOCK)?;
     let _lock = lock(p)?;
     let content = read(p)?;
     let Some((rest, line)) = sheet::take_in(&content, HEADING, |l| l.raw == raw) else {
@@ -479,7 +578,9 @@ pub fn answer(p: &Profile, log: &Logger, raw: &str, answer: &str) -> Result<i32>
     }
     let file = crate::inbox::append(p, &body)?;
     md::write_atomic(&p.outbox, &rest)?;
-    ingest::record(p, &Event::new("answered", "outbox", "inbox", &question));
+    // Shown as the question it asked, joined to the line it answers.
+    let ev = Event::new("answered", "outbox", "inbox", &question);
+    ingest::record(p, &closes(ev, &line));
     log.info("outbox", &format!("answered in {}", file.display()));
     println!("answered {question}\n  -> {}", file.display());
     Ok(0)
@@ -490,6 +591,109 @@ pub fn answer(p: &Profile, log: &Logger, raw: &str, answer: &str) -> Result<i32>
 /// this about?" and the triager's skip of a session's follow-up (`#from/`) are the callers: a human's
 /// line nobody asked about is never dropped.
 pub fn drop_line(p: &Profile, log: &Logger, raw: &str, why: Option<&str>) -> Result<i32> {
+    take_line(p, log, raw, "dropped", "", why)
+}
+
+/// `idea_line`'s exit when the line is no note to self: an agent's (`#agent` or `#from/`), or
+/// one that asks for a look (`#ask`, `#investigate`) or a plan (`#plan`, `#go`).
+pub(crate) const EXIT_NOT_IDEA: i32 = 2; // mechanism: an exit code callers branch on, no operator choice
+
+/// `notes outbox idea --project <p> -- <raw>`: take the person's own outbox line that is `raw`
+/// byte for byte and append it, its `#p:` word off, to `<p>`'s `ideas.md` as `- [ ] <text>`
+/// (the template header first when the file is new): a note to self that names no task waits
+/// there, not in Needs you (triage's `idea` verdict). `ideas.md` is the person's own file
+/// (`improve` never writes it), so a line an agent wrote stays and exits 2 ([`EXIT_NOT_IDEA`]),
+/// as does a look or a plan line, whose ask would be lost there; a name that is no project exits
+/// 3. The idea is written first, so a failed second write leaves it in both places, never in
+/// neither, and a block already in the file is not written twice.
+pub fn idea_line(p: &Profile, log: &Logger, project: &str, raw: &str) -> Result<i32> {
+    let _lock = lock(p)?;
+    let content = read(p)?;
+    let Some((rest, line)) = sheet::take_in(&content, HEADING, |l| l.raw == raw) else {
+        eprintln!("no outbox line is '{raw}'");
+        return Ok(1);
+    };
+    let from = md::find_hashtags_cased(&line.text)
+        .iter()
+        .any(|t| t.starts_with("from/"));
+    if from || md::agent_tag(&line.text) {
+        eprintln!(
+            "'{raw}' is an agent's line; ideas.md takes only the person's own words, so it stays"
+        );
+        return Ok(EXIT_NOT_IDEA);
+    }
+    let plan = line
+        .text
+        .split_whitespace()
+        .any(|w| w.eq_ignore_ascii_case("#plan") || w.eq_ignore_ascii_case("#go"));
+    if plan || md::look_tag(&line.raw).is_some() {
+        eprintln!("'{raw}' asks for a look or a plan, which ideas.md would lose, so it stays");
+        return Ok(EXIT_NOT_IDEA);
+    }
+    let dir = match projects::project_dir(p, project) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}; the line stays in the outbox");
+            return Ok(EXIT_NO_PROJECT);
+        }
+    };
+    let text = md::without_project_tag(&line.text);
+    let mut block = vec![format!("- [ ] {text}")];
+    block.extend(md::detail_lines("  ", &line.details));
+    let name = project_map::canonical(project);
+    let file = append_idea(&dir, &name, &block)?;
+    md::write_atomic(&p.outbox, &rest)?;
+    let why = format!("moved: {name} ideas.md");
+    ingest::record(p, &closing("dropped", "", &line, Some(&why)));
+    log.info("outbox", &format!("idea to {}", file.display()));
+    println!("moved {text}\n  -> {}", file.display());
+    Ok(0)
+}
+
+/// Add `block` to `dir/ideas.md`, the template header first when the file is new: at the end, or
+/// above the person's `## Doc notes` heading, whose bullets an agent folds into repo docs (README
+/// "Project files"). Nothing when the whole block is already there, so a retried move writes once.
+fn append_idea(dir: &std::path::Path, name: &str, block: &[String]) -> Result<std::path::PathBuf> {
+    let path = dir.join("ideas.md");
+    // Only a missing file is empty: an unreadable one must not get a second header.
+    let mut body = match fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => bail!("reading {}: {e}", path.display()),
+    };
+    if body.is_empty() {
+        body = format!("{}\n\n", projects::ideas_template(name).trim_end());
+    } else if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    let add: String = block.iter().map(|l| format!("{l}\n")).collect();
+    if format!("\n{body}").contains(&format!("\n{add}")) {
+        return Ok(path);
+    }
+    let mut off = 0;
+    let doc_notes = body.split_inclusive('\n').find_map(|l| {
+        let here = off;
+        off += l.len();
+        (l.trim_end() == "## Doc notes").then_some(here)
+    });
+    match doc_notes {
+        Some(at) => body.insert_str(at, &format!("{add}\n")),
+        None => body.push_str(&add),
+    }
+    md::write_atomic(&path, &body)?;
+    Ok(path)
+}
+
+/// Take the outbox line that is `raw` byte for byte out of the outbox and record it as `action`
+/// (`dropped`, or `moved` to `to` for a line that went on waiting in a project's Inbox).
+fn take_line(
+    p: &Profile,
+    log: &Logger,
+    raw: &str,
+    action: &str,
+    to: &str,
+    why: Option<&str>,
+) -> Result<i32> {
     let _lock = lock(p)?;
     let content = read(p)?;
     let Some((rest, line)) = sheet::take_in(&content, HEADING, |l| l.raw == raw) else {
@@ -497,12 +701,10 @@ pub fn drop_line(p: &Profile, log: &Logger, raw: &str, why: Option<&str>) -> Res
         return Ok(1);
     };
     md::write_atomic(&p.outbox, &rest)?;
-    let text = md::without_project_tag(&line.text);
-    let mut ev = Event::new("dropped", "outbox", "", &text);
-    ev.why = ingest::set(why);
+    let ev = closing(action, to, &line, why);
     ingest::record(p, &ev);
-    log.info("outbox", "dropped a line");
-    println!("dropped {text}");
+    log.info("outbox", &format!("{action} a line"));
+    println!("{action} {}", ev.text);
     Ok(0)
 }
 
@@ -535,7 +737,8 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
     if md::look_tag(&l.raw).is_some() || (tag("from/").is_none() && !agent) {
         return None;
     }
-    let mut text = md::without_agent_tag(&md::without_project_tag(&l.text));
+    let words = md::before_marker(&l.text);
+    let mut text = md::without_agent_tag(&md::without_project_tag(words));
     for t in tags
         .iter()
         .filter(|t| ROUTING.iter().any(|r| t.starts_with(r)))
@@ -559,8 +762,8 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
 
 /// `notes outbox file [--dry-run]`: while inbox-triage is off (`stages::triage_off`), file each
 /// automated line waiting in the outbox on its board through `ptask add`'s own path
-/// (`project_tasks::intake::file`, gated and capped as `Writer::self_files` says), and drop the line once
-/// its row is on the board or joined an open twin. A line the gate or the daily cap refuses (exit
+/// (`project_tasks::intake::file`, gated and paused as `Writer::self_files` says), and drop the line once
+/// its row is on the board or joined an open twin. A line the gate or a paused board refuses (exit
 /// 6), or the add refuses, stays, its reason on stderr; the human's own words always stay. While
 /// triage is on the outbox is its own, so this refuses. A dry run prints each line it would file.
 pub fn file_waiting(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
@@ -585,8 +788,11 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
             continue;
         }
         // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
-        let _sheet = project_tasks::lock(p)?;
-        let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()).asking(queue);
+        let _sheet = p.lock(project_tasks::LOCK)?;
+        let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref())
+            .asking(queue)
+            // The cause its marker carries (`ptask add --cause`), stamped on the row it files.
+            .with_cause(project_tasks::Cause::of(&l.raw));
         let rc = project_tasks::intake::file(
             p,
             log,
@@ -604,7 +810,12 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
             .and_then(|rc| outcome(rc, writer.inboxes()).ok_or_else(|| format!("exit {rc}")))
         {
             Ok((fate, why)) => {
-                drop_line(p, log, &l.raw, Some(why))?;
+                // A line not ready for its board still waits, now in its project's Inbox: it
+                // moved there, and its filing closes it. Dropped, its later filing matches no line.
+                match fate {
+                    Fate::Inboxed => take_line(p, log, &l.raw, "moved", &w.project, Some(why))?,
+                    _ => drop_line(p, log, &l.raw, Some(why))?,
+                };
                 n[fate as usize] += 1;
             }
             Err(e) => {
@@ -638,10 +849,7 @@ fn outcome(rc: i32, inboxes: bool) -> Option<(Fate, &'static str)> {
     match rc {
         0 => Some((Fate::Filed, "filed on its board: inbox-triage is off")),
         3 => Some((Fate::Joined, "joined its open twin: inbox-triage is off")),
-        project_tasks::EXIT_INBOXED if !inboxes => Some((
-            Fate::Inboxed,
-            "not ready for its board: it waits in its project's Inbox",
-        )),
+        project_tasks::EXIT_INBOXED if !inboxes => Some((Fate::Inboxed, INBOXED_WHY)),
         _ => None,
     }
 }
@@ -1041,6 +1249,138 @@ mod tests {
             1
         );
         assert_eq!(lines(&p).unwrap().len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+    /// The page's put rewrites the whole outbox, so what it takes out and puts in is recorded:
+    /// each closer carries the key of the line it closes. Negative control: with `record_put`
+    /// off, the reworded line would stay open in the replay for good and the new one never open.
+    #[test]
+    fn a_put_closes_the_lines_it_took_out_and_opens_the_ones_it_put_in() {
+        let (root, p, log) = vault("put-record");
+        add(&p, &log, "keep this").unwrap();
+        add(&p, &log, "old words #p:demo").unwrap();
+        let Put::Written(_) =
+            put_items(&p, &base(&p), "- [ ]  keep this\n- [ ] new words #p:demo").unwrap()
+        else {
+            panic!()
+        };
+        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let ev = ingest::on_day(&p, &day);
+        let after: Vec<(&str, String)> = ev
+            .iter()
+            .filter(|e| e.why.as_deref() == Some(PUT_WHY) || e.line_key() == "new words")
+            .map(|e| (e.action.as_str(), e.line_key()))
+            .collect();
+        assert_eq!(
+            after,
+            [
+                ("dropped", "old words".to_string()),
+                ("added", "new words".to_string())
+            ],
+            "a line only reformatted writes nothing"
+        );
+        let dropped = ev.iter().find(|e| e.action == "dropped").unwrap();
+        assert_eq!(dropped.key.as_deref(), Some("old words"));
+        assert_eq!(dropped.from, "outbox");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// An answer shows the question it asked but closes the line it answers: its key is that
+    /// line's words folded, not the question's.
+    #[test]
+    fn an_answer_closes_the_line_by_its_own_key() {
+        let (root, p, log) = vault("answer-key");
+        let raw = "- [ ] #p:demo #high #ask is my mac ok? #from/bd-9";
+        fs::write(&p.outbox, format!("{}{raw}\n", skeleton())).unwrap();
+        assert_eq!(answer(&p, &log, raw, "Yes.").unwrap(), 0);
+        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let ev = ingest::on_day(&p, &day);
+        let a = ev.iter().find(|e| e.action == "answered").unwrap();
+        assert_eq!(a.text, "is my mac ok? #from/bd-9");
+        assert_eq!(a.key.as_deref(), Some("is my mac ok"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A line that goes on waiting in a project's Inbox moved there: recording it `dropped` closed
+    /// it while it was still open, and its filing then matched no line.
+    #[test]
+    fn a_line_left_waiting_in_the_inbox_is_recorded_moved_with_its_own_key() {
+        let (root, p, log) = vault("inboxed");
+        let raw = "- [ ] #agent #p:demo #from/bd-9 fix(x): a thing";
+        fs::write(&p.outbox, format!("{}{raw}\n", skeleton())).unwrap();
+        assert_eq!(
+            take_line(&p, &log, raw, "moved", "demo", Some("why")).unwrap(),
+            0
+        );
+        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let ev = ingest::on_day(&p, &day);
+        let m = ev.iter().find(|e| e.action == "moved").unwrap();
+        assert_eq!((m.from.as_str(), m.to.as_str()), ("outbox", "demo"));
+        assert_eq!(m.key.as_deref(), Some("fix x a thing"));
+        assert!(lines(&p).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The person's note to self goes to `ideas.md` byte for byte, once, with the template header
+    /// on a new file; an agent's line and a name that is no project stay in the outbox.
+    /// Negative control: with the agent check taken out, the `#from/` line lands in `ideas.md`.
+    #[test]
+    fn an_idea_moves_only_the_persons_own_line_to_ideas_md() {
+        let (root, p, log) = vault("idea");
+        let mine = "- [ ] Wings, pauper to king #c1209 #urgent #p:demo";
+        let agents = "- [ ] #p:demo #from/bd-9 feat(x): wings";
+        fs::write(&p.outbox, format!("{}{mine}\n{agents}\n", skeleton())).unwrap();
+        let ideas = root.join("lab/projects/current/demo/ideas.md");
+
+        assert_eq!(idea_line(&p, &log, "demo", agents).unwrap(), EXIT_NOT_IDEA);
+        assert_eq!(idea_line(&p, &log, "nope", mine).unwrap(), EXIT_NO_PROJECT);
+        assert!(!ideas.exists(), "a refused move writes nothing");
+        assert_eq!(lines(&p).unwrap().len(), 2);
+
+        assert_eq!(idea_line(&p, &log, "demo", mine).unwrap(), 0);
+        let got = fs::read_to_string(&ideas).unwrap();
+        assert!(got.starts_with("# demo - ideas\n"), "{got}");
+        assert!(
+            got.ends_with("\n\n- [ ] Wings, pauper to king #c1209 #urgent\n"),
+            "{got}"
+        );
+        let left: Vec<String> = lines(&p).unwrap().into_iter().map(|l| l.raw).collect();
+        assert_eq!(left, [agents]);
+
+        // A retried move of the same words writes nothing twice.
+        fs::write(&p.outbox, format!("{}{mine}\n", skeleton())).unwrap();
+        assert_eq!(idea_line(&p, &log, "demo", mine).unwrap(), 0);
+        assert_eq!(fs::read_to_string(&ideas).unwrap(), got);
+
+        // A look or a plan line is an ask, not a note: it stays.
+        for ask in [
+            "- [ ] #ask does the nas backup still run?",
+            "- [ ] wings for the boss #plan",
+        ] {
+            fs::write(&p.outbox, format!("{}{ask}\n", skeleton())).unwrap();
+            assert_eq!(
+                idea_line(&p, &log, "demo", ask).unwrap(),
+                EXIT_NOT_IDEA,
+                "{ask}"
+            );
+            assert_eq!(lines(&p).unwrap().len(), 1);
+        }
+        assert_eq!(fs::read_to_string(&ideas).unwrap(), got);
+
+        // Above the person's Doc notes; the same first line with a new detail is a new block.
+        fs::write(&ideas, format!("{got}\n## Doc notes\n\n- readme: say X\n")).unwrap();
+        let again = "- [ ] Wings, pauper to king #c1209 #urgent";
+        fs::write(&p.outbox, format!("{}{again}\n  on OLED too\n", skeleton())).unwrap();
+        assert_eq!(idea_line(&p, &log, "demo", again).unwrap(), 0);
+        assert_eq!(
+            fs::read_to_string(&ideas).unwrap(),
+            format!("{got}\n- [ ] Wings, pauper to king #c1209 #urgent\n    on OLED too\n\n## Doc notes\n\n- readme: say X\n")
+        );
+
+        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let ev = ingest::on_day(&p, &day);
+        let d = ev.iter().find(|e| e.action == "dropped").unwrap();
+        assert_eq!(d.why.as_deref(), Some("moved: demo ideas.md"));
         let _ = fs::remove_dir_all(&root);
     }
 }

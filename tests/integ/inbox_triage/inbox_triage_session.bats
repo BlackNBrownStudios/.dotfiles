@@ -180,7 +180,7 @@ propose() {
 
 @test "session line: with no twin it files on the agent board without #requested, while a human line beside it still gets it" {
   sheet '- [ ] fix(ui): the pause menu flickers on resume #agent #from/ab12cd34\n- the gun sound is off\n' '- [ ] fix(audio): the volume slider is stuck <!-- id:sc-5 -->\n'
-  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the pause menu flickers on resume #low #size/s"], "lane": "agent"}' \
+  answer '{"n": 1, "action": "file", "rows": ["fix(ui): the pause menu flickers on resume #high #why/runtime-fault #size/s"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["fix(audio): the gun sound plays late #high #size/s"], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
@@ -279,9 +279,27 @@ propose() {
   grep -q 'improvements 2' "$HOME/.local/state/agentctl/inbox-triage/activity.log" || fail "no improvements count in the activity log"
 }
 
+@test "outbox: an idea verdict moves the person's note to self to its project's ideas.md word for word; a session line given one stays" {
+  printf '# scratch - ideas\n\nmine, by hand\n' >"$PROJ/scratch/ideas.md"
+  sheet '' ''
+  outbox '- [ ] pauper to king, evil iron man #c1209\n- [ ] chore(x): could also colour the log lines #from/ab12cd34\n'
+  answer '{"n": 1, "action": "idea", "project": "scratch", "why": "a note to self"}' \
+    '{"n": 2, "action": "idea", "project": "other", "why": "a thought"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 0'
+  run cat "$PROJ/scratch/ideas.md"
+  assert_output "$(printf '# scratch - ideas\n\nmine, by hand\n- [ ] pauper to king, evil iron man #c1209')"
+  grep -q 'pauper to king' "$HOME/.notes/outbox.md" && fail "the idea is still in the outbox"
+  grep -q 'could also colour' "$HOME/.notes/outbox.md" || fail "a session line left the outbox on an idea verdict"
+  [ ! -e "$PROJ/other/ideas.md" ] || fail "a session line reached an ideas.md"
+  run jq -r 'select(.action == "dropped") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line 'moved: scratch ideas.md'
+}
+
 @test "session line: the same line with a file verdict still files a row, and no improvements.md appears (negative control)" {
   sheet '- [ ] chore(ui): a nicer empty state for the lobby #agent #from/ab12cd34\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #size/s"], "lane": "agent"}'
+  answer '{"n": 1, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #high #why/runtime-fault #size/s"], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 1'
@@ -311,6 +329,101 @@ propose() {
   assert_output --partial '- chore(ui): a nicer empty state for the lobby ('
   run jq -r 'select(.action == "improvement") | .why' "$HOME/.local/state/notes/ingest.jsonl"
   assert_output --partial 'intake gate'
+}
+
+# ar-9162, the 2026-12-11 22:02 sweep: ar-8824 (P2 of a plan) added its blocker from its item and
+# returned behind #outbox/ar-8824; the model kept the line as an improvement, the gate read dead and
+# P2 ran again 35 minutes later with the blocker unowned.
+@test "blocker line: an improvement verdict on a line a row is gated on files it past the intake gate, and the row waits on it until it closes (ar-9162)" {
+  ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"   # regate_outbox and the gate check call it by name
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  agent_board '- [ ] feat(x): P2 of the plan #size/s #outbox/ar-1 <!-- id:sc-5 -->\n'
+  outbox '- [ ] #agent #from/ar-1 ci(ci): restart the proof chain the plan builds on #normal\n'
+  answer '{"n": 1, "action": "improvement", "why": "nice to have", "goal": "the proof chain runs again", "check": "its last run is green"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 1'
+  assert_output --partial 'improvements 0'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "the blocker was kept: $(cat "$PROJ/scratch/improvements.md")"
+  agent="$PROJ/scratch/agent/README.md"
+  row="$(grep 'restart the proof chain' "$agent" | grep -v '^ ')" || fail "no row: $(cat "$agent")"
+  [[ "$row" == *'#why/blocks-work'* && "$row" == *'#high'* ]] || fail "the row is not a blocker: $row"
+  id="$(sed -n 's/.*<!-- id:\(sc-[0-9]*\).*/\1/p' <<<"$row")"
+  [ -n "$id" ] || fail "no id: $row"
+  gated="$(grep 'id:sc-5' "$agent")"
+  [[ "$gated" == *"#after/$id"* ]] || fail "sc-5 does not wait on $id: $gated"
+  [[ "$gated" != *'#outbox/ar-1'* ]] || fail "sc-5 kept its outbox gate: $gated"
+  run jq -r 'select(.action == "filed") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_output --partial 'blocks row sc-5'
+  # Dispatch starts sc-5 only once its gate is clear: pending while the blocker is open, clear once it closed done.
+  run agent-queue gate --json "after/$id"
+  assert_failure 3
+  assert_output --partial '"state":"pending"'
+  notes ptask scratch --agent done "$id" --proof "check:restarted"
+  run agent-queue gate --json "after/$id"
+  assert_success
+}
+
+@test "blocker line: a dup verdict joins the open row and still moves the gated row onto it; a skip verdict on an unbriefed blocker leaves it for the planner and its row held (ar-9162)" {
+  ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"   # regate_outbox and the gate check call it by name
+  agent_board '- [ ] feat(x): P2 of the plan #size/s #outbox/ar-1 <!-- id:sc-5 -->\n- [ ] ci(ci): restart the proof chain #high #why/blocks-work #size/s <!-- id:sc-6 -->\n- [ ] feat(y): P3 of the plan #size/s #outbox/ar-2 <!-- id:sc-7 -->\n'
+  outbox '- [ ] #agent #from/ar-1 ci(ci): restart the proof chain again #p:scratch\n- [ ] #agent #from/ar-2 fix(ci): the runner image lacks jq #p:scratch\n'
+  answer '{"n": 1, "action": "dup", "id": "sc-6", "why": "same restart"}' \
+    '{"n": 2, "action": "skip", "why": "minor"}'
+  run "$TRIAGE"
+  assert_success
+  agent="$PROJ/scratch/agent/README.md"
+  run grep 'id:sc-5' "$agent"
+  assert_output --partial '#after/sc-6'
+  refute_output --partial '#outbox/ar-1'
+  # The skipped blocker has no brief, so the board's door leaves it in scratch's inbox for the
+  # planner, never dropped: the line still waits there, so sc-7 stays held on it.
+  run inbox
+  assert_output --partial 'runner image lacks jq'
+  run grep 'id:sc-7' "$agent"
+  assert_output --partial '#outbox/ar-2'
+  run agent-queue gate --json outbox/ar-2
+  assert_failure 3
+  assert_output --partial '"state":"pending"'
+}
+
+# ar-9166: a session returned its row behind #outbox/ar-1 and filed two lines from ar-1, the blocker
+# (marked #why/blocks-work) and a nice-to-have. The row waits on the blocker's row alone, whichever
+# line triage reads first; before, blocker_row filed the nice-to-have as a blocker too and the row
+# took #after/ onto it. Unmarked, the nice-to-have meets the intake gate as written and is kept as an
+# improvement (both lines filed is outbox_regate's case, board.rs tests).
+# blocker_and_nice <blocker first: yes|no>: one sweep reads both lines in that order.
+blocker_and_nice() {
+  local blk='- [ ] #agent #p:scratch #from/ar-1 ci(ci): restart the proof chain #high #why/blocks-work\n'
+  local nice='- [ ] #agent #p:scratch #from/ar-1 chore(ci): tidy the proof chain log #low\n'
+  local ab='{"action": "file", "rows": ["ci(ci): restart the proof chain #high #why/blocks-work #size/s"]}'
+  local an='{"action": "file", "rows": ["chore(ci): tidy the proof chain log #low #size/s"]}'
+  ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"   # regate_outbox calls it by name
+  agent_board '- [ ] feat(x): P2 of the plan #size/s #outbox/ar-1 <!-- id:sc-5 -->\n'
+  if [ "$1" = yes ]; then
+    outbox "$blk$nice"; answer "$(jq -c '. + {n: 1}' <<<"$ab")" "$(jq -c '. + {n: 2}' <<<"$an")"
+  else
+    outbox "$nice$blk"; answer "$(jq -c '. + {n: 1}' <<<"$an")" "$(jq -c '. + {n: 2}' <<<"$ab")"
+  fi
+  run "$TRIAGE"
+  assert_success
+  agent="$PROJ/scratch/agent/README.md"
+  b="$(sed -n 's/.*restart the proof chain.*<!-- id:\(sc-[0-9]*\).*/\1/p' "$agent")"
+  [ -n "$b" ] || fail "the blocker was not filed: $(cat "$agent")"
+  ! grep -q 'tidy the proof chain log' "$agent" || fail "the nice-to-have was filed: $(cat "$agent")"
+  grep -q 'tidy the proof chain log' "$PROJ/scratch/improvements.md" || fail "the nice-to-have is not an improvement"
+  gated="$(grep 'id:sc-5' "$agent")"
+  [[ "$gated" == *"#after/$b "* ]] || fail "sc-5 does not wait on the blocker $b: $gated"
+  [ "$(grep -o '#after/' <<<"$gated" | wc -l)" = 1 ] || fail "sc-5 waits on more than the blocker: $gated"
+  [[ "$gated" != *'#outbox/'* ]] || fail "sc-5 kept its outbox gate: $gated"
+}
+
+@test "blocker line: the gated row waits on the line marked #why/blocks-work, not on a nice-to-have from the same item, the blocker filed first (ar-9166)" {
+  blocker_and_nice yes
+}
+
+@test "blocker line: the gated row waits on the line marked #why/blocks-work, not on a nice-to-have from the same item, the nice-to-have filed first (ar-9166)" {
+  blocker_and_nice no
 }
 
 # ar-5824, the 2026-11-25 02:23 sweep: one session (sc-9, a row a plan filed) split its phase into
@@ -395,7 +508,7 @@ propose() {
   refute_output --partial 'epic(ui)'
   # A dropped row leaves the sheet at once for the version note.
   run cat "$PROJ/scratch/agent/versions/v0.1.0.md"
-  assert_output --regexp '- \[x\] epic\(ui\): a pause menu the player can open mid-match .*dropped: intake gate'
+  assert_output --regexp '- \[x\] epic\(ui\): a pause menu the player can open mid-match .*dropped: the board.s intake'
 }
 
 @test "improvement verdict: a person's line, and a project not on the board, stay where they are (negative controls)" {
@@ -444,7 +557,6 @@ propose() {
 }
 
 @test "--priority writes the reason with the priority; an unknown reason, or one of another level, writes nothing" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the menu flickers <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo is off <!-- id:sc-7 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "upkeep"}' '{"n": 3, "priority": "low", "why": "nope"}' '{"n": 4, "priority": "low"}'
   run "$TRIAGE" --backlog --priority --project scratch
@@ -459,7 +571,6 @@ propose() {
 }
 
 @test "--priority --reasons asks every open row with no #why/, adds the reason and keeps the row's own priority" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow #high <!-- id:sc-4 -->\n- [ ] the menu flickers #low #why/upkeep <!-- id:sc-5 -->\n- [/] the plan phase in flight #high <!-- id:sc-6 -->\n- [/] the jump is floaty #normal <!-- id:sc-7 -->\n- [/] the logo is off <!-- id:sc-8 -->\n'
   answer '{"n": 1, "priority": "high", "why": "runtime-fault"}' '{"n": 2, "priority": "low", "why": "upkeep"}' '{"n": 3, "priority": "normal", "why": "fault"}' '{"n": 4, "priority": "low", "why": "upkeep"}'
   answer_call 2 '{"n": 1, "priority": "low", "why": "upkeep"}'
@@ -487,7 +598,6 @@ propose() {
 }
 
 @test "--priority --reasons asks a row answered at another level once more, then writes its own level's closest reason and leaves it unasked" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}'
   run "$TRIAGE" --backlog --priority --reasons --project scratch
@@ -506,7 +616,6 @@ propose() {
 }
 
 @test "--priority --reasons writes a reason of the kept level, at that level, from either ask (ask 90S7AX)" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #normal <!-- id:sc-5 -->\n- [ ] the save is slow #high <!-- id:sc-4 -->\n'
   # by line: sc-5 is row 1, sc-4 row 2. sc-5's answer says high but its reason is a normal one;
   # sc-4's says normal, so it is asked again and answers a high reason.
@@ -527,7 +636,6 @@ propose() {
 }
 
 @test "--priority asks a row with no id and writes it by its line" {
-  export INBOX_PRIORITY_CMD=model-stub
   # A hand sub-row under a reasoned row, as the person writes them (apociseum, 2026-11-03).
   # Two rows of the same words cannot be told apart by their line, so neither is asked: the write
   # would fail every night.
@@ -545,7 +653,6 @@ propose() {
 }
 
 @test "--priority --reasons --retag high says a human row it would lower and keeps a row of another priority" {
-  export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n- [ ] the save is slow #normal <!-- id:sc-4 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}' '{"n": 2, "priority": "high", "why": "runtime-fault"}'
   answer_call 2 '{"n": 1, "priority": "high", "why": "runtime-fault"}'
@@ -603,6 +710,13 @@ propose() {
   run notes log --trace '#plan/pause-menu'
   assert_success
   assert_output --partial "$eid"
+  # --json with nothing matched is an empty stream and exit 0, the read plan_epic_verdicts takes as none;
+  # the text form still fails, for a human
+  run notes log --trace '#plan/never-proposed' --json
+  assert_success
+  assert_output ''
+  run notes log --trace '#plan/never-proposed'
+  assert_failure 1
 }
 
 @test "epic proposal: one an open epic already covers joins its twin, and a system that is none of the project's is refused and stays" {

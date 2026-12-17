@@ -9,8 +9,8 @@ use std::fs;
 /// later one still holds its parent open (`settle_children`). An epic's verify names its epic
 /// without being its child ([`crate::epics::is_epic_check`]), so it is left out.
 pub(super) fn open_parents(dir: &std::path::Path) -> Vec<String> {
-    [Lane::Human, Lane::Agent]
-        .into_iter()
+    Lane::sheets(dir)
+        .iter()
         .filter_map(|lane| project_tasks::task_sheet(&lane.dir(dir)))
         .filter_map(|path| fs::read_to_string(path).ok())
         .flat_map(|content| {

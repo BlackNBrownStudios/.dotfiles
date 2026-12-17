@@ -13,13 +13,17 @@ use hub_core::action_table;
 use hub_core::audit::{self, Entry};
 use serde_json::{Map, Value};
 
-use crate::{phone, Shared};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::{hosts, phone, Shared};
 
 /// The largest body read, and the largest any route takes (`router`'s DefaultBodyLimit): a
 /// note save is up to 1 MB of text.
 pub const BODY_MAX: usize = 2 * 1024 * 1024;
-/// The largest failed answer whose words go into the outcome.
-const ERROR_BODY_MAX: usize = 64 * 1024;
+/// The largest failed answer whose words go into the outcome (and into reqlog's line).
+pub const ERROR_BODY_MAX: usize = 64 * 1024;
 
 /// The entry a route builds itself from its fields (path parameters, then body keys): None when
 /// the body is not one it reads, which is then recorded as `<METHOD> <path>`.
@@ -414,6 +418,20 @@ fn entry(actor: &str, method: &Method, path: &str, body: &[u8]) -> Entry {
     Entry::new(actor, &format!("{method} {path}"), "", "web")
 }
 
+/// A write from a page the cookie is not sent to (another host, another scheme) has no actor,
+/// and the guards answer it before require_auth: the one refusal the log would miss, so the guard
+/// marks its answer (`hosts::Refused`) and it is recorded here, once a minute per write and origin.
+async fn unsigned(req: Request, next: Next) -> Response {
+    let (method, path) = (req.method().clone(), req.uri().path().to_string());
+    let res = next.run(req).await;
+    if let Some(r) = res.extensions().get::<hosts::Refused>() {
+        if first_refusal(&format!("{method} {path} {}", r.origin)) {
+            record(refused(&method, &path, &r.origin, res.status())).await;
+        }
+    }
+    res
+}
+
 pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Response {
     if matches!(*req.method(), Method::GET | Method::HEAD) || req.uri().path() == SIGNIN_KEY {
         return next.run(req).await;
@@ -426,14 +444,14 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
             .then(|| phone::TOKEN_ACTOR.to_string())
     };
     let Some(actor) = crate::signed_in(&s, req.headers()).or_else(keyed) else {
-        return next.run(req).await;
+        return unsigned(req, next).await;
     };
     let (parts, body) = req.into_parts();
     let bytes = match to_bytes(body, BODY_MAX).await {
         Ok(b) => b,
         Err(e) => {
             let mut e2 = entry(&actor, &parts.method, parts.uri.path(), &[]);
-            e2.outcome = audit::failed(&format!("body not read: {e}"));
+            e2.result = audit::failed(&format!("body not read: {e}"));
             record(e2).await;
             return (StatusCode::PAYLOAD_TOO_LARGE, "request body too large").into_response();
         }
@@ -452,18 +470,59 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
         .upper()
         .is_some_and(|n| n <= ERROR_BODY_MAX as u64);
     if !small {
-        e.outcome = audit::failed(&status.to_string());
+        e.result = audit::failed(&status.to_string());
         record(e).await;
         return res;
     }
     let (parts, body) = res.into_parts();
     let bytes = to_bytes(body, ERROR_BODY_MAX).await.unwrap_or_default();
-    e.outcome = audit::failed(&format!(
+    e.result = audit::failed(&format!(
         "{status} {}",
         String::from_utf8_lossy(&bytes).trim()
     ));
     record(e).await;
     Response::from_parts(parts, Body::from(bytes))
+}
+
+/// How long a refusal of one write from one origin is recorded once: anyone who can reach the
+/// port can send a loop of them, and the operator log is the human's.
+const REFUSED_ONCE: Duration = Duration::from_secs(60);
+// mechanism: bounds the memory of the refusals seen; a flood of distinct origins clears it
+const REFUSED_SEEN_MAX: usize = 256;
+
+/// True the first time `key` is seen in `REFUSED_ONCE`.
+pub(crate) fn first_refusal(key: &str) -> bool {
+    static SEEN: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let seen = g.get_or_insert_with(HashMap::new);
+    let now = Instant::now();
+    if seen.len() >= REFUSED_SEEN_MAX {
+        seen.retain(|_, at| now.duration_since(*at) < REFUSED_ONCE);
+        if seen.len() >= REFUSED_SEEN_MAX {
+            return false;
+        }
+    }
+    match seen.get(key) {
+        Some(at) if now.duration_since(*at) < REFUSED_ONCE => false,
+        _ => {
+            seen.insert(key.to_string(), now);
+            true
+        }
+    }
+}
+
+/// A write refused before any session was known: no actor, the path as the target, and the
+/// origin (or unknown host) it came from.
+pub(crate) fn refused(method: &Method, path: &str, origin: &str, status: StatusCode) -> Entry {
+    let mut e = Entry::new(
+        "unsigned",
+        "write.refused",
+        &format!("{method} {path}"),
+        "web",
+    )
+    .to(serde_json::json!({ "origin": origin }));
+    e.result = audit::failed(&status.to_string());
+    e
 }
 
 async fn record(e: Entry) {
@@ -588,7 +647,7 @@ mod tests {
             "/api/action/gone",
             br#"{"target":"t","hours":"8","confirm":true}"#,
         );
-        assert_eq!(e.action, "action.refused");
+        assert_eq!(e.verb, "action.refused");
         assert_eq!(e.to, serde_json::json!({"hours": "8"}));
         let e = entry(
             "ken",
@@ -608,7 +667,7 @@ mod tests {
             br#"{"target":"dotfiles","profile":"personal","hours":"8","confirm":true}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("project.sprint-locked", "personal dotfiles")
         );
         assert_eq!(e.to, serde_json::json!({"hours": "8"}));
@@ -623,7 +682,7 @@ mod tests {
             br#"{"target":"hub:agent-4"}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str(), &e.to),
+            (e.verb.as_str(), e.target.as_str(), &e.to),
             ("session.plan-approved", "hub:agent-4", &Value::Null)
         );
         let e = entry(
@@ -633,7 +692,7 @@ mod tests {
             br#"{"target":"hub:agent-4","account":"bnb","confirm":true}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("session.moved", "hub:agent-4")
         );
         assert_eq!(e.to, serde_json::json!({"account": "bnb"}));
@@ -644,7 +703,7 @@ mod tests {
             br#"{"slug":"fix-x","priority":"high"}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("queue.bumped", "fix-x")
         );
         assert_eq!(e.to, serde_json::json!({"priority": "high"}));
@@ -654,7 +713,7 @@ mod tests {
             "/api/asks/park",
             br#"{"id":"abc","unpark":true}"#,
         );
-        assert_eq!(e.action, "ask.unparked");
+        assert_eq!(e.verb, "ask.unparked");
         let e = entry(
             "ken",
             &Method::PUT,
@@ -662,7 +721,7 @@ mod tests {
             br#"{"t":"status/inbox","base":"x","text":"long"}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str(), &e.to),
+            (e.verb.as_str(), e.target.as_str(), &e.to),
             ("note.saved", "status/inbox", &Value::Null)
         );
     }
@@ -676,7 +735,7 @@ mod tests {
             br#"{"target":"- [ ] a","to":"work","confirm":true}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("note.focus-moved", "- [ ] a")
         );
         assert_eq!(e.to, serde_json::json!({"to": "work"}));
@@ -691,7 +750,7 @@ mod tests {
             br#"{"target":"hub:agent-4","confirm":true}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("session.parked", "hub:agent-4")
         );
         assert_eq!(decoded("a%2"), "a%2", "a cut escape is kept");
@@ -707,7 +766,7 @@ mod tests {
             br#"{"t":"hub:agent-4","text":"hunter2","submit":true}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("session.sent", "hub:agent-4")
         );
         assert_eq!(e.to, serde_json::json!({"submit": true, "chars": 7}));
@@ -723,13 +782,13 @@ mod tests {
             br#"{"verb":"move","profile":"home","project":"demo","lane":"agent","raw":"- [ ] tidy","dest":"garden"}"#,
         );
         assert_eq!(
-            (e.action.as_str(), e.target.as_str()),
+            (e.verb.as_str(), e.target.as_str()),
             ("board.moved", "demo - [ ] tidy")
         );
         assert_eq!(e.to["project"], "garden");
         let bad = entry("ken", &Method::POST, "/api/board", br#"{"verb":"nuke"}"#);
         assert_eq!(
-            bad.action, "POST /api/board",
+            bad.verb, "POST /api/board",
             "a body it cannot read is still recorded"
         );
     }
@@ -738,7 +797,7 @@ mod tests {
     fn an_unnamed_route_is_still_recorded() {
         let e = entry("ken", &Method::DELETE, "/api/nothing", b"");
         assert_eq!(
-            (e.action.as_str(), e.actor.as_str()),
+            (e.verb.as_str(), e.actor.as_str()),
             ("DELETE /api/nothing", "ken")
         );
     }

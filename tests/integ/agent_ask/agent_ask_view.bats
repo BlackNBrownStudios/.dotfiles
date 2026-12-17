@@ -189,7 +189,7 @@ outcomes_cli() {
   # The newest block is where the session stands; the older one is left to the session.
   assert_line 'it said   Keep it? 1 keep 2 drop'
   refute_output --partial 'Looked at the queue.'
-  assert_line --regexp '^telemetry friction 2: 2 x 1 lessons written \. \$1\.50 \. 1h2m \. 1 PRs merged \. seen 0m ago$'
+  assert_line --regexp '^telemetry friction 2: 2 x 1 lessons written \. \$1\.50 \. 1h02m \. 1 PRs merged \. seen 0m ago$'
   grep -qx "agent-panel said $HOME/.claude/projects/p/sid-s.jsonl --around $id" "$NOTES_FIXTURE/calls.log"
   # The asking pane's own copy is the card alone: that session already holds the story.
   run env CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID=sid-s "$AGENT_ASK" post --project demo 'again?'

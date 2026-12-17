@@ -62,7 +62,9 @@ const kbUi = (() => {
   // tiles. A native <dialog> shown with showModal, so focus stays in it and Esc closes it. A form,
   // so Enter (the phone's Go) submits: the page listens for `submit` on #<id>-form, and draws its
   // fields (html) into #<id>-body. ui.css lays it out as a centred panel, and a bottom sheet at
-  // phone width, from the same markup. o.submit is the primary button's label.
+  // phone width, from the same markup. o.submit is the primary button's label. The submit carries
+  // data-pending="<id>": a site's write layer (agent-web's mutate, pending: id) marks it busy while
+  // the dialog's write runs, and frees it when the write answers, open or closed.
   const dialog = (id, title, body, o = {}) =>
     `<dialog class="kb-dlg" id="${esc(id)}" aria-labelledby="${esc(id)}-t">` +
     `<form id="${esc(id)}-form" class="kb-dlg-form" novalidate>` +
@@ -71,7 +73,7 @@ const kbUi = (() => {
     `<div class="kb-dlg-b" id="${esc(id)}-body">${body}</div>` +
     `<div class="kb-dlg-foot">${errPanel("", { id: `${id}-msg` })}` +
     `<button type="button" class="btn" data-dlgclose>Cancel</button>` +
-    `<button type="submit" class="btn primary" id="${esc(id)}-go">${esc(o.submit || "Save")}</button></div>` +
+    `<button type="submit" class="btn primary" id="${esc(id)}-go" data-pending="${esc(id)}">${esc(o.submit || "Save")}</button></div>` +
     `</form></dialog>`;
 
   // Mount a dialog once, at the end of <body>, outside every tab's repainted element, so a re-read
@@ -81,27 +83,22 @@ const kbUi = (() => {
     return document.getElementById(id);
   };
 
-  // Open it with its autofocus field focused (else its first field), a fresh message line, and the
-  // submit button idle.
+  // Open it with its autofocus field focused (else its first field) and a fresh message line.
   const dialogOpen = (id) => {
     const d = document.getElementById(id);
     if (!d) return;
-    dialogSay(id, "", false);
+    dialogSay(id, "");
     if (!d.open) d.showModal();
     const f = d.querySelector("[autofocus]") || d.querySelector(".kb-dlg-b input, .kb-dlg-b textarea, .kb-dlg-b select");
     if (f) f.focus();
   };
-  // Close it with its submit button idle again, so a busy one never waits for the next open.
-  const dialogClose = (id) => { const d = document.getElementById(id); dialogSay(id, "", false); if (d && d.open) d.close(); };
+  // Close it with a fresh message line; a write still running keeps its submit busy until it answers.
+  const dialogClose = (id) => { const d = document.getElementById(id); dialogSay(id, ""); if (d && d.open) d.close(); };
 
-  // Say msg (text) on the dialog's message line, and set its submit button busy (busyLabel shown).
-  const dialogSay = (id, msg, busy, busyLabel) => {
-    const m = document.getElementById(`${id}-msg`), go = document.getElementById(`${id}-go`);
+  // Say msg (text) on the dialog's message line.
+  const dialogSay = (id, msg) => {
+    const m = document.getElementById(`${id}-msg`);
     if (m) m.textContent = msg || "";
-    if (!go) return;
-    if (!go.dataset.label) go.dataset.label = go.textContent;
-    go.disabled = !!busy;
-    go.textContent = busy ? busyLabel || go.dataset.label : go.dataset.label;
   };
 
   // One listener for every page: a data-dlgopen button opens its dialog, a data-dlgclose one or a

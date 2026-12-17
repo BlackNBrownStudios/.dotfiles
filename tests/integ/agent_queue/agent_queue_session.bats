@@ -91,27 +91,29 @@ load 'common'
 }
 
 # 2026-11-23: ar-2000-prom-zsh and ar-2000-probe-missing failed while their session was live on razer-laptop (ar-5957).
-@test "--running records host: on a machine that is not the lease holder, and only with a session; the holder and an unknown holder record none" {
+@test "--running records host: on a fleet worker, with or without a worktree session, the lease holder too; a machine off the roster or a session given by name records none" {
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
   export FLEET_HOST=razer-laptop TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
   export FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}'
-  FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug worker "on a worker"
+  run "$AQ" add --project game --running --slug worker "on a worker"
   assert_success
   [ "$(field "$(item running worker)" session)" = lab:dotfiles-agent-9 ]
   [ "$(field "$(item running worker)" host)" = razer-laptop ]
-  # negative controls: the holder, a holder not known, a session given by name, and no worktree session
-  run "$AQ" add --project game --running --slug holder "on the holder"
-  [ -z "$(field "$(item running holder)" host)" ]
-  FLEET_LEASE_STUB_RC=2 run "$AQ" add --project game --running --slug unknown "no holder known"
-  [ -z "$(field "$(item running unknown)" host)" ]
-  # a non-holder the roster does not list records none: reap reads an unlisted host as gone
-  FLEET_HOSTS_JSON='{"name":"other-laptop","dest":"u@o","port":22}' FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug unlisted "not in the roster"
+  # (the fleet-lease stub says this machine holds the lease: no lease is asked, since the lease moves, and a run its
+  # holder started with no host: read as the next holder's own; 2026-12-08: the workstation failed razer-laptop's
+  # live plesa-wlak-me-through-expressive-p16)
+  # negative controls: a machine the roster does not list records none (reap reads an unlisted host as gone),
+  # and neither does a session given by name
+  FLEET_HOSTS_JSON='{"name":"other-laptop","dest":"u@o","port":22}' run "$AQ" add --project game --running --slug unlisted "not in the roster"
   [ -z "$(field "$(item running unlisted)" host)" ]
-  FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --session given --slug given "given"
+  run "$AQ" add --project game --running --session given --slug given "given"
   [ -z "$(field "$(item running given)" host)" ]
+  # a hand session in a hub window or a main checkout records no tmux session, so host: is all that tells the
+  # holder's reap where its Claude runs (2026-12-07: razer-laptop settled four live workstation sessions, ar-4935 P3)
   printf 'tools\n' > "$NOTES_FIXTURE/tmux.session"
-  FLEET_LEASE_STUB_RC=1 run "$AQ" add --project game --running --slug nosess "a checkout session"
-  [ -z "$(field "$(item running nosess)" host)" ]
+  run "$AQ" add --project game --running --slug nosess "a checkout session"
+  [ -z "$(field "$(item running nosess)" session)" ]
+  [ "$(field "$(item running nosess)" host)" = razer-laptop ]
 }
 
 @test "a bare session is refused when no world declares @agents, and cancel kills nothing on a value with no server" {
@@ -274,21 +276,38 @@ load 'common'
   [ -n "$(item running later)" ] || fail "a claim on a held area was refused"
 }
 
-@test "a session's own claim records host: on a machine that is not the lease holder (ar-5957)" {
+@test "a session's own claim records host: on any fleet worker, the lease holder too (ar-5957)" {
   "$AQ" add --project game --slug onworker "queued for a worker"
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
-  export FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}'
-  FLEET_HOST=razer-laptop FLEET_LEASE_STUB_RC=1 TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-w run "$AQ" claim onworker
+  export FLEET_HOSTS_JSON='{"name":"razer-laptop","dest":"u@razer","port":22}
+{"name":"workstation","dest":"u@ws","port":22}'
+  FLEET_HOST=razer-laptop TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-w run "$AQ" claim onworker
   assert_success
   [ "$(field "$(item running onworker)" host)" = razer-laptop ]
-  "$AQ" add --project game --slug onholder "queued for the holder"
-  TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-h run "$AQ" claim onholder
+  # a claim from a hub window, with no worktree session, records host: too (ar-4935 P3)
+  "$AQ" add --project game --slug inhub "queued for a hub session"
+  printf 'tools\n' > "$NOTES_FIXTURE/tmux.session"
+  FLEET_HOST=razer-laptop TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-hub run "$AQ" claim inhub
   assert_success
-  [ -z "$(field "$(item running onholder)" host)" ]
+  [ "$(field "$(item running inhub)" host)" = razer-laptop ]
+  # its work resumed on the holder by a second own claim: host: follows, so reap reads that machine's Claude
+  FLEET_HOST=workstation TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-hub2 run "$AQ" claim inhub
+  assert_success
+  [ "$(field "$(item running inhub)" host)" = workstation ]
+  # a running item with a tmux session keeps the host: that names where that session lives
+  FLEET_HOST=workstation TMUX="$SANDBOX/tmp/tmux-1000/hub,123,0" CLAUDE_CODE_SESSION_ID=sid-w2 run "$AQ" claim onworker
+  assert_success
+  [ "$(field "$(item running onworker)" host)" = razer-laptop ]
+  printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
+  "$AQ" add --project game --slug onholder "queued for the holder"
+  # the holder records itself: the lease moves, and an item with no host: reads as whichever machine holds it next
+  FLEET_HOST=workstation TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-h run "$AQ" claim onholder
+  assert_success
+  [ "$(field "$(item running onholder)" host)" = workstation ]
   # a stale host: from an earlier run does not outlive the claim that rewrites session:
   "$AQ" add --project game --slug stale "queued with an old host"
   "$AQ" set stale host=old-worker
-  TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-s run "$AQ" claim stale
+  FLEET_HOST=off-roster TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0" CLAUDE_CODE_SESSION_ID=sid-s run "$AQ" claim stale
   assert_success
   [ -z "$(field "$(item running stale)" host)" ]
 }
@@ -466,19 +485,21 @@ load 'common'
   [ -z "$(item queued tw)" ]
 }
 
-@test "start_at_add logs each outcome that is not a start: a low item, a dispatch hold and a failed start (ar-4452)" {
+@test "start_at_add says each outcome that is not a start: a low item and a failed start (ar-4452)" {
   story_notes; unset AGENT_CALLER_FAKE # the human at a terminal
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   run "$AQ" add --project game --want human --priority low --slug l1 "a low want"
   assert_success
-  grep -qF 'start now: l1 is low priority' "$FLEET_DISPATCH_DIR/log.md" || fail "low not logged"
+  assert_output --partial 'l1 is low priority'
   FD_EXIT=1 run "$AQ" add --project game --want human --slug f1 "a start that fails"
-  grep -qF 'start now: f1 could not start now' "$FLEET_DISPATCH_DIR/log.md" || fail "failure not logged"
-  # NEGATIVE CONTROL: a start that works adds no line of its own (fleet-dispatch start logs it).
-  : > "$FLEET_DISPATCH_DIR/log.md"
+  assert_output --partial 'f1 could not start now'
+  # NEGATIVE CONTROL: a start that works says no line of its own (fleet-dispatch start records it).
   run "$AQ" add --project game --want human --slug ok1 "a start that works"
   assert_called 'fleet-dispatch start --item ok1'
-  [ ! -s "$FLEET_DISPATCH_DIR/log.md" ] || fail "a start logged a waiting line"
+  refute_output --partial 'could not start now'
+  refute_output --partial 'waits its turn'
+  # The dispatch log is gone: nothing writes it.
+  [ ! -e "$FLEET_DISPATCH_DIR/log.md" ] || fail "agent-queue wrote the retired dispatch log"
 }
 
 @test "add --plan starts each urgent or high phase whose wait is met once the chain is written; a low plan, a machine filer's, a dry run and AGENT_QUEUE_START=0 only queue (ar-2944)" {

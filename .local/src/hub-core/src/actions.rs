@@ -5,18 +5,17 @@
 //! | source         | written by                         | read for                                  |
 //! |----------------|------------------------------------|-------------------------------------------|
 //! | `shepherd-log` | `fleet-shepherd log` and `skip`    | nudges, escalations, skips, overdue, ...  |
-//! | `dispatch-log` | `fleet-dispatch`                   | sessions started and items reaped         |
 //! | `notify`       | `agent-notify`                     | every page, with its priority             |
 //! | `runs`         | agentctl (`runs.jsonl`)            | runner runs that FAILED or STALLED        |
 //! | `queue`        | `agent-queue` (through `queue::list`) | items queued and finished              |
-//! | `ingest`       | the notes CLI (`ingest.jsonl`)     | what intake did with each line, and why   |
+//! | `ingest`       | the notes CLI (`ingest.jsonl`)     | what intake did with each line, and why; dispatch's starts, reaps and skips |
 //! | `audit`        | agent-web, the hub TUI, agent-hold, claude-acct park (`crate::audit`) | who changed what, and how it went |
 //!
-//! Queue starts are not read from the queue: the dispatch log already records them. Holds, go's
+//! Queue starts are not read from the queue: dispatch's `started` events on the record already carry them. Holds, go's
 //! and parks are read from the audit log, not from the titles of the pages that announce them.
 //!
 //! `read` also joins each Sentinel trip to how it was triaged (`triage`): its route from
-//! `fleet-triage triage --route` and its fix item from `fleet-bench reds`, which own both. `gather`
+//! fleet-triage's table (`reds::routes`, in process) and its fix item from `fleet-bench reds`. `gather`
 //! and `window` (`hub actions`, the briefing's digest) read the ledgers alone.
 
 use std::collections::{BTreeMap, HashMap};
@@ -25,6 +24,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone};
 use serde::Serialize;
 
+use crate::display::{Notes, Shown};
 use crate::jobs::read_or_empty;
 use crate::links::{Kind, Link};
 use crate::queue::Item;
@@ -45,7 +45,11 @@ pub struct Action {
     /// `nudge`, `escalate`, `skip`, `start`, `reap`, `tripped`, `page`, `failed`, `queue`, ...,
     /// or an audited change's `noun.verb` (`hold.placed`, `queue.bumped`).
     pub verb: String,
-    pub text: String,
+    pub text: Shown,
+    /// The line as its ledger wrote it, before [`Shown::note`] cleaned it: what `hub actions
+    /// --records` sends comms-lint, which grades the writer, not the page ([`Action::record`]).
+    #[serde(skip)]
+    written: String,
     /// The page's priority, for an agent-notify action.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
@@ -79,7 +83,7 @@ pub struct Triage {
     pub pr_url: Option<String>,
     /// `route agent ci-cost, row agent-runtime ar-1557, item ar-1557 fixed, PR o/r#9`: the line
     /// both surfaces print under the trip, and what a search matches. Empty until joined.
-    pub word: String,
+    pub word: Shown,
 }
 
 /// A page at one of these priorities is under the `loud` chip; normal and low ones are not.
@@ -100,7 +104,7 @@ impl Row for Action {
             "verb" => text(&self.verb),
             "prio" => self.priority.as_deref().map_or(Val::None, text),
             "source" => text(&self.source),
-            "text" => text(&self.text),
+            "text" => text(self.text.full()),
             _ => Val::None,
         }
     }
@@ -113,13 +117,15 @@ impl Row for Action {
         }
     }
 
-    /// The columns' text and a trip's triage line, so a search for its fix item finds the trip.
+    /// The columns' text, the line as written (its ids and tags, which the page's line drops) and
+    /// a trip's triage line, so a search for an item id or a trip's fix item finds the row.
     fn text(&self) -> String {
         let cols = Self::COLUMNS.iter().filter_map(|c| match self.val(c) {
             Val::Text(t) => Some(t),
             _ => None,
         });
-        cols.chain(self.triage.iter().map(|t| t.word.clone()))
+        cols.chain([self.written.clone()])
+            .chain(self.triage.iter().map(|t| t.word.full().to_string()))
             .collect::<Vec<_>>()
             .join("\n")
             .to_lowercase()
@@ -127,18 +133,27 @@ impl Row for Action {
 }
 
 impl Action {
-    fn new(at: i64, actor: &str, verb: &str, text: &str, source: &str) -> Action {
+    pub fn new(at: i64, actor: &str, verb: &str, text: &str, source: &str) -> Action {
         Action {
             at,
             actor: actor.into(),
             verb: verb.into(),
-            text: text.into(),
+            text: Shown::note(text),
+            written: text.into(),
             priority: None,
             failed: false,
             reference: None,
             source: source.into(),
             triage: None,
         }
+    }
+
+    /// The action as one `hub actions --records` line: its JSON with `text` the line as written,
+    /// for comms-lint's `fleet-log` channel, which grades what the writer wrote.
+    pub fn record(&self) -> serde_json::Result<serde_json::Value> {
+        let mut v = serde_json::to_value(self)?;
+        v["text"] = self.written.clone().into();
+        Ok(v)
     }
 }
 
@@ -150,10 +165,12 @@ pub struct Reject {
     pub at: i64,
     /// Which ledger it is in (the module table).
     pub source: String,
-    /// The line as written.
-    pub text: String,
-    /// Why it was not read.
-    pub reject: String,
+    /// The line as written: the ledger's data, which comms-lint grades as it stands.
+    #[serde(rename = "text")]
+    pub written: String,
+    /// Why it was not read, sent as a plain string: comms-lint counts it as a `shape` finding.
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub reject: Shown,
 }
 
 impl Reject {
@@ -161,8 +178,8 @@ impl Reject {
         Reject {
             at,
             source: source.into(),
-            text: line.into(),
-            reject: why.into(),
+            written: line.into(),
+            reject: Shown::note(why),
         }
     }
 }
@@ -174,10 +191,9 @@ pub type Counts = BTreeMap<String, BTreeMap<String, u64>>;
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub shepherd_log: PathBuf,
-    pub dispatch_log: PathBuf,
     pub notify_log: PathBuf,
     pub runs: PathBuf,
-    /// The notes ingest record: intake's moves, filings and the reasons for them.
+    /// The notes ingest record: intake's moves, filings and the reasons for them, and dispatch's steps.
     pub ingest: PathBuf,
     /// The operator audit log (`crate::audit`).
     pub audit: PathBuf,
@@ -188,7 +204,6 @@ impl Paths {
         let notify_log = agent_core::paths::home_state_dir("AGENT_NOTIFY_LOG", "agent-notify/log");
         Paths {
             shepherd_log: crate::boards::shepherd_dir().join("log.md"),
-            dispatch_log: crate::boards::dispatch_dir().join("log.md"),
             notify_log,
             runs: crate::jobs::Paths::from_env().agentctl.join("runs.jsonl"),
             ingest: crate::fleet::Paths::from_env()
@@ -206,7 +221,7 @@ pub struct Gathered {
     /// Every action in the window, not only the ones sent.
     pub counts: Counts,
     /// A ledger that could not be read. A missing one is just empty.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// Lines in a readable ledger that its parser could not read, newest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rejects: Vec<Reject>,
@@ -227,7 +242,7 @@ pub fn queue_items() -> (Vec<Item>, Option<String>) {
 pub fn read(since: i64, reds: Option<Result<Vec<Red>, String>>) -> Gathered {
     let (items, err) = queue_items();
     let mut g = gather(&Paths::from_env(), since, &items);
-    g.errors.extend(err);
+    g.errors.extend(err.map(|e| Shown::note(&e)));
     triaged(&mut g, reds, &items);
     g
 }
@@ -250,12 +265,12 @@ pub fn triaged(g: &mut Gathered, reds: Option<Result<Vec<Red>, String>>, items: 
     }
     let runner = &crate::session_actions::System;
     let reds = reds.unwrap_or_else(|| all_reds(crate::reds::read(runner)));
-    let routes = crate::reds::routes(runner, keys);
+    let routes = crate::reds::routes(keys);
     if let Err(e) = &reds {
-        g.errors.push(e.clone());
+        g.errors.note(e);
     }
     if let Err(e) = &routes {
-        g.errors.push(format!("triage routes: {e}"));
+        g.errors.note(format!("triage routes: {e}"));
     }
     triage(
         &mut g.actions,
@@ -292,7 +307,7 @@ pub fn triage(
                 if let Some((project, id)) = item.and_then(Item::board_row) {
                     parts.push(format!("row {project} {id}"));
                 }
-                parts.push(format!("item {} {}", fix.slug, fix.outcome));
+                parts.push(format!("item {} {}", fix.slug, fix.result));
                 if let Some(pr) = &fix.pr {
                     parts.push(format!("PR {pr}"));
                 }
@@ -300,7 +315,7 @@ pub fn triage(
                 t.pr_url = fix.pr_url.clone();
             }
         }
-        t.word = parts.join(", ");
+        t.word = Shown::note(&parts.join(", "));
     }
 }
 
@@ -308,7 +323,7 @@ pub fn triage(
 /// after it and before that watch's next trip at `before`: triage files one row per key, so a trip
 /// while a fix is in hand is that fix's.
 fn fix_for<'a>(reds: &'a [Red], key: &str, at: i64, before: i64) -> Option<&'a Red> {
-    let mine = || reds.iter().filter(move |r| r.red == key);
+    let mine = || reds.iter().filter(move |r| r.red_key == key);
     mine()
         .filter(|r| {
             r.queued_at().is_some_and(|q| q <= at) && r.finished_at().map_or(r.open(), |f| f >= at)
@@ -326,15 +341,9 @@ fn unjoined(t: &Option<Triage>) -> bool {
     t.as_ref().is_none_or(|t| t.word.is_empty())
 }
 
-/// Every action at or after `since` (epoch seconds), with the dispatch log's times read as this
-/// host's local time.
+/// Every action at or after `since` (epoch seconds).
 pub fn gather(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
-    gather_in(paths, since, items, &chrono::Local)
-}
-
-/// `gather`, with the dispatch log's local times read in `tz`.
-pub fn gather_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &Tz) -> Gathered {
-    let mut g = window_in(paths, since, items, tz);
+    let mut g = window(paths, since, items);
     g.actions.truncate(MAX_ACTIONS);
     g.rejects.truncate(MAX_ACTIONS);
     g
@@ -342,11 +351,6 @@ pub fn gather_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &T
 
 /// Every action and reject at or after `since`, none dropped: what `hub actions --records` streams.
 pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
-    window_in(paths, since, items, &chrono::Local)
-}
-
-/// `window`, with the dispatch log's local times read in `tz`.
-pub fn window_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &Tz) -> Gathered {
     let mut errors = vec![];
     let mut read = |p: &PathBuf| {
         read_or_empty(p).unwrap_or_else(|e| {
@@ -354,9 +358,8 @@ pub fn window_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &T
             String::new()
         })
     };
-    let (shepherd, dispatch, notify, runs, ingest, audit) = (
+    let (shepherd, notify, runs, ingest, audit) = (
         read(&paths.shepherd_log),
-        read(&paths.dispatch_log),
         read(&paths.notify_log),
         read(&paths.runs),
         read(&paths.ingest),
@@ -369,26 +372,17 @@ pub fn window_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &T
             paths.runs.display()
         ));
     }
-    let ((sa, sr), (da, dr), (na, nr), (aa, ar)) = (
+    let ((sa, sr), (na, nr), (aa, ar)) = (
         parse_shepherd(&shepherd),
-        parse_dispatch(&dispatch, tz),
         parse_notify(&notify),
         parse_audit(&audit),
     );
-    let mut all: Vec<Action> = [
-        sa,
-        da,
-        na,
-        aa,
-        failed,
-        from_queue(items),
-        parse_ingest(&ingest),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|a| a.at >= since)
-    .collect();
-    let mut rejects: Vec<Reject> = [sr, dr, nr, ar]
+    let mut all: Vec<Action> = [sa, na, aa, failed, from_queue(items), parse_ingest(&ingest)]
+        .into_iter()
+        .flatten()
+        .filter(|a| a.at >= since)
+        .collect();
+    let mut rejects: Vec<Reject> = [sr, nr, ar]
         .into_iter()
         .flatten()
         .filter(|r| r.at >= since)
@@ -402,7 +396,7 @@ pub fn window_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &T
     Gathered {
         actions: all,
         counts,
-        errors,
+        errors: Shown::notes(errors),
         rejects,
     }
 }
@@ -521,35 +515,6 @@ pub fn parse_shepherd(text: &str) -> (Vec<Action>, Vec<Reject>) {
     (out, rejects)
 }
 
-/// `fleet-dispatch`'s `log.md`: `- YYYY-MM-DD HH:MM <verb> <rest>`, in the host's local time.
-/// Any other non-blank line is a reject.
-pub fn parse_dispatch<Tz: TimeZone>(text: &str, tz: &Tz) -> (Vec<Action>, Vec<Reject>) {
-    let entry = |l: &str| {
-        let e = l.strip_prefix("- ")?;
-        let t = NaiveDateTime::parse_from_str(e.get(..16)?, "%Y-%m-%d %H:%M").ok()?;
-        let body = e.get(16..)?.trim();
-        let word = body.split_whitespace().next()?;
-        // A labelled line (`reap: queue item ...`) names its verb once: the label, not the text.
-        let (word, body) = match word.strip_suffix(':') {
-            Some(w) if !w.is_empty() => (w, body[word.len()..].trim_start()),
-            _ => (word, body),
-        };
-        let verb = match word {
-            "started" => "start",
-            "reaped" => "reap",
-            w => w,
-        };
-        let at = tz.from_local_datetime(&t).earliest()?.timestamp();
-        Some(Action::new(at, "dispatch", verb, body, "dispatch-log"))
-    };
-    read_lines(
-        text,
-        "dispatch-log",
-        "a line not in the shape - YYYY-MM-DD HH:MM <verb> <rest>",
-        entry,
-    )
-}
-
 /// Each non-blank line through `entry`; a line it cannot read is a reject, dated by the line
 /// read before it.
 fn read_lines(
@@ -666,9 +631,9 @@ pub fn parse_audit(text: &str) -> (Vec<Action>, Vec<Reject>) {
             text = format!("{text}: {change}");
         }
         if !e.ok() {
-            text = format!("{text} ({})", e.outcome);
+            text = format!("{text} ({})", e.result);
         }
-        let mut a = Action::new(e.at, &e.actor, &e.action, &text, "audit");
+        let mut a = Action::new(e.at, &e.actor, &e.verb, &text, "audit");
         a.failed = !e.ok();
         Some(a)
     })
@@ -693,7 +658,7 @@ pub fn failed_runs(text: &str) -> (Vec<Action>, usize) {
     let failed = runs
         .into_iter()
         .filter_map(|r| {
-            let verb = match r.outcome.as_str() {
+            let verb = match r.verdict.as_str() {
                 "FAILED" => "failed",
                 "STALLED" => "stalled",
                 _ => return None,
@@ -705,7 +670,7 @@ pub fn failed_runs(text: &str) -> (Vec<Action>, usize) {
             };
             let text = format!(
                 "{} {}: result {}, exit {}",
-                r.name, r.outcome, r.result, r.exit
+                r.runner, r.verdict, r.result, r.exit
             );
             Some(Action::new(at, "agentctl", verb, &text, "runs"))
         })
@@ -731,7 +696,7 @@ pub fn from_queue(items: &[Item]) -> Vec<Action> {
     };
     let mut out = vec![];
     for i in items {
-        if let Some(t) = at(&i.queued) {
+        if let Some(t) = at(&i.filed) {
             let text = format!("{} ({}): {}", i.slug, i.project, i.title());
             out.push(Action::new(t, &source_of(i), "queue", &text, "queue"));
         }
@@ -744,70 +709,99 @@ pub fn from_queue(items: &[Item]) -> Vec<Action> {
     out
 }
 
-/// The chain event log's intake steps Log lists: a capture, a split, a move, a filing or the
-/// reason a line stayed, a repeat joined to its waiting twin, and a sweep's summary. Row and queue
-/// writes have their own sources.
-const INTAKE: [&str; 13] = [
-    "added",
-    "joined",
-    "split",
-    "moved",
-    "filed",
-    "dup",
-    "planned",
-    "left",
-    "asked",
-    "refused",
-    "answered",
-    "sweep",
-    "sweep-stopped",
-];
-
-/// An ingest event with its stage, which Daily's [`crate::outbox::Step`] does not need.
+/// An ingest event with its stage and queue item, which Daily's [`crate::outbox::Step`] does not need.
 #[derive(serde::Deserialize)]
 struct Staged {
     #[serde(flatten)]
     step: crate::outbox::Step,
     stage: Option<String>,
+    item: Option<String>,
 }
 
-/// Intake's steps from the chain event log, its writer as the actor (`inbox-triage`, a session,
-/// `human`) and its `why` (how the sweep decided, or why a line stayed) in the text. A line that
-/// is no intake step is passed over before it is parsed: the record is mostly row and queue writes,
-/// and the notes CLI writes it compact, so the stage reads as written; the parsed stage decides.
+/// Intake's and dispatch's steps from the chain event log. The record is mostly row and queue writes,
+/// and the notes CLI writes it compact, so a line of neither stage is passed over before it is parsed;
+/// the parsed stage decides.
 pub fn parse_ingest(text: &str) -> Vec<Action> {
     text.lines()
-        .filter(|l| !l.contains(r#""stage":""#) || l.contains(r#""stage":"intake""#))
+        .filter(|l| {
+            !l.contains(r#""stage":""#)
+                || l.contains(r#""stage":"intake""#)
+                || l.contains(r#""stage":"dispatch""#)
+        })
         .filter_map(|l| serde_json::from_str::<Staged>(l).ok())
-        .filter(|e| e.stage.as_deref().is_none_or(|s| s == "intake"))
-        .map(|e| e.step)
-        .filter(|e| INTAKE.contains(&e.action.as_str()))
-        // A row put on the outbox is a capture; one added anywhere else is a row write.
-        .filter(|e| e.action != "added" || e.from == "outbox")
-        .filter_map(|e| {
-            let at = crate::fleet::ts(&e.ts)?;
-            let place = match e.to.as_str() {
-                t if t.is_empty() || t == e.from => e.from.clone(),
-                t => format!("{} -> {t}", e.from),
-            };
-            let id = e.id.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
-            let row = e
-                .row
-                .as_deref()
-                .filter(|r| *r != e.text)
-                .map(|r| format!(" => {r}"))
-                .unwrap_or_default();
-            let why = e
-                .why
-                .as_deref()
-                .filter(|w| !w.is_empty())
-                .map(|w| format!(" (why: {w})"))
-                .unwrap_or_default();
-            let actor = if e.by.is_empty() { "intake" } else { &e.by };
-            let text = format!("{place}{id}: {}{row}{why}", e.text);
-            Some(Action::new(at, actor, &e.action, &text, "ingest"))
+        .filter_map(|e| match e.stage.as_deref() {
+            None | Some("intake") => intake_action(e.step),
+            Some("dispatch") => dispatch_action(e.step, e.item.as_deref()),
+            Some(_) => None,
         })
         .collect()
+}
+
+/// An intake step, its writer as the actor (`inbox-triage`, a session, `human`) and its `why` (how
+/// the sweep decided, or why a line stayed) in the text.
+fn intake_action(e: crate::outbox::Step) -> Option<Action> {
+    // Log lists the intake steps and a capture: a row put on the outbox. A row added anywhere
+    // else is a row write, and row and queue writes have their own sources.
+    let capture = e.verb == "added" && e.from == "outbox";
+    if !capture && !agent_core::lines::INTAKE_STEPS.contains(&e.verb.as_str()) {
+        return None;
+    }
+    let at = crate::fleet::ts(&e.ts)?;
+    let place = match e.to.as_str() {
+        t if t.is_empty() || t == e.from => e.from.clone(),
+        t => format!("{} -> {t}", e.from),
+    };
+    let id = e.id.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
+    let row = e
+        .row
+        .as_ref()
+        .map(Shown::full)
+        .filter(|r| *r != e.text.full())
+        .map(|r| format!(" => {r}"))
+        .unwrap_or_default();
+    let why = e
+        .why
+        .as_ref()
+        .map(Shown::full)
+        .filter(|w| !w.is_empty())
+        .map(|w| format!(" (why: {w})"))
+        .unwrap_or_default();
+    let actor = if e.by.is_empty() { "intake" } else { &e.by };
+    let text = format!("{place}{id}: {}{row}{why}", e.text.full());
+    Some(Action::new(at, actor, &e.verb, &text, "ingest"))
+}
+
+/// A dispatch step (`fleet-dispatch`'s start, reap, requeue, rerun, park or skip) as the `dispatch`
+/// actor: `<project>: <item or row>: <text>[ on <session>][ (<why>)]`, a start's verb `start` and a reap's `reap`.
+fn dispatch_action(e: crate::outbox::Step, item: Option<&str>) -> Option<Action> {
+    let at = crate::fleet::ts(&e.ts)?;
+    let verb = match e.verb.as_str() {
+        "started" => "start",
+        "reaped" => "reap",
+        a => a,
+    };
+    let what = item
+        .or(e.id.as_deref())
+        .map(|w| format!("{w}: "))
+        .unwrap_or_default();
+    let on = Some(e.to.as_str())
+        .filter(|t| !t.is_empty())
+        .map(|t| format!(" on {t}"))
+        .unwrap_or_default();
+    let why = e
+        .why
+        .as_ref()
+        .map(Shown::full)
+        .filter(|w| !w.is_empty())
+        .map(|w| format!(" ({w})"))
+        .unwrap_or_default();
+    // chain_event writes a missing project as "-", which says nothing on a row.
+    let from = Some(e.from.as_str())
+        .filter(|f| !f.is_empty() && *f != "-")
+        .map(|f| format!("{f}: "))
+        .unwrap_or_default();
+    let text = format!("{from}{what}{}{on}{why}", e.text);
+    Some(Action::new(at, "dispatch", verb, &text, "ingest"))
 }
 
 /// Verbs a digest lists one by one, not only counts.
@@ -846,14 +840,15 @@ where
             .single()
             .map(|t| t.format("%H:%M").to_string())
             .unwrap_or_default();
-        let mut text: String = a.text.chars().take(DIGEST_TEXT).collect();
-        if text.len() < a.text.len() {
+        let full = a.text.full();
+        let mut text: String = full.chars().take(DIGEST_TEXT).collect();
+        if text.len() < full.len() {
             text.push_str("...");
         }
         out.push_str(&format!("- {hm} {} {}: {text}\n", a.actor, a.verb));
     }
     for e in &g.errors {
-        out.push_str(&format!("unread: {e}\n"));
+        out.push_str(&format!("unread: {}\n", e.full()));
     }
     out
 }

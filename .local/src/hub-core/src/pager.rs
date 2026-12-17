@@ -1,7 +1,6 @@
 //! The needs pager: one grouped page for the rows of `home::needs` that crossed the bar since
 //! the last one, at most `max_buzz_day` buzzes a day. `hub needs --page` runs it after every
-//! fleet-state pass (`fleet-state.service` ExecStartPost), so an ask pages on the event that
-//! filed it. The bar, the cap and the top count are `[pager.needs]` in comms-lint's
+//! fleet-state pass (`hub-needs-page.service`), so an ask pages on the event that filed it. The bar, the cap and the top count are `[pager.needs]` in comms-lint's
 //! `channels.toml`, beside the buzz priorities (`[report] buzz`) the cap counts against.
 //! `decide` is pure; `run` reads and writes the files around it.
 
@@ -76,7 +75,8 @@ pub fn config(text: &str) -> Result<Config, String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
     pub priority: &'static str,
-    pub text: String,
+    /// The notification body; `full()` is the whole of it, up to `PAGE_MAX`.
+    pub text: crate::display::Shown,
     /// `ask:<id>` or `tmux:<target>` for the top row, what `agent-notify open` resolves.
     pub reference: Option<String>,
 }
@@ -143,12 +143,12 @@ pub fn decide(needs: &[Need], paged: &HashSet<String>, buzzed: usize, cfg: &Conf
         } else {
             "normal"
         },
-        text: text(
+        text: crate::display::Shown::note(&text(
             &due,
             due.iter().filter(|n| paged.contains(&n.id)).count(),
             human.len(),
             cfg.top.max(1),
-        ),
+        )),
         reference: match top.kind {
             Kind::Ask => Some(format!("ask:{}", top.id)),
             _ => top.target.as_ref().map(|t| format!("tmux:{t}")),
@@ -192,12 +192,12 @@ fn text(fresh: &[&Need], again: usize, waiting: usize, top: usize) -> String {
     }
     let head = format!(
         "{lead} First: {} ({}).",
-        cap(&first.text, FIRST_MAX),
+        cap(first.text.full(), FIRST_MAX),
         about.join(", ")
     );
     let mut then: Vec<String> = fresh[1..top.min(n)]
         .iter()
-        .map(|r| cap(&r.text, THEN_MAX))
+        .map(|r| cap(r.text.full(), THEN_MAX))
         .collect();
     loop {
         let more = n - 1 - then.len();
@@ -246,25 +246,57 @@ pub struct Paths {
     /// agent-notify's ledger (`AGENT_NOTIFY_LOG`).
     pub ledger: PathBuf,
     /// The ids already paged, one a line, and a `repage:<id>` line for an ask re-paged once;
-    /// the pager is its only writer.
+    /// the pager is its only writer. It lives in the `pager` store, so it moves with the fleet
+    /// lease: only the holder runs `hub needs --page` (fleet-state.service), and a new holder that
+    /// read its own last-tenure copy paged again what the old one had paged (ar-7982).
     pub paged: PathBuf,
 }
 
+/// The paged file's name in the `pager` store.
+const PAGED: &str = "needs-paged";
+
 impl Paths {
-    pub fn from_env() -> Paths {
+    /// The live paths. Err when this file is not the `pager` store's registered writer, or
+    /// the one-time move of the old file fails.
+    pub fn from_env() -> Result<Paths, String> {
         let var = |k: &str| {
             std::env::var_os(k)
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-        Paths {
+        let paged = agent_core::store_write_dir!("pager")
+            .map_err(|e| e.to_string())?
+            .join(PAGED);
+        adopt_state_home(
+            &agent_core::paths::state_home().join("hub/needs-paged"),
+            &paged,
+        )?;
+        Ok(Paths {
             config: var("COMMS_CHANNELS")
                 .unwrap_or_else(|| home.join(".config/comms-lint/channels.toml")),
             ledger: crate::actions::Paths::from_env().notify_log,
-            paged: agent_core::paths::state_home().join("hub/needs-paged"),
-        }
+            paged,
+        })
     }
+}
+
+/// Move the paged file from where it lived before the `pager` store (`old`, this machine's
+/// state home) to `new`, once: only while `new` is missing, so the first holder to page after the
+/// change carries its own record over and every later pass reads the store. Remove this once each
+/// holder has paged since (a chore row filed from ar-7982).
+fn adopt_state_home(old: &Path, new: &Path) -> Result<(), String> {
+    if new.exists() || !old.exists() {
+        return Ok(());
+    }
+    let body = std::fs::read_to_string(old).map_err(|e| format!("{}: {e}", old.display()))?;
+    let ids: Vec<String> = body
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    write(new, &ids).map_err(|e| format!("{}: {e}", new.display()))?;
+    std::fs::remove_file(old).map_err(|e| format!("{}: {e}", old.display()))
 }
 
 /// Decide and send. A missing paged file or ledger is empty; one that cannot be read is an
@@ -312,7 +344,7 @@ pub fn run(
         if let Some(r) = &page.reference {
             argv.extend(["-r", r]);
         }
-        argv.push(&page.text);
+        argv.push(page.text.full());
         r.run(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>())?;
     }
     // The paged set only empties when no listed row is left, so the human has nothing to act
@@ -347,6 +379,7 @@ fn write(f: &Path, ids: &[String]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display::Shown;
     use crate::home::Score;
 
     fn cfg() -> Config {
@@ -359,13 +392,13 @@ mod tests {
 
     fn row(kind: Kind, id: &str, human: bool, value: i64) -> Need {
         Need {
-            item: None,
+            queue_item: None,
             kind,
             need: crate::home::NeedKind::Ask,
             rank: 0,
             ask: None,
             project: "dotfiles".into(),
-            text: format!("Question {id}?"),
+            text: Shown::note(&format!("Question {id}?")),
             id: id.into(),
             target: Some(format!("hub/{id}:1")),
             since: None,
@@ -426,7 +459,7 @@ mod tests {
         let p = decide(&needs, &set(&[]), 6, &cfg()).page.unwrap();
         assert_eq!(p.priority, "normal");
         assert_eq!(p.reference.as_deref(), Some("ask:a1"));
-        assert!(p.text.starts_with("1 new needs you, 1 waiting."));
+        assert!(p.text.full().starts_with("1 new needs you, 1 waiting."));
     }
 
     #[test]
@@ -447,7 +480,7 @@ mod tests {
         assert_eq!(p.priority, "high");
         assert_eq!(p.reference.as_deref(), Some("ask:a1"));
         assert!(
-            p.text.starts_with("1 needs you again, 1 waiting."),
+            p.text.full().starts_with("1 needs you again, 1 waiting."),
             "{}",
             p.text
         );
@@ -485,7 +518,7 @@ mod tests {
         old.score.as_mut().unwrap().age_min = cfg().repage_after_min;
         let new = row(Kind::Ask, "a2", true, 90);
         let d = decide(&[old, new], &set(&["a1"]), 0, &cfg());
-        let text = d.page.unwrap().text;
+        let text = d.page.unwrap().text.full().to_string();
         assert!(
             text.starts_with("1 new needs you, 1 needs you again, 2 waiting."),
             "{text}"
@@ -539,11 +572,11 @@ mod tests {
         .page
         .unwrap();
         assert!(
-            p.text.starts_with("1 new needs you, 1 waiting."),
+            p.text.full().starts_with("1 new needs you, 1 waiting."),
             "{}",
             p.text
         );
-        // An ask the judge never levelled (an approval) pages as it did.
+        // An ask the judge never levelled pages as it did.
         assert!(decide(&[ask("", true)], &set(&[]), 0, &cfg())
             .page
             .is_some());
@@ -586,11 +619,15 @@ mod tests {
             .map(|i| row(Kind::Ask, &format!("a{i}"), true, 100))
             .collect();
         for n in &mut needs {
-            n.text = "word ".repeat(40);
+            n.text = Shown::note(&"word ".repeat(40));
         }
         let p = decide(&needs, &set(&[]), 0, &cfg()).page.unwrap();
-        assert!(p.text.chars().count() <= PAGE_MAX, "{}", p.text);
-        assert!(p.text.ends_with("more. List: hub Home."), "{}", p.text);
+        assert!(p.text.full().chars().count() <= PAGE_MAX, "{}", p.text);
+        assert!(
+            p.text.full().ends_with("more. List: hub Home."),
+            "{}",
+            p.text.full()
+        );
     }
 
     #[test]
@@ -638,6 +675,27 @@ mod tests {
             ledger: dir.join("log"),
             paged: dir.join("state/needs-paged"),
         }
+    }
+
+    #[test]
+    fn the_old_paged_file_moves_to_the_store_once_and_never_over_the_store_copy() {
+        let dir = std::env::temp_dir().join(format!("pager-adopt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (old, new) = (
+            dir.join("state/hub/needs-paged"),
+            dir.join("agent/pager/needs-paged"),
+        );
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "a1\nrepage:a1\n").unwrap();
+        adopt_state_home(&old, &new).unwrap();
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "a1\nrepage:a1\n");
+        assert!(!old.exists());
+        // The negative control: with the store copy there, an old file stays where it is.
+        std::fs::write(&old, "stale\n").unwrap();
+        adopt_state_home(&old, &new).unwrap();
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "a1\nrepage:a1\n");
+        assert!(old.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -723,7 +781,7 @@ mod tests {
                 "ask:a1"
             ]
         );
-        assert_eq!(sent[0][11], page.text);
+        assert_eq!(sent[0][11], page.text.full());
         // comms-standard rule 12: the page as sent passes the page channel's lint.
         // The repo's channels file, not the stowed one: CI has no ~/.config.
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -750,7 +808,7 @@ mod tests {
         c.stdin
             .take()
             .unwrap()
-            .write_all(page.text.as_bytes())
+            .write_all(page.text.full().as_bytes())
             .unwrap();
         let out = c.wait_with_output().unwrap();
         let said = [out.stdout, out.stderr].concat();

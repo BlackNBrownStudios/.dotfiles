@@ -561,7 +561,7 @@ fn the_detail_draws_the_page_for_its_row_and_drops_one_for_a_row_left_since() {
     use hub_core::links::{Kind, Link};
     let part = |label, text: &str, link: Option<Link>, warn| Part {
         label,
-        text: text.into(),
+        text: hub_core::display::Shown::note_lines(text),
         link,
         warn,
     };
@@ -581,7 +581,7 @@ fn the_detail_draws_the_page_for_its_row_and_drops_one_for_a_row_left_since() {
                 true,
             ),
         ],
-        errors: vec!["notes board: exit 1".into()],
+        errors: vec![hub_core::display::Shown::note("notes board: exit 1")],
         ..SessionPage::default()
     };
     a.handle(Msg::SessionPage(Box::new((
@@ -667,7 +667,7 @@ fn the_ranked_sessions_are_read_only_when_their_inner_tab_opens() {
         project: "dotfiles".into(),
         title: hub_core::display::Shown::name("fix the gate"),
         friction: 11,
-        why: "9 nudges".into(),
+        why: hub_core::display::Shown::note("9 nudges"),
         prs_merged: Some(1),
         ..Ranked::default()
     }])));
@@ -777,16 +777,8 @@ fn capital_v_steps_the_verdict_filter_only_while_judges_shows() {
 fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = log_app(tx);
-    let at = |i, verb: &str| hub_core::actions::Action {
-        at: i,
-        actor: "shepherd".into(),
-        verb: verb.into(),
-        text: format!("row {verb}"),
-        priority: None,
-        failed: false,
-        reference: None,
-        source: "shepherd".into(),
-        triage: None,
+    let at = |i, verb: &str| {
+        hub_core::actions::Action::new(i, "shepherd", verb, &format!("row {verb}"), "shepherd")
     };
     a.actions = Some(hub_core::actions::Gathered {
         actions: vec![at(2, "nudge"), at(1, "failed")],
@@ -864,8 +856,8 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     a.runner = Arc::new(Fake::default());
     assert!(screen(&mut a, 160, 60).contains("Reading the work..."));
     let today = chrono::Local::now().format("%Y-%m-%dT09:30").to_string();
-    let row = |state, what: &str, when: String| hub_core::worklog::Work {
-        state,
+    let row = |state: &'static str, what: &str, when: String| hub_core::worklog::Work {
+        state: state.into(),
         when: Some(when),
         project: "notes".into(),
         what: hub_core::display::Shown::name(what),
@@ -1035,7 +1027,7 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
     let s = screen(&mut a, 140, 50);
     let lines: Vec<&str> = s.lines().collect();
     assert!(
-        lines[0].contains("1  2 Home  3  4  5  6  7  8  9  0  Alerts  Infra  Releases  Schedules"),
+        lines[0].contains("1  2 Home  3  4  5  6  7  8  9  0  Infra  Alerts  Releases  Schedules"),
         "{s}"
     );
     // Home draws the work site's cards only (`cards::site`); the Queue card is the Overview's.
@@ -1111,6 +1103,62 @@ fn a_twice_confirmed_cancel_runs_agent_queue_through_the_action_table() {
         Some("agent-queue cancel pick-sides")
     );
     assert_eq!(ran.iter().filter(|c| c.contains("cancel")).count(), 1);
+}
+
+/// A runner over a held memo, as `tui` sets up `System`, its lists empty.
+struct Held(hub_core::queue::Memo);
+
+impl Runner for Held {
+    fn run(&self, _: &[String]) -> Result<String, String> {
+        Ok(String::new())
+    }
+
+    fn memo(&self) -> Option<&hub_core::queue::Memo> {
+        Some(&self.0)
+    }
+}
+
+#[test]
+fn store_writes_wait_for_the_held_memo_lapse_not_a_list_per_write() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Home, tx);
+    let dir = std::env::temp_dir().join(format!("hub-tui-held-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("queued")).unwrap();
+    let memo =
+        hub_core::queue::Memo::new(dir.clone(), vec![], std::time::Duration::from_secs(3600));
+    memo.hold();
+    let held = Arc::new(Held(memo));
+    a.runner = held.clone();
+    a.handle(Msg::QueueFiles);
+    assert!(
+        a.queue_read.busy,
+        "with no list kept the first request reads now"
+    );
+    // The read replies when it ends: wait for it, not a timer, so no read holds the memo below.
+    loop {
+        let m = rx.recv().unwrap();
+        let done = matches!(m, Msg::Queue(_));
+        a.handle(m);
+        if done {
+            break;
+        }
+    }
+    assert!(!a.queue_read.busy);
+    for n in 0..3 {
+        std::fs::write(dir.join(format!("queued/q{n}.md")), "x").unwrap();
+        a.handle(Msg::QueueFiles);
+        assert!(
+            !a.queue_read.busy,
+            "a write waits for the kept list's lapse"
+        );
+        assert!(a.queue_read.armed);
+    }
+    held.0.forget();
+    a.handle(Msg::QueueDue);
+    assert!(!a.queue_read.armed);
+    assert!(a.queue_read.busy, "after forget a write reads at once");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1208,4 +1256,53 @@ fn p_on_a_row_toggles_its_focus_through_the_cli_and_an_empty_view_writes_nothing
             .any(|c| c == "notes projects --prio demo --profile bnb --set normal"),
         "{ran:?}"
     );
+}
+
+#[test]
+fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_time() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Sessions, tx);
+    let fake = Arc::new(Fake::default());
+    a.runner = fake.clone();
+    a.sessions_inner = "shepherd";
+    let stats = |f: &Fake| {
+        f.0.lock()
+            .unwrap()
+            .iter()
+            .filter(|c| *c == "fleet-shepherd stats")
+            .count()
+    };
+    // The worker sends Shepherd when the read ends: wait for that message, not a timer.
+    let refresh = |a: &mut App| {
+        a.handle(Msg::ShepherdFiles);
+        let Ok(Msg::Shepherd(d)) = rx.recv() else {
+            panic!("the refresh reads the shepherd");
+        };
+        a.handle(Msg::Shepherd(d));
+    };
+    refresh(&mut a);
+    refresh(&mut a);
+    assert_eq!(
+        stats(&fake),
+        1,
+        "two refreshes inside the window run the stats once"
+    );
+    assert!(
+        matches!(a.shepherd_pass.data, Some(Ok(_))),
+        "the second refresh keeps the first card"
+    );
+    // Positive control: once the window has passed, the next refresh runs them again.
+    a.shepherd_pass.at = a
+        .shepherd_pass
+        .at
+        .and_then(|t| t.checked_sub(SHEPHERD_STATS_REFRESH));
+    refresh(&mut a);
+    assert_eq!(stats(&fake), 2);
+    // `r` runs them now, inside the window.
+    a.reread_sessions_shown();
+    let Ok(Msg::Shepherd(d)) = rx.recv() else {
+        panic!("r reads the shepherd");
+    };
+    a.handle(Msg::Shepherd(d));
+    assert_eq!(stats(&fake), 3);
 }

@@ -25,8 +25,8 @@ const intakeTab = tblTab({
 // One step as a chip: its phase, what happened, and (when the record says) why on hover. A step
 // the record repeats shows its count, and a link goes to the record it names.
 function intakeStep(s) {
-  const word = `${s.phase}: ${s.word}${s.n > 1 ? ` x${s.n}` : ""}`;
-  const why = [s.why, s.by && `by ${s.by}`, s.n > 1 && `${stamp(s.at)} to ${stamp(s.last)}`].filter(Boolean).join(" - ");
+  const word = `${s.phase}: ${shownFull(s.word)}${s.n > 1 ? ` x${s.n}` : ""}`;
+  const why = [shownFull(s.why), s.by && `by ${s.by}`, s.n > 1 && `${stamp(s.at)} to ${stamp(s.last)}`].filter(Boolean).join(" - ");
   const chip = `<span class="chip sm" style="--c:${INTAKE_STEP[s.tone] || "var(--b-chat)"}" title="${esc(why)}">${esc(word)}</span>`;
   return s.link ? `<a href="${esc(s.link)}">${chip}</a>` : chip;
 }
@@ -34,12 +34,12 @@ function intakeStep(s) {
 const intakeRow = (r) => `<tr><td class="n" title="${esc(new Date(r.when * 1e3).toISOString())}">${stamp(r.when)}</td>` +
   `<td><span class="chip sm" style="--c:${INTAKE_COLOR[r.state] || "var(--b-working)"}">${esc(r.state)}</span></td>` +
   `<td>${esc(r.reached)}</td><td>${esc(r.project)}</td>` +
-  `<td class="wrap">${((w) => clamp2(esc(w), w))(r.line)}` +
-  (r.stopped ? `<div class="muted">stopped: ${esc(r.stopped)}</div>` : "") +
+  `<td class="wrap">${clamp2(esc(r.line.text), shownFull(r.line))}` +
+  (shownFull(r.stopped) ? `<div class="muted">stopped: ${esc(shownFull(r.stopped))}</div>` : "") +
   `<div class="trail">${r.steps.map(intakeStep).join(" ")}</div></td></tr>`;
 
 function intakeHead(t) {
-  return errPanels(t.data.errors.map((e) => `unread: ${e}`));
+  return pageHead("", "Intake", tblCount(t.data.table)) + errPanels(t.data.errors.map((e) => `unread: ${errText(e)}`));
 }
 
 function intakeBody(d) {
@@ -49,13 +49,5 @@ function intakeBody(d) {
 }
 
 // The chain event log is the watcher's `outbox` kind.
-const intakeFeed = pushed("log", ["outbox"], intakeTab.refresh, () => logShows("intake"));
-LOG_PARTS.push({
-  sec: "intake",
-  show() {
-    // A link or Back changed the view since the last read: read it again.
-    intakeTab.render();
-    intakeFeed.show(!intakeTab.data || intakeTab.moved());
-  },
-  onEvent: intakeFeed.onEvent,
-});
+const intakeQ = tblReads(intakeTab, { tab: "log-intake", kinds: ["outbox"] });
+LOG_PARTS.push({ sec: "intake", show: () => intakeQ.show(), onEvent: intakeQ.onEvent });

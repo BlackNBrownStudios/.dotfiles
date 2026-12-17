@@ -50,9 +50,11 @@ E
 [[ -z "${FAKE_POOL_RC:-}" ]] || { echo "pool broke" >&2; exit "$FAKE_POOL_RC"; }
 echo "{\"rows\": 9, \"eligible\": ${FAKE_ELIGIBLE:-0}}"
 E
+  # FAKE_NOTES_RC answers an add; a retire succeeds
   cat > "$LINT_SCOUT_NOTES" <<'E'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/notes.log"
+[[ "$*" != *" --agent retire "* ]] || exit 0
 exit "${FAKE_NOTES_RC:-0}"
 E
   chmod +x "$LINT_SCOUT_SHELLCHECK" "$LINT_SCOUT_DISPATCH" "$LINT_SCOUT_NOTES"
@@ -61,6 +63,8 @@ E
 }
 
 rows() { grep -c '^ptask agent-runtime --agent add' "$BATS_TEST_TMPDIR/notes.log"; }
+# retired: the --keep causes of the pass's retire call, one a line; none when it made none
+retired() { sed -n 's/^ptask agent-runtime --agent retire --origin lint-scout --within lint-scout: --keep //p' "$BATS_TEST_TMPDIR/notes.log" | tr ' ' '\n'; }
 
 @test "seven eligible files and an empty pool file five trainee-sized rows, the rest held to the next run" {
   run "$SCOUT"
@@ -72,6 +76,8 @@ rows() { grep -c '^ptask agent-runtime --agent add' "$BATS_TEST_TMPDIR/notes.log
   assert_output --partial "--detail Check: shellcheck -x -S warning --include=SC2155 f1.sh prints nothing."
   assert_output --partial "fix(lint): clear shellcheck SC2155 in f1.sh #size/s #pts/1 #of/ar-3691"
   refute_output --partial "Key:"   # a word naming an untracked path would turn every trainee away
+  # each row carries its file's cause, so notes twins a refile of an open one; a filed file waits the refile window
+  assert_output --partial "--origin lint-scout --cause lint-scout:f1.sh"
   [ "$(wc -l < "$LINT_SCOUT_STATE/filed.tsv")" = 5 ]
 }
 
@@ -94,13 +100,15 @@ rows() { grep -c '^ptask agent-runtime --agent add' "$BATS_TEST_TMPDIR/notes.log
   [ "$(cat "$AGENTCTL_STATE_DIR/lint-scout/last-outcome")" = FAILED ]
 }
 
-@test "a file already in filed.tsv within the refile window is not filed again, and is after it" {
+@test "a file sent to intake within the refile window (filed.tsv) is not checked again, and is after it" {
   mkdir -p "$LINT_SCOUT_STATE"
   for i in 1 2 3 4 5 6 7; do printf 'f%s.sh\t%s\n' "$i" "$LINT_SCOUT_NOW"; done > "$LINT_SCOUT_STATE/filed.tsv"
   run "$SCOUT"
   assert_success
   assert_output --partial "in 0 of 1 files"
-  [ ! -s "$BATS_TEST_TMPDIR/notes.log" ]
+  [ "$(rows)" = 0 ]
+  # a file not checked keeps its row
+  retired | grep -qx lint-scout:f1.sh || fail "the row of a file it did not check was not kept"
   run grep -c "f1.sh" "$BATS_TEST_TMPDIR/sc.log"
   assert_output 0
   LINT_SCOUT_NOW=$((LINT_SCOUT_NOW + 8 * 86400)) run "$SCOUT"
@@ -110,7 +118,7 @@ rows() { grep -c '^ptask agent-runtime --agent add' "$BATS_TEST_TMPDIR/notes.log
 @test "a file whose only warnings are SC2034, that sits in an npm tree, or that links to another is never filed" {
   run "$SCOUT"
   assert_success
-  run cat "$BATS_TEST_TMPDIR/notes.log" "$BATS_TEST_TMPDIR/sc.log"
+  run bash -c 'grep -- "--agent add" "$1"; cat "$2"' _ "$BATS_TEST_TMPDIR/notes.log" "$BATS_TEST_TMPDIR/sc.log"
   refute_output --partial "unused.sh:"
   refute_output --partial "web/build.sh"
   refute_output --partial "link.sh"
@@ -121,7 +129,7 @@ rows() { grep -c '^ptask agent-runtime --agent add' "$BATS_TEST_TMPDIR/notes.log
   run "$SCOUT"
   assert_success
   assert_output --partial "0 warnings of SC2155 SC2164 SC2178 in 0 of 1 files"
-  [ ! -s "$BATS_TEST_TMPDIR/notes.log" ]
+  [ "$(rows)" = 0 ]
 }
 
 @test "a file with more warnings than a #size/s row holds is not filed" {
@@ -137,23 +145,53 @@ rows() { grep -c '^ptask agent-runtime --agent add' "$BATS_TEST_TMPDIR/notes.log
   run "$SCOUT" -n
   assert_success
   assert_output --partial "would file: fix(lint): clear shellcheck SC2155 in f1.sh"
-  [ ! -s "$BATS_TEST_TMPDIR/notes.log" ]
+  [ "$(rows)" = 0 ]
+  run grep -c -- '--agent retire .* --dry-run$' "$BATS_TEST_TMPDIR/notes.log"
+  assert_output 1
   [ ! -s "$LINT_SCOUT_STATE/filed.tsv" ]
   FAKE_SC_RC=2 run --separate-stderr "$SCOUT"
   assert_failure 1
   [[ "$stderr" == *"shellcheck exit 2: sc broke"* ]] || fail "$stderr"
 }
 
-@test "a row the intake hold refuses is held unstamped, so the next run files it; under agentctl the pass is NOOP" {
+@test "a row a paused board refuses is held unstamped, so the next run files it; under agentctl the pass is NOOP" {
   export AGENTCTL_NAME=lint-scout
   cat > "$LINT_SCOUT_NOTES" <<'E'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/notes.log"
-echo "intake is closed for every board (the intake hold, x): agent-runtime ..." >&2; exit 6
+[[ "$*" != *" --agent retire "* ]] || exit 0
+echo "agent-runtime is paused for intake (#intake/paused): ..." >&2; exit 6
 E
   run "$SCOUT"
   assert_success
-  assert_output --partial "held by the board's intake (daily cap, pause or hold), filed again next run"
+  assert_output --partial "held by the board's intake, filed again next run"
   [ ! -s "$LINT_SCOUT_STATE/filed.tsv" ]
   [ "$(cat "$AGENTCTL_STATE_DIR/lint-scout/last-outcome")" = NOOP ]
+}
+
+@test "a row the outbox takes (notes exit 4) is reported as sent to intake, not filed, and stamped; the pass is WORKED (ar-8948)" {
+  export AGENTCTL_NAME=lint-scout
+  FAKE_NOTES_RC=4 run "$SCOUT"
+  assert_success
+  assert_output --partial "sent to intake: fix(lint): clear shellcheck SC2155 in f1.sh"
+  refute_output --partial "row: fix(lint)"
+  [ "$(wc -l < "$LINT_SCOUT_STATE/filed.tsv")" = 5 ]
+  [ "$(cat "$AGENTCTL_STATE_DIR/lint-scout/last-outcome")" = WORKED ]
+}
+
+# P6 (ar-9812): the scout's row carries its file's cause, so the whole read retires the row of a file now clean.
+@test "a cleared scout cause closes its row: a clean file leaves the keep list, a file with warnings stays on it (P6)" {
+  sed -i '/^f1.sh:/d' "$WARN"
+  run "$SCOUT"
+  assert_success
+  run retired
+  refute_line lint-scout:f1.sh
+  assert_line lint-scout:f2.sh
+  assert_line lint-scout:f7.sh   # held to the next run by the row cap: its warning stands
+  # NEGATIVE CONTROL: a shellcheck that cannot read retires nothing
+  : > "$BATS_TEST_TMPDIR/notes.log"
+  FAKE_SC_RC=2 run "$SCOUT"
+  assert_failure
+  run retired
+  assert_output ''
 }

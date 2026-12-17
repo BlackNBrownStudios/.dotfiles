@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::infra::Infra;
+use crate::prom::Series;
 
 /// The namespace every CI job pod runs in.
 pub const NAMESPACE: &str = "arc-runners";
@@ -63,8 +65,24 @@ pub fn requests_query() -> String {
 /// request on each CI node while they start or run: the scheduler counts them against the same
 /// allocatable, so a unit they hold is no free unit.
 pub fn other_query() -> String {
+    placed_requests(
+        &format!(r#"namespace!="{NAMESPACE}""#),
+        &format!(r#" and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}}"#),
+    )
+}
+
+/// What every pod placed on each node requests while it starts or runs, every namespace and every
+/// node, CI-tainted or not: what a node owes its pods (`nodes_booked`).
+pub fn all_requests_query() -> String {
+    placed_requests(r#"node!="""#, "")
+}
+
+/// The CPU and memory requests of the pods `sel` matches, summed by node, limited by `and` (a
+/// PromQL `and on (node)` clause, or nothing), of the pods starting or running: one form for the CI
+/// nodes and for every node, so the two never count a pod differently.
+fn placed_requests(sel: &str, and: &str) -> String {
     format!(
-        r#"sum by (node, resource) ((kube_pod_container_resource_requests{{namespace!="{NAMESPACE}",resource=~"cpu|memory"}} and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}}) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{{phase=~"Pending|Running"}} == 1))"#
+        r#"sum by (node, resource) ((kube_pod_container_resource_requests{{{sel},resource=~"cpu|memory"}}{and}) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{{phase=~"Pending|Running"}} == 1))"#
     )
 }
 
@@ -73,11 +91,13 @@ pub fn other_query() -> String {
 /// (`ci::forgejo_running`).
 pub const FORGEJO_POD: &str = "forgejo-runner";
 
+/// Each node's allocatable CPU and memory, CI-tainted or not.
+pub const ALL_ALLOC_QUERY: &str =
+    r#"max by (node, resource) (kube_node_status_allocatable{resource=~"cpu|memory"})"#;
+
 /// Each CI node's allocatable CPU and memory.
 pub fn alloc_query() -> String {
-    format!(
-        r#"max by (node, resource) (kube_node_status_allocatable{{resource=~"cpu|memory"}}) and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}}"#
-    )
+    format!(r#"{ALL_ALLOC_QUERY} and on (node) kube_node_spec_taint{{key=~"{CI_TAINT}"}}"#)
 }
 
 /// The warm Unity trees by tree resource (`<domain>_unity_tree`, `<domain>_unity_build_tree`) on
@@ -117,7 +137,9 @@ pub fn node_state_query() -> String {
 /// One CI job pod.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct JobPod {
-    pub name: String,
+    /// The pod's name in the cluster.
+    #[serde(rename = "name")]
+    pub pod: String,
     /// Its scale set or ScaledJob (`kind_of`): `arc-org-light`, `forgejo-runner`; a reservation
     /// pod's DaemonSet: `ci-build-slot`.
     pub kind: String,
@@ -194,22 +216,6 @@ impl Booked {
         }
     }
 
-    /// What is left for the next pod, in the limit that binds: `10.8 cpu` while CPU is the
-    /// fuller share, `3.1G mem` once memory is. `-` with no allocatable read.
-    pub fn free_cell(&self) -> String {
-        if self.cpu_alloc <= 0.0 {
-            return "-".into();
-        }
-        let (c, m) = self.shares();
-        match m > c {
-            true => format!(
-                "{} mem",
-                crate::host_now::bytes((self.mem_alloc - self.mem).max(0.0))
-            ),
-            false => format!("{} cpu", cores((self.cpu_alloc - self.cpu).max(0.0))),
-        }
-    }
-
     /// `28G/70G`: memory taken of allocatable; bare with none read.
     pub fn mem_cell(&self) -> String {
         let b = crate::host_now::bytes;
@@ -255,12 +261,12 @@ pub struct Units {
     pub real: Option<f64>,
     /// The most units first, `other` last.
     pub by: Vec<Taken>,
-    /// `CI POOL  108 units (1 unit = 1 CI core)`.
-    pub head: String,
+    /// `CI POOL 108 units (1 unit = 1 CI core)`.
+    pub head: Shown,
     /// `taken 72.4/108 units (67%)`: the clause the CI head lines print.
-    pub brief: String,
+    pub brief: Shown,
     /// `taken 72.4 of 108 (67%), free 35.6, real use 25.1 (23%)`.
-    pub line: String,
+    pub line: Shown,
     /// The TAKEN BY header (`TAKEN_BY`) and its rows as cells, a `free` row last.
     pub columns: Vec<&'static str>,
     pub rows: Vec<Vec<String>>,
@@ -283,25 +289,28 @@ impl Units {
             true => percent(u / self.total),
             false => "-".into(),
         };
-        self.head = format!("CI POOL  {:.0} units (1 unit = 1 CI core)", self.total);
-        self.brief = format!(
+        self.head = Shown::sub(&format!(
+            "CI POOL {:.0} units (1 unit = 1 CI core)",
+            self.total
+        ));
+        self.brief = Shown::note(&format!(
             "taken {}/{:.0} units ({})",
             cores(self.taken),
             self.total,
             share(self.taken)
-        );
+        ));
         let real = self
             .real
             .map_or(format!("real use {}", crate::reading::NO_DATA), |r| {
                 format!("real use {} ({})", cores(r), share(r))
             });
-        self.line = format!(
+        self.line = Shown::note(&format!(
             "taken {} of {:.0} ({}), free {}, {real}",
             cores(self.taken),
             self.total,
             share(self.taken),
             cores(self.free)
-        );
+        ));
         self.columns = TAKEN_BY.to_vec();
         self.rows = self
             .by
@@ -406,7 +415,7 @@ pub struct Pending {
     /// `10/10 trees taken` (or `no trees offered`) while no tree of the resource its pods
     /// request is free: they wait for a tree, not for room. None for a pod that requests no tree, while a tree is free, or
     /// while the trees are unread.
-    pub trees: Option<String>,
+    pub trees: Option<Shown>,
 }
 
 impl Pending {
@@ -419,7 +428,7 @@ impl Pending {
             String::new()
         };
         if let Some(t) = &self.trees {
-            return format!("{}{n} ({t})", self.kind);
+            return format!("{}{n} ({})", self.kind, t.full());
         }
         let each = if self.n > 1 { " each" } else { "" };
         format!(
@@ -485,7 +494,7 @@ pub fn read(infra: &Infra) -> Vec<JobPod> {
         by.insert(
             name,
             JobPod {
-                name: name.into(),
+                pod: name.into(),
                 kind: kind_of(s.label("created_by_kind"), s.label("created_by_name"), name),
                 node: if node.is_empty() {
                     String::new()
@@ -567,6 +576,44 @@ pub fn booked(infra: &Infra, pods: &[JobPod]) -> BTreeMap<String, Booked> {
     by
 }
 
+/// Every k3s node's booking, CI node or not: its allocatable (`ALL_ALLOC_QUERY`) and the requests
+/// of every pod placed on it (`all_requests_query`), the same units as the CI pool's (`Units`), keyed
+/// by the cluster's node name, never aliased: that is the inventory name fleet-dispatch looks a
+/// worker up by (`hub booked`). `other` stays 0: every namespace is in `cpu`. A node with
+/// requests but no allocatable read keeps them, with `cpu_alloc` and `mem_alloc` 0.
+pub fn nodes_booked(alloc: &[Series], requests: &[Series]) -> BTreeMap<String, Booked> {
+    let mut by: BTreeMap<String, Booked> = BTreeMap::new();
+    for (series, is_alloc) in [(alloc, true), (requests, false)] {
+        for s in series.iter().filter(|s| !s.label("node").is_empty()) {
+            let e = by.entry(s.label("node").to_string()).or_default();
+            let v = s.value.unwrap_or(0.0);
+            match (s.label("resource"), is_alloc) {
+                ("cpu", true) => e.cpu_alloc = v,
+                ("memory", true) => e.mem_alloc = v,
+                ("cpu", false) => e.cpu += v,
+                ("memory", false) => e.mem += v,
+                _ => {}
+            }
+        }
+    }
+    by
+}
+
+/// `nodes_booked` from Prometheus, its two queries alone. An answer with no node's allocatable is
+/// an error, never a cluster with nothing booked: kube-state-metrics always reports its nodes, so
+/// none means it is not scraped.
+pub fn read_nodes() -> Result<BTreeMap<String, Booked>, String> {
+    let base = crate::prom::base()?;
+    let alloc = crate::prom::instant(&base, ALL_ALLOC_QUERY)?;
+    if alloc.is_empty() {
+        return Err(format!(
+            "{base} has no kube_node_status_allocatable series (kube-state-metrics not scraped)"
+        ));
+    }
+    let requests = crate::prom::instant(&base, &all_requests_query())?;
+    Ok(nodes_booked(&alloc, &requests))
+}
+
 /// Each node's states by machine, worst first: `NotReady`, `quarantined`, `off for CI`, `cordoned` (dropped
 /// beside `quarantined`, which cordons the node as part of it). A healthy node is absent.
 pub fn node_states(infra: &Infra) -> BTreeMap<String, String> {
@@ -613,7 +660,7 @@ pub fn pending(pods: &[JobPod], taken: impl Fn(&'static str) -> Option<String>) 
             n,
             cpu: cpu as f64 / 1000.0,
             mem: mem as f64,
-            trees: tree.and_then(&taken),
+            trees: tree.and_then(&taken).map(|t| Shown::note(&t)),
         })
         .collect();
     out.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.kind.cmp(&b.kind)));
@@ -636,7 +683,7 @@ pub fn running_by_node(
             .or_default()
             .entry(format!(
                 "[{}]",
-                kinds.get(p.name.as_str()).copied().unwrap_or("starting")
+                kinds.get(p.pod.as_str()).copied().unwrap_or("starting")
             ))
             .or_default() += 1;
     }
@@ -755,6 +802,53 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn every_node_books_every_pods_requests_against_its_allocatable_ci_or_not() {
+        // hp-victus hosts apps, no CI taint: its pods' requests in two namespaces sum; a node
+        // with requests and no allocatable read keeps them bare; a series with no node is a pod
+        // no node has taken, which books nowhere.
+        let alloc = [
+            alloc("hp-victus", "24", "64000000000"),
+            alloc("ms-a2", "32", "92000000000"),
+        ]
+        .concat();
+        let req = |node: &str, r: &str, v: &str| one(json!({"node": node, "resource": r}), v);
+        let requests = vec![
+            req("hp-victus", "cpu", "2.5"),
+            req("hp-victus", "memory", "16000000000"),
+            req("ghost", "cpu", "0.5"),
+            req("", "cpu", "8"),
+        ];
+        let b = nodes_booked(&alloc, &requests);
+        assert_eq!(
+            b["hp-victus"],
+            Booked {
+                cpu: 2.5,
+                cpu_alloc: 24.0,
+                mem: 16e9,
+                mem_alloc: 64e9,
+                other: 0.0
+            }
+        );
+        assert_eq!(
+            b["ms-a2"],
+            Booked {
+                cpu: 0.0,
+                cpu_alloc: 32.0,
+                mem: 0.0,
+                mem_alloc: 92e9,
+                other: 0.0
+            }
+        );
+        assert_eq!((b["ghost"].cpu, b["ghost"].cpu_alloc), (0.5, 0.0));
+        assert_eq!(b.len(), 3, "the unscheduled pod books no node: {b:?}");
+        // The CI form is the all-nodes form limited to CI-tainted nodes, so the two count a pod alike.
+        assert!(alloc_query().starts_with(ALL_ALLOC_QUERY));
+        assert!(all_requests_query().contains(r#"{node!="",resource=~"cpu|memory"}"#));
+        assert!(!all_requests_query().contains("taint"));
+        assert!(other_query().contains(&format!(r#"namespace!="{NAMESPACE}",resource"#)));
+    }
+
+    #[test]
     fn a_pods_kind_is_its_scale_set_or_scaledjob() {
         assert_eq!(
             kind_of(
@@ -804,7 +898,7 @@ pub(crate) mod tests {
         let name = pods
             .iter()
             .find(|p| p.running && p.kind == "arc-org-light")
-            .map(|p| p.name.clone())
+            .map(|p| p.pod.clone())
             .unwrap();
         let kinds = [(name.as_str(), "light")].into();
         let by_kind = running_by_node(&pods, &kinds);
@@ -880,17 +974,17 @@ pub(crate) mod tests {
             .unwrap()
             .extend([r1, r2, r3].concat());
         let pods = read(&i);
-        let r = pods.iter().find(|p| p.name == runner).unwrap();
+        let r = pods.iter().find(|p| p.pod == runner).unwrap();
         assert_eq!(
             (r.kind.as_str(), r.cpu, r.mem),
             ("arc-repo-dotfiles-pods", 0.51, 1064000000.0)
         );
         assert!(
-            !pods.iter().any(|p| p.name == format!("{runner}-workflow")),
+            !pods.iter().any(|p| p.pod == format!("{runner}-workflow")),
             "folded into its runner"
         );
         assert!(
-            pods.iter().any(|p| p.name == "lone-workflow"),
+            pods.iter().any(|p| p.pod == "lone-workflow"),
             "no runner pod to fold into: kept"
         );
     }
@@ -962,11 +1056,10 @@ pub(crate) mod tests {
         assert_eq!(b["ms-a2"].cell(), "14.7/32 27G/92G");
         assert_eq!(b["ms-a2"].other, 3.0);
         assert_eq!(b["ms-a2"].taken_cell(), "14.7 46%");
-        assert_eq!(b["ms-a2"].free_cell(), "17.3 cpu");
         assert_eq!(b["tuf-b550"].mem_cell(), "22G/63G");
         let u = units(&b, &pods, Some(16.0)).unwrap();
         assert_eq!((u.total, format!("{:.2}", u.taken)), (64.0, "23.10".into()));
-        assert_eq!(u.head, "CI POOL  64 units (1 unit = 1 CI core)");
+        assert_eq!(u.head, "CI POOL 64 units (1 unit = 1 CI core)");
         assert_eq!(u.brief, "taken 23.1/64 units (36%)");
         assert_eq!(
             u.line,
@@ -993,7 +1086,8 @@ pub(crate) mod tests {
         assert!((sum - u.total).abs() < 0.05, "{sum}");
         // No real reading on every node is no data, never 0.
         let blind = units(&b, &pods, None).unwrap();
-        assert!(blind.line.ends_with("real use no data"), "{}", blind.line);
+        let line = blind.line.full();
+        assert!(line.ends_with("real use no data"), "{line}");
         // No CI node read is no pool.
         assert!(units(&BTreeMap::new(), &pods, None).is_none());
     }
@@ -1011,24 +1105,13 @@ pub(crate) mod tests {
         )]);
         let u = units(&b, &[], None).unwrap();
         assert!(
-            u.line.starts_with("taken 46.1 of 108 (43%), free 61.9,"),
+            u.line
+                .full()
+                .starts_with("taken 46.1 of 108 (43%), free 61.9,"),
             "{}",
             u.line
         );
         assert_eq!(u.rows.last().unwrap()[3], "61.9");
-    }
-
-    #[test]
-    fn free_names_memory_once_memory_is_the_fuller_share() {
-        let b = Booked {
-            cpu: 4.0,
-            cpu_alloc: 20.0,
-            mem: 45e9,
-            mem_alloc: 50e9,
-            ..Default::default()
-        };
-        assert_eq!(b.free_cell(), "4.7G mem");
-        assert_eq!(Booked::default().free_cell(), "-");
     }
 
     #[test]

@@ -63,7 +63,7 @@ fn a_job_add_carries_its_run_and_needs_no_task() {
         priority: "normal".into(),
         tags: "night".into(),
         run: run.into(),
-        task: task.into(),
+        item_text: task.into(),
         ..Add::default()
     };
     let args = add_argv(&job("game-build  cut 0.5.6 abc1234", "")).unwrap();
@@ -90,7 +90,7 @@ fn a_job_add_carries_its_run_and_needs_no_task() {
 #[test]
 fn add_holds_after_items() {
     let mut a = add_of("dotfiles", "", "", "", "x");
-    a.after = "ar-7149, 20261130-fix-x".into();
+    a.deps = "ar-7149, 20261130-fix-x".into();
     let args = add_argv(&a).unwrap();
     assert_eq!(
         args[args.len() - 6..],
@@ -103,7 +103,7 @@ fn add_holds_after_items() {
             "x"
         ]
     );
-    a.after = "ar-1 --force".into();
+    a.deps = "ar-1 --force".into();
     assert!(add_argv(&a).is_err(), "an option in after");
 }
 
@@ -170,7 +170,7 @@ fn list_types_each_item_and_skips_a_line_that_is_not_one() {
     let items = list(&fake, "all").unwrap();
     assert_eq!(
         fake.calls.borrow()[0],
-        "agent-queue list --json --state all"
+        "agent-queue list --json --cached --state all"
     );
     let slugs: Vec<&str> = items.iter().map(|i| i.slug.as_str()).collect();
     assert_eq!(slugs, ["w", "q", "d"], "no state is not an item");
@@ -192,15 +192,15 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
     let i = Item {
         slug: "ops-center-p6".into(),
         project: "dotfiles".into(),
-        row: Some("agent-runtime:ar-1726".into()),
+        row_id: Some("agent-runtime:ar-1726".into()),
         session: Some("lab:dotfiles-agent-21".into()),
-        pr: Some("Kblack0610/.dotfiles#1930 https://github.com/o/r/pull/7 812".into()),
+        pr: Some("Kblack0610-lab/.dotfiles#1930 https://github.com/o/r/pull/7 812".into()),
         ..Item::default()
     };
     let got: Vec<(&str, String, String)> = i
         .links()
         .into_iter()
-        .map(|l| (l.what, l.text, l.link.href()))
+        .map(|l| (l.what, l.text.full().to_string(), l.link.href()))
         .collect();
     let want = |w, t: &str, h: &str| (w, t.to_string(), h.to_string());
     assert_eq!(
@@ -216,18 +216,28 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
             want(
                 "pr",
                 ".dotfiles#1930",
-                "https://github.com/Kblack0610/.dotfiles/pull/1930"
+                "https://github.com/Kblack0610-lab/.dotfiles/pull/1930"
             ),
             want(
                 "ci",
-                "CI runs of kblack0610/.dotfiles#1930",
-                "#infra/runs?bq=pr:=kblack0610%2F.dotfiles%231930"
+                "CI runs of kblack0610-lab/.dotfiles#1930",
+                "#infra/runs?bq=pr:=kblack0610-lab%2F.dotfiles%231930"
             ),
             want("pr", "#7", "https://github.com/o/r/pull/7"),
             want("ci", "CI runs of o/r#7", "#infra/runs?bq=pr:=o%2Fr%237"),
         ],
         "a bare 812 names no repo: no page, no runs"
     );
+    assert!(Item::default().links().is_empty());
+}
+
+#[test]
+fn a_queue_rows_project_cell_links_and_its_pr_cell_is_drawn_from_the_item() {
+    let i = Item {
+        project: "dotfiles".into(),
+        pr: Some("Kblack0610/.dotfiles#1930".into()),
+        ..Item::default()
+    };
     let row = QueueRow {
         item: &i,
         timing: Timing::default(),
@@ -235,6 +245,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         session: Seen::NotRead,
         stuck: None,
         today: false,
+        pr: None,
     };
     use crate::table::Row;
     assert_eq!(
@@ -246,7 +257,49 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         None,
         "queue.js draws the PR cell from the item"
     );
-    assert!(Item::default().links().is_empty());
+}
+
+#[test]
+fn a_review_rows_ci_cell_is_its_settled_pr_else_its_sessions_ci_else_the_stores() {
+    use crate::table::{Row, Val};
+    let i = Item {
+        state: State::Review,
+        ..Item::default()
+    };
+    let pr = |state: &str, draft: bool| pr_live::Live {
+        state: state.into(),
+        draft,
+        ci: Some("PASS".into()),
+        ..pr_live::Live::default()
+    };
+    let h = Health {
+        ci: Some("FAIL".into()),
+        ..Health::default()
+    };
+    let cell = |pr: Option<&pr_live::Live>, session: Seen| {
+        let row = QueueRow {
+            item: &i,
+            timing: Timing::default(),
+            start: None,
+            session,
+            stuck: None,
+            today: false,
+            pr,
+        };
+        match row.val("ci") {
+            Val::Text(t) => t,
+            v => panic!("ci cell: {v:?}"),
+        }
+    };
+    let (open, merged, draft) = (pr("OPEN", false), pr("MERGED", false), pr("OPEN", true));
+    assert_eq!(
+        cell(Some(&open), Seen::Own(&h)),
+        "fail",
+        "the session's word is fresher"
+    );
+    assert_eq!(cell(Some(&open), Seen::NotRead), "pass");
+    assert_eq!(cell(Some(&merged), Seen::Own(&h)), "merged");
+    assert_eq!(cell(Some(&draft), Seen::Own(&h)), "draft");
 }
 
 #[test]
@@ -284,8 +337,8 @@ fn the_harness_is_the_items_agent_else_claude_with_its_model_alias() {
 #[test]
 fn a_title_is_the_header_or_the_tasks_first_sentence_with_paths_as_names() {
     let item = |title: &str, task: &str| Item {
-        header: title.into(),
-        task: task.into(),
+        header_text: title.into(),
+        item_text: task.into(),
         ..Item::default()
     };
     assert_eq!(item("Fix the page", "long task").title(), "Fix the page");
@@ -326,14 +379,17 @@ fn a_parsed_plan_items_title_is_capped_and_an_untitled_one_uses_its_task() {
             "plan": plan.to_str().unwrap(), "task": "Sixth thing. Read the plan."});
     let bare = parse(&bare.to_string()).remove(0);
     assert_eq!(
-        (bare.title(), bare.plan_label.as_deref()),
+        (bare.title(), bare.plan_label.as_ref().map(Shown::full)),
         ("Sixth thing".into(), Some("Systems you can see P6")),
         "an item with no title header is titled by its task, its plan and phase beside it"
     );
     let long = serde_json::json!({"slug": "p5", "state": "queued", "phases": "5",
             "plan": plan.to_str().unwrap(), "title": "word ".repeat(40)});
     let long = parse(&long.to_string()).remove(0);
-    assert_eq!(long.plan_label.as_deref(), Some("Systems you can see P5"));
+    assert_eq!(
+        long.plan_label.as_ref().map(Shown::full),
+        Some("Systems you can see P5")
+    );
     let long = long.title();
     assert!(
         long.starts_with("word") && long.chars().count() <= TITLE_MAX + 3,
@@ -351,7 +407,7 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
     assert_eq!(list_since(&fake, "all", "2026-10-30").unwrap().len(), 3);
     assert_eq!(
         fake.calls.borrow()[0],
-        "agent-queue list --json --state all --since 2026-10-30"
+        "agent-queue list --json --cached --state all --since 2026-10-30"
     );
     assert!(list_since(&fake, "all", "--state").is_err());
     // Points are joined only in a process that draws them (join_points, ar-7707).
@@ -361,6 +417,7 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
             "agent-queue",
             "list",
             "--json",
+            "--cached",
             "--points",
             "--state",
             "all"
@@ -368,7 +425,14 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
     );
     assert_eq!(
         list_argv(false, &["--state", "all"]),
-        ["agent-queue", "list", "--json", "--state", "all"]
+        [
+            "agent-queue",
+            "list",
+            "--json",
+            "--cached",
+            "--state",
+            "all"
+        ]
     );
     assert_eq!(days_ago(0).len(), 10);
 }
@@ -502,8 +566,9 @@ fn as_of_names_the_day_once_it_is_not_today() {
     assert_eq!(as_of(at(8, 23), at(9, 9)), "Nov 8 23:07");
 }
 
-#[test]
-fn candidates_count_each_blocked_reason_over_every_row() {
+/// The backlog snapshot the blocked-reason tests read: a full page of clear rows, then one
+/// row per kind of block.
+fn blocked_candidates() -> String {
     let row = |key: &str, prio: u8, blocked: &str, active: bool, project: &str| {
         let b: Vec<&str> = blocked.split('|').filter(|s| !s.is_empty()).collect();
         serde_json::json!({"key": key, "project": project, "prio": prio, "blocked": b,
@@ -536,7 +601,12 @@ fn candidates_count_each_blocked_reason_over_every_row() {
         "trader",
     ));
     lines.push(row("taken", 0, "", false, "game"));
-    let c = parse_candidates(&lines.join("\n"));
+    lines.join("\n")
+}
+
+#[test]
+fn candidates_count_each_blocked_reason_over_every_row() {
+    let c = parse_candidates(&blocked_candidates());
     assert_eq!(
         (c.rows.len(), c.shown().len(), c.more()),
         (CANDIDATES_SHOWN + 5, CANDIDATES_SHOWN, 5),
@@ -548,19 +618,6 @@ fn candidates_count_each_blocked_reason_over_every_row() {
         "a judge's reason is one chip"
     );
     assert_eq!(c.reasons().len(), 4);
-    let mut facet: Vec<(String, usize)> = crate::table::View::default()
-        .facets(&c.rows)
-        .into_iter()
-        .filter(|f| f.key == "blocked")
-        .flat_map(|f| f.values)
-        .map(|v| (v.value, v.n))
-        .collect();
-    facet.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    assert_eq!(
-        c.reasons(),
-        facet,
-        "the TUI's chips count what the blocked facet counts"
-    );
     assert_eq!(
         c.urgent_blocked, 1,
         "an urgent row a worker takes is not counted"
@@ -577,57 +634,12 @@ fn candidates_count_each_blocked_reason_over_every_row() {
     assert_eq!(c.rows[0].why_line(), "alpha");
 }
 
+/// agent-web keeps the parse across a restart, so its ranks and its file time read back.
 #[test]
-fn the_candidates_table_searches_every_row_and_facets_each_reason() {
-    use crate::table::View;
-    let mut lines: Vec<String> = (0..3 * CANDIDATES_SHOWN)
-        .map(|i| format!(r#"{{"key":"k-{i}","project":"game","text":"- [ ] row {i}"}}"#))
-        .collect();
-    lines.push(
-            r#"{"key":"deep","project":"trader","text":"- [ ] the far one","why":"alpha","blocked":["judge: skip, a dupe","size/l: too big"]}"#
-                .into(),
-        );
-    let c = parse_candidates(&lines.join("\n"));
-    let keys = |q: &str, s: &str| -> Vec<String> {
-        View::new::<Candidate>(q, s, "", "")
-            .apply(&c.rows)
-            .iter()
-            .map(|r| r.key.clone())
-            .collect()
-    };
-    assert_eq!(
-        keys("far", ""),
-        ["deep"],
-        "a word finds a row past the first page"
-    );
-    assert_eq!(
-        keys("dupe", ""),
-        ["deep"],
-        "the search reads each reason in full"
-    );
-    assert_eq!(keys("project:trader", ""), ["deep"]);
-    assert_eq!(keys("", "blocked"), ["deep"]);
-    assert_eq!(keys("", "clear").len(), 3 * CANDIDATES_SHOWN);
-    assert_eq!(
-        keys(r#"blocked:"size/l: too big""#, ""),
-        ["deep"],
-        "a row is under each of its reasons"
-    );
-    assert_eq!(keys(r#"blocked:"judge: skip""#, ""), ["deep"]);
-    assert!(keys("-project:game", "clear").is_empty(), "the control");
-    let (_, s) = View::new::<Candidate>("", "", "", "").summary(&c.rows);
-    let reasons = s.facets.iter().find(|f| f.key == "blocked").unwrap();
-    let values: Vec<(&str, usize)> = reasons
-        .values
-        .iter()
-        .map(|v| (v.value.as_str(), v.n))
-        .collect();
-    assert_eq!(values, [("judge: skip", 1), ("size/l: too big", 1)]);
-    assert_eq!(
-        s.states.iter().map(|c| (c.name, c.n)).collect::<Vec<_>>(),
-        [("agent", 91), ("clear", 90), ("blocked", 1), ("all", 91)]
-    );
-    assert_eq!(s.links[90]["project"], "#projects/trader");
+fn the_candidates_parse_reads_back_with_its_ranks_and_file_time() {
+    let mut c = parse_candidates(&blocked_candidates());
+    c.written = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000));
+    crate::assert_reads_back(&c);
 }
 
 #[test]
@@ -665,12 +677,6 @@ fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
         c.backlog(),
         "the fold never counts h-1 or h-2"
     );
-    let (_, s) = crate::table::View::new::<Candidate>("", "", "", "").summary(&c.rows);
-    let n = |name: &str| s.states.iter().find(|x| x.name == name).map(|x| x.n);
-    assert_eq!(
-        (n("agent"), n("all")),
-        (Some(c.backlog()), Some(c.rows.len()))
-    );
 }
 
 #[test]
@@ -706,7 +712,10 @@ fn an_items_repo_is_its_first_refs_forge_name() {
         pr: Some(p.into()),
         ..Default::default()
     };
-    assert_eq!(pr("Kblack0610/.dotfiles#1225").repo(), Some(".dotfiles"));
+    assert_eq!(
+        pr("Kblack0610-lab/.dotfiles#1225").repo(),
+        Some(".dotfiles")
+    );
     assert_eq!(pr("o/home-config#3 o/game#4").repo(), Some("home-config"));
     assert_eq!(
         pr("7 https://forge.example/o/game/pulls/12").repo(),
@@ -720,13 +729,13 @@ fn an_items_repo_is_its_first_refs_forge_name() {
 fn a_done_item_shows_its_pr_its_cost_and_whether_anything_proves_it() {
     let item = |j: &str| parse(j).remove(0);
     let landed = item(
-        r#"{"slug":"a","state":"done","status":"ok","outcome":"landed","pr":"Kblack0610/.dotfiles#1225","merged":"abc","cost_usd":"6.1","task":"t"}"#,
+        r#"{"slug":"a","state":"done","status":"ok","outcome":"landed","pr":"Kblack0610-lab/.dotfiles#1225","merged":"abc","cost_usd":"6.1","task":"t"}"#,
     );
     assert_eq!(
         landed.pr_link(),
         Some((
             ".dotfiles#1225".into(),
-            Some("https://github.com/Kblack0610/.dotfiles/pull/1225".into())
+            Some("https://github.com/Kblack0610-lab/.dotfiles/pull/1225".into())
         ))
     );
     assert!(landed.merged() && landed.landed() && !landed.unproven());
@@ -802,10 +811,10 @@ fn the_board_row_is_the_items_row_else_the_row_it_was_promoted_from() {
         ..Default::default()
     };
     assert_eq!(i.board_row(), Some(("trader", "tr-9")));
-    i.row = Some("agent-runtime:ar-1".into());
+    i.row_id = Some("agent-runtime:ar-1".into());
     assert_eq!(i.board_row(), Some(("agent-runtime", "ar-1")));
     // An empty row falls back; a promotion from anything but a board row is no row.
-    i.row = Some(String::new());
+    i.row_id = Some(String::new());
     i.from = Some("ask:abc".into());
     assert_eq!(i.board_row(), None);
     i.from = Some("board:tr-9".into());
@@ -907,4 +916,12 @@ fn bump_steps_along_the_scale_and_stops_at_its_ends() {
     assert_eq!(i.bumped(true), None);
     i.priority = "asap".into();
     assert_eq!(i.bumped(true), None);
+}
+
+#[test]
+fn a_candidates_why_keeps_its_hash_words() {
+    let line = r#"{"key":"k","why":"due today, #high, beta","blocked":["needs #urgent cover"]}"#;
+    let c = parse_candidates(line);
+    assert_eq!(c.rows[0].why.full(), "due today, #high, beta");
+    assert_eq!(c.rows[0].blocked[0].full(), "needs #urgent cover");
 }

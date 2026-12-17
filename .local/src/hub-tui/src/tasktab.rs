@@ -7,7 +7,7 @@
 //! whole; All names each profile's open Focus count, whose rows are the Daily tab's
 //! (focustab.rs).
 //!
-//! j/k pick a row, `/` searches (`lane:agent`, `-tag:ai`), `f` steps the chip, `S` flips the sort,
+//! j/k pick a row, `/` searches (`owner:agent`, `-tag:ai`), `f` steps the chip, `S` flips the sort,
 //! Esc clears the view. A row's own keys come first: a, s, d/D, x/X, m, e, t/T, + and - add,
 //! start, finish, drop (with why, or the id it duplicates), move (to a project or a version),
 //! edit, tag and untag, and step a row a release sooner or later through `notes ptask --exact`,
@@ -15,13 +15,14 @@
 //! the sheet at the row. This file writes nothing: it hands the app a `tasks::Write`, and a row
 //! edited since the read fails in `notes` and the page re-reads.
 
+use hub_core::table::View;
 use hub_core::tasks::{self, Feed, Row, Verb, Write};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, wrap, Cell, Table};
-use crate::fmt::{heading, Palette};
+use crate::fmt::{heading, run_said, Palette};
 
 /// What a key on the rows asks the app to do.
 #[derive(Debug, PartialEq)]
@@ -61,7 +62,7 @@ pub struct Prompt {
 /// The table's columns, in `tasks::Row`'s COLUMNS order so the sort mark lands on its header.
 /// The row's whole text is the preview's, under the rows.
 const HEADER: [&str; 16] = [
-    "SECTION", "TYPE", "AREA", "TITLE", "EPIC", "PRIORITY", "STATE", "WHEN", "PROJECT", "LANE",
+    "SECTION", "TYPE", "AREA", "TITLE", "EPIC", "PRIORITY", "STATE", "WHEN", "PROJECT", "OWNER",
     "ID", "VERSION", "SIZE", "PTS", "TIER", "SINCE",
 ];
 
@@ -125,8 +126,9 @@ impl TaskView {
     /// A new read keeps the selection on the same line when it is still open.
     pub fn reselect(&mut self, was: Option<Row>, f: &Feed) {
         let rows = shown(f, self);
-        self.table
-            .reselect(&rows, was, |r, w| r.sheet == w.sheet && r.raw == w.raw);
+        self.table.reselect(&rows, was, |r, w| {
+            r.sheet == w.sheet && r.raw_line == w.raw_line
+        });
     }
 
     /// The selected row when it can be written, else why not (said on the status line).
@@ -158,13 +160,13 @@ impl TaskView {
 
     fn submit(&mut self, p: Prompt) -> Ask {
         let r = p.row;
-        let at = group(&r);
+        let (at, raw) = (group(&r), &r.raw_line);
         let (label, verb) = match p.kind {
             Kind::Add => (
                 format!("add to {at} ({})", r.lane),
                 Verb::Add {
                     text: p.text,
-                    priority: hub_core::priority::row_default().into(),
+                    priority: agent_core::priority::row_default().into(),
                     to: None,
                 },
             ),
@@ -181,10 +183,10 @@ impl TaskView {
                     };
                     *slot = Some(word.to_string());
                 }
-                (format!("move in {at}"), Verb::moved(&r.raw, project, to))
+                (format!("move in {at}"), Verb::moved(raw, project, to))
             }
-            Kind::Edit => (format!("edit in {at}"), Verb::new_text(&r.raw, &p.text)),
-            Kind::Priority => match tasks::set_priority(&r.raw, &p.text) {
+            Kind::Edit => (format!("edit in {at}"), Verb::new_text(raw, &p.text)),
+            Kind::Priority => match tasks::set_priority(raw, &p.text) {
                 Some(verb) => (format!("priority in {at}"), verb),
                 None => {
                     self.said = Some(Err(tasks::NOT_A_PRIORITY.into()));
@@ -201,7 +203,7 @@ impl TaskView {
                 (
                     format!("tag in {at}"),
                     Verb::Tag {
-                        raw: r.raw.clone(),
+                        raw: raw.clone(),
                         add,
                         remove,
                     },
@@ -216,7 +218,7 @@ impl TaskView {
                 (
                     format!("done in {at}"),
                     Verb::Done {
-                        raw: r.raw.clone(),
+                        raw: raw.clone(),
                         proof,
                         unverified,
                     },
@@ -231,7 +233,7 @@ impl TaskView {
                 (
                     format!("drop in {at}"),
                     Verb::Drop {
-                        raw: r.raw.clone(),
+                        raw: raw.clone(),
                         why,
                         dup,
                     },
@@ -300,7 +302,8 @@ impl TaskView {
             KeyCode::Char('s') => {
                 if let Some(r) = self.target(f) {
                     let label = format!("start in {}", group(&r));
-                    return self.ask(label, on(&r, Verb::Start { raw: r.raw.clone() }));
+                    let raw = r.raw_line.clone();
+                    return self.ask(label, on(&r, Verb::Start { raw }));
                 }
             }
             KeyCode::Char(c @ ('d' | 'D')) => {
@@ -332,28 +335,25 @@ impl TaskView {
             }
             KeyCode::Char('p') => {
                 if let Some(r) = self.target(f) {
-                    self.prompt = Some(Prompt {
-                        kind: Kind::Priority,
-                        text: String::new(),
-                        row: r,
-                    });
+                    self.prompt = prompt(Kind::Priority, r);
                 }
             }
             KeyCode::Char('e') => {
                 if let Some(r) = self.target(f) {
                     self.prompt = Some(Prompt {
                         kind: Kind::Edit,
-                        text: r.text.clone(),
+                        text: r.row_text.clone(),
                         row: r,
                     });
                 }
             }
             KeyCode::Char(c @ ('+' | '-')) => {
                 if let Some(r) = self.target(f) {
+                    let raw = r.raw_line.clone();
                     let (word, verb) = if c == '+' {
-                        ("sooner", Verb::Promote { raw: r.raw.clone() })
+                        ("sooner", Verb::Promote { raw })
                     } else {
-                        ("later", Verb::Demote { raw: r.raw.clone() })
+                        ("later", Verb::Demote { raw })
                     };
                     return self.ask(format!("a release {word} in {}", group(&r)), on(&r, verb));
                 }
@@ -389,20 +389,20 @@ pub fn sprint_lines(rows: &[tasks::SprintRow], p: Palette, w: usize) -> Vec<Line
         .iter()
         .map(|r| {
             let finish = if r.times.late {
-                format!("{} late", r.times.finish)
+                format!("{} late", r.times.finish.full())
             } else {
-                r.times.finish.clone()
+                r.times.finish.full().to_string()
             };
             vec![
                 r.project.clone().into(),
                 r.version.clone().into(),
                 r.times.started.clone().into(),
-                r.times.cut.clone().into(),
-                match r.times.left.as_str() {
+                r.times.cut_at.clone().into(),
+                match r.times.left.full() {
                     "queued" => cell("queued".to_string(), p.dim()),
                     left => warn_if(left, left == "over"),
                 },
-                r.done.clone().into(),
+                r.done.full().into(),
                 warn_if(&finish, r.times.late),
                 (if r.build == "none" {
                     "-"
@@ -434,14 +434,16 @@ fn prio_style(priority: &str, p: Palette) -> ratatui::style::Style {
     }
 }
 
-fn row(r: &Row, section: String, p: Palette) -> Vec<Cell> {
+/// On the tree chip in its own order, the title steps in by the row's depth.
+fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
+    let tree = view.chip_order::<Row>().is_some();
     let prio = prio_style(&r.priority, p);
     let state = if r.state == "doing" {
         cell("doing", p.good())
     } else {
         cell(r.state.clone(), Default::default())
     };
-    let mut title = r.title.text().to_string();
+    let mut title = "  ".repeat(if tree { r.depth } else { 0 }) + r.title.text();
     if r.requested {
         title += "  #requested";
     }
@@ -457,7 +459,7 @@ fn row(r: &Row, section: String, p: Palette) -> Vec<Cell> {
         state,
         or_dash((!when.is_empty()).then_some(when.as_str())),
         or_dash(r.project.as_deref()),
-        r.lane.clone().into(),
+        r.who().to_string().into(),
         or_dash(r.id.as_deref()),
         or_dash(r.version.as_deref()),
         or_dash(r.size.as_deref()),
@@ -528,9 +530,9 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
             .iter()
             .zip(tasks::section_labels(
                 &rows.iter().map(|r| **r).collect::<Vec<_>>(),
-                !v.table.view.sort.is_empty(),
+                v.table.view.sorted::<Row>(),
             ))
-            .map(|(r, s)| row(r, s, p))
+            .map(|(r, s)| row(r, s, &v.table.view, p))
             .collect(),
         // Indices are HEADER's: the area stays with the title, the type and points drop first.
         keep: vec![0, 2, 5, 6, 4, 7, 8, 10, 9, 1, 13, 11, 12, 15, 14],
@@ -569,7 +571,7 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
         .into_iter()
         .map(|l| clip_line(Line::styled(l, p.head()), w))
         .collect();
-    let words: Vec<&str> = r.text.split_whitespace().collect();
+    let words: Vec<&str> = r.row_text.split_whitespace().collect();
     out.extend(
         wrap(&words, " ", w)
             .into_iter()
@@ -640,14 +642,8 @@ fn status_line(v: &TaskView, p: Palette, w: usize) -> Line<'static> {
             Kind::Priority => "Priority (urgent, high, normal or low): ".into(),
         };
         Line::styled(format!("{what}{}_", pr.text), p.warn())
-    } else if let Some(r) = &v.running {
-        Line::styled(format!("Running {r}..."), p.dim())
     } else {
-        match &v.said {
-            Some(Ok(s)) => Line::styled(s.clone(), p.good()),
-            Some(Err(e)) => Line::styled(e.clone(), p.bad()),
-            None => Line::raw(""),
-        }
+        run_said(v.running.as_deref(), v.said.as_ref(), p)
     };
     clip_line(l, w)
 }
@@ -659,7 +655,7 @@ pub(crate) mod tests {
 
     pub fn fixture() -> Feed {
         let row = |profile: &str, project: Option<&str>, lane: &str, prio: &str, text: &str| Row {
-            section: Some(
+            section_id: Some(
                 match prio {
                     "urgent" => "now",
                     "high" => "next",
@@ -673,14 +669,14 @@ pub(crate) mod tests {
             version: Some("v0.1.0".into()),
             state: "open".into(),
             priority: prio.into(),
-            text: text.into(),
+            row_text: text.into(),
             title: hub_core::display::Shown::title(text),
             sheet: format!("/v/{profile}/{}/{lane}.md", project.unwrap_or_default()),
-            raw: format!("- [ ] {text}"),
+            raw_line: format!("- [ ] {text}"),
             ..Default::default()
         };
         Feed {
-            today: "2026-11-04".into(),
+            day: "2026-11-04".into(),
             projects: vec![
                 tasks::Project {
                     profile: "bnb".into(),
@@ -702,7 +698,7 @@ pub(crate) mod tests {
             ],
             done: vec![Row {
                 state: "done".into(),
-                section: Some("done".into()),
+                section_id: Some("done".into()),
                 closed: Some("2026-11-03".into()),
                 prs: vec!["63".into()],
                 ..row("bnb", Some("demo"), "agent", "high", "ship the title")
@@ -757,11 +753,11 @@ pub(crate) mod tests {
     fn the_rows_are_one_table_in_the_sheets_sections_under_the_focus_count() {
         let f = fixture();
         let mut v = TaskView::default();
-        // Board opens on `mine`, the human sheet's open tasks; the agent board and the epics are
-        // the next two chips.
+        // Board opens on `mine`, the open tasks the human owns; the agents' tasks, the epics and
+        // each project's tree are the next three chips.
         let s = text(&f, &v, 120);
         assert!(
-            s.contains("mine 2  agents 1  epics 0  all 4  in progress 0  held 0"),
+            s.contains("mine 2  agents 1  epics 0  tree 3  all 4  in progress 0  held 0"),
             "{s}"
         );
         v.table.view.state = "all".into();
@@ -780,7 +776,7 @@ pub(crate) mod tests {
         assert!(s.contains("11-03  pr 63"), "{s}");
         assert!(at("FOCUS  bnb 1 open, in the daily note") < at("PRIORITY"));
         assert!(
-            at("SECTION") < at("TITLE") && at("TITLE") < at("EPIC") && at("PROJECT") < at("LANE"),
+            at("SECTION") < at("TITLE") && at("TITLE") < at("EPIC") && at("PROJECT") < at("OWNER"),
             "{s}"
         );
         assert!(s.contains("demo"), "{s}");
@@ -788,7 +784,7 @@ pub(crate) mod tests {
         assert!(at("TITLE") > at("AREA") && at("AREA") > at("TYPE"), "{s}");
         assert!(text(&f, &v, 160).contains("v0.1.0"));
         // j/k follow the page's order, not the feed's.
-        let order: Vec<&str> = shown(&f, &v).iter().map(|r| r.text.as_str()).collect();
+        let order: Vec<&str> = shown(&f, &v).iter().map(|r| r.row_text.as_str()).collect();
         assert_eq!(
             order,
             [
@@ -834,9 +830,9 @@ pub(crate) mod tests {
         v.table.view.state = "all".into();
 
         v.key(key('/'), Some(&f), 10);
-        typed(&mut v, &f, "lane:agent");
+        typed(&mut v, &f, "owner:agent");
         enter(&mut v, &f);
-        assert_eq!(shown(&f, &v)[0].text, "sweep the logs");
+        assert_eq!(shown(&f, &v)[0].row_text, "sweep the logs");
         assert!(
             text(&f, &v, 120).contains("2 rows on all;"),
             "the open and the closed agent row"
@@ -865,13 +861,13 @@ pub(crate) mod tests {
         assert_eq!(v.table.view.sort, "priority");
         assert!(text(&f, &v, 120).contains("PRIORITY v"));
         v.key(key('S'), Some(&f), 10);
-        assert_eq!(shown(&f, &v)[0].text, "water the beds");
+        assert_eq!(shown(&f, &v)[0].row_text, "water the beds");
         assert!(matches!(v.key(key('s'), Some(&f), 10), Ask::Write(..)));
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
         assert_eq!(
             v.key(key('l'), Some(&f), 10),
             Ask::Pass,
-            "the lane filter is /lane:"
+            "the owner filter is /owner:"
         );
 
         v.table.view.q = "nothing like it".into();
@@ -975,7 +971,7 @@ pub(crate) mod tests {
     fn move_edit_and_the_version_keys_carry_the_rows_raw_line() {
         let f = fixture();
         let mut v = every_lane();
-        assert_eq!(v.selected(&f).unwrap().text, "fix the menu");
+        assert_eq!(v.selected(&f).unwrap().row_text, "fix the menu");
 
         v.key(key('m'), Some(&f), 10);
         typed(&mut v, &f, "garden v0.2.0");
@@ -1096,7 +1092,7 @@ pub(crate) mod tests {
         let mut fewer = fixture();
         fewer.rows.remove(1);
         v.reselect(was, &fewer);
-        assert_eq!(v.selected(&fewer).unwrap().text, "sweep the logs");
+        assert_eq!(v.selected(&fewer).unwrap().row_text, "sweep the logs");
         v.reselect(None, &Feed::default());
         assert_eq!(v.table.sel, 0);
     }
@@ -1104,8 +1100,8 @@ pub(crate) mod tests {
     #[test]
     fn one_project_wraps_its_rows_whole_and_t_tags_the_selected_one() {
         let mut f = fixture();
-        f.rows[1].text = "fix the menu so the back button maps".into();
-        f.rows[1].title = hub_core::display::Shown::title(&f.rows[1].text);
+        f.rows[1].row_text = "fix the menu so the back button maps".into();
+        f.rows[1].title = hub_core::display::Shown::title(&f.rows[1].row_text);
         f.rows[1].size = Some("m".into());
         let mut v = TaskView {
             project: Some(("bnb".into(), "demo".into())),
@@ -1188,7 +1184,7 @@ pub(crate) mod tests {
         r.since = Some("2026-10-27".into());
         r.marker = Some("carried:3 id:bnb-7".into());
         r.line = 36;
-        r.text = "fix the menu so the back button returns to the map".into();
+        r.row_text = "fix the menu so the back button returns to the map".into();
         let l: Vec<String> = preview(&f.rows[1], Palette { no_color: true }, 30)
             .iter()
             .map(plain)

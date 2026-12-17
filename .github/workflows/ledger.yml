@@ -10,7 +10,7 @@ on:
   workflow_call:
     inputs:
       runs-on:
-        description: "one runner label, or a JSON label list; the private repo passes [\"self-hosted\",\"light\"], its ARC scale set arc-repo-dotfiles-private, since GitHub bills hosted minutes there"
+        description: "one runner label, a JSON string, or a JSON label list; the private repo passes [\"self-hosted\",\"light\"], its ARC scale set arc-repo-dotfiles-private, since GitHub bills hosted minutes there"
         type: string
         required: true
 
@@ -20,7 +20,7 @@ permissions:
 jobs:
   ledger:
     name: ledger check
-    runs-on: ${{ fromJSON(startsWith(inputs.runs-on, '[') && inputs.runs-on || toJSON(inputs.runs-on)) }}
+    runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
     timeout-minutes: 5
     steps:
       # No token is left in either checkout: the second runs public main's fleet-bench.
@@ -30,12 +30,29 @@ jobs:
           persist-credentials: false
       # fleet-bench and the launch scan come from the public repo at main: the counts must
       # see what has landed there, and this repo calls the workflow from main.
+      # The public dotfiles repo: BlackNBrownStudios/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
       - uses: actions/checkout@v4
         with:
-          repository: Kblack0610/.dotfiles
+          repository: ${{ github.server_url == 'https://github.com' && 'BlackNBrownStudios/.dotfiles' || 'Kblack0610/.dotfiles' }}
           ref: main
           path: public
           persist-credentials: false
+          # Text only: the fonts and images are 78 of the tree's 120 MB, and with a push's jobs
+          # fetching them at once the job ran past its timeout (ar-8798). The launch scan reads text
+          # alone (git grep -I). The list is tests.yml's &text-only; tests/unit/text_only_checkout.bats
+          # keeps this copy equal to it.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !*.ttf
+            !*.jpeg
+            !*.jpg
+            !*.png
+            !*.woff2
+            !*.webp
+            !*.wav
+            !*.pb
       - name: Ledger check
         run: |
           export LEDGER_CONF_DIR="$PWD/private/.config/agentctl/agents"
