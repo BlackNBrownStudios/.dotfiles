@@ -7,7 +7,7 @@
 //! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs the
 //! bash entry's `glue` verb for them, as one program, until the forge client is ported (P43).
 
-use super::{asks, store};
+use super::{asks, gate, store};
 use crate::clock;
 use project_map::Registry;
 use std::collections::HashMap;
@@ -64,6 +64,8 @@ pub struct Eval<'a> {
     rbw_cached: bool,
     /// The project map at `w.map`, read on the first same_checkout; None inside when it is unreadable.
     reg: std::cell::OnceCell<Option<Registry>>,
+    /// The gates of the rows queued items take, read on the first item that takes one (taken_wait).
+    taken: Option<Box<gate::Taken<'a>>>,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -374,6 +376,7 @@ impl<'a> Eval<'a> {
             now: clock::now(),
             rbw_cached: false,
             reg: std::cell::OnceCell::new(),
+            taken: None,
         }
     }
 
@@ -787,17 +790,39 @@ impl<'a> Eval<'a> {
     ) -> Hold {
         let dep = if dep.is_empty() { file } else { dep };
         let mut h = self.after_hold(after, tags, file, dep);
-        if !h.why.is_empty() || tags.is_empty() {
+        if !h.why.is_empty() {
             return h;
         }
-        let at = self.tag_clock(tags);
-        for tag in tags.split_whitespace() {
-            if let Some((why, dead)) = self.tag_hold(tag, tags, file, dep, &at, desk_scan) {
-                (h.why, h.dead) = (why, dead);
-                return h;
+        if !tags.is_empty() {
+            let at = self.tag_clock(tags);
+            for tag in tags.split_whitespace() {
+                if let Some((why, dead)) = self.tag_hold(tag, tags, file, dep, &at, desk_scan) {
+                    (h.why, h.dead) = (why, dead);
+                    return h;
+                }
             }
         }
+        if let Some((why, dead)) = self.taken_wait(file) {
+            (h.why, h.dead) = (why, dead);
+        }
         h
+    }
+
+    /// The item at `file` waits on the gates of each board row it `takes:` (gate::Taken, ar-10219):
+    /// a plan phase item that takes a row would otherwise start it past a gate promote holds it on.
+    /// None for no file, or one that takes no row.
+    fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
+        if file.is_empty() {
+            return None;
+        }
+        let keys = gate::taken_keys(file);
+        if keys.is_empty() {
+            return None;
+        }
+        let w = self.w;
+        self.taken
+            .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
+            .wait(&keys)
     }
 
     /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
@@ -1097,6 +1122,32 @@ mod tests {
             "{}",
             dead.why
         );
+    }
+
+    // ar-10219: an item that takes a board row waits on that row's gates, as promote holds the row.
+    #[test]
+    fn an_item_that_takes_a_gated_row_holds_until_the_gate_clears() {
+        let s = Scratch::new("hold-takes");
+        let w = world(&s);
+        let f = item(&w, "queued", "p", "row: ar:ar-1\ntakes: ar:ar-1\n");
+        let g = item(&w, "queued", "q", "takes: ar:ar-3\n");
+        let n = item(&w, "queued", "n", "");
+        let mut e = Eval::new(&w);
+        e.taken = Some(Box::new(gate::Taken::with_rows(
+            &w,
+            &[("ar-1", &["of/ar-9", "after/ar-2"]), ("ar-3", &["size/s"])],
+            &[("ar-2", "open")],
+        )));
+        let h = e.hold("", "", &f, "", false);
+        assert_eq!(
+            h.why,
+            "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"
+        );
+        assert!(!h.dead);
+        assert_eq!(e.hold("", "", &g, "", false), Hold::default());
+        assert_eq!(e.hold("", "", &n, "", false), Hold::default());
+        // Its own after: and tags still answer first.
+        assert_eq!(e.hold("a", "", &f, "", false).why, "after a never");
     }
 
     // ar-10087: four validate items with after: cleared were picked every pass and refused by start.

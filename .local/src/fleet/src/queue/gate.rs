@@ -338,10 +338,13 @@ impl<'a> Engine<'a> {
         let ids: Vec<String> = tags
             .iter()
             .filter_map(|t| after_id(bare(t)))
+            .filter(|i| !self.rows.contains_key(*i))
             .map(String::from)
             .collect();
         if !ids.is_empty() {
-            (self.rows, self.unread) = board::rows_state(NOTES, &ids);
+            let (rows, unread) = board::rows_state(NOTES, &ids);
+            self.rows.extend(rows);
+            self.unread |= unread;
         }
     }
 
@@ -546,6 +549,128 @@ impl<'a> Engine<'a> {
     }
 }
 
+/// The row keys (the part after the last `:`) an item file's `takes:` names, its own `row:` included.
+pub fn taken_keys(f: &str) -> Vec<String> {
+    hold::head(f, "takes")
+        .split_whitespace()
+        .filter_map(|t| t.rsplit(':').next().filter(|k| !k.is_empty()))
+        .map(String::from)
+        .collect()
+}
+
+/// The gates of the board rows queued items take (ar-10219). Starting an item starts each row it takes,
+/// so it waits while one of those rows carries a gate that is not clear, as promote holds the row
+/// itself; a plan phase item that takes a row never went through promote. One `notes board --json
+/// --id` read serves every row the queued items take; a board that cannot be read keeps them waiting,
+/// as it keeps promote from starting a row.
+pub struct Taken<'a> {
+    g: Engine<'a>,
+    /// Each row read: its tags when open, none when it is closed or no board row has that id.
+    rows: HashMap<String, Vec<String>>,
+    /// The rows the queued items take, read with the first ask.
+    ahead: Vec<String>,
+    failed: bool,
+}
+
+impl<'a> Taken<'a> {
+    pub fn new(w: &'a World) -> Self {
+        let ahead = store::items_in(&w.dir.join("queued"))
+            .iter()
+            .flat_map(|f| taken_keys(&f.display().to_string()))
+            .collect();
+        Taken {
+            g: Engine::new(w),
+            rows: HashMap::new(),
+            ahead,
+            failed: false,
+        }
+    }
+
+    /// Reads each row of `keys` and `ahead` not read yet, once; a failed read is not retried.
+    fn read(&mut self, keys: &[String]) {
+        let ahead = std::mem::take(&mut self.ahead);
+        let miss: Vec<String> = keys
+            .iter()
+            .chain(&ahead)
+            .filter(|k| !self.rows.contains_key(*k))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if miss.is_empty() || self.failed {
+            return;
+        }
+        let Some(b) = board::read(NOTES, "", &miss) else {
+            self.failed = true;
+            return;
+        };
+        for k in &miss {
+            self.rows.insert(k.clone(), Vec::new());
+        }
+        let mut tags = Vec::new();
+        for r in b.rows.iter().filter(|r| r.open()) {
+            if let Some(v) = r.id.as_deref().and_then(|id| self.rows.get_mut(id)) {
+                v.clone_from(&r.tags);
+                tags.extend(r.tags.iter().cloned());
+            }
+        }
+        self.g.prepare(&tags);
+    }
+
+    /// Why an item taking the rows `keys` waits, and whether it never clears (a dead gate wins): none
+    /// when each row is closed, gone or carries no gate that holds. An `after/` gate naming another row
+    /// the item takes is the item's own work, so it does not hold it.
+    pub fn wait(&mut self, keys: &[String]) -> Option<(String, bool)> {
+        self.read(keys);
+        let mut pending = None;
+        for k in keys {
+            let Some(tags) = self.rows.get(k).cloned() else {
+                pending.get_or_insert_with(|| {
+                    format!("takes {k}, whose gates cannot be read (notes board --json failed)")
+                });
+                continue;
+            };
+            for t in &tags {
+                if after_id(bare(t)).is_some_and(|id| keys.iter().any(|x| x == id)) {
+                    continue;
+                }
+                let Some(l) = self.g.line(t) else { continue };
+                match l.state {
+                    State::Dead => {
+                        return Some((
+                            format!("takes {k}, whose gate #{} never clears: {}", l.tag, l.why),
+                            true,
+                        ))
+                    }
+                    State::Pending => {
+                        pending.get_or_insert_with(|| {
+                            format!("takes {k}, whose gate #{} waits: {}", l.tag, l.why)
+                        });
+                    }
+                    State::Clear | State::None => {}
+                }
+            }
+        }
+        pending.map(|why| (why, false))
+    }
+
+    /// A Taken that has read these rows (key, open row's tags) and whose `after/` rows are in these
+    /// states, so a test reads no board.
+    #[cfg(test)]
+    pub fn with_rows(w: &'a World, rows: &[(&str, &[&str])], states: &[(&str, &str)]) -> Self {
+        let mut t = Taken::new(w);
+        t.ahead.clear();
+        for (k, tags) in rows {
+            t.rows
+                .insert((*k).into(), tags.iter().map(|s| s.to_string()).collect());
+        }
+        for (k, v) in states {
+            t.g.rows.insert((*k).into(), (*v).into());
+        }
+        t
+    }
+}
+
 /// The gate verb's answer for `tags` (with `--all`, every gate tag of the open board's rows too) and
 /// its exit: 0 when every gate is clear, else 3.
 pub fn verb(w: &World, all: bool, tags: &[String]) -> Result<(Vec<Line>, i32), String> {
@@ -655,6 +780,54 @@ mod tests {
         let (state, why, stack) = line(&mut g, "after/ar-4");
         assert!(why.contains("open") && stack.is_empty() && state == "pending");
         assert_eq!(g.line("outbox/").unwrap().state.word(), "none");
+    }
+
+    // ar-10219: a plan phase item that took ar-10166 started past its open #after/ar-10159.
+    #[test]
+    fn a_taken_row_holds_its_item_on_each_gate_that_is_not_clear() {
+        use crate::queue::writers::fixture::world;
+        let s = crate::test_util::Scratch::new("gate-taken");
+        let w = world(&s);
+        let mut t = Taken::with_rows(
+            &w,
+            &[
+                ("ar-1", &["of/ar-9", "size/s", "after/ar-2"]),
+                ("ar-3", &["of/ar-9", "why/runtime-fault"]),
+                ("ar-4", &["after/ar-5"]),
+                ("ar-6", &["after/ar-1"]),
+                ("ar-7", &[]),
+            ],
+            &[("ar-2", "open"), ("ar-5", "dropped")],
+        );
+        let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            t.wait(&keys(&["ar-1"])),
+            Some((
+                "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)".into(),
+                false
+            ))
+        );
+        // No gate among its tags, a closed or missing row, and an after/ on a row the item also takes.
+        assert_eq!(t.wait(&keys(&["ar-3"])), None);
+        assert_eq!(t.wait(&keys(&["ar-7"])), None);
+        assert_eq!(t.wait(&keys(&["ar-6", "ar-1", "ar-2"])), None);
+        let (why, dead) = t.wait(&keys(&["ar-3", "ar-4"])).unwrap();
+        assert!(dead, "{why}");
+        assert!(
+            why.starts_with(
+                "takes ar-4, whose gate #after/ar-5 never clears: after ar-5: that row was dropped"
+            ),
+            "{why}"
+        );
+        // A row the board could not be read for waits.
+        t.failed = true;
+        assert_eq!(
+            t.wait(&keys(&["ar-8"])),
+            Some((
+                "takes ar-8, whose gates cannot be read (notes board --json failed)".into(),
+                false
+            ))
+        );
     }
 
     #[test]
