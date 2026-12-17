@@ -886,8 +886,26 @@ mod tests {
         assert_eq!(file_story(&n, &reg(), &free, &f).out, ["ar\thome\tar-5"]);
         assert!(!n.saw("--agent start ar-5") && !n.saw("--agent edit"));
 
-        // ar-9798: a held add (the next pass of a stream) whose words notes matched to the pass
-        // under way gates nothing and is no hold on that row.
+        let mut n = Fake::new(&[("propose", 0, "Fix the thing"), ("--agent add", 3, twin)]);
+        n.gate_ok = false;
+        let s = file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                gates: "hold/x",
+                ..filing()
+            },
+        );
+        assert!(s.out.is_empty());
+        assert_eq!(s.err, ["agent-queue: the open row ar-5 on ar did not take its gates, so nothing was filed: notes ptask tag ar:ar-5"]);
+    }
+
+    /// ar-9798: a held add (the next pass of a stream) whose words notes matched to the pass under way
+    /// gates nothing and is no hold on that row.
+    #[test]
+    fn a_held_add_whose_twin_is_started_files_and_gates_nothing() {
+        let twin = "row ar-5\nar-5: - [ ] same words";
         let n = Fake::new(&[
             ("propose", 0, "Fix the thing"),
             ("--agent add", 3, "row ar-5\nar-5: - [/] started"),
@@ -926,20 +944,6 @@ mod tests {
             "NEGATIVE CONTROL: a held add still gates an un-started twin"
         );
         assert_eq!(n.gated.borrow().as_slice(), ["ar:ar-5 home agent hold/x"]);
-
-        let mut n = Fake::new(&[("propose", 0, "Fix the thing"), ("--agent add", 3, twin)]);
-        n.gate_ok = false;
-        let s = file_story(
-            &n,
-            &reg(),
-            &free,
-            &Filing {
-                gates: "hold/x",
-                ..filing()
-            },
-        );
-        assert!(s.out.is_empty());
-        assert_eq!(s.err, ["agent-queue: the open row ar-5 on ar did not take its gates, so nothing was filed: notes ptask tag ar:ar-5"]);
     }
 
     #[test]
