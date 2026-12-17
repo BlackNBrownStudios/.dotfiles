@@ -774,19 +774,19 @@ def row_state:
       end)
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]};
   # on_line($s; $why; $then): a row the one line of its project on the decision sheet decides (move project): a project
-  # dispatch lists none or only part of (unlisted_projects, state human), one on DISPATCH_OFF_PROJECTS (project off) or
-  # a row of a core project that is not core work (core-only). The line asks the human to start the project or send its
-  # rows to its Inbox, recommending start for a row with a brief and inbox otherwise (rec), so recs settles it. Gated on
-  # that line, or any other gate, it reads that gate; a leave (#ask/<sheet>/left) or a start (#ask/<sheet>, cleared, on
-  # a sheet the human answered: $sh) is the answer of the human and live, and $then says what follows a start. Any other
-  # cleared #ask/<id> is no start: the row goes on the line of its project.
+  # dispatch lists none or only part of (unlisted_projects, state human), one on DISPATCH_OFF_PROJECTS (project off) or a
+  # row of a core project that is not core work (core-only). The line asks the human to start the project or send its
+  # rows to its Inbox, recommending leave for a row with a brief and inbox otherwise (rec; never start, which only the
+  # human can carry out), so recs settles it. Gated on that line, or any other gate, it reads that gate; a leave
+  # (#ask/<sheet>/left) or a start (#ask/<sheet>, cleared, on a sheet the human answered: $sh) is the answer of the human
+  # and live, and $then says what follows a start. Any other cleared #ask/<id> is no start: the row goes on the line.
   def on_line($s; $why; $then):
     [(.tags_cased // .tags // [])[] | select(test("^ask/[^/]+(/left)?$"))] as $said
     | if any($said[]; endswith("/left")) then st($s; "the human, by one ask"; true; "\($why); the human left its rows on the agent board")
       elif ($open | length) > 0 then gated_state
       elif any($said[]; $sh[.[4:]]) then st($s; "the human, by one ask"; true; "\($why); the human answered start, so \($then)")
       else st($s; "its project line on the decision sheet, by route"; false; $why)
-        + {move: "project", rec: (if .unbriefed == true then "inbox" else "start" end)} end;
+        + {move: "project", rec: (if .unbriefed == true then "inbox" else "leave" end)} end;
   # to_sheet($why; $rule): a row of a listed project no worker or judge reads (the human-merge list, a kind off, no
   # worker takes it, ar-7864) goes to the human: its gates first, an answer the human gave on its sheet line is theirs (a
   # start that cannot start does not sheet it again), else the decision sheet when route can move it.

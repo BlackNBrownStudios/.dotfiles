@@ -263,7 +263,7 @@ sheet_join() {
 
 # project_join <profile> <project> <why> <board json> <recommendation> <row id>... -- the rows a project line decides
 # (ROW_STATE_JQ on_line), one line on its board's open decision sheet (sheet_put, gate #ask/<sheet>/project): start the
-# project or send its rows to its Inbox. <recommendation> is start or inbox, which recs takes (sheet_pick).
+# project or send its rows to its Inbox. <recommendation> is leave or inbox, which recs takes (sheet_pick).
 project_join() {
   local prof=$1 p=$2 why=$3 board=$4 rec=$5 ids
   shift 5
@@ -274,7 +274,7 @@ project_join() {
 DISPATCH_PROJECT_LINE_IDS=${DISPATCH_PROJECT_LINE_IDS:-12}   # mechanism: how long one sheet line reads, no dispatch policy
 
 # project_lines <board json> -- route_rows' `project` rows (its proj_ids, proj_why and proj_rec), one project_join a
-# project, recommending start only when every row does; a project whose line did not go in takes its rows off
+# project, recommending inbox only when every row does (no row has a brief), else leave; a project whose line did not go in takes its rows off
 # route_rows' moved count.
 project_lines() {
   local k
@@ -439,7 +439,7 @@ route_rows() {
           { say "route: $p agent row $id names queue item $item, which has no row, but would not link ($(tail -n 1 <<<"$out"))"; continue; }
         logline "route: link $p agent row $id to queue item $item"; linked=$(( linked + 1 )); continue ;;
       project)
-        [ "$rec" = start ] && [ "${proj_rec[$prof/$p]:-start}" = start ] || rec=inbox
+        [ "${proj_rec[$prof/$p]:-$rec}" != leave ] || rec=leave
         proj_ids[$prof/$p]+=" $id" proj_why[$prof/$p]=$why proj_rec[$prof/$p]=$rec moved=$(( moved + 1 )); continue ;;
       settle) settle+=" $p:$id"; continue ;;
     esac

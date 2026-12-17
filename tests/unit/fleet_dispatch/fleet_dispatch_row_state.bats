@@ -450,7 +450,7 @@ lab_states() {
     jq -r '.rows[] | select(.key | IN("gm-1", "lb-1", "lb-2", "lb-3")) | "\(.key) \(.state) \(.live) \(.move // "-")"' | sort
 }
 
-@test "route: the rows of a project dispatch does not list go on one line of its decision sheet, start or inbox, recommending start since each row has a brief; a listed project's row is untouched (plan mighty-dawn P14)" {
+@test "route: the rows of a project dispatch does not list go on one line of its decision sheet, start or inbox, recommending leave since each row has a brief; a listed project's row is untouched (plan mighty-dawn P14)" {
   lab_board
   run lab_states
   assert_output $'gm-1 ready true -\nlb-1 human false project\nlb-2 human false project\nlb-3 human true -'
@@ -465,9 +465,9 @@ lab_states() {
   run cmd_route
   assert_success
   assert_output --partial 'routed 2 unowned row(s) to their owner'
-  # one sheet, one line for the project naming both rows, recommending start; each row gated on that line
+  # one sheet, one line for the project naming both rows, recommending leave (never start, which recs cannot carry out); each row gated on that line
   assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
-  grep -qE '^context: Decision sheet terms: .* - lab \(project, start\): rows lb-[12] lb-[12]: dispatch does not list project lab: it has no lab stage' \
+  grep -qE '^context: Decision sheet terms: .* - lab \(project, leave\): rows lb-[12] lb-[12]: dispatch does not list project lab: it has no lab stage' \
     "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   grep -q '#ask/sheet1/project <!-- id:lb-1 -->' "$NOTES_FIXTURE/rows.lab.agent" || fail "$(cat "$NOTES_FIXTURE/rows.lab.agent")"
   grep -q '#ask/sheet1/project <!-- id:lb-2 -->' "$NOTES_FIXTURE/rows.lab.agent"

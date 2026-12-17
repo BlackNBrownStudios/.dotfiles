@@ -130,10 +130,10 @@ keys() { jq -r 'select(.project == "'"$1"'") | .key' <<<"$output" | sort | paste
   refute_line --partial '  web-2 (web): core-only'
   local out; out=$(cmd_row_state --dry-run --json 2>/dev/null)
   [ "$(jq '.board_unowned_rows' <<<"$out")" -gt 0 ] || fail "$out"
-  assert_equal "$(jq -c '[.rows[] | select(.key == "game-2") | .move, .rec, .live]' <<<"$out")" '["project","start",false]'
+  assert_equal "$(jq -c '[.rows[] | select(.key == "game-2") | .move, .rec, .live]' <<<"$out")" '["project","leave",false]'
 }
 
-@test "core-only: route puts a core project's parked rows on one project line, recommending start, or inbox once a row has no brief" {
+@test "core-only: route puts a core project's parked rows on one project line, recommending leave while a row has a brief, never start, and inbox only when none has one" {
   core_board
   kpi_bar 0
   stub agentctl 'exit 0'
@@ -141,12 +141,12 @@ keys() { jq -r 'select(.project == "'"$1"'") | .key' <<<"$output" | sort | paste
   export DISPATCH_CORE_PROJECTS=game
   jq -c 'if .id == "game-6" then .unbriefed = true else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   local out; out=$(cmd_row_state --dry-run --json 2>/dev/null || true)
-  assert_equal "$(jq -c '[.rows[] | select(.key | IN("game-2", "game-6")) | .rec]' <<<"$out")" '["start","inbox"]'
+  assert_equal "$(jq -c '[.rows[] | select(.key | IN("game-2", "game-6")) | .rec]' <<<"$out")" '["leave","inbox"]'
   run cmd_route
   assert_success
   assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
-  # one pick settles the whole line, so a line with an unbriefed row recommends inbox
-  grep -qE '^context: Decision sheet terms: .* - game \(project, inbox\): rows [^:]*game-2[^:]*: core-only: game starts core work only' \
+  # one pick settles the whole line, so one unbriefed row does not send its briefed rows to the Inbox on recs
+  grep -qE '^context: Decision sheet terms: .* - game \(project, leave\): rows [^:]*game-2[^:]*: core-only: game starts core work only' \
     "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   local k
   for k in game-2 game-3 game-6; do grep -q "#ask/sheet1/project <!-- id:$k -->" "$NOTES_FIXTURE/rows.game.agent" || fail "$k not on the line"; done
@@ -155,6 +155,19 @@ keys() { jq -r 'select(.project == "'"$1"'") | .key' <<<"$output" | sort | paste
   assert_failure
   run grep -c '#ask/sheet1' "$NOTES_FIXTURE/rows.web.agent"
   assert_output 0
+}
+
+@test "core-only: a project line recommends inbox when none of its rows has a brief" {
+  core_board
+  kpi_bar 0
+  stub agentctl 'exit 0'
+  sheet_asks
+  export DISPATCH_CORE_PROJECTS=game
+  jq -c 'if .id | IN("game-2", "game-3", "game-6") then .unbriefed = true else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  run cmd_route
+  assert_success
+  grep -qE '^context: Decision sheet terms: .* - game \(project, inbox\): rows [^:]*game-2[^:]*: core-only: ' \
+    "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
 }
 
 @test "core-only: dispatch_switches_core reads the core tags and agentctl-release-cut's off list leaves a core project on" {
