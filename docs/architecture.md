@@ -128,7 +128,6 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 | `fleet-dispatch` | `status.sh` | Rust, `src/dispatch/` | ar-8106 (P32) | dispatch |
 | `fleet-sessions` | `collect.sh`, `facts.sh`, `prs.sh`, `state.sh` | Rust, `src/sessions/` | ar-8093 (P19) | sessions |
 | `fleet-sessions` | `bucket.sh`, `core.sh` | Rust, `src/sessions/` | ar-8094 (P20) | sessions |
-| `fleet-shepherd` | `core.sh`, `samples.sh` | Rust, `fleet` crate, `src/shepherd/`; typing into a pane stays in `.local/lib/fleet-hosts.sh` | ar-8095 (P21) | sessions |
 | `fleet-shepherd` | `check.sh`, `pass.sh` | Rust, `src/shepherd/`; the two call each other, so they move together | ar-8096 (P22) | sessions |
 | `inbox-triage` | `ask.sh`, `backlog.sh`, `intake.sh`, `priority.sh` | Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | outbox: inbox-triage asks and backlog passes in Rust | notes |
 | `inbox-triage` | `route.sh`, `rowref.sh`, `seen.sh`, `sizelink.sh`, `self-reload.sh` | Rust, notes-cli | outbox: inbox-triage routing in Rust | notes |

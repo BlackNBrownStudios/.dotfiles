@@ -247,10 +247,11 @@ pub fn page(args: &[&str]) -> bool {
     quiet(cmd(&argv)) == 0
 }
 
+/// The clock: FLEET_SHEPHERD_NOW (epoch seconds) when a test fixes it, else the crate's one clock.
 pub fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    env_set("FLEET_SHEPHERD_NOW")
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_else(crate::clock::now)
 }
 
 /// Seconds since the file was last written, `None` when it cannot be read.

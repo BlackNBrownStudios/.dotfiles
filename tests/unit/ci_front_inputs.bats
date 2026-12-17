@@ -121,7 +121,7 @@ PY
   sed 's#^ *base/.local/src/fleet/target/release/fleet-forge$##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
   run fronts_named "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$FB"
   [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped front went unseen: $output"
-  sed 's# fleet-forge;#;#' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
+  sed 's# fleet-forge\([ ;]\)#\1#' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
   chmod +x "$BATS_TEST_TMPDIR/fleet-bin.sh"
   run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$BATS_TEST_TMPDIR/fleet-bin.sh"
   [ "${lines[0]}" != "${lines[1]}" ] || fail "a front dropped from fleet-bin.sh went unseen: $output"

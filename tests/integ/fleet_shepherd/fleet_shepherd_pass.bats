@@ -732,7 +732,7 @@ aged() {
 
 @test "log stamps each entry with the clock's time and appends to the rundown" {
   # 2026-10-28: a model-typed ledger carried "00:55 UTC 10-29" at a real 23:44 UTC 10-28.
-  stub date 'case "$*" in *%F*) echo "2026-10-28 23:44 UTC" ;; *) echo "23:44 UTC 10-28" ;; esac'
+  export FLEET_SHEPHERD_NOW=1793231040 # 2026-10-28 23:44 UTC
   echo "earlier pass" > "$FLEET_SHEPHERD_DIR/log.md"
   run "$SH" log --heading shepherd
   assert_success
@@ -754,7 +754,7 @@ aged() {
 }
 
 @test "log --rundown keeps each rundown as its own record and points at it from the log" {
-  stub date 'case "$*" in *%F*) echo "2026-11-03 19:05 UTC" ;; *) echo "19:05 UTC 11-03" ;; esac'
+  export FLEET_SHEPHERD_NOW=1793732700 # 2026-11-03 19:05 UTC
   run "$SH" log --rundown "what is agent-48 doing" <<< "agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   assert_success
   assert_output "$FLEET_SHEPHERD_DIR/rundowns/2026-11-03T1905Z.md"
