@@ -1,5 +1,19 @@
-//! The models report's ops, as cli.rs documents them: `models-json`, `models-table`,
-//! `trainee-pool`, `trainee-pairs` and `parity-kpi`.
+//! The models report's ops, over what kpi.sh's models_json gathers:
+//!
+//! - `models-json --now EPOCH --days N --escape-days N --qday EPOCH --eday EPOCH --by LIST
+//!   --run-types FILE --items FILE --outcomes FILE --lane-log FILE --voids FILE --ci FILE
+//!   --sessions FILE [--moved JSON]`: models_json's object, compact. items are models_items' cut,
+//!   one JSON value a line, each tagged `canary` by the caller (a mode's `item_match` is jq), then
+//!   `{"ok":true}`, whose absence fails the op (the cut died); outcomes outcomes_latest's rows, one
+//!   per session; sessions source_attr's `.sessions`; `--moved` ci_moved's map; a lane log, voids
+//!   or CI file that cannot be read has no rows.
+//! - `models-table --by LIST`: the rows of models_section's table, from that object on stdin.
+//! - `trainee-pool`: the pool and floor lines of `fleet-dispatch trainee-pool`, read on stdin; exits 1
+//!   with nothing printed when it has no floor.
+//! - `trainee-pairs`: the rows of trainee_section's table, from models `--by lane` on stdin; exits 1
+//!   with nothing printed when no pair ran in lane trainee.
+//! - `parity-kpi --min N --run-types FILE`: parity_kpi's object, from models on stdin (nothing on
+//!   empty stdin).
 
 use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
 use crate::bench::{board, live, models, outcomes};
@@ -8,8 +22,22 @@ use crate::json::{self, Value};
 use std::collections::HashSet;
 use std::path::Path;
 
-/// The models op: its exit code (the trainee ops exit 1 with nothing to print).
-pub(super) fn op(c: &Call) -> Result<i32, Fail> {
+/// The ops this file answers.
+const OPS: [&str; 5] = [
+    "models-json",
+    "models-table",
+    "trainee-pool",
+    "trainee-pairs",
+    "parity-kpi",
+];
+
+/// The models op's exit code (the trainee ops exit 1 with nothing to print), or None for an op
+/// that is not one of these.
+pub(super) fn op(c: &Call) -> Option<Result<i32, Fail>> {
+    OPS.contains(&c.op.as_str()).then(|| run(c))
+}
+
+fn run(c: &Call) -> Result<i32, Fail> {
     match c.op.as_str() {
         "models-json" => json_op(c)?,
         "models-table" => {

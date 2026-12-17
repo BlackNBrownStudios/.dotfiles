@@ -72,20 +72,8 @@
 //!   VictoriaMetrics answer (nothing with no pool knob).
 //! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
 //!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
-//! - `models-json --now EPOCH --days N --escape-days N --qday EPOCH --eday EPOCH --by LIST
-//!   --run-types FILE --items FILE --outcomes FILE --lane-log FILE --voids FILE --ci FILE
-//!   --sessions FILE [--moved JSON]`: models_json's object, compact. items are models_items' cut,
-//!   one JSON value a line, each tagged `canary` by the caller (a mode's `item_match` is jq), then
-//!   `{"ok":true}`, whose absence fails the op (the cut died); outcomes outcomes_latest's rows, one
-//!   per session; sessions source_attr's `.sessions`; `--moved` ci_moved's map; a lane log, voids
-//!   or CI file that cannot be read has no rows.
-//! - `models-table --by LIST`: the rows of models_section's table, from that object on stdin.
-//! - `trainee-pool`: the pool and floor lines of `fleet-dispatch trainee-pool`, read on stdin; exits 1
-//!   with nothing printed when it has no floor.
-//! - `trainee-pairs`: the rows of trainee_section's table, from models `--by lane` on stdin; exits 1
-//!   with nothing printed when no pair ran in lane trainee.
-//! - `parity-kpi --min N --run-types FILE`: parity_kpi's object, from models on stdin (nothing on
-//!   empty stdin).
+//! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `trainee-pairs`,
+//!   `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
@@ -364,9 +352,6 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "startup" => return startup_op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
-        op if op.starts_with("models-") || op == "parity-kpi" || op.starts_with("trainee-") => {
-            return models_cmd::op(c);
-        }
         _ => return routes_op(c).map(|()| 0),
     }
     Ok(0)
@@ -1118,7 +1103,7 @@ const SWITCHES: [&str; 12] = [
 pub fn run(args: &[String]) -> i32 {
     match Call::parse(args, &SWITCHES)
         .map_err(Fail::Usage)
-        .and_then(|c| dispatch(&c))
+        .and_then(|c| models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)))
     {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {
