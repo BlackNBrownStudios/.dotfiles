@@ -405,8 +405,12 @@ J
   nobody_why_set '' agent '- [ ] feat(web): show the user name after auth #tier/3' agent-runtime 'auth unjudged'
   assert_equal "$NOBODY" 'tier3 skip: auth'
 
+  # The unjudged auth row reaches the judge, which here skips it, so it stays off the queue.
+  stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; cat "$NOTES_FIXTURE/judge.out"'
+  echo '{"verdicts":[{"project": "agent-runtime", "lane": "agent", "key": "auth unjudged", "tier": 3, "size": "S", "area": "web", "clear": false, "agent_only": true, "verdict": "skip", "rule": "unclear", "reason": "not clear"}]}' > "$NOTES_FIXTURE/judge.out"
   fill
   assert_success
+  grep -qF '"key":"auth unjudged"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   assert_equal "$(pr_lane_keys)" 'auth judged'
   run agent-queue list --json --state queued
   assert_output --partial 'auth-pr'
