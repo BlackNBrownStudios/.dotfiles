@@ -2,15 +2,16 @@
 # fleet-bench's kept reads (kept.sh): kpi, rules and ledger, plain or --json, answer from their last run (ar-7988).
 # A stub fleet-bench sources kept.sh over one cmd_kpi that counts its runs and prints $SANDBOX/kpi.src, so each
 # case says how many times the read ran; setsid is a stub that logs each start and runs the refresh behind in the
-# foreground, so the test reads its result with no wait. The wiring in fleet-bench's main: consolidation_ledger.bats.
-# shard-seconds: 8 (an estimate: seven stub cases, about 1 s a test)
+# foreground, so the test reads its result with no wait; `step` runs kept_step, the sampler's refresh (ar-10065).
+# The wiring in fleet-bench's main: consolidation_ledger.bats.
+# shard-seconds: 10 (an estimate: nine stub cases, about 1 s a test)
 
 setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
-  export BENCH_KEPT_MAX_S=86400 BENCH_KEPT_FRESH_S=600 BENCH_KEPT_WAIT_S=5
+  export BENCH_KEPT_MAX_S=86400 BENCH_KEPT_FRESH_S=600 BENCH_KEPT_WAIT_S=5 BENCH_KEPT_KEEP_S=21600 BENCH_KEPT_VERBS=kpi
   export BENCH_KEPT_DIR="$SANDBOX/kept" KEPT_SRC="$SANDBOX/kpi.src" KEPT_RUNS="$SANDBOX/kpi.runs" KEPT_FAIL="$SANDBOX/kpi.fail"
   mkdir -p "$SANDBOX/kept-bin"
   SUBJECT="$SANDBOX/kept-bin/fleet-bench"
@@ -20,7 +21,7 @@ BENCH_BIN=\$(dirname "\$0")
 say() { printf '%s\n' "\$*" >&2; }
 . "$REPO_ROOT/.local/src/fleet-bench/kept.sh"
 cmd_kpi() { echo "\$*" >> "\$KEPT_RUNS"; [ ! -e "\$KEPT_FAIL" ] || { echo broken; return 3; }; cat "\$KEPT_SRC"; }
-verb=\$1; shift; kept "\$verb" "\$@"
+if [ "\$1" = step ]; then kept_step; else verb=\$1; shift; kept "\$verb" "\$@"; fi
 EOF
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ "$1" != -f ] || shift\nexec "$@"\n' "$SANDBOX/setsid.log" > "$SANDBOX/bin/setsid"
   chmod +x "$SUBJECT" "$SANDBOX/bin/setsid"
@@ -134,4 +135,50 @@ kept_files() { find "$BENCH_KEPT_DIR" -type f ! -name '*.lock' -printf '%f\n' | 
   touch -d '+1 hour' "$BENCH_KEPT_DIR/kpi.out"
   run "$SUBJECT" kpi
   assert_output three
+}
+
+@test "kept_step refreshes the read tried longest ago once past BENCH_KEPT_KEEP_S or never kept, one a pass, in the foreground" {
+  run "$SUBJECT" step
+  assert_success
+  assert_output 'kept: kpi refreshed'
+  assert_equal "$(cat "$KEPT_RUNS")" ''
+  "$SUBJECT" step
+  assert_equal "$(cat "$KEPT_RUNS")" $'\n--json'
+  assert_equal "$(kept_files)" 'kpi.out kpi_json.out '
+  run "$SUBJECT" step
+  assert_output ''
+  assert_equal "$(runs)" 2
+  echo two > "$KEPT_SRC"
+  touch -d '-7 hours' "$BENCH_KEPT_DIR/kpi.out"
+  touch -d '-8 hours' "$BENCH_KEPT_DIR/kpi_json.out"
+  "$SUBJECT" step
+  assert_equal "$(cat "$BENCH_KEPT_DIR/kpi_json.out")" two
+  assert_equal "$(cat "$BENCH_KEPT_DIR/kpi.out")" one
+  [ ! -e "$SANDBOX/setsid.log" ] || fail "the step ran a refresh behind: $(cat "$SANDBOX/setsid.log")"
+  BENCH_KEPT_MAX_S=0 run "$SUBJECT" step
+  assert_output ''
+  assert_equal "$(runs)" 3
+}
+
+@test "kept_step: a failed refresh keeps the last read, counts as a try so the next pass takes another, and none runs under the lock" {
+  "$SUBJECT" step >/dev/null; "$SUBJECT" step >/dev/null
+  touch -d '-8 hours' "$BENCH_KEPT_DIR/kpi.out"
+  touch -d '-7 hours' "$BENCH_KEPT_DIR/kpi_json.out"
+  touch "$KEPT_FAIL"
+  run "$SUBJECT" step
+  assert_success
+  assert_output --partial 'kept: the kpi refresh failed'
+  assert_equal "$(cat "$BENCH_KEPT_DIR/kpi.out")" one
+  assert_equal "$(cat "$BENCH_KEPT_DIR/kpi.out.err")" broken
+  rm "$KEPT_FAIL"
+  run "$SUBJECT" step
+  assert_output 'kept: kpi --json refreshed'
+  touch -d '-7 hours' "$BENCH_KEPT_DIR/kpi_json.out"
+  exec 8>"$BENCH_KEPT_DIR/kpi_json.out.lock"
+  flock 8
+  run "$SUBJECT" step
+  exec 8>&-
+  assert_success
+  assert_output --partial 'is being read now'
+  assert_equal "$(runs)" 4
 }

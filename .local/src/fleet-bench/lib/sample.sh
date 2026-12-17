@@ -111,6 +111,7 @@ cmd_sample() {
     findings_run "$t"
     epics_step "$t"
     fleet_cost_step
+    kept_step
     case $rows_rc in
       0) report_outcome NOOP "no live session" ;;
       2) report_outcome BLOCKED "the session rows are unreadable: $why" ;;
@@ -134,6 +135,7 @@ cmd_sample() {
   findings_run "$t"
   epics_step "$t"
   fleet_cost_step
+  kept_step
   report_outcome WORKED "$n sessions, $e estimates, $s scores"
 }
 
