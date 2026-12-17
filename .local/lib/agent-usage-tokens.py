@@ -21,7 +21,7 @@ joins them. Who owns which number:
   agent-usage langfuse       tool latency, tool errors by class, gateway calls, cost and errors;
                              null when Langfuse cannot answer
   agent-usage burn           cost (fleet_cost), merged PRs and cost per merged PR, start context
-                             (first-turn median), compactions, hand prompts and responses to the
+                             (first-turn median, and by origin), compactions, hand prompts and responses to the
                              first compaction (hand_to_compact), tokens by model
 A day is the local calendar day, the window both tools are given exactly.
 
@@ -32,7 +32,9 @@ detail the watch shows. The gateway-errors watch runs the no-flag form.
 
 check --drift exits 0 unless a watched number moved the worse way by more than TOKENS_DRIFT_PCT of the
 median of the TOKENS_BASELINE_DAYS days before it, or the better way by more than TOKENS_SUSPECT_PCT
-(a broken counter looks like a cliff); 1 on either, 2 when there is no fresh snapshot. It only
+(a broken counter looks like a cliff); 1 on either, 2 when there is no fresh snapshot. Start context
+is compared within each origin (runner, run, shepherd...) with TOKENS_ORIGIN_MIN (20) sessions that
+day, never as one fleet-wide median, which moves with the mix of origins alone. It only
 reports: nothing here stops, limits or slows a session (dotfiles CLAUDE.md "Hard limits on budgets").
 
 check --langfuse is the read-health watch: 1 when the newest two snapshots both carry a null
@@ -77,6 +79,7 @@ DRIFT_PCT = float(ENV.get("TOKENS_DRIFT_PCT", "25"))
 SUSPECT_PCT = float(ENV.get("TOKENS_SUSPECT_PCT", "50"))
 BASELINE_DAYS = int(ENV.get("TOKENS_BASELINE_DAYS", "7"))
 MIN_BASELINE = 3      # fewer earlier days than this and there is no median to compare with
+ORIGIN_MIN = int(ENV.get("TOKENS_ORIGIN_MIN", "20"))   # an origin's first-turn median counts from this many sessions a day
 GATEWAY_TRIP = [c.strip() for c in (ENV.get("TOKENS_GATEWAY_TRIP") or "BadRequestError").split(",") if c.strip()]
 GATEWAY_MIN = max(1, int(ENV.get("TOKENS_GATEWAY_MIN", "1")))   # 0 would trip every night
 STALE_DAYS = 2        # the newest snapshot older than this means the nightly stopped
@@ -84,10 +87,11 @@ TOP_COMMANDS = 50     # the Bash commands named per day; the rest is the Bash ro
 TOP_FILETYPES = 20    # the file types named per tool per day; the rest is that tool's Other
 TOP_TARGETS = 20      # the files whose reads cost the most responses that day
 # The watched numbers: (key, label, worse), worse the sign of a move for the worse. Each is a ratio,
-# so a busy or a quiet day alone moves none.
+# so a busy or a quiet day alone moves none. Start context is watched per origin (start_by_origin):
+# the fleet-wide median sits between runner calls (~17k) and full sessions (~38k) and jumps with
+# their mix (ar-10126).
 WATCHED = (("context_per_response", "context per response", 1),
-           ("carried_share", "carried share", 1),
-           ("start_context_median", "start-context median", 1))
+           ("carried_share", "carried share", 1))
 
 
 def run_json(cmd, timeout=3600):
@@ -115,8 +119,7 @@ def day_window(day):
 def snapshot(day):
     start, end = day_window(day)
     s, e = start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds")
-    # Cuts of one tool-output scan; the command and file type cuts are trimmed below, as --top is
-    # per scan.
+    # Cuts of one tool-output scan; the command and file type cuts are trimmed below, as --top is per scan.
     cuts = ("project", "command", "session,tool", "session,skill", "tool,filetype")
     recall = RECALL + ["--since", s, "--until", e, "--json", "--top", "0"]
     for cut in cuts:
@@ -168,6 +171,7 @@ def snapshot(day):
         "carried_share": round(tu["carried_tokens"] / ctx, 4) if ctx else None,
         "carried_x": t.get("carried", 0) // t["chars"] if t.get("chars") else None,
         "start_context_median": (burn.get("first_turn_context") or {}).get("median"),
+        "start_context_by_origin": (burn.get("first_turn_context") or {}).get("by_origin"),
         "merged_prs": prs,
         "cost_per_merged_pr": per_pr.get("cost_usd"),
         "context_per_merged_pr": ctx // prs if prs else None,
@@ -448,13 +452,22 @@ def check(drift=False, langfuse=False, gateway_errors=False):
     return worst
 
 
+def start_by_origin(snap):
+    """origin -> first-turn context median, for each origin with at least ORIGIN_MIN sessions that day."""
+    return {o: v["median"] for o, v in (snap.get("start_context_by_origin") or {}).items()
+            if (v.get("sessions") or 0) >= ORIGIN_MIN and v.get("median") is not None}
+
+
 def drift_check(files, newest):
     """check --drift: the newest day's watched ratios against the median of the days before."""
     base = [x for x in (load_json(p) for p in files[-1 - BASELINE_DAYS:-1]) if x]
     drift, suspect, said = [], [], []
-    for key, label, worse in WATCHED:
-        now = newest.get(key)
-        vals = [x[key] for x in base if x.get(key) is not None]
+    series = [(label, worse, newest.get(key), [x[key] for x in base if x.get(key) is not None])
+              for key, label, worse in WATCHED]
+    origins, base_origins = start_by_origin(newest), [start_by_origin(x) for x in base]
+    series += [(f"start-context median ({o})", 1, now, [b[o] for b in base_origins if o in b])
+               for o, now in sorted(origins.items())]
+    for label, worse, now, vals in series:
         if now is None or len(vals) < MIN_BASELINE:
             said.append(f"{label} {now if now is not None else '?'} (baseline {len(vals)} days)")
             continue
@@ -466,6 +479,8 @@ def drift_check(files, newest):
             drift.append(txt)
         elif -pct * worse > SUSPECT_PCT:
             suspect.append(txt)
+    if not origins:
+        said.append(f"start-context median: no origin with {ORIGIN_MIN} sessions")
     out = ([f"worse past {DRIFT_PCT:.0f}%: " + "; ".join(drift)] if drift else []) \
         + ([f"better past {SUSPECT_PCT:.0f}%, measurement suspect: " + "; ".join(suspect)] if suspect else [])
     if out:
