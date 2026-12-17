@@ -332,21 +332,21 @@ cmd_human_work() {
   return 0
 }
 
+# cmd_stats: --fix-since <epoch> is a Sentinel watch's fix watermark (0 for none): chain.h24 counts from the later of it and
+# 24h ago, so a fixed chain-lag red stops counting the handoffs whose successor started before the fix (ar-9864).
 cmd_stats() {
-  local json="" flow=false since flows=null fix=0
+  local json="" flow=false since flows=null fix=0 stats
   since="$(since_day 7)"
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) json=1; shift ;;
       --flow) flow=true; shift ;;  # per local day from the chain record (flow_steps); day-log reads it
       --since) since="$(since_day "${2:?}")" || exit 1; shift 2 ;;
-      # a Sentinel watch's fix watermark (epoch, 0 for none): chain.h24 counts from the later of it and 24h ago
       --fix-since) [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--fix-since takes an epoch"; fix=$2; shift 2 ;;
       *) die "unknown option: $1" ;;
     esac
   done
   [ "$flow" = false ] || flows="$(flow_steps "$since")" || exit 1
-  local stats
   # shellcheck disable=SC2086 # bounded: fix is one epoch
   stats="$(snap_json . $ACTIVE done --since "$since" | jq -c --arg since "$since" --argjson fix "$fix" --slurpfile flow <(printf '%s\n' "$flows") '
     def mins($a; $b): if $a and $b then ((($b | fromdateiso8601) - ($a | fromdateiso8601)) / 60 | floor) else empty end;
@@ -394,8 +394,6 @@ cmd_stats() {
        wait_minutes_median: (waited | median),
        wait_minutes_p90: (waited | p90),
        started_at_once: (waits | map(select(. == 0)) | length),
-       # h24 starts at the fix watermark when it is later, so a fixed chain-lag red stops counting the
-       # handoffs whose successor started before the fix instead of waiting out the 24h (ar-9864)
        chain: {by_priority: (handoffs | by_priority),
          h24: (([now - 86400, $fix] | max) as $from | handoffs | map(select((.at | fromdateiso8601) >= $from)) | by_priority)},
        sitting: {queued: ($queued | length), runnable: ($runnable | length),
