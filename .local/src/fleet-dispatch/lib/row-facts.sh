@@ -590,13 +590,21 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # and changes nothing, so it neither holds an area nor waits on one. Why: every validate item is filed with area
 # validate and no pr:, so the area rule ran them one at a time fleet-wide, and high chains handed off at a p90 of
 # 316m against a 60m bound (ar-9852).
-# An After deploy: step (agent-land deploy_steps, slug after-deploy-<pr>-...) works no area either: it proves a
-# change already merged, and every one is filed with area deploy. Why: on 2026-12-17 one stuck step held
-# agent-runtime/deploy for two days and 54 queued checks waited on it, and one waiting item held home-config's 26.
+# area_keys is the areas an item that works one holds or waits on, lowercased: "<project>/<area>", but for the items a
+# merge leaves (agent-land deploy_steps and after_merge_steps, slugs after-deploy-<pr>-... and after-merge-<sha7>-<pr>-...)
+# also "<project>/deploy-pr-<pr>", that merge's own key. An After deploy: step works only its merge's key, an
+# after-merge apply both. So one merge's steps run one at a time and never beside its own apply, while steps of
+# different merges run at once. Why: every one is filed with area deploy, and on 2026-12-17 one step held
+# agent-runtime/deploy for two days with 54 checks of other merges waiting on it, and one waiting item held
+# home-config's 26. Two repos of one project can share a PR number: those merges then wait on each other too.
 AREA_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
-    def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null
-      and (.slug // "" | startswith("after-deploy-") | not);'
+    def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null;
+    def merge_pr: [.slug // "" | (capture("^after-deploy-(?<n>[0-9]+)-"), capture("^after-merge-[0-9a-f]{7}-(?<n>[0-9]+)-")) | .n][0];
+    def area_keys: merge_pr as $n
+      | (if (.slug // "" | startswith("after-deploy-")) and $n != null then [] else ["\(.project)/\(.area)"] end)
+        + (if $n != null then ["\(.project)/deploy-pr-\($n)"] else [] end)
+      | map(ascii_downcase);'
 area_holders() {
   local f k gone=() q m rest out closed='[]'
   for f in "$DIR"/stuck/*; do
@@ -624,7 +632,7 @@ area_holders() {
     def rest_settled: any(.pr, .open_pr; words | length > 0) and (partial_rest | map(ascii_downcase | IN($closed[0][]) | not) | any | not);
     select(works_area and (.state != "queued" or in_flight))
     | select((parked_partial and rest_settled) or (.state == "review" and (partial | not) and landed and marked("watch")) | not)
-    | "\(.slug)\t\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
+    | "\(.slug)\t\(area_keys[])"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
 }
 queue_areas() { area_holders | cut -f2; return 0; }
 

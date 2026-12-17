@@ -176,19 +176,26 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'fix,v1,v2'
 }
 
-@test "runnable: an After deploy: step works no area, so a running one holds none and queued ones never wait; an after-merge apply still does" {
-  started_item after-deploy-1-abc1234-dotfiles '' '' deploy '' running agent-runtime
-  started_item after-deploy-2-abc1234-dotfiles '' '' deploy '' queued agent-runtime
-  started_item after-deploy-3-abc1234-dotfiles '' '' deploy '' queued agent-runtime
-  # A code change in area deploy holds it, and still no After deploy: step waits on it.
+@test "runnable: an After deploy: step holds and waits on its own merge only, after that merge's apply; an after-merge apply still holds the project's deploy area" {
+  # merge 1: one step running, its second step waits on it
+  started_item after-deploy-1-aaaaaaa-dotfiles '' '' deploy '' running agent-runtime
+  started_item after-deploy-1-bbbbbbb-dotfiles '' '' deploy '' queued agent-runtime
+  # merge 2: its step starts though a code change holds agent-runtime/deploy
   started_item change '' '' deploy '' running agent-runtime
-  started_item after-merge-4-abc1234-dotfiles '' '' deploy '' queued agent-runtime
+  started_item after-deploy-2-ccccccc-dotfiles '' '' deploy '' queued agent-runtime
+  # merge 3: its apply runs, so its step waits; another apply waits on the project's deploy area
+  started_item after-merge-abc1234-3-dotfiles '' '' deploy '' running agent-runtime
+  started_item after-deploy-3-ddddddd-dotfiles '' '' deploy '' queued agent-runtime
+  started_item after-merge-abc1234-4-dotfiles '' '' deploy '' queued agent-runtime
   run area_holders
   assert_success
-  assert_output "$(printf 'change\tagent-runtime/deploy')"
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf '%s\t%s ' after-deploy-1-aaaaaaa-dotfiles agent-runtime/deploy-pr-1 after-merge-abc1234-3-dotfiles agent-runtime/deploy after-merge-abc1234-3-dotfiles agent-runtime/deploy-pr-3 change agent-runtime/deploy | sed 's/ $//')"
   run runnable
   assert_success
-  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'after-deploy-2-abc1234-dotfiles,after-deploy-3-abc1234-dotfiles'
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'after-deploy-2-ccccccc-dotfiles'
+  run runnable_held
+  assert_success
+  assert_equal "$(jq -r '"\(.slug) \(.held.area)"' <<<"$output" | sort | paste -sd,)" 'after-deploy-1-bbbbbbb-dotfiles agent-runtime/deploy-pr-1,after-deploy-3-ddddddd-dotfiles agent-runtime/deploy-pr-3,after-merge-abc1234-4-dotfiles agent-runtime/deploy'
 }
 
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
