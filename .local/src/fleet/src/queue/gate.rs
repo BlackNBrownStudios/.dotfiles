@@ -810,15 +810,9 @@ mod tests {
     // ar-10219: a plan phase item that took ar-10166 started past its open #after/ar-10159.
     #[test]
     fn a_taken_row_holds_its_item_on_each_gate_that_is_not_clear() {
-        use crate::queue::writers::fixture::script;
         use crate::queue::writers::fixture::world;
         let s = crate::test_util::Scratch::new("gate-taken");
-        let mut w = world(&s);
-        // gpu is held by plan-x, which grants it to epic ar-9.
-        w.hold_bin = script(
-            &s.0.join("bin/agent-hold2"),
-            r#"case $1 in check) for a; do [ "$a" = ar-9 ] && exit 0; done; echo "held: gpu by plan-x"; exit 1;; esac"#,
-        );
+        let w = world(&s);
         let mut t = Taken::with_rows(
             &w,
             &[
@@ -829,14 +823,9 @@ mod tests {
                 ("ar-6", Some(&["after/ar-1"])),
                 ("ar-7", Some(&[])),
                 ("ar-8", None),
-                ("ar-10", Some(&["of/ar-9", "hold/gpu"])),
-                ("ar-11", Some(&["hold/gpu"])),
             ],
             &[("ar-2", "open"), ("ar-5", "dropped")],
         );
-        t.g.qtags.insert("hold/gpu".into(), "hold:gpu".into());
-        let held = ("hold:gpu (by plan-x)".to_string(), false);
-        t.g.holds.insert("hold/gpu".into(), held);
         let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
             t.wait(&keys(&["ar-1"])),
@@ -857,20 +846,44 @@ mod tests {
             ),
             "{why}"
         );
-        // A held hold/ gate waits, unless the hold grants it to the row's epic (ar-9), as promote reads it.
-        assert_eq!(t.wait(&keys(&["ar-10"])), None);
-        assert_eq!(
-            t.wait(&keys(&["ar-11"])),
-            Some((
-                "takes ar-11, whose gate #hold/gpu waits: hold gpu (by plan-x)".into(),
-                false
-            ))
-        );
         // A row the board could not be read for waits.
         assert_eq!(
             t.wait(&keys(&["ar-8"])),
             Some((
                 "takes ar-8, whose gates cannot be read (notes board --json failed)".into(),
+                false
+            ))
+        );
+    }
+
+    // A held hold/ gate waits, unless the hold grants it to the row's epic, as promote reads it.
+    #[test]
+    fn a_taken_rows_hold_gate_clears_when_the_hold_grants_it_to_the_row() {
+        use crate::queue::writers::fixture::script;
+        use crate::queue::writers::fixture::world;
+        let s = crate::test_util::Scratch::new("gate-taken-grant");
+        let mut w = world(&s);
+        // gpu is held by plan-x, which grants it to epic ar-9.
+        w.hold_bin = script(
+            &s.0.join("bin/agent-hold2"),
+            r#"case $1 in check) for a; do [ "$a" = ar-9 ] && exit 0; done; echo "held: gpu by plan-x"; exit 1;; esac"#,
+        );
+        let mut t = Taken::with_rows(
+            &w,
+            &[
+                ("ar-10", Some(&["of/ar-9", "hold/gpu"])),
+                ("ar-11", Some(&["hold/gpu"])),
+            ],
+            &[],
+        );
+        t.g.qtags.insert("hold/gpu".into(), "hold:gpu".into());
+        let held = ("hold:gpu (by plan-x)".to_string(), false);
+        t.g.holds.insert("hold/gpu".into(), held);
+        assert_eq!(t.wait(&["ar-10".to_string()]), None);
+        assert_eq!(
+            t.wait(&["ar-11".to_string()]),
+            Some((
+                "takes ar-11, whose gate #hold/gpu waits: hold gpu (by plan-x)".into(),
                 false
             ))
         );
