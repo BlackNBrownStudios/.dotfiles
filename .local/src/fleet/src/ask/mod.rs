@@ -40,6 +40,8 @@ use std::io;
 pub(crate) const EX_BAD_CALL: i32 = 2; // mechanism: the bash verbs' usage exit
 /// The exit no such ask, or a write that failed, gives (the bash verbs' before the port).
 pub(crate) const EX_MISSING: i32 = 1; // mechanism: the bash verbs' missing-ask exit
+/// The exit `answer --by agent` gives an ask only the human may answer (agent-hold reads it).
+pub(crate) const EX_REFUSED: i32 = 4; // mechanism: the exit contract agent-hold's settle_grant_asks reads
 
 /// A store write's error as its exit: a refused field is a bad call, anything else a miss.
 pub(crate) fn exit_of(e: &io::Error) -> i32 {

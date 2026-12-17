@@ -36,7 +36,7 @@ item_cause() {
 # name), where item_ask finds it and park_on_ask parks the item on it, and agent-ask requeue_waiting sends it back
 # with the answer (one the judge gave inside the post, ask_answered_requeue). Replaces the agent row dispatch filed about its own items (file_row, ar-9811): such a row was a
 # second record of the item, worked by a session that was not its own. [kind] (default gate) is approval for an ask the
-# judge must not answer: an approval goes to the human (judge.rs first_call). Fails, saying why on stderr, when no ask took it.
+# judge must not answer: an approval goes to the human (judge.rs first_call). Fails, saying why on stderr, when no ask took it or the item did not record it.
 ask_stuck() {
   local prof p b id
   IFS=$'\x1f' read -r prof p < <(jq -r '[.profile // "", .project // ""] | join("\u001f")' <<<"$2")
@@ -47,7 +47,8 @@ ask_stuck() {
     say "ask_stuck: agent-ask post took no ask about queue item $1 ($id)"
     echo "not asked: agent-ask post ${id%%:*}"; return 1
   fi
-  agent-queue set "$1" "ask=$id" >/dev/null 2>&1 || say "ask_stuck: queue item $1 did not record ask $id; its task: line still names it"
+  # Unrecorded, it fails: reap_stuck counts an ask only by the item's ask:, and the next pass's post joins this one by its blocker (ar-10202).
+  agent-queue set "$1" "ask=$id" >/dev/null 2>&1 || { say "ask_stuck: queue item $1 did not record ask $id; the next pass joins it"; echo "not recorded: ask $id"; return 1; }
   echo "ask $id"
 }
 

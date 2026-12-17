@@ -186,21 +186,20 @@ pub fn stamp_epoch(s: &str) -> Option<i64> {
 /// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: `2026-12-07T13:00:05-0800`, also the stamp
 /// fmt.sh `now_iso` writes into an ask.
 pub fn local_iso(t: i64) -> String {
-    let tm = broken_down(t, true);
+    format!("{}{}", iso(t, true), offset(t, ""))
+}
+
+/// `date -Is` for `t`: `2026-12-07T13:00:05-08:00`, the stamp the shepherd ledger writes.
+pub fn local_is(t: i64) -> String {
+    format!("{}{}", iso(t, true), offset(t, ":"))
+}
+
+/// The local zone's offset at `t`, `+HHMM`, its hours and minutes split by `sep`.
+fn offset(t: i64, sep: &str) -> String {
     #[allow(clippy::unnecessary_cast)] // c_long is i32 on 32-bit targets
-    let off = tm.gmtoff as i64;
+    let off = broken_down(t, true).gmtoff as i64;
     let (sign, a) = if off < 0 { ('-', -off) } else { ('+', off) };
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{sign}{:02}{:02}",
-        tm.year + 1900,
-        tm.mon + 1,
-        tm.mday,
-        tm.hour,
-        tm.min,
-        tm.sec,
-        a / 3600,
-        a % 3600 / 60
-    )
+    format!("{sign}{:02}{sep}{:02}", a / 3600, a % 3600 / 60)
 }
 
 /// `%a` in English, for `local_hm` and `local_day_hm`.
@@ -414,6 +413,10 @@ mod tests {
             let s = local_iso(t);
             assert_eq!(s.len(), 24, "{s}");
             assert_eq!(iso_epoch(&s), Some(t), "{s}");
+            let is = local_is(t);
+            assert_eq!(is.len(), 25, "{is}");
+            assert_eq!(&is[22..23], ":", "{is}");
+            assert_eq!(iso_epoch(&is), Some(t), "{is}");
         }
     }
 

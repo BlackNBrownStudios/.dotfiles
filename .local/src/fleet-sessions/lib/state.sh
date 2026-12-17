@@ -2,207 +2,48 @@
 # fleet-sessions lib/state.sh: The state document and everything over it: tick, write_state, json_rows, sessions_prom, the mark, escalate, nudged and label subcommands, and the list, explain and close views.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# fact_key <fact> -> what "the same fact" means. A DONE fact is one fact for as long as the session
-# is DONE: its tail (the queued phases, "no plan file", the merged PR list) shrinks as its queue
-# items start, and each change drew a fresh wind-down nudge to the same session (2026-11-07:
-# dotfiles-agent-6 got three, from three passes). Whether the nudge moved it is the escalation's
-# question, not a reason to send it again. A NEEDS fact is what the human owes, so it drops the
-# branch and head: a session holding an ask that switched branch or pushed paged again (ar-233). A
-# LANDED fact is the same: its "next phase: queued:<slugs>" tail shrinks as the items start (ar-1576).
-# A NIGHTLY fact drops pr_stuck's newest run id, which every new PR the workflow fails to start on moves
-# (ar-9632): the red is one fact until it clears.
-fact_key() {
-  case "$1" in
-    DONE\ *) echo DONE ;;
-    LANDED\ *) echo LANDED ;;
-    NEEDS\ *) printf '%s\n' "${1%% @*}" ;;
-    NIGHTLY\ *) sed -E 's/(\([0-9]+ branches), newest run [0-9]+\)/\1)/g' <<<"$1" ;;
-    *) printf '%s\n' "$1" ;;
-  esac
+# ledger_store <op> [word]... -> `sess_store <op>` over the shepherd ledger and the labels (the fleet crate's
+# src/sessions/ledger.rs, where each rule and its why live): the paths the entry holds and the tools and settings
+# the ops read, every call alike. mark, escalate, nudged, label, the per-row reads and the tick's sweeps go through it.
+ledger_store() {
+  local op="$1"; shift
+  sess_store "$op" --ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" --labels "$LABELS" --state "$STATE_FILE" \
+    --bench "${FLEET_BENCH:-fleet-bench}" --panel "${AGENT_PANEL:-agent-panel}" --grace-h "${FLEET_LABEL_GRACE_H:-24}" -- "$@"
 }
 
 # nudged <sid> <fact> -> exit 0 when this fact was already nudged for this session.
-nudged() { [ "$(fact_key "$(sed -n 's/^fact: //p' "$LEDGER/$1" 2>/dev/null)")" = "$(fact_key "$2")" ]; }
+nudged() { ledger_store nudged "$1" "$2"; }
 
 # escalated <sid> <fact> -> exit 0 when this fact is already on the human's list.
-escalated() { [ "$(fact_key "$(sed -n 's/^escalated: //p' "$LEDGER/$1" 2>/dev/null)")" = "$(fact_key "$2")" ]; }
+escalated() { ledger_store escalated "$1" "$2"; }
 
-# ledger_write <sid> <key> <fact>: set one key, keep the other. A new nudge clears an escalation,
-# except a NEEDS one: the ask is still waiting while the session works on, so an overdue nudge to it
-# keeps the page sent once; release_left drops it when the session leaves NEEDS.
-ledger_write() {
-  local sid="$1" key="$2" fact="$3" tmp keep=""
-  case "$sid" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
-  mkdir -p "$LEDGER"
-  case "$key" in
-    escalated) keep="$(grep '^fact: ' "$LEDGER/$sid" 2>/dev/null)" || true ;;
-    fact)      keep="$(grep '^escalated: NEEDS ' "$LEDGER/$sid" 2>/dev/null)" || true ;;
-  esac
-  tmp="$(mktemp "$LEDGER/.$sid.XXXXXX")" || return 1
-  { [ -n "$keep" ] && echo "$keep"; printf '%s: %s\nat: %s\n' "$key" "$fact" "$(date -Iseconds)"; } > "$tmp" \
-    && mv "$tmp" "$LEDGER/$sid"
-}
-
-# A line is a claim, taken before the message goes out, so `at` is the claim's time. A close nothing
-# was typed into is given back (mark --release), which appends a close-released line for it.
-# nudge_log <sid> <nudge|close|close-released> <fact>: append one line, with the row's target, project
-# and bucket from the latest state document (null for a row it no longer lists, or an unreadable one).
-# Called under mark.lock. A failed append is reported and leaves the claim standing: the message
-# still goes out.
-nudge_log() {
-  local row
-  row="$(jq -c --arg s "$1" '[(.sessions // [])[] | select(.session_id == $s)][0] // {}
-    | {target, project, bucket}' "$STATE_FILE" 2>/dev/null)" || row=""
-  [ -n "$row" ] || row='{"target":null,"project":null,"bucket":null}'
-  jq -nc --arg at "$(date -Iseconds)" --arg sid "$1" --arg kind "$2" --arg fact "$3" --slurpfile row <(printf '%s\n' "$row") \
-    '{at: $at, sid: $sid, kind: $kind, fact: (if $fact == "" then null else $fact end)} + $row[0]' >> "$NUDGES" \
-    || echo "fleet-sessions: could not append the $2 for $1 to $NUDGES" >&2
-}
-
+# mark <sid> <fact> | --close <sid> | --release <sid>: the claim on a nudge or on the close (the entry, over CLOSED).
 mark() {
-  if [ "${1:-}" = --close ]; then
-    case "${2:-}" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
-    mkdir -p "$CLOSED"
-    ( flock 8
-      [ ! -e "$CLOSED/$2" ] || { echo "fleet-sessions: $2 already sent its close nudge" >&2; exit 1; }
-      : > "$CLOSED/$2" && nudge_log "$2" close "" ) 8>"$LEDGER/mark.lock"
-    return
-  fi
-  if [ "${1:-}" = --release ]; then
-    case "${2:-}" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
-    [ -e "$CLOSED/$2" ] || return 0
-    ( flock 8; rm -f "$CLOSED/$2" && nudge_log "$2" close-released "" ) 8>"$LEDGER/mark.lock"
-    return
-  fi
-  [ $# -ge 2 ] || { echo "usage: fleet-sessions mark <sid> <fact>" >&2; return 2; }
-  case "$1" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
-  mkdir -p "$LEDGER"
-  (
-    flock 8
-    nudged "$1" "$2" && { echo "fleet-sessions: $1 already nudged for this fact" >&2; exit 1; }
-    ledger_write "$1" fact "$2" || exit 1
-    nudge_log "$1" nudge "$2"
-  ) 8>"$LEDGER/mark.lock"
+  case "${1:-}" in
+    --close|--release) ledger_store "mark-${1#--}" "${2:-}" ;;
+    *) ledger_store mark "$@" ;;
+  esac
 }
 
-# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask or
-# dialog pages once. Its NEEDS nudge stays: a session the nudge woke flips WORKING and back, and the
-# same ask is nudged once (fleet-shepherd needs_nudge); any later nudge replaces it. A session that left DONE keeps its entry, and its close claim in $CLOSED is
-# never released: one typed close per session.
-release_left() {
-  local b sid _
-  while IFS=$'\t' read -r b _ sid _; do
-    [ -n "$sid" ] && [ -f "$LEDGER/$sid" ] || continue
-    if [ "$b" != NEEDS ] && grep -q '^escalated: NEEDS ' "$LEDGER/$sid"; then sed -i '/^escalated: NEEDS /d' "$LEDGER/$sid"; fi
-  done <<<"$1"
-}
+# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask pages once.
+release_left() { ledger_store release-left <<<"$1"; }
 
-escalate() {
-  [ $# -ge 2 ] || { echo "usage: fleet-sessions escalate <sid> <fact>" >&2; return 2; }
-  ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"
-}
-
-# finding_paged <sid> <key>: a fleet-bench finding (sid finding-*, key "<fact> <class>") that went to
-# the human is a page on that finding's episode, so `fleet-bench loop` can tell a page from an act.
-# Best effort: a bench that cannot record leaves the escalation standing.
-finding_paged() {
-  [[ "$1" == finding-* && "$2" == *" human" ]] || return 0
-  "${FLEET_BENCH:-fleet-bench}" respond "${2% human}" shepherd paged >/dev/null 2>&1 || true
-}
+# escalate <sid> <fact>: put the fact on the human's list; a finding's page goes to fleet-bench too.
+escalate() { ledger_store escalate "$@"; }
 
 # labels_of <sid> -> the session's labels, comma-joined in the order set, or "-".
-labels_of() {
-  local l
-  l="$(paste -sd, "$LABELS/$1" 2>/dev/null)"
-  echo "${l:--}"
-}
+labels_of() { ledger_store labels-of "$1"; }
 
-# resolve_sid <who> -> a session id: `self` is the live session in this tmux pane (its row's
-# pane, <server>/$TMUX_PANE); anything else matches a live session's id, target (lab/s1:1), tmux
-# target (s1:1) or tmux session (s1), else the one live id it starts, 8 characters or more (the short
-# id the list views print: `label a34ec339` matched nothing on 2026-11-30). Not $CLAUDE_CODE_SESSION_ID inside tmux: it can differ from the
-# transcript id the row carries, and a label filed under it lands on no row (hub/dotfiles:3,
-# 2026-11-20, ar-4148). A pane no row holds (a run-shell or popup pane) falls back to the env id only
-# when a live row carries it. Outside tmux there is no pane, so the env id is the only identity.
-resolve_sid() {
-  local who="$1" pane=""
-  if [ "$who" = self ]; then
-    if [ -z "${TMUX:-}" ] || [ -z "${TMUX_PANE:-}" ]; then
-      [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || { echo "fleet-sessions: self needs a tmux pane or CLAUDE_CODE_SESSION_ID" >&2; return 2; }
-      echo "$CLAUDE_CODE_SESSION_ID"; return
-    fi
-    pane="$(basename "${TMUX%%,*}")/$TMUX_PANE"
-  fi
-  local sid
-  sid="$("${AGENT_PANEL:-agent-panel}" list --json 2>/dev/null | jq -rn --arg w "$who" --arg p "$pane" --arg env "${CLAUDE_CODE_SESSION_ID:-}" '
-    [inputs] as $r
-    | if $p != "" then ([$r[] | select(.pane == $p)] | if length > 0 then . else [$r[] | select($env != "" and .session_id == $env)] end)
-      else [$r[] | select(.session_id == $w or .target == $w or (.target | sub("^[^/]*/"; "")) == $w
-             or (.target | sub("^[^/]*/"; "") | sub(":[^:]*$"; "")) == $w)]
-        | if length > 0 or ($w | length) < 8 then .
-          else [$r[] | select(.session_id | startswith($w))]
-            | if length > 1 then [{session_id: "ambiguous:\(length)"}] else . end end end
-      | map(.session_id) | .[:1][]')"
-  [ -n "$sid" ] || { echo "fleet-sessions: no live session matches '${pane:-$who}'" >&2; return 2; }
-  [[ "$sid" != ambiguous:* ]] || { echo "fleet-sessions: '$who' starts ${sid#ambiguous:} live session ids; give more of it" >&2; return 2; }
-  echo "$sid"
-}
+# resolve_sid <who> -> a session id: `self` is the live session in this tmux pane; anything else a live
+# session's id, target, tmux target or tmux session, else the one live id it starts (8 characters or more).
+resolve_sid() { ledger_store resolve-sid "$1"; }
 
-# prune_labels <cells file>: the tick's label sweep. A session with a row has its label file touched,
-# so the file's mtime is when a tick last saw it; a file unseen FLEET_LABEL_GRACE_H (24h) is removed.
-# The grace, not one pass, decides: a reboot or tmux restart reads no rows until the restore brings
-# the same session ids back, and a partial read drops rows no source reports blind, and neither may
-# take a `manual` hold. Without it, a gone session's labels sat in $LABELS for good (ar-4148).
-prune_labels() {
-  local f m cut
-  cut=$(( $(date +%s) - ${FLEET_LABEL_GRACE_H:-24} * 3600 ))
-  for f in "$LABELS"/*; do
-    [ -f "$f" ] || continue
-    if awk -F'\t' -v s="${f##*/}" '$1 == s { found = 1; exit } END { exit !found }' "$1"; then
-      touch -c "$f"; continue
-    fi
-    m="$(stat -c %Y "$f" 2>/dev/null)" || continue
-    [ "$m" -ge "$cut" ] || rm -f "$f"
-  done
-}
+# prune_labels <cells file>: the tick's label sweep, a file unseen FLEET_LABEL_GRACE_H (24h) removed (ar-4148).
+prune_labels() { ledger_store prune-labels "$1"; }
 
-# label <who> [+name|-name|^name ...]: add, remove or flip labels, then print the session's labels.
-# ^name lets a key binding (agent-panel ctrl-t) flip one without reading it first. `manual` is the
-# human's and never expires, so the literal `label self` may not add it: a session held open on the
-# human's order takes `stay`, which expires once quiet FLEET_CHAT_CLOSE_H (ar-4124). The check is on the
-# word `self`, the form every skill gives a session; it stops a stale instruction, not a session that
-# names its own target on purpose.
-label() {
-  local who="${1:-}" sid op name tmp add
-  [ -n "$who" ] || { echo "usage: fleet-sessions label <who> [+name|-name|^name ...]" >&2; return 2; }
-  if [ "$who" = self ]; then
-    for op in "${@:2}"; do
-      case "$op" in +manual|^manual)
-        echo "fleet-sessions: manual is the human's label; a session held open on the human's order takes +stay" >&2; return 2 ;;
-      esac
-    done
-  fi
-  sid="$(resolve_sid "$who")" || return 2
-  case "$sid" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
-  shift
-  mkdir -p "$LABELS"
-  for op in "$@"; do
-    name="${op#[+^-]}"
-    if [ "$name" = "$op" ] || ! [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9:._-]*$ ]]; then
-      echo "fleet-sessions: label ops are +name, -name or ^name ([A-Za-z0-9:._-]), got '$op'" >&2; return 2
-    fi
-    add=0
-    case "${op:0:1}" in
-      +) add=1 ;;
-      ^) grep -qxF -- "$name" "$LABELS/$sid" 2>/dev/null || add=1 ;;
-    esac
-    tmp="$(mktemp "$LABELS/.$sid.XXXXXX")" || return 1
-    { grep -vxF -- "$name" "$LABELS/$sid" 2>/dev/null; [ "$add" = 1 ] && echo "$name"; } > "$tmp"
-    if [ -s "$tmp" ]; then mv "$tmp" "$LABELS/$sid"; else rm -f "$tmp" "$LABELS/$sid"; fi
-  done
-  [ $# -gt 0 ] && tmux_labels "$sid"
-  labels_of "$sid"
-}
+# label <who> [+name|-name|^name ...]: add, remove or flip labels, put them on the session's tmux window,
+# then print them. `label self` may not add the human's `manual`; a session held open takes `stay` (ar-4124).
+label() { ledger_store label "$@"; }
 
 # tmux_project <state document>: per server, set both options on every session's window and clear
 # them from windows that no longer hold one (a claude that exited in a pane that stayed). One tmux
@@ -231,19 +72,6 @@ tmux_project() {
     unset 'cmd[-1]'
     tmux -L "$srv" "${cmd[@]}" >/dev/null 2>&1 || echo "fleet-sessions: tmux projection on $srv failed" >&2
   done
-}
-
-# tmux_labels <sid>: put one session's labels on its window now, so a change made from agent-panel
-# shows on its relaunch instead of at the next tick. The target comes from the state document; a
-# session too new to be in it gets its labels at the next tick.
-tmux_labels() {
-  local t l
-  t="$(jq -r --arg s "$1" 'first(.sessions[] | select(.session_id == $s) | .target)' "$STATE_FILE" 2>/dev/null)"
-  [[ "$t" == */*:* ]] || return 0
-  l="$(paste -sd, "$LABELS/$1" 2>/dev/null)" || l=""
-  if [ -n "$l" ]; then tmux -L "${t%%/*}" set-option -wq -t "=${t#*/}" @fleet_labels "$l" >/dev/null 2>&1
-  else tmux -L "${t%%/*}" set-option -wqu -t "=${t#*/}" @fleet_labels >/dev/null 2>&1; fi
-  return 0
 }
 
 # --- tick: the stage cells and their changes -------------------------------------------------------------

@@ -72,7 +72,8 @@ to ASK the human a question and later READ the answer.
                                       an ask with options that the words pick the answer);
                                       an agent answer to an approval, a judge human-only ask, one
                                       the judge sent to the human (judge: human) or one at the
-                                      human floor is refused. Any answer releases what the
+                                      human floor is refused, exit 4 (exit 1 when the floor
+                                      could not be read). Any answer releases what the
                                       ask holds (agent-queue ask_pending).
   agent-ask return [--dry-run] (--refused | <id>...)
                                       an agent's answer to an ask `answer` now refuses it goes
