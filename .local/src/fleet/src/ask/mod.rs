@@ -7,6 +7,7 @@
 //! until the verbs that call them are ported (cli).
 
 pub mod answer;
+pub mod board;
 pub mod check;
 pub mod cli;
 pub mod delay;

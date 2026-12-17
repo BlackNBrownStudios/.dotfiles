@@ -26,6 +26,9 @@ impl Row for Period {
         "per_session",
         "vs_prev",
         "est",
+        "landed",
+        "per_pr",
+        "fleet",
     ];
     const STATES: &'static [&'static str] = &["all", "year", "month", "day"];
     const FACETS: &'static [&'static str] = &[];
@@ -41,6 +44,9 @@ impl Row for Period {
             "per_session" => Val::word(self.per_session.text()),
             "vs_prev" => Val::word(self.vs_prev.text()),
             "est" => Val::word(self.est.text()),
+            "landed" => Val::word(self.landed.text()),
+            "per_pr" => Val::word(self.per_pr.text()),
+            "fleet" => Val::word(self.fleet.text()),
             _ => Val::None,
         }
     }

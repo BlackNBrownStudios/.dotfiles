@@ -251,6 +251,7 @@ function spendTable(d) {
 // The year, month and day rows under their own view (h): a year or month row is a total row.
 const PERIOD_COLS = {
   period: ["period"], total: ["total", "n"], days: ["days", "n"], per_day: ["$/day", "n", true], per_session: ["$/session", "n", true], vs_prev: ["vs prev", "n", true], est: ["est.", "n"],
+  landed: ["landed", "n", true], per_pr: ["$/PR", "n", true], fleet: ["fleet", "n", true],
 };
 function periodRows(h) {
   const t = h.table;

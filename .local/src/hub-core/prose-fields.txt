@@ -1,14 +1,11 @@
 # The prose-field guard's data (display.rs, `no_prose_field_is_a_string`). A `pub` field of type
 # String, Cow<'static, str>, or an Option or Vec of one, in a hub-core source file above its tests
-# module, is refused unless it is listed here. A text a person reads is a display::Shown, Count,
+# module, is refused unless its name is listed here. A text a person reads is a display::Shown, Count,
 # When or Block. A line is a whole-line comment or ends in ` # comment`.
 #
 # key <name>: a field name that carries an id, path, key, state or time, never words a person reads,
-#   allowed in every file. A name in display::FIELD_ROLES is never a key
-#   and never open.
-# open <file> <field> <n>: n fields of that name in that file (counted per file, not per struct),
-#   still raw. The list only shrinks: the guard fails on a field not listed, on an entry that counts
-#   more than the file holds, and on a name listed twice.
+#   allowed in every file. A name in display::FIELD_ROLES is never a key, and a name is listed once.
+#   Every other line is refused, an `open` line included: there is no allowance for raw text.
 
 key account
 key accounts
@@ -195,6 +192,7 @@ key kind
 key known_tests
 key labels
 key ladder
+key landed_on # the local day (YYYY-MM-DD) a landed queue item finished (spend_work.rs)
 key lane
 key langfuse
 key last_closed

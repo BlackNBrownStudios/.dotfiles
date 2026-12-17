@@ -112,7 +112,7 @@ function served(d) {
     const rows = d.budget.groups.flatMap((g) => g.bills.map((b) => ({ group: g.name, ...b })));
     d.budget = { ...d.budget, rows, groups: d.budget.groups.map((g) => ({ ...g, bills: [] })), table: view(rows, ["bill", "group", "kind", "cap", "spent", "month", "note"]) };
   }
-  if (d.history && !d.history.why && !d.history.table) d.history = { ...d.history, table: view(d.history.rows, ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"]) };
+  if (d.history && !d.history.why && !d.history.table) d.history = { ...d.history, table: view(d.history.rows, ["period", "total", "days", "per_day", "per_session", "vs_prev", "est", "landed", "per_pr", "fleet"]) };
   if (d.day?.total && !d.day.group_table) d.day = { ...d.day, group_table: view(d.day.groups, ["name", "sessions", "cost", "share", "per_session", "est"]) };
   if (d.tokens) d.tokens = servedTokens(d.tokens);
   return d;
@@ -761,14 +761,14 @@ test("the spend table opens grouped with the total row on top; a group row opens
 });
 
 test("spend: the 30-day chart and month bars, period rows with $/session, then the table's sessions with no chips, search or dropdowns", async () => {
-  const p = (kind, period, total, days, per_day, per_session, vs_prev, est) => ({ kind, period, total, days, per_day: chip(per_day), per_session: chip(per_session), vs_prev: chip(vs_prev), est: chip(est) });
+  const p = (kind, period, total, days, per_day, per_session, vs_prev, est, landed = "-", per_pr = "-", fleet = "-") => ({ kind, period, total, days, per_day: chip(per_day), per_session: chip(per_session), vs_prev: chip(vs_prev), est: chip(est), landed: chip(landed), per_pr: chip(per_pr), fleet: chip(fleet) });
   const bar = (key, usd, measured, estimated) => ({ key, label: key.slice(5), usd, measured, estimated, tip: sh(usd == null ? `${key}: no figure` : `${key}: $${usd}`) });
   const chart = [bar("2026-11-07", 30, 20, 10), bar("2026-11-08", null, 0, 0), bar("2026-11-09", 100, 60, 40)];
   const history = { why: null, month: "Nov $1,579/day vs Oct $1,102/day (+43%)", last_day: "11-09 $1,312 vs 7d median $1,120 (+17%)",
     rows: [p("year", "2026", "$61,300", 54, "$1,135", "$2.40", "-", "38%"), p("month", "2026-11", "$14,210", 9, "$1,579", "$2.51", "+43%", "21%"),
-      p("day", "11-09", "$1,312", 1, "$1,312", "-", "+69%", "21%")],
+      p("day", "11-09", "$1,312", 1, "$1,312", "-", "+69%", "21%", "8", "$164", "35%")],
     older: 3, missing: 2, stale: false, note: sh("est. is the share priced from tokens"), chart, months: [bar("2026-11", 130, 80, 50)],
-    table: { q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3, states: [], columns: ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"].map((k) => col(k)), facets: [] } };
+    table: { q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3, states: [], columns: ["period", "total", "days", "per_day", "per_session", "vs_prev", "est", "landed", "per_pr", "fleet"].map((k) => col(k)), facets: [] } };
   const srow = (sid, session, cost) => ({ sid, session, who: "dream", project: "dotfiles", harness: "claude", cost, share: cost, est: 0, days: 2 });
   const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: sh("2026-11-09: 2 sessions, $95 of the day's $100"), outside: sh(""), groups: [], in_group: "" }),
     rows: [srow("c", "big run", 90), srow("b", "shepherd", 5)], shown_usd: chip("$95"),
@@ -797,7 +797,9 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   const per = h.slice(h.indexOf('data-tbl="h"'));
   assert.equal(per.match(/data-label="\$\/session"/g)?.length, 1, "one $/session column");
   assert.match(per, /\$\/session: what one session cost on an average day/);
-  assert.match(h, /<tr class="allrow"><td>2026-11<\/td><td class="n">\$14,210<\/td><td class="n">9<\/td><td class="n">\$1,579<\/td><td class="n">\$2\.51<\/td><td class="n">\+43%<\/td><td class="n">21%<\/td><\/tr>/);
+  assert.match(h, /<tr class="allrow"><td>2026-11<\/td><td class="n">\$14,210<\/td><td class="n">9<\/td><td class="n">\$1,579<\/td><td class="n">\$2\.51<\/td><td class="n">\+43%<\/td><td class="n">21%<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><\/tr>/);
+  assert.match(h, /<tr class=""><td>11-09<\/td>.*?<td class="n">21%<\/td><td class="n">8<\/td><td class="n">\$164<\/td><td class="n">35%<\/td><\/tr>/, "a day row carries its landed items, $ per PR and fleet share");
+  for (const label of ["landed", "$/PR", "fleet"]) assert.ok(per.includes(`data-label="${label}"`), `the ${label} column`);
   assert.match(h, /<td>11-09<\/td><td class="n">\$1,312<\/td><td class="n">1<\/td><td class="n">\$1,312<\/td><td class="n">-<\/td>/, "a day with no session rows is -, never $0");
   assert.match(h, /\+3 older/);
   assert.match(h, /2 days in the range have no figure and are not counted/);

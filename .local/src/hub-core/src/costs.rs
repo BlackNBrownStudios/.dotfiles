@@ -337,6 +337,7 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
     }
     read_files(&mut c, paths, now);
     read_work(&mut c, runner);
+    day_work(&mut c);
     // The one `settings --json` run feeds the Burn headline's allowance and the Limits sections.
     // A failed read is the view's own `error`, which the two sections show: it is not a read error
     // of the page, so it neither joins `errors` nor keeps the kept read from being kept.
@@ -365,10 +366,7 @@ fn read_work(c: &mut Costs, runner: &dyn Runner) {
     if named.is_empty() {
         return;
     }
-    let found = |items: &[queue::Item], c: &mut Costs| {
-        let hits = items.iter().filter(|i| named.contains(&i.slug));
-        c.items.extend(hits.map(|i| (i.slug.clone(), Facts::of(i))));
-    };
+    let found = |items: &[queue::Item], c: &mut Costs| take_named(&mut c.items, items, &named);
     let since = queue::days_ago(queue::DONE_DAYS - 1);
     match queue::list_since(runner, "all", &since) {
         Ok(items) => found(&items, c),
@@ -380,6 +378,50 @@ fn read_work(c: &mut Costs, runner: &dyn Runner) {
             Err(e) => c.errors.note(format!("agent-queue list: {e}")),
         }
     }
+}
+
+/// The facts of each item in `items` that `named` holds and `into` does not: the memo's read
+/// comes first and is fresher than the older list kept for the day, so an item both hold keeps
+/// the memo's facts.
+fn take_named(into: &mut Items, items: &[queue::Item], named: &BTreeSet<String>) {
+    for i in items.iter().filter(|i| named.contains(&i.slug)) {
+        into.entry(i.slug.clone()).or_insert_with(|| Facts::of(i));
+    }
+}
+
+/// The History day rows' landed, $ per PR and fleet share, for the days the `work` read covered
+/// (the longest window's nightly days): each landed item a session row names, on the local day it
+/// finished, and each session row's dollars under its work class.
+fn day_work(c: &mut Costs) {
+    let mut history = std::mem::take(&mut c.history);
+    let covered: BTreeSet<String> = window_days(c, longest())
+        .into_iter()
+        .map(|d| d.date.clone())
+        .collect();
+    let mut landed: BTreeMap<&str, u64> = BTreeMap::new();
+    for day in c.items.values().filter_map(|f| f.landed_on.as_deref()) {
+        *landed.entry(day).or_default() += 1;
+    }
+    let work = |d: &crate::spend_history::Day| {
+        covered
+            .contains(&d.date)
+            .then(|| crate::spend_history::DayWork {
+                landed: landed.get(d.date.as_str()).copied().unwrap_or(0),
+                fleet_usd: d
+                    .sessions
+                    .iter()
+                    .filter(|s| {
+                        let item = c.items.get(s.queue_item.as_deref().unwrap_or(""));
+                        crate::spend_work::is_fleet(
+                            c.classes.class(s.origin.as_deref().unwrap_or(""), item),
+                        )
+                    })
+                    // a fold from +0.0: an empty f64 sum is -0.0, which prints "-0%"
+                    .fold(0.0, |sum, s| sum + s.usd),
+            })
+    };
+    crate::spend_history::with_work(&mut history, &c.spend_days, work);
+    c.history = history;
 }
 
 /// The items `agent-queue list` gives back to the longest window's first day, for the sessions

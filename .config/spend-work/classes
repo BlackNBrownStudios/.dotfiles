@@ -11,6 +11,7 @@
 #   plan         its item was queued from a plan (`agent-queue add --plan`)
 #   item         it names a queue item the read found
 # A session no line takes is `(no class)`. Missing file: hub-core's built-in copy of this one.
+# A class named `fleet ...` is the fleet's own upkeep: the day table's fleet share sums those.
 
 origin:runner                                       runner
 origin:interactive                                  you
