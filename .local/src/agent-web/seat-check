@@ -60,8 +60,10 @@ else
 fi
 
 if [ -r "$LOG" ]; then
-  since=$(( $(date +%s) - SEAT_HOURS * 3600 ))
-  [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]] && [ "$SENTINEL_SINCE" -gt "$since" ] && since=$SENTINEL_SINCE
+  since=$(( $(date +%s) - SEAT_HOURS * 3600 )) window="in ${SEAT_HOURS}h"
+  if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]] && [ "$SENTINEL_SINCE" -gt "$since" ]; then
+    since=$SENTINEL_SINCE window="since the fix at $(date -d "@$since" '+%m-%d %H:%M')"
+  fi
   # bounded: one epoch number
   failed=$(jq -r --argjson since "$since" \
     'select(.via == "web" and (.at // 0) >= $since and .outcome != "ok")
@@ -70,8 +72,8 @@ if [ -r "$LOG" ]; then
     unread+=("$LOG is not one JSON entry a line")
   else
     nf=$(printf '%s' "$failed" | grep -c .)
-    echo "commands: $nf web commands failed or refused in ${SEAT_HOURS}h"
-    [ "$nf" -eq 0 ] || { printf '  %s\n' "$failed" | cut -c1-200; reasons+=("$nf web commands failed in ${SEAT_HOURS}h, newest: $(printf '%s\n' "$failed" | tail -n 1 | cut -c1-120)"); }
+    echo "commands: $nf web commands failed or refused $window"
+    [ "$nf" -eq 0 ] || { printf '  %s\n' "$failed" | cut -c1-200; reasons+=("$nf web commands failed $window, newest: $(printf '%s\n' "$failed" | tail -n 1 | cut -c1-120)"); }
   fi
 else
   unread+=("no audit log at $LOG")
