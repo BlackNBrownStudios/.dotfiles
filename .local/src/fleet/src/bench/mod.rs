@@ -28,6 +28,8 @@ pub mod review;
 pub mod routes;
 pub mod sample;
 pub mod scorecard;
+pub mod sizes;
+pub mod sources;
 pub mod startup;
 pub mod triage;
 pub mod vals;
