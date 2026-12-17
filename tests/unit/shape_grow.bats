@@ -349,11 +349,11 @@ EOF
   assert_output --partial 'third.sh:2 copy constant LEDGER'
 }
 
-@test "copy: the block fleet-split writes in each entry is no constant copy (negative control: the same lines outside it are)" {
+@test "copy: the tool libs block in each entry is no constant copy (negative control: the same lines outside it are)" {
   cnf 'block-lines 6'
   : >"$R/README"; a=$(commit)
   for t in one two; do
-    { echo '#!/usr/bin/env bash'; echo '# >>> fleet-split: sources this tool'"'"'s libs'; echo 'SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")'; echo '# <<< fleet-split'; } >"$R/$t"
+    { echo '#!/usr/bin/env bash'; echo '# >>> tool libs: sources this tool'"'"'s libs'; echo 'SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")'; echo '# <<< tool libs'; } >"$R/$t"
   done; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success

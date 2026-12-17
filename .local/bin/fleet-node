@@ -24,7 +24,8 @@
 #       It also reads what the holder runs from its owners: each tool the installer links (local_rust_tools),
 #       the Sentinel dead-man URL file, each tool a watch without `lease: tools` runs (sentinel-manifest
 #       runs-here) and total memory over FLEET_READY_MEM_FLOOR_MB (16384), or FLEET_READY_NOPLACE_MEM_FLOOR_MB
-#       (7168) on a home whose roster row says fleet_place: false.
+#       (7168) on a home whose roster row says fleet_place: false; and its user slice: a kernel OOM kill at the slice's
+#       MemoryMax in FLEET_READY_OOM_WINDOW_S (a day), or tmpfs over FLEET_READY_SHMEM_MAX_PCT (10) of it (slice_needs).
 #   fleet-node files
 #       the path of each key file `ready` checks, one a line, each asked of the tool that reads it, so a play
 #       copies the same list from the workstation (home-config fleet-worker).
@@ -281,6 +282,16 @@ web_needs() {
 # holder_room still measures, so a holder this size starts no session of its own.
 # mechanism: agent-web's cap plus the lanes, re-derived with that cap, not an operator choice
 : "${FLEET_READY_NOPLACE_MEM_FLOOR_MB:=7168}"
+# The cgroup root whose user.slice/user-<uid>.slice slice_needs reads (tests point it at a tree).
+: "${FLEET_NODE_CGROUP:=/sys/fs/cgroup}"
+# How long a kernel OOM kill at the user slice's MemoryMax keeps a home not ready.
+# measured: razer-laptop, 2026-12-12 to 12-16: 21 kills at its 20 GiB slice, 16 of them on 12-14 and 1 on 12-16; a day with none is a slice that fits its load again
+# mechanism: a window read off the kills, re-measured when a home's kills are, not an operator choice
+: "${FLEET_READY_OOM_WINDOW_S:=86400}"
+# Shared memory (tmpfs /tmp, /dev/shm) the user slice may hold, in percent of its MemoryMax, before a home is not ready.
+# measured: razer-laptop's 20 GiB slice held 1.1 GiB (5.5%) with /tmp clean on 2026-12-17; its OOM kills began at 8.1 GiB (40%) on 12-14
+# mechanism: a share between a clean slice and the one that was killed, re-measured with them, not an operator choice
+: "${FLEET_READY_SHMEM_MAX_PCT:=10}"
 # The file Sentinel's companion pings the off-site dead-man from (watch-companion-loop reads the same name).
 : "${SENTINEL_DEADMAN_URL_FILE:=$HOME/.config/sentinel/deadman-url}"
 
@@ -360,6 +371,43 @@ memory_needs() {
   return 0
 }
 
+# slice_needs -> one line per way this user's slice starves what runs in it: a kernel OOM kill at the slice's own
+# MemoryMax in the last FLEET_READY_OOM_WINDOW_S, and shared memory over FLEET_READY_SHMEM_MAX_PCT of that MemoryMax.
+# razer-laptop, 2026-12-11 to 12-17: 21 kills at its 20 GiB slice took tmux servers, fleet-bench and schedules-sync
+# while leaked /tmp files held 8 to 10.6 GiB of it, tmpfs cannot swap out, and nothing said so (ar-10135). A kill in a
+# unit with its own cap (agent-web) is that unit's, not the slice's. No slice, no MemoryMax, or a kernel log this user
+# cannot read (a fleet-agent container, a host without systemd-journal access) is unknown, never a need.
+# FLEET_NODE_KLOG names a file of kernel lines in journalctl's short-unix form, read in place of journalctl -k (tests).
+slice_needs() {
+  local uid slice since log rc=0 hit n t max shmem
+  uid=$(id -u)
+  slice="$FLEET_NODE_CGROUP/user.slice/user-$uid.slice"
+  if ! [[ "$FLEET_READY_OOM_WINDOW_S" =~ ^[0-9]+$ ]]; then
+    echo "FLEET_READY_OOM_WINDOW_S is '$FLEET_READY_OOM_WINDOW_S', not a number of seconds"
+  else
+    since=$(($(date +%s) - FLEET_READY_OOM_WINDOW_S))
+    if [ -n "${FLEET_NODE_KLOG-}" ]; then log=$(cat -- "$FLEET_NODE_KLOG" 2>/dev/null) || rc=$?
+    # A day of kernel log is megabytes of firewall lines on a home (1.7 MB on the workstation, 2026-12-17): keep the kills.
+    else log=$(timeout 30 journalctl -k -q --no-pager -o short-unix --since "@$since" 2>/dev/null | { grep -F 'oom-kill:constraint' || true; }) || rc=$?
+    fi
+    [ "$rc" -ne 0 ] || hit=$(awk -v since="$since" -v cg="oom_memcg=/user.slice/user-$uid.slice," '
+      index($0, "oom-kill:constraint") && index($0, cg) && $1 + 0 >= since { n++; if ($1 + 0 > t) t = $1 + 0 }
+      END { if (n) printf "%d %d\n", n, t }' <<<"$log")
+    if [ -n "${hit-}" ]; then
+      read -r n t <<<"$hit"
+      echo "the kernel OOM-killed in this user slice $n time(s) in the last $((FLEET_READY_OOM_WINDOW_S / 3600)) h, the newest at $(date -d "@$t" '+%m-%d %H:%M'): what runs here dies at its MemoryMax (journalctl -k -g oom_memcg names what died; memory.stat what held the slice)"
+    fi
+  fi
+  { read -r max <"$slice/memory.max"; } 2>/dev/null && [[ "$max" =~ ^[0-9]+$ ]] && [ "$max" -gt 0 ] || return 0
+  shmem=$(awk '$1 == "shmem" { print $2 }' "$slice/memory.stat" 2>/dev/null) && [[ "$shmem" =~ ^[0-9]+$ ]] || return 0
+  [[ "$FLEET_READY_SHMEM_MAX_PCT" =~ ^[0-9]+$ ]] || { echo "FLEET_READY_SHMEM_MAX_PCT is '$FLEET_READY_SHMEM_MAX_PCT', not a percent"; return 0; }
+  [ $((shmem * 100)) -gt $((max * FLEET_READY_SHMEM_MAX_PCT)) ] || return 0
+  awk -v s="$shmem" -v m="$max" -v p="$FLEET_READY_SHMEM_MAX_PCT" 'BEGIN {
+    printf "shared memory (tmpfs /tmp, /dev/shm) holds %.1f GiB, %d%% of this user slice'"'"'s %.1f GiB MemoryMax, over FLEET_READY_SHMEM_MAX_PCT (%d): tmpfs never swaps out, so it starves the sessions and lanes; du -xsh /tmp/* finds the leak\n",
+      s / 2^30, int(s * 100 / m), m / 2^30, p }'
+  return 0
+}
+
 # owner_needs -> what the holder runs, read from its owners rather than listed here (ar-7433): razer-laptop
 # passed a hand-written list and held `fleet` without agent-action and timebox linked, the Sentinel dead-man
 # URL, and the memory for agent-web beside 15 session units.
@@ -368,6 +416,7 @@ owner_needs() {
   deadman_needs
   watch_needs
   memory_needs
+  slice_needs
 }
 
 # lease_files -> "<path>|<who reads it>" per key file a fleet-lease lane reads, the path asked of that

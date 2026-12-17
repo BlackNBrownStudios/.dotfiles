@@ -200,14 +200,15 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 }
 
 # jobs_step <event> <title> <test files> <crates> [notes files]: tests.yml's picks step that decides
-# the rust, notes and fail-before jobs, run against stubs: curl serves <title> (or fails, with
+# the rust, notes and fail-before jobs, run with the real fleet-bin.sh against stubs: curl serves <title> (or fails, with
 # STUB_CURL_FAIL set, so the step falls back to EVENT_TITLE), tests/fail-before.sh --files prints
 # <test files>, tests/pick.sh rust prints <crates>, tests/pick.sh notes prints [notes files]
 # (default: one file) and tests/pick.sh ui one file, and git diff exits STUB_DIFF_RC (default 0, the
 # fronts' inputs unchanged). Prints the outputs that decide the three jobs.
 jobs_step() {
   local w=$BATS_TEST_TMPDIR/w
-  mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests"
+  mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests" "$w/.github/actions/fleet-bin"
+  cp "$SRC/../.github/actions/fleet-bin/fleet-bin.sh" "$w/.github/actions/fleet-bin/"
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["picks"]["steps"]
 print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/workflows/tests.yml" >"$w/jobs.sh"
