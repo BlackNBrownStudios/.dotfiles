@@ -94,6 +94,7 @@ last() { tail -n 1 "$LOG" | jq -c "$1"; }
   assert_equal "$(jq -c '.event' "$LOG" | tr '\n' ' ')" '"start" "stop" "start" '
   assert_equal "$(jq -c 'select(.event == "stop") | [.result, .code, .status, .reason, .count, (.last | type)]' "$LOG")" \
     '["exit-code","exited","1",null,20,"string"]'
+  assert_equal "$(ls -A "${LOG%/*}")" 'agent-web.service.jsonl'
 }
 
 @test "a different failure, or a stop that succeeded, starts a new line instead of folding" {

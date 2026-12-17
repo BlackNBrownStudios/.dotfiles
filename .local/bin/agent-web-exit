@@ -61,16 +61,17 @@ case "$verb" in
 esac
 [ -n "$line" ] || unrecorded "jq gave no line"
 
-# rewrite <command...>: replace the record with what the command prints. The copy is made outside the
-# synced store, so store-sync never commits it; one unit's start and stop hooks run one after the other,
-# so no append lands between the read and the rewrite.
+# rewrite <command...>: replace the record with what the command prints, renamed over it so a reader
+# (/healthz/restarts, a store-sync commit) never sees it half written; a fold runs every RestartSec in a
+# loop. The temp file is a dot file beside the record, which store-sync keeps out of the store
+# (LOCAL_ONLY unit-exits/.*.??????); one unit's start and stop hooks run one after the other, so no
+# append lands between the read and the rename.
 rewrite() {
-  local tmp rc
-  tmp=$(mktemp "${UNIT_STOP_REASON_DIR%/*}/agent-web-exit.XXXXXX" 2>/dev/null || mktemp) || return 1
-  "$@" >"$tmp" && cat "$tmp" >"$LOG"
-  rc=$?
+  local tmp
+  tmp=$(mktemp "${LOG%/*}/.${LOG##*/}.XXXXXX") || return 1
+  if "$@" >"$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$LOG"; then return 0; fi
   rm -f "$tmp"
-  return "$rc"
+  return 1
 }
 # folded <stop line>: the record with its last two lines (that stop, then a start) as one counted stop.
 folded() { sed '$d' "$LOG" | sed '$d' && printf '%s\n' "$1"; }

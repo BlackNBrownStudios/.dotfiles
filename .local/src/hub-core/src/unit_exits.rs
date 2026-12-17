@@ -7,7 +7,9 @@
 //! `oom-kill`, `exit-code`) is unplanned. A start whose host's line before it was a start is a stop
 //! the record missed: the host or the user manager went down and `ExecStopPost` never ran. A stop
 //! line with a `count` is a restart loop the writer folded: `count` identical stops, the first at
-//! `at` and the latest at `last`, so it counts `count` times and is dated by `last`.
+//! `at` and the latest at `last`, so it counts `count` times and is dated by `last`. The writer
+//! rewrites that line in place, and a union merge of two hosts' tails can keep two of its versions:
+//! stop lines of one host with one `at` are one stop, read at the largest count.
 //!
 //! The kernel's oom_kill count comes from `memory.events` of the cgroup a `/proc/<pid>/cgroup`
 //! names. Under `OOMPolicy=continue` a child killed at `MemoryMax` leaves the unit up, so that kill
@@ -95,14 +97,25 @@ impl Line {
 /// a record line is counted in `skipped_lines`, never dropped unseen.
 fn summarize(text: impl Iterator<Item = Option<String>>, now: DateTime<Utc>) -> Value {
     let mut skipped = 0u64;
-    let lines: Vec<(DateTime<Utc>, Line)> = text
-        .filter(|l| l.as_deref().is_none_or(|l| !l.trim().is_empty()))
-        .filter_map(|l| {
-            let parsed = l.as_deref().and_then(Line::parse);
-            skipped += u64::from(parsed.is_none());
-            parsed
-        })
-        .collect();
+    let mut lines: Vec<(DateTime<Utc>, Line)> = Vec::new();
+    let mut stop_at: HashMap<(Option<String>, String), usize> = HashMap::new();
+    for l in text.filter(|l| l.as_deref().is_none_or(|l| !l.trim().is_empty())) {
+        let Some((at, line)) = l.as_deref().and_then(Line::parse) else {
+            skipped += 1;
+            continue;
+        };
+        if line.event == "stop" {
+            let key = (line.host.clone(), line.at.clone());
+            if let Some(&i) = stop_at.get(&key) {
+                if line.times() > lines[i].1.times() {
+                    lines[i] = (at, line);
+                }
+                continue;
+            }
+            stop_at.insert(key, lines.len());
+        }
+        lines.push((at, line));
+    }
     // store-sync merges each host's lines as a union, which keeps one host's lines in the order it
     // wrote them but may interleave hosts, so each host is read in file order, never re-sorted
     // by `at`: a restart's stop and start often share one second.
@@ -253,6 +266,33 @@ mod tests {
                 &h["last_unplanned"]["count"]
             ),
             (&at(1).into(), &at(5).into(), &20.into()),
+            "{h}"
+        );
+    }
+
+    #[test]
+    fn two_versions_of_one_folded_stop_a_union_merge_kept_are_one_stop() {
+        let first = at(5);
+        let stop = |count: u64, last: i64| {
+            format!(
+                r#"{{"at":"{first}","host":"a","event":"stop","result":"exit-code","count":{count},"last":"{}"}}"#,
+                at(last)
+            )
+        };
+        let lines = [
+            format!(r#"{{"at":"{}","host":"a","event":"start"}}"#, at(6)),
+            stop(6, 2),
+            stop(5, 3),
+            format!(r#"{{"at":"{}","host":"a","event":"start"}}"#, at(2)),
+        ];
+        let h = summarize(lines.into_iter().map(Some), Utc::now());
+        assert_eq!(
+            (
+                &h["stops_7d"],
+                &h["unrecorded_7d"],
+                &h["last_stop"]["count"]
+            ),
+            (&6.into(), &0.into(), &6.into()),
             "{h}"
         );
     }
