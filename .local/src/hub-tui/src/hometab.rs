@@ -298,7 +298,7 @@ fn card_lines(c: &Card, p: Palette, cw: usize) -> [Line<'static>; 4] {
         .find(|f| f.level != Level::Ok)
         .or_else(|| c.lists.last().and_then(|l| l.rows.first()));
     let last = match (&c.error, look) {
-        (Some(e), _) => Line::styled(e.text().to_string(), p.warn()),
+        (Some(e), _) => Line::styled(e.full().to_string(), p.warn()),
         (None, Some(f)) => Line::from(vec![
             Span::styled("> ", p.dim()),
             Span::styled(f.text.text().to_string(), level_style(f.level, p)),
@@ -353,7 +353,7 @@ pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>
         return vec![head(vec![Span::styled("reading", p.dim())])];
     };
     if let Some(e) = &c.error {
-        return vec![head(vec![Span::styled(e.text().to_string(), p.warn())])];
+        return vec![head(vec![Span::styled(e.full().to_string(), p.warn())])];
     }
     let mut spans = vec![];
     for (i, n) in c.nodes.iter().enumerate() {
@@ -689,6 +689,20 @@ mod tests {
             chain_lines(Some(&ok), Palette { no_color: true }, 100).len(),
             1
         );
+    }
+
+    // A chain that could not be drawn says its whole error, cut only by the width.
+    #[test]
+    fn a_long_chain_error_is_drawn_whole() {
+        let why = format!("{}; flow.json has no chip", "queue read failed ".repeat(14));
+        let e = hub_core::display::Shown::note(&why);
+        assert_ne!(e.text(), why, "the note cuts it");
+        let c = hub_core::chain::Chain {
+            error: Some(e),
+            ..Default::default()
+        };
+        let t = plain(&chain_lines(Some(&c), Palette { no_color: true }, 400)[0]);
+        assert!(t.ends_with("flow.json has no chip"), "{t}");
     }
 
     #[test]

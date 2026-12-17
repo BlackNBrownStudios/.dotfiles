@@ -305,7 +305,7 @@ impl Controls {
             return;
         }
         let mut parts = self.capacity.iter().flat_map(|c| &c.parts);
-        match parts.find_map(|p| Some((p.action?.to_string(), p.confirm.text().to_string()))) {
+        match parts.find_map(|p| Some((p.action?.to_string(), p.confirm.full().to_string()))) {
             Some(armed) => {
                 self.said = None;
                 self.starting = Some(armed);
@@ -934,6 +934,26 @@ pub mod tests {
         assert_eq!(
             press(&mut c, KeyCode::Char('y')),
             Ask::Start("runners-reload".into())
+        );
+    }
+
+    // The confirm is asked in its whole words: a sentence past the note's cap keeps its last clause.
+    #[test]
+    fn a_long_confirm_is_asked_whole() {
+        let mut c = Controls::default();
+        let mut cap = capacity(true);
+        let long = format!(
+            "{} and drop its queue?",
+            "Reload every runner pool ".repeat(10)
+        );
+        cap.parts[1].confirm = hub_core::display::Shown::note(&long);
+        assert_ne!(cap.parts[1].confirm.text(), long.trim(), "the note cuts it");
+        c.capacity = Some(cap);
+        press(&mut c, KeyCode::Char('T'));
+        let asked = c.starting.as_ref().map(|(_, q)| q.as_str());
+        assert!(
+            asked.is_some_and(|q| q.ends_with("drop its queue?")),
+            "{asked:?}"
         );
     }
 
