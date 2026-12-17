@@ -653,24 +653,21 @@ short_floor_start() {
 
 # record_read -> `notes log --days 2 --json`, the chain record the start window (started_epochs), the reap moves
 # (hour_events) and the last run start (last_run_start) read, with notes' rc: nonzero when it cannot be read, so a
-# reader fails closed rather than reading an empty record as no starts and no moves. One command reads it once
-# (RECORD_SHARE, which the script's entry opens and its EXIT trap removes), and again after each dispatch `started` event its own starts write (record_bump), so
-# a later gate of the pass counts the pass's own starts; with no share open it reads now. Why: every gate of a pass,
-# once a candidate, read the whole record again (ar-10092).
+# reader fails closed rather than reading an empty record as no starts and no moves. One command keeps one read
+# (RECORD_SHARE, which the script's entry opens and its EXIT trap removes) while the record file (NOTES_INGEST) is
+# unchanged: any line written since, by this command's own starts or any other writer, keys a fresh read. A failed
+# read is not kept, so the next reader tries again. With no share open, or a record file it cannot stat (so no change
+# it could see), it reads now. Why: every gate of a pass, once a candidate, read the whole record again (ar-10092).
 record_read() {
-  local f
-  [ -n "${RECORD_SHARE:-}" ] && [ -d "$RECORD_SHARE" ] || { notes log --days 2 --json 2>/dev/null; return; }
-  # The generation is read before the record: a start that lands during the read leaves this copy a generation behind.
-  f=$RECORD_SHARE/log.$(stat -c %s "$RECORD_SHARE/gen" 2>/dev/null || echo 0)
-  if [ ! -e "$f.rc" ]; then
-    notes log --days 2 --json >"$f.$BASHPID" 2>/dev/null; echo "$?" >"$f.rc.$BASHPID"
-    mv -f "$f.$BASHPID" "$f" && mv -f "$f.rc.$BASHPID" "$f.rc"
-  fi
-  cat "$f"; return "$(<"$f.rc")"
+  local f key rc
+  # Keyed before the read: a line that lands during it leaves this copy under a key the file no longer has.
+  [ -n "${RECORD_SHARE:-}" ] && [ -d "$RECORD_SHARE" ] && key=$(stat -c '%i.%s.%.9Y' "$NOTES_INGEST" 2>/dev/null) ||
+    { notes log --days 2 --json 2>/dev/null; return; }
+  f=$RECORD_SHARE/log.$key
+  [ ! -e "$f" ] || { cat "$f"; return 0; }
+  notes log --days 2 --json >"$f.$BASHPID" 2>/dev/null; rc=$?
+  if [ "$rc" = 0 ]; then mv -f "$f.$BASHPID" "$f" && cat "$f"; else rm -f "$f.$BASHPID"; return "$rc"; fi
 }
-
-# record_bump -- a dispatch `started` event was written (dispatch_event): the next record_read reads the record afresh.
-record_bump() { [ -z "${RECORD_SHARE:-}" ] || printf . >>"$RECORD_SHARE/gen" 2>/dev/null || :; }
 
 # record_unread -> the words for a record record_read could not read, which a reader that fails closed says.
 record_unread() { echo "the chain record (notes log --days 2 --json) could not be read"; }

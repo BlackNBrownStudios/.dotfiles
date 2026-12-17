@@ -190,9 +190,8 @@ fj_pr_close() {
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
-# steps go under their own stage of the registry (flow.json): promote_event, settle_event. A start refreshes the
-# command's record read (record_bump), so its next gate counts it.
-dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; [ "$1" != started ] || record_bump; }
+# steps go under their own stage of the registry (flow.json): promote_event, settle_event.
+dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; }
 # promote_event <action> <project> <text> [record flags...] -> a row promoted (board -> queue) or refused.
 promote_event() { chain_event promote "$@" --by fleet-dispatch; }
 # settle_event <project> <text> [record flags...] -> a row closed or handed back once its item ended

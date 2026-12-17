@@ -175,10 +175,13 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_equal "$(jq -c '[.record_unreadable, .reaped_1h]' <<<"$output")" '[0,1]'
 }
 
-# ar-10092: every gate of a pass read `notes log --days 2 --json` again, once a candidate; one command reads it once.
-@test "one command reads the chain record once for all its gates and stats reads, and again after its own start" {
+# ar-10092: every gate of a pass read `notes log --days 2 --json` again, once a candidate; one command reads it once
+# while the record file is unchanged.
+@test "one command reads the chain record once for all its gates and stats reads, and again once the record changes" {
   two_items
   export DISPATCH_START_LOAD=4
+  # the record file the share keys on is the one the notes stub's log prints
+  export DISPATCH_NOTES_INGEST="$NOTES_FIXTURE/log.jsonl"; NOTES_INGEST=$DISPATCH_NOTES_INGEST
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   dispatch_started now a
   mkdir -p "$FLEET_DISPATCH_DIR"
@@ -194,7 +197,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stats
   assert_success
   assert_equal "$(reads)" 1
-  # In one command's share, a start it writes refreshes the read, so its next gate counts that start.
+  # In one command's share: a start it writes changes the record, so its next gate reads it afresh and counts it.
   : > "$NOTES_FIXTURE/calls.log"
   RECORD_SHARE=$(mktemp -d "$BATS_TEST_TMPDIR/record.XXXXXX")
   run pending_load 4
@@ -205,6 +208,26 @@ export DISPATCH_CPUS_ALLOWED=0-3
   run pending_load 4
   assert_output "2 8.0"
   assert_equal "$(reads)" 2
+  # A start another writer adds (a hand start, a worker's import) is read the same way.
+  dispatch_started now c
+  run pending_load 4
+  assert_output "3 12.0"
+  assert_equal "$(reads)" 3
+  # A failed read is not kept: the next reader tries again and counts the starts once it reads.
+  dispatch_started now d
+  touch "$NOTES_FIXTURE/log.fail"
+  run pending_load 4
+  assert_failure
+  rm "$NOTES_FIXTURE/log.fail"
+  run pending_load 4
+  assert_output "4 16.0"
+  assert_equal "$(reads)" 5
+  # A record file it cannot stat shows no change, so each reader reads it live rather than keep a copy.
+  NOTES_INGEST=$NOTES_FIXTURE/no-such-record
+  run pending_load 4
+  run pending_load 4
+  assert_output "4 16.0"
+  assert_equal "$(reads)" 7
 }
 
 # #4915 review (ar-10092): stats counted any item-moved event whose writer began "fleet-dispatch" as reap's; reap now
