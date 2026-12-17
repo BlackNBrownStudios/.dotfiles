@@ -27,8 +27,9 @@ health_rows() {
   # it is PENDING, not new: fleet-health-coverage ran 10 minutes into such a sweep and named 16 parts
   # with live watches as unprobed (2026-12-17, ar-10182). No .since at all is no start, so "new" stands.
   began=$(while IFS=$'\t' read -r w p; do
-    [ -n "$w" ] && [ -r "$TRIAGE_WATCH_STATE/$w.since" ] && head -n1 "$TRIAGE_WATCH_STATE/$w.since" && echo
-  done <<<"$tags" | grep -E '^[0-9]+$' | sort -n | head -n1)
+    s=; [ -n "$w" ] && [ -r "$TRIAGE_WATCH_STATE/$w.since" ] && read -r s <"$TRIAGE_WATCH_STATE/$w.since"
+    [[ "$s" =~ ^[0-9]+$ ]] && echo "$s"
+  done <<<"$tags" | sort -n | awk 'NR == 1')
   # A dead Sentinel leaves every .state frozen, so a reading older than the watch's poll window
   # (sentinel-watch.sh, the rule every reader of a watch shares) is STALE, and counts as ERROR; so does an UNKNOWN one (below).
   tags=$(while IFS=$'\t' read -r w p; do
