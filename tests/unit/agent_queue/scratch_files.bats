@@ -31,18 +31,20 @@ STUB
   chmod +x "$SANDBOX/bin/jq"
 }
 
-# kill_listing <signal> [list args...]: start a listing, wait for the stub to hold it, check TMPDIR is empty
-# while it runs, then kill its process group with <signal> and wait for it.
+# kill_listing <signal> [list args...]: start a listing, wait for the stub to hold it, note what TMPDIR holds
+# while it runs, kill its process group with <signal> and wait for it, then check that note was empty. The
+# kill comes before any assert: a failed assert first would leave the held listing alive, and bats waits
+# on it forever (the fail-before-fix run hung 10 min on main, #6092). The listing closes fd 3 for that reason.
 kill_listing() {
-  local sig=$1 pid
+  local sig=$1 pid during
   shift
-  TMPDIR="$SANDBOX/scratch" setsid agent-queue list "$@" >/dev/null 2>&1 &
+  TMPDIR="$SANDBOX/scratch" setsid agent-queue list "$@" >/dev/null 2>&1 3>&- &
   pid=$!
   read -r _ < "$SANDBOX/held"
-  run ls -A "$SANDBOX/scratch"
-  assert_output ''
+  during="$(ls -A "$SANDBOX/scratch")"
   kill "-$sig" -- "-$pid"
   wait "$pid" || true
+  assert_equal "$during" ''
 }
 
 @test "a listing killed by TERM mid-run leaves no scratch file" {
@@ -58,7 +60,7 @@ kill_listing() {
 }
 
 @test "a listing let go still reads its items (negative control: the record file is read through its fd)" {
-  ( read -r _ < "$SANDBOX/held"; echo go > "$SANDBOX/go" ) &
+  ( read -r _ < "$SANDBOX/held"; echo go > "$SANDBOX/go" ) 3>&- &
   TMPDIR="$SANDBOX/scratch" run agent-queue list --json --state all
   assert_success
   assert_output --partial '"slug":"one"'
