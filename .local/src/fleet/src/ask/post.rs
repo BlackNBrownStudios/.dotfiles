@@ -229,20 +229,32 @@ fn resume_form(resume: &str, bin: &str) -> Res<()> {
 /// `option_notes`. Every option carries its meaning: a bare label is what the judge defers on
 /// and what the human cannot weigh from a board.
 fn split_options(raw: &str) -> Res<(String, String)> {
-    let (mut slugs, mut notes, mut bare) = (Vec::new(), Vec::new(), Vec::new());
+    match option_pairs(raw) {
+        Ok(pairs) => {
+            let (slugs, notes): (Vec<String>, Vec<String>) = pairs.into_iter().unzip();
+            Ok((slugs.join("|"), notes.join("|")))
+        }
+        Err(bare) => no(&format!("agent-ask post: every option needs its meaning, --options 'slug=what it does|slug=what it does' (no meaning: {bare})."), EX_BAD_CALL),
+    }
+}
+
+/// Each `slug=meaning` of a pipe-separated option spec as a (slug, meaning) pair, both one line;
+/// Err names the slugs with no meaning, comma-separated. post and line both read a spec here.
+pub(crate) fn option_pairs(raw: &str) -> Result<Vec<(String, String)>, String> {
+    let (mut pairs, mut bare) = (Vec::new(), Vec::new());
     for o in raw.split('|') {
         let (slug, note) = o.split_once('=').unwrap_or((o, ""));
         let (slug, note) = (oneline(slug), oneline(note));
         if note.is_empty() {
             bare.push(slug.clone());
         }
-        slugs.push(slug);
-        notes.push(note);
+        pairs.push((slug, note));
     }
-    if !bare.is_empty() {
-        return no(&format!("agent-ask post: every option needs its meaning, --options 'slug=what it does|slug=what it does' (no meaning: {}).", bare.join(", ")), EX_BAD_CALL);
+    if bare.is_empty() {
+        Ok(pairs)
+    } else {
+        Err(bare.join(", "))
     }
-    Ok((slugs.join("|"), notes.join("|")))
 }
 
 /// A line with each `"..."` pair taken out.

@@ -691,3 +691,51 @@ SH
   run "$AGENT_ASK" line nope99 'gm-4 (leave): d'
   assert_failure 1
 }
+
+@test "line --options adds the answers a line offers, each with its meaning, once; an option with no meaning is refused, rc 2 (ar-10079)" {
+  local id; id="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|leave-all=leave' --context 'Lines: - gm-1 (start): a' 'Decision sheet: start or leave?')"
+  run "$AGENT_ASK" line --options 'demo start=start it|demo inbox=to the Inbox' "$id" 'demo (project): rows dm-1'
+  assert_success
+  assert_equal "$(sed -n 's/^options: //p' "$(ask_file "$id")")" 'recs|leave-all|demo start|demo inbox'
+  assert_equal "$(sed -n 's/^option_notes: //p' "$(ask_file "$id")")" 'each line|leave|start it|to the Inbox'
+  # a second project line names the same answers: nothing is added twice, and its line still joins
+  run "$AGENT_ASK" line --options 'DEMO START=start it|demo inbox=to the Inbox' "$id" 'demo (project): rows dm-2'
+  assert_success
+  assert_equal "$(sed -n 's/^options: //p' "$(ask_file "$id")")" 'recs|leave-all|demo start|demo inbox'
+  grep -q 'rows dm-1 - demo (project): rows dm-2$' "$(ask_file "$id")"
+  # NEGATIVE CONTROL: an option with no meaning adds nothing, not even the line
+  run "$AGENT_ASK" line --options 'demo drop' "$id" 'demo (project): rows dm-3'
+  assert_failure 2
+  ! grep -q 'dm-3' "$(ask_file "$id")" || fail "a refused line joined"
+  run "$AGENT_ASK" line --options
+  assert_failure 2
+}
+
+@test "a decision sheet's project line offers only answers agent-ask answer takes, and each one settles its row (ar-10079)" {
+  local v="$REPO_ROOT/.local/src/fleet-dispatch/lib" choice id pick ctx
+  # the sheet and its project line as fleet-dispatch's sheet_put writes them
+  # shellcheck source=/dev/null
+  source "$v/verdicts.sh"
+  # shellcheck source=/dev/null
+  source "$v/reconcile.sh"
+  local line='demo (project, start or inbox, no recommendation): rows dm-1: dispatch does not list project demo'
+  ctx="$SHEET_CTX - $line"
+  for choice in 'demo start' 'demo inbox'; do
+    id="$("$AGENT_ASK" post --kind approval --project demo --options "$SHEET_OPTS" --recommend recs --why 'the decision sheet' \
+      --context "$SHEET_CTX - - dm-9 (leave): held" -- "$SHEET_Q start, move to your sheet, or leave each demo agent row below?")"
+    [ -n "$id" ] || fail "no sheet posted"
+    # NEGATIVE CONTROL: before the line offers its answers, the human's word for it names no option and is refused
+    relay_fixture answer "$choice" "Ask $id: $SHEET_Q ... $line"
+    run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$choice" "$id" "$choice"
+    assert_failure 1; assert_output --partial 'names none (or more than one)'
+    run "$AGENT_ASK" line --options "$(sheet_line_opts project demo)" "$id" "$line"
+    assert_success
+    # the relay of the human's word now takes it, and so does sheet_pick, which settles the row's #ask/<id>/project gate
+    run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$choice" "$id" "$choice"
+    assert_success
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: answered'; assert_line "answer: $choice"
+    pick=$(sheet_pick dm-1 "$choice" "$(sed -n 's/^context: //p' "$(ask_file "$id")")" demo)
+    assert_equal "$pick" "${choice#demo }"
+  done
+}

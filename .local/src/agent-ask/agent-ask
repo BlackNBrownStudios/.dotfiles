@@ -95,8 +95,9 @@
 #   agent-ask mark-resumed <id>         stamp `resumed_at`; the answer is consumed
 #   agent-ask recommend <id> <option> [why...]
 #                                       set/replace the recommended option and its why
-#   agent-ask line <id> <text...>       append " - <text>" to a pending ask's context, so a later item
-#                                       joins it (fleet-dispatch's decision sheet); rc 1 when not pending
+#   agent-ask line [--options 'slug=meaning|...'] <id> <text...>
+#                                       append " - <text>" to a pending ask's context, so a later item
+#                                       joins it (fleet-dispatch's decision sheet), --options adding the answers it offers; rc 1 when not pending
 #   agent-ask settle-session <sid> answered [text...]
 #                                       close every pending ask a Claude session owns (the
 #                                       UserPromptSubmit hook): answered when the text picks an

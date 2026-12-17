@@ -54,13 +54,6 @@ load 'common'
   run "$AGENT_ASK" show "$d"; assert_line 'answered_by: human'
 }
 
-# An attended session relays the human's answer with proof: its own transcript (agent-panel human,
-# stubbed from a fixture here, tested on real lines in agent-core), never the agent's say-so.
-relay_fixture() { # <kind> <text> <shown>
-  mkdir -p "$HOME/.claude/projects/p"; : > "$HOME/.claude/projects/p/sid-r.jsonl"
-  jq -nc --arg k "$1" --arg t "$2" --arg s "$3" '{at:"2026-11-24T10:00:00Z",kind:$k,text:$t,shown:$s}' > "$NOTES_FIXTURE/agent-panel.human"
-}
-
 @test "answer --quote: an attended session records the human's words as theirs, with the proof on the ask" {
   local id; id="$(post demo 'park 611 rows?')"
   relay_fixture answer 'Park them' "Ask $id: park the 611 rows?"

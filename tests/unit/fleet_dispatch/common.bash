@@ -489,9 +489,10 @@ decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
       echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
   done; exit 0 ;;
 cancel) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
-line) f="$d/$2.md"; echo "agent-ask $*" >> "$L"; shift 2
+line) echo "agent-ask $*" >> "$L"; o=''; [ "$2" != --options ] || { o=$3; shift 2; }; f="$d/$2.md"; shift 2
   grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
-  T="$*" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+  o=$(tr '|' '\n' <<<"$o" | sed 's/=.*//' | paste -sd'|')
+  T="$*" O="$o" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } /^options: / && ENVIRON["O"] != "" { $0 = $0 "|" ENVIRON["O"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
 post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
   shift; q='' ctx='' kind=question opts=''
   while [ $# -gt 0 ]; do

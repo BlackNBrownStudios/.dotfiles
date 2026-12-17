@@ -468,6 +468,9 @@ lab_states() {
   assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
   grep -qE '^context: Decision sheet terms: .* - lab \(project, start or inbox, no recommendation\): rows lb-[12] lb-[12]: dispatch does not list project lab: it has no lab stage' \
     "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
+  # the line's two answers are options of the sheet, so agent-ask answer takes either (ar-10079)
+  grep -qx 'options: recs|start-all|sheet-all|leave-all|lab start|lab inbox' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   grep -q '#ask/sheet1/project <!-- id:lb-1 -->' "$NOTES_FIXTURE/rows.lab.agent" || fail "$(cat "$NOTES_FIXTURE/rows.lab.agent")"
   grep -q '#ask/sheet1/project <!-- id:lb-2 -->' "$NOTES_FIXTURE/rows.lab.agent"
   # nothing moves before the human answers: no row leaves the agent board, and the left row keeps its gate alone
