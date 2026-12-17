@@ -144,6 +144,19 @@ for d in "${ds[@]}"; do [ -x "$d/a-b" ] && [ "$(readlink -f "$d/a-b")" != "$self
   assert_failure
 }
 
+@test "the kill-forwarding traps go in before the fork, in each shim and in path-trace itself" {
+  # Set after it, a kill landing in between ended the shim and orphaned the command (1 run in 40 on
+  # one busy core, ar-10108); no hook can hold that window open, so the order is the check.
+  stub hold 'true'
+  stub top 'cat "$(type -P hold)"'
+  run --separate-stderr "$PT" --bin "$B" -- top
+  assert_success
+  for src in "$output" "$(<"$PT")"; do
+    t=${src%'for g in TERM INT HUP; do trap'*} f=${src%') <&0 &'*}
+    (( ${#t} < ${#f} ))
+  done
+}
+
 @test "a TERM to path-trace reaches COMMAND, and it returns once COMMAND is gone" {
   mkfifo "$BATS_TEST_TMPDIR/ready"
   export READY="$BATS_TEST_TMPDIR/ready"
