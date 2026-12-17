@@ -1150,6 +1150,18 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   # NEGATIVE CONTROL: before ar-10142 the reason had no `moot:`, so fleet-dispatch posed g4 again and
   # its row stayed gated (hSxXoj -> pNWnAJ); the reap side is the moot case in fleet_dispatch_reap_rows.bats.
   grep -qx 'closed_reason: moot: hold unity-tests released, so there is no hold left to grant under' "$d/g4.md" || fail "$(cat "$d/g4.md")"
+  # NEGATIVE CONTROL: an answer that failed for another reason (the floor could not be read: exit 1,
+  # not the refusal's 4) is no refusal, so the ask stays pending and its row keeps its gate.
+  real="$(command -v agent-ask)"
+  printf '#!/usr/bin/env bash\n[ "$1" = answer ] && { echo "agent-ask: g7 needs the human (it could not be checked against the human floor (exit 126))" >&2; exit 1; }\nexec %q "$@"\n' "$real" > "$SANDBOX/ask-no-floor"
+  chmod +x "$SANDBOX/ask-no-floor"
+  ask g7 pending "May hc-12 run under the nightly-qa hold?" "grant|hold"
+  "$HOLD" set nightly-qa --by coordinator "hot"
+  run env AGENT_ASK="$SANDBOX/ask-no-floor" "$HOLD" release nightly-qa < /dev/null
+  assert_success
+  assert_line --partial 'grant ask g7 stays pending: agent-ask: g7 needs the human (it could not be checked'
+  refute_line --partial 'cancelled (no hold left to grant under)'
+  grep -qx 'status: pending' "$d/g7.md" || fail "$(cat "$d/g7.md")"
   ask g5 pending "May hc-10 run under the chores hold?" "grant|hold"
   run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" release chores
   # n4 named critical and chores; with both gone it is settled too.

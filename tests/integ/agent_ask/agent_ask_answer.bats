@@ -222,20 +222,20 @@ load 'common'
   # An approval is the human's: refused, still pending.
   b="$("$AGENT_ASK" post --project demo --kind approval --options "$opts" 'approve the plan?')"
   run env CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" answer "$b" go
-  assert_failure 1
+  assert_failure 4
   assert_output --partial "$b needs the human (it is an approval)"
   run "$AGENT_ASK" show "$b"; assert_line 'status: pending'
   # An ask the judge marked human-only is the human's.
   c="$("$AGENT_ASK" post --project demo --options "$opts" 'rotate the key?')"
   printf 'judge_human_only: true\n' >> "$(ask_file "$c")"
   run env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$c" go
-  assert_failure 1
+  assert_failure 4
   assert_output --partial "$c needs the human (the judge marked it human-only)"
   # An ask the judge sent to the human is the human's (ar-5156: MVGdCe was answered "merge" by an agent).
   d="$("$AGENT_ASK" post --project demo --options "$opts" 'approve the look?')"
   printf 'judge: human\njudge_reason: a taste call.\n' >> "$(ask_file "$d")"
   run env CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" answer "$d" go
-  assert_failure 1
+  assert_failure 4
   assert_output --partial "$d needs the human (the judge sent it to the human: a taste call)"
   run "$AGENT_ASK" show "$d"; assert_line 'status: pending'
   # Negative control: an ask the judge would answer itself still takes an agent's answer.
@@ -881,7 +881,7 @@ set_ask() {
   run "$AGENT_ASK" show "$c"; assert_line 'status: pending'
   # Only the human answers it: an agent's answer is refused, and the judge holds it with no call.
   run --separate-stderr env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$c" off
-  assert_failure 1
+  assert_failure 4
   [[ "$stderr" == *"needs the human ("*"sets kinds.release.enabled on its answer, which only the human gives"* ]] || fail "$stderr"
   fake_judge "$(score reversible)"
   "$AGENT_ASK" judge "$c" 2>/dev/null
