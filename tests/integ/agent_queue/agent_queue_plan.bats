@@ -302,6 +302,29 @@ EOF2
   [ "$(field "$(item queued takes-p4)" priority)" = high ]
 }
 
+@test "add --plan: close-out phases for loose rows each wait on --after alone, so a taken row gated on a later one forms no cycle (ar-10183)" {
+  # 2026-12-17: plan_file_loose chained close-out phases serially (p11 after p10, ... p14 after p13), and a row p11
+  # took carried its own #after on p14's row: p14 waited on p11, which waited on p14.
+  story_notes; echo 5 > "$NOTES_FIXTURE/story.seq"
+  jq -n '{rows: [range(1; 5) | {project: "level", id: "lv-\(.)", state: "open", priority: "normal"}]}' > "$NOTES_FIXTURE/board.json"
+  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
+  { printf '## Phases\n\n- [x] P9 Landed\n- [ ] P10 Open work\n'
+    for i in 1 2 3 4; do
+      printf -- '- [ ] %s\n' "$(plan_loose_phase_text "$(jq -cn --arg r "lv-$i" '{row: $r, title: "fix(x): found \($r)"}')" "$((10 + i))")"
+    done; } > "$SANDBOX/loose.md"
+  grep -qxF -- '- [ ] P11 close out lv-1: fix(x): found lv-1 (takes lv-1) (independent)' "$SANDBOX/loose.md"
+  run "$AQ" add --plan "$SANDBOX/loose.md" --project level --dry-run
+  assert_success
+  assert_line --regexp '^would queue loose-p10	phases 10	after -$'
+  for i in 1 2 3 4; do assert_line --regexp "^would queue loose-p1$i	phases 1$i	after -	takes lv-$i	priority "; done
+  # NEGATIVE CONTROL: the same lines unmarked chain serially, the spine the row's own #after closed into a cycle.
+  sed -i 's/ (independent)$//' "$SANDBOX/loose.md"
+  run "$AQ" add --plan "$SANDBOX/loose.md" --project level --dry-run
+  assert_success
+  assert_line --regexp '^would queue loose-p11	phases 11	after loose-p10	takes lv-1	priority '
+  assert_line --regexp '^would queue loose-p14	phases 14	after loose-p13	takes lv-4	priority '
+}
+
 @test "add --plan: a phase runs on the rows it takes and files no stand-in: the rest wait on its row, a closed one adds nothing (ar-6672)" {
   story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
   jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "low"},
