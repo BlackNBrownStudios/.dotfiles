@@ -239,6 +239,40 @@ batch_ask() {
   [ -n "$("$AGENT_ASK" show "$hand" | sed -n 's/^batch_parked: //p')" ]
 }
 
+@test "batch never parks a decision sheet or an ask a board row is gated on, and parks nothing when the board cannot be read (ar-10075)" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
+  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
+  local q sheet gated plain
+  # the question opens as fleet-dispatch writes a sheet's, so a drift between its SHEET_Q and agent-ask's fails here
+  q="$(sed -n "s/^SHEET_Q='\(.*\)'\$/\1/p" "$REPO_ROOT/.local/src/fleet-dispatch/lib/verdicts.sh")"
+  [ -n "$q" ] || fail "verdicts.sh sets no SHEET_Q"
+  sheet="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|leave-all=leave' "$q start or leave each demo agent row below?")"
+  printf 'judge_level: repo\n' >> "$(ask_file "$sheet")"
+  gated="$(batch_ask demo repo 'gated?' yes)"
+  plain="$(batch_ask demo repo 'plain?' yes)"
+  jq -cn --arg g "$gated" '{rows: [{id: "demo-1", tags_cased: ["ask/\($g)/line"]}], later: []}' > "$NOTES_FIXTURE/board.json"
+  printf '2000-01-01\t%s\tdemo\t\tsheet\n2000-01-01\t%s\tdemo\tyes\tgated?\n2000-01-01\t%s\tdemo\tyes\tplain?\n' "$sheet" "$gated" "$plain" > "$AGENT_ASK_BATCH"
+  # a board that cannot be read parks nothing: no row's ask is hidden on a failed read
+  rm "$NOTES_FIXTURE/board.json"
+  run bash -c '"$AGENT_ASK" batch 2>&1 >/dev/null'
+  assert_success
+  assert_output --partial 'the board could not be read'
+  local id
+  for id in "$sheet" "$gated" "$plain"; do
+    assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^parked_until: //p')" ''
+  done
+  # read, it parks the plain ask and leaves the sheet and the gated ask in the batch
+  jq -cn --arg g "$gated" '{rows: [], later: [{id: "demo-1", tags_cased: ["ask/\($g)/line"]}]}' > "$NOTES_FIXTURE/board.json"
+  printf '2000-01-01\t%s\tdemo\t\tsheet\n2000-01-01\t%s\tdemo\tyes\tgated?\n2000-01-01\t%s\tdemo\tyes\tplain?\n' "$sheet" "$gated" "$plain" > "$AGENT_ASK_BATCH"
+  run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1 | sort'
+  assert_success
+  assert_output "$(printf '%s\n' "$sheet" "$gated" | sort)"
+  [[ "$("$AGENT_ASK" show "$plain" | sed -n 's/^parked_until: //p')" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]
+  assert_equal "$("$AGENT_ASK" show "$sheet" | sed -n 's/^parked_until: //p')" ''
+  assert_equal "$("$AGENT_ASK" show "$gated" | sed -n 's/^parked_until: //p')" ''
+  assert_equal "$("$AGENT_ASK" show "$gated" | sed -n 's/^batch_parked: //p')" ''
+}
+
 @test "batch: a park that fails drops the stamp, so the next batch still has its one park" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
   printf 'PARK_DAYS="urgent=x high=x normal=x low=x"\n' > "$AGENT_ASK_PARK_CONF"

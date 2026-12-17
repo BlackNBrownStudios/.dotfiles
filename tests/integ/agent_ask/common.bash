@@ -9,6 +9,8 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
+  # the board agent-ask batch reads for #ask/<id> gates: empty unless a test writes rows (a missing one reads unreadable)
+  printf '{"rows":[]}\n' > "$NOTES_FIXTURE/board.json"
   # the judge's precedents cap is the setting runner.ask-judge.PRECEDENTS; its default is this line
   agent_conf_set ask-judge PRECEDENTS 30
 }
