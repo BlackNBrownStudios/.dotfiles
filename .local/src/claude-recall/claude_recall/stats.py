@@ -348,6 +348,20 @@ def transcripts(cache, since_epoch):
     return found, {str(p) for p, _, _ in found}
 
 
+def bucket_of(by, day, project):
+    """The row bucket an event lands in: its ISO week, its project, or none."""
+    if by == "week":
+        y, w, _ = datetime.strptime(day, "%Y-%m-%d").isocalendar()
+        return f"{y}-W{w:02d}"
+    return project if by == "project" else ""
+
+
+def stats_cache(kinds, names):
+    """The event cache for one scan shape: the kinds, skill names, CLI names and config tables."""
+    return EventCache(stats_events, kinds, names, cli_names(names) if names else (),
+                      (harness_prefixes(), typed_prefixes()))
+
+
 def cmd_stats(a):
     """Count slash commands, skills, subagents and repeated prompts. SESSIONS is the
     headline: a /loop that re-fires a command 200 times in one session is one session."""
@@ -391,8 +405,7 @@ def cmd_stats(a):
     # another that was wiped. A file last written before the window holds only older events, so
     # its mtime is an upper bound on the root's reach; with none, the root's first event read.
     older, read = {}, {}
-    cache = None if hand else EventCache(stats_events, kinds, names, cli_names(names) if names else (),
-                                   (harness_prefixes(), typed_prefixes()))
+    cache = None if hand else stats_cache(kinds, names)
     found, live = transcripts(cache, since_epoch)
     for path, _, mtime in found:
         root = next((r for r in ROOTS if path.is_relative_to(r)), None)
@@ -416,13 +429,7 @@ def cmd_stats(a):
                     project = stats_repo(session_meta_project(path))
                 if a.project and a.project not in project:
                     continue
-                if a.by == "week":
-                    y, w, _ = datetime.strptime(day, "%Y-%m-%d").isocalendar()
-                    bucket = f"{y}-W{w:02d}"
-                elif a.by == "project":
-                    bucket = project
-                else:
-                    bucket = ""
+                bucket = bucket_of(a.by, day, project)
                 if kind != "prompt":
                     if kind in kinds:
                         add(kind, key, key, bucket, session, origin, example)
