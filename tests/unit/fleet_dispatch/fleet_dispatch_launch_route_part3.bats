@@ -33,16 +33,17 @@ load 'main'
 
 # 2026-12-17: ar-9903 handed ConvergenceDrift's cause to the home-config apply item after-merge-928dc4d-2441, which
 # then sat queued behind ~140 high items for 2.5 days while three more merges drifted the hosts (ar-9961).
-@test "pass order: an item holding a red's cause: tag starts with the reds, behind them, ahead of placed and urgent items (ar-9961)" {
+@test "pass order: an item holding a red's cause: tag goes behind the reds and the human's own work, ahead of chain, short and the rest (ar-9961)" {
   local items
-  items=$(printf '%s\n' '{"slug":"b1","pos":1}' '{"slug":"h1","priority":"urgent"}' \
+  items=$(printf '%s\n' '{"slug":"z","priority":"high","tags":"needs:cluster"}' '{"slug":"s1","short":true}' \
+    '{"slug":"p1","priority":"high","after":"x","plan":"/p.md"}' '{"slug":"b1","pos":1}' '{"slug":"h1","priority":"urgent"}' \
     '{"slug":"o1","priority":"high","tags":"needs:cluster cause:ff3d2046"}' '{"slug":"r1","tags":"red alert cause:a152de6a"}' \
-    '{"slug":"w1","tags":"red watch"}' '{"slug":"z","priority":"high","tags":"needs:cluster"}')
-  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'w1 r1 o1 b1 h1 z '
-  # Negative controls: without its cause tag the owner is a plain item at the tail; a tag that only starts
+    '{"slug":"w1","tags":"red watch"}')
+  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 o1 p1 s1 z '
+  # Negative controls: without its cause tag the owner is a plain item in the tail; a tag that only starts
   # with "cause" (no colon) is no cause.
-  assert_equal "$(pass_order "$(jq -c 'if .slug == "o1" then .tags = "needs:cluster" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 o1 z '
-  assert_equal "$(pass_order "$(jq -c 'if .slug == "o1" then .tags = "caused-by-x" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 o1 z '
+  assert_equal "$(pass_order "$(jq -c 'if .slug == "o1" then .tags = "needs:cluster" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 p1 s1 z o1 '
+  assert_equal "$(pass_order "$(jq -c 'if .slug == "o1" then .tags = "caused-by-x" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 p1 s1 z o1 '
 }
 
 @test "pass order: an alert row promoted without the red tag is a red item and starts ahead of an earlier plain item (ar-8873)" {

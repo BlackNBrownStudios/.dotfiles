@@ -8,19 +8,20 @@ runs_now() {
   jq -e --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ runs_now(\$now; \$h)" <<<"$1" >/dev/null 2>&1
 }
 
-# pass_order <item json lines> -> the order a pass tries them in: every red (a tripped watch's first), with each
-# item that holds a red's cause (a `cause:` tag a red session handed over, fix-red section 6) behind them, then the
+# pass_order <item json lines> -> the order a pass tries them in: every red (a tripped watch's first), then the
 # items the human placed (`agent-queue place`, a `pos:` number, in pos order, as agent-queue's own order puts them,
 # so a drag or a move up or down is what a pass's starts follow, ar-8544), then the human's urgent items and fresh asks that
-# are not red (runs_now; an open sprint's urgent rows among them), then the ready urgent or high chain successors
+# are not red (runs_now; an open sprint's urgent rows among them), then each item that holds a red's cause (a
+# `cause:` tag a red session handed it, fix-red section 6), then the ready urgent or high chain successors
 # (chain_high: a plan's next phase, a validate item), then the short items
 # (short_item), then the rest in agent-queue's order. Each start still reads the full gate (load, memory, weekly
 # pace, reserve, budget, holds): the red, chain, plan-load and sprint floors that started these past it are gone,
 # so the order is all they keep (plan floors-obey-load P1, the human 2026-12-08). A short item ahead of the rest
 # matters because reds and cleanup took a pass's start cap before a class under its min_live (ar-4890: 1 unity of
-# its 6 live). A red's owner starts with the reds because triage queues nothing for a cause it holds: behind
-# them it waited in the long tail while its red stayed (ar-9961: after-merge-928dc4d-2441, the home-config apply
-# ar-9903 handed ConvergenceDrift to, sat queued from 2026-12-15 while three more merges drifted the hosts).
+# its 6 live). A red's owner goes ahead of the tail because triage queues nothing for a cause it holds: in the
+# tail it waited while its red stayed (ar-9961: after-merge-928dc4d-2441, the home-config apply ar-9903 handed
+# ConvergenceDrift to, sat queued from 2026-12-15 while three more merges drifted the hosts). It goes behind
+# the human's own work, since its tag stays after its red clears. Order only: the share cap and every gate hold it.
 # Input jq cannot read is named and passed on in queue order, so the pass says why it is unsorted.
 pass_order() {
   [ -n "$1" ] || return 0
@@ -29,16 +30,18 @@ pass_order() {
     def has($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
     def first_of(f): [.[] | select(f)];
     def placed: ((.pos // "") | tostring | test("^[0-9]+$"));
-    def owns_red: has("red") or ((.tags // "") | tostring | test("(^|\\s)cause:\\S"));
-    ([.[] | select(owns_red)] | sort_by([(has("watch") | not), (has("red") | not)])) as $reds
-    | [.[] | select(owns_red | not)] as $unred
+    def owns_red: (.tags // "") | tostring | test("(^|\\s)cause:\\S");
+    ([.[] | select(has("red"))] | sort_by(has("watch") | not)) as $reds
+    | [.[] | select(has("red") | not)] as $unred
     | ([$unred[] | select(placed)] | sort_by(.pos | tonumber)) as $placed
     | [$unred[] | select(placed | not)] as $rest
     | ($rest | first_of(runs_now($now; $h))) as $human
     | [$rest[] | select(runs_now($now; $h) | not)] as $rest
+    | ($rest | first_of(owns_red)) as $owners
+    | [$rest[] | select(owns_red | not)] as $rest
     | ($rest | first_of(chain_high)) as $chain
     | [$rest[] | select(chain_high | not)] as $rest
-    | ($reds + $placed + $human + $chain + [$rest[] | select(.short == true)] + [$rest[] | select(.short != true)])[]' <<<"$1" \
+    | ($reds + $placed + $human + $owners + $chain + [$rest[] | select(.short == true)] + [$rest[] | select(.short != true)])[]' <<<"$1" \
     || { say "pass_order: jq could not read the queue items, so they start in queue order"; printf '%s\n' "$1"; }
 }
 
