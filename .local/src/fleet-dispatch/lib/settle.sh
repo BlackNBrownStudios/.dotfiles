@@ -1336,28 +1336,48 @@ reap_settle_after() {
 # again and the next pass return it, every pass (hold.rs after_hold holds one it cannot stack, such as two open PRs).
 # Why: 49 of 194 queued items were later phases nothing could start (2026-12-17, ar-10196).
 reap_after_rows() {
-  local slug out
-  while IFS= read -r slug; do
-    [ -n "$slug" ] || continue
-    if out=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "a later plan phase waits on its board row, gated on the phase before it, not in the queue" </dev/null 2>&1); then
-      logline "reap: plan phase $slug returned to its board row, gated on the row of each item it waits after: ${out//$'\n'/; }"
-    else
-      logline "reap: plan phase $slug stays queued: agent-queue return failed: ${out##*$'\n'}"
-    fi
-  done < <(active_items | jq -rs '
-    # A returnable phase: queued, a plan and a row, held only on live items that each have a row and no PR.
-    # Then, to a fixed point, drop one a queued item outside the set waits after: return would take that one too.
+  local slug out roots err stamp d="$FLEET_DISPATCH_DIR/after-rows-failed"
+  err=$(mktemp) || return 0
+  if ! roots=$(active_items | jq -rs '
+    # A returnable phase: queued, no red, validate or shaping item, a plan and a row, held only on live items that each
+    # have a row and no PR. A human's phase goes too: it returns to its own story row, which keeps the work (return_chain
+    # holds no item with a row). Then, to a fixed point, drop one a queued item outside the set waits after: return would
+    # take that one too.
+    def words: (. // "") | if type == "array" then join(" ") else tostring end | split(" ");
     def keep($q): . as $s | ($s | map(.slug)) as $in
-      | ($s | map(select(.slug as $x | all($q[]; (.slug | IN($in[])) or ((.after // "") | split(" ") | index([$x])) == null))))
+      | ($s | map(select(.slug as $x | all($q[]; (.slug | IN($in[])) or (.after | words | index([$x])) == null))))
       | if length == ($s | length) then . else keep($q) end;
     (map({key: .slug, value: ((.row // "") != "" and (.open_pr // "") == "" and (.pr // "") == "")}) | from_entries) as $gates
     | map(select(.state == "queued")) as $q
-    | [$q[] | select((.plan // "") != "" and (.row // "") != "")
+    | [$q[] | select((.plan // "") != "" and (.row // "") != ""
+          and ((.tags | words) - ["red", "validate", "shaping"]) == (.tags | words))
         | ((.hold // "") | capture("^after (?<d>[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*)$").d // null) as $d
         | select($d != null) | {slug, deps: ($d | split(" "))}
         | select(all(.deps[]; $gates[.] == true))] | keep($q) as $c
     | ($c | map(.slug)) as $cs
-    | $c[] | select(any(.deps[]; IN($cs[])) | not) | .slug' 2>/dev/null)
+    | $c[] | select(any(.deps[]; IN($cs[])) | not) | .slug' 2>"$err"); then
+    logline "reap: plan phases held on another phase were not read: $(tail -n 1 "$err")"
+  fi
+  rm -f "$err"
+  while IFS= read -r slug; do
+    [ -n "$slug" ] || continue
+    stamp="$d/$slug"
+    if out=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "a later plan phase waits on its board row, gated on the phase before it, not in the queue" </dev/null 2>&1); then
+      rm -f "$stamp"
+      logline "reap: plan phase $slug returned to its board row, gated on the row of each item it waits after${out:+: ${out//$'\n'/; }}"
+      continue
+    fi
+    # A return that closed the item but left a row started or ungated says so: the item is no longer queued.
+    if [ "$(item_state "$slug")" = done ]; then
+      rm -f "$stamp"
+      logline "reap: plan phase $slug returned, but its board row did not finish the move: ${out##*$'\n'}"
+      continue
+    fi
+    # The same failure is logged once, not every pass; a changed one is logged again.
+    [ "$(cat "$stamp" 2>/dev/null)" != "${out##*$'\n'}" ] || continue
+    mkdir -p "$d" && printf '%s\n' "${out##*$'\n'}" > "$stamp"
+    logline "reap: plan phase $slug stays queued: agent-queue return failed: ${out##*$'\n'}"
+  done <<<"$roots"
 }
 
 # reap_done_rows -- the row of a board item cancelled or failed with no session of its own (cancelled

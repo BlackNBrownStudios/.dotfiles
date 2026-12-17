@@ -167,10 +167,9 @@ load 'common'
   [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-busy.md 2>/dev/null)" ] || fail "a dead pid kept the item"
 }
 
-
 # ar-10196: 49 of 194 queued items were later plan phases held after the phase before, work nothing could start.
-# NEGATIVE CONTROLS: an after: item with no row, one that records a PR, an item with no plan, and a phase a queued
-# item outside the chain waits after each stay queued.
+# The first phase runs on a live session, as it does in the fleet. NEGATIVE CONTROLS: an after: item with no row, one
+# that records a PR, an item with no plan, a shaping item and a phase a queued item outside the chain waits after stay queued.
 @test "reap: a queued plan phase held after a phase with a row goes back to its row gated #after/, the phases after it too; no row, a PR, no plan or an outside follower keeps it (ar-10196)" {
   project game beta "$SANDBOX/repos/game"
   plan="$SANDBOX/chain-plan.md"
@@ -182,7 +181,9 @@ load 'common'
     [ "$3" = - ] || agent-queue set "$1" "after=$3" >/dev/null
     [ -z "${4:-}" ] || agent-queue set "$1" "plan=$plan" "phases=$4" >/dev/null
   }
-  q gp-p1 gm-1 -
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  started_item gp-p1 lab:game-agent-1
+  agent-queue set gp-p1 row=game:gm-1 >/dev/null
   q gp-p2 gm-2 gp-p1 2
   q gp-p3 gm-3 gp-p2 3
   q nr-p1 - -
@@ -194,14 +195,18 @@ load 'common'
   q of-p1 gm-9 -
   q of-p2 gm-10 of-p1 2
   q of-x - of-p2
+  q sh-p1 gm-11 -
+  q sh-p2 gm-12 sh-p1 2
+  agent-queue set sh-p2 tags=shaping >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
   grep -q 'reap: plan phase gp-p2 returned to its board row' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the return"
   assert_called 'tag --add after/gm-1 gm-2'
   assert_called 'tag --add after/gm-2 gm-3'
+  [ -n "$(qitem running gp-p1)" ] || fail "the running phase moved"
   for s in gp-p2 gp-p3; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
-  for s in gp-p1 nr-p1 nr-p2 pr-p1 pr-p2 np of-p1 of-p2 of-x; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
+  for s in nr-p1 nr-p2 pr-p1 pr-p2 np of-p1 of-p2 of-x sh-p1 sh-p2; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
   # Nothing left to return: the next pass gates no row.
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
