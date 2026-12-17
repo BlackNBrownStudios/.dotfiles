@@ -109,9 +109,11 @@ setup() {
   export DISPATCH_GATES="$REPO_ROOT/.config/fleet-dispatch/gates.tsv"
   # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
   DISPATCH_T3_SKIP=$(jq -r .tier3.skip "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  DISPATCH_T3_SKIP_WORDS=$(jq -r '.tier3.skip_words // ""' "$REPO_ROOT/.config/fleet-dispatch/classes.json")
   DISPATCH_T3_OBSERVER=$(jq -r .tier3.observer "$REPO_ROOT/.config/fleet-dispatch/classes.json")
   DISPATCH_CLEANUP_NOT=$(jq -r .tier3.cleanup_not "$REPO_ROOT/.config/fleet-dispatch/classes.json")
-  export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
+  DISPATCH_T3_AUTHPR=$(jq -r .tier3.authpr "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  export DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT DISPATCH_T3_AUTHPR
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
   # This machine's memory as cmd_mem reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).

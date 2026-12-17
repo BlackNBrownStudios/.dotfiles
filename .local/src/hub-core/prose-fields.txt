@@ -1,14 +1,11 @@
 # The prose-field guard's data (display.rs, `no_prose_field_is_a_string`). A `pub` field of type
 # String, Cow<'static, str>, or an Option or Vec of one, in a hub-core source file above its tests
-# module, is refused unless it is listed here. A text a person reads is a display::Shown, Count,
+# module, is refused unless its name is listed here. A text a person reads is a display::Shown, Count,
 # When or Block. A line is a whole-line comment or ends in ` # comment`.
 #
 # key <name>: a field name that carries an id, path, key, state or time, never words a person reads,
-#   allowed in every file. A name in display::FIELD_ROLES is never a key
-#   and never open.
-# open <file> <field> <n>: n fields of that name in that file (counted per file, not per struct),
-#   still raw. The list only shrinks: the guard fails on a field not listed, on an entry that counts
-#   more than the file holds, and on a name listed twice.
+#   allowed in every file. A name in display::FIELD_ROLES is never a key, and a name is listed once.
+#   Every other line is refused, an `open` line included: there is no allowance for raw text.
 
 key account
 key accounts
@@ -41,6 +38,7 @@ key author
 key bar_label # a chart bar's axis word, a day or a month (spend_history.rs)
 key base
 key before_version
+key board # a queue item's board, a work class rule's match (spend_work.rs)
 key body_md
 key branch
 key brief_path
@@ -178,6 +176,7 @@ key image
 key inbox
 key inner
 key intake
+key item # the queue item slug a session worked (costs.rs)
 key item_ids
 key item_text
 key items_from
@@ -193,6 +192,7 @@ key kind
 key known_tests
 key labels
 key ladder
+key landed_on # the local day (YYYY-MM-DD) a landed queue item finished (spend_work.rs)
 key lane
 key langfuse
 key last_closed
@@ -315,6 +315,7 @@ key route_transport
 key row_id
 key row_ids
 key row_text # a board row as typed, tags and all; its title and summary are read from it (tasks.rs)
+key row_tags # a board row's tags, a work class rule's match (spend_work.rs)
 key rule_id # the rules.jsonl id behind a setting's owner or lock (settings.rs)
 key run
 key run_type
@@ -420,6 +421,7 @@ key who
 key why_text # what a quarantined red waits on, as typed (settings_live.rs)
 key window
 key window_id
+key work # a work class from spend-work/classes, a spend cut's facet value (costs.rs)
 key worker
 key workflow
 key workflows

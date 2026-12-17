@@ -434,6 +434,36 @@ pub(super) fn history(h: &History, open: bool, p: Palette, w: usize) -> Vec<Line
     out
 }
 
+/// The period table's header, in `period_cells`' order.
+const PERIOD_HEAD: [&str; 10] = [
+    "period",
+    "total",
+    "days",
+    "$/day",
+    "$/session",
+    "vs prev",
+    "est.",
+    "landed",
+    "$/PR",
+    "fleet",
+];
+
+/// One period row's cells, under `PERIOD_HEAD`.
+fn period_cells(r: &hub_core::spend_history::Period) -> [String; 10] {
+    [
+        r.when.clone(),
+        r.total.clone(),
+        r.days.to_string(),
+        r.per_day.text().into(),
+        r.per_session.text().into(),
+        r.vs_prev.text().into(),
+        r.est.text().into(),
+        r.landed.text().into(),
+        r.per_pr.text().into(),
+        r.fleet.text().into(),
+    ]
+}
+
 /// The year, month and day rows under the chart (`y` opens them), and the section's notes.
 pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
@@ -444,34 +474,18 @@ pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec
         .rows
         .iter()
         .map(|r| {
-            [
-                r.when.as_str(),
-                r.total.as_str(),
-                &r.days.to_string(),
-                r.per_day.text(),
-                r.per_session.text(),
-                r.vs_prev.text(),
-                r.est.text(),
-            ]
-            .iter()
-            .map(|c| cell(c.to_string(), Style::new()))
-            .collect()
+            period_cells(r)
+                .into_iter()
+                .map(|c| cell(c, Style::new()))
+                .collect()
         })
         .collect();
     out.extend(
         Table {
-            header: vec![
-                "period",
-                "total",
-                "days",
-                "$/day",
-                "$/session",
-                "vs prev",
-                "est.",
-            ],
+            header: PERIOD_HEAD.to_vec(),
             rows,
-            keep: vec![0, 1, 3, 4, 5, 6, 2],
-            right: (1..7).collect(),
+            keep: vec![0, 1, 3, 7, 8, 9, 4, 5, 6, 2],
+            right: (1..PERIOD_HEAD.len()).collect(),
             ..Default::default()
         }
         .fit(w, p.head()),

@@ -72,7 +72,7 @@ pub fn split_row(
         return Ok(1);
     };
     let dir = projects::project_dir(p, name)?;
-    refuse_parent(&dir, &id, &parent)?;
+    refuse_parent(p, name, &dir, &id, &parent)?;
     let children = rows
         .iter()
         .map(|r| child_of(r, &parent, &id, details))
@@ -119,12 +119,14 @@ fn open_row(content: &str, id: &str) -> Option<(usize, String)> {
 }
 
 /// Refuse to split `parent` (id `id`, in the project at `dir`): an epic is split by filing rows
-/// under it, and a row with open children would leave them under a closed row.
-fn refuse_parent(dir: &Path, id: &str, parent: &str) -> Result<()> {
+/// under it, and a row with open children, in this project or another, would leave them under a
+/// closed row.
+fn refuse_parent(p: &Profile, name: &str, dir: &Path, id: &str, parent: &str) -> Result<()> {
     if crate::epics::is_epic(parent) {
         bail!("{id} is an epic: an epic is split by filing rows under it, so nothing was split");
     }
-    let open = crate::epics::Index::of(dir, projects::open_version(dir)).open_under(id);
+    let mut open = crate::epics::Index::of(dir, projects::open_version(dir)).open_under(id);
+    open.extend(open_elsewhere(p, name, &HashSet::from([id.to_string()]))?);
     if !open.is_empty() {
         bail!(
             "{id} has {} open child row(s) ({}): file or drop them first, so nothing was split",

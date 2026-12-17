@@ -723,7 +723,7 @@ def fault_errors(path, doc):
     """
     if "fault" not in doc:
         return []
-    ere = scalar(doc.get("fault")).strip()
+    ere = scalar(doc.get("fault"))  # unstripped: YAML and fleet-triage both keep a quoted trailing space (ar-9786)
     with open(path, "r", encoding="utf-8") as fh:
         m = re.search(r"^fault:[ \t]*(.*?)[ \t]*$", fh.read(), re.M)
     raw = m.group(1) if m else ""

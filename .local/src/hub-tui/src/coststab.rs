@@ -129,6 +129,7 @@ pub fn header(col: &str) -> &'static str {
         "tool" => "TOOL",
         "skill" => "SKILL",
         "kind" => "KIND",
+        "work" => "WORK",
         "project" => "PROJECT",
         "harness" => "HARNESS",
         "model" => "MODEL",
@@ -1185,6 +1186,13 @@ pub fn show(l: &costs::Line, col: &str) -> String {
     }
 }
 
+/// The order `table` keeps columns in as the width drops: the key column and its cost never drop;
+/// the evaluation goes before the share.
+const ORDER: [&str; 19] = [
+    "session", "tool", "skill", "kind", "work", "project", "harness", "model", "runner", "cost",
+    "landed", "per_pr", "sessions", "calls", "share", "tokens", "redo", "reverts", "src",
+];
+
 fn table(b: &Board, p: Palette, w: usize) -> Vec<Line<'static>> {
     let cols = b.columns;
     let shown = b.rows.len().min(hub_core::layout::FOLD_ROWS);
@@ -1211,13 +1219,8 @@ fn table(b: &Board, p: Palette, w: usize) -> Vec<Line<'static>> {
     let num = [
         "sessions", "calls", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr",
     ];
-    // The key column and its cost never drop; the evaluation goes before the share.
-    let order = [
-        "session", "tool", "skill", "kind", "project", "harness", "model", "runner", "cost",
-        "landed", "per_pr", "sessions", "calls", "share", "tokens", "redo", "reverts", "src",
-    ];
     let mut keep: Vec<usize> = vec![0];
-    keep.extend(order.iter().filter_map(|k| at(k)).filter(|i| *i != 0));
+    keep.extend(ORDER.iter().filter_map(|k| at(k)).filter(|i| *i != 0));
     let mark = cols.iter().position(|c| *c == b.table.sort).map(|i| {
         (
             i,

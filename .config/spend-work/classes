@@ -1,0 +1,24 @@
+# spend-work: what kind of work each spent dollar bought, the Costs tab's `work` cut
+# (hub_core::spend_work). A session's class is the first line whose match it meets.
+#   <match>[,<match>...]  <class>   a comma is OR
+#   a match is <cond>[+<cond>...]   a plus is AND
+# Conditions:
+#   origin:<o>   the session's origin (agent-usage-burn.py): interactive, runner, shepherd, run,
+#                hand, resume, ask, plan, queue
+#   tag:<t>      a tag of its queue item (`agent-queue add --tags`)
+#   row:<ns/v>   a row tag in its item's words, before any `<!--` (#why/runtime-fault -> row:why/runtime-fault)
+#   board:<p>    the board its item works (its row, else its project)
+#   plan         its item was queued from a plan (`agent-queue add --plan`)
+#   item         it names a queue item the read found
+# A session no line takes is `(no class)`. Missing file: hub-core's built-in copy of this one.
+# A class named `fleet ...` is the fleet's own upkeep: the day table's fleet share sums those.
+
+origin:runner                                       runner
+origin:interactive                                  you
+origin:shepherd,origin:resume,origin:ask            resume or nudge
+row:why/firing-alert,tag:watch,tag:alert            fleet alarm check
+row:why/runtime-fault,row:why/fault,row:from/fleet-bench   fleet fix
+board:home-config                                   infra
+plan+board:agent-runtime,row:why/epic-turn+board:agent-runtime   fleet plan phase
+board:agent-runtime                                 fleet fix
+item                                                product

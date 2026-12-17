@@ -241,6 +241,7 @@ sheet_row() {
 # settled line by line (settle_sheet_line), never by ask_pending's one answer for every row. A project dispatch does
 # not list (unlisted_projects) is one line for all its rows, each gated #ask/<sheet>/project (project_join): start the
 # project, or its rows go to its Inbox, with no recommendation (plan mighty-dawn P14).
+# agent-ask's batch reads SHEET_Q too, to never park a sheet (fleet src/ask/due.rs; agent_ask_standing_batch.bats fails when the two drift).
 SHEET_Q='Decision sheet:'
 SHEET_OPTS='recs=take each line'"'"'s recommendation, in brackets after its row id|start-all=an agent starts every row as it reads, your answer the approval|sheet-all=every row moves to your human sheet|leave-all=every row stays on the agent board as it is, and is not asked again'
 SHEET_CTX='Decision sheet terms: a line is one agent-board row only you can decide; start = an agent starts it as it reads, your answer the approval; sheet = it moves to your human sheet; leave = it stays on the agent board and no sheet asks about it again. Pick one option for every line, or name lines first, like "gm-4 sheet, gm-9 leave, rest recs"; a line your answer does not name goes on the next sheet. Only you drop a row: "gm-4 drop", or notes ptask drop. A project line (a project name, then "project") is every row of a project dispatch does not list, with no recommendation: "<project> start" = you start the project (its lab stage, its checkout) and dispatch lists its rows; "<project> inbox" = its rows leave the agent board for the project Inbox, each "reopen <id>" to take it back; leave and sheet act on each of its rows, and recs leaves it for the next sheet. Lines:'
@@ -411,7 +412,7 @@ route_rows() {
     case "$mv" in
       shape)
         PROMOTE_TYPE=check promote "$(jq -cn --arg profile "$prof" --arg project "$p" --arg key "$id" '{profile: $profile, project: $project, lane: "agent", key: $key}')" \
-          shaping "$(shape_brief "$p" "$id" "$gated" "$why" "$raw")" </dev/null >/dev/null 2>&1 ||
+          shaping "$(shape_brief "$p" "$id" "$gated" "$why" "$raw" "$rec")" </dev/null >/dev/null 2>&1 ||
           { say "route: could not start $p $id as a shaping item"; continue; } ;;
       sheet)
         sheet_join "$prof" "$p" "$id" "$rec" "$why; $raw" "$board" ||
@@ -507,7 +508,7 @@ exit_capped() {
   [ "$DISPATCH_EXIT_MAX" != 0 ] && [ "$3" -ge "$DISPATCH_EXIT_MAX" ]
 }
 
-# shape_brief <project> <row id> <gated: 1 or -> <why> <row text> -> the task of a row's shaping item (route_rows): the
+# shape_brief <project> <row id> <gated: 1 or -> <why> <row text> [rec] -> the task of a row's shaping item (route_rows): the
 # session splits the row into agent rows each S or M with a brief, or, for one piece of work or a row an open row gates
 # #after/ on (a split drops the id that gate reads, ar-1380), rewrites it in place and returns the item so dispatch picks it.
 # An ungated `duplicate` skip instead checks the work the judge named and drops the row onto it (agent-queue drop) when
@@ -518,6 +519,9 @@ shape_brief() {
   [ "$3" != 1 ] || how="An open row gates #after/ on $2, so keep its id: rewrite the row in place to S or M with a brief, and file any work beyond that as new rows."
   [ "$3" = 1 ] || [[ "$4" != "judge: duplicate:"* ]] ||
     how="Check the queue item or PR the reason names. When it covers the whole change: agent-queue drop $2 --dup-of <its slug> (an open item) or --done-by <owner/repo#N> (a merged PR) --why \"<what covers it>\", and stop. When it covers part: rewrite the row in place to what is left, S or M with a brief. When it covers none: rewrite the row so its difference from that work is plain."
+  # rec ask: the judge's human step is a decision (skip_move), a choice the human answers by an ask, never a sheet line.
+  [ "${6:-}" != ask ] ||
+    how="Its human step is a decision, which is an ask (capabilities.md), never a sheet line. When the row, its links or a check you can run already settle it, rewrite the row in place to the agent work that is left. Else post that decision as one ask in plain words with your pick (agent-ask post --recommend), gate the row on it (notes ptask $1 --agent tag --add ask/<its id> $2), and rewrite the row in place so the work after the answer is agent work, S or M with a brief."
   printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done --status ok. Row: %s\n' \
     "$2" "$1" "$4" "$how" "$2" "$2" "$5"
 }
@@ -596,14 +600,47 @@ latest_verdicts() {
     | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
 }
 
-# legal_pr_verdict <project> <lane> <key> -- rc 0 when the row drafts a site's privacy or terms pages: its latest verdict
-# is a dispatch under policy.md's legal-pr rule, or its earlier item (a restart after a `failed` verdict finds none in
-# force) carries the tag. promote tags its item `legal-pr`, item_brief runs that PR-only and parks the PR for the
-# human, who approves the text before it merges (ask VrW5JU, ar-7194).
-legal_pr_verdict() {
-  agent-queue show "$3" --json 2>/dev/null | jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ")' >/dev/null 2>&1 ||
-    latest_verdicts | jq -e --arg p "$1" --arg l "$2" --arg k "$3" \
-      'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == "legal-pr")' >/dev/null
+# pr_rule_verdict <rule> <project> <lane> <key> -- rc 0 when the row's latest verdict is a dispatch under one of
+# policy.md's PR-only rules (legal-pr, auth-pr), or its earlier item (a restart after a `failed` verdict finds none in
+# force) carries the rule as a tag. promote tags its item with the rule, item_brief runs that PR-only and parks the PR
+# for the human: legal-pr a privacy or terms draft whose text the human approves (ask VrW5JU, ar-7194), auth-pr an
+# auth row of the human-merge list (authpr_row, hc-2205).
+pr_rule_verdict() {
+  agent-queue show "$4" --json 2>/dev/null | jq -e --arg r " $1 " '(" " + (.tags // "") + " ") | contains($r)' >/dev/null 2>&1 ||
+    latest_verdicts | jq -e --arg r "$1" --arg p "$2" --arg l "$3" --arg k "$4" \
+      'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == $r)' >/dev/null
+}
+
+# pr_rule_tags <project> <lane> <key> <tags> -> the tags plus each PR-only rule (legal-pr, auth-pr) the row's
+# verdict names (pr_rule_verdict), each once: promote's tags for the item.
+pr_rule_tags() {
+  local r t="$4"
+  for r in legal-pr auth-pr; do ! pr_rule_verdict "$r" "$1" "$2" "$3" || [[ " $t " == *" $r "* ]] || t="${t:+$t }$r"; done
+  printf '%s' "$t"
+}
+
+# auth_words_only <text> -- rc 0 when the text names a DISPATCH_T3_SKIP_WORDS word and every one it names is an auth word
+# (DISPATCH_T3_AUTHPR): login or access-control work, with no secret, key, prod, money or release word beside it.
+auth_words_only() {
+  local m n=0
+  [ -n "${DISPATCH_T3_AUTHPR:-}" ] && [ -n "${DISPATCH_T3_SKIP_WORDS:-}" ] || return 1
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    re_icase "$m" "$DISPATCH_T3_AUTHPR" || return 1
+    n=$((n + 1))
+  done < <(grep -oiE -- "$DISPATCH_T3_SKIP_WORDS" <<<"$1")
+  [ "$n" -gt 0 ]
+}
+
+# authpr_row <project> <key> <text> [judging] -- rc 0 when a row the human-merge list holds may still pass the tier-3
+# gate under policy.md's auth-pr rule: its text names auth words alone (auth_words_only) and its latest verdict is
+# an auth-pr dispatch (pr_rule_verdict). judging (unjudged_rows) passes any such row, so the judge can name the rule
+# at all; a verdict already in force for its text is held there, and every other walk (fill, trainee) needs the
+# auth-pr verdict, so a `fits` dispatch or no verdict never starts one (hc-2205).
+authpr_row() {
+  auth_words_only "$3" || return 1
+  [ -z "${4:-}" ] || return 0
+  pr_rule_verdict auth-pr "$1" agent "$2"
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.

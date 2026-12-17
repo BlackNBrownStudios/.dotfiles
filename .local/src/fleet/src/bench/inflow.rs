@@ -81,10 +81,6 @@ fn num(n: usize) -> Value {
     Value::Num(n as f64)
 }
 
-fn obj(kv: Vec<(&str, Value)>) -> Value {
-    Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
-}
-
 /// An open row as the census saw it: its source and, in days, how long it has been open.
 struct Open {
     id: Value,
@@ -257,7 +253,7 @@ fn sources_of(
 /// A source's row of the census as JSON.
 fn source_json(s: &Source) -> Value {
     let ends = |e: &str| num(s.arrived.iter().filter(|x| x.end == e).count());
-    obj(vec![
+    Value::obj(vec![
         ("source", s.name.clone()),
         ("open", num(s.open.len())),
         ("open_ids", Value::Arr(s.open.clone())),
@@ -312,7 +308,7 @@ pub fn census(i: &Input) -> Result<Value, String> {
     let arrivals = arrivals_of(&by, &clock::local_day(now - days * 86400), &is_open, logged)?;
     let attributed = censused.len();
     let sources = sources_of(censused, arrivals, &dates, covered)?;
-    Ok(obj(vec![
+    Ok(Value::obj(vec![
         ("project", Value::Str(i.project.into())),
         ("days", Value::Num(days as f64)),
         ("covered_days", Value::Num(covered)),

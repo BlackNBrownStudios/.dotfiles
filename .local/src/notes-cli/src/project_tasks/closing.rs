@@ -411,6 +411,7 @@ pub(super) fn settle_left_children(
         lane,
         children,
         ("dropped", &stamp, &close, &check),
+        false,
     )
 }
 
@@ -695,6 +696,7 @@ pub fn done(
         lane,
         children,
         ("done", &stamp, &close, &check),
+        true,
     )?;
     let (code, matched) = edit(p, log, name, pick, "done", Some(&stamp), lane, |l| {
         Some(close(l))
@@ -1225,6 +1227,7 @@ pub fn drop(
         lane,
         how,
         ("dropped", &stamp, &close, &check),
+        true,
     )?;
     let (code, matched) = edit(p, log, name, pick, "dropped", Some(&stamp), lane, |l| {
         Some(close(l))

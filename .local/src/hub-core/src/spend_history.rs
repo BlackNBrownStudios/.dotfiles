@@ -16,6 +16,9 @@ use crate::display::Shown;
 use crate::reading::NO_DATA;
 
 mod table;
+mod work;
+
+pub use work::{with_work, DayWork};
 
 /// Day rows shown before the "+N older" line.
 pub const DAY_ROWS: usize = 14;
@@ -27,7 +30,7 @@ pub const SESSION_ROWS: usize = 50;
 /// The days the newest day is set against in the headline.
 const MEDIAN_DAYS: usize = 7;
 
-pub const NOTE: &str = "$ is the whole fleet's day from the nightly token snapshot; vs prev compares $/day with the period before; $/session is what one session cost on an average day, from the day's session rows (- before they were kept); est. is the share priced from tokens, not billed, and it is 100% on a day priced after Prometheus aged out its bills, and that day's $ is a floor, since helper calls never reach a transcript.";
+pub const NOTE: &str = "$ is the whole fleet's day from the nightly token snapshot; vs prev compares $/day with the period before; $/session is what one session cost on an average day, from the day's session rows (- before they were kept); est. is the share priced from tokens, not billed, and it is 100% on a day priced after Prometheus aged out its bills, and that day's $ is a floor, since helper calls never reach a transcript. On a day row, landed is the queue items a session row names that landed that day, $/PR the day's $ over them, and fleet the share of the day's $ spent on the fleet's own upkeep (the `fleet ...` work classes); - where the queue read did not reach.";
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -119,6 +122,16 @@ pub struct Period {
     pub vs_prev: Shown,
     #[serde(deserialize_with = "crate::display::read::chip")]
     pub est: Shown,
+    /// A day's queue items that landed, by the local day each finished; `-` on a year or month
+    /// row and on a day the queue read did not cover (`with_work`).
+    #[serde(default, deserialize_with = "crate::display::read::chip")]
+    pub landed: Shown,
+    /// The day's dollars over its landed items, `-` with none.
+    #[serde(default, deserialize_with = "crate::display::read::chip")]
+    pub per_pr: Shown,
+    /// The fleet's own upkeep (the `fleet ...` work classes) over the day's dollars.
+    #[serde(default, deserialize_with = "crate::display::read::chip")]
+    pub fleet: Shown,
 }
 
 /// The section both surfaces draw. `why` is set when there is nothing to show.
@@ -878,6 +891,9 @@ fn period(kind: &'static str, key: &str, s: Sums, prev_per_day: Option<f64>) -> 
             "{:.0}%",
             (s.est / s.usd * 100.0).clamp(0.0, 100.0)
         )),
+        landed: Shown::chip("-"),
+        per_pr: Shown::chip("-"),
+        fleet: Shown::chip("-"),
     }
 }
 

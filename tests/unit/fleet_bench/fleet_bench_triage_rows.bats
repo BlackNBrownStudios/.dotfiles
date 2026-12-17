@@ -650,6 +650,20 @@ EOF
   assert_output 0
 }
 
+@test "triage: a backfilled runner row takes its key's cause with no trailing space, so it matches board_upsert's pass key (fix.runner:gc+is)" {
+  triage_setup
+  # a keyed runner row filed before causes: its title carries the space after `is`, no cause marker yet
+  printf 'board.md\t5\tfix(runner): gc is \t- [ ] fix(runner): gc is <!-- id:ar-62 -->\n' > "$BOARD"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'backfill: ar-62 cause:fix.runner:gc+is (fix(runner): gc is)'
+  refute_line --partial 'cause:fix.runner:gc+is+'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- '--agent edit ar-62 --cause fix.runner:gc+is --origin fleet-bench$' "$NLOG"
+  assert_output 1
+}
+
 # key_of <row text>: group 1 of BOARD_KEY_ERE, the key board_upsert and triage_retire find the row by
 key_of() {
   # shellcheck source=../../../.local/lib/board-keys.sh

@@ -665,7 +665,8 @@ unlisted_row_why() {
 # ROW_STATE_JQ: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751) over `notes board --json`,
 # run after $ROW_JQ, with $linked, $asks, $story, $c, $jv, $g and $offp from row_state_facts, $unl (unlisted_projects) and $sheets
 # (the decision sheets the human answered among those rows' #ask/<id> gates), $profs the profiles read,
-# $pw plan_wait's words and $prules and $hrules (DISPATCH_PLAN_RULES, DISPATCH_HUMAN_RULES). `row_state` gives one open
+# $pw plan_wait's words, $prules and $hrules (DISPATCH_PLAN_RULES, DISPATCH_HUMAN_RULES) and $capkeys (the capabilities.md
+# keys, capability_keys). `row_state` gives one open
 # agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started (a started row
 # no live item names takes move settle: its item ended during the pass, and route runs reap's settle on it, ar-8999; one
 # row_owned counts owned, $owned from owned_started, reads its owner instead, since the orphan pass never settles it, and
@@ -707,6 +708,7 @@ ROW_STATE_JQ='
 | ($sheets | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $sh
 | ($asks | [scan("[A-Za-z0-9_.-]+") | sub("[.]+$"; "") | {key: ., value: true}] | from_entries) as $aw | $c[0] as $c | $jv[0] as $jv | $g[0] as $g | $offp[0] as $offp | $unl[0] as $unl
 | ($prules | split(" ") | map(select(. != ""))) as $plan_rules | ($hrules | split(" ") | map(select(. != ""))) as $human_rules
+| ($capkeys | split("\n") | map(select(. != ""))) as $keys
 | ([.rows[]? | .id // empty | {key: ., value: true}] | from_entries) as $ids
 | .open_of as $oo
 | def st($s; $o; $live; $why): {state: $s, owner: $o, live: $live, why: $why};
@@ -728,8 +730,10 @@ def waits_gate($own; $texts):
       else first($t | match("\\b[a-z]{2,4}-[0-9]+\\b"; "g").string | select(. != $own) | "after/\(.)") end) // null;
 # skip_move($s): the state the judge skip $s gives this row, by its rule (policy.md "Always skip"): waits on the gate it
 # names when the judge read the rest as one it would start (S or M, clear, agent-only, one area) and an #after/ names a
-# row on the board, else shaping; a plan rule is shaping; a human rule is the sheet only when the judge also named the
-# person (agent_only false and a capability), else shaping; any other rule is skipped, which no route moves.
+# row on the board, else shaping; a plan rule is shaping; a human rule is the sheet only when its capability is a
+# capabilities.md key ($keys); a non-key (a decision class) is a choice, an ask and never a sheet row: shaping with rec
+# ask, whose brief posts it (shape_brief; 30 lines asked the sheet for `external`, show-me-all-347 P4); none is shaping.
+# Any other rule is skipped, which no route moves.
 def skip_move($s):
   (.raw // .text // "" | sub("^- \\[.\\] "; "") | sub("<!--.*$"; "")) as $body
   | if $s.rule == "waits" then
@@ -739,7 +743,9 @@ def skip_move($s):
         else shape("\($s.why), and it names no gate it can wait on") end
     elif ($plan_rules | index($s.rule)) != null then shape($s.why)
     elif ($human_rules | index($s.rule)) != null then
-      (if $s.cap != "" then sheet("\($s.why) (\($s.cap))"; $s.rule; $s.cap) else shape("\($s.why), and it names no person") end)
+      (if any($keys[]; . == $s.cap) then sheet("\($s.why) (\($s.cap))"; $s.rule; $s.cap)
+       elif $s.cap != "" then shape("\($s.why), and its human step is a \($s.cap) decision, which is an ask, not a sheet line") + {rec: "ask", cap: $s.cap}
+       else shape("\($s.why), and it names no person") end)
     else st("skipped"; "none"; false; "\($s.why): a rule no route maps") end
   | . + {judge_rule: $s.rule, judge_call: $s.judge_call};
 def row_state:
@@ -783,9 +789,9 @@ def row_state:
       elif ($open | length) > 0 then gated_state
       elif any($said[]; $sh[.[4:]]) then human(true; "\($why); the human answered start, so dispatch lists it once the project starts")
       else st("human"; "its project line on the decision sheet, by route"; false; $why) + {move: "project"} end;
-  # to_sheet($why; $rule): a row of a listed project no worker or judge reads (a DISPATCH_T3_SKIP word, a kind off, no
+  # to_sheet($why; $rule): a row of a listed project no worker or judge reads (the human-merge list, a kind off, no
   # worker takes it, ar-7864) goes to the human: its gates first, an answer the human gave on its sheet line is theirs (a
-  # start that cannot start does not sheet it again), else the decision sheet when route can move it.
+  # start that cannot start does not sheet it again), else the decision sheet when route can move it; $why names a tag without its # (sheet_text drops #words).
   def to_sheet($why; $rule):
     if ($open | length) > 0 then gated_state
     elif $asked then human(true; "\($why); the human answered its decision sheet line")
@@ -812,7 +818,7 @@ def row_state:
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
     elif any($open[]; (.t | startswith("after/")) and .st != "dead") then gated_state
     elif ($r.nobody // "" | startswith("tier3 skip: ")) then
-      to_sheet("its text names \($r.nobody | ltrimstr("tier3 skip: ")), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge")
+      to_sheet(($r.nobody | ltrimstr("tier3 skip: ")) as $m | "\(if ($m | startswith("#")) then "its row is tagged \($m[1:])" elif ($m | startswith("kind/")) then "its row is kind \($m[5:])" else "its text names \($m)" end), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge")
     elif $sm != null and ($sm.move | IN("sheet", "gate")) and ($open | length) == 0 then $sm
     elif ($off | startswith("kind ")) then to_sheet("\($off), so no worker or judge reads it on the lane"; "kind")
     elif $shape == ["#plan"] and ($pw | contains(", but") | not) then st("shaping"; "the planner"; true; $pw)
@@ -888,7 +894,7 @@ unowned_bar() {
 # kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails. A report:
 # `route` moves the rows (cmd_route), so the verb takes --dry-run alone.
 cmd_row_state() {
-  local linked board story items facts out bar a p r dry='' json=''
+  local linked board story items facts out bar a p r capkeys dry='' json=''
   for a in "$@"; do
     case "$a" in --dry-run) dry=1 ;; --json) json=1 ;; *) dry=''; break ;; esac
   done
@@ -922,9 +928,12 @@ row_state_report() {
       if human_decision "$a" | grep -q "^$SHEET_Q"; then printf '%s\n' "$a"; fi
     done > "$facts/sheets.txt"
   row_state_facts "$facts" || return 2
+  # No key read is no fact: with none, every keyed skip would read as a decision and go to an ask (skip_move).
+  capkeys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC")
+  [ -n "$capkeys" ] || { echo "unreadable: no key in the human-only table of $DISPATCH_CAPABILITIES_DOC"; return 2; }
   out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile owned "$facts/owned.txt" --rawfile asks "$facts/asks.txt" \
     --rawfile story "$facts/story.txt" --arg prules "$DISPATCH_PLAN_RULES" --arg hrules "$DISPATCH_HUMAN_RULES" \
-    --slurpfile c "$facts/cands.json" --slurpfile jv "$facts/judged.json" --slurpfile g "$facts/gates.json" --slurpfile offp "$facts/offp.json" \
+    --arg capkeys "$capkeys" --slurpfile c "$facts/cands.json" --slurpfile jv "$facts/judged.json" --slurpfile g "$facts/gates.json" --slurpfile offp "$facts/offp.json" \
     --slurpfile unl "$facts/unl.json" --rawfile sheets "$facts/sheets.txt" "$ROW_JQ$ROW_STATE_JQ" <<<"$board") ||
     { echo "unreadable: the board feed could not be read for the contract"; return 2; }
   if [ -n "$json" ]; then

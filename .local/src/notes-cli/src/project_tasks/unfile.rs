@@ -51,7 +51,8 @@ pub fn unfile(
         bail!("{id} is started, so its queue item owns it: close or unstart the item first");
     }
     let dir = projects::project_dir(p, name)?;
-    let open = crate::epics::Index::of(&dir, projects::open_version(&dir)).open_under(id);
+    let mut open = crate::epics::Index::of(&dir, projects::open_version(&dir)).open_under(id);
+    open.extend(open_elsewhere(p, name, &HashSet::from([id.to_string()]))?);
     if !open.is_empty() {
         bail!(
             "{id} has {} open child row(s) ({}): file or drop them first",
