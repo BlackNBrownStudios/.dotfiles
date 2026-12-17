@@ -1163,8 +1163,8 @@ pub fn verdicts(text: &str, cut: bool, at: i64) -> Dispatch {
     d
 }
 
-/// How far behind the record's newer lines `notes ingest import` can append a worker's line: it re-reads
-/// each worker from two hours before the newest instant it took (notes-cli `ingest.rs` `lines_to_import`).
+/// How far behind the record's newer lines `notes ingest import` can append a worker's line: an older one
+/// goes in at its stamp's place (notes-cli `ingest.rs` `IMPORT_OVERLAP_SECS` and `catch_up_at`).
 const IMPORT_LATE: i64 = 2 * 3600; // mechanism: notes-cli's import overlap, not an operator choice
 
 /// The bytes [`record_day`] reads at a time, back from the end of the record.
@@ -1181,9 +1181,8 @@ const DISPATCH_STAGES: [&str; 3] = [
 /// seconds), oldest first, whatever the record's size. It is read back from the end a chunk at a time and stops
 /// at the first line stamped more than [`IMPORT_LATE`] before `since`: the record is in stamp order but for the
 /// lines an import appends late, so a busy day is read whole and a quiet one reads only its own bytes. A worker
-/// out of reach for longer comes back with older lines, which end the read early until a prune puts the record
-/// back in stamp order (notes-cli `ingest.rs` `prune`). It is this machine's: the fleet lease holder's holds
-/// every dispatch event, since dispatch runs there and imports its workers' lines.
+/// out of reach for longer comes back with older lines, which the import puts in at their stamps' place. It is
+/// this machine's: the fleet lease holder's holds every dispatch event, since dispatch runs there and imports its workers' lines.
 pub(crate) fn record_day(notes_state: &Path, since: i64) -> Result<String, String> {
     let p = notes_state.join("ingest.jsonl");
     let err = |e: std::io::Error| format!("{}: {e}", p.display());

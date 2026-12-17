@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 183 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 188 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test and 5 for the ar-10097 one; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -330,4 +330,50 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   [ -n "$(qitem review fix-crash)" ] || fail "a worker's item whose tmux session is gone was not released once origin answered"
   grep -qF 'queue item fix-crash in review on its open PR o/game#12' "$FLEET_DISPATCH_JOURNAL" || fail "no log line for the review park"
+}
+
+
+@test "a done line a catch-up import put in behind the read's offset is read from the record's rewind mark, and the next read goes on from its offset (ar-10097)" {
+  local pub="$SANDBOX/dot" priv="$SANDBOX/dot-private" dir="$SANDBOX/cursors" d z a w b
+  for d in "$pub" "$priv"; do git init -q "$d"; done
+  git -C "$pub" remote add origin git@github.com:Me/.dotfiles.git
+  git -C "$priv" remote add origin https://github.com/Me/.dotfiles-private
+  mkdir -p "$dir"
+  sandbox_fleet --self hp
+  stub autopull 'echo "autopull $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub dotfiles-autopull 'echo "dotfiles-autopull $*" >> "$NOTES_FIXTURE/calls.log"'
+  PUB=$pub PRIV=$priv NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  export DOTFILES_AUTOPULL="$SANDBOX/bin/autopull"
+  unset INVOCATION_ID
+  a='{"ts":"2026-12-16T18:00:00-08:00","action":"item-set","pr":"Me/.dotfiles#2"}'
+  b='{"ts":"2026-12-16T21:00:00-08:00","action":"item-set","pr":"Me/.dotfiles#3"}'
+  z='{"ts":"2026-12-16T17:00:00-08:00","action":"done","pr":"Me/.dotfiles-private#6"}'
+  printf '%s\n' "$z" "$a" "$b" > "$NOTES_INGEST"
+  # The first read starts at the end even with a mark: a whole worker record imported before it is not news.
+  echo 0 > "$SANDBOX/ingest.rewound"
+  run pull_live "$dir"
+  assert_not_called "autopull --now $priv"
+  [ ! -e "$SANDBOX/ingest.rewound" ] && [ ! -e "$dir/pull.rewound" ] || fail "the first read kept the mark"
+  assert_equal "$(cat "$dir/pull.offset")" "$(stat -c %s "$NOTES_INGEST")"
+  # A worker back after hours: notes ingest import puts its done line in at its stamp, behind the
+  # offset, and marks the byte it rewrote from (ingest.rs `rewound`).
+  w='{"ts":"2026-12-16T19:00:00-08:00","action":"done","pr":"Me/.dotfiles-private#7"}'
+  printf '%s\n' "$z" "$a" "$w" "$b" > "$NOTES_INGEST"
+  echo "$(( ${#z} + ${#a} + 2 ))" > "$SANDBOX/ingest.rewound"
+  run pull_live "$dir"
+  assert_success
+  assert_called "autopull --now $priv --bg"
+  [ ! -e "$SANDBOX/ingest.rewound" ] && [ ! -e "$dir/pull.rewound" ] || fail "the rewind mark outlived the read that took it"
+  assert_equal "$(cat "$dir/pull.offset")" "$(stat -c %s "$NOTES_INGEST")"
+  # The next read with nothing new goes on from its offset and pulls nothing.
+  : > "$NOTES_FIXTURE/calls.log"
+  run pull_live "$dir"
+  assert_not_called "autopull --now $priv"
+  # A mark a killed read took but did not finish is read by the next one.
+  : > "$NOTES_FIXTURE/calls.log"
+  printf '%s\n' "$z" "$a" "$w" '{"ts":"2026-12-16T20:00:00-08:00","action":"done","pr":"Me/.dotfiles#4"}' "$b" > "$NOTES_INGEST"
+  echo "$(( ${#z} + ${#a} + ${#w} + 3 ))" > "$dir/pull.rewound"
+  run pull_live "$dir"
+  assert_called "autopull --now $pub --bg"
+  [ ! -e "$dir/pull.rewound" ] || fail "a finished read kept the taken mark"
 }
