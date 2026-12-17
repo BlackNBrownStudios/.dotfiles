@@ -523,7 +523,8 @@ impl Env {
     }
 
     /// Whether the runner switch `runner.<id>.ENABLED` is no (agentctl disable <id>).
-    /// A malformed override row counts as off, as agentctl-run refuses the call on one.
+    /// A malformed override row counts as off, as agentctl-run refuses the call on one; a bridge
+    /// that could not run says nothing about the switch, so it counts as on and says so.
     pub fn runner_off(&self, id: &str) -> bool {
         let agents = std::env::var("AGENTCTL_CONF_DIR")
             .ok()
@@ -535,13 +536,20 @@ impl Env {
                 )
             });
         let conf = format!("{agents}/{id}.conf");
-        ok(
+        let r = bash(
             &["settings.sh"],
             "settings_runner_enabled \"$1\" \"$2\"",
             &[id, &conf],
-        )
-        .as_deref()
-            != Some("yes")
+            &Opt::default(),
+        );
+        if r.failed() {
+            eprintln!(
+                "agent-ask: could not read runner.{id}.ENABLED (exit {}), so it counts as on",
+                r.code
+            );
+            return false;
+        }
+        r.out.trim_end_matches('\n') != "yes"
     }
 
     /// The sessions waiting on the ask, the asker first.

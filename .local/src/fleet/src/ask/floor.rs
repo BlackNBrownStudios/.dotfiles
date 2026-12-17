@@ -25,16 +25,23 @@ pub(crate) fn human_floor(
         &[&policy, text],
         &Opt::default(),
     );
-    if r.failed() {
-        return Err(r.code);
-    }
-    if r.ok() {
-        let hit = r.out.trim_end_matches('\n');
+    if let Some(hit) = floor_hit(r.code, &r.out)? {
         return Ok(Some(format!("names {hit}, the judge's own authority")));
     }
     Ok(file
         .and_then(|f| human_cancel(env, f, answer))
         .map(|items| format!("could take {items} off the queue, work the human asked for")))
+}
+
+/// `judge_floor_hit`'s answer: exit 0 with the name it hit, 1 for none, and any other exit the code
+/// itself, since a floor that could not be read is the human's, never "no floor" (a bad policy
+/// regex exits 2, under the bridge's 126).
+fn floor_hit(code: i32, out: &str) -> Result<Option<String>, i32> {
+    match code {
+        0 => Ok(Some(out.trim_end_matches('\n').to_string())),
+        1 => Ok(None),
+        c => Err(c),
+    }
 }
 
 /// The queue items the human asked for that the ask in `file`, once answered (given `answer`, that
@@ -129,6 +136,18 @@ mod tests {
         );
         assert_eq!(sets_words(&ask("id: A\nset: ||\n")), None);
         assert_eq!(sets_words(&ask("id: A\n")), None);
+    }
+
+    #[test]
+    fn a_floor_read_is_a_hit_on_0_none_on_1_and_held_on_any_other_exit() {
+        assert_eq!(
+            floor_hit(0, "Judge authority\n"),
+            Ok(Some("Judge authority".into()))
+        );
+        assert_eq!(floor_hit(1, ""), Ok(None));
+        for c in [2, 125, 126, 127, 137] {
+            assert_eq!(floor_hit(c, ""), Err(c), "exit {c}");
+        }
     }
 
     #[test]
