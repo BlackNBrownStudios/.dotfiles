@@ -495,11 +495,20 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
   # dD: a /one-shot run is dispatched (claude-recall session_kind), not hand, though it compacts.
   { hand_rec user '<command-message>one-shot</command-message> <command-name>/one-shot</command-name>'
     hand_rec user 'one more'; hand_rec assistant d1; hand_compact; hand_rec assistant d2; } > "$d/dD.jsonl"
+  # dE and dF: a fleet brief as the first prompt, a rescue brief and a canary's (typed-prefixes.conf task
+  # lines), are dispatched too; read as hand, each would add a compacted entry of 2 prompts.
+  { hand_rec user 'This is agent-queue item x. Its PR o/r#1 is red and the session that opened it has ended.'
+    hand_rec user 'go on'; hand_rec assistant e1; hand_rec assistant e2; hand_compact; } > "$d/dE.jsonl"
+  { hand_rec user 'Canary eval c-1: a fixed task from o/r#2, run each week to score the fleet.'
+    hand_rec user 'go on'; hand_rec assistant f1; hand_compact; } > "$d/dF.jsonl"
   out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
   # s1 (the fixture's worktree session) is hand too: 1 prompt, 3 responses; its peer message is no
-  # prompt. hA is the 3 prompts and 3 responses; hB, hC and dD add no list entry.
+  # prompt. hA is the 3 prompts and 3 responses; hB, hC, dD, dE and dF add no list entry.
   assert_equal "$(jq -c '.hand_to_compact' <<<"$out")" \
     '{"sessions":3,"compacted":2,"continued":1,"prompts_median":2.0,"responses_median":3.0,"prompts":[1,3],"responses":[3,3]}'
+  # The session card (claude-recall cards, kind column) reads the same kind; hC, which opens on a typed prompt, stays hand.
+  assert_equal "$(CLAUDE_TRANSCRIPTS="$d" "$REPO_ROOT/.local/bin/claude-recall" cards | cut -f1,13 | grep -E '^(hC|dD|dE|dF)'$'\t' | sort | tr '\t\n' ': ')" \
+    'dD:dispatched dE:dispatched dF:dispatched hC:hand '
   # Negative control: with hA's first boundary before the window, its first compaction is not in it.
   sed -i 's/"2026-01-01T06:00:00.000Z"/"2025-12-30T06:00:00.000Z"/' "$d/hA.jsonl"
   assert_equal "$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '.hand_to_compact | [.sessions, .compacted, .prompts]')" '[3,1,[1]]'
