@@ -780,7 +780,13 @@ sizes_section() {
   echo
   echo "Queue items finished in the last ${BENCH_SIZES_DAYS} days, joined through their \`row:\` to the row's size and kind on its roadmap. Work is the items' work_min (minutes a session was working). A size is calibrated at ${BENCH_SIZES_MIN} or more items; its measured weight is its median work over the base size's, to set beside the weight the rollups use. Cycle is started to finished, lead is queued to finished."
   echo
-  sizes_run "$1" 2>/dev/null || echo "- sizes: ? (the done queue items are unreadable)"
+  local rc=0
+  sizes_run "$1" || rc=$?
+  case "$rc" in
+    0) ;;
+    70) echo "- sizes: ? (the done queue items are unreadable)" ;;
+    *) echo "- sizes: ? (fleet-bench store sizes failed, exit $rc)" ;;
+  esac
 }
 
 # sizes [--json|--check]: --check prints the band row and exits 1 when it is inverted, 2 when the
