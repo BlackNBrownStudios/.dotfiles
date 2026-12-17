@@ -266,11 +266,14 @@ approved_fixture() {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] feat(game): privacy check gm-1 $T <!-- id:gm-1 -->"
   SKIPV_CAP='' skipv gm-1 compliance
+  # a compliance skip the judge read as agent-only (its cap blanked by the cache) is agent work: shaped, never sheeted
+  row game agent gm-2 "- [ ] feat(game): redact pii in logs gm-2 $T <!-- id:gm-2 -->"
+  SKIPV_AO=true SKIPV_CAP='' skipv gm-2 compliance
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   stub agentctl 'exit 0'
   kpi_bar 0
   run moves
-  assert_output 'gm-1 sheet'
+  assert_output $'gm-1 sheet\ngm-2 shape'
   sheet_asks
   run cmd_route
   assert_success

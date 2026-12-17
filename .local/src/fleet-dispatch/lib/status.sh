@@ -732,7 +732,8 @@ def waits_gate($own; $texts):
 # skip_move($s): the state the judge skip $s gives this row, by its rule (policy.md "Always skip"): waits on the gate it
 # names when the judge read the rest as one it would start (S or M, clear, agent-only, one area) and an #after/ names a
 # row on the board, else shaping; a plan rule is shaping; a human rule is the sheet when its capability is a
-# capabilities.md key ($keys) or when the rule is compliance with an empty capability; a non-key (a decision class)
+# capabilities.md key ($keys) or when the rule is compliance with an empty capability on a row the judge did not
+# read as agent-only ($s.ao; the cache blanks cap on an agent-only verdict); a non-key (a decision class)
 # is a choice, an ask and never a sheet row: shaping with rec ask, whose brief posts it (shape_brief; 30 lines asked
 # the sheet for `external`, show-me-all-347 P4); any other empty capability is shaping.
 # Any other rule is skipped, which no route moves.
@@ -747,7 +748,7 @@ def skip_move($s):
     elif ($human_rules | index($s.rule)) != null then
       (if any($keys[]; . == $s.cap) then sheet("\($s.why) (\($s.cap))"; $s.rule; $s.cap)
        elif $s.cap != "" then shape("\($s.why), and its human step is a \($s.cap) decision, which is an ask, not a sheet line") + {rec: "ask", cap: $s.cap}
-       elif $s.rule == "compliance" then sheet($s.why; $s.rule; "")
+       elif $s.rule == "compliance" and ($s.ao // false | not) then sheet($s.why; $s.rule; "")
        else shape("\($s.why), and it names no person") end)
     else st("skipped"; "none"; false; "\($s.why): a rule no route maps") end
   | . + {judge_rule: $s.rule, judge_call: $s.judge_call};
@@ -1108,6 +1109,7 @@ row_state_facts() {
             elif .verdict == "skip" and (.policy == $sig or usable($rules)) then
               {key: $k, value: {line: (.line // ""), dsig: (.dsig // "*"), skip: true, rule: (.rule // "skip"),
                 cap: (if .agent_only == true then "" else (.capability // "") end),
+                ao: (.agent_only == true),
                 fits: ((.size | IN("S", "M")) and .clear == true and .agent_only == true and ((.area // "") != "")),
                 reason: (.reason // ""), why: "judge: \(.rule // "skip"): \(.reason // "no reason")", judge_call: (.judge_call // "")}}
             else empty end]
