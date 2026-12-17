@@ -259,7 +259,7 @@ const sessions = {
   spend_usd: 41.5, buckets: ["NEEDS", "STALLED", "WORKING", "LANDED", "DONE"], errors: [],
 };
 Object.assign(sessions, paged(sessions, "sessions/sessions"));
-const capacity = { parts: [{ name: "LIVE", value: "39", sub: "20 hand, 14 dispatched (3/40 run units, 3 per pass), 5 other", text: "39 live", warn: false, action: null, confirm: "" }, { name: "SHEPHERD", value: "stopped", sub: "", text: "shepherd timer stopped", warn: true, action: "runners-reload", confirm: "Reload the runners?" }], unlinked: 0, live: 39, errors: [] };
+const capacity = { parts: [{ name: { role: "chip", text: "LIVE" }, value: { role: "chip", text: "39" }, sub: { role: "sub", text: "20 hand, 14 dispatched (3/40 run units, 3 per pass), 5 other" }, text: { role: "note", text: "39 live" }, warn: false, action: null, confirm: { role: "note", text: "" } }, { name: { role: "chip", text: "SHEPHERD" }, value: { role: "chip", text: "stopped" }, sub: { role: "sub", text: "" }, text: { role: "note", text: "shepherd timer stopped" }, warn: true, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], unlinked: 0, live: 39, errors: [] };
 // GET /api/action: hub-core action_table rows as a page reads them, the ones the bars draw.
 const row = (name, label, on, o = {}) => ({ name, label, describe: `${label.toLowerCase()} it`, danger: false, confirm: "once", on, params: [], ...o });
 const TARGET = [{ name: "target", kind: "word", required: true }];
@@ -535,7 +535,7 @@ export const STACK_RULE_ROWS = stackAll.rules.rows;
 // Costs: hub_core::costs, the shape costs.test.mjs pins; each section table carries its own summary (costs.rs).
 const LINE_COLS = ["session", "tool", "kind", "project", "harness", "model", "runner", "title", "sessions", "calls", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
 const line = (o) => ({ session: null, title: null, tool: null, kind: null, project: null, harness: null, model: null, runner: null, sessions: null, calls: null, tokens: null, cost: 0, share: 0, landed: null, redo: null, reverts: null, per_pr: null, src: null, ...o });
-const account = (name, live, used, gone, burn, sustain) => ({ name, kind: "claude", unpaced: false, reserve: null, parent: null, state: "ok", room: { ok: true, reasons: [], headroom: 4.2, text: "room, 4 points spare" }, live, used, used_text: `${used}%`, gone, burn, sustain, over: burn / sustain, idle_at: NOW + 3600, burn_at: null, run_out: null, resets: NOW + 200000, cost_24h: 80, note: shown("note", ""), note_level: "ok", is_over: burn > sustain, burn_back: { word: "after reset", at: null }, idle_back: { word: null, at: NOW + 3600 } });
+const account = (name, live, used, gone, burn, sustain) => ({ name, kind: "claude", unpaced: false, reserve: null, parent: null, state: "ok", room: { ok: true, reasons: [], headroom: 4.2, text: shown("note", "room, 4 points spare") }, live, used, used_text: shown("note", `${used}%`), gone, burn, sustain, over: burn / sustain, idle_at: NOW + 3600, burn_at: null, run_out: null, resets: NOW + 200000, cost_24h: 80, note: shown("note", ""), note_level: "ok", is_over: burn > sustain, burn_back: { word: shown("chip", "after reset"), at: null }, idle_back: { word: null, at: NOW + 3600 } });
 // costs::columns("model"), which is also all the server keeps of the table's columns.
 const COST_CUT = ["model", "harness", "sessions", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr", "src"];
 const costs = {
@@ -575,10 +575,10 @@ const costs = {
   table: table(6, LINE_COLS.filter((k) => COST_CUT.includes(k)), ["all"], { model: ["opus-5-5", "gpt-5-codex"], runner: ["queue"] }),
   grafana: home.grafana, tokens: null, sections: null,
   burn: {
-    no_data: "no data from claude-acct", at: NOW, level: "bad", head: "4.5 pts/h vs 1.4 sustainable, 3.3x OVER, 39 live, carries ~11", drip_line: "15 started in 1h, 349 in 24h", stale: false, keys: null,
+    no_data: shown("note", "no data from claude-acct"), at: NOW, level: "bad", head: shown("note", "4.5 pts/h vs 1.4 sustainable, 3.3x OVER, 39 live, carries ~11"), drip_line: shown("note", "15 started in 1h, 349 in 24h"), stale: null, keys: null,
     accounts: [account("alt", 9, 55, 25, 1.04, 0.36), account("bnb", 17, 7, 1, 1.97, 0.56), account("main", 13, 33, 12, 1.51, 0.45)],
     table: table(3, ["source", "kind", "live", "bar", "used", "gone", "reserve", "room", "burn", "keeps", "at_burn", "if_idle", "runs_out", "resets", "five_hour", "five_hour_resets", "cost_24h"], ["all", "over"], { kind: ["claude"] }),
-    fleet: { live: 39, burn: 4.52, sustain: 1.37, over: 3.3, rate: 0.116, carries: 11 }, drip: { hour: 15, day: 349, held: "fleet-assess says HOLD" },
+    fleet: { live: 39, burn: 4.52, sustain: 1.37, over: 3.3, rate: 0.116, carries: 11 }, drip: { hour: 15, day: 349, held: shown("note", "fleet-assess says HOLD") },
     pace: { on_pace: false, at_burn: [["main", NOW + 600]], idle_all_by: NOW + 3600, idle_rest_after_reset: false },
   },
   pace: {
@@ -756,10 +756,10 @@ const tests = {
 };
 
 // Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/home/cards sends the work site's (cards::site).
-const kcard = (tab, title, big, unit, tone, bar, parts, first = [], { first_head = "Where to look first", ...o } = {}) => ({ tab, title, big, unit, tone,
-  bar: bar.map(([t, n]) => ({ tone: t, n })), parts: parts.map(([label, value, t = "ok"]) => ({ label, value, tone: t })),
-  lists: [{ head: first_head, rows: first.map(([text, sub, t = "warn"]) => ({ text, sub, tone: t, link: null })) }],
-  counted: `counted by the ${title} tab`, error: null, link: `#${tab}`, ...o });
+const kcard = (tab, title, big, unit, tone, bar, parts, first = [], { first_head = "Where to look first", ...o } = {}) => ({ tab, title, big: { role: "note", text: big }, unit, tone,
+  bar: bar.map(([t, n]) => ({ tone: t, n })), parts: parts.map(([label, value, t = "ok"]) => ({ label: { role: "name", text: label }, value: { role: "note", text: value }, tone: t })),
+  lists: [{ head: { role: "name", text: first_head }, rows: first.map(([text, sub, t = "warn"]) => ({ text: { role: "name", text }, sub: { role: "sub", text: sub ?? "" }, tone: t, link: null })) }],
+  counted: { role: "note", text: `counted by the ${title} tab` }, error: null, link: `#${tab}`, ...o });
 const GRID_CARDS = [
   kcard("needs", "Needs you", "5", "waiting on you", "warn", [["warn", 5]], [["Asks", "3", "warn"], ["Sessions", "1", "warn"], ["Queue", "1", "warn"]],
     [], { lists: [] }),
@@ -774,7 +774,7 @@ const GRID_CARDS = [
   kcard("costs", "Costs", "$412", "estimated, 24h", "ok", [["ok", 3]], [["5h left", "62%"], ["Week", "41%"], ["Est.", "18%"]], [["agent-runtime", "$210", "ok"]]),
   kcard("releases", "Releases", "6", "apps", "warn", [["ok", 5], ["warn", 1]], [["Draft", "1", "warn"], ["Failed", "0"], ["Pinned", "2"]], [["binks", "draft gate"]]),
   kcard("schedules", "Schedules", "41", "scheduled", "ok", [["ok", 39], ["warn", 2]], [["Failing", "2", "warn"], ["Streak", "1"]], []),
-  kcard("projects", "Projects", "-", "no data", "neutral", [], [], [], { error: "lab: unreadable" }),
+  kcard("projects", "Projects", "-", "no data", "neutral", [], [], [], { error: { role: "note", text: "lab: unreadable" } }),
 ];
 
 // hub_core::reports as agent-web serves it: /api/reports is the head, /api/reports/today and

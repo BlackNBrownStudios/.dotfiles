@@ -107,6 +107,7 @@ pub mod signals;
 pub mod sites;
 pub mod space;
 pub mod spend_history;
+pub mod spend_work;
 pub mod sprint_page;
 pub mod stack;
 pub mod stage_switch;

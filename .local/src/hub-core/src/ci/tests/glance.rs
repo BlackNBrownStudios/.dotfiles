@@ -220,7 +220,7 @@ fn a_failed_pod_read_says_so_and_names_no_arc_host_a_machine() {
     i.derive();
     let g = &i.ci.glance;
     assert_eq!(
-            g.feed.as_deref(),
+            g.feed.as_ref().map(Shown::full),
             Some("cluster pods unread (job_pods: prom did not answer (curl exit status: 28)): ARC jobs on one cluster row, taken hidden; \
              runner exporter missed its last scrape: runner rows may be missing")
         );
@@ -240,8 +240,14 @@ fn a_failed_pod_read_says_so_and_names_no_arc_host_a_machine() {
     // A read that answers puts the runner back on its pod's node.
     let mut ok = clustered();
     ok.derive();
-    assert_eq!(ok.ci.glance.feed, i.feed());
-    assert_eq!(ok.ci.glance.unread, i.unread());
+    assert_eq!(
+        ok.ci.glance.feed.as_ref().map(Shown::full),
+        i.feed().as_deref()
+    );
+    assert_eq!(
+        ok.ci.glance.unread.as_ref().map(Shown::full),
+        i.unread().as_deref()
+    );
     assert!(ok.ci.glance.units.is_some());
 }
 
@@ -349,6 +355,7 @@ fn the_drain_is_the_queue_over_the_hours_pace_and_says_why_when_it_has_none() {
     assert!(
         i.ci.glance
             .head
+            .full()
             .contains("drains in ~30m at 4 jobs/h (unity last)"),
         "{}",
         i.ci.glance.head
@@ -362,11 +369,17 @@ fn the_drain_is_the_queue_over_the_hours_pace_and_says_why_when_it_has_none() {
     z.derive();
     let d = z.ci.glance.drain.clone().unwrap();
     assert_eq!(d.secs, None);
-    assert_eq!(d.why.as_deref(), Some("no unity job done in 1h"));
+    assert_eq!(
+        d.why.as_ref().map(Shown::full),
+        Some("no unity job done in 1h")
+    );
     let mut u = crate::machines::tests::fleet();
     u.derive();
     let d = u.ci.glance.drain.clone().unwrap();
-    assert_eq!(d.why.as_deref(), Some("1h rate unread for unity"));
+    assert_eq!(
+        d.why.as_ref().map(Shown::full),
+        Some("1h rate unread for unity")
+    );
     // Nothing waiting: nothing to drain.
     let mut n = crate::machines::tests::fleet();
     n.instant
@@ -457,6 +470,7 @@ fn the_head_counts_runs_and_jobs_from_the_exporters_run_totals() {
     );
     assert!(
         g.head
+            .full()
             .starts_with("1 jobs running, 32 runs (2 jobs) waiting"),
         "{}",
         g.head
@@ -465,7 +479,7 @@ fn the_head_counts_runs_and_jobs_from_the_exporters_run_totals() {
     let mut o = crate::machines::tests::fleet();
     o.derive();
     assert_eq!(o.ci.glance.runs, None);
-    assert!(o.ci.glance.head.starts_with("1 running, 2 queued"));
+    assert!(o.ci.glance.head.full().starts_with("1 running, 2 queued"));
 }
 
 /// Each waiting run is one row with its jobs waiting and how long its oldest has waited,
@@ -667,7 +681,7 @@ fn the_unity_pool_ceiling_is_its_trees_not_its_max_runners_summed() {
     let sets: Vec<(&str, u32, u32)> = u
         .sets
         .iter()
-        .map(|s| (s.name.as_str(), s.running, s.max))
+        .map(|s| (s.set.as_str(), s.running, s.max))
         .collect();
     assert_eq!(sets, [("build", 1, 4), ("test", 2, 12), ("wide", 0, 4)]);
     assert_eq!((u.running, u.ceiling), (3, Some(14)));
@@ -781,7 +795,7 @@ fn a_unity_pod_pending_on_taken_trees_waits_for_a_tree() {
     unity_pods(&mut i, 10, "ms-a2");
     let g = &i.ci.glance;
     assert_eq!(
-        g.pending_line.as_deref(),
+        g.pending_line.as_ref().map(Shown::full),
         Some("waiting for a tree: arc-unity-test (10/10 trees taken); waiting for room: arc-org-light (1.69 cpu 1.2G)")
     );
     let t = g
@@ -797,7 +811,7 @@ fn a_unity_pod_pending_on_taken_trees_waits_for_a_tree() {
     i.instant.insert("unity_trees", series(trees));
     unity_pods(&mut i, 0, "ms-a2");
     assert_eq!(
-        i.ci.glance.pending_line.as_deref(),
+        i.ci.glance.pending_line.as_ref().map(Shown::full),
         Some("waiting for a tree: arc-unity-test (no trees offered); waiting for room: arc-org-light (1.69 cpu 1.2G)")
     );
 }
@@ -811,12 +825,12 @@ fn a_unity_pod_with_a_tree_free_or_unread_waits_for_room() {
         Some("waiting for room: arc-org-light (1.69 cpu 1.2G), arc-unity-test (3.75 cpu 11G)");
     let mut i = unity_pool();
     unity_pods(&mut i, 9, "ms-a2");
-    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+    assert_eq!(i.ci.glance.pending_line.as_ref().map(Shown::full), room);
 
     let mut i = unity_pool();
     i.unread.push(("unity_trees", "timeout".into()));
     unity_pods(&mut i, 10, "ms-a2");
-    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+    assert_eq!(i.ci.glance.pending_line.as_ref().map(Shown::full), room);
 
     let mut i = unity_pool();
     i.instant.insert(
@@ -824,7 +838,7 @@ fn a_unity_pod_with_a_tree_free_or_unread_waits_for_room() {
         vec![crate::jobpods::tests::node_state("ms-a2", "cordoned")],
     );
     unity_pods(&mut i, 10, "ms-a2");
-    assert_eq!(i.ci.glance.pending_line.as_deref(), room);
+    assert_eq!(i.ci.glance.pending_line.as_ref().map(Shown::full), room);
 }
 
 /// ar-8796: an ARC scale set registers no runner, so a pool whose only holder is a scale set

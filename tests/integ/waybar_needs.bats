@@ -99,7 +99,7 @@ send() {
 }
 
 @test "nothing waiting with a source unread still says what, in amber" {
-  printf 'agents/main/summary/overview\t{"as_of":99940,"needs":{"big":"0","level":"warn","error":"agent-ask could not be read","parts":[],"lists":[]}}\n' > "$FX/msgs"
+  printf 'agents/main/summary/overview\t{"as_of":99940,"needs":{"big":{"role":"note","text":"0"},"level":"warn","error":{"role":"note","text":"agent-ask could not be read"},"parts":[],"lists":[]}}\n' > "$FX/msgs"
   run "$MODULE"
   assert_equal "$(text)" "<span color='$Y'>!:0</span>"
   run tip

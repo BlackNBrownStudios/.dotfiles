@@ -105,7 +105,7 @@ fn burning() -> Costs {
     let drip = hub_core::burn::Drip {
         hour: 15,
         day: 349,
-        held: Some("fleet-assess says HOLD".into()),
+        held: Some(hub_core::display::Shown::note("fleet-assess says HOLD")),
     };
     Costs {
         burn: burn::build(&all, drip, 1_000_000),

@@ -27,14 +27,9 @@ pub fn bar(cards: &[Card]) -> Card {
         };
         let part = stage.and_then(|label| src.parts.iter().find(|p| p.label == label));
         let (label, value, level, link) = match stage {
-            None => (
-                src.title,
-                src.big.as_str(),
-                src.level,
-                Some(src.link.clone()),
-            ),
+            None => (src.title, src.big.full(), src.level, Some(src.link.clone())),
             Some(label) => part.map_or((label, "?", Level::Warn, Some(src.link.clone())), |p| {
-                (p.label.as_str(), p.value.as_str(), p.level, p.link.clone())
+                (p.label.full(), p.value.full(), p.level, p.link.clone())
             }),
         };
         let (value, level) = if src.error.is_some() {
