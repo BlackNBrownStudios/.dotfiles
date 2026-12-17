@@ -35,32 +35,85 @@ backup_file_limit() {
   case "$(g remote get-url backup 2>/dev/null)" in *github.com[:/]*) echo "$GITHUB_MAX_FILE_BYTES" ;; esac
 }
 
-# backup_cannot_take: whether history backup lacks holds a file over backup_file_limit, with FETCH_ERR
-# naming the first one. sync_one asks it after fetching backup, so the range is the one a push would
-# send; a backup with no branch yet lacks all of HEAD. Such a push can never land, and building its
-# pack is what ran the user slice out of memory: on 2026-12-14 the 31,597 commits GitHub lacked
-# packed to 4-6 GB every half hour, and the kernel killed that git at 4.4 GB along with mkt-drafts
-# (ar-9633). The scan reads object sizes only: 4 s and 310 MB on that range. A scan that fails
-# says so and leaves the push to try, as before.
-backup_cannot_take() {
-  local max base out n bytes path
+# snapshot_tree: set SNAPSHOT_TREE to the tree backup's snapshot of HEAD holds, HEAD's tree less each file over
+# backup_file_limit, and SNAPSHOT_LEFT_OUT to those files, one "<path> (<n> MB)" a line. Kept for one HEAD tree
+# (SNAPSHOT_OF), since at_head and the verdict ask again; nothing is kept across syncs, as listing HEAD's 54k files
+# with their sizes takes 0.2 to 0.3 s on ~/.agent (2026-12-16). 1 when git fails.
+snapshot_tree() {
+  local head max big idx="$STORE/.git/store-sync-snapshot.index"
+  head=$(g rev-parse -q --verify 'HEAD^{tree}') || return 1
+  [ "$head" != "${SNAPSHOT_OF:-}" ] || return 0
+  SNAPSHOT_TREE=$head SNAPSHOT_LEFT_OUT=""
   max=$(backup_file_limit)
-  [ -n "$max" ] || return 1
-  base="refs/remotes/backup/$BRANCH"
-  g rev-parse -q --verify "$base" >/dev/null || base=""
-  if ! out=$(g rev-list --objects HEAD ${base:+"^$base"} \
-    | g cat-file --batch-check='%(objecttype) %(objectsize) %(rest)' \
-    | awk -v max="$max" '$1 == "blob" && $2 > max { n++; if (n == 1) { sub(/^blob /, ""); first = $0 } } END { if (n) print n, first }'); then
-    log "WARN: the scan of what backup lacks for files over $max bytes failed; pushing anyway"
+  if [ -n "$max" ]; then
+    big=$(g ls-tree -r -l -z HEAD | tr '\0' '\n' \
+      | awk -v max="$max" '{ t = index($0, "\t"); split(substr($0, 1, t - 1), m, " ") }
+        m[2] == "blob" && m[4] + 0 > max + 0 { print m[4] "\t" substr($0, t + 1) }') || return 1
+    if [ -n "$big" ]; then
+      rm -f "$idx"
+      if ! { GIT_INDEX_FILE="$idx" g read-tree HEAD \
+        && printf '%s\n' "$big" | cut -f2- | tr '\n' '\0' | GIT_INDEX_FILE="$idx" g update-index -z --force-remove --stdin \
+        && SNAPSHOT_TREE=$(GIT_INDEX_FILE="$idx" g write-tree); }; then
+        rm -f "$idx"; return 1
+      fi
+      rm -f "$idx"
+      SNAPSHOT_LEFT_OUT=$(printf '%s\n' "$big" | awk -F'\t' '{ printf "%s (%d MB)\n", substr($0, length($1) + 2), $1 / 1048576 }')
+    fi
+  fi
+  SNAPSHOT_OF=$head
+}
+
+# backup_snapshot: sync_one for backup, a write-only off-site copy. Nothing comes back from it. GitHub refuses a
+# file over 100 MB, and ~/.agent's history has held two 160 MB archive bundles since 514f856fc8 (2026-12-08), so no
+# push of real history can land there without rewriting origin. backup gets its own lineage instead: a commit of
+# snapshot_tree on backup's last snapshot, or on its master (frozen at 40ab5bdcfd) for the first, pushed to
+# refs/heads/snapshot. It always fast-forwards, and backup's master and origin stay as they are (ar-10056). A
+# snapshot whose tree the last one already holds is not pushed. sync_one's codes: 0 backup holds HEAD's snapshot,
+# 1 unreachable (FETCH_ERR), 3 the push failed (PUSH_ERR; another machine's snapshot landed first, and the next
+# round builds on it).
+backup_snapshot() {
+  local out tip base parent c ref=refs/remotes/backup/snapshot
+  if ! out=$(net backup -C "$STORE" ls-remote backup refs/heads/snapshot "refs/heads/$BRANCH" 2>&1); then
+    FETCH_ERR=$(printf '%s' "$out" | tail -n 1 | cut -c1-200)
     return 1
   fi
-  read -r n bytes path <<< "$out"
-  [ -n "$n" ] || return 1
-  FETCH_ERR="$n file(s) in history it lacks are over its $((max / 1048576)) MB file limit, first $path ($((bytes / 1048576)) MB); not pushed"
+  tip=$(awk '$2 == "refs/heads/snapshot" { print $1 }' <<<"$out")
+  base=$(awk -v b="refs/heads/$BRANCH" '$2 == b { print $1 }' <<<"$out")
+  parent=${tip:-$base}
+  # The parent is fetched only when this clone lacks it: the commit-tree and the push both need it here.
+  if [ -n "$parent" ] && ! g cat-file -e "$parent^{commit}" 2>/dev/null \
+    && ! FETCH_ERR=$(net backup -C "$STORE" fetch -q backup "refs/heads/$([ -n "$tip" ] && echo snapshot || echo "$BRANCH")" 2>&1); then
+    FETCH_ERR=$(printf '%s' "$FETCH_ERR" | tail -n 1 | cut -c1-200)
+    return 1
+  fi
+  if [ -n "$tip" ]; then g update-ref "$ref" "$tip"; else g update-ref -d "$ref" 2>/dev/null; fi
+  snapshot_tree || { PUSH_ERR="git could not build the snapshot's tree"; return 3; }
+  log_left_out
+  [ -z "$tip" ] || [ "$(g rev-parse "$tip^{tree}")" != "$SNAPSHOT_TREE" ] || return 0
+  c=$(g commit-tree "$SNAPSHOT_TREE" ${parent:+-p "$parent"} -m "$HOST_TAG store-sync: snapshot of $(g rev-parse --short HEAD)") \
+    || { PUSH_ERR="git could not commit the snapshot"; return 3; }
+  if PUSH_ERR=$(net backup -C "$STORE" push -q backup "$c:refs/heads/snapshot" 2>&1); then
+    g update-ref "$ref" "$c"
+    return 0
+  fi
+  PUSH_ERR=$(printf '%s' "$PUSH_ERR" | tail -n 1 | cut -c1-200)
+  return 3
+}
+
+# log_left_out: log the files backup's snapshot leaves out, by path and size, when the list differs from the last
+# one logged (kept in backup-left-out), so a write hook's sync does not repeat it.
+log_left_out() {
+  local seen="$SYNC_DIR/backup-left-out" n
+  [ "$SNAPSHOT_LEFT_OUT" != "$(cat "$seen" 2>/dev/null)" ] || return 0
+  if [ -z "$SNAPSHOT_LEFT_OUT" ]; then rm -f "$seen"; return 0; fi
+  n=$(grep -c '' <<<"$SNAPSHOT_LEFT_OUT")
+  log "WARN: backup's snapshot leaves out $n file(s) over its $(( $(backup_file_limit) / 1048576 )) MB file limit: $(paste -sd ';' <<<"$SNAPSHOT_LEFT_OUT" | sed 's/;/, /g')"
+  printf '%s\n' "$SNAPSHOT_LEFT_OUT" > "$seen"
 }
 
 # sync_paced <remote>: sync_one, except a failing backup not yet due while origin takes writes,
-# which returns 1 (down) with FETCH_ERR saying why. Offline, backup is the only copy and is tried.
+# which returns 1 (down) with FETCH_ERR saying why. Offline, backup is still tried: its snapshot is the only
+# off-site copy of the write.
 sync_paced() {
   local first by=""
   if [ "$1" = backup ] && [ -z "${down[origin]:-}" ] && ! backup_due; then
@@ -76,6 +129,7 @@ sync_paced() {
 uses_backup() { [ "$SYNC_NO_BACKUP" != 1 ] && has_remote backup; }
 
 # backup_verdict <short head>: the backup half of the sync's closing line, and the failure streak it tracks.
+# "backup at <head>" means backup's snapshot holds HEAD's tree, less the files snapshot_tree leaves out.
 backup_verdict() {
   if uses_backup; then
     if at_head backup; then

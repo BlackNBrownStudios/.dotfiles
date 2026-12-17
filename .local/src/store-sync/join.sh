@@ -4,8 +4,8 @@
 
 # cmd_join: make this agent-store clone a peer, once per machine. A clean clone that origin already holds joins in
 # place by a fast-forward. Anything else (no clone, commits origin lacks, dirty or untracked files) becomes a fresh
-# clone of origin (of backup while origin is unreachable), the old dir moves to $STORE.pre-peer-<stamp>, and
-# carry_old merges the old store's own writes into the new clone.
+# clone of origin, the old dir moves to $STORE.pre-peer-<stamp>, and carry_old merges the old store's own writes into
+# the new clone. backup is never cloned: it holds snapshots on its own lineage, which origin does not share (ar-10056).
 cmd_join() {
   local stamp url moved=""
   [ "$#" = 0 ] || die "unknown argument $1 (try --help)"
@@ -27,16 +27,10 @@ cmd_join() {
   # Not a clone, ahead of origin, or dirty: the remote's copy replaces it, the old one is kept, and carry_old merges
   # the old one's own writes in.
   local new="$STORE.peer-new-$stamp" clone_err
+  # The error names the clone's own last line: origin can answer and still fail the clone (cachyos-rog 2026-12-12,
+  # fetch-pack "invalid index-pack output"), and "origin unreachable" sent that one the wrong way (hc-2082).
   clone_err=$(net origin clone -q --single-branch -b "$BRANCH" "$url" "$new" 2>&1 | tail -n 1)
-  # A fresh clone has no commits of its own, so backup's copy is as safe a start as origin's. The note keeps the
-  # origin clone's own error: origin can answer and still fail the clone (cachyos-rog 2026-12-12, fetch-pack
-  # "invalid index-pack output"), and "origin unreachable" sent that one the wrong way (hc-2082).
-  if [ ! -d "$new/.git" ] && [ -n "$STORE_BACKUP_URL" ]; then
-    rm -rf "$new"
-    net backup clone -q --single-branch -b "$BRANCH" "$STORE_BACKUP_URL" "$new" 2>&1 | tail -n 1 >&2
-    [ ! -d "$new/.git" ] || echo "store-sync: origin clone failed (${clone_err:-no error line}); cloned backup, and writes go there until origin answers" >&2
-  fi
-  [ -d "$new/.git" ] || die "clone of $url failed${clone_err:+: $clone_err}"
+  [ -d "$new/.git" ] || { rm -rf "$new"; die "clone of $url failed${clone_err:+: $clone_err}"; }
   # The no-lease marker is this machine's policy, not the store's (home-config's fleet-worker role
   # and the fleet-agent entrypoint write it), so it follows the machine into the new clone, before
   # the swap: a fleet-lease renew in between would otherwise take the lease on a worker.
