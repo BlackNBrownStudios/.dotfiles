@@ -654,7 +654,7 @@ short_floor_start() {
 # record_read -> `notes log --days 2 --json`, the chain record the start window (started_epochs), the reap moves
 # (hour_events) and the last run start (last_run_start) read, with notes' rc: nonzero when it cannot be read, so a
 # reader fails closed rather than reading an empty record as no starts and no moves. One command reads it once
-# (RECORD_SHARE, record_open), and again after each dispatch `started` event its own starts write (record_bump), so
+# (RECORD_SHARE, which the script's entry opens and its EXIT trap removes), and again after each dispatch `started` event its own starts write (record_bump), so
 # a later gate of the pass counts the pass's own starts; with no share open it reads now. Why: every gate of a pass,
 # once a candidate, read the whole record again (ar-10092).
 record_read() {
@@ -667,13 +667,6 @@ record_read() {
     mv -f "$f.$BASHPID" "$f" && mv -f "$f.rc.$BASHPID" "$f.rc"
   fi
   cat "$f"; return "$(<"$f.rc")"
-}
-
-# record_open -- the command's RECORD_SHARE (record_read), removed when the command exits; none made, each read runs live.
-record_open() {
-  RECORD_SHARE=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-record.XXXXXX") || { RECORD_SHARE=''; return 0; }
-  # shellcheck disable=SC2064 # the path is fixed now
-  trap "rm -rf '$RECORD_SHARE'" EXIT
 }
 
 # record_bump -- a dispatch `started` event was written (dispatch_event): the next record_read reads the record afresh.

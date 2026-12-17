@@ -234,7 +234,7 @@ reap_unstuck() { [ ! -e "$DIR/stuck/$1" ] || rm -f "$DIR/stuck/$1"; }
 # (AGENT_QUEUE_BY), the one writer hour_events counts as a reap move: a move by any other step of a
 # fleet-dispatch runner, or by a reap a session ran by hand, read as reap's or as none (#4915 review, ar-10092).
 REAP_BY=fleet-dispatch-reap
-reap_move() { AGENT_QUEUE_BY=$REAP_BY agent-queue move "$@"; }
+reap_move() { local -x AGENT_QUEUE_BY=$REAP_BY; agent-queue move "$@"; }
 
 # watch_wait <slug>: 0 while reap_stuck holds the item for its watch (reap_close_ok's title), the one
 # wait a merged PR does not end.
