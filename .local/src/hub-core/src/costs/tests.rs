@@ -1030,46 +1030,47 @@ fn the_models_read_takes_a_row_fleet_bench_could_not_price() {
     assert_eq!(l.per_pr, Some(5.0));
 }
 
-/// The work cut: one session per class, each class a line, and the lines sum to the day total.
-/// Its landed rate is a class's landed items over its done ones, and $ per PR its cost over them.
-#[test]
-fn the_work_cut_classes_each_session_by_its_item_and_sums_to_the_total() {
-    use crate::spend_work::Facts;
-    let item = |board: &str, tags: &[&str], rows: &[&str], plan: bool, landed: bool| Facts {
+/// A done queue item's facts for the work cut.
+fn done_item(board: &str, tags: &[&str], rows: &[&str], plan: bool, landed: bool) -> Facts {
+    Facts {
         board: board.into(),
         tags: tags.iter().map(|s| s.to_string()).collect(),
         rows: rows.iter().map(|s| s.to_string()).collect(),
         plan,
         done: true,
         landed,
-    };
-    let on = |id: &str, origin: &str, slug: Option<&str>, usd: f64| Sess {
+    }
+}
+
+/// A $`usd` session with `origin` that worked `slug`.
+fn worked(id: &str, origin: &str, slug: Option<&str>, usd: f64) -> Sess {
+    Sess {
         queue_item: slug.map(String::from),
         ..sess(id, "p", "claude", origin, &[("claude-opus-5-5", usd)])
-    };
+    }
+}
+
+/// A $47 day with one session per work class, "(no class)" being a hand run whose item the
+/// queue read did not find, and the items the others name.
+fn work_costs() -> Costs {
     let rows = vec![
-        on("a", "interactive", None, 1.0),
-        on("b", "queue", Some("prod"), 2.0),
-        on("b2", "queue", Some("prod2"), 2.0),
-        on("c", "queue", Some("alarm"), 3.0),
-        on("d", "queue", Some("fault"), 4.0),
-        on("e", "queue", Some("phase"), 5.0),
-        on("f", "queue", Some("infra"), 6.0),
-        on("g", "resume", Some("prod"), 7.0),
-        on("h", "runner", None, 8.0),
-        on("i", "hand", Some("gone"), 9.0),
+        worked("a", "interactive", None, 1.0),
+        worked("b", "queue", Some("prod"), 2.0),
+        worked("b2", "queue", Some("prod2"), 2.0),
+        worked("c", "queue", Some("alarm"), 3.0),
+        worked("d", "queue", Some("fault"), 4.0),
+        worked("e", "queue", Some("phase"), 5.0),
+        worked("f", "queue", Some("infra"), 6.0),
+        worked("g", "resume", Some("prod"), 7.0),
+        worked("h", "runner", None, 8.0),
+        worked("i", "hand", Some("gone"), 9.0),
     ];
-    let mut c = Costs {
-        at: NOW,
-        spend_days: vec![day("2027-01-14", rows)],
-        ..Costs::default()
-    };
-    c.items = [
-        ("prod", item("shop", &[], &[], false, true)),
-        ("prod2", item("shop", &[], &[], false, false)),
+    let items = [
+        ("prod", done_item("shop", &[], &[], false, true)),
+        ("prod2", done_item("shop", &[], &[], false, false)),
         (
             "alarm",
-            item(
+            done_item(
                 "agent-runtime",
                 &["watch"],
                 &["why/firing-alert"],
@@ -1079,16 +1080,25 @@ fn the_work_cut_classes_each_session_by_its_item_and_sums_to_the_total() {
         ),
         (
             "fault",
-            item("agent-runtime", &[], &["why/runtime-fault"], false, true),
+            done_item("agent-runtime", &[], &["why/runtime-fault"], false, true),
         ),
-        ("phase", item("agent-runtime", &[], &[], true, true)),
-        ("infra", item("home-config", &[], &[], false, false)),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v))
-    .collect();
+        ("phase", done_item("agent-runtime", &[], &[], true, true)),
+        ("infra", done_item("home-config", &[], &[], false, false)),
+    ];
+    Costs {
+        at: NOW,
+        spend_days: vec![day("2027-01-14", rows)],
+        items: items.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        ..Costs::default()
+    }
+}
+
+/// The work cut: one session per class, each class a line, and the lines sum to the day total.
+/// Its landed rate is a class's landed items over its done ones, and $ per PR its cost over them.
+#[test]
+fn the_work_cut_classes_each_session_by_its_item_and_sums_to_the_total() {
     let b = board(
-        &c,
+        &work_costs(),
         "work",
         "7d",
         "",
@@ -1100,51 +1110,45 @@ fn the_work_cut_classes_each_session_by_its_item_and_sums_to_the_total() {
     assert_eq!(b.columns, columns("work"));
     let mut got = names(&b, "work");
     got.sort();
-    assert_eq!(
-        got,
-        [
-            "(no class)",
-            "fleet alarm check",
-            "fleet fix",
-            "fleet plan phase",
-            "infra",
-            "product",
-            "resume or nudge",
-            "runner",
-            "you",
-        ]
-    );
+    let want = [
+        "(no class)",
+        "fleet alarm check",
+        "fleet fix",
+        "fleet plan phase",
+        "infra",
+        "product",
+        "resume or nudge",
+        "runner",
+        "you",
+    ];
+    assert_eq!(got, want);
     assert!(
         (b.shown_usd - 47.0).abs() < 1e-9,
         "the work lines sum to the day total"
     );
-    let product = b
-        .rows
-        .iter()
-        .find(|r| r.work.as_deref() == Some("product"))
-        .unwrap();
+    let line = |w: &str| {
+        b.rows
+            .iter()
+            .find(|r| r.work.as_deref() == Some(w))
+            .unwrap()
+    };
     assert_eq!(
-        (product.sessions, product.landed, product.per_pr),
+        (
+            line("product").sessions,
+            line("product").landed,
+            line("product").per_pr
+        ),
         (Some(2), Some(0.5), Some(4.0)),
         "two done items, one landed: the class's $4 over its one PR"
     );
-    let infra = b
-        .rows
-        .iter()
-        .find(|r| r.work.as_deref() == Some("infra"))
-        .unwrap();
+    let infra = line("infra");
     assert_eq!(
         (infra.landed, infra.per_pr),
         (Some(0.0), None),
         "none landed: no $ per PR"
     );
-    let resume = b
-        .rows
-        .iter()
-        .find(|r| r.work.as_deref() == Some("resume or nudge"))
-        .unwrap();
     assert_eq!(
-        resume.per_pr,
+        line("resume or nudge").per_pr,
         Some(7.0),
         "a resume of a landed item counts its PR"
     );

@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
@@ -264,11 +265,14 @@ pub struct Costs {
     /// The queue items the window's session rows name, by slug: the `work` cut's classes and its
     /// landed rate. Empty when no row names one or the queue could not be read (named in `errors`).
     #[serde(default)]
-    pub items: BTreeMap<String, Facts>,
+    pub items: Items,
     /// The `work` cut's map, `.config/spend-work/classes` as the read found it.
     #[serde(default)]
     pub classes: Classes,
 }
+
+/// The queue items a read found, by slug.
+pub type Items = BTreeMap<String, Facts>;
 
 /// Where the reader looks; tests and a checkout point these elsewhere.
 #[derive(Clone, Debug)]
@@ -342,8 +346,8 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
 }
 
 /// The `work` cut's inputs: the class map, and the queue items the window's session rows name,
-/// from one `agent-queue list` back a day past the longest window, since an item finishes after
-/// its sessions. No row naming an item runs no list.
+/// from the queue memo's list, then for any it did not hold from [`older_items`]. No row naming an
+/// item runs no list.
 fn read_work(c: &mut Costs, runner: &dyn Runner) {
     let (classes, err) = Classes::load();
     c.classes = classes;
@@ -360,16 +364,41 @@ fn read_work(c: &mut Costs, runner: &dyn Runner) {
     if named.is_empty() {
         return;
     }
-    match queue::list_since(runner, "all", &queue::days_ago(longest() / DAY + 1)) {
-        Ok(items) => {
-            c.items = items
-                .iter()
-                .filter(|i| named.contains(&i.slug))
-                .map(|i| (i.slug.clone(), Facts::of(i)))
-                .collect()
-        }
+    let found = |items: &[queue::Item], c: &mut Costs| {
+        let hits = items.iter().filter(|i| named.contains(&i.slug));
+        c.items.extend(hits.map(|i| (i.slug.clone(), Facts::of(i))));
+    };
+    let since = queue::days_ago(queue::DONE_DAYS - 1);
+    match queue::list_since(runner, "all", &since) {
+        Ok(items) => found(&items, c),
         Err(e) => c.errors.note(format!("agent-queue list: {e}")),
     }
+    if named.iter().any(|s| !c.items.contains_key(s)) {
+        match older_items(runner) {
+            Ok(items) => found(&items, c),
+            Err(e) => c.errors.note(format!("agent-queue list: {e}")),
+        }
+    }
+}
+
+/// The items `agent-queue list` gives back to the longest window's first day, for the sessions
+/// whose item the queue memo's `DONE_DAYS` did not hold. That read skips the memo and joins the
+/// boards (ar-8853), so a process keeps it for the day it ran: an item that finished before the
+/// memo's window no longer changes, and the memo answers for every later one first.
+fn older_items(runner: &dyn Runner) -> Result<Arc<Vec<queue::Item>>, String> {
+    static KEPT: Mutex<Option<(String, Arc<Vec<queue::Item>>)>> = Mutex::new(None);
+    let today = queue::days_ago(0);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, items)) = kept.as_ref().filter(|(day, _)| *day == today) {
+        return Ok(items.clone());
+    }
+    let items = Arc::new(queue::list_since(
+        runner,
+        "all",
+        &queue::days_ago(longest() / DAY + 1),
+    )?);
+    *kept = Some((today, items.clone()));
+    Ok(items)
 }
 
 /// The Costs card's sources alone: the fleet cost, the month's bills and the Burn headline. The
@@ -887,7 +916,7 @@ fn evaluate(l: &mut Line, evals: &[&Eval]) {
 /// A work class's landed rate and $ per PR from the items its slices worked: landed items over
 /// done ones, and the group's whole cost over its landed items, so a class's failed and unlanded
 /// runs count in what each PR cost. An item the read did not find counts in neither.
-fn work_outcome(l: &mut Line, members: &[&Slice], items: &BTreeMap<String, Facts>) {
+fn work_outcome(l: &mut Line, members: &[&Slice], items: &Items) {
     let worked: BTreeSet<&str> = members.iter().map(|s| s.item.as_str()).collect();
     let facts: Vec<&Facts> = worked.iter().filter_map(|i| items.get(*i)).collect();
     let done = facts.iter().filter(|f| f.done).count();
@@ -896,13 +925,29 @@ fn work_outcome(l: &mut Line, members: &[&Slice], items: &BTreeMap<String, Facts
     l.per_pr = (landed > 0).then(|| l.cost / landed as f64);
 }
 
-/// The outcomes cuts' lines from the kept slices; `items` are the work cut's.
-fn outcome_lines(
-    cut: &str,
-    kept: &[&Slice],
-    evals: &[Eval],
-    items: &BTreeMap<String, Facts>,
-) -> Vec<Line> {
+/// A cut's lines from the kept slices: the work cut's from `items`, the rest from `evals`.
+fn cut_lines(cut: &str, kept: &[&Slice], evals: &[Eval], items: &Items) -> Vec<Line> {
+    if cut != "work" {
+        return outcome_lines(cut, kept, evals);
+    }
+    let of = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
+    group(kept, |s| {
+        let l = Line {
+            work: of(&s.work),
+            ..Line::default()
+        };
+        (l, s.work.clone())
+    })
+    .into_iter()
+    .map(|(mut l, ms)| {
+        work_outcome(&mut l, &ms, items);
+        l
+    })
+    .collect()
+}
+
+/// The outcomes cuts' lines from the kept slices.
+fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
     let of = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
     match cut {
         "session" => group(kept, |s| {
@@ -940,19 +985,6 @@ fn outcome_lines(
             .collect(),
         "project" => by_field(kept, |s| &s.project, |l, v| l.project = v),
         "kind" => by_field(kept, |s| &s.kind, |l, v| l.kind = v),
-        "work" => group(kept, |s| {
-            let l = Line {
-                work: of(&s.work),
-                ..Line::default()
-            };
-            (l, s.work.clone())
-        })
-        .into_iter()
-        .map(|(mut l, ms)| {
-            work_outcome(&mut l, &ms, items);
-            l
-        })
-        .collect(),
         _ => group(kept, |s| {
             let l = Line {
                 model: of(&s.model),
@@ -1290,11 +1322,11 @@ pub fn board(
             let all = slices(c, &window_days(c, secs));
             let v = View::new::<Slice>(q, "", "", "");
             let (kept, s) = v.summary(&all);
-            let lines = outcome_lines(by, &kept, &c.evals, &c.items);
+            let lines = cut_lines(by, &kept, &c.evals, &c.items);
             let n = if v.q.is_empty() {
                 lines.len()
             } else {
-                outcome_lines(by, &all.iter().collect::<Vec<_>>(), &[], &c.items).len()
+                cut_lines(by, &all.iter().collect::<Vec<_>>(), &[], &c.items).len()
             };
             (lines, s, n)
         }
