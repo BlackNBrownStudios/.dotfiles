@@ -204,7 +204,10 @@ mod tests {
     fn a_pane_made_after_its_park_is_not_the_parked_one() {
         assert!(made_after("1700000100", 1700000000));
         assert!(!made_after("1700000000", 1700000000));
-        assert!(!made_after("1700000100", 0), "a park with no time decides nothing");
+        assert!(
+            !made_after("1700000100", 0),
+            "a park with no time decides nothing"
+        );
         assert!(!made_after("", 1700000000));
     }
 
