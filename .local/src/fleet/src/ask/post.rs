@@ -52,6 +52,8 @@ struct Post {
     check: String,
     sets: String,
     blocker: String,
+    /// The blocker came from human-actions.conf's wording match, not --blocker.
+    blocker_derived: bool,
     previews: String,
     wait: bool,
     question: String,
@@ -1006,7 +1008,9 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
         "{} {} {} {} {} {}",
         p.task, p.question, p.context, p.options, p.option_notes, p.why
     );
+    let given = !p.blocker.is_empty();
     p.blocker = derive_blocker(env, &p, &format!("{} {notes}", p.question), &all);
+    p.blocker_derived = !given && !p.blocker.is_empty();
     warn_undefined(&p);
     if p.project.is_empty() {
         let cwd = std::env::current_dir()
@@ -1043,11 +1047,132 @@ fn set_would_drop(p: &Post, set: &str, options: &str) -> bool {
     !p.sets.is_empty() && (set != p.sets || options != oneline(&p.options))
 }
 
+/// The blocker cause of the gh `workflow` scope (human-actions.conf), which a fleet worker's token
+/// may hold: fleet-dispatch keeps an item tagged `needs:workflow-scope` on such a host.
+const WORKFLOW_SCOPE_CAUSE: &str = ":local-auth-state-gh-workflow";
+const WORKFLOW_SCOPE_TAG: &str = "needs:workflow-scope";
+/// The words that name the gh token's scope itself. human-actions.conf's row also matches a loose
+/// "add ... workflow scope", which a design question can carry, so a derived blocker routes only on these.
+const WORKFLOW_SCOPE_WORDS: &str = "gh auth (refresh|login)[^.;]*(-s|--scopes?)[ =]*workflow|token[^.;?]*workflow scope|workflow scope[^.;?]*token";
+
+/// Tags `tags` plus the workflow-scope tag, or None when they carry it already: an item already kept
+/// on a scoped host that still lacks the scope is the human's to fix, and a requeue would loop.
+fn with_scope_tag(tags: &str) -> Option<String> {
+    let mut t: Vec<&str> = tags.split_whitespace().collect();
+    if t.contains(&WORKFLOW_SCOPE_TAG) {
+        return None;
+    }
+    t.push(WORKFLOW_SCOPE_TAG);
+    Some(t.join(" "))
+}
+
+/// Whether the dispatch hosts snapshot (AGENT_ASK_HOSTS_SNAP, the `hosts --json` array a pass
+/// writes) lists a worker with `ghwf` in its kit, i.e. one whose gh token holds the workflow scope.
+/// No snapshot, or one that does not parse, reads as none, so the ask is filed.
+fn scoped_worker(env: &Env) -> bool {
+    let Ok(raw) = fs::read_to_string(env.ctx.s("AGENT_ASK_HOSTS_SNAP")) else {
+        return false;
+    };
+    crate::json::parse(&raw).is_some_and(|rows| {
+        rows.items().iter().any(|r| {
+            r.at("kit")
+                .items()
+                .iter()
+                .any(|k| k.as_str() == Some("ghwf"))
+        })
+    })
+}
+
+/// A question blocked on the gh workflow scope from an unattended session that works a queue item
+/// goes to the needs:workflow-scope route, not the human: the item gets the tag and goes back to the
+/// queue, so dispatch restarts it on a worker whose gh token holds the scope, and no ask is filed
+/// (exit 2). The ask is filed as before (None) when any of these fails: the blocker was given, or
+/// derived from words that name the gh scope (WORKFLOW_SCOPE_WORDS); the session is not attended (a
+/// hand session's live item is never requeued under it); the item is running, waiting or review,
+/// not tagged yet, not red and not stacked (dispatch keeps those on this machine); and the hosts
+/// snapshot lists a worker with `ghwf`. A move that fails puts the tags back as they were.
+/// Why (ar-10083): asks XU0Qdb and dKGEOX waited on the human for the scope while a worker held it.
+fn workflow_scope_route(env: &Env, p: &Post) -> Option<Out> {
+    if !p.blocker.ends_with(WORKFLOW_SCOPE_CAUSE) || !p.resume.is_empty() || p.kind != "question" {
+        return None;
+    }
+    if p.blocker_derived
+        && !grep_e(
+            WORKFLOW_SCOPE_WORDS,
+            &format!("{} {}", p.question, p.option_notes),
+            true,
+        )
+    {
+        return None;
+    }
+    let slug = var("AGENT_QUEUE_ITEM");
+    if slug.is_empty() || attended() {
+        return None;
+    }
+    let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
+    let shown = run(&sys::with(q, &["show", &slug, "--json"]), &Opt::quiet());
+    let item = crate::json::parse(&shown.out)?;
+    let field = |k: &str| item.at(k).as_str().unwrap_or_default().to_string();
+    let state = field("state");
+    let was = field("tags");
+    if !matches!(state.as_str(), "running" | "waiting" | "review")
+        || was.split_whitespace().any(|t| t == "red")
+        || match item.at("after") {
+            crate::json::Value::Null => false,
+            crate::json::Value::Str(a) => !a.is_empty(),
+            _ => true,
+        }
+    {
+        return None;
+    }
+    let tags = with_scope_tag(&was)?;
+    if !scoped_worker(env) {
+        return None;
+    }
+    if !run(
+        &sys::with(q, &["set", &slug, &format!("tags={tags}")]),
+        &Opt::quiet(),
+    )
+    .ok()
+    {
+        return None;
+    }
+    let moved = sys::with(
+        q,
+        &[
+            "move", &slug, "queued", "--cause", "blocked", "--if", &state,
+        ],
+    );
+    if !run(&moved, &Opt::quiet()).ok() {
+        let back = run(
+            &sys::with(q, &["set", &slug, &format!("tags={was}")]),
+            &Opt::quiet(),
+        );
+        let undo = if back.ok() {
+            "put its tags back"
+        } else {
+            "could not put its tags back either"
+        };
+        eprintln!(
+            "agent-ask post: could not move {slug} back to the queue, so {undo}; filing the ask"
+        );
+        return None;
+    }
+    eprintln!(
+        "agent-ask post: no ask filed: a fleet worker's gh token holds the workflow scope ({}), so {slug} is tagged {WORKFLOW_SCOPE_TAG} and back in the queue for dispatch to restart there. Stop here and wind down without auto.",
+        p.blocker
+    );
+    Some((String::new(), 2))
+}
+
 pub fn post(env: &Env, words: &[String]) -> Out {
     let p = match ready(env, words) {
         Ok(p) => p,
         Err(rc) => return (String::new(), rc),
     };
+    if let Some(out) = workflow_scope_route(env, &p) {
+        return out;
+    }
     // One post at a time per blocker: two sessions that hit the same action file one ask.
     let mut held = None;
     if !p.blocker.is_empty() && p.resume.is_empty() {
@@ -1104,6 +1229,19 @@ pub fn post(env: &Env, words: &[String]) -> Out {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_scope_tag_is_added_once() {
+        assert_eq!(
+            super::with_scope_tag("").as_deref(),
+            Some("needs:workflow-scope")
+        );
+        assert_eq!(
+            super::with_scope_tag("red  hold:gpu").as_deref(),
+            Some("red hold:gpu needs:workflow-scope")
+        );
+        assert_eq!(super::with_scope_tag("red needs:workflow-scope"), None);
+    }
+
     #[test]
     fn a_join_keeps_only_the_same_set_and_options() {
         let post = |sets: &str, options: &str| Post {

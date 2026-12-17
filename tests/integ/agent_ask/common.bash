@@ -25,8 +25,9 @@ post() { "$AGENT_ASK" post --project "${1:-demo}" "${2:-is this a question?}"; }
 days_ahead() { echo $(( ($(date -d "$1" +%s) - $(date +%s) + 43200) / 86400 )); }
 
 # queue_stub: AGENT_ASK_QUEUE_CMD as a logging agent-queue: no live item records a session (mine
-# fails, unless AQ_MINE names one), an add prints its slug running (AQ_REFUSE: it files nothing), and
-# any other call succeeds silent.
+# fails, unless AQ_MINE names one), an add prints its slug running (AQ_REFUSE: it files nothing), a show
+# prints state AQ_SHOW, tags AQ_TAGS and after AQ_AFTER (no AQ_SHOW: it fails), a move fails under
+# AQ_MOVE_FAIL, and any other call succeeds silent.
 queue_stub() {
   # agent-ask runs the command unquoted, so the stub lives outside the sandbox (its path has a space).
   cat >"$BATS_TEST_TMPDIR/aq-stub" <<'STUB'
@@ -37,7 +38,8 @@ case "$1" in
   add) [ -z "${AQ_REFUSE:-}" ] || exit 1
        while [ $# -gt 0 ]; do [ "$1" = --slug ] && { echo "running $2 -> running/$2.md"; exit 0; }; shift; done; exit 1 ;;
   list) echo '[]' ;;
-  show) [ -n "${AQ_SHOW:-}" ] || exit 1; printf '{"state":"%s"}\n' "$AQ_SHOW" ;;
+  show) [ -n "${AQ_SHOW:-}" ] || exit 1; printf '{"state":"%s","tags":"%s","after":"%s"}\n' "$AQ_SHOW" "${AQ_TAGS:-}" "${AQ_AFTER:-}" ;;
+  move) [ -z "${AQ_MOVE_FAIL:-}" ] || exit 3 ;;
 esac
 exit 0
 STUB
