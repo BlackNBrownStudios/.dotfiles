@@ -559,8 +559,10 @@ pub(super) fn followup_refusal(
 }
 
 /// The row texts a filing writes: a standing link's rows, the line itself when it is filed as
-/// written, else the model's `--as` texts; `#agent` dropped and, when the line carried it,
-/// `#owner/agent` on a text that names no owner of its own, each one typed or nothing is filed.
+/// written, else the model's `--as` texts; `#agent` and any `<!-- -->` comment dropped (the row's
+/// marker is the filing's to write: a model that echoed the line's `cause:` marker left a second
+/// one mid-title, ar-9882) and, when the line carried it, `#owner/agent` on a text that names no
+/// owner of its own, each one typed or nothing is filed.
 pub(super) fn filing_texts(
     linked: Option<&[String]>,
     as_is: bool,
@@ -583,7 +585,7 @@ pub(super) fn filing_texts(
     // A text that names its own owner keeps it: the line's `#agent` only fills a row with none.
     let texts: Vec<String> = texts
         .iter()
-        .map(|t| without_origin(&md::without_agent_tag(t)))
+        .map(|t| without_origin(&md::without_agent_tag(&md::without_comments(t))))
         .map(|t| match owner {
             Some(o) if crate::agent_sheet::owner_words(&t).is_empty() => {
                 md::add_tag(&t, &o.owner_tag())
