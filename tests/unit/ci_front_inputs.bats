@@ -86,26 +86,34 @@ PY
 }
 
 # fronts_named <wf> <action> <fleet-bin.sh>: queue-bin's uploaded binaries (fleet-bin.sh fronts, by
-# its key step's output), queue-bin-base's uploaded and --version-checked ones, the action's chmod list
-# and fleet-bin.sh fronts, each sorted on one line
+# its key step's output), queue-bin-base's uploaded and --version-checked ones (its match step reads
+# fleet-bin.sh fronts and the upload takes what that step copied), the action's chmod list and
+# fleet-bin.sh fronts, each sorted on one line
 fronts_named() {
   python3 -I - "$1" "$2" <<<"$("$3" fronts)" 3<&0 <<'PY'
 import os, re, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 fronts = sorted(p.rsplit("/", 1)[-1] for p in os.fdopen(3).read().split())
+loop = next(s for s in jobs["queue-bin-base"]["steps"] if s.get("id") == "match")["run"]
+if "fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)" in loop:
+    checked = fronts
+else:
+    m = re.search(r"for b in ([^;]+); do", loop)
+    checked = sorted(m.group(1).split()) if m else []
 def up(job):
     s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
-    if s["with"]["path"].strip() == "${{ steps.key.outputs.paths }}":
+    path = s["with"]["path"].strip()
+    if path == "${{ steps.key.outputs.paths }}":
         return fronts
-    return sorted(l.strip().rsplit("/", 1)[-1] for l in s["with"]["path"].splitlines() if l.strip())
-loop = next(s for s in jobs["queue-bin-base"]["steps"] if s.get("id") == "match")["run"]
-checked = sorted(re.search(r"for b in ([^;]+); do", loop).group(1).split())
+    if path == "${{ steps.match.outputs.paths }}":
+        return checked
+    return sorted(l.strip().rsplit("/", 1)[-1] for l in path.splitlines() if l.strip())
 chmod = next(s for s in yaml.safe_load(open(sys.argv[2]))["runs"]["steps"] if "chmod" in s.get("run", ""))["run"]
-print(" ".join(up("queue-bin")))
-print(" ".join(up("queue-bin-base")))
-print(" ".join(checked))
-print(" ".join(sorted(re.findall(r'"\$DIR/([^"]+)"', chmod))))
-print(" ".join(fronts))
+print(" ".join(up("queue-bin")) or "none")
+print(" ".join(up("queue-bin-base")) or "none")
+print(" ".join(checked) or "none")
+print(" ".join(sorted(re.findall(r'"\$DIR/([^"]+)"', chmod))) or "none")
+print(" ".join(fronts) or "none")
 PY
 }
 
@@ -117,12 +125,77 @@ PY
   [ "${lines[0]}" = "${lines[2]}" ] || fail "queue-bin-base checks other fronts than queue-bin uploads: $output"
   [ "${lines[0]}" = "${lines[3]}" ] || fail "the action's chmod names other fronts than queue-bin uploads: $output"
   [ "${lines[0]}" = "${lines[4]}" ] || fail "fleet-bin.sh fronts (the registry copy) names other fronts than queue-bin uploads: $output"
-  # Negative controls: a front dropped from the base's upload, and one from fleet-bin.sh, are seen.
-  sed 's#^ *base/.local/src/fleet/target/release/fleet-forge$##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
+  # Negative controls: the base's match step on a hand list, and a front dropped from fleet-bin.sh, are seen.
+  sed 's#fronts=\$(\.github/actions/fleet-bin/fleet-bin\.sh fronts)#fronts="agent-queue"#' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
   run fronts_named "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$FB"
-  [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped front went unseen: $output"
+  [ "${lines[0]}" != "${lines[2]}" ] || fail "a match step off fleet-bin.sh went unseen: $output"
   sed 's# fleet-forge\([ ;]\)#\1#' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
   chmod +x "$BATS_TEST_TMPDIR/fleet-bin.sh"
   run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$BATS_TEST_TMPDIR/fleet-bin.sh"
-  [ "${lines[0]}" != "${lines[1]}" ] || fail "a front dropped from fleet-bin.sh went unseen: $output"
+  [ "${lines[0]}" != "${lines[3]}" ] || fail "a front dropped from fleet-bin.sh went unseen: $output"
+}
+
+# base_step <wf> <id|warn>: the run of queue-bin-base's step with that id, or of the step that warns
+# when the match step did not succeed
+base_step() {
+  python3 -I - "$1" "$2" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin-base"]["steps"]
+if sys.argv[2] == "warn":
+    s = next(s for s in steps if s.get("if") == "steps.match.outcome != 'success'")
+else:
+    s = next(s for s in steps if s.get("id") == sys.argv[2])
+print(s["run"], end="")
+PY
+}
+
+# fake_fronts <dir> <missing> <bad>: a checkout in dir with fleet-bin.sh, a base Cargo.toml naming every
+# front, a tests/docker.sh that runs its command here, and each front built except <missing>, with
+# <bad>'s --version failing
+fake_fronts() {
+  local d=$1 p b
+  mkdir -p "$d/.github/actions/fleet-bin" "$d/tests" "$d/base/.local/src/fleet"
+  cp "$FB" "$d/.github/actions/fleet-bin/fleet-bin.sh"
+  printf '#!/bin/sh\n[ "$1" = --run ] && shift\nexec "$@"\n' >"$d/tests/docker.sh"
+  chmod +x "$d/tests/docker.sh"
+  for p in $("$FB" fronts); do
+    b=${p##*/}
+    echo "name = \"$b\"" >>"$d/base/.local/src/fleet/Cargo.toml"
+    [ "$b" = "$2" ] && continue
+    mkdir -p "$d/${p%/*}"
+    if [ "$b" = "$3" ]; then printf '#!/bin/sh\nexit 1\n' >"$d/$p"; else printf '#!/bin/sh\necho "$0 1.0"\n' >"$d/$p"; fi
+    chmod +x "$d/$p"
+  done
+}
+
+@test "queue-bin-base copies each front it can, and warns once naming every one it did not (ar-10175)" {
+  local d="$BATS_TEST_TMPDIR/co" rel=.local/src/fleet/target/release b
+  fake_fronts "$d" claude-acct fleet-bench
+  base_step "$WF" match >"$BATS_TEST_TMPDIR/match.sh"
+  cd "$d"
+  GITHUB_OUTPUT="$d/out" run bash -e "$BATS_TEST_TMPDIR/match.sh"
+  assert_success
+  assert_line '::warning::queue-bin-base did not copy: claude-acct'
+  assert_line "::warning::queue-bin-base copied, but --version refused the base's bash: fleet-bench"
+  [ "$(grep -c '^::warning::' <<<"$output")" -eq 2 ] || fail "want one warning for each kind: $output"
+  # A copy --version refused still goes up, as fail-before's crate_borrow runs its exec'd verbs.
+  for b in agent-queue agent-ask fleet-bench fleet-sessions fleet-forge; do
+    [ -x "base/$rel/$b" ] || fail "$b was not copied: $output"
+    grep -qx "base/$rel/$b" out || fail "$b is not in the upload list: $(cat out)"
+  done
+  [ ! -e "base/$rel/claude-acct" ] || fail "claude-acct was left in the base"
+  ! grep -q '/claude-acct$' out || fail "claude-acct is in the upload list: $(cat out)"
+  # Every front copied: no warning, each on the upload list.
+  rm -rf "$d"
+  fake_fronts "$d" none none
+  cd "$d"
+  GITHUB_OUTPUT="$d/out" run bash -e "$BATS_TEST_TMPDIR/match.sh"
+  assert_success
+  refute_output --partial '::warning::'
+  [ "$(grep -c "^base/$rel/" out)" -eq "$("$FB" fronts | wc -l)" ] || fail "want every front uploaded: $(cat out)"
+  # A failed build: the warning step names every front.
+  base_step "$WF" warn | sed 's/\${{ steps\.\([a-z]*\)\.outcome }}/\1-out/g' >"$BATS_TEST_TMPDIR/warn.sh"
+  run bash -e "$BATS_TEST_TMPDIR/warn.sh"
+  assert_success
+  assert_output "::warning::queue-bin-base did not copy: $("$FB" fronts | sed 's#.*/##' | paste -sd' ') (build build-out, match match-out)"
 }
