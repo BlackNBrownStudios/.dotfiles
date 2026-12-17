@@ -22,7 +22,9 @@
 //! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
 //! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
 //! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
-//! - `health-rows --parts FILE --tags FILE`: each part joined to the watches that probe it.
+//! - `health-rows --parts FILE --tags FILE [--watches DIR --state DIR [--now EPOCH]]`: each part joined
+//!   to the watches that probe it; with the dirs, a watch not read yet on a fresh state is PENDING.
+//! - `health-coverage --rows FILE`: `fleet-bench health --coverage`'s lines over those rows.
 //! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
 //!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
 //!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
@@ -346,6 +348,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
+        "health-coverage" => op_health_coverage(c)?,
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
@@ -499,10 +502,24 @@ fn op_loop(c: &Call) -> Result<(), Fail> {
 }
 
 fn op_health(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--parts", "--tags"])?;
+    flags_only(c, &["--parts", "--tags", "--watches", "--state", "--now"])?;
     let (parts, tags) = (need(c, "--parts")?, need(c, "--tags")?);
-    let (parts, tags) = (text_of(Some(parts))?, text_of(Some(tags))?);
+    let (parts, mut tags) = (text_of(Some(parts))?, text_of(Some(tags))?);
+    if let (Some(w), Some(s)) = (c.flag("--watches"), c.flag("--state")) {
+        let now = match c.flag("--now") {
+            Some(_) => whole(c, "--now")?,
+            None => crate::clock::now(),
+        };
+        tags = findings::pending_tags(&tags, w, s, now);
+    }
     print(&findings::health_rows(&parts, &tags))
+}
+
+fn op_health_coverage(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--rows"])?;
+    print(&findings::health_coverage(&text_of(Some(need(
+        c, "--rows",
+    )?))?))
 }
 
 /// sample.sh's readers; false for an op that is not one.

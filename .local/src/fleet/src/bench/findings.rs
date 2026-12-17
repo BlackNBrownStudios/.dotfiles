@@ -5,6 +5,7 @@
 //! printed, byte for byte.
 
 use super::vals::{opt, round1};
+use super::watch;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -961,6 +962,59 @@ pub fn health_rows(parts: &str, tags: &str) -> String {
     out
 }
 
+/// health_rows' PENDING rule over its `tags` lines: a watch with no reading yet (`new`) is PENDING while
+/// Sentinel's state is younger than that watch's stale window (watch::is_stale, the same rule as a
+/// reading). The state began at the oldest `<watch>.since` in `state` of a watch these lines name (a
+/// deleted watch's leftover file would pin it old); watch-companion-loop writes `.since` only on a state
+/// change, so on a dir weeks old it is weeks old. A lease holder that starts on an empty dir reads every
+/// watch once in name order: fleet-health-coverage ran 10 minutes into such a sweep and named 16 parts
+/// with live watches unprobed (2026-12-17, ar-10182). No `.since` at all is no start, so `new` stands.
+pub fn pending_tags(tags: &str, watches: &str, state: &str, now: i64) -> String {
+    let since =
+        |w: &str| watch::cat(&format!("{state}/{w}.since")).and_then(|s| s.parse::<i64>().ok());
+    let lines: Vec<Vec<&str>> = tags
+        .split_terminator('\n')
+        .map(|l| l.split('\t').collect())
+        .collect();
+    let began = lines.iter().filter_map(|f| since(f[0])).min();
+    let mut out = String::new();
+    for f in &lines {
+        let mut f = f.clone();
+        let young = began.is_some_and(|b| {
+            !watch::is_stale(&format!("{watches}/{}.yaml", f[0]), &b.to_string(), now)
+        });
+        if f.get(2) == Some(&"new") && young {
+            f[2] = "PENDING";
+        }
+        out += &format!("{}\n", f.join("\t"));
+    }
+    out
+}
+
+/// `fleet-bench health --coverage` over health_rows' rows: each UNCOVERED part and each `flows:` name
+/// that is no part (the watch trips on them), else one `unreadable:` line per PENDING part, which
+/// watch-companion-loop reads as UNKNOWN: "not read yet" never hides a real gap.
+pub fn health_coverage(rows: &str) -> String {
+    let (mut gaps, mut wait) = (String::new(), String::new());
+    for line in rows.split_terminator('\n') {
+        match line.split('\t').collect::<Vec<_>>()[..] {
+            ["!", w, name, ..] => gaps += &format!("stale flows name: {w} names {name}\n"),
+            [part, "UNCOVERED", ..] => gaps += &format!("{part}\n"),
+            [part, "PENDING", list, ..] => {
+                wait += &format!(
+                    "unreadable: {part}: no reading yet from {list} since Sentinel's state began\n"
+                )
+            }
+            _ => {}
+        }
+    }
+    if gaps.is_empty() {
+        wait
+    } else {
+        gaps
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1275,5 +1329,17 @@ mod tests {
             health_rows("A\nB\nC\nD\n", tags),
             "A\tPENDING\tw1=PENDING\nB\tOK\tw2=PENDING, w3=OK\nC\tTRIP\tw4=PENDING, w5=TRIP\nD\tPENDING\tw6=new, w7=PENDING\n"
         );
+        let rows = "A\tPENDING\tw1=PENDING\nB\tOK\tw3=OK\n";
+        assert_eq!(
+            health_coverage(rows),
+            "unreadable: A: no reading yet from w1=PENDING since Sentinel's state began\n"
+        );
+        // A real gap or a stale name trips, and a pending part does not hide it.
+        let rows = format!("{rows}C\tUNCOVERED\t-\n!\tw9\tGhost\n");
+        assert_eq!(
+            health_coverage(&rows),
+            "C\nstale flows name: w9 names Ghost\n"
+        );
+        assert_eq!(health_coverage("A\tOK\tw1=OK\n"), "");
     }
 }
