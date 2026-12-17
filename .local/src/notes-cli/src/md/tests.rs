@@ -437,6 +437,19 @@ fn cu_marker_parses_and_is_ignored_by_task_key() {
 }
 
 #[test]
+fn without_comments_takes_every_closed_comment_and_keeps_an_unclosed_one() {
+    assert_eq!(
+        without_comments("fix(a): b <!-- cause:x origin:y --> #size/s <!-- id:ar-1 -->"),
+        "fix(a): b #size/s"
+    );
+    assert_eq!(
+        without_comments("fix(a): b <!-- open"),
+        "fix(a): b <!-- open"
+    );
+    assert_eq!(without_comments("fix(a):  b"), "fix(a):  b");
+}
+
+#[test]
 fn strip_cu_marker_removes_trailing_marker() {
     assert_eq!(
         strip_cu_marker("- [/] wire flow (0d) <!-- since:2026-07-22 --> #high <!-- cu:abc123 -->"),

@@ -178,6 +178,24 @@ fn triage_filing_an_inbox_line_stamps_its_cause_or_joins_the_row_that_has_it() {
     );
 }
 
+/// The model's row text echoing the line's `cause:` marker files one marker, the stamped one: it
+/// had left a second mid-title (ar-10080, ar-10022, ar-9882).
+#[test]
+fn a_modelled_row_that_echoes_the_lines_marker_files_without_it() {
+    let caused = line("#agent fix(red): gc is down <!-- cause:runner:gc origin:fleet-bench -->");
+    let echoed =
+        ["fix(red): gc down <!-- cause:runner:gc origin:fleet-bench --> #size/s".to_string()];
+    let texts = filing_texts(None, false, md::before_marker(&caused.text), &echoed).unwrap();
+    assert_eq!(texts, ["fix(red): gc down #size/s #owner/agent"]);
+    let block = vec![format!("- [ ] {} <!-- id:sc-9 -->", texts[0])];
+    let row = &stamp_first_row(block, Cause::of(&caused.raw).as_ref())[0];
+    assert_eq!(row.matches("cause:").count(), 1, "{row}");
+    assert_eq!(md::marker_token(row, "cause:"), Some("runner:gc"), "{row}");
+    // NEGATIVE CONTROL: a text with no comment is filed as the model wrote it.
+    let plain = ["fix(red): gc down #size/s #owner/agent".to_string()];
+    assert_eq!(filing_texts(None, false, "", &plain).unwrap(), plain);
+}
+
 #[test]
 fn a_caused_line_never_joins_another_causes_row_by_its_words() {
     let caused = line("#agent fix(red): gc is down <!-- cause:runner:gc origin:fleet-bench -->");
