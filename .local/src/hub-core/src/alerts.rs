@@ -559,7 +559,7 @@ pub fn machinery(infra: &Infra) -> Vec<String> {
         ));
     }
     // A queued job no online runner can take: the Runners head's red line, the same words here.
-    items.extend(infra.ci.red.iter().cloned());
+    items.extend(infra.ci.red.iter().map(|r| r.full().to_string()));
     items.extend(stuck_runs(infra).iter().map(StuckRun::line));
     if let Some(why) = infra.feed() {
         items.insert(0, why);

@@ -174,7 +174,8 @@ pub(super) fn now_of(r: &Runner) -> &'static str {
 /// One runner on its machine now, once per name: what a machine page's slots list.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct RunnerNow {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub runner: String,
     /// Its machine's one name (`Infra::aliases`).
     pub host: String,
     /// As `now_of` says it.
@@ -195,7 +196,7 @@ pub fn runners_now(infra: &Infra) -> Vec<RunnerNow> {
                 _ => String::new(),
             };
             RunnerNow {
-                name: r.s.label("name").into(),
+                runner: r.s.label("name").into(),
                 host: r.host.clone(),
                 state: state.into(),
                 job,

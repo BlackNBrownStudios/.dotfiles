@@ -68,12 +68,12 @@ fn green() -> Inputs {
         done: Some(vec![]),
         sources: Some(vec![
             Account {
-                name: "main".into(),
+                account: "main".into(),
                 kind: "claude".into(),
                 ..Default::default()
             },
             Account {
-                name: "lazer".into(),
+                account: "lazer".into(),
                 kind: "litellm-team".into(),
                 usd_used: Some(46.0),
                 usd_budget: Some(250.0),

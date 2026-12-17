@@ -167,7 +167,8 @@ pub struct Snapshot {
     pub errors: usize,
     /// What Langfuse saw that day; None when its reader failed, `langfuse_error` says why.
     pub langfuse: Option<crate::tokens::Langfuse>,
-    pub langfuse_error: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub langfuse_error: Option<Shown>,
 }
 
 /// Lazer use that went past the gateway, so the pool does not count it: the opencode sessions on
@@ -426,7 +427,11 @@ fn read_burn(base: Option<&str>, paths: &Paths, now: i64, errors: &mut Vec<Strin
     });
     burn::build(
         &series,
-        burn::drip(&log, now, crate::capacity::held(&paths.headroom)),
+        burn::drip(
+            &log,
+            now,
+            crate::capacity::held(&paths.headroom).map(|h| Shown::note(&h)),
+        ),
         now,
     )
 }
@@ -490,7 +495,7 @@ pub fn snapshot(date: &str, text: &str) -> Option<Snapshot> {
             .flatten()
             .filter_map(|e| e.as_str()?.strip_prefix("langfuse: "))
             .next()
-            .map(crate::reading::failure),
+            .map(|e| Shown::note(&crate::reading::failure(e))),
     })
 }
 

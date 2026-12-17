@@ -65,7 +65,7 @@ fn a_class_green_every_night_is_clean_with_a_zero_rate() {
     let a = row(&r, "A");
     assert_eq!((a.runs, a.passes, a.fails, a.clean), (4, 4, 0, 4));
     assert_eq!(
-        (a.rate, a.kind, a.strip.as_str()),
+        (a.rate, a.kind, a.glyphs.as_str()),
         (0.0, Kind::Clean, "....")
     );
 }
@@ -86,7 +86,7 @@ fn a_class_failing_one_night_has_a_quarter_rate() {
     let a = row(&r, "A");
     assert_eq!((a.runs, a.passes, a.fails), (4, 3, 1));
     assert_eq!(
-        (a.rate, a.kind, a.clean, a.strip.as_str()),
+        (a.rate, a.kind, a.clean, a.glyphs.as_str()),
         (0.25, Kind::Flaky, 2, ".F..")
     );
     assert_eq!(a.history, ["passed", "failed", "passed", "passed"]);
@@ -102,7 +102,7 @@ fn a_class_failing_one_night_has_a_quarter_rate() {
     );
     let a = row(&r, "A");
     assert_eq!(
-        (a.rate, a.kind, a.clean, a.strip.as_str()),
+        (a.rate, a.kind, a.clean, a.glyphs.as_str()),
         (0.25, Kind::Fixed, 3, "F...")
     );
     // the worst class lists first
@@ -120,7 +120,7 @@ fn a_class_missing_from_a_night_is_absent_and_not_a_fail() {
         ],
     );
     let b = row(&r, "B");
-    assert_eq!(b.strip, ".-F");
+    assert_eq!(b.glyphs, ".-F");
     assert_eq!((b.runs, b.fails, b.rate), (2, 1, 0.5));
     assert_eq!(b.history[1], "absent");
     // the absent night neither adds to the clean streak nor ends it
@@ -145,11 +145,11 @@ fn a_wholly_skipped_class_has_no_verdict_but_one_with_passes_passed() {
     );
     let s = row(&r, "S");
     assert_eq!(
-        (s.strip.as_str(), s.runs, s.rate, s.kind),
+        (s.glyphs.as_str(), s.runs, s.rate, s.kind),
         ("--", 0, 0.0, Kind::Clean)
     );
     assert_eq!(s.history, ["skipped", "skipped"]);
-    assert_eq!(row(&r, "M").strip, "..");
+    assert_eq!(row(&r, "M").glyphs, "..");
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn a_quarantined_failure_is_known_and_counts_as_a_pass() {
     );
     let q = row(&r, "Q");
     assert_eq!(
-        (q.strip.as_str(), q.fails, q.kind, q.clean),
+        (q.glyphs.as_str(), q.fails, q.kind, q.clean),
         ("k.", 0, Kind::Known, 2)
     );
 }
@@ -201,7 +201,7 @@ fn a_starved_slot_night_is_flagged_infra_and_still_counted() {
         [false, true, false]
     );
     // the script counted it, so the rate does
-    assert_eq!(row(&r, "C0").strip, ".F.");
+    assert_eq!(row(&r, "C0").glyphs, ".F.");
     assert_eq!(row(&r, "C0").rate, 1.0 / 3.0);
     // a small run is never infra
     assert!(!is_infra(&[
@@ -271,8 +271,8 @@ fn read_drops_a_night_with_no_results_and_reports_a_run_it_could_not_read() {
         (4, 2, vec![2])
     );
     assert_eq!(l.nights.iter().map(|n| n.run).collect::<Vec<_>>(), [1, 4]);
-    assert_eq!(row(l, "A").strip, ".F");
-    assert_eq!(row(l, "B").strip, ".-");
+    assert_eq!(row(l, "A").glyphs, ".F");
+    assert_eq!(row(l, "B").glyphs, ".-");
 }
 
 #[test]

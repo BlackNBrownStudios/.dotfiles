@@ -342,7 +342,7 @@ pub fn from_snapshots(days: &[Snapshot], now: i64) -> Option<Tokens> {
         day: split(&found[..1]),
         langfuse: LangfuseView {
             figures: found[0].langfuse.clone(),
-            why: found[0].langfuse_error.as_deref().map(Shown::note),
+            why: found[0].langfuse_error.clone(),
             table: None,
         },
     })
