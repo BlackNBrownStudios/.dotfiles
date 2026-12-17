@@ -303,18 +303,19 @@ sheet_text() { tr -cd ' -~' <<<"$1" | sed -E 's/(^| )#[^ ]+//g; s/  +/ /g' | cut
 # $(...), it would lose that, and each line would open a sheet of its own. rc 1 when no sheet takes the line or a row
 # cannot be gated (sheet_gate_all: then no row keeps this line's gate); a new sheet left with no row is cancelled.
 sheet_put() {
-  local prof=$1 p=$2 kind=$3 line=$4 board=$5 gate=$6 aid a rc
+  local prof=$1 p=$2 kind=$3 line=$4 board=$5 gate=$6 aid a rc lo
   shift 6
+  lo=$(sheet_line_opts "$kind" "$p")
   for a in ${sheet_of[$prof/$p]:-} $(sheet_open "$prof" "$p" "$board"); do
     sheet_gate_all "$prof" "$p" "ask/$a/$kind" "$gate" "$@" || return 1
     gate=ask/$a/$kind rc=0
-    agent-ask line "$a" "$line" </dev/null >/dev/null 2>&1 || rc=$?
+    agent-ask line ${lo:+--options "$lo"} "$a" "$line" </dev/null >/dev/null 2>&1 || rc=$?
     [ "$rc" != 0 ] || { sheet_of[$prof/$p]=$a; return 0; }
     # 1: that sheet is closed, so try the next; any other: the sheet is open and the write failed, so open no second one.
     [ "$rc" = 1 ] || return 1
   done
   aid=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind approval --project "$p" ${prof:+--profile "$prof"} \
-      --options "$SHEET_OPTS" --recommend recs --why "each line's recommendation follows the rule that put its row here" \
+      --options "$SHEET_OPTS${lo:+|$lo}" --recommend recs --why "each line's recommendation follows the rule that put its row here" \
       --context "$SHEET_CTX - $line" -- "$SHEET_Q start, move to your sheet, or leave each $p agent row below?" </dev/null 2>/dev/null | tail -n 1)
   [[ $aid =~ ^[A-Za-z0-9_-]+$ ]] || return 1
   if ! sheet_gate_all "$prof" "$p" "ask/$aid/$kind" "$gate" "$@"; then
@@ -322,6 +323,14 @@ sheet_put() {
     return 1
   fi
   sheet_of[$prof/$p]=$aid
+}
+
+# sheet_line_opts <kind> <project> -> the options a line of <kind> adds to its sheet: a project line's two answers,
+# "<project> start" and "<project> inbox" (sheet_pick reads both), so an answer naming one is an option agent-ask
+# answer takes (ar-10079: offered only in the line's words, a relayed "<project> start" was refused); a row line none.
+sheet_line_opts() {
+  [ "$1" = project ] || return 0
+  printf '%s start=you start the project (its lab stage, its checkout) and dispatch lists its rows|%s inbox=its rows leave the agent board for the project Inbox' "$2" "$2"
 }
 
 # sheet_gate_all <profile> <project> <gate> <old gate> <row id>... -- sheet_gate each row; at the first the board will

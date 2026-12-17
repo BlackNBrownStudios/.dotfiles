@@ -18,6 +18,7 @@ pub mod judge;
 pub mod learn;
 pub mod list;
 pub mod ops;
+pub mod options;
 pub mod post;
 pub mod relay;
 pub mod reopen;

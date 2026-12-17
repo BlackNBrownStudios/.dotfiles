@@ -4,7 +4,7 @@
 
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use super::{answer, board, check, delay, judge, learn, list, relay, route, set};
+use super::{answer, board, check, delay, judge, learn, list, options, relay, route, set};
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
 use std::collections::{HashMap, HashSet};
@@ -1160,15 +1160,16 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
 }
 
 /// Append one line to a pending ask's context, " - <text>", under the ask's lock, so a later item
-/// joins an open ask instead of posting a second one. Exit 1, nothing written, when the ask is gone
-/// or no longer pending; 3 when the write failed on a pending ask.
+/// joins an open ask; `--options` adds that line's answers in the same write (ar-10079). Exit 1,
+/// nothing written, when the ask is gone or not pending; 2 on a bad call; 3 when the write failed.
 pub fn line(env: &Env, words: &[String]) -> Out {
-    let id = words.first().map_or("", String::as_str);
-    let text = oneline(&words.get(1..).unwrap_or_default().join(" "));
-    if id.is_empty() || words.len() < 2 || text.is_empty() {
-        eprintln!("usage: agent-ask line <id> <text...>");
-        return (String::new(), 2);
-    }
+    let (spec, id, text) = match options::line_args(words) {
+        Ok(args) => args,
+        Err(why) => {
+            eprintln!("{why}");
+            return (String::new(), 2);
+        }
+    };
     let Some(f) = env.find(id) else {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
@@ -1179,7 +1180,8 @@ pub fn line(env: &Env, words: &[String]) -> Out {
             return Ok(1);
         }
         let context = format!("{} - {text}", a.get("context"));
-        let pairs = vec![("context".to_string(), context)];
+        let mut pairs = vec![("context".to_string(), context)];
+        pairs.extend(options::line_fields(&a, spec));
         Ok(if set::set_fields(&f, &pairs, true).is_ok() {
             0
         } else {
