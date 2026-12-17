@@ -71,11 +71,14 @@ churn_reads() {
 # close, the room line before that one (it showed none) and the wake that line's kick served. Closes take
 # starts one each, in order (a start is any item's started or first_started); a close no start serves before a
 # later line shows no room or no work is counted to that line, else to now. The log is the lease holder's, so
-# the KPI covers its tenure; {} when the log or the queue is unreadable, or off the holder (close_log_here).
+# the KPI covers its tenure: lines and closes from before it began are a past tenure's, whose last line may still
+# owe a start the next holder made elsewhere (the 2026-12-15 razer -> cachyos handoff, ar-9899); {} when the log or
+# the queue is unreadable, or off the holder (close_tenure).
 close_start_kpi() {
-  [ -s "$BENCH_ROOM_LOG" ] && close_log_here || { echo '{}'; return 0; }
-  local since done act
+  local since done act ten
+  [ -s "$BENCH_ROOM_LOG" ] && ten=$(close_tenure) || { echo '{}'; return 0; }
   since=$(( $1 - 28 * 86400 ))
+  [ -n "$ten" ] && [ "$ten" -gt "$since" ] && since=$ten
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_CLOSE" --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null) || { echo '{}'; return 0; }
   act=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo '{}'; return 0; }
   # bounded: t, s and look are numbers; the items go by --slurpfile
@@ -106,20 +109,24 @@ close_start_kpi() {
       w(7) as $a | {close_to_start_p90_s: {"7d": ($a | p90), "28d": (w(28) | p90), n: ($a | length)}}' 2>/dev/null || echo '{}'
 }
 
-# close_log_here -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the
-# fleet lease, or no holder is known (fleet-hosts.sh fleet_lease_here). Off the holder the
+# close_tenure -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the
+# fleet lease, or no holder is known (fleet-lease tenure exits 0 or 2, as held does for fleet-hosts.sh
+# fleet_lease_here), and on the holder prints the epoch its tenure began (nothing when unread). Off the holder the
 # log is this machine's last tenure's, or none, and a worker cannot reach the holder's over ssh (hp-victus holds no
 # login there, ar-9136), so kpi --check says unreadable (close_unreadable) and never reads a stale or empty log as clear.
-close_log_here() {
-  declare -F fleet_lease_here >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1
-  fleet_lease_here
+close_tenure() {
+  local rc=0 t
+  t=$("${FLEET_LEASE:-fleet-lease}" tenure 2>/dev/null) || rc=$?
+  [ "$rc" != 1 ] || return 1
+  [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
+  return 0
 }
 
 # close_unreadable <kpi json> -- an `unreadable:` line and rc 2 when <kpi json> holds close_to_start_p90_s and this
-# machine cannot count it (close_log_here); rc 0 otherwise.
+# machine cannot count it (close_tenure); rc 0 otherwise.
 close_unreadable() {
   jq -e --arg k "$KPI_CLOSE" 'has($k)' <<<"$1" >/dev/null 2>&1 || return 0
-  close_log_here && return 0
+  close_tenure >/dev/null && return 0
   local h; h=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) || h=''
   echo "unreadable: $KPI_CLOSE counts the room log the fleet lease holder's passes write, and this machine does not hold the lease; run the check on ${h:-the holder (fleet-lease status)}"
   return 2

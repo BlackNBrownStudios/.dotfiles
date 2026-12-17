@@ -934,6 +934,27 @@ close_fixture() {
   refute_output --partial unreadable
 }
 
+@test "kpi: after a lease handoff close_to_start_p90_s counts no close from the log's last tenure, whose tail still owes a start (ar-9899)" {
+  kpi_setup
+  # This machine held the lease, handed it off, and took it back at -3000. Its last tenure's tail: a closed at -5000
+  # and the line at -4990 owes a start, then nothing (the next holder's lines are on its machine). No start follows -5000
+  # here, so a would run to now (5000 s). This tenure: c closed at -1000 with work at -990 and no start since, 1000 s.
+  close_fixture '{"slug":"a","s":-6000,"f":-5000} {"slug":"c","s":-6000,"f":-1000}' \
+    '{"ts":-4990,"r":1,"l":4,"g":5} {"ts":-990,"r":1,"l":4,"g":5}'
+  printf '#!/usr/bin/env bash\ncase $1 in tenure) echo %s ;; *) exit 0 ;; esac\n' "$(( T0 - 3000 ))" > "$SANDBOX/bin/lease-tenure"
+  chmod +x "$SANDBOX/bin/lease-tenure"
+  export FLEET_LEASE=lease-tenure
+  run "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
+  assert_output '[1000,1000,1]'
+  # NEGATIVE CONTROL: with no tenure read (a holder that never wrote since-fleet) both closes count, a's to now.
+  export FLEET_LEASE=true
+  run "$SUBJECT" kpi --json
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
+  assert_output '[5000,2]'
+}
+
 @test "kpi: startup_ready_ms_p50 is the median start over 7d and 28d against its threshold" {
   kpi_setup
   export CLAUDE_STARTUP_LOG="$SANDBOX/startup.jsonl"
