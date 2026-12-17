@@ -178,21 +178,21 @@
 # A queued item whose body's last Blocked heading has no Unblocked one after it holds too (ITEM_JQ).
 #
 # One file per item under $AGENT_QUEUE_DIR/<state>/. Design: ~/.config/agentctl/QUEUE.md.
-# >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
+# >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
 lazy_lib "$SPLIT_DIR"/lib/{holds,glue,add,plan,list,move,settle,set,flow,row-parent}.sh
-# <<< fleet-split
+# <<< tool libs
 
 set -uo pipefail
 
 # shellcheck source=../lib/agent-store.sh
 . "$SPLIT_BIN/../lib/agent-store.sh"
 AQ_DIR="${AGENT_QUEUE_DIR:-$(store_dir queue --write)}" || exit 2
-# This script's own directory (a split tool folder gets .local/bin from SPLIT_BIN, fleet-split), resolved once: every call paid two forks per lib and sibling it
+# This script's own directory (a tool folder gets .local/bin from SPLIT_BIN, the tool libs block), resolved once: every call paid two forks per lib and sibling it
 # found from here, about 12 of its 80 ms startup, and fleet-dispatch's tests call it ~70 times
 # each (ar-3036).
 AQ_BIN="${SPLIT_BIN:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")}"
@@ -722,6 +722,6 @@ case "${1:-}" in
   phases-resolve) shift; cmd_phases_resolve "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; cmd_backfill_outcome "$@" ;;
-  -h | --help | '') sed -n '2,/^# >>> fleet-split/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+  -h | --help | '') sed -n '2,/^# >>> tool libs/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) die "unknown verb: $1 (try --help)" ;;
 esac
