@@ -6,8 +6,10 @@
 //! run MAIN_LIVE and MAIN_STREAKS (`main_state`, `pr_stuck`) stay in bash with the other readers of
 //! those programs (`.local/lib/main-state.sh`), so the rule keeps one home.
 
+use crate::acct::park::sys::tmux_read;
 use crate::json::{self, Value};
-use agent_core::asks::{files, Ask, Scope};
+use agent_core::cmd::stdout_of;
+use agent_core::parked::{self, Parked};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
@@ -35,20 +37,11 @@ fn joined(set: BTreeSet<String>) -> String {
     set.into_iter().map(|s| s + "\n").collect()
 }
 
-/// The stdout of a command, stderr dropped, whatever its exit: the bash piped it on regardless.
-fn stdout_of(cmd: &mut Command) -> String {
-    cmd.stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
-}
-
 // --- asks ---------------------------------------------------------------------------------
 
 /// The pending asks under `root`, one `<claude session>\t<ask id>\t<parked_until>` line per owner
-/// line (a blocker ask names every session it stops), in the order the shell glob `*/*.md` lists
-/// them. A parked ask still holds its session: it waits on the human's later step, so the session
+/// line (a blocker ask names every session it stops), by path; agent-core `asks::pending_all` owns
+/// what pending and parked mean. A parked ask still holds its session: it waits on the human's later step, so the session
 /// is NEEDS with a reason that says parked, which the shepherd neither escalates nor nudges (ar-7872:
 /// with parked asks dropped, the 11-29 parks moved three sessions with work left to STALLED and into
 /// the fleet-bottleneck KPI). The third column is `parked_until` while the ask is parked, else empty.
@@ -60,36 +53,10 @@ pub fn pending_asks(root: &Path, now: u64) -> Option<String> {
         Err(_) => return None,
         Ok(_) => {}
     }
-    let hidden = |p: &Path| {
-        p.file_name()
-            .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
-    };
-    let mut paths: Vec<_> = files(root, Scope::All)
-        .into_iter()
-        .filter(|p| !hidden(p) && !p.parent().is_some_and(hidden))
-        .collect();
-    paths.sort();
     let mut out = String::new();
-    for p in paths {
-        let Some(ask) = Ask::read(&p) else { continue };
-        if ask.get("status") != "pending" {
-            continue;
-        }
-        let id = p
-            .file_stem()
-            .map(|s| s.to_string_lossy())
-            .unwrap_or_default();
-        let until = if ask.parked(now) {
-            ask.get("parked_until")
-        } else {
-            ""
-        };
-        for sid in ask
-            .all("claude_session")
-            .into_iter()
-            .filter(|s| !s.is_empty())
-        {
-            out.push_str(&format!("{sid}\t{id}\t{until}\n"));
+    for ask in agent_core::asks::pending_all(root, now) {
+        for sid in &ask.sessions {
+            out.push_str(&format!("{sid}\t{}\t{}\n", ask.id, ask.parked_until));
         }
     }
     Some(out)
@@ -164,21 +131,20 @@ pub fn handed_asks(pending: &str, qheld: &str, me: &str) -> String {
 }
 
 /// The comma list of slugs item_of's answer joins to the session when it is one of `kinds`
-/// (`own:a,b moved on ...` gives `,a,b,`), else None.
+/// (`own:a,b moved on ...` gives `a,b`), else None.
 fn own_list(rel: &str, kinds: &[&str]) -> Option<String> {
     let (kind, rest) = rel.split_once(':')?;
-    kinds.contains(&kind).then(|| {
-        let slugs = rest.split(' ').next().unwrap_or("");
-        format!(",{slugs},")
-    })
+    kinds
+        .contains(&kind)
+        .then(|| rest.split(' ').next().unwrap_or("").to_string())
 }
 
-/// The live items (JSON lines) whose slug is in `own` (`,a,b,`).
+/// The live items (JSON lines) whose slug is in `own` (`a,b`).
 fn owned<'a>(items: &'a [Value], own: &'a str) -> impl Iterator<Item = &'a Value> {
     items.iter().filter(move |i| {
         i.at("slug")
             .as_str()
-            .is_some_and(|s| own.contains(&format!(",{s},")))
+            .is_some_and(|s| own.split(',').any(|o| o == s))
     })
 }
 
@@ -251,7 +217,13 @@ pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -
 /// first blank line. Keyed on the pane, not the tmux session: one session's windows are separate
 /// agents, and a build in one is not work in the others (ar-290).
 pub fn heavy_panes(assess: &str) -> String {
-    let table = stdout_of(&mut Command::new(assess));
+    // Whatever its exit: fleet-assess's table is its answer, as the bash piped it on regardless.
+    let table = Command::new(assess)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
     let mut out = BTreeSet::new();
     let mut on = false;
     for l in table.split('\n') {
@@ -295,9 +267,7 @@ pub fn restored_panes(panel: &str) -> String {
             "-F",
             "#{pane_id} #{@fleet_restored}",
         ];
-        for l in lines(&stdout_of(
-            Command::new("tmux").args(["-L", &srv]).args(fmt),
-        )) {
+        for l in lines(&tmux_read(&srv, &fmt).unwrap_or_default()) {
             out.push_str(&format!("{srv}/{l}\n"));
         }
     }
@@ -324,129 +294,84 @@ pub fn quiet_before(restored: &str, host: &str, pane: &str, since: &str) -> Stri
         })
 }
 
-/// A park ledger's `key=value` lines, a later line of a key winning.
-fn ledger_fields(text: &str) -> HashMap<String, String> {
-    lines(text)
-        .filter_map(|l| l.split_once('='))
-        .filter(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
-}
-
 /// Whether a park ledger's tmux server answers and its pane is gone, or sits in a session created
-/// after the park. A park keeps its pane (held dead, or a shell), so neither can be the parked
-/// pane: the server restarted, and pane ids restart with it, so the same id may be a live claude's
-/// window, the row would read PARKED and the pace line would send an unpark into it. Not the
-/// session's name: a renamed session keeps its pane. A server that cannot be read, or a ledger with
-/// no pane, decides nothing (a running server lists a pane, so an empty answer is no answer): the
-/// ledger stays. `panes` keeps each server's list for the pass.
-fn park_pane_gone(p: &HashMap<String, String>, panes: &mut HashMap<String, String>) -> bool {
-    let get = |k: &str| p.get(k).map_or("", String::as_str);
-    let (srv, pane, parked) = (get("server"), get("pane"), get("parked"));
-    if srv.is_empty() || pane.is_empty() {
+/// after the park ([`parked::made_after`], which claude-acct unpark reads too). A park keeps its pane
+/// (held dead, or a shell), so neither can be the parked pane: the server restarted, and pane ids
+/// restart with it, so the same id may be a live claude's window, the row would read PARKED and the
+/// pace line would send an unpark into it. Not the session's name: a renamed session keeps its pane.
+/// A server that cannot be read, or a ledger with no pane, decides nothing (a running server lists a
+/// pane, so an empty answer is no answer): the ledger stays. `panes` keeps each server's list for
+/// the pass.
+fn park_pane_gone(p: &Parked, panes: &mut HashMap<String, String>) -> bool {
+    if p.pane.is_empty() {
         return false;
     }
-    let list = panes.entry(srv.to_string()).or_insert_with(|| {
+    let list = panes.entry(p.server.clone()).or_insert_with(|| {
         let fmt = ["list-panes", "-a", "-F", "#{pane_id} #{session_created}"];
-        Command::new("tmux")
-            .args(["-L", srv])
-            .args(fmt)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default()
+        tmux_read(&p.server, &fmt).unwrap_or_default()
     });
     if list.is_empty() {
         return false;
     }
     let mut rows = lines(list).map(|l| l.split_whitespace());
-    let created = rows.find_map(|mut f| (f.next() == Some(pane)).then(|| f.next().unwrap_or("")));
-    let Some(created) = created.filter(|c| !c.is_empty()) else {
-        return true;
-    };
-    let whole = |s: &str| {
-        s.parse::<u64>()
-            .ok()
-            .filter(|_| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-    };
-    matches!((whole(created), whole(parked)), (Some(c), Some(p)) if c > p)
+    match rows.find_map(|mut f| (f.next() == Some(p.pane.as_str())).then(|| f.next())) {
+        Some(Some(created)) => parked::made_after(created, p.parked),
+        _ => true,
+    }
 }
 
 /// One park ledger's row, or None when a live claude already holds its place.
-fn parked_row(
-    name: &str,
-    p: &HashMap<String, String>,
-    live: &[String],
-    panes: &[String],
-) -> Option<String> {
-    let s = |k: &str| p.get(k).map_or(Value::Null, |v| Value::Str(v.clone()));
-    let at = |k: &str| s(k).text();
-    let target = p
-        .get("target")
-        .cloned()
-        .unwrap_or_else(|| format!("{}/{}", at("server"), at("session")));
-    let pane = format!("{}/{}", at("server"), at("pane"));
+fn parked_row(p: &Parked, live: &[String], panes: &[String]) -> Option<String> {
+    let pane = format!("{}/{}", p.server, p.pane);
     let window = |t: &str| t.rfind(':').map_or(t.to_string(), |i| t[..i].to_string());
-    let held = if name.contains(":%") {
+    let held = if p.session.contains(":%") {
         panes.contains(&pane)
     } else {
-        let me = window(&target);
+        let me = window(&p.target);
         live.iter().any(|t| window(t) == me)
     };
     if held {
         return None;
     }
-    let idle = p
-        .get("parked")
-        .and_then(|v| v.parse::<f64>().ok())
-        .filter(|n| n.is_finite());
+    // A field the ledger lacks is null, as the jq this replaced wrote it.
+    let s = |v: &str| {
+        if v.is_empty() {
+            Value::Null
+        } else {
+            Value::Str(v.to_string())
+        }
+    };
     let row = Value::obj(vec![
-        ("target", Value::Str(target)),
+        ("target", Value::Str(p.target.clone())),
         ("pane", Value::Str(pane)),
         ("status", Value::Str("parked".into())),
         ("plan_mode", Value::Bool(false)),
-        ("session_id", s("session_id")),
-        ("cwd", s("cwd")),
-        ("idle_since", Value::Num(idle.unwrap_or(0.0))),
+        ("session_id", s(&p.session_id)),
+        ("cwd", s(&p.cwd)),
+        ("idle_since", Value::Num(p.parked as f64)),
         ("context_tokens", Value::Num(0.0)),
         ("plan_file", Value::Str(String::new())),
     ]);
     Some(row.to_json())
 }
 
-/// One agent-panel-shaped line, status parked, per park ledger in `dir` whose tmux session (a
-/// `session:%pane` ledger: whose pane) has no live claude again, so a parked session's git, PR and
-/// main facts are read like any other's. A ledger beside a live claude is stale: the live row wins.
-/// A window ledger is one claude of a shared session (hub/dotfiles), whose other windows stay
-/// live; it is stale only when a claude lives in its own pane, since the window index its target
-/// recorded renumbers. `panel` is the live agent-panel rows (JSON lines).
+/// One agent-panel-shaped line, status parked, per park ledger in `dir` (agent-core `parked::load`)
+/// whose tmux session (a `session:%pane` ledger: whose pane) has no live claude again, so a parked
+/// session's git, PR and main facts are read like any other's. A ledger beside a live claude is
+/// stale: the live row wins. A window ledger is one claude of a shared session (hub/dotfiles), whose
+/// other windows stay live; it is stale only when a claude lives in its own pane, since the window
+/// index its target recorded renumbers. `panel` is the live agent-panel rows (JSON lines).
 pub fn parked_lines(panel: &str, dir: &Path) -> String {
     let rows = values(panel);
     let col = |k: &str| -> Vec<String> { rows.iter().map(|r| r.at(k).text()).collect() };
     let (live, panes) = (col("target"), col("pane"));
-    let mut names: Vec<_> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.'))
-        .collect();
-    names.sort();
     let mut seen = HashMap::new();
     let mut out = String::new();
-    for name in names {
-        let path = dir.join(&name);
-        let Some(text) = path.is_file().then(|| fs::read(&path).ok()).flatten() else {
-            continue;
-        };
-        let p = ledger_fields(&String::from_utf8_lossy(&text));
+    for p in parked::load(dir) {
         if park_pane_gone(&p, &mut seen) {
             continue;
         }
-        if let Some(row) = parked_row(&name, &p, &live, &panes) {
+        if let Some(row) = parked_row(&p, &live, &panes) {
             out.push_str(&row);
             out.push('\n');
         }
@@ -465,10 +390,9 @@ pub fn store_tops(stores: &[String]) -> String {
     let mut out = String::from(":");
     for s in stores.iter().filter(|s| !s.is_empty()) {
         let top = stdout_of(Command::new("git").args(["-C", s, "rev-parse", "--show-toplevel"]));
-        let top = top.trim_end_matches('\n');
         let real = fs::canonicalize(s).ok();
-        if !top.is_empty() && real.is_some_and(|r| r.as_os_str() == top) {
-            out.push_str(top);
+        if let Some(top) = top.filter(|t| real.is_some_and(|r| r.as_os_str() == t.as_str())) {
+            out.push_str(&top);
             out.push(':');
         }
     }
