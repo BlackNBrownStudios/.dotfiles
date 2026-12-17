@@ -145,7 +145,9 @@ k.submap("pinbar-input", function()
     if f then
         for line in f:lines() do
             local key, label = line:match("^%s*([^#|%s][^|]*)|[^|]*|([^|]*)|")
-            if key then
+            if key == "q" or key == "escape" then -- exits() owns these
+                pcall(hl.notification.create, { text = INPUTS .. ": key " .. key .. " is the leader's own, input skipped", timeout = 10000, icon = "warning" })
+            elseif key then
                 leaf(key, label, "~/.config/waybar/audio_input.sh set " .. key)
             end
         end

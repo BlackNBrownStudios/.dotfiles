@@ -115,6 +115,14 @@ field() { jq -r ".$1" <<<"$LINE"; }
   assert_output $'m|Mic direct\ng|Rig Guitar\nb|Rig Mix UMC'
 }
 
+@test "an input on the leader's own q key is skipped, so q still leaves" {
+  echo 'q|Q|Quiet mic|mic_q' >> "$AUDIO_INPUTS"
+  run hypr_dump registry
+  assert_success
+  run jq -r '.[] | select(.submap == "pinbar-input" and .key == "q") | .arg' <<<"$output"
+  assert_output 'reset'
+}
+
 @test "with no list pinbar-input has no input leaves" {
   AUDIO_INPUTS="$FX/absent" run hypr_dump registry
   assert_success
