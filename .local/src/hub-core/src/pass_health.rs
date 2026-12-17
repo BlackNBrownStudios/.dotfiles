@@ -8,10 +8,12 @@
 
 use std::path::{Path, PathBuf};
 
+use agent_core::fmt::dur_secs;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::display::Shown;
+use crate::home::Level;
 use crate::queue_verdict::PASS_LATE_SECS;
 
 /// How much of the end of the file is read: a line is under 2 KB, so this holds the holder's last
@@ -152,6 +154,58 @@ pub fn last(text: &str) -> Option<Pass> {
 /// or why it could not be read.
 pub fn read(path: &Path, now: i64) -> Result<Option<Pass>, String> {
     crate::fleet::tail(path, TAIL_BYTES).map(|(t, _)| last(&t).map(|p| p.at(now)))
+}
+
+/// The holder's last pass in words at `now`, with its level: a finished pass is Ok with its age, run
+/// time, outcome, gate and starts; a stopped one is amber, or red for two or more stops in a row,
+/// and amber again once stale (Pass::at).
+pub(crate) fn says(p: &Pass, now: i64) -> (Level, String) {
+    let (run, age) = (
+        dur_secs(p.secs as f64),
+        p.epoch
+            .map_or("-".into(), |e| dur_secs((now - e).max(0) as f64)),
+    );
+    if !p.stopped {
+        let outcome = p.outcome.as_deref().unwrap_or("no outcome");
+        let gate = match p.gate.full() {
+            "" => String::new(),
+            g => format!(" ({g})"),
+        };
+        let text = format!(
+            "Last pass on {} {age} ago: ran {run}, {outcome}{gate}, {} started",
+            p.host, p.started
+        );
+        return (Level::Ok, text);
+    }
+    let slow = p.slowest.as_ref().map_or(String::new(), |s| {
+        format!(
+            ", slowest step {} {}",
+            s.name.full(),
+            dur_secs(s.secs as f64)
+        )
+    });
+    if p.stale {
+        let text = format!(
+            "{}'s last dispatch pass, {age} ago, was stopped at {run}{slow}; no pass has ended since",
+            p.host
+        );
+        return (Level::Warn, text);
+    }
+    if p.red {
+        let n = p.stops_in_row;
+        let text = format!(
+            "{}'s last {n} dispatch passes were stopped before they ended: the last ran {run}, {age} ago{slow}",
+            p.host
+        );
+        return (Level::Red, text);
+    }
+    (
+        Level::Warn,
+        format!(
+            "{}'s last dispatch pass was stopped at {run}, {age} ago{slow}",
+            p.host
+        ),
+    )
 }
 
 #[cfg(test)]

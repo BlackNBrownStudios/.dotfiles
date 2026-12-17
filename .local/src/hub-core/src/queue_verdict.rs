@@ -324,7 +324,7 @@ impl Verdict {
         )
     }
 
-    /// The verdict with the holder's last pass judged at `now` (pass_says): a stopped pass is an
+    /// The verdict with the holder's last pass judged at `now` (pass_health::says): a stopped pass is an
     /// exception that replaces the feed's cut line (room_line) and takes the Run now off every
     /// line, since a pass started by hand stops the same way; a finished pass, or a stale stop (Pass::at), is the dispatch
     /// node's own line.
@@ -340,7 +340,7 @@ impl Verdict {
                 return self;
             }
         };
-        let (level, what) = pass_says(&p, now);
+        let (level, what) = crate::pass_health::says(&p, now);
         if !p.stopped || p.stale {
             self.pass = Some(Line {
                 node: "dispatch",
@@ -740,58 +740,6 @@ fn accounts(series: &[Series]) -> Vec<(String, String)> {
     by.into_iter()
         .map(|(a, r)| (a, r.into_iter().collect::<Vec<_>>().join("+")))
         .collect()
-}
-
-/// The holder's last pass in words at `now`, with its level: a finished pass is Ok with its age, run
-/// time, outcome, gate and starts; a stopped one is amber, or red for two or more stops in a row,
-/// and amber again once stale (Pass::at).
-fn pass_says(p: &Pass, now: i64) -> (Level, String) {
-    let (run, age) = (
-        dur_secs(p.secs as f64),
-        p.epoch
-            .map_or("-".into(), |e| dur_secs((now - e).max(0) as f64)),
-    );
-    if !p.stopped {
-        let outcome = p.outcome.as_deref().unwrap_or("no outcome");
-        let gate = match p.gate.full() {
-            "" => String::new(),
-            g => format!(" ({g})"),
-        };
-        let text = format!(
-            "Last pass on {} {age} ago: ran {run}, {outcome}{gate}, {} started",
-            p.host, p.started
-        );
-        return (Level::Ok, text);
-    }
-    let slow = p.slowest.as_ref().map_or(String::new(), |s| {
-        format!(
-            ", slowest step {} {}",
-            s.name.full(),
-            dur_secs(s.secs as f64)
-        )
-    });
-    if p.stale {
-        let text = format!(
-            "{}'s last dispatch pass, {age} ago, was stopped at {run}{slow}; no pass has ended since",
-            p.host
-        );
-        return (Level::Warn, text);
-    }
-    if p.red {
-        let n = p.stops_in_row;
-        let text = format!(
-            "{}'s last {n} dispatch passes were stopped before they ended: the last ran {run}, {age} ago{slow}",
-            p.host
-        );
-        return (Level::Red, text);
-    }
-    (
-        Level::Warn,
-        format!(
-            "{}'s last dispatch pass was stopped at {run}, {age} ago{slow}",
-            p.host
-        ),
-    )
 }
 
 #[cfg(test)]
