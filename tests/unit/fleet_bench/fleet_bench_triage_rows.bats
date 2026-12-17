@@ -943,6 +943,28 @@ quietrun() {
   assert_equal "$(grep -c '^fix(logs): kick ' <<<"$output")" 1
 }
 
+# ar-9897: bash's exec failures carry none of error|fatal|traceback|failed, so 105 of them filed no row
+@test "triage: bash exec failures (argument list too long, command not found, no such file, an unbound variable) are rows; a bash warning is none" {
+  log_triage_setup
+  local n
+  for n in 1 2; do
+    errlog bashrun $((n * -600)) \
+      'verdicts.sh: line 80: /usr/sbin/jq: Argument list too long' \
+      'fleet-dispatch: line 12: agent-qeue: command not found' \
+      'env: /opt/x/bin/run: No such file or directory' \
+      "proof.sh: line 3$n: VERDICT: unbound variable" \
+      'verdicts.sh: line 41: warning: command substitution: ignored null byte in input'
+  done
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line --regexp '^fix\(logs\): bashrun error [0-9a-f]{8}: .*/usr/sbin/jq: Argument list too long'
+  assert_line --regexp '^fix\(logs\): bashrun error [0-9a-f]{8}: .*agent-qeue: command not found'
+  assert_line --regexp '^fix\(logs\): bashrun error [0-9a-f]{8}: .*No such file or directory'
+  assert_line --regexp '^fix\(logs\): bashrun error [0-9a-f]{8}: .*VERDICT: unbound variable'
+  # a bash warning matches the line prefix but the script ran past it: TRIAGE_INFO_RE keeps it off the board
+  refute_line --partial 'ignored null byte'
+}
+
 @test "triage: a stderr error none of the runner's newest two readable runs logs is no row" {
   log_triage_setup
   # one clean run is an intermittent gap, two are the fix gone live; quiet runs count, and a
