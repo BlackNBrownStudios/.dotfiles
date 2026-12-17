@@ -1035,7 +1035,7 @@ fn done_item(board: &str, tags: &[&str], rows: &[&str], plan: bool, landed: bool
     Facts {
         board: board.into(),
         tags: tags.iter().map(|s| s.to_string()).collect(),
-        rows: rows.iter().map(|s| s.to_string()).collect(),
+        row_tags: rows.iter().map(|s| s.to_string()).collect(),
         plan,
         done: true,
         landed,

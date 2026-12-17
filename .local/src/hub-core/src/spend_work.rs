@@ -26,7 +26,7 @@ pub struct Facts {
     pub tags: Vec<String>,
     /// The `#ns/value` row tags in its words, without the `#`.
     #[serde(default)]
-    pub rows: Vec<String>,
+    pub row_tags: Vec<String>,
     /// Queued from a plan (`agent-queue add --plan`).
     #[serde(default)]
     pub plan: bool,
@@ -46,7 +46,7 @@ impl Facts {
                 .unwrap_or(&item.project)
                 .to_string(),
             tags: item.tag_list().map(String::from).collect(),
-            rows: row_tags(&item.item_text),
+            row_tags: row_tags(&item.item_text),
             plan: item.plan().is_some(),
             done: item.state == queue::State::Done,
             landed: item.landed(),
@@ -102,7 +102,7 @@ impl Cond {
         match self {
             Cond::Origin(o) => o == origin,
             Cond::Tag(t) => f.is_some_and(|f| f.tags.contains(t)),
-            Cond::Row(r) => f.is_some_and(|f| f.rows.contains(r)),
+            Cond::Row(r) => f.is_some_and(|f| f.row_tags.contains(r)),
             Cond::Board(b) => f.is_some_and(|f| &f.board == b),
             Cond::Plan => f.is_some_and(|f| f.plan),
             Cond::Item => f.is_some(),
@@ -195,7 +195,7 @@ mod tests {
         Facts {
             board: board.into(),
             tags: tags.iter().map(|s| s.to_string()).collect(),
-            rows: rows.iter().map(|s| s.to_string()).collect(),
+            row_tags: rows.iter().map(|s| s.to_string()).collect(),
             plan,
             ..Facts::default()
         }
@@ -283,7 +283,7 @@ mod tests {
             Facts {
                 board: "agent-runtime".into(),
                 tags: vec!["tier3".into(), "red".into()],
-                rows: vec!["why/fault".into()],
+                row_tags: vec!["why/fault".into()],
                 plan: false,
                 done: true,
                 landed: true,

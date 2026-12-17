@@ -617,8 +617,8 @@ pub struct Slice {
 
 impl Row for Slice {
     const COLUMNS: &'static [&'static str] = &[
-        "session", "title", "project", "harness", "model", "runner", "kind", "work", "item",
-        "account", "cost", "tokens",
+        "session", "title", "project", "harness", "model", "runner", "kind", "work", "account",
+        "cost", "tokens",
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["harness", "model", "project", "kind", "work"];
@@ -633,7 +633,6 @@ impl Row for Slice {
             "runner" => Val::word(&self.runner),
             "kind" => Val::word(&self.kind),
             "work" => Val::word(&self.work),
-            "item" => Val::word(&self.item),
             "account" => Val::word(&self.account),
             "cost" => Val::Num(self.cost),
             "tokens" => Val::Num(self.tokens),
