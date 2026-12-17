@@ -127,12 +127,8 @@ def snapshot(day):
             "langfuse": LANGFUSE + ["--since", s, "--until", e]}
     with ThreadPoolExecutor(len(jobs)) as pool:  # independent reads: the day costs the slowest one
         got = dict(zip(jobs, pool.map(run_json, jobs.values())))
-    errors = [f"{name}: {err}" for name, (_, err) in got.items() if err]
-    if (got["burn"][0] or {}).get("cost_error"):   # burn ran, but has no dollar figure
-        errors.append(f"burn: no dollar figure ({got['burn'][0]['cost_error']})")
+    errors = read_errors(got)
     whole, calls, burn = (got[k][0] or {} for k in ("recall", "tool-calls", "burn"))
-    for host, why in sorted(((burn.get("peers") or {}).get("unread") or {}).items()):   # burn's tables lack its sessions
-        errors.append(f"burn: peer {host} unread, its sessions count by bill only ({why})")
     rows = whole.get("rows") or {}
     proj, cmd, tool, skill, ftype = ({**whole, "rows": rows.get(cut) or []} for cut in cuts)
     cmd["rows"] = cmd["rows"][:TOP_COMMANDS]
@@ -162,9 +158,7 @@ def snapshot(day):
         "window": {"start": s, "end": e},
         "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
         "errors": errors,
-        # the fleet peers in burn's tables (by_model, by_account, by_kind, compactions, hand_to_compact); the
-        # claude-recall ones (totals, by_project context, by_tool) are this machine's transcripts only
-        "peers": burn.get("peers"),
+        "peers": burn.get("peers"),   # burn's tables cover these; claude-recall's (totals, by_tool) this machine only
         "fleet_cost": fc,
         "totals": {**tu, "input": t.get("input_tokens"), "cache_write": t.get("cache_creation_input_tokens"),
                    "cache_read": t.get("cache_read_input_tokens"), "tool_calls": t.get("calls"),
@@ -208,6 +202,18 @@ def snapshot(day):
     tmp.write_text(json.dumps(out, indent=1) + "\n")
     tmp.replace(path)
     return path, out
+
+
+def read_errors(got):
+    """One line per read that failed or came back short: a job's error, burn with no dollar figure, and each
+    fleet peer burn could not read, whose sessions are missing from burn's tables and count by bill only."""
+    errors = [f"{name}: {err}" for name, (_, err) in got.items() if err]
+    burn = got["burn"][0] or {}
+    if burn.get("cost_error"):
+        errors.append(f"burn: no dollar figure ({burn['cost_error']})")
+    for host, why in sorted(((burn.get("peers") or {}).get("unread") or {}).items()):
+        errors.append(f"burn: peer {host} unread, its sessions count by bill only ({why})")
+    return errors
 
 
 def usage(r):
