@@ -168,6 +168,14 @@ load 'common'
   # One written by hand reads dead, so no pass picks it.
   sed -i 's/^after: .*/after: /' "$(item queued v)"
   assert_equal "$("$AQ" show v --json | jq -r '.hold')" 'a validate item whose after: names no author item, so it validates nothing: dead (cancel it: agent-queue cancel v --why "<its author closed, or its PR landed>")'
+  # A tags= in the same call counts, and an add with no --after is refused the same way.
+  "$AQ" add --project game --slug q --after a "q" >/dev/null
+  run "$AQ" set q tags=validate after=
+  assert_failure
+  assert_output --partial "q is a validate item"
+  run "$AQ" add --project game --slug w --tags validate "validate nothing"
+  assert_failure
+  assert_output --partial "validates nothing"
   # NEGATIVE CONTROL: a plain item may clear its after:.
   "$AQ" add --project game --slug p --after a "p" >/dev/null
   run "$AQ" set p after=

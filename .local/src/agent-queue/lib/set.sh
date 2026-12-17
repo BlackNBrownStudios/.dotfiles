@@ -120,6 +120,13 @@ check_set_enum() {
   esac
 }
 
+# set_tags_after <slug> <key=value>... -> the tags the item has once this set is written: its tags= if it has one, else the active item's.
+set_tags_after() {
+  local slug=$1 a; shift
+  for a in "$@"; do case "$a" in tags=*) printf '%s' "${a#tags=}"; return 0 ;; esac; done
+  fm_get "$(find_item "$slug")" tags 2>/dev/null
+}
+
 # cmd_set <slug> [--file <done item file>] <key=value>... -- --file names one finished item of the slug by its file
 # (set_item): a slug reaches only its active item or its newest finished one, so an older run of a reused slug could
 # never take its own end_reason (ar-8502).
@@ -138,7 +145,9 @@ cmd_set() {
     [ "$k" != priority ] || prio_rank "${kv#*=}" >/dev/null || die "priority is $PRIO_LIST, not ${kv#*=}"
     [ "$k" != after ] || check_after "$(word_list "${kv#*=}")" "$slug"
     # A validate item reviews its after: author's PR: cleared, it validates nothing and every start refuses it (ar-10087).
-    [ "$k" != after ] || [ -n "$(word_list "${kv#*=}")" ] || [[ " $(fm_get "$(find_item "$slug")" tags 2>/dev/null) " != *" validate "* ]] ||
+    # The tags it ends with: a tags= in this call, else the active item's; a --file record is done and starts nothing.
+    [ "$k" != after ] || [ -n "$file" ] || [ -n "$(word_list "${kv#*=}")" ] ||
+      [[ " $(set_tags_after "$slug" "$@") " != *" validate "* ]] ||
       die "$slug is a validate item: after= leaves it no author to review, so no start would take it; cancel it instead (agent-queue cancel $slug --why \"<its author closed, or its PR landed>\")"
     # phases: the plan checklist numbers the item holds, as add --plan writes them (ar-2905).
     [ "$k" != phases ] || [[ "$(word_list "${kv#*=}")" =~ ^([0-9]+( [0-9]+)*)?$ ]] || die "phases is plan checklist numbers such as 3 4, not ${kv#*=}"
