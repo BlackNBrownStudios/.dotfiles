@@ -1081,92 +1081,98 @@ fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
 
 // ar-10069: a date-only `#at/2026-12-23` read as no gate, so dispatch started the row a week early.
 // Every write path refuses an `#at/` in neither gate form, naming the hour form, and writes nothing.
-#[test]
-fn add_tag_and_edit_refuse_an_at_gate_no_reader_holds_on() {
-    let v = vault(
-        "at-gate",
-        "",
-        "- [ ] fix(a): clean row #low <!-- id:sc-1 -->\n",
-    );
+fn names_the_hour_form(e: anyhow::Error) {
+    let e = e.to_string();
+    assert!(e.contains("#at/2026-12-31/HHMM"), "{e}");
+    assert!(e.contains("#at/YYYY-MM-DD/HHMM"), "{e}");
+}
+
+const AT_ROW: &str = "- [ ] fix(a): clean row #low <!-- id:sc-1 -->\n";
+
+fn tag_at(v: &Vault, add: &[&str], remove: &[&str]) -> Result<i32> {
+    let s = |v: &[&str]| v.iter().map(|t| t.to_string()).collect::<Vec<_>>();
     let w = Writer::human();
     let one = Pick::Id("sc-1".into());
-    let before = v.read();
-    let named = |e: anyhow::Error| {
-        let e = e.to_string();
-        assert!(e.contains("#at/2026-12-31/HHMM"), "{e}");
-        assert!(e.contains("#at/YYYY-MM-DD/HHMM"), "{e}");
-    };
-    named(
-        intake::file(
-            &v.p,
-            &v.log,
-            "scratch",
-            "fix(a): wait a week #at/2026-12-31",
-            &[],
-            None,
-            None,
-            Lane::Human,
-            &w,
-            None,
-        )
-        .expect_err("add refused"),
-    );
-    let tag_as = |t: &str| {
-        tag(
-            &v.p,
-            &v.log,
-            "scratch",
-            &one,
-            &[t.to_string()],
-            &[],
-            Lane::Human,
-            &w,
-        )
-    };
-    named(tag_as("at/2026-12-31").expect_err("tag refused"));
-    let edit = |text: Option<&str>, append: Option<&str>| {
-        retext(
-            &v.p,
-            &v.log,
-            "scratch",
-            &one,
-            text,
-            append,
-            &[],
-            false,
-            None,
-            Lane::Human,
-            &w,
-        )
-    };
-    named(edit(Some("fix(a): clean row #at/2026-12-31"), None).expect_err("edit refused"));
-    named(edit(None, Some("#at/2026-12-31")).expect_err("append refused"));
-    // `file --as` and every other new row pass through new_rows.
-    let dir = v.root.join("projects/scratch");
-    let texts = ["fix(a): filed from the inbox #at/2026-12-31".to_string()];
-    named(new_rows(&v.p, "scratch", &dir, &texts, None, None, &[], &[]).expect_err("filed"));
-    assert_eq!(v.read(), before, "a refused write wrote nothing");
-    // NEGATIVE CONTROL: both gate forms are written, and a row filed with a bad tag before this
-    // check still takes an edit that adds none and a tag --remove that clears it.
-    assert_eq!(tag_as("at/2026-12-31/0900").unwrap(), 0);
-    assert_eq!(edit(None, Some("#at/0900")).unwrap(), 0);
-    assert!(v.read().contains("#at/2026-12-31/0900"), "{}", v.read());
-    fs::write(
-        dir.join("README.md"),
-        "# scratch\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] fix(a): old row #at/2026-12-31 <!-- id:sc-1 -->\n",
-    )
-    .unwrap();
-    assert_eq!(edit(None, Some("more words")).unwrap(), 0);
-    let untag = tag(
+    tag(
         &v.p,
         &v.log,
         "scratch",
         &one,
-        &[],
-        &["at/2026-12-31".to_string()],
+        &s(add),
+        &s(remove),
         Lane::Human,
         &w,
+    )
+}
+
+fn edit_at(v: &Vault, text: Option<&str>, append: Option<&str>) -> Result<i32> {
+    let (w, one) = (Writer::human(), Pick::Id("sc-1".into()));
+    retext(
+        &v.p,
+        &v.log,
+        "scratch",
+        &one,
+        text,
+        append,
+        &[],
+        false,
+        None,
+        Lane::Human,
+        &w,
+    )
+}
+
+#[test]
+fn a_new_row_with_an_at_gate_no_reader_holds_on_is_refused() {
+    let v = vault("at-new", "", AT_ROW);
+    let before = v.read();
+    let text = "fix(a): wait a week #at/2026-12-31";
+    let w = Writer::human();
+    let added = intake::file(
+        &v.p,
+        &v.log,
+        "scratch",
+        text,
+        &[],
+        None,
+        None,
+        Lane::Human,
+        &w,
+        None,
     );
-    assert_eq!(untag.unwrap(), 0);
+    names_the_hour_form(added.expect_err("add refused"));
+    // `file --as` and every other new row pass through new_rows.
+    let dir = v.root.join("projects/scratch");
+    let texts = [text.to_string()];
+    names_the_hour_form(
+        new_rows(&v.p, "scratch", &dir, &texts, None, None, &[], &[]).expect_err("filed"),
+    );
+    assert_eq!(v.read(), before, "a refused write wrote nothing");
+}
+
+#[test]
+fn tag_and_edit_refuse_an_at_gate_no_reader_holds_on() {
+    let v = vault("at-edit", "", AT_ROW);
+    let before = v.read();
+    names_the_hour_form(tag_at(&v, &["at/2026-12-31"], &[]).expect_err("tag refused"));
+    let text = Some("fix(a): clean row #at/2026-12-31");
+    names_the_hour_form(edit_at(&v, text, None).expect_err("edit refused"));
+    names_the_hour_form(edit_at(&v, None, Some("#at/2026-12-31")).expect_err("append refused"));
+    assert_eq!(v.read(), before, "a refused write wrote nothing");
+    // NEGATIVE CONTROL: both gate forms are written.
+    assert_eq!(tag_at(&v, &["at/2026-12-31/0900"], &[]).unwrap(), 0);
+    assert_eq!(edit_at(&v, None, Some("#at/0900")).unwrap(), 0);
+    assert!(v.read().contains("#at/2026-12-31/0900"), "{}", v.read());
+}
+
+#[test]
+fn a_row_filed_with_a_bad_at_gate_still_takes_an_edit_and_a_remove() {
+    let v = vault(
+        "at-old",
+        "",
+        "- [ ] fix(a): old row #at/2026-12-31 <!-- id:sc-1 -->\n",
+    );
+    assert_eq!(edit_at(&v, None, Some("more words")).unwrap(), 0);
+    assert_eq!(tag_at(&v, &[], &["at/2026-12-31"]).unwrap(), 0);
     assert!(!v.read().contains("#at/2026-12-31"), "{}", v.read());
 }
