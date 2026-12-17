@@ -355,10 +355,10 @@ J
 
 @test "legal-pr: a restart with no verdict in force still reads the row's earlier item's tag" {
   project game beta "$SANDBOX/repos/game"
-  run legal_pr_verdict game agent gm-22
+  run pr_rule_verdict legal-pr game agent gm-22
   assert_failure
   agent-queue add --project game --slug gm-22 --tags 'legal-pr' "docs(docs): privacy pages" >/dev/null
-  run legal_pr_verdict game agent gm-22
+  run pr_rule_verdict legal-pr game agent gm-22
   assert_success
 }
 
@@ -380,6 +380,74 @@ J
   refute_output --partial '--pr-only'
   refute_output --partial 'pr_owner=human'
   assert_output --partial 'Merge with agent-land <N>'
+}
+
+# hc-2205: a human-merge row held for its auth words alone, which the judge dispatched under auth-pr, starts PR-only
+@test "auth-pr: only an auth-only row judged under auth-pr passes the tier-3 gate, and promote tags it" {
+  pr_lane_ready
+  echo '- (auth-pr) login or access-control work' >> "$DISPATCH_POLICY"
+  row agent-runtime agent 'auth judged' '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3'
+  row agent-runtime agent 'auth fits' '- [ ] feat(web): a logout link beside the oauth2 button #tier/3'
+  row agent-runtime agent 'auth unjudged' '- [ ] feat(web): show the user name after auth #tier/3'
+  row agent-runtime agent 'auth secret' '- [ ] feat(web): move the auth secret into config #tier/3'
+  pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth fits' web2; pr_lane_verdict 'auth secret' web3
+  jq -c 'if .key == "auth judged" or .key == "auth secret" then .rule = "auth-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+
+  run t3_rows ''
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'auth judged'
+  # The judge's walk sees the unjudged auth row too, so it can name auth-pr; a secret word beside auth keeps it out.
+  run t3_rows '' judging
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth fits,auth judged,auth unjudged'
+  # NEGATIVE CONTROL: the row with no auth-pr verdict still reads as the human's to merge
+  nobody_why_set '' agent '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3' agent-runtime 'auth judged'
+  assert_equal "$NOBODY" 'tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
+  nobody_why_set '' agent '- [ ] feat(web): show the user name after auth #tier/3' agent-runtime 'auth unjudged'
+  assert_equal "$NOBODY" 'tier3 skip: auth'
+
+  # The unjudged auth row reaches the judge, which here skips it, so it stays off the queue.
+  stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; cat "$NOTES_FIXTURE/judge.out"'
+  echo '{"verdicts":[{"project": "agent-runtime", "lane": "agent", "key": "auth unjudged", "tier": 3, "size": "S", "area": "web", "clear": false, "agent_only": true, "verdict": "skip", "rule": "unclear", "reason": "not clear"}]}' > "$NOTES_FIXTURE/judge.out"
+  fill
+  assert_success
+  grep -qF '"key":"auth unjudged"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  assert_equal "$(pr_lane_keys)" 'auth judged'
+  run agent-queue list --json --state queued
+  assert_output --partial 'auth-pr'
+}
+
+@test "auth-pr: every auth word is a human-merge word, and a key or secret word beside one keeps the row off auth-pr" {
+  local w
+  for w in auth oauth oauth2 authn authz authentication authorization; do
+    re_icase "fix the $w check" "$DISPATCH_T3_SKIP" || fail "$w is no skip word"
+    auth_words_only "fix the $w check" || fail "$w is no auth-only row"
+  done
+  # NEGATIVE CONTROL: other words of the list are never auth-pr's
+  for w in 'the auth token secret' 'auth for prod' 'auth api key' 'the auth billing page' 'the sudo prompt'; do
+    run auth_words_only "fix $w"
+    assert_failure
+  done
+}
+
+@test "auth-pr: the brief runs --pr-only with a security-engineer review and parks the PR with pr_owner human" {
+  project game beta "$SANDBOX/repos/game"
+  stub wt 'printf "%s\n" "$WT_NEW_CMD" >> "$NOTES_FIXTURE/cmds.log"; echo "game-agent-1"'
+  agent-queue add --project game --slug ap --tags 'auth-pr tier3' "feat(web): a read-only login page" >/dev/null
+  cmd_start --item ap >/dev/null || fail "start ap"
+  run cat "$NOTES_FIXTURE/cmds.log"
+  assert_output --partial '/one-shot --pr-only feat(web): a read-only login page'
+  assert_output --partial 'security-engineer'
+  assert_output --partial 'Review: security-engineer and /code-review high'
+  assert_output --partial 'pr=<owner>/<repo>#<N> pr_owner=human; agent-queue move ap review'
+  refute_output --partial 'Merge with agent-land'
+  # NEGATIVE CONTROL: without the tag the same text merges its own PR and sets no owner
+  : > "$NOTES_FIXTURE/cmds.log"
+  agent-queue add --project game --slug aq --tags 'tier3' "feat(web): a read-only login page" >/dev/null
+  cmd_start --item aq >/dev/null || fail "start aq"
+  run cat "$NOTES_FIXTURE/cmds.log"
+  refute_output --partial '--pr-only'
+  refute_output --partial 'pr_owner=human'
+  refute_output --partial 'security-engineer'
 }
 
 @test "canary: a canary item starts on its task as written: no /one-shot and no PR or landing lines" {
