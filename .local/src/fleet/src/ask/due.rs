@@ -1273,8 +1273,8 @@ fn batch_park_left(env: &Env, file: &str) {
     }
 }
 
-/// How a decision sheet's question opens: fleet-dispatch's `SHEET_Q` (lib/verdicts.sh) writes it,
-/// and the test `sheet_q_is_the_one_fleet_dispatch_writes` fails when the two drift.
+/// How a decision sheet's question opens: fleet-dispatch's `SHEET_Q` (lib/verdicts.sh) writes it.
+/// The batch's bats case posts its sheet with the question verdicts.sh sets, so it fails when the two drift.
 const SHEET_Q: &str = "Decision sheet:";
 
 /// The asks an open board row is gated on: `notes board --json --later` (both lanes, every
@@ -1417,17 +1417,6 @@ mod tests {
         // No feed is no proof that no row waits: the caller parks nothing.
         assert!(gates_of("").is_none());
         assert!(gates_of(r#"{"today":"x"}"#).is_none());
-    }
-
-    #[test]
-    fn sheet_q_is_the_one_fleet_dispatch_writes() {
-        let sh = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-dispatch/lib/verdicts.sh");
-        let text = std::fs::read_to_string(&sh).unwrap();
-        assert!(
-            text.lines().any(|l| l == format!("SHEET_Q='{SHEET_Q}'")),
-            "{} no longer sets SHEET_Q='{SHEET_Q}'",
-            sh.display()
-        );
     }
 
     #[test]

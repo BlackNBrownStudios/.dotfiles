@@ -659,7 +659,8 @@ relay_fixture() { # <kind> <text> <shown>
   assert_equal "$("$AQ" show tasked --json | jq -r .state)" queued
   assert_equal "$("$AQ" show sessionless --json | jq -r .state)" queued
   grep -qx 'delivery: done' "$f"
-  grep -q '^delivery_note: .*tasked, sessionless back in the queue' "$f" || fail "the note lost a requeued item: $(grep '^delivery_note' "$f")"
+  # the note names both requeued items, in the queue listing's order, which is no promise
+  grep -qE '^delivery_note: .*(tasked, sessionless|sessionless, tasked) back in the queue' "$f" || fail "the note lost a requeued item: $(grep '^delivery_note' "$f")"
   ! grep -q '^delivery_wait_since: .' "$f" || fail "a delivery that went kept its wait"
   # A panel unread past AGENT_ASK_UNSEEN_MAX ends the delivery failed, so a board shows it with the reason.
   capped="$("$AGENT_ASK" post --project demo --task capped-item 'and the docs?')"

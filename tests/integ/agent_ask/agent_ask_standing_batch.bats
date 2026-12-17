@@ -242,8 +242,11 @@ batch_ask() {
 @test "batch never parks a decision sheet or an ask a board row is gated on, and parks nothing when the board cannot be read (ar-10075)" {
   export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
   printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
-  local sheet gated plain
-  sheet="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|leave-all=leave' 'Decision sheet: start or leave each demo agent row below?')"
+  local q sheet gated plain
+  # the question opens as fleet-dispatch writes a sheet's, so a drift between its SHEET_Q and agent-ask's fails here
+  q="$(sed -n "s/^SHEET_Q='\(.*\)'\$/\1/p" "$REPO_ROOT/.local/src/fleet-dispatch/lib/verdicts.sh")"
+  [ -n "$q" ] || fail "verdicts.sh sets no SHEET_Q"
+  sheet="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|leave-all=leave' "$q start or leave each demo agent row below?")"
   printf 'judge_level: repo\n' >> "$(ask_file "$sheet")"
   gated="$(batch_ask demo repo 'gated?' yes)"
   plain="$(batch_ask demo repo 'plain?' yes)"
