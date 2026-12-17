@@ -79,6 +79,7 @@
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
 //!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
 //!   a `rows` array).
+//! - `source-attr`, `sources-brief`, `sources-table`, `sizes`: in `cli/sources_cmd.rs`.
 //!
 //! The queue ops read `agent-queue stats` on stdin.
 //!
@@ -123,6 +124,7 @@ mod chain;
 mod events_cmd;
 mod leadops;
 mod models_cmd;
+mod sources_cmd;
 
 pub use crate::call::EX_USAGE;
 
@@ -351,6 +353,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "churn" | "inflow" => return events_cmd::op(c),
+        "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
@@ -1101,7 +1104,7 @@ const SWITCHES: [&str; 12] = [
 ];
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &SWITCHES)
+    match Call::parse(args, &[&SWITCHES[..], &sources_cmd::NO_READS].concat())
         .map_err(Fail::Usage)
         .and_then(|c| models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)))
     {
