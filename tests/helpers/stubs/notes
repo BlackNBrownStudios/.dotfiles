@@ -141,7 +141,8 @@ case "${1:-}" in
     case "${2:-}" in
       id) sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p' ;;
       parse)
-        while IFS= read -r l; do
+        # A last line with no newline is a line too, as notes-cli reads it (add-run sends one bare).
+        while IFS= read -r l || [ -n "$l" ]; do
           hit="$(awk -F'\t' -v l="$l" '$1 == l { print $2 "\t" $3 "\t" $4 "\t" $5; exit }' "$FIX/row.parse" 2>/dev/null)"
           if [ -n "$hit" ]; then printf '%s\n' "$hit"; else printf -- '-\t-\t%s\t0\n' "${l:--}"; fi
         done ;;

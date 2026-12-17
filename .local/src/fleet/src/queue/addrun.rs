@@ -946,3 +946,29 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
             }),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    /// Every flag lib/add.sh's add_run passes to add-run is one the op takes, so a rename on either
+    /// side fails here and not as an exit 64 on every add.
+    #[test]
+    fn add_run_passes_only_flags_the_op_takes() {
+        let sh = include_str!("../../../agent-queue/lib/add.sh");
+        let call = sh
+            .split("hold_run add-run ")
+            .nth(1)
+            .and_then(|r| r.split("3>&1").next())
+            .expect("add_run calls add-run");
+        let passed: Vec<&str> = call
+            .split_whitespace()
+            .filter(|w| w.starts_with("--"))
+            .collect();
+        assert!(passed.len() >= 40, "{passed:?}");
+        for f in passed {
+            assert!(
+                super::FLAGS.contains(&f) || super::super::cli::HOLD_WORLD.contains(&f),
+                "add_run passes {f}, add-run does not take it"
+            );
+        }
+    }
+}

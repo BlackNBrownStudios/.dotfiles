@@ -441,29 +441,6 @@ x
         );
     }
 
-    /// Every flag lib/add.sh's add_write passes to add-item is one the op takes, so a rename on
-    /// either side fails here and not as an exit 64 after the story row is filed.
-    #[test]
-    fn add_write_passes_only_flags_add_item_takes() {
-        let sh = include_str!("../../../agent-queue/lib/add.sh");
-        let call = sh
-            .split("aq_store add-item ")
-            .nth(1)
-            .and_then(|r| r.split(")\" || exit 1").next())
-            .expect("add_write calls add-item");
-        let passed: Vec<&str> = call
-            .split_whitespace()
-            .filter(|w| w.starts_with("--"))
-            .collect();
-        assert!(passed.len() >= 25, "{passed:?}");
-        for f in passed {
-            assert!(
-                super::ITEM.contains(&f),
-                "add_write passes {f}, add-item does not take it"
-            );
-        }
-    }
-
     #[test]
     fn add_item_writes_a_0600_item_and_the_ops_keep_their_exits() {
         let s = Scratch::new("addops-item");
