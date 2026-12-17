@@ -326,21 +326,19 @@ day_prom() {
       (.usage // [])[] | select(.project != "TOTAL") | [{project}, .cost_usd])' "$1"
 }
 
+# record_age <record> -> seconds since the record was gathered; non-zero when it names no time.
+record_age() {
+  local at
+  at="$(jq -r '.gathered_at // empty' "$1" 2>/dev/null)" && [ -n "$at" ] && at="$(date -d "$at" +%s 2>/dev/null)" || return 1
+  printf '%s' "$(( $(now) - at ))"
+}
+
 # stale_note <record>: a synced copy of today's record gathered more than DAYLOG_STALE_S ago says so on
 # stderr: an old one means the holder's timer or this machine's store-sync stopped.
 stale_note() {
-  local at age
-  at="$(jq -r '.gathered_at // empty' "$1" 2>/dev/null)"
-  at="$(date -d "$at" +%s 2>/dev/null)" || return 0
-  age=$(( $(now) - at ))
+  local age
+  age="$(record_age "$1")" || return 0
   [ "$age" -le "$DAYLOG_STALE_S" ] || say "today's record was gathered $((age / 60)) min ago ($1): check day-log.timer on the fleet-lease holder and store-sync here"
-}
-
-# record_age <record> -> seconds since the record was gathered, non-zero when it cannot be told.
-record_age() {
-  local at
-  at="$(jq -r '.gathered_at // empty' "$1" 2>/dev/null)" && at="$(date -d "$at" +%s 2>/dev/null)" || return 1
-  printf '%s' "$(( $(now) - at ))"
 }
 
 # record <day> -> path of the day's record: today's is the timer's when it is under DAYLOG_FRESH_S old, else gathered
