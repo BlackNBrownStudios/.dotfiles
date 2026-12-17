@@ -2,10 +2,12 @@
 """The fleet-peer half of agent-usage burn: a transcript stays on the machine it ran on, so burn starts every
 fleet peer's own scan (`agent-usage burn --transcripts-json`) while it scans here, then merges each peer's
 shard into its accumulator. A peer that cannot be read is named, with why, never dropped unsaid."""
+import copy
 import datetime as dt
 import json
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 import time
@@ -23,6 +25,8 @@ def peers_line(peers):
 SHARD_SCHEMA = 1
 SHARD_COUNTERS = ("kind", "model", "cw_cause", "trigger", "idle_wakes", "mix", "session")
 SHARD_SUMS = ("every_unrecorded", "wait_calls", "wait_ctx", "compactions")
+SHARD_MERGED = SHARD_COUNTERS + SHARD_SUMS + ("first_ctx", "every_kind", "first_parts", "every_parts",
+                                              "meta", "kind_files", "tok", "h2c")
 
 
 def acc_shard(acc):
@@ -73,7 +77,9 @@ def merge_acc(acc, sh, host):
 
 # A peer's scan of a 7-day window, the whole `agent-usage burn` over ssh: razer-laptop 26 s (3,404 transcripts),
 # hp-victus 39 s for the scan alone (1,155 sessions), 2026-12-16 (measured), so about 6 s a day of window at
-# most. A peer gets three times that a day, plus a minute for ssh and the interpreter, before it is named unread.
+# most. A peer gets three times that a day, plus a minute for ssh and the interpreter, counted from before the
+# roster lookup, before it is named unread: a 1-day fleet-cost waits at most 80 s on peers, under fleet-bench's
+# 240 s BENCH_FLEET_COST_TIMEOUT (a 1-day run with razer-laptop merged took 16 s in all, 2026-12-16, measured).
 PEER_SECS_BASE = 60
 PEER_SECS_PER_DAY = 20
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -85,31 +91,32 @@ def start_peers(start, end, env):
     workstation), so without this its responses, context and requests were missing from every figure here.
     BURN_PEERS is the command that lists them (fleet_peers), BURN_PEER_RUN the one that runs a command on
     one (fleet-host-run); a test sets both. -> ([(host, Popen, stdout, stderr)], deadline, {host: why unread})"""
-    secs = PEER_SECS_BASE + PEER_SECS_PER_DAY * (end - start) / 86400
+    deadline = time.monotonic() + PEER_SECS_BASE + PEER_SECS_PER_DAY * (end - start) / 86400
     lib = env.get("FLEET_HOSTS_LIB") or os.path.join(HERE, "fleet-hosts.sh")
-    lister = env.get("BURN_PEERS") or f"bash -c '. \"$0\" && fleet_peers' {lib}"
-    runner = (env.get("BURN_PEER_RUN") or os.path.join(HERE, "..", "bin", "fleet-host-run")).split()
+    lister = env.get("BURN_PEERS") or f"bash -c '. \"$0\" && fleet_peers' {shlex.quote(lib)}"
+    runner = shlex.split(env["BURN_PEER_RUN"]) if env.get("BURN_PEER_RUN") else [os.path.join(HERE, "..", "bin", "fleet-host-run")]
     try:
         r = subprocess.run(lister, shell=True, capture_output=True, text=True, timeout=PEER_SECS_BASE)
     except subprocess.TimeoutExpired:
-        return [], 0, {"roster": f"fleet_peers did not finish in {PEER_SECS_BASE}s"}
+        return [], deadline, {"roster": f"fleet_peers did not finish in {PEER_SECS_BASE}s"}
     if r.returncode:
-        return [], 0, {"roster": f"fleet_peers failed: {(r.stderr or '').strip()[:120]}"}
+        return [], deadline, {"roster": f"fleet_peers failed: {(r.stderr or '').strip()[:120]}"}
     iso = {k: dt.datetime.fromtimestamp(v, dt.timezone.utc).isoformat(timespec="seconds") for k, v in (("since", start), ("before", end))}
     peers = []
+    secs = str(max(1, int(deadline - time.monotonic())))   # the peer stops itself as this burn stops waiting
     for host in r.stdout.split():
         if not re.fullmatch(r"[A-Za-z0-9._-]+", host):
             continue
         out, err = tempfile.TemporaryFile(), tempfile.TemporaryFile()   # files, so a big shard never fills a pipe
-        cmd = runner + [host, "timeout", str(int(secs)), "agent-usage", "burn", "--transcripts-json",
+        cmd = runner + [host, "timeout", secs, "agent-usage", "burn", "--transcripts-json",
                         "--since", iso["since"], "--before", iso["before"]]
         peers.append((host, subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=err), out, err))
-    return peers, time.monotonic() + secs + PEER_SECS_BASE, {}
+    return peers, deadline, {}
 
 
 def merge_peers(acc, peers, deadline, unread):
     """Wait for each peer started by start_peers and merge its shard into acc. A peer that does not answer,
-    fails or sends no shard is named in the returned unread map with why, never dropped unsaid. -> (read, unread)"""
+    fails or sends a shard that does not merge is named in the returned unread map with why, never dropped unsaid. -> (read, unread)"""
     read = []
     for host, p, out, err in peers:
         try:
@@ -131,9 +138,12 @@ def merge_peers(acc, peers, deadline, unread):
             # machine under another roster name (FLEET_HOST unset or wrong), and merging it would count it twice.
             if both := len(acc["meta"].keys() & sh["meta"].keys()):
                 raise ValueError(f"shares {both} sessions with this machine's transcripts (is FLEET_HOST this machine's roster name?)")
-            merge_acc(acc, sh, host)
+            # into a copy first, so a shard of another shape names its peer unread and leaves acc untouched
+            trial = copy.deepcopy({k: acc[k] for k in SHARD_MERGED})
+            merge_acc(trial, sh, host)
+            acc.update(trial)
             read.append(host)
-        except (ValueError, KeyError, TypeError) as e:
+        except Exception as e:   # anything a peer's output can raise is that peer's fault, never this burn's
             unread[host] = str(e)[:200]
         finally:
             out.close()

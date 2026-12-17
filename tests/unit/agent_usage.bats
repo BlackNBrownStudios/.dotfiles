@@ -604,7 +604,7 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
 }
 
 # peer_burn <peers> <jq>: burn with BURN_PEERS listing <peers> and a BURN_PEER_RUN stub standing in for
-# fleet-host-run: host gone answers 255 as ssh does, host self scans this machine's own transcripts,
+# fleet-host-run: host gone answers 255 as ssh does, host bad sends a shard cut short, host self scans this machine's own transcripts,
 # any other host scans $BATS_TEST_TMPDIR/peers/<host>, each through the real burn --transcripts-json.
 peer_burn() {
   cat > "$BATS_TEST_TMPDIR/peer-run" <<EOF
@@ -613,12 +613,13 @@ host=\$1; shift 5   # host timeout N agent-usage burn -> --transcripts-json ...
 # the script itself, since the agent-usage shim sets PROJECTS_ROOT to this machine's
 case \$host in
   gone) echo "ssh: connect to host gone: No route to host" >&2; exit 255 ;;
+  bad) echo '{"schema": 1, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
   self) exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
   *) PROJECTS_ROOT="$BATS_TEST_TMPDIR/peers/\$host" exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
 esac
 EOF
   chmod +x "$BATS_TEST_TMPDIR/peer-run"
-  BURN_PEERS="echo $1" BURN_PEER_RUN="$BATS_TEST_TMPDIR/peer-run" TZ=UTC \
+  BURN_PEERS="echo $1" BURN_PEER_RUN="$(printf %q "$BATS_TEST_TMPDIR/peer-run")" TZ=UTC \
     "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c "$2"
 }
 
@@ -631,17 +632,18 @@ EOF
     '[2,null,1,{"read":[],"unread":{}}]'
   assert_equal "$(peer_burn w '[.window.transcripts, .by_kind.headless.sessions, .by_session.h1.turns, .fleet_cost.coverage.sessions_billed_no_transcript, .peers]')" \
     '[3,1,1,0,{"read":["w"],"unread":{}}]'
-  run bash -c "BURN_PEERS='echo w' BURN_PEER_RUN='$BATS_TEST_TMPDIR/peer-run' TZ=UTC '$AU' fleet-cost --days 2 --before 2026-01-02T00:00:00+00:00"
+  BURN_PEERS='echo w' BURN_PEER_RUN="$(printf %q "$BATS_TEST_TMPDIR/peer-run")" TZ=UTC run "$AU" fleet-cost --days 2 --before 2026-01-02T00:00:00+00:00
   assert_line '0 of 2 billed sessions have no transcript here or on a peer read'
   assert_line 'peers read: w'
 }
 
-@test "burn: a peer that does not answer, or is this machine under another name, is named unread and adds nothing" {
+@test "burn: a peer that does not answer, sends a shard that does not merge, or is this machine under another name, is named unread and adds nothing" {
   burn_home
-  assert_equal "$(peer_burn 'gone self' '[.window.transcripts, .by_kind.headless.sessions, .peers.read, (.peers.unread | keys)]')" \
-    '[3,1,[],["gone","self"]]'
-  assert_equal "$(peer_burn 'gone self' '.peers.unread | [(.gone | startswith("rc 255: ssh: connect")), (.self | test("^shares 2 sessions"))]')" \
-    '[true,true]'
+  assert_equal "$(peer_burn 'gone bad self' '[.window.transcripts, .by_kind.headless.sessions, .peers.read, (.peers.unread | keys)]')" \
+    '[3,1,[],["bad","gone","self"]]'
+  assert_equal "$(peer_burn 'gone bad self' '.peers.unread | [(.gone | startswith("rc 255: ssh: connect")), (.self | test("^shares 2 sessions")), .bad]')" \
+    '[true,true,"'"'"'model'"'"'"]'
+  assert_equal "$(peer_burn bad '.by_kind')" "$(peer_burn '' '.by_kind')"
 }
 
 # -- spend check: the one check behind claude-spend-hourly and claude-spend-daily --

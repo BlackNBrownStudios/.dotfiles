@@ -40,6 +40,14 @@ snap() { jq -c "$1" "$TOKENS_DIR/2026-01-01.json"; }
   assert_equal "$(snap '[.cost_per_merged_pr, .fleet_cost, (.errors | map(test("^burn: no dollar figure [(]VictoriaMetrics")) | any)]')" '[null,null,true]'
 }
 
+@test "snapshot: a fleet peer burn could not read is carried in peers and named in errors" {
+  printf '#!/bin/sh\necho "ssh: connect to host $1: No route to host" >&2; exit 255\n' > "$HOME/peer-run"
+  chmod +x "$HOME/peer-run"
+  BURN_PEERS="echo gone" BURN_PEER_RUN="$(printf %q "$HOME/peer-run")" run "$AU" tokens snapshot
+  assert_success
+  assert_equal "$(snap '[.peers.read, (.peers.unread | keys), (.errors | map(test("^burn: peer gone unread, its sessions count by bill only [(]rc 255: ssh")) | any)]')" '[[],["gone"],true]'
+}
+
 @test "snapshot: by tool, by command head, cost by project, and the stretches between compactions" {
   "$AU" tokens snapshot >/dev/null
   assert_equal "$(snap '[.by_command[0].head, .by_project.demo.cost_usd]')" '["sleep",5.0]'
