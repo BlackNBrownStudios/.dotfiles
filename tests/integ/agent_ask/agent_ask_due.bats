@@ -249,8 +249,10 @@ FAKE
   brow hc-6 done null 'id:hc-6 dropped: moved: improvements.md'
   brow hc-7 done null 'id:hc-7 dropped: folded into hc-12'
   brow hc-8 open null 'id:hc-8 filed:2026-12-01'
+  # A reopened row beside its old drop is open: every copy must be a drop.
+  printf '{"rows":[{"id":"hc-13","state":"done","dup":null,"marker":"id:hc-13 dropped: not now"},{"id":"hc-13","state":"open","dup":null,"marker":"id:hc-13"}]}\n' > "$SANDBOX/rows/hc-13.json"
   printf '{"row":"home-config:hc-2"}\n' > "$SANDBOX/items/wall-p2.json"
-  local gone item done dup split moved named open gated held live parked checked id
+  local gone item done dup split moved named open reopened gated held live parked checked id
   gone="$(tpost hc-1 'Mount the tablet on the wall?')"
   item="$(tpost wall-p2 'Pin the slot?')"
   done="$(tpost hc-3 'Deploy it now?')"
@@ -259,6 +261,7 @@ FAKE
   moved="$(tpost hc-6 'Write it up?')"
   named="$(tpost hc-7 'Fold it?')"
   open="$(tpost hc-8 'Start it?')"
+  reopened="$(tpost hc-13 'Pick it back up?')"
   gated="$(tpost hc-1 'Gate it?')"
   held="$(tpost hc-1 'Hold it?')"
   printf 'x\t%s\t\n' "$held" > "$SANDBOX/holds"
@@ -266,7 +269,8 @@ FAKE
   parked="$(tpost hc-1 'Retry the mount?')"
   "$AGENT_ASK" park "$parked" --until '+2 days' 2>/dev/null
   checked="$(tpost hc-1 --options 'a=go|b=wait' --recommend a --check false 'Run once the tablet is up?')"
-  printf '{"rows":[{"id":"hc-20","tags":["ask/%s/a"]}]}\n' "${gated,,}" > "$SANDBOX/open.json"
+  # A closed row's leftover tag gates nothing: only an open row holds the ask.
+  printf '{"rows":[{"id":"hc-20","state":"open","tags":["ask/%s/a"]},{"id":"hc-1","state":"done","tags":["ask/%s"]}]}\n' "${gated,,}" "${gone,,}" > "$SANDBOX/open.json"
   run "$AGENT_ASK" expire --dry-run
   assert_success
   assert_line "home-config	$gone	cancel	moot: row hc-1 was dropped (human 2026-12-07: drop the wall tablet one), so nothing waits on this answer"
@@ -274,7 +278,7 @@ FAKE
   # Back from no park and passing no check, either would wait forever on work no one will do.
   assert_line --regexp "^home-config	$parked	cancel	moot: row hc-1 was dropped "
   assert_line --regexp "^home-config	$checked	cancel	moot: row hc-1 was dropped "
-  for id in "$done" "$dup" "$split" "$moved" "$named" "$open" "$gated" "$held" "$live"; do refute_output --partial "$id"; done
+  for id in "$done" "$dup" "$split" "$moved" "$named" "$open" "$reopened" "$gated" "$held" "$live"; do refute_output --partial "$id"; done
   # A board that cannot be read closes nothing: not the row, and not the open rows that may gate the ask.
   run env AGENT_ASK_NOTES_CMD=false "$AGENT_ASK" expire --dry-run
   assert_success
@@ -288,7 +292,7 @@ FAKE
   run "$AGENT_ASK" show "$gone"
   assert_line 'status: cancelled'
   assert_line 'closed_reason: moot: row hc-1 was dropped (human 2026-12-07: drop the wall tablet one), so nothing waits on this answer'
-  for id in "$done" "$dup" "$split" "$moved" "$named" "$open" "$gated" "$held" "$live"; do grep -qx 'status: pending' "$(ask_file "$id")"; done
+  for id in "$done" "$dup" "$split" "$moved" "$named" "$open" "$reopened" "$gated" "$held" "$live"; do grep -qx 'status: pending' "$(ask_file "$id")"; done
 }
 
 @test "expire cancels a today or tonight ask once its day is over and DATED_HOURS have passed; an undated or held one stays" {

@@ -25,7 +25,9 @@ pub(super) fn task_row(env: &Env, codes: &[String], task: &str) -> Option<String
 
 /// The drop's words of `row` (`notes board --json --id`), one line, when it is dropped and handed
 /// its work to no other row: not dup-closed, and its words name no other row, no move and no split
-/// (`split -> ar-8709, ar-8710`, `moved: improvements.md`). None for an open, done or unread row.
+/// (`split -> ar-8709, ar-8710`, `moved: improvements.md`). None for an open, done or unread row. The
+/// feed can list one id more than once (a reopened row beside its old drop): every copy must be a plain
+/// drop, as queue/board.rs `states` ranks open over done over dup over dropped.
 pub(super) fn row_dropped(notes: &str, codes: &[String], row: &str) -> Option<String> {
     let r = sys::run(
         &sys::with(notes, &["board", "--json", "--id", row]),
@@ -35,22 +37,20 @@ pub(super) fn row_dropped(notes: &str, codes: &[String], row: &str) -> Option<St
         return None;
     }
     let v = json::parse(&r.out)?;
-    let it = v
-        .get("rows")?
-        .items()
-        .iter()
-        .find(|x| x.get("id").and_then(json::Value::as_str) == Some(row))?;
-    if it.get("state").and_then(json::Value::as_str) != Some("done")
-        || it.get("dup").is_some_and(|d| *d != json::Value::Null)
-    {
-        return None;
+    let mut words = None;
+    for it in v.get("rows")?.items() {
+        if it.get("id").and_then(json::Value::as_str) != Some(row) {
+            continue;
+        }
+        if it.get("state").and_then(json::Value::as_str) != Some("done")
+            || it.get("dup").is_some_and(|d| *d != json::Value::Null)
+        {
+            return None;
+        }
+        let w = drop_words(it.get("marker").and_then(json::Value::as_str).unwrap_or(""))?;
+        words.get_or_insert(w);
     }
-    let marker = it.get("marker").and_then(json::Value::as_str).unwrap_or("");
-    let at = marker
-        .match_indices("dropped:")
-        .find(|(i, _)| *i == 0 || marker.as_bytes()[i - 1] == b' ')?
-        .0;
-    let why = oneline(marker[at + "dropped:".len()..].trim());
+    let why = words?;
     let lower = why.to_lowercase();
     let handed = lower.starts_with("moved")
         || lower.starts_with("split")
@@ -58,6 +58,15 @@ pub(super) fn row_dropped(notes: &str, codes: &[String], row: &str) -> Option<St
         || rows_named(codes, &why).iter().any(|r| r != row);
     let why: String = why.chars().filter(|c| *c != '#').take(160).collect();
     (!handed).then_some(why)
+}
+
+/// The words after `dropped:` in a row's marker, one line; None when it is no drop.
+fn drop_words(marker: &str) -> Option<String> {
+    let at = marker
+        .match_indices("dropped:")
+        .find(|(i, _)| *i == 0 || marker.as_bytes()[i - 1] == b' ')?
+        .0;
+    Some(oneline(marker[at + "dropped:".len()..].trim()))
 }
 
 /// The asks an open board row is gated on (`#ask/<id>`, lower case, as the feed's tags read), from
@@ -70,6 +79,10 @@ pub(super) fn open_gates(notes: &str) -> Option<HashSet<String>> {
     let v = json::parse(&r.out)?;
     let mut gated = HashSet::new();
     for row in v.get("rows")?.items() {
+        // The feed holds open and doing rows today; a closed row's leftover tag gates nothing.
+        if row.get("state").and_then(json::Value::as_str) == Some("done") {
+            continue;
+        }
         for t in row.get("tags").map_or(&[][..], json::Value::items) {
             if let Some(id) = t.as_str().and_then(|t| t.strip_prefix("ask/")) {
                 gated.insert(id.split('/').next().unwrap_or("").to_lowercase());
