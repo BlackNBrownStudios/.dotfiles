@@ -666,7 +666,8 @@ settle_partial() {
   v=$(live_validate "$1" "$it")
   if [ -n "$v" ] && [ -n "$merged" ]; then
     agent-queue cancel "$v" --as moot --why "its author $1's PR $merged merged without its verdict" >/dev/null 2>&1 ||
-      { logline "reaped $2: queue item $1 left: its validate item $v, moot since $merged merged, did not cancel"; return 0; }
+      { reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: its validate item $v, moot since $merged merged, did not cancel" \
+          "chore(land): validate item $v of a partial whose rest merged ($merged) will not cancel, so the partial stays parked; cancel it or close the partial"; return 0; }
     logline "reaped $2: cancelled validate item $v: $merged merged without its verdict"
   elif [ -n "$v" ]; then
     [ "$st" != review ] || return 0
