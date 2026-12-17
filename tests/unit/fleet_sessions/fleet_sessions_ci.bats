@@ -1288,7 +1288,7 @@ GH
   [ "$(jq -r .reason <<<"$output")" = 'PR #2913 waiting on slot holder #2918' ]
   [ "$(jq -r .ci <<<"$output")" = PENDING ]
   # the rows it keeps waiting see where it stands (ar-3761)
-  [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2901 #high"],"place":"behind the slot holder #2918"}' ]
+  [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2901 #high"],"place":"behind the slot holder #2918","item_priority":"high"}' ]
   # a gate running on its head is CI running, whatever the refusal said
   ledger feat/x "[$(gate 'Tests (affected)' in_progress - "$oid" 5)]"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
