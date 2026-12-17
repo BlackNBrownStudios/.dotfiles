@@ -1192,6 +1192,29 @@ SH
   assert_failure
 }
 
+@test "a machine behind a peer's snapshot pushes nothing over it, and takes it on once origin brings the peer's write (ar-10056)" {
+  peer a; peer b
+  echo a > "$SANDBOX/a/queue/a.md"
+  run on a --now
+  assert_success
+  local first; first=$(git -C "$BACKUP" rev-parse snapshot)
+  # b cannot reach origin, so it has not merged a's write: its tree would drop queue/a.md from backup.
+  mv "$ORIGIN" "$R/origin.down"
+  echo b > "$SANDBOX/b/queue/b.md"
+  run on b --now
+  assert_failure
+  assert_output --partial "which this clone has not merged yet"
+  assert_equal "$(git -C "$BACKUP" rev-parse snapshot)" "$first"
+  assert_equal "$(on_snap "$BACKUP" queue/a.md)" a
+  mv "$R/origin.down" "$ORIGIN"
+  run on b
+  assert_success
+  assert_output --partial "COMPLETE"
+  assert_equal "$(git -C "$BACKUP" rev-parse snapshot^)" "$first"
+  assert_equal "$(on_snap "$BACKUP" queue/a.md)" a
+  assert_equal "$(on_snap "$BACKUP" queue/b.md)" b
+}
+
 @test "a --now sync with a backup retry due leaves it to the timer's bulk pass, so the write is not held behind it (hc-2065)" {
   peer a
   local tried="$SANDBOX/a/.sync/backup-tried"

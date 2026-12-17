@@ -57,7 +57,7 @@ do not reinvent their logic.
 └── _archive/         # incl. retired Obsidian setup (_archive/obsidian/)
 ```
 
-Notes repo has two git remotes: `origin` (Forgejo at `git.example.internal/kblack0610/.notes`) and `backup` (GitHub `Kblack0610/.notes`, push-only from the master device `cachyos-x8664-main`).
+Notes repo has two git remotes: `origin` (Forgejo at `git.example.internal/kblack0610/.notes`) and `backup` (GitHub `Kblack0610/.notes`, write-only: every machine pushes a snapshot commit of HEAD's tree, minus files over GitHub's limit, to its `snapshot` branch; nothing merges or clones from it).
 
 Sync is event-driven by a Forgejo push webhook -> in-cluster `notes-sync-bridge` -> mosquitto + ntfy fan-out, with a 5-min fallback timer per platform:
 
@@ -157,7 +157,7 @@ Flags: `--force` (overwrite existing files), `--primary-url`, `--backup-url`. Au
 
 ### `notes-sync`
 
-Runs `store-sync --store notes`, the engine `~/.agent` also syncs through: commits local changes, merges origin (never a rebase), pushes origin, then backup. A conflict keeps the local commits and pages once. Called on every trigger and a timer; safe to run anytime.
+Runs `store-sync --store notes`, the engine `~/.agent` also syncs through: commits local changes, merges origin (never a rebase), pushes origin, then a snapshot to backup. A conflict keeps the local commits and pages once. Called on every trigger and a timer; safe to run anytime.
 
 ### `notes-termux-bootstrap`
 

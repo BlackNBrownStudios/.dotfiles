@@ -68,11 +68,12 @@ snapshot_tree() {
 # push of real history can land there without rewriting origin. backup gets its own lineage instead: a commit of
 # snapshot_tree on backup's last snapshot, or on its master (frozen at 40ab5bdcfd) for the first, pushed to
 # refs/heads/snapshot. It always fast-forwards, and backup's master and origin stay as they are (ar-10056). A
-# snapshot whose tree the last one already holds is not pushed. sync_one's codes: 0 backup holds HEAD's snapshot,
-# 1 unreachable (FETCH_ERR), 3 the push failed (PUSH_ERR; another machine's snapshot landed first, and the next
-# round builds on it).
+# snapshot whose tree the last one already holds is not pushed. Each snapshot names the commit it was taken of in a
+# Snapshot-Of trailer. sync_one's codes: 0 backup holds HEAD's snapshot, 1 unreachable (FETCH_ERR), 3 not pushed
+# (PUSH_ERR; another machine's snapshot landed first, and the next round builds on it, or backup's snapshot is of a
+# commit this clone has not merged yet).
 backup_snapshot() {
-  local out tip parent from=snapshot c ref=refs/remotes/backup/snapshot
+  local out tip parent from=snapshot c src ref=refs/remotes/backup/snapshot
   if ! out=$(net backup -C "$STORE" ls-remote backup refs/heads/snapshot "refs/heads/$BRANCH" 2>&1); then
     FETCH_ERR=$(printf '%s' "$out" | tail -n 1 | cut -c1-200)
     return 1
@@ -90,7 +91,15 @@ backup_snapshot() {
   snapshot_tree || { PUSH_ERR="git could not build the snapshot's tree"; return 3; }
   log_left_out
   [ -z "$tip" ] || [ "$(g rev-parse "$tip^{tree}")" != "$SNAPSHOT_TREE" ] || return 0
-  c=$(g commit-tree "$SNAPSHOT_TREE" ${parent:+-p "$parent"} -m "$HOST_TAG store-sync: snapshot of $(g rev-parse --short HEAD)") \
+  # A snapshot never goes back: when backup's tip was taken of a commit this clone has not merged (a peer pushed it
+  # first), this tree would drop that peer's writes. The sync that brings that commit here takes the snapshot on.
+  src=""; [ -z "$tip" ] || src=$(g log -1 --format='%(trailers:key=Snapshot-Of,valueonly)' "$tip" 2>/dev/null)
+  if [ -n "$src" ] && ! g merge-base --is-ancestor "$src" HEAD 2>/dev/null; then
+    PUSH_ERR="backup's snapshot is of ${src:0:10}, which this clone has not merged yet"
+    return 3
+  fi
+  c=$(g commit-tree "$SNAPSHOT_TREE" ${parent:+-p "$parent"} -m "$HOST_TAG store-sync: snapshot of $(g rev-parse --short HEAD)" \
+    -m "Snapshot-Of: $(g rev-parse HEAD)") \
     || { PUSH_ERR="git could not commit the snapshot"; return 3; }
   if PUSH_ERR=$(net backup -C "$STORE" push -q backup "$c:refs/heads/snapshot" 2>&1); then
     g update-ref "$ref" "$c"
