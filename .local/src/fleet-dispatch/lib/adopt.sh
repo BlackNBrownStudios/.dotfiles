@@ -284,22 +284,14 @@ parked_twin() {
 # merged:), each ref read once, REAP_PR_JOBS at a time. reap_once keeps them in PR_SNAP for settle_item's read
 # alone (pr_snap_line); every other reader of a PR reads it live (item_pr_state). A read that fails prints nothing, so its item reads live.
 reap_prs() {
-  local d i n=0 refs=()
+  local refs=()
   mapfile -t refs < <(jq -r 'select(.state == "review" and (.merged // "") == "" and ((.pr // "") | test("^[^/ ]+/[^/# ]+#[0-9]+$")))
     | [.pr, .project // ""] | @tsv' <<<"$1" 2>/dev/null | awk -F'\t' '!seen[$1]++')
-  [ ${#refs[@]} -gt 0 ] && d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-reap-prs.XXXXXX") || return 0
-  # In a subshell, so wait -n waits on these reads alone, never on a job of the caller's.
-  (
-    for i in "${!refs[@]}"; do
-      if [ "$n" -ge "$REAP_PR_JOBS" ]; then wait -n; n=$((n - 1)); fi
-      pr_snap_read "${refs[i]%%$'\t'*}" "${refs[i]#*$'\t'}" >"$d/$i" </dev/null 2>/dev/null &
-      n=$((n + 1))
-    done
-    wait
-  )
-  cat "$d"/* 2>/dev/null
-  rm -rf "$d"
+  [ ${#refs[@]} -gt 0 ] || return 0
+  fan_out "$REAP_PR_JOBS" pr_snap_ref -- "${refs[@]}" 2>/dev/null || :
 }
+# pr_snap_ref "<ref>\t<project>" -> pr_snap_read of that pair, one reap_prs job.
+pr_snap_ref() { pr_snap_read "${1%%$'\t'*}" "${1#*$'\t'}"; }
 
 # pr_live_line <ref> <project> -> the PR_STATE line of one owner/repo#N, read live as item_pr_state reads a single ref.
 pr_live_line() { so_pr_view "$1" "$(so_pr_dir "$1" "$2")" "$PR_STATE_JSON" "$PR_STATE_JQ"; }
