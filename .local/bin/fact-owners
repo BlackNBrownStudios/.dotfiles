@@ -157,7 +157,7 @@ def regex_ok(re_):
 
 
 def tool_folder_files(path):
-    """The files of the split tool folder `path` is in (fleet-split: `<tool>/<tool>` and `<tool>/lib/*.sh`), else just path.
+    """The files of the split tool folder `path` is in (`<tool>/<tool>` and `<tool>/lib/*.sh`), else just path.
 
     A split moved a monolith's functions into libs; the tool is still one writer, so a copy in a sibling lib is no
     new copy."""

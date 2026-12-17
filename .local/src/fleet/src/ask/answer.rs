@@ -9,7 +9,7 @@ use super::route;
 use super::set::{pair, Pair};
 use super::state::{self, Said};
 use super::sys::{self, Env};
-use super::{EX_BAD_CALL, EX_MISSING};
+use super::{EX_BAD_CALL, EX_MISSING, EX_REFUSED};
 use agent_core::asks::{named_options, pipe_fields, Ask};
 use std::path::Path;
 
@@ -151,20 +151,23 @@ fn say(quiet: bool, msg: &str) {
     }
 }
 
-/// Why an agent may not answer this ask, said whole, or None when it may: only a pending ask, and
-/// only one `agent_refused` lets through.
-fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<String> {
+/// Why an agent may not answer this ask, said whole, with the exit it gives, or None when it may:
+/// only a pending ask, and only one `agent_refused` lets through. A refusal exits EX_REFUSED, so a
+/// caller can tell it from a floor that could not be read (EX_MISSING): agent-hold cancels a
+/// refused grant ask as moot, and must never cancel one only because the check broke (ar-10142).
+fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<(i32, String)> {
     let st = ask.get("status");
     if st != "pending" {
-        return Some(format!(
-            "agent-ask: {id} is {st}; an agent answer does not replace one"
+        return Some((
+            EX_MISSING,
+            format!("agent-ask: {id} is {st}; an agent answer does not replace one"),
         ));
     }
-    let mine = match agent_refused(ask, f, said) {
-        Ok(why) => why?,
-        Err(why) => why,
+    let (rc, mine) = match agent_refused(ask, f, said) {
+        Ok(why) => (EX_REFUSED, why?),
+        Err(why) => (EX_MISSING, why),
     };
-    Some(format!("agent-ask: {id} needs the human ({mine}); it stays pending for them (agent-ask recommend {id} <option> sets your pick; if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof)"))
+    Some((rc, format!("agent-ask: {id} needs the human ({mine}); it stays pending for them (agent-ask recommend {id} <option> sets your pick; if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof)")))
 }
 
 /// Queue a human answer beside the judge's or a hold's. One while the judge's own delivery still
@@ -229,9 +232,9 @@ pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i
         return audit(env, &f, of, &said, by);
     }
     if by == "agent" {
-        if let Some(why) = agent_may_not(&ask, &f, id, &said) {
+        if let Some((rc, why)) = agent_may_not(&ask, &f, id, &said) {
             say(quiet, &why);
-            return EX_MISSING;
+            return rc;
         }
     }
     let mut beside = false;

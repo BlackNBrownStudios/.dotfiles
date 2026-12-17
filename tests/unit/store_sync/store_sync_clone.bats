@@ -360,6 +360,88 @@ SH
   assert_equal "$(show "$ORIGIN" quarantine/w.quarantine)" ''
 }
 
+# ar-10158: the lease holder deleted a stale bench/chain.<epoch>.counts while a worker edited it (2026-12-17 13:00). A
+# delete against an edit never reaches a merge driver, so ctl-hel1's sync stopped on it until a hand merge.
+@test "a lease holder's delete against a worker's edit of singleton state merges by the lease rule (ar-10158)" {
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  LEASE_RC=1 on b >/dev/null
+  # a holds the lease and drops the stale epoch; b, a worker, edits it.
+  git -C "$SANDBOX/a" rm -q bench/chain.0.counts
+  run on a
+  assert_success
+  printf '1\nk=b\n' > "$SANDBOX/b/bench/chain.0.counts"
+  git -C "$SANDBOX/b" commit -qam "b edit"
+  git -C "$SANDBOX/b" fetch -q origin
+  # Negative control: the lease driver is set, and the delete against the edit still conflicts.
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- bench/chain.0.counts)" "bench/chain.0.counts: merge: lease"
+  run git -C "$SANDBOX/b" merge-tree --write-tree --name-only HEAD origin/master
+  assert_failure 1
+  assert_line 'bench/chain.0.counts'
+  # b does not hold the lease, so the holder's delete stands.
+  LEASE_RC=1 run on b
+  assert_success
+  assert_output --partial "COMPLETE"
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  run show "$ORIGIN" bench/chain.0.counts
+  assert_failure
+  [ ! -e "$SANDBOX/b/bench/chain.0.counts" ]
+  run git -C "$SANDBOX/b" status --porcelain
+  assert_output ''
+  # The other way round: a worker's delete against the holder's edit keeps the holder's copy, on the holder.
+  printf '2\nk=a\n' > "$SANDBOX/a/bench/chain.1796.counts"
+  git -C "$SANDBOX/b" rm -q bench/chain.1796.counts
+  LEASE_RC=1 on b >/dev/null
+  run on a
+  assert_success
+  [ ! -e "$SANDBOX/a/.sync/conflict" ]
+  assert_equal "$(show "$ORIGIN" bench/chain.1796.counts)" $'2\nk=a'
+  # And on the worker, which takes it whole.
+  LEASE_RC=1 run on b
+  assert_success
+  assert_equal "$(cat "$SANDBOX/b/bench/chain.1796.counts")" $'2\nk=a'
+  # A lease conflict beside one that is not a lease path stays a conflict: nothing else settles by this rule.
+  git -C "$SANDBOX/a" rm -q bench/chain.orphans.tsv; printf 'state: a\n' > "$SANDBOX/a/queue/item.md"
+  on a >/dev/null
+  printf '2\n' > "$SANDBOX/b/bench/chain.orphans.tsv"; printf 'state: b\n' > "$SANDBOX/b/queue/item.md"
+  LEASE_RC=1 run on b
+  [ -e "$SANDBOX/b/.sync/conflict" ]
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: a'
+}
+
+# ar-10158: fleet-dispatch's reap marks (lib/settle.sh) had no merge rule, so two hosts' copies of one mark met in a
+# text merge, or a holder's reap_seen delete met a worker's write, and each stopped ctl-hel1's sync and dispatch.
+@test "dispatch host-miss and reap-miss marks merge by the lease rule (ar-10158)" {
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  local m
+  for m in a b; do
+    mkdir -p "$SANDBOX/$m/dispatch/host-miss" "$SANDBOX/$m/dispatch/reap-miss"
+    printf '%s\n' "1$m" > "$SANDBOX/$m/dispatch/host-miss/razer-laptop"
+    printf '%s\n' "2$m" > "$SANDBOX/$m/dispatch/reap-miss/ar-1"
+  done
+  run on a
+  assert_success
+  LEASE_RC=1 run on b
+  assert_success
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- dispatch/host-miss/razer-laptop)" "dispatch/host-miss/razer-laptop: merge: lease"
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- dispatch/reap-miss/ar-1)" "dispatch/reap-miss/ar-1: merge: lease"
+  assert_equal "$(show "$ORIGIN" dispatch/host-miss/razer-laptop)" 1a
+  assert_equal "$(show "$ORIGIN" dispatch/reap-miss/ar-1)" 2a
+  # The holder's reap saw the item (reap_seen) and the host answered, removing both marks, while the worker rewrote them.
+  rm "$SANDBOX/a/dispatch/reap-miss/ar-1" "$SANDBOX/a/dispatch/host-miss/razer-laptop"
+  on a >/dev/null
+  printf '3b\n' > "$SANDBOX/b/dispatch/reap-miss/ar-1"; printf '3b\n' > "$SANDBOX/b/dispatch/host-miss/razer-laptop"
+  LEASE_RC=1 run on b
+  assert_success
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  run show "$ORIGIN" dispatch/reap-miss/ar-1
+  assert_failure
+  run show "$ORIGIN" dispatch/host-miss/razer-laptop
+  assert_failure
+}
+
 # ar-5591: the lease holder's schedules-sync pass rewrote every repo's PR store entry, a worker's agent-land
 # `sync-prs` rewrote one, and the tracked `derived` line kept the worker's copy whole, so release-links read the
 # holder's 25 fresh repos as 45 minutes unsynced (2026-12-06). The holder's copy now wins, on both machines.
