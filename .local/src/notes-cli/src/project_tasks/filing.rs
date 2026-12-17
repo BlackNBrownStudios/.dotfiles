@@ -753,6 +753,7 @@ pub(super) fn new_rows(
     for (k, text) in texts.iter().enumerate() {
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
         crate::reasons::refuse_bad("", &typed)?;
+        crate::at_gate::refuse_unread("", &typed)?;
         let typed = relinked_row(&ix, typed);
         let mut line = md::stamp_line(&typed, today, today);
         if let Some(v) = to {

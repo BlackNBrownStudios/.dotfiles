@@ -3,7 +3,8 @@
 //! (the fleet crate's `queue_tag` and `hold_for`, src/queue/tags.rs and hold.rs), which is the hold dispatch obeys.
 //! This is notes-cli's one reader of them: the board feed's `held_until`, a window's snapshot
 //! ([`crate::window`]) and the sweep's soon pin and release cut ([`crate::project_sweep`]).
-//! `tests/fixtures/at-gates.tsv` holds both readers to the same answers.
+//! `tests/fixtures/at-gates.tsv` holds both readers to the same answers, and a row writer refuses a
+//! tag in neither form ([`refuse_unread`]).
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 
@@ -32,6 +33,37 @@ pub(crate) fn opens(at: &str, today: NaiveDate) -> Option<NaiveDateTime> {
                 .and_time(hhmm(time)?),
         ),
         None => Some(today.and_time(hhmm(at)?)),
+    }
+}
+
+/// Why gate `at` (as written after `#at/`) is refused where a row is written, or None for one in a
+/// form [`opens`] reads. A tag in neither form holds nothing (dispatch would start the row), so the
+/// writer names the hour rather than notes guessing one: a date-only `2026-12-31` is told
+/// `#at/2026-12-31/HHMM`.
+pub(crate) fn refusal(at: &str) -> Option<String> {
+    if opens(at, NaiveDate::MIN).is_some() {
+        return None;
+    }
+    let form = "a gate is #at/YYYY-MM-DD/HHMM or #at/HHMM, local time";
+    Some(match NaiveDate::parse_from_str(at, "%Y-%m-%d") {
+        Ok(_) => format!(
+            "#at/{at} names no hour, so no gate reads it and nothing holds the row: write #at/{at}/HHMM ({form})"
+        ),
+        Err(_) => format!("#at/{at} is not a gate dispatch reads, so nothing holds the row: {form}"),
+    })
+}
+
+/// Refuse a row write whose `new` text adds an `#at/` tag in neither gate form ([`refusal`]), so
+/// nothing is written, the way agent-queue refuses a board form on an item. `old` is the row before
+/// the edit, empty for a new row: a tag it already carried is not refused, so a row filed before
+/// this check can still be edited, untagged or closed (as `reasons::refuse_bad` does). Every new row
+/// (`new_rows`), every row edit (`refuse_row_edit`), `ptask add` before it routes a row and
+/// `outbox add` call it.
+pub(crate) fn refuse_unread(old: &str, new: &str) -> anyhow::Result<()> {
+    let had: Vec<&str> = tags(old).collect();
+    match tags(new).filter(|t| !had.contains(t)).find_map(refusal) {
+        Some(why) => anyhow::bail!("{why}; nothing was written"),
+        None => Ok(()),
     }
 }
 
@@ -89,9 +121,15 @@ mod tests {
                 panic!("three columns: {l}")
             };
             let now = NaiveDateTime::parse_from_str(now, STAMP).unwrap();
-            let got =
-                held_until(&format!("- [ ] x #{tag}"), now).map(|t| t.format(STAMP).to_string());
-            assert_eq!(got.as_deref(), (want != "-").then_some(want), "{l}");
+            let line = format!("- [ ] x #{tag}");
+            let got = held_until(&line, now).map(|t| t.format(STAMP).to_string());
+            if want == "refused" {
+                assert_eq!(got, None, "{l}");
+                assert!(refuse_unread("", &line).is_err(), "{l}");
+            } else {
+                assert_eq!(got.as_deref(), (want != "-").then_some(want), "{l}");
+                assert!(refuse_unread("", &line).is_ok(), "{l}");
+            }
             n += 1;
         }
         assert!(n >= 6, "the fixture lost its rows");
@@ -110,6 +148,18 @@ mod tests {
         assert_eq!(held_until("- [ ] x #at/2599", now), None);
         assert_eq!(held_until("- [ ] x #high", now), None);
         assert_eq!(dated("- [ ] x #at/1300"), None);
+        // A date-only tag is refused naming its hour form, and the marker is not read here either.
+        let why = refuse_unread("", "- [ ] x #at/2026-12-31")
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains("#at/2026-12-31/HHMM"), "{why}");
+        assert!(why.contains("#at/YYYY-MM-DD/HHMM"), "{why}");
+        assert!(refuse_unread("", "- [ ] x #at/9am").is_err());
+        assert!(refuse_unread("", "- [ ] x #at/0900 <!-- #at/2026-12-31 -->").is_ok());
+        // A row that already carried one still takes an edit or a close, not a second bad tag.
+        let old = "- [ ] x #at/2026-12-31";
+        assert!(refuse_unread(old, "- [x] x #at/2026-12-31").is_ok());
+        assert!(refuse_unread(old, "- [ ] x #at/2026-12-31 #at/noon").is_err());
         assert_eq!(
             dated("- [ ] x #at/1300 #at/2026-12-01/0200")
                 .map(|t| t.format(STAMP).to_string())

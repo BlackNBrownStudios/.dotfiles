@@ -1,6 +1,7 @@
 # The #at/ gate read two ways: agent-queue's gate (src/queue/hold.rs, what dispatch obeys) and notes-cli's
 # at_gate::held_until (what the board feed labels "held until"). Both suites read this file, so the
-# label cannot drift from the hold. Columns: board tag, now (local), held until (local) or - when clear.
+# label cannot drift from the hold. Columns: board tag, now (local), held until (local) or - when clear,
+# or refused: a tag in neither form, which the gate calls dead (it never opens) and every notes row writer refuses.
 at/2026-12-01/0200	2026-11-30T07:00	2026-12-01T02:00
 at/2026-12-01/0200	2026-12-01T01:59	2026-12-01T02:00
 at/2026-12-01/0200	2026-12-01T02:00	-
@@ -9,3 +10,4 @@ at/1300	2026-11-30T12:00	2026-11-30T13:00
 at/1300	2026-11-30T13:00	-
 at/1300	2026-11-30T23:59	-
 at/0000	2026-11-30T00:00	-
+at/2026-12-31	2026-12-16T09:00	refused

@@ -654,14 +654,21 @@ load 'common'
 # The board's "held until" label (notes-cli at_gate::held_until) reads the same fixture, so a row
 # the board shows held is one this gate holds, and the label clears when the gate does.
 @test "gate holds each #at/ row of the shared fixture exactly while the board would label it held" {
-  local tag now want state n=0
+  local tag now want state exp n=0
   while IFS=$'\t' read -r tag now want; do
     [[ -z "$tag" || "$tag" == \#* ]] && continue
     state=$(AGENT_QUEUE_NOW="$now" "$AQ" gate --json "$tag" | jq -r .state)
-    [ "$state" = "$([ "$want" = - ] && echo clear || echo pending)" ] || { echo "$tag at $now: $state, fixture says $want"; return 1; }
+    # A refused row never opens: the gate calls it dead, so dispatch holds the row (ar-10069: it read none and started).
+    case "$want" in -) exp=clear ;; refused) exp=dead ;; *) exp=pending ;; esac
+    [ "$state" = "$exp" ] || { echo "$tag at $now: $state, fixture says $want"; return 1; }
     n=$((n + 1))
   done < "$REPO_ROOT/tests/fixtures/at-gates.tsv"
   [ "$n" -ge 6 ]
+  # ar-10069: a date-only tag read none, so dispatch started its row a week early; dead holds it and names the hour.
+  run "$AQ" gate --json at/2026-12-31
+  assert_failure 3
+  [ "$(jq -r .state <<<"$output")" = dead ] || { echo "$output"; return 1; }
+  assert_output --partial "write #at/2026-12-31/HHMM"
 }
 
 @test "gate after/<row-id> reads each row by id wherever it sits, and --all answers every open row's gates" {
