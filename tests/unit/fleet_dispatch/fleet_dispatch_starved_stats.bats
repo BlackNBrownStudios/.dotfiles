@@ -598,6 +598,26 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c '[to_entries[] | select(.value | type == "string")] | length' <<<"$output")" 0
 }
 
+@test "stats: passes_cut counts the newest passes stopped having started nothing, and a pass that started one ends the run" {
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c .passes_cut <<<"$output")" 0
+  # 2026-12-17: passes on the failover host ran out their 30 min in reap and started nothing.
+  printf '%s\n' \
+    '{"ts":"t1","host":"a","secs":250,"stopped":false,"steps":"reap wait 0s, queue (0 started) 20s","started":0}' \
+    '{"ts":"t2","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, reap sessions 558s","started":0}' \
+    '{"ts":"t3","host":"b","secs":1800,"stopped":true,"steps":"reap wait 7s, reap rows 51s","started":0}' > "$PASS_STEPS_LOG"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c .passes_cut <<<"$output")" 2
+  # NEGATIVE CONTROL: a pass stopped inside its queue step, before the step's mark, that started 3 cuts nothing.
+  printf '%s\n' '{"ts":"t4","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, floors 1s","started":3}' >> "$PASS_STEPS_LOG"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c .passes_cut <<<"$output")" 0
+}
+
 # ar-5886: the flow by the hour is the chain record's (notes log --steps), not agent-queue's own replay.
 @test "stats: added, started and done by the hour and failed_24h come from notes log --steps; an unreadable record leaves them out, never 0" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
