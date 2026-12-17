@@ -4,7 +4,7 @@
 
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use super::{answer, check, delay, judge, learn, list, relay, route, set};
+use super::{answer, board, check, delay, judge, learn, list, relay, route, set};
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
 use std::collections::{HashMap, HashSet};
@@ -652,13 +652,13 @@ pub fn unpark(env: &Env, words: &[String]) -> Out {
 
 /// The one board row `text` names, `<code>-<n>` with a tracker code, as a whole word. None for no
 /// row, or for two different ones.
-fn row_named(codes: &[String], text: &str) -> Option<String> {
+pub(super) fn row_named(codes: &[String], text: &str) -> Option<String> {
     let mut rows = rows_named(codes, text);
     (rows.len() == 1).then(|| rows.remove(0))
 }
 
 /// Every board row `text` names (`row_named`'s words), each once, in order.
-fn rows_named(codes: &[String], text: &str) -> Vec<String> {
+pub(super) fn rows_named(codes: &[String], text: &str) -> Vec<String> {
     let chars: Vec<char> = format!(" {text} ").chars().collect();
     let edge = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
     let mut found: Vec<String> = Vec::new();
@@ -738,7 +738,7 @@ fn row_answers(env: &Env, codes: &[String]) -> HashMap<String, (i64, String, Str
 }
 
 /// The queue item `slug` as `agent-queue show --json` prints it; None when the queue shows none.
-fn queue_item(env: &Env, slug: &str) -> Option<json::Value> {
+pub(super) fn queue_item(env: &Env, slug: &str) -> Option<json::Value> {
     let r = sys::run(
         &sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), &["show", slug, "--json"]),
         &Opt::quiet(),
@@ -760,78 +760,6 @@ fn landing(env: &Env, row: &str) -> Option<(i64, String)> {
         0
     };
     Some((at, v.get("pr").map(json::Value::text).unwrap_or_default()))
-}
-
-/// The board row an ask's task works: the task itself when it is a row id, else its queue item's
-/// `row:` (`<project>:<id>`). None for no task, or an item the queue does not show.
-fn task_row(env: &Env, codes: &[String], task: &str) -> Option<String> {
-    if task.is_empty() {
-        return None;
-    }
-    let is_row = |s: &str| row_named(codes, s).as_deref() == Some(s);
-    if is_row(task) {
-        return Some(task.to_string());
-    }
-    let v = queue_item(env, task)?;
-    let row = v.get("row")?.as_str()?;
-    let id = row.rsplit_once(':').map_or(row, |(_, id)| id);
-    is_row(id).then(|| id.to_string())
-}
-
-/// The drop's words of `row` (`notes board --json --id`), one line, when it is dropped and handed
-/// its work to no other row: not dup-closed, and its words name no other row, no move and no split
-/// (`split -> ar-8709, ar-8710`, `moved: improvements.md`). None for an open, done or unread row.
-fn row_dropped(notes: &str, codes: &[String], row: &str) -> Option<String> {
-    let r = sys::run(
-        &sys::with(notes, &["board", "--json", "--id", row]),
-        &Opt::quiet(),
-    );
-    if !r.ok() {
-        return None;
-    }
-    let v = json::parse(&r.out)?;
-    let it = v
-        .get("rows")?
-        .items()
-        .iter()
-        .find(|x| x.get("id").and_then(json::Value::as_str) == Some(row))?;
-    if it.get("state").and_then(json::Value::as_str) != Some("done")
-        || it.get("dup").is_some_and(|d| *d != json::Value::Null)
-    {
-        return None;
-    }
-    let marker = it.get("marker").and_then(json::Value::as_str).unwrap_or("");
-    let at = marker
-        .match_indices("dropped:")
-        .find(|(i, _)| *i == 0 || marker.as_bytes()[i - 1] == b' ')?
-        .0;
-    let why = oneline(marker[at + "dropped:".len()..].trim());
-    let lower = why.to_lowercase();
-    let handed = lower.starts_with("moved")
-        || lower.starts_with("split")
-        || why.contains("->")
-        || rows_named(codes, &why).iter().any(|r| r != row);
-    let why: String = why.chars().filter(|c| *c != '#').take(160).collect();
-    (!handed).then_some(why)
-}
-
-/// The asks an open board row is gated on (`#ask/<id>`, lower case, as the feed's tags read), from
-/// `notes board --json`; None when it could not be read.
-fn open_gates(notes: &str) -> Option<HashSet<String>> {
-    let r = sys::run(&sys::with(notes, &["board", "--json"]), &Opt::quiet());
-    if !r.ok() {
-        return None;
-    }
-    let v = json::parse(&r.out)?;
-    let mut gated = HashSet::new();
-    for row in v.get("rows")?.items() {
-        for t in row.get("tags").map_or(&[][..], json::Value::items) {
-            if let Some(id) = t.as_str().and_then(|t| t.strip_prefix("ask/")) {
-                gated.insert(id.split('/').next().unwrap_or("").to_lowercase());
-            }
-        }
-    }
-    Some(gated)
 }
 
 /// Whether the question says today or tonight: the word, and the epoch it is moot from, the end of
@@ -1098,16 +1026,16 @@ impl Expiry {
         if self.codes.is_empty() {
             return None;
         }
-        let row = task_row(env, &self.codes, ask.get("task"))?;
+        let row = board::task_row(env, &self.codes, ask.get("task"))?;
         let (codes, notes) = (&self.codes, env.ctx.s("AGENT_ASK_NOTES_CMD"));
         let why = self
             .dropped_rows
             .entry(row.clone())
-            .or_insert_with(|| row_dropped(notes, codes, &row))
+            .or_insert_with(|| board::row_dropped(notes, codes, &row))
             .clone()?;
         let gated = self
             .open_gates
-            .get_or_insert_with(|| open_gates(notes))
+            .get_or_insert_with(|| board::open_gates(notes))
             .as_ref()?;
         (!gated.contains(&ask.get("id").to_lowercase())).then_some((row, why))
     }
