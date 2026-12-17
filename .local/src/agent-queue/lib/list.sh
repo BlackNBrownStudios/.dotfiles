@@ -70,10 +70,7 @@ cmd_list() {
   # The order's board read (row_prios) covers every row a live item works, so with no done item listed
   # the sizes join from that read instead of a second one: 0.12 s of a queued listing on hp-victus (ar-9524).
   local AQ_ROW_FEED="" AQ_ROW_READ="" fw
-  if [[ " $states " != *" done "* ]]; then
-    anon_file fw AQ_ROW_READ || die "could not make a temp file"
-    AQ_ROW_FEED="/dev/fd/$fw"
-  fi
+  [[ " $states " == *" done "* ]] || { anon_file fw AQ_ROW_READ && AQ_ROW_FEED="/dev/fd/$fw"; } || die "could not make a temp file"
   local crc=0
   items="$(collect "${sel[@]}")" || crc=$?
   [ "$crc" -ne 0 ] || items="$(sizing_join "$items")"
