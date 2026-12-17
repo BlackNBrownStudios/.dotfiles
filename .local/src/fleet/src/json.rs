@@ -296,16 +296,20 @@ pub fn join_cell(v: &Value) -> String {
 pub fn tsv_cell(v: &Value) -> Result<String, String> {
     Ok(match v {
         Value::Null => String::new(),
-        Value::Str(s) => s
-            .replace('\\', "\\\\")
-            .replace('\t', "\\t")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r"),
+        Value::Str(s) => tsv_escape(s),
         Value::Arr(_) | Value::Obj(_) => {
             return Err(format!("{} is not valid in a tsv row", v.to_json()))
         }
         v => v.to_json(),
     })
+}
+
+/// `@tsv`'s escape of a string: a backslash, tab, newline and return.
+pub fn tsv_escape(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('\t', "\\t")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
 }
 
 /// A number as jq prints it: whole numbers without a fraction, an infinity as the largest

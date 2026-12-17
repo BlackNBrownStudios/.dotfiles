@@ -4,6 +4,7 @@
 //! order and number text are the jq outputs these replaced, and returns what it prints with its
 //! exit code; cli prints it. tick, write_state and the close verdict (CLOSE_JQ) stay bash.
 
+use super::ledger::{names, past_server};
 use crate::clock;
 use crate::json::{self, Value};
 use std::path::Path;
@@ -17,10 +18,19 @@ pub struct Shown {
 }
 
 impl Shown {
-    fn doc_refused(code: i32, err: String) -> Shown {
+    fn fail(code: i32, err: String) -> Shown {
         Shown {
             err: vec![err],
             code,
+            ..Shown::default()
+        }
+    }
+
+    /// One line on stdout and exit 1: holder_row's answer when it has no row to give.
+    fn said(line: String) -> Shown {
+        Shown {
+            out: vec![line],
+            code: 1,
             ..Shown::default()
         }
     }
@@ -52,27 +62,16 @@ fn doc_age(doc: &Value, now: i64) -> i64 {
     now - doc.at("generated_epoch").f() as i64
 }
 
+fn no_doc(f: &Path) -> String {
+    format!("fleet-sessions: no state document at {}", f.display())
+}
+
+fn not_doc(f: &Path) -> String {
+    format!("fleet-sessions: {} is not a state document", f.display())
+}
+
 fn str_val(s: &str) -> Value {
     Value::Str(s.into())
-}
-
-/// A target without its server prefix (`sub("^[^/]*/"; "")`).
-fn past_server(t: &str) -> &str {
-    t.split_once('/').map_or(t, |(_, rest)| rest)
-}
-
-/// `who` names this session: its id, its target, the target without the server, or that without
-/// the window.
-fn matches_who(s: &Value, who: &str) -> bool {
-    if s.at("session_id").as_str() == Some(who) {
-        return true;
-    }
-    let Some(t) = s.at("target").as_str() else {
-        return false;
-    };
-    let bare = past_server(t);
-    let session = bare.rsplit_once(':').map_or(bare, |(left, _)| left);
-    t == who || bare == who || session == who
 }
 
 /// explain's `hrs`: minutes under an hour as written, an hour or more rounded to hours.
@@ -95,24 +94,18 @@ fn field_line(key: &str, v: &str) -> String {
 pub fn explain(f: &Path, who: &str, now: i64) -> Shown {
     if who.is_empty() {
         let usage = "usage: fleet-sessions explain <target|session|session id>";
-        return Shown::doc_refused(2, usage.into());
+        return Shown::fail(2, usage.into());
     }
     if !f.is_file() {
-        let missing = format!("fleet-sessions: no state document at {}", f.display());
-        return Shown::doc_refused(1, missing);
+        return Shown::fail(1, no_doc(f));
     }
     let doc = match read_doc(f) {
         Doc::Read(d) => d,
         _ => Value::Null,
     };
-    match doc
-        .at("sessions")
-        .items()
-        .iter()
-        .find(|s| matches_who(s, who))
-    {
+    match doc.at("sessions").items().iter().find(|s| names(s, who)) {
         Some(s) => Shown::printed(explain_lines(s, doc_age(&doc, now))),
-        None => Shown::doc_refused(
+        None => Shown::fail(
             2,
             format!("fleet-sessions: no session in the state document matches '{who}'"),
         ),
@@ -228,15 +221,13 @@ fn critical_line(s: &Value) -> Option<String> {
 pub fn close_view(f: &Path, stale: i64, as_json: bool, now: i64) -> Shown {
     let doc = match read_doc(f) {
         Doc::Unread => {
-            let missing = format!("fleet-sessions: no state document at {}", f.display());
-            return Shown::doc_refused(1, missing);
+            return Shown::fail(1, no_doc(f));
         }
         Doc::NotJson => Value::Null,
         Doc::Read(d) => d,
     };
     if !matches!(doc.at("sessions"), Value::Arr(_)) {
-        let bad = format!("fleet-sessions: {} is not a state document", f.display());
-        return Shown::doc_refused(1, bad);
+        return Shown::fail(1, not_doc(f));
     }
     let age = doc_age(&doc, now);
     let mut err = Vec::new();
@@ -383,21 +374,16 @@ fn aligned(rows: &[Vec<String>]) -> Vec<String> {
 /// document not sent, stale, or without the session prints why on stdout and exits 1, the line
 /// the worker's close answers with.
 pub fn holder_row(f: &Path, sid: &str, stale: i64, now: i64) -> Shown {
-    let said = |line: String| Shown {
-        out: vec![line],
-        code: 1,
-        ..Shown::default()
-    };
     let Doc::Read(doc) = read_doc(f) else {
         let place = f.display();
-        return said(format!(
+        return Shown::said(format!(
             "after: the lease holder has sent no state to this worker yet ({place}); ask again in a minute"
         ));
     };
     let age = doc_age(&doc, now);
     if age > stale {
         let old = age / 60;
-        return said(format!(
+        return Shown::said(format!(
             "after: the lease holder's state is {old}m old; ask again once it is fresh"
         ));
     }
@@ -408,7 +394,7 @@ pub fn holder_row(f: &Path, sid: &str, stale: i64, now: i64) -> Shown {
         .find(|s| s.at("session_id").as_str() == Some(sid));
     match row {
         Some(r) => Shown::printed(vec![r.to_json()]),
-        None => said(format!(
+        None => Shown::said(format!(
             "after: the lease holder has not read session {sid} yet; ask again in a minute"
         )),
     }
@@ -422,8 +408,7 @@ pub fn worker_view(f: &Path, worker: &str, me: &str) -> Shown {
         _ => Value::Null,
     };
     let Value::Arr(sessions) = doc.at("sessions").clone() else {
-        let bad = format!("fleet-sessions: {} is not a state document", f.display());
-        return Shown::doc_refused(1, bad);
+        return Shown::fail(1, not_doc(f));
     };
     let mut doc = doc;
     let by = doc.or("host", &str_val(me)).clone();
@@ -464,21 +449,19 @@ pub fn list_view(f: &Path, stale: i64, order: &str, on_worker: bool, now: i64) -
     let place = f.display();
     let doc = match read_doc(f) {
         Doc::Unread => {
-            let missing = format!("fleet-sessions: no state document at {place}: {fix}");
-            return Shown::doc_refused(1, missing);
+            return Shown::fail(1, format!("{}: {fix}", no_doc(f)));
         }
         Doc::NotJson => Value::Null,
         Doc::Read(d) => d,
     };
     let Some(epoch) = doc_epoch(&doc) else {
-        let bad = format!("fleet-sessions: {place} is not a state document: {fix}");
-        return Shown::doc_refused(1, bad);
+        return Shown::fail(1, format!("{}: {fix}", not_doc(f)));
     };
     let age = now - epoch;
     if age > stale {
         let old = age / 60;
         let msg = format!("fleet-sessions: the state document {place} is {old}m old: {fix}");
-        return Shown::doc_refused(1, msg);
+        return Shown::fail(1, msg);
     }
     let pushed = if on_worker {
         " (pushed by the lease holder)"
@@ -670,7 +653,7 @@ mod tests {
         }
         for who in ["dotfiles", "a:3", "agent/dotfiles-a"] {
             let miss = format!("fleet-sessions: no session in the state document matches '{who}'");
-            assert_eq!(explain(&f, who, NOW), Shown::doc_refused(2, miss), "{who}");
+            assert_eq!(explain(&f, who, NOW), Shown::fail(2, miss), "{who}");
         }
         let other = explain(&f, "other", NOW).out;
         assert_eq!(other[3], "plan     plan file missing");
@@ -687,11 +670,11 @@ mod tests {
         let usage = "usage: fleet-sessions explain <target|session|session id>";
         assert_eq!(
             explain(&s.0.join("x"), "", NOW),
-            Shown::doc_refused(2, usage.into())
+            Shown::fail(2, usage.into())
         );
         let f = s.0.join("absent.json");
         let missing = format!("fleet-sessions: no state document at {}", f.display());
-        assert_eq!(explain(&f, "sid-1", NOW), Shown::doc_refused(1, missing));
+        assert_eq!(explain(&f, "sid-1", NOW), Shown::fail(1, missing));
     }
 
     #[test]
@@ -761,13 +744,10 @@ mod tests {
         );
         let gone = s.0.join("gone.json");
         let missing = format!("fleet-sessions: no state document at {}", gone.display());
-        assert_eq!(
-            close_view(&gone, 300, false, NOW),
-            Shown::doc_refused(1, missing)
-        );
+        assert_eq!(close_view(&gone, 300, false, NOW), Shown::fail(1, missing));
         let f = doc_at(&s, r#"{"generated_epoch": 1}"#);
         let bad = format!("fleet-sessions: {} is not a state document", f.display());
-        assert_eq!(close_view(&f, 300, false, NOW), Shown::doc_refused(1, bad));
+        assert_eq!(close_view(&f, 300, false, NOW), Shown::fail(1, bad));
     }
 
     #[test]
@@ -868,10 +848,7 @@ mod tests {
             "fleet-sessions: the state document {} is 2m old: {fix}",
             f.display()
         );
-        assert_eq!(
-            list_view(&f, 60, "", true, NOW),
-            Shown::doc_refused(1, stale)
-        );
+        assert_eq!(list_view(&f, 60, "", true, NOW), Shown::fail(1, stale));
         let fix = "run `fleet-sessions --fresh` or check fleet-state.timer";
         let gone = s.0.join("gone.json");
         let missing = format!(
@@ -880,7 +857,7 @@ mod tests {
         );
         assert_eq!(
             list_view(&gone, 300, "", false, NOW),
-            Shown::doc_refused(1, missing)
+            Shown::fail(1, missing)
         );
         for body in [
             r#"{"generated_epoch": "soon"}"#,
@@ -894,7 +871,7 @@ mod tests {
             );
             assert_eq!(
                 list_view(&f, 300, "", false, NOW),
-                Shown::doc_refused(1, bad),
+                Shown::fail(1, bad),
                 "{body}"
             );
         }
@@ -903,31 +880,29 @@ mod tests {
     #[test]
     fn holder_row_answers_with_the_row_or_why_not() {
         let s = Scratch::new("holder");
-        let said = |line: String| Shown {
-            out: vec![line],
-            code: 1,
-            ..Shown::default()
-        };
         let gone = s.0.join("gone.json");
         let unsent = format!(
             "after: the lease holder has sent no state to this worker yet ({}); ask again in a minute",
             gone.display()
         );
-        assert_eq!(holder_row(&gone, "sid-1", 300, NOW), said(unsent));
+        assert_eq!(holder_row(&gone, "sid-1", 300, NOW), Shown::said(unsent));
         let body = format!(
             r#"{{"generated_epoch": {}, "sessions": [{{"session_id": "sid-1", "n": 1.50}}]}}"#,
             NOW - 600
         );
         let f = doc_at(&s, &body);
         let stale = "after: the lease holder's state is 10m old; ask again once it is fresh";
-        assert_eq!(holder_row(&f, "sid-1", 300, NOW), said(stale.into()));
+        assert_eq!(holder_row(&f, "sid-1", 300, NOW), Shown::said(stale.into()));
         assert_eq!(
             holder_row(&f, "sid-1", 600, NOW),
             Shown::printed(vec![r#"{"session_id":"sid-1","n":1.50}"#.into()])
         );
         let unread =
             "after: the lease holder has not read session sid-2 yet; ask again in a minute";
-        assert_eq!(holder_row(&f, "sid-2", 600, NOW), said(unread.into()));
+        assert_eq!(
+            holder_row(&f, "sid-2", 600, NOW),
+            Shown::said(unread.into())
+        );
     }
 
     #[test]
@@ -951,6 +926,6 @@ mod tests {
         assert_eq!(out, [r#"{"sessions":[],"written_by":"me","host":"w1"}"#]);
         let f = doc_at(&s, r#"{"host": "h"}"#);
         let bad = format!("fleet-sessions: {} is not a state document", f.display());
-        assert_eq!(worker_view(&f, "w1", "me"), Shown::doc_refused(1, bad));
+        assert_eq!(worker_view(&f, "w1", "me"), Shown::fail(1, bad));
     }
 }
