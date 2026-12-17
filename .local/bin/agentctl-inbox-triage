@@ -86,7 +86,7 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 # shellcheck source=../lib/fmt.sh
 . "$LIB/fmt.sh"   # JQ_EPOCH: seen.sh record_seen reads a record time with its offset
 # shellcheck source=../src/inbox-triage/lib/seen.sh
-. "$HERE/../src/inbox-triage/lib/seen.sh"   # intake_paused, reason_priority, record_seen: what a later sweep skips
+. "$HERE/../src/inbox-triage/lib/seen.sh"   # intake_paused, dispatch_core_off, reason_priority, record_seen: what a later sweep skips
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # The passes' functions, by concern (they read this file's globals and are called from pass, sweep and main).
@@ -117,7 +117,7 @@ REASONS_TSV="$PROMPTS/inbox-triage/rules/priority-reasons.tsv" # the reason list
 
 DRY=0; ONLY=""; BACKLOG=0; PRIORITY=0; RETAG=""; REASONS=0; LINK=0; LINKED=0; STANDING=0; NEW_EPICS=0; declare -A NEW_SEEN=(); TAGGED=0; WATCH=0; WAIT=0; SUMMARY=""; FILED=0; KEPT=0; FAILED=0; ROUTED=0; OVER=0
 REPORT=0; IMPROVED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0
-OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0; LEFT_WHY=""; PAUSED=""
+OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0; LEFT_WHY=""; PAUSED=""; HELD=""
 FLAG=""; RECORD=""; OUTBOX=""; APPLY=0; ONLY_HASHES=""; INTAKE_REST=""; CHANGE_H=""; CHANGE_J=""; JSON=0
 INBOX_STATE="$(proof_state_dir)"   # triage_cache and the intake records live under it
 # The runners holds stop the fleet's oneshots (agentctl@.service); this persistent watcher honours them
@@ -282,7 +282,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left or refused, and the neighbours of a left outbox line (seen.sh).
-  PAUSED="$(intake_paused)"; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
+  PAUSED="$(intake_paused)"; HELD="$(dispatch_core_off)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
