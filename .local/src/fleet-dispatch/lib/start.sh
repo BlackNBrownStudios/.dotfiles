@@ -696,7 +696,7 @@ measure_item() {
 # reads as a missed one (no-pr), so an item whose work a merged PR already did is told to close landed_by_other
 # (ar-8838); a plan phase ticks its box with that PR instead (plan_item_rows).
 item_brief() {
-  local it="$1" harness="${2:-claude}" slug mode tags pr_only='' row key kind entry='' exit_='' nopr='' legal='' owner=''
+  local it="$1" harness="${2:-claude}" slug mode tags pr_only='' row key kind entry='' exit_='' nopr='' prr='' owner=''
   slug=$(jq -r .slug <<<"$it"); mode=$(jq -r .mode <<<"$it"); tags=" $(jq -r '.tags // ""' <<<"$it") "
   if is_canary "$it" || [[ "$tags" == *" trainee-review "* || "$tags" == *" validate "* ]]; then
     jq -r .task <<<"$it"
@@ -723,7 +723,7 @@ item_brief() {
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
   fi
-  [[ "$tags" != *" legal-pr "* ]] || { legal=1 pr_only=' --pr-only' owner=' pr_owner=human'; }
+  if [[ "$tags" =~ \ (legal|auth)-pr\  ]]; then prr=${BASH_REMATCH[1]} pr_only=' --pr-only' owner=' pr_owner=human'; fi
   load_kinds; kind=$(item_kind "$it")
   [ -z "$kind" ] || { entry=${KIND_ENTRY[$kind]:-}; exit_=${KIND_EXIT[$kind]:-}; }
   entry=${entry:-/one-shot}
@@ -763,7 +763,7 @@ item_brief() {
     proof_brief "$slug" "$kind" "$row" "$(jq -r .project <<<"$it")" "$harness"
     return
   fi
-  [ -z "$legal" ] || legal_pr_brief
+  [ -z "$prr" ] || "${prr}_pr_brief"   # legal_pr_brief, auth_pr_brief
   if [ -n "$row" ] && [ -n "$pr_only" ]; then
     echo "This is agent-queue item $slug, promoted from a board row that is already started. Open the PR and do not merge: the human's merge closes the row."
   elif [ -n "$pr_only" ]; then
@@ -789,6 +789,13 @@ item_brief() {
 # approves the text before it merges (ask VrW5JU, ar-7194).
 legal_pr_brief() {
   echo "This drafts privacy and terms pages: write them with the compliance-counsel agent, which checks each claim against what the site really collects and uses, and name in the PR body every fact only the human can confirm (legal entity, contact address, jurisdiction, vendors). Open the PR and do not merge: the human approves the text, and their merge closes the item."
+}
+
+# auth_pr_brief -- the extra brief of an `auth-pr` item (fill.sh promote tags it from the judge's auth-pr rule): login or
+# access-control work the human-merge list holds, so it stops at its PR whatever its tier, behind a security review,
+# and the PR is parked for the human, who merges it (hc-2205).
+auth_pr_brief() {
+  echo "This changes login or access-control code, which the human merges: have the security-engineer agent review the diff, then run /code-review high, fix or answer each finding of both in the PR, and put the line \"Review: security-engineer and /code-review high, <what they found and what you did>\" in the PR body. Never read, write or move key material, secrets or credentials, and change no live data. Open the PR and do not merge: the human's merge closes the item."
 }
 
 # plan_stage <slug> <tags> -- what a headless plan item does first: write the plan, post it as an

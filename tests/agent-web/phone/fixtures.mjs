@@ -553,8 +553,8 @@ const costs = {
   history: {
     why: null, head: "Nov $1,579/day vs Oct $1,102/day (+43%); 11-12 $1,312 vs 7d median $1,120 (+17%)", older: 0, missing: 1, stale: false,
     note: shown("note", "est. is the share priced from tokens"),
-    rows: [{ kind: "month", period: "2026-11", total: "$14,210", days: 12, per_day: shown("chip", "$1,579"), per_session: shown("chip", "$2.50"), vs_prev: shown("chip", "+43%"), est: shown("chip", "21%") }, { kind: "day", period: "11-12", total: "$1,312", days: 1, per_day: shown("chip", "$1,312"), per_session: shown("chip", "$2.50"), vs_prev: shown("chip", "+69%"), est: shown("chip", "21%") }],
-    table: table(2, ["period", "total", "days", "per_day", "per_session", "vs_prev", "est"], ["all", "month", "day"]),
+    rows: [{ kind: "month", period: "2026-11", total: "$14,210", days: 12, per_day: shown("chip", "$1,579"), per_session: shown("chip", "$2.50"), vs_prev: shown("chip", "+43%"), est: shown("chip", "21%"), landed: shown("chip", "-"), per_pr: shown("chip", "-"), fleet: shown("chip", "-") }, { kind: "day", period: "11-12", total: "$1,312", days: 1, per_day: shown("chip", "$1,312"), per_session: shown("chip", "$2.50"), vs_prev: shown("chip", "+69%"), est: shown("chip", "21%"), landed: shown("chip", "8"), per_pr: shown("chip", "$164"), fleet: shown("chip", "35%") }],
+    table: table(2, ["period", "total", "days", "per_day", "per_session", "vs_prev", "est", "landed", "per_pr", "fleet"], ["all", "month", "day"]),
     chart: rows(7, (i) => {
       const key = `2026-11-${String(6 + i).padStart(2, "0")}`, usd = i === 2 ? null : 900 + i * 70;
       return { key, label: key.slice(5), usd, measured: usd && usd * 0.8, estimated: usd && usd * 0.2, tip: shown("note", usd == null ? `${key}: no figure` : `${key}: $${usd}`) };
