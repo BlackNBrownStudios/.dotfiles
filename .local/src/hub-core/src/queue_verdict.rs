@@ -133,16 +133,17 @@ fn promote_says(trip: &str, rows: i64) -> String {
 /// a renamed command is one edit here.
 fn act(key: &str) -> &'static str {
     match key {
-        "slots" | "other" | "could" | "low" => "Run fleet-dispatch headroom",
+        "slots" | "other" | "low" => "Run fleet-dispatch headroom",
         "rows" | "rowstate" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
+        "cut" => "Read the newest lines of ~/.agent/dispatch/pass-steps.jsonl",
         "fill" => "Run store-sync, which says why the store cannot reach origin",
         "unnamed" | "twin" => "Run fleet-dispatch starved",
         "load" => "See the fleet-pace skill",
         "assess" => "Run fleet-assess",
         "account" => "Run claude-acct status",
         "blocked" | "starved" => "Run agentctl start fleet-dispatch, then read its verdicts",
-        "flapping" | "failed" | "failing" => "Run agentctl logs fleet-dispatch",
+        "flapping" | "failed" | "failing" | "could" => "Run agentctl logs fleet-dispatch",
         "late" => "Run systemctl --user status agentctl-fleet-dispatch.timer",
         "shepherd" => "Use the shepherd skill, triage",
         "stalled" => "Run fleet-sessions close",
@@ -170,8 +171,8 @@ pub const BACKLOG: &str = "#flow/candidates";
 /// promote did not move, the runner that failed, the shepherd. Content, like `act`.
 fn to(key: &str) -> &'static str {
     match key {
-        "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved"
-        | "unnamed" | "twin" => UP_NEXT,
+        "slots" | "other" | "could" | "cut" | "load" | "assess" | "account" | "blocked"
+        | "starved" | "unnamed" | "twin" => UP_NEXT,
         "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
         "flapping" | "failed" | "failing" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" | "stalled" => "#sessions/shepherd",
@@ -456,11 +457,20 @@ impl Verdict {
                     "flapping",
                 );
             }
+            // Passes systemd stopped before their queue step started nothing, so the room left
+            // over is theirs to explain, not a limit's (2026-12-17: four on ctl-hel1, cut in reap).
+            let cut = d("passes_cut").unwrap_or(0);
             let could = d("could_start").unwrap_or(0);
-            if could > 0 {
+            if cut > 0 {
+                flag(
+                    Level::Red,
+                    format!("The last {cut} pass(es) were stopped at their time cap before starting anything"),
+                    "cut",
+                );
+            } else if could > 0 {
                 flag(
                     Level::Warn,
-                    format!("{could} more could start: a limit holds them, not the machine"),
+                    format!("{could} more fit the room, but the last pass left them unstarted"),
                     "could",
                 );
             }
@@ -1095,10 +1105,35 @@ pub(crate) mod tests {
             [
                 "The fleet-dispatch runner failed | Run agentctl logs fleet-dispatch",
                 "2 item(s) flapping: a writer undoes reap's moves | Run agentctl logs fleet-dispatch",
-                "3 more could start: a limit holds them, not the machine | Run fleet-dispatch headroom",
+                "3 more fit the room, but the last pass left them unstarted | Run agentctl logs fleet-dispatch",
                 "1 shepherd due line(s) unhandled | Use the shepherd skill, triage",
             ]
         );
+    }
+
+    #[test]
+    fn passes_cut_before_their_start_step_are_red_and_replace_the_room_line() {
+        let v = judge(&[
+            "summary_dispatch.passes_cut=4",
+            "summary_dispatch.could_start=11",
+        ]);
+        assert_eq!(
+            texts(&v, &Ready::default()),
+            [
+                "The last 4 pass(es) were stopped at their time cap before starting anything | Read the newest lines of ~/.agent/dispatch/pass-steps.jsonl",
+            ]
+        );
+        assert_eq!(v.exceptions[0].level, Level::Red);
+        // NEGATIVE CONTROL: with no pass cut, the same room is the room line, as a warning.
+        let room = judge(&[
+            "summary_dispatch.passes_cut=0",
+            "summary_dispatch.could_start=11",
+        ]);
+        assert_eq!(
+            texts(&room, &Ready::default()),
+            ["11 more fit the room, but the last pass left them unstarted | Run agentctl logs fleet-dispatch"]
+        );
+        assert_eq!(room.exceptions[0].level, Level::Warn);
     }
 
     #[test]

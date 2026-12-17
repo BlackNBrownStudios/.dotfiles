@@ -204,6 +204,14 @@ pass_steps_record() {
     mv -f "$PASS_STEPS_LOG.$$" "$PASS_STEPS_LOG" || rm -f "$PASS_STEPS_LOG.$$"
 }
 
+# pass_steps_cut -> how many of the newest PASS_STEPS_LOG passes in a row were stopped before their queue step, so
+# started nothing (0 with none or no log): stats publishes it as passes_cut for the hub's dispatch line.
+pass_steps_cut() {
+  [ -s "$PASS_STEPS_LOG" ] || { echo 0; return 0; }
+  jq -n '[inputs] | reverse | map(.stopped == true and ((.steps // "") | test("(^|, )queue ") | not))
+    | first(range(length) as $i | select(.[$i] | not) | $i) // length' "$PASS_STEPS_LOG" 2>/dev/null || echo 0
+}
+
 # pass_steps_end <ran> -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
 # pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
 pass_steps_end() {
