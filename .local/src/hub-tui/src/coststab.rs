@@ -129,6 +129,7 @@ pub fn header(col: &str) -> &'static str {
         "tool" => "TOOL",
         "skill" => "SKILL",
         "kind" => "KIND",
+        "work" => "WORK",
         "project" => "PROJECT",
         "harness" => "HARNESS",
         "model" => "MODEL",
@@ -1213,8 +1214,9 @@ fn table(b: &Board, p: Palette, w: usize) -> Vec<Line<'static>> {
     ];
     // The key column and its cost never drop; the evaluation goes before the share.
     let order = [
-        "session", "tool", "skill", "kind", "project", "harness", "model", "runner", "cost",
-        "landed", "per_pr", "sessions", "calls", "share", "tokens", "redo", "reverts", "src",
+        "session", "tool", "skill", "kind", "work", "project", "harness", "model", "runner",
+        "cost", "landed", "per_pr", "sessions", "calls", "share", "tokens", "redo", "reverts",
+        "src",
     ];
     let mut keep: Vec<usize> = vec![0];
     keep.extend(order.iter().filter_map(|k| at(k)).filter(|i| *i != 0));

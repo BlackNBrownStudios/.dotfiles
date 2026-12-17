@@ -1,11 +1,12 @@
-//! The Costs tab, both surfaces: what the fleet spent over 24h, 7d or 30d, cut eight ways
-//! (session, model, harness, tool, skill, project, runner, kind), with fleet-bench's model evaluation on
+//! The Costs tab, both surfaces: what the fleet spent over 24h, 7d or 30d, cut nine ways
+//! (session, model, harness, tool, skill, project, runner, kind, work), with fleet-bench's model evaluation on
 //! the model and harness cuts. One reader over the stores that already hold every figure, so
 //! nothing is written twice and the terminal and the browser cannot disagree (dashboards rule 8):
 //!
 //! | figure | store | read through |
 //! |---|---|---|
 //! | per session: cost, models, tokens, harness, project, runner, kind | `fleet-cost.json`'s `by_session` rows (24h), each nightly snapshot's (7d, 30d) | `spend_history::live` and `spend_history::read` |
+//! | per session: work class, and its item's landing (the `work` cut) | the queue items those rows name, by `.config/spend-work/classes` | `queue::list_since`, `spend_work` |
 //! | per runner call | `calls.jsonl` | `fleet::parse_call`, the runners' parser |
 //! | per tool and per skill, allocated | `~/.agent/token-usage/<day>.json` (`TOKENS_DIR`) | the snapshot files |
 //! | landed rate, redo, reverts, $ per PR | `fleet-bench models --json` | a shell-out, so the scoring stays there |
@@ -30,14 +31,15 @@ use crate::queue;
 use crate::reading;
 use crate::sections::{self, Sections};
 use crate::session_actions::Runner;
+use crate::spend_work::{Classes, Facts};
 use crate::table::{self, Keys, Row, Summary, Val, View};
 
 /// A day in seconds: the unit the fleet, cost and outbound pages count windows and ages in.
 pub const DAY: i64 = 24 * 3600;
 
 /// The `by:` switch, in the bar's order.
-pub const CUTS: [&str; 8] = [
-    "session", "model", "harness", "tool", "skill", "project", "runner", "kind",
+pub const CUTS: [&str; 9] = [
+    "session", "model", "harness", "tool", "skill", "project", "runner", "kind", "work",
 ];
 /// The window switch and its length. The read takes the longest, so a switch needs no re-read.
 pub const WINDOWS: [(&str, i64); 3] = [("24h", DAY), ("7d", 7 * DAY), ("30d", 30 * DAY)];
@@ -259,6 +261,13 @@ pub struct Costs {
     /// Where the tokens go and what Langfuse sees, summed from `snapshots`; None with no snapshot.
     pub tokens: Option<crate::tokens::Tokens>,
     pub grafana: Option<String>,
+    /// The queue items the window's session rows name, by slug: the `work` cut's classes and its
+    /// landed rate. Empty when no row names one or the queue could not be read (named in `errors`).
+    #[serde(default)]
+    pub items: BTreeMap<String, Facts>,
+    /// The `work` cut's map, `.config/spend-work/classes` as the read found it.
+    #[serde(default)]
+    pub classes: Classes,
 }
 
 /// Where the reader looks; tests and a checkout point these elsewhere.
@@ -322,6 +331,7 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
         Err(e) => c.errors.note(format!("fleet-bench sections: {e}")),
     }
     read_files(&mut c, paths, now);
+    read_work(&mut c, runner);
     // The one `settings --json` run feeds the Burn headline's allowance and the Limits sections.
     // A failed read is the view's own `error`, which the two sections show: it is not a read error
     // of the page, so it neither joins `errors` nor keeps the kept read from being kept.
@@ -329,6 +339,37 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
     c.pace = crate::settings::view(conf, &c.burn);
     c.consumers = crate::gateway::read(runner, &paths.gateway);
     c
+}
+
+/// The `work` cut's inputs: the class map, and the queue items the window's session rows name,
+/// from one `agent-queue list` back a day past the longest window, since an item finishes after
+/// its sessions. No row naming an item runs no list.
+fn read_work(c: &mut Costs, runner: &dyn Runner) {
+    let (classes, err) = Classes::load();
+    c.classes = classes;
+    if let Some(e) = err {
+        c.errors.note(format!("work classes: {e}"));
+    }
+    let named: BTreeSet<String> = window_days(c, longest())
+        .into_iter()
+        .chain(c.live.iter())
+        .flat_map(|d| d.sessions.iter())
+        .filter_map(|s| s.queue_item.clone())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if named.is_empty() {
+        return;
+    }
+    match queue::list_since(runner, "all", &queue::days_ago(longest() / DAY + 1)) {
+        Ok(items) => {
+            c.items = items
+                .iter()
+                .filter(|i| named.contains(&i.slug))
+                .map(|i| (i.slug.clone(), Facts::of(i)))
+                .collect()
+        }
+        Err(e) => c.errors.note(format!("agent-queue list: {e}")),
+    }
 }
 
 /// The Costs card's sources alone: the fleet cost, the month's bills and the Burn headline. The
@@ -536,6 +577,10 @@ pub struct Slice {
     pub alias: String,
     pub runner: String,
     pub kind: String,
+    /// Its `spend_work` class.
+    pub work: String,
+    /// The queue item it worked, empty for none.
+    pub item: String,
     pub account: String,
     pub cost: f64,
     pub tokens: f64,
@@ -543,11 +588,11 @@ pub struct Slice {
 
 impl Row for Slice {
     const COLUMNS: &'static [&'static str] = &[
-        "session", "title", "project", "harness", "model", "runner", "kind", "account", "cost",
-        "tokens",
+        "session", "title", "project", "harness", "model", "runner", "kind", "work", "item",
+        "account", "cost", "tokens",
     ];
     const STATES: &'static [&'static str] = &["all"];
-    const FACETS: &'static [&'static str] = &["harness", "model", "project", "kind"];
+    const FACETS: &'static [&'static str] = &["harness", "model", "project", "kind", "work"];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -558,6 +603,8 @@ impl Row for Slice {
             "model" => Val::word(&self.model),
             "runner" => Val::word(&self.runner),
             "kind" => Val::word(&self.kind),
+            "work" => Val::word(&self.work),
+            "item" => Val::word(&self.item),
             "account" => Val::word(&self.account),
             "cost" => Val::Num(self.cost),
             "tokens" => Val::Num(self.tokens),
@@ -603,12 +650,15 @@ fn shares(s: &crate::spend_history::Sess) -> Vec<(String, f64)> {
     pos.into_iter().map(|(m, v)| (m.clone(), v / sum)).collect()
 }
 
-/// The window's session rows as slices, one per session per model per day.
-pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
+/// The window's session rows as slices, one per session per model per day, each classed by `c`'s
+/// map over the item it names.
+pub fn slices(c: &Costs, days: &[&crate::spend_history::Day]) -> Vec<Slice> {
     let mut out = Vec::new();
     for s in days.iter().flat_map(|d| d.sessions.iter()) {
         let some = |v: &Option<String>| v.clone().unwrap_or_default();
         let origin = s.origin.as_deref().unwrap_or("");
+        let item = some(&s.queue_item);
+        let work = c.classes.class(origin, c.items.get(&item)).to_string();
         for (model, frac) in shares(s) {
             out.push(Slice {
                 session: s.sid.clone(),
@@ -636,6 +686,8 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
                     "interactive" => "human".into(),
                     _ => "automated".into(),
                 },
+                work: work.clone(),
+                item: item.clone(),
                 account: some(&s.account),
                 cost: s.usd * frac,
                 tokens: s.tokens.unwrap_or(0.0) * frac,
@@ -646,7 +698,7 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
 }
 
 /// One row of the table, whichever cut. Each cut fills its own columns (`columns`) and leaves
-/// the rest empty, so one row type serves all eight and the sort means the same on each.
+/// the rest empty, so one row type serves all nine and the sort means the same on each.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Line {
     pub session: Option<String>,
@@ -654,6 +706,7 @@ pub struct Line {
     pub tool: Option<String>,
     pub skill: Option<String>,
     pub kind: Option<String>,
+    pub work: Option<String>,
     pub project: Option<String>,
     pub harness: Option<String>,
     pub model: Option<String>,
@@ -664,7 +717,8 @@ pub struct Line {
     pub cost: f64,
     /// Of what the filtered table sums to, 0..1.
     pub share: f64,
-    /// fleet-bench's landed over landed_n, 0..1.
+    /// fleet-bench's landed over landed_n, 0..1; on the work cut, the group's landed items over
+    /// its done ones.
     pub landed: Option<f64>,
     pub redo: Option<u64>,
     pub reverts: Option<u64>,
@@ -675,9 +729,9 @@ pub struct Line {
 
 impl Row for Line {
     const COLUMNS: &'static [&'static str] = &[
-        "session", "tool", "skill", "kind", "project", "harness", "model", "runner", "title",
-        "sessions", "calls", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr",
-        "src",
+        "session", "tool", "skill", "kind", "work", "project", "harness", "model", "runner",
+        "title", "sessions", "calls", "tokens", "cost", "share", "landed", "redo", "reverts",
+        "per_pr", "src",
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["model", "runner"];
@@ -695,6 +749,7 @@ impl Row for Line {
             "tool" => text(&self.tool),
             "skill" => text(&self.skill),
             "kind" => text(&self.kind),
+            "work" => text(&self.work),
             "project" => text(&self.project),
             "harness" => text(&self.harness),
             "model" => text(&self.model),
@@ -735,6 +790,9 @@ pub fn columns(cut: &str) -> &'static [&'static str] {
         "project" => &["project", "sessions", "tokens", "cost", "share"],
         "runner" => &["runner", "model", "calls", "tokens", "cost", "share"],
         "kind" => &["kind", "sessions", "tokens", "cost", "share"],
+        "work" => &[
+            "work", "sessions", "tokens", "cost", "share", "landed", "per_pr",
+        ],
         _ => &[
             "model", "harness", "sessions", "tokens", "cost", "share", "landed", "redo", "reverts",
             "per_pr", "src",
@@ -752,6 +810,7 @@ pub fn source(cut: &str) -> &'static str {
             "token-usage snapshots; a skill's span runs from its call to the next typed prompt, dollars allocated by each session's weighted tokens, not metered"
         }
         "runner" => "agentctl-run calls.jsonl",
+        "work" => "fleet-cost session rows, each classed by its queue item (`.config/spend-work/classes`); landed is the class's landed items over its done ones",
         _ => "fleet-cost session rows: the live file for 24h, the nightly snapshot days for 7d and 30d",
     }
 }
@@ -825,8 +884,25 @@ fn evaluate(l: &mut Line, evals: &[&Eval]) {
     };
 }
 
-/// The outcomes cuts' lines from the kept slices.
-fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
+/// A work class's landed rate and $ per PR from the items its slices worked: landed items over
+/// done ones, and the group's whole cost over its landed items, so a class's failed and unlanded
+/// runs count in what each PR cost. An item the read did not find counts in neither.
+fn work_outcome(l: &mut Line, members: &[&Slice], items: &BTreeMap<String, Facts>) {
+    let worked: BTreeSet<&str> = members.iter().map(|s| s.item.as_str()).collect();
+    let facts: Vec<&Facts> = worked.iter().filter_map(|i| items.get(*i)).collect();
+    let done = facts.iter().filter(|f| f.done).count();
+    let landed = facts.iter().filter(|f| f.landed).count();
+    l.landed = (done > 0).then(|| landed as f64 / done as f64);
+    l.per_pr = (landed > 0).then(|| l.cost / landed as f64);
+}
+
+/// The outcomes cuts' lines from the kept slices; `items` are the work cut's.
+fn outcome_lines(
+    cut: &str,
+    kept: &[&Slice],
+    evals: &[Eval],
+    items: &BTreeMap<String, Facts>,
+) -> Vec<Line> {
     let of = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
     match cut {
         "session" => group(kept, |s| {
@@ -864,6 +940,19 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
             .collect(),
         "project" => by_field(kept, |s| &s.project, |l, v| l.project = v),
         "kind" => by_field(kept, |s| &s.kind, |l, v| l.kind = v),
+        "work" => group(kept, |s| {
+            let l = Line {
+                work: of(&s.work),
+                ..Line::default()
+            };
+            (l, s.work.clone())
+        })
+        .into_iter()
+        .map(|(mut l, ms)| {
+            work_outcome(&mut l, &ms, items);
+            l
+        })
+        .collect(),
         _ => group(kept, |s| {
             let l = Line {
                 model: of(&s.model),
@@ -1198,14 +1287,14 @@ pub fn board(
             (kept.into_iter().cloned().collect::<Vec<_>>(), s, n)
         }
         _ => {
-            let all = slices(&window_days(c, secs));
+            let all = slices(c, &window_days(c, secs));
             let v = View::new::<Slice>(q, "", "", "");
             let (kept, s) = v.summary(&all);
-            let lines = outcome_lines(by, &kept, &c.evals);
+            let lines = outcome_lines(by, &kept, &c.evals, &c.items);
             let n = if v.q.is_empty() {
                 lines.len()
             } else {
-                outcome_lines(by, &all.iter().collect::<Vec<_>>(), &[]).len()
+                outcome_lines(by, &all.iter().collect::<Vec<_>>(), &[], &c.items).len()
             };
             (lines, s, n)
         }

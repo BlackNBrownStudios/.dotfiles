@@ -747,7 +747,7 @@ fn a_row_with_no_models_books_its_whole_cost_unrecorded() {
     let mut row = sess("x", "p", "claude", "queue", &[]);
     row.usd = 3.0;
     let d = day("2027-01-14", vec![row.clone()]);
-    let v = slices(&[&d]);
+    let v = slices(&Costs::default(), &[&d]);
     assert_eq!(
         (v.len(), v[0].model.as_str(), v[0].cost),
         (1, "unrecorded", 3.0)
@@ -756,7 +756,7 @@ fn a_row_with_no_models_books_its_whole_cost_unrecorded() {
     row.models.insert("claude-opus-5-5".into(), 0.0);
     let d = day("2027-01-14", vec![row]);
     assert_eq!(
-        slices(&[&d])[0].model,
+        slices(&Costs::default(), &[&d])[0].model,
         "unrecorded",
         "a model with no dollars splits nothing"
     );
@@ -768,7 +768,7 @@ fn a_row_with_no_models_books_its_whole_cost_unrecorded() {
         &[("<synthetic>", 1.0), ("gpt-5.4+gpt-5.4-mini", 4.0)],
     );
     let d = day("2027-01-14", vec![odd]);
-    let v = slices(&[&d]);
+    let v = slices(&Costs::default(), &[&d]);
     assert_eq!(
         (v.len(), v[0].model.as_str(), v[0].alias.as_str(), v[0].cost),
         (1, "gpt-5.4+gpt-5.4-mini", "", 5.0),
@@ -1028,4 +1028,124 @@ fn the_models_read_takes_a_row_fleet_bench_could_not_price() {
     let mut l = Line::default();
     evaluate(&mut l, &[&e.models[0], &odd]);
     assert_eq!(l.per_pr, Some(5.0));
+}
+
+/// The work cut: one session per class, each class a line, and the lines sum to the day total.
+/// Its landed rate is a class's landed items over its done ones, and $ per PR its cost over them.
+#[test]
+fn the_work_cut_classes_each_session_by_its_item_and_sums_to_the_total() {
+    use crate::spend_work::Facts;
+    let item = |board: &str, tags: &[&str], rows: &[&str], plan: bool, landed: bool| Facts {
+        board: board.into(),
+        tags: tags.iter().map(|s| s.to_string()).collect(),
+        rows: rows.iter().map(|s| s.to_string()).collect(),
+        plan,
+        done: true,
+        landed,
+    };
+    let on = |id: &str, origin: &str, slug: Option<&str>, usd: f64| Sess {
+        queue_item: slug.map(String::from),
+        ..sess(id, "p", "claude", origin, &[("claude-opus-5-5", usd)])
+    };
+    let rows = vec![
+        on("a", "interactive", None, 1.0),
+        on("b", "queue", Some("prod"), 2.0),
+        on("b2", "queue", Some("prod2"), 2.0),
+        on("c", "queue", Some("alarm"), 3.0),
+        on("d", "queue", Some("fault"), 4.0),
+        on("e", "queue", Some("phase"), 5.0),
+        on("f", "queue", Some("infra"), 6.0),
+        on("g", "resume", Some("prod"), 7.0),
+        on("h", "runner", None, 8.0),
+        on("i", "hand", Some("gone"), 9.0),
+    ];
+    let mut c = Costs {
+        at: NOW,
+        spend_days: vec![day("2027-01-14", rows)],
+        ..Costs::default()
+    };
+    c.items = [
+        ("prod", item("shop", &[], &[], false, true)),
+        ("prod2", item("shop", &[], &[], false, false)),
+        (
+            "alarm",
+            item(
+                "agent-runtime",
+                &["watch"],
+                &["why/firing-alert"],
+                false,
+                true,
+            ),
+        ),
+        (
+            "fault",
+            item("agent-runtime", &[], &["why/runtime-fault"], false, true),
+        ),
+        ("phase", item("agent-runtime", &[], &[], true, true)),
+        ("infra", item("home-config", &[], &[], false, false)),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let b = board(
+        &c,
+        "work",
+        "7d",
+        "",
+        "",
+        "",
+        Keys::default(),
+        &Default::default(),
+    );
+    assert_eq!(b.columns, columns("work"));
+    let mut got = names(&b, "work");
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "(no class)",
+            "fleet alarm check",
+            "fleet fix",
+            "fleet plan phase",
+            "infra",
+            "product",
+            "resume or nudge",
+            "runner",
+            "you",
+        ]
+    );
+    assert!(
+        (b.shown_usd - 47.0).abs() < 1e-9,
+        "the work lines sum to the day total"
+    );
+    let product = b
+        .rows
+        .iter()
+        .find(|r| r.work.as_deref() == Some("product"))
+        .unwrap();
+    assert_eq!(
+        (product.sessions, product.landed, product.per_pr),
+        (Some(2), Some(0.5), Some(4.0)),
+        "two done items, one landed: the class's $4 over its one PR"
+    );
+    let infra = b
+        .rows
+        .iter()
+        .find(|r| r.work.as_deref() == Some("infra"))
+        .unwrap();
+    assert_eq!(
+        (infra.landed, infra.per_pr),
+        (Some(0.0), None),
+        "none landed: no $ per PR"
+    );
+    let resume = b
+        .rows
+        .iter()
+        .find(|r| r.work.as_deref() == Some("resume or nudge"))
+        .unwrap();
+    assert_eq!(
+        resume.per_pr,
+        Some(7.0),
+        "a resume of a landed item counts its PR"
+    );
 }
