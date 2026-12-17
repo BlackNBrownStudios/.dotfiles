@@ -26,8 +26,9 @@ fn with_tag(tags: &str) -> Option<String> {
     Some(t.join(" "))
 }
 
-/// The item's tags with the scope tag added, when dispatch can move it to a worker: running, waiting
-/// or in review, not tagged yet, and neither red nor stacked (`after`), which stay on this machine.
+/// The item's tags with the scope tag added, when dispatch can move it to a worker: running (one
+/// waiting on an ask or in review has work in flight here), not tagged yet, and neither red nor
+/// stacked (`after`), which stay on this machine.
 fn movable(item: &Value) -> Option<String> {
     let state = item.at("state").as_str().unwrap_or_default();
     let tags = item.at("tags").as_str().unwrap_or_default();
@@ -36,10 +37,7 @@ fn movable(item: &Value) -> Option<String> {
         Value::Str(a) => !a.is_empty(),
         _ => true,
     };
-    if !matches!(state, "running" | "waiting" | "review")
-        || stacked
-        || tags.split_whitespace().any(|t| t == "red")
-    {
+    if state != "running" || stacked || tags.split_whitespace().any(|t| t == "red") {
         return None;
     }
     with_tag(tags)
@@ -122,7 +120,7 @@ mod tests {
     }
 
     #[test]
-    fn a_red_stacked_or_idle_item_stays_put() {
+    fn only_a_running_item_neither_red_nor_stacked_moves() {
         let tags = |j: &str| movable(&crate::json::parse(j).unwrap());
         assert_eq!(
             tags(r#"{"state":"running","tags":"tier3","after":null}"#).as_deref(),
@@ -136,6 +134,9 @@ mod tests {
             tags(r#"{"state":"running","tags":"","after":"ar-1"}"#),
             None
         );
-        assert_eq!(tags(r#"{"state":"queued","tags":"","after":null}"#), None);
+        for state in ["queued", "waiting", "review"] {
+            let item = format!(r#"{{"state":"{state}","tags":"","after":null}}"#);
+            assert_eq!(tags(&item), None, "{state}");
+        }
     }
 }
