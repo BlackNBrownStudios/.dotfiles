@@ -974,8 +974,7 @@ pub(crate) fn done_on(line: &str) -> Option<chrono::NaiveDate> {
 
 /// `notes ptask <name> tag <query> [--add T]... [--remove T]...` - add or take hashtags off the
 /// first matching open task, before its marker. A version tag is refused: `move`, `promote`
-/// and `demote` own a row's release; so is an added `#at/` in neither gate form
-/// ([`crate::at_gate::refuse_unread`]). An added `#of/` naming a closed row goes under the open row
+/// and `demote` own a row's release. An added `#of/` naming a closed row goes under the open row
 /// above it, or is not added ([`relink`]).
 #[allow(clippy::too_many_arguments)]
 pub fn tag(
@@ -989,8 +988,6 @@ pub fn tag(
     writer: &Writer,
 ) -> Result<i32> {
     let add: Vec<String> = add.iter().map(|t| tag_token(t)).collect::<Result<_>>()?;
-    add.iter()
-        .try_for_each(|t| crate::at_gate::refuse_unread(t))?;
     let remove: Vec<String> = remove
         .iter()
         .map(|t| untag_token(t))

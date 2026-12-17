@@ -1141,9 +1141,32 @@ fn add_tag_and_edit_refuse_an_at_gate_no_reader_holds_on() {
     };
     named(edit(Some("fix(a): clean row #at/2026-12-31"), None).expect_err("edit refused"));
     named(edit(None, Some("#at/2026-12-31")).expect_err("append refused"));
+    // `file --as` and every other new row pass through new_rows.
+    let dir = v.root.join("projects/scratch");
+    let texts = ["fix(a): filed from the inbox #at/2026-12-31".to_string()];
+    named(new_rows(&v.p, "scratch", &dir, &texts, None, None, &[], &[]).expect_err("filed"));
     assert_eq!(v.read(), before, "a refused write wrote nothing");
-    // NEGATIVE CONTROL: both gate forms are written.
+    // NEGATIVE CONTROL: both gate forms are written, and a row filed with a bad tag before this
+    // check still takes an edit that adds none and a tag --remove that clears it.
     assert_eq!(tag_as("at/2026-12-31/0900").unwrap(), 0);
     assert_eq!(edit(None, Some("#at/0900")).unwrap(), 0);
     assert!(v.read().contains("#at/2026-12-31/0900"), "{}", v.read());
+    fs::write(
+        dir.join("README.md"),
+        "# scratch\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] fix(a): old row #at/2026-12-31 <!-- id:sc-1 -->\n",
+    )
+    .unwrap();
+    assert_eq!(edit(None, Some("more words")).unwrap(), 0);
+    let untag = tag(
+        &v.p,
+        &v.log,
+        "scratch",
+        &one,
+        &[],
+        &["at/2026-12-31".to_string()],
+        Lane::Human,
+        &w,
+    );
+    assert_eq!(untag.unwrap(), 0);
+    assert!(!v.read().contains("#at/2026-12-31"), "{}", v.read());
 }

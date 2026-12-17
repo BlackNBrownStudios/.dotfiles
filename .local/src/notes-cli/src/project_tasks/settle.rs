@@ -597,7 +597,6 @@ pub fn rebrief(
 /// `systems` (`--link`, the triager's backlog link pass) names the systems command, and the new
 /// text then gets the standing-epic default link `add` gives a row ([`link_standing`]); a leaf
 /// with no `#of/` that would stay unlinked is refused, exit 1, so a caller never counts it linked.
-/// Text carrying an `#at/` in neither gate form is refused ([`crate::at_gate::refuse_unread`]).
 #[allow(clippy::too_many_arguments)]
 pub fn retext(
     p: &Profile,
@@ -613,9 +612,6 @@ pub fn retext(
     writer: &Writer,
 ) -> Result<i32> {
     let (text, append) = (text.map(str::trim), append.map(str::trim));
-    text.into_iter()
-        .chain(append)
-        .try_for_each(crate::at_gate::refuse_unread)?;
     let rewrite;
     let mut with_was = Vec::new();
     let (text, details) = if was {

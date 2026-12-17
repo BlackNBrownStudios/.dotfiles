@@ -34,7 +34,8 @@ pub(crate) fn file(
     let lane = writer.epic_lane(typed, lane);
     refuse_carried_origin(typed)?;
     refuse_carried_cause(typed)?;
-    crate::at_gate::refuse_unread(typed)?;
+    // First, before a row is routed to the outbox, whose sweep would refuse it after the writer left.
+    crate::at_gate::refuse_unread("", typed)?;
     let (text, row_details) = row_line(typed, details)?;
     if decision::routes_to_ask(lane, writer, text) {
         bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");

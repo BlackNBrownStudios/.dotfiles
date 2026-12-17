@@ -53,11 +53,15 @@ pub(crate) fn refusal(at: &str) -> Option<String> {
     })
 }
 
-/// Refuse row text that carries an `#at/` tag in neither gate form ([`refusal`]), so nothing is
-/// written: `ptask add`, `tag --add` and `edit --text` call it, the way agent-queue refuses a board
-/// form on an item.
-pub(crate) fn refuse_unread(text: &str) -> anyhow::Result<()> {
-    match tags(text).find_map(refusal) {
+/// Refuse a row write whose `new` text adds an `#at/` tag in neither gate form ([`refusal`]), so
+/// nothing is written, the way agent-queue refuses a board form on an item. `old` is the row before
+/// the edit, empty for a new row: a tag it already carried is not refused, so a row filed before
+/// this check can still be edited, untagged or closed (as `reasons::refuse_bad` does). Every new row
+/// (`new_rows`), every row edit (`refuse_row_edit`), `ptask add` before it routes a row and
+/// `outbox add` call it.
+pub(crate) fn refuse_unread(old: &str, new: &str) -> anyhow::Result<()> {
+    let had: Vec<&str> = tags(old).collect();
+    match tags(new).filter(|t| !had.contains(t)).find_map(refusal) {
         Some(why) => anyhow::bail!("{why}; nothing was written"),
         None => Ok(()),
     }
@@ -121,10 +125,10 @@ mod tests {
             let got = held_until(&line, now).map(|t| t.format(STAMP).to_string());
             if want == "refused" {
                 assert_eq!(got, None, "{l}");
-                assert!(refuse_unread(&line).is_err(), "{l}");
+                assert!(refuse_unread("", &line).is_err(), "{l}");
             } else {
                 assert_eq!(got.as_deref(), (want != "-").then_some(want), "{l}");
-                assert!(refuse_unread(&line).is_ok(), "{l}");
+                assert!(refuse_unread("", &line).is_ok(), "{l}");
             }
             n += 1;
         }
@@ -145,13 +149,17 @@ mod tests {
         assert_eq!(held_until("- [ ] x #high", now), None);
         assert_eq!(dated("- [ ] x #at/1300"), None);
         // A date-only tag is refused naming its hour form, and the marker is not read here either.
-        let why = refuse_unread("- [ ] x #at/2026-12-31")
+        let why = refuse_unread("", "- [ ] x #at/2026-12-31")
             .unwrap_err()
             .to_string();
         assert!(why.contains("#at/2026-12-31/HHMM"), "{why}");
         assert!(why.contains("#at/YYYY-MM-DD/HHMM"), "{why}");
-        assert!(refuse_unread("- [ ] x #at/9am").is_err());
-        assert!(refuse_unread("- [ ] x #at/0900 <!-- #at/2026-12-31 -->").is_ok());
+        assert!(refuse_unread("", "- [ ] x #at/9am").is_err());
+        assert!(refuse_unread("", "- [ ] x #at/0900 <!-- #at/2026-12-31 -->").is_ok());
+        // A row that already carried one still takes an edit or a close, not a second bad tag.
+        let old = "- [ ] x #at/2026-12-31";
+        assert!(refuse_unread(old, "- [x] x #at/2026-12-31").is_ok());
+        assert!(refuse_unread(old, "- [ ] x #at/2026-12-31 #at/noon").is_err());
         assert_eq!(
             dated("- [ ] x #at/1300 #at/2026-12-01/0200")
                 .map(|t| t.format(STAMP).to_string())
