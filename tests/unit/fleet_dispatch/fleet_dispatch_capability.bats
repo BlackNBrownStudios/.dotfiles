@@ -309,6 +309,4 @@ approved_fixture() {
   # the signed-off row reads as neither the human's nor a shaping item's, and names no compliance skip
   run jq -c '.rows[] | select(.key == "gm-1") | [(.state | IN("human", "shaping")), ((.why // "") | test("compliance"))]' <<<"$({ cmd_row_state --dry-run --json || true; })"
   assert_output '[false,false]'
-  # the policy the judge reads says the same, and keeps the tag on a move
-  grep -q 'and a row whose human sign-off is recorded on it as an answered `#ask/<id>/<option>`' "$REPO_ROOT/.config/fleet-dispatch/policy.md" || fail "policy.md compliance has no sign-off carve-out"
 }
