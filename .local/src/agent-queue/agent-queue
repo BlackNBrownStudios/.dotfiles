@@ -718,7 +718,7 @@ case "${1:-}" in
   ask-holds) shift; cmd_ask_holds "$@" ;;
   human-work) shift; cmd_human_work "$@" ;;
   outbox-filed) shift; cmd_outbox_filed "$@" ;;
-  settle-after) shift; scratch_open agent-queue || die "settle-after: no scratch dir"; cmd_settle_after "$@" ;;   # after store_hook: its trap keeps that one (scratch.sh)
+  settle-after) shift; cmd_settle_after "$@" ;;   # opens its scratch after store_hook: its trap keeps that one (scratch.sh)
   phases-resolve) shift; cmd_phases_resolve "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; cmd_backfill_outcome "$@" ;;

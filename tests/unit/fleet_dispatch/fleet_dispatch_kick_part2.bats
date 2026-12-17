@@ -138,5 +138,5 @@ exec claude-acct-room "$@"'
   # a pick, that was five.
   assert_equal "$(wc -l < "$NOTES_FIXTURE/github.log")" 3
   # Each round removes its share when its picks end.
-  assert_equal "$(find "$SANDBOX/share" -mindepth 1 -maxdepth 1 -name 'fleet-dispatch-share.*' | wc -l)" 0
+  assert_equal "$(find "$SANDBOX/share" -mindepth 1 -maxdepth 1 -name 'fleet-dispatch.*' | wc -l)" 0
 }
