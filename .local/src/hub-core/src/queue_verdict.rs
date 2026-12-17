@@ -298,10 +298,9 @@ impl Verdict {
         v.with_pass(crate::pass_health::read(&crate::pass_health::path()), now)
     }
 
-    /// The verdict with the holder's last pass judged at `now`: a stopped pass is an exception
-    /// (amber for one, red for two or more in a row) and takes the Run now off every line, since a
-    /// pass started by hand stops the same way; a finished pass is an Ok line with its age, run
-    /// time, outcome and starts.
+    /// The verdict with the holder's last pass judged at `now` (pass_says): a stopped pass is an
+    /// exception and takes the Run now off every line, since a pass started by hand stops the same
+    /// way; a finished pass is the dispatch node's own line.
     pub fn with_pass(mut self, pass: Result<Option<Pass>, String>, now: i64) -> Verdict {
         let p = match pass {
             Ok(Some(p)) => p,
@@ -314,46 +313,14 @@ impl Verdict {
                 return self;
             }
         };
-        let (run, age) = (
-            dur_secs(p.secs as f64),
-            p.epoch
-                .map_or("-".into(), |e| dur_secs((now - e).max(0) as f64)),
-        );
+        let (level, what) = pass_says(&p, now);
         if !p.stopped {
-            let outcome = p.outcome.as_deref().unwrap_or("no outcome");
-            let gate = match p.gate.full() {
-                "" => String::new(),
-                g => format!(" ({g})"),
-            };
-            let text = format!(
-                "Last pass on {} {age} ago: ran {run}, {outcome}{gate}, {} started",
-                p.host, p.started
-            );
             self.pass = Some(Line {
                 node: "dispatch",
-                ..Line::plain(Level::Ok, text)
+                ..Line::plain(level, what)
             });
             return self;
         }
-        let slow = p.slowest.as_ref().map_or(String::new(), |s| {
-            format!(", slowest step {} {}", s.name, dur_secs(s.secs as f64))
-        });
-        let (level, what) = match p.stops_in_row {
-            n if n >= 2 => (
-                Level::Red,
-                format!(
-                    "{}'s last {n} dispatch passes were stopped before they ended: the last ran {run}{slow}",
-                    p.host
-                ),
-            ),
-            _ => (
-                Level::Warn,
-                format!(
-                    "{}'s last dispatch pass was stopped at {run}, {age} ago{slow}",
-                    p.host
-                ),
-            ),
-        };
         let cannot = format!(
             "{} cannot finish a pass, so a Run now would stop the same way",
             p.host
@@ -749,6 +716,47 @@ fn accounts(series: &[Series]) -> Vec<(String, String)> {
     by.into_iter()
         .map(|(a, r)| (a, r.into_iter().collect::<Vec<_>>().join("+")))
         .collect()
+}
+
+/// The holder's last pass in words at `now`, with its level: a finished pass is Ok with its age, run
+/// time, outcome, gate and starts; a stopped one is amber, or red for two or more stops in a row.
+fn pass_says(p: &Pass, now: i64) -> (Level, String) {
+    let (run, age) = (
+        dur_secs(p.secs as f64),
+        p.epoch
+            .map_or("-".into(), |e| dur_secs((now - e).max(0) as f64)),
+    );
+    if !p.stopped {
+        let outcome = p.outcome.as_deref().unwrap_or("no outcome");
+        let gate = match p.gate.full() {
+            "" => String::new(),
+            g => format!(" ({g})"),
+        };
+        let text = format!(
+            "Last pass on {} {age} ago: ran {run}, {outcome}{gate}, {} started",
+            p.host, p.started
+        );
+        return (Level::Ok, text);
+    }
+    let slow = p.slowest.as_ref().map_or(String::new(), |s| {
+        format!(", slowest step {} {}", s.name, dur_secs(s.secs as f64))
+    });
+    match p.stops_in_row {
+        n if n >= 2 => (
+            Level::Red,
+            format!(
+                "{}'s last {n} dispatch passes were stopped before they ended: the last ran {run}{slow}",
+                p.host
+            ),
+        ),
+        _ => (
+            Level::Warn,
+            format!(
+                "{}'s last dispatch pass was stopped at {run}, {age} ago{slow}",
+                p.host
+            ),
+        ),
+    }
 }
 
 #[cfg(test)]

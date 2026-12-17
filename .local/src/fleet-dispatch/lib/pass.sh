@@ -199,11 +199,11 @@ pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s
 # syncs with the store, so any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker
 # could read which step) and how the holder's last pass ended (the dispatch node, hub-core pass_health, ar-10155).
 pass_steps_record() {
-  local line last=''
+  local line last='' n=${STARTED:-0}   # mechanism: no start counted yet is none
   [ "$1" = 1 ] || [ -z "${SETTLED:-}" ] || last=$({ tail -n 1 "$(proof_state_dir)/fleet-dispatch/passes.jsonl"; } 2>/dev/null)
   # bounded: a 0 or 1 flag, three counts and one passes.jsonl line
   line=$(jq -cn --arg ts "$(date -Is)" --arg h "${FLEET_HOST:-}" --argjson s "$SECONDS" --argjson k "$1" --arg st "$PASS_TIMES" \
-    --argjson o "$(( SECONDS - PASS_MARK ))" --arg last "$last" --argjson n "${STARTED:-0}" \
+    --argjson o "$(( SECONDS - PASS_MARK ))" --arg last "$last" --argjson n "$n" \
     '((try ($last | fromjson) catch null) | if type == "object" then . else {} end) as $p
      | {ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o,
         outcome: $p.outcome, gate: (if ($p.gate // "") == "" then null else $p.gate end), started: $n}') || return 0
