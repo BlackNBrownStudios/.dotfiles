@@ -45,7 +45,10 @@ load 'run'
 }
 
 
-@test "run: a project floor that promotes nothing says, with counts, why its project's open rows could not fill it" {
+# floor_short -- the floor-short chain events this test wrote, one per line.
+floor_short() { grep -- '--action floor-short' "$NOTES_FIXTURE/calls.log" 2>/dev/null || true; }
+
+@test "run: a project floor that promotes nothing says, with counts, why its project's open rows could not fill it, as one floor-short chain event" {
   export DISPATCH_LOW_WATER=2
   project game beta "$SANDBOX/repos/game"
   row game human 'big a' "- [ ] feat(game): big a #high #size/l $T"
@@ -54,10 +57,19 @@ load 'run'
   verdict game human 'big b' dispatch L 1 crash
   class_floors 0 0 2
   "$REPO_ROOT/.local/bin/fleet-dispatch" suggest --write
+  # NEGATIVE CONTROL: a dry run says the shortfall and writes no event.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_output --partial 'game still 2 under its min_live'
+  [ -z "$(floor_short)" ] || fail "a dry run wrote a floor-short event: $(floor_short)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --regexp 'game still 2 under its min_live, this fill promoted 0 for its class: 2 open rows \(last pass\): .*2 size/l'
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*.md 2>/dev/null)" ] || fail "an L row was promoted"
+  # The line reaches the chain record (log.md is gone): one dispatch event from the project, its text the line said.
+  run floor_short
+  assert_line --index 0 --regexp '^notes ingest record --stage dispatch --action floor-short --from game --by fleet-dispatch -- game still 2 under its min_live, this fill promoted 0 for its class: 2 open rows'
+  [ "${#lines[@]}" -eq 1 ] || fail "expected one floor-short event, got: $output"
 }
 
 
@@ -70,6 +82,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   refute_output --partial 'under its min_live, this fill promoted'
+  [ -z "$(floor_short)" ] || fail "a filled floor wrote a floor-short event: $(floor_short)"
 }
 
 

@@ -232,7 +232,10 @@ project_gaps() {
 # and why that project's open rows could not fill it (ar-6532: trader sat at 0 of min_live 2 for days, and no pass
 # said why). The reasons are counted from the last pass's candidates snapshot ($CANDIDATES, `suggest`'s `blocked`;
 # a read of it costs nothing, a live suggest costs seconds a pass), each open row once under its first reason.
-# FLOOR_SHORT carries the lines to the pass's settle line. Reporting only: no gate, hold or judge rule reads it.
+# FLOOR_SHORT carries the lines to the pass's settle line, and a project's first line in a pass is one dispatch
+# `floor-short` chain event from it (FLOOR_SHORT_SENT: the backfill and top-up fills call this again; a dry run
+# writes none), so the record shows the shortfall now log.md is gone (#4915 review).
+# Reporting only: no gate, hold or judge rule reads it.
 floor_shortfall() {
   local pgaps; pgaps=$(project_gaps); [ -n "$pgaps" ] || return 0
   local gap ps p have short why line log_tail
@@ -254,6 +257,7 @@ floor_shortfall() {
       line="$p still $short under its min_live, this fill promoted $have for its class: $why"
       FLOOR_SHORT+="${FLOOR_SHORT:+; }$line"
       say "$line"
+      [ "$DRY" = 1 ] || [[ " ${FLOOR_SHORT_SENT:-} " == *" $p "* ]] || { FLOOR_SHORT_SENT+=" $p"; dispatch_event floor-short "$p" "$line"; }
     done
   done <<<"$pgaps"
 }
