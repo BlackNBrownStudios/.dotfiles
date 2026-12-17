@@ -344,7 +344,8 @@ watch_needs() {
 
 # memory_needs -> one line when this machine's total memory is under the floor. Total, not MemAvailable:
 # the holder carries the sessions, so its available memory falls with the load the lease is meant to
-# carry, and a gate on it would hand the lease away from the busy holder and back again.
+# carry, and a gate on it would hand the lease away from the busy holder and back again. A home with no
+# roster row readable keeps the session floor, so an unknown home fails safe.
 memory_needs() {
   local kb floor=$FLEET_READY_MEM_FLOOR_MB var=FLEET_READY_MEM_FLOOR_MB need="agent-web, the singleton lanes and the sessions" me
   me=$(fleet_host "$FLEET_HOST")

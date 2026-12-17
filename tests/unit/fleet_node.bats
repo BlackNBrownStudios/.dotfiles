@@ -87,7 +87,7 @@ owners_all() {
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
-  export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1
+  export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1
   echo 'https://hc.example.invalid/ping/abc' >"$SENTINEL_DEADMAN_URL_FILE"
   mkdir -p "$HOME/.agent/watches"
   export AGENT_STORE_DIR="$HOME/.agent"
@@ -835,6 +835,15 @@ tools_all() {
   FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_NOPLACE_MEM_FLOOR_MB=999999999 run "$FLEET_NODE" ready
   assert_failure 1
   assert_output --partial 'under the 999999999 MiB agent-web and the singleton lanes (fleet_place: false, no sessions) need (FLEET_READY_NOPLACE_MEM_FLOOR_MB)'
+  FLEET_READY_NOPLACE_MEM_FLOOR_MB=5G run "$FLEET_NODE" ready
+  assert_output --partial "FLEET_READY_NOPLACE_MEM_FLOOR_MB is '5G', not a number of MiB"
+  # A placing row, and no row at all, stay on the session floor.
+  sed -i '/fleet_place: false/d' "$FLEET_INVENTORY"
+  FLEET_READY_MEM_FLOOR_MB=999999999 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1 run "$FLEET_NODE" ready
+  assert_output --partial 'under the 999999999 MiB agent-web, the singleton lanes and the sessions need (FLEET_READY_MEM_FLOOR_MB)'
+  rm "$FLEET_INVENTORY"
+  FLEET_READY_MEM_FLOOR_MB=999999999 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1 run "$FLEET_NODE" ready
+  assert_output --partial '(FLEET_READY_MEM_FLOOR_MB)'
 }
 
 @test "a home with no Sentinel watches store is a need, not a pass" {
