@@ -177,7 +177,7 @@ setup() {
   # negative controls: a row with no priority gets the reason alone, the model's own reason keeps the
   # model's priority, and a line slug the list does not have changes nothing
   run row_checked 'fix(ui): a #size/s' game "$EPICS" 'fix(ui): a #why/red-main #high' "$BOARD"
-  assert_output 'fix(ui): a #size/s #why/red-main'
+  assert_output 'fix(ui): a #size/s #why/red-main #high'
   run row_checked 'fix(ui): a #why/fault #normal' game "$EPICS" 'fix(ui): a #why/red-main #high' "$BOARD"
   assert_output 'fix(ui): a #why/fault #normal'
   run row_checked 'fix(ui): a #normal' game "$EPICS" 'fix(ui): a #why/no-such-reason' "$BOARD"

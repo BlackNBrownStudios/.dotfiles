@@ -192,15 +192,14 @@ line_words() {
 # with_reason <row> <#why/slug>: <row> plus the reason, and a priority the row types replaced by the
 # reason's own: notes refuses a row whose reason is another priority's, and the model types a session
 # line #normal whatever reason the line gave, so a #why/red-main line was refused at every sweep and
-# its fault never reached the board (ar-10096, about 30 lines from 2026-12-10). A slug the list does
-# not have, or a row with no priority, gets the reason alone (notes adds its priority).
+# its fault never reached the board (ar-10096, about 30 lines from 2026-12-10). A row with no priority
+# gets the reason's too: notes refuses a reason on a row with none. A slug the list does not have gets
+# the reason alone.
 with_reason() {
   local r="$1" prio='' t
   local -a words out=()
   [ ! -r "$REASONS_TSV" ] || prio="$(reason_priority "${2#'#why/'}")"
-  if [ -z "$prio" ] || ! [[ " ${r,,} " =~ [[:space:]]#(urgent|high|normal|low)[[:space:]] ]]; then
-    printf '%s %s\n' "$r" "$2"; return 0
-  fi
+  [ -n "$prio" ] || { printf '%s %s\n' "$r" "$2"; return 0; }
   read -r -d '' -a words <<<"$r" || true
   for t in "${words[@]}"; do
     case "${t,,}" in '#urgent' | '#high' | '#normal' | '#low') ;; *) out+=("$t") ;; esac
