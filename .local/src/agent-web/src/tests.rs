@@ -427,6 +427,20 @@ fn settings_overrides_is_settings_and_its_temp_file_is_nothing() {
     assert_eq!(classify(&settings_overrides().with_extension("tmp")), None);
 }
 
+/// The chain record refreshes Daily's outbox and Runners (both re-read on `outbox`) and Costs' Burn.
+#[test]
+fn the_chain_record_is_outbox_and_costs() {
+    assert_eq!(
+        events(Path::new("/h/.local/state/notes/ingest.jsonl")),
+        [OUTBOX_EVENT, COSTS_EVENT]
+    );
+    assert_eq!(events(Path::new("/h/.notes/outbox.md")), [OUTBOX_EVENT]);
+    assert_eq!(
+        events(Path::new("/h/.local/state/notes/ingest.jsonl.tmp")),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn classifies_watched_paths() {
     let queue = hub_core::queue::store_dir();
@@ -581,16 +595,6 @@ fn classifies_watched_paths() {
             "{p}"
         );
     }
-    // The chain record also refreshes Costs' Burn; Runners re-reads on its `outbox`.
-    assert_eq!(
-        events(Path::new("/h/.local/state/notes/ingest.jsonl")),
-        [OUTBOX_EVENT, COSTS_EVENT]
-    );
-    assert_eq!(events(Path::new("/h/.notes/outbox.md")), [OUTBOX_EVENT]);
-    assert_eq!(
-        events(Path::new("/h/.local/state/notes/ingest.jsonl.tmp")),
-        Vec::<String>::new()
-    );
     assert_eq!(classify(Path::new("/h/.notes/.outbox.lock")), None);
     assert_eq!(classify(Path::new("/h/.claude/sessions/123.key")), None);
     assert_eq!(
