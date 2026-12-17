@@ -141,6 +141,19 @@ canary_known_load() {
 # canary_known <title> <slug> -> true when an item of that title or slug is held against queueing (canary_known_load)
 canary_known() { grep -qxF -e "$1" -e "$2" <<<"$CANARY_KNOWN"; }
 
+# canary_cell_known <id> <ctx> <rep> -> true when a cell (task x condition x rep) already has a
+# queued, running or graded run in any week canary_known_load reads (10d): its title names it whatever the week, so a cell
+# queued last week still holds this week and is not queued again. Graded runs are done items the
+# 10d known load still reads, and a session cancel that may still be retried is not held.
+canary_cell_known() {
+  local id=$1 ctx=$2 rep=$3 re
+  [ -n "${CANARY_KNOWN_ON:-}" ] || canary_known_load || return 1
+  re="^check\(canary\): $id [0-9]{4}w[0-9]{2} claude#$ctx"
+  # rep 1 is the plain cell (no ~r suffix); only a later replicate names one.
+  [ "${rep:-0}" -gt 1 ] && re="$re~$rep"
+  grep -qE "${re}$" <<<"$CANARY_KNOWN"
+}
+
 # canary_lane_tasks <tasks> <harness> <model> <effort> <context> [all] -> the lane's tasks, in the order it queues them. A harvested
 # task (`harvested`, canary harvest) runs once a lane: it is left out on a lane that already has a scored run of it
 # (graded, ran; the baseline lane is canary_base, any other its harness, model, effort and context exactly, except a context lane with no --model, which runs claude's default and matches any model), so the harvest
@@ -272,22 +285,41 @@ canary_queue_top_up() {
 
 # canary_ablate_queue [--dry-run] -> queues the context ablation of plan pasted-content-id-454e-post-lauren-memoized-sky P4: each task
 # of BENCH_CANARY_ABLATION under each condition (full, domain, minimal), `reps` runs a cell, as claude lanes at low priority (the
-# lane queue's own). A cell already queued is kept (canary_known), so a second pass queues only what is missing. The scorer is
+# lane queue's own). A cell with a queued, running or graded run in any week of the last 10d is kept (canary_cell_known), so a pass in a later week queues only what is missing. The scorer is
 # `fleet-bench canary ablate`; a cell that fails is said and the rest still queue (rc 1). The full arm runs the same brief as the two others
 # (it ends the session, no wind-down) and pools into the baseline lane: a full-context run is the baseline condition. The file holds the task set, the reps and the pre-registered gain, which it also reads.
 canary_ablate_queue() {
-  local dry='' reps rep ctx n=0 rc=0 only_ids="" only_pts=""   # only_*: read by canary_lane_queue (dynamic scope)
+  local dry='' reps rep ctx n=0 rc=0 only_ids="" only_pts="" missing="" id   # only_*: read by canary_lane_queue (dynamic scope)
   case "${1:-}" in '') ;; --dry-run) dry=1 ;; *) say "usage: fleet-triage canary ablate [--dry-run]"; return 2 ;; esac
   [ -r "$BENCH_CANARY_ABLATION" ] || { say "canary ablate: no task set at $BENCH_CANARY_ABLATION"; return 2; }
   only_ids=$(jq -r '.tasks | join(",")' "$BENCH_CANARY_ABLATION") reps=$(jq -r '.reps' "$BENCH_CANARY_ABLATION") || return 2
   [[ "$reps" =~ ^[1-9][0-9]*$ ]] && [[ "$only_ids" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*(,[A-Za-z0-9][A-Za-z0-9_-]*)*$ ]] ||
     { say "canary ablate: $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)"; return 2; }
+  # A cell holds across weeks (its title names it whatever the week), so load what is known once and
+  # queue only cells with no queued, running or graded run yet.
+  canary_known_load || { say "canary ablate: the queue is unreadable, so no cell is known"; return 1; }
   if [ -n "$dry" ]; then
-    say "canary ablate: would queue $(( $(tr ',' '\n' <<<"$only_ids" | wc -l) * 3 * reps )) runs: ${only_ids//,/ } x full domain minimal x $reps"; return 0
+    local cells='' sep='' w=0
+    for rep in $(seq 1 "$reps"); do
+      for ctx in full domain minimal; do
+        for id in $(tr ',' '\n' <<<"$only_ids"); do
+          canary_cell_known "$id" "$ctx" "$rep" && continue
+          w=$((w + 1))
+          cells+="$sep$id $ctx r$rep"; sep=', '
+        done
+      done
+    done
+    say "canary ablate: would queue $w runs: $cells"; return 0
   fi
   for rep in $(seq 1 "$reps"); do
     for ctx in full domain minimal; do
-      CANARY_QUIET=1 canary_lane_queue claude "" "" 0 "$ctx" "$([ "$rep" -lt 2 ] || echo "$rep")" || { rc=1; say "canary ablate: rep $rep of $ctx could not be queued"; }
+      missing=''
+      for id in $(tr ',' '\n' <<<"$only_ids"); do
+        canary_cell_known "$id" "$ctx" "$rep" && continue
+        [ -z "$missing" ] && missing=$id || missing="$missing,$id"
+      done
+      [ -n "$missing" ] || continue   # this cell already has a run, in any week
+      CANARY_QUIET=1 only_ids=$missing canary_lane_queue claude "" "" 0 "$ctx" "$([ "$rep" -lt 2 ] || echo "$rep")" || { rc=1; say "canary ablate: rep $rep of $ctx could not be queued"; continue; }
       n=$((n + CANARY_ADDED))
     done
   done
