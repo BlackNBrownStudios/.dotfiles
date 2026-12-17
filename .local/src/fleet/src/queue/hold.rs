@@ -801,8 +801,21 @@ impl<'a> Eval<'a> {
     }
 
     /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
-    /// since it never releases. A validate item stacked on the PR it reviews waits on none.
+    /// since it never releases. A validate item stacked on the PR it reviews waits on none, and one
+    /// whose after: names no author but itself is dead: start refuses it (validate_self_why), so a
+    /// pass that picked it failed a start every pass (2026-12-16: four with after: cleared, ar-10087).
     fn after_hold(&mut self, after: &str, tags: &str, file: &str, dep: &str) -> Hold {
+        let validate = !file.is_empty() && has_word(tags, "validate");
+        if validate {
+            let own = head(file, "slug");
+            if !after.split_whitespace().any(|s| s != own) {
+                return Hold {
+                    dead: true,
+                    why: format!("a validate item whose after: names no author item, so it validates nothing: dead (cancel it: agent-queue cancel {own} --why \"<its author closed, or its PR landed>\")"),
+                    ..Hold::default()
+                };
+            }
+        }
         let mut h = Hold {
             stack: self.review_stack(dep, tags, after),
             ..Hold::default()
@@ -827,7 +840,14 @@ impl<'a> Eval<'a> {
                 }
                 st => {
                     h.dead = true;
-                    h.why = format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}");
+                    // A validate item reviews its author's PR: with no author it validates nothing, so
+                    // clearing its after: only makes a start that always fails (ar-10087).
+                    let fix = if validate {
+                        "cancel it: it reviews that author's work".to_string()
+                    } else {
+                        format!("queue {s} again, or set after= without it")
+                    };
+                    h.why = format!("after {s} closed {st}, dead: it never releases ({fix}); who closed it and why: agent-queue show {s}");
                     // The human's own work is theirs to drop: say so before a cleanup loop tries.
                     if !file.is_empty() && human_work(&head(file, "from"), tags) {
                         h.why.push_str("; a cancel by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
@@ -1066,6 +1086,29 @@ mod tests {
             "{}",
             dead.why
         );
+    }
+
+    // ar-10087: four validate items with after: cleared were picked every pass and refused by start.
+    #[test]
+    fn a_validate_item_with_no_author_is_dead_and_a_dead_author_says_cancel() {
+        let s = Scratch::new("hold-validate");
+        let w = world(&s);
+        done(&w, "c", "cancelled");
+        let v = item(&w, "queued", "v", "tags: validate\n");
+        let mut e = Eval::new(&w);
+        for after in ["", "v"] {
+            let h = e.hold(after, "validate", &v, "", false);
+            assert!(h.dead, "after '{after}': {}", h.why);
+            assert!(h.why.contains("validates nothing"), "{}", h.why);
+        }
+        let h = e.hold("c", "validate", &v, "", false);
+        assert!(h.dead);
+        assert!(h.why.contains("cancel it: it reviews"), "{}", h.why);
+        assert!(!h.why.contains("set after="), "{}", h.why);
+        // NEGATIVE CONTROL: a plain item with no after: holds nothing, and one after a dead item keeps its hint.
+        let x = item(&w, "queued", "x", "");
+        assert_eq!(e.hold("", "", &x, "", false), Hold::default());
+        assert!(e.hold("c", "", &x, "", false).why.contains("set after= without it"));
     }
 
     #[test]

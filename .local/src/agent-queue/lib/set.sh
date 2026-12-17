@@ -137,6 +137,9 @@ cmd_set() {
     [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
     [ "$k" != priority ] || prio_rank "${kv#*=}" >/dev/null || die "priority is $PRIO_LIST, not ${kv#*=}"
     [ "$k" != after ] || check_after "$(word_list "${kv#*=}")" "$slug"
+    # A validate item reviews its after: author's PR: cleared, it validates nothing and every start refuses it (ar-10087).
+    [ "$k" != after ] || [ -n "$(word_list "${kv#*=}")" ] || [[ " $(fm_get "$(find_item "$slug")" tags 2>/dev/null) " != *" validate "* ]] ||
+      die "$slug is a validate item: after= leaves it no author to review, so no start would take it; cancel it instead (agent-queue cancel $slug --why \"<its author closed, or its PR landed>\")"
     # phases: the plan checklist numbers the item holds, as add --plan writes them (ar-2905).
     [ "$k" != phases ] || [[ "$(word_list "${kv#*=}")" =~ ^([0-9]+( [0-9]+)*)?$ ]] || die "phases is plan checklist numbers such as 3 4, not ${kv#*=}"
     # merged: the merge commit of each PR in pr:, in step; a PR ref here (fix-ci-ghw, 2026-11-13) failed merge proof every reap.

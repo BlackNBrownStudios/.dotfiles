@@ -157,6 +157,24 @@ load 'common'
   [ "$(field "$(item queued d)" after)" = "c b" ]
 }
 
+# ar-10087: four validate items had after: cleared; each read free, was picked every pass, and start refused it.
+@test "set after= refuses to leave a validate item no author, and a validate item with none reads dead" {
+  "$AQ" add --project game --slug a --running "a" >/dev/null
+  "$AQ" add --project game --slug v --tags validate --after a "validate a" >/dev/null
+  run "$AQ" set v after=
+  assert_failure
+  assert_output --partial "v is a validate item: after= leaves it no author to review"
+  [ "$(field "$(item queued v)" after)" = a ]
+  # One written by hand reads dead, so no pass picks it.
+  sed -i 's/^after: .*/after: /' "$(item queued v)"
+  assert_equal "$("$AQ" show v --json | jq -r '.hold')" 'a validate item whose after: names no author item, so it validates nothing: dead (cancel it: agent-queue cancel v --why "<its author closed, or its PR landed>")'
+  # NEGATIVE CONTROL: a plain item may clear its after:.
+  "$AQ" add --project game --slug p --after a "p" >/dev/null
+  run "$AQ" set p after=
+  assert_success
+  [ -z "$(field "$(item queued p)" after)" ]
+}
+
 @test "a list after: holds until every slug closed ok and names the live ones and a dead one first" {
   "$AQ" add --project game --slug a --running "a" >/dev/null
   "$AQ" add --project game --slug b --running "b" >/dev/null
