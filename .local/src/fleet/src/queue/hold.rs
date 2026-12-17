@@ -795,7 +795,7 @@ impl<'a> Eval<'a> {
         }
         if let Some((why, dead)) = self
             .tags_hold(tags, file, dep, desk_scan)
-            .or_else(|| self.taken_wait(file))
+            .or_else(|| self.taken_wait(dep))
         {
             (h.why, h.dead) = (why, dead);
         }
@@ -820,7 +820,8 @@ impl<'a> Eval<'a> {
 
     /// The item at `file` waits on the gates of each board row it `takes:` (gate::Taken, ar-10219):
     /// a plan phase item that takes a row would otherwise start it past a gate promote holds it on.
-    /// None for no file (hold::head reads none), or one that takes no row.
+    /// `file` is the item (hold's `dep`: a hand start and the desk scan pass it there). None for no
+    /// file (hold::head reads none), or one that takes no row.
     fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
         let keys = gate::taken_keys(file);
         if keys.is_empty() {
@@ -1154,6 +1155,8 @@ mod tests {
             "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"
         );
         assert!(!h.dead);
+        // A hand start and the desk scan pass the item as dep, with no file: it waits the same.
+        assert_eq!(e.hold("", "", "", &f, false).why, h.why);
         assert_eq!(e.hold("", "", &g, "", false), Hold::default());
         assert_eq!(e.hold("", "", &n, "", false), Hold::default());
         // Its own after: and tags still answer first.
