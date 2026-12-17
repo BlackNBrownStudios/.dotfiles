@@ -687,11 +687,8 @@ pub(super) fn gate_kind(tag: &str) -> Option<&'static str> {
 /// `old`'s own: the edit keeps that priority ([`md::retext_task`]) and the reason is that
 /// priority's, so dropping it made the row a prio_default again on every refresh of a red, or a
 /// retext that typed the row's own `#high` (ar-6525). Another typed priority may need another
-/// reason, so it takes none from `old`. The row's `#owner/` tag rides over too unless `new` types
-/// one and it names a lane (a malformed one is left for `--text` to clear): on a one-sheet board
-/// it is the row's lane ([`crate::agent_sheet::row_lane`]), routing and
-/// not words, and fleet-triage's retext of a red's row dropped it, moving the row off the agent
-/// lane its KPI and dispatch read (ar-10181).
+/// reason, so it takes none from `old`. The row's owner rides over too
+/// ([`crate::agent_sheet::carry_owner`]).
 pub(super) fn carry_sizing(old: &str, new: &str) -> String {
     let sizing = |t: &String| t.starts_with("size/") || t.starts_with("pts/");
     let typed = md::find_hashtags(new);
@@ -710,12 +707,7 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
         .into_iter()
         .filter(|t| gate_kind(&t.to_lowercase()).is_some_and(|k| !set.contains(&k)))
         .fold(out, |out, t| md::add_tag(&out, &format!("#{t}")));
-    let out = match crate::agent_sheet::owner_of(old) {
-        Some(lane) if crate::agent_sheet::owner_words(new).is_empty() => {
-            md::add_tag(&out, &lane.owner_tag())
-        }
-        _ => out,
-    };
+    let out = crate::agent_sheet::carry_owner(old, new, out);
     let repriced = md::task_priority(new).is_some_and(|p| Some(p) != md::task_priority(old));
     if repriced || typed.iter().any(|t| t.starts_with(crate::reasons::TAG)) {
         return out;
