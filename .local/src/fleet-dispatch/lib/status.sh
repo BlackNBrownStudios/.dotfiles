@@ -1308,7 +1308,7 @@ starve_fresh() {
 # the rest, which took 2.4s of its read (ar-1737). Off the holder it reads the copy the holder's pass pushed
 # (room_snapshot, headroom_push), so --room makes no hop. Any other argument is a usage error.
 dispatch_stats() {
-  local now q aq flow started pass=null hr=null board held_since ev evok=true cut
+  local now q aq flow started pass=null hr=null board held_since ev evok=true
   case "${1:-}" in
     "") ;;
     --room) headroom_last "$(room_snapshot)" | jq -c 'if . == null then {} else {room_max_live: .max_live} end'; return ;;
@@ -1336,14 +1336,13 @@ dispatch_stats() {
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null &&
     pass=$(stat -c %Y "$(proof_state_dir)/fleet-dispatch/last-outcome" 2>/dev/null || echo null)
   ev=$(hour_events "$now") || evok=false
-  cut=$(pass_steps_cut)
   printf '%s\n' "$ev" |
     # bounded: a number, flag or timestamp; a number or flag with a null or zero default; a numeric setting; one headroom record; one starved-board verdict, a small record; an epoch second or a count; evok true or false
     jq -Rsc --argjson now "$now" --argjson evok "$evok" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --slurpfile flow <(printf '%s\n' "$flow") --argjson board "${board:-null}" \
       --argjson low "$DISPATCH_LOW_WATER" \
       --slurpfile starve <(starve_fresh) \
-      --argjson held "${held_since:-null}" --argjson cut "${cut:-0}" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
+      --argjson held "${held_since:-null}" --argjson cut "$(pass_steps_cut)" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
       | ($q | map(select(runs_now($now; $h)))) as $u
       | ($q | map(select(.priority == "high" and (runs_now($now; $h) | not)))) as $hi

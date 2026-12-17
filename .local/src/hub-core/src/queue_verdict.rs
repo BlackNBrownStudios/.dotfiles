@@ -129,6 +129,24 @@ fn promote_says(trip: &str, rows: i64) -> String {
     }
 }
 
+/// The line for room the last pass left: passes systemd stopped before their queue step
+/// started nothing, so they say so in red (2026-12-17: four on ctl-hel1, cut in reap); else
+/// room with runnable work is a warning that names no limit, since none binds while it is there.
+fn room_line(cut: Option<i64>, could: Option<i64>) -> Option<(Level, String, &'static str)> {
+    let (cut, could) = (cut.unwrap_or(0), could.unwrap_or(0));
+    if cut > 0 {
+        let what = format!(
+            "The last {cut} pass(es) were stopped at their time cap before starting anything"
+        );
+        Some((Level::Red, what, "cut"))
+    } else if could > 0 {
+        let what = format!("{could} more fit the room, but the last pass left them unstarted");
+        Some((Level::Warn, what, "could"))
+    } else {
+        None
+    }
+}
+
 /// The Do for each exception: what shows or fixes its cause, said after the point. Content, so
 /// a renamed command is one edit here.
 fn act(key: &str) -> &'static str {
@@ -457,22 +475,8 @@ impl Verdict {
                     "flapping",
                 );
             }
-            // Passes systemd stopped before their queue step started nothing, so the room left
-            // over is theirs to explain, not a limit's (2026-12-17: four on ctl-hel1, cut in reap).
-            let cut = d("passes_cut").unwrap_or(0);
-            let could = d("could_start").unwrap_or(0);
-            if cut > 0 {
-                flag(
-                    Level::Red,
-                    format!("The last {cut} pass(es) were stopped at their time cap before starting anything"),
-                    "cut",
-                );
-            } else if could > 0 {
-                flag(
-                    Level::Warn,
-                    format!("{could} more fit the room, but the last pass left them unstarted"),
-                    "could",
-                );
+            if let Some((level, what, key)) = room_line(d("passes_cut"), d("could_start")) {
+                flag(level, what, key);
             }
         }
         let unhandled = get("shepherd.unhandled").unwrap_or(0);
