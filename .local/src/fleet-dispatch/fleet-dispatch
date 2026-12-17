@@ -99,6 +99,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/settle.sh"
 # shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/after-rows.sh"
+# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/asks.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/pace.sh"

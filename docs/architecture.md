@@ -124,7 +124,7 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 | `fleet-dispatch` | `launch.sh`, `start.sh` | Rust, `src/dispatch/`; the spawn itself (the tmux window, the harness argv, `sandbox_wrap`) stays a bash program the Rust runs, the most glue of any lib moved (18 outside-program lines per 100) | ar-8102 (P28) | dispatch |
 | `fleet-dispatch` | `pass.sh`, `verdicts.sh`, `adopt.sh`, `asks.sh` | Rust, `src/dispatch/` | ar-8103 (P29) | dispatch |
 | `fleet-dispatch` | `reconcile.sh`, `restore.sh` | Rust, `src/dispatch/` | ar-8104 (P30) | dispatch |
-| `fleet-dispatch` | `settle.sh` | Rust, `src/dispatch/` | ar-8105 (P31) | dispatch |
+| `fleet-dispatch` | `settle.sh`, `after-rows.sh` | Rust, `src/dispatch/` | ar-8105 (P31) | dispatch |
 | `fleet-dispatch` | `status.sh` | Rust, `src/dispatch/` | ar-8106 (P32) | dispatch |
 | `fleet-sessions` | `collect.sh`, `facts.sh`, `prs.sh`, `state.sh` | Rust, `src/sessions/` | ar-8093 (P19) the ledger and labels, ar-10159 (P92) the facts leaves, ar-10160 (P93) the state views, ar-8094 (P20) the rest | sessions |
 | `fleet-sessions` | `bucket.sh`, `core.sh` | Rust, `src/sessions/` | ar-8094 (P20) | sessions |
