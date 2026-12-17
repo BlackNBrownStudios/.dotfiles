@@ -289,7 +289,7 @@ prs_branches() {
 
 # prs_json <now> -> {as_of, bounds, prs, branches}: each open PR with idle_h (since its last commit,
 # else its last update: a comment, a label or CI churn never resets it), its owner (the live queue item
-# naming it in pr: or open_pr:, where agent-land records a PR until it merges, a bare owner/repo#N of a
+# naming it in pr: or open_pr:, where agent-land records a PR until it merges, or a validate item's review_pr:, which lands it on a pass, a bare owner/repo#N of a
 # Forgejo repo naming its Forgejo PR and never the GitHub mirror's; of several, the one
 # furthest along: running, queued, waiting), and its class, at most one each: stranded (no running,
 # waiting or queued item owns it, so nobody will land it; a review item's session has ended, so review
@@ -330,7 +330,7 @@ prs_json() {
 }
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
-# stranded (no running, queued or waiting item names it in pr:/open_pr: or lands it as a land step, and no review item
+# stranded (no running, queued or waiting item names it in pr:/open_pr:/review_pr: or lands it as a land step, and no review item
 # is stacked on a live one: review.rs owners), blocked (cannot land and nobody pushed, or green and its running item has not landed it), aged (a draft or a PR past the window
 # that no live item works), off (its project is turned off, or a client's this machine hides), mirror (a GitHub mirror PR of a Forgejo repo), and the pushed branches no PR owns (salvage/* included): land, open a PR or
 # delete. --check prints one `RED <line>` per PR or branch in that class, so a Sentinel quarantine covers
