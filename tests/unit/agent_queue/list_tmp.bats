@@ -3,6 +3,8 @@
 # listing a timeout or a SIGPIPE kills leaves nothing behind. Before, list's records dump and row feed were plain mktemp
 # files freed by a trailing rm, and killed listings left 4,600 of them, 8.3 GiB, in tmpfs /tmp (ar-10121).
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
@@ -57,4 +59,12 @@ STUB
   exec {fd}<>"$go"
   echo go >&"$fd"
   exec {fd}>&-
+}
+
+# A TMPDIR that is gone stops only a verb that makes a temp: the rest warn and run.
+@test "with no usable TMPDIR a verb that makes no temp still runs, and says why on stderr" {
+  TMPDIR="$SANDBOX/gone" run --separate-stderr agent-queue show one --json
+  assert_success
+  [ "$(jq -r .slug <<<"$output")" = one ]
+  [[ "$stderr" == *"no scratch dir under $SANDBOX/gone"* ]]
 }
