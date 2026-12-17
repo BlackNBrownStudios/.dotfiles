@@ -212,10 +212,12 @@ reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
 # reap_close_ok holds for its watch (watch_wait) stays in review, which that close needs. A post that fails is tried again on the
 # next pass. $DIR/stuck/<slug> holds "<first epoch> <asked 0|1>" and the title; each pass rewrites it, so
 # a marker no pass has seen in a day is pruned by cmd_reap. reap_unstuck clears it once the item settles.
+# Its asked bit holds only while the item records `ask:` (ask_stuck's): ucp-4319's pre-ar-9811 marker said asked, and no ask ever posted (ar-10202).
 reap_stuck() {
   local f="$DIR/stuck/$1" first='' filed=0 was='' now where park=''
   now=$(date +%s)
   { read -r first filed && IFS= read -r was; } 2>/dev/null < "$f"
+  [ "$filed" != 1 ] || [ -n "$(jq -r '.ask // ""' <<<"$2" 2>/dev/null)" ] || filed=0
   if [ "$was" != "$5" ] || [ -z "$first" ]; then first=$now filed=0; logline "$4"; fi
   if [ "$filed" != 1 ] && [ $(( now - first )) -ge $(( $3 * 3600 )) ]; then
     if where=$(ask_stuck "$1" "$2" "$(item_cause "$2" "$1")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
@@ -648,17 +650,14 @@ after_cleared_since() {
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
 PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing' PARTIAL_LAND_TITLE='chore(land): '
 settle_partial() {
-  local cleared='' merged='' since head v a
-  # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
-  # a requeue starts a session with nothing to do, and a second end files a stuck row (ar-5237, ar-5334).
-  v=$(live_validate "$1" "$it")
-  if [ -n "$v" ]; then
-    [ "$st" != review ] || return 0
-    reap_move "$1" review --if "$st" >/dev/null || return 0
-    note_add "$1" "$it" "session $2 ended; $v lands its final landing"
-    logline "reaped $2: queue item $1 in review: $v lands its final landing"
-    return 0
+  local cleared='' merged='' since head a
+  if [ "$st" = review ]; then
+    since=$(jq -r '.review // ""' <<<"$it")
+    cleared=$(after_cleared_since "$it" "$since") || cleared=''
+    [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
+  # A live validate item lands it, or is cancelled once its rest merged (partial_validate_held).
+  ! partial_validate_held "$1" "$2" "$it" "$st" "$merged" || return 0
   # Its final landing waits on a pending ask it holds (item_ask): a requeue starts a session with nothing to
   # do, and that run's end parks it in review with a stuck row (ar-6520 ran twice on ask KchbZD). It waits in
   # waiting/, where the answer sends it back with the decision and the partial kept (agent-ask
@@ -676,11 +675,6 @@ settle_partial() {
     note_add "$1" "$it" "session $2 ended; its final landing waits on ask ${a%%=*}, whose answer requeues it"
     logline "reaped $2: queue item $1 waiting: its final landing waits on ask ${a%%=*}"
     return 0
-  fi
-  if [ "$st" = review ]; then
-    since=$(jq -r '.review // ""' <<<"$it")
-    cleared=$(after_cleared_since "$it" "$since") || cleared=''
-    [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
   # Handed off awaiting its open PR's checks: parked on that PR; one no longer open goes on below like any other run.
   [ "$st" != review ] || [ -n "$cleared$merged" ] || partial_owned "$it" || ! awaits_checks "$it" ||

@@ -371,6 +371,20 @@ EOF
   assert_output 0
 }
 
+@test "shape: a Bash: line is checked like a Dup: line, its row open and naming each tool it lists" {
+  : >"$NOTES_FIXTURE/ci.shape"
+  mkdir -p "$HOME/.notes/lab/projects/current/x"
+  printf -- '- [ ] refactor(fleet): carry fleet-bench pick to Rust <!-- id:ar-11 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
+  printf 'The change.\n\nBash: ar-11 fleet-bench fleet-dispatch\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'shape failed: Bash: ar-11 does not name fleet-dispatch:'
+  printf 'The change.\n\nBash: ar-11 fleet-bench\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'merge: #42 MERGED'
+}
+
 @test "shape: a Split: line is no escape and no row is checked for it (ar-6688 P11)" {
   : >"$NOTES_FIXTURE/ci.shape"
   printf 'The change.\n\nSplit: ar-1 decide\n' >"$NOTES_FIXTURE/body"

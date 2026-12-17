@@ -496,16 +496,20 @@ STUB
   printf 'id: moot2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Wait for the PR?\nclosed_reason: Premise gone: the PR merged\n' > "$d/moot2.md"
   row game agent gm-41 "- [ ] feat(game): drain it $T #ask/moot1/a <!-- id:gm-41 -->"
   row game agent gm-42 "- [ ] feat(game): after the PR $T #ask/moot2 #now <!-- id:gm-42 -->"
+  # agent-hold release's cancel of a grant ask it could not answer (ar-10142: hSxXoj on ar-8625)
+  printf 'id: moot3\nstatus: cancelled\nproject: game\nkind: approval\nquestion: Grant gm-44 on the landings hold?\noptions: grant|hold\nclosed_reason: moot: hold landings released, so there is no hold left to grant under\n' > "$d/moot3.md"
   row game agent gm-43 "- [ ] feat(game): superseded $T #ask/gone1 <!-- id:gm-43 -->"
+  row game agent gm-44 "- [ ] feat(game): land under the hold $T #ask/moot3/grant <!-- id:gm-44 -->"
   run settle_answered_gates
   assert_success
   local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   # NEGATIVE CONTROL: before ar-10072 both were posed again (xFC9YE re-posed avKvrw's "moot: the outbox is empty")
   grep -q '^- \[ \] feat(game): drain it .* <!-- id:gm-41 -->' <<<"$rows" || fail "$rows"
-  run grep -E '#ask/(moot1|moot2)|#ask/rep[0-9]+ <!-- id:gm-4[12]|#ask/sheet' <<<"$rows"
+  run grep -E '#ask/(moot1|moot2|moot3)|#ask/rep[0-9]+ <!-- id:gm-4[124]|#ask/sheet' <<<"$rows"
   assert_failure
   grep -q '^- \[ \] feat(game): after the PR .*#now <!-- id:gm-42 -->' <<<"$rows" || fail "$rows"
-  [ ! -e "$REPOSED/moot1" ] && [ ! -e "$REPOSED/moot2" ] || fail "a moot cancel was posed again"
+  grep -q '^- \[ \] feat(game): land under the hold .* <!-- id:gm-44 -->' <<<"$rows" || fail "$rows"
+  [ ! -e "$REPOSED/moot1" ] && [ ! -e "$REPOSED/moot2" ] && [ ! -e "$REPOSED/moot3" ] || fail "a moot cancel was posed again"
   grep -q 'took #ask/moot1/a off game row gm-41: ask moot1 was cancelled as moot (moot: the outbox is empty' "$FLEET_DISPATCH_JOURNAL"
   # an agent's other cancel in the same pass is still posed again
   grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-43 -->' <<<"$rows" || fail "$rows"
