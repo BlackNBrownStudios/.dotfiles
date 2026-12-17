@@ -10,7 +10,7 @@
 # pass, 28 holds and sheet rows for 13uTud (ar-5747). Fails, printing "exit <rc>: <why>", when no ask took it.
 ask_post() {
   local out err id rc=0
-  err=$(mktemp) || { echo "no temp file"; return 1; }
+  err=$(scratch_mktemp) || { echo "no temp file"; return 1; }
   out=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME -u AGENT_QUEUE_ITEM agent-ask post "$@" </dev/null 2>"$err") || rc=$?
   id=$(tail -n 1 <<<"$out")
   if [ "$rc" = 2 ] && [[ $(<"$err") =~ [Aa]sk\ ([A-Za-z0-9_-]+)\ stands\ for\ it ]]; then id=${BASH_REMATCH[1]}

@@ -199,7 +199,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_equal "$(reads)" 1
   # In one command's share: a start it writes changes the record, so its next gate reads it afresh and counts it.
   : > "$NOTES_FIXTURE/calls.log"
-  RECORD_SHARE=$(mktemp -d "$BATS_TEST_TMPDIR/record.XXXXXX")
+  SCRATCH=$(mktemp -d "$BATS_TEST_TMPDIR/scratch.XXXXXX")
   run pending_load 4
   assert_output "1 4.0"
   run pending_load 4

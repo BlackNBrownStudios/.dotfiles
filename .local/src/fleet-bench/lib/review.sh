@@ -47,12 +47,11 @@ ci_moved() {
 # <moved>) stays, so a recount replaces its row
 ci_keep_newest() { bench_store review-keep-newest --ci "$CI" --moved "$1"; }
 
-# review_guard <scratch> <moved> -> on exit, however the review loop ends, ci_keep_newest <moved> runs and the scratch
-# dir goes (pr_ci holds the ledger's stderr per PR there until it decides to print it). Both are
+# review_guard <moved> -> on exit, however the review loop ends, ci_keep_newest <moved> runs, ahead of the trap that
+# removes SCRATCH (scratch.sh), where pr_ci holds the ledger's stderr per PR until it decides to print it. <moved> is
 # expanded into the trap now, since the trap runs after cmd_review's locals are gone.
 review_guard() {
-  # shellcheck disable=SC2064
-  trap "ci_keep_newest $(printf %q "$2"); rm -rf -- $(printf %q "$1")" EXIT; trap 'exit 143' TERM INT HUP
+  exit_trap_add "ci_keep_newest $(printf %q "$1")"; trap 'exit 143' TERM INT HUP
 }
 
 # pr_ci <repo> <number> <session> <cfg> <scratch dir> -> its size and the CI runs on its branch from its first
@@ -143,7 +142,7 @@ cmd_review() {
   # shellcheck source=/dev/null
   [ -z "$new" ] || declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
   # a recount leaves two lines for a PR until this runs, so it runs however the loop ends (review_guard)
-  [ -z "$new" ] || { scratch=$(mktemp -d "${TMPDIR:-/tmp}/fleet-bench-review.XXXXXX") && review_guard "$scratch" "$moved"; } || { report_outcome FAILED "no scratch dir for the review"; return 1; }
+  [ -z "$new" ] || { scratch=$(scratch_mktemp -d) && review_guard "$moved"; } || { report_outcome FAILED "no scratch dir for the review"; return 1; }
   while IFS=$'\t' read -r repo num merged sid; do
     [ -n "$repo" ] || continue
     # a repo the ledger does not sync is learnt once per review, not paid a gh call per PR

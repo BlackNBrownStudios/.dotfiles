@@ -654,16 +654,16 @@ short_floor_start() {
 # record_read -> `notes log --days 2 --json`, the chain record the start window (started_epochs), the reap moves
 # (hour_events) and the last run start (last_run_start) read, with notes' rc: nonzero when it cannot be read, so a
 # reader fails closed rather than reading an empty record as no starts and no moves. One command keeps one read
-# (RECORD_SHARE, which the script's entry opens and its EXIT trap removes) while the record file (NOTES_INGEST) is
+# (in SCRATCH, the command's scratch dir, scratch.sh) while the record file (NOTES_INGEST) is
 # unchanged: any line written since, by this command's own starts or any other writer, keys a fresh read. A failed
-# read is not kept, so the next reader tries again. With no share open, or a record file it cannot stat (so no change
+# read is not kept, so the next reader tries again. With no scratch dir, or a record file it cannot stat (so no change
 # it could see), it reads now. Why: every gate of a pass, once a candidate, read the whole record again (ar-10092).
 record_read() {
   local f key t rc
   # Keyed before the read: a line that lands during it leaves this copy under a key the file no longer has.
-  [ -n "${RECORD_SHARE:-}" ] && [ -d "$RECORD_SHARE" ] && key=$(stat -c '%i.%s.%.9Y' "$NOTES_INGEST" 2>/dev/null) ||
+  [ -n "${SCRATCH:-}" ] && [ -d "$SCRATCH" ] && key=$(stat -c '%i.%s.%.9Y' "$NOTES_INGEST" 2>/dev/null) ||
     { notes log --days 2 --json 2>/dev/null; return; }
-  f=$RECORD_SHARE/log.$key
+  f=$SCRATCH/log.$key
   [ ! -e "$f" ] || { cat "$f"; return 0; }
   t=$f.$BASHPID   # named here: in the command's own redirect, $BASHPID would expand in its forked child
   notes log --days 2 --json >"$t" 2>/dev/null; rc=$?

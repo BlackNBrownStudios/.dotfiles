@@ -330,7 +330,7 @@ cmd_flow() {
 # a page's read (ar-10008). notes writes it as one compact line, so its newline is all tr drops.
 epic_projects() {
   local stats name profile dir ideas head tail rmf f rpid= rc=0 rrc=0 files
-  rmf=$(mktemp) || return 1
+  rmf=$(scratch_mktemp) || return 1
   # a named project's roadmap is read beside the stats, not after them (ar-8853)
   if [ -n "${1:-}" ]; then
     $BENCH_ROADMAP_CMD "$1" --json >"$rmf" 2>/dev/null &

@@ -292,6 +292,8 @@ BENCH_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$BENCH_BIN/../lib/end-reasons.sh"
 # shellcheck source=../lib/run-types.sh
 . "$BENCH_BIN/../lib/run-types.sh"   # run_type_by_judge, run_type_outside_end: the ends a canary scores not run
+# shellcheck source=../lib/scratch.sh
+. "$BENCH_BIN/../lib/scratch.sh"   # SCRATCH: the command's temp files, gone however it ends
 . "$BENCH_BIN/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/agent-store.sh
 . "$BENCH_BIN/../lib/agent-store.sh"   # store_dir: each store a default below reads
@@ -1077,5 +1079,6 @@ MATRIX_FMT_JQ='def mark: {proven: "P", failing: "F", excluded: "X", "no work": "
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # `store` is the binary's own verb (bench_store, lib/core.sh); reaching the bash means the binary predates it. 78 is EX_CONFIG.
   [ "${1:-}" != store ] || { echo "fleet-bench: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit 78; }
+  scratch_open fleet-bench || exit 1
   main "$@"
 fi
