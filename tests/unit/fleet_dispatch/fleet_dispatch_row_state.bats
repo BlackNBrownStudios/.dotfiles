@@ -603,7 +603,7 @@ lab_states() {
   local s="$HOME/.agent/asks/game/sheet1.md"
   grep -q ' - gd-1 (leave): kind design is off' "$s" || fail "$(cat "$s")"
   grep -q ' - gd-2 (leave): its text names playtest, on the human-merge list' "$s" || fail "$(cat "$s")"
-  grep -q ' - gd-3 (leave): its row carries #needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
+  grep -q ' - gd-3 (leave): its row is tagged needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
   # NEGATIVE CONTROL: a skip naming a capabilities.md key keeps its sheet recommendation and the key
   grep -q ' - gr-2 (sheet, capability: physical): ' "$s" || fail "$(cat "$s")"
   sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$s"

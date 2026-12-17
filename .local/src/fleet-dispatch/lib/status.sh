@@ -811,9 +811,10 @@ def row_state:
         else "needs shaping (\($shape | join(", "))), which its open ask decides: \([$open[] | "#\(.t)"] | join(", "))" end)
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
     elif any($open[]; (.t | startswith("after/")) and .st != "dead") then gated_state
+    # tier3 skip: a tag is named without its #, since sheet_text drops every #word from a sheet line.
     elif ($r.nobody // "" | startswith("tier3 skip: ")) then
       ($r.nobody | ltrimstr("tier3 skip: ")) as $m
-      | to_sheet("\(if ($m | test("^(#|kind/)")) then "its row carries" else "its text names" end) \($m), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge")
+      | to_sheet("\(if ($m | startswith("#")) then "its row is tagged \($m[1:])" elif ($m | startswith("kind/")) then "its row is kind \($m[5:])" else "its text names \($m)" end), on the human-merge list (DISPATCH_T3_SKIP)"; "human-merge")
     elif $sm != null and ($sm.move | IN("sheet", "gate")) and ($open | length) == 0 then $sm
     elif ($off | startswith("kind ")) then to_sheet("\($off), so no worker or judge reads it on the lane"; "kind")
     elif $shape == ["#plan"] and ($pw | contains(", but") | not) then st("shaping"; "the planner"; true; $pw)
