@@ -142,7 +142,7 @@ to ASK the human a question and later READ the answer.
   agent-ask trace <id> [--json]       the ask's Full log: its timeline, the judge's call line
                                       (model, time, cost, prompt sha, raw) and Langfuse link
 
-One file per ask: ~/.agent/asks/{project}/{id}.md  (flat `key: value`, like the
+One file per ask: <the asks store>/{project}/{id}.md  (AGENT_ASK_ROOT; flat `key: value`, like the
 checkpoint/watch state). {project} is ALWAYS the canonical name (project-name.sh),
 so an ask lines up with sessions.jsonl and the queue.
 
