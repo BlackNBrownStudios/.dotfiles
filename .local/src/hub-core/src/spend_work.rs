@@ -35,6 +35,10 @@ pub struct Facts {
     pub done: bool,
     #[serde(default)]
     pub landed: bool,
+    /// The local day (`YYYY-MM-DD`) a landed item finished, the day table's landed count; None
+    /// for an item that did not land or has no finish stamp.
+    #[serde(default)]
+    pub landed_on: Option<String>,
 }
 
 impl Facts {
@@ -50,8 +54,19 @@ impl Facts {
             plan: item.plan().is_some(),
             done: item.state == queue::State::Done,
             landed: item.landed(),
+            landed_on: item.finished_at().filter(|_| item.landed()).map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d")
+                    .to_string()
+            }),
         }
     }
+}
+
+/// Whether a class is the fleet's own upkeep, which the day table's fleet share sums: the
+/// classes file names each one `fleet ...` (its header says so).
+pub fn is_fleet(class: &str) -> bool {
+    class.starts_with("fleet ")
 }
 
 /// The `#ns/value` tags of a row's words before any `<!--`, as `.local/lib/row-tags.sh` reads
@@ -275,6 +290,8 @@ mod tests {
             item_text: "fix: x #why/fault".into(),
             state: queue::State::Done,
             result: Some("landed".into()),
+            // midday UTC is the same local day on any offset under 12h
+            finished: Some("2026-11-03T12:00:00Z".into()),
             ..Item::default()
         };
         let f = Facts::of(&item);
@@ -287,6 +304,7 @@ mod tests {
                 plan: false,
                 done: true,
                 landed: true,
+                landed_on: Some("2026-11-03".into()),
             }
         );
         let bare = Item {
@@ -294,5 +312,14 @@ mod tests {
             ..Item::default()
         };
         assert_eq!(Facts::of(&bare).board, "dotfiles");
+        let failed = Item {
+            result: Some("failed".into()),
+            ..item
+        };
+        assert_eq!(
+            Facts::of(&failed).landed_on,
+            None,
+            "only a landed item has a day"
+        );
     }
 }

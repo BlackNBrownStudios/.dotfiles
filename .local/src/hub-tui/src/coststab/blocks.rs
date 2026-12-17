@@ -443,6 +443,9 @@ pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec
                 r.per_session.text(),
                 r.vs_prev.text(),
                 r.est.text(),
+                r.landed.text(),
+                r.per_pr.text(),
+                r.fleet.text(),
             ]
             .iter()
             .map(|c| cell(c.to_string(), Style::new()))
@@ -459,10 +462,13 @@ pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec
                 "$/session",
                 "vs prev",
                 "est.",
+                "landed",
+                "$/PR",
+                "fleet",
             ],
             rows,
-            keep: vec![0, 1, 3, 4, 5, 6, 2],
-            right: (1..7).collect(),
+            keep: vec![0, 1, 3, 7, 8, 9, 4, 5, 6, 2],
+            right: (1..10).collect(),
             ..Default::default()
         }
         .fit(w, p.head()),

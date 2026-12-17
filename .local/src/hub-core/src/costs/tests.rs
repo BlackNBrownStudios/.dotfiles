@@ -1039,6 +1039,7 @@ fn done_item(board: &str, tags: &[&str], rows: &[&str], plan: bool, landed: bool
         plan,
         done: true,
         landed,
+        landed_on: None,
     }
 }
 
@@ -1151,5 +1152,110 @@ fn the_work_cut_classes_each_session_by_its_item_and_sums_to_the_total() {
         line("resume or nudge").per_pr,
         Some(7.0),
         "a resume of a landed item counts its PR"
+    );
+}
+
+/// The History day rows: each landed item on the day it finished, the day's $ over them, and the
+/// `fleet ...` classes' share of the day; `-` on a month row and on a day the queue read missed.
+#[test]
+fn the_day_rows_count_landed_items_and_the_fleet_share_of_the_day() {
+    let on = |s: Sess, item: &str| Sess {
+        queue_item: Some(item.into()),
+        ..s
+    };
+    let landed = |board: &str, day: &str| Facts {
+        board: board.into(),
+        done: true,
+        landed: true,
+        landed_on: Some(day.into()),
+        ..Facts::default()
+    };
+    let mut c = Costs {
+        at: NOW,
+        spend_days: vec![
+            // outside the 30d the queue read covers
+            day(
+                "2026-11-01",
+                vec![sess(
+                    "old",
+                    "dotfiles",
+                    "claude",
+                    "interactive",
+                    &[("opus", 3.0)],
+                )],
+            ),
+            // product work whose item landed the next day
+            day(
+                "2027-01-12",
+                vec![on(
+                    sess("p", "unity", "claude", "run", &[("opus", 2.0)]),
+                    "pr2",
+                )],
+            ),
+            // a fleet fix that landed that day, and the human's own session
+            day(
+                "2027-01-13",
+                vec![
+                    on(
+                        sess("f", "dotfiles", "claude", "queue", &[("opus", 4.0)]),
+                        "fx",
+                    ),
+                    sess("you", "dotfiles", "claude", "interactive", &[("opus", 6.0)]),
+                ],
+            ),
+        ],
+        items: [
+            ("fx".to_string(), landed("agent-runtime", "2027-01-13")),
+            ("pr2".to_string(), landed("unity-core", "2027-01-13")),
+        ]
+        .into_iter()
+        .collect(),
+        ..Costs::default()
+    };
+    c.history = crate::spend_history::build(&c.spend_days, "2027-01-14");
+    day_work(&mut c);
+    crate::assert_reads_back(&c.history);
+    let row = |when: &str| {
+        let r = c.history.rows.iter().find(|r| r.when == when).unwrap();
+        (r.landed.text(), r.per_pr.text(), r.fleet.text())
+    };
+    let five = agent_core::fmt::usd_est(5.0);
+    assert_eq!(row("01-13"), ("2", five.as_str(), "40%"));
+    assert_eq!(row("01-12"), ("0", "-", "0%"));
+    assert_eq!(row("11-01"), ("-", "-", "-"), "a day the queue read missed");
+    assert_eq!(row("2027-01"), ("-", "-", "-"), "a month row");
+}
+
+/// The older list is kept for the day, so it never overwrites the memo's fresher read of an item
+/// both hold: an item that landed after the older list was read still reads landed.
+#[test]
+fn the_older_list_fills_only_the_items_the_memo_missed() {
+    let item = |slug: &str, landed: bool| queue::Item {
+        slug: slug.into(),
+        project: "p".into(),
+        state: if landed {
+            queue::State::Done
+        } else {
+            queue::State::Running
+        },
+        result: landed.then(|| "landed".into()),
+        ..queue::Item::default()
+    };
+    let named: BTreeSet<String> = ["now", "old"].iter().map(|s| s.to_string()).collect();
+    let mut items = Items::new();
+    take_named(
+        &mut items,
+        &[item("now", true), item("other", true)],
+        &named,
+    );
+    take_named(&mut items, &[item("now", false), item("old", true)], &named);
+    assert!(items["now"].landed, "the memo's landed read stands");
+    assert!(
+        items["old"].landed,
+        "the older list fills what the memo missed"
+    );
+    assert!(
+        !items.contains_key("other"),
+        "an item no row names is not kept"
     );
 }
