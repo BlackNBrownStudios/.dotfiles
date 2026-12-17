@@ -20,6 +20,7 @@ use crate::bench::{board, live, models, outcomes};
 use crate::call::Call;
 use crate::json::{self, Value};
 use std::collections::HashSet;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 /// The ops this file answers.
@@ -83,18 +84,26 @@ fn cut_items(c: &Call) -> Result<Vec<Value>, Fail> {
     Ok(items)
 }
 
-/// outcomes_latest's rows as `{session_id: row}`, kept to the sessions `items` name.
+/// outcomes_latest's rows as `{session_id: row}`, kept to the sessions `items` name. The rows are
+/// read a line at a time and a row no item names is dropped as it is parsed, as the jq read them
+/// with `inputs`, so memory follows the window and not the store (ar-9434).
 fn named_outcomes(c: &Call, items: &[Value]) -> Result<Value, Fail> {
     let named: HashSet<&str> = items.iter().flat_map(models::sids).collect();
-    let rows = board::values(Path::new(need(c, "--outcomes")?)).map_err(Fail::Read)?;
-    Ok(Value::Obj(
-        rows.into_iter()
-            .filter_map(|r| {
-                let s = r.at("session_id").as_str()?.to_string();
-                named.contains(s.as_str()).then_some((s, r))
-            })
-            .collect(),
-    ))
+    let f = need(c, "--outcomes")?;
+    let file = std::fs::File::open(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
+    let mut kept = Vec::new();
+    for line in BufReader::new(file).split(b'\n') {
+        let line = line.map_err(|e| Fail::Read(format!("{f}: {e}")))?;
+        // jq reads a bad byte as U+FFFD; so does this.
+        for r in json::stream(&String::from_utf8_lossy(&line)) {
+            let (r, _) = r.map_err(|_| Fail::Read(format!("{f}: not JSON")))?;
+            let Some(s) = r.at("session_id").as_str().filter(|s| named.contains(s)) else {
+                continue;
+            };
+            kept.push((s.to_string(), r));
+        }
+    }
+    Ok(Value::Obj(kept))
 }
 
 /// `store models-json`: the models report's JSON from the files `models_json` gathers.
