@@ -1126,9 +1126,10 @@ shaping_item() {
   shaping_item shape-open gm-6 queued
   shaping_item shape-live gm-3 running
   shaping_item plain-split gm-3 queued fix
-  run cancel_shaped_away
+  printf 'game-agent-5\n' > "$NOTES_FIXTURE/tmux.sessions.lab"   # the running item's session is up, so reap leaves it
+  run cmd_reap
   assert_success
-  assert_output 'cancelled shaping item shape-split (row gm-3 closed: dropped: split -> gm-4, gm-5)'
+  assert_output --partial 'cancelled shaping item shape-split (row gm-3 closed: dropped: split -> gm-4, gm-5)'
   assert_equal "$(agent-queue show shape-split --json | jq -r '[.state, .status, .cancel_as, .cancel_why] | join("|")')" \
     'done|cancelled|moot|row gm-3 closed before its shaping started (dropped: split -> gm-4, gm-5)'
   assert_equal "$(agent-queue show shape-open --json | jq -r .state)" queued
