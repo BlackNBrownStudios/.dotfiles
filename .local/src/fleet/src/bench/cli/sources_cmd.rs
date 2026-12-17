@@ -1,5 +1,16 @@
-//! The sources and sizes ops (sources.rs, sizes.rs), as cli.rs documents them: `source-attr`,
-//! `sources-brief`, `sources-table` and `sizes`.
+//! The sources and sizes ops (sources.rs, sizes.rs):
+//!
+//! - `source-attr --now EPOCH --days N --step MIN --sources FILE --pts FILE --first FILE --usd FILE
+//!   --holds FILE --harnesses FILE --outcomes-dir DIR --items FILE`: source_attr's object, compact.
+//!   Each of the five reads takes a `--no-` switch (`--no-sources`, `--no-pts`, `--no-first`,
+//!   `--no-usd`, `--no-holds`) for one that failed; a source list that did not read leaves the rest
+//!   null.
+//! - `sources-brief`: that object, read on stdin, without its per-session map; exit 1 when the
+//!   sources were unreadable. `sources-table`: the same, as the table.
+//! - `sizes --now EPOCH --days N --bands-days N --min N --items FILE --roadmap-cmd CMD
+//!   [--json|--check]`: the size table, or its JSON; `--check` prints the band row and exits 1 when
+//!   inverted, 2 when it is unreadable. The roadmaps are asked of CMD, once for each project the
+//!   items' `row:` names.
 
 use super::{flags_only, need, print, stdin_value, text_flag, whole, Fail};
 use crate::bench::{board, outcomes, sizes, sources};
@@ -9,7 +20,7 @@ use std::path::Path;
 /// The five reads source-attr takes, each with a `--no-` switch for one that failed.
 const READS: [&str; 5] = ["--sources", "--pts", "--first", "--usd", "--holds"];
 
-/// The `--no-` switches, which cli.rs's SWITCHES lists too.
+/// The `--no-` switches, which cli.rs's `run` adds to its SWITCHES.
 pub(super) const NO_READS: [&str; 5] = [
     "--no-sources",
     "--no-pts",

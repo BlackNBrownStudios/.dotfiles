@@ -77,17 +77,7 @@
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
 //!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
 //!   a `rows` array).
-//! - `source-attr --now EPOCH --days N --step MIN --sources FILE --pts FILE --first FILE --usd FILE
-//!   --holds FILE --harnesses FILE --outcomes-dir DIR --items FILE`: source_attr's object, compact.
-//!   Each of the five reads takes a `--no-` switch (`--no-sources`, `--no-pts`, `--no-first`,
-//!   `--no-usd`, `--no-holds`) for one that failed; a source list that did not read leaves the rest
-//!   null.
-//! - `sources-brief`: that object, read on stdin, without its per-session map; exit 1 when the
-//!   sources were unreadable. `sources-table`: the same, as the table.
-//! - `sizes --now EPOCH --days N --bands-days N --min N --items FILE --roadmap-cmd CMD
-//!   [--json|--check]`: the size table, or its JSON; `--check` prints the band row and exits 1 when
-//!   inverted, 2 when it is unreadable. The roadmaps are asked of CMD, once for each project the
-//!   items' `row:` names.
+//! - `source-attr`, `sources-brief`, `sources-table`, `sizes`: in `cli/sources_cmd.rs`.
 //!
 //! The queue ops read `agent-queue stats` on stdin.
 //!
@@ -1095,7 +1085,7 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 17] = [
+const SWITCHES: [&str; 12] = [
     "--no-items",
     "--cells",
     "--report",
@@ -1108,15 +1098,10 @@ const SWITCHES: [&str; 17] = [
     "--no-merges",
     "--count",
     "--keep",
-    "--no-sources",
-    "--no-pts",
-    "--no-first",
-    "--no-usd",
-    "--no-holds",
 ];
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &SWITCHES)
+    match Call::parse(args, &[&SWITCHES[..], &sources_cmd::NO_READS].concat())
         .map_err(Fail::Usage)
         .and_then(|c| dispatch(&c))
     {
