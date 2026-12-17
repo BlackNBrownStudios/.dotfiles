@@ -598,11 +598,34 @@ fn canon_ref(r: &str, forgejo: &[String]) -> String {
         .map_or_else(|| r.to_owned(), |f| format!("{f}#{n}"))
 }
 
-/// The queue item that owns each PR ref (its `pr:` or `open_pr:`, a validate item's `review_pr:`, or the PRs it lands as a land
-/// step, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches refs in any case), the one furthest along: running, queued, waiting, then any other; the
-/// first of equals. A validate item lands the PR it reviews on a pass (agent-land --verdict), so one running, queued or
-/// waiting owns the PR its author's agent-land handed over by exit 5 (ar-9842); in any other state its `review_pr:` owns
-/// nothing, since nobody will run it. A review item stacked on a live one (`stacked_on`) says so in `stacked`. An item
+/// The PR refs an item names: its `pr:` and `open_pr:`, a validate item's `review_pr:` while it is running,
+/// queued or waiting, and the PRs it lands as a land step. A validate item lands the PR it reviews on a pass
+/// (agent-land --verdict), so a live one owns the PR its author's agent-land handed over by exit 5 (ar-9842); in
+/// any other state its `review_pr:` owns nothing, since nobody will run it.
+fn item_refs(i: &Value) -> Vec<String> {
+    let live = matches!(
+        i.at("state").as_str(),
+        Some("running" | "queued" | "waiting")
+    );
+    let fields: &[&str] = if live {
+        &["pr", "open_pr", "review_pr"]
+    } else {
+        &["pr", "open_pr"]
+    };
+    let mut refs: Vec<String> = fields
+        .iter()
+        .flat_map(|f| str_at(i, f).split([' ', ',']))
+        .filter(|r| !r.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let head = headline(i);
+    refs.extend(land_step_refs(&head, &head, ""));
+    refs
+}
+
+/// The queue item that owns each PR ref (`item_refs`, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches
+/// refs in any case), the one furthest along: running, queued, waiting, then any other; the
+/// first of equals. A review item stacked on a live one (`stacked_on`) says so in `stacked`. An item
 /// with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
 fn owners(
     items: &[Value],
@@ -611,27 +634,7 @@ fn owners(
 ) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
     for i in items {
-        let live = matches!(
-            i.at("state").as_str(),
-            Some("running" | "queued" | "waiting")
-        );
-        let fields: &[&str] = if live {
-            &["pr", "open_pr", "review_pr"]
-        } else {
-            &["pr", "open_pr"]
-        };
-        let mut refs: Vec<String> = fields
-            .iter()
-            .flat_map(|f| {
-                str_at(i, f)
-                    .split([' ', ','])
-                    .filter(|r| !r.is_empty())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        let head = headline(i);
-        refs.extend(land_step_refs(&head, &head, ""));
+        let refs = item_refs(i);
         if refs.is_empty() {
             continue;
         }
