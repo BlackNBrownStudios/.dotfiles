@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { typedCard } from "./cardshape.mjs";
 
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 
@@ -45,11 +46,6 @@ const vitals = (o = {}) => ({ head: { role: "sub", text: "1 of 2 off target" }, 
   row("Outcome", "warn", ["Oldest request 340h, limit 72h", "12 unverified, limit 0"]),
 ], ...o });
 const answer = (v, o = {}) => ({ vitals: v, grafana: "", ...o });
-// hub_core::cards::Card as served: its words fields each a Shown, whatever plain words a test gives.
-const shown = (role, x) => (x == null || typeof x === "object" ? x : { role, text: x });
-const typedCard = (c) => ({ ...c, big: shown("note", c.big), counted: shown("note", c.counted), error: shown("note", c.error),
-  parts: c.parts.map((p) => ({ ...p, label: shown("name", p.label), value: shown("note", p.value) })),
-  lists: c.lists.map((l) => ({ ...l, head: shown("name", l.head), rows: l.rows.map((f) => ({ ...f, text: shown("name", f.text), sub: shown("sub", f.sub) })) })) });
 const card = (tab, title, o = {}) => typedCard({ tab, title, big: "7", unit: "running", tone: "ok", bar: [], parts: [], lists: [], counted: "what was counted", error: null, link: "#" + tab, ...o });
 const sections = () => [
   { site: "work", title: "Work", cards: [card("home", "Needs you", { tone: "warn", big: "2", unit: "asks" }), card("projects", "Projects")] },

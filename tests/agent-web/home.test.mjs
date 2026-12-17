@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { typedCard } from "./cardshape.mjs";
 
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 
@@ -362,11 +363,6 @@ test("Proposals is one row per stream with its count and ages; a click searches 
 });
 
 // Cards as hub_core::cards serializes them: a link is its href.
-// hub_core::cards::Card as served: its words fields each a Shown, whatever plain words a test gives.
-const shown = (role, x) => (x == null || typeof x === "object" ? x : { role, text: x });
-const typedCard = (c) => ({ ...c, big: shown("note", c.big), counted: shown("note", c.counted), error: shown("note", c.error),
-  parts: c.parts.map((p) => ({ ...p, label: shown("name", p.label), value: shown("note", p.value) })),
-  lists: c.lists.map((l) => ({ ...l, head: shown("name", l.head), rows: l.rows.map((f) => ({ ...f, text: shown("name", f.text), sub: shown("sub", f.sub) })) })) });
 const card = (tab, o = {}) => typedCard({ tab, title: tab[0].toUpperCase() + tab.slice(1), big: "3", unit: "live", tone: "ok", bar: [{ tone: "ok", n: 2 }, { tone: "bad", n: 1 }],
   parts: [{ label: "Working", value: "2", tone: "ok" }], lists: [], counted: `counted on ${tab}`, error: null, link: `#${tab}`, ...o });
 // The page's cards, read from hub-core: hub_core::cards::site("work"), the cards of the work site's SECTION (Needs you, Board, Projects), here in ORDER.
