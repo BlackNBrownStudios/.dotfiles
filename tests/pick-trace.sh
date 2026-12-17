@@ -39,10 +39,67 @@ _test_pick_trace_tests() {
     END { for (p in blob) print substr(p, 7) "\t" blob[p] lib[dir[p]] }' | sort
 }
 
+# _TEST_PICK_TOP_AWK: top(f) writes file f's lines after span(), a function's to its id's file (sid)
+# and each top-level statement's to t<f>.<n>, with one index line a statement (_test_pick_trace_sums).
+# A statement is a line less its comment, with the lines that go on it (after one ending in `\`,
+# `|`, `&&` or `||`, or inside a quote, heredoc or `$( )` it opened), led by the first lines of the
+# blocks around it (each opener less indented above it, and one at its indent keep() says the line
+# stays in), so a changed `if` or `case` line changes the sum of each statement inside it. A sum
+# ends in `!` when its own lines name exit, return, exec, break, continue or set, or a function of
+# the scope that can stop the script (stops()), which change whether what follows runs
+# (_test_pick_trace_read). Why: plan ci-queue-run-pick P7; a guard such as `|| die` names no stop word.
+_TEST_PICK_TOP_AWK='
+  # stops(): stopn[w] for exit, exec and each function of the scope whose body names one, to any depth.
+  function stops(   f, i, s, w, m, j, id, more) {
+    stopn["exit"]; stopn["exec"]
+    do {
+      more = 0
+      for (f = 1; f <= nf; f++) if (!bad[f]) for (i = 1; i <= n[f]; i++) {
+        if (!((f, i) in sid)) continue
+        id = sid[f, i]; if (id in stopid) continue
+        s = line[f, i]; if ((f, i) in CC) s = substr(s, 1, CC[f, i] - 1)
+        m = split(s, w, /[^A-Za-z0-9_-]+/)
+        for (j = 1; j <= m; j++) if (w[j] in stopn) break
+        if (j > m) continue
+        stopid[id]; more = 1; m = split(fname[id], w, " "); for (j = 1; j <= m; j++) stopn[w[j]]
+      }
+    } while (more)
+  }
+  function keep(o, s) {
+    if (s ~ /^[[:space:]]*(then|do|else|elif)([^A-Za-z0-9_]|$)/) return 1
+    return o ~ /^[[:space:]]*case[[:space:]].*[[:space:]]in([[:space:]]*(#.*)?)?$/ && s !~ /^[[:space:]]*esac([^A-Za-z0-9_]|$)/
+  }
+  function top(f,   sp, u, cont, stop, i, s, out, ind, j, sind, stxt, w, m) {
+    for (i = 1; i <= n[f]; i++) {
+      s = line[f, i]
+      if (!((f, i) in sid) && (f, i) in CC) { s = substr(s, 1, CC[f, i] - 1); sub(/[[:space:]]+$/, "", s) }
+      if ((f, i) in sid) { out = sid[f, i]; cont = 0 }
+      else if ((f, i) in QL) out = "t" f "." u
+      else if (s ~ /^[[:space:]]*(#|$)/) continue
+      else if (cont) out = "t" f "." u
+      else {
+        ind = match(s, /[^[:space:]]/) - 1
+        while (sp && (sind[sp] > ind || sind[sp] == ind && !keep(stxt[sp], s))) sp--
+        out = "t" f "." (++u)
+        if (out != last) { if (last != "") close(last); last = out }
+        for (j = 1; j <= sp; j++) print stxt[j] >> out
+        sind[++sp] = ind; stxt[sp] = s
+      }
+      if (out != last) { if (last != "") close(last); last = out }
+      print s >> out
+      if ((f, i) in sid) continue
+      cont = !((f, i) in H) && s ~ /(\\|\||&&)[[:space:]]*$/
+      if (s ~ /(^|[^A-Za-z0-9_-])(exit|return|exec|break|continue|set)([^A-Za-z0-9_-]|$)/) stop[u] = 1
+      m = split(s, w, /[^A-Za-z0-9_-]+/); for (j = 1; j <= m; j++) if (w[j] in stopn) stop[u] = 1
+    }
+    for (j = 1; j <= u; j++) print "t" f "." j "\t" name[f] "\t(top)" (j in stop ? "\t!" : "") > "index"
+  }
+'
+
 # _test_pick_trace_sums <dir>: `<file>\t<function>\t<sums>\t<ids>` for each function of the scope's
-# files at HEAD, and `<file>\t(top)\t<sum>\t<id>` for the top-level code less its comment and blank
-# lines; <dir>/<id> holds the text summed (sha1). A name defined twice in a file has one sum and id
-# each, comma-joined. A file span() cannot read is the line `-\t<file>`.
+# files at HEAD, and `<file>\t(top)\t<sums>\t<ids>` for its top-level code, one sum a statement;
+# <dir>/<id> holds the text summed (sha1). A name defined twice in a file has one sum and id each,
+# comma-joined. A file span() cannot read is the line `-\t<file>`.
 _test_pick_trace_sums() {
   local dir=$1 f k=0 files=() srcs=()
   while read -r f; do
@@ -52,23 +109,15 @@ _test_pick_trace_sums() {
     files+=("$f") srcs+=("src.$k")
   done < <(_test_pick_trace_files)
   [ "$k" -gt 0 ] || return 0
-  (cd "$dir" && PICK_FILES=$(printf '%s\n' "${files[@]}") awk "$_TEST_PICK_SPAN_AWK"'
+  (cd "$dir" && PICK_FILES=$(printf '%s\n' "${files[@]}") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOP_AWK"'
     # The index comes from the file name, src.<k>: an empty file has no first record to count.
     FNR == 1 { k = substr(FILENAME, 5) + 0 }
     { span(k, FNR, $0); line[k, FNR] = $0; n[k] = FNR }
     END {
-      finish(); nf = split(ENVIRON["PICK_FILES"], name, "\n")
+      finish(); nf = split(ENVIRON["PICK_FILES"], name, "\n"); stops()
       for (f = 1; f <= nf; f++) {
         if (bad[f]) { print "-\t" name[f] > "index"; continue }
-        printf "" >> ("t" f)
-        for (i = 1; i <= n[f]; i++) {
-          if ((f, i) in sid) out = sid[f, i]
-          else if (line[f, i] !~ /^[[:space:]]*(#|$)/ || (f, i) in H) out = "t" f
-          else continue
-          if (out != last) { if (last != "") close(last); last = out }
-          print line[f, i] >> out
-        }
-        print "t" f "\t" name[f] "\t(top)" > "index"
+        top(f)
       }
       if (last != "") close(last)
       for (id = 1; id <= ids; id++) if (!bad[ffile[id]]) {
@@ -82,8 +131,8 @@ _test_pick_trace_sums() {
   (cd "$dir" && awk -F'\t' '$1 != "-" {print $1}' index | sort -u | xargs -r sha1sum --) |
     awk -F'\t' 'NR == FNR { split($0, s, "  "); sum[s[2]] = s[1]; next }
       $1 == "-" { print; next }
-      { k = $2 FS $3
-        if (k in sums) { sums[k] = sums[k] "," sum[$1]; ids[k] = ids[k] "," $1 } else { o[++n] = k; sums[k] = sum[$1]; ids[k] = $1 } }
+      { k = $2 FS $3; sm = sum[$1] $4
+        if (k in sums) { sums[k] = sums[k] "," sm; ids[k] = ids[k] "," $1 } else { o[++n] = k; sums[k] = sm; ids[k] = $1 } }
       END { for (i = 1; i <= n; i++) print o[i] FS sums[o[i]] FS ids[o[i]] }' - "$dir/index"
 }
 
@@ -101,10 +150,30 @@ _test_pick_trace_names() {
 # speak for, then either `W <why>` (the map cannot speak for the change) or `H <test>` for each test whose
 # run called a function the change reaches and `R <name>` for each function at HEAD that names a changed
 # one, to any depth (test_pick_trace).
+# A file's top-level code is read by its statements whose sum the map lacks (topnew()), so a new
+# default or source line does not send a change to the read when no changed statement names a
+# function the change reaches; a statement that can stop the script (a sum ending in `!`), changed
+# or gone, or a change to the order of the statements the map and HEAD share, reads all of them, as
+# it changes what runs after it. Limits: a statement gone is not read (its text is not in the map), a
+# function from outside the scope is not known to stop the script, and neither is a command failing
+# under `set -e`, as data flow is out of P5's reach.
 _test_pick_trace_read() {
   local map=$1
   [[ $map == /* ]] || map=$PWD/$map
   (cd "$2" && awk -F'\t' "$_TEST_PICK_TOK_AWK"'
+    # topnew(<map sums>, <sums>, <ids>): the ids of the statements whose sum the map lacks (counted:
+    # two equal statements are two); all when one ending in `!` changed, the statements both hold
+    # are in another order (hk, mk), or the map predates P7.
+    function topnew(ms, hs, hi,   cnt, kept, a, b, c, m, nh, j, r, stp, hk, mk) {
+      m = split(ms, c, ","); for (j = 1; j <= m; j++) cnt[c[j]]++
+      nh = split(hs, a, ","); split(hi, b, ",")
+      for (j = 1; j <= nh; j++)
+        if (cnt[a[j]] > 0) { cnt[a[j]]--; kept[a[j]]++; hk = hk "," a[j] }
+        else { r = r "," b[j]; if (a[j] ~ /!$/) stp = 1 }
+      for (j in cnt) if (cnt[j] > 0 && j ~ /!$/) stp = 1
+      for (j = 1; j <= m; j++) if (kept[c[j]] > 0) { kept[c[j]]--; mk = mk "," c[j] }
+      return stp || hk != mk ? hi : substr(r, 2)
+    }
     FILENAME == ARGV[1] {
       if ($1 == "F") mapsum[$2 FS $3] = $4
       else if ($1 == "T") mapt[$2] = $3
@@ -113,7 +182,8 @@ _test_pick_trace_read() {
     }
     FILENAME == ARGV[2] {
       if ($1 == "-") { print "W\tspan() cannot read " $2 " at HEAD"; bad = 1; exit }
-      k = $1 FS $2; ids[k] = $4; if (!(k in mapsum) || mapsum[k] != $3) D[k]
+      k = $1 FS $2; ids[k] = $4
+      if (!(k in mapsum) || mapsum[k] != $3) { D[k]; if ($2 == "(top)") ids[k] = topnew((k in mapsum) ? mapsum[k] : "", $3, $4) }
       next
     }
     { if (!($1 in mapt) || mapt[$1] == "-" || mapt[$1] != $2) print "S\t" $1 }
@@ -145,7 +215,7 @@ _test_pick_trace_read() {
           k = kl[j]; if (k in seen) continue
           seen[k]; split(k, kf, FS)
           if (k in D) {
-            if (kf[2] == "(top)") { print "W\tthe top-level code of " kf[1] " changed since the map and names " t; exit }
+            if (kf[2] == "(top)") { print "W\ta top-level statement of " kf[1] " changed since the map and names " t; exit }
             if (!(k in mapsum)) { print "W\t" kf[2] " in " kf[1] " is new since the map and names " t; exit }
             inS[k]
           }
@@ -191,8 +261,8 @@ _test_pick_trace_since() {
 # changed file of the scope span() reads must be changed only inside functions (_test_pick_touched),
 # each such function must be in the map, and so must each function that changed since the map (its
 # sum differs) and names a changed one at HEAD, directly or through other functions, which joins them;
-# a changed top-level line that names one, a scope file span() cannot read at HEAD, or a function the map lacks leaves the whole
-# change to the read above. Sets _TEST_PICK_TRACE_WHY, empty when the map speaks for the change, else
+# a top-level statement that changed since the map and names one (_test_pick_trace_read), a scope file
+# span() cannot read at HEAD, or a function the map lacks leaves the whole change to the read above. Sets _TEST_PICK_TRACE_WHY, empty when the map speaks for the change, else
 # why not; then _TEST_PICK_TRACE_REST (the change less those files: the read above judges it for
 # every test), _TEST_PICK_TRACE_HIT (the tests whose run called a function the change reaches),
 # _TEST_PICK_TRACE_STALE (the tests the map cannot speak for: changed since the trace, new, never

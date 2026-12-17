@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # The function trace (plan ci-queue-run-pick P5): the hook a traced run sources, the map
 # tests/fn-trace.sh builds from what it wrote, and the pick pick.sh makes from that map (PICK_FN_MAP),
-# in a fixture repo with a fleet-dispatch whose `run` verb calls land_brief only with --land.
+# in a fixture repo with a fleet-dispatch whose `run` verb calls land_brief only with --land; the
+# top-level statements a map is stale for (P7).
 
 bats_require_minimum_version 1.5.0
 load 'pick'
@@ -307,4 +308,50 @@ EOF
   assert_line unit/fleet_dispatch/run_plain.bats
   assert_line unit/fleet_dispatch/status.bats
   refute_line unit/other.bats
+}
+
+@test "a top-level statement changed since the map is read only when it names a function the change reaches" {
+  fix_init
+  "$FIX/tests/fn-trace.sh" "$TRACE" >"$BATS_TEST_TMPDIR/map"
+  # After the trace: a new default and a changed status arm, which name no function the change reaches.
+  sed -i 's/^case /: "${FD_MODE:=plain}"   # mode, land_brief reads none\ncase /; s/^  status) cmd_status ;;$/  status) shift; cmd_status "$@" ;;/' "$FIX/.local/src/fleet-dispatch/fleet-dispatch"
+  fix_commit after-trace
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_output "$(printf '%s\n' unit/fleet_dispatch/doc.bats unit/fleet_dispatch/run_land.bats)"
+  [[ "$stderr" == *"speaks for the change to 1 traced files"* ]]
+  # The negative control: a new arm that calls land_brief.
+  sed -i 's/^esac$/  land) land_brief ;;\nesac/' "$FIX/.local/src/fleet-dispatch/fleet-dispatch"
+  fix_commit land-arm
+  sed -i 's/echo landed/echo landed again/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land-again
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_line unit/fleet_dispatch/run_plain.bats
+  [[ "$stderr" == *"cannot speak for this change (a top-level statement of .local/src/fleet-dispatch/fleet-dispatch changed since the map and names land_brief)"* ]]
+}
+
+@test "a changed top-level statement that can stop the script, or a moved one, has every statement read" {
+  local change
+  # After the map: a guard that ends the script before the arms through exit, one through a function
+  # of the scope that exits, and the land arm moved ahead of the run arm. None names a reached function.
+  for change in 's/^case /[ -z "${FD_OFF:-}" ] || exit 0\ncase /' 's/^case /[ -z "${FD_OFF:-}" ] || die off\ncase /' \
+    '/^  land) land_brief ;;$/d; s/^  run) /  land) land_brief ;;\n  run) /'; do
+    rm -rf "$BATS_TEST_TMPDIR/repo" "$BATS_TEST_TMPDIR/trace"
+    fix_init
+    sed -i 's/^esac$/  land) land_brief ;;\nesac/' "$FIX/.local/src/fleet-dispatch/fleet-dispatch"
+    printf 'die() {\n  echo "$*" >&2\n  exit 1\n}\n' >>"$FIX/.local/src/fleet-dispatch/lib/start.sh"
+    fix_commit land-arm
+    "$FIX/tests/fn-trace.sh" "$TRACE" >"$BATS_TEST_TMPDIR/map"
+    sed -i "$change" "$FIX/.local/src/fleet-dispatch/fleet-dispatch"
+    fix_commit change
+    sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+    fix_commit land
+    PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+    assert_success
+    assert_line unit/fleet_dispatch/run_plain.bats
+    [[ "$stderr" == *"(a top-level statement of .local/src/fleet-dispatch/fleet-dispatch changed since the map and names land_brief)"* ]]
+  done
 }

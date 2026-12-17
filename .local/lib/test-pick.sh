@@ -354,8 +354,9 @@ _test_pick_sourcers() {
 # read that way: a column-0 definition inside an open one (a body closed by an indented brace), or
 # a definition, a heredoc or a quote left open at the end (finish()), two heredocs opened on one
 # line. lex() carries the open quotes across lines, so H[file, line] marks a line that starts in a
-# heredoc's body or inside a quote, where a `#` or blank line is data and no definition starts; a
-# `<<` inside `((` is a shift, not a heredoc.
+# heredoc's body or inside a quote, where a `#` or blank line is data and no definition starts, and
+# QL[file, line] one that starts inside any of them or a `$( )`, which goes on a statement; a `<<`
+# inside `((` is a shift, not a heredoc.
 # A definition starts at column 0; one indented outside a function (inside an `if`) is top-level code.
 _TEST_PICK_SPAN_AWK='
   function hdr(s,   m) {
@@ -368,10 +369,10 @@ _TEST_PICK_SPAN_AWK='
     return m
   }
   # lex(f, s): the quote stack qs[f] after the line, one character a level: the quote, "a" for an
-  # ANSI-C $-quote, "(" for $( ). A `#` after a blank in code ends the line; a `<<word` in code
-  # opens a heredoc.
+  # ANSI-C $-quote, "(" for $( ). A `#` after a blank in code ends the line (CC[f, line] its
+  # column); a `<<word` in code opens a heredoc.
   function lex(f, s,   q, i, n, c, t, w) {
-    q = qs[f]; n = length(s)
+    q = qs[f]; n = length(s); cc = 0
     for (i = 1; i <= n; i++) {
       c = substr(s, i, 1); t = substr(q, length(q))
       if (t == "\047") { if (c == "\047") q = substr(q, 1, length(q) - 1); continue }
@@ -383,7 +384,7 @@ _TEST_PICK_SPAN_AWK='
       else if (c == "\047") q = q (substr(s, i - 1, 1) == "$" ? "a" : c)
       else if (t == "(" && c == "(") q = q c
       else if (t == "(" && c == ")") q = substr(q, 1, length(q) - 1)
-      else if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];&|(]/)) break
+      else if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];&|(]/)) { cc = i; break }
       else if (c == "<" && substr(s, i - 1, 1) != "<" && s !~ /\(\(/ &&
         match(substr(s, i), /^<<-?[[:space:]]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*["\047]?/)) {
         if (hw[f] != "") bad[f] = 1
@@ -397,13 +398,13 @@ _TEST_PICK_SPAN_AWK='
     if (hw[f] != "") {
       H[f, n] = 1; w = s; if (hs[f]) sub(/^\t+/, "", w)
       if (w == hw[f]) hw[f] = ""
-      if (cur[f]) sid[f, n] = cur[f]
+      QL[f, n] = 1; if (cur[f]) sid[f, n] = cur[f]
       return
     }
-    q = qs[f]; lex(f, s)
+    q = qs[f]; lex(f, s); if (cc) CC[f, n] = cc
     if (q != "") {
       if (substr(q, length(q)) != "(") H[f, n] = 1
-      if (cur[f]) sid[f, n] = cur[f]
+      QL[f, n] = 1; if (cur[f]) sid[f, n] = cur[f]
       return
     }
     h = hdr(s)

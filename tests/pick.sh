@@ -32,7 +32,8 @@
 # or a function whose body names one that changed since the map, the tests whose code or helpers name
 # a changed file (they read it as text, which no trace shows), and the static pick of the rest of the
 # change; a test changed since the map or not traced is read as before, and a change the map
-# cannot speak for (top-level code, a function the map lacks, a map more than 3 days older than the base
+# cannot speak for (a top-level statement changed since the map that names a function the change reaches,
+# a function the map lacks, a map more than 3 days older than the base
 # or whose commit is not in the checkout) falls back to the read with a line saying why; a test that runs
 # a file changed since the map which names what the change reaches is read as before too (test_pick_trace
 # in tests/pick-trace.sh). Why: a one-line change to start.sh's
