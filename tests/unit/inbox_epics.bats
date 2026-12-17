@@ -143,7 +143,7 @@ setup() {
 @test "row_checked drops a #why/ slug that names no one reason, and the line's own reason takes its place (ar-8464)" {
   # negative controls: an ambiguous prefix (fault, feature, firing-alert), an unknown slug, a full slug kept
   run row_checked 'fix(ui): a #why/f' game "$EPICS" 'fix(ui): a #why/requested #agent' "$BOARD"
-  assert_output 'fix(ui): a #why/requested'
+  assert_output 'fix(ui): a #why/requested #high'
   run row_checked 'fix(ui): a #why/no-such-reason' game "$EPICS" 'fix(ui): a #agent' "$BOARD"
   assert_output 'fix(ui): a'
   run row_checked 'fix(ui): a #why/fault' game "$EPICS" 'fix(ui): a #why/requested' "$BOARD"
@@ -152,14 +152,14 @@ setup() {
 
 @test "row_checked drops a #why/ cut at the slash, never completes to a verify-pass-only reason, and checks the line's own slug (ar-8464)" {
   run row_checked 'fix(ui): a #why/' game "$EPICS" 'fix(ui): a #why/requested' "$BOARD"
-  assert_output 'fix(ui): a #why/requested'
+  assert_output 'fix(ui): a #why/requested #high'
   run row_checked 'fix(ui): a #why/qu' game "$EPICS" 'fix(ui): a #agent' "$BOARD"
   assert_output 'fix(ui): a'
   run row_checked 'fix(ui): a #why/fi' game "$EPICS" 'fix(ui): a #agent' "$BOARD"
   assert_output 'fix(ui): a'
   # the row names none, and the line's own slug is the cut one
   run row_checked 'fix(ui): a' game "$EPICS" 'fix(ui): a #why/runtim' "$BOARD"
-  assert_output 'fix(ui): a #why/runtime-fault'
+  assert_output 'fix(ui): a #why/runtime-fault #high'
   # negative control: the full verify-pass-only slug stays
   run row_checked 'fix(ui): a #why/quick-fault' game "$EPICS" 'fix(ui): a' "$BOARD"
   assert_output 'fix(ui): a #why/quick-fault'
