@@ -196,8 +196,16 @@ fn a_near_duplicate_is_the_same_type_and_most_title_words() {
         ["2026-11-21", "b1", "claude:sonnet"],
         "counts, readings, ratios, signs and times are not names; builds, lanes and dates are"
     );
+}
+
+#[test]
+fn the_next_pass_of_a_series_is_its_own_row() {
+    let mut n: Vec<String> = names("- [ ] chore(x): pass 9: phase 2, exit 1 for 3 days")
+        .into_iter()
+        .collect();
+    n.sort();
     assert_eq!(
-        names("chore(x): pass 9: phase 2, exit 1 for 3 days"),
+        n,
         ["pass 9", "phase 2"],
         "the ordinal after a series word is a name; a count after any other word is not"
     );
