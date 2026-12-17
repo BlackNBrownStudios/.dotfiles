@@ -1222,3 +1222,106 @@ fn a_parent_stays_open_when_the_queue_cannot_say_who_holds_it() {
         "the queue could not say: {unknown}"
     );
 }
+
+// ar-10073: a row may sit under another project's row (`#of/` across projects, as ar-10068 under
+// home-config's ar-5278), which the parent's own tree never reads, so a drop, `--children drop`,
+// a spent close and unfile each left it open under a closed parent. Each now sees it.
+#[test]
+fn a_child_in_another_project_holds_its_parent_open() {
+    let v = vault(
+        "kid-elsewhere",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n\
+             - [ ] feat(ui): the pause #high <!-- id:sc-4 -->\n\
+             - [ ] fix(ui): pause blinks #high #of/sc-4 <!-- id:sc-5 -->\n\
+             - [ ] feat(ui): the sound #high <!-- id:sc-6 -->\n",
+    );
+    let other = v.root.join("projects/other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("summary.md"), "# other\n").unwrap();
+    fs::write(
+        other.join("README.md"),
+        "# other\nVersion: v0.1.0\n\n## Tasks\n\
+         - [ ] fix(net): the menu's server half #of/sc-1 <!-- id:ot-1 -->\n\
+         - [ ] fix(net): the blink's server half #of/sc-5 <!-- id:ot-2 -->\n\
+         - [x] fix(net): the sound's, closed #of/sc-6 <!-- id:ot-3 done:2026-12-01 pr:1 -->\n\
+         - [ ] check(epics): verify sc-6 #of/sc-6 <!-- id:ot-4 -->\n",
+    )
+    .unwrap();
+    let id = |i: &str| Pick::Id(i.to_string());
+    let cut = |i: &str, kids: Option<&Children>| {
+        drop(
+            &v.p,
+            &v.log,
+            "scratch",
+            &id(i),
+            Some("moot"),
+            None,
+            Lane::Human,
+            kids,
+        )
+    };
+
+    // sc-1's last child here closes, and ot-1 keeps it open.
+    let code = done(
+        &v.p,
+        &v.log,
+        "scratch",
+        &id("sc-2"),
+        Some("pr:7"),
+        None,
+        None,
+        Lane::Human,
+        None,
+    );
+    assert_eq!(code.unwrap(), 0);
+    assert!(row_of(&v, "sc-1").starts_with("- [ ]"), "{}", v.read());
+
+    let before = v.read();
+    for kids in [
+        None,
+        Some(Children::Onto("sc-6".into())),
+        Some(Children::Close),
+    ] {
+        let err = cut("sc-1", kids.as_ref()).unwrap_err().to_string();
+        assert!(
+            err.contains("sc-1 has 1 open child row(s) (ot-1 at other human line 5), 1 of them in another project"),
+            "{kids:?}: {err}"
+        );
+    }
+    let err = unfile(
+        &v.p,
+        &v.log,
+        "scratch",
+        &id("sc-1"),
+        "shape it",
+        Lane::Human,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("ot-1 at other human line 5"), "{err}");
+    // ot-2 sits under sc-5, which `--children drop` would close with sc-4.
+    let err = cut("sc-4", Some(&Children::Close)).unwrap_err().to_string();
+    assert!(err.contains("ot-2 at other human line 6"), "{err}");
+    assert_eq!(v.read(), before, "a refusal writes nothing");
+
+    // NEGATIVE CONTROLS: a closed row and an epic's verify elsewhere hold nothing open, moving
+    // sc-5 leaves ot-2 under an open row, and with ot-1 gone sc-1 drops.
+    let sc6 = HashSet::from(["sc-6".to_string()]);
+    assert!(open_elsewhere(&v.p, "scratch", &sc6).unwrap().is_empty());
+    assert_eq!(
+        cut("sc-4", Some(&Children::Onto("sc-6".into()))).unwrap(),
+        0
+    );
+    assert!(row_of(&v, "sc-4").contains("dropped: moot"));
+    assert!(row_of(&v, "sc-5").contains("#of/sc-6"));
+    fs::write(
+        other.join("README.md"),
+        "# other\nVersion: v0.1.0\n\n## Tasks\n\
+         - [ ] fix(net): the blink's server half #of/sc-5 <!-- id:ot-2 -->\n",
+    )
+    .unwrap();
+    assert_eq!(cut("sc-1", None).unwrap(), 0);
+    assert!(row_of(&v, "sc-1").contains("dropped: moot"));
+}
