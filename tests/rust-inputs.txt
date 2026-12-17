@@ -43,6 +43,7 @@
 .local/src/hub-core    .local/src/docs/stages.md
 .local/src/hub-core    tests/agent-web/tilecast-schema.sh
 .local/src/hub-core    .config/areas/groups
+.local/src/hub-core    .config/spend-work/classes
 .local/src/fleet       .local/src/agent-queue/
 .local/src/fleet       .local/src/claude-acct/
 .local/src/fleet       .local/src/agent-ask/
