@@ -152,14 +152,13 @@ fn act(key: &str) -> &'static str {
         "slots" | "other" | "low" => "Run fleet-dispatch headroom",
         "rows" | "rowstate" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
-        "cut" => "Read the newest lines of ~/.agent/dispatch/pass-steps.jsonl",
         "fill" => "Run store-sync, which says why the store cannot reach origin",
         "unnamed" | "twin" => "Run fleet-dispatch starved",
         "load" => "See the fleet-pace skill",
         "assess" => "Run fleet-assess",
         "account" => "Run claude-acct status",
         "blocked" | "starved" => "Run agentctl start fleet-dispatch, then read its verdicts",
-        "flapping" | "failed" | "failing" | "could" => "Run agentctl logs fleet-dispatch",
+        "flapping" | "failed" | "failing" | "could" | "cut" => "Run agentctl logs fleet-dispatch",
         "late" => "Run systemctl --user status agentctl-fleet-dispatch.timer",
         "shepherd" => "Use the shepherd skill, triage",
         "stalled" => "Run fleet-sessions close",
@@ -1122,7 +1121,7 @@ pub(crate) mod tests {
         assert_eq!(
             texts(&v, &Ready::default()),
             [
-                "The last 4 pass(es) were stopped before starting anything | Read the newest lines of ~/.agent/dispatch/pass-steps.jsonl",
+                "The last 4 pass(es) were stopped before starting anything | Run agentctl logs fleet-dispatch",
             ]
         );
         assert_eq!(v.exceptions[0].level, Level::Red);
