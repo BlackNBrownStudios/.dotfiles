@@ -1145,11 +1145,6 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     )
 }
 
-/// `s` with a headed block of lines under it, kept line by line (a card's `counted` hover).
-fn with_lines(s: &Shown, head: &str, lines: &[&str]) -> Shown {
-    Shown::note_lines(&format!("{}\n{head}\n{}", s.full(), lines.join("\n")))
-}
-
 /// Board: every open row on the boards, held ones left out, the feed's `totals` (`tasks::Totals`,
 /// the waybar hover's `all lanes` count too), the rows Projects' Board lists. Late rows (past their `#due`) and rows the human
 /// asked for that nothing has started come first.
@@ -1206,7 +1201,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     // part above is their sum.
     let windows = f.sprint_lines(None);
     if !windows.is_empty() {
-        c.counted = with_lines(&c.counted, "Sprint by project:", &windows);
+        c.counted = c.counted.with_lines("Sprint by project:", &windows);
     }
     c.big = Shown::note(&n_open.to_string());
     c.unit = "open".into();
