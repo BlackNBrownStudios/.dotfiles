@@ -122,6 +122,7 @@ impl Writer {
             person: false,
             session: false,
             attended: None,
+            approvals: None,
             triage: Triage::Off,
             queue: None,
             pr: None,
@@ -164,14 +165,11 @@ impl Writer {
     /// is not held behind inbox-triage (planning.md, Epic:). A dispatched, headless or runner
     /// writer has no `attended` session, so its epic still waits in the outbox.
     pub(super) fn approved_plan_epic(&self, text: &str) -> bool {
-        self.attended.as_deref().is_some_and(|session| {
-            admission::exempt(admission::PLAN_APPROVED_EPIC)
-                && approved_in(
-                    &agent_core::store::path("plans").join(APPROVED_LEDGER),
-                    session,
-                    text,
-                )
-        })
+        let (Some(session), Some(ledger)) = (self.attended.as_deref(), self.approvals.as_deref())
+        else {
+            return false;
+        };
+        admission::exempt(admission::PLAN_APPROVED_EPIC) && approved_in(ledger, session, text)
     }
 
     fn walk_story(&self, details: &[String]) -> bool {

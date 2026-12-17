@@ -762,3 +762,55 @@ fn only_a_session_the_human_opened_is_attended() {
     let person = derived(&caller(Kind::Human, "", "", ""), None);
     assert_eq!(person.attended, None);
 }
+
+#[test]
+fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_meets() {
+    // notes-plan-approved-epic: the human's approval is their go-ahead, so the epic skips the
+    // outbox, and still meets, before anything is written, the system and standing-epic checks a
+    // session's own epic meets with triage off. (No test project has a project-map code, so
+    // filing any epic ends at new_rows' id refusal; the checks before it are what is proved.)
+    let title = "epic(ui): a pause menu the player can open";
+    let (root, ledger) = approved_plan("intake", "pause-x", title, "s1");
+    let (root2, ledger2) = approved_plan("standing", "std-x", "epic(ui): ui to standard", "s1");
+    let v = vault("approved-epic", "", "");
+    let session = || Writer::of(None, Some("s1".into()), None, None, &[], false);
+    let with = |l: &PathBuf| Writer {
+        approvals: Some(l.clone()),
+        ..session()
+    };
+    let add = |w: &Writer, text: &str, systems: Option<&str>| {
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            None,
+            Lane::Human,
+            w,
+            systems,
+        )
+        .map_err(|e| e.to_string())
+    };
+    let epic = format!("{title} #plan/pause-x");
+    let e = add(&with(&ledger), &epic, Some("/nonexistent/systems")).expect_err("refused");
+    assert!(e.contains("names one of scratch's systems"), "{e}");
+    let e = add(
+        &with(&ledger2),
+        "epic(ui): ui to standard #plan/std-x",
+        None,
+    )
+    .expect_err("refused");
+    assert!(e.contains("standing epic"), "{e}");
+    assert!(!with(&ledger).inboxes_row(&epic, &[]));
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
+    // NEGATIVE CONTROL: the same session with no ledger sends the epic to the outbox and never
+    // reaches the system check (its add stops at the id refusal instead).
+    assert!(session().inboxes_row(&epic, &[]));
+    let e = add(&session(), &epic, Some("/nonexistent/systems")).expect_err("no code");
+    assert!(e.contains("no `code`"), "{e}");
+    for r in [root, root2, v.root.clone()] {
+        let _ = fs::remove_dir_all(r);
+    }
+}

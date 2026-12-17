@@ -168,6 +168,9 @@ pub struct Writer {
     /// The session id of a claude session the human opened: a session with no queue item and no
     /// runner. Only its approved plan's epic skips the outbox ([`Writer::approved_plan_epic`]).
     pub(super) attended: Option<String>,
+    /// The approved-plan ledger [`Writer::approved_plan_epic`] reads: the plans store's in
+    /// [`Writer::from_env`], none elsewhere, so a test's writer reads only the ledger it is given.
+    pub(super) approvals: Option<std::path::PathBuf>,
     /// Whether inbox-triage reads the outbox, so a row may wait there.
     pub(super) triage: Triage,
     /// The agent-queue asked which live item holds a row like this one ([`overlap`]), or owns its
@@ -199,6 +202,7 @@ impl Writer {
             queue: Some(QUEUE_BIN.to_string()),
             // A headless claude (`claude -p`) has no human to approve its plan.
             attended: base.attended.clone().filter(|_| !caller.headless),
+            approvals: Some(agent_core::store::path("plans").join(APPROVED_LEDGER)),
             ..base
         }
     }
@@ -277,6 +281,7 @@ impl Writer {
             person: !automated && origin.is_none(),
             session: session.is_some(),
             attended: session.filter(|_| !unattended),
+            approvals: None,
             triage: Triage::On,
             queue: None,
             pr: None,
@@ -322,6 +327,7 @@ impl Writer {
             person: false,
             session: false,
             attended: None,
+            approvals: None,
             triage: Triage::On,
             name: None,
             refused: None,
