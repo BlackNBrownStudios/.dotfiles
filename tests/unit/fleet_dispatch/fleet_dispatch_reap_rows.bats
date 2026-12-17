@@ -409,7 +409,7 @@ rerun_item() {
   # the ask the routed post filed its row under: the record names it, and the gate follows it once the ask is on file
   printf 'id: Rt1x\nstatus: cancelled\nproject: game\nkind: question\nquestion: Can you be at the panel with a keyboard?\nrouted_row: Rt1x\nclosed_reason: routed at post: an action, not a decision: sheet row sh-5\n' > "$d/game/Rt1x.md"
   mkdir -p "$d/_unscoped"
-  printf 'id: loose1\nstatus: cancelled\nproject: _unscoped\nkind: question\noptions: queue|wait\noption_notes: queue it|wait\nquestion: Queue the measure?\nclosed_reason: moot\n' > "$d/_unscoped/loose1.md"
+  printf 'id: loose1\nstatus: cancelled\nproject: _unscoped\nkind: question\noptions: queue|wait\noption_notes: queue it|wait\nquestion: Queue the measure?\nclosed_reason: stale\n' > "$d/_unscoped/loose1.md"
   # post as agent-ask's own: _unscoped is no canonical project, and an action is routed to a sheet row, exit 2, no id
   mv "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-ask-sheet"
   stub agent-ask "$(cat <<'STUB'
@@ -487,6 +487,28 @@ STUB
   grep -q '^- \[ \] check(game): two gates .*#ask/live1.*#ask/sheet1/line <!-- id:gm-36 -->' <<<"$rows" || fail "$rows"
   # an agent's cancel in the same pass (gone1, "superseded by later") is still posed again
   grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-33 -->' <<<"$rows" || fail "$rows"
+}
+
+@test "reap: an ask cancelled as moot or its premise gone is not posed again; the gate comes off and the row goes on (ar-10072)" {
+  settle_fixture
+  local d="$HOME/.agent/asks/game"
+  printf 'id: moot1\nstatus: cancelled\nproject: game\nkind: question\nquestion: Drain the outbox?\nclosed_reason: moot: the outbox is empty, nothing to drain\n' > "$d/moot1.md"
+  printf 'id: moot2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Wait for the PR?\nclosed_reason: Premise gone: the PR merged\n' > "$d/moot2.md"
+  row game agent gm-41 "- [ ] feat(game): drain it $T #ask/moot1/a <!-- id:gm-41 -->"
+  row game agent gm-42 "- [ ] feat(game): after the PR $T #ask/moot2 #now <!-- id:gm-42 -->"
+  row game agent gm-43 "- [ ] feat(game): superseded $T #ask/gone1 <!-- id:gm-43 -->"
+  run settle_answered_gates
+  assert_success
+  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  # NEGATIVE CONTROL: before ar-10072 both were posed again (xFC9YE re-posed avKvrw's "moot: the outbox is empty")
+  grep -q '^- \[ \] feat(game): drain it .* <!-- id:gm-41 -->' <<<"$rows" || fail "$rows"
+  run grep -E '#ask/(moot1|moot2)|#ask/rep[0-9]+ <!-- id:gm-4[12]|#ask/sheet' <<<"$rows"
+  assert_failure
+  grep -q '^- \[ \] feat(game): after the PR .*#now <!-- id:gm-42 -->' <<<"$rows" || fail "$rows"
+  [ ! -e "$REPOSED/moot1" ] && [ ! -e "$REPOSED/moot2" ] || fail "a moot cancel was posed again"
+  grep -q 'took #ask/moot1/a off game row gm-41: ask moot1 was cancelled as moot (moot: the outbox is empty' "$FLEET_DISPATCH_JOURNAL"
+  # an agent's other cancel in the same pass is still posed again
+  grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-43 -->' <<<"$rows" || fail "$rows"
 }
 
 @test "reap: an ask routed to the human's sheet is never posed again; its row keeps its #ask gate whether the ask was routed to a hold or a sheet row and joins no hold, and a cancel after routing puts it on the decision sheet (ar-8410, ar-8574, ar-8874)" {
