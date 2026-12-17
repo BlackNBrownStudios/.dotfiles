@@ -232,14 +232,14 @@ project_gaps() {
 # and why that project's open rows could not fill it (ar-6532: trader sat at 0 of min_live 2 for days, and no pass
 # said why). The reasons are counted from the last pass's candidates snapshot ($CANDIDATES, `suggest`'s `blocked`;
 # a read of it costs nothing, a live suggest costs seconds a pass), each open row once under its first reason.
-# FLOOR_SHORT carries the lines to the pass's settle line, and a project's first line in a pass is one dispatch
-# `floor-short` chain event from it (FLOOR_SHORT_SENT: the backfill and top-up fills call this again; a dry run
-# writes none), so the record shows the shortfall now log.md is gone (#4915 review).
-# Reporting only: no gate, hold or judge rule reads it.
+# FLOOR_SHORT carries the lines to the pass's settle line, and each line is a dispatch `floor-short` chain event from
+# its project when its count changed (floor_short_event), so the record shows the shortfall now log.md is gone (#4915
+# review). Reporting only: no gate, hold or judge rule reads it.
 floor_shortfall() {
-  local pgaps; pgaps=$(project_gaps); [ -n "$pgaps" ] || return 0
-  local gap ps p have short why line log_tail
+  local pgaps; pgaps=$(project_gaps)
+  local gap ps p have short why line shorts=''
   while read -r gap ps; do
+    [ -n "$gap" ] || continue
     have=$(for p in $ps; do tr ' ' '\n' <<<"${1:-}" | grep -cxF -- "$p" || true; done | awk '{ n += $1 } END { print n + 0 }')
     short=$gap; [ "$DRY" != 1 ] || short=$(( gap - have ))   # a real pass queued what it promoted, so project_gaps is already net of it
     [ "$short" -gt 0 ] || continue
@@ -257,9 +257,31 @@ floor_shortfall() {
       line="$p still $short under its min_live, this fill promoted $have for its class: $why"
       FLOOR_SHORT+="${FLOOR_SHORT:+; }$line"
       say "$line"
-      [ "$DRY" = 1 ] || [[ " ${FLOOR_SHORT_SENT:-} " == *" $p "* ]] || { FLOOR_SHORT_SENT+=" $p"; dispatch_event floor-short "$p" "$line"; }
+      shorts+=" $p"; floor_short_event "$p" "$short" "$line"
     done
   done <<<"$pgaps"
+  floor_shorts_keep "$shorts"
+}
+
+# floor_short_event <project> <short> <line> -- one dispatch `floor-short` event with <line> when <project>'s FLOOR_SHORTS
+# stamp names another short count, or none, or is a day old, so a shortfall that lasts writes once a day while it does
+# (a day-window reader still sees it), never once a pass (the timer's 15 min, and the backfill and top-up fills call
+# floor_shortfall again in the same pass), as skipped events go by change of gate. A dry run writes nothing.
+floor_short_event() {
+  [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
+  local now; now=$(date +%s)
+  # mechanism: 86400, the day a day-window reader of the record (record_day, notes log --days 1) looks back
+  awk -F'\t' -v p="$1" -v n="$2" -v cut="$(( now - 86400 ))" '$1 == p && $2 == n && $3 >= cut { f = 1 } END { exit !f }' "$FLOOR_SHORTS" 2>/dev/null && return 0
+  dispatch_event floor-short "$1" "$3"
+  mkdir -p "${FLOOR_SHORTS%/*}" || return 0
+  { awk -F'\t' -v p="$1" '$1 != p' "$FLOOR_SHORTS" 2>/dev/null; printf '%s\t%s\t%s\n' "$1" "$2" "$now"; } > "$FLOOR_SHORTS.$BASHPID" &&
+    mv -f "$FLOOR_SHORTS.$BASHPID" "$FLOOR_SHORTS"
+}
+# floor_shorts_keep <projects> -- drop the FLOOR_SHORTS stamps of every project not in <projects> (the ones still short
+# this fill), so a floor that filled and falls short again writes a new event. A dry run keeps them.
+floor_shorts_keep() {
+  [ "${DRY:-0}" != 1 ] && [ -s "$FLOOR_SHORTS" ] || return 0
+  awk -F'\t' -v keep=" $1 " 'index(keep, " " $1 " ")' "$FLOOR_SHORTS" > "$FLOOR_SHORTS.$BASHPID" && mv -f "$FLOOR_SHORTS.$BASHPID" "$FLOOR_SHORTS"
 }
 
 # class_gap <class> <tag> -> how many runnable items carrying <tag> the class lacks under its classes.json

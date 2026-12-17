@@ -70,6 +70,16 @@ floor_short() { grep -- '--action floor-short' "$NOTES_FIXTURE/calls.log" 2>/dev
   run floor_short
   assert_line --index 0 --regexp '^notes ingest record --stage dispatch --action floor-short --from game --by fleet-dispatch -- game still 2 under its min_live, this fill promoted 0 for its class: 2 open rows'
   [ "${#lines[@]}" -eq 1 ] || fail "expected one floor-short event, got: $output"
+  # The same shortfall on the next pass says its line and writes no second event (once per change, as skipped events).
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'game still 2 under its min_live'
+  [ "$(floor_short | grep -c .)" -eq 1 ] || fail "a repeat pass wrote another floor-short event: $(floor_short)"
+  # A floor that fills drops its stamp, so falling short again writes a new event.
+  class_floors 0 0 0
+  "$REPO_ROOT/.local/bin/fleet-dispatch" run >/dev/null
+  class_floors 0 0 2
+  "$REPO_ROOT/.local/bin/fleet-dispatch" run >/dev/null
+  [ "$(floor_short | grep -c .)" -eq 2 ] || fail "a floor short again after it filled wrote no new event: $(floor_short)"
 }
 
 
