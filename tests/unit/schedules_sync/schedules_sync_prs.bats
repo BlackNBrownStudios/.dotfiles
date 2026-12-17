@@ -271,7 +271,7 @@ label = "ubuntu-*"'
   assert_output 'o/game: PRs last synced 2025-11-06T12:00:00Z, older than 30m'
 }
 
-@test "prs: a bare repo name reads the one stored repo it names; two stored repos with it fail 3 and list both (ar-10114)" {
+@test "prs: a bare repo name reads the one listed repo it names; two listed repos with it fail 3 and list both (ar-10114)" {
   prs_page o/game "$(gh_pr 9 open null feat-z)"
   "$SUBJECT"
   run "$SUBJECT" prs game --state open
@@ -280,6 +280,9 @@ label = "ubuntu-*"'
   run "$SUBJECT" prs nope
   assert_failure 3
   jq '.repos["x/game"] = .repos["o/game"]' "$PRS/sync.json" > "$SANDBOX/s" && mv "$SANDBOX/s" "$PRS/sync.json"
+  run "$SUBJECT" prs game
+  assert_success  # x/game is stored but no longer listed, so it is no second match
+  jq '.exporter.repos = ["o/game", "x/game"]' "$XDG_STATE_HOME/ci/sync.json" > "$SANDBOX/s" && mv "$SANDBOX/s" "$XDG_STATE_HOME/ci/sync.json"
   run "$SUBJECT" prs game
   assert_failure 3
   assert_output 'game is ambiguous in the PR store: o/game, x/game'
