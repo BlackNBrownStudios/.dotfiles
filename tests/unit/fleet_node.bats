@@ -826,6 +826,17 @@ tools_all() {
   assert_output --partial "FLEET_READY_MEM_FLOOR_MB is '5G', not a number of MiB"
 }
 
+@test "a home whose roster row says fleet_place: false needs only the no-place floor" {
+  lease_ready_all
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n          fleet_place: false\n' >"$FLEET_INVENTORY"
+  # A roster row makes node1 a fleet worker, which reads its account tokens differently: only the memory line matters here.
+  FLEET_READY_MEM_FLOOR_MB=999999999 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1 run "$FLEET_NODE" ready
+  refute_output --partial 'MiB of memory'
+  FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_NOPLACE_MEM_FLOOR_MB=999999999 run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial 'under the 999999999 MiB agent-web and the singleton lanes (fleet_place: false, no sessions) need (FLEET_READY_NOPLACE_MEM_FLOOR_MB)'
+}
+
 @test "a home with no Sentinel watches store is a need, not a pass" {
   lease_ready_all
   rmdir "$HOME/.agent/watches"

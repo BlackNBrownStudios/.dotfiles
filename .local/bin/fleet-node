@@ -23,7 +23,8 @@
 #       still reports WORKED (razer-laptop, 2026-12-02 to 12-07: no model-lane key, so every dispatch routed to Opus).
 #       It also reads what the holder runs from its owners: each tool the installer links (local_rust_tools),
 #       the Sentinel dead-man URL file, each tool a watch without `lease: tools` runs (sentinel-manifest
-#       runs-here) and total memory over FLEET_READY_MEM_FLOOR_MB (16384).
+#       runs-here) and total memory over FLEET_READY_MEM_FLOOR_MB (16384), or FLEET_READY_NOPLACE_MEM_FLOOR_MB
+#       (7168) on a home whose roster row says fleet_place: false.
 #   fleet-node files
 #       the path of each key file `ready` checks, one a line, each asked of the tool that reads it, so a play
 #       copies the same list from the workstation (home-config fleet-worker).
@@ -275,6 +276,11 @@ web_needs() {
 # with agent-web's cap.
 # mechanism: a size derived from what the holder runs, to be re-derived with agent-web's cap, not an operator choice
 : "${FLEET_READY_MEM_FLOOR_MB:=16384}"
+# The floor for a home whose roster row says fleet_place: false (ctl-hel1): no sessions are placed there, so it
+# needs agent-web's cap (MemoryMax=5G in its unit) and about 2 GiB for Sentinel, dispatch and the lane runners.
+# holder_room still measures, so a holder this size starts no session of its own.
+# mechanism: agent-web's cap plus the lanes, re-derived with that cap, not an operator choice
+: "${FLEET_READY_NOPLACE_MEM_FLOOR_MB:=7168}"
 # The file Sentinel's companion pings the off-site dead-man from (watch-companion-loop reads the same name).
 : "${SENTINEL_DEADMAN_URL_FILE:=$HOME/.config/sentinel/deadman-url}"
 
@@ -340,12 +346,16 @@ watch_needs() {
 # the holder carries the sessions, so its available memory falls with the load the lease is meant to
 # carry, and a gate on it would hand the lease away from the busy holder and back again.
 memory_needs() {
-  local kb
+  local kb floor=$FLEET_READY_MEM_FLOOR_MB var=FLEET_READY_MEM_FLOOR_MB need="agent-web, the singleton lanes and the sessions" me
+  me=$(fleet_host "$FLEET_HOST")
+  if [ -n "$me" ] && jq -e '.place == false' <<<"$me" >/dev/null 2>&1; then
+    floor=$FLEET_READY_NOPLACE_MEM_FLOOR_MB var=FLEET_READY_NOPLACE_MEM_FLOOR_MB need="agent-web and the singleton lanes (fleet_place: false, no sessions)"
+  fi
   kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null) || kb=''
   [[ "$kb" =~ ^[0-9]+$ ]] || return 0
-  [[ "$FLEET_READY_MEM_FLOOR_MB" =~ ^[0-9]+$ ]] || { echo "FLEET_READY_MEM_FLOOR_MB is '$FLEET_READY_MEM_FLOOR_MB', not a number of MiB"; return 0; }
-  [ "$kb" -ge $((FLEET_READY_MEM_FLOOR_MB * 1024)) ] ||
-    echo "this machine has $((kb / 1024)) MiB of memory, under the $FLEET_READY_MEM_FLOOR_MB MiB agent-web, the singleton lanes and the sessions need (FLEET_READY_MEM_FLOOR_MB)"
+  [[ "$floor" =~ ^[0-9]+$ ]] || { echo "$var is '$floor', not a number of MiB"; return 0; }
+  [ "$kb" -ge $((floor * 1024)) ] ||
+    echo "this machine has $((kb / 1024)) MiB of memory, under the $floor MiB $need need ($var)"
   return 0
 }
 
