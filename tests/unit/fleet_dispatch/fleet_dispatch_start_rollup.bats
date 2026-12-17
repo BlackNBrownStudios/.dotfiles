@@ -557,7 +557,7 @@ EOF
   ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-land-14.md" >/dev/null || fail "an item on an open PR was closed"
   # a validate item reviews its author's PR: a merged PR does not close it unread
   printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
-  agent-queue add --project game --slug val-1 --tags validate --pr o/game#15 "validate PR 15" >/dev/null
+  agent-queue add --project game --slug val-1 --tags validate --after land-12 --pr o/game#15 "validate PR 15" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item val-1
   refute_output --partial 'already merged'
   ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-val-1.md" >/dev/null || fail "a validate item was closed by its author's merged PR"

@@ -801,8 +801,12 @@ impl<'a> Eval<'a> {
     }
 
     /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
-    /// since it never releases. A validate item stacked on the PR it reviews waits on none.
+    /// since it never releases. A validate item stacked on the PR it reviews waits on none, and one
+    /// with no author is dead (no_author_hold).
     fn after_hold(&mut self, after: &str, tags: &str, file: &str, dep: &str) -> Hold {
+        if let Some(h) = no_author_hold(after, tags, file) {
+            return h;
+        }
         let mut h = Hold {
             stack: self.review_stack(dep, tags, after),
             ..Hold::default()
@@ -996,6 +1000,33 @@ pub(crate) fn plan_phase_item(f: &Path) -> bool {
         || phase_brief(&body(f)).is_some_and(|p| Path::new(p).is_file())
 }
 
+/// no_author_hold: a dead hold for a validate item whose after: names no author but itself: start
+/// refuses it (validate_self_why), so a pass that picked it failed a start every pass (2026-12-16: four
+/// with after: cleared, ar-10087). An add or return passes no file, so an empty after: is enough there.
+fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
+    if !has_word(tags, "validate") {
+        return None;
+    }
+    let own = if file.is_empty() {
+        String::new()
+    } else {
+        head(file, "slug")
+    };
+    if after.split_whitespace().any(|s| s != own) {
+        return None;
+    }
+    let own = if own.is_empty() {
+        "<slug>"
+    } else {
+        own.as_str()
+    };
+    Some(Hold {
+        dead: true,
+        why: format!("a validate item whose after: names no author item, so it validates nothing: dead (cancel it: agent-queue cancel {own} --why \"<its author closed, or its PR landed>\")"),
+        ..Hold::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1066,6 +1097,28 @@ mod tests {
             "{}",
             dead.why
         );
+    }
+
+    // ar-10087: four validate items with after: cleared were picked every pass and refused by start.
+    #[test]
+    fn a_validate_item_with_no_author_is_dead_with_or_without_its_file() {
+        let s = Scratch::new("hold-validate");
+        let w = world(&s);
+        done(&w, "c", "cancelled");
+        let v = item(&w, "queued", "v", "tags: validate\n");
+        let mut e = Eval::new(&w);
+        for after in ["", "v"] {
+            let h = e.hold(after, "validate", &v, "", false);
+            assert!(h.dead, "after '{after}': {}", h.why);
+            assert!(h.why.contains("validates nothing"), "{}", h.why);
+        }
+        // An add passes no file: an empty after: is dead there too.
+        assert!(e.hold("", "validate", "", "", false).dead);
+        // NEGATIVE CONTROL: a validate item with an author, and a plain item with no after:, hold nothing dead.
+        done(&w, "a", "ok");
+        assert!(!e.hold("a", "validate", &v, "", false).dead);
+        let x = item(&w, "queued", "x", "");
+        assert_eq!(e.hold("", "", &x, "", false), Hold::default());
     }
 
     #[test]

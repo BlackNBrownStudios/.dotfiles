@@ -120,6 +120,20 @@ check_set_enum() {
   esac
 }
 
+# set_after_check <slug> <--file or empty> <after value> <key=value>... -- cmd_set's check of an after=: each slug
+# known and not the item (check_after), and never empty on a validate item, which reviews its after: author's PR:
+# cleared, it validates nothing and every start refuses it (ar-10087). Its tags are a tags= in the same set, else the
+# active item's; a --file record is done and starts nothing.
+set_after_check() {
+  local slug=$1 file=$2 after a tags=''; after="$(word_list "$3")"; shift 3
+  check_after "$after" "$slug"
+  [ -z "$file" ] && [ -z "$after" ] || return 0
+  for a in "$@"; do case "$a" in tags=*) tags=" ${a#tags=} " ;; esac; done
+  [ -n "$tags" ] || tags=" $(fm_get "$(find_item "$slug")" tags 2>/dev/null) "
+  [[ "$tags" != *" validate "* ]] ||
+    die "$slug is a validate item: after= leaves it no author to review, so no start would take it; cancel it instead (agent-queue cancel $slug --why \"<its author closed, or its PR landed>\")"
+}
+
 # cmd_set <slug> [--file <done item file>] <key=value>... -- --file names one finished item of the slug by its file
 # (set_item): a slug reaches only its active item or its newest finished one, so an older run of a reused slug could
 # never take its own end_reason (ar-8502).
@@ -136,7 +150,7 @@ cmd_set() {
     [ "$k" != takes ] || [ -z "${kv#*=}" ] || takes_set="$(takes_resolve "${kv#*=}" | paste -sd" ")" || exit 1
     [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
     [ "$k" != priority ] || prio_rank "${kv#*=}" >/dev/null || die "priority is $PRIO_LIST, not ${kv#*=}"
-    [ "$k" != after ] || check_after "$(word_list "${kv#*=}")" "$slug"
+    [ "$k" != after ] || set_after_check "$slug" "$file" "${kv#*=}" "$@"
     # phases: the plan checklist numbers the item holds, as add --plan writes them (ar-2905).
     [ "$k" != phases ] || [[ "$(word_list "${kv#*=}")" =~ ^([0-9]+( [0-9]+)*)?$ ]] || die "phases is plan checklist numbers such as 3 4, not ${kv#*=}"
     # merged: the merge commit of each PR in pr:, in step; a PR ref here (fix-ci-ghw, 2026-11-13) failed merge proof every reap.
