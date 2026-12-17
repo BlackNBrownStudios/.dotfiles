@@ -274,7 +274,7 @@ EOF
 # ── agents: the out-of-session filter ────────────────────────────────────────
 
 @test "--agents hides agents that live in the session you are already attached to" {
-  # Prefix+g already reaches those; the cockpit section is for the ones you cannot see.
+  # Prefix+S already reaches those; the cockpit section is for the ones you cannot see.
   # A same-named session on ANOTHER server is somewhere else, so it stays.
   printf 'hub/here:1\t~\tproj\tin my session\nhub/elsewhere:2\t✓\tproj\tsomewhere else\nlab/here:3\t✓\tproj\tother server\n' \
     > "$NOTES_FIXTURE/agent-panel.list"

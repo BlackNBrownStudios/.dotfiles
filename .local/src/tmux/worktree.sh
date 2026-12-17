@@ -18,7 +18,7 @@
 #                     they let a caller with no tmux of its own (fleet-dispatch, from a
 #                     timer) start a session. --claude starts Claude in it (`claude-acct
 #                     run`, the launcher `cl` uses): the one "new agent for this repo"
-#                     that Prefix+p c, Prefix+f ctrl-n and Prefix+g ctrl-n all call.
+#                     that Prefix+p c, Prefix+f ctrl-n and Prefix+S ctrl-n all call.
 #                     --host runs the same `new` on a fleet worker over ssh (fleet-hosts.sh),
 #                     detached; <dir> is then a path on the worker. --base <commit> cuts
 #                     the branch from that commit, not the trunk (fleet-dispatch: a phase
@@ -72,7 +72,7 @@
 # number is reused once it is free. An IDLE slot counts as free: a worktree nobody is in
 # (no session, no pane) whose work has landed is recycled in place by `new` rather than
 # stepped over, so the highest N tracks how many agents are running, not how many ever ran. That is why nothing here has to teach the other surfaces
-# a new concept: `agent-panel` (Prefix+g) already parses a session named `<repo>-agent-N`
+# a new concept: `agent-panel` (Prefix+S) already parses a session named `<repo>-agent-N`
 # into project + agent number, and it enumerates live tmux panes, which ARE the live
 # worktrees.
 #
