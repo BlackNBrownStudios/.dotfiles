@@ -173,7 +173,8 @@ load 'common'
 @test "reap: a queued plan phase held after a phase with a row goes back to its row gated #after/, the phases after it too; no row, a PR, no plan or an outside follower keeps it (ar-10196)" {
   project game beta "$SANDBOX/repos/game"
   plan="$SANDBOX/chain-plan.md"
-  printf '# p\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n- [ ] P3 three\n' > "$plan"
+  # One phase per item: a phase another live item holds is refused (plan_phase_owner).
+  printf '# p\n\n## Phases\n\n' > "$plan"; for n in 1 2 3 4 5 6 7; do printf -- '- [ ] P%s phase %s\n' "$n" "$n" >> "$plan"; done
   # q <slug> <row id or -> <after or -> [plan phase]
   q() {
     agent-queue add --project game --slug "$1" "work $1" >/dev/null
@@ -187,16 +188,16 @@ load 'common'
   q gp-p2 gm-2 gp-p1 2
   q gp-p3 gm-3 gp-p2 3
   q nr-p1 - -
-  q nr-p2 gm-5 nr-p1 2
+  q nr-p2 gm-5 nr-p1 4
   q pr-p1 gm-6 -
   agent-queue set pr-p1 open_pr=o/game#12 >/dev/null
-  q pr-p2 gm-7 pr-p1 2
+  q pr-p2 gm-7 pr-p1 5
   q np gm-8 gp-p1
   q of-p1 gm-9 -
-  q of-p2 gm-10 of-p1 2
+  q of-p2 gm-10 of-p1 6
   q of-x - of-p2
   q sh-p1 gm-11 -
-  q sh-p2 gm-12 sh-p1 2
+  q sh-p2 gm-12 sh-p1 7
   agent-queue set sh-p2 tags=shaping >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
