@@ -551,6 +551,14 @@ STUB
   assert_failure 2
   run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" sizes
   assert_failure 1
+  # the scorecard section names an unreadable queue only for that; another failure shows its own error
+  source "$SUBJECT_SRC"
+  BENCH_DONE_ITEMS_CMD=false run sizes_section "$T0"
+  assert_line '- sizes: ? (the done queue items are unreadable)'
+  echo '"not an object"' >> "$ITEMS"
+  run sizes_section "$T0"
+  assert_line '- sizes: ? (fleet-bench store sizes failed, exit 1)'
+  assert_line --partial 'a done item that is not an object'
 }
 
 @test "sizes --check: median work by #pts band over BENCH_BANDS_DAYS of closes, exit 1 when l is not slower than m or m not slower than s" {

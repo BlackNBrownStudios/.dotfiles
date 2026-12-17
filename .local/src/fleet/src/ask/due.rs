@@ -4,7 +4,7 @@
 
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use super::{answer, check, delay, judge, learn, list, relay, route, set};
+use super::{answer, board, check, delay, judge, learn, list, relay, route, set};
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
 use std::collections::{HashMap, HashSet};
@@ -528,13 +528,7 @@ fn ask_priority(env: &Env, ask: &Ask) -> String {
     if slug.is_empty() {
         return "normal".into();
     }
-    let r = sys::run(
-        &sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), &["show", slug, "--json"]),
-        &Opt::quiet(),
-    );
-    r.ok()
-        .then(|| json::parse(&r.out))
-        .flatten()
+    queue_item(env, slug)
         .and_then(|v| {
             v.get("priority")
                 .and_then(|p| p.as_str().map(str::to_string))
@@ -658,10 +652,16 @@ pub fn unpark(env: &Env, words: &[String]) -> Out {
 
 /// The one board row `text` names, `<code>-<n>` with a tracker code, as a whole word. None for no
 /// row, or for two different ones.
-fn row_named(codes: &[String], text: &str) -> Option<String> {
+pub(super) fn row_named(codes: &[String], text: &str) -> Option<String> {
+    let mut rows = rows_named(codes, text);
+    (rows.len() == 1).then(|| rows.remove(0))
+}
+
+/// Every board row `text` names (`row_named`'s words), each once, in order.
+pub(super) fn rows_named(codes: &[String], text: &str) -> Vec<String> {
     let chars: Vec<char> = format!(" {text} ").chars().collect();
     let edge = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
-    let mut found: Option<String> = None;
+    let mut found: Vec<String> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let lead_ok = !(chars[i].is_alphanumeric() || matches!(chars[i], '_' | '.' | '-'));
@@ -688,10 +688,9 @@ fn row_named(codes: &[String], text: &str) -> Option<String> {
             .flatten();
         match hit {
             Some((id, end)) => {
-                if found.as_ref().is_some_and(|f| *f != id) {
-                    return None;
+                if !found.contains(&id) {
+                    found.push(id);
                 }
-                found = Some(id);
                 i = end;
             }
             None => i += 1,
@@ -738,14 +737,19 @@ fn row_answers(env: &Env, codes: &[String]) -> HashMap<String, (i64, String, Str
     best
 }
 
+/// The queue item `slug` as `agent-queue show --json` prints it; None when the queue shows none.
+pub(super) fn queue_item(env: &Env, slug: &str) -> Option<json::Value> {
+    let r = sys::run(
+        &sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), &["show", slug, "--json"]),
+        &Opt::quiet(),
+    );
+    r.ok().then(|| json::parse(&r.out)).flatten()
+}
+
 /// `(finished epoch, pr)` of the queue item that works board row `row`, when it landed; None when it
 /// did not. A `finished` stamp jq's `fromdateiso8601` cannot read is 0.
 fn landing(env: &Env, row: &str) -> Option<(i64, String)> {
-    let r = sys::run(
-        &sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), &["show", row, "--json"]),
-        &Opt::quiet(),
-    );
-    let v = json::parse(&r.out)?;
+    let v = queue_item(env, row)?;
     if v.get("outcome").map(json::Value::text).as_deref() != Some("landed") {
         return None;
     }
@@ -808,14 +812,16 @@ fn dated_word(question: &str) -> Option<String> {
 ///   - A question that names a board row the human answered an ask on after it was posted is
 ///     cancelled as a duplicate of that answer, when no live session waits on it.
 ///   - An audit whose row's queue item landed after it was posted is cancelled as moot.
+///   - An ask whose task row was dropped, with no hand-off and no open row gated on it, is
+///     cancelled as moot, the drop's words its evidence.
 ///   - An ask that says today or tonight is cancelled once that day has ended and DATED_HOURS have
 ///     passed since it was posted, unless a live session waits on it or it has a resume of its own.
 ///   - An audit unreviewed after AUDIT_HOURS is cancelled: it ends as silence.
 ///   - An ask past IDLE_DAYS that no live session and no queue item waits on is parked, marked
 ///     `parked_by: idle`; back from that park and still idle, it is cancelled.
 ///
-/// A parked ask is left until it is back; an ask with a check is left to check_settle, and one with
-/// a resume command of its own is never idle: the answer starts work.
+/// A parked ask is left until it is back and an ask with a check is left to check_settle, unless its
+/// task row was dropped; one with a resume command of its own is never idle: the answer starts work.
 pub fn expire(env: &Env, dry: bool) -> Out {
     let mut rules = match Expiry::load(env) {
         Ok(r) => r,
@@ -824,24 +830,36 @@ pub fn expire(env: &Env, dry: bool) -> Out {
     let now = env.now();
     let mut out = String::new();
     for (f, ask) in open_files(env) {
-        if ask.get("status") != "pending" || ask.parked(now as u64) {
+        if ask.get("status") != "pending" {
             continue;
         }
+        let parked = ask.parked(now as u64);
         let Some(born) = sys::epoch_of(ask.get("created")) else {
             continue;
         };
         let id = ask.get("id").to_string();
-        // free: no queue item waits on it, read from a queue that answered; an ask with a check is
-        // check_settle's.
+        // unheld: no queue item waits on it, read from a queue that answered. free: unheld with no
+        // check, which is check_settle's. A dropped task row settles a parked ask and one with a
+        // check too: no check passes and no park ends for work no one will do (aL02rA waited on a
+        // tablet check after the human dropped hc-1609, ar-10072).
         let queue = env.queue();
-        let free = queue.read && !queue.waits(&id) && ask.get("check").is_empty();
-        let mut moot = if free {
+        let unheld = queue.read && !queue.waits(&id);
+        let free = unheld && ask.get("check").is_empty();
+        let mut moot = if free && !parked {
             rules.moot(env, &ask, born)
+        } else if unheld {
+            Moot {
+                dropped: rules.dropped(env, &ask),
+                ..Moot::default()
+            }
         } else {
             Moot::default()
         };
         if moot.any() && any_session(env, &ask) {
             moot = Moot::default();
+        }
+        if parked && !moot.any() {
+            continue;
         }
         let Some((act, why)) = rules.action(env, &ask, moot, (born, now), free) else {
             continue;
@@ -870,17 +888,22 @@ fn any_session(env: &Env, a: &Ask) -> bool {
 }
 
 /// What makes a pending ask moot: a board row the human answered since (`row`, ask id, said), an
-/// audit whose row landed (`row`, pr), or the day its question named passing (the word).
+/// audit whose row landed (`row`, pr), the row its task works dropped (`row`, the drop's words), or
+/// the day its question named passing (the word).
 #[derive(Default)]
 struct Moot {
     row: Option<(String, String, String)>,
     landed: Option<(String, String)>,
+    dropped: Option<(String, String)>,
     dated: Option<String>,
 }
 
 impl Moot {
     fn any(&self) -> bool {
-        self.row.is_some() || self.landed.is_some() || self.dated.is_some()
+        self.row.is_some()
+            || self.landed.is_some()
+            || self.dropped.is_some()
+            || self.dated.is_some()
     }
 }
 
@@ -892,6 +915,11 @@ struct Expiry {
     codes: Vec<String>,
     answers: HashMap<String, (i64, String, String)>,
     landed_rows: HashMap<String, Option<(i64, String)>>,
+    /// Each task row read this pass: the drop's words when it is dropped with no hand-off.
+    dropped_rows: HashMap<String, Option<String>>,
+    /// The asks an open board row is gated on, read once a pass when a drop needs it; None inside
+    /// when the board could not be read.
+    open_gates: Option<Option<HashSet<String>>>,
     reopen: String,
 }
 
@@ -938,6 +966,8 @@ impl Expiry {
             codes,
             answers,
             landed_rows: HashMap::new(),
+            dropped_rows: HashMap::new(),
+            open_gates: None,
             reopen: env.ctx.s("REOPEN_RESUME").to_string(),
         })
     }
@@ -975,13 +1005,39 @@ impl Expiry {
             });
         if landed.is_some() {
             m.landed = landed;
-        } else if ask.get("resume").is_empty() || ask.get("resume") == self.reopen {
+            return m;
+        }
+        m.dropped = self.dropped(env, ask);
+        if m.dropped.is_none() && (ask.get("resume").is_empty() || ask.get("resume") == self.reopen)
+        {
             let now = env.now();
             m.dated = dated_due(question, born, self.dated_h)
                 .filter(|(_, due)| now >= *due)
                 .map(|(word, _)| word);
         }
         m
+    }
+
+    /// The row the ask's task works and the drop's words, when the human or a review dropped that
+    /// row, the drop handed its work to no other row, and no open row is gated on the ask: no one
+    /// waits on the answer. A done row is no such proof: an asker that landed its part may still
+    /// wait on the rest (one-shot's blocked mode), so only a drop counts.
+    fn dropped(&mut self, env: &Env, ask: &Ask) -> Option<(String, String)> {
+        if self.codes.is_empty() {
+            return None;
+        }
+        let row = board::task_row(env, &self.codes, ask.get("task"))?;
+        let (codes, notes) = (&self.codes, env.ctx.s("AGENT_ASK_NOTES_CMD"));
+        let why = self
+            .dropped_rows
+            .entry(row.clone())
+            .or_insert_with(|| board::row_dropped(notes, codes, &row))
+            .clone()?;
+        let gated = self
+            .open_gates
+            .get_or_insert_with(|| board::open_gates(notes))
+            .as_ref()?;
+        (!gated.contains(&ask.get("id").to_lowercase())).then_some((row, why))
     }
 
     /// What to do with the ask, and why: `cancel` or `park`; None to leave it. `(born, now)`.
@@ -1047,6 +1103,16 @@ fn moot_reason(moot: Moot, born: i64) -> Option<String> {
             format!(" ({pr})")
         };
         return Some(format!("moot: row {r} landed{pr} after this was asked"));
+    }
+    if let Some((r, why)) = moot.dropped {
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(" ({why})")
+        };
+        return Some(format!(
+            "moot: row {r} was dropped{why}, so nothing waits on this answer"
+        ));
     }
     moot.dated.map(|word| {
         format!(
