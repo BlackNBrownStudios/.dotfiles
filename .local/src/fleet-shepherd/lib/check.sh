@@ -217,7 +217,8 @@ landing_due() {
 # "waiting on the landing queue"), so without this the rows behind it are named by no line (ar-3761: on 2026-11-19
 # P1 #2935 read WORKING while ucp-2712 waited 5h). The bump names the PR body's `Item:` slug (`critical.item`, the one gate-line.py
 # seats the PR by), else the session's item. A PR the slot refused (`behind the slot holder #H`, ar-3596) points
-# at #H, since its own landing cannot move until #H lets go. A kept session is the human's. Keyed by target and PR (due_key),
+# at #H, since its own landing cannot move until #H lets go. An item already urgent (`critical.item_priority`) gets no bump, a no-op
+# two passes ran as the answer and left the line standing (ar-10113, 2026-12-17): the takeover, or a skip once it moves. A kept session is the human's. Keyed by target and PR (due_key),
 # so the line holds while its place moves.
 critical_due() {
   # bounded: a numeric setting
@@ -226,7 +227,9 @@ critical_due() {
     | (.wait_min // .idle_min // 0) as $w | select($w >= $min)
     | .critical.place as $p
     | "critical: \(.target)\(ptag) PR #\(.pr) \($p), \(if .wait_min != null then "waited" else "idle" end) \($w)m; \(.critical.rows | join(", ")) wait on it; then: "
-      + (if ($p | test("^(about|waiting)")) then
+      + (if ($p | test("^(about|waiting)")) and .critical.item_priority == "urgent" then
+           "\(.critical.item // .item.slug // "its item") is already urgent, so a bump moves nothing: read what holds the landing slot; if it is not moving, take its landing over from its worktree, and when it is moving, fleet-shepherd skip this line naming it"
+         elif ($p | test("^(about|waiting)")) then
            "agent-queue bump \(.critical.item // .item.slug // "<its item>") urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree"
            + (if (.critical.item // null) != null and (.item.slug // null) != null and .critical.item != .item.slug
               then " (the PR body'"'"'s Item: line names \(.critical.item), not this session'"'"'s item \(.item.slug), so the bump targets the PR'"'"'s)" else "" end)
