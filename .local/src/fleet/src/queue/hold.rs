@@ -256,9 +256,14 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
+/// requested: the tags of a row the human asked for (#requested).
+pub fn requested(tags: &str) -> bool {
+    has_word(tags, "requested") || has_word(tags, "#requested")
+}
+
 /// human_work: the human asked for this work: added --from human, or a #requested row.
 fn human_work(from: &str, tags: &str) -> bool {
-    from == "human" || has_word(tags, "requested") || has_word(tags, "#requested")
+    from == "human" || requested(tags)
 }
 
 /// desk_class: the item's desk:<class>, other when it names none.

@@ -169,17 +169,11 @@ pending_gates() {
   gate_store pending-gates "$1" "$2" "$3" "$4" "$5" --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}"
 }
 
-# add_gates <slug> <after> <tags> -> sets AFTER_ROWS to each
-# <after> word that is an open row's id and no item's slug and whose gate is still pending, or an
-# outbox/<slug> whose line still waits for triage (ar-9763), and ADD_HOLD to
-# what the item's own after: and tags hold it on now, empty when it can start. An add the queue
-# takes waits on ADD_HOLD in queued/ (add_hold); a wait on a board row has no form on an item, so that add
-# is filed as its row gated #after/<id> (add_board_hold, writers.rs board_gates). Dies on a hold that never releases.
-# AQ_ROWS_FILED: the rows add --plan just filed, open with no board read to say so.
+# add_gates <slug> <after> <tags> -- die on an after: or tag hold that never releases, as add's admit
+# does (writers.rs add_gates); add --plan checks its phases' after: with it. AQ_ROWS_FILED: the rows add
+# --plan just filed, open with no board read to say so.
 add_gates() {
-  local out
-  out="$(gate_store add-gates "$1" "$2" "$3" --rows-filed "${AQ_ROWS_FILED-}")" || exit 1
-  IFS=$'\x1f' read -r -d $'\x1e' _ AFTER_ROWS ADD_HOLD <<<"$out"
+  gate_store add-gates "$1" "$2" "$3" --rows-filed "${AQ_ROWS_FILED-}" >/dev/null || exit 1
 }
 
 # check_after <slugs> [<own slug>] -- die on an `after:` slug no item has, or one naming the item

@@ -15,9 +15,10 @@
 use super::addcheck::{self, Checks};
 use super::additem::{self, Item};
 use super::addops::{self, map, map_file, sh, stdin_text};
-use super::addsteps::{self, Admit, Resolve};
+use super::addsteps::{self, Admit, Resolve, Resolved};
 use super::admitops::{self, v};
 use super::cli::{hold_world, read_shared, take_exclusive, EX_NO};
+use super::hold::World;
 use super::itemevent::{self, Event};
 use super::storyfile::{self, Filing};
 use super::storyops::{file_with, row_owner, Unread};
@@ -85,13 +86,29 @@ pub const FLAGS: [&str; 44] = [
     "--record-fd",
 ];
 
-/// What a step that ends the add exits with.
-type Step<T> = Result<T, i32>;
+/// How a step ends the add: with an exit it has said, or a failure the op reports (exit 64).
+enum End {
+    Exit(i32),
+    Fail(String),
+}
+
+impl From<String> for End {
+    fn from(e: String) -> Self {
+        End::Fail(e)
+    }
+}
+
+/// A step's result: Err ends the add.
+type Step<T> = Result<T, End>;
+
+fn exit<T>(rc: i32) -> Step<T> {
+    Err(End::Exit(rc))
+}
 
 /// A refusal as die said it.
-fn die(why: &str) -> i32 {
+fn die<T>(why: &str) -> Step<T> {
     eprintln!("agent-queue: {why}");
-    EX_NO
+    exit(EX_NO)
 }
 
 fn on(c: &Call, k: &str) -> bool {
@@ -107,39 +124,34 @@ fn said(s: &addcheck::Said) -> Step<()> {
     if let Some(l) = &s.err {
         eprintln!("{l}");
     }
-    if s.rc == 0 {
-        Ok(())
-    } else {
-        Err(s.rc)
+    match s.rc {
+        0 => Ok(()),
+        rc => exit(rc),
     }
 }
 
 /// owner_check over items read under the lock this process holds.
-fn owners_held(dir: &Path, q: &Checks) -> Result<Step<()>, String> {
+fn owners_held(dir: &Path, q: &Checks) -> Step<()> {
     let steps = q.steps();
     if steps.is_empty() {
-        return Ok(Ok(()));
+        return Ok(());
     }
-    Ok(said(&addcheck::check(
-        &owners::active_items(dir),
-        q,
-        &steps,
-    )?))
+    said(&addcheck::check(&owners::active_items(dir), q, &steps)?)
 }
 
 /// owner_check with no lock held: the items read under the shared lock.
-fn owners_shared(c: &Call, dir: &Path, q: &Checks) -> Result<Step<()>, String> {
+fn owners_shared(c: &Call, dir: &Path, q: &Checks) -> Step<()> {
     let steps = q.steps();
     if steps.is_empty() {
-        return Ok(Ok(()));
+        return Ok(());
     }
-    Ok(match read_shared(c, dir, || owners::active_items(dir))? {
+    match read_shared(c, dir, || owners::active_items(dir))? {
         Ok(items) => said(&addcheck::check(&items, q, &steps)?),
         Err(busy) => {
             said(&addcheck::unread(q, &steps)).ok();
-            Err(busy)
+            exit(busy)
         }
-    })
+    }
 }
 
 /// add_row_type: the conventional-commit type, area and title of the add's first line (`notes row
@@ -157,7 +169,7 @@ fn row_type(n: &dyn story::Notes, line: &str, slug: &str) -> (String, String, St
         eprintln!("agent-queue: notes row parse failed, so {slug} is untyped (an old notes? notes-bootstrap --build-only)");
         return (String::new(), String::new(), line.to_string());
     }
-    let f: Vec<&str> = out.split('\n').next().unwrap_or("").split('\t').collect();
+    let f: Vec<&str> = first_line(&out).split('\t').collect();
     let at = |i: usize| f.get(i).copied().unwrap_or("").to_string();
     if at(3) == "1" {
         (at(0), at(1), at(2))
@@ -173,16 +185,10 @@ struct Add<'a> {
     reg: Option<Registry>,
     n: &'a dyn story::Notes,
     text: String,
-    project: String,
-    resolved: String,
-    named: String,
-    named_project: String,
-    weight: String,
-    slug: String,
-    slug_from_text: bool,
+    r: Resolved,
     ctype: String,
     carea: String,
-    line: String,
+    ctitle: String,
     from: String,
     after: String,
     under_way: bool,
@@ -208,6 +214,28 @@ impl Add<'_> {
         on(self.c, "--running")
     }
 
+    fn state(&self) -> &'static str {
+        if self.running() {
+            "running"
+        } else {
+            "queued"
+        }
+    }
+
+    /// Only a session taking the item works it. One queueing it for later did not, and outcomes
+    /// would charge that session's cost and revert count to this item.
+    fn sid(&self) -> &str {
+        if self.running() {
+            self.f("--sid")
+        } else {
+            ""
+        }
+    }
+
+    fn has_story(&self) -> bool {
+        !self.story.is_empty()
+    }
+
     /// The title the add's row and log lines read: its --title, else its task's first line.
     fn hold_title(&self) -> &str {
         match self.f("--title") {
@@ -216,9 +244,13 @@ impl Add<'_> {
         }
     }
 
+    fn lock(&self) -> Step<File> {
+        take_exclusive(self.c, self.dir)?.map_err(End::Exit)
+    }
+
     fn checks(&self) -> Checks<'_> {
         Checks {
-            slug: &self.slug,
+            slug: &self.r.slug,
             me: self.f("--me"),
             own_plan: self.f("--plan"),
             tags: self.f("--tags"),
@@ -235,8 +267,8 @@ impl Add<'_> {
             Path::new(self.f("--admission-log")),
             [
                 &self.from,
-                &self.project,
-                &self.slug,
+                &self.r.project,
+                &self.r.slug,
                 self.hold_title(),
                 why,
             ],
@@ -246,7 +278,7 @@ impl Add<'_> {
 
     fn filing<'b>(&'b self, title: &'b str, want: &'b str) -> Filing<'b> {
         Filing {
-            project: &self.project,
+            project: &self.r.project,
             title,
             priority: &self.priority,
             epic: self.f("--epic"),
@@ -264,66 +296,55 @@ impl Add<'_> {
 
     /// add_hold: under the lock, the add refused when its slug is queued, its work owned or finished,
     /// or its after: unknown; one the queue does not take files its board row instead (add_board_hold).
-    fn hold(&self, land_pull: &dyn Fn() -> bool) -> Result<Step<(String, String, String)>, String> {
-        let lock = match take_exclusive(self.c, self.dir)? {
-            Ok(l) => l,
-            Err(rc) => return Ok(Err(rc)),
-        };
-        let copies = store::active_copies(self.dir, &self.slug);
+    /// The time it was added.
+    fn hold(&self, land_pull: &dyn Fn() -> bool) -> Step<String> {
+        let lock = self.lock()?;
+        let copies = store::active_copies(self.dir, &self.r.slug);
         if copies.len() > 1 {
-            eprintln!("agent-queue: {}", super::cli::twins(&self.slug, &copies));
-            return Ok(Err(EX_NO));
+            return die(&super::cli::twins(&self.r.slug, &copies));
         }
         if !copies.is_empty() {
-            return Ok(Err(die(&format!("already in the queue: {}", self.slug))));
+            return die(&format!("already in the queue: {}", self.r.slug));
         }
-        if let Err(rc) = owners_held(self.dir, &self.checks())? {
-            return Ok(Err(rc));
-        }
+        owners_held(self.dir, &self.checks())?;
         // Checked before slug is reused below: an explicit --slug is the same work by name.
         if !on(self.c, "--repeat") {
-            let text = if self.slug_from_text {
+            let text = if self.r.slug_from_text {
                 self.text.as_str()
             } else {
                 ""
             };
             if let Some(why) =
-                addcheck::finished(self.dir, &self.slug, text, &self.from, addops::reopened)
+                addcheck::finished(self.dir, &self.r.slug, text, &self.from, addops::reopened)
             {
                 eprintln!("agent-queue: {why}");
-                return Ok(Err(EX_FINISHED));
+                return exit(EX_FINISHED);
             }
         }
         if !self.rows.is_empty() || !(on(self.c, "--pull-ok") || (self.under_way && land_pull())) {
-            return self.board_hold(lock).map(Err);
+            let rc = self.board_hold(lock)?;
+            return exit(rc);
         }
-        if let Err(e) = writers::check_after(self.dir, &self.after, &self.slug) {
-            return Ok(Err(die(&e)));
+        if let Err(e) = writers::check_after(self.dir, &self.after, &self.r.slug) {
+            return die(&e);
         }
-        let running = self.running();
-        let state = if running { "running" } else { "queued" };
-        if running && !self.carea.is_empty() {
+        if self.running() && !self.carea.is_empty() {
             let q = Checks {
                 me: self.f("--me"),
                 own_plan: self.f("--plan"),
-                project: &self.project,
+                project: &self.r.project,
                 area: &self.carea,
                 ..Default::default()
             };
-            if let Err(rc) = owners_held(self.dir, &q)? {
-                return Ok(Err(rc));
-            }
+            owners_held(self.dir, &q)?;
         }
-        // Only a session taking the item works it. One queueing it for later did not, and outcomes
-        // would charge that session's cost and revert count to this item.
-        let sid = if running { self.f("--sid") } else { "" };
         drop(lock);
-        Ok(Ok((state.into(), sid.into(), clock::utc_z(clock::now()))))
+        Ok(clock::utc_z(clock::now()))
     }
 
     /// add_board_hold: an add that is not the queue's to pull, or that waits on a board row, is logged
     /// and left on the board: its row gated or kept, or a new row filed for it (overflow_row). The exit.
-    fn board_hold(&self, lock: File) -> Result<i32, String> {
+    fn board_hold(&self, lock: File) -> Step<i32> {
         let gates = self.gates.as_str();
         self.log(if gates.is_empty() {
             "board-only"
@@ -334,7 +355,7 @@ impl Add<'_> {
         let row = self.f("--row");
         let (rboard, rlab) = match (&self.reg, !row.is_empty() && !gates.is_empty()) {
             (Some(r), true) => {
-                let (b, l, _) = story::project_board(r, &self.project);
+                let (b, l, _) = story::project_board(r, &self.r.project);
                 (b, l)
             }
             _ => Default::default(),
@@ -349,51 +370,49 @@ impl Add<'_> {
                 Err(hint)
             }
         };
-        let s = match admit::board_hold(row, &self.from, &self.slug, gates, gate) {
+        let s = match admit::board_hold(row, &self.from, &self.r.slug, gates, gate) {
             Ok(s) => s,
-            Err(e) => return Ok(die(&e)),
+            Err(e) => return die(&e),
         };
         let rc = admitops::say(&s);
         if rc > 1 {
             return Ok(rc);
         }
-        let tags = self.f("--tags");
-        let want = match self.f("--want") {
-            "" if hold::has_word(tags, "requested") || hold::has_word(tags, "#requested") => {
-                "human"
-            }
-            w => w,
-        };
-        let kept = match &self.reg {
-            Some(reg) => {
-                let f = Filing {
-                    keep: "keep",
-                    gates,
-                    ..self.filing(self.hold_title(), want)
-                };
-                match file_with(self.c, self.dir, reg, self.n, &f) {
-                    Ok(said) => {
-                        for l in &said.err {
-                            eprintln!("{l}");
-                        }
-                        said.out.join("\n")
-                    }
-                    Err(e) => return Ok(die(&e)),
-                }
-            }
-            None => String::new(),
-        };
+        let kept = self.keep()?;
         let rc = admitops::say(&admit::overflow_said(
             &kept,
-            &self.project,
-            &self.slug,
+            &self.r.project,
+            &self.r.slug,
             gates,
         ));
         Ok(if rc == 0 { admit::EX_HELD } else { rc })
     }
 
+    /// overflow_row: the add's row kept on the board, gated by its gates; its lines as file_story said them.
+    fn keep(&self) -> Step<String> {
+        let want = match self.f("--want") {
+            "" if hold::requested(self.f("--tags")) => "human",
+            w => w,
+        };
+        let Some(reg) = &self.reg else {
+            return Ok(String::new());
+        };
+        let f = Filing {
+            keep: "keep",
+            gates: &self.gates,
+            ..self.filing(self.hold_title(), want)
+        };
+        match file_with(self.c, self.dir, reg, self.n, &f) {
+            Ok(said) => {
+                said.err.iter().for_each(|l| eprintln!("{l}"));
+                Ok(said.out.join("\n"))
+            }
+            Err(e) => die(&e),
+        }
+    }
+
     /// add_takes: the rows the add takes, each refused when another live item works it.
-    fn takes(&mut self) -> Result<Step<()>, String> {
+    fn takes(&mut self) -> Step<()> {
         let (dir, plan) = (self.dir, self.f("--plan"));
         // A busy lock reads as no owner, as live_owner's `$(...)` read it; any other failure stops the add.
         let owner = |row: &str| match row_owner(self.c, dir, plan, row) {
@@ -403,14 +422,12 @@ impl Add<'_> {
         };
         match takes::add_takes(self.n, &owner, self.f("--takes"), self.f("--item-takes")) {
             Ok((rows, warned)) => {
-                for l in warned {
-                    eprintln!("{l}");
-                }
+                warned.iter().for_each(|l| eprintln!("{l}"));
                 self.takes = rows.join(" ");
-                Ok(Ok(()))
+                Ok(())
             }
-            Err(Refusal::Die(e)) => Ok(Err(die(&e))),
-            Err(Refusal::Stop(e)) => Err(e),
+            Err(Refusal::Die(e)) => die(&e),
+            Err(Refusal::Stop(e)) => Err(e.into()),
         }
     }
 
@@ -448,75 +465,18 @@ impl Add<'_> {
     /// add_story: the board row the add works, linked or filed. None for work with its own record: a
     /// canary, a trainee review (the trainee's row), an ask's resume (ask-resume sets its row), a job
     /// item (its command is its record: a row would let a failed job un-start it).
-    fn story(&mut self) -> Result<Step<()>, String> {
-        let mode = self.f("--mode");
-        let own_record = mode == "job"
+    fn story(&mut self) -> Step<()> {
+        let own_record = self.f("--mode") == "job"
             || self.from.starts_with("board:")
             || self.from.starts_with("ask:")
             || matches!(self.from.as_str(), "canary" | "trainee");
-        let mut linked_row = false;
-        let mut story = String::new();
-        if own_record {
+        let (story, linked_row) = if own_record {
+            (String::new(), false)
         } else if !self.f("--row").is_empty() {
-            let row = self.f("--row").to_string();
-            // A row moved to another sheet keeps its id, so its code can name the sheet it left; the
-            // sheet the caller named is the other one it can be open on (apo-108 on dodginballs,
-            // 2026-11-10). Neither: the code sheet's refusal.
-            match self.link(&row, &self.project)? {
-                Ok(t) => story = t,
-                Err(why) => {
-                    let other = (self.project != self.resolved)
-                        .then(|| self.link(&row, &self.resolved))
-                        .transpose()?;
-                    match other {
-                        Some(Ok(t)) => {
-                            story = t;
-                            self.project = self.resolved.clone();
-                        }
-                        _ => {
-                            eprintln!("{why}");
-                            return Ok(Err(EX_NO));
-                        }
-                    }
-                }
-            }
-            linked_row = true;
+            (self.story_given()?, true)
         } else {
-            if let Some(reg) = &self.reg {
-                story = storyfile::prior_story(self.n, reg, self.dir, &self.slug, &self.project)
-                    .unwrap_or_default();
-            }
-            if story.is_empty() && !self.named.is_empty() {
-                if let Ok(t) = self.link(&self.named.clone(), &self.named_project.clone())? {
-                    story = t;
-                    self.project = self.named_project.clone();
-                    linked_row = true;
-                    eprintln!(
-                        "agent-queue: {} works row {}, which its title names; it closes that row when it lands",
-                        self.slug, self.named
-                    );
-                }
-            }
-            if story.is_empty() {
-                if let Some(reg) = &self.reg {
-                    let f = Filing {
-                        item: &self.slug,
-                        owed: self.story_owed(),
-                        overlap_out: true,
-                        ..self.filing(self.hold_title(), self.f("--want"))
-                    };
-                    let said = match file_with(self.c, self.dir, reg, self.n, &f) {
-                        Ok(s) => s,
-                        Err(e) => return Ok(Err(die(&e))),
-                    };
-                    for l in &said.err {
-                        eprintln!("{l}");
-                    }
-                    story = said.out.join("\n");
-                }
-                self.priority_given = false;
-            }
-        }
+            self.story_found()?
+        };
         let mut kept = Vec::new();
         for l in story.split('\n').filter(|l| !l.is_empty()) {
             match l.strip_prefix("overlaps\t") {
@@ -527,20 +487,87 @@ impl Add<'_> {
             }
         }
         self.story = kept.join("\n");
-        if let Some(msg) = admit::story_refused(&self.story, &self.slug) {
+        if let Some(msg) = admit::story_refused(&self.story, &self.r.slug) {
             eprintln!("{msg}");
-            return Ok(Err(admit::EX_GATED));
+            return exit(admit::EX_GATED);
         }
-        if !self.story.is_empty() {
+        if self.has_story() {
             let mut f = first_line(&self.story).split('\t');
             let mut next = || f.next().unwrap_or("").to_string();
             (self.sboard, self.sprof, self.srow) = (next(), next(), next());
         }
+        self.story_linked(linked_row)
+    }
+
+    /// The --row the add names, linked. A row moved to another sheet keeps its id, so its code can
+    /// name the sheet it left; the sheet the caller named is the other one it can be open on (apo-108
+    /// on dodginballs, 2026-11-10). Neither: the code sheet's refusal.
+    fn story_given(&mut self) -> Step<String> {
+        let row = self.f("--row");
+        let why = match self.link(row, &self.r.project)? {
+            Ok(t) => return Ok(t),
+            Err(why) => why,
+        };
+        if self.r.project != self.r.resolved {
+            if let Ok(t) = self.link(row, &self.r.resolved)? {
+                self.r.project = self.r.resolved.clone();
+                return Ok(t);
+            }
+        }
+        eprintln!("{why}");
+        exit(EX_NO)
+    }
+
+    /// With no --row: the item's prior row, else the row its title names, else a row filed for it;
+    /// whether it was linked.
+    fn story_found(&mut self) -> Step<(String, bool)> {
+        if let Some(reg) = &self.reg {
+            let prior =
+                storyfile::prior_story(self.n, reg, self.dir, &self.r.slug, &self.r.project)
+                    .unwrap_or_default();
+            if !prior.is_empty() {
+                return Ok((prior, false));
+            }
+        }
+        if !self.r.named.is_empty() {
+            if let Ok(t) = self.link(&self.r.named, &self.r.named_project)? {
+                self.r.project = self.r.named_project.clone();
+                eprintln!(
+                    "agent-queue: {} works row {}, which its title names; it closes that row when it lands",
+                    self.r.slug, self.r.named
+                );
+                return Ok((t, true));
+            }
+        }
+        let mut story = String::new();
+        if let Some(reg) = &self.reg {
+            let f = Filing {
+                item: &self.r.slug,
+                owed: self.story_owed(),
+                overlap_out: true,
+                ..self.filing(self.hold_title(), self.f("--want"))
+            };
+            let said = match file_with(self.c, self.dir, reg, self.n, &f) {
+                Ok(s) => s,
+                Err(e) => return die(&e),
+            };
+            said.err.iter().for_each(|l| eprintln!("{l}"));
+            story = said.out.join("\n");
+        }
+        self.priority_given = false;
+        Ok((story, false))
+    }
+
+    /// The linked row's checks: another live item's row refused, the brief taken, its priority read.
+    fn story_linked(&mut self, linked_row: bool) -> Step<()> {
+        if !linked_row {
+            return Ok(());
+        }
         // A row another live item works is refused before its brief takes this add's lines; the write
         // checks again under the lock.
-        if linked_row && !self.srow.is_empty() {
+        if !self.srow.is_empty() {
             let q = Checks {
-                slug: &self.slug,
+                slug: &self.r.slug,
                 me: self.f("--me"),
                 own_plan: self.f("--plan"),
                 story_board: &self.sboard,
@@ -548,32 +575,29 @@ impl Add<'_> {
                 running: self.f("--running"),
                 ..Default::default()
             };
-            if let Err(rc) = owners_shared(self.c, self.dir, &q)? {
-                return Ok(Err(rc));
-            }
+            owners_shared(self.c, self.dir, &q)?;
         }
-        if linked_row {
-            let s =
-                storyfile::brief_to_row(self.n, &self.sboard, &self.sprof, &self.srow, &self.text);
-            s.out.iter().for_each(|l| println!("{l}"));
-            s.err.iter().for_each(|l| eprintln!("{l}"));
-        }
+        let s = storyfile::brief_to_row(self.n, &self.sboard, &self.sprof, &self.srow, &self.text);
+        s.out.iter().for_each(|l| println!("{l}"));
+        s.err.iter().for_each(|l| eprintln!("{l}"));
         // A --running add that named no priority records its row's (ar-4374: a default high made 167 of
         // 641 high done items, 11-19..21, session records of normal rows).
-        if self.running() && linked_row && !self.priority_given {
+        if self.running() && !self.priority_given {
             self.priority =
                 storyprio::board_row_priority(self.n, &self.sboard, &self.srow, &self.priority);
         }
-        Ok(Ok(()))
+        Ok(())
     }
 
     /// add_shape_sig: a shaping row's promote records how the row read, so a reshape is seen.
     fn shape_sig(&self) -> String {
-        let tags = self.f("--tags");
         let Some(rest) = self.from.strip_prefix("board:") else {
             return String::new();
         };
-        match (hold::has_word(tags, "shaping"), rest.rsplit_once(':')) {
+        match (
+            hold::has_word(self.f("--tags"), "shaping"),
+            rest.rsplit_once(':'),
+        ) {
             (true, Some((p, k))) => takes::shape_sig(self.n, p, k).unwrap_or_default(),
             _ => String::new(),
         }
@@ -581,7 +605,7 @@ impl Add<'_> {
 
     /// add_overlap: an add whose row reads like one a live item works is told so.
     fn overlap_said(&self) {
-        let (s, o) = (&self.slug, &self.overlap);
+        let (s, o) = (&self.r.slug, &self.overlap);
         if o.is_empty() {
             return;
         }
@@ -592,29 +616,19 @@ impl Add<'_> {
         }
     }
 
-    /// add_write: back under the lock, the item written with its event, its row marked.
-    fn write(
-        &self,
-        state: &str,
-        sid: &str,
-        now: &str,
-        shape_sig: &str,
-    ) -> Result<Step<String>, String> {
-        let lock = match take_exclusive(self.c, self.dir)? {
-            Ok(l) => l,
-            Err(rc) => return Ok(Err(rc)),
-        };
-        let has_story = !self.story.is_empty();
-        if !store::active_copies(self.dir, &self.slug).is_empty() {
-            let open = if has_story {
+    /// add_write: back under the lock, the item written with its event, its row marked. Its file.
+    fn write(&self, now: &str, shape_sig: &str) -> Step<String> {
+        let lock = self.lock()?;
+        if !store::active_copies(self.dir, &self.r.slug).is_empty() {
+            let open = if self.has_story() {
                 format!("; row {} on {} stays open", self.srow, self.sboard)
             } else {
                 String::new()
             };
-            return Ok(Err(die(&format!(
+            return die(&format!(
                 "already in the queue: {} (added while its row was written{open})",
-                self.slug
-            ))));
+                self.r.slug
+            ));
         }
         let q = Checks {
             story_board: &self.sboard,
@@ -622,22 +636,36 @@ impl Add<'_> {
             running: self.f("--running"),
             ..self.checks()
         };
-        if let Err(rc) = owners_held(self.dir, &q)? {
-            return Ok(Err(rc));
-        }
+        owners_held(self.dir, &q)?;
+        let stamp = clock::local_stamp(clock::now());
+        let text = self.item_text(now, shape_sig);
+        let path = match additem::write(self.dir, self.state(), &self.r.slug, &stamp, &text) {
+            Ok(p) => p.display().to_string(),
+            Err(why) => return die(&why),
+        };
+        self.recorded(&path)?;
+        // The rest writes the board (notes) or starts the item, which takes the lock itself.
+        drop(lock);
+        self.written(&path);
+        Ok(path)
+    }
+
+    /// The item's file as additem writes it.
+    fn item_text(&self, now: &str, shape_sig: &str) -> String {
+        let sid = self.sid();
         let account = addops::account("", sid);
-        let row = if has_story {
+        let row = if self.has_story() {
             format!("{}:{}", self.sboard, self.srow)
         } else {
             String::new()
         };
         let f = |k| self.f(k);
-        let item = Item {
-            slug: &self.slug,
-            project: &self.project,
+        Item {
+            slug: &self.r.slug,
+            project: &self.r.project,
             mode: f("--mode"),
             priority: &self.priority,
-            weight: &self.weight,
+            weight: &self.r.weight,
             run: f("--run"),
             title: f("--title"),
             ctype: &self.ctype,
@@ -664,20 +692,20 @@ impl Add<'_> {
             takes: &self.takes,
             shape_sig,
             text: &self.text,
-        };
-        let stamp = clock::local_stamp(clock::now());
-        let path = match additem::write(self.dir, state, &self.slug, &stamp, &item.text()) {
-            Ok(p) => p.display().to_string(),
-            Err(why) => return Ok(Err(die(&why))),
-        };
+        }
+        .text()
+    }
+
+    /// Under the lock: the item's event, its admission line and the chain's promote step.
+    fn recorded(&self, path: &str) -> Result<(), String> {
         itemevent::record(&Event {
             action: "item-added",
-            file: &path,
-            to: state,
+            file: path,
+            to: self.state(),
             why: "",
             by: "",
-            aq_by: f("--aq-by"),
-            wake_lib: f("--wake-lib"),
+            aq_by: self.f("--aq-by"),
+            wake_lib: self.f("--wake-lib"),
         });
         if self.under_way {
             self.log("under-way")?;
@@ -686,25 +714,28 @@ impl Add<'_> {
         // (row_door): the promote stage's step on the chain log, with why door=self, so the ledger
         // counts every row that reached the queue (ar-7277). Under the lock, like item_event: every chain
         // event line is written by the lock's holder (agent_queue_lock.bats, ar-5532).
-        if self.running() && !f("--row").is_empty() {
+        if self.running() && !self.f("--row").is_empty() {
             itemevent::chain_event(
                 "promote",
                 "promoted",
-                &self.project,
+                &self.r.project,
                 self.hold_title(),
                 &[
                     ("--id", &self.srow),
-                    ("--item", &self.slug),
+                    ("--item", &self.r.slug),
                     ("--to", "running"),
                     ("--why", "door=self"),
                 ],
             );
         }
-        // The rest writes the board (notes) or starts the item, which takes the lock itself.
-        drop(lock);
-        println!("{state} {} -> {path}", self.slug);
-        if has_story {
-            let epic = match f("--epic") {
+        Ok(())
+    }
+
+    /// Past the lock: the write said, the board's rows marked.
+    fn written(&self, path: &str) {
+        println!("{} {} -> {path}", self.state(), self.r.slug);
+        if self.has_story() {
+            let epic = match self.f("--epic") {
                 "" => String::new(),
                 e => format!(", under {e}"),
             };
@@ -714,9 +745,9 @@ impl Add<'_> {
             );
         }
         let warned = if self.running() {
-            takes::mark_row(self.n, &path, "run")
-        } else if !self.takes.is_empty() && f("--item-takes").is_empty() {
-            takes::mark_takes(self.n, &path, "start")
+            takes::mark_row(self.n, path, "run")
+        } else if !self.takes.is_empty() && self.f("--item-takes").is_empty() {
+            takes::mark_takes(self.n, path, "start")
         } else {
             Vec::new()
         };
@@ -724,148 +755,152 @@ impl Add<'_> {
         // A row filed before this add takes the --priority the human's own add named, since the order
         // reads the row (row_prios). A session's add leaves a linked row as it is: every session names
         // a priority (ar-2943), and its "low" would demote the human's #urgent row.
-        if has_story && self.priority_given && !on(self.c, "--in-session") {
-            if let Some(l) = storyprio::row_prio_write(self.n, &path, &self.priority) {
+        if self.has_story() && self.priority_given && !on(self.c, "--in-session") {
+            if let Some(l) = storyprio::row_prio_write(self.n, path, &self.priority) {
                 eprintln!("{l}");
             }
         }
-        Ok(Ok(path))
+    }
+
+    /// add_admit: what admit makes of the add (its from, after, rows and gates). A plain --running
+    /// record has nothing to decide.
+    fn admit(&mut self, w: &World, land_pull: &dyn Fn() -> bool) -> Result<(), String> {
+        let running = self.running();
+        if running && self.after.is_empty() {
+            return Ok(());
+        }
+        let pull = on(self.c, "--pull");
+        let pulled =
+            !running && (!pull || !self.from.starts_with("board:")) && on(self.c, "--pull-ok");
+        let got = addsteps::admit(
+            w,
+            &Admit {
+                slug: &self.r.slug,
+                running,
+                after: &self.after,
+                tags: self.f("--tags"),
+                mode: self.f("--mode"),
+                from: &self.from,
+                from_given: on(self.c, "--from-given"),
+                title: &self.ctitle,
+                line: first_line(self.hold_title()),
+                pr: self.f("--pr"),
+                text: &self.text,
+                caller_item: self.f("--caller-item"),
+                pull,
+                pulled,
+                rows_filed: self.f("--rows-filed"),
+                keep_after: self.f("--keep-after"),
+                own_pr_set: self.f("--own-pr-set"),
+            },
+            land_pull,
+        )?;
+        (self.from, self.after, self.under_way, self.rows, self.gates) =
+            (got.from, got.after, got.under_way, got.rows, got.gates);
+        Ok(())
+    }
+
+    /// The steps from the hold on: the hold, takes, story, shape_sig, then the write. The item's file.
+    fn steps(&mut self, land_pull: &dyn Fn() -> bool) -> Step<String> {
+        let now = self.hold(land_pull)?;
+        self.takes()?;
+        self.story()?;
+        let shape_sig = self.shape_sig();
+        self.overlap_said();
+        let names = Names {
+            plan: self.f("--plan"),
+            from: &self.from,
+            title: self.f("--title"),
+            text: &self.text,
+            story_row: &self.srow,
+            row: self.f("--row"),
+            epic: self.f("--epic"),
+            takes: &self.takes,
+        };
+        storyprio::takes_warn(self.n, &names)
+            .iter()
+            .for_each(|l| eprintln!("{l}"));
+        self.write(&now, &shape_sig)
+    }
+}
+
+impl<'a> Add<'a> {
+    /// add_resolve and add_row_type: the add as cmd_add's parse gave it, its project, slug and type.
+    fn new(c: &'a Call, dir: &'a Path, n: &'a dyn story::Notes) -> Result<Self, String> {
+        let text = stdin_text("add-run")?;
+        let (file, reg) = (map_file(c), map(c));
+        let r = Resolve {
+            project: v(c, "--project"),
+            from: v(c, "--from"),
+            row: v(c, "--row"),
+            epic: v(c, "--epic"),
+            want: v(c, "--want"),
+            plan: v(c, "--plan"),
+            title: v(c, "--title"),
+            slug: v(c, "--slug"),
+            weight: v(c, "--weight"),
+            mode: v(c, "--mode"),
+            phases: v(c, "--phases"),
+            text: &text,
+        };
+        let r = addsteps::resolve(&file, reg.as_ref(), &r, || {
+            additem::cwd_project(reg.as_ref(), &sh)
+        })?;
+        let line = first_line(match v(c, "--title") {
+            "" => &text,
+            t => t,
+        });
+        let (ctype, carea, ctitle) = row_type(n, line, &r.slug);
+        Ok(Add {
+            c,
+            dir,
+            reg,
+            n,
+            r,
+            ctype,
+            carea,
+            ctitle,
+            from: v(c, "--from").into(),
+            after: v(c, "--after").into(),
+            under_way: false,
+            rows: String::new(),
+            gates: String::new(),
+            priority: v(c, "--priority").into(),
+            priority_given: on(c, "--priority-given"),
+            takes: String::new(),
+            story: String::new(),
+            sboard: String::new(),
+            sprof: String::new(),
+            srow: String::new(),
+            overlap: String::new(),
+            intake: String::new(),
+            text,
+        })
     }
 }
 
 /// `add-run`: the add, its steps in order; the record `<file>\x1f<slug>\x1f<priority>\x1f<from>\x1f<overlap>\x1e`
 /// on `--record-fd` once it is written.
-fn add_run(c: &Call, n: &dyn story::Notes) -> Result<i32, String> {
-    let text = stdin_text("add-run")?;
+fn add_run(c: &Call, n: &dyn story::Notes) -> Step<()> {
     let dir = Path::new(c.need("--dir")?);
     let mut w = hold_world(c)?;
-    let (file, reg) = (map_file(c), map(c));
-    let r = Resolve {
-        project: v(c, "--project"),
-        from: v(c, "--from"),
-        row: v(c, "--row"),
-        epic: v(c, "--epic"),
-        want: v(c, "--want"),
-        plan: v(c, "--plan"),
-        title: v(c, "--title"),
-        slug: v(c, "--slug"),
-        weight: v(c, "--weight"),
-        mode: v(c, "--mode"),
-        phases: v(c, "--phases"),
-        text: &text,
-    };
-    let got = addsteps::resolve(&file, reg.as_ref(), &r, || {
-        additem::cwd_project(reg.as_ref(), &sh)
-    })?;
-    let line = first_line(match v(c, "--title") {
-        "" => &text,
-        t => t,
-    })
-    .to_string();
-    let (ctype, carea, ctitle) = row_type(n, &line, &got.slug);
-    let mut a = Add {
-        c,
-        dir,
-        reg,
-        n,
-        project: got.project,
-        resolved: got.resolved,
-        named: got.named,
-        named_project: got.named_project,
-        weight: got.weight,
-        slug: got.slug,
-        slug_from_text: got.slug_from_text,
-        ctype,
-        carea,
-        line,
-        from: v(c, "--from").into(),
-        after: v(c, "--after").into(),
-        under_way: false,
-        rows: String::new(),
-        gates: String::new(),
-        priority: v(c, "--priority").into(),
-        priority_given: on(c, "--priority-given"),
-        takes: String::new(),
-        story: String::new(),
-        sboard: String::new(),
-        sprof: String::new(),
-        srow: String::new(),
-        overlap: String::new(),
-        intake: String::new(),
-        text,
-    };
+    let mut a = Add::new(c, dir, n)?;
     // add_stacks: a --plan phase or a phase brief whose plan is a file may stack on its after: item's
     // open PR; a check never does.
     w.add_stacks = a.ctype != "check"
         && (on(c, "--plan") || hold::phase_brief(&a.text).is_some_and(|p| Path::new(p).is_file()));
-    w.add_project = a.project.clone();
-    let land_pull = || admission::pull_ok(&Table::load_or_none(), &["land-step"]).unwrap_or(false);
-    let running = on(c, "--running");
-    // A plain --running record has nothing to decide.
-    if !running || !a.after.is_empty() {
-        let pulled =
-            !running && (!on(c, "--pull") || !a.from.starts_with("board:")) && on(c, "--pull-ok");
-        let got = addsteps::admit(
-            &w,
-            &Admit {
-                slug: &a.slug,
-                running,
-                after: &a.after,
-                tags: v(c, "--tags"),
-                mode: v(c, "--mode"),
-                from: &a.from,
-                from_given: on(c, "--from-given"),
-                title: &ctitle,
-                line: &a.line,
-                pr: v(c, "--pr"),
-                text: &a.text,
-                caller_item: v(c, "--caller-item"),
-                pull: on(c, "--pull"),
-                pulled,
-                rows_filed: v(c, "--rows-filed"),
-                keep_after: v(c, "--keep-after"),
-                own_pr_set: v(c, "--own-pr-set"),
-            },
-            land_pull,
-        )?;
-        (a.from, a.after, a.under_way, a.rows, a.gates) =
-            (got.from, got.after, got.under_way, got.rows, got.gates);
-    }
-    let steps = || -> Result<Step<String>, String> {
-        let (state, sid, now) = match a.hold(&land_pull)? {
-            Ok(h) => h,
-            Err(rc) => return Ok(Err(rc)),
-        };
-        if let Err(rc) = a.takes()? {
-            return Ok(Err(rc));
-        }
-        if let Err(rc) = a.story()? {
-            return Ok(Err(rc));
-        }
-        let shape_sig = a.shape_sig();
-        a.overlap_said();
-        let names = Names {
-            plan: v(c, "--plan"),
-            from: &a.from,
-            title: v(c, "--title"),
-            text: &a.text,
-            story_row: &a.srow,
-            row: v(c, "--row"),
-            epic: v(c, "--epic"),
-            takes: &a.takes,
-        };
-        storyprio::takes_warn(n, &names)
-            .iter()
-            .for_each(|l| eprintln!("{l}"));
-        a.write(&state, &sid, &now, &shape_sig)
+    w.add_project = a.r.project.clone();
+    // Read at most once: admit and the hold both ask it of an under-way add.
+    let pulls = std::cell::OnceCell::new();
+    let land_pull = || {
+        *pulls.get_or_init(|| {
+            admission::pull_ok(&Table::load_or_none(), &["land-step"]).unwrap_or(false)
+        })
     };
-    let mut steps = steps;
-    let path = match steps()? {
-        Ok(p) => p,
-        Err(rc) => return Ok(rc),
-    };
-    record(c, &[&path, &a.slug, &a.priority, &a.from, &a.overlap])?;
-    Ok(0)
+    a.admit(&w, &land_pull)?;
+    let path = a.steps(&land_pull)?;
+    record(c, &[&path, &a.r.slug, &a.priority, &a.from, &a.overlap])?;
+    Ok(())
 }
 
 /// The record on the descriptor `--record-fd` names, for the bash that starts the item.
@@ -886,7 +921,14 @@ fn record(c: &Call, fields: &[&str]) -> Result<(), String> {
 /// The op: it reads the hold world besides its own flags.
 const OPS: [(&str, bool, &[&str]); 1] = [("add-run", true, &FLAGS)];
 
-/// The op, on the real notes; None when the call is another op's.
+/// The op, on the real notes; None when the call is another op's. An add a step ended exits as it said.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    Some(c.owned_world(&OPS)?.and_then(|()| add_run(c, &story::Real)))
+    Some(
+        c.owned_world(&OPS)?
+            .and_then(|()| match add_run(c, &story::Real) {
+                Ok(()) => Ok(0),
+                Err(End::Exit(rc)) => Ok(rc),
+                Err(End::Fail(e)) => Err(e),
+            }),
+    )
 }
