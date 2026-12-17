@@ -138,7 +138,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
                 let _ = new_dirs.send(p.clone());
             }
             // The task below gathers each burst (`Burst`) and sends it once.
-            for msg in classify(p) {
+            for msg in events(p) {
                 let _ = raw.send(msg);
             }
         }
@@ -440,15 +440,16 @@ pub(super) const CANDIDATES_EVENT: &str = r#"{"kind":"candidates"}"#;
 /// A Sentinel watch changed state: the Alerts tab reads afresh.
 pub(super) const ALERTS_EVENT: &str = r#"{"kind":"alerts"}"#;
 
-/// The events a changed path stands for. Most paths are one view's. The chain record (notes'
-/// `ingest.jsonl`) is `outbox`, which Daily's outbox, the board feed and Runners (dispatch's day, the
-/// ingest runner's steps) refresh on, and `costs` for Burn's dispatch drip. Not `fleet`: that
-/// outdates judge-eval (35 s), which does not read the record and which its many lines would rerun.
-pub(super) fn classify(p: &Path) -> Vec<String> {
+/// The events a changed path stands for: its `classify` kind, and for the chain record (notes'
+/// `ingest.jsonl`) `costs` too. Its `outbox` refreshes Daily's outbox, the board feed and Runners
+/// (dispatch's day, the ingest runner's steps); `costs` refreshes Burn's dispatch drip. Not
+/// `fleet`: that outdates judge-eval (35 s), which does not read the record.
+pub(super) fn events(p: &Path) -> Vec<String> {
+    let mut events: Vec<String> = classify(p).into_iter().collect();
     if is_chain_record(p) {
-        return [OUTBOX_EVENT, COSTS_EVENT].map(String::from).into();
+        events.push(COSTS_EVENT.to_string());
     }
-    kind(p).into_iter().collect()
+    events
 }
 
 /// notes' chain event log, `<state>/notes/ingest.jsonl`.
@@ -459,8 +460,7 @@ fn is_chain_record(p: &Path) -> bool {
             .is_some_and(|n| n == "notes")
 }
 
-/// The one event a path other than the chain record stands for.
-fn kind(p: &Path) -> Option<String> {
+pub(super) fn classify(p: &Path) -> Option<String> {
     if p == agent_core::vocab::fleet_state_file() || p == boards::shepherd_dir().join("watch.log") {
         return Some(r#"{"kind":"watch"}"#.to_string());
     }
@@ -519,8 +519,9 @@ fn kind(p: &Path) -> Option<String> {
     {
         return Some(r#"{"kind":"actions"}"#.to_string());
     }
-    // Daily's outbox doc (its chain event log is `classify`'s).
-    if name == "outbox.md" {
+    // Daily's outbox: the doc and the chain event log of what intake did with its lines. Before
+    // `ext`, which reads any other `.jsonl` as a transcript.
+    if name == "outbox.md" || is_chain_record(p) {
         return Some(OUTBOX_EVENT.to_string());
     }
     let ext = p.extension()?.to_str()?;

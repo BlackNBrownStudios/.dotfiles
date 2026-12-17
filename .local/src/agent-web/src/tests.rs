@@ -418,115 +418,120 @@ fn a_retry_drops_gone_projects_and_a_late_start_adds_new_ones() {
     );
 }
 
-/// The one event `classify` gives a path that stands for a single view.
-fn one(p: &Path) -> Option<String> {
-    let mut events = classify(p);
-    assert!(events.len() <= 1, "{}: {events:?}", p.display());
-    events.pop()
-}
-
 #[test]
 fn settings_overrides_is_settings_and_its_temp_file_is_nothing() {
-    assert_eq!(one(&settings_overrides()).as_deref(), Some(SETTINGS_EVENT));
-    assert_eq!(one(&settings_overrides().with_extension("tmp")), None);
+    assert_eq!(
+        classify(&settings_overrides()).as_deref(),
+        Some(SETTINGS_EVENT)
+    );
+    assert_eq!(classify(&settings_overrides().with_extension("tmp")), None);
 }
 
 #[test]
 fn classifies_watched_paths() {
     let queue = hub_core::queue::store_dir();
     assert_eq!(
-        one(Path::new("/h/.claude/sessions/123.json")).as_deref(),
+        classify(Path::new("/h/.claude/sessions/123.json")).as_deref(),
         Some(r#"{"kind":"sessions"}"#)
     );
     assert_eq!(
-        one(Path::new("/h/.claude/projects/-h-x/abc.jsonl")).as_deref(),
+        classify(Path::new("/h/.claude/projects/-h-x/abc.jsonl")).as_deref(),
         Some(r#"{"kind":"transcript","session":"abc"}"#)
     );
     assert_eq!(
-        one(&boards::proposals_dir().join("0a1b.json")).as_deref(),
+        classify(&boards::proposals_dir().join("0a1b.json")).as_deref(),
         Some(r#"{"kind":"proposals"}"#)
     );
-    assert_eq!(one(&boards::proposals_dir().join(".0a1b.tmp")), None);
+    assert_eq!(classify(&boards::proposals_dir().join(".0a1b.tmp")), None);
     assert_eq!(
-        one(&boards::asks_dir().join("bnb/Y3g.md")).as_deref(),
+        classify(&boards::asks_dir().join("bnb/Y3g.md")).as_deref(),
         Some(r#"{"kind":"asks"}"#)
     );
     assert_eq!(
-        one(&queue.join("done/2026-11-03/20261103-x.md")).as_deref(),
+        classify(&queue.join("done/2026-11-03/20261103-x.md")).as_deref(),
         Some(r#"{"kind":"queue"}"#)
     );
-    assert_eq!(one(&queue.join(".lock")), None);
-    assert_eq!(one(&queue.join(".gate")), None);
-    assert_eq!(one(&queue.join("queued/.add.AbC123")), None);
+    assert_eq!(classify(&queue.join(".lock")), None);
+    assert_eq!(classify(&queue.join(".gate")), None);
+    assert_eq!(classify(&queue.join("queued/.add.AbC123")), None);
     assert_eq!(
-        one(&agent_core::vocab::fleet_state_file()).as_deref(),
+        classify(&agent_core::vocab::fleet_state_file()).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     assert_eq!(
-        one(&boards::shepherd_dir().join("watch.log")).as_deref(),
+        classify(&boards::shepherd_dir().join("watch.log")).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     // A new stages.json is Projects' Ladder; its .tmp and the filer's log beside it are not.
     let stages = hub_core::stages::Paths::from_env().stages;
-    assert_eq!(one(&stages).as_deref(), Some(STAGES_EVENT));
+    assert_eq!(classify(&stages).as_deref(), Some(STAGES_EVENT));
     assert_ne!(
-        one(&stages.with_extension("json.tmp")).as_deref(),
+        classify(&stages.with_extension("json.tmp")).as_deref(),
         Some(STAGES_EVENT)
     );
     assert_ne!(
-        one(&stages.with_file_name("stage-file.last")).as_deref(),
+        classify(&stages.with_file_name("stage-file.last")).as_deref(),
         Some(STAGES_EVENT)
     );
     assert_eq!(
-        one(Path::new("/h/.agent/daylog/2026-10-29.json")).as_deref(),
+        classify(Path::new("/h/.agent/daylog/2026-10-29.json")).as_deref(),
         Some(r#"{"date":"2026-10-29","kind":"log"}"#)
     );
-    assert_eq!(one(Path::new("/h/.agent/daylog/2026-10-29.json.tmp")), None);
-    assert_eq!(one(Path::new("/h/.agent/daylog/.lock")), None);
+    assert_eq!(
+        classify(Path::new("/h/.agent/daylog/2026-10-29.json.tmp")),
+        None
+    );
+    assert_eq!(classify(Path::new("/h/.agent/daylog/.lock")), None);
     // A token snapshot is named by day, but it is Costs', never a Log or Runners refresh.
     assert_eq!(
-        one(&boards::token_usage_dir().join("2026-11-05.json")).as_deref(),
+        classify(&boards::token_usage_dir().join("2026-11-05.json")).as_deref(),
         Some(COSTS_EVENT)
     );
     assert_eq!(
-        one(&boards::token_usage_dir().join("2026-11-05.json.tmp")),
+        classify(&boards::token_usage_dir().join("2026-11-05.json.tmp")),
         None
     );
     // release-state's snapshot arrives by a rename; its temp files and any other state.json
     // are not it.
     assert_eq!(
-        one(&boards::releases_dir().join("state.json")).as_deref(),
+        classify(&boards::releases_dir().join("state.json")).as_deref(),
         Some(r#"{"kind":"releases"}"#)
     );
-    assert_eq!(one(&boards::releases_dir().join(".state.123")), None);
+    assert_eq!(classify(&boards::releases_dir().join(".state.123")), None);
     // schedules-sync's ledger and sync record are the Builds section's; its other files are not.
     let ci = hub_core::builds::Paths::from_env();
-    assert_eq!(one(&ci.ledger).as_deref(), Some(BUILDS_EVENT));
-    assert_eq!(one(&ci.sync).as_deref(), Some(BUILDS_EVENT));
-    assert_eq!(one(&ci.sync.with_file_name("other.json")), None);
+    assert_eq!(classify(&ci.ledger).as_deref(), Some(BUILDS_EVENT));
+    assert_eq!(classify(&ci.sync).as_deref(), Some(BUILDS_EVENT));
+    assert_eq!(classify(&ci.sync.with_file_name("other.json")), None);
     // Its state.json is the Pipelines section's; a temp file beside it is not.
     let state = schedules_state();
-    assert_eq!(one(&state).as_deref(), Some(PIPELINES_EVENT));
+    assert_eq!(classify(&state).as_deref(), Some(PIPELINES_EVENT));
     // The Candidates snapshot is its own kind; fleet-dispatch's temp file beside it is none.
     let cands = boards::candidates_file();
-    assert_eq!(one(&cands).as_deref(), Some(CANDIDATES_EVENT));
-    assert_eq!(one(&cands.with_file_name("candidates.jsonl.123")), None);
-    assert_eq!(one(&state.with_file_name(".state.json.tmp")), None);
-    assert_eq!(one(Path::new("/h/.local/state/fleet/.state.AbC123")), None);
-    assert_eq!(one(Path::new("/h/.agent/shepherd/watch.state")), None);
+    assert_eq!(classify(&cands).as_deref(), Some(CANDIDATES_EVENT));
+    assert_eq!(
+        classify(&cands.with_file_name("candidates.jsonl.123")),
+        None
+    );
+    assert_eq!(classify(&state.with_file_name(".state.json.tmp")), None);
+    assert_eq!(
+        classify(Path::new("/h/.local/state/fleet/.state.AbC123")),
+        None
+    );
+    assert_eq!(classify(Path::new("/h/.agent/shepherd/watch.state")), None);
     // A watch's state change pushes Alerts; its per-run files do not.
     let sentinel = hub_core::alerts::watch_dirs().1;
     assert_eq!(
-        one(&sentinel.join("nightly.state")).as_deref(),
+        classify(&sentinel.join("nightly.state")).as_deref(),
         Some(ALERTS_EVENT)
     );
-    assert_eq!(one(&sentinel.join("nightly.lastrun")), None);
-    assert_eq!(one(&sentinel.join("nightly.out")), None);
+    assert_eq!(classify(&sentinel.join("nightly.lastrun")), None);
+    assert_eq!(classify(&sentinel.join("nightly.out")), None);
     for p in [
         "/h/.local/state/agentctl/runs.jsonl",
         "/h/.agent/dispatch/verdicts.jsonl",
     ] {
-        assert_eq!(one(Path::new(p)).as_deref(), Some(FLEET_EVENT));
+        assert_eq!(classify(Path::new(p)).as_deref(), Some(FLEET_EVENT));
     }
     for p in [
         "/h/.agent/shepherd/rundowns/2026-11-03T1201Z.md",
@@ -535,50 +540,63 @@ fn classifies_watched_paths() {
         "/h/.agent/shepherd/.pass",
         "/h/.agent/shepherd/passes.tsv",
     ] {
-        assert_eq!(one(Path::new(p)).as_deref(), Some(r#"{"kind":"shepherd"}"#));
+        assert_eq!(
+            classify(Path::new(p)).as_deref(),
+            Some(r#"{"kind":"shepherd"}"#)
+        );
     }
-    assert_eq!(one(Path::new("/h/.agent/shepherd/.skipped")), None);
-    assert_eq!(one(Path::new("/h/.agent/shepherd/.due.tmp")), None);
+    assert_eq!(classify(Path::new("/h/.agent/shepherd/.skipped")), None);
+    assert_eq!(classify(Path::new("/h/.agent/shepherd/.due.tmp")), None);
     for p in [
         "/h/.agent/shepherd/log.md",
         "/h/.local/state/agent-notify/log",
         "/h/.agent/audit/actions.jsonl",
     ] {
-        assert_eq!(one(Path::new(p)).as_deref(), Some(r#"{"kind":"actions"}"#));
+        assert_eq!(
+            classify(Path::new(p)).as_deref(),
+            Some(r#"{"kind":"actions"}"#)
+        );
     }
     assert_eq!(
-        one(Path::new("/h/.local/state/agent-notify/log.delivery")),
+        classify(Path::new("/h/.local/state/agent-notify/log.delivery")),
         None
     );
-    assert_eq!(one(Path::new("/h/.local/state/other/log")), None);
+    assert_eq!(classify(Path::new("/h/.local/state/other/log")), None);
     assert_eq!(
-        one(Path::new(
+        classify(Path::new(
             "/h/.agent/shepherd/rundowns/2026-11-03T1201Z.md.tmp"
         )),
         None
     );
     assert_eq!(
-        one(&parked::root().join("dotfiles-agent-3")).as_deref(),
+        classify(&parked::root().join("dotfiles-agent-3")).as_deref(),
         Some(r#"{"kind":"sessions"}"#)
     );
-    assert_eq!(one(&parked::root().join(".agent-3.Xy12")), None);
-    assert_eq!(one(Path::new("/h/notes/x.md")), None);
+    assert_eq!(classify(&parked::root().join(".agent-3.Xy12")), None);
+    assert_eq!(classify(Path::new("/h/notes/x.md")), None);
+    for p in ["/h/.notes/outbox.md", "/h/.local/state/notes/ingest.jsonl"] {
+        assert_eq!(
+            classify(Path::new(p)).as_deref(),
+            Some(r#"{"kind":"outbox"}"#),
+            "{p}"
+        );
+    }
+    // The chain record also refreshes Costs' Burn; Runners re-reads on its `outbox`.
     assert_eq!(
-        one(Path::new("/h/.notes/outbox.md")).as_deref(),
-        Some(OUTBOX_EVENT)
-    );
-    // The chain record refreshes Daily's outbox and Runners (both on `outbox`) and Costs' Burn.
-    assert_eq!(
-        classify(Path::new("/h/.local/state/notes/ingest.jsonl")),
+        events(Path::new("/h/.local/state/notes/ingest.jsonl")),
         [OUTBOX_EVENT, COSTS_EVENT]
     );
+    assert_eq!(events(Path::new("/h/.notes/outbox.md")), [OUTBOX_EVENT]);
     assert_eq!(
-        classify(Path::new("/h/.local/state/notes/ingest.jsonl.tmp")),
+        events(Path::new("/h/.local/state/notes/ingest.jsonl.tmp")),
         Vec::<String>::new()
     );
-    assert_eq!(one(Path::new("/h/.notes/.outbox.lock")), None);
-    assert_eq!(one(Path::new("/h/.claude/sessions/123.key")), None);
-    assert_eq!(one(Path::new("/h/.claude/projects/-h-x/abc.json")), None);
+    assert_eq!(classify(Path::new("/h/.notes/.outbox.lock")), None);
+    assert_eq!(classify(Path::new("/h/.claude/sessions/123.key")), None);
+    assert_eq!(
+        classify(Path::new("/h/.claude/projects/-h-x/abc.json")),
+        None
+    );
 }
 
 #[test]
