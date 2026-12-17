@@ -132,47 +132,18 @@ pub(super) fn settle_children(
     closer: Closer,
     row_closes: bool,
 ) -> Result<()> {
-    let Some((_, content)) = sheet_and_content(p, name, lane)? else {
-        return Ok(());
-    };
-    let Some(row) = find_open(&content, pick) else {
-        return Ok(());
-    };
-    let Some(id) = md::row_id(&row) else {
+    let Some((row, id)) = sheet_and_content(p, name, lane)?
+        .and_then(|(_, content)| find_open(&content, pick))
+        .and_then(|row| md::row_id(&row).map(|id| (row, id)))
+    else {
         return Ok(());
     };
     let dir = projects::project_dir(p, name)?;
     let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
     let open = ix.open_under(&id);
-    // `--children drop` closes every row under it here, so a row elsewhere under any of them is
-    // stranded too; the other modes close at most this row.
-    let mut closing = HashSet::new();
-    if row_closes {
-        closing.insert(id.clone());
-    }
-    if how == Some(&Children::Close) {
-        closing.extend(ix.descendants(&id));
-    }
-    let elsewhere = if closing.is_empty() {
-        Vec::new()
-    } else {
-        open_elsewhere(p, name, &closing)?
-    };
-    if open.is_empty() && elsewhere.is_empty() {
+    refuse_elsewhere(p, name, &ix, &id, &open, how, row_closes)?;
+    if open.is_empty() {
         return Ok(());
-    }
-    if !elsewhere.is_empty() {
-        // Whatever `how` says: it writes only this project's sheets. Keeps the " open child row(s) ("
-        // phrase agent-queue's row_parent_unstart matches.
-        let all: Vec<String> = open.iter().chain(&elsewhere).cloned().collect();
-        bail!(
-            "{id} has {} open child row(s) ({}), {} of them in another project, where --children does \
-             not reach: move each under another row there (notes ptask <project> tag <child> \
-             --remove of/<parent> --add of/<row>) or close it, then run this again",
-            all.len(),
-            all.join(", "),
-            elsewhere.len()
-        );
     }
     let (verb, stamp, close, check) = closer;
     let child_of = |l: &str, ids: &HashSet<String>| {
@@ -241,6 +212,44 @@ pub(super) fn settle_children(
     Ok(())
 }
 
+/// Refuse to close `id` (open children here: `open`) while a row in another project is open under
+/// it, or under a row `--children drop` closes with it: `how` writes only this project's sheets.
+/// A move (`row_closes` false) keeps `id` open, so only the rows it drops count.
+fn refuse_elsewhere(
+    p: &Profile,
+    name: &str,
+    ix: &crate::epics::Index,
+    id: &str,
+    open: &[String],
+    how: Option<&Children>,
+    row_closes: bool,
+) -> Result<()> {
+    let mut closing = HashSet::new();
+    if row_closes {
+        closing.insert(id.to_string());
+    }
+    if how == Some(&Children::Close) {
+        closing.extend(ix.descendants(id));
+    }
+    if closing.is_empty() {
+        return Ok(());
+    }
+    let elsewhere = open_elsewhere(p, name, &closing)?;
+    if elsewhere.is_empty() {
+        return Ok(());
+    }
+    // Keeps the " open child row(s) (" phrase agent-queue's row_parent_unstart matches.
+    let all: Vec<String> = open.iter().chain(&elsewhere).cloned().collect();
+    bail!(
+        "{id} has {} open child row(s) ({}), {} of them in another project, where --children does \
+         not reach: move each under another row there (notes ptask <project> tag <child> \
+         --remove of/<parent> --add of/<row>) or close it, then run this again",
+        all.len(),
+        all.join(", "),
+        elsewhere.len()
+    );
+}
+
 /// Why `--children drop` under `parent` leaves `row` open: a started row (`[/]`) is closed by
 /// whoever started it, its queue item (queued, or running with `run:`) or a person's `start`.
 fn started_refusal(row: &str, parent: &str) -> Option<String> {
@@ -283,27 +292,8 @@ pub(super) fn close_spent_parents(
         let Some(spent) = ix.spent(&id) else {
             break;
         };
-        // Its tree holds only this project's children: one open in another project keeps it open.
-        match open_elsewhere(p, name, &HashSet::from([id.clone()])) {
-            Ok(o) if o.is_empty() => {}
-            Ok(_) => break,
-            Err(e) => {
-                eprintln!(
-                    "{id} stays open: could not read the other projects for its children: {e}"
-                );
-                break;
-            }
-        }
-        // Fails closed: a parent left open costs a hand close, one closed under an item loses its work.
-        match held(&id, &queue_bin()) {
-            Ok(false) => {}
-            Ok(true) => break,
-            Err(e) => {
-                eprintln!(
-                    "{id} stays open: could not ask the queue whether a live item works it: {e}"
-                );
-                break;
-            }
+        if kept_open(p, name, &id) {
+            break;
         }
         let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str()) && !is_running(l);
         let rows = if spent.done == 0 {
@@ -330,6 +320,24 @@ pub(super) fn close_spent_parents(
         parent = rows.first().and_then(|l| crate::epics::parent_of(l));
     }
     Ok(())
+}
+
+/// Whether a spent parent stays open anyway: an open child in another project (its tree holds only
+/// this project's), or a live queue item working it. Fails closed: a parent left open costs a hand
+/// close, one closed under an item loses its work.
+fn kept_open(p: &Profile, name: &str, id: &str) -> bool {
+    match open_elsewhere(p, name, &HashSet::from([id.to_string()])) {
+        Ok(o) if o.is_empty() => {}
+        Ok(_) => return true,
+        Err(e) => {
+            eprintln!("{id} stays open: could not read the other projects for its children: {e}");
+            return true;
+        }
+    }
+    held(id, &queue_bin()).unwrap_or_else(|e| {
+        eprintln!("{id} stays open: could not ask the queue whether a live item works it: {e}");
+        true
+    })
 }
 
 /// The open rows of other projects whose `#of/` names one of `ids`, each as `<id> at <project>

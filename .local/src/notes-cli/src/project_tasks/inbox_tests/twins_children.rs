@@ -1226,8 +1226,7 @@ fn a_parent_stays_open_when_the_queue_cannot_say_who_holds_it() {
 // ar-10073: a row may sit under another project's row (`#of/` across projects, as ar-10068 under
 // home-config's ar-5278), which the parent's own tree never reads, so a drop, `--children drop`,
 // a spent close and unfile each left it open under a closed parent. Each now sees it.
-#[test]
-fn a_child_in_another_project_holds_its_parent_open() {
+fn kid_elsewhere() -> (Vault, std::path::PathBuf) {
     let v = vault(
         "kid-elsewhere",
         "",
@@ -1249,20 +1248,26 @@ fn a_child_in_another_project_holds_its_parent_open() {
          - [ ] check(epics): verify sc-6 #of/sc-6 <!-- id:ot-4 -->\n",
     )
     .unwrap();
-    let id = |i: &str| Pick::Id(i.to_string());
-    let cut = |i: &str, kids: Option<&Children>| {
-        drop(
-            &v.p,
-            &v.log,
-            "scratch",
-            &id(i),
-            Some("moot"),
-            None,
-            Lane::Human,
-            kids,
-        )
-    };
+    (v, other)
+}
 
+fn drop_moot(v: &Vault, i: &str, kids: Option<&Children>) -> Result<i32> {
+    drop(
+        &v.p,
+        &v.log,
+        "scratch",
+        &Pick::Id(i.to_string()),
+        Some("moot"),
+        None,
+        Lane::Human,
+        kids,
+    )
+}
+
+#[test]
+fn a_child_in_another_project_holds_its_parent_open() {
+    let (v, _other) = kid_elsewhere();
+    let id = |i: &str| Pick::Id(i.to_string());
     // sc-1's last child here closes, and ot-1 keeps it open.
     let code = done(
         &v.p,
@@ -1284,7 +1289,9 @@ fn a_child_in_another_project_holds_its_parent_open() {
         Some(Children::Onto("sc-6".into())),
         Some(Children::Close),
     ] {
-        let err = cut("sc-1", kids.as_ref()).unwrap_err().to_string();
+        let err = drop_moot(&v, "sc-1", kids.as_ref())
+            .unwrap_err()
+            .to_string();
         assert!(
             err.contains("sc-1 has 1 open child row(s) (ot-1 at other human line 5), 1 of them in another project"),
             "{kids:?}: {err}"
@@ -1302,16 +1309,24 @@ fn a_child_in_another_project_holds_its_parent_open() {
     .to_string();
     assert!(err.contains("ot-1 at other human line 5"), "{err}");
     // ot-2 sits under sc-5, which `--children drop` would close with sc-4.
-    let err = cut("sc-4", Some(&Children::Close)).unwrap_err().to_string();
+    let err = drop_moot(&v, "sc-4", Some(&Children::Close))
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("ot-2 at other human line 6"), "{err}");
     assert_eq!(v.read(), before, "a refusal writes nothing");
+}
 
+// NEGATIVE CONTROLS for the test above.
+#[test]
+fn a_closed_or_moved_row_elsewhere_holds_nothing_open() {
+    let (v, other) = kid_elsewhere();
+    let id = |i: &str| Pick::Id(i.to_string());
     // NEGATIVE CONTROLS: a closed row and an epic's verify elsewhere hold nothing open, moving
-    // sc-5 leaves ot-2 under an open row, and with ot-1 gone sc-1 drops.
+    // sc-5 leaves ot-2 under an open row, and with ot-1 gone sc-1 drops with sc-2.
     let sc6 = HashSet::from(["sc-6".to_string()]);
     assert!(open_elsewhere(&v.p, "scratch", &sc6).unwrap().is_empty());
     assert_eq!(
-        cut("sc-4", Some(&Children::Onto("sc-6".into()))).unwrap(),
+        drop_moot(&v, "sc-4", Some(&Children::Onto("sc-6".into()))).unwrap(),
         0
     );
     assert!(row_of(&v, "sc-4").contains("dropped: moot"));
@@ -1322,8 +1337,9 @@ fn a_child_in_another_project_holds_its_parent_open() {
          - [ ] fix(net): the blink's server half #of/sc-5 <!-- id:ot-2 -->\n",
     )
     .unwrap();
-    assert_eq!(cut("sc-1", None).unwrap(), 0);
+    assert_eq!(drop_moot(&v, "sc-1", Some(&Children::Close)).unwrap(), 0);
     assert!(row_of(&v, "sc-1").contains("dropped: moot"));
+    assert!(row_of(&v, "sc-2").contains("dropped: moot"));
     // A move keeps sc-5 open under its id, so ot-2 under it does not refuse the move.
     let writer = Writer::of(None, None, None, None, &[], false);
     let moved = move_to_project(
