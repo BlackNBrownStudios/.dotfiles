@@ -567,8 +567,8 @@ pub fn pr_repos(prs: &[Value]) -> Result<Vec<String>, String> {
 }
 
 /// What prs_json reads: the open PRs, the live queue items, the pushed branches no PR owns, the
-/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`), the repos of projects off and
-/// the Forgejo repos as `host/owner/repo`.
+/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`), the repos of projects off or
+/// hidden on this machine (a client's), and the Forgejo repos as `host/owner/repo`.
 pub struct PrsIn {
     pub prs: Vec<Value>,
     pub items: Vec<Value>,

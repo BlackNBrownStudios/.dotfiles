@@ -735,6 +735,25 @@ prs_fixture() {
   assert_line '2 stranded PRs'
 }
 
+@test "prs: a PR of a client's project this machine hides is class off, so pr-blocked never names the human's work PR (ar-9893)" {
+  prs_fixture
+  iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
+  jq -cn --arg c "$(iso 100)" --arg u "$(iso 9)" '{ref: "Client/work#1187", title: "t", draft: false, created: $c, updated: $u, mergeable: "CONFLICTING", checks: "SUCCESS"}' > "$SANDBOX/prs.jsonl"
+  jq -cn --arg c "$(iso 100)" --arg u "$(iso 9)" '{ref: "o/r#4", title: "t", draft: false, created: $c, updated: $u, mergeable: "CONFLICTING", checks: "SUCCESS"}' >> "$SANDBOX/prs.jsonl"
+  export BENCH_PROJECT_MAP="$SANDBOX/client-map.json" PROJECT_MACHINE_PROFILE=personal
+  jq -n '{paths: {"/x/work": "work", "/x/r": "r"}, clients: {acme: {profile: "acme"}},
+    trackers: {work: {github: "Client/work", client: "acme", prsOnly: true}, r: {github: "o/r"}}}' > "$BENCH_PROJECT_MAP"
+  run "$SUBJECT" prs --json
+  assert_success
+  [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = '[["Client/work#1187","off"],["o/r#4","blocked"]]' ]
+  run "$SUBJECT" prs --check blocked
+  assert_output $'1 blocked PR\nRED o/r#4 idle 9h, no item, conflicts: t'
+  # NEGATIVE CONTROL: on the client's own machine the project is listed, and its PR is blocked again
+  PROJECT_MACHINE_PROFILE=acme run "$SUBJECT" prs --check blocked
+  assert_failure 1
+  assert_line '2 blocked PRs'
+}
+
 @test "prs: idle counts from the last commit, so a comment or CI churn does not reset it (ar-4470)" {
   prs_fixture
   # o/r#1 was last updated 30h ago; a commit 2h ago makes it a live PR, a comment 1h ago on a 30h-old commit does not
