@@ -249,7 +249,7 @@ ask_failed_rows() {
 # line: start, sheet, leave, drop or inbox, else nothing (the answer does not decide it). The row's own word first
 # ("gm-4 sheet", "gm-4: leave", "gm-4:leave"; drop only so, by the human's word); on a project line ([project] given),
 # then the project's word ("gungan inbox", PROJECT_WORD: no drop); else the one bulk option the rest of the answer
-# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line has none), start-all,
+# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line's "(project, start)" or "(project, inbox)", project_join), start-all,
 # sheet-all and leave-all their word. inbox is a project line's word alone: a row's own inbox elsewhere decides nothing.
 SHEET_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|drop|inbox)([^a-z0-9_-]|$)'
 PROJECT_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|inbox)([^a-z0-9_-]|$)'
@@ -270,7 +270,9 @@ sheet_pick() {
     b=$o
   done
   case "$b" in
-    recs) [ -n "$p" ] && return 0; re="(^| )- $id \\((start|sheet|leave)"; [[ ${ctx,,} =~ $re ]] && printf '%s' "${BASH_REMATCH[2]}" ;;
+    recs)
+      if [ -n "$p" ]; then re="(^| )- $p \\(project, (start|inbox)\\)"; else re="(^| )- $id \\((start|sheet|leave)"; fi
+      [[ ${ctx,,} =~ $re ]] && printf '%s' "${BASH_REMATCH[2]}" ;;
     ?*) printf '%s' "${b%-all}" ;;
   esac
   return 0
