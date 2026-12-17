@@ -730,11 +730,9 @@ def waits_gate($own; $texts):
       else first($t | match("\\b[a-z]{2,4}-[0-9]+\\b"; "g").string | select(. != $own) | "after/\(.)") end) // null;
 # skip_move($s): the state the judge skip $s gives this row, by its rule (policy.md "Always skip"): waits on the gate it
 # names when the judge read the rest as one it would start (S or M, clear, agent-only, one area) and an #after/ names a
-# row on the board, else shaping; a plan rule is shaping; a human rule is the sheet only when the judge named the
-# act of the person by a capabilities.md key ($keys), so every sheet line that recommends the human sheet cites one; a
-# capability that is no key (a decision class, knowledge, external or taste) is a choice, which is an ask and never a
-# sheet row (capabilities.md): a shaping item with rec ask, whose brief posts it (shape_brief); no capability is agent
-# work, shaping too. 30 lines recommended the human sheet for capability external alone (plan show-me-all-347 P4).
+# row on the board, else shaping; a plan rule is shaping; a human rule is the sheet only when its capability is a
+# capabilities.md key ($keys); a non-key (a decision class) is a choice, an ask and never a sheet row: shaping with rec
+# ask, whose brief posts it (shape_brief; 30 lines asked the sheet for `external`, show-me-all-347 P4); none is shaping.
 # Any other rule is skipped, which no route moves.
 def skip_move($s):
   (.raw // .text // "" | sub("^- \\[.\\] "; "") | sub("<!--.*$"; "")) as $body
