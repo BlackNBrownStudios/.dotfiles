@@ -119,8 +119,7 @@ def day_window(day):
 def snapshot(day):
     start, end = day_window(day)
     s, e = start.isoformat(timespec="seconds"), end.isoformat(timespec="seconds")
-    # Cuts of one tool-output scan; the command and file type cuts are trimmed below, as --top is
-    # per scan.
+    # Cuts of one tool-output scan; the command and file type cuts are trimmed below, as --top is per scan.
     cuts = ("project", "command", "session,tool", "session,skill", "tool,filetype")
     recall = RECALL + ["--since", s, "--until", e, "--json", "--top", "0"]
     for cut in cuts:
