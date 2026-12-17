@@ -70,115 +70,142 @@ pub fn budget_sample(ctx: &Ctx) -> i32 {
         return 0;
     }
     let costs = crate::json::parse(&costs.out).unwrap_or(Value::Null);
-    let file = ctx.ledger.join(".budget");
-    if !sys::touch(&file) {
+    if !sys::touch(&ctx.ledger.join(".budget")) {
         return 0;
     }
     let Some(doc) = Doc::read(&ctx.state) else {
         return 0;
     };
     for r in doc.sessions() {
-        let Some(dispatch) = r.at("dispatch").as_str() else {
-            continue;
-        };
-        if kept(r) {
-            continue;
-        }
-        let (target, bucket) = (s(r.at("target")), s(r.at("bucket")));
-        // `sub("^[^:]*: "; "")`: the slug after its `<project>: ` head.
-        let slug = match dispatch.split_once(": ") {
-            Some((head, rest)) if !head.contains(':') => rest,
-            _ => dispatch,
-        };
-        let Some(item) = show(slug) else { continue };
-        let (size, cap_text) = item_budget(ctx, s(item.at("task")));
-        let Some(cap) = cap_text.parse::<f64>().ok().filter(|c| *c > 0.0) else {
-            continue;
-        };
-        let mut sids: Vec<&str> = s(item.at("sessions"))
-            .split(' ')
-            .chain(s(r.at("session_id")).split(' '))
-            .filter(|x| !x.is_empty())
-            .collect();
-        sids.sort_unstable();
-        sids.dedup();
-        let u: f64 = sids
-            .iter()
-            .map(|sid| costs.at(sid).as_f64().unwrap_or(0.0))
-            .sum();
-        let usd = num((u * 100.0).round() / 100.0);
-        let n = (u / cap).floor() as i64;
-        let ledger = sys::slurp(&file);
-        let (had, st) = ledger
-            .lines()
-            .filter_map(|l| {
-                let f: Vec<&str> = l.split('\t').collect();
-                (f[0] == slug).then(|| {
-                    let had = f.get(1).and_then(|h| h.parse::<f64>().ok()).unwrap_or(0.0) as i64;
-                    let st = f.get(2).copied().filter(|x| !x.is_empty()).unwrap_or("-");
-                    (had, st.to_string())
-                })
-            })
-            .next_back()
-            .unwrap_or((0, "-".into()));
-        let why = format!("{slug} spent ${usd}, {n}x its ${cap_text} {size} budget");
-        let pending = st == "pending";
-        if !pending {
-            if n <= had {
-                continue;
-            }
-            match bucket {
-                "WORKING" if n < ctx.budget_extend => {
-                    let line = format!(
-                        "budget: {target} ({why}), still working: carries on to {}x",
-                        n + 1
-                    );
-                    budget_mark(ctx, slug, n, "extended", &line);
-                    continue;
-                }
-                "WORKING" | "STALLED" => {}
-                _ => {
-                    let line = format!(
-                        "budget: {target} ({why}), {bucket}: not parked, it is not spending"
-                    );
-                    budget_mark(ctx, slug, n, "left", &line);
-                    continue;
-                }
-            }
-        }
-        let out = sys::run_both(cmd(&["claude-acct", "park", target, "--why", "budget"]));
-        if out.rc == 0 {
-            budget_mark(
-                ctx,
-                slug,
-                n,
-                "parked",
-                &format!("budget: parked {target} ({why}, {bucket})"),
-            );
-            if !pending {
-                budget_page(ctx, &format!("Session parked at its budget: {target}"), &format!("{why}, {bucket}. Resume it with claude-acct unpark {target}; it runs one more budget before the next checkpoint."));
-            }
-        } else if busy(&out.out) {
-            if pending {
-                continue;
-            }
-            budget_mark(
-                ctx,
-                slug,
-                n,
-                "pending",
-                &format!("budget: {target} ({why}, {bucket}) parks once its turn ends"),
-            );
-            budget_page(ctx, &format!("Session past its budget: {target}"), &format!("{why}, {bucket}. It parks once its turn ends; claude-acct unpark {target} resumes it."));
-        } else {
-            let line = format!(
-                "budget: could not park {target} ({why}): {}",
-                last_reason(&out.out)
-            );
-            budget_mark(ctx, slug, n, "left", &line);
+        if let Some(dispatch) = r.at("dispatch").as_str().filter(|_| !kept(r)) {
+            budget_row(ctx, &costs, r, dispatch);
         }
     }
     0
+}
+
+/// The dollars an item's sessions spent: its own and the row's, each counted once.
+fn item_spend(costs: &Value, item: &Value, r: &Value) -> f64 {
+    let mut sids: Vec<&str> = s(item.at("sessions"))
+        .split(' ')
+        .chain(s(r.at("session_id")).split(' '))
+        .filter(|x| !x.is_empty())
+        .collect();
+    sids.sort_unstable();
+    sids.dedup();
+    sids.iter()
+        .map(|sid| costs.at(sid).as_f64().unwrap_or(0.0))
+        .sum()
+}
+
+/// The ledger's last checkpoint for the slug and its state, `(0, "-")` for none.
+fn budget_had(ledger: &str, slug: &str) -> (i64, String) {
+    ledger
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f[0] == slug).then(|| {
+                let had = f.get(1).and_then(|h| h.parse::<f64>().ok()).unwrap_or(0.0) as i64;
+                let st = f.get(2).copied().filter(|x| !x.is_empty()).unwrap_or("-");
+                (had, st.to_string())
+            })
+        })
+        .next_back()
+        .unwrap_or((0, "-".into()))
+}
+
+/// One checkpoint at `n` budgets: what the sample does with it.
+struct Checkpoint<'a> {
+    slug: &'a str,
+    target: &'a str,
+    bucket: &'a str,
+    n: i64,
+    why: String,
+    pending: bool,
+}
+
+/// One dispatched row: its checkpoint, if it passed a new one or one is pending.
+fn budget_row(ctx: &Ctx, costs: &Value, r: &Value, dispatch: &str) {
+    // `sub("^[^:]*: "; "")`: the slug after its `<project>: ` head.
+    let slug = match dispatch.split_once(": ") {
+        Some((head, rest)) if !head.contains(':') => rest,
+        _ => dispatch,
+    };
+    let Some(item) = show(slug) else { return };
+    let (size, cap_text) = item_budget(ctx, s(item.at("task")));
+    let Some(cap) = cap_text.parse::<f64>().ok().filter(|c| *c > 0.0) else {
+        return;
+    };
+    let u = item_spend(costs, &item, r);
+    let usd = num((u * 100.0).round() / 100.0);
+    let n = (u / cap).floor() as i64;
+    let (had, st) = budget_had(&sys::slurp(&ctx.ledger.join(".budget")), slug);
+    let c = Checkpoint {
+        slug,
+        target: s(r.at("target")),
+        bucket: s(r.at("bucket")),
+        n,
+        why: format!("{slug} spent ${usd}, {n}x its ${cap_text} {size} budget"),
+        pending: st == "pending",
+    };
+    let (target, bucket, why) = (c.target, c.bucket, &c.why);
+    if !c.pending {
+        if n <= had {
+            return;
+        }
+        match bucket {
+            "WORKING" if n < ctx.budget_extend => {
+                let line = format!(
+                    "budget: {target} ({why}), still working: carries on to {}x",
+                    n + 1
+                );
+                return budget_mark(ctx, slug, n, "extended", &line);
+            }
+            "WORKING" | "STALLED" => {}
+            _ => {
+                let line =
+                    format!("budget: {target} ({why}), {bucket}: not parked, it is not spending");
+                return budget_mark(ctx, slug, n, "left", &line);
+            }
+        }
+    }
+    budget_park(ctx, &c);
+}
+
+/// Park the session at its checkpoint, paging once; a busy turn leaves it pending.
+fn budget_park(ctx: &Ctx, c: &Checkpoint) {
+    let (slug, target, bucket, n, why) = (c.slug, c.target, c.bucket, c.n, &c.why);
+    let out = sys::run_both(cmd(&["claude-acct", "park", target, "--why", "budget"]));
+    if out.rc == 0 {
+        budget_mark(
+            ctx,
+            slug,
+            n,
+            "parked",
+            &format!("budget: parked {target} ({why}, {bucket})"),
+        );
+        if !c.pending {
+            budget_page(ctx, &format!("Session parked at its budget: {target}"), &format!("{why}, {bucket}. Resume it with claude-acct unpark {target}; it runs one more budget before the next checkpoint."));
+        }
+    } else if busy(&out.out) {
+        if c.pending {
+            return;
+        }
+        budget_mark(
+            ctx,
+            slug,
+            n,
+            "pending",
+            &format!("budget: {target} ({why}, {bucket}) parks once its turn ends"),
+        );
+        budget_page(ctx, &format!("Session past its budget: {target}"), &format!("{why}, {bucket}. It parks once its turn ends; claude-acct unpark {target} resumes it."));
+    } else {
+        let line = format!(
+            "budget: could not park {target} ({why}): {}",
+            last_reason(&out.out)
+        );
+        budget_mark(ctx, slug, n, "left", &line);
+    }
 }
 
 /// One checkpoint handled, in the ledger and log.md.
@@ -275,32 +302,11 @@ pub fn pr_park_sample(ctx: &Ctx) -> i32 {
             continue;
         }
         let Some(item) = show(&slug) else { continue };
-        let reff = if repo != "-" {
-            format!("{repo}#{num}")
-        } else {
-            let open = s(item.at("open_pr")).to_string();
-            let pr = match item.at("pr") {
-                Value::Null | Value::Bool(false) => String::new(),
-                v => tostring(v),
-            };
-            let tail = format!("#{num}");
-            [open, pr]
-                .iter()
-                .flat_map(|t| t.split(' ').map(str::to_string).collect::<Vec<_>>())
-                .find(|t| pr_ref(t) && t.ends_with(&tail))
-                .unwrap_or_default()
-        };
+        let reff = pr_reff(&item, &repo, &num);
         if !pr_ref(&reff) {
             continue;
         }
-        let st = sys::slurp(&file)
-            .lines()
-            .find_map(|l| {
-                let f: Vec<&str> = l.split('\t').collect();
-                (f.len() > 1 && f[0] == sid && f[1] == reff)
-                    .then(|| f.get(2).unwrap_or(&"").to_string())
-            })
-            .unwrap_or_default();
+        let st = pr_park_state(&sys::slurp(&file), &sid, &reff);
         let out = sys::run_both(cmd(&[
             "claude-acct",
             "park",
@@ -332,6 +338,37 @@ pub fn pr_park_sample(ctx: &Ctx) -> i32 {
         }
     }
     0
+}
+
+/// The PR a row waits on as `owner/repo#N`: its wait repo's, else the one of the item's PRs that
+/// ends in its number; empty for none.
+fn pr_reff(item: &Value, repo: &str, num: &str) -> String {
+    if repo != "-" {
+        return format!("{repo}#{num}");
+    }
+    let open = s(item.at("open_pr")).to_string();
+    let pr = match item.at("pr") {
+        Value::Null | Value::Bool(false) => String::new(),
+        v => tostring(v),
+    };
+    let tail = format!("#{num}");
+    [open, pr]
+        .iter()
+        .flat_map(|t| t.split(' ').map(str::to_string).collect::<Vec<_>>())
+        .find(|t| pr_ref(t) && t.ends_with(&tail))
+        .unwrap_or_default()
+}
+
+/// The ledger's state for the session on that PR, empty for none.
+fn pr_park_state(ledger: &str, sid: &str, reff: &str) -> String {
+    ledger
+        .lines()
+        .find_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f.len() > 1 && f[0] == sid && f[1] == reff)
+                .then(|| f.get(2).unwrap_or(&"").to_string())
+        })
+        .unwrap_or_default()
 }
 
 /// One outcome in the ledger (`-` clears it) and log.md.

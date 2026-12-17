@@ -229,107 +229,133 @@ pub fn takeover_sample(ctx: &Ctx) -> i32 {
     let Some(doc) = Doc::read(&ctx.state) else {
         return 0;
     };
-    let mut acted = None;
+    let mut acted = false;
     for row in takeover_rows(&doc) {
-        if row.sid.contains('/') || row.sid == "." || row.sid == ".." {
-            continue;
-        }
-        let srv = sys::pane_server(&row.target);
-        if srv.is_empty() || !row.pane.starts_with('%') {
-            continue;
-        }
-        let past = if row.headless {
-            "as a headless run no nudge reaches"
-        } else {
-            let mark = sys::slurp(&ctx.ledger.join(&row.sid));
-            let at = mark.lines().find_map(|l| l.strip_prefix("at: "));
-            let Some(when) = at.and_then(crate::clock::iso_epoch) else {
-                continue;
-            };
-            if start - when < ctx.takeover_min * 60 {
-                continue;
-            }
-            "past its nudge"
-        };
-        if row.idle < ctx.takeover_min {
-            continue;
-        }
-        let ledger = sys::slurp(&file);
-        let paged = ledger.lines().any(|l| {
-            let f: Vec<&str> = l.split('\t').collect();
-            f.len() > 2 && f[0] == "page" && f[1] == row.sid && f[2] == row.fact
-        });
-        if paged {
-            continue;
-        }
-        let host = row.host.as_str();
-        if host != "-" && !sys::hosts_ok(ctx) {
-            continue;
-        }
-        let Ok(mut why) = blocker(ctx, &row, &ledger) else {
-            continue;
-        };
-        if why.is_none() {
-            if !row.headless && !pane_takes_keys(ctx, host, srv, &row.pane) {
-                continue;
-            }
-            let rc = sys::quiet(sys::wind_down_close(ctx, host, srv, &row.pane, &row.sid));
-            if host != "-" && rc == 255 {
-                continue;
-            }
-            if rc == 0 {
-                let (target, idle) = (&row.target, row.idle);
-                if row.canary != "-" {
-                    let _ = sys::append(
-                        &file,
-                        &format!("close\t{}\t{start}\t{}\n", row.canary, row.sid),
-                    );
-                    note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; canary {} has no work to save, reap settles it", row.canary));
-                } else {
-                    let n = closes_of(&ledger, &row.branch);
-                    let _ = sys::append(
-                        &file,
-                        &format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
-                    );
-                    note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; item {} takes branch {} over (try {} of {})", row.item, row.branch, n + 1, ctx.takeover_tries));
-                }
-                acted = Some(now());
-                continue;
-            }
-            why = Some(format!("closing its window failed (exit {rc})"));
-        }
-        let why = why.unwrap_or_default();
-        // A page agent-notify refused is not recorded, so the next check tries it again.
-        let taken = sys::page(&[
-            "-p",
-            "high",
-            "-k",
-            "decision",
-            "-t",
-            &format!("{}: stalled and not taken over", row.target),
-            "-r",
-            &format!("tmux:{}", row.target),
-            &format!(
-                "{} has sat STALLED {}m {past} and no fresh agent can take it over: {why}. Finish or close it by hand.",
-                row.target, row.idle
-            ),
-        ]);
-        if !taken {
-            continue;
-        }
-        let _ = sys::append(
-            &file,
-            &format!("page\t{}\t{}\t{}\n", row.sid, row.fact, now()),
-        );
-        note(
-            ctx,
-            &format!("takeover-failed: {}: paged, {why}", row.target),
-        );
+        acted |= takeover_one(ctx, &file, &row, start);
     }
-    if let Some(t) = acted {
-        sys::state_refresh(ctx, t + 1);
+    if acted {
+        sys::state_refresh(ctx, now() + 1);
     }
     0
+}
+
+/// How the row is past its nudge: a headless run with none, else a nudge `--takeover-min` old;
+/// None while it is not.
+fn past_nudge(ctx: &Ctx, row: &Row, start: i64) -> Option<&'static str> {
+    if row.headless {
+        return Some("as a headless run no nudge reaches");
+    }
+    let mark = sys::slurp(&ctx.ledger.join(&row.sid));
+    let when = mark
+        .lines()
+        .find_map(|l| l.strip_prefix("at: "))
+        .and_then(crate::clock::iso_epoch)?;
+    (start - when >= ctx.takeover_min * 60).then_some("past its nudge")
+}
+
+/// One STALLED row: closed for a taker, or paged once when none can take it. True when closed.
+fn takeover_one(ctx: &Ctx, file: &Path, row: &Row, start: i64) -> bool {
+    if row.sid.contains('/') || row.sid == "." || row.sid == ".." {
+        return false;
+    }
+    let srv = sys::pane_server(&row.target);
+    if srv.is_empty() || !row.pane.starts_with('%') {
+        return false;
+    }
+    let Some(past) = past_nudge(ctx, row, start) else {
+        return false;
+    };
+    if row.idle < ctx.takeover_min {
+        return false;
+    }
+    let ledger = sys::slurp(file);
+    let paged = ledger.lines().any(|l| {
+        let f: Vec<&str> = l.split('\t').collect();
+        f.len() > 2 && f[0] == "page" && f[1] == row.sid && f[2] == row.fact
+    });
+    if paged || (row.host != "-" && !sys::hosts_ok(ctx)) {
+        return false;
+    }
+    let why = match blocker(ctx, row, &ledger) {
+        Err(Unreachable) => return false,
+        Ok(Some(why)) => why,
+        Ok(None) => match hand_over(ctx, file, row, srv, past, start, &ledger) {
+            Ok(closed) => return closed,
+            Err(why) => why,
+        },
+    };
+    takeover_page(ctx, file, row, past, &why);
+    false
+}
+
+/// Close the row's window for a fresh agent and count the try on its branch. Ok(false) when its
+/// pane takes no keys or its worker did not answer; Err with why when the close failed.
+fn hand_over(
+    ctx: &Ctx,
+    file: &Path,
+    row: &Row,
+    srv: &str,
+    past: &str,
+    start: i64,
+    ledger: &str,
+) -> Result<bool, String> {
+    let host = row.host.as_str();
+    if !row.headless && !pane_takes_keys(ctx, host, srv, &row.pane) {
+        return Ok(false);
+    }
+    let rc = sys::quiet(sys::wind_down_close(ctx, host, srv, &row.pane, &row.sid));
+    if host != "-" && rc == 255 {
+        return Ok(false);
+    }
+    if rc != 0 {
+        return Err(format!("closing its window failed (exit {rc})"));
+    }
+    let (target, idle) = (&row.target, row.idle);
+    if row.canary != "-" {
+        let _ = sys::append(
+            file,
+            &format!("close\t{}\t{start}\t{}\n", row.canary, row.sid),
+        );
+        note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; canary {} has no work to save, reap settles it", row.canary));
+    } else {
+        let n = closes_of(ledger, &row.branch);
+        let _ = sys::append(
+            file,
+            &format!("close\t{}\t{start}\t{}\n", row.branch, row.sid),
+        );
+        note(ctx, &format!("takeover: {target}: closed its window, quiet {idle}m {past}; item {} takes branch {} over (try {} of {})", row.item, row.branch, n + 1, ctx.takeover_tries));
+    }
+    Ok(true)
+}
+
+/// Page once per fact that no fresh agent can take the row over. A page agent-notify refused is
+/// not recorded, so the next check tries it again.
+fn takeover_page(ctx: &Ctx, file: &Path, row: &Row, past: &str, why: &str) {
+    let taken = sys::page(&[
+        "-p",
+        "high",
+        "-k",
+        "decision",
+        "-t",
+        &format!("{}: stalled and not taken over", row.target),
+        "-r",
+        &format!("tmux:{}", row.target),
+        &format!(
+            "{} has sat STALLED {}m {past} and no fresh agent can take it over: {why}. Finish or close it by hand.",
+            row.target, row.idle
+        ),
+    ]);
+    if !taken {
+        return;
+    }
+    let _ = sys::append(
+        file,
+        &format!("page\t{}\t{}\t{}\n", row.sid, row.fact, now()),
+    );
+    note(
+        ctx,
+        &format!("takeover-failed: {}: paged, {why}", row.target),
+    );
 }
 
 #[cfg(test)]

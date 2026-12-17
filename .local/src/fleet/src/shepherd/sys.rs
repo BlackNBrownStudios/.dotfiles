@@ -139,6 +139,49 @@ pub fn pane_tmux(ctx: &Ctx, host: &str, server: &str, args: &[&str]) -> Command 
     pane_run(ctx, host, &argv)
 }
 
+/// A pane's tmux state as the closer and the typer read it. A field tmux did not print reads as
+/// the safe side: in a mode and shown.
+pub struct PaneState {
+    pub in_mode: bool,
+    /// Its session attached and its window the current one: a client shows it.
+    pub shown: bool,
+    pub fg: String,
+}
+
+/// The pane's state, read live; None when tmux could not read it.
+pub fn pane_state(ctx: &Ctx, host: &str, server: &str, pane: &str) -> Option<PaneState> {
+    let fmt = "#{pane_in_mode} #{session_attached} #{window_active} #{pane_current_command}";
+    let st = run(pane_tmux(
+        ctx,
+        host,
+        server,
+        &["display-message", "-p", "-t", pane, fmt],
+    ));
+    (st.rc == 0).then(|| parse_pane_state(&st.out))
+}
+
+fn parse_pane_state(out: &str) -> PaneState {
+    let mut f = out.split_whitespace();
+    let mut next = |d| f.next().unwrap_or(d).to_string();
+    let (mode, att, wa, fg) = (next("1"), next("1"), next("1"), next(""));
+    PaneState {
+        in_mode: mode != "0",
+        shown: att != "0" && wa == "1",
+        fg,
+    }
+}
+
+/// The pane's screen, None when tmux could not capture it.
+pub fn capture(ctx: &Ctx, host: &str, server: &str, pane: &str) -> Option<String> {
+    let out = run(pane_tmux(
+        ctx,
+        host,
+        server,
+        &["capture-pane", "-p", "-t", pane],
+    ));
+    (out.rc == 0).then_some(out.out)
+}
+
 /// wind-down.sh's `close` of the pane: this checkout's, or on a worker its own stowed one (not
 /// on PATH there either).
 pub fn wind_down_close(ctx: &Ctx, host: &str, server: &str, pane: &str, sid: &str) -> Command {

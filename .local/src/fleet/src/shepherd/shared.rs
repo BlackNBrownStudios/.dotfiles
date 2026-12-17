@@ -314,6 +314,47 @@ impl Shared<'_> {
             .cloned()
     }
 
+    /// The active item `slug`, the queue read again when it is not there: an item filed this
+    /// sample is not in the read before its add.
+    fn fresh_item(&mut self, slug: &str) -> Option<Value> {
+        if let Some(i) = self.item(slug) {
+            return Some(i);
+        }
+        let a = sys::run(cmd(&["agent-queue", "list", "--json", "--state", "active"]));
+        if a.rc == 0 && !a.out.is_empty() {
+            self.active = values(&a.out);
+        }
+        self.item(slug)
+    }
+
+    /// Add `line` as a detail of the open board row `row`, on the profile it is on.
+    fn append_detail(&mut self, row: &str, line: &str) -> Result<(), String> {
+        let (p, id) = row.split_once(':').unwrap_or((row, row));
+        let mut prof = self.row_profile(row);
+        if prof.is_none() {
+            self.board_read(true);
+            prof = self.row_profile(row);
+        }
+        let prof = prof.ok_or_else(|| format!("row {id} is not open on the board"))?;
+        let r = sys::run_both(cmd(&[
+            "notes",
+            "--profile",
+            &prof,
+            "ptask",
+            p,
+            "--agent",
+            "edit",
+            id,
+            "--detail",
+            line,
+        ]));
+        if r.rc == 0 {
+            Ok(())
+        } else {
+            Err(r.out)
+        }
+    }
+
     /// Append a red's evidence to the owner of its class. A queued item is retasked, so its
     /// session is briefed with it and its row says it too; a started item or a board-only row gets
     /// it as a detail line on its row, the record. Logged either way.
@@ -323,87 +364,81 @@ impl Shared<'_> {
             "Also red on several branches at once, {}: {reason}. fleet-shepherd appended it here, as one owner per test class (ar-5285).",
             crate::clock::local_day(now())
         );
+        let folded = |on: &str| {
+            note(
+                ctx,
+                &format!(
+                    "shared red: {reason}; appended to {}{on}, which owns a red in {c}",
+                    owner_name(o)
+                ),
+            )
+        };
         let mut out = String::new();
-        let mut item = None;
-        let row = if let Some(r) = o.strip_prefix("board:") {
-            r.to_string()
+        let (row, item) = if let Some(r) = o.strip_prefix("board:") {
+            (r.to_string(), false)
         } else {
-            item = self.item(o);
-            if item.is_none() {
-                // Filed this sample: the queue read before the add does not have it.
-                let a = sys::run(cmd(&["agent-queue", "list", "--json", "--state", "active"]));
-                if a.rc == 0 && !a.out.is_empty() {
-                    self.active = values(&a.out);
-                }
-                item = self.item(o);
-            }
-            let it = item.clone().unwrap_or(Value::Null);
+            let it = self.fresh_item(o);
+            let item = it.is_some();
+            let it = it.unwrap_or(Value::Null);
             if s(it.at("state")) == "queued" {
-                let r = sys::run_both(cmd(&[
-                    "agent-queue",
-                    "retask",
-                    o,
-                    &format!("{}\n\n{line}", s(it.at("task"))),
-                ]));
-                out = r.out;
-                if r.rc == 0 {
-                    note(
-                        ctx,
-                        &format!(
-                            "shared red: {reason}; appended to {}, which owns a red in {c}",
-                            owner_name(o)
-                        ),
-                    );
-                    return;
+                match retask(o, &it, &line) {
+                    Ok(()) => return folded(""),
+                    Err(e) => out = e,
                 }
             }
-            s(it.at("row")).to_string()
+            (s(it.at("row")).to_string(), item)
         };
         if !row.is_empty() {
-            let (p, id) = row.split_once(':').unwrap_or((&row, &row));
-            let mut prof = self.row_profile(&row);
-            if prof.is_none() {
-                self.board_read(true);
-                prof = self.row_profile(&row);
-            }
-            match prof {
-                Some(prof) => {
-                    let r = sys::run_both(cmd(&[
-                        "notes",
-                        "--profile",
-                        &prof,
-                        "ptask",
-                        p,
-                        "--agent",
-                        "edit",
-                        id,
-                        "--detail",
-                        &line,
-                    ]));
-                    if r.rc == 0 {
-                        let on = if item.is_some() {
-                            format!(" on its row {id}")
-                        } else {
-                            String::new()
-                        };
-                        note(
-                            ctx,
-                            &format!(
-                                "shared red: {reason}; appended to {}{on}, which owns a red in {c}",
-                                owner_name(o)
-                            ),
-                        );
-                        return;
-                    }
-                    out = r.out;
+            match self.append_detail(&row, &line) {
+                Ok(()) => {
+                    let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
+                    return folded(&if item {
+                        format!(" on its row {id}")
+                    } else {
+                        String::new()
+                    });
                 }
-                None => out = format!("row {id} is not open on the board"),
+                Err(e) => out = e,
             }
         }
         if out.is_empty() {
             out = "it has no board row".into();
         }
         note(ctx, &format!("shared red: {reason}; owned by {} for its class {c}, but the evidence could not be appended: {out}", owner_name(o)));
+    }
+
+    /// Give an unowned red its owner: an item that names the test, else the owner of its class
+    /// (the evidence folded into it), else one filed for it.
+    fn own(&mut self, fact: &str, test: &str, reason: &str) {
+        let ctx = self.ctx;
+        let owner = match self.owners(test).into_iter().next() {
+            Some(o) => Ok(o),
+            None => {
+                let cls = class(test);
+                if !cls.is_empty() {
+                    self.board_read(false);
+                }
+                if let Some(o) = self.class_owner(cls) {
+                    self.fold(&o, cls, reason);
+                    let _ = sys::append(&self.items, &format!("{fact}\t{o}\n"));
+                    return;
+                }
+                self.file(test, reason)
+            }
+        };
+        match owner {
+            Ok(o) => {
+                let _ = sys::append(&self.items, &format!("{fact}\t{o}\n"));
+                note(
+                    ctx,
+                    &format!("shared red: {reason}; owned by {}", owner_name(&o)),
+                );
+            }
+            Err(why) => note(
+                ctx,
+                &format!("shared red: could not file an owner for {test}: {why}"),
+            ),
+        }
     }
 
     /// What a filed board row is now: the item dispatch made of the row, else the row while it is
@@ -496,6 +531,21 @@ impl Shared<'_> {
     }
 }
 
+/// Retask a queued item with `line` after its task; its output when refused.
+fn retask(slug: &str, it: &Value, line: &str) -> Result<(), String> {
+    let r = sys::run_both(cmd(&[
+        "agent-queue",
+        "retask",
+        slug,
+        &format!("{}\n\n{line}", s(it.at("task"))),
+    ]));
+    if r.rc == 0 {
+        Ok(())
+    } else {
+        Err(r.out)
+    }
+}
+
 /// The owner an `agent-queue add` printed. A queued add prints `<state> <slug> -> <item file>`; a
 /// board-only one (agent-queue overflow_row) `held <slug> -> <board>:<id>`, and that row owns the
 /// test until dispatch starts it. An `inboxed <slug> -> inbox` add filed its row to the outbox and
@@ -570,36 +620,8 @@ pub fn shared_sample(ctx: &Ctx) -> i32 {
         sh.keep();
     }
     for [fact, test, reason] in sh.rows.clone() {
-        if fact.is_empty() || owner_of(&sys::slurp(&items), &fact).is_some() {
-            continue;
-        }
-        let owner = match sh.owners(&test).into_iter().next() {
-            Some(o) => Ok(o),
-            None => {
-                let cls = class(&test);
-                if !cls.is_empty() {
-                    sh.board_read(false);
-                }
-                if let Some(o) = sh.class_owner(cls) {
-                    sh.fold(&o, cls, &reason);
-                    let _ = sys::append(&items, &format!("{fact}\t{o}\n"));
-                    continue;
-                }
-                sh.file(&test, &reason)
-            }
-        };
-        match owner {
-            Ok(o) => {
-                let _ = sys::append(&items, &format!("{fact}\t{o}\n"));
-                note(
-                    ctx,
-                    &format!("shared red: {reason}; owned by {}", owner_name(&o)),
-                );
-            }
-            Err(why) => note(
-                ctx,
-                &format!("shared red: could not file an owner for {test}: {why}"),
-            ),
+        if !fact.is_empty() && owner_of(&sys::slurp(&items), &fact).is_none() {
+            sh.own(&fact, &test, &reason);
         }
     }
     0

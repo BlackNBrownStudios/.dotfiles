@@ -65,13 +65,31 @@ fn item_rows(doc: &Doc, idle_close_min: i64) -> Vec<[String; 3]> {
     out
 }
 
+/// `agent-queue move <slug> ...`, its start left to the queue.
+fn item_move(slug: &str, argv: &[&str]) -> std::process::Command {
+    let mut c = cmd(&["agent-queue", "move", slug]);
+    c.args(argv).env("AGENT_QUEUE_START", "0");
+    c
+}
+
+/// Why a done move refused (exit 6 or 7) leaves the item to another closer.
+fn park_why(out: &sys::Out) -> &'static str {
+    if out.rc == 7 {
+        "its PR waits on its validate item's verdict, whose landing closes it"
+    } else if out.out.contains("whose cause") {
+        "its cause is still red; reap closes it once triage no longer lists it"
+    } else {
+        "its watch still trips; reap closes it once the watch reads OK"
+    }
+}
+
 /// Close the queue item of a row whose plan has nothing left to land. A refused or failed move
 /// waits FLEET_IDLE_CLOSE_MIN before the next try: a lock held for a moment is retried, and a
 /// refusal is logged once an hour, not at every check.
 fn close_items_sample(ctx: &Ctx, doc: &Doc) {
     let failed = ctx.ledger.join(".item-close-failed");
     let _ = std::fs::create_dir_all(&failed);
-    let mut acted = None;
+    let mut acted = false;
     for [sid, target, slug] in item_rows(doc, ctx.idle_close_min) {
         let key = format!("{sid}.{slug}");
         if key.contains('/') || key.contains("..") || key.starts_with('.') || key.ends_with('.') {
@@ -81,12 +99,19 @@ fn close_items_sample(ctx: &Ctx, doc: &Doc) {
         if sys::age_secs(&marker).is_some_and(|a| a < ctx.idle_close_min * 60) {
             continue;
         }
-        let mv = |argv: &[&str]| {
-            let mut c = cmd(&["agent-queue", "move", &slug]);
-            c.args(argv).env("AGENT_QUEUE_START", "0");
-            c
-        };
-        let out = sys::run_both(mv(&[
+        acted |= close_item(ctx, &target, &slug, &marker);
+    }
+    if acted {
+        sys::state_refresh(ctx, now() + 1);
+    }
+}
+
+/// Move one item to done, else park it in review when its PR or its cause holds it. True when it
+/// moved; a failure leaves the marker.
+fn close_item(ctx: &Ctx, target: &str, slug: &str, marker: &Path) -> bool {
+    let out = sys::run_both(item_move(
+        slug,
+        &[
             "done",
             "--status",
             "ok",
@@ -94,59 +119,51 @@ fn close_items_sample(ctx: &Ctx, doc: &Doc) {
             "running",
             "--why",
             "shepherd close: every phase of its plan is done or queued, nothing left to land",
-        ]));
-        match out.rc {
-            0 => {
-                acted = Some(now());
-                note(
-                    ctx,
-                    &format!(
-                        "close: {target}: closed its item {slug}, every phase is done or queued"
-                    ),
-                );
-            }
-            // The item left running meanwhile: nothing to close.
-            3 => {}
-            6 | 7 => {
-                let why = if out.rc == 7 {
-                    "its PR waits on its validate item's verdict, whose landing closes it"
-                } else if out.out.contains("whose cause") {
-                    "its cause is still red; reap closes it once triage no longer lists it"
-                } else {
-                    "its watch still trips; reap closes it once the watch reads OK"
-                };
-                match sys::quiet(mv(&["review", "--if", "running"])) {
-                    0 => {
-                        acted = Some(now());
-                        note(
-                            ctx,
-                            &format!("close: {target}: parked its item {slug} in review, {why}"),
-                        );
-                    }
-                    3 => {}
-                    _ => {
-                        let _ = std::fs::write(&marker, "");
-                        note(ctx, &format!("close: {target}: its item {slug} could not be parked in review ({why}); the nudge carries it"));
-                    }
-                }
-            }
-            _ => {
-                let _ = std::fs::write(&marker, "");
-                let last: String = out
-                    .out
-                    .trim_end_matches('\n')
-                    .lines()
-                    .last()
-                    .unwrap_or("")
-                    .chars()
-                    .take(200)
-                    .collect();
-                note(ctx, &format!("close: {target}: could not close its item {slug} ({last}); the nudge carries it"));
-            }
+        ],
+    ));
+    match out.rc {
+        0 => {
+            note(
+                ctx,
+                &format!("close: {target}: closed its item {slug}, every phase is done or queued"),
+            );
+            true
+        }
+        // The item left running meanwhile: nothing to close.
+        3 => false,
+        6 | 7 => park_item(ctx, target, slug, marker, park_why(&out)),
+        _ => {
+            let _ = std::fs::write(marker, "");
+            let last: String = out
+                .out
+                .trim_end_matches('\n')
+                .lines()
+                .last()
+                .unwrap_or("")
+                .chars()
+                .take(200)
+                .collect();
+            note(ctx, &format!("close: {target}: could not close its item {slug} ({last}); the nudge carries it"));
+            false
         }
     }
-    if let Some(t) = acted {
-        sys::state_refresh(ctx, t + 1);
+}
+
+fn park_item(ctx: &Ctx, target: &str, slug: &str, marker: &Path, why: &str) -> bool {
+    match sys::quiet(item_move(slug, &["review", "--if", "running"])) {
+        0 => {
+            note(
+                ctx,
+                &format!("close: {target}: parked its item {slug} in review, {why}"),
+            );
+            true
+        }
+        3 => false,
+        _ => {
+            let _ = std::fs::write(marker, "");
+            note(ctx, &format!("close: {target}: its item {slug} could not be parked in review ({why}); the nudge carries it"));
+            false
+        }
     }
 }
 
@@ -302,168 +319,194 @@ pub fn close_sample(ctx: &Ctx) -> i32 {
         return 0;
     };
     close_items_sample(ctx, &doc);
-    let failed = ctx.ledger.join(".close-failed");
-    let mut acted = None;
+    let mut acted = false;
     for row in close_rows(&doc) {
-        let Row {
-            sid,
-            target,
-            pane,
-            close,
-            fact,
-            ..
-        } = &row;
-        let (sid, target, pane, close) = (sid.as_str(), target.as_str(), pane.as_str(), *close);
-        if sid.contains('/') || sid == "." || sid == ".." {
-            continue;
-        }
-        let host = sys::pane_host(target);
-        let server = sys::pane_server(target);
-        if server.is_empty() || !pane.starts_with('%') || (host != "-" && !sys::hosts_ok(ctx)) {
-            continue;
-        }
-        let st = sys::run(sys::pane_tmux(
-            ctx,
-            host,
-            server,
-            &[
-                "display-message",
-                "-p",
-                "-t",
-                pane,
-                "#{pane_in_mode} #{session_attached} #{window_active} #{pane_current_command}",
-            ],
-        ));
-        if st.rc != 0 {
-            continue;
-        }
-        let mut f = st.out.split_whitespace();
-        let (mode, att, wa, fg) = (
-            f.next().unwrap_or("1"),
-            f.next().unwrap_or("1"),
-            f.next().unwrap_or("1"),
-            f.next().unwrap_or(""),
-        );
-        let screen = sys::run(sys::pane_tmux(
-            ctx,
-            host,
-            server,
-            &["capture-pane", "-p", "-t", pane],
-        ));
-        if screen.rc != 0 {
-            continue;
-        }
-        let screen = screen.out;
-        let how = if close == "PARKED" {
-            "parked: its claude is gone and nothing is left to land, so there is no prompt to type into".to_string()
-        } else if close == "WINDOW" {
-            let Some(at) = std::fs::metadata(ctx.ledger.join(".closed").join(sid))
+        acted |= close_one(ctx, &row, start);
+    }
+    if acted {
+        sys::state_refresh(ctx, now() + 1);
+    }
+    0
+}
+
+/// Where a row's pane lives: its machine, its tmux server, and `<server>/<pane>` for agent-panel.
+struct Place<'a> {
+    host: &'a str,
+    server: &'a str,
+    at: String,
+}
+
+/// One row due a close: its window closed or its close typed. True when it acted.
+fn close_one(ctx: &Ctx, row: &Row, start: i64) -> bool {
+    let (sid, pane) = (row.sid.as_str(), row.pane.as_str());
+    if sid.contains('/') || sid == "." || sid == ".." {
+        return false;
+    }
+    let host = sys::pane_host(&row.target);
+    let server = sys::pane_server(&row.target);
+    if server.is_empty() || !pane.starts_with('%') || (host != "-" && !sys::hosts_ok(ctx)) {
+        return false;
+    }
+    let Some(st) = sys::pane_state(ctx, host, server, pane) else {
+        return false;
+    };
+    let Some(screen) = sys::capture(ctx, host, server, pane) else {
+        return false;
+    };
+    let Some(how) = close_how(ctx, row, start, st.in_mode, &screen) else {
+        return false;
+    };
+    let p = Place {
+        host,
+        server,
+        at: format!("{server}/{pane}"),
+    };
+    if how.is_empty() {
+        type_close(ctx, row, &p)
+    } else {
+        close_window(ctx, row, &p, &how, &st, &screen)
+    }
+}
+
+/// Why the window is closed in place of a typed close: empty to type one, None to leave the row
+/// (a close typed under FLEET_IDLE_CLOSE_MIN ago).
+fn close_how(ctx: &Ctx, row: &Row, start: i64, in_mode: bool, screen: &str) -> Option<String> {
+    Some(match row.close {
+        "PARKED" => "parked: its claude is gone and nothing is left to land, so there is no prompt to type into".to_string(),
+        "WINDOW" => {
+            let at = std::fs::metadata(ctx.ledger.join(".closed").join(&row.sid))
                 .and_then(|m| m.modified())
-                .ok()
-            else {
-                continue;
-            };
-            let at = at
+                .ok()?
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs() as i64);
             if start - at < ctx.idle_close_min * 60 {
-                continue;
+                return None;
             }
             format!(
                 "still due {}m after its close was typed",
                 ctx.idle_close_min
             )
-        } else if mode != "0" || !idle_prompt(&screen) {
-            "its prompt not idle (a draft, a dialog, tmux mode or an unreadable screen), kept in its saved scrollback".to_string()
-        } else {
-            String::new()
-        };
-        let at = format!("{server}/{pane}");
-        if !how.is_empty() {
-            // Shown (its session attached and its window the current one), not Claude in front, or a
-            // turn running. tmux session_attached and window_active, read live here, are the live form
-            // of the row's `attached`; session-close-overdue skips such a row (ar-4271).
-            if att != "0" && wa == "1" {
-                continue;
-            }
-            if close != "PARKED" && (!matches!(fg, "claude" | "node") || working_footer(&screen)) {
-                continue;
-            }
-            if has_line(&failed, sid) {
-                close_page(ctx, sid, target, fact);
-                continue;
-            }
-            if close != "PARKED" && !still_quiet(ctx, host, &at, target) {
-                continue;
-            }
-            if !reopen_own_asks(sid, &row.asks, row.nasks) {
-                let line = format!("{sid} {}", row.asks);
-                let ledger = ctx.ledger.join(".reopen-failed");
-                if !has_line(&ledger, &line) {
-                    let _ = sys::append(&ledger, &format!("{line}\n"));
-                    note(ctx, &format!("close: {target}: its asks ({}) could not be set to reopen it, so its window stays for the next check ({fact})", row.asks));
-                }
-                continue;
-            }
-            match sys::quiet(sys::wind_down_close(ctx, host, server, pane, sid)) {
-                0 => {
-                    acted = Some(now());
-                    note(ctx, &format!("close: {target}: closed its window, {how} ({fact})"));
-                }
-                // ssh's own failure, not the close's: the next check tries again.
-                255 if host != "-" => note(ctx, &format!("close: {target}: its machine did not answer over ssh; the next check closes its window ({fact})")),
-                _ => {
-                    let _ = sys::append(&failed, &format!("{sid}\n"));
-                    note(ctx, &format!("close: {target}: closing its window failed ({fact})"));
-                    close_page(ctx, sid, target, fact);
-                }
-            }
-            continue;
         }
-        if !still_quiet(ctx, host, &at, target)
-            || sys::quiet(cmd(&["fleet-sessions", "mark", "--close", sid])) != 0
-        {
-            continue;
+        _ if in_mode || !idle_prompt(screen) => "its prompt not idle (a draft, a dialog, tmux mode or an unreadable screen), kept in its saved scrollback".to_string(),
+        _ => String::new(),
+    })
+}
+
+/// Close the row's window by wind-down.sh close. True when it closed.
+fn close_window(
+    ctx: &Ctx,
+    row: &Row,
+    p: &Place,
+    how: &str,
+    st: &sys::PaneState,
+    screen: &str,
+) -> bool {
+    let (sid, target, fact) = (row.sid.as_str(), row.target.as_str(), row.fact.as_str());
+    // Shown (its session attached and its window the current one), not Claude in front, or a
+    // turn running. tmux session_attached and window_active, read live here, are the live form
+    // of the row's `attached`; session-close-overdue skips such a row (ar-4271).
+    if st.shown {
+        return false;
+    }
+    let parked = row.close == "PARKED";
+    if !parked && (!matches!(st.fg.as_str(), "claude" | "node") || working_footer(screen)) {
+        return false;
+    }
+    let failed = ctx.ledger.join(".close-failed");
+    if has_line(&failed, sid) {
+        close_page(ctx, sid, target, fact);
+        return false;
+    }
+    if !parked && !still_quiet(ctx, p.host, &p.at, target) {
+        return false;
+    }
+    if !reopen_own_asks(sid, &row.asks, row.nasks) {
+        let line = format!("{sid} {}", row.asks);
+        let ledger = ctx.ledger.join(".reopen-failed");
+        if !has_line(&ledger, &line) {
+            let _ = sys::append(&ledger, &format!("{line}\n"));
+            note(ctx, &format!("close: {target}: its asks ({}) could not be set to reopen it, so its window stays for the next check ({fact})", row.asks));
         }
-        let typed = if close == "CHAT" {
-            CLOSE_QUIET
-        } else {
-            CLOSE_AUTO
-        };
-        let release = || sys::quiet(cmd(&["fleet-sessions", "mark", "--release", sid])) == 0;
-        let min = ctx.idle_close_min;
-        // --wait 0: a pane another send holds is not waited on, so the screen just read is the one
-        // typed into; nothing was typed, so the claim goes back and the next check types it.
-        match sys::quiet(sys::pane_run(ctx, host, &["agent-panel", "send", "--wait", "0", "--pane", &at, typed])) {
-            0 => {
-                acted = Some(now());
-                note(ctx, &format!("close: {target} {close}: typed {typed} ({fact})"));
-            }
-            3 => {
-                acted = Some(now());
-                note(ctx, &format!("close: {target} {close}: typed {typed}, but its Enter was not taken; the window close, {min}m on if it is still due, carries it"));
-            }
-            EX_TEMPFAIL => {
-                if release() {
-                    acted = Some(now());
-                }
-                note(ctx, &format!("close: {target} {close}: another send held its pane; the next check types it"));
-            }
-            // ssh failed (255). A link dropped after the keys landed would see them typed twice, but
-            // by then the pane is busy or gone, and the next check types only into an idle, empty prompt.
-            255 => {
-                if release() {
-                    acted = Some(now());
-                }
-                note(ctx, &format!("close: {target} {close}: its machine did not answer over ssh; the next check types it"));
-            }
-            rc => note(ctx, &format!("close: {target} {close}: marked, but typing {typed} failed ({rc}); the window close, {min}m on if it is still due, carries it")),
+        return false;
+    }
+    match sys::quiet(sys::wind_down_close(ctx, p.host, p.server, &row.pane, sid)) {
+        0 => {
+            note(
+                ctx,
+                &format!("close: {target}: closed its window, {how} ({fact})"),
+            );
+            true
+        }
+        // ssh's own failure, not the close's: the next check tries again.
+        255 if p.host != "-" => {
+            note(ctx, &format!("close: {target}: its machine did not answer over ssh; the next check closes its window ({fact})"));
+            false
+        }
+        _ => {
+            let _ = sys::append(&failed, &format!("{sid}\n"));
+            note(
+                ctx,
+                &format!("close: {target}: closing its window failed ({fact})"),
+            );
+            close_page(ctx, sid, target, fact);
+            false
         }
     }
-    if let Some(t) = acted {
-        sys::state_refresh(ctx, t + 1);
+}
+
+/// Claim the row (mark --close) and type its close. True when it typed or gave the claim back.
+fn type_close(ctx: &Ctx, row: &Row, p: &Place) -> bool {
+    let (sid, target, close, fact) = (row.sid.as_str(), row.target.as_str(), row.close, &row.fact);
+    if !still_quiet(ctx, p.host, &p.at, target)
+        || sys::quiet(cmd(&["fleet-sessions", "mark", "--close", sid])) != 0
+    {
+        return false;
     }
-    0
+    let typed = if close == "CHAT" {
+        CLOSE_QUIET
+    } else {
+        CLOSE_AUTO
+    };
+    let release = || sys::quiet(cmd(&["fleet-sessions", "mark", "--release", sid])) == 0;
+    let min = ctx.idle_close_min;
+    // --wait 0: a pane another send holds is not waited on, so the screen just read is the one
+    // typed into; nothing was typed, so the claim goes back and the next check types it.
+    match sys::quiet(sys::pane_run(
+        ctx,
+        p.host,
+        &["agent-panel", "send", "--wait", "0", "--pane", &p.at, typed],
+    )) {
+        0 => {
+            note(
+                ctx,
+                &format!("close: {target} {close}: typed {typed} ({fact})"),
+            );
+            true
+        }
+        3 => {
+            note(ctx, &format!("close: {target} {close}: typed {typed}, but its Enter was not taken; the window close, {min}m on if it is still due, carries it"));
+            true
+        }
+        EX_TEMPFAIL => {
+            note(
+                ctx,
+                &format!(
+                    "close: {target} {close}: another send held its pane; the next check types it"
+                ),
+            );
+            release()
+        }
+        // ssh failed (255). A link dropped after the keys landed would see them typed twice, but
+        // by then the pane is busy or gone, and the next check types only into an idle, empty prompt.
+        255 => {
+            note(ctx, &format!("close: {target} {close}: its machine did not answer over ssh; the next check types it"));
+            release()
+        }
+        rc => {
+            note(ctx, &format!("close: {target} {close}: marked, but typing {typed} failed ({rc}); the window close, {min}m on if it is still due, carries it"));
+            false
+        }
+    }
 }
 
 #[cfg(test)]

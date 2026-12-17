@@ -26,29 +26,11 @@ const USAGE: &str =
 /// shown pane keeps its mode, and a worker's pane in one is not touched (leave_mode runs tmux
 /// here). The caller has checked the pane quiet.
 pub fn pane_takes_keys(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool {
-    let st = sys::run(sys::pane_tmux(
-        ctx,
-        host,
-        server,
-        &[
-            "display-message",
-            "-p",
-            "-t",
-            pane,
-            "#{pane_in_mode} #{session_attached} #{window_active}",
-        ],
-    ));
-    if st.rc != 0 {
+    let Some(st) = sys::pane_state(ctx, host, server, pane) else {
         return false;
-    }
-    let mut f = st.out.split_whitespace();
-    let (mode, att, wa) = (
-        f.next().unwrap_or("1"),
-        f.next().unwrap_or("1"),
-        f.next().unwrap_or("1"),
-    );
-    if mode != "0" {
-        if host != "-" || (att != "0" && wa == "1") || !sys::leave_mode(ctx, server, pane) {
+    };
+    if st.in_mode {
+        if host != "-" || st.shown || !sys::leave_mode(ctx, server, pane) {
             return false;
         }
         // Not the verb "takeover": shepherd_stats counts that verb, and this line is no takeover (ar-4619).
@@ -57,15 +39,7 @@ pub fn pane_takes_keys(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool 
             &format!("mode-left: {server}/{pane}: left its tmux mode on an unwatched pane"),
         );
     }
-    idle_prompt(
-        &sys::run(sys::pane_tmux(
-            ctx,
-            host,
-            server,
-            &["capture-pane", "-p", "-t", pane],
-        ))
-        .out,
-    )
+    idle_prompt(&sys::capture(ctx, host, server, pane).unwrap_or_default())
 }
 
 /// The pane form of a row's ref: `<target's head>/<pane>`, else its target.
@@ -113,24 +87,34 @@ fn match_row(doc: &Doc, rf: &str) -> Result<[String; 4], usize> {
     }
 }
 
-pub fn say_op(ctx: &Ctx, words: &[String]) -> i32 {
+/// say's words: `<ref> [--fact <fact>] <text>`, the fact empty when not given.
+fn say_args(words: &[String]) -> Result<(&str, &str, &str), &'static str> {
     let rf = words.first().map_or("", String::as_str);
     let mut rest = words.get(1..).unwrap_or_default();
-    let mut fact = String::new();
+    let mut fact = "";
     if rest.first().is_some_and(|w| w == "--fact") {
-        fact = rest.get(1).cloned().unwrap_or_default();
+        fact = rest.get(1).map_or("", String::as_str);
         rest = rest.get(2..).unwrap_or_default();
         if fact.is_empty() {
-            return die("say: --fact needs a fact");
+            return Err("say: --fact needs a fact");
         }
     }
     let text = rest.first().map_or("", String::as_str);
     if rf.is_empty() || text.is_empty() || rest.len() != 1 {
-        return die(USAGE);
+        return Err(USAGE);
     }
     if text == "<the nudge>" {
-        return die("say: write the nudge in place of <the nudge> (the shepherd skill's message for its fact)");
+        return Err("say: write the nudge in place of <the nudge> (the shepherd skill's message for its fact)");
     }
+    Ok((rf, fact, text))
+}
+
+pub fn say_op(ctx: &Ctx, words: &[String]) -> i32 {
+    let (rf, fact, text) = match say_args(words) {
+        Ok(a) => a,
+        Err(e) => return die(e),
+    };
+    let mut fact = fact.to_string();
     let state = ctx.state.display();
     if std::fs::File::open(&ctx.state).is_err() {
         return die(&format!("no state document at {state}"));
@@ -163,11 +147,24 @@ pub fn say_op(ctx: &Ctx, words: &[String]) -> i32 {
     if host != "-" && !sys::hosts_ok(ctx) {
         return die("say: cannot load the fleet hosts library");
     }
+    let row = Row {
+        sid: &sid,
+        target: &target,
+        pane: &pane,
+        host,
+        server,
+        fact: &fact,
+    };
+    locked_send(ctx, &row, &format!("{NUDGE}{text}"))
+}
+
+/// send under say.lock: one say at a time, and the ledger (not the state document, a minute old)
+/// read under that lock, so a retry or a second call before the document refreshes types nothing
+/// twice.
+fn locked_send(ctx: &Ctx, row: &Row, text: &str) -> i32 {
     if std::fs::create_dir_all(&ctx.ledger).is_err() {
         return die(&format!("cannot create {}", ctx.ledger.display()));
     }
-    // One say at a time, and the ledger (not the state document, a minute old) read under that
-    // lock, so a retry or a second call before the document refreshes types nothing twice.
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -176,18 +173,7 @@ pub fn say_op(ctx: &Ctx, words: &[String]) -> i32 {
     let Ok(lock) = lock.and_then(|f| f.lock().map(|()| f)) else {
         return die(&format!("cannot lock {}/say.lock", ctx.ledger.display()));
     };
-    let rc = send(
-        ctx,
-        &Row {
-            sid: &sid,
-            target: &target,
-            pane: &pane,
-            host,
-            server,
-            fact: &fact,
-        },
-        &format!("{NUDGE}{text}"),
-    );
+    let rc = send(ctx, row, text);
     drop(lock);
     rc
 }

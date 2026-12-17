@@ -154,20 +154,25 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             pane_capture(&ctx, target, pane)
         }
         op => {
+            let sample = sample(op).ok_or_else(|| format!("no op {op}"))?;
             none(c)?;
             ledger_set()?;
             state_set()?;
-            let sample: fn(&Ctx) -> i32 = match op {
-                "budget-sample" => budget::budget_sample,
-                "pr-park-sample" => budget::pr_park_sample,
-                "takeover-sample" => takeover::takeover_sample,
-                "close-sample" => close::close_sample,
-                "shared-sample" => shared::shared_sample,
-                "settle" => ledger::settle,
-                _ => return Err(format!("no op {op}")),
-            };
             sample(&ctx)
         }
+    })
+}
+
+/// The ops that read the state document and act on its rows, each taking no word.
+fn sample(op: &str) -> Option<fn(&Ctx) -> i32> {
+    Some(match op {
+        "budget-sample" => budget::budget_sample,
+        "pr-park-sample" => budget::pr_park_sample,
+        "takeover-sample" => takeover::takeover_sample,
+        "close-sample" => close::close_sample,
+        "shared-sample" => shared::shared_sample,
+        "settle" => ledger::settle,
+        _ => return None,
     })
 }
 
