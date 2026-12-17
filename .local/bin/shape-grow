@@ -37,16 +37,21 @@ function, to an UPPER_CASE name that function does not declare local: the global
 sets for another (`conf-load` functions, the tool's settings, left out). Two placement rules,
 with the same conf: a new `.local/lib/*.sh` that fewer than 2 tools source prints `path new lib sourced by N
 tool(s)`, and a new `.local/bin` or `.local/lib` file named `<tool>-*` for a tool whose `.local/bin`
-entry links into a `.local/src/<tool>/` prints `path new file of <tool>, which has a folder`.
---coupling prints each pair's ratcheted call sites (`edge A -> B n`) and each tool's writes (`upper
-T n`) at <ref> (HEAD): the debt that only shrinks. Why: the fleet tools call each other up and across layers, dispatch and
+entry links into a `.local/src/<tool>/` prints `path new file of <tool>, which has a folder`. And
+`<tool> fleet_bash_lines grew base->head code lines` when the change adds lines of shell code to a tool
+(a line with code once comments are blanked; comments and blank lines are free): fleet bash only
+shrinks, new logic goes in the fleet crate (what-coudl-we-cut-tidy-fairy P4: the crate grew to 64,870
+lines of Rust while fleet-dispatch's bash still grew by 3,728, since nothing stopped new logic landing in bash).
+--coupling prints each pair's ratcheted call sites (`edge A -> B n`), each tool's writes (`upper
+T n`) and its bash code lines (`bash T n`) at <ref> (HEAD): the debt that only shrinks. Why: the fleet tools call each other up and across layers, dispatch and
 the queue both ways, and fleet-dispatch's functions pass state in global writes, so a change to one
 runs code nobody reviewed with it (plan pasted-content-id-e0d8-92-plan-cheerful-stardust, P1; the
 map and the counts at its base are that plan, "Concern map at 24381e1e9").
 
-Escape: only a copy has one. --body names a file, or - for stdin (the PR body; pre-push passes the pushed
+Escape: only a copy and grown fleet bash have one. --body names a file, or - for stdin (the PR body; pre-push passes the pushed
 commit messages), whose lines "Dup: <row id> <name or path>..." cover the copies they list (a copy's name is
-the function, the constant, or for a block the path it copies). A grown function, file or call site has no
+the function, the constant, or for a block the path it copies), and "Bash: <row id> <tool>..." the tools
+whose bash it grows (the row is the one that carries the tool to Rust, which then owes the lines). A grown function, file or call site has no
 escape: the epic's allowance for one ("Split:") ended with its last phase (ar-6688 P11), so the fix is the
 split. A covered line is printed with its escape and does not fail. That the row is open on a board and
 names each one is checked by agent-land, the only reader of the boards.
@@ -1055,11 +1060,22 @@ def coupling_hits(files, base, head, cwd):
         if n > u_old.get(tool, 0):
             hits.append(('Grow', f'upper:{tool}', f'{tool} upper {u_old.get(tool, 0)}->{n} un-local UPPER writes: '
                          'make each local, or return the value'))
+    b_old, b_new = bash_lines(old), bash_lines(new)
+    for tool, n in sorted(b_new.items()):
+        if n > b_old.get(tool, 0):
+            hits.append(('Bash', tool, f'{tool} fleet_bash_lines grew {b_old.get(tool, 0)}->{n} code lines: '
+                         'put the new logic in the fleet crate, or delete as many lines of this tool\'s bash'))
     return hits
 
 
+def bash_lines(texts):
+    """tool -> its lines of shell code: a line with anything left once sh_code blanks its comments (a quoted
+    or heredoc line still counts), so a comment is free and logic is not."""
+    return {tool: sum(1 for _, code in pairs for ln in code.split('\n') if ln.strip()) for tool, pairs in texts.items()}
+
+
 def coupling_main(argv):
-    """--coupling [-C <dir>] [<ref>]: each tool's ratcheted edges and UPPER writes at <ref> (HEAD)."""
+    """--coupling [-C <dir>] [<ref>]: each tool's ratcheted edges, UPPER writes and bash code lines at <ref> (HEAD)."""
     cwd = '.'
     if argv[:1] == ['-C'] and len(argv) >= 2:
         cwd, argv = argv[1], argv[2:]
@@ -1073,6 +1089,8 @@ def coupling_main(argv):
         print(f'edge {src} -> {dst} {n}')
     for tool, n in sorted(upper_writes(texts, conf).items()):
         print(f'upper {tool} {n}')
+    for tool, n in sorted(bash_lines(texts).items()):
+        print(f'bash {tool} {n}')
     return 0
 
 
@@ -1293,12 +1311,12 @@ def stock_main(argv):
 # --- escapes and the run -------------------------------------------------------------------------
 
 # The same grammar as agent-land's shape_gate reads, so a line one of them skips the other skips too.
-ESCAPE = re.compile(r'^[ \t]*(Dup):[ \t]*([a-z]+-[0-9]+)(?![a-z0-9-])(.*)$', re.M)
+ESCAPE = re.compile(r'^[ \t]*(Dup|Bash):[ \t]*([a-z]+-[0-9]+)(?![a-z0-9-])(.*)$', re.M)
 
 
 def escapes(body):
-    """'Dup' -> {name: row id} from the body's escape lines; a grown file, function or call has none."""
-    out = {'Dup': {}}
+    """'Dup' and 'Bash' -> {name: row id} from the body's escape lines; a grown file, function or call has none."""
+    out = {'Dup': {}, 'Bash': {}}
     for kind_, row, rest in ESCAPE.findall(body):
         for name in re.split(r'[\s,]+', rest.strip()):
             if name:
@@ -1346,7 +1364,9 @@ def main(argv):
         print('shape-grow: fix each line above in this change. A grown function: extract the new logic as a pure '
               'function and call it. A grown file: put the new code in a new file (the tool\'s folder under .local/src, or '
               '.local/lib when two tools share it). A copy: use or extend the one it names instead of adding a second; a namesake that does another job: rename it. Only a copy that '
-              'cannot be avoided here has an escape: the PR body names an open board row that names it, "Dup: <row id> <name or path>..."; '
+              'cannot be avoided here has an escape: the PR body names an open board row that names it, "Dup: <row id> <name or path>...". '
+              'Grown fleet bash: write the logic in the fleet crate, or delete as many lines of the tool; a fix that cannot shrink it names '
+              'the open row that carries the tool to Rust and names it, "Bash: <row id> <tool>..."; '
               'CI reads the body when its lint job runs, so push or re-run that job after adding the line', file=sys.stderr)
     return 1 if failed else 0
 
