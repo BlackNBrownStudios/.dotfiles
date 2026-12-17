@@ -539,35 +539,10 @@ fn rows_by_bucket(doc: &Value) -> Vec<[Value; 9]> {
             true => Value::Null,
             false => str_val(fact.split(' ').next().unwrap_or_default()),
         };
-        let (repo, reason, nudged) = (m.at("repo"), m.at("reason"), m.at("nudged"));
-        let d = || dash.clone();
-        rows.push([
-            bucket,
-            repo.clone(),
-            d(),
-            d(),
-            zero.clone(),
-            reason.clone(),
-            nudged.clone(),
-            d(),
-            d(),
-        ]);
+        rows.push(flat_row(bucket, m.at("repo"), m));
     }
     for x in doc.at("shared").items() {
-        let (test, reason, nudged) = (x.at("test"), x.at("reason"), x.at("nudged"));
-        let d = || dash.clone();
-        let shared = str_val("SHARED");
-        rows.push([
-            shared,
-            test.clone(),
-            d(),
-            d(),
-            zero.clone(),
-            reason.clone(),
-            nudged.clone(),
-            d(),
-            d(),
-        ]);
+        rows.push(flat_row(str_val("SHARED"), x.at("test"), x));
     }
     for s in doc.at("sessions").items() {
         let labels: Vec<String> = s.at("labels").items().iter().map(json::join_cell).collect();
@@ -591,6 +566,23 @@ fn rows_by_bucket(doc: &Value) -> Vec<[Value; 9]> {
         ]);
     }
     rows
+}
+
+/// A nightly or shared-check row: no branch, pr, dispatch or labels, idle 0.
+fn flat_row(bucket: Value, target: &Value, x: &Value) -> [Value; 9] {
+    let d = || str_val("-");
+    let (reason, nudged) = (x.at("reason").clone(), x.at("nudged").clone());
+    [
+        bucket,
+        target.clone(),
+        d(),
+        d(),
+        Value::Num(0.0),
+        reason,
+        nudged,
+        d(),
+        d(),
+    ]
 }
 
 /// One row as the awk printf laid it out: target without its server, branch, pr, idle minutes,
