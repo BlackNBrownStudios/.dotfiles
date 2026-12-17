@@ -1226,9 +1226,9 @@ fn a_parent_stays_open_when_the_queue_cannot_say_who_holds_it() {
 // ar-10073: a row may sit under another project's row (`#of/` across projects, as ar-10068 under
 // home-config's ar-5278), which the parent's own tree never reads, so a drop, `--children drop`,
 // a spent close and unfile each left it open under a closed parent. Each now sees it.
-fn kid_elsewhere() -> (Vault, std::path::PathBuf) {
+fn kid_elsewhere(tag: &str) -> (Vault, std::path::PathBuf) {
     let v = vault(
-        "kid-elsewhere",
+        tag,
         "",
         "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
              - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n\
@@ -1266,7 +1266,7 @@ fn drop_moot(v: &Vault, i: &str, kids: Option<&Children>) -> Result<i32> {
 
 #[test]
 fn a_child_in_another_project_holds_its_parent_open() {
-    let (v, _other) = kid_elsewhere();
+    let (v, _other) = kid_elsewhere("kid-elsewhere");
     let id = |i: &str| Pick::Id(i.to_string());
     // sc-1's last child here closes, and ot-1 keeps it open.
     let code = done(
@@ -1319,7 +1319,7 @@ fn a_child_in_another_project_holds_its_parent_open() {
 // NEGATIVE CONTROLS for the test above.
 #[test]
 fn a_closed_or_moved_row_elsewhere_holds_nothing_open() {
-    let (v, other) = kid_elsewhere();
+    let (v, other) = kid_elsewhere("kid-elsewhere-ok");
     let id = |i: &str| Pick::Id(i.to_string());
     // NEGATIVE CONTROLS: a closed row and an epic's verify elsewhere hold nothing open, moving
     // sc-5 leaves ot-2 under an open row, and with ot-1 gone sc-1 drops with sc-2.
