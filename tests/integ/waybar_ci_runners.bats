@@ -192,7 +192,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 }
 
 @test "a failed GitHub read (the glance's unread) shows its words in amber and warns, never r:0 q:0" {
-  glance '{"busy": 0, "queued": 0, "unread": "GitHub rate-limited until 16:35", "feed": "GitHub rate limit spent: runner jobs and history unread until it resets"}'
+  glance '{"busy": 0, "queued": 0, "unread": {"role": "note", "text": "GitHub rate-limited until 16:35"}, "feed": {"role": "note", "text": "GitHub rate limit spent: runner jobs and history unread until it resets"}}'
   run "$MODULE"
   assert_equal "$(bar)" "<span color='#7f7f7f'>CI: </span><span color='#ffcc2f'>GitHub rate-limited until 16:35</span>"
   assert_equal "$(jq -r .class <<< "$output")" warning
@@ -296,7 +296,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
   run "$MODULE"
   assert_equal "$(plain | sed -n 2p)" "41 jobs running, 32 runs (590 jobs) waiting (oldest 1h19m), drains in ~1h50m at 330 jobs/h (github-hosted last), CPU used 91/144 cores (63%), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
   # Negative control: no pace read is a dash and its reason, never an ETA.
-  glance '{"runs": {"running": 9, "waiting": 32}, "drain": {"secs": null, "per_hour": 0, "why": "1h rate unread for unity"}}'
+  glance '{"runs": {"running": 9, "waiting": 32}, "drain": {"secs": null, "per_hour": 0, "why": {"role": "note", "text": "1h rate unread for unity"}}}'
   run "$MODULE"
   assert_equal "$(plain | sed -n 2p)" "2 jobs running, 32 runs (2 jobs) waiting (oldest 15m), drain - (1h rate unread for unity), taken 4.4/32 units (14%), 4 done 24h, 75% passed"
 }
@@ -331,7 +331,7 @@ plain() { jq -r .tooltip <<< "$output" | sed -E 's/<[^>]+>//g'; }
 }
 
 @test "the Unity pool is hub-core's one line, escaped, never a maxRunners sum of its own, and none with no pool" {
-  glance '{"unity": {"running": 3, "ceiling": 14, "sets": [{"name": "test", "running": 2, "max": 12}], "line": "Unity 3 running of 14: test 2/10 trees (maxRunners 12) <&>"}}'
+  glance '{"unity": {"running": 3, "ceiling": 14, "sets": [{"name": "test", "running": 2, "max": 12}], "line": {"role": "note", "text": "Unity 3 running of 14: test 2/10 trees (maxRunners 12) <&>"}}}'
   run "$MODULE"
   run plain
   assert_line "Unity 3 running of 14: test 2/10 trees (maxRunners 12) &lt;&amp;&gt;"

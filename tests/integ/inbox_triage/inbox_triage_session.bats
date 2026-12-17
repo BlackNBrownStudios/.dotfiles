@@ -755,6 +755,23 @@ blocker_and_nice() {
   [ "$(grep -c '^- \[ \] epic(' "$SHEET")" = 1 ] || fail "an epic was filed: $(cat "$SHEET")"
 }
 
+@test "epic proposal: an improvement verdict notes improve refuses as board work files the epic instead of leaving it for every later sweep to skip" {
+  systems ui
+  sheet '' ''
+  propose 'epic(ui): a pause menu the player can open #plan/menu-stuck-x'
+  answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "polish"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'improvements 0'
+  run tasks
+  assert_output --regexp 'epic\(ui\): a pause menu the player can open.*id:sc-[0-9]+'
+  eid="$(grep -o 'epic(ui): a pause menu the player can open.*id:sc-[0-9]*' "$SHEET" | grep -o 'sc-[0-9]*$')"
+  run events
+  assert_line --regexp "^dup \| $eid \| epic proposal: filed as new epic $eid; board work, not an improvement; model: polish \| .*#plan/menu-stuck-x"
+  refute_line --regexp '^left \| .*#plan/menu-stuck-x'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "kept as an improvement: $(cat "$PROJ/scratch/improvements.md")"
+}
+
 @test "epic proposal: skip and improvement drop it with their why and #plan/ on the event; a skip with no why stays" {
   systems ui
   sheet '' ''

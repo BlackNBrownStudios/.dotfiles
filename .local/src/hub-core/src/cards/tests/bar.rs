@@ -9,7 +9,7 @@ fn fixture() -> Vec<Card> {
         Card::reading("health", "Health"),
     ];
     for (i, card) in cards.iter_mut().enumerate() {
-        card.big = i.to_string();
+        card.big = Shown::note(&i.to_string());
         card.level = [Level::Ok, Level::Red, Level::Warn, Level::Nodata, Level::Ok][i];
     }
     cards.push(crate::cards::flow(
@@ -27,14 +27,14 @@ fn bar_pills_follow_waybar_order_and_keep_the_source_values_and_levels() {
     let sources = [
         ("Health", "4", Level::Ok),
         ("Needs you", "3", Level::Nodata),
-        ("Inbox", flow.parts[0].value.as_str(), flow.parts[0].level),
+        ("Inbox", flow.parts[0].value.full(), flow.parts[0].level),
         ("Projects", "2", Level::Warn),
-        ("Up next", flow.parts[2].value.as_str(), flow.parts[2].level),
-        ("Running", flow.parts[3].value.as_str(), flow.parts[3].level),
+        ("Up next", flow.parts[2].value.full(), flow.parts[2].level),
+        ("Running", flow.parts[3].value.full(), flow.parts[3].level),
         ("CI", "1", Level::Red),
         (
             "Done today",
-            flow.parts[5].value.as_str(),
+            flow.parts[5].value.full(),
             flow.parts[5].level,
         ),
         ("Trader", "0", Level::Ok),
@@ -42,7 +42,7 @@ fn bar_pills_follow_waybar_order_and_keep_the_source_values_and_levels() {
     let pills: Vec<_> = bar
         .parts
         .iter()
-        .map(|p| (p.label.as_str(), p.value.as_str(), p.level))
+        .map(|p| (p.label.full(), p.value.full(), p.level))
         .collect();
     assert_eq!(pills, sources);
     assert_eq!(bar.level, Level::Red);
@@ -58,7 +58,7 @@ fn an_errored_bar_source_is_question_mark_at_warn_including_each_flow_stage() {
     for tab in ["health", "needs", "flow", "projects", "ci", "trader"] {
         let mut cards = fixture();
         let source = cards.iter_mut().find(|c| c.tab == tab).unwrap();
-        source.error = Some("source did not answer".into());
+        source.error = Some(Shown::note("source did not answer"));
         source.level = Level::Ok;
         let title = source.title;
         let bar = crate::cards::bar(&cards);
@@ -68,7 +68,7 @@ fn an_errored_bar_source_is_question_mark_at_warn_including_each_flow_stage() {
         };
         for label in labels {
             let p = bar.parts.iter().find(|p| p.label == *label).unwrap();
-            assert_eq!((p.value.as_str(), p.level), ("?", Level::Warn), "{tab}");
+            assert_eq!((p.value.full(), p.level), ("?", Level::Warn), "{tab}");
         }
     }
 }
@@ -81,7 +81,7 @@ fn bar_keeps_every_pill_when_sources_are_still_reading() {
     assert_eq!(bar.parts.len(), 9);
     for label in ["Inbox", "Up next", "Running", "Done today"] {
         let p = bar.parts.iter().find(|p| p.label == label).unwrap();
-        assert_eq!((p.value.as_str(), p.level), ("?", Level::Warn));
+        assert_eq!((p.value.full(), p.level), ("?", Level::Warn));
     }
 }
 

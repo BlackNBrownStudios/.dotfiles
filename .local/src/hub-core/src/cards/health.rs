@@ -15,8 +15,7 @@ pub fn health(i: &crate::infra::Infra) -> Card {
             COUNTED,
             i.error
                 .as_ref()
-                .map_or("Prometheus did not answer", Shown::full)
-                .to_string(),
+                .map_or("Prometheus did not answer", Shown::full),
         );
     }
     let (d_down, d_warn, d_up) = i.domains();
@@ -71,7 +70,7 @@ fn machines_up(c: Card, machines: &[crate::machines::Machine]) -> Card {
         .bar(up, machines.len() - up - unread, unread)
         .part("Machines up", up, lvl(machines.len() - up, Level::Warn))
         .part("Machines total", machines.len(), Level::Ok);
-    c.big = format!("{up} of {}", machines.len());
+    c.big = Shown::note(&format!("{up} of {}", machines.len()));
     c.unit = "machines up".into();
     c
 }

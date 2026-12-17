@@ -940,7 +940,7 @@ fn infra_strip_counts_red_ci_lines_on_runners_and_red_pipelines() {
         strip(&a)
     );
     if let Some(i) = a.infra.as_mut() {
-        i.ci.red = vec!["queued job needs gpu".into()];
+        i.ci.red = hub_core::display::Shown::notes(["queued job needs gpu"]);
     }
     assert!(
         strip(&a).starts_with("[Machines] Runners 1  Runs"),

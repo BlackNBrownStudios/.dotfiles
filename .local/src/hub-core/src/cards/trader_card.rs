@@ -37,20 +37,20 @@ pub fn trader(sources: &[Source]) -> Card {
         return Card::failed(
             c.tab,
             c.title,
-            &c.counted,
+            c.counted.full(),
             "no trader account is configured",
         );
     }
     if unread.len() == sources.len() {
-        return Card::failed(c.tab, c.title, &c.counted, unread.join("; "));
+        return Card::failed(c.tab, c.title, c.counted.full(), unread.join("; "));
     }
     if unread.is_empty() {
-        c.big = signed(sum);
+        c.big = Shown::note(&signed(sum));
         c.level = Level::Ok;
     } else {
-        c.big = "-".into();
+        c.big = Shown::note("-");
         c.level = Level::Warn;
-        c.error = Some(unread.join("; "));
+        c.error = Some(Shown::note(&unread.join("; ")));
     }
     c
 }

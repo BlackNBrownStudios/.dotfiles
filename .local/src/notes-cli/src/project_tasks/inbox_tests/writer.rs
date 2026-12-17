@@ -696,3 +696,121 @@ fn triage_files_a_carried_origin_plan_line_with_the_origin_on_its_event_never_on
         .collect();
     assert_eq!(origins, [Some(ORIGIN_PLAN.to_string()), None]);
 }
+
+/// A plans store holding `plan` (named `<slug>.md`, with `epic: new <title>`) and an approved-plan
+/// ledger line for it in `session`. Returns the ledger path.
+fn approved_plan(tag: &str, slug: &str, title: &str, session: &str) -> (PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("notes-approved-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let plan = root.join(format!("{slug}.md"));
+    fs::write(
+        &plan,
+        format!("# a plan\n\nepic: new {title}\n\n## Phases\n- [ ] one\n"),
+    )
+    .unwrap();
+    let ledger = root.join(APPROVED_LEDGER);
+    let line =
+        serde_json::json!({"epoch": 1, "plan": plan, "project": "scratch", "session": session});
+    fs::write(&ledger, format!("{line}\n")).unwrap();
+    (root, ledger)
+}
+
+#[test]
+fn an_epic_of_a_plan_the_human_approved_in_this_session_is_approved_and_nothing_else_is() {
+    let title = "epic(ui): a pause menu the player can open";
+    let (root, ledger) = approved_plan("in", "pause-stuck", title, "s1");
+    let epic = format!("{title} #plan/pause-stuck");
+    assert!(approved_in(&ledger, "s1", &epic));
+    // The tag may sit anywhere, and spacing is not the plan's words.
+    assert!(approved_in(
+        &ledger,
+        "s1",
+        &format!("#plan/pause-stuck  {title}")
+    ));
+    // NEGATIVE CONTROLS: another session's approval, other words than the plan's epic: new line,
+    // another plan's tag, no tag, a row that is no epic, and no ledger.
+    assert!(!approved_in(&ledger, "s2", &epic));
+    assert!(!approved_in(
+        &ledger,
+        "s1",
+        "epic(ui): a lobby #plan/pause-stuck"
+    ));
+    assert!(!approved_in(&ledger, "s1", &format!("{title} #plan/other")));
+    assert!(!approved_in(&ledger, "s1", title));
+    assert!(!approved_in(
+        &ledger,
+        "s1",
+        "fix(ui): a pause menu the player can open #plan/pause-stuck"
+    ));
+    assert!(!approved_in(&root.join("none.jsonl"), "s1", &epic));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn only_a_session_the_human_opened_is_attended() {
+    // A session with no queue item and no runner is the human's own; a queue item's session, a
+    // runner's claude and a headless claude are not, so their epics wait in the outbox.
+    let own = derived(&caller(Kind::Human, "", "s1", ""), None);
+    assert_eq!(own.attended.as_deref(), Some("s1"));
+    assert!(own.inboxes() && !own.approved_plan_epic("fix(ui): no epic #plan/x"));
+    let item = derived(&caller(Kind::Session, "fix-x", "s1", ""), None);
+    assert_eq!(item.attended, None);
+    assert!(!item.approved_plan_epic("epic(ui): anything #plan/x"));
+    let runner = derived(&caller(Kind::Machine, "", "s1", "agentctl@x.service"), None);
+    assert_eq!(runner.attended, None);
+    let person = derived(&caller(Kind::Human, "", "", ""), None);
+    assert_eq!(person.attended, None);
+}
+
+#[test]
+fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_meets() {
+    // notes-plan-approved-epic: the human's approval is their go-ahead, so the epic skips the
+    // outbox, and still meets, before anything is written, the system and standing-epic checks a
+    // session's own epic meets with triage off. (No test project has a project-map code, so
+    // filing any epic ends at new_rows' id refusal; the checks before it are what is proved.)
+    let title = "epic(ui): a pause menu the player can open";
+    let (root, ledger) = approved_plan("intake", "pause-x", title, "s1");
+    let (root2, ledger2) = approved_plan("standing", "std-x", "epic(ui): ui to standard", "s1");
+    let v = vault("approved-epic", "", "");
+    let session = || Writer::of(None, Some("s1".into()), None, None, &[], false);
+    let with = |l: &PathBuf| Writer {
+        approvals: Some(l.clone()),
+        ..session()
+    };
+    let add = |w: &Writer, text: &str, systems: Option<&str>| {
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            None,
+            Lane::Human,
+            w,
+            systems,
+        )
+        .map_err(|e| e.to_string())
+    };
+    let epic = format!("{title} #plan/pause-x");
+    let e = add(&with(&ledger), &epic, Some("/nonexistent/systems")).expect_err("refused");
+    assert!(e.contains("names one of scratch's systems"), "{e}");
+    let e = add(
+        &with(&ledger2),
+        "epic(ui): ui to standard #plan/std-x",
+        None,
+    )
+    .expect_err("refused");
+    assert!(e.contains("standing epic"), "{e}");
+    assert!(!with(&ledger).inboxes_row(&epic, &[]));
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
+    // NEGATIVE CONTROL: the same session with no ledger sends the epic to the outbox and never
+    // reaches the system check (its add stops at the id refusal instead).
+    assert!(session().inboxes_row(&epic, &[]));
+    let e = add(&session(), &epic, Some("/nonexistent/systems")).expect_err("no code");
+    assert!(e.contains("no `code`"), "{e}");
+    for r in [root, root2, v.root.clone()] {
+        let _ = fs::remove_dir_all(r);
+    }
+}

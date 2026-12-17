@@ -17,12 +17,12 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
     let mut levels = vec![];
     match needs {
         Some(n) => {
-            c.big = n.to_string();
+            c.big = Shown::note(&n.to_string());
             levels.push(lvl(n, Level::Warn));
         }
         // Unknown, never a 0 (rule 6), and never green.
         None => {
-            c.big = "-".into();
+            c.big = Shown::note("-");
             levels.push(Level::Nodata);
         }
     }
