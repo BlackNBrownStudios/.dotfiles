@@ -176,26 +176,53 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'fix,v1,v2'
 }
 
-@test "runnable: an After deploy: step holds and waits on its own merge only, after that merge's apply; an after-merge apply still holds the project's deploy area" {
+@test "runnable: an item whose kind opens no PR works no area until it opens one; an untyped item keeps the rule (ar-10135)" {
+  started_item clive '' '' deploy '' running agent-runtime
+  started_item c1 '' '' deploy '' queued agent-runtime
+  started_item c2 '' '' deploy '' queued agent-runtime
+  sed -i '/^---$/i type: check' "$AGENT_QUEUE_DIR"/running/*-clive.md "$AGENT_QUEUE_DIR"/queued/*-c[12].md
+  started_item fix '' '' deploy '' queued agent-runtime
+  sed -i '/^---$/i type: fix' "$AGENT_QUEUE_DIR"/queued/*-fix.md
+  # A running check holds nothing, so the checks and a fix of its area all start.
+  run area_holders
+  assert_success
+  assert_output ''
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1,c2,fix'
+  # A check that opened a PR of its own changes code: it holds the area against the fix, never the other checks.
+  sed -i '/^---$/i pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-clive.md
+  run area_holders
+  assert_output "$(printf 'clive\tagent-runtime/deploy')"
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1,c2'
+  # An item with no type is held as before.
+  sed -i '/^type: check$/d' "$AGENT_QUEUE_DIR"/queued/*-c2.md
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1'
+}
+
+@test "runnable: the checks a merge leaves run one at a time on its own key, its steps after its apply, a project's applies one at a time, beside any code change (#6099)" {
   # merge 1: one step running, its second step waits on it
   started_item after-deploy-1-aaaaaaa-dotfiles '' '' deploy '' running agent-runtime
   started_item after-deploy-1-bbbbbbb-dotfiles '' '' deploy '' queued agent-runtime
   # merge 2: its step starts though a code change holds agent-runtime/deploy
   started_item change '' '' deploy '' running agent-runtime
   started_item after-deploy-2-ccccccc-dotfiles '' '' deploy '' queued agent-runtime
-  # merge 3: its apply runs, so its step waits; another apply waits on the project's deploy area
+  # merge 3: its apply runs, so its step waits, and merge 4's apply waits on the project's applies
   started_item after-merge-abc1234-3-dotfiles '' '' deploy '' running agent-runtime
   started_item after-deploy-3-ddddddd-dotfiles '' '' deploy '' queued agent-runtime
   started_item after-merge-abc1234-4-dotfiles '' '' deploy '' queued agent-runtime
+  sed -i '/^---$/i type: check' "$AGENT_QUEUE_DIR"/{running,queued}/*-after-*.md
+  sed -i '/^---$/i type: fix' "$AGENT_QUEUE_DIR"/running/*-change.md
   run area_holders
   assert_success
-  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf '%s\t%s ' after-deploy-1-aaaaaaa-dotfiles agent-runtime/deploy-pr-1 after-merge-abc1234-3-dotfiles agent-runtime/deploy after-merge-abc1234-3-dotfiles agent-runtime/deploy-pr-3 change agent-runtime/deploy | sed 's/ $//')"
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf '%s\t%s ' after-deploy-1-aaaaaaa-dotfiles agent-runtime/deploy-pr-1 after-merge-abc1234-3-dotfiles agent-runtime/after-merge after-merge-abc1234-3-dotfiles agent-runtime/deploy-pr-3 change agent-runtime/deploy | sed 's/ $//')"
   run runnable
   assert_success
   assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'after-deploy-2-ccccccc-dotfiles'
   run runnable_held
   assert_success
-  assert_equal "$(jq -r '"\(.slug) \(.held.area)"' <<<"$output" | sort | paste -sd,)" 'after-deploy-1-bbbbbbb-dotfiles agent-runtime/deploy-pr-1,after-deploy-3-ddddddd-dotfiles agent-runtime/deploy-pr-3,after-merge-abc1234-4-dotfiles agent-runtime/deploy'
+  assert_equal "$(jq -r '"\(.slug) \(.held.area)"' <<<"$output" | sort | paste -sd,)" 'after-deploy-1-bbbbbbb-dotfiles agent-runtime/deploy-pr-1,after-deploy-3-ddddddd-dotfiles agent-runtime/deploy-pr-3,after-merge-abc1234-4-dotfiles agent-runtime/after-merge'
 }
 
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
