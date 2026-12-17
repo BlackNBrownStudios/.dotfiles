@@ -36,10 +36,10 @@ fn locked_sheet(name: &str, readme: &str, at: chrono::NaiveDateTime) -> std::pat
 fn a_focus_project_or_a_running_lock_shows_sprints() {
     let lines = |dir: &std::path::Path, at: chrono::NaiveDateTime| {
         let (proj, rows) = feed_for_dir("bnb", "demo", dir, at.date());
-        let t = Totals::of(&rows, std::slice::from_ref(&proj));
+        let t = totals_of(&rows, std::slice::from_ref(&proj));
         let v: Vec<String> = sprint_lines(&[proj], (&rows, &[]), at)
             .into_iter()
-            .map(|s| s.version)
+            .map(|s| s.wire.version)
             .collect();
         (v, t.sprint.committed)
     };
@@ -64,7 +64,8 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
     );
     // Its own tiers line keeps the window: the sweep still tiers its agent board by it.
     let (proj, _) = feed_for_dir("bnb", "demo", &cut, past.date());
-    assert!(proj.tiers.starts_with("Sprint "), "{}", proj.tiers);
+    let tiers = proj.wire.tiers.unwrap_or_default();
+    assert!(tiers.starts_with("Sprint "), "{tiers}");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&cut);
 }
@@ -74,20 +75,21 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
 /// `#prio/focus`, dropped out of `.sprints`, and its v0.5.7 window went uncut (ar-6978).
 #[test]
 fn the_open_window_is_listed_for_the_cut_focus_or_not() {
-    // (sprints, windows) as the feed lists them: versions, and whether the window holds rows.
+    // (sprints, windows) as the feed lists them: versions, whether the window holds rows, and
+    // how many of the version's closed rows it does not hold (dm-3 closed before the lock).
     let lists = |dir: &std::path::Path, at: chrono::NaiveDateTime| {
         let (proj, rows) = feed_for_dir("bnb", "demo", dir, at.date());
         let s: Vec<String> = sprint_lines(std::slice::from_ref(&proj), (&rows, &[]), at)
             .into_iter()
-            .map(|s| s.version)
+            .map(|s| s.wire.version)
             .collect();
-        let w: Vec<(String, bool)> = open_window(&proj, (&rows, &[]), at)
+        let w: Vec<(String, bool, usize)> = open_window(&proj, (&rows, &[]), at)
             .into_iter()
-            .map(|s| (s.version, !s.tasks.is_empty()))
+            .map(|s| (s.wire.version, !s.tasks.is_empty(), s.closed_uncommitted))
             .collect();
         (s, w)
     };
-    let open = vec![("v0.2.0".to_string(), true)];
+    let open = vec![("v0.2.0".to_string(), true, 1)];
     let now = chrono::Local::now().naive_local();
     let dir = locked_sheet("feed-windows", FOCUS, now);
     assert_eq!(

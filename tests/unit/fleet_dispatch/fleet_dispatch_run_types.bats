@@ -153,7 +153,8 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
       "(top)") ;;
       "*") ;;
       *"*") pat="^${fn//\*/[A-Za-z0-9_]*}\\(\\)"; grep -qE "$pat" "$REPO_ROOT/$f" || { echo "$f has no function $fn"; return 1; } ;;
-      *) grep -qE "^$fn\\(\\)" "$REPO_ROOT/$f" || { echo "$f has no function $fn"; return 1; } ;;
+      *) case "$f" in *.rs) pat="^ *(pub(\\([a-z]+\\))? )?fn $fn\\b" ;; *) pat="^$fn\\(\\)" ;; esac
+         grep -qE "$pat" "$REPO_ROOT/$f" || { echo "$f has no function $fn"; return 1; } ;;
     esac
   done < <(table fleet-dispatch; table 'Other readers')
   run grep -nP '[^\x00-\x7F]' "$REPO_ROOT/$INV" "$REPO_ROOT/.local/src/agent-run/docs/run-types.md"

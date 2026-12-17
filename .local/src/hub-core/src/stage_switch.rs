@@ -8,7 +8,13 @@
 use agent_core::stages::{Registry, StateDef};
 use serde::Serialize;
 
+use crate::display::Shown;
+
 use crate::settings_live::{HoldRow, Holds};
+
+/// Why a stage is stopped while `human.in_loop` is on and no hold of its own stands; the words
+/// `stage_held` (`.local/lib/stage-hold.sh`) says, in the same cases.
+pub const HUMAN_IN_LOOP_STOP: &str = "human in loop";
 
 /// One stage and its switch.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -21,13 +27,15 @@ pub struct Switch {
     /// The same in the states' words: `agent backlog -> up next`.
     pub path: String,
     /// The agent-hold resource Hold and Release write; empty for a stage with no switch (intake).
-    pub hold: String,
+    /// Sent as `hold`.
+    #[serde(rename = "hold")]
+    pub resource: String,
     /// Who moves work along it, in the registry's words: what its hold stops.
     pub owner: String,
     /// What goes through while it is held (`ArrowDef::passes`).
-    pub passes: Option<String>,
+    pub passes: Option<Shown>,
     /// What the stage is for, in a sentence (`ArrowDef::question`).
-    pub question: Option<String>,
+    pub question: Option<Shown>,
     /// The hold in force on it; None while it runs.
     pub held: Option<HoldRow>,
 }
@@ -35,7 +43,7 @@ pub struct Switch {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Stages {
     /// Why the registry or the holds could not be read.
-    pub error: Option<String>,
+    pub error: Option<Shown>,
     /// The states in flow order, with their words.
     pub states: Vec<StateDef>,
     /// One row per stage, in registry order.
@@ -43,7 +51,8 @@ pub struct Stages {
     /// The loops back up the line and the exits out of it, in registry order.
     pub loops: Vec<agent_core::stages::MoveDef>,
     pub exits: Vec<agent_core::stages::MoveDef>,
-    /// `human.in_loop` is `on`; read by `Stages::read`, never by `of` (a stage's holds alone).
+    /// `human.in_loop` is `on`: every stage with a switch is stopped (`stop`), as `stage_held` reads
+    /// it. Read by `Stages::read`, never by `of` (a stage's holds alone).
     pub human_in_loop: bool,
 }
 
@@ -55,7 +64,7 @@ impl Stages {
             Ok(r) => r,
             Err(e) => {
                 return Stages {
-                    error: Some(e),
+                    error: Some(Shown::note(&e)),
                     ..Stages::default()
                 }
             }
@@ -68,15 +77,18 @@ impl Stages {
                 from: s.from.clone(),
                 to: s.to.clone(),
                 path: format!("{} -> {}", reg.label(&s.from), reg.label(&s.to)),
-                hold: s.hold.clone(),
+                resource: s.hold.clone(),
                 owner: s.owner.clone(),
-                passes: s.passes.clone(),
-                question: s.question.clone(),
+                passes: s.passes.as_deref().map(Shown::note_kept),
+                question: s.question.as_deref().map(Shown::note_kept),
                 held: holds.rows.iter().find(|h| h.resource == s.hold).cloned(),
             })
             .collect();
         Stages {
-            error: holds.error.as_ref().map(|e| format!("holds: {e}")),
+            error: holds
+                .error
+                .as_ref()
+                .map(|e| Shown::note(&format!("holds: {}", e.full()))),
             states: reg.states,
             rows,
             loops: reg.loops,
@@ -92,21 +104,22 @@ impl Stages {
         s
     }
 
-    /// Why stage `id` is stopped: its hold, or that its switch cannot be read. None while it runs, and
-    /// always for a stage with no hold (intake): it has no switch to read.
+    /// Why stage `id` is stopped: its hold, or that its switch cannot be read, else `human in loop`
+    /// while `human.in_loop` is on. None while it runs, and always for a stage with no hold (intake):
+    /// it has no switch to read.
     pub fn stop(&self, id: &str) -> Option<String> {
         let row = self.rows.iter().find(|r| r.stage == id)?;
-        if row.hold.is_empty() {
+        if row.resource.is_empty() {
             return None;
         }
         if let Some(e) = &self.error {
-            return Some(format!("its switch cannot be read ({e})"));
+            return Some(format!("its switch cannot be read ({})", e.full()));
         }
-        row.held.as_ref().map(|h| {
+        let hold = row.held.as_ref().map(|h| {
             let why = h.reason.full();
             // `-` is a hold with no end: the human's is one set until released, which only their
             // release ends (agent-hold release takes `--by human` for it, ar-7723).
-            let human = h.by == crate::holds::HUMAN;
+            let human = h.by == crate::vocab::HUMAN;
             let until = match (h.until.as_str(), human) {
                 ("" | "-", true) => " until released".to_string(),
                 ("" | "-", false) => String::new(),
@@ -121,7 +134,9 @@ impl Stages {
                 h.resource,
                 if human { " --by human" } else { "" }
             )
-        })
+        });
+        // No hold stands, but the one switch for a person approving before work moves does.
+        hold.or_else(|| self.human_in_loop.then(|| HUMAN_IN_LOOP_STOP.to_string()))
     }
 }
 
@@ -138,7 +153,6 @@ pub fn registry() -> Result<Registry, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::display::Shown;
 
     fn hold(resource: &str) -> HoldRow {
         HoldRow {
@@ -202,18 +216,50 @@ mod tests {
             &Holds::default(),
         );
         assert!(s.rows.is_empty() && s.states.is_empty());
-        assert!(s.error.as_deref().unwrap().contains("unreadable"));
+        assert!(s.error.as_ref().unwrap().full().contains("unreadable"));
         let holds = Holds {
-            error: Some("permission denied".into()),
+            error: Some(crate::display::Shown::note("permission denied")),
             ..Holds::default()
         };
         let s = Stages::of(Ok(agent_core::stages::fixture()), &holds);
         assert!(!s.rows.is_empty());
-        for r in s.rows.iter().filter(|r| !r.hold.is_empty()) {
+        for r in s.rows.iter().filter(|r| !r.resource.is_empty()) {
             let stop = s.stop(&r.stage).unwrap();
             assert!(stop.contains("permission denied"), "{stop}");
         }
         // A stage with no hold has no switch to read, so an unread store stops it not.
         assert_eq!(s.stop("intake"), None);
+    }
+
+    #[test]
+    fn human_in_loop_stops_every_stage_with_a_switch_and_off_stops_none() {
+        let reg = agent_core::stages::fixture();
+        let mut s = Stages::of(Ok(reg), &Holds::default());
+        assert!(
+            s.rows.iter().all(|r| s.stop(&r.stage).is_none()),
+            "off stops none"
+        );
+        s.human_in_loop = true;
+        for r in s.rows.iter().filter(|r| !r.resource.is_empty()) {
+            assert_eq!(
+                s.stop(&r.stage).as_deref(),
+                Some("human in loop"),
+                "{}",
+                r.stage
+            );
+        }
+        // Intake has no switch, so there is nothing for the setting to stop.
+        assert_eq!(s.stop("intake"), None);
+        // A hold of its own is the more specific word and keeps its release.
+        let holds = Holds {
+            rows: vec![hold("promote")],
+            ..Holds::default()
+        };
+        let mut held = Stages::of(Ok(agent_core::stages::fixture()), &holds);
+        held.human_in_loop = true;
+        assert!(held
+            .stop("promote")
+            .unwrap()
+            .starts_with("held by human since "));
     }
 }

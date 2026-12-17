@@ -748,7 +748,8 @@ real_register() { [ -s "$REAL" ] || skip "no register at $REAL"; }
 @test "register: the text of every rule here is still in its source, and every bounded measure prints a number" {
   real_register
   # The real gh and its login too: the sandbox's gh stub would make every gh measure read as dead.
-  PATH="$REAL_PATH" HOME="$REAL_HOME" XDG_CONFIG_HOME="$REAL_HOME/.config" RULES_REGISTER="$REAL" run "$SUBJECT" rules --json
+  # The real state dir too: schedules-sync reads its run ledger there, and the sandbox's is empty (ar-8488).
+  PATH="$REAL_PATH" HOME="$REAL_HOME" XDG_CONFIG_HOME="$REAL_HOME/.config" XDG_STATE_HOME="$REAL_HOME/.local/state" RULES_REGISTER="$REAL" run "$SUBJECT" rules --json
   assert_success
   local states="$output"
   # Only this repo's sources: a rule edited or a measure gone elsewhere is the scorecard's line, and
@@ -771,7 +772,7 @@ real_register() { [ -s "$REAL" ] || skip "no register at $REAL"; }
   RULES_REGISTER="$REAL" GATE_ROOT="$REPO_ROOT" run "$SUBJECT" rules --gates "${GATE_BASE:-origin/main}"
   assert_output ''
   # Only the gate rows' own problems: another row moving is the scorecard's line, not this PR's.
-  PATH="$REAL_PATH" HOME="$REAL_HOME" XDG_CONFIG_HOME="$REAL_HOME/.config" RULES_REGISTER="$REAL" run "$SUBJECT" rules --check
+  PATH="$REAL_PATH" HOME="$REAL_HOME" XDG_CONFIG_HOME="$REAL_HOME/.config" XDG_STATE_HOME="$REAL_HOME/.local/state" RULES_REGISTER="$REAL" run "$SUBJECT" rules --check
   run grep -E '^(gate asked_by|agent route):' <<<"$output"
   assert_output ''
   [ "$(jq -s '[.[] | select(.id != null)] | length' "$REAL")" -gt 0 ]

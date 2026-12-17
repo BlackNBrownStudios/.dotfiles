@@ -163,26 +163,26 @@ fn cut_markers(line: &str) -> String {
     out
 }
 
+/// Where the `#tag` at `h` ends (`#`, an ASCII letter, then `[A-Za-z0-9_/:.-]*`), if one starts there.
+pub(super) fn tag_end(cs: &[char], h: usize) -> Option<usize> {
+    if cs.get(h) != Some(&'#') || !cs.get(h + 1).is_some_and(char::is_ascii_alphabetic) {
+        return None;
+    }
+    let tag_char = |c: &&char| c.is_ascii_alphanumeric() || "_/:.-".contains(**c);
+    Some(h + 2 + cs[h + 2..].iter().take_while(tag_char).count())
+}
+
 /// One line without markers or `#tag`s, its spaces squeezed and its ends trimmed: the sed of bare_words.
 fn bare_line(line: &str) -> String {
     let s = cut_markers(line);
     let chars: Vec<char> = s.chars().collect();
-    let tag_char = |c: char| c.is_ascii_alphanumeric() || "_/:.-".contains(c);
     let mut out = String::new();
     let mut i = 0;
     while i < chars.len() {
-        let hash = if i == 0 && chars[0] == '#' {
-            Some(0)
-        } else if chars[i] == ' ' && chars.get(i + 1) == Some(&'#') {
-            Some(i + 1)
-        } else {
-            None
-        };
-        if let Some(h) = hash.filter(|h| chars.get(h + 1).is_some_and(char::is_ascii_alphabetic)) {
-            i = h + 2;
-            while i < chars.len() && tag_char(chars[i]) {
-                i += 1;
-            }
+        let end = if i == 0 { tag_end(&chars, 0) } else { None }
+            .or_else(|| (chars[i] == ' ').then(|| tag_end(&chars, i + 1)).flatten());
+        if let Some(e) = end {
+            i = e;
             continue;
         }
         out.push(chars[i]);

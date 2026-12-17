@@ -57,6 +57,13 @@ project_map_file() {
   printf '%s' "${PROJECT_MAP_FILE:-$HOME/.config/shared-hooks/project-map.json}"
 }
 
+# wt_root: where `wt` (worktree.sh) puts worktrees, which sessionizer.sh lists, wind-down.sh reaps and
+# step 5 below reads a name from. One env key, so pointing it at a fixture points every reader.
+wt_root() { printf '%s\n' "${WT_ROOT:-$HOME/.worktrees}"; }
+
+# PROJECT_TYPES: the closed set of types a map entry may declare; project-map add checks it, project-map-doctor checks the map against it.
+PROJECT_TYPES="game app infra"
+
 # --- the name index: any spelling of a project -> its key ---
 #
 # A key names itself; then, per tracker sorted by key, each of its `names` and each `/`-suffix of
@@ -92,7 +99,7 @@ project_lookup() {
 }
 
 # project_canonical <name> -> the key <name> spells, else its last path segment without a leading
-# dot (`Kblack0610-lab/.dotfiles` -> `dotfiles`). The one shell answer to "which project is this name".
+# dot (`BlackNBrownStudios/.dotfiles` -> `dotfiles`). The one shell answer to "which project is this name".
 project_canonical() {
   project_lookup "$1" && return 0
   local n="$1"
@@ -479,7 +486,7 @@ project_visible() {
   local map_file; map_file="$(project_map_file)"
   [ -f "$map_file" ] && command -v jq >/dev/null 2>&1 || return 0
   # A project that names no client is visible everywhere: no profile lookup, so agent-queue add and
-  # dispatch's start (client_guard, start_item) ask notes only about a client's project.
+  # dispatch's start (fleet src/queue/additem.rs, start_item) ask notes only about a client's project.
   jq -e --arg k "$1" '(.trackers // {})[$k] | if type == "object" then has("client") | not else true end' "$map_file" >/dev/null 2>&1 &&
     return 0
   project_machine_profile >/dev/null
@@ -628,7 +635,7 @@ resolve_project_name() {
     # <repo>-<slug> convention `wt` keeps. The longest registered checkout basename that
     # prefixes it wins, so unity-core-playground-agent-12 is unity-core-playground. Without
     # this each such session filed plans and lessons under its own worktree name.
-    local wt_root="${WT_ROOT:-$HOME/.worktrees}" wt_name
+    local wt_root wt_name; wt_root="$(wt_root)"
     if [ -z "${top:-}" ]; then
       case "$abs_path" in
         "$wt_root"/?*)

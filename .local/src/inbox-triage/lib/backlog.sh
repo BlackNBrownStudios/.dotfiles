@@ -12,6 +12,28 @@ pt() {
   notes ptask "$p" "${on[@]}" "$@" >/dev/null || { say "$p ($lane): refused: $*"; proof_why "$p ($lane): ptask refused an edit"; FAILED=$((FAILED + 1)); return 1; }
 }
 
+# JQ_RC: a batch function's return when a jq of its own did not read; priority_batch's asked-again retry keeps
+# it (any other return reads as 0 there), and lane_batches counts it as a failed batch.
+# shellcheck disable=SC2034 # read by priority.sh
+JQ_RC=77
+
+# jq_into <array> <lines|nul> <jq args...>: the jq's output (stdin through it) into the caller's array
+# <array>, a line an element (or a NUL-ended record with nul); fails when jq does. A mapfile over
+# `< <(jq ...)` drops jq's exit, so a jq that did not start read as no rows and the pass as done
+# (ar-8507, as ar-8323 for the loops).
+jq_into() {
+  local -n _into="$1"
+  local mode="$2" f
+  shift 2
+  f="$(jq_feed "$@")" || return 1
+  if [ "$mode" = nul ]; then mapfile -d '' -t _into <"$f"; else mapfile -t _into <"$f"; fi
+  rm -f -- "$f"
+}
+
+# answer_feed <jq program>: the model's answer block (OUT, between its markers) through the program with jq -rR,
+# into a new temp file whose path it prints; fails when jq does. The caller removes the file.
+answer_feed() { sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq_feed -rR "$1"; }
+
 # triage_cache <kind> <project>: the one path of a dry run's kept answers, `<kind>-<project>.jsonl` in
 # the state dir: link_cache and intake_cache (lib/intake.sh) are its kinds.
 triage_cache() { printf '%s/inbox-triage/%s-%s.jsonl' "$INBOX_STATE" "$1" "$2"; }
@@ -25,8 +47,10 @@ answers_kept() {
   local cache="$1" p="$2" kept=''
   mkdir -p "$(dirname "$cache")"
   # shellcheck disable=SC2016 # jq source, not shell
-  [ -s "$cache" ] && kept="$(jq -c --arg p "$p" --rawfile c "$cache" '(map(select(.project == $p) | "\(.lane)\u0000\(.raw)") | INDEX(.)) as $live
-    | $c | split("\n")[] | fromjson? | select($live["\(.lane)\u0000\(.raw)"])')"
+  if [ -s "$cache" ]; then
+    kept="$(jq -c --arg p "$p" --rawfile c "$cache" '(map(select(.project == $p) | "\(.lane)\u0000\(.raw)") | INDEX(.)) as $live
+      | $c | split("\n")[] | fromjson? | select($live["\(.lane)\u0000\(.raw)"])')" || return 1
+  fi
   [ "$DRY" = 1 ] && printf '%s' "${kept:+$kept$'\n'}" >"$cache"
   printf '%s' "$kept"
 }
@@ -57,21 +81,29 @@ managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects 
 # `<batch fn> <project> <lane> <batch json>` in batches budget_batch sizes; a capped call is retried
 # smaller and a budget stop ends the pass. rc 1 when a batch failed, EX_BUDGET on a budget stop.
 lane_batches() {
-  local fn="$1" rows="$2" p lane total off size r rc=0
-  while IFS=$'\t' read -r p lane; do
+  local fn="$1" rows="$2" p lane total off size r rc=0 pair
+  local -a pairs
+  jq_into pairs lines -r 'group_by([.project, .lane]) | sort_by(-length) | .[] | [.[0].project, .[0].lane] | @tsv' <<<"$rows" \
+    || { feed_failed "the projects and lanes of the batch"; return 1; }
+  for pair in "${pairs[@]}"; do
+    IFS=$'\t' read -r p lane <<<"$pair"
     [ -n "$p" ] || continue
-    local mine; mine="$(jq -c --arg p "$p" --arg l "$lane" '[.[] | select(.project == $p and .lane == $l)] | sort_by(.line)' <<<"$rows")"
-    total="$(jq length <<<"$mine")"; off=0
+    local mine batch
+    mine="$(jq -c --arg p "$p" --arg l "$lane" '[.[] | select(.project == $p and .lane == $l)] | sort_by(.line)' <<<"$rows")" \
+      && total="$(jq length <<<"$mine")" || { feed_failed "$p ($lane) rows"; rc=1; continue; }
+    off=0
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     while [ "$off" -lt "$total" ]; do
       size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
-      "$fn" "$p" "$lane" "$(jq -c --slurpfile o <(printf '%s\n' "$off") --slurpfile m <(printf '%s\n' "$size") '.[$o[0]:$o[0] + $m[0]]' <<<"$mine")"; r=$?
+      batch="$(jq -c --slurpfile o <(printf '%s\n' "$off") --slurpfile m <(printf '%s\n' "$size") '.[$o[0]:$o[0] + $m[0]]' <<<"$mine")" \
+        || { feed_failed "$p ($lane) batch"; rc=1; break; }
+      "$fn" "$p" "$lane" "$batch"; r=$?
       [ "$r" = "$CALLS_RC_CAPPED" ] && [ "$size" -gt 1 ] && continue
       [ "$r" = "$EX_BUDGET" ] && break 2
       [ "$r" = 0 ] || rc=1
       off=$((off + size))
     done
-  done < <(jq -r 'group_by([.project, .lane]) | sort_by(-length) | .[] | [.[0].project, .[0].lane] | @tsv' <<<"$rows")
+  done
   [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
   return "$rc"
 }

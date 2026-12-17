@@ -42,3 +42,33 @@ quarantine_of() {
   QUARANTINED_RC=1 run quarantine_of spend
   assert_output 'rc=1'
 }
+
+# held_of <watch> [<epoch>] -> watch_close_held's status against the state dir here, no route owner and no quarantine
+held_of() {
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$BATS_TEST_TMPDIR/bin/fleet-triage"
+  chmod +x "$BATS_TEST_TMPDIR/bin/fleet-triage"
+  : >"$QUARANTINED"
+  SENTINEL_STATE="$BATS_TEST_TMPDIR/state" bash -c 'set -uo pipefail; . "$0"; watch_close_held "$@" && echo "rc=0" || echo "rc=$?"' "$LIB" "$@"
+}
+
+@test "watch_close_held with an epoch holds only on a red reading taken at or after it (ar-9334)" {
+  mkdir -p "$BATS_TEST_TMPDIR/state"
+  echo TRIP >"$BATS_TEST_TMPDIR/state/w.state"
+  echo 2000 >"$BATS_TEST_TMPDIR/state/w.lastrun"
+  run held_of w
+  assert_output 'rc=0'
+  run held_of w 1500
+  assert_output 'rc=0'
+  run held_of w 2000
+  assert_output 'rc=0'
+  # A reading older than the epoch, an unreadable lastrun and an OK reading decide nothing.
+  run held_of w 2500
+  assert_output 'rc=1'
+  echo soon >"$BATS_TEST_TMPDIR/state/w.lastrun"
+  run held_of w 1500
+  assert_output 'rc=1'
+  echo 2000 >"$BATS_TEST_TMPDIR/state/w.lastrun"
+  echo OK >"$BATS_TEST_TMPDIR/state/w.state"
+  run held_of w 1500
+  assert_output 'rc=1'
+}

@@ -142,7 +142,7 @@ mod tests {
             "a reason said on stdout is shown"
         );
         assert!(
-            matches!(outcome("put", &exit(None, "", ""), num), Outcome::Failed(f) if f.words.starts_with("put: "))
+            matches!(outcome("put", &exit(None, "", ""), num), Outcome::Failed(f) if f.words().starts_with("put: "))
         );
         assert!(matches!(
             outcome("put", &exit(Some(0), "nope", ""), num),

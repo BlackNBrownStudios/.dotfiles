@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::table::{Keys, Row, Summary, Val};
 
 /// The pinned first row's name.
@@ -18,7 +19,9 @@ pub const ALL: &str = "All PRs";
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Section {
-    pub section: String,
+    /// The section's path, or `ALL` on the pinned row; the JSON keeps fleet-bench's `section`.
+    #[serde(rename = "section")]
+    pub area: String,
     pub prs: u64,
     /// The PRs with a gate run, what the gate figures divide by.
     pub gated: u64,
@@ -55,7 +58,7 @@ impl Row for Section {
     fn val(&self, col: &str) -> Val {
         let num = |n: Option<f64>| n.map_or(Val::None, Val::Num);
         match col {
-            "section" => Val::Text(self.section.clone()),
+            "section" => Val::Text(self.area.clone()),
             "prs" => Val::Num(self.prs as f64),
             "first_try" => num(self.first_try),
             "reds_per_pr" => num(self.reds_per_pr),
@@ -79,7 +82,7 @@ impl Section {
     pub fn show(&self, col: &str) -> String {
         let f = |n: Option<f64>, p: usize| n.map_or("-".into(), |n| format!("{n:.p$}"));
         match col {
-            "section" => self.section.clone(),
+            "section" => self.area.clone(),
             "prs" => self.prs.to_string(),
             "first_try" => self
                 .first_try
@@ -120,7 +123,7 @@ struct Wire {
 pub fn parse(out: &str) -> Result<Sections, String> {
     let w: Wire = serde_json::from_str(out.trim()).map_err(|e| e.to_string())?;
     let mut all = w.all;
-    all.section = ALL.into();
+    all.area = ALL.into();
     Ok(Sections {
         days: w.days,
         all,
@@ -134,15 +137,17 @@ pub fn parse(out: &str) -> Result<Sections, String> {
 pub struct Block {
     pub days: u32,
     /// The always-visible line over the fold, from All PRs.
-    pub head: String,
+    pub head: Shown,
     /// The columns' keys in display order, the header's cells.
     pub columns: &'static [&'static str],
     /// Each column's header words, parallel to `columns`, so both surfaces print the same ones.
     pub headers: Vec<&'static str>,
-    pub all: Vec<String>,
+    /// All PRs' printed figures, one per column like each of `rows`; the JSON keeps `all`.
+    #[serde(rename = "all")]
+    pub all_cells: Vec<String>,
     pub rows: Vec<Vec<String>>,
     /// Both caveats, one line each, counted from the same read.
-    pub notes: Vec<String>,
+    pub notes: Vec<Shown>,
     /// The sort and the sort a click on each header gives (`table.columns`).
     pub table: Option<Summary>,
 }
@@ -159,23 +164,23 @@ pub fn board(s: &Sections, k: Keys) -> Block {
         return b;
     }
     let (rows, table) = k.view::<Section>().summary(&s.rows);
-    b.head = format!(
+    b.head = Shown::note(&format!(
         "{} PRs in {}d, {} first try, {} gate min per PR, {} greens lost",
         s.all.prs,
         s.days,
         s.all.show("first_try"),
         s.all.show("gate_min_per_pr"),
         s.all.green_lost,
-    );
-    b.all = s.all.cells();
+    ));
+    b.all_cells = s.all.cells();
     b.rows = rows.into_iter().map(Section::cells).collect();
-    b.notes = vec![
+    b.notes = Shown::notes([
         "A PR counts in every section it touches, so the rows add up to more than All PRs.".into(),
         format!(
             "Cost, tokens and work min cover only the PRs a session claims ({} of {} in All PRs).",
             s.all.with_session, s.all.prs
         ),
-    ];
+    ]);
     b.table = Some(table);
     b
 }
@@ -216,12 +221,12 @@ mod tests {
     fn all_prs_is_named_and_the_rows_keep_fleet_benchs_order() {
         let s = parse(JSON).unwrap();
         crate::assert_reads_back(&s);
-        assert_eq!(s.all.section, ALL);
+        assert_eq!(s.all.area, ALL);
         let b = board(&s, Keys::default());
         assert_eq!(names(&b), ["Assets/A", "docs", "other"]);
-        assert_eq!(b.all[0], "All PRs");
+        assert_eq!(b.all_cells[0], "All PRs");
         assert_eq!(
-            b.all,
+            b.all_cells,
             ["All PRs", "10", "50%", "1.25", "145", "19", "3", "$7.30", "14M", "34"]
         );
     }
@@ -310,8 +315,8 @@ mod tests {
         let t = b.table.unwrap();
         assert_eq!((t.shown, t.total), (1, 3));
         assert_eq!(
-            b.all,
-            board(&s, Keys::default()).all,
+            b.all_cells,
+            board(&s, Keys::default()).all_cells,
             "All PRs is every PR, under any query"
         );
     }
@@ -319,10 +324,14 @@ mod tests {
     #[test]
     fn the_note_says_both_things_and_counts_the_claimed_prs() {
         let b = board(&parse(JSON).unwrap(), Keys::default());
-        assert!(b.notes[0].contains("counts in every section it touches"));
-        assert!(b.notes[1].contains("only the PRs a session claims (4 of 10"));
+        assert!(b.notes[0]
+            .full()
+            .contains("counts in every section it touches"));
+        assert!(b.notes[1]
+            .full()
+            .contains("only the PRs a session claims (4 of 10"));
         assert_eq!(
-            b.head,
+            b.head.full(),
             "10 PRs in 7d, 50% first try, 145 gate min per PR, 3 greens lost"
         );
     }

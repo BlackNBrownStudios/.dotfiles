@@ -28,7 +28,7 @@ cmd_fresh() {
   if [ $# -eq 0 ]; then fresh_store; return; fi
   [ $# -eq 1 ] && [ -n "$slug" ] || die "fresh takes one item slug, or none for the whole store"
   [ "$STORE_NAME" = agent ] || die "fresh <slug> reads queue items, so only the agent store has them"
-  [ -d "$STORE/.git" ] && [ -f "$PEER" ] || return 0
+  [ -d "$STORE/.git" ] && [ -f "$(store_peer_file)" ] || return 0
   has_remote origin || return 0
   if ! err=$(fresh_fetch "$own"); then
     QUIET=1 log "fresh: fetching origin failed ($err); $slug is decided on this clone's copy"
@@ -65,7 +65,7 @@ fresh_fetch() {
 fresh_store() {
   local ref own="refs/store-sync/fresh-$$" err rc=1
   [ -d "$STORE/.git" ] || return 1
-  if [ "$NEEDS_JOIN" = 1 ] && [ ! -f "$PEER" ]; then QUIET=1 log "fresh: $STORE is not a peer clone yet, so it is not read as current"; return 1; fi
+  if [ "$NEEDS_JOIN" = 1 ] && [ ! -f "$(store_peer_file)" ]; then QUIET=1 log "fresh: $STORE is not a peer clone yet, so it is not read as current"; return 1; fi
   has_remote origin || return 1
   if ! err=$(fresh_fetch "$own"); then
     QUIET=1 log "fresh: fetching origin failed ($err); this clone is not read as current"

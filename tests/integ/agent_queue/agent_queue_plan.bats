@@ -151,6 +151,18 @@ load 'common'
   [ "$(field "$(item queued my-plan-p6)" after)" = my-plan-p4 ]
 }
 
+@test "add --plan --phase on a phase whose gated row holds it and no item does refuses naming the row, with no shell error" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  plan_fixture
+  # the phase waits on its board row behind an at/ gate (plan_gated_rows), as a phase whose first run cancelled for no data does
+  jq -n --arg d "Phase 2 of the plan $SANDBOX/my-plan.md: Second thing." \
+    '{rows: [{project: "level", profile: "bnb", lane: "agent", id: "lv-9", state: "open", tags: ["at/2099-12-23/0900"], details: [$d]}], done: []}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --phase 2
+  assert_failure
+  assert_output --partial "named by --phase are already queued or filed: rows lv-9"
+  refute_output --partial "unbound variable"
+}
+
 @test "add --plan: an epic: new proposal holds the chain in triage, refuses it dropped or unproposed, and is written into the plan once filed" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
@@ -671,6 +683,41 @@ EOF
   exec 9>&- 6>&-
 }
 
+# ar-9990: plan-approved.sh's add filled the hook's 120 s timeout on a busy queue (6 tries of two LOCK_WAITs), so the
+# hook was killed with nothing told or logged. Now it tries twice, tells the session and logs each outcome.
+@test "plan-approved.sh on a locked queue gives up after two tries, tells the session and logs timed out; freed, it logs filed" {
+  printf '# hk\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (independent)\n' > "$SANDBOX/hk.md"
+  mkdir -p "$AGENT_QUEUE_DIR" "$HOME/.config/shared-hooks" "$SANDBOX/aq"
+  ln -sf "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/project-name.sh"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$AQ" > "$SANDBOX/aq/agent-queue"
+  chmod +x "$SANDBOX/aq/agent-queue"
+  hook() {
+    jq -nc --arg f "$SANDBOX/hk.md" --arg c "$REPO" '{session_id: "s-1", cwd: $c, tool_name: "ExitPlanMode", tool_response: {filePath: $f}}' \
+      | PROJECT_MAP_FILE="$AGENT_QUEUE_PROJECT_MAP" PATH="$SANDBOX/aq:$PATH" AGENT_QUEUE_LOCK_WAIT=1 bash "$REPO_ROOT/.claude/hooks/plan-approved.sh" 9>&-
+  }
+  LOG="$HOME/.agent/plans/approved-chains.jsonl"
+  exec 9> "$AGENT_QUEUE_DIR/.lock"
+  flock 9
+  run hook
+  assert_success
+  assert_output --partial 'was not queued: agent-queue gave up'
+  assert_output --partial 'the queue stayed locked'
+  assert_output --partial 'fleet-dispatch reap files it'
+  run jq -c '[.outcome, .open, .rc, .project]' "$LOG"
+  assert_output $'["started",2,null,"game"]\n["timed out",2,75,"game"]'
+  # two tries, not six: each logs at least one lock miss, so six tries would leave six or more
+  [ "$(wc -l < "$AGENT_QUEUE_DIR/lock-miss.jsonl")" -lt 6 ] || fail "misses: $(wc -l < "$AGENT_QUEUE_DIR/lock-miss.jsonl")"
+  [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
+  flock -u 9
+  exec 9>&-
+  run hook
+  assert_success
+  assert_output --partial 'is in the queue'
+  run jq -c 'select(.outcome == "filed") | [.open, .rc]' "$LOG"
+  assert_output '[2,0]'
+  [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 2 ]
+}
+
 @test "a 1b sub-phase takes no place: items keep their phase numbers, and a 1b is read by its label" {
   plan_fixture
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
@@ -891,4 +938,40 @@ EOF
   run timeout 10 bash -c "$fns"'; declare -F fm_get fm_body >/dev/null && [ -z "$(fm_get "" slug)" ] && [ -z "$(fm_body "")" ]' <&4
   exec 4>&-
   assert_success
+}
+
+@test "add --plan files each phase row with a #why/ reason: the plan's --why at its priority, else epic-turn at normal, else none (ar-9450)" {
+  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
+  # phase_add <slug>: the notes call that filed <slug>'s row (its brief is the first --detail, the item the last).
+  phase_add() { grep -F -- "--detail=item: $1 --" "$NOTES_FIXTURE/calls.log"; }
+  plan_fixture
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --priority normal
+  assert_success
+  for s in my-plan-p2 my-plan-p4 my-plan-p6; do
+    [ -n "$(phase_add "$s")" ] || { echo "no row filed for $s" >&2; false; }
+    phase_add "$s" | grep -qF -- '--why epic-turn --'
+  done
+  # The plan's own reason wins while the phase keeps the plan's priority; a phase an at: hold lowers to high
+  # gets none, as an urgent reason on a high row is one notes refuses.
+  : > "$NOTES_FIXTURE/calls.log"
+  cat > "$SANDBOX/timed.md" <<'EOF2'
+## Phases
+
+- [ ] P1 Build the thing
+- [ ] P2 Cut the build (independent) (at 2099-01-01 21:00; the release window)
+EOF2
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/timed.md" --project level --priority urgent --why outage
+  assert_success
+  phase_add timed-p1 | grep -qF -- '--why outage --'
+  run phase_add timed-p2
+  assert_success
+  refute_output --partial '--why'
+  # NEGATIVE CONTROL: a plan at high with no --why names no reason, since no high reason fits every phase.
+  : > "$NOTES_FIXTURE/calls.log"
+  printf '## Phases\n\n- [ ] P1 One\n' > "$SANDBOX/hi.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/hi.md" --project level --priority high
+  assert_success
+  run phase_add hi-p1
+  assert_success
+  refute_output --partial '--why'
 }

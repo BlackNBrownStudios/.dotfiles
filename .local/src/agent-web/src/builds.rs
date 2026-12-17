@@ -50,7 +50,7 @@ struct Drawn<'a> {
     rows: Vec<&'a Run>,
     /// The scope's counts, whatever the view: Runners' `failed 24h` is `recent_red`.
     counts: &'a builds::Counts,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     /// What each class of run cost over 24 hours and the window; none for the release scope, whose
     /// runs are a slice of them.
     class_totals: &'a [builds::ClassTotal],
@@ -95,7 +95,8 @@ pub async fn current(
                 items: &items,
             };
             let mut b = builds::read(&Paths::from_env(), Some(join), now());
-            b.errors.extend(queue_error);
+            b.errors
+                .extend(queue_error.map(|e| hub_core::display::Shown::note(&e)));
             b
         })
         .await
@@ -120,11 +121,6 @@ async fn shown(
 ) -> String {
     let key = (Same::of(&b), q.clone());
     cache.body(key, &["rows"], move || draw(&b, &q)).await
-}
-
-/// A ledger append: the kept read is answered once more and refreshed behind it.
-pub fn outdate() {
-    READ.outdate();
 }
 
 /// The log tail of the run `key` names. The outer error is a request that names no run; the
@@ -316,9 +312,9 @@ mod tests {
     #[test]
     fn an_opened_runs_jobs_are_cut_to_the_j_keys_with_the_table_that_drew_them() {
         let job = |name: &str, class: &str| hub_core::run_detail::JobRow {
-            name: name.into(),
+            job: name.into(),
             class: class.into(),
-            conclusion: "success".into(),
+            result: "success".into(),
             ..Default::default()
         };
         let d = hub_core::run_detail::RunDetail {

@@ -35,9 +35,7 @@ if ! . "$here/../../../.local/lib/fleet-pulse-roster.sh"; then
 fi
 # Same machine-local config the pusher and waybar read, so the fleet endpoint is
 # defined once per machine instead of hardcoded in each module.
-[ -r "$HOME/.config/fleet-pulse/env" ] && . "$HOME/.config/fleet-pulse/env"
-GATUS_BASE="${GATUS_BASE:-https://status.example.com}"
-STALE_AFTER="${FLEET_STALE_AFTER:-$FLEET_STALE_AFTER_DEFAULT}"
+fleet_pulse_env
 
 # Theme-INDEPENDENT semantic colors (0xAARRGGBB), same intent as meeting_watch.sh:
 # fleet health is an alert, not decoration, so it must not follow the pastel theme.

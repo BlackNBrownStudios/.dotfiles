@@ -73,28 +73,33 @@ function alertsHead(d) {
   const tone = d.tone || "neutral";
   let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_WORD[tone]), tone);
   html += abErr() + errPanels(d.errors);
-  const chips = d.health || [];
-  const worst = chips.some((c) => c.tone === "bad") ? "bad" : chips.some((c) => c.tone !== "ok") ? "warn" : "";
+  // A pulse line raises the head only when it is amber or red: its no data is a fact in the box.
+  const chips = d.health || [], lines = d.pulse || [], is = (t) => (c) => c.tone === t;
+  const worst = chips.some(is("bad")) || lines.some(is("bad")) ? "bad" : chips.some((c) => c.tone !== "ok") || lines.some(is("warn")) ? "warn" : "";
   return html + innerWrap("alerts", "health", alertsFold("health", "Health", chips.length || null, worst, alertsHealthChips(d)));
 }
 
-// Every domain with its hue, the not-green ones first, on one line: it says what is not green, so
-// no row per component repeats it.
+// Health's head lines, hub_core::alerts::pulse: ntfy, agents and ci, each its level and why.
+const alertsPulse = (d) => (d.pulse || []).map((l) =>
+  `<div class="cline" data-pulse="${esc(l.name)}">${cchip(toneClass(l.tone), `${esc(l.name)} ${TONE_WORD[l.tone] || NO_DATA}`)} <span class="muted" title="${esc(shownFull(l.why))}">${esc(l.why?.text || "")}</span></div>`).join("");
+
+// The pulse lines, then every domain with its hue, the not-green ones first, on one line: it says
+// what is not green, so no row per component repeats it.
 function alertsHealthChips(d) {
   const chips = d.health || [], read = `<div class="cline"><b>read</b> ${d.at ? clock(d.at * 1e3) : "-"}</div>`;
-  if (!chips.length) return `<div class="panel muted">No health: Prometheus did not answer.${read}</div>`;
+  if (!chips.length) return `<div class="panel">${alertsPulse(d)}<div class="cline muted">No health: Prometheus did not answer.</div>${read}</div>`;
   const rank = { bad: 0, warn: 1, neutral: 2, ok: 3 };
   const line = [...chips].sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${TONE_WORD[c.tone]}`)).join(" ");
-  return `<div class="panel"><div class="cline">${line}</div>${read}</div>`;
+  return `<div class="panel">${alertsPulse(d)}<div class="cline">${line}</div>${read}</div>`;
 }
 
 function alertRow(a) {
   const open = alertKey(a) === alst.sel;
   const owner = a.owner_href ? `<a href="${esc(a.owner_href)}">${esc(a.owner)}</a>` : esc(a.owner);
   const row = `<tr class="jr${open ? " sel" : ""}" data-key="${esc(alertKey(a))}">` +
-    `<td class="${levelClass(a.sev_level)}">${esc(a.sev || "-")}</td><td class="wrap">${esc(shownFull(a.what))}${alertCount(a)}</td>` +
+    `<td>${statePill(a.sev, a.sev_level)}</td><td class="wrap">${esc(shownFull(a.what))}${alertCount(a)}</td>` +
     `<td class="muted">${esc(a.project || "-")}</td><td class="muted">${esc(a.system || "-")}</td><td class="muted">${esc(a.source)}</td><td class="n">${a.since ? ago(a.since) : "-"}</td><td class="wrap">${owner}</td>` +
-    `<td>${cchip(levelClass(a.state_level), esc(a.state))}</td></tr>`;
+    `<td>${statePill(a.state, a.state_level)}</td></tr>`;
   return open ? row + alertDetail(a) : row;
 }
 
@@ -127,9 +132,9 @@ function alertDetail(a) {
   const pr = a.pr_url ? `<div class="cline"><a href="${esc(a.pr_url)}" target="_blank" rel="noopener">Open the fix PR</a></div>` : "";
   const acts = a.source === "sentinel" ? alWatchActs(shownFull(a.what), prRef(a.pr_url)) : "";
   const f = full || {}, ev = f.evidence ? `<pre class="joblog">${esc(f.evidence)}</pre>` : "";
-  const none = !full || f.about || f.place || f.action || ev ? "" : `<div class="muted">No watch file says more: ${esc(a.source)} reports only that it is red.</div>`;
-  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + said + kvLine("What it checks", esc(f.about)) + kvLine("Where", esc(a.place)) +
-    kvLine("What to do", esc(f.action)) + holdRelease(a) + pr + acts + ev + none + `</div></td></tr>`;
+  const none = !full || shownFull(f.about) || f.place || shownFull(f.action) || ev ? "" : `<div class="muted">No watch file says more: ${esc(a.source)} reports only that it is red.</div>`;
+  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + said + kvLine("What it checks", esc(shownFull(f.about))) + kvLine("Where", esc(a.place)) +
+    kvLine("What to do", esc(shownFull(f.action))) + holdRelease(a) + pr + acts + ev + none + `</div></td></tr>`;
 }
 
 // A standing hold's one control (hub_core::action_table `hold-release`): its row's text names it.
@@ -172,10 +177,10 @@ function alertsBody(d) {
 // worst first, with the description and what to do that are that alert's own. `said` is the
 // row read's state while its alerts are not in yet.
 function alertPages(a, said) {
-  const own = (p) => [!a.about && p.about, !a.action && p.action].filter(Boolean).map((t) => `<div class="muted">${esc(t)}</div>`).join("");
-  const rows = (a.pages || []).map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
+  const own = (p) => [!shownFull(a.about) && shownFull(p.about), !shownFull(a.action) && shownFull(p.action)].filter(Boolean).map((t) => `<div class="muted">${esc(t)}</div>`).join("");
+  const rows = (a.pages || []).map((p) => `<tr><td>${statePill(p.sev, p.sev_level)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
     `<td class="wrap muted">${esc(p.place || "-")}</td><td class="n">${p.since ? ago(p.since) : "-"}</td></tr>`).join("");
-  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + said + kvLine("What it checks", esc(a.about)) + kvLine("What to do", esc(a.action)) +
+  return `<tr class="wdet"><td colspan="8"><div class="sdet">` + said + kvLine("What it checks", esc(shownFull(a.about))) + kvLine("What to do", esc(shownFull(a.action))) +
     (rows ? tblTable(`<tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>`, rows) : "") + `</div></td></tr>`;
 }
 
@@ -187,11 +192,11 @@ const FIX_COLS = { outcome: ["outcome"], row: ["row"], red: ["red"], project: ["
 // CI pages hub-core's `Red::links` names, its project and age.
 function alertsFixRow(r) {
   const links = r.links || [], ticket = links.find((l) => l.what === "row");
-  const rest = links.filter((l) => l !== ticket).map((l) => `<span class="by">${l.what === "ci" ? "" : esc(l.what) + " "}${tblLink(l.href, l.text)}</span>`).join("");
+  const rest = links.filter((l) => l !== ticket).map((l) => `<span class="by">${l.what === "ci" ? "" : esc(l.what) + " "}${tblLink(l.href, shownFull(l.text))}</span>`).join("");
   // Each PR that names no repo (a bare number) has no page, so it stays as its label.
   const bare = (r.pr || "").split(/[\s,]+/).filter((t) => t && !/^https?:/.test(t) && !t.includes("/")).map((t) => `<span class="by">PR ${esc(t)}</span>`).join("");
   return `<tr><td><span class="chip sm" style="--c:${FIX_LEVEL_COLOR[r.level] || "var(--c-other)"}">${esc(pillWord(r.outcome))}</span></td>` +
-    `<td>${ticket ? tblLink(ticket.href, ticket.text) : "-"}</td><td class="wrap">${esc(r.red)}${rest}${bare}</td><td class="muted">${esc(r.project || "-")}</td><td class="n">${r.queued ? ago(r.queued) : "-"}</td></tr>`;
+    `<td>${ticket ? tblLink(ticket.href, shownFull(ticket.text)) : "-"}</td><td class="wrap">${esc(r.red)}${rest}${bare}</td><td class="muted">${esc(r.project || "-")}</td><td class="n">${r.queued ? ago(r.queued) : "-"}</td></tr>`;
 }
 
 function fixesBody(d) {
@@ -202,7 +207,7 @@ function fixesBody(d) {
 }
 
 function alertsFixes(d, html) {
-  const failed = (d.errors || []).some((e) => e.startsWith("fleet-bench reds:"));
+  const failed = (d.errors || []).some((e) => errText(e).startsWith("fleet-bench reds:"));
   const inner = failed ? errPanel(`${NOT_READ}: the fixes.`, { card: true }) : `<div data-tbl="${FIX_PRE}">${html}</div>`;
   return innerWrap("alerts", "fixes", alertsFold("fixes", "Fixes", failed ? null : d.counts.fixes_open, failed ? "bad" : "", inner));
 }
@@ -214,7 +219,7 @@ function historyBody(d) {
   const t = d.history_table, rows = d.history || [], older = d.counts.history_older;
   const more = older ? `<div class="muted more">+${older} older on <a href="${hrefTo("section", "log/actions")}">Log</a></div>` : "";
   return (rows.length ? tblPanel(tblHead(t, HIST_COLS), rows.map((a) =>
-    `<tr><td class="n">${stamp(a.at)}</td><td class="muted">${esc(a.verb)}</td><td class="wrap">${esc(a.text)}</td></tr>`))
+    `<tr><td class="n">${stamp(a.at)}</td><td class="muted">${esc(a.verb)}</td><td class="wrap">${esc(shownFull(a.text))}</td></tr>`))
     : `<div class="panel muted">${t.total ? "No page matches." : "No alert paged this week."}</div>`) + more;
 }
 const alertsHistory = (d, html) => innerWrap("alerts", "history",
@@ -241,7 +246,7 @@ const WATCH_COLS = { name: ["watch"], state: ["state"], severity: ["severity"], 
 function watchesBody(d) {
   const t = d.watches_table, rows = d.watches || [];
   return rows.length ? tblPanel(tblHead(t, WATCH_COLS),
-    rows.map((w) => `<tr><td>${esc(w.name)}${alWatchActs(w.name, "", true)}</td><td class="${levelClass(w.level)}">${esc(w.state)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
+    rows.map((w) => `<tr><td>${esc(w.name)}${alWatchActs(w.name, "", true)}</td><td>${statePill(w.state, w.level)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
       `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td></tr>` + alWatchForm(w.name)))
     : `<div class="panel muted">${t.total ? "No watch matches." : "No watch defined."}</div>`;
 }

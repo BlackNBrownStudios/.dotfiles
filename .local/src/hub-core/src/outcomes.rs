@@ -26,7 +26,8 @@ pub struct Ranked {
     pub title: crate::display::Shown,
     pub updated: String,
     pub friction: i64,
-    pub why: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub why: crate::display::Shown,
     pub cost_usd: Option<f64>,
     pub duration_s: Option<f64>,
     /// None when the session's transcript was pruned and nothing else names its PRs: unknown, not 0.
@@ -53,7 +54,7 @@ impl Ranked {
             cost,
             prs,
             cap(&headline(self.title.full()).0, TITLE_MAX),
-            self.why,
+            self.why.full(),
         )
     }
 }
@@ -79,7 +80,7 @@ impl Row for Ranked {
             "cost" => self.cost_usd.into(),
             // Merged PRs, the number the cell leads with; None is unknown, not 0.
             "prs" => self.prs_merged.map(|n| n as f64).into(),
-            "why" => Val::word(&self.why),
+            "why" => Val::word(self.why.full()),
             _ => Val::None,
         }
     }
@@ -93,7 +94,7 @@ impl Row for Ranked {
             self.title.full(),
             self.session_id.as_str(),
             self.project.as_str(),
-            self.why.as_str(),
+            self.why.full(),
         ]
         .join("\n")
         .to_lowercase()
@@ -124,7 +125,8 @@ pub struct Ran {
     pub calls: u64,
     pub session_id: String,
     pub project: String,
-    pub title: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::name_opt")]
+    pub title: Option<crate::display::Shown>,
     pub updated: Option<String>,
 }
 

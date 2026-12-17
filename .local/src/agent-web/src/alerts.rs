@@ -13,7 +13,8 @@
 //! that read and draws the newest one that landed (`latest`) while a newer key reads, so it never
 //! says reading at a refresh. The body each view asks for is kept on that read
 //! (`cache::ViewCache`). `agent-notify pending`, the pages ntfy has not taken, which History lists
-//! beside its Resend button (`action_table`'s `flush`), is kept until agent-notify writes its
+//! beside its Resend button (`action_table`'s `flush`) and Health's ntfy line counts
+//! (`alerts::pulse`), is read for every body and kept until agent-notify writes its
 //! ledger (the `actions` event) or the Resend runs (`pending_written`).
 //!
 //! The list sends what the tables draw: a firing row's words (what it checks, what to do, its probe
@@ -43,6 +44,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
 use crate::cache::{failed, EventCache, Keep, Same, ViewCache, KEPT_VIEW_SECS};
+// The reds read follows the queue's event kinds: a fix item filed, started or finished outdates it.
+use crate::queue::KINDS;
 use crate::{infra, Shared};
 
 const REDS_SECS: u64 = 120;
@@ -51,8 +54,6 @@ const REDS_SECS: u64 = 120;
 /// fix filed shows inside a minute (agent-web-bug-bash-1207).
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const REDS_EVERY: Duration = Duration::from_secs(60);
-/// A fix item filed, started or finished outdates the fixes and every owner.
-const KINDS: [&str; 1] = ["queue"];
 /// A page spooled or resent is a line in agent-notify's ledger, which the watcher names `actions`.
 /// A flush that writes no ledger line shows inside this.
 const PENDING_SECS: u64 = 60; // mechanism: a backstop; the actions event outdates it
@@ -80,12 +81,14 @@ struct Body<'a> {
     #[serde(flatten, serialize_with = "hub_core::home::toned")]
     level: hub_core::home::Level,
     health: &'a [hub_core::home::Chip],
+    /// Health's ntfy, agents and ci lines (`alerts::pulse`), drawn above the chips.
+    pulse: Vec<alerts::PulseLine>,
     fixes: Reds,
     history: Vec<&'a Action>,
     watches: Vec<WatchRow<'a>>,
     counts: &'a alerts::Counts,
     strip: &'a std::collections::BTreeMap<&'static str, usize>,
-    errors: Vec<&'a str>,
+    errors: Vec<Shown>,
     pending: Vec<&'a Pending>,
     rows: Vec<FiringRow<'a>>,
     table: Summary,
@@ -147,9 +150,9 @@ impl<'a> FiringRow<'a> {
             state_level: &a.state_level,
             slug: &a.slug,
             owner_href: &a.owner_href,
-            fixing_by: &a.fixing_by,
+            fixing_by: &a.fixer,
             pr_url: a.pr_url.as_deref(),
-            place: &a.place,
+            place: &a.location,
             alerts: a.pages.len(),
             page: match a.pages.as_slice() {
                 [one] => Some(&one.what),
@@ -177,7 +180,7 @@ struct WatchRow<'a> {
 impl<'a> WatchRow<'a> {
     fn of(w: &'a Watch) -> Self {
         WatchRow {
-            name: &w.name,
+            name: &w.watch,
             state: &w.state,
             level: &w.level,
             severity: &w.severity,
@@ -185,7 +188,7 @@ impl<'a> WatchRow<'a> {
             system: &w.system,
             since: w.since,
             lastrun: w.lastrun,
-            place: &w.place,
+            place: w.place.full(),
         }
     }
 }
@@ -317,7 +320,8 @@ impl Cache {
 
     /// The tab as `q` views it.
     pub async fn get(&self, infra: &infra::Cache, q: HashMap<String, String>) -> String {
-        // Only the tab lists the pages waiting for ntfy, so only its read runs `agent-notify pending`.
+        // Every body reads `agent-notify pending` (kept, `PENDING_SECS`): History lists the pages
+        // waiting for ntfy and Health's ntfy line counts them, so the line never lacks the read.
         let (read, pending) =
             tokio::join!(self.read(infra), self.pending(|| alerts::pending(&System)));
         let a = match read {
@@ -387,7 +391,7 @@ pub struct RowQuery {
 
 impl RowQuery {
     fn names(&self, a: &Alert) -> bool {
-        a.source == self.source && a.what.full() == self.what && a.place == self.place
+        a.source == self.source && a.what.full() == self.what && a.location == self.place
     }
 }
 
@@ -420,8 +424,8 @@ async fn row(
         .map_err(|e| crate::bad(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-/// The body of `a` with `pending` beside it (a failed `agent-notify pending` is an error line, as
-/// `alerts::with_pending` says it), each table's rows the view `q` keeps.
+/// The body of `a` with `pending` beside it (a failed `agent-notify pending` is an error line and
+/// the ntfy line's no data), each table's rows the view `q` keeps.
 fn render(
     a: &Alerts,
     pending: Result<&Vec<Pending>, &String>,
@@ -455,6 +459,11 @@ fn render(
         at: a.at,
         level: a.level,
         health: &a.health,
+        pulse: alerts::pulse(
+            a,
+            err.map_or(Ok(spooled), Err),
+            chrono::Utc::now().timestamp(),
+        ),
         fixes: Reds {
             summary: a.fixes.summary.clone(),
             ..Default::default()
@@ -463,7 +472,7 @@ fn render(
         watches: watches.into_iter().map(WatchRow::of).collect(),
         counts: &a.counts,
         strip: &a.strip,
-        errors: a.errors.iter().map(String::as_str).chain(err).collect(),
+        errors: [&a.errors[..], &Shown::notes(err)].concat(),
         pending,
         rows: rows.into_iter().map(FiringRow::of).collect(),
         table,
@@ -564,22 +573,12 @@ mod tests {
         use hub_core::actions::Action;
         use hub_core::fleet::runner::Watch;
         let watch = |name: &str, state: &str, project: &str| Watch {
-            name: name.into(),
+            watch: name.into(),
             state: state.into(),
             project: project.into(),
             ..Default::default()
         };
-        let page = |text: &str| Action {
-            at: 1,
-            actor: "sentinel".into(),
-            verb: "tripped".into(),
-            text: text.into(),
-            priority: None,
-            failed: false,
-            reference: None,
-            source: "agent-notify".into(),
-            triage: None,
-        };
+        let page = |text: &str| Action::new(1, "sentinel", "tripped", text, "agent-notify");
         let a = Alerts {
             watches: vec![
                 watch("board-open", "TRIP", "dotfiles"),
@@ -596,7 +595,7 @@ mod tests {
         assert_eq!(v["watches_table"]["total"], 3);
         assert_eq!(v["watches_table"]["state"], "ok");
         assert_eq!(v["history"].as_array().unwrap().len(), 1);
-        assert_eq!(v["history"][0]["text"], "Sentinel: board-open");
+        assert_eq!(v["history"][0]["text"]["text"], "Sentinel: board-open");
         assert_eq!(v["history_table"]["total"], 2);
         // Negative control: the plain keys are Firing's, and leave both tables whole.
         let plain = query(&[("q", "board"), ("s", "ok")]);
@@ -613,7 +612,7 @@ mod tests {
                 open: (0..n)
                     .map(|i| Red {
                         slug: format!("ar-{i}"),
-                        outcome: "fixing".into(),
+                        result: "fixing".into(),
                         ..Default::default()
                     })
                     .collect(),
@@ -649,7 +648,7 @@ mod tests {
         let red = |slug: &str, project: &str, outcome: &str| Red {
             slug: slug.into(),
             project: project.into(),
-            outcome: outcome.into(),
+            result: outcome.into(),
             ..Default::default()
         };
         let page = |priority: &str, title: &str| Pending {
@@ -706,7 +705,10 @@ mod tests {
         let v: serde_json::Value =
             serde_json::from_str(&render(&a, Err(&down), &query(&[]))).unwrap();
         assert_eq!(v["pending"], serde_json::json!([]));
-        assert_eq!(v["errors"], serde_json::json!([down]));
+        assert_eq!(v["errors"][0]["text"], serde_json::json!(down));
+        assert_eq!(v["pulse"][0]["name"], "ntfy");
+        assert_eq!(v["pulse"][0]["tone"], "neutral", "no data, never ok");
+        assert_eq!(v["pulse"][0]["why"]["text"], down.as_str());
     }
 
     /// Words as long as razer's: a watch's what-it-checks, what-to-do and probe output run to
@@ -726,10 +728,10 @@ mod tests {
             source: "sentinel".into(),
             owner: "no owner".into(),
             state: "trip".into(),
-            about: words("checks the thing", 170),
-            place: format!("razer-laptop:/srv/{i}"),
-            action: words("run the fix", 200),
-            evidence: words("probe said no", 250),
+            about: Shown::note(&words("checks the thing", 170)),
+            location: format!("razer-laptop:/srv/{i}"),
+            action: Shown::next(&words("run the fix", 200)),
+            probe_output: words("probe said no", 250),
             ..Default::default()
         };
         let mut firing: Vec<Alert> = (0..47).map(alert).collect();
@@ -737,29 +739,27 @@ mod tests {
         firing[0].pages = (0..257).map(alert).collect();
         let watches = (0..132)
             .map(|i| Watch {
-                name: format!("watch-{i}"),
+                watch: format!("watch-{i}"),
                 state: "OK".into(),
                 severity: "high".into(),
                 project: "dotfiles".into(),
                 system: "fleet".into(),
-                place: format!("razer-laptop:/srv/{i}"),
+                place: Shown::sub(&format!("razer-laptop:/srv/{i}")),
                 what: Shown::note(&words("what the watch checks", 320)),
-                action: words("what to do when it trips", 310),
-                evidence: words("last probe output", 100),
+                action: Shown::next(&words("what to do when it trips", 310)),
+                probe_output: words("last probe output", 100),
                 ..Default::default()
             })
             .collect();
         let history = (0..50)
-            .map(|i| Action {
-                at: i,
-                actor: "sentinel".into(),
-                verb: "tripped".into(),
-                text: format!("Sentinel: watch-{i} tripped, see the Alerts tab"),
-                priority: None,
-                failed: false,
-                reference: None,
-                source: "agent-notify".into(),
-                triage: None,
+            .map(|i| {
+                Action::new(
+                    i,
+                    "sentinel",
+                    "tripped",
+                    &format!("Sentinel: watch-{i} tripped, see the Alerts tab"),
+                    "agent-notify",
+                )
             })
             .collect();
         Alerts {
@@ -781,7 +781,7 @@ mod tests {
         // The history tab still shows its history.
         assert_eq!(v["history"].as_array().unwrap().len(), 50);
         assert_eq!(
-            v["history"][49]["text"],
+            v["history"][49]["text"]["text"],
             "Sentinel: watch-49 tripped, see the Alerts tab"
         );
         // A rule says how many alerts it has; a row draws what Firing and Watches draw.
@@ -829,13 +829,16 @@ mod tests {
         let key = |r: &Alert| RowQuery {
             source: r.source.clone(),
             what: r.what.full().to_string(),
-            place: r.place.clone(),
+            place: r.location.clone(),
         };
         let got = serde_json::to_value(row_of(&a, &key(&a.firing[0]))).unwrap();
         assert_eq!(got["row"]["pages"].as_array().unwrap().len(), 257);
-        assert_eq!(got["row"]["about"], a.firing[0].about);
+        assert_eq!(
+            got["row"]["about"],
+            serde_json::to_value(&a.firing[0].about).unwrap()
+        );
         let got = serde_json::to_value(row_of(&a, &key(&a.firing[2]))).unwrap();
-        assert_eq!(got["row"]["evidence"], a.firing[2].evidence);
+        assert_eq!(got["row"]["evidence"], a.firing[2].probe_output);
         // negative controls: a row that stopped firing is none, and a `|` moved between fields
         // names no row.
         let mut gone = key(&a.firing[2]);
@@ -843,7 +846,7 @@ mod tests {
         let got = serde_json::to_value(row_of(&a, &gone)).unwrap();
         assert_eq!(got["row"], serde_json::Value::Null);
         a.firing[0].what = Shown::note("a|b");
-        a.firing[0].place = "c".into();
+        a.firing[0].location = "c".into();
         let mut moved = key(&a.firing[0]);
         (moved.what, moved.place) = ("a".into(), "b|c".into());
         let got = serde_json::to_value(row_of(&a, &moved)).unwrap();

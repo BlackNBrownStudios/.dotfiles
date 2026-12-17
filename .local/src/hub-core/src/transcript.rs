@@ -12,6 +12,8 @@ use std::path::Path;
 
 use agent_core::transcript::{clip, str_of, tool_input};
 use serde::Serialize;
+
+use crate::display::Shown;
 use serde_json::Value;
 
 const CHUNK: u64 = 256 * 1024;
@@ -26,9 +28,12 @@ pub struct Event {
     pub role: &'static str,
     /// `text`, `tool_use` or `tool_result`.
     pub kind: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    pub text: String,
+    /// The tool a `tool_use` calls (`Bash`).
+    #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// The message, tool input or result as it was written, line breaks and all: `full` holds it,
+    /// `text` its first line cut to a note's caps.
+    pub text: Shown,
     /// The tool call a `tool_use` is, or the one a `tool_result` answers, so the page can pair them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -175,12 +180,12 @@ pub fn parse_line(line: &[u8]) -> Vec<Event> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let ev = |kind, name: Option<String>, text: String| Event {
+    let ev = |kind, tool: Option<String>, text: String| Event {
         ts: ts.clone(),
         role,
         kind,
-        name,
-        text: clip(&text),
+        tool,
+        text: Shown::note_lines(&clip(&text)),
         id: None,
         error: false,
     };
@@ -249,13 +254,13 @@ mod tests {
         let asst = br#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"x"},{"type":"text","text":"hi"},{"type":"tool_use","name":"Bash","input":{"command":"ls -la"}}]}}"#;
         let evs = parse_line(asst);
         assert_eq!(evs.len(), 2);
-        assert_eq!((evs[0].kind, evs[0].text.as_str()), ("text", "hi"));
-        assert_eq!(evs[1].name.as_deref(), Some("Bash"));
-        assert_eq!(evs[1].text, "ls -la");
+        assert_eq!((evs[0].kind, evs[0].text.full()), ("text", "hi"));
+        assert_eq!(evs[1].tool.as_deref(), Some("Bash"));
+        assert_eq!(evs[1].text.full(), "ls -la");
 
         let result = br#"{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"ok"}]}]}}"#;
         assert_eq!(parse_line(result)[0].kind, "tool_result");
-        assert_eq!(parse_line(result)[0].text, "ok");
+        assert_eq!(parse_line(result)[0].text.full(), "ok");
 
         assert!(
             parse_line(br#"{"type":"user","isMeta":true,"message":{"content":"x"}}"#).is_empty()
@@ -290,7 +295,11 @@ mod tests {
         let mut before = None;
         loop {
             let page = page_before(&p, before, 1000).unwrap();
-            let mut texts: Vec<String> = page.events.into_iter().map(|e| e.text).collect();
+            let mut texts: Vec<String> = page
+                .events
+                .into_iter()
+                .map(|e| e.text.full().to_string())
+                .collect();
             texts.append(&mut seen);
             seen = texts;
             if page.start == 0 {
@@ -318,7 +327,7 @@ mod tests {
         f.write_all(b"age\":{\"content\":\"msg 3\"}}\n").unwrap();
         let fwd = page_after(&p, page.end, 10).unwrap();
         assert_eq!(fwd.events.len(), 1);
-        assert_eq!(fwd.events[0].text, "msg 3");
+        assert_eq!(fwd.events[0].text.full(), "msg 3");
         assert_eq!(fwd.start, page.end);
         std::fs::remove_file(&p).ok();
     }

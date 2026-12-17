@@ -4,7 +4,7 @@
 # dispatch_conf_value; both see a live `dispatch.*` setting ahead of the conf line. The off list is the project
 # pages' #dispatch/off tags (dispatch_switches, dispatch_switches_off), which fleet-dispatch, agentctl-release-cut and fleet-bench read; dispatch_off_project is the one match on it.
 # The backfill list is the #dispatch/backfill tags (dispatch_switches_backfill): fleet-dispatch alone reads it, and takes those rows only when no other board has one that qualifies.
-# The core list is the #dispatch/core tags (dispatch_switches_core): fleet-dispatch alone reads it, and starts only the core rows of those projects (row_off_set). agentctl-release-cut and fleet-bench read the off list alone, so a core project counts as on for both.
+# The core list is the #dispatch/core tags (dispatch_switches_core): fleet-dispatch alone reads it, and starts only the core rows of those projects (row_off_set, and core_gate for an item already queued). agentctl-release-cut and fleet-bench read the off list alone, so a core project counts as on for both.
 
 # shellcheck source=settings.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings.sh"   # settings_overrides, settings_conf_name: the live dispatch.* layer
@@ -62,7 +62,7 @@ dispatch_switches_core() {
 
 # dispatch_off_list -> the DISPATCH_OFF_PROJECTS value: the environment's when it is set (a test, a hand override),
 # else the pages' #dispatch/off tags; rc 1 when dispatch_switches cannot read them. agentctl-release-cut and
-# fleet-bench's off watches (watch_off, the PR classes) read the list through this.
+# fleet-bench's off watches (reds.sh reds_watch, the PR classes) read the list through this.
 dispatch_off_list() {
   local sw
   [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || { printf '%s\n' "$DISPATCH_OFF_PROJECTS"; return 0; }

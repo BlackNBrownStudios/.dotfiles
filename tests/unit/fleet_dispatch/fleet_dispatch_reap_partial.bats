@@ -122,3 +122,45 @@ handed_off_partial() {
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.partial_parked // "")] | join("|")')" "queued|"
   assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
 }
+
+# open_pr_partial -- ar-8929: fix-crash merged o/game#12 and #13 as partials (pr:), and its last landing's PR
+# o/game#14 sits in open_pr: alone, as p27's unity-core-playground#3422 did. The gh stub answers each PR from
+# $NOTES_FIXTURE/pr.<number>. Its first run is requeued for the final landing; the requeued run ends too.
+set_pr() { printf '%s\n' "$2" > "$NOTES_FIXTURE/pr.$1"; }
+open_pr_partial() {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes 'pr=o/game#12 o/game#13' open_pr=o/game#14 >/dev/null
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.$3" ] || exit 1; cat "$NOTES_FIXTURE/pr.$3"'
+  set_pr 12 'MERGED 2026-01-02T00:00:00Z'
+  set_pr 13 'MERGED 2026-01-02T00:00:00Z'
+  set_pr 14 "OPEN - $H1 PENDING"
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash'
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+}
+
+@test "reap: a parked partial whose only open PR is in open_pr: gets own_parked_pr's owner, and unparks once it merges" {
+  # NEGATIVE CONTROL: reading only pr:, every ref was MERGED, so the open PR got no lander and the item parked for good.
+  open_pr_partial
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial_parked] | join("|")')" "review|o/game#12 o/game#13 o/game#14"
+  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+  set_pr 14 "OPEN - $H1 PASS"
+  run cmd_reap
+  assert_success
+  assert_output --partial "land queue item fix-crash (PR o/game#14 green at ${H1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner] | join("|")')" "queued|land"
+  # Its lander is briefed on the open PR, not on the merged refs in pr:.
+  run item_brief "$(agent-queue show fix-crash --json)"
+  assert_output --partial 'Its PR o/game#14 is open and green'
+  assert_output --partial 'gh pr checkout 14 -R o/game'
+  # Its lander ends with the PR merged after the item parked: the next pass goes back for the final landing, once.
+  agent-queue move fix-crash review >/dev/null
+  agent-queue set fix-crash review=2026-01-01T00:00:00Z >/dev/null
+  set_pr 14 'MERGED 2026-06-01T00:00:00Z'
+  run cmd_reap
+  assert_output --partial 'ended: its final landing, after o/game#12 o/game#13 merged as a partial, now that o/game#12 o/game#13 o/game#14 merged)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.partial_parked // ""), (.own_pr // "")] | join("|")')" "queued|||"
+}

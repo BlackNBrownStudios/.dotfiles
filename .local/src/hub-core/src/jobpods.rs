@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::infra::Infra;
 use crate::prom::Series;
 
@@ -136,7 +137,9 @@ pub fn node_state_query() -> String {
 /// One CI job pod.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct JobPod {
-    pub name: String,
+    /// The pod's name in the cluster.
+    #[serde(rename = "name")]
+    pub pod: String,
     /// Its scale set or ScaledJob (`kind_of`): `arc-org-light`, `forgejo-runner`; a reservation
     /// pod's DaemonSet: `ci-build-slot`.
     pub kind: String,
@@ -213,22 +216,6 @@ impl Booked {
         }
     }
 
-    /// What is left for the next pod, in the limit that binds: `10.8 cpu` while CPU is the
-    /// fuller share, `3.1G mem` once memory is. `-` with no allocatable read.
-    pub fn free_cell(&self) -> String {
-        if self.cpu_alloc <= 0.0 {
-            return "-".into();
-        }
-        let (c, m) = self.shares();
-        match m > c {
-            true => format!(
-                "{} mem",
-                crate::host_now::bytes((self.mem_alloc - self.mem).max(0.0))
-            ),
-            false => format!("{} cpu", cores((self.cpu_alloc - self.cpu).max(0.0))),
-        }
-    }
-
     /// `28G/70G`: memory taken of allocatable; bare with none read.
     pub fn mem_cell(&self) -> String {
         let b = crate::host_now::bytes;
@@ -274,12 +261,12 @@ pub struct Units {
     pub real: Option<f64>,
     /// The most units first, `other` last.
     pub by: Vec<Taken>,
-    /// `CI POOL  108 units (1 unit = 1 CI core)`.
-    pub head: String,
+    /// `CI POOL 108 units (1 unit = 1 CI core)`.
+    pub head: Shown,
     /// `taken 72.4/108 units (67%)`: the clause the CI head lines print.
-    pub brief: String,
+    pub brief: Shown,
     /// `taken 72.4 of 108 (67%), free 35.6, real use 25.1 (23%)`.
-    pub line: String,
+    pub line: Shown,
     /// The TAKEN BY header (`TAKEN_BY`) and its rows as cells, a `free` row last.
     pub columns: Vec<&'static str>,
     pub rows: Vec<Vec<String>>,
@@ -302,25 +289,28 @@ impl Units {
             true => percent(u / self.total),
             false => "-".into(),
         };
-        self.head = format!("CI POOL  {:.0} units (1 unit = 1 CI core)", self.total);
-        self.brief = format!(
+        self.head = Shown::sub(&format!(
+            "CI POOL {:.0} units (1 unit = 1 CI core)",
+            self.total
+        ));
+        self.brief = Shown::note(&format!(
             "taken {}/{:.0} units ({})",
             cores(self.taken),
             self.total,
             share(self.taken)
-        );
+        ));
         let real = self
             .real
             .map_or(format!("real use {}", crate::reading::NO_DATA), |r| {
                 format!("real use {} ({})", cores(r), share(r))
             });
-        self.line = format!(
+        self.line = Shown::note(&format!(
             "taken {} of {:.0} ({}), free {}, {real}",
             cores(self.taken),
             self.total,
             share(self.taken),
             cores(self.free)
-        );
+        ));
         self.columns = TAKEN_BY.to_vec();
         self.rows = self
             .by
@@ -425,7 +415,7 @@ pub struct Pending {
     /// `10/10 trees taken` (or `no trees offered`) while no tree of the resource its pods
     /// request is free: they wait for a tree, not for room. None for a pod that requests no tree, while a tree is free, or
     /// while the trees are unread.
-    pub trees: Option<String>,
+    pub trees: Option<Shown>,
 }
 
 impl Pending {
@@ -438,7 +428,7 @@ impl Pending {
             String::new()
         };
         if let Some(t) = &self.trees {
-            return format!("{}{n} ({t})", self.kind);
+            return format!("{}{n} ({})", self.kind, t.full());
         }
         let each = if self.n > 1 { " each" } else { "" };
         format!(
@@ -504,7 +494,7 @@ pub fn read(infra: &Infra) -> Vec<JobPod> {
         by.insert(
             name,
             JobPod {
-                name: name.into(),
+                pod: name.into(),
                 kind: kind_of(s.label("created_by_kind"), s.label("created_by_name"), name),
                 node: if node.is_empty() {
                     String::new()
@@ -670,7 +660,7 @@ pub fn pending(pods: &[JobPod], taken: impl Fn(&'static str) -> Option<String>) 
             n,
             cpu: cpu as f64 / 1000.0,
             mem: mem as f64,
-            trees: tree.and_then(&taken),
+            trees: tree.and_then(&taken).map(|t| Shown::note(&t)),
         })
         .collect();
     out.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.kind.cmp(&b.kind)));
@@ -693,7 +683,7 @@ pub fn running_by_node(
             .or_default()
             .entry(format!(
                 "[{}]",
-                kinds.get(p.name.as_str()).copied().unwrap_or("starting")
+                kinds.get(p.pod.as_str()).copied().unwrap_or("starting")
             ))
             .or_default() += 1;
     }
@@ -908,7 +898,7 @@ pub(crate) mod tests {
         let name = pods
             .iter()
             .find(|p| p.running && p.kind == "arc-org-light")
-            .map(|p| p.name.clone())
+            .map(|p| p.pod.clone())
             .unwrap();
         let kinds = [(name.as_str(), "light")].into();
         let by_kind = running_by_node(&pods, &kinds);
@@ -984,17 +974,17 @@ pub(crate) mod tests {
             .unwrap()
             .extend([r1, r2, r3].concat());
         let pods = read(&i);
-        let r = pods.iter().find(|p| p.name == runner).unwrap();
+        let r = pods.iter().find(|p| p.pod == runner).unwrap();
         assert_eq!(
             (r.kind.as_str(), r.cpu, r.mem),
             ("arc-repo-dotfiles-pods", 0.51, 1064000000.0)
         );
         assert!(
-            !pods.iter().any(|p| p.name == format!("{runner}-workflow")),
+            !pods.iter().any(|p| p.pod == format!("{runner}-workflow")),
             "folded into its runner"
         );
         assert!(
-            pods.iter().any(|p| p.name == "lone-workflow"),
+            pods.iter().any(|p| p.pod == "lone-workflow"),
             "no runner pod to fold into: kept"
         );
     }
@@ -1066,11 +1056,10 @@ pub(crate) mod tests {
         assert_eq!(b["ms-a2"].cell(), "14.7/32 27G/92G");
         assert_eq!(b["ms-a2"].other, 3.0);
         assert_eq!(b["ms-a2"].taken_cell(), "14.7 46%");
-        assert_eq!(b["ms-a2"].free_cell(), "17.3 cpu");
         assert_eq!(b["tuf-b550"].mem_cell(), "22G/63G");
         let u = units(&b, &pods, Some(16.0)).unwrap();
         assert_eq!((u.total, format!("{:.2}", u.taken)), (64.0, "23.10".into()));
-        assert_eq!(u.head, "CI POOL  64 units (1 unit = 1 CI core)");
+        assert_eq!(u.head, "CI POOL 64 units (1 unit = 1 CI core)");
         assert_eq!(u.brief, "taken 23.1/64 units (36%)");
         assert_eq!(
             u.line,
@@ -1097,7 +1086,8 @@ pub(crate) mod tests {
         assert!((sum - u.total).abs() < 0.05, "{sum}");
         // No real reading on every node is no data, never 0.
         let blind = units(&b, &pods, None).unwrap();
-        assert!(blind.line.ends_with("real use no data"), "{}", blind.line);
+        let line = blind.line.full();
+        assert!(line.ends_with("real use no data"), "{line}");
         // No CI node read is no pool.
         assert!(units(&BTreeMap::new(), &pods, None).is_none());
     }
@@ -1115,24 +1105,13 @@ pub(crate) mod tests {
         )]);
         let u = units(&b, &[], None).unwrap();
         assert!(
-            u.line.starts_with("taken 46.1 of 108 (43%), free 61.9,"),
+            u.line
+                .full()
+                .starts_with("taken 46.1 of 108 (43%), free 61.9,"),
             "{}",
             u.line
         );
         assert_eq!(u.rows.last().unwrap()[3], "61.9");
-    }
-
-    #[test]
-    fn free_names_memory_once_memory_is_the_fuller_share() {
-        let b = Booked {
-            cpu: 4.0,
-            cpu_alloc: 20.0,
-            mem: 45e9,
-            mem_alloc: 50e9,
-            ..Default::default()
-        };
-        assert_eq!(b.free_cell(), "4.7G mem");
-        assert_eq!(Booked::default().free_cell(), "-");
     }
 
     #[test]

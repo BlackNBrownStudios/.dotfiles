@@ -10,24 +10,41 @@
 //! `#why/requested`), `why/<reason>` (the last `#why/` the row carried), else the ask behind the item
 //! (`Asks`: its plan's other phases' rows, then what filed it: the human is requested, a board row or
 //! an item is that one's target, a session is session), none. The row's tags are folded from its
-//! ingest events in order: the text an add or file wrote, then each tagged event's `+#` and `-#`.
+//! ingest events in order: the text an add or file wrote, then each tagged event's `+#` and `-#`,
+//! and the board line a start, run, done, edit, unstart or reopen wrote (a row inbox-triage filed
+//! carries its `#why/` and priority only there: its filed event holds the line as the outbox wrote
+//! it, ar-8777). Tags only ever add from such a line.
 
-use super::items::{self, set, Outcomes};
+use super::churn::set;
+use super::events::{id_num, row_source};
+use super::items::{self, Outcomes};
 use super::kpi::{ratio, round_to};
 use crate::json::{self, Value};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-/// The chain event log's events that say where a row came from or what it is for (added, filed,
-/// tagged): those with an id and a from, one a line.
+/// The actions of the events that say where a row came from or what it is for: added, filed,
+/// tagged, and those whose board line a row's tags are also read from.
+const ACTIONS: [&str; 9] = [
+    "added",
+    "filed",
+    "tagged",
+    "started",
+    "running",
+    "done",
+    "edited",
+    "unstarted",
+    "reopened",
+];
+
+/// The chain event log's events of `ACTIONS` with an id and a from, one a line.
 pub fn events(log: &str) -> Vec<Value> {
-    const NEEDLES: [&str; 3] = [
-        r#""action":"added""#,
-        r#""action":"filed""#,
-        r#""action":"tagged""#,
-    ];
+    let needles: Vec<String> = ACTIONS
+        .iter()
+        .map(|a| format!("\"action\":\"{a}\""))
+        .collect();
     log.split('\n')
-        .filter(|l| NEEDLES.iter().any(|n| l.contains(n)))
+        .filter(|l| needles.iter().any(|n| l.contains(n.as_str())))
         .filter_map(json::parse)
         .filter(|e| matches!(e, Value::Obj(_)) && set(e.at("id")) && set(e.at("from")))
         .collect()
@@ -125,68 +142,12 @@ fn fold(evs: &[&Value]) -> Vec<String> {
     have
 }
 
-/// The number at the end of a row id (`ar-12` is 12), none when it has none.
-fn id_num(id: &str) -> Option<f64> {
-    let (_, n) = id.rsplit_once('-')?;
-    (!n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())).then(|| n.parse().ok())?
-}
-
 /// `.id | sub("-[0-9]+$"; "")`.
 fn series_id(id: &str) -> &str {
     match (id.rsplit_once('-'), id_num(id)) {
         (Some((head, _)), Some(_)) => head,
         _ => id,
     }
-}
-
-/// `(.by // "") | IN("", "human")`.
-fn human_writer(e: &Value) -> bool {
-    match e.or("by", &Value::Null) {
-        v if !v.truthy() => true,
-        v => matches!(v.as_str(), Some("" | "human")),
-    }
-}
-
-/// `#from/<f>` in a row's text: `f` classed as triage does, none when the text carries no `#from/`.
-fn from_class(text: &str) -> Option<String> {
-    let rest = &text[text.find("#from/")? + "#from/".len()..];
-    let f = &rest[..rest.find(' ').unwrap_or(rest.len())];
-    Some(match f {
-        "" => "triage: no #from".to_string(),
-        "dream" | "ladder-scout" => format!("from: {f}"),
-        _ => "from: item or session".to_string(),
-    })
-}
-
-/// The source of a board row, the one rule inflow, landed and prio-defaults count by: given its
-/// first added or filed ingest event, the ingest origin; else the `#from/` its triage carried in;
-/// else self-check, the human, a session (an 8-hex session id) or the writer. A row the record
-/// never saw is `pre-log` when its id is below `logged`, the first id the record minted for its
-/// project, else `unrecorded`.
-fn row_source(first: Option<&Value>, logged: f64, id: &str) -> Value {
-    let Some(first) = first else {
-        let pre = id_num(id).is_some_and(|n| n < logged);
-        return Value::Str(if pre { "pre-log" } else { "unrecorded" }.into());
-    };
-    if set(first.at("origin")) {
-        return first.at("origin").clone();
-    }
-    if let Some(from) = from_class(first.or("text", &Value::Null).as_str().unwrap_or("")) {
-        return Value::Str(from);
-    }
-    let by = first.at("by");
-    Value::Str(if first.at("why").as_str() == Some("self-check") {
-        "self-check".into()
-    } else if human_writer(first) {
-        "human".into()
-    } else if by
-        .as_str()
-        .is_some_and(|b| b.len() == 8 && b.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
-    {
-        "session".into()
-    } else {
-        return by.clone();
-    })
 }
 
 /// `tonumber?` of a queue value: a number as it is, a string that is one, nothing else.
@@ -331,12 +292,15 @@ fn score(i: &Inputs, rows: &[Row], field: &str, key: impl Fn(&Row) -> Value, tot
     )
 }
 
-/// `$p`'s earliest event day (`[$ev[] | .ts[0:10]] | min`): null when an event has no ts, and an
-/// error for one whose ts is not a string.
+/// `$p`'s earliest added, filed or tagged event day (`.ts[0:10] | min` over them): null when one
+/// has no ts, and an error for one whose ts is not a string.
 fn began(ev: &[Value]) -> Result<Value, String> {
     let mut days = Vec::new();
     let mut missing = false;
-    for e in ev {
+    let dated = ev
+        .iter()
+        .filter(|e| matches!(e.at("action").as_str(), Some("added" | "filed" | "tagged")));
+    for e in dated {
         match e.at("ts") {
             Value::Null => missing = true,
             Value::Str(s) => days.push(s.chars().take(10).collect::<String>()),
@@ -612,7 +576,12 @@ impl<'a> Ctx<'a> {
         let rid = rid.ok_or("a queue item's row has no id")?;
         let key = format!("{}:{}", rp, series_id(rid));
         let low = self.logged.get(&key).copied().flatten().unwrap_or(0.0);
-        Ok(row_source(first, low, rid))
+        Ok(row_source(
+            first,
+            &Value::Null,
+            low,
+            &Value::Str(rid.into()),
+        ))
     }
 
     /// The item as the report scores it.
@@ -837,7 +806,9 @@ mod tests {
     #[test]
     fn a_row_is_sourced_by_its_first_event_else_by_where_its_id_falls() {
         let ev = |s: &str| json::parse(s).unwrap();
-        let src = |f: Option<&Value>, l: f64, id: &str| row_source(f, l, id).to_json();
+        let src = |f: Option<&Value>, l: f64, id: &str| {
+            row_source(f, &Value::Null, l, &Value::Str(id.into())).to_json()
+        };
         assert_eq!(src(None, 5.0, "ar-2"), r#""pre-log""#);
         assert_eq!(src(None, 5.0, "ar-7"), r#""unrecorded""#);
         assert_eq!(src(None, 5.0, "hc-x"), r#""unrecorded""#);
@@ -890,10 +861,27 @@ mod tests {
             r#"{"action":"filed","from":"","id":"p-2"}"#,
             r#"{"action":"tagged","from":"p","id":"p-1"#,
             r#"{"action":"tagged","from":"p","id":"p-3","why":"+#high"}"#,
+            r#"{"action":"started","from":"p","id":"p-4","ts":"2026-11-19"}"#,
+            r#"{"action":"moved","from":"p","id":"p-5"}"#,
         ]
         .join("\n");
         let ids: Vec<String> = events(&log).iter().map(|e| e.at("id").text()).collect();
-        assert_eq!(ids, ["p-1", "p-3"]);
+        assert_eq!(ids, ["p-1", "p-3", "p-4"]);
+    }
+
+    #[test]
+    fn a_triage_filed_row_takes_its_why_from_the_board_line_a_later_event_wrote() {
+        let ev = vals(&[
+            r#"{"action":"filed","from":"p","id":"p-1","ts":"2026-11-20T10:01:00","text":"fix(x): a line"}"#,
+            r##"{"action":"started","from":"p","id":"p-1","ts":"2026-11-19T10:02:00","text":"fix(x): a line #why/fault"}"##,
+        ]);
+        let evs: Vec<&Value> = ev.iter().collect();
+        assert_eq!(fold(&evs), ["why/fault"]);
+        assert_eq!(
+            began(&ev).unwrap().to_json(),
+            r#""2026-11-20""#,
+            "the record begins at its first added, filed or tagged event, never a start"
+        );
     }
 
     #[test]

@@ -306,6 +306,60 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   assert_output --regexp '^\[[0-9T:+-]+\] outcome=STALLED why: exited without reporting an outcome \(result=exit-code exit=1\)$'
 }
 
+# ar-9313: systemd-oomd kills the unit's whole cgroup, ExecStopPost with it, so the stop report never
+# runs. The OnFailure= handler (agentctl-missed@.service) runs `report --lifecycle missed` outside that
+# cgroup with systemd's MONITOR_* variables; this is the 06:49 briefing on razer on 2026-12-12.
+@test "an oomd-killed briefing whose stop hook died is recorded FAILED by the OnFailure handler (ar-9313)" {
+  local d="$AGENTCTL_STATE_DIR/briefing"
+  INVOCATION_ID=inv1 "$AGENTCTL_BIN" report --name briefing --lifecycle start
+  assert_equal "$(cat "$d/last-outcome")" PENDING
+  # No stop report: oomd killed it with the runner.
+  MONITOR_SERVICE_RESULT=oom-kill MONITOR_EXIT_CODE=killed MONITOR_EXIT_STATUS=KILL MONITOR_INVOCATION_ID=inv1 \
+    run "$AGENTCTL_BIN" report --name briefing --lifecycle missed
+  assert_success
+  assert_equal "$(cat "$d/last-outcome")" FAILED
+  # One bad pass: liveness pages only on the second in a row (agentctl_liveness.bats "one bad pass is no fault").
+  assert_equal "$(cat "$d/bad_streak")" 1
+  run tail -1 "$d/activity.log"
+  assert_output --regexp 'outcome=FAILED why: killed by the OOM killer \(result=oom-kill exit=KILL\)$'
+  run jq -c '[.name, .invocation, .result, .exit, .outcome]' "$AGENTCTL_STATE_DIR/runs.jsonl"
+  assert_output '["briefing","inv1","oom-kill","KILL","FAILED"]'
+  assert [ ! -e "$d/run" ]
+  assert_equal "$(awk -F= '$1 == "state" { print $2 }' "$d/status")" error
+}
+
+@test "a stop hook that did run records an OOM kill as FAILED, not STALLED (ar-9313)" {
+  "$AGENTCTL_BIN" report --name probe --lifecycle start
+  SERVICE_RESULT=oom-kill EXIT_STATUS=9 run "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  assert_success
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/probe/last-outcome")" FAILED
+}
+
+@test "the OnFailure handler does nothing after a stop hook that ran: one ledger line (ar-9313)" {
+  INVOCATION_ID=inv1 "$AGENTCTL_BIN" report --name probe --lifecycle start
+  INVOCATION_ID=inv1 SERVICE_RESULT=exit-code EXIT_STATUS=1 "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  MONITOR_SERVICE_RESULT=exit-code MONITOR_EXIT_STATUS=1 MONITOR_INVOCATION_ID=inv1 \
+    run "$AGENTCTL_BIN" report --name probe --lifecycle missed
+  assert_success
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/probe/last-outcome")" STALLED
+  assert_equal "$(wc -l < "$AGENTCTL_STATE_DIR/runs.jsonl")" 1
+}
+
+@test "the OnFailure handler leaves a run it does not name alone: a restart's next run stays PENDING (ar-9313)" {
+  local d="$AGENTCTL_STATE_DIR/probe"
+  INVOCATION_ID=inv2 "$AGENTCTL_BIN" report --name probe --lifecycle start
+  MONITOR_SERVICE_RESULT=oom-kill MONITOR_EXIT_STATUS=KILL MONITOR_INVOCATION_ID=inv1 \
+    run "$AGENTCTL_BIN" report --name probe --lifecycle missed
+  assert_success
+  assert_equal "$(cat "$d/last-outcome")" PENDING
+  assert [ -e "$d/run" ]
+  assert [ ! -e "$AGENTCTL_STATE_DIR/runs.jsonl" ]
+  # Negative control: no MONITOR_INVOCATION_ID (run by hand, or a systemd too old to set it) does nothing either.
+  MONITOR_SERVICE_RESULT=oom-kill run "$AGENTCTL_BIN" report --name probe --lifecycle missed
+  assert_success
+  assert_equal "$(cat "$d/last-outcome")" PENDING
+}
+
 @test "a STALLED promotion counts toward the bad streak, and a reported pass clears it (ar-7123)" {
   local d="$AGENTCTL_STATE_DIR/probe"
   "$AGENTCTL_BIN" report --name probe --lifecycle start
@@ -437,9 +491,9 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   assert_equal "$(field state)" 'idle'
 }
 
-# A skipped start mirrors only its own runner: the whole snapshot cost about 9s of CPU on every
-# lease-skipped tick of every singleton (ar-7541). A run's stop still publishes the whole diff.
-@test "a skipped start publishes only that runner's entity; a run's stop publishes the whole diff (ar-7541)" {
+# A status write mirrors only its own runner: the whole snapshot cost about 9s of CPU on every
+# lease-skipped tick of every singleton (ar-7541), and 5s and up to 1G inside every runner unit (ar-8477).
+@test "every status write publishes only that runner's entity (ar-7541, ar-8477)" {
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/publish.args"\n' "$SANDBOX" \
     > "$SANDBOX/bin/agent-mqtt-publish"
   chmod +x "$SANDBOX/bin/agent-mqtt-publish"
@@ -450,7 +504,9 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   # Another machine's lease skip changes no status, so it publishes nothing (ar-7982).
   FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_success
-  assert_equal "$(cat "$SANDBOX/publish.args")" $'--quiet --runner alpha\n--quiet'
+  run "$AGENTCTL_BIN" report --name beta state=working
+  assert_success
+  assert_equal "$(cat "$SANDBOX/publish.args")" $'--quiet --runner alpha\n--quiet --runner alpha\n--quiet --runner beta'
 }
 
 # The start report publishes in the background: ExecStartPost's 15s timeout is shared with the
@@ -462,7 +518,7 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
 @test "a start report does not wait for the publisher" {
   mkfifo "$SANDBOX/ran"
   exec 7<>"$SANDBOX/ran"
-  printf '#!/usr/bin/env bash\necho up > "%s/ran"\nsleep 30\n' "$SANDBOX" \
+  printf '#!/usr/bin/env bash\necho "$*" > "%s/ran"\nsleep 30\n' "$SANDBOX" \
     > "$SANDBOX/bin/agent-mqtt-publish"
   chmod +x "$SANDBOX/bin/agent-mqtt-publish"
   local t0=$SECONDS
@@ -472,5 +528,6 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   assert_equal "$(field state)" 'working'
   read -r -t 10 -u 7 line
   exec 7>&-
-  assert_equal "$line" up
+  # It publishes this runner alone, as every status write does (ar-8477).
+  assert_equal "$line" '--quiet --runner alpha'
 }

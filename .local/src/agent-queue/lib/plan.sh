@@ -320,7 +320,7 @@ plan_claimless_holder() {
   [[ "$2" != *" "* ]] || return 1
   f="$(find_item "$1")" && [ -n "$f" ] && [ -z "$(fm_get "$f" phases)" ] || return 1
   b="$(basename "$planf" | sed 's/[][\\.*^$/]/\\&/g')"
-  body="$(sed '1,/^---$/d' "$f")"
+  body="$(fm_body "$f")"
   # each phase number the task names of this plan: "Phase 4 of the plan <file>", "P4 of <file>", "<file> phase p4"
   [ -z "$({ grep -oiE "(phases? [0-9]+( and [0-9]+)*|(^|[^[:alnum:]])p[0-9]+) of (the plan )?[^:]*$b" <<<"$body" | sed -E 's/ of .*//'
     grep -oiE "[^[:space:]]*$b phase p?[0-9]+" <<<"$body" | sed -E 's/.*phase //I'; } | grep -oE '[0-9]+' | grep -vxFm1 "$2")" ]
@@ -427,8 +427,9 @@ add_plan_queue() {
     else
       rc=0
       ttl="$(plan_phase_title "$planf" "$ph" "$ttl")"
+      pwhy="$(phase_why "$pprio" "$priority" "$story_why")"
       out="$(AQ_ITEM_PLAN="$planf" AQ_ITEM_PHASES="$ph" AQ_ITEM_PHASE_KEYS="$(phase_keys_of "$planf" "$ph")" AQ_ROWS_FILED="${key[*]}" AQ_ITEM_TAKES="$(takes_field "$ranked" "$s" 2)" \
-        cmd_add_one ${project:+--project "$project"} ${keep:+$([[ " $ph " == *" $keep "* ]] && echo --running)} --priority "$pprio" ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
+        cmd_add_one ${project:+--project "$project"} ${keep:+$([[ " $ph " == *" $keep "* ]] && echo --running)} --priority "$pprio" ${pwhy:+--why "$pwhy"} ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
           --from "$from" --agent "$agent" --slug "$s" --title "$ttl" ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
       [ -z "$out" ] || printf '%s\n' "$out"
       if [ "$rc" = 0 ]; then [[ " $ph " == *" ${keep:-x} "* ]] || added+=("$s"); pend+=("$s")   # the kept phase runs already: start_at_add never starts it
@@ -459,8 +460,9 @@ add_plan_start() {
 # add_plan: cmd_add --plan, reading its locals (the markers: plan_groups, above).
 add_plan() {
   local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait fresh ln lsl s0 ph0 open
-  local n total why by skipped added out rc held pend at ptags pprio f
-  local -A rowof rowph landed key landed_as holder unpicked
+  local n total why by skipped added out rc held pend at ptags pprio pwhy f
+  # each starts empty, not unset: `local -A x` leaves x unset, and bash 5.3 under set -u calls ${#x[@]} of it unbound (add_plan_scan's refusal reads ${#holder[@]})
+  local -A rowof=() rowph=() landed=() key=() landed_as=() holder=() unpicked=()
   local kph kat
   add_plan_load
   add_plan_scan
@@ -637,9 +639,21 @@ plan_item_rows() {
         + "Read the plan whole, then do ONLY \(if $many then "these phases, on one branch" else "this phase" end), to merged. "
         + "When it lands, tick its box\(if $many then "es" else "" end) in the plan'"'"'s Phases checklist with the PR number and add a Results line. "
         + "If other work already landed the phase, tick its box with the PR that landed it, ending the line `(<owner>/<repo>#N)`, and stop: the queue closes the item. "
+        + "A phase that by its design opens no PR (board rows, a data pass, a decision) ticks its box ending `(no PR: <what it did>)` before its item closes, so the close reads as a check and not a missed PR. "
         + "If something it waits on (a named PR, an earlier phase, a deploy) is not in place, stop and say what is missing instead of working around it."),
        .full, (.names | join(" | ")), .at]
     | @tsv'
+}
+
+# phase_why <phase priority> <plan priority> <plan --why> -> the #why/ reason a phase's row is filed with, so rank
+# can place it (ar-9450): the plan add's own --why while the phase keeps the plan's priority, else epic-turn (work
+# in its turn) for a phase at normal, else none: a high reason names evidence a plan does not carry, and no low one
+# fits every phase. Each reason belongs to one priority (priority-reasons.tsv), so a phase a taken row or an at:
+# hold moved to another priority never carries the plan's reason, which notes would refuse.
+phase_why() {
+  if [ -n "$3" ] && [ "$1" = "$2" ]; then echo "$3"
+  elif [ "$1" = normal ]; then echo epic-turn
+  fi
 }
 
 # phase_hold <priority> <tags> <at-tag> -> "<priority>\t<tags>" for one plan phase. A phase marked
@@ -666,10 +680,11 @@ plan_lock_short() {
 # plan_add_short <rc> <n> <total> <plan> <slug> <held>: a phase add failed for any other reason; the chain stops
 # there, with what to do next. A rerun keeps a phase held on a gated row but files one on an ungated row again, so
 # that case names the plain adds; a phase whose story row is an open twin another live item works (story_owner,
-# exit AQ_EX_OWNED) meets the same row on a rerun, so that case names the row's owner instead.
+# exit AQ_EX_OWNED) or a started row it would be held on (`taken`, ar-9798) meets the same row on a rerun, so that
+# case names the row instead.
 plan_add_short() {
   local head="queued $2 of $3 items from $4"
-  [ "$1" != "$AQ_EX_OWNED" ] || die "$head; $5 and the rest are not queued: its story row is another live item's (above); reword the phase line or finish that item first"
+  [ "$1" != "$AQ_EX_OWNED" ] || die "$head; $5 and the rest are not queued: its story row is one already started (above); reword the phase line or finish that work first"
   [ "$6" = 0 ] || die "$head ($6 of them wait on their board rows); $5 and the rest are not queued: add each with a plain add --after the phase before it (its slug or row id)"
   die "$head; $5 and the rest are not queued: run the same add again to queue them"
 }

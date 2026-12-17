@@ -9,6 +9,7 @@
 
 use super::{asks, store};
 use crate::clock;
+use project_map::Registry;
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
@@ -37,8 +38,10 @@ pub struct World {
     pub add_stacks: bool,
     /// The add under way's project.
     pub add_project: String,
-    /// The bash entry, whose `glue` verb reads a PR's state, the checkout a PR's repo maps to, and rbw.
+    /// The bash entry, whose `glue` verb reads a PR's state and rbw.
     pub glue: String,
+    /// The project map (AQ_MAP): which checkout a PR's repo and an item's project map to.
+    pub map: PathBuf,
 }
 
 /// hold_for's answer: why the item waits (empty: it may start), whether that wait can never
@@ -57,6 +60,10 @@ pub struct Eval<'a> {
     active: Option<Vec<PathBuf>>,
     done: Option<Vec<PathBuf>>,
     now: i64,
+    /// Read the rbw listing through the pr_cache dir's TTL file (cache_rbw).
+    rbw_cached: bool,
+    /// The project map at `w.map`, read on the first same_checkout; None inside when it is unreadable.
+    reg: std::cell::OnceCell<Option<Registry>>,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -92,18 +99,52 @@ pub(crate) fn head(f: &str, key: &str) -> String {
     store::header(Path::new(f), key).unwrap_or_default()
 }
 
-/// fm_body: the lines after the header's `---`, trailing newlines cut.
+/// fm_body: the lines after the header's `---`, trailing newlines cut, its comment block too (task_body).
 pub fn body(f: &Path) -> String {
     let text = fs::read_to_string(f).unwrap_or_default();
     let mut lines = text.split('\n');
     if !lines.by_ref().any(|l| l == "---") {
         return String::new();
     }
-    lines
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim_end_matches('\n')
-        .to_string()
+    let all = lines.collect::<Vec<_>>().join("\n");
+    task_body(all.trim_end_matches('\n')).to_string()
+}
+
+/// task_body: an item body without its `## Comments` block (`agent-queue comment`), as agent-queue's
+/// COMMENTS_AWK cm_split reads it: the last `## Comments` line followed to the end only by comment lines
+/// (comment_line) and blank ones, one comment line at least; the lines before it, trailing newlines cut.
+/// A body with no block is itself.
+pub fn task_body(b: &str) -> &str {
+    if !b.contains("## Comments") {
+        return b;
+    }
+    let lines: Vec<&str> = b.split('\n').collect();
+    let mut i = lines.len();
+    while i > 0 && (lines[i - 1].is_empty() || comment_line(lines[i - 1])) {
+        i -= 1;
+    }
+    if i == 0 || lines[i - 1] != "## Comments" || lines[i..].iter().all(|l| l.is_empty()) {
+        return b;
+    }
+    let off: usize = lines[..i - 1].iter().map(|l| l.len() + 1).sum();
+    b[..off].trim_end_matches('\n')
+}
+
+/// comment_line: `<YYYY-MM-DDTHH:MM:SSZ> <author>: <text>`, the author one or more characters, none a space.
+fn comment_line(l: &str) -> bool {
+    const SHAPE: &[u8; 21] = b"0000-00-00T00:00:00Z ";
+    let b = l.as_bytes();
+    b.len() > SHAPE.len()
+        && b.iter().zip(SHAPE).all(|(c, s)| {
+            if *s == b'0' {
+                c.is_ascii_digit()
+            } else {
+                c == s
+            }
+        })
+        && l[SHAPE.len()..]
+            .find(": ")
+            .is_some_and(|k| k > 0 && !l[SHAPE.len()..SHAPE.len() + k].contains(' '))
 }
 
 /// `^|[[:space:]]` before byte `i` of `s`.
@@ -331,7 +372,54 @@ impl<'a> Eval<'a> {
             active: None,
             done: None,
             now: clock::now(),
+            rbw_cached: false,
+            reg: std::cell::OnceCell::new(),
         }
+    }
+
+    /// The rbw listing is read once per pr_ttl seconds a host, not once per evaluation: a listing
+    /// or a dispatch pass answers from the last read (as pr_state does), so a queued item with an
+    /// `rbw:` tag no longer costs an ssh hop to the tools lease holder on every `list` (0.73 s on
+    /// hp-victus, ar-9143). Only the listing's hold-for asks for it: a hand start and the gate verb
+    /// read rbw live, so a key a session just added shows at once.
+    pub fn cache_rbw(mut self) -> Self {
+        self.rbw_cached = true;
+        self
+    }
+
+    /// The glue's rbw listing, from the TTL file `<pr_cache>/_rbw_listing` while it is younger than
+    /// pr_ttl. A non-empty answer is cached, a failure message too (it holds the same items until the
+    /// TTL passes); an empty one (the glue died or printed nothing) is not, as it would read as clear.
+    fn rbw_listing(&self) -> String {
+        let read = || run(&self.w.glue, &["glue", "rbw-listing"], &[]).1;
+        if !self.rbw_cached {
+            return read();
+        }
+        let f = self.w.pr_cache.join("_rbw_listing");
+        if let Ok(s) = fs::read_to_string(&f) {
+            let age = fs::metadata(&f)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(i64::MAX, |d| self.now - d.as_secs() as i64);
+            // A file dated in the future (a clock step) is expired, not fresh.
+            if (0..self.w.pr_ttl).contains(&age) {
+                return s;
+            }
+        }
+        let out = read();
+        if out.is_empty() {
+            return out;
+        }
+        // Written whole, then renamed in: a concurrent listing never reads half a file. Mode 0600: it
+        // names every vault entry.
+        let _ = fs::create_dir_all(&self.w.pr_cache);
+        let tmp = self
+            .w
+            .pr_cache
+            .join(format!("_rbw_listing.{}", std::process::id()));
+        let _ = agent_core::files::replace_private(&tmp, &f, out.as_bytes());
+        out
     }
 
     fn memo(&mut self, key: &str, f: impl FnOnce(&mut Self) -> String) -> String {
@@ -477,20 +565,24 @@ impl<'a> Eval<'a> {
         head(dep, "type") != "check" && plan_phase_item(Path::new(dep))
     }
 
-    /// stack_same_checkout: false when the PR lives in a repo whose checkout is not the project's
-    /// own, so the dependent's worktree holds no commit of it (ar-5124). Unresolved reads as the same.
-    /// The answer is the repo's and the project's alone, so it is asked once a repo, not once a PR:
-    /// each ask loads the bash entry, and 13 PRs of one repo cost a listing 3.7 s (ar-8371).
+    /// same_checkout: false when the PR lives in a repo whose checkout is not the project's own,
+    /// so the dependent's worktree holds no commit of it (ar-5124: hc-956 after hc-955's PR in
+    /// .dotfiles). The PR's repo is the project its name spells, and each side's checkout is the
+    /// path the project map gives its repo; unresolved on either side reads as the same. Read from
+    /// the map here, never a bash fork: one cost a queued listing 137 ms (ar-9524).
     fn same_checkout(&mut self, r: &str, project: &str) -> bool {
         if !whole_ref(r) || project.is_empty() {
             return true;
         }
+        let Some(reg) = self.reg.get_or_init(|| Registry::from_path(&self.w.map)) else {
+            return true;
+        };
         let repo = r.split_once('#').map_or(r, |(repo, _)| repo);
-        let key = format!("same:{repo}@{project}");
-        self.memo(&key, |e| {
-            let (rc, _) = run(&e.w.glue, &["glue", "same-checkout", r, project], &[]);
-            if rc == 0 { "1" } else { "" }.to_string()
-        }) == "1"
+        let own = reg.canonical(repo.rsplit('/').next().unwrap_or(repo));
+        match (reg.repo_path(&own), reg.repo_path(project)) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
     }
 
     /// review_stack: `<author>=<PR>` when a validate item's review_pr: is open and its one after:
@@ -585,9 +677,9 @@ impl<'a> Eval<'a> {
     /// desk_head: `<file>\t<slug>\t<class>` of the queued item that takes the resource next: the
     /// best class (agent-hold classes), then priority, then the oldest. Only an item that could
     /// start counts, and a desk:auth item only while the human is here.
+    /// Presence is read only for a desk:auth waiter and the class ranks only when the waiters
+    /// differ in class: each is a bash fork, and the two cost a queued listing 180 ms (ar-9524).
     fn desk_head(&mut self, res: &str) -> String {
-        let ranks = self.memo("classes", |e| run(&e.w.hold_bin, &["classes"], &[]).1);
-        let away = self.human_away();
         let want = format!("hold:{res}");
         let mut best: Vec<(i64, usize, String, String, String)> = Vec::new();
         for f in store::items_in(&self.w.dir.join("queued")) {
@@ -597,7 +689,7 @@ impl<'a> Eval<'a> {
                 continue;
             }
             let cls = desk_class(&tags).to_string();
-            if cls == "auth" && away {
+            if cls == "auth" && self.human_away() {
                 continue;
             }
             if !self
@@ -607,14 +699,6 @@ impl<'a> Eval<'a> {
             {
                 continue;
             }
-            // A classes row is `<class>\t<rank>\t<what it covers>`: the rank is field 2 alone.
-            let rank = ranks
-                .lines()
-                .find_map(|l| {
-                    let mut f = l.split('\t');
-                    (f.next() == Some(cls.as_str())).then(|| f.next().unwrap_or(""))
-                })
-                .map_or(9, |r| r.trim().parse().unwrap_or(0));
             let pri = head(&fs_, "priority");
             let p = self
                 .w
@@ -623,7 +707,20 @@ impl<'a> Eval<'a> {
                 .position(|w| *w == pri)
                 .unwrap_or(1);
             let slug = head(&fs_, "slug");
-            best.push((rank, p, fs_, slug, cls));
+            best.push((0, p, fs_, slug, cls));
+        }
+        if best.iter().any(|b| b.4 != best[0].4) {
+            let ranks = self.memo("classes", |e| run(&e.w.hold_bin, &["classes"], &[]).1);
+            for b in &mut best {
+                // A classes row is `<class>\t<rank>\t<what it covers>`: the rank is field 2 alone.
+                b.0 = ranks
+                    .lines()
+                    .find_map(|l| {
+                        let mut f = l.split('\t');
+                        (f.next() == Some(b.4.as_str())).then(|| f.next().unwrap_or(""))
+                    })
+                    .map_or(9, |r| r.trim().parse().unwrap_or(0));
+            }
         }
         best.into_iter()
             .min()
@@ -879,7 +976,7 @@ impl<'a> Eval<'a> {
             return Some((format!("{tag} (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)"), true));
         }
         // One rbw list a call, however many rbw: tags it reads.
-        let listing = self.memo("rbw", |e| run(&e.w.glue, &["glue", "rbw-listing"], &[]).1);
+        let listing = self.memo("rbw", |e| e.rbw_listing());
         let v = rbw_pending(&tag[4..], &listing);
         (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
     }
@@ -929,6 +1026,7 @@ mod tests {
             add_stacks: false,
             add_project: String::new(),
             glue: script(&d.join("bin/glue"), "case $2 in pr-state) echo OPEN;; rbw-listing) printf 'listed\\nf\\tk\\n';; *) exit 0;; esac"),
+            map: d.join("map.json"),
         }
     }
 
@@ -989,30 +1087,26 @@ mod tests {
     }
 
     #[test]
-    fn the_checkout_is_asked_once_a_repo_and_project_not_once_a_pr() {
+    fn a_pr_stacks_only_in_its_own_projects_checkout_read_from_the_map() {
         let s = Scratch::new("hold-same");
-        let mut w = world(&s);
-        let log = s.0.join("glue.log");
-        w.glue = script(
-            &s.0.join("bin/glue2"),
-            &format!(
-                "case $2 in pr-state) echo OPEN;; same-checkout) echo \"$3 $4\" >> {}; [ \"$4\" = p ];; esac",
-                log.display()
-            ),
+        let w = world(&s);
+        // Neither checkout is cloned here: the map's paths decide, as the shell project_repo_path does.
+        write(
+            &w.map,
+            r#"{"paths": {"/x/game": "game", "/x/app": "app"},
+                "trackers": {"level": {"repo": "game"}, "app": {}}}"#,
         );
-        item(&w, "running", "a", "open_pr: o/r#1\n");
-        item(&w, "running", "b", "open_pr: o/r#2\n");
-        let pa = item(&w, "queued", "pa", "plan: /x/plan.md\nproject: p\n");
-        let pb = item(&w, "queued", "pb", "plan: /x/plan.md\nproject: p\n");
-        let other = item(&w, "queued", "pc", "plan: /x/plan.md\nproject: q\n");
+        item(&w, "running", "a", "open_pr: Org/game#1\n");
+        item(&w, "running", "b", "open_pr: Org/app#2\n");
+        item(&w, "running", "c", "open_pr: Org/unmapped#3\n");
+        let lv = |slug: &str| item(&w, "queued", slug, "plan: /x/plan.md\nproject: level\n");
         let mut e = Eval::new(&w);
-        assert_eq!(e.hold("a", "", &pa, "", false).stack, "a=o/r#1");
-        assert_eq!(e.hold("b", "", &pb, "", false).stack, "b=o/r#2");
-        assert_eq!(e.hold("b", "", &other, "", false).why, "after b");
+        assert_eq!(e.hold("a", "", &lv("p1"), "", false).stack, "a=Org/game#1");
+        assert_eq!(e.hold("b", "", &lv("p2"), "", false).why, "after b");
         assert_eq!(
-            fs::read_to_string(&log).unwrap(),
-            "o/r#1 p\no/r#2 q\n",
-            "one ask for o/r in p, one for o/r in q"
+            e.hold("c", "", &lv("p3"), "", false).stack,
+            "c=Org/unmapped#3",
+            "an unresolved repo reads as the same checkout"
         );
     }
 
@@ -1073,6 +1167,133 @@ mod tests {
     }
 
     #[test]
+    fn a_cached_rbw_listing_gives_the_holds_of_a_live_read_and_reads_once_a_ttl() {
+        let s = Scratch::new("hold-rbw-cache");
+        let mut w = world(&s);
+        let count = s.0.join("reads");
+        w.glue = script(
+            &s.0.join("bin/glue-count"),
+            &format!(
+                "case $2 in rbw-listing) echo x >> {}; printf 'listed\\nf\\tk\\n';; *) exit 0;; esac",
+                count.display()
+            ),
+        );
+        let reads = || fs::read_to_string(&count).map_or(0, |t| t.lines().count());
+        let tags = ["rbw:f/k", "rbw:f/x"];
+        let live: Vec<_> = tags
+            .iter()
+            .map(|t| Eval::new(&w).hold("", t, "", "", false))
+            .collect();
+        assert_eq!(reads(), 2, "an uncached Eval reads once an evaluation");
+        // Two cached evaluations: the first reads and writes the file, the second answers from it.
+        let first: Vec<_> = {
+            let mut e = Eval::new(&w).cache_rbw();
+            tags.iter().map(|t| e.hold("", t, "", "", false)).collect()
+        };
+        let second: Vec<_> = {
+            let mut e = Eval::new(&w).cache_rbw();
+            tags.iter().map(|t| e.hold("", t, "", "", false)).collect()
+        };
+        assert_eq!(reads(), 3, "the second cached evaluation read nothing");
+        assert_eq!(first, live);
+        assert_eq!(second, live);
+        // Past the TTL the file is read again; an Eval that did not ask for the cache never uses it.
+        let f = w.pr_cache.join("_rbw_listing");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "the listing names every vault entry, so only its owner reads it"
+        );
+        fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 4);
+        Eval::new(&w).hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 5);
+    }
+
+    #[test]
+    fn a_future_dated_rbw_file_is_expired_and_an_empty_answer_is_not_kept() {
+        let s = Scratch::new("hold-rbw-skew");
+        let mut w = world(&s);
+        let count = s.0.join("reads");
+        let reads = || fs::read_to_string(&count).map_or(0, |t| t.lines().count());
+        w.glue = script(
+            &s.0.join("bin/glue-count"),
+            &format!(
+                "case $2 in rbw-listing) echo x >> {}; printf 'listed\\nf\\tk\\n';; *) exit 0;; esac",
+                count.display()
+            ),
+        );
+        let f = w.pr_cache.join("_rbw_listing");
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 1);
+        // A file dated in the future is expired, not fresh.
+        fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+            .unwrap();
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 2);
+        // An empty answer (the glue died) is not kept, so the next evaluation reads again.
+        fs::remove_file(&f).unwrap();
+        w.glue = script(
+            &s.0.join("bin/glue-empty"),
+            &format!("echo x >> {}", count.display()),
+        );
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 4);
+        assert!(!f.exists());
+    }
+
+    #[test]
+    fn the_desk_reads_presence_for_an_auth_waiter_and_the_classes_for_two_classes_alone() {
+        let s = Scratch::new("hold-desk-lazy");
+        let mut w = world(&s);
+        let log = s.0.join("probes");
+        w.presence = script(
+            &s.0.join("bin/presence2"),
+            &format!("echo presence >> {}; echo here", log.display()),
+        );
+        w.hold_bin = script(
+            &s.0.join("bin/agent-hold2"),
+            &format!(
+                "case $1 in check) exit 0;; classes) echo classes >> {}; printf 'other\\t5\\tx\\nauth\\t1\\ty\\n';; esac",
+                log.display()
+            ),
+        );
+        let probes = || fs::read_to_string(&log).unwrap_or_default();
+        item(&w, "queued", "a", "tags: hold:desk\n");
+        let b = item(&w, "queued", "b", "tags: hold:desk\n");
+        let mut e = Eval::new(&w);
+        assert_eq!(
+            e.hold("", "hold:desk", &b, "", false).why,
+            "hold:desk (behind a, other)"
+        );
+        assert_eq!(
+            probes(),
+            "",
+            "one class and no auth waiter: neither is read"
+        );
+        let u = item(&w, "queued", "u", "tags: hold:desk desk:auth\n");
+        let mut e = Eval::new(&w);
+        assert_eq!(
+            e.hold("", "hold:desk", &b, "", false).why,
+            "hold:desk (behind u, auth)"
+        );
+        assert_eq!(e.hold("", "hold:desk desk:auth", &u, "", false).why, "");
+        assert_eq!(probes(), "presence\nclasses\n", "each once an evaluation");
+    }
+
+    #[test]
     fn a_held_resource_holds_unless_it_grants_the_items_names_and_the_desk_goes_by_class() {
         let s = Scratch::new("hold-desk");
         let mut w = world(&s);
@@ -1129,5 +1350,30 @@ esac"#,
             "ar-1 ep-2 my-plan"
         );
         assert_eq!(grant_names("ar-1", "", "/p/q.md"), "ar-1 q");
+    }
+
+    #[test]
+    fn task_body_cuts_the_comment_block_and_nothing_else() {
+        let c = "2026-12-10T17:40:00Z human: keep the old flag";
+        let a = "2026-12-10T18:00:00Z item:x-p1: done";
+        assert_eq!(task_body("fix it"), "fix it");
+        assert_eq!(
+            task_body(&format!("fix it\n\n## Comments\n{c}\n{a}")),
+            "fix it"
+        );
+        assert_eq!(
+            task_body(&format!("fix it\n## Comments\n{c}\n\n")),
+            "fix it"
+        );
+        // A heading with no comment line under it, or a line that is no comment, is task text.
+        let plain = "fix it\n## Comments\nnone yet";
+        assert_eq!(task_body(plain), plain);
+        assert_eq!(task_body("fix it\n## Comments\n"), "fix it\n## Comments\n");
+        let spaced = "fix it\n## Comments\n2026-12-10T17:40:00Z the human: hi";
+        assert_eq!(task_body(spaced), spaced);
+        // Only the last block counts: an earlier one is task text.
+        let two = format!("a\n## Comments\n{c}\nb\n## Comments\n{a}");
+        assert_eq!(task_body(&two), format!("a\n## Comments\n{c}\nb"));
+        assert_eq!(task_body(&format!("## Comments\n{c}")), "");
     }
 }

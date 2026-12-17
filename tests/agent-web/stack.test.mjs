@@ -24,8 +24,9 @@ const ctx = vm.createContext({
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "app.js", "table.js", "stack.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 
+const sh = (text) => ({ role: "note", text });
 const flow = (o = {}) => ({
-  flow: "Inbox", question: "Where does a capture go?", source: "~/.config/agentctl/ARCHITECTURE.md#inbox",
+  flow: "Inbox", question: sh("Where does a capture go?"), source: "~/.config/agentctl/ARCHITECTURE.md#inbox",
   picture: "~/.local/src/docs/inbox.svg", checked: ["tests/unit/inbox.bats"], state: "ok", level: "", why: [], ...o,
 });
 // Draw `r` opened with the doc `d` read (undefined: still reading).
@@ -57,7 +58,7 @@ test("the doc's heading for the flow is not drawn a second time", () => {
 });
 
 test("a fact with no value is not drawn, and an unchecked flow says none", () => {
-  const h = detail(flow({ picture: "", checked: [], question: "" }), { text: "x" });
+  const h = detail(flow({ picture: "", checked: [], question: sh("") }), { text: "x" });
   assert.ok(!/Picture/.test(h), "no picture, no Picture line");
   assert.match(h, /<dt>Checked by<\/dt><dd>none<\/dd>/);
   assert.ok(!/class="muted fq"/.test(h), "no question, no empty line");
@@ -72,14 +73,14 @@ test("the state pill takes the row's level", () => {
 });
 
 test("a broken flow's reasons are error panels, not bare divs", () => {
-  const h = detail(flow({ state: "broken", level: "bad", why: ["~/docs/states.md: no heading #nope", "tests/gone.bats is gone"] }), DOC);
+  const h = detail(flow({ state: "broken", level: "bad", why: [sh("~/docs/states.md: no heading #nope"), sh("tests/gone.bats is gone")] }), DOC);
   assert.equal((h.match(/<div class="kb-card err">/g) || []).length, 2, "one panel for each reason");
   assert.ok(!/class="bad"/.test(h), "the unstyled div.bad is gone");
   assert.ok(!/class="err"/.test(detail(flow(), DOC)), "an ok flow draws no panel");
 });
 
 test("text from the row and the doc is escaped", () => {
-  const h = detail(flow({ flow: "A <b>&", question: "<img src=x onerror=1>", why: ["<script>"], source: "~/a<b>" }), { text: "<script>alert(1)</script>" });
+  const h = detail(flow({ flow: "A <b>&", question: sh("<img src=x onerror=1>"), why: [sh("<script>")], source: "~/a<b>" }), { text: "<script>alert(1)</script>" });
   assert.ok(!/<script>|<img src=x|<b>/.test(h), h);
   assert.match(h, /A &lt;b&gt;&amp;/);
 });

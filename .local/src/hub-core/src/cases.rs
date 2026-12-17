@@ -33,6 +33,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
+use crate::display::{Notes, Shown};
 use crate::junit::{self, PickRun};
 
 /// The ledger's columns, in order. A reader skips lines that start with `#`.
@@ -101,7 +102,7 @@ pub struct Row {
     pub repeat: Option<u32>,
     pub time: f64,
     /// The failure's first line.
-    pub message: String,
+    pub message: Shown,
 }
 
 fn cell(s: &str) -> String {
@@ -140,7 +141,7 @@ impl Row {
             cell(&self.result),
             repeat,
             format!("{:.3}", self.time),
-            cell(&self.message),
+            cell(self.message.full()),
         ];
         cells.join("\t")
     }
@@ -176,7 +177,7 @@ impl Row {
             result: own(17),
             repeat: c[18].parse().ok(),
             time: c[19].parse().unwrap_or(0.0),
-            message: own(20),
+            message: Shown::note_lines(c[20]),
         })
     }
 }
@@ -232,28 +233,29 @@ fn rows_of(xml: &str, tier: &str, at: &Row) -> Result<(Vec<Row>, usize), String>
     let mut rows = vec![];
     for s in suites {
         for c in s.cases {
-            if !matches!(c.result.as_str(), "passed" | "failed") || c.label == "Cancelled" {
+            if !matches!(c.result.as_str(), "passed" | "failed") || c.nunit_label == "Cancelled" {
                 left += 1;
                 continue;
             }
             rows.push(Row {
                 class: s.suite.clone(),
                 fullname: if c.fullname.is_empty() {
-                    format!("{}.{}", s.suite, c.name)
+                    format!("{}.{}", s.suite, c.test)
                 } else {
                     c.fullname.clone()
                 },
                 result: c.result.clone(),
                 repeat: c.repeat,
                 time: c.time,
-                message: c
-                    .message
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(MESSAGE_CHARS)
-                    .collect(),
+                message: Shown::note_lines(
+                    &c.failure_log
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(MESSAGE_CHARS)
+                        .collect::<String>(),
+                ),
                 ..at.clone()
             });
         }
@@ -624,11 +626,11 @@ pub fn in_backfill(run: &PickRun) -> bool {
 pub struct Report {
     pub ingested: usize,
     pub rows: usize,
-    pub infra: Vec<String>,
-    pub refused: Vec<String>,
+    pub infra: Vec<Shown>,
+    pub refused: Vec<Shown>,
     pub none: usize,
     pub left: usize,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// Runs still to read when the cap or the budget stopped the pass.
     pub pending: usize,
     /// The gh wrapper held a read for the budget's reset.
@@ -708,7 +710,7 @@ pub fn ingest(
                 break;
             }
             Err(e) => {
-                rep.errors.push(format!("{tag}: {e}"));
+                rep.errors.note(format!("{tag}: {e}"));
                 continue;
             }
         };
@@ -724,11 +726,11 @@ pub fn ingest(
                 write_rows(root, &run, &rows)
             }
             Outcome::Infra(why) => {
-                rep.infra.push(format!("{tag}: {why}"));
+                rep.infra.push(Shown::note_kept(&format!("{tag}: {why}")));
                 write_mark(root, &run, "infra", &why)
             }
             Outcome::Refused(why) => {
-                rep.refused.push(format!("{tag}: {why}"));
+                rep.refused.push(Shown::note_kept(&format!("{tag}: {why}")));
                 write_mark(root, &run, "refused", &why)
             }
             Outcome::None if now - run.started >= NONE_SETTLE_SECS => {
@@ -738,7 +740,7 @@ pub fn ingest(
             Outcome::None => Ok(()),
         };
         if let Err(e) = wrote {
-            rep.errors.push(format!("{tag}: {e}"));
+            rep.errors.note(format!("{tag}: {e}"));
         }
     }
     rep.pruned = prune(root, now);
@@ -1188,7 +1190,7 @@ mod tests {
             result: "failed".into(),
             repeat: Some(2),
             time: 1.5,
-            message: "a\tb\nc".into(),
+            message: Shown::note_lines("a\tb\nc"),
             ..Default::default()
         };
         write_rows(&root, &run, std::slice::from_ref(&r)).unwrap();
@@ -1196,7 +1198,7 @@ mod tests {
         assert_eq!(
             back,
             [Row {
-                message: "a b c".into(),
+                message: Shown::note_lines("a b c"),
                 ..r
             }]
         );
@@ -1242,7 +1244,10 @@ mod tests {
         let rep = ingest(&root, runs.clone(), &opts, now, &mut fetch);
         assert_eq!((rep.ingested, rep.rows, rep.none), (1, 1, 1));
         assert_eq!((rep.infra.len(), rep.refused.len()), (1, 1));
-        assert!(rep.infra[0].contains("9 of 30") && rep.refused[0].contains("no meta.json"));
+        assert!(
+            rep.infra[0].full().contains("9 of 30")
+                && rep.refused[0].full().contains("no meta.json")
+        );
         // the second pass asks about none of them
         let mut again = vec![];
         let rep2 = ingest(&root, runs, &opts, now, &mut |r| {

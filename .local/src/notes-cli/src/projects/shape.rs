@@ -651,12 +651,49 @@ pub(crate) fn is_typed(text: &str) -> bool {
 /// A row line's `(type, area)`, when its text (hashtags aside) opens with a well-formed
 /// `type(area): `.
 pub(crate) fn row_type_area(line: &str) -> Option<(String, String)> {
+    row_prefix(&bare_text(line)).map(|(ty, area, _)| (ty.to_string(), area.to_string()))
+}
+
+/// A row line's text with its hashtags out: what [`row_type_area`] and [`row_title`] parse.
+/// `md::task_text` is eight tag passes over a row up to 2 KB long, so a reader of more than one
+/// of the parts takes them from one call ([`RowParts`]).
+fn bare_text(line: &str) -> String {
     let text = md::task_text(line);
     let bare: Vec<&str> = text
         .split_whitespace()
         .filter(|w| !w.starts_with('#'))
         .collect();
-    row_prefix(&bare.join(" ")).map(|(ty, area, _)| (ty.to_string(), area.to_string()))
+    bare.join(" ")
+}
+
+/// A row's type, area and title from one parse of its text: [`super::stats::LeafRow`] reads all
+/// three for every row of every version, and three parses of each were a third of a roadmap read
+/// (ar-10008).
+pub(crate) struct RowParts {
+    /// The row's type, or [`UNTYPED`]: `row_kind`.
+    pub kind: String,
+    /// The area of a typed row, empty for an untyped one.
+    pub area: String,
+    /// [`row_title`].
+    pub title: String,
+}
+
+impl RowParts {
+    pub(crate) fn of(line: &str) -> RowParts {
+        let bare = bare_text(line);
+        match row_prefix(&bare) {
+            Some((ty, area, title)) => RowParts {
+                kind: ty.to_string(),
+                area: area.to_string(),
+                title: title.to_string(),
+            },
+            None => RowParts {
+                kind: UNTYPED.to_string(),
+                area: String::new(),
+                title: bare,
+            },
+        }
+    }
 }
 
 /// `(type, area, title)` of a well-formed `type(area): title`.
@@ -679,12 +716,7 @@ pub(crate) fn is_area(word: &str) -> bool {
 /// A row's title as the grammar counts it: its text with the stamps, the hashtags and the
 /// `type(area): ` prefix taken off.
 pub(crate) fn row_title(line: &str) -> String {
-    let text = md::task_text(line);
-    let bare: Vec<&str> = text
-        .split_whitespace()
-        .filter(|w| !w.starts_with('#'))
-        .collect();
-    let bare = bare.join(" ");
+    let bare = bare_text(line);
     split_row_prefix(&bare).unwrap_or(&bare).to_string()
 }
 

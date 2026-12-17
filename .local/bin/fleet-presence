@@ -28,7 +28,8 @@ IDLE_FILE="$RUN_DIR/fleet-desktop-idle"
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
 REPORT_DIR="$(store_dir presence --write)" || exit 2
 PUBLISH_STEP_S=300
-HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
+# shellcheck source=../lib/fleet-hosts.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fleet-hosts.sh"   # FLEET_HOST: this machine's short name
 
 # shellcheck source=../lib/tmux-servers.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/tmux-servers.sh" || exit 2
@@ -110,14 +111,14 @@ cmd_publish() {
   [ -n "$l" ] || return 0
   read -r epoch source <<<"$l"
   [ "$epoch" != unread ] || { echo "fleet-presence: $source is unreadable here, so nothing was published" >&2; return 0; }
-  [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "this machine's name $HOST cannot name a presence file"
-  f="$REPORT_DIR/$HOST"
+  [[ "$FLEET_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "this machine's name $FLEET_HOST cannot name a presence file"
+  f="$REPORT_DIR/$FLEET_HOST"
   if [ -f "$f" ] && read -r old_e old_s < "$f" && [[ "$old_e" =~ ^[0-9]+$ ]] &&
     [ "$old_s" = "$source" ] && [ $(( epoch - old_e )) -lt "$PUBLISH_STEP_S" ]; then
     return 0
   fi
   mkdir -p "$REPORT_DIR" || die "cannot make $REPORT_DIR"
-  printf '%s %s\n' "$epoch" "$source" > "$REPORT_DIR/.$HOST.tmp" && mv -f "$REPORT_DIR/.$HOST.tmp" "$f"
+  printf '%s %s\n' "$epoch" "$source" > "$REPORT_DIR/.$FLEET_HOST.tmp" && mv -f "$REPORT_DIR/.$FLEET_HOST.tmp" "$f"
   store-sync --now --bg || echo "fleet-presence: store-sync did not start, so $f reaches the other machines on its next sync" >&2
 }
 

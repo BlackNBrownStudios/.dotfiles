@@ -16,7 +16,7 @@ setup() {
 }
 
 # The conf's own values, and one the level must leave alone (DISPATCH_LOW_WATER: a key no plan removes).
-TODAY='DISPATCH_PER_PASS 3 DISPATCH_MAX_LOAD 0.9 CLAUDE_ACCT_PACE_SLACK_PCT 10 CLAUDE_ACCT_RESERVE_PCT 7 DISPATCH_LOW_WATER 500'
+TODAY='DISPATCH_MAX_LOAD 0.9 CLAUDE_ACCT_PACE_SLACK_PCT 10 CLAUDE_ACCT_RESERVE_PCT 7 DISPATCH_LOW_WATER 500'
 
 scale() { bash -c '. "$1"; shift; level_scale "$@"' _ "$LIB" "$@"; }
 mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
@@ -25,7 +25,7 @@ mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
   # shellcheck disable=SC2086
   run scale $TODAY DISPATCH_MAX_LOAD 0.70
   assert_success
-  assert_output "3 0.9 10 7 500 0.70"
+  assert_output "0.9 10 7 500 0.70"
 }
 
 @test "open, shared and full all run mid: every value comes back as given" {
@@ -35,16 +35,16 @@ mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
     # shellcheck disable=SC2086
     run scale $TODAY
     assert_success
-    assert_output "3 0.9 10 7 500"
+    assert_output "0.9 10 7 500"
   done
 }
 
 @test "reserved is low, and no level takes a nonzero limit to 0" {
   mode reserved
   # shellcheck disable=SC2086
-  run scale $TODAY DISPATCH_PER_PASS 1 CLAUDE_ACCT_PACE_SLACK_PCT 1 DISPATCH_MAX_LOAD 0.01 DISPATCH_PER_PASS 0
+  run scale $TODAY CLAUDE_ACCT_PACE_SLACK_PCT 1 DISPATCH_MAX_LOAD 0.01 CLAUDE_ACCT_RESERVE_PCT 0
   assert_success
-  assert_output "1 0.54 1 13 500 1 1 0.01 0"
+  assert_output "0.54 1 13 500 1 0.01 0"
 }
 
 @test "on the shipped pace.conf, mid runs 10 of slack and 7 kept back, and reserved still runs 0.54, 1 and 13" {
@@ -65,7 +65,7 @@ mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
 @test "a level the levels file does not list scales nothing and says so" {
   printf 'odd|turbo\n' > "$BATS_TEST_TMPDIR/modes"
   export MACHINE_MODE_MODES="$BATS_TEST_TMPDIR/modes"
-  run --separate-stderr scale DISPATCH_PER_PASS 3
+  run --separate-stderr scale DISPATCH_MAX_LOAD 3
   assert_success
   assert_output 3
   [[ "$stderr" == *'level turbo is not in'* ]] || fail "$stderr"

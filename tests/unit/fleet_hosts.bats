@@ -156,6 +156,60 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_not_called ssh
 }
 
+@test "a call past FLEET_SSH_DEADLINE reads as a host that did not answer, and the run skips that host after it (ar-646)" {
+  # hp-victus out of memory: its sshd kept the link up and the command never returned. The stub's
+  # sleep is that hang; the deadline is what ends it.
+  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exec sleep 5'
+  export FLEET_SSH_DEADLINE=1 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
+  SECONDS=0
+  run -255 fleet_host_run hp-victus fleet-dispatch record --here
+  [ "$SECONDS" -lt 5 ]
+  assert_output --partial 'kb@192.0.2.30 did not finish in 1s'
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
+  run -255 fleet_host_run hp-victus true
+  assert_output --partial 'skipped: a call to it ran past 1s earlier in this run'
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
+}
+
+@test "fleet_host_wedged is true for a worker this run's marker names, and false for any other, an empty dir or no deadline (ar-8969)" {
+  export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
+  # NEGATIVE CONTROL: no marker yet.
+  run fleet_host_wedged hp-victus
+  assert_failure
+  mkdir -p "$FLEET_SSH_WEDGED_DIR"
+  : > "$FLEET_SSH_WEDGED_DIR/kb@192.0.2.30"
+  run fleet_host_wedged hp-victus
+  assert_success
+  run fleet_host_wedged not-in-the-roster
+  assert_failure
+  FLEET_SSH_DEADLINE=0 run fleet_host_wedged hp-victus
+  assert_failure
+  FLEET_SSH_WEDGED_DIR= run fleet_host_wedged hp-victus
+  assert_failure
+}
+
+@test "under a deadline a worker's own exit, its own timeout's 124 included, comes back as it was and marks nothing" {
+  export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
+  echo 124 > "$NOTES_FIXTURE/ssh.rc"
+  run -124 fleet_host_run hp-victus timeout 20 true
+  echo 0 > "$NOTES_FIXTURE/ssh.rc"
+  run fleet_host_run hp-victus true
+  assert_success
+  [ ! -e "$FLEET_SSH_WEDGED_DIR/kb@192.0.2.30" ]
+}
+
+@test "an interactive call never gets the deadline, and a call with none set runs ssh bare" {
+  stub timeout 'echo "local-timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
+  FLEET_SSH_DEADLINE=1 FLEET_SSH_TTY=1 run fleet_host_run hp-victus tmux attach
+  assert_success
+  run fleet_host_run hp-victus true
+  assert_success
+  assert_not_called local-timeout
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 2
+  FLEET_SSH_DEADLINE=1 run fleet_host_run hp-victus true
+  assert_failure 99
+}
+
 @test "a worker whose login shell is zsh, sh or bash reads every argument back literally, a leading = included" {
   # razer-laptop's login shell is zsh, where a bare =word is the path of a command: printf %q left
   # `has-session -t =<name>` bare, it exited 1 there, and reap read every session on it as gone.
@@ -352,6 +406,12 @@ EOF
   run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
   assert_failure
   assert_output --partial 'could not open a session on hp-victus'
+  # The worker's wt found no free slot: ssh carries its 75 back, and new exits 75 here too (ar-9531).
+  echo 75 > "$NOTES_FIXTURE/ssh.rc"
+  run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
+  assert_equal "$status" 75
+  assert_output --partial 'no free slot on hp-victus'
+  refute_output --partial 'could not open a session'
 }
 
 # home_config_fixture: a forge (bare repo) whose master holds a roster with razer-laptop placed, and
@@ -493,6 +553,39 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   run wp_main
   assert_failure 1
   assert_output ''
+}
+
+# ar-8353 (why: WP_ROW_SHARDS). Rows s1 and s2 meet on a fifo as their git is read: each open blocks until the
+# other side's, so they meet only when two rows are built at once (no sleep; timeout bounds the serial case).
+@test "wp_main builds its rows in WP_ROW_SHARDS shards at once, in the panel's order (ar-8353)" {
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
+  local i
+  for i in 1 2 3 4 5 6; do printf '{"target":"lab/s%s:1","cwd":"%s/s%s"}\n' "$i" "$SANDBOX" "$i"; done > "$SANDBOX/panel.jsonl"
+  stub agent-panel "cat '$SANDBOX/panel.jsonl'"
+  mkfifo "$SANDBOX/meet"; : > "$SANDBOX/met"
+  wp_git() {
+    case "$1" in
+      */s1) timeout "$MEET_SECS" bash -c 'read -r _ < "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+      */s2) timeout "$MEET_SECS" bash -c 'echo go > "$1"' _ "$SANDBOX/meet" && echo met >> "$SANDBOX/met" ;;
+    esac
+    echo '{"in":"gone"}'
+  }
+  MEET_SECS=20 WP_ROW_SHARDS=3 run wp_main
+  assert_success
+  assert_equal "$(jq -r .target <<<"$output" | paste -sd' ')" "lab/s1:1 lab/s2:1 lab/s3:1 lab/s4:1 lab/s5:1 lab/s6:1"
+  assert_equal "$(jq -c .git <<<"$output" | sort -u)" '{"in":"gone"}'
+  assert_equal "$(wc -l < "$SANDBOX/met")" 2
+  # The negative control: one shard builds s1 alone, so it never meets s2.
+  : > "$SANDBOX/met"
+  MEET_SECS=2 WP_ROW_SHARDS=1 run wp_main
+  assert_success
+  assert_equal "$(jq -r .target <<<"$output" | paste -sd' ')" "lab/s1:1 lab/s2:1 lab/s3:1 lab/s4:1 lab/s5:1 lab/s6:1"
+  assert_equal "$(wc -l < "$SANDBOX/met")" 0
 }
 
 @test "wp_wait reads a row's live processes where the session runs: its checkout's and its claude's, alone or shared, and the newest gate log (ar-7461)" {
@@ -648,6 +741,38 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_failure 255
 }
 
+@test "fleet-host-run with one shell-string arg containing = runs it as a command and never prints the worker env (ar-9969)" {
+  stub ssh 'exec env WORKER_SECRET=top-secret-token sh -c "${*: -2}"'
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'x=ok; echo "res=$x"'
+  assert_success
+  assert_output 'res=ok'
+
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'echo a=b'
+  assert_success
+  assert_output 'a=b'
+
+  # Same on this machine (_fh_here).
+  FLEET_HOST=hp-victus WORKER_SECRET=top-secret-token run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'x=here; echo "res=$x"'
+  assert_success
+  assert_output 'res=here'
+
+  # Calls with only NAME=VALUE args or an env flag are refused instead of printing env.
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus A=1 B=2
+  assert_failure 2
+  refute_output --partial 'WORKER_SECRET'
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus --
+  assert_failure 2
+  refute_output --partial 'WORKER_SECRET'
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus A=1
+  assert_failure 2
+  refute_output --partial 'WORKER_SECRET'
+
+  # NAME=VALUE words before a real command still pass through as env assignments.
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus GREETING=hi sh -c 'echo "$GREETING"'
+  assert_success
+  assert_output 'hi'
+}
+
 @test "fleet_cap_hosts: every host that sets agent_cpus, in any group, worker or not" {
   cat >> "$FLEET_INVENTORY" <<'YAML'
           agent_cpus: 1-7,9-15
@@ -685,4 +810,48 @@ YAML
   FLEET_INVENTORY=/nonexistent run fleet_ci_only_hosts
   assert_success
   assert_output ''
+}
+
+@test "fleet_lease_here is false only when another machine holds the lease (fleet-lease held exit 1), and passes --lease on" {
+  local rc
+  for rc in 0 1 2; do
+    stub fleet-lease "echo \"\$*\" >> \"\$NOTES_FIXTURE/lease.calls\"; echo noise; exit $rc"
+    run fleet_lease_here --lease tools
+    if [ "$rc" = 1 ]; then assert_failure 1; else assert_success; fi
+    assert_output ''
+  done
+  assert_equal "$(sort -u "$NOTES_FIXTURE/lease.calls")" 'held --lease tools'
+  # FLEET_LEASE names the command, as a test's stub does.
+  FLEET_LEASE=false run fleet_lease_here
+  assert_failure 1
+}
+
+@test "fleet_ssh_why names a refused login or an unknown host key with rc 0, and a host down, slow or off the roster with rc 1" {
+  run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
+  assert_success
+  assert_output "hp-victus refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
+  run fleet_ssh_why hp-victus 'Host key verification failed.'
+  assert_success
+  assert_output "hp-victus's ssh host key is not the one this machine knows (home-config docs/host-access.md)"
+  run fleet_ssh_why hp-victus 'fleet-hosts: kb@192.0.2.30 did not finish in 1s'
+  assert_failure 1
+  assert_output 'hp-victus did not finish within the ssh deadline (FLEET_SSH_DEADLINE)'
+  run fleet_ssh_why hp-victus 'fleet-hosts: hp-victus skipped: a call to it ran past 1s earlier in this run'
+  assert_failure 1
+  assert_output --partial 'did not finish within the ssh deadline'
+  # The remote command's own "ran past" or "did not finish in" text is no ssh deadline: only fleet-hosts' line is.
+  run fleet_ssh_why hp-victus 'step 3 ran past its budget; build did not finish in 60s'
+  assert_failure 1
+  assert_output 'hp-victus failed over ssh, and no ssh line says why'
+  run fleet_ssh_why nobox "fleet-hosts: nobox is not in $FLEET_HOSTS_GROUP"
+  assert_failure 1
+  assert_output "nobox is not on the fleet roster ($FLEET_HOSTS_GROUP)"
+  # A local file's "Permission denied;" is no login refusal (the negative control).
+  run fleet_ssh_why hp-victus 'open ~/.ssh/config: Permission denied; connect to host 192.0.2.30 port 22: Connection timed out'
+  assert_failure 1
+  assert_output 'hp-victus did not answer ssh'
+  # No ssh line: the command it ran may have exited 255 itself, so ssh is not blamed.
+  run fleet_ssh_why hp-victus ''
+  assert_failure 1
+  assert_output 'hp-victus failed over ssh, and no ssh line says why'
 }

@@ -143,7 +143,7 @@ pub fn split_title(
         .then(|| own_label(words))
         .flatten()
         .unwrap_or((tag, words));
-    let words = cap(&clean(words).text, TITLE_MAX);
+    let words = cap(clean(words).words(), TITLE_MAX);
     Some((format!("{} {label}", named(&plan)), words))
 }
 

@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::kube_proxy::{self, encode};
 use crate::prom::{self, Series};
 use crate::table::{Row, Val};
@@ -70,9 +71,10 @@ pub struct Down {
     /// Unix seconds it ended.
     pub to: u64,
     /// planned, power, control-plane, network, kernel, host or unknown.
-    pub cause: String,
+    #[serde(rename = "cause")]
+    pub down_cause: String,
     /// The evidence for the cause, `; ` between lines.
-    pub why: String,
+    pub why: Shown,
 }
 
 /// The downtime list on both surfaces, newest first.
@@ -88,14 +90,14 @@ impl Row for Down {
             "from" => Val::Num(self.from as f64),
             "to" => Val::Num(self.to as f64),
             "took" => Val::Num(self.to.saturating_sub(self.from) as f64),
-            "cause" => Val::Text(self.cause.clone()),
-            "why" => Val::Text(self.why.clone()),
+            "cause" => Val::Text(self.down_cause.clone()),
+            "why" => Val::Text(self.why.full().to_string()),
             _ => Val::None,
         }
     }
     /// `unexplained`: the janitor found no cause, the records HostDownUnexplained pages on.
     fn in_state(&self, s: &str) -> bool {
-        s == "unexplained" && self.cause == "unknown"
+        s == "unexplained" && self.down_cause == "unknown"
     }
 }
 
@@ -150,8 +152,8 @@ pub fn records(body: &str, from: u64) -> Result<Vec<Down>, String> {
             from: unix(&r.start)?,
             to: unix(&r.end)?,
             id: r.id,
-            cause: r.cause,
-            why: r.evidence.join("; "),
+            down_cause: r.cause,
+            why: Shown::note(&r.evidence.join("; ")),
         };
         if d.to >= from {
             out.push(d);
@@ -185,11 +187,11 @@ pub struct HostHistory {
     /// Its downtime records, newest first (`read` fills them from Loki).
     pub down: Vec<Down>,
     /// Why the records could not be read: an unread list never reads as an empty one.
-    pub down_unread: Option<String>,
+    pub down_unread: Option<Shown>,
     /// How many CPU samples it gave: 0 is a host with no node exporter reading in the window.
     pub readings: usize,
     /// `<part>: <why>` for each part that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// One range query over the window at `STEP`.
@@ -264,9 +266,9 @@ pub fn read(names: &[String], now: u64) -> Result<HostHistory, String> {
     let mut h = history(&host, &cpu, &temp, &pools, from, now);
     match down {
         Ok(d) => h.down = d,
-        Err(e) => h.down_unread = Some(e),
+        Err(e) => h.down_unread = Some(Shown::note(&e)),
     }
-    h.errors = errors;
+    h.errors = Shown::notes(errors);
     Ok(h)
 }
 
@@ -479,15 +481,15 @@ mod tests {
                     id: "asus-laptop@2026-11-20T17:15:33Z".into(),
                     from: DAY + 3 * 3600 + 15 * 60 + 33,
                     to: DAY + 3 * 3600 + 15 * 60 + 48,
-                    cause: "unknown".into(),
-                    why: "shared with deskslim-1, fewer than 3 hosts; no kernel line".into(),
+                    down_cause: "unknown".into(),
+                    why: Shown::note("shared with deskslim-1, fewer than 3 hosts; no kernel line"),
                 },
                 Down {
                     id: "asus-laptop@2026-11-20T14:02:12Z".into(),
                     from: DAY + 132,
                     to: DAY + 168,
-                    cause: "kernel".into(),
-                    why: "HostNvmeReset 14:10Z".into(),
+                    down_cause: "kernel".into(),
+                    why: Shown::note("HostNvmeReset 14:10Z"),
                 },
             ]
         );
@@ -501,7 +503,7 @@ mod tests {
         assert_eq!(got.len(), 2, "{got:?}");
         let got = records(&loki(&[NVME, LATER]), DAY + 3600).unwrap();
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].cause, "unknown");
+        assert_eq!(got[0].down_cause, "unknown");
         assert_eq!(records(&loki(&[]), DAY).unwrap(), vec![]);
     }
 

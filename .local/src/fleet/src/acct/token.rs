@@ -116,7 +116,11 @@ fn push_cmd(n: &str, sum: &str) -> String {
 }
 
 /// `cmd` with `input` on its stdin; true when it ran and exited 0.
-fn run_with_stdin(cmd: &mut Command, input: &[u8], stdout: Stdio) -> Option<(bool, Vec<u8>)> {
+pub(crate) fn run_with_stdin(
+    cmd: &mut Command,
+    input: &[u8],
+    stdout: Stdio,
+) -> Option<(bool, Vec<u8>)> {
     let mut child = cmd.stdin(Stdio::piped()).stdout(stdout).spawn().ok()?;
     let mut pipe = child.stdin.take()?;
     let wrote = pipe.write_all(input).is_ok();

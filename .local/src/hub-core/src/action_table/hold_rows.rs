@@ -69,7 +69,7 @@ fn hold_set() -> Def {
             };
             let held = (ctx.holds)();
             if let Some(e) = held.error {
-                return Err(e);
+                return Err(e.full().to_string());
             }
             // A re-set drops a hold's grants and a claim is one session's: set only a free resource.
             if held.rows.iter().any(|r| r.resource == a["target"]) {
@@ -78,7 +78,7 @@ fn hold_set() -> Def {
             let req = HoldReq {
                 resource: a["target"].clone(),
                 hours,
-                reason: a.get("reason").cloned().unwrap_or_default(),
+                reason_text: a.get("reason").cloned().unwrap_or_default(),
                 ..HoldReq::default()
             };
             Ok(vec![Step {
@@ -106,7 +106,7 @@ fn hold_release() -> Def {
         build: Build::Do(|_, a, ctx| {
             let h = (ctx.holds)();
             if let Some(e) = h.error {
-                return Err(e);
+                return Err(e.full().to_string());
             }
             let req = ReleaseReq {
                 resource: a["target"].clone(),

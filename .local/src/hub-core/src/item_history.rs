@@ -2,6 +2,7 @@
 //! one line per step, from the chain event log (`notes log --item <slug> --json`, written by
 //! `chain-event.sh`). Read only when a row is opened; the record is never written here.
 
+use crate::display::Shown;
 use crate::queue::is_slug;
 use crate::session_actions::Runner;
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,7 @@ struct Event {
 pub struct Line {
     /// The event's timestamp as the record holds it (RFC 3339).
     pub at: String,
-    pub text: String,
+    pub text: Shown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -75,7 +76,7 @@ pub fn build(log: &str) -> History {
         .filter_map(|e| {
             text(e).map(|text| Line {
                 at: e.ts.clone(),
-                text,
+                text: Shown::note(&text),
             })
         })
         .collect();
@@ -224,7 +225,7 @@ mod tests {
         ]
         .join("\n");
         let h = read(&Fake(Ok(log)), "ucp-526").unwrap();
-        let texts: Vec<&str> = h.lines.iter().map(|l| l.text.as_str()).collect();
+        let texts: Vec<&str> = h.lines.iter().map(|l| l.text.full()).collect();
         assert_eq!(
             texts,
             [

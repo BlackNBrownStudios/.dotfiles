@@ -27,12 +27,13 @@ collect_sources() {
   # item reaches before the answer (ar-764); handed_asks says which sessions those are.
   qheld="$(jq -r '(.sessions // "") as $s | (.tags // "") | splits("\\s+")
   | select(startswith("ask:")) | .[4:] | sub("=.*"; "") | "\(.)\t\($s)"' <<<"$qjson" 2>/dev/null)"
-  # "<state>\t<session>\t<sessions>\t<slug>\t<finished epoch>\t<pr>\t<outcome: agent-queue stamps it on every close>" per item, for item_of.
+  # "<state>\t<session>\t<sessions>\t<slug>\t<finished epoch>\t<pr>\t<outcome: agent-queue stamps it on every close>\t<host>" per item, for item_of.
   qitems="$(jq -r '[.state, (.session // "" | if . == "" then "-" else . end),
     (.sessions // "" | if . == "" then "-" else . end), .slug,
     (.finished // "" | fromdateiso8601? // 0),
     (.pr // "" | tostring | sub(".*#"; "") | if . == "" then "-" else . end),
-    (.outcome // "" | if . == "" then "-" else . end)] | map(tostring) | @tsv' "$CACHE/qall" 2>/dev/null)"
+    (.outcome // "" | if . == "" then "-" else . end),
+    (.host // "" | if . == "" then "-" else . end)] | map(tostring) | @tsv' "$CACHE/qall" 2>/dev/null)"
   # "<slug>\t<project>: <slug>" for each item dispatch started in a tmux session: the [dispatch:] tag.
   items="$(jq -r <<<"$qjson" '
   select(.state != "queued" and ((.session // "") | contains(":")))
@@ -103,7 +104,7 @@ collect_fields() {
   # The separator is a unit separator, not a tab: read collapses an empty tab-separated field and
   # shifts every later one left, so a park ledger with no cwd put plan_file's "-" in ctx and
   # json_rows died on it (ar-1500). A number a source left empty or null is 0.
-  IFS=$'\x1f' read -r target pane status plan sid cwd since ctx planf started cpid host cwin shown mman wwait < <(jq -r '
+  IFS=$'\x1f' read -r target pane status plan sid cwd since ctx planf started cpid host cwin shown mman wwait wend < <(jq -r '
     def s: (. // "") | tostring | gsub("[\n\u001f]"; " ");
     def n: tonumber? // 0;
     [(.target | s), ((.pane // "") | sub(".*/"; "") | s), (.status | s),
@@ -111,7 +112,8 @@ collect_fields() {
     (.plan_file | s | if . == "" then "-" else . end), (.started_at | s | if . == "" then "-" else . end), (.pid | n),
     (.host | s | if . == "" then "-" else . end),
     (.context_window | n), (if .attached then 1 else 0 end), (if .manual_mode then 1 else 0 end),
-    (if (.host | s) != "" and (.wait | type) == "object" then .wait | tojson else "" end)] | join("\u001f")' <<<"$line")
+    (if (.host | s) != "" and (.wait | type) == "object" then .wait | tojson else "" end),
+    (if (.host | s) != "" then (.end | s) else "" end)] | join("\u001f")' <<<"$line")
   # A worker's session: its cwd, pid, plan file and panes are paths and ids on that machine, so
   # nothing here reads them (a worktree of the same name here is another session's). Its row says
   # what its agent-panel says; its PR is its queue item's.
@@ -204,6 +206,7 @@ collect_item() {
         | [(.row // (.from // "" | if startswith("board:") then sub("^board:"; "") else "" end)
             | if . == "" then "-" else . end), (.by // "-")] | @tsv)' <<<"$qrow" 2>/dev/null)
       irow="${irow:--}"; iby="${iby:--}"; carried="$(session_carried "$qrow" "$sid" "$item" "${target%%/*}:$tsess" "$islugs")"
+      [[ "$item" != own:* ]] || landers="$(item_landers "$qrow" "$islugs")"
       # The canary item still running for this session, for the state doc's item.canary (the shepherd's takeover
       # closes such a row with no branch check). A sandboxed lane's item carries its `canary:` id, and dispatch scores
       # and closes that run around it, so its row is no canary of the session's to close.
@@ -312,9 +315,9 @@ collect_plan_items() {
     # phases were queued under the other) matches either.
     # A pointer stub ("Phase N of <plan>.md") reads through to that plan: its open phases are the
     # canonical plan's phase N on, and the items name the canonical file (2026-11-14).
-    # A phase add --plan filed on its board row behind a gate holds it as an item does (plan_gated_rows), and
-    # a whole plan filed as one row holds all its phases (plan_whole_rows, ar-5445), read once a run.
-    pass_fill "$CACHE/plan_gated" plan_gated_fill
+    # A phase add --plan filed on its board row behind a gate holds it as an item does (plan_gated_rows), and a whole
+    # plan filed as one row holds all its phases (plan_whole_rows, ar-5445); plan_holders_fill reads them once a run.
+    pass_fill "$CACHE/plan_holders" plan_holders_fill
     local canon ptgt pbase=1 pn
     canon="$(realpath -q -- "$plist" 2>/dev/null)" || canon="$plist"
     IFS=$'\t' read -r ptgt pn < <(plan_pointer "$plist")
@@ -341,7 +344,7 @@ collect_plan_items() {
             | (if ($first | length) > 0 and all($first[]; .st == "queued") then "1" else "-" end) as $wq
             | if ($holders | length) == 0 then empty
               elif ($free | length) == 0 then "queued:" + ($holders | map(.slug) | join(",")) + "\t" + $run + "\t" + $wq
-              else $free[0].name + "\t" + $run + "\t" + $wq end' <<<"$qjson$(printf '\n'; cat "$CACHE/plan_gated"; inflight_done)" 2>/dev/null)" ||
+              else $free[0].name + "\t" + $run + "\t" + $wq end' "$CACHE/plan_holders" 2>/dev/null)" ||
       { unreadable "plan phases of $plist"; blind_row; }
     [ -z "$qd" ] || IFS=$'\t' read -r pq prun pwq <<<"$qd"
   fi
@@ -369,7 +372,7 @@ collect_activity() {
 # collect_wait: what an open PR waits on, and the landing queue's wait and depth.
 collect_wait() {
   { IFS= read -r land_wait; IFS= read -r wait_on; } < <(pr_wait "$g" "$state" "$xr" "$gd" "$ci" "$pr" "$oid" "$chain" "$qrow" "$islugs" "$mh")
-  if { [ "$host" = - ] || [ -n "$wwait" ]; } && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then IFS=$'\t' read -r qwait qrepo qpr < <(queue_wait_of "$cwd" "$cpid" "$gd" "$wwait"); fi
+  if { [ "$host" = - ] || [ -n "$wwait" ]; } && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then IFS=$'\t' read -r qwait qrepo qpr qdir < <(queue_wait_of "$cwd" "$cpid" "$gd" "$wwait"); fi
   if [ "$g" = 1 ] && [ "$gd" != - ] && [ -n "$FLEET_QUEUE_LABEL" ] && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then
     qdepth="$(pr_queue_depth "$gd")"; qdepth="${qdepth:--}"
   fi
@@ -382,22 +385,24 @@ collect_bucket() {
     IFS=$'\t' read -r wake cron < <(wake_facts "$transcript" "$started" "$now" "$idle" "$phases" "$pdone" "$ptotal" "$pq")
   fi
   bucket="$(session_bucket "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
-            "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" "$cron" - "$carried" "${detached:+${wake/#-/$detached}}")"
+            "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" "$cron" - "$carried" "${detached:+${wake/#-/$detached}}" "$landers")"
   # Every ask it waits on is parked: the human's later step, still NEEDS, never STALLED (ar-7872). The reason
   # keeps "pending ask", so the close flow and ask_wait read it as an ask; "parked" keeps the shepherd's nudge off.
   if [ "$asks" -gt 0 ] && [ "${parkn:-0}" -ge "$asks" ]; then
     bucket="${bucket/" pending ask(s)"/" pending ask(s) parked for the human's later step"}"
   fi
   fin=0; session_finished "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
-           "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" && fin=1
+           "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" - - - - "$landers" && fin=1
   # An idle session whose transcript ends on its own stop line is stopped (stopped_bucket); a finished one is left to DONE.
-  if [ "$host" = - ] && [ "$status" = idle ] && [ "$hv" = 0 ] && [ "$ojob" != agent ] && [ "$fin" = 0 ] \
+  # A worker's transcript is on the worker: its row carries how it ended (wend, wp_row), and stopped_bucket reads only that.
+  if [ "$status" = idle ] && [ "$hv" = 0 ] && [ "$ojob" != agent ] && [ "$fin" = 0 ] \
      && [ "$idle" -ge "$FLEET_API_ERROR_IDLE_MIN" ]; then
-    IFS=$'\t' read -r stopped stopat < <(stopped_bucket "$transcript" "$bucket" "$red")
+    if [ "$host" = - ]; then IFS=$'\t' read -r stopped stopat < <(stopped_bucket "$transcript" "$bucket" "$red")
+    else IFS=$'\t' read -r stopped stopat < <(stopped_bucket - "$bucket" "$red" "$wend"); fi
     [ -z "$stopped" ] || bucket="$stopped"
   fi
   blk="$(work_blockers "$askids" "$status" "$plan" "$asks" "$hv" "$bidle" "$g" "$dirty" "$ahead" \
-           "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" - "$(merged_prs "$prs")")"
+           "$pr" "$state" "$ci" "$inpr" "$red" "$phases" "$pq" "$conflicts" "$ojob" "$names" "$landed" "$bitem" "$wait_on" - "$(merged_prs "$prs")" - - "$landers")"
   [ "$host" != - ] || elsewhere="$(edited_work_blockers "$cwd" "$edited" "$sid")"
   if [ -n "$elsewhere" ]; then
     fin=0
@@ -483,18 +488,37 @@ collect_fact() {
   [ ! -e "$CLOSED/$sid" ] || n=1
 }
 
+# wait_project <gate dir> <session cwd> -> the project of the worktree the session's queue gate runs in when it is not the
+# session's own, else "-": a landing: line names the project the wait is in, so a unity-core-playground PR gated from a
+# dotfiles window reads as a unity-core-playground wait (ar-9013).
+wait_project() {
+  local gp own
+  [ "$1" != - ] || { echo -; return 0; }
+  gp="$(resolve_project_name "$1" 2>/dev/null)"; own="$(resolve_project_name "$2" 2>/dev/null)"
+  if [ -n "$gp" ] && [ "$gp" != _unscoped ] && [ "$gp" != "$own" ]; then echo "$gp"; else echo -; fi
+}
+
 # collect_emit: print the row's tab-separated record.
 collect_emit() {
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
     "$cwd" "$branch" "$pr" "$idle" "$ctx" "$planf" "$n" "${bucket#* }" "${pane:--}" "$e" "${dsp:--}" \
     "$pdone" "$ptotal" "$pnext" "$fin" "$behind" "$conflicts" "$state" "$ci" "$dirty" "$ahead" \
     "$(labels_of "$sid")" "${status:--}" "$age" "$asks" "$fact" "${blk:--}" \
     "$prs" "$(prs_cell <<<"$prs")" "$work" "$jobs" "$human" "$parked" "$compactions" "$topic" "$doing" "$said" "$gate" "$test" "$mh" \
-    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$(critical_of "$land_wait" "$irow" "$gd" "$pr")" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}"
+    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$(critical_of "$land_wait" "$irow" "$gd" "$pr")" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}" "$(pr_item "$gd" "$pr")" "$(wait_project "$qdir" "$cwd")"
 }
 
-# plan_gated_fill: the board's gated phases and whole-plan rows (plan_gated_rows, plan_whole_rows), under pass_fill.
+# plan_gated_fill: the board's gated phases and whole-plan rows (plan_gated_rows, plan_whole_rows), for plan_holders_fill.
 plan_gated_fill() { local bf; bf="$(board_feed)"; plan_gated_rows "$bf"; plan_whole_rows "$bf"; }
+
+# plan_holders_fill: the live items ($qjson), gated board rows (plan_gated_fill) and in-flight done items
+# (inflight_done) that can hold a phase of any plan (holds_any_plan), under pass_fill, so each row's phase read
+# scans about a third of the queue (ar-8333). A line jq cannot read leaves one no row's read parses: each row is
+# named unreadable and blind, as when every row read the whole queue.
+plan_holders_fill() {
+  { printf '%s\n' "$qjson"; plan_gated_fill; inflight_done; } \
+    | jq -c "$PLAN_ITEMS_JQ"' select(holds_any_plan)' 2>/dev/null || echo unreadable
+}
 
 # collect_shards: build the rows of the numbered lines on stdin ("<n>\t<agent-panel line>") in FLEET_ROW_SHARDS
 # shards at once, and print them in line order. Each shard takes the next line under a lock as it frees up, so
@@ -527,14 +551,14 @@ collect_row() {
   rm -f "$CACHE/blind_row${ROW_SHARD:-}"
   local target pane status plan sid cwd since ctx planf tsess idle bidle asks ownask hv bucket fact edited \
         pdone ptotal pnext phases fin started age oid askids blk transcript prs \
-        work jobs human parked compactions topic doing said gate test ojob acct mdl harn pq names landed live cpid host cwin shown mman dlive detached wwait
+        work jobs human parked compactions topic doing said gate test ojob acct mdl harn pq names landed live cpid host cwin shown mman dlive detached wwait wend
   prof fields collect_fields
   prof waits collect_waits
   local solo item parkn=0
   prof asks collect_asks
   # The row's queue item (item_of's one join), with the board row it came from and who started it (`by`);
   # islugs keeps every item running here (own:a,b), the JSON's item.also.
-  local islug=- islugs=- irel=- irow=- iby=- carried=- icanary=-
+  local islug=- islugs=- irel=- irow=- iby=- carried=- landers=- icanary=-
   prof item collect_item
   local sjob=- chain="$(chain_hold "$qrow" "$islugs" "$irel")"; { [ "$status" = shell ] || [ -n "$dlive" ]; } && sjob="$ojob"
   # gd is the clone repo-wide reads go through: the cwd here, this machine's clone of a worker's repo
@@ -556,7 +580,7 @@ collect_row() {
   local wait_on="" land_wait="" bitem; bitem="$(handed_item "$item" "$irel" "$state" "$qrow" "$gd" "$xr" "$pr" "$dirty" "$inpr" "$ojob" "$sid" "${target%%/*}:$tsess" "$irow")"
   # A session waiting its landing turn carries how long its gate has waited and how deep its repo's
   # landing queue is, so the shepherd names a multi-hour wait on its own line (ar-2525).
-  local qwait=- qdepth=- qrepo=- qpr=-
+  local qwait=- qdepth=- qrepo=- qpr=- qdir=-
   prof wait collect_wait
   # The transcript can be 40 MB, so it is read only for an idle session, or the one asking about itself (wake_facts).
   local cron=- wake=-
@@ -580,9 +604,10 @@ collect() {
   local -a qline=() qvalid=()
   local -A qidx=()
   prof sources collect_sources
+  # rows times collect_shards from its start, so its wall counts the wait on parked and remote upstream; its CPU is the row builds'.
   PENDING_ASKS="$(pending_asks)" || { unreadable agent-ask; echo "*" >> "$CACHE/blind"; }
   { [ -n "$panel" ] && printf '%s\n' "$panel"; prof parked parked_lines "$panel"; prof remote remote_panel_lines; } \
-    | awk 'length($0) { printf "%08d\t%s\n", NR, $0; fflush() }' | collect_shards
+    | awk 'length($0) { printf "%08d\t%s\n", NR, $0; fflush() }' | prof rows collect_shards
   [ -z "${CLOSE_SELF:-}" ] || return 0
   prof main_rows main_rows
   prof checkout_rows checkout_rows "$off"
@@ -606,6 +631,8 @@ nightly_item_owners() {
       | @tsv' <<<"${qjson:-}" 2>/dev/null)
 }
 
+# A repo's PR-only workflow that fails to start on every PR (pr_stuck, facts.sh) is a second NIGHTLY row, id prstuck-<repo slug>,
+# due at once and ownerless: it is no base red, so no session's row reads it as main_red (ar-9632).
 # One NIGHTLY row per red repo seen this pass. Its ledger id is main-<repo slug>, so the shepherd
 # escalates a nightly red once per fact; owners are the live sessions whose merge is a suspect, nudged
 # on their own STALLED rows, and the sessions running a nightly item for that repo (nightly_item_owners).
@@ -619,7 +646,7 @@ nightly_item_owners() {
 # itself); past that, or with no reset known, it is due as an ownerless NIGHTLY row is (ar-230: on
 # 2026-10-26 13:32 one rate limit was a CI unreadable row per repo, each one a high page).
 main_rows() {
-  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=-
+  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=- pw pi pn
   nightly_item_owners >> "$CACHE/owners"
   sort -o "$CACHE/owners" "$CACHE/owners"   # row shards append as each row finishes: sorted, a tick's owners keep their order
   for f in "$CACHE"/main_*; do
@@ -635,6 +662,13 @@ main_rows() {
     esac
     owners="$(awk -F'\t' -v s="$slug" '$1 == s && !seen[$2]++ { print $2 }' "$CACHE/owners" 2>/dev/null | paste -sd, -)"
     nightly_row "$repo" "$sid" "$reason" "NIGHTLY $reason" "${owners:--}" "$settle"
+  done
+  for f in "$CACHE"/prstuck_*; do
+    [ -s "$f" ] || continue
+    slug="${f##*/prstuck_}"
+    IFS=$'\t' read -r pw pi pn repo < "$f"
+    reason="$repo PR-only workflow fails to start on PRs: $(awk -F'\t' '{ printf "%s%s (%s branches, newest run %s)", (NR > 1 ? ", " : ""), $1, $3, $2 }' "$f")"
+    nightly_row "$repo" "prstuck-$slug" "$reason" "NIGHTLY $reason" - -
   done
   [ -n "$down" ] || return 0
   cause="$(sed -n '1s/^ledger down: //p' "$CACHE/ledger_down" 2>/dev/null)"

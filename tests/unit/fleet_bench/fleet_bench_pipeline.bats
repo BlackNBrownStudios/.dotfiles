@@ -125,7 +125,12 @@ SH
   run "$SUBJECT" pipeline --json
   assert_success
   [ "$(jq '.drift' <<<"$output")" = 0 ]
+  # two reads cross, each once: the steps record and the chain event log (ingest_path, ar-9017)
   run grep -c 192.0.2.1 "$SANDBOX/ssh.log"
+  assert_output 2
+  run grep -c steps-stub "$SANDBOX/ssh.log"
+  assert_output 1
+  run grep -c ingest-record "$SANDBOX/ssh.log"
   assert_output 1
   # A holder that does not answer leaves the drift unread, never this machine's 2.
   printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
@@ -336,7 +341,8 @@ SH
   printf '#!/usr/bin/env bash\n[ "$*" = "get dispatch.LOW_WATER" ] && echo 500\n' > "$SANDBOX/bin/settings-stub"
   printf '#!/usr/bin/env bash\n[ "$1" = holder ] && echo razer\n' > "$SANDBOX/bin/lease-stub"
   chmod +x "$SANDBOX/bin/settings-stub" "$SANDBOX/bin/lease-stub"
-  export BENCH_SETTINGS_CMD=settings-stub FLEET_LEASE=lease-stub
+  # this machine is the holder razer, so the event log read is the one written above (ingest_path, ar-9017)
+  export BENCH_SETTINGS_CMD=settings-stub FLEET_LEASE=lease-stub FLEET_HOST=razer
   run "$SUBJECT" pipeline --json
   assert_success
   # g-6 is older than 24h, the dispatch start is another stage's, and g-3 held twice is one held row
@@ -553,6 +559,55 @@ pipeline_flow_fixture() {
   export BENCH_ITEMS_CMD=false
   run "$SUBJECT" pipeline --check owner
   assert_failure 2
+}
+
+@test "pipeline --check owner and chain: a waiting item gated on a pending ask is owned by it; no ask tag, an answered or a cancelled ask still trip (ar-9060)" {
+  export BENCH_ITEMS_CMD=items-stub
+  asks=$'ask1\tgame\tdefault\tpending\nask2\tgame\tdefault\tanswered\nask3\tgame\tdefault\tcancelled'
+  printf '%s\n' "$asks" > "$ASKSALL"
+  items_stub "$(item a waiting low human '{"tags":"cleanup ask:ask1=keep"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: no ask tag, an answered ask and a cancelled ask are no owner
+  items_stub "$(item a waiting low human '{"tags":"ask:ask1=keep"}')" "$(item b waiting low human)" \
+    "$(item c waiting low human '{"tags":"ask:ask2=keep"}')" "$(item d waiting low human '{"tags":"ask:ask3=keep"}')" \
+    "$(item e running low human '{"tags":"ask:ask1=keep"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_failure 1
+  assert_output '4 running, review or waiting with no session: b (waiting), c (waiting), d (waiting), e (running)'
+  # the chain KPI reads the same marks
+  run "$SUBJECT" chain
+  assert_line 'ownerless_running: b, c, d, e'
+  # an unreadable ask list is unreadable, never a false ownerless count
+  BENCH_ASKS_ALL_CMD=false run "$SUBJECT" pipeline --check owner
+  assert_failure 2
+}
+
+@test "pipeline --check owner and chain: a review item whose validate item is active is owned by it; a closed or missing one still trips (ar-9895)" {
+  export BENCH_ITEMS_CMD=items-stub
+  : > "$ASKSALL"
+  items_stub "$(item t review high human '{"from":"auto:train","validate":"v"}')" "$(item v queued high human '{"after":"t"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_success
+  assert_output ''
+  items_stub "$(item t review high human '{"validate":"v"}')" "$(item v running high human '{"sessions":"s1"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_success
+  # a split item: its validate: names the closed first PR's item, and the second PR's validate item is after: it (ar-8740)
+  items_stub "$(item t review high human '{"validate":"v1"}')" "$(item v2 queued high human '{"tags":"validate","after":"t"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_success
+  # NEGATIVE CONTROL: a validate item no longer active, a review item with no validate, a running item naming one,
+  # and a validate-tagged item after another item
+  items_stub "$(item t review high human '{"validate":"gone"}')" "$(item u review high human)" \
+    "$(item w running high human '{"validate":"v"}')" "$(item v queued high human)" \
+    "$(item x queued high human '{"tags":"validate","after":"other"}')"
+  run "$SUBJECT" pipeline --check owner
+  assert_failure 1
+  assert_output '3 running, review or waiting with no session: t (review), u (review), w (running)'
+  run "$SUBJECT" chain
+  assert_line 'ownerless_running: t, u, w'
 }
 
 @test "pipeline: a step or stage carries the record's problems, and queued says why dispatch stopped" {

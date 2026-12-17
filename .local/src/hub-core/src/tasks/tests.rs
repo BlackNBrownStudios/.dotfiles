@@ -144,8 +144,8 @@ fn rows() -> Feed {
         lane: "agent".into(),
         state: "open".into(),
         priority: priority.into(),
-        text: text.into(),
-        raw: format!("- [ ] {text}"),
+        row_text: text.into(),
+        raw_line: format!("- [ ] {text}"),
         ..Default::default()
     };
     let mut f = Feed {
@@ -169,14 +169,14 @@ fn rows() -> Feed {
             .iter_mut()
             .zip([("backlog", 1), ("now", 9), ("next", 1), ("next", 5)])
     {
-        r.section = Some(section.into());
+        r.section_id = Some(section.into());
         r.rank = rank;
     }
     f
 }
 
 fn texts<'a>(rows: &[&&'a Row]) -> Vec<&'a str> {
-    rows.iter().map(|r| r.text.as_str()).collect()
+    rows.iter().map(|r| r.row_text.as_str()).collect()
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn a_row_shows_the_state_of_the_active_item_that_names_it() {
     f.rows[1].id = Some("de-2".into());
     f.rows[2].id = Some("de-1".into());
     let item = |row: &str, state| crate::queue::Item {
-        row: Some(row.into()),
+        row_id: Some(row.into()),
         state,
         ..Default::default()
     };
@@ -228,14 +228,14 @@ fn a_queued_sprint_reads_its_start_and_queued() {
     s.queued = true;
     let t = s.times(now);
     assert_eq!(
-        (t.started.as_str(), t.left.as_str(), t.finish.as_str()),
+        (t.started.as_str(), t.left.text(), t.finish.text()),
         ("11-19 21:59", "queued", "~22:29")
     );
     // NEGATIVE CONTROL: once it opens it counts down from now like any sprint.
     s.queued = false;
     let t = s.times(now);
     assert_eq!(
-        (t.started.as_str(), t.left.as_str(), t.finish.as_str()),
+        (t.started.as_str(), t.left.text(), t.finish.text()),
         ("11-19 21:59", "30h 49m", "~15:40")
     );
 }
@@ -293,9 +293,9 @@ fn a_sprint_reads_its_time_left_and_projected_finish() {
     assert_eq!(
         (
             t.started.as_str(),
-            t.cut.as_str(),
-            t.left.as_str(),
-            t.finish.as_str(),
+            t.cut_at.as_str(),
+            t.left.text(),
+            t.finish.text(),
             t.late
         ),
         ("11-19 14:25", "11-19 15:59", "49m", "~15:40", false)
@@ -303,23 +303,15 @@ fn a_sprint_reads_its_time_left_and_projected_finish() {
     // 20 weight at 1 per hour lands tomorrow, after a cut that has passed.
     let t = sprint(Some("2026-11-19T14:00"), 20, 1.0).times(now);
     assert_eq!(
-        (
-            t.started.as_str(),
-            t.left.as_str(),
-            t.finish.as_str(),
-            t.late
-        ),
+        (t.started.as_str(), t.left.text(), t.finish.text(), t.late),
         ("11-19", "over", "~11-20 11:10", true)
     );
     // With no cut the due day's end is the sprint's end.
     let t = sprint(None, 1, 1.0).times(now);
-    assert_eq!((t.cut.as_str(), t.left.as_str()), ("11-19", "8h 50m"));
+    assert_eq!((t.cut_at.as_str(), t.left.text()), ("11-19", "8h 50m"));
     // NEGATIVE CONTROL: no shipping history is no estimate, never a guess; nothing open is done.
     let t = sprint(Some("2026-11-19T15:59"), 3, 0.0).times(now);
-    assert_eq!(
-        (t.finish.as_str(), t.late),
-        (crate::reading::NO_DATA, false)
-    );
+    assert_eq!((t.finish.text(), t.late), (crate::reading::NO_DATA, false));
     assert_eq!(sprint(None, 0, 0.0).times(now).finish, "done");
     // A feed from a notes that predates the weights: rows open, no weight, no opened day.
     let old = SprintLine {
@@ -330,7 +322,7 @@ fn a_sprint_reads_its_time_left_and_projected_finish() {
     };
     let t = old.times(now);
     assert_eq!(
-        (t.started.as_str(), t.finish.as_str()),
+        (t.started.as_str(), t.finish.text()),
         ("-", crate::reading::NO_DATA),
         "unknown, never done"
     );
@@ -344,7 +336,11 @@ fn a_sprint_reads_its_time_left_and_projected_finish() {
 #[test]
 fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
     let mut f = rows();
-    let all: Vec<&str> = f.open_rows(None).iter().map(|r| r.text.as_str()).collect();
+    let all: Vec<&str> = f
+        .open_rows(None)
+        .iter()
+        .map(|r| r.row_text.as_str())
+        .collect();
     // Now before Next up before Backlog, then the feed's rank; the old priority sort put the
     // urgent "water" first.
     assert_eq!(all, ["wire the bar #size/m", "water", "ship", "tidy"]);
@@ -352,11 +348,15 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
     assert!(f.open_rows(Some(("personal", "garden"))).is_empty());
     // A row in the Backlog section sorts after Board, whatever its rank.
     for (text, section) in [("water", "backlog"), ("tidy", "board")] {
-        let r = f.rows.iter_mut().find(|r| r.text == text).unwrap();
-        r.section = Some(section.into());
+        let r = f.rows.iter_mut().find(|r| r.row_text == text).unwrap();
+        r.section_id = Some(section.into());
         r.rank = 0;
     }
-    let all: Vec<&str> = f.open_rows(None).iter().map(|r| r.text.as_str()).collect();
+    let all: Vec<&str> = f
+        .open_rows(None)
+        .iter()
+        .map(|r| r.row_text.as_str())
+        .collect();
     assert_eq!(all, ["wire the bar #size/m", "ship", "tidy", "water"]);
     let labels = section_labels(&f.open_rows(None), false);
     assert_eq!(
@@ -421,10 +421,10 @@ fn the_rows_table_filters_on_any_tag_and_each_chip() {
 fn closed_rows_run_by_the_day_they_closed_then_by_project() {
     let done = |project: &str, closed: Option<&str>| Row {
         state: "done".into(),
-        section: Some("done".into()),
+        section_id: Some("done".into()),
         project: Some(project.into()),
         closed: closed.map(Into::into),
-        text: project.into(),
+        row_text: project.into(),
         ..Default::default()
     };
     let f = Feed {
@@ -439,7 +439,7 @@ fn closed_rows_run_by_the_day_they_closed_then_by_project() {
     };
     let all = f.board_rows(None);
     let closed = &all[all.len() - 4..];
-    let names: Vec<&str> = closed.iter().map(|r| r.text.as_str()).collect();
+    let names: Vec<&str> = closed.iter().map(|r| r.row_text.as_str()).collect();
     assert_eq!(names, ["arena", "demo", "garden", "old"]);
     assert_eq!(
         section_labels(closed, false),
@@ -485,10 +485,7 @@ fn the_feed_marks_what_was_filed_today() {
 #[test]
 fn a_title_is_the_few_words_before_the_first_clause() {
     // notes sets `type` on exactly these `type(area): ` rows.
-    let title = |t: &str| {
-        let t = crate::text::title(t);
-        (t.title, t.summary)
-    };
+    let title = |t: &str| crate::text::title(t).split();
     // The board rows as they stand on unity-core-playground (2026-11-12).
     for (text, want) in [
         (
@@ -811,7 +808,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     );
     let chips = View::new::<Row>("id:=ucp-5", "", "", "").states(&rows);
     assert_eq!(
-        (&*chips[0].name, chips[0].n),
+        (&*chips[0].state, chips[0].n),
         ("mine", 1),
         "the default chip counts what it lists"
     );
@@ -883,7 +880,7 @@ fn the_feed_parses_and_focus_rows_become_a_count() {
     );
     assert_eq!(feed.rows.len(), 1, "no focus row is left among the rows");
     // what the Filed today card reads
-    assert_eq!(feed.today, "2026-11-04");
+    assert_eq!(feed.day, "2026-11-04");
     assert_eq!(feed.projects[0].inbox, 2);
     assert_eq!(feed.rows[0].id.as_deref(), Some("de-3"));
     assert_eq!(feed.rows[0].filed.as_deref(), Some("2026-11-04"));
@@ -1132,7 +1129,7 @@ fn a_reopen_names_the_closed_row_by_its_id_and_why() {
     }
     assert!(argv(&w("playtest", reopen("ar-142", "x"))).is_err());
     let audit = w("agent", reopen("ar-142", "reverted")).audit_entry("me", "web");
-    assert_eq!(audit.action, "board.reopened");
+    assert_eq!(audit.verb, "board.reopened");
 }
 
 #[test]
@@ -1338,7 +1335,7 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
             lane: lane.into(),
             state: state.into(),
             r#type: Some(ty.into()),
-            section: Some(section.into()),
+            section_id: Some(section.into()),
             held_until: (gate.starts_with("at/") && state != "done")
                 .then(|| "2099-12-31T00:00".into()),
             parked: gate.starts_with("hold/row-") && state == "open",

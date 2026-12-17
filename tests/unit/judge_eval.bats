@@ -205,6 +205,29 @@ ask_fixture() {
   assert_line '[["row three","failed"],["row two","done/failed"]]'
 }
 
+@test "dispatch-judge: a shaping item queued before the verdict does not label it; the work item queued after does" {
+  local at; at="$(date -Iseconds)"
+  v() { jq -cn --arg k "$1" --arg at "$at" '{verdict: "dispatch", project: "p", key: $k, at: $at, rule: "fits", judge_call: "d1"}'; }
+  q() { jq -cn --arg k "$1" --arg t "$2" --arg q "$3" --arg st "$4" '{from: "board:p:\($k)", state: "done", status: $st, tags: $t, queued: $q}'; }
+  local before after; before="$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)"; after="$(date -u -d '+1 min' +%Y-%m-%dT%H:%M:%SZ)"
+  { v 'row one'; v 'row two'; v 'row three'; v 'row four'; v 'row five'; } > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  {
+    # the list order is the queue's, not the time order: the shaping item is last, as in the live queue
+    q 'row one' 'tier2 requested' "$after" ok; q 'row one' 'shaping requested' "$before" cancelled
+    q 'row two' 'tier2 requested' "$after" cancelled; q 'row two' 'shaping requested' "$before" cancelled
+    # only a shaping item, before or after the verdict: it never ran the work, so the verdict is pending
+    q 'row three' 'shaping requested' "$before" cancelled
+    q 'row five' 'shaping requested' "$after" cancelled
+    # a work item queued before the verdict and a shaping item last: the work item labels it, not the shaping one
+    q 'row four' 'tier2 requested' "$before" ok; q 'row four' 'shaping requested' "$after" cancelled
+  } > "$QUEUE"
+  run "$JUDGE_EVAL" dispatch-judge --json
+  assert_success
+  run jq -c '.agents[0] | [.total | .tp, .fp], (.misses | map([.id, .answer]) | sort)' <<<"$output"
+  assert_line '[2,1]'
+  assert_line '[["row two","done/cancelled"]]'
+}
+
 @test "dispatch-judge: an unrated end is not wrong; a failed line is, though a later cleared restarted its count" {
   local at; at="$(date -Iseconds)"
   v() { jq -cn --arg v "$1" --arg k "$2" --arg at "${3:-$at}" '{verdict: $v, project: "p", key: $k, at: $at, rule: "fits", judge_call: "d1"}'; }
@@ -525,6 +548,34 @@ cell() {
   run jq -c '.agents[0] | [.total | .verdicts, .tp, .fp, .pending, .scored, .precision], (.misses | map([.id, .answer]) | sort)' <<<"$output"
   assert_line '[20,10,8,2,18,55.6]'
   assert_line '[["t-edited","edited by ab12cd34"],["t-mixed","tagged by inbox-size"],["t-moved","rehomed"],["t-resized","tagged by human"],["t-retitled","edited by inbox-triage"],["t-skip-person","dropped by fleet-dispatch"],["t-whyed-human","tagged by human"],["t-whyswap","tagged by ab12cd34"]]'
+}
+
+@test "inbox-triage: the row's own session and a dispatch drop of a session line are no correction of the filing (ar-9065)" {
+  # the queue item a session works a row under: its slug is the writer of that session's touches
+  jq -cn '{slug: "validate-t-own-slug-ab12", from: "board:demo:t-own-slug", row: "demo:t-own-slug", state: "running"}' > "$QUEUE"
+  {
+    # the row's own session, by the row id (dispatch names the item after the row) and by an item slug from the row
+    ev filed t-own-id "$(ago '-3 days')"; ev edited t-own-id "$(ago '-3 days +1 hour')" by=t-own-id
+    ev filed t-own-slug "$(ago '-3 days')"; ev tagged t-own-slug "$(ago '-3 days +1 hour')" by=validate-t-own-slug-ab12 'why=+#needs/cluster'
+    # controls: the item slug of another row is no owner here; the own session rehoming the row moves it off the triager's project;
+    # a human touch after the own session's still counts
+    ev filed t-own-rehome "$(ago '-3 days')"; ev rehomed t-own-rehome "$(ago '-3 days +1 hour')" by=t-own-rehome
+    ev filed t-own-then-human "$(ago '-3 days')"; ev edited t-own-then-human "$(ago '-3 days +1 hour')" by=t-own-then-human
+    ev tagged t-own-then-human "$(ago '-3 days +2 hours')" by=human 'why=-#size/s +#size/l'
+    ev filed t-other-slug "$(ago '-3 days')"; ev edited t-other-slug "$(ago '-3 days +1 hour')" by=validate-t-own-slug-ab12
+    # any fleet-dispatch drop of a session line is the dispatch lane's call on the work; control: the same drop of a line the triager laned
+    ev filed t-dup-session "$(ago '-3 days')" 'text=#agent #from/ar-1 fix(x): rotate it'; ev dropped t-dup-session "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=dropped: duplicate of ar-2'
+    ev filed t-dup-person "$(ago '-3 days')" 'text=fix(x): rotate it'; ev dropped t-dup-person "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=dropped: duplicate of ar-2'
+    # a session or pass tagging the PR a row waits on gates it; control: a human's
+    ev filed t-pr "$(ago '-3 days')"; ev tagged t-pr "$(ago '-3 days +1 hour')" by=ab12cd34 'why=+#after/ar-1 +#pr/o/r/12'
+    ev filed t-pr-off "$(ago '-3 days')"; ev tagged t-pr-off "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=-#pr/o/r/12'
+    ev filed t-pr-human "$(ago '-3 days')"; ev tagged t-pr-human "$(ago '-3 days +1 hour')" by=human 'why=+#pr/o/r/12'
+  } > "$INGEST"
+  run "$JUDGE_EVAL" inbox-triage --json
+  assert_success
+  run jq -c '.agents[0] | [.total | .tp, .fp], (.misses | map([.id, .answer]) | sort)' <<<"$output"
+  assert_line '[5,5]'
+  assert_line '[["t-dup-person","dropped by fleet-dispatch"],["t-other-slug","edited by validate-t-own-slug-ab12"],["t-own-rehome","rehomed by t-own-rehome"],["t-own-then-human","tagged by human"],["t-pr-human","tagged by human"]]'
 }
 
 @test "inbox-triage: a priority the pass sets on a row it filed is no correction of the filing" {

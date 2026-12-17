@@ -19,29 +19,7 @@ ask_rows() {
 asks_md() {
   local last="never"
   has_progress && last=$(jq -rs "$JQ_LIB"'max_by(.epoch) | .epoch | hm' <(progress_cat))
-  jq -r --arg last "$last" '
-    def age: if . < 48 then "\(floor)h" else "\(. / 24 | floor)d" end;
-    def cell: gsub("\\|"; "\\|") | if length > 140 then .[0:140] + "..." else . end;
-    def holds: if .holds == "" then "-" else .holds end;
-    "# Pending asks",
-    "",
-    "\(length) pending. Sessions as sampled \($last). In hub Home'"'"'s order: what each holds (its session, plan phases left, queued items after it) times how long it waited; fields: the fleet-bench skill.",
-    "",
-    "## Blocking a live session",
-    "",
-    (map(select(.live)) | if length == 0 then "None." else
-      "| Ask | Session | Age | Holds | Recommend | Question |", "|---|---|---|---|---|---|",
-      (.[] | "| \(.id) | \(.target) | \(.age_h | age) | \(holds) | \(.recommend | if . == "" then "-" else . end) | \(.question | cell) |")
-    end),
-    "",
-    "## No live session behind them",
-    "",
-    "Headless asks and asks whose session has ended. Answer, or cancel with `agent-ask cancel <id>` when it no longer applies.",
-    "",
-    (map(select(.live | not)) | if length == 0 then "None." else
-      "| Ask | Project | Age | Holds | Recommend | Question |", "|---|---|---|---|---|---|",
-      (.[] | "| \(.id) | \(.project) | \(.age_h | age) | \(holds) | \(.recommend | if . == "" then "-" else . end) | \(.question | cell) |")
-    end)' <<<"$1"
+  bench_store asks-page --last "$last" <<<"$1"
 }
 
 # asks_line <rows> <top-n> <max-chars> -> one plain line (comms-standard): the count, the top
@@ -49,23 +27,7 @@ asks_md() {
 # always), and where to see them all. Ids and session targets stay in asks.md; the line is
 # read on a lock screen and in the briefing.
 asks_line() {
-  # bounded: a number, flag or timestamp
-  jq -r --argjson k "$2" --argjson max "$3" '
-    def age: if . < 48 then "\(floor)h" else "\(. / 24 | floor)d" end;
-    # The first sentence is the question; the rest is context. A question is never cut:
-    # one too long for the line is named by its "topic:" label (else its project) and id instead.
-    def name: ((.question | capture("^(?<t>[^:?.!]{3,60}): ") | .t) // "a \(.project) question") + ", ask \(.id)";
-    def q: .question | gsub("\\s+"; " ") | ((capture("^(?<s>.*?[?.!])( |$)") | .s) // .);
-    def meta: " (\(.age_h | age)" + (if .recommend != "" then ", recommend \(.recommend)" else "" end) + ")";
-    (map(select(.live)) | length) as $l
-    | ((if length == 1 then "1 question waits on you" else "\(length) questions wait on you" end)
-      + (if $l == 0 then ", none holding up a session" else ", \($l) holding up a session" end)
-      + ". Top: ") as $head
-    | ". List: fleet-bench asks." as $tail
-    | def fits($l): ($head + ($l | join("; ")) + $tail | length) <= $max;
-      reduce (.[:$k][] | [q + meta, name + meta]) as [$full, $short] ([];
-        if fits(. + [$full]) then . + [$full] elif length == 0 or fits(. + [$short]) then . + [$short] else . end)
-    | $head + join("; ") + $tail' <<<"$1"
+  bench_store asks-line --top "$2" --max "$3" <<<"$1"
 }
 
 # The page for these asks is hub's (`hub needs --page` in hub-needs-page.service, after every fleet-state pass).
@@ -242,8 +204,7 @@ ledger_proof() {
 ledger_asks() {
   local rows
   if rows=$(ask_rows 2>/dev/null); then
-    # bounded: a numeric setting
-    jq -r --argjson d "$ASK_STALE_DAYS" '"asks_pending=\(length)", "asks_stale=\(map(select(.age_h > $d * 24)) | length)"' <<<"$rows"
+    bench_store asks-counts --stale-days "$ASK_STALE_DAYS" <<<"$rows"
   else
     echo "asks_pending=?"; echo "asks_stale=?"
   fi

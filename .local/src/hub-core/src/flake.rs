@@ -90,12 +90,12 @@ pub enum Verdict {
     Broken,
 }
 
-/// One cause of the table: its name, the arm that names it when a case fails there alone, and the
-/// regexes of the failure messages it takes.
+/// One cause of the table: its name (`id`), the arm that names it when a case fails there alone,
+/// and the regexes of the failure messages it takes.
 #[derive(Debug)]
 pub struct CauseDef {
-    pub name: String,
-    pub arm: Option<String>,
+    pub id: String,
+    pub arm_key: Option<String>,
     pub signatures: Vec<Regex>,
 }
 
@@ -150,8 +150,8 @@ impl Causes {
                 );
             }
             causes.push(CauseDef {
-                name,
-                arm: c.get("arm").and_then(Value::as_str).map(str::to_string),
+                id: name,
+                arm_key: c.get("arm").and_then(Value::as_str).map(str::to_string),
                 signatures,
             });
         }
@@ -176,15 +176,15 @@ impl Causes {
         self.causes
             .iter()
             .find(|c| c.signatures.iter().any(|s| s.is_match(message)))
-            .map(|c| c.name.as_str())
+            .map(|c| c.id.as_str())
     }
 
     /// The first cause that names `arm`: a case failing there alone takes it.
     fn named_by_arm(&self, arm: &str) -> Option<&str> {
         self.causes
             .iter()
-            .find(|c| c.arm.as_deref() == Some(arm))
-            .map(|c| c.name.as_str())
+            .find(|c| c.arm_key.as_deref() == Some(arm))
+            .map(|c| c.id.as_str())
     }
 }
 
@@ -340,7 +340,8 @@ pub struct CaseScore {
     pub pooled: Block,
     /// Why it flakes: the table's cause, `unclassified` when none fits; None for a case with no
     /// flake evidence, or when no table was read.
-    pub cause: Option<String>,
+    #[serde(rename = "cause")]
+    pub cause_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -551,7 +552,7 @@ impl Scorer {
                 msg: if r.result == "passed" {
                     0
                 } else {
-                    self.intern(&r.message)
+                    self.intern(r.message.full())
                 },
             };
             self.cases
@@ -662,7 +663,7 @@ impl Scorer {
                     fullname: self.strings[*case as usize].clone(),
                     arms,
                     pooled,
-                    cause,
+                    cause_id: cause,
                 },
             );
         }
@@ -702,7 +703,7 @@ impl Scorer {
         let by_votes = t
             .causes
             .iter()
-            .filter_map(|c| votes.get(c.name.as_str()).map(|v| (*v, &c.name)))
+            .filter_map(|c| votes.get(c.id.as_str()).map(|v| (*v, &c.id)))
             .fold(None::<(usize, &String)>, |best, (v, n)| match best {
                 Some((bv, _)) if bv >= v => best,
                 _ => Some((v, n)),
@@ -820,7 +821,7 @@ pub fn causes_table(s: &Score) -> String {
         out.push_str(&format!(
             "{:?}\t{}\t{}/{}\t{}\n",
             c.pooled.verdict,
-            c.cause.as_deref().unwrap_or("-"),
+            c.cause_id.as_deref().unwrap_or("-"),
             c.pooled.f,
             c.pooled.n,
             c.fullname
@@ -1071,7 +1072,8 @@ mod tests {
         let t = table();
         let mut rows = passes("T.Load", 5, 100);
         let mut a = row("T.Load", "p100", 600, false);
-        a.message = "SetUp : Timed out after 20s at Host() waiting".into();
+        a.message =
+            crate::display::Shown::note_lines("SetUp : Timed out after 20s at Host() waiting");
         rows.push(a);
         let mut slow = row("T.Slow", "s", 10, false);
         slow.frame_ms = "250".into();
@@ -1083,7 +1085,7 @@ mod tests {
         let mut batch = row("T.Batch", "b", 20, false);
         batch.role = "batch".into();
         let mut odd = row("T.Odd", "o", 30, false);
-        odd.message = "Expected 1 but was 2".into();
+        odd.message = crate::display::Shown::note_lines("Expected 1 but was 2");
         let mut rows2 = vec![
             slow,
             slow_pass,
@@ -1094,13 +1096,13 @@ mod tests {
         ];
         rows.append(&mut rows2);
         let s = score_with(rows, Some(&t));
-        assert_eq!(s.cases["T.Load"].cause.as_deref(), Some("load"));
-        assert_eq!(s.cases["T.Slow"].cause.as_deref(), Some("clock"));
-        assert_eq!(s.cases["T.Batch"].cause.as_deref(), Some("isolation"));
-        assert_eq!(s.cases["T.Odd"].cause.as_deref(), Some("unclassified"));
+        assert_eq!(s.cases["T.Load"].cause_id.as_deref(), Some("load"));
+        assert_eq!(s.cases["T.Slow"].cause_id.as_deref(), Some("clock"));
+        assert_eq!(s.cases["T.Batch"].cause_id.as_deref(), Some("isolation"));
+        assert_eq!(s.cases["T.Odd"].cause_id.as_deref(), Some("unclassified"));
         // a case with no flake evidence has no cause
         assert_eq!(
-            score_with(passes("T.A", 3, 1), Some(&t)).cases["T.A"].cause,
+            score_with(passes("T.A", 3, 1), Some(&t)).cases["T.A"].cause_id,
             None
         );
         // the table's lift bound rules the verdict: 0 of 29 is stable at 12%

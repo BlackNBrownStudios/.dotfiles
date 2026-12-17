@@ -25,23 +25,6 @@ impl Outcomes {
     }
 }
 
-/// `. != ""` on `(.k // "")`: set to anything but null, false or "".
-pub fn set(v: &Value) -> bool {
-    v.truthy() && v.as_str() != Some("")
-}
-
-/// The JSON values of `f` before its first text that is not one (`jq -c 'objects' f || true`
-/// keeps the objects among them); none when it cannot be read.
-pub fn prefix(f: &Path) -> Vec<Value> {
-    let Ok(text) = outcomes::read(f) else {
-        return Vec::new();
-    };
-    json::stream(&text)
-        .map_while(Result::ok)
-        .map(|(v, _)| v)
-        .collect()
-}
-
 /// An item's session ids: `(.sessions // "") | split(" ") | map(select(. != ""))`.
 pub fn sids(item: &Value) -> Vec<&str> {
     item.at("sessions")
@@ -116,6 +99,16 @@ fn pr_at(b: &[u8], i: usize) -> Option<(usize, &[u8], &[u8])> {
     let n = r + skip;
     let end = n + b[n..].iter().take_while(|c| c.is_ascii_digit()).count();
     (end > n).then_some((end, &b[i..r], &b[n..end]))
+}
+
+/// A PR key (`owner/repo#N`) under one canonical slug: its repo lowercased, then mapped by
+/// `moved` (ci_moved: lowercase old slug -> the slug GitHub answers) and lowercased, so a PR
+/// recorded under two slugs of a moved repo is one key (kpi.sh's `canon`, ar-9451).
+pub fn canon(key: &str, moved: &Value) -> String {
+    let (repo, rest) = key.split_at(key.find('#').unwrap_or(key.len()));
+    let repo = repo.to_lowercase();
+    let repo = moved.at(&repo).as_str().map_or(repo, str::to_lowercase);
+    format!("{repo}{rest}")
 }
 
 /// Every PR an item names (`pr` and `prs`, owner/repo#N or a pull URL), as lowercase

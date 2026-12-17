@@ -54,12 +54,12 @@ load 'common'
 }
 
 # ar-7884: ar-3360 and ar-3430 were cancelled as a duplicate and as done, and reap handed their rows back.
-@test "cancel --as done or duplicate records cancel_as:, needs a why, and takes no other value" {
+@test "cancel --as done, duplicate or moot records cancel_as:, needs a why, and takes no other value" {
   "$AQ" add --project game --from shepherd --slug d1 "d1"
   "$AQ" add --project game --from shepherd --slug d2 "d2"
   "$AQ" add --project game --from shepherd --slug d3 "d3"
   run "$AQ" cancel d1 --as gone --why "x"
-  assert_failure; assert_output --partial "is done or duplicate, not gone"
+  assert_failure; assert_output --partial "is done, duplicate or moot, not gone"
   run "$AQ" cancel d1 --as duplicate
   assert_failure; assert_output --partial "duplicate drops the item's board row with its --why"
   [ -n "$(item queued d1)" ]
@@ -77,6 +77,34 @@ load 'common'
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel d3 --why "blocked"
   assert_success
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d3.md)" cancel_as)" ]
+}
+
+# ar-8161: sessions cancelled moot, stale and owned-by work plainly, and agent-land so cancelled a validate item
+# whose PR head moved; reap read each as a failed run, un-started the row, and the next fill ran it again.
+@test "a session's plain cancel of a row item is refused; --as moot or a terminal cancel closes it" {
+  "$AQ" add --project game --from board:game:g2-7 --slug r1 "row work" >/dev/null
+  "$AQ" add --project game --from shepherd --slug r2 "linked row work" >/dev/null
+  "$AQ" set r2 row=game:g2-8 >/dev/null
+  "$AQ" add --project game --from board:game:g2-9 --slug r3 "row work, the human's hand" >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel r1 --why "moot: the loader rewrite removed it"
+  assert_failure
+  assert_output --partial "r1 works board row game:g2-7, and a plain cancel hands that row back to run again"
+  # Owned by another item: the refusal points at a return gated on the owner's row (agent_queue_move.bats tests that gate).
+  assert_output --partial "agent-queue return r1"
+  assert_output --partial "--gate after/<that item's row id>"
+  AGENT_QUEUE_ITEM=sweeper run "$AQ" move r2 done --status cancelled --why "stale"
+  assert_failure; assert_output --partial "r2 works board row game:g2-8"
+  [ -n "$(item queued r1)" ] && [ -n "$(item queued r2)" ]
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel r1 --as moot --why "moot: the loader rewrite removed it"
+  assert_success
+  [ "$(field "$(done_item r1)" cancel_as)" = moot ]
+  AGENT_QUEUE_ITEM=sweeper run "$AQ" move r2 done --status cancelled --as moot --why "stale: the watch it fixed is gone"
+  assert_success
+  [ "$(field "$(done_item r2)" cancel_as)" = moot ]
+  # NEGATIVE CONTROL: the human at a terminal is not held, and records no canceller.
+  run "$AQ" cancel r3
+  assert_success
+  [ -z "$(field "$(done_item r3)" cancel_as)" ]
 }
 
 # 2026-11-12: two cleanup sessions cancelled 425 items and the items said only "cancelled".
@@ -117,7 +145,7 @@ load 'common'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-h2.md)" cancel_why)" = "not needed" ]
 }
 
-@test "move --status cancelled takes the same --why, and --why on any other close is refused" {
+@test "move --status cancelled takes the same --why, and --why on a failed close is refused" {
   "$AQ" add --project game --from shepherd --slug m1 "m1"
   "$AQ" add --project game --from shepherd --slug m2 "m2"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m1 done --status cancelled
@@ -127,11 +155,13 @@ load 'common'
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-m1.md)"
   [ "$(field "$f" cancelled_by)" = sess-9 ]
   [ "$(field "$f" cancel_why)" = gone ]
-  run "$AQ" move m2 done --status failed --why "x"
-  assert_failure; assert_output --partial "--why, --as and --ask record a cancel"
-  # a failed close from a session still needs no reason
+  run "$AQ" move m2 done --status failed --as moot
+  assert_failure; assert_output --partial "--as and --ask record a cancel"
+  # a failed close from a session needs no --why: it records what the close observed (ar-9031)
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m2 done --status failed
   assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-m2.md)"
+  [[ "$(field "$f" note)" == "closed failed with no reason given"*"(sess-9)" ]] || fail "note: $(field "$f" note)"
 }
 
 # 2026-11-12 (ar-2299): a bulk return by `cancel` left every item after: it dead, and a cleanup then
@@ -290,6 +320,106 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ -z "$(asks)" ]
   run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
   assert_output "fz "
+}
+
+# ar-9661: land-pr-...-5827 sat behind failed ar-8489 for good while ar-9635 landed ar-8489's PR #5830.
+@test "a failed blocker whose PR a live item took over re-gates the items after it onto that item, with no return and no ask (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  legacy fc "after: fb" --project game --from shepherd "c"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
+  "$AQ" add --project game --running --slug ft "takes over the PR"
+  "$AQ" set ft pr=o/game#7
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ "$(field "$(item queued fc)" after)" = fb ]
+  [ -z "$(field "$(item queued fb)" dead_ask)" ]
+  assert_called "--stage queue --action item-set --from game --item fb"
+  assert_called "after=ft: fa failed, ft took over its PR"
+  [ -z "$(asks)" ]
+  run grep -c "ptask game --agent unstart" "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # It is held on ft now, and the hold clears when ft lands.
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"fb\") | .hold // \"\"'"
+  assert_output "after ft"
+  "$AQ" set ft merged=aaa111
+  run "$AQ" move ft done --status ok
+  assert_success
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"fb\") | .hold // \"\"'"
+  assert_output ""
+  # A later tick finds nothing to settle.
+  run "$AQ" settle-after --all
+  assert_success
+  [ -n "$(item queued fb)" ]
+}
+
+@test "a live item that names #of/<failed> in its brief and lists a PR takes over too (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2
+  "$AQ" add --project game --running --slug ft "redo the work #of/fa"
+  "$AQ" set ft pr=o/game#9
+  "$AQ" move fa running >/dev/null
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ -z "$(asks)" ]
+}
+
+# Negative controls: the same failure, each with a taker the search must not take.
+@test "a failed blocker with no taker, an unrelated live item, or a taker with no PR still returns or asks (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2
+  # Unrelated live item with its own PR, one in another project on the same PR, and an #of/ taker with no PR.
+  "$AQ" add --project game --running --slug fu "unrelated"
+  "$AQ" set fu pr=o/game#3
+  "$AQ" add --project app --running --slug fo "other project"
+  "$AQ" set fo pr=o/game#7
+  "$AQ" add --project game --running --slug fn "redo the work #of/fa"
+  # A phase sibling on a PR that lists partial: yes shares it by design.
+  "$AQ" add --project game --running --slug fp "phase of a shared PR"
+  "$AQ" set fp pr=o/game#7
+  sed -i '0,/^pr: /s//partial: yes\npr: /' "$(item running fp)"
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  run "$AQ" move fa done --status failed
+  assert_success
+  refute_output --partial "re-gated"
+  # The old path ran: fb went back to its row.
+  [ "$(field "$(done_item fb)" end_reason)" = returned ]
+  [ -z "$(item queued fb 2>/dev/null)" ]
+}
+
+@test "re-gating a plan phase marks its after: by hand, and every item in the chain loses its dead_ask (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  legacy fc "after: fb" --project game --from shepherd "c"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
+  sed -i '0,/^after: /s//phase_keys: ["two"]\ndead_ask: old1\nafter: /' "$(item queued fb)"
+  sed -i '0,/^after: /s//dead_ask: old2\nafter: /' "$(item queued fc)"
+  "$AQ" add --project game --running --slug ft "takes over the PR"
+  "$AQ" set ft pr=o/game#7
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ "$(field "$(item queued fb)" after_by_hand)" = yes ]
+  [ -z "$(field "$(item queued fb)" dead_ask)" ]
+  [ -z "$(field "$(item queued fc)" dead_ask)" ]
+  [ -z "$(field "$(item queued fc)" after_by_hand)" ]
 }
 
 @test "a failed phase asks once when an item after it is the human's work, and acts on the answer (ar-6144)" {

@@ -59,7 +59,7 @@ pub fn run_interactive(query: Option<&str>) -> Result<()> {
         &map_file,
         restore_line,
         query,
-        dispatched::saved().label(),
+        dispatched::saved_view().label(),
     );
     let _ = fs::remove_file(&map_file);
     let _ = fs::remove_file(search::notes_path(&map_file));
@@ -154,7 +154,7 @@ fn exit_on_gaps(gaps: &Gaps) -> Result<()> {
     std::process::exit(3)
 }
 
-/// Prefix G: jump to the next agent that needs the human, after the current one. With none, it
+/// `agent-panel next`: jump to the next agent that needs the human, after the current one. With none, it
 /// says so in the message bar and stays put; jumping somewhere else would read as "this one".
 /// Asks no live session owns have nowhere to jump to, so the message counts them.
 pub fn run_next() -> Result<()> {

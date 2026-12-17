@@ -373,7 +373,7 @@ fn enter_on_a_machines_row_opens_its_page_and_esc_comes_back() {
     assert!(screen(&mut a, 160, 30).contains(&format!("Reading {want}...")));
     let page = hub_core::machine_page::MachinePage {
         host: want.clone(),
-        head: format!("{want}, local, up"),
+        head: hub_core::display::Shown::sub(&format!("{want}, local, up")),
         ..Default::default()
     };
     a.handle(Msg::InfraPage(Box::new(InfraPage::Machine(
@@ -444,7 +444,7 @@ fn enter_on_a_pools_row_opens_its_page_a_link_and_tab_request_do_too_and_esc_com
     assert!(screen(&mut a, 160, 30).contains(&format!("Reading {want}...")));
     let page = hub_core::pool_page::PoolPage {
         pool: want.clone(),
-        head: format!("{want}, 1/3 busy, 2 waiting"),
+        head: hub_core::display::Shown::sub(&format!("{want}, 1/3 busy, 2 waiting")),
         ..Default::default()
     };
     a.handle(Msg::InfraPage(Box::new(InfraPage::Pool(
@@ -940,7 +940,7 @@ fn infra_strip_counts_red_ci_lines_on_runners_and_red_pipelines() {
         strip(&a)
     );
     if let Some(i) = a.infra.as_mut() {
-        i.ci.red = vec!["queued job needs gpu".into()];
+        i.ci.red = hub_core::display::Shown::notes(["queued job needs gpu"]);
     }
     assert!(
         strip(&a).starts_with("[Machines] Runners 1  Runs"),
@@ -1058,7 +1058,7 @@ fn a_refresh_keeps_the_selected_schedule_and_a_query_takes_every_key() {
         schedule("ci", "a", ""),
         schedule("ci", "b", ""),
     ]));
-    assert_eq!(a.selected_schedule().map(|r| r.name.as_str()), Some("b"));
+    assert_eq!(a.selected_schedule().map(|r| r.id.as_str()), Some("b"));
     a.handle(key('/'));
     a.handle(key('q'));
     a.handle(key('2'));
@@ -1154,6 +1154,53 @@ fn only_a_run_starting_or_ending_wakes_the_jobs_page() {
     assert!(is_job_file(&a.paths, &st.join("dream/run")));
     assert!(!is_job_file(&a.paths, &st.join("dream.stdout.log")));
     assert!(is_job_file(&a.paths, &a.paths.unity_runs));
+}
+
+/// agentctl's dir and each job dir are watched flat: a job's own tree (an opencode lane's
+/// sandbox) took one inotify watch per dir in it (ar-8903). A job dir made later is watched too.
+#[test]
+fn the_jobs_watch_stops_at_each_job_dir() {
+    use notify::event::{CreateKind, EventKind};
+    let mut a = app(Tab::Infra);
+    let st = std::env::temp_dir().join(format!("hub-tui-jobdirs-{}", std::process::id()));
+    std::fs::create_dir_all(st.join("opencode-nim/run/tmp/bats-run-x")).unwrap();
+    std::fs::write(st.join("runs.jsonl"), "").unwrap();
+    a.paths.agentctl = st.clone();
+    let w = a.watched();
+    let _ = std::fs::remove_dir_all(&st);
+    assert!(w.contains(&(st.clone(), false)));
+    assert!(w.contains(&(st.join("opencode-nim"), false)));
+    assert!(w
+        .iter()
+        .all(|(p, _)| !p.starts_with(st.join("opencode-nim/run"))));
+    assert!(
+        !w.contains(&(st.join("runs.jsonl"), false)),
+        "a file is no job dir"
+    );
+    let made = |kind, p: PathBuf| notify::Event::new(kind).add_path(p);
+    let folder = EventKind::Create(CreateKind::Folder);
+    assert_eq!(
+        new_job_dir(&a.paths, &made(folder, st.join("dream"))),
+        Some(st.join("dream"))
+    );
+    assert_eq!(
+        new_job_dir(&a.paths, &made(folder, st.join("opencode-nim/run/tmp/y"))),
+        None
+    );
+    let job = |e: &notify::Event| job_msg(&a.paths, e);
+    assert!(matches!(
+        job(&made(folder, st.join("dream"))),
+        Some(Msg::JobDir(_))
+    ));
+    assert!(matches!(
+        job(&made(folder, st.join("dream/run"))),
+        Some(Msg::Files)
+    ));
+    let file = EventKind::Create(CreateKind::File);
+    assert_eq!(
+        new_job_dir(&a.paths, &made(file, st.join("dream.stdout.log"))),
+        None
+    );
 }
 
 #[test]

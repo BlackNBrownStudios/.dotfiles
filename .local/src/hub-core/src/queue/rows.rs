@@ -30,8 +30,8 @@ pub enum Stuck {
     Stalled,
     /// No session of a fresh, full fleet pass works it, `NO_SESSION_GRACE_MIN` after it started.
     NoSession,
-    /// fleet-dispatch spent its fix-ci tries on the PR and filed an agent row (#red #escalate) for it
-    /// (`fix_human`, a name from when the row went to the human).
+    /// fleet-dispatch spent its fix-ci tries on the PR and asked the human about it (ask_stuck, ar-9811)
+    /// (`fix_human`, a name from when a row went to the human).
     PrRed,
     /// As `PrRed`, but the tries were a lander's (`pr_owner: land`): green, and not merging.
     PrGreen,
@@ -182,7 +182,9 @@ impl QueueRow<'_> {
                 "no session of fleet-sessions' last pass works this item (session: {})",
                 self.item.session.as_deref().unwrap_or("none recorded")
             )),
-            (Some(Stuck::PrRed | Stuck::PrGreen), _) => self.item.note.clone(),
+            (Some(Stuck::PrRed | Stuck::PrGreen), _) => {
+                self.item.note.as_ref().map(|n| n.full().to_string())
+            }
             _ if self.item.cancelled() => Some(self.item.cancel_words()),
             _ => None,
         }
@@ -294,7 +296,7 @@ impl crate::table::Row for QueueRow<'_> {
                     .map(|h| session_name(&h.target))
                     .filter(|t| !t.is_empty()),
             ),
-            "plan" => text(i.plan_label.as_deref()),
+            "plan" => text(i.plan_label.as_ref().map(Shown::full)),
             "title" => Val::Text(i.title()),
             _ => Val::None,
         }
@@ -366,7 +368,7 @@ impl crate::table::Row for QueueRow<'_> {
     /// A bare word also finds the slug, the tags and the task the title was cut from.
     fn text(&self) -> String {
         let i = self.item;
-        [i.title.full(), &i.slug, &i.project, &i.tags, &i.task]
+        [i.title.full(), &i.slug, &i.project, &i.tags, &i.item_text]
             .join("\n")
             .to_lowercase()
     }

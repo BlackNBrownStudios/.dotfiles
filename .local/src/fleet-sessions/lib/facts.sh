@@ -144,6 +144,26 @@ main_state() {
      | [.workflow, $red.headSha, (.green.headSha // "-"), ($open // "-" | tostring)] | @tsv'
 }
 
+# pr_stuck: every branch's main_runs JSON on stdin -> "workflow \t newest run id \t branches" per PR-only
+# workflow (every run in view a pull_request* event) whose newest completed run on each of its
+# FLEET_PR_STUCK_RUNS most recent branches ended startup_failure (a newer run still queued or open reads as started), the conclusion GitHub gives a run that
+# starts no job (the ledger keeps no job count). One branch's later run that started clears it, and so
+# does MAIN_LIVE dropping a workflow that ran no more. ar-9630: a PR-only, unrequired workflow failing to
+# start on every PR read on no row, since main_state reads the default branch alone. Its own row source, not
+# main_health's: a red here is no base red, so pr_wait must not park a PR's real red behind it (#5891 review).
+pr_stuck() {
+  local n="$FLEET_PR_STUCK_RUNS"
+  [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 2 )) || n=3   # one branch is that PR's own red; 0 would name every PR-only workflow
+  # bounded: a number
+  jq -r --argjson n "$n" \
+    "$MAIN_LIVE"' | group_by(.workflowPath)[]
+     | select(all(.[]; .event // "" | startswith("pull_request")))
+     | [group_by(.headBranch)[] | max_by(.createdAt)]
+     | sort_by(.createdAt) | reverse | .[:$n]
+     | select(length == $n and all(.[]; .conclusion == "startup_failure"))
+     | [.[0].workflowName, (.[0].id | tostring), (length | tostring)] | @tsv'
+}
+
 # main_health <dir> -> "RED \t <detail> \t <red sha>", "OK" or "UNKNOWN", cached per repo per
 # pass. The cache line adds the repo name, and for an UNKNOWN whose ledger is down for a shared cause
 # (branch_runs rc 4) a fifth field `ledger`: main_rows folds those repos into one run ledger row.
@@ -168,6 +188,7 @@ main_health() {
 main_health_fill() {
   local dir="$1" url="$2" blame="$3" base b runs st wf red green open settle=0 wfs="" sha="" range one named p rc=0
   : > "$blame"
+  pr_stuck_fill "$dir" "$url"   # its own read of the ledger, whatever main's was
   base="$(default_base "$dir")"
   b="${base#*/}"
   # Could not look is not green: say so, so the shepherd never reads a dead gh, or runs main_state
@@ -200,6 +221,18 @@ main_health_fill() {
   # Every field non-empty: read with a tab IFS folds an empty field into the next.
   if [ -n "$wfs" ]; then printf 'RED\t%s\t%s\t%s\t%s\n' "$wfs" "${sha:0:8}" "$(basename "$url" .git)" "$settle"
   else echo OK; fi
+}
+
+# pr_stuck_fill <dir> <origin url>: the repo's pr_stuck lines, each with the repo name, in $CACHE/prstuck_<slug>
+# for main_rows (none: no file). Run by main_health's fill before it reads main, so a main the ledger cannot answer
+# for does not hide it.
+pr_stuck_fill() {
+  local slug f t all
+  slug="$(repo_slug "$1")" || return 0
+  f="$CACHE/prstuck_$slug" t="$CACHE/.prstuck_$slug.$BASHPID"   # the temp is dot-named: main_rows globs prstuck_*
+  all="$(runs_all "$1")" && [ -s "$all" ] || return 0
+  pr_stuck < "$all" 2>/dev/null | awk -F'\t' -v r="$(basename "$2" .git)" 'NF { print $0 "\t" r }' > "$t"
+  if [ -s "$t" ]; then mv -f "$t" "$f"; else rm -f "$t"; fi
 }
 
 # main_blame <dir> <PR> -> the red workflows of <dir>'s main whose suspects name <PR>, comma-joined;
@@ -327,21 +360,23 @@ in_checkout() {
 # A worker's checkout passes its <head> and <upstream branch> (worker_git_facts); <dir> is then this
 # machine's clone of its repo, which may not have that head.
 pr_of_head() {
-  local d="$1" branch="$2" head="${3:-}" up="${4:-}" row s o hit prs named
+  local d="$1" branch="$2" head="${3:-}" up="${4:-}" row s o hit key named
   if [ -z "$head" ]; then
     head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
     up="$(git -C "$d" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)"; up="${up#*/}"
   fi
   # The PR store lists every PR of the repo (thousands of rows): awk picks the few rows a bash
-  # read loop would have walked one by one (849K of a pass's 1M trace lines, 2026-11-16).
-  prs="$(prs_for "$d")"
-  [ -n "$prs" ] || return 0
-  hit="$(awk -F'\t' -v h="$head" '$5 == h { print; exit }' <<<"$prs")"
+  # read loop would have walked one by one (849K of a pass's 1M trace lines, 2026-11-16), from the
+  # pass file, not a copy through $(...) and here-strings (half of the lookup's 70 ms, ar-8333).
+  key="$(prs_key "$d")" || return 0
+  prs_fill "$d" "$key"
+  [ -s "$key" ] || return 0
+  hit="$(awk -F'\t' -v h="$head" '$5 == h { print; exit }' "$key")"
   [ -z "$hit" ] || { printf '%s\n' "$hit"; return; }
   # A branch cut from the default branch tracks it: that name is no PR of its own.
   if [ -n "$up" ]; then hit="$(default_base "$d")"; [ "$up" != "${hit#*/}" ] || up=""; fi
   # Names go in by ENVIRON, not -v, which would read a backslash in a branch name as an escape.
-  named="$(PR_BRANCH="$branch" PR_UP="$up" awk -F'\t' 'BEGIN { b = ENVIRON["PR_BRANCH"]; u = ENVIRON["PR_UP"] } $1 == b || (u != "" && $1 == u)' <<<"$prs")"
+  named="$(PR_BRANCH="$branch" PR_UP="$up" awk -F'\t' 'BEGIN { b = ENVIRON["PR_BRANCH"]; u = ENVIRON["PR_UP"] } $1 == b || (u != "" && $1 == u)' "$key")"
   [ -n "$named" ] || return 0
   while IFS= read -r row; do
     IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
@@ -378,14 +413,21 @@ pr_for_head() {
 # branch built on it (ar-82: agent-51 feat/tourney-daily-cap inside #1674). pr_for_head asks only
 # when HEAD has files the base lacks, so a HEAD still on the base, held by every PR, never asks.
 # A worker's checkout passes its <head>, as pr_of_head.
+# One walk answers for every open PR: the heads this clone has (cat-file), then those that descend from HEAD
+# (rev-list --ancestry-path lists a tip only when HEAD is its ancestor), where a merge-base call per PR cost
+# 230 ms on dotfiles' 57 open PRs (ar-8333).
 pr_holding_head() {
-  local d="$1" head="${2:-}" row o hit=""
-  [ -n "$head" ] || head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
-  while IFS= read -r row; do
-    IFS=$'\t' read -r _ _ _ _ o _ <<<"$row"
-    is_ancestor "$d" "$head" "$o" && hit="$row"
-  done < <(prs_for "$d" | awk -F'\t' '$3 == "OPEN"')   # newest first, so the last hit is the oldest
-  [ -z "$hit" ] || printf '%s\n' "$hit"
+  local d="$1" head key heads desc
+  head="$(GIT_NO_LAZY_FETCH=1 git -C "$d" rev-parse -q --verify "${2:-HEAD}^{commit}" 2>/dev/null)" || return 0
+  key="$(prs_key "$d")" || return 0
+  prs_fill "$d" "$key"
+  heads="$(awk -F'\t' '$3 == "OPEN" { print $5 }' "$key" \
+    | GIT_NO_LAZY_FETCH=1 git -C "$d" cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "commit" { print $1 }')"
+  [ -n "$heads" ] || return 0
+  # shellcheck disable=SC2086  # one sha a word
+  desc="$(GIT_NO_LAZY_FETCH=1 git -C "$d" rev-list --ancestry-path "^$head" $heads 2>/dev/null)" || return 0
+  # Rows are newest first, so the last hit is the oldest.
+  printf '%s\n%s\n' "$head" "$desc" | awk -F'\t' 'NR == FNR { if ($1 != "") held[$1]; next } $3 == "OPEN" && $5 in held { hit = $0 } END { if (hit != "") print hit }' - "$key"
 }
 
 # merged_inpr <state> <ahead> <based> -> 1 when a HEAD past its PR head is still nothing new: the PR is
@@ -564,20 +606,27 @@ parked_lines() {
 # sessions: id it is here too (ar-5878: every razer row read moved:, so its item's asks and plan went unread).
 # An item still running or waiting here wins over one that moved on; an item that recorded no
 # session: (added by hand, `add --running`) is here when it names this Claude session, and
-# here:<slug> is one waiting here, which decides no bucket but names the item on the row.
+# here:<slug> is one waiting here, which decides no bucket but names the item on the row. An item whose host: names
+# another machine than the row's (the <host>@ prefix of a worker's row, else FLEET_HOST) is that machine's unless this
+# session is the newest in its sessions:: joined by the tmux name alone it is no match (worktree and tmux names repeat
+# on every machine), and joined by an older session id it moved on, never here (ar-8936).
 # review:<slug> is one this session parked in review/: its open PR is the item's, and
 # fleet-dispatch's reap owns it once the session ends (own_parked_pr gives a red one a fix-ci session and a green one a lander),
 # so the session is finished. 2026-11-11 such sessions read "PR open" as unfinished, wind-down
 # refused, and the reap, which waits for the session to end, never took over. A - or moved: answer whose
-# open PR another open item names in its pr: is handed to that item instead (collect's handed:, ar-5184).
+# open PR another open item names in its pr: is handed to that item instead (collect's handed:, ar-5184), and any
+# answer but review: whose open PR a live land step names, to that step (handed_item, ar-9523).
 item_of() {
-  awk -F'\t' -v sid="$2" -v me="$3" -v solo="$4" -v start="$5" '
+  awk -F'\t' -v sid="$2" -v me="$3" -v solo="$4" -v start="$5" -v local_host="${FLEET_HOST:-}" '
     function mine_sid(list,   n, a, i) { n = split(list, a, " "); for (i = 1; i <= n; i++) if (a[i] == sid) return 1; return 0 }
-    BEGIN { bare = me; sub(/^[^@:]*@/, "", bare) }
+    function last_sid(list,   n, a) { n = split(list, a, " "); return n ? a[n] : "" }
+    BEGIN { bare = me; sub(/^[^@:]*@/, "", bare); rhost = (bare != me) ? substr(me, 1, index(me, "@") - 1) : local_host }
     {
       bysid = (sid != "" && mine_sid($3)); bysess = (solo == 1 && $2 == me && $3 == "-")
       if (!bysid && !bysess) next
-      if (($1 == "running" || $1 == "waiting" || $1 == "review") && ($2 == me || (bysid && ($2 == "-" || $2 == bare)))) {
+      onhost = ($8 == "" || $8 == "-" || rhost == "" || $8 == rhost || (sid != "" && last_sid($3) == sid))
+      if (!bysid && !onhost) next
+      if (($1 == "running" || $1 == "waiting" || $1 == "review") && onhost && ($2 == me || (bysid && ($2 == "-" || $2 == bare)))) {
         if ($1 == "running") own = own (own == "" ? "" : ",") $4
         else if ($1 == "review") { if (rev == "") rev = $4 " pr " ($6 == "" ? "-" : $6); next }
         if (hereslug == "") hereslug = $4
@@ -684,12 +733,24 @@ handoff_of() {
 }
 
 remote_panel_lines() {
-  local name out rc why all='' quiet=()
+  local name out rc why all='' quiet=() d="$CACHE/remote.d" i
+  local -a names=() pids=()
   fleet_hosts >/dev/null
+  mkdir -p "$d"
+  # Every worker is read at once, each read timed as remote@<host>, and its rows printed in roster order as
+  # its read ends: a slow or hung worker costs its own read, never the sum (two at the 45 s guard were 90 s
+  # of a 120 s tick, ar-8456).
   while IFS= read -r name; do
+    names+=("$name")
+    prof "remote@$name" fleet_host_panel "$name" > "$d/${#names[@]}" &
+    pids+=("$!")
+  done < <(fleet_peers)
+  for i in "${!names[@]}"; do
+    name="${names[i]}"
     # Exit 3 is a read with a gap (agent-panel README): keep its rows, and name it so tick does
     # not log the sessions it missed as gone.
-    rc=0; out="$(fleet_host_panel "$name")" || rc=$?
+    rc=0; wait "${pids[i]}" || rc=$?
+    out="$(< "$d/$((i + 1))")"
     [ "$rc" -eq 3 ] && { unreadable "agent-panel@$name"; echo + >> "$CACHE/blind"; }
     [ "$rc" -eq 0 ] || quiet+=("$name")
     if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
@@ -699,7 +760,7 @@ remote_panel_lines() {
       continue
     fi
     [ -z "$out" ] || { printf '%s\n' "$out"; all+="$out"$'\n'; }
-  done < <(fleet_peers)
+  done
   printf '%s' "$all" | fleet_panel_publish "$FLEET_PANEL_TTL" "${quiet[@]}" ||
     echo "fleet-sessions: could not publish $(fleet_panel_file); readers ask the workers instead" >&2
   return 0

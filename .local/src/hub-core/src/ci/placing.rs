@@ -35,7 +35,7 @@ pub(super) fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
                         owner: owner_of(s.label("url")).into(),
                         forge: s.label("forge").into(),
                         hosted: s.label("hosted") == "true",
-                        needs: needs_of(s.label("labels")),
+                        labels: needs_of(s.label("labels")),
                         ..Default::default()
                     },
                     vec![],
@@ -92,7 +92,7 @@ pub(super) fn queue(infra: &Infra, all: &[Runner]) -> Vec<Queued> {
 fn mark_stuck(q: &mut Queued, online: &[&Runner], pools: &[Pool]) {
     if q.hosted {
         q.missing = q
-            .needs
+            .labels
             .iter()
             .filter(|n| !github_label(n))
             .cloned()
@@ -106,11 +106,11 @@ fn mark_stuck(q: &mut Queued, online: &[&Runner], pools: &[Pool]) {
         }
         return;
     }
-    q.stuck = q.can.is_empty() && !q.needs.is_empty();
+    q.stuck = q.can.is_empty() && !q.labels.is_empty();
     if q.stuck {
         let mine = serving(pools, &q.forge, &q.owner, &q.repo);
         q.missing = q
-            .needs
+            .labels
             .iter()
             .filter(|n| {
                 let n = n.to_lowercase();

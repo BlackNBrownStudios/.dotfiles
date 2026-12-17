@@ -306,6 +306,73 @@ local function new_note_menu()
 end
 
 -- ============================================
+-- Stale-today guard
+-- ============================================
+-- The hub nvim lives for days, so a buffer opened as today's daily is a past day after
+-- midnight, and nothing said so (2026-12-08: a whole day of edits went into 12-07). The day
+-- is resolved at the event (FocusGained, BufEnter), never by a pinned path.
+
+-- The date of a daily note, or nil for any other file. The name check runs first because
+-- BufEnter fires on every buffer switch; the profile's daily dir is stable per session.
+local daily_dir
+local function daily_date(file)
+  local date = vim.fn.fnamemodify(file, ":t"):match("^(%d%d%d%d%-%d%d%-%d%d)%.md$")
+  if not date then return nil end
+  -- Resolved on both sides, so a symlinked ~/.notes still matches.
+  daily_dir = daily_dir or vim.fn.resolve(vim.fn.fnamemodify(get_today_journal(), ":h"))
+  if vim.fn.resolve(vim.fn.fnamemodify(file, ":p:h")) ~= daily_dir then return nil end
+  return date
+end
+
+-- A past daily in the current window gets a winbar marker, so one opened on purpose is
+-- still obvious; when the window shows anything else, its own winbar comes back.
+local function mark_past_day(date, today)
+  local win = vim.api.nvim_get_current_win()
+  if date and date < today then
+    if not vim.w[win].notes_past_day then vim.w[win].notes_prev_winbar = vim.wo[win].winbar end
+    vim.wo[win].winbar = ("%%#ErrorMsg# PAST DAY %s (today %s) "):format(date, today)
+    vim.w[win].notes_past_day = true
+  elseif vim.w[win].notes_past_day then
+    vim.wo[win].winbar = vim.w[win].notes_prev_winbar or ""
+    vim.w[win].notes_past_day = nil
+    vim.w[win].notes_prev_winbar = nil
+  end
+end
+
+-- A daily that was today when opened and is not any more: swap it for today's daily when it
+-- is unmodified (the swap's BufEnter re-pins harpoon slot 1), raise an ERROR once when it is
+-- not; the winbar marker stays. The flag goes with the swap, so going back to the old day
+-- stays there, and a past daily opened on purpose never had it.
+local function check_day_turn()
+  local buf = vim.api.nvim_get_current_buf()
+  local date = daily_date(vim.api.nvim_buf_get_name(buf))
+  local today = os.date("%Y-%m-%d")
+  if date == today then vim.b[buf].notes_opened_as_today = today end
+  mark_past_day(date, today)
+  if not date or date == today or not vim.b[buf].notes_opened_as_today then return end
+  if vim.bo[buf].modified then
+    if vim.b[buf].notes_past_warned == today then return end
+    vim.b[buf].notes_past_warned = today
+    vim.notify(("This is %s, a past day (today is %s): save it, then open today's daily"):format(date, today),
+      vim.log.levels.ERROR)
+    return
+  end
+  vim.schedule(function()
+    if vim.api.nvim_get_current_buf() ~= buf or vim.bo[buf].modified then return end
+    vim.b[buf].notes_opened_as_today = nil
+    create_daily_journal()
+    local target = get_today_journal()
+    if not file_exists(target) then
+      vim.notify(("This is %s, a past day, and today's daily %s could not be created"):format(date, target),
+        vim.log.levels.ERROR)
+      return
+    end
+    vim.cmd("edit " .. vim.fn.fnameescape(target))
+    vim.notify(("Day turned: left %s, now on %s"):format(date, today), vim.log.levels.WARN)
+  end)
+end
+
+-- ============================================
 -- Setup: register autocmds, globals, and keymaps. Called from the lazy spec.
 -- ============================================
 function M.setup()
@@ -328,8 +395,9 @@ function M.setup()
   })
 
   -- The hub nvim lives for days, so VimEnter alone leaves yesterday's daily pinned. Prefix+C-n
-  -- (`tmx root hub`) `:e`s today's daily; entering that file is the day-turn event, so slot 1
-  -- swaps to today's daily there rather than on a timer. Lab keeps its own list and is left alone.
+  -- (`tmx root hub`) and the stale-today guard (check_day_turn) `:e` today's daily; entering that
+  -- file is the day-turn event, so slot 1 swaps to today's daily there rather than on a timer.
+  -- Lab keeps its own list and is left alone.
   autocmd("BufEnter", {
     desc = "Re-pin the hub harpoon list on entering today's daily",
     group = journal_harpoon_group,
@@ -342,6 +410,12 @@ function M.setup()
       if vim.fn.fnamemodify(args.file, ":p") ~= get_today_journal() then return end
       sync_notes_harpoon_slots()
     end,
+  })
+
+  autocmd({ "BufEnter", "FocusGained" }, {
+    desc = "Move a daily left open past midnight to today's, or mark it as a past day",
+    group = augroup("notes_day_turn", { clear = true }),
+    callback = check_day_turn,
   })
 
   -- Neo-tree reveal globals (bound to <C-n>/<C-p> in plugins/harpoon.lua).

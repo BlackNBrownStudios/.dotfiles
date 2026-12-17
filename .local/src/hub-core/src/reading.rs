@@ -25,6 +25,18 @@ pub fn no_data_from(source: &str) -> String {
     format!("{NO_DATA} from {source}")
 }
 
+/// `nothing read: <why>`: a block whose file could not be read says so in these words on both surfaces.
+pub fn nothing_read(why: &str) -> String {
+    format!("nothing read: {why}")
+}
+
+/// `s` with its first letter capitalised: `not read` as a heading, `Not read`.
+pub fn upper_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", content = "detail", rename_all = "snake_case")]
 pub enum State {
@@ -65,10 +77,7 @@ impl State {
 
     /// `words` as a sentence of its own, capitalised: `Not read: release-state could not be read.`
     pub fn sentence(&self, what: &str) -> String {
-        let w = self.words(what);
-        let mut c = w.chars();
-        c.next()
-            .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+        upper_first(&self.words(what))
     }
 
     /// The short word for a table cell.
@@ -261,6 +270,11 @@ pub fn hm(t: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_with_no_file_says_nothing_read_and_why() {
+        assert_eq!(nothing_read("no such file"), "nothing read: no such file");
+    }
 
     #[test]
     fn absence_is_never_a_verdict() {

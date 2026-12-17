@@ -97,14 +97,16 @@ file_typed() {
 # intake_kept <lines json>: the kept answers (--only: those named) of the lines given, one a line. A
 # dry run prunes each cache to its lines still waiting (answers_kept).
 intake_kept() {
-  local s c
-  while IFS= read -r s; do
+  local s c rows kept out=''
+  local -a sources
+  jq_into sources lines -r '[.[].from] | unique[]' <<<"$1" || { feed_failed "the lines' sources"; return 1; }
+  for s in "${sources[@]}"; do
     c="$(intake_cache "$s")"
     [ -s "$c" ] || continue
-    intake_rows "$1" "$s" | answers_kept "$c" "$s"
-    echo
-  done < <(jq -r '[.[].from] | unique[]' <<<"$1") | jq -c --arg h "$ONLY_HASHES" \
-    'select($h == "" or (.hash as $x | " \($h) " | contains(" \($x) ")))'
+    rows="$(intake_rows "$1" "$s")" && kept="$(answers_kept "$c" "$s" <<<"$rows")" || { feed_failed "$s's kept answers"; return 1; }
+    out+="$kept"$'\n'
+  done
+  jq -c --arg h "$ONLY_HASHES" 'select($h == "" or (.hash as $x | " \($h) " | contains(" \($x) ")))' <<<"$out"
 }
 
 # The replay of kept answers over the lines given ($l): the typed ones, the route ones as lines and
@@ -130,16 +132,20 @@ INTAKE_REPLAY_JQ="$INTAKE_KEY_JQ"'
 # files them (typed ones by file_typed, the rest by route with no model call); INTAKE_REST holds the
 # lines with none.
 intake_replayed() {
-  local kept replay rc=0 from raw text
+  local kept replay rest rc=0 from raw text feed
   INTAKE_REST="$1"
   compgen -G "$(intake_cache '*')" >/dev/null || return 0   # no cache: the sweep's every pass, so no jq
-  kept="$(intake_kept "$1")"
+  kept="$(intake_kept "$1")" || return 1
   if [ -n "$kept" ]; then
     replay="$(jq -sc --slurpfile l <(printf '%s' "$1") "$INTAKE_REPLAY_JQ" <<<"$kept")" || return 1
-    INTAKE_REST="$(jq -c .rest <<<"$replay")"
+    rest="$(jq -ce .rest <<<"$replay")" || { feed_failed "the lines left after the replay"; return 1; }
+    INTAKE_REST="$rest"
+    feed="$(jq_feed -j '.typed[] | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$replay")" \
+      || { feed_failed "the replayed typed lines"; return 1; }
     while IFS=$'\x1f' read -r -d '' from raw text; do
       file_typed "$from" "$raw" "$text"
-    done < <(jq -j '.typed[] | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$replay")
+    done <"$feed"
+    rm -f -- "$feed"
     [ "$(jq '.lines | length' <<<"$replay")" = 0 ] \
       || route "$(jq -c .lines <<<"$replay")" "$2" "$(jq -r '.answers[]' <<<"$replay")" || rc=1
   fi
@@ -170,7 +176,7 @@ intake_prune() {
   live="$(intake_live)" || return 1
   while IFS= read -r s; do
     c="$(intake_cache "$s")"
-    kept="$(intake_rows "$live" "$s" | answers_kept "$c" "$s")"
+    kept="$(intake_rows "$live" "$s")" && kept="$(answers_kept "$c" "$s" <<<"$kept")" || { feed_failed "$s's kept answers"; return 1; }
     if [ -n "$kept" ]; then printf '%s\n' "$kept" >"$c"; else rm -f -- "$c"; fi
   done < <(intake_sources)
 }
@@ -192,7 +198,7 @@ intake_apply_pass() {
 }
 
 # intake_change <hash> <answer json>: the human's answer for one kept line, in place of the model's:
-# file (rows: other words; project: another), dup (id), skip or improvement, with a why. Writes only
+# file (rows: other words; project: another), dup (id), skip, improvement or idea, with a why. Writes only
 # the cache; `apply --only <hash>` files it. A new project drops the model's own-words pick, and a new
 # action or id its dup of a line above, so neither overrides the change. A typed line changed becomes
 # a file of its own words unless the change gives others, so route files it as changed.
@@ -200,9 +206,9 @@ intake_change() {
   local f
   # shellcheck disable=SC2016 # jq source, not shell
   jq -e 'type == "object" and ((keys - ["action", "project", "lane", "rows", "id", "why", "plan"]) == [])
-    and ((.action // "file") | IN("file", "dup", "skip", "improvement"))
+    and ((.action // "file") | IN("file", "dup", "skip", "improvement", "idea"))
     and ((.rows // []) | type == "array" and all(type == "string"))' <<<"$2" >/dev/null 2>&1 \
-    || { say "--change takes a JSON object of action (file, dup, skip, improvement), project, lane, rows, id, why, plan"; return 2; }
+    || { say "--change takes a JSON object of action (file, dup, skip, improvement, idea), project, lane, rows, id, why, plan"; return 2; }
   f="$(intake_find "$1")" || { say "no kept answer $1; --report lists them"; return 1; }
   # shellcheck disable=SC2016 # jq source, not shell
   jq -cR --arg h "$1" --slurpfile c <(printf '%s\n' "$2") 'fromjson? | if .hash != $h then . else . as $e |
@@ -230,15 +236,16 @@ INTAKE_SAYS_JQ='def says: .from as $f | .answer | .action as $x
 # went since is not shown, since the apply leaves it too. With JSON=1 (--report --json, agent-web's
 # Intake view through hub_core::intake_review): one array of `{from, raw, text, hash, answer, says}`.
 intake_report() {
-  local live
+  local live kept
   live="$(intake_live)" || return 1
-  if [ "$JSON" = 1 ]; then intake_kept "$live" | jq -cs "$INTAKE_SAYS_JQ"' map(. + {says: says} | del(.lane))'; return; fi
+  kept="$(intake_kept "$live")" || return 1
+  if [ "$JSON" = 1 ]; then jq -cs "$INTAKE_SAYS_JQ"' map(. + {says: says} | del(.lane))' <<<"$kept"; return; fi
   # shellcheck disable=SC2016 # jq source, not shell
   # bounded: a number, flag or timestamp
-  intake_kept "$live" | jq -rs --argjson n "$(jq length <<<"$live")" --arg today "$(date +%F)" "$INTAKE_SAYS_JQ"'
+  jq -rs --argjson n "$(jq length <<<"$live")" --arg today "$(date +%F)" "$INTAKE_SAYS_JQ"'
     def cell: tostring | gsub("[|\n]"; "/");
     "# Intake answers, \($today)", "",
     "Kept answers: \(length) of the \($n) lines waiting where a dry run kept any. `apply --only <hash>` files one; `--change <hash> <json>` sets your own answer first.",
     (group_by(.from)[] | "", "## \(.[0].from)", "", "| hash | answer | line |", "|---|---|---|",
-      (.[] | "| \(.hash) | \(says | cell) | \(.text | cell) |"))'
+      (.[] | "| \(.hash) | \(says | cell) | \(.text | cell) |"))' <<<"$kept"
 }

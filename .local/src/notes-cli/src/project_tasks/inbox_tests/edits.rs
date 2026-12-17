@@ -1016,3 +1016,65 @@ fn a_skipped_inbox_line_leaves_and_is_recorded_dropped_with_its_why() {
         1
     );
 }
+
+#[test]
+fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
+    // two answered asks as `ptask inbox` prints them: their words, no `- [ ] `
+    let asked = "chore(ask): Click Merge on PR 3718 (agents cannot merge a workflow permissions change); done? -> answered: merged (ask Oa4OaW) #size/s #agent";
+    let sheet = "chore(ask): Decision sheet: file, drop or leave each older Inbox line below (213 lines, P3)? -> answered: recs (ask Av8bzF) #size/s #agent";
+    let v = vault(
+        "exact-skip",
+        &format!(
+            "- [ ] {sheet}\n- [ ] {asked}\n- [ ] fix(look): measure the cost #agent\n- [x] chore: ticked\n- [ ] chore: twin\n- chore: twin\n"
+        ),
+        "- [ ] fix(ui): menu <!-- id:sc-4 -->\n",
+    );
+    let skip = Filing {
+        project: None,
+        lane: Lane::Human,
+        want: None,
+        why: Some("answered".into()),
+        how: How::Skip,
+    };
+    let run = |whole: &str| {
+        file(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::Exact(whole.into()),
+            &skip,
+            Lane::Human,
+        )
+    };
+    assert_eq!(run(sheet).unwrap(), 0, "by its words");
+    assert_eq!(
+        run(&format!("- [ ] {asked}")).unwrap(),
+        0,
+        "by its raw line"
+    );
+    let s = v.read();
+    assert!(!s.contains("chore(ask)"), "both asks leave:\n{s}");
+    assert!(
+        s.contains("- [ ] fix(look): measure the cost #agent"),
+        "{s}"
+    );
+    // an edited line, part of one, or a ticked one matches nothing (negative control)
+    for stale in [
+        "fix(look): measure the cost",
+        "- [ ] fix(look): measure the cost #agent #low",
+        "chore: ticked",
+    ] {
+        assert_eq!(run(stale).unwrap(), 1, "{stale}");
+    }
+    // words two lines share name neither, so nothing is written; the raw line names one
+    assert!(run("chore: twin").is_err());
+    assert_eq!(v.read().matches("chore: twin").count(), 2);
+    assert_eq!(run("- chore: twin").unwrap(), 0);
+    let s = v.read();
+    assert!(
+        s.contains("- [ ] chore: twin")
+            && s.contains("fix(look): measure the cost #agent")
+            && s.contains("- [x] chore: ticked"),
+        "{s}"
+    );
+}

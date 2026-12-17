@@ -88,7 +88,7 @@ nudge_held_off() {
   done < <(jq -r --argjson needs_min "$FLEET_SHEPHERD_NEEDS_NUDGE_MIN" "$FIN_JQ$KEPT_JQ$CLOSE_NUDGE_JQ$HELD_JQ$NEEDS_NUDGE_JQ"'(.sessions // [])[]
     | select(kept | not) | select(close_nudge | not)
     | select(needs_nudge or ((finished or (.bucket | IN("STALLED","CHAT"))) and (.nudged | not)
-        and (.own_asks // 0) == 0 and (.bucket == "STALLED" or held)))
+        and (.own_asks // 0) == 0 and ((.bucket == "STALLED" and sighted) or held)))
     | .session_id' "$STATE_FILE" 2>/dev/null)
 printf '%s' "$held" | jq -Rsc 'split("\n") | map(select(. != ""))'
 }

@@ -1,6 +1,6 @@
 {
   "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt: extra_writers_pinned counts the writers past each store's first and no_writer_pinned the stores with none, and like paths_pinned each only falls. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one.",
-  "extra_writers_pinned": 57,
+  "extra_writers_pinned": 53,
   "no_writer_pinned": 8,
   "paths_pinned": 0,
   "stores": {
@@ -11,7 +11,7 @@
     "anchors": {"writer": ".claude/skills/memory/project-index/regen-anchor.sh", "holds": "each project's front-door anchor page"},
     "archive": {"writers": [".local/src/tmux/lib/worktree-archive.sh", "private:.local/bin/agentctl-worktree-gc"], "holds": "git bundles of reaped worktrees"},
     "ask-sweep": {"writer": ".local/bin/ask-sweep", "holds": "the ask sweep's per-board since cursors"},
-    "asks": {"writers": [".local/src/agent-ask/lib/post.sh", ".local/src/agent-ask/lib/answer.sh", ".local/src/fleet/src/ask/set.rs", ".local/src/agent-ask/lib/due.sh", ".local/src/agent-ask/lib/judge.sh", ".local/src/agent-ask/lib/deliver.sh"], "holds": "agent asks, one markdown file each, per project"},
+    "asks": {"writers": [".local/src/fleet/src/ask/post.rs", ".local/src/fleet/src/ask/set.rs"], "holds": "agent asks, one markdown file each, per project"},
     "audit": {"writers": [".local/lib/audit.sh", ".local/src/hub-core/src/audit.rs"], "holds": "the operator action audit log"},
     "backfill": {"writer": ".local/bin/credit-backfill", "holds": "per-project credit backfill TSVs"},
     "backups": {"writers": [], "holds": "one skills-migration backup made by hand"},
@@ -25,6 +25,7 @@
     "dispatch": {"writers": [".local/src/fleet-dispatch/lib/core.sh", ".local/src/fleet-dispatch/lib/verdicts.sh", ".local/src/fleet-dispatch/lib/reconcile.sh", ".local/src/fleet-dispatch/lib/restore.sh", ".local/lib/dispatch-wake.sh"], "holds": "verdicts, headroom and pane records"},
     "dreams": {"writer": "private:.local/bin/agentctl-dream", "holds": "the nightly dream sweep's state per project"},
     "evals": {"writers": ["skill:stack-review", "skill:ui-audit", "skill:manual-test"], "holds": "review reports and screenshots per project, and the retired judge's archive"},
+    "evidence": {"writer": ".local/src/fleet-dispatch/epics.sh", "holds": "files a verify session keeps as an epic's proof (screenshots, a saved feed), named <epic>-<what>-<date>-<time>; reconcile_epics makes it and its brief names it, so the session saves there by hand", "lazy": true},
     "event-catalogue": {"writer": ".local/bin/event-catalogue", "holds": "the generated event catalogue"},
     "handoffs": {"writer": ".local/src/agent-land/lib/checks.sh", "holds": "agent-land's land-wait handoff notes"},
     "holds": {"writer": ".local/bin/agent-hold", "holds": "one file per hold on a shared resource"},
@@ -58,6 +59,7 @@
     "token-filter": {"writers": [], "holds": "a token-filter log whose tool is gone"},
     "token-usage": {"writer": ".local/lib/agent-usage-tokens.py", "holds": "nightly token-usage snapshots, one a day"},
     "tools": {"writers": [], "holds": "a stray ui-review script placed by hand"},
+    "unit-exits": {"writer": ".local/bin/agent-web-exit", "holds": "each start and stop of a watched user unit with its cause, one JSONL a unit, synced so any machine reads the lease holder's", "lazy": true},
     "watches": {"writers": ["private:.local/bin/watch-companion-loop", "private:.local/src/watch-companion-loop/pause.sh", "skill:sentinel", "skill:night-shift"], "holds": "Sentinel watch manifests"},
     "wt": {"writer": ".local/src/tmux/lib/worktree-done.sh", "holds": "the worktree done and reap log"}
   }

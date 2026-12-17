@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::display::{Notes, Shown};
 use crate::jobs::{self, LogRef};
 use crate::links::{Kind, Link};
 use crate::quarantine;
@@ -107,7 +108,8 @@ pub struct Run {
     /// row never carries them; a kept read does, and reads back whole.
     /// The workflow it pools under (`timed_as`), set by `time`: the WORKFLOW cell, so a run's
     /// own arguments in its name (`only P.Yard`, a run id) stay on its record, not the table.
-    pub name: String,
+    #[serde(rename = "name")]
+    pub timed_as: String,
     /// The workflow's file in the repo (`.github/workflows/tests.yml`), when the forge gives one.
     pub path: String,
     #[serde(deserialize_with = "crate::display::read::name")]
@@ -116,7 +118,9 @@ pub struct Run {
     pub event: String,
     pub sha: String,
     pub status: String,
-    pub conclusion: Option<String>,
+    /// The forge's verdict once it ended (`success`, `failure`, `cancelled`), none while it runs.
+    #[serde(rename = "conclusion")]
+    pub result: Option<String>,
     pub created_at: String,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
@@ -129,6 +133,11 @@ pub struct Run {
     /// Their price at `[rate]`; none until then, and none for a run with a kind that has no rate:
     /// unknown, never $0.
     pub cost_usd: Option<f64>,
+    /// It failed and every failed step of its complete job record is a setup step (a checkout
+    /// fetch, a runner hook: `.config/ci/run-classes.toml` `[setup]`), so no code of the branch's
+    /// is red; stamped by `schedules-sync`, false until then. A reader of a branch's state passes
+    /// over it as over a cancelled run (ar-8046).
+    pub setup_only: bool,
     /// The PRs it ran for (`release_graph::Graph::run_prs`): joined on read, never stored.
     pub prs: Vec<u64>,
     /// The session working on the branch, else the one whose item landed its PR (several are
@@ -257,10 +266,10 @@ impl Row for Run {
             "repo" => text(&self.project()),
             "forge" => text(&self.forge),
             // The cell's words, so a sort or a `workflow:` term works on what the row shows.
-            "workflow" => text(if self.name.is_empty() {
+            "workflow" => text(if self.timed_as.is_empty() {
                 &self.workflow
             } else {
-                &self.name
+                &self.timed_as
             }),
             "class" => Val::Text(self.class_label().to_string()),
             "branch" => text(&self.branch),
@@ -388,13 +397,15 @@ pub struct Builds {
     /// What each class of run cost over the last 24 hours and the window (`class_totals`).
     pub class_totals: Vec<ClassTotal>,
     /// Why the ledger or a repo could not be read: a red line, never a silent blank.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
     /// The run ledger itself could not be read, so no count over `rows` is a count of anything.
     pub unread: bool,
     /// Each repo's test quarantine: Tests' Quarantine table, none when no repo has one.
     pub quarantine: Vec<quarantine::Lane>,
     /// Why quarantine.json did not parse: Tests' red line, not the runs'.
-    pub quarantine_error: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub quarantine_error: Option<Shown>,
 }
 
 /// Which runs a runs table lists: every CI run (Infra's) or the runs the graph tied to a release
@@ -425,7 +436,7 @@ impl Scope {
 pub struct Scoped<'a> {
     pub rows: Vec<&'a Run>,
     pub counts: &'a Counts,
-    pub errors: &'a [String],
+    pub errors: &'a [Shown],
 }
 
 impl Scoped<'_> {
@@ -506,7 +517,7 @@ impl Run {
     /// Sets the words a row draws from the ledger's fields: its state and level, when it started
     /// (`created`, epoch seconds, when the ledger has no start) and how long it has taken.
     pub(crate) fn settle(&mut self, created: i64, now: i64) {
-        self.state = state_of(&self.status, self.conclusion.as_deref()).to_string();
+        self.state = state_of(&self.status, self.result.as_deref()).to_string();
         self.level = match self.state.as_str() {
             "red" => Level::Bad,
             "queued" => Level::Warn,
@@ -645,21 +656,21 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
         Ok((rows, bad)) => {
             if bad > 0 {
                 out.errors
-                    .push(format!("runs.jsonl: {bad} unreadable line(s) skipped"));
+                    .note(format!("runs.jsonl: {bad} unreadable line(s) skipped"));
             }
             out.rows = rows;
         }
         Err(e) => {
             out.unread = true;
-            out.errors.push(format!("{e} (schedules-sync writes it)"));
+            out.errors.note(format!("{e} (schedules-sync writes it)"));
         }
     }
     match read_text(&paths.sync).and_then(|t| synced(&t)) {
         Ok((at, errors)) => {
             out.at = at;
-            out.errors.extend(errors);
+            out.errors.extend(Shown::notes(errors));
         }
-        Err(e) => out.errors.push(e),
+        Err(e) => out.errors.note(&e),
     }
     // The fleet's state is the owner column's first source; without it the section says so
     // rather than claiming no run has an owner.
@@ -668,19 +679,19 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     }) {
         Ok(state) => crate::release_graph::live(&state),
         Err(e) => {
-            out.errors.push(format!("owner session: {e}"));
+            out.errors.note(format!("owner session: {e}"));
             HashMap::new()
         }
     };
     let (prs, errors) = crate::release_graph::read_prs(&paths.prs);
-    out.errors.extend(errors);
+    out.errors.extend(Shown::notes(errors));
     let (channels, lines) = match &join {
         Some(j) => match crate::releases::snapshot(j.runner) {
             Ok(s) => (s.rows, s.releases),
             // No snapshot yet is a host release-state never refreshed on: no run has a release.
             Err(e) if e.contains("no snapshot yet") => (vec![], HashMap::new()),
             Err(e) => {
-                out.errors.push(format!("run release: {e}"));
+                out.errors.note(format!("run release: {e}"));
                 (vec![], HashMap::new())
             }
         },
@@ -688,7 +699,7 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     };
     let registry = project_map::cached();
     let (run_tags, errors) = crate::release_graph::read_run_tags(&paths.run_tags);
-    out.errors.extend(errors);
+    out.errors.extend(Shown::notes(errors));
     crate::release_graph::Graph::new(crate::release_graph::Inputs {
         lines: &lines,
         channels: &channels,
@@ -705,7 +716,7 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
     if let Ok(text) = read_text(&paths.quarantine) {
         match quarantine::parse(&text) {
             Ok(lanes) => out.quarantine = lanes,
-            Err(e) => out.quarantine_error = Some(e),
+            Err(e) => out.quarantine_error = Some(Shown::note(&e)),
         }
     }
     time(&mut out.rows);
@@ -879,11 +890,11 @@ pub fn pass_by_repo(
             continue;
         }
         let repo = out.entry(format!("{}:{}", r.forge, r.repo)).or_default();
-        repo.all.add(r.conclusion.as_deref());
+        repo.all.add(r.result.as_deref());
         repo.workflows
             .entry(timed_as(&r.workflow, &r.path))
             .or_default()
-            .add(r.conclusion.as_deref());
+            .add(r.result.as_deref());
     }
     out
 }
@@ -939,7 +950,7 @@ pub fn pass_by_runner(
         else {
             continue;
         };
-        let Some(green) = verdict(j.conclusion.as_deref()) else {
+        let Some(green) = verdict(j.result.as_deref()) else {
             continue;
         };
         let Some(done) = run_detail::ts(&j.completed_at).filter(|&t| t < until) else {
@@ -979,10 +990,10 @@ pub fn time_of<'a>(runs: impl IntoIterator<Item = &'a Run>) -> RunTime {
         if !r.done() {
             continue;
         }
-        pass.add(r.conclusion.as_deref());
+        pass.add(r.result.as_deref());
         // A startup failure never ran its jobs, so its seconds would drag the usual time down.
         let ran = matches!(
-            r.conclusion.as_deref(),
+            r.result.as_deref(),
             Some("success" | "failure" | "timed_out")
         );
         let timed = ran && r.started_at.is_some();
@@ -1053,7 +1064,7 @@ pub fn time(rows: &mut [Run]) -> Vec<RunTime> {
     for r in rows.iter_mut() {
         let k = key(r);
         r.usual = usual.get(&k).copied();
-        r.name = k.2;
+        r.timed_as = k.2;
         if r.state != "running" {
             continue;
         }
@@ -1220,10 +1231,10 @@ pub fn job_log(
         run_page::record_of(o, run, rec.as_ref()).map_err(Upstream)?
     };
     let job = run_page::job_in(held, run, id).map_err(Refused)?;
-    if job.conclusion.is_none() {
+    if job.result.is_none() {
         return Err(Refused(format!(
             "job {} has not ended: its forge serves the log once it does",
-            job.name
+            job.job
         )));
     }
     let url = job.url.ok_or_else(|| {

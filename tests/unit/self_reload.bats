@@ -10,8 +10,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   agent_conf_seed
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
+  source_untraced "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   LOG="$BATS_TEST_TMPDIR"
   say() { printf '%s\n' "$*" >>"$LOG/said"; }
   # A library the watcher sourced, as route.sh is: it defines a function.

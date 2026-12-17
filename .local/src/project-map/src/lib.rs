@@ -147,7 +147,7 @@ impl Checkout {
 }
 
 /// What a name no registry entry knows reads as: its last path segment, one leading dot stripped,
-/// case kept (`Kblack0610-lab/.dotfiles` -> `dotfiles`).
+/// case kept (`BlackNBrownStudios/.dotfiles` -> `dotfiles`).
 fn fallback(name: &str) -> String {
     let last = name.rsplit('/').find(|s| !s.is_empty()).unwrap_or("");
     last.strip_prefix('.').unwrap_or(last).to_string()
@@ -319,13 +319,32 @@ impl Registry {
     /// The checkout of repo key `repo` here: the first `paths` key mapped to it that is a
     /// directory. None when no path names it or none is cloned on this machine.
     pub fn checkout(&self, repo: &str) -> Option<PathBuf> {
+        self.paths_of(repo).map(PathBuf::from).find(|p| p.is_dir())
+    }
+
+    /// The `paths` keys mapped to repo key `repo`, in map order.
+    fn paths_of<'a: 'b, 'b>(&'a self, repo: &'b str) -> impl Iterator<Item = &'a str> + 'b {
         self.raw
-            .get("paths")?
-            .as_object()?
-            .iter()
-            .filter(|(_, v)| v.as_str() == Some(repo))
-            .map(|(k, _)| PathBuf::from(k))
-            .find(|p| p.is_dir())
+            .get("paths")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter(move |(_, v)| v.as_str() == Some(repo))
+            .map(|(k, _)| k.as_str())
+    }
+
+    /// The checkout path the registry gives project `name`'s repo (`trackers.<name>.repo`, else
+    /// `name`), cloned here or not, None when no path names it. A repo with two paths gives the
+    /// first in key order, which may not be `project_repo_path`'s (file order): compare two
+    /// answers of this, never one with the shell's.
+    pub fn repo_path(&self, name: &str) -> Option<&str> {
+        let repo = self
+            .tracker(name)
+            .and_then(|t| t.get("repo"))
+            .and_then(Value::as_str)
+            .filter(|r| !r.is_empty())
+            .unwrap_or(name);
+        self.paths_of(repo).next()
     }
 
     /// The host of forge `forge` (`forges.<forge>`); None when the
@@ -545,7 +564,7 @@ impl Registry {
     }
 
     /// The profile of every `clients` entry: the work profiles.
-    fn work_profiles(&self) -> impl Iterator<Item = &str> {
+    pub fn work_profiles(&self) -> impl Iterator<Item = &str> {
         self.raw
             .get("clients")
             .and_then(Value::as_object)
@@ -566,9 +585,10 @@ impl Registry {
     /// tracker has a `client` only where that client's profile is the machine's, and a client
     /// `clients` does not name nowhere, so a typo hides work instead of leaking it.
     pub fn project_visible(&self, name: &str, machine: &str) -> bool {
-        // A client that is not a string, or names no profile, hides the project everywhere.
+        // A client that is not a string, or names no profile, hides the project everywhere; a
+        // false one is no client (the shell's `.client // null`).
         match self.tracker(name).and_then(|t| t.get("client")) {
-            None | Some(Value::Null) => true,
+            None | Some(Value::Null | Value::Bool(false)) => true,
             Some(c) => {
                 c.as_str()
                     .and_then(|c| self.raw.get("clients")?.get(c)?.get("profile")?.as_str())
@@ -578,7 +598,7 @@ impl Registry {
     }
 
     /// `paths.<p>`: the key a checkout path is registered under.
-    fn path_key(&self, p: &str) -> Option<&str> {
+    pub fn path_key(&self, p: &str) -> Option<&str> {
         self.raw.get("paths")?.get(p)?.as_str()
     }
 
@@ -982,6 +1002,27 @@ mod tests {
         assert_eq!(r.code("beta").as_deref(), Some("bt"));
         assert_eq!(r.code("gamma"), None, "no code set");
         assert_eq!(r.code("epsilon"), None, "a malformed code is no code");
+    }
+
+    #[test]
+    fn a_repo_path_follows_the_project_repo_and_needs_no_clone() {
+        let r = Registry::parse(
+            r#"{"paths": {"/x/game": "game", "/x/app": "app"},
+                "trackers": {"level": {"repo": "game"}, "notes": {"repo": null}, "app": {}}}"#,
+        )
+        .unwrap();
+        assert_eq!(r.repo_path("level"), Some("/x/game"), "a project in a repo");
+        assert_eq!(
+            r.repo_path("app"),
+            Some("/x/app"),
+            "a repo, never cloned here"
+        );
+        assert_eq!(
+            r.repo_path("notes"),
+            None,
+            "a repo: null project is its own name"
+        );
+        assert_eq!(r.repo_path("nope"), None, "not mapped");
     }
 
     #[test]

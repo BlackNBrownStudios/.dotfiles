@@ -10,9 +10,9 @@ fn the_rail_says_how_old_the_snapshot_is() {
         p.as_of = secs.map(|s| now - s);
         Rail::build(None, Some(&Ok(Some(p))), &stages(), now).age
     };
-    assert_eq!(age(Some(10)).as_deref(), Some("under 1m"));
-    assert_eq!(age(Some(600)).as_deref(), Some("10m"));
-    assert_eq!(age(Some(3 * 3600)).as_deref(), Some("3h"));
+    assert_eq!(age(Some(10)).as_ref().map(|s| s.full()), Some("under 1m"));
+    assert_eq!(age(Some(600)).as_ref().map(|s| s.full()), Some("10m"));
+    assert_eq!(age(Some(3 * 3600)).as_ref().map(|s| s.full()), Some("3h"));
     assert_eq!(age(None), None, "a snapshot with no time has no age");
     assert_eq!(Rail::build(None, None, &stages(), now).age, None);
 }

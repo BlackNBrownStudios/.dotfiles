@@ -134,7 +134,7 @@ impl Cache {
                     rows,
                     state,
                     buckets: vocab.buckets().to_vec(),
-                    errors: feed.errors,
+                    errors: feed.errors.iter().map(|e| e.full().to_string()).collect(),
                     silent,
                 }
             })

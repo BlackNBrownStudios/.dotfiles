@@ -45,7 +45,10 @@ fn joined(
     p: Result<Option<hub_core::pipeline::Pipeline>, String>,
 ) -> (Option<Lanes>, Option<String>) {
     if !queue.errors.is_empty() {
-        return (None, Some(queue.errors.join("; ")));
+        return (
+            None,
+            Some(hub_core::display::Shown::joined(&queue.errors, "; ")),
+        );
     }
     match p {
         Ok(p) => (lanes::lanes(Some(queue), p.as_ref()), None),
@@ -84,7 +87,7 @@ mod tests {
     #[test]
     fn the_lanes_view_filters_by_project_and_an_unread_record_says_why() {
         let l = Lanes {
-            cols: vec!["up next".into()],
+            cols: vec![hub_core::display::Shown::chip("up next")],
             rows: vec![row("a", "agent-runtime", 90), row("b", "binks", 30)],
             ..Lanes::default()
         };
@@ -103,7 +106,7 @@ mod tests {
         assert_eq!(v["error"], "snapshot cannot be read");
         // NEGATIVE CONTROL: an unread queue is an error too, though the record was read.
         let q = hub_core::queue::Queue {
-            errors: vec!["queue unreadable".into()],
+            errors: vec![hub_core::display::Shown::note("queue unreadable")],
             ..Default::default()
         };
         let (l, err) = joined(&q, Ok(Some(hub_core::pipeline::Pipeline::default())));

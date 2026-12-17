@@ -49,7 +49,7 @@ impl Cache {
             .await
             .unwrap_or_else(|e| {
                 Arc::new(Gathered {
-                    errors: vec![e],
+                    errors: vec![hub_core::display::Shown::note(&e)],
                     ..Gathered::default()
                 })
             })
@@ -132,7 +132,7 @@ mod tests {
         );
         assert_eq!(v["table"]["shown"], 1);
         assert_eq!(
-            v["rows"][0]["stopped"]
+            v["rows"][0]["stopped"]["text"]
                 .as_str()
                 .map(|s| s.contains("10 new")),
             Some(true)

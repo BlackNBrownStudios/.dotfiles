@@ -39,7 +39,9 @@ pub struct Row {
     /// The section: red, error, needs, done, agents, queue, ci or projects. A section's first row is its head line,
     /// `Title: value`, and the widget bolds what is before the colon.
     pub head: &'static str,
-    pub text: String,
+    /// A line the widget shows as is: a string in the JSON, its words cleaned as a note's.
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub text: crate::display::Shown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -75,7 +77,7 @@ fn row(level: Level, head: &'static str, text: impl Into<String>) -> Row {
     Row {
         level,
         head,
-        text: text.into(),
+        text: crate::display::Shown::note(&text.into()),
     }
 }
 
@@ -149,7 +151,11 @@ fn needs(home: &Home, now: i64) -> Vec<Row> {
         .filter_map(|n| n.since.map(|s| (s, n)))
         .min_by_key(|(s, _)| *s)
     {
-        let line = format!("oldest {}: {}", age(now - since), cap(&n.text, ASK_MAX));
+        let line = format!(
+            "oldest {}: {}",
+            age(now - since),
+            cap(n.text.full(), ASK_MAX)
+        );
         out.push(row(Level::Ok, "needs", line));
     }
     out
@@ -392,11 +398,11 @@ fn project(c: &Card) -> String {
         s
     };
     let mut tail = rest("running", "waiting");
-    if c.name.chars().count() + tail.chars().count() > LINE_MAX {
+    if c.project.chars().count() + tail.chars().count() > LINE_MAX {
         tail = rest("run", "wait");
     }
     let room = LINE_MAX.saturating_sub(tail.chars().count());
-    format!("{}{tail}", cap(&c.name, room))
+    format!("{}{tail}", cap(&c.project, room))
 }
 
 /// "Projects: 4 in flight of 25", then the first `CARDS` in flight, one line each, in the
@@ -478,7 +484,7 @@ pub fn build(home: &Home, i: &Inputs) -> Phone {
     rows.extend(
         home.errors
             .iter()
-            .map(|e| row(Level::Warn, "error", cap(e, ASK_MAX))),
+            .map(|e| row(Level::Warn, "error", cap(e.full(), ASK_MAX))),
     );
     if !i.state.is_null() {
         rows.extend(needs(home, i.now));

@@ -7,11 +7,12 @@
 //! is restated here. When a text is cut, `full` keeps the uncut words for the opened row
 //! (ui.md rule 9). A [`Block`] is a section: its head, and a [`Body`] of facts, steps or rows,
 //! with no variant that holds a sentence list. The guard is the tests below
-//! (`no_prose_field_is_a_string`), `tests/agent-web/text.test.mjs` for the web side.
+//! (`no_prose_field_is_a_string`, its data `prose-fields.txt`), `tests/agent-web/text.test.mjs` for the web side.
 
 use crate::{plans, text};
 
 use agent_core::fmt;
+use agent_core::lines::one_line;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -110,7 +111,7 @@ impl Shown {
         let raw = plans::words(raw);
         let t = text::title(raw);
         let whole = text::clean(raw).shown();
-        Shown::fit(Role::Title, &t.title, &one_line(&whole))
+        Shown::fit(Role::Title, t.head(), &one_line(&whole))
     }
 
     /// A name its author wrote to be read whole (a report's title): cleaned as any text is (ids,
@@ -137,19 +138,94 @@ impl Shown {
         Shown::plain(Role::Note, raw)
     }
 
+    /// [`Shown::note`] over each line of a list (a page's `errors`).
+    pub fn notes<S: AsRef<str>>(raw: impl IntoIterator<Item = S>) -> Vec<Shown> {
+        raw.into_iter().map(|s| Shown::note(s.as_ref())).collect()
+    }
+
+    /// The whole words of each, joined by `sep` (a card's one error line).
+    pub fn joined(v: &[Shown], sep: &str) -> String {
+        v.iter().map(Shown::full).collect::<Vec<_>>().join(sep)
+    }
+
     fn plain(role: Role, raw: &str) -> Shown {
         let whole = one_line(&text::clean(raw).shown());
         Shown::fit(role, &whole, &whole)
     }
 
+    /// A note led by `lead` as written (a project name, which the cleaning would take for a
+    /// `docs:` head and drop), then `words` a constructor already cleaned (a title's
+    /// [`Shown::full`]): neither is cleaned here, since a second clean takes the slash word a
+    /// first one can leave in front (`/book passes the gate` -> `passes the gate`).
+    pub fn note_led(lead: &str, words: &str) -> Shown {
+        let words = one_line(words);
+        let whole = [lead.trim(), words.as_str()]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(": ");
+        Shown::fit(Role::Note, &whole, &whole)
+    }
+
+    /// A note kept as written, past [`one_line`] and the caps: a list of reasons whose `#high`
+    /// is a word the reader ranks by, which the cleaning would take for a tag and drop.
+    pub fn note_kept(raw: &str) -> Shown {
+        Shown::note_led("", raw)
+    }
+
+    /// A text kept as its author wrote it, spacing and line breaks too (a setting's conf comment
+    /// block, a page part's `path  branch`): `text` is its one-line cut, `full` the text as is.
+    pub fn note_lines(raw: &str) -> Shown {
+        let raw = raw.trim();
+        Shown::fit(Role::Note, &one_line(raw), raw)
+    }
+
+    /// This note with a headed block of lines under it, kept line by line (a card's `counted`).
+    pub fn with_lines(&self, head: &str, lines: &[&str]) -> Shown {
+        Shown::note_lines(&format!("{}\n{head}\n{}", self.full(), lines.join("\n")))
+    }
+
+    /// [`Shown::note`] ending in `tail` (a count it must keep): the words before it are cut to
+    /// leave the tail room under the caps, so a long text never cuts the count off.
+    pub fn note_ending(raw: &str, tail: &str) -> Shown {
+        let head = one_line(&text::clean(raw).shown());
+        if tail.is_empty() {
+            return Shown::fit(Role::Note, &head, &head);
+        }
+        let room = |cap: usize, used: usize| {
+            if cap == 0 {
+                0
+            } else {
+                cap.saturating_sub(used).max(1)
+            }
+        };
+        let caps = Role::Note.caps();
+        let caps = Caps {
+            chars: room(caps.chars, tail.chars().count() + 1),
+            words: room(caps.words, tail.split_whitespace().count()),
+        };
+        let cut = Shown::fit_in(Role::Note, caps, &head, &head);
+        let text = format!("{} {tail}", cut.text).trim().to_string();
+        let whole = format!("{head} {tail}").trim().to_string();
+        Shown {
+            role: Role::Note,
+            full: (text != whole).then_some(whole),
+            text,
+        }
+    }
+
     /// `text` cut to the role's caps; `whole` is what it was cut from.
     fn fit(role: Role, text: &str, whole: &str) -> Shown {
+        Shown::fit_in(role, role.caps(), text, whole)
+    }
+
+    /// `text` cut to `caps`; `whole` is what it was cut from.
+    fn fit_in(role: Role, caps: Caps, text: &str, whole: &str) -> Shown {
         // No words is one value under every role, the default: a field a record leaves out reads
         // as that, so it writes and reads back the same (agent-web's kept reads).
         if text.is_empty() && whole.is_empty() {
             return Shown::default();
         }
-        let caps = role.caps();
         let mut out = text.to_string();
         let words: Vec<&str> = out.split_whitespace().collect();
         let too_many = caps.words > 0 && words.len() > caps.words;
@@ -224,12 +300,43 @@ impl PartialEq<&str> for Shown {
     }
 }
 
+impl PartialEq<String> for Shown {
+    fn eq(&self, other: &String) -> bool {
+        self.text == *other
+    }
+}
+
 /// A [`Shown`] sent as its whole text, a plain string (`#[serde(serialize_with =
 /// "display::as_text")]`), for a reader outside the hub whose schema holds a string and that has
 /// no second field to open: the Tilecast widget document, the bar the waybar and Home Assistant
 /// read off MQTT.
 pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Error> {
     ser.serialize_str(s.full())
+}
+
+/// [`as_text`] for an optional one: its whole text, or `null` (the bar's `drain`).
+pub fn as_text_opt<S: serde::Serializer>(s: &Option<Shown>, ser: S) -> Result<S::Ok, S::Error> {
+    match s {
+        Some(s) => ser.serialize_some(s.full()),
+        None => ser.serialize_none(),
+    }
+}
+
+/// A page's `errors`: `note` pushes one line as a [`Shown::note`].
+pub trait Notes {
+    fn note(&mut self, raw: impl AsRef<str>);
+}
+
+impl Notes for Vec<Shown> {
+    fn note(&mut self, raw: impl AsRef<str>) {
+        self.push(Shown::note(raw.as_ref()));
+    }
+}
+
+/// [`as_text`] for a list: each [`Shown`] sent as its whole text (the bar's `errors`, which
+/// waybar's chain.sh reads as strings).
+pub fn as_texts<S: serde::Serializer>(v: &[Shown], ser: S) -> Result<S::Ok, S::Error> {
+    ser.collect_seq(v.iter().map(Shown::full))
 }
 
 /// A string a record is read from, made a [`Shown`] by its role constructor as it is read
@@ -310,14 +417,89 @@ pub mod read {
         with(d, Role::Chip, Shown::chip)
     }
 
+    fn list<'de, D: Deserializer<'de>>(
+        d: D,
+        role: Role,
+        make: fn(&str) -> Shown,
+    ) -> Result<Vec<Shown>, D::Error> {
+        Ok(Vec::<Raw>::deserialize(d)?
+            .into_iter()
+            .map(|r| r.shown(role, make))
+            .collect())
+    }
+
+    /// [`note`] for a list of them.
+    pub fn notes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Note, Shown::note)
+    }
+
+    /// [`Shown::note_kept`] read from a snapshot.
+    pub fn note_kept<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Role::Note, Shown::note_kept)
+    }
+
+    /// [`Shown::note_lines`] read from a snapshot.
+    pub fn note_lines<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Role::Note, Shown::note_lines)
+    }
+
+    /// [`note_kept`] for a list of them.
+    pub fn notes_kept<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Note, Shown::note_kept)
+    }
+
+    /// [`next`] for a list of them.
+    pub fn nexts<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Next, Shown::next)
+    }
+
+    /// [`name`] for a list of them.
+    pub fn names<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Title, Shown::name)
+    }
+
+    fn with_opt<'de, D: Deserializer<'de>>(
+        d: D,
+        role: Role,
+        make: fn(&str) -> Shown,
+    ) -> Result<Option<Shown>, D::Error> {
+        Ok(Option::<Raw>::deserialize(d)?.map(|r| r.shown(role, make)))
+    }
+
     /// [`note`] for an optional field: null or absent reads None (with `#[serde(default)]`).
     pub fn note_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
-        Ok(Option::<Raw>::deserialize(d)?.map(|r| r.shown(Role::Note, Shown::note)))
+        with_opt(d, Role::Note, Shown::note)
     }
-}
 
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    /// [`Shown::note_lines`] for an optional field, read as `note_opt` is.
+    pub fn note_lines_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Note, Shown::note_lines)
+    }
+
+    /// [`Shown::note_kept`] for an optional field, read as `note_opt` is.
+    pub fn note_kept_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Note, Shown::note_kept)
+    }
+
+    /// [`name`] for an optional field, read as `note_opt` is.
+    pub fn name_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Title, Shown::name)
+    }
+
+    /// [`sub`] for an optional field, read as `note_opt` is.
+    pub fn sub_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Sub, Shown::sub)
+    }
+
+    /// [`chip`] for an optional field, read as `note_opt` is.
+    pub fn chip_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Chip, Shown::chip)
+    }
+
+    /// [`next`] for an optional field, read as `note_opt` is.
+    pub fn next_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Next, Shown::next)
+    }
 }
 
 /// A number with its unit: `3 phases`, `1 phase`, `0/1 phases`.
@@ -353,7 +535,7 @@ impl Count {
 
 /// A time, exact: a clock time beside a row (`14:05`), or how long ago (`5m ago`), with the
 /// epoch for the ISO time a hover shows.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct When {
     epoch: i64,
     text: String,
@@ -362,11 +544,20 @@ pub struct When {
 impl When {
     /// The local clock time of `epoch`.
     pub fn clock(epoch: i64) -> When {
+        When::local(epoch, "%H:%M")
+    }
+
+    /// The local weekday and clock time of `epoch` (`Thu 18:00`), for a time up to a week off.
+    pub fn day_clock(epoch: i64) -> When {
+        When::local(epoch, "%a %H:%M")
+    }
+
+    fn local(epoch: i64, format: &str) -> When {
         use chrono::{Local, TimeZone};
         let text = Local
             .timestamp_opt(epoch, 0)
             .single()
-            .map_or_else(String::new, |t| t.format("%H:%M").to_string());
+            .map_or_else(String::new, |t| t.format(format).to_string());
         When { epoch, text }
     }
 
@@ -390,6 +581,13 @@ pub struct Fact {
     pub label: Shown,
     #[serde(deserialize_with = "read::note")]
     pub value: Shown,
+}
+
+/// `Age: p90 2.8d, oldest 3.8d, limit 12h00m`, for a surface that draws a fact as one line.
+impl std::fmt::Display for Fact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.label.full(), self.value.full())
+    }
 }
 
 /// What a section holds. There is no variant for a list of sentences: a record is a row of
@@ -439,7 +637,7 @@ impl Block {
 
 /// The page fields that carry words a person reads, and the role each fills: the guard walks
 /// a page's JSON by these names. A `pub` struct field of one of these names is a [`Shown`], never
-/// a `String` (`no_prose_field_is_a_string`).
+/// a `String`, `Option<String>` or `Vec<String>` (`no_prose_field_is_a_string`, which refuses raw text under any name).
 pub const FIELD_ROLES: &[(&str, Role)] = &[
     ("title", Role::Title),
     ("summary", Role::Sub),
@@ -465,7 +663,15 @@ pub const FIELD_ROLES: &[(&str, Role)] = &[
 pub struct Text {
     pub path: String,
     pub role: Role,
-    pub text: String,
+    /// The words as the page sent them, uncut, for the lint to grade: a [`Shown`] would clean and
+    /// cut them again, so a raw string over its caps would pass. Only [`walk`] makes one.
+    text: String,
+}
+
+impl Text {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 /// Every text in `page`: a [`Shown`] by its own role, else a string in a [`FIELD_ROLES`] field
@@ -485,11 +691,13 @@ fn visit(path: &str, v: &Value, role: Option<Role>, out: &mut Vec<Text>) {
                 .and_then(Role::of_key)
                 .zip(m.get("text").and_then(Value::as_str));
             if let Some((role, text)) = shown {
-                out.push(Text {
-                    path: path.to_string(),
-                    role,
-                    text: text.to_string(),
-                });
+                if !text.trim().is_empty() {
+                    out.push(Text {
+                        path: path.to_string(),
+                        role,
+                        text: text.to_string(),
+                    });
+                }
                 return;
             }
             for (k, v) in m {
@@ -624,6 +832,21 @@ mod tests {
         assert!(serde_json::from_value::<Titled>(json!({ "t": null })).is_err());
     }
 
+    /// A setting's `why` is its conf's comment block, drawn with its line breaks
+    /// (`.sdet .why { white-space: pre-line }`): its whole words keep their lines, ticks and ids.
+    #[test]
+    fn a_registry_text_keeps_its_lines_whole() {
+        let why = "2026-11-02: cut to 3 (`pace.conf`, ar-1234)\n2026-11-09: back to 4";
+        let s = Shown::note_lines(why);
+        assert_eq!(s.full(), why);
+        assert!(!s.text().contains('\n'), "{}", s.text());
+        let one = Shown::note_lines("a short `line`");
+        assert_eq!(
+            (one.text(), one.full()),
+            ("a short `line`", "a short `line`")
+        );
+    }
+
     /// A name cleaned of its `type(area):` head can lead with a slash word (`/book passes ...`,
     /// a page, not a command). Read back, it is not cleaned again, so agent-web's kept builds read
     /// writes back the same (razer dropped builds.json for these runs, 2026-12-07).
@@ -733,6 +956,36 @@ mod tests {
     }
 
     #[test]
+    fn a_led_note_keeps_its_lead_and_cleans_nothing_twice() {
+        let n = Shown::note_led("ci", Shown::title("fix(hub): Do d (ar-1)").full());
+        assert_eq!(n.text(), "ci: Do d");
+        let cleaned = Shown::title("fix(book): /book passes the gate");
+        assert_eq!(cleaned.full(), "/book passes the gate");
+        assert_eq!(
+            Shown::note_led("book", cleaned.full()).text(),
+            "book: /book passes the gate"
+        );
+        assert_eq!(Shown::note_led("docs", "").text(), "docs");
+        assert_eq!(Shown::note_led("", "Do d"), Shown::note("Do d"));
+    }
+
+    #[test]
+    fn a_note_ending_keeps_its_tail_under_the_cap() {
+        let tail = "(2 failed 24h)";
+        let short = Shown::note_ending("ran ok", tail);
+        assert_eq!(
+            (short.text(), short.full()),
+            ("ran ok (2 failed 24h)", "ran ok (2 failed 24h)")
+        );
+        let long = Shown::note_ending(&"word ".repeat(80), tail);
+        assert!(long.text().ends_with("... (2 failed 24h)"), "{long:?}");
+        assert!(long.text().chars().count() <= Role::Note.caps().chars);
+        assert!(long.full().ends_with("word (2 failed 24h)"));
+        assert_eq!(Shown::note_ending("", tail).text(), tail);
+        assert_eq!(Shown::note_ending("ran ok", ""), Shown::note("ran ok"));
+    }
+
+    #[test]
     fn a_count_carries_its_unit_and_a_time_is_exact() {
         assert_eq!(Count::of(1, "phase").shown(), "1 phase");
         assert_eq!(Count::of(3, "phase").shown(), "3 phases");
@@ -758,7 +1011,7 @@ mod tests {
     fn walk_reads_shown_objects_and_the_prose_fields_of_a_page() {
         let page = json!({
             "needs": [{"title": "Answer the ask", "id": "ar-1", "text": "ignored"}],
-            "running": [{"title": Shown::title("Fix it"), "slug": "x"}],
+            "running": [{"title": Shown::title("Fix it"), "slug": "x", "summary": Shown::default()}],
             "headline": "Two things need you.",
             "money": ["Spent $3"],
             "count": 4,
@@ -805,9 +1058,9 @@ mod tests {
     fn fake_pages() -> Vec<(&'static str, Value)> {
         let briefing = crate::briefing::Briefing {
             headline: Shown::note("Two things need you."),
-            needs: vec!["Answer the ask in the dotfiles session".into()],
-            decisions: vec!["Take yes on: ship it? (dotfiles, 2h, ask a1)".into()],
-            landed: vec!["Merged 4 changes".into()],
+            needs: vec![Shown::next("Answer the ask in the dotfiles session")],
+            decisions: vec![Shown::next("Take yes on: ship it? (dotfiles, 2h, ask a1)")],
+            landed: vec![Shown::note("Merged 4 changes")],
             ..Default::default()
         };
         let row = crate::tasks::Row {
@@ -820,7 +1073,9 @@ mod tests {
                 title: Shown::title(PHASE_ROW),
                 ..Default::default()
             }],
-            errors: vec!["Could not read the queue. Reload, or check agent-web's log.".into()],
+            errors: vec![Shown::note(
+                "Could not read the queue. Reload, or check agent-web's log.",
+            )],
             ..Default::default()
         };
         vec![
@@ -862,11 +1117,136 @@ mod tests {
         }
     }
 
-    /// The source files of hub-core with a `pub <name>: String` field a person reads, a string
-    /// sent as a sentence, with how many. There are none; a field that needs one is a [`Shown`].
-    fn prose_fields() -> Vec<String> {
-        let names: Vec<&str> = FIELD_ROLES.iter().map(|(n, _)| *n).collect();
+    /// The `pub <name>: <type>,` fields of `code` (a source file above its tests) that are raw
+    /// text: a `String`, `Cow<'static, str>`, or an `Option` or `Vec` of one. A `pub(crate)` or
+    /// `pub(super)` field counts, and a trailing `//` comment is ignored.
+    fn raw_text_fields(code: &str) -> Vec<(&str, &str)> {
+        const RAW: [&str; 7] = [
+            "String",
+            "Option<String>",
+            "Vec<String>",
+            "Option<Vec<String>>",
+            "Cow<'static, str>",
+            "Option<Cow<'static, str>>",
+            "Vec<Cow<'static, str>>",
+        ];
+        code.lines()
+            .filter_map(|l| {
+                let rest = l.split("//").next()?.trim().strip_prefix("pub")?;
+                let rest = match rest.strip_prefix('(') {
+                    Some(r) => r.split_once(')')?.1,
+                    None => rest,
+                };
+                let (name, ty) = rest.strip_prefix(' ')?.split_once(": ")?;
+                let ident = name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '#');
+                let ty = ty.trim().strip_suffix(',')?;
+                (ident && RAW.contains(&ty)).then_some((name, ty))
+            })
+            .collect()
+    }
+
+    /// `src` above its tests module: the first `#[cfg(test)]` line that is followed by `mod tests`.
+    fn code_above_tests(src: &str) -> String {
+        let mut out = String::new();
+        let mut cfg_test = false;
+        for l in src.lines() {
+            let t = l.trim();
+            if cfg_test && t.starts_with("mod tests") {
+                break;
+            }
+            out.push_str(l);
+            out.push('\n');
+            cfg_test = t == "#[cfg(test)]";
+        }
+        out
+    }
+
+    /// The guard's data: the names that are keys, and the raw fields still open per file.
+    struct ProseList {
+        keys: Vec<String>,
+        open: HashMap<(String, String), usize>,
+    }
+
+    fn parse_prose_list(list: &str) -> ProseList {
+        let mut out = ProseList {
+            keys: Vec::new(),
+            open: HashMap::new(),
+        };
+        for l in list
+            .lines()
+            .map(|l| {
+                if l.trim().starts_with('#') {
+                    ""
+                } else {
+                    l.split(" #").next().unwrap_or("").trim()
+                }
+            })
+            .filter(|l| !l.is_empty())
+        {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            match w.as_slice() {
+                ["key", name] => out.keys.push((*name).to_string()),
+                ["open", file, name, n] => {
+                    let n = n
+                        .parse()
+                        .unwrap_or_else(|_| panic!("prose-fields.txt: bad count in {l:?}"));
+                    let dup = out
+                        .open
+                        .insert(((*file).to_string(), (*name).to_string()), n);
+                    assert!(
+                        dup.is_none(),
+                        "prose-fields.txt: {file} {name} is listed twice"
+                    );
+                }
+                _ => panic!("prose-fields.txt: unreadable line {l:?}"),
+            }
+        }
+        out
+    }
+
+    /// What is wrong with the raw text fields of the files in `files` (relative path, code above
+    /// its tests) against `list`: a field that is neither a key name nor listed open, and a
+    /// listed entry that counts more fields than the file holds, so the list only shrinks.
+    fn prose_field_problems(files: &[(String, String)], list: &ProseList) -> Vec<String> {
+        let mut found: HashMap<(String, String), usize> = HashMap::new();
+        for (rel, code) in files {
+            for (name, _) in raw_text_fields(code) {
+                if !list.keys.iter().any(|k| k == name) {
+                    *found.entry((rel.clone(), name.to_string())).or_default() += 1;
+                }
+            }
+        }
         let mut out = Vec::new();
+        for ((rel, name), n) in &found {
+            let open = list
+                .open
+                .get(&(rel.clone(), name.clone()))
+                .copied()
+                .unwrap_or(0);
+            if *n > open {
+                out.push(format!(
+                    "{rel}: `{name}` is raw text ({n} found, {open} listed): send a display::Shown, or a Count, When or Block; \
+                     a field that holds an id, path, key or time is a `key` name in prose-fields.txt"
+                ));
+            }
+        }
+        for ((rel, name), open) in &list.open {
+            let n = found
+                .get(&(rel.clone(), name.clone()))
+                .copied()
+                .unwrap_or(0);
+            if n < *open {
+                out.push(format!("{rel}: `{name}` lists {open} raw fields but holds {n}: lower or remove the entry in prose-fields.txt"));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Every hub-core source file under `src`, as (path under `src`, its code above the tests).
+    fn source_files() -> Vec<(String, String)> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files: Vec<PathBuf> = Vec::new();
         let mut todo = vec![dir.clone()];
@@ -880,28 +1260,171 @@ mod tests {
                 }
             }
         }
-        for p in files {
-            let src = std::fs::read_to_string(&p).unwrap();
-            // Only the code above the module's tests.
-            let code = src.split("#[cfg(test)]").next().unwrap_or(&src);
-            let n = code
-                .lines()
-                .filter_map(|l| l.trim().strip_prefix("pub "))
-                .filter_map(|l| l.split_once(": "))
-                .filter(|(name, ty)| names.contains(name) && ty.trim_end_matches(',') == "String")
-                .count();
-            if n > 0 {
-                let rel = p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned();
-                out.push(format!("{rel}: {n} prose String fields: send a display::Shown, or a Count, When or Block"));
-            }
-        }
-        out.sort();
-        out
+        files
+            .iter()
+            .map(|p| {
+                let src = std::fs::read_to_string(p).unwrap();
+                let code = code_above_tests(&src);
+                (
+                    p.strip_prefix(&dir).unwrap().to_string_lossy().into_owned(),
+                    code,
+                )
+            })
+            .collect()
+    }
+
+    fn prose_list() -> ProseList {
+        parse_prose_list(
+            &std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("prose-fields.txt"),
+            )
+            .unwrap(),
+        )
     }
 
     #[test]
     fn no_prose_field_is_a_string() {
-        let bad = prose_fields();
+        let bad = prose_field_problems(&source_files(), &prose_list());
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn a_field_role_name_is_never_a_key() {
+        let list = prose_list();
+        for (name, _) in FIELD_ROLES {
+            assert!(
+                !list.keys.iter().any(|k| k == name),
+                "`{name}` is a FIELD_ROLES name, not a key"
+            );
+        }
+    }
+
+    /// The OPEN list holds no FIELD_ROLES name: every field a role names is a `Shown` in every
+    /// file, so a new raw `note` or `errors` fails the guard instead of joining a listed count.
+    #[test]
+    fn a_field_role_name_is_never_open() {
+        let list = prose_list();
+        let mut open: Vec<String> = list
+            .open
+            .keys()
+            .filter(|(_, name)| FIELD_ROLES.iter().any(|(r, _)| r == name))
+            .map(|(file, name)| format!("{file} {name}"))
+            .collect();
+        open.sort();
+        assert!(
+            open.is_empty(),
+            "FIELD_ROLES names still open in prose-fields.txt, move each to Shown:\n{}",
+            open.join("\n")
+        );
+    }
+
+    /// The briefing `Area` as it was before its `line` and `details` moved to `Shown`: a `line` and a
+    /// `Vec<String>` of details, names the old guard never read as a `Vec` or outside FIELD_ROLES.
+    const AREA_BEFORE: &str =
+        "pub struct Area {\n    pub name: &'static str,\n    pub level: Level,\n    \
+        pub line: String,\n    pub details: Vec<String>,\n    pub link: &'static str,\n}\n";
+    const AREA_AFTER: &str =
+        "pub struct Area {\n    pub name: &'static str,\n    pub level: Level,\n    \
+        pub line: Shown,\n    pub details: Vec<Shown>,\n    pub link: &'static str,\n}\n";
+
+    #[test]
+    fn negative_control_the_guard_fails_on_the_briefing_area_before_its_move() {
+        let list = parse_prose_list("key id\nkey level\n");
+        let before = prose_field_problems(&[("briefing.rs".into(), AREA_BEFORE.into())], &list);
+        assert_eq!(before.len(), 2, "{before:?}");
+        assert!(
+            before[0].contains("`details`") && before[1].contains("`line`"),
+            "{before:?}"
+        );
+        assert!(
+            prose_field_problems(&[("briefing.rs".into(), AREA_AFTER.into())], &list).is_empty()
+        );
+    }
+
+    #[test]
+    fn negative_control_every_raw_text_type_fails_under_any_name() {
+        let list = parse_prose_list("key id\n");
+        for ty in [
+            "String",
+            "Option<String>",
+            "Vec<String>",
+            "Option<Vec<String>>",
+            "Cow<'static, str>",
+            "Option<Cow<'static, str>>",
+            "Vec<Cow<'static, str>>",
+        ] {
+            let code = format!("pub struct S {{\n    pub blurb: {ty},\n    pub id: {ty},\n}}\n");
+            let bad = prose_field_problems(&[("s.rs".into(), code)], &list);
+            assert_eq!(bad.len(), 1, "{ty}: {bad:?}");
+            assert!(bad[0].contains("`blurb`"), "{ty}: {bad:?}");
+        }
+        // A typed text, a count and a block are not raw text.
+        let ok = "pub struct S {\n    pub blurb: Shown,\n    pub rows: Vec<Shown>,\n    pub n: usize,\n    pub at: When,\n}\n";
+        assert!(prose_field_problems(&[("s.rs".into(), ok.into())], &list).is_empty());
+    }
+
+    #[test]
+    fn negative_control_a_restricted_or_commented_field_still_fails() {
+        let list = parse_prose_list("key id\n");
+        let code = "pub struct S {\n    pub(crate) title: String,\n    pub(super) hint: Vec<String>, // shown on the card\n    \
+            pub id: String,\n}\n";
+        let bad = prose_field_problems(&[("s.rs".into(), code.into())], &list);
+        assert_eq!(bad.len(), 2, "{bad:?}");
+        assert!(
+            bad[0].contains("`hint`") && bad[1].contains("`title`"),
+            "{bad:?}"
+        );
+        // A fn signature and a field typed by a struct are not raw text.
+        let ok = "impl S {\n    pub fn f(a: String) -> String {\n    }\n}\npub struct T {\n    pub v: Vec<Shown>,\n}\n";
+        assert!(prose_field_problems(&[("s.rs".into(), ok.into())], &list).is_empty());
+    }
+
+    #[test]
+    fn the_scan_stops_at_the_tests_module_not_at_a_cfg_test_helper() {
+        let src = "#[cfg(test)]\nuse x;\npub struct S {\n    pub blurb: String,\n}\n#[cfg(test)]\nmod tests {\n    pub t: String,\n}\n";
+        let code = code_above_tests(src);
+        assert_eq!(raw_text_fields(&code), vec![("blurb", "String")]);
+    }
+
+    #[test]
+    fn a_comment_ends_a_list_line_and_a_duplicate_entry_is_refused() {
+        let list = parse_prose_list("# a note\nkey id # why\nopen s.rs r#ref 1\n");
+        assert_eq!(list.keys, vec!["id".to_string()]);
+        assert_eq!(
+            list.open.get(&("s.rs".to_string(), "r#ref".to_string())),
+            Some(&1)
+        );
+        assert!(
+            std::panic::catch_unwind(|| parse_prose_list("open s.rs a 1\nopen s.rs a 2\n"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_open_list_only_shrinks() {
+        let code = "pub struct S {\n    pub blurb: String,\n}\n";
+        let files = [("s.rs".to_string(), code.to_string())];
+        // Listed: allowed. Listed for more than the file holds, or for a field that moved: a stale entry.
+        assert!(prose_field_problems(&files, &parse_prose_list("open s.rs blurb 1\n")).is_empty());
+        let stale = prose_field_problems(&files, &parse_prose_list("open s.rs blurb 2\n"));
+        assert!(
+            stale.iter().any(|p| p.contains("lower or remove")),
+            "{stale:?}"
+        );
+        let moved = prose_field_problems(
+            &[("s.rs".into(), "pub struct S {}\n".into())],
+            &parse_prose_list("open s.rs blurb 1\n"),
+        );
+        assert!(
+            moved.iter().any(|p| p.contains("lower or remove")),
+            "{moved:?}"
+        );
+        // A second raw field of the same name is new.
+        let two = format!("{code}pub struct T {{\n    pub blurb: String,\n}}\n");
+        let grew = prose_field_problems(
+            &[("s.rs".into(), two)],
+            &parse_prose_list("open s.rs blurb 1\n"),
+        );
+        assert!(grew.iter().any(|p| p.contains("is raw text")), "{grew:?}");
     }
 }

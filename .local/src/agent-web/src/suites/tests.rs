@@ -6,7 +6,7 @@ fn suite(tier: &str, name: &str, results: &[&str]) -> Suite {
         .iter()
         .enumerate()
         .map(|(i, r)| Case {
-            name: format!("test {i}"),
+            test: format!("test {i}"),
             result: r.to_string(),
             ..Default::default()
         })
@@ -217,7 +217,7 @@ fn a_long_run_pages_at_the_tests_size_and_tpg_picks_the_page() {
 #[test]
 fn a_run_without_results_says_why_and_no_run_says_so() {
     let none = Loaded {
-        note: Some("no artifacts".into()),
+        note: Some(hub_core::display::Shown::note("no artifacts")),
         ..Default::default()
     };
     let v = body(Some(&none), Query::default());
@@ -410,7 +410,7 @@ fn quarantined_builds() -> Builds {
     let held = |test: &str, row: &str, days_left: i64| Held {
         test: test.into(),
         ends: "2026-11-20".into(),
-        row: row.into(),
+        row_id: row.into(),
         owner: format!("{row} fix: it"),
         days_left,
     };
@@ -421,7 +421,7 @@ fn quarantined_builds() -> Builds {
             report: Some(Report {
                 entries: 3,
                 rows: vec![OwnerRow {
-                    row: "ucp-2".into(),
+                    row_id: "ucp-2".into(),
                     entries: 1,
                     ends: "2026-11-11".into(),
                     days_left: -1,
@@ -519,7 +519,7 @@ fn the_quarantine_table_lists_each_held_test_with_its_lane_line() {
         .collect();
     assert_eq!(tests, ["A.gone", "B.t0", "A.t1"], "the soonest end first");
     assert_eq!(q["rows"][1]["nightly"], "now passing");
-    assert_eq!(q["rows"][0]["left"], "ended");
+    assert_eq!(q["rows"][0]["left"]["text"], "ended");
     assert_eq!(q["table"]["total"], 3);
     assert_eq!(q["table"]["links"][0]["row"], "#projects/all?q=id:=ucp-2");
     let v = held_body(
@@ -597,9 +597,9 @@ fn the_flake_table_lists_the_flagged_cases_worst_first_under_the_gate_line() {
         "the stable case is not flagged"
     );
     assert_eq!(rows[1]["verdict"], "flaky");
-    assert_eq!(rows[1]["fails"], "9/100");
-    assert_eq!(rows[1]["bound"], "14.0%");
-    assert_eq!(rows[1]["flips"], "3o");
+    assert_eq!(rows[1]["fails"]["text"], "9/100");
+    assert_eq!(rows[1]["bound"]["text"], "14.0%");
+    assert_eq!(rows[1]["flips"]["text"], "3o");
     assert_eq!(rows[1]["cause"], "clock");
     assert_eq!(v["repo"], "Org/App");
     assert_eq!(v["cases"], 4);
@@ -674,7 +674,10 @@ fn a_malformed_file_shows_the_parse_error_and_a_missing_one_draws_nothing() {
     std::fs::write(&p, "{\"repos\": [").unwrap();
     let v = flake_body(&flake_read::read(&p), Query::default());
     assert!(
-        v["error"].as_str().unwrap().starts_with("flake.json: "),
+        v["error"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("flake.json: "),
         "{v}"
     );
     assert!(v["rows"].as_array().unwrap().is_empty());

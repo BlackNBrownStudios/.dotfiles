@@ -22,14 +22,18 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::budget::Budget;
 use crate::burn::{self, Burn};
+use crate::display::{Notes, Shown};
 use crate::fleet_cost::FleetCost;
 use crate::queue;
+use crate::reading;
 use crate::sections::{self, Sections};
 use crate::session_actions::Runner;
 use crate::table::{self, Keys, Row, Summary, Val, View};
 
-const DAY: i64 = 24 * 3600;
+/// A day in seconds: the unit the fleet, cost and outbound pages count windows and ages in.
+pub const DAY: i64 = 24 * 3600;
 
 /// The `by:` switch, in the bar's order.
 pub const CUTS: [&str; 8] = [
@@ -40,7 +44,8 @@ pub const WINDOWS: [(&str, i64); 3] = [("24h", DAY), ("7d", 7 * DAY), ("30d", 30
 /// What the tab opens on: the model cut over a week, the view of the mockup in the plan.
 pub const DEFAULT_CUT: &str = "model";
 pub const DEFAULT_WINDOW: &str = "7d";
-/// A source older than this turns amber: the token snapshot is written nightly.
+/// A source older than this turns amber: the token snapshot and `stages.json` are written nightly,
+/// so a day and a half without a new one is a stopped filer.
 pub const STALE_SECS: i64 = 36 * 3600;
 /// The Grafana board with the spend trends; the tab draws no chart (dashboards rule 3).
 pub const DASHBOARD: &str = "kb-agents-overview";
@@ -162,7 +167,8 @@ pub struct Snapshot {
     pub errors: usize,
     /// What Langfuse saw that day; None when its reader failed, `langfuse_error` says why.
     pub langfuse: Option<crate::tokens::Langfuse>,
-    pub langfuse_error: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub langfuse_error: Option<Shown>,
 }
 
 /// Lazer use that went past the gateway, so the pool does not count it: the opencode sessions on
@@ -219,11 +225,13 @@ pub fn direct(days: &[crate::spend_history::Day], now: i64) -> Direct {
 pub struct Costs {
     pub at: i64,
     /// `<part>: <why>` for each source that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
     /// The part of `errors` the Costs card draws from (Prometheus, claude-acct series, dispatch
     /// log): the card names and ambers on these only, so a source only the tab shows cannot
     /// drop it.
-    pub card_errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub card_errors: Vec<Shown>,
     pub evals: Vec<Eval>,
     /// fleet-bench's own window for the evaluation columns.
     pub eval_days: Option<u32>,
@@ -303,16 +311,16 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
                 c.evals = e.models;
                 c.eval_days = e.days;
             }
-            Err(e) => c.errors.push(format!("fleet-bench models: {e}")),
+            Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
         },
-        Err(e) => c.errors.push(format!("fleet-bench models: {e}")),
+        Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
     }
     match runner
         .run(&argv(&["fleet-bench", "sections", "--json"]))
         .and_then(|out| sections::parse(&out))
     {
         Ok(s) => c.sections = s,
-        Err(e) => c.errors.push(format!("fleet-bench sections: {e}")),
+        Err(e) => c.errors.note(format!("fleet-bench sections: {e}")),
     }
     read_files(&mut c, paths, now);
     // The one `settings --json` run feeds the Burn headline's allowance and the Limits sections.
@@ -353,6 +361,7 @@ fn read_burn_card(
         errs.push(format!("Prometheus: {e}"));
     }
     c.burn = read_burn(base.as_deref().ok(), paths, now, &mut errs);
+    let errs = Shown::notes(errs);
     c.card_errors.extend(errs.iter().cloned());
     c.errors.extend(errs);
     let conf = crate::settings::read(runner);
@@ -365,11 +374,13 @@ fn read_burn_card(
 /// The file sources: the calls ledger and the token snapshots, parsed once and summed into
 /// `tokens` (the tab's two token folds). A file that fails is named in `errors`.
 fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
+    let mut errors = vec![];
     match std::fs::read_to_string(&paths.calls) {
         Ok(text) => c.calls = calls(&text, now - longest()),
-        Err(e) => c.errors.push(format!("{}: {e}", paths.calls.display())),
+        Err(e) => errors.push(format!("{}: {e}", paths.calls.display())),
     }
-    c.snapshots = snapshots(&paths.tokens, (longest() / DAY) as usize, &mut c.errors);
+    c.snapshots = snapshots(&paths.tokens, (longest() / DAY) as usize, &mut errors);
+    c.errors.extend(Shown::notes(errors));
     c.tokens = crate::tokens::from_snapshots(&c.snapshots, now);
     let today = local_date(now, "%Y-%m-%d");
     c.spend_days = crate::spend_history::read(&paths.tokens);
@@ -385,11 +396,17 @@ fn read_cash(c: &mut Costs, paths: &Paths, now: i64) {
             c.live = Some(crate::spend_history::live(f));
             block
         }
-        Err(e) => crate::fleet_cost::missing(e),
+        Err(e) => FleetCost {
+            why: Some(Shown::note(&reading::nothing_read(&e))),
+            ..FleetCost::default()
+        },
     };
     c.budget = match crate::budget::load(&paths.budget) {
         Ok(f) => crate::budget::build(&f, now),
-        Err(e) => crate::budget::missing(e),
+        Err(e) => Budget {
+            why: Some(crate::display::Shown::note(&reading::nothing_read(&e))),
+            ..Budget::default()
+        },
     };
 }
 
@@ -410,7 +427,11 @@ fn read_burn(base: Option<&str>, paths: &Paths, now: i64, errors: &mut Vec<Strin
     });
     burn::build(
         &series,
-        burn::drip(&log, now, crate::capacity::held(&paths.headroom)),
+        burn::drip(
+            &log,
+            now,
+            crate::capacity::held(&paths.headroom).map(|h| Shown::note(&h)),
+        ),
         now,
     )
 }
@@ -474,7 +495,7 @@ pub fn snapshot(date: &str, text: &str) -> Option<Snapshot> {
             .flatten()
             .filter_map(|e| e.as_str()?.strip_prefix("langfuse: "))
             .next()
-            .map(crate::reading::failure),
+            .map(|e| Shown::note(&crate::reading::failure(e))),
     })
 }
 
@@ -596,9 +617,9 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
         for (model, frac) in shares(s) {
             out.push(Slice {
                 session: s.sid.clone(),
-                title: crate::display::Shown::name(
-                    s.title.as_deref().or(s.item.as_deref()).unwrap_or_default(),
-                ),
+                title: s.title.clone().unwrap_or_else(|| {
+                    crate::display::Shown::name(s.queue_item.as_deref().unwrap_or_default())
+                }),
                 project: some(&s.project),
                 harness: queue::harness_of(
                     s.harness.as_deref().unwrap_or(""),
@@ -634,7 +655,7 @@ pub fn slices(days: &[&crate::spend_history::Day]) -> Vec<Slice> {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Line {
     pub session: Option<String>,
-    pub title: Option<String>,
+    pub title: Option<crate::display::Shown>,
     pub tool: Option<String>,
     pub skill: Option<String>,
     pub kind: Option<String>,
@@ -672,7 +693,10 @@ impl Row for Line {
         let int = |n: Option<u64>| n.map_or(Val::None, |n| Val::Num(n as f64));
         match col {
             "session" => text(&self.session),
-            "title" => text(&self.title),
+            "title" => self
+                .title
+                .as_ref()
+                .map_or(Val::None, |t| Val::Text(t.full().to_string())),
             "tool" => text(&self.tool),
             "skill" => text(&self.skill),
             "kind" => text(&self.kind),
@@ -813,7 +837,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
         "session" => group(kept, |s| {
             let l = Line {
                 session: of(&s.session),
-                title: of(s.title.full()),
+                title: Some(s.title.clone()).filter(|t| !t.is_empty()),
                 project: of(&s.project),
                 harness: of(&s.harness),
                 runner: of(&s.runner),
@@ -1076,7 +1100,7 @@ pub struct Board {
     pub tokens: Option<crate::tokens::Tokens>,
     pub sections: sections::Block,
     pub sources: Vec<Source>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
     /// This cut's columns, the only ones drawn.
     pub columns: &'static [&'static str],
     /// What this cut's rows are read from.

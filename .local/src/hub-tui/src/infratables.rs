@@ -153,14 +153,7 @@ impl InfraTables {
         if !Self::picks(inner) {
             return false;
         }
-        if !matches!(
-            k.code,
-            KeyCode::Char('j' | 'k' | 'g' | 'G')
-                | KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::Home
-                | KeyCode::End
-        ) {
+        if !DataTable::is_row_key(k.code) {
             return false;
         }
         let n = self.shown_len(infra, i);
@@ -220,7 +213,7 @@ impl InfraTables {
                         .glance
                         .pending_line
                         .as_ref()
-                        .map(|l| Line::styled(l.clone(), p.warn())),
+                        .map(|l| Line::styled(l.text().to_string(), p.warn())),
                 );
                 out
             }
@@ -239,7 +232,7 @@ impl InfraTables {
 
 /// One row per CI machine and nothing under it: its units (allocatable cores, or the fixed slots
 /// of a machine outside the pod pool, `Machine::slot_units`), the units every
-/// pod there takes and their share, its real CPU, what is free in the limit that binds, memory
+/// pod there takes and their share, its real CPU, memory
 /// taken, and the jobs running there by kind. The per-pod rows are `runners`, folded until `e`.
 /// Drawn with no view and no keys: the Machines tab's table is the one to sort and open.
 pub fn ci_machines(infra: &Infra, p: Palette, w: usize) -> Vec<Line<'static>> {
@@ -266,8 +259,8 @@ pub fn ci_machines(infra: &Infra, p: Palette, w: usize) -> Vec<Line<'static>> {
     ci_machine_rows(&d, &rows)
 }
 
-const CI_MACHINE_HEAD: [&str; 9] = [
-    "MACHINE", "STATE", "UNITS", "TAKEN", "REAL", "FREE", "MEM", "JOBS", "RUNNING",
+const CI_MACHINE_HEAD: [&str; 8] = [
+    "MACHINE", "STATE", "UNITS", "TAKEN", "REAL", "MEM", "JOBS", "RUNNING",
 ];
 
 fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
@@ -288,7 +281,6 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
             let b = m.booked.filter(Booked::on_ci);
             // A machine outside the pod pool counts its fixed slots, 1 job = 1 unit.
             let slots = m.slot_units();
-            let full = m.ci_share() >= 1.0;
             let or_dash = |f: fn(&Booked) -> String, slot: fn(&SlotUnits) -> String| {
                 b.as_ref()
                     .map(f)
@@ -303,24 +295,23 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                         .map_or(m.state.clone(), |r| format!("{}, {r}", m.state)),
                     state,
                 ),
-                or_dash(|b| format!("{:.0}", b.cpu_alloc), |s| s.units.clone()).into(),
-                or_dash(|b| b.taken_cell(), |s| s.taken.clone()).into(),
-                pct(m.cpu).into(),
-                match full {
-                    true => cell(or_dash(|b| b.free_cell(), |s| s.free.clone()), p.warn()),
-                    false => or_dash(|b| b.free_cell(), |s| s.free.clone()).into(),
+                or_dash(|b| format!("{:.0}", b.cpu_alloc), |s| s.units.to_string()).into(),
+                match m.ci_share() >= 1.0 {
+                    true => cell(or_dash(|b| b.taken_cell(), |s| s.taken_cell()), p.warn()),
+                    false => or_dash(|b| b.taken_cell(), |s| s.taken_cell()).into(),
                 },
+                pct(m.cpu).into(),
                 b.map_or("-".into(), |b| b.mem_cell()).into(),
                 m.busy.to_string().into(),
-                dash(m.running.join(", ")).into(),
+                dash(hub_core::display::Shown::joined(&m.running, ", ")).into(),
             ]
         },
         Table {
             header: CI_MACHINE_HEAD.to_vec(),
-            keep: vec![0, 3, 5, 8, 4, 2, 7, 6, 1],
-            right: vec![2, 3, 4, 5, 6, 7],
-            cap: vec![(8, 80)],
-            flex: Some(8),
+            keep: vec![0, 3, 7, 4, 2, 6, 5, 1],
+            right: vec![2, 3, 4, 5, 6],
+            cap: vec![(7, 80)],
+            flex: Some(7),
             flexmin: 14,
             ..Default::default()
         },
@@ -551,7 +542,7 @@ fn machines(d: &Draw, rows: &[Machine], now: i64) -> Vec<Line<'static>> {
                 cell(pct(m.mem), p.hue(lv.mem)),
                 temp,
                 cell(pct(m.disk), p.hue(lv.disk)),
-                dash(m.running.join(", ")).into(),
+                dash(hub_core::display::Shown::joined(&m.running, ", ")).into(),
                 m.next
                     .as_ref()
                     .map_or("-".into(), |n| n.line(|s| dur_secs(s as f64)).into()),
@@ -697,7 +688,7 @@ fn queued(d: &Draw, rows: &[Queued]) -> Vec<Line<'static>> {
                     .map(|f| format!("{} ({})", f.host, f.state))
                     .collect::<Vec<_>>()
                     .join(", ")
-            } else if q.needs.is_empty() {
+            } else if q.labels.is_empty() {
                 "-".into()
             } else if q.hosted {
                 "GitHub".into()
@@ -710,7 +701,7 @@ fn queued(d: &Draw, rows: &[Queued]) -> Vec<Line<'static>> {
                 dash(q.reference()).into(),
                 q.n.to_string().into(),
                 dur_secs(q.wait as f64).into(),
-                dash(q.needs.join(", ")).into(),
+                dash(q.labels.join(", ")).into(),
                 cell(can, s),
                 match q.starts {
                     None => "-".into(),
@@ -749,10 +740,28 @@ mod tests {
     }
 
     #[test]
+    fn ci_machines_omit_free_at_every_width() {
+        let i = infra();
+        for width in [80, 120, 200] {
+            let rows: Vec<String> = ci_machines(&i, Palette { no_color: true }, width)
+                .iter()
+                .map(plain)
+                .collect();
+            let header = rows.iter().find(|r| r.starts_with("MACHINE ")).unwrap();
+            assert!(!header.split_whitespace().any(|c| c == "FREE"), "{rows:?}");
+            assert!(header.contains("TAKEN"), "{rows:?}");
+            if width >= 120 {
+                assert!(header.contains("REAL"), "{rows:?}");
+            }
+            assert!(header.contains("RUNNING"), "{rows:?}");
+        }
+    }
+
+    #[test]
     fn a_ci_machine_that_rebooted_says_so_in_its_state() {
         let mut i = infra();
         let m = i.machines.iter_mut().find(|m| m.carries_ci()).unwrap();
-        m.rebooted = Some("rebooted 5m ago".into());
+        m.rebooted = Some(hub_core::display::Shown::note("rebooted 5m ago"));
         let host = m.host.clone();
         let rows: Vec<String> = ci_machines(&i, Palette { no_color: true }, 200)
             .iter()
@@ -762,8 +771,7 @@ mod tests {
         assert!(row.contains(", rebooted 5m ago"), "{rows:?}");
     }
 
-    /// The mac-mini, outside the pod pool, reads its slots as units: 1 job = 1, FREE in slots
-    /// and amber once full, MEM `-`, and it sorts with the full nodes (hc-1843).
+    /// A machine outside the pod pool counts 1 job = 1 unit, MEM `-`, and sorts with full nodes.
     #[test]
     fn a_slot_machine_reads_its_slots_as_units() {
         let mut i = infra();
@@ -774,7 +782,7 @@ mod tests {
             busy: 1,
             slot_busy: 1,
             slots: 1,
-            running: vec!["[macos] platform".into()],
+            running: vec![hub_core::display::Shown::sub("[macos] platform")],
             ..Default::default()
         });
         let rows: Vec<String> = ci_machines(&i, Palette { no_color: true }, 200)
@@ -788,7 +796,7 @@ mod tests {
             ["mac-mini", "up", "1", "1", "100%", "-"],
             "{rows:?}"
         );
-        assert!(row.contains("0 slot"), "{rows:?}");
+        assert_eq!(cells[6..], ["-", "1", "[macos]", "platform"], "{rows:?}");
         let at = |h: &str| rows.iter().position(|r| r.starts_with(h)).unwrap();
         for m in i
             .machines
@@ -883,7 +891,7 @@ mod tests {
         assert_eq!(t.focus("machines"), Some(0));
         let i = infra();
         let m = text(&t, &i, "machines", "machines", 200);
-        for h in i.machines.iter().filter(|m| m.place != "cloud") {
+        for h in i.machines.iter().filter(|m| m.site != "cloud") {
             assert!(!m.contains(&format!("\n{} ", h.host)), "{}: {m}", h.host);
         }
     }

@@ -5,6 +5,7 @@
 # shard-seconds: 41 (estimated from the 162 s its source file measured over 102 tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
+bats_require_minimum_version 1.5.0
 
 @test "a queue item runs /one-shot in bypass mode, a tier3 item behind the red-fix gate, a plan item in plan mode" {
   project game beta "$SANDBOX/repos/game"
@@ -15,12 +16,12 @@ load 'main'
   for s in a n p; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=a ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode bypassPermissions"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=a AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode bypassPermissions"
   assert_output --partial '/one-shot do a'
   assert_output --partial '/one-shot do n'
   refute_output --partial -- '--pr-only'
   assert_output --partial 'This is tier 3 (harness or tooling)'
-  assert_output --partial "AGENT_QUEUE_ITEM=p ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode plan --allow-dangerously-skip-permissions"
+  assert_output --partial "AGENT_QUEUE_ITEM=p AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode plan --allow-dangerously-skip-permissions"
   refute_output --partial '/one-shot plan p'
   # An item with no board row still names itself in its PR body, and names no Task line.
   assert_output --partial 'The PR body carries the line "Item: a".'
@@ -236,7 +237,7 @@ load 'main'
   run cmd_starved
   assert_failure
   assert_output --partial 'stuck (high'
-  # A red item behind a full fleet starves: the red floor goes past the pace target.
+  # A red item behind a full fleet starves: no floor starts it there, so its wait pages.
   queued_item stuck-red high "$old" 'red cause:ab'
   run cmd_starved
   assert_failure
@@ -754,20 +755,23 @@ load 'main'
   assert_output '{"error":"agent-queue unreadable"}'
 }
 
-@test "stats, starved, headroom and hosts off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
+@test "stats, starved, headroom, hosts and row-state off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
   sandbox_fleet razer-laptop 3
   local verb
-  for verb in 'stats --room' starved 'headroom --json' 'hosts --live'; do
+  # stats --room makes no hop: it reads the copy the holder pushed (part5, ar-8965).
+  for verb in stats starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
     # shellcheck disable=SC2086 # the verb and its flag are two words
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
     assert_failure 3
     assert_output 'did its own'
   done
   run cat "$NOTES_FIXTURE/calls.log"
-  assert_line --index 0 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'stats' '--room'"
+  assert_line --index 0 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'stats'"
   assert_line --index 1 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'starved'"
   assert_line --index 2 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'headroom' '--json'"
   assert_line --index 3 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'hosts' '--live'"
+  # row-state too: a worker lists only the projects it has a checkout of (hp-victus read 73 unowned rows to the holder's 1, ar-9000).
+  assert_line --index 4 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'row-state' '--dry-run' '--json'"
   FLEET_HOST=box FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=box run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
   assert_failure 2
   assert_output --partial 'starved: no fleet lease holder known'
@@ -779,5 +783,210 @@ load 'main'
   assert_success
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success
-  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 4 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
+  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 5 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
+}
+
+# hp-victus logs in to no peer, so its hop to razer-laptop was a publickey refusal and rc 255 (after #5620, 2026-12-11).
+@test "a hop whose ssh fails (rc 255) is rc 2 and an unreadable: line naming the holder and why, for every hopping verb; any other rc of the hop passes through" {
+  sandbox_fleet razer-laptop 255
+  local verb
+  for verb in stats starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
+    # shellcheck disable=SC2086 # the verb and its flag are two words
+    FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
+    assert_failure 2
+    assert_line --index 0 'did its own'
+    assert_line --index 1 "unreadable: ${verb%% *} answers on the fleet lease holder, and razer-laptop failed over ssh, and no ssh line says why (rc 255)"
+    # Only row-state adds a last-pass line; with no KPI record it names that there is none.
+    if [ "${verb%% *}" = row-state ]; then assert_line --index 2 "no last-pass count either: $FLEET_DISPATCH_DIR/unowned.jsonl has no usable record"
+    else refute_output --partial 'last-pass'; refute_output --partial 'last pass'; fi
+  done
+  # A worker with no ssh to the holder still gets a count: the newest record of the holder's synced KPI log (verify-ar-4364 on hp-victus, ar-9268).
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf '%s\n' '{"ts":"2026-12-01T00:00:00Z","board_unowned_rows":9,"over":true}' \
+    "{\"ts\":\"$(date -u -d '-20 minutes' +%Y-%m-%dT%H:%M:%SZ)\",\"board_unowned_rows\":4,\"over\":true}" '{"ts":"2026-12-' > "$FLEET_DISPATCH_DIR/unowned.jsonl"
+  # A torn last append is passed over for the newest whole record.
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
+  assert_failure 2
+  assert_line --index 2 --regexp "^last pass: board_unowned_rows=4 at [0-9T:Z-]+, (19|20|21) min ago, above its bar \(the synced KPI log $FLEET_DISPATCH_DIR/unowned.jsonl\)\$"
+  # A record past DISPATCH_STARVED_MIN says stale; one whose ts does not parse says its age is unknown, never 0 min.
+  echo '{"ts":"2026-12-01T00:00:00Z","board_unowned_rows":9,"over":false}' > "$FLEET_DISPATCH_DIR/unowned.jsonl"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
+  assert_line --index 2 --regexp '^last pass: board_unowned_rows=9 at 2026-12-01T00:00:00Z, [0-9]+ min ago, stale \(the synced KPI log '
+  echo '{"ts":"2026-12-01T00:00:00.5+01:00","board_unowned_rows":9}' > "$FLEET_DISPATCH_DIR/unowned.jsonl"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
+  assert_line --index 2 --partial 'board_unowned_rows=9 at 2026-12-01T00:00:00.5+01:00, age unknown (the synced KPI log '
+  # A refused login is named as one (fleet_ssh_why), after ssh's own line.
+  printf '#!/usr/bin/env bash\necho "kb@razer-laptop: Permission denied (publickey)." >&2\nexit 255\n' > "$SANDBOX/bin/ssh"
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats
+  assert_failure 2
+  assert_line --index 0 'kb@razer-laptop: Permission denied (publickey).'
+  assert_line --index 1 "unreadable: stats answers on the fleet lease holder, and razer-laptop refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra) (rc 255)"
+  sandbox_fleet razer-laptop 1
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
+  assert_failure 1
+  assert_output 'did its own'
+}
+
+# holder_hop keeps the hop's stderr for fleet_ssh_why on fd 3 plumbing: a hop that ssh did not fail keeps its rc,
+# its stdout on stdout and its stderr on stderr, with no unreadable: line (validate-ar-9360).
+@test "a hop that exits 0, 1 or 2 keeps its rc, its stdout on stdout and its stderr on stderr" {
+  sandbox_fleet razer-laptop 0
+  local rc
+  for rc in 0 1 2; do
+    printf '#!/usr/bin/env bash\n[[ "$*" == *192.0.2.40* ]] || exit 255\necho "holder out"\necho "holder err" >&2\nexit %s\n' "$rc" > "$SANDBOX/bin/ssh"
+    FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run --separate-stderr "$REPO_ROOT/.local/bin/fleet-dispatch" stats
+    assert_equal "$status" "$rc"
+    assert_output 'holder out'
+    assert_equal "$stderr" 'holder err'
+  done
+}
+
+# validate-ar-8107-225b6ad6 sat in two queued files for 4h on 2026-12-08: agent-queue refused every op on it, so no
+# pass could start it, and starved read the queue as moving since passes started other items (fix-queue-twin-item-write).
+@test "starved: a slug in two active queue files trips, names both files and records starve_twin, under a dispatch hold too" {
+  queued_item ok-one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  run starved_run
+  assert_success
+  jq -e '.starve_twin == 0' "$STARVED_REC"
+  queued_item twin high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  cp "$AGENT_QUEUE_DIR/queued/20261103-100000-twin.md" "$AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  run starved_run
+  assert_failure
+  assert_line --index 0 --regexp '^reason: .*a queue item in two active files, which no pass can start'
+  assert_output --partial "twin is one item in 2 active files: $AGENT_QUEUE_DIR/queued/20261103-100000-twin.md $AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  refute_output --partial 'ok-one is one item'
+  jq -e '.starve_twin == 1 and .starve_item == 0' "$STARVED_REC"
+  # A dispatch hold clears no twin: no pass starts it once the hold lifts either.
+  stub agent-hold 'exit 1'
+  run starved_run
+  assert_failure
+  # The probe alone said nothing starved, so the twin replaces that body and is the last line triage files under.
+  refute_output --partial 'so nothing is starved'
+  [[ "${lines[-1]}" == 'twin is one item in 2 active files'* ]]
+  # Negative control: one copy gone, nothing trips.
+  rm "$AGENT_QUEUE_DIR/running/20261103-100040-twin.md"
+  run starved_run
+  assert_success
+  jq -e '.starve_twin == 0' "$STARVED_REC"
+}
+
+# ar-9357 (from the ar-5747 review): a row_state_write that failed every pass left stuck_rows and unowned_streak no
+# record younger than DISPATCH_STARVED_MIN, so starved went quiet an hour in and stayed quiet.
+@test "starved: a row-state record that fails to write two passes in a row trips at the pass, under a dispatch hold too; one failure, a stale count or a written record do not (ar-9357)" {
+  queued_item ok-one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  local rec="${ROW_STATE%.json}.fail.json"
+  cmd_row_state() { printf 'row-state: reading the boards\nunreadable: notes ptask failed (exit 3)\n'; return 2; }
+  run row_state_write
+  assert_failure
+  assert_output --partial 'row-state: unreadable: notes ptask failed (exit 3)'
+  # NEGATIVE CONTROL: one failed pass is no page; the next may write.
+  run starved_run
+  assert_success
+  jq -e '.starve_rowstate == 0' "$STARVED_REC"
+  run row_state_write
+  assert_failure
+  assert_equal "$(jq -c '[.n, .why]' "$rec")" '[2,"unreadable: notes ptask failed (exit 3)"]'
+  run starved_run
+  assert_failure
+  assert_line --index 0 --regexp '^reason: .*the row-state record failed to write on every pass, so no stuck row can be named'
+  assert_line --regexp '^row-state: the record failed to write on 2 passes in a row since [0-9-]{10} [0-9:]{5}, the latest: unreadable: notes ptask failed \(exit 3\)$'
+  # The probe alone said nothing starved, so this replaces that body, and its last line reads the same every pass of the run.
+  refute_output --partial 'nothing is starved'
+  assert_equal "${lines[-1]}" 'the pass row-state record fails to write on every pass, so starved cannot name stuck or unowned board rows (fleet-dispatch row-state --dry-run says why)'
+  jq -e '.starve_rowstate == 1' "$STARVED_REC"
+  # The run keeps its first pass's time as more passes fail.
+  local since; since=$(jq .since "$rec")
+  run row_state_write
+  assert_equal "$(jq -c "[.n, .since == $since]" "$rec")" '[3,true]'
+  # A dispatch hold writes no record either.
+  stub agent-hold 'exit 1'
+  run starved_run
+  assert_failure
+  assert_output --partial 'failed to write on 3 passes in a row'
+  # A count older than DISPATCH_STARVED_MIN is no page (a dispatch that stopped is stopped_line's), and the next failure starts over.
+  touch -d "-$(( DISPATCH_STARVED_MIN + 1 )) min" "$rec"
+  run starved_run
+  refute_output --partial 'failed to write'
+  run row_state_write
+  assert_equal "$(jq .n "$rec")" 1
+  # A file the record cannot be written to fails the pass the same way, and keeps the record before.
+  echo '{"rows":[]}' > "$ROW_STATE"
+  cmd_row_state() { echo '{"rows":[],"board_unowned_rows":0}'; }
+  mkdir "$ROW_STATE.$$"
+  run row_state_write
+  assert_failure
+  assert_output --partial "row-state: could not write $ROW_STATE"
+  assert_equal "$(jq .n "$rec")" 2
+  assert_equal "$(cat "$ROW_STATE")" '{"rows":[]}'
+  rmdir "$ROW_STATE.$$"
+  # A record written ends the run.
+  run row_state_write
+  assert_success
+  [ ! -e "$rec" ] || fail "a written record left the failure count"
+  run starved_run
+  refute_output --partial 'failed to write'
+}
+
+# 2026-12-12 and 13: a guessed 90 s start deadline failed 264 starts while some still went, so no branch tripped
+# (plan plsea-look-at-all-composed-chipmunk P5).
+@test "starved: run passes that failed more starts than they made in the window trip it, run starts or not; one failure, as many made, old failures or a torn line do not" {
+  local p now old cut
+  . "$HOME/.local/lib/agent-proof.sh"
+  p="$(proof_state_dir)/fleet-dispatch/passes.jsonl"; mkdir -p "${p%/*}"
+  now=$(date -Is) old=$(date -Is -d "@$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))")
+  cut=$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))
+  f() { printf '{"ts":"%s","outcome":"FAILED","gate":"a start failed","started":0,"floor":false}\n' "$1"; }
+  w() { printf '{"ts":"%s","outcome":"WORKED","gate":"","started":1,"floor":false}\n' "$1"; }
+  # The 2026-12-12 shape: three starts failed and one went in the window, and a torn line is skipped.
+  { w "$now"; f "$now"; f "$now"; f "$now"; printf '{"ts":"%s","outcome":"FAI\n' "$now"; } > "$p"
+  run starved_run
+  assert_failure
+  assert_line --index 0 --partial "run passes failed more starts than they made over $DISPATCH_STARVED_MIN min"
+  assert_equal "$(jq -c .starve_failing "$STARVED_REC")" 1
+  run starts_failing "$cut"
+  assert_output "run passes failed 3 start(s) and made 1 in the last $DISPATCH_STARVED_MIN min (the failures: agentctl logs fleet-dispatch, grep \"could not start\")"
+  # NEGATIVE CONTROLS: one failure alone, and old failures (one written under another offset, which reads as
+  # later text than the cut but is still old) beside as many made, do not trip.
+  f "$now" > "$p"
+  run starts_failing "$cut"
+  assert_output ''
+  { f "$old"; f "$old"; f "$(TZ=Pacific/Kiritimati date -Is -d "$old")"; w "$now"; f "$now"; } > "$p"
+  run starts_failing "$cut"
+  assert_output ''
+}
+
+# 2026-12-15: idle landers left by the forgejo outage held about 30 of 39 slots and dispatch at its target started
+# nothing, with no red (plan plsea-look-at-all-composed-chipmunk P5).
+@test "starved: a fleet at its pace target with most live dispatch sessions STALLED trips it; a few STALLED, hand sessions or a fleet under its target do not" {
+  acct main:pace
+  export ACCT_FLEET_CAP=39
+  # stalled_at <live> <stalled> [<by>]: fleet_state's live sessions all started by <by>, the first <stalled> of them STALLED.
+  stalled_at() {
+    fleet_state "$1"
+    # bounded: a test fixture value
+    jq -c --argjson n "$2" --arg by "${3:-dispatch}" '.sessions |= [.[] | if (.target | startswith("hub/s:"))
+        then . + {by: $by} + (if (.target | ltrimstr("hub/s:") | tonumber) < $n then {bucket: "STALLED"} else {} end) else . end]' \
+      "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  }
+  stalled_at 39 20
+  run starved_run
+  assert_failure
+  assert_line --index 0 --partial 'dispatch at its pace target with most of its live sessions STALLED'
+  assert_output --partial 'dispatch is at its pace target (39 live sessions, the target is 39) with 20 of its 39 live dispatch sessions STALLED'
+  assert_equal "$(jq -c .starve_stalled "$STARVED_REC")" 1
+  # NEGATIVE CONTROLS: 2 of 39 STALLED, the same 20 started by hand, and 20 of 38 under the target do not trip.
+  stalled_at 39 2
+  run starved_run
+  assert_success
+  refute_output --partial 'STALLED'
+  assert_equal "$(jq -c .starve_stalled "$STARVED_REC")" 0
+  stalled_at 39 20 hand
+  run starved_run
+  assert_success
+  refute_output --partial 'STALLED'
+  stalled_at 38 20
+  run starved_run
+  assert_success
+  refute_output --partial 'STALLED'
 }

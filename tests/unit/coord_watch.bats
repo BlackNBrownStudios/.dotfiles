@@ -89,6 +89,14 @@ ev() { printf '%s\n' "$@" | "$CW" filter "$PLAN"; }
   assert_output $'done ar-10 item=fix-gov-p1 | \ndropped ar-65 item=fix-gov-p1 pr=o/r#7 | '
 }
 
+# ar-10011: a pass lock wedged 70 min blinded dispatch, and every coordinator slept, since the event named none of its ids.
+@test "dispatch-blind wakes a watch whose ledger names other ids; another untracked action does not" {
+  run ev '{"stage":"dispatch","action":"dispatch-blind","from":"-","text":"pass lock held 4200s by 7 bash (parent 1 systemd)","by":"fleet-dispatch"}' \
+         '{"stage":"dispatch","action":"started","from":"game","item":"other","by":"fleet-dispatch"}'
+  assert_success
+  assert_output 'dispatch-blind - | pass lock held 4200s by 7 bash (parent 1 systemd)'
+}
+
 # Code review, #3747: a slug on the ledger whose item has its own board row lost that row's done.
 @test "negative control: a tracked item's own board row, and a child event carrying #from/<writer>, still print" {
   local stubs="$SANDBOX/cw-stubs"; mkdir -p "$stubs"

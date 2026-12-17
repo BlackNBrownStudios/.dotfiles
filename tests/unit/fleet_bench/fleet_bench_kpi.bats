@@ -136,7 +136,7 @@ ask_row() {
   ask_row h4 answered $((T0 - d)) $((T0 - d + 300)) "" ""               # in-session capture, no answered_by
   ask_row h5 answered $((T0 - 4*d)) $((T0 - 4*d + 1200)) human ""       # answered outside the asking chat
   ask_row r1 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session"   # a reply in the asking chat closed it, dated by closed_at
-  ask_row b2 answered $((T0 - 3*d)) $((T0 - 3*d + 600)) human "" UTC "" "" fleet approval   # an approval is never batched
+  ask_row b2 answered $((T0 - 3*d)) $((T0 - 3*d + 600)) human "" UTC "" "" "" approval   # an approval the judge never levelled is not batched
   ask_row a1 answered $((T0 - 10*d)) $((T0 - 2*d)) human "" UTC "" "" self choice j1   # nor is an audit; posted before the 7d window, so its wait is 28d only
   ask_row j1 answered $((T0 - 3*d)) $((T0 - 3*d + 60)) judge ""
   ask_row c1 cancelled $((T0 - 5*d)) "" "" "$T0"                       # waited 7200 min, then cancelled
@@ -145,10 +145,13 @@ ask_row() {
   # negative control: a non-critical ask the daily batch carries is not a touch, answered in or out of its chat
   ask_row b1 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" repo
   ask_row b3 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" self
+  ask_row b4 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" repo approval   # a levelled approval rides the batch too (ar-9620)
+  ask_row b5 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" fleet approval   # and is answered by name in the batch sitting
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '[.human_answered_per_day["7d"], .human_answered_per_day["28d"], .ask_wait_p90_min["7d"], .ask_wait_p90_min["28d"], .human_answered_per_day.status]' <<<"$output"
-  assert_output '[1.1,0.3,8640,8640,"past"]'
+  # 7d holds ten waits, so its p90 is the ninth, the human hour; 28d's twelve put the pending ask at its p90
+  assert_output '[1.1,0.3,60,8640,"past"]'
   # negative control: without the pending ask the p90 is the human hour; the cancelled asks and the judge's answer are not in either number
   grep -v '^p1' "$ASKSALL" > "$ASKSALL.new" && mv "$ASKSALL.new" "$ASKSALL"
   run "$SUBJECT" kpi
@@ -496,7 +499,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
 @test "sizes: work minutes per row size from the item's row on its roadmap, calibrated at BENCH_SIZES_MIN, and cycle time per kind" {
   export ITEMS="$SANDBOX/done.jsonl" BENCH_SIZES_MIN=2
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   # two projects' roadmaps; ar-9 is unsized, ar-4 sits in an older version
   cat > "$SANDBOX/bin/roadmap-stub" <<'STUB'
 #!/usr/bin/env bash
@@ -553,7 +556,7 @@ STUB
 @test "sizes --check: median work by #pts band over BENCH_BANDS_DAYS of closes, exit 1 when l is not slower than m or m not slower than s" {
   export ITEMS="$SANDBOX/done.jsonl" BENCH_SIZES_MIN=2
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   printf '#!/usr/bin/env bash\necho %s\n' \
     "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1,\"pts\":1},{\"id\":\"ar-2\",\"size\":\"m\",\"weight\":5,\"pts\":5},{\"id\":\"ar-3\",\"size\":\"l\",\"weight\":8,\"pts\":8},{\"id\":\"ar-4\",\"size\":\"s\",\"weight\":1,\"pts\":null}]}]'" \
     > "$SANDBOX/bin/roadmap-stub"
@@ -780,6 +783,55 @@ churn_fixture() {
   assert_failure 2
 }
 
+@test "churn: a row filed through the outbox (from outbox, no id, no lane) counts as filed by its #p: tag and #agent word (ar-8981)" {
+  churn_fixture
+  : > "$SANDBOX/merges"
+  # the shape notes-cli outbox::add records: the project in the #p: tag, the row id assigned later and never logged
+  out() { jq -cn --arg day "$1" --arg text "$2" --arg key "$3" \
+    '{ts: "\($day)T10:00:00-08:00", action: "added", from: "outbox", to: "", lane: "", text: $text, key: $key, by: "ar-1", stage: "intake"}'; }
+  {
+    for n in 1 2 3; do
+      out "$(day $n)" "#agent #p:agent-runtime #from/ar-1 fix(x): line $n" "fix x line $n"
+      out "$(day $n)" "#P:Agent-Runtime. #AGENT fix(x): other $n <!-- id:ar-9 -->" "fix x other $n"
+    done
+    out "$(day 1)" "#agent #p:agent-runtime #from/ar-1 fix(x): line 1" "fix x line 1"   # the same line added again counts once
+    out "$(day 1)" "#agent #p:home-config fix(x): another project" "fix x another project"
+    out "$(day 1)" "#p:agent-runtime run(x): a human-lane ask" "run x a human lane ask"
+    out "$(day 1)" "#agent fix(x): tags after the marker <!-- #p:agent-runtime -->" "fix x tags after the marker"
+    ev done r1 "$(day 2)" s1 '{}'
+  } > "$BENCH_INGEST"
+  run "$SUBJECT" churn --days 3 --json
+  assert_success
+  run jq -sc '.[:3] | map([.filed, .closed])' <<<"$output"
+  assert_output '[[2,0],[2,1],[2,0]]'
+  run "$SUBJECT" churn --check
+  assert_failure 1
+  assert_line 'churn: filed exceeded closed 3 days running'
+}
+
+@test "churn: an outbox line triage files counts once under its row id, one dropped from the outbox never arrived, and a keyless line keys on its folded text (ar-8981)" {
+  churn_fixture
+  : > "$SANDBOX/merges"
+  out() { jq -cn --arg day "$1" --arg text "$2" --argjson x "${3:-null}" \
+    '{ts: "\($day)T10:00:00-08:00", action: "added", from: "outbox", to: "", lane: "", text: $text, by: "ar-1", stage: "intake"} + ($x // {})'; }
+  {
+    # triage files the line: its `filed` logs the row id and no key, so it joins the add by the folded text
+    out "$(day 2)" "#agent #p:agent-runtime fix(x): filed by triage #size/s" '{"key": "fix x filed by triage"}'
+    jq -cn --arg day "$(day 1)" '{ts: "\($day)T09:00:00-08:00", action: "filed", from: "outbox", to: "agent-runtime", lane: "agent", id: "ar-50", text: "#agent #p:agent-runtime fix(x): filed by triage #size/s", by: "inbox-triage"}'
+    ev done ar-50 "$(day 1)" s1 '{"pr": "o/r#1"}'
+    # triage turns a line away: an outbox `dropped` with no id
+    out "$(day 2)" "#agent #p:agent-runtime fix(x): turned away" '{"key": "fix x turned away"}'
+    jq -cn --arg day "$(day 1)" '{ts: "\($day)T09:00:00-08:00", action: "dropped", from: "outbox", to: "", lane: "", text: "#agent #p:agent-runtime fix(x): turned away", key: "fix x turned away", by: "inbox-triage"}'
+    # two lines with an empty key are two lines
+    out "$(day 3)" "#agent #p:agent-runtime fix(x): first keyless" '{"key": ""}'
+    out "$(day 3)" "#agent #p:agent-runtime fix(x): second keyless"
+  } > "$BENCH_INGEST"
+  run "$SUBJECT" churn --days 3 --json
+  assert_success
+  run jq -sc '.[:3] | map([.filed, .closed, .dropped])' <<<"$output"
+  assert_output '[[2,0,0],[0,0,0],[1,1,0]]'
+}
+
 @test "kpi: pool_busy_share is the busy share of the idle_pool pools over 7d and 28d from VictoriaMetrics; no knob reads none" {
   kpi_setup
   export BENCH_CLASSES="$SANDBOX/classes.json"
@@ -812,7 +864,7 @@ close_fixture() {
   jq -c --argjson t "$T0" "$iso"'{slug, mode: "oneshot", started: (.s | iso), finished: (.f | iso)}' <<<"$1" > "$SANDBOX/done.jsonl"
   jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (.m // ([.g - .l, 0] | max)), live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
-  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl" FLEET_LEASE=true   # the room log is the lease holder's
 }
 
 @test "kpi: close_to_start_p90_s runs from the wake that opened the room to the next start, only for a close that left a start owed" {
@@ -848,6 +900,27 @@ close_fixture() {
   run "$SUBJECT" kpi --json
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
   assert_output '[null,null]'
+}
+
+@test "kpi: off the lease holder close_to_start_p90_s reads null, and --check names it unreadable with rc 2, never clear" {
+  kpi_setup
+  printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
+  close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
+  printf '#!/usr/bin/env bash\ncase $1 in held) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
+  export FLEET_LEASE=lease-off
+  # The local room log is this machine's last tenure's: it is never counted here (ar-9136). stderr apart: prio_default's
+  # hop to the stub holder fails there (fleet-hosts names it), and only stdout is the JSON.
+  run --separate-stderr "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
+  assert_output '[null,null]'
+  run "$SUBJECT" kpi --check '^close_to_start_p90_s$'
+  assert_failure 2
+  assert_output --partial 'unreadable: close_to_start_p90_s counts the room log'
+  assert_output --partial 'run the check on razer-laptop'
+  # NEGATIVE CONTROL: a scope without it is untouched off the holder.
+  run "$SUBJECT" kpi --check '^startup_'
+  refute_output --partial unreadable
 }
 
 @test "kpi: startup_ready_ms_p50 is the median start over 7d and 28d against its threshold" {

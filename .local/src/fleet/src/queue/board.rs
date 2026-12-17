@@ -144,36 +144,66 @@ pub fn open_tags(b: &Board) -> Vec<String> {
 /// The `#from/<writer>` of every line waiting in the outbox or an inbox, lower-cased, each once: the
 /// queue item a session's follow-up came from. The state of an `#outbox/<slug>` gate.
 pub fn outbox_writers(b: &Board) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for line in &b.inbox {
-        let mut i = 0;
-        while let Some(at) = line[i..].find('#') {
-            let p = i + at;
-            let is_from = line
-                .get(p..p + 6)
-                .is_some_and(|t| t.eq_ignore_ascii_case("#from/"));
-            let lead = line[..p]
-                .chars()
-                .next_back()
-                .is_none_or(char::is_whitespace);
-            if !is_from || !lead {
-                i = p + 1;
-                continue;
-            }
-            let rest = &line[p + 6..];
-            let len = rest
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
-                .count();
-            if len > 0 {
-                out.insert(
-                    rest[..len]
-                        .trim_end_matches(['.', '-'])
-                        .to_ascii_lowercase(),
-                );
-            }
-            i = p + 6 + len;
+    b.inbox.iter().flat_map(|l| line_writers(l)).collect()
+}
+
+/// The tag that marks an outbox line the blocker of the row its session returned on it
+/// (`agent-queue return --gate outbox/<slug>`): the reason "it blocks another agent's work".
+pub const BLOCKER_TAG: &str = "#why/blocks-work";
+
+/// What triage's filing of a line from `<slug>` does to the rows gated `#outbox/<slug>`: none when the
+/// line is no blocker (it does not carry BLOCKER_TAG while a line from `<slug>` that does still waits),
+/// else whether the gate leaves them (true) or stays beside their new `#after/` (false). A marked line
+/// clears it once no other marked line from `<slug>` waits, whatever unmarked lines still do; an item
+/// with no marked line gates on every line, so the gate stays while any of them waits.
+pub fn outbox_regate(b: &Board, slug: &str, blocker: bool) -> Option<bool> {
+    let slug = slug.to_ascii_lowercase();
+    let from: Vec<&String> = b
+        .inbox
+        .iter()
+        .filter(|l| line_writers(l).contains(&slug))
+        .collect();
+    let marked = from.iter().any(|l| {
+        l.split_whitespace()
+            .any(|w| w.eq_ignore_ascii_case(BLOCKER_TAG))
+    });
+    match (blocker, marked) {
+        (false, true) => None,
+        (true, m) => Some(!m),
+        (false, false) => Some(from.is_empty()),
+    }
+}
+
+/// The `#from/<writer>` tags of one line, lower-cased, trailing dots and dashes trimmed.
+fn line_writers(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(at) = line[i..].find('#') {
+        let p = i + at;
+        let is_from = line
+            .get(p..p + 6)
+            .is_some_and(|t| t.eq_ignore_ascii_case("#from/"));
+        let lead = line[..p]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace);
+        if !is_from || !lead {
+            i = p + 1;
+            continue;
         }
+        let rest = &line[p + 6..];
+        let len = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
+            .count();
+        if len > 0 {
+            out.push(
+                rest[..len]
+                    .trim_end_matches(['.', '-'])
+                    .to_ascii_lowercase(),
+            );
+        }
+        i = p + 6 + len;
     }
     out
 }
@@ -325,6 +355,30 @@ mod tests {
         );
         let w: Vec<_> = outbox_writers(&b).into_iter().collect();
         assert_eq!(w, ["ab.cd", "ar-12", "up"]);
+    }
+
+    #[test]
+    fn a_marked_line_is_the_blocker_and_an_unmarked_one_waits_on_it_unless_none_is_marked() {
+        let both = board(
+            "",
+            r##"{"raw":"- fix(ci): the restart #from/ar-1 #high #why/blocks-work"},
+               {"raw":"- chore: a nice-to-have #from/ar-1 #low"},{"raw":"- other #from/ar-2"}"##,
+        );
+        // The nice-to-have filed first: the marked blocker still waits, so nothing moves onto it.
+        assert_eq!(outbox_regate(&both, "AR-1", false), None);
+        // The blocker filed first: the unmarked line still waiting does not keep the gate.
+        let nice_left = board("", r##"{"raw":"- chore: a nice-to-have #from/ar-1 #low"}"##);
+        assert_eq!(outbox_regate(&nice_left, "ar-1", true), Some(true));
+        // Two marked blockers: the first filed leaves the gate beside its #after/ for the second.
+        let two = board("", r##"{"raw":"- x #from/ar-1 #WHY/blocks-work"}"##);
+        assert_eq!(outbox_regate(&two, "ar-1", true), Some(false));
+        // No marked line: every line gates, so the gate stays while one waits and leaves with the last.
+        let plain = board(
+            "",
+            r##"{"raw":"- y #from/ar-1"},{"raw":"- z #from/ar-12 #why/blocks-work"}"##,
+        );
+        assert_eq!(outbox_regate(&plain, "ar-1", false), Some(false));
+        assert_eq!(outbox_regate(&board("", ""), "ar-1", false), Some(true));
     }
 
     #[test]

@@ -66,7 +66,7 @@ impl LineView {
         self.node
             .as_deref()
             .and_then(find)
-            .or_else(|| find(&r.open))
+            .or_else(|| find(&r.open_key))
             .unwrap_or(0)
     }
 
@@ -110,7 +110,9 @@ impl LineView {
             }
             KeyCode::Esc if self.problem.is_some() => self.problem = None,
             KeyCode::Enter if self.problem.is_some() => {
-                let item = self.problem.and_then(|p| problems(e).get(p)?.item.clone());
+                let item = self
+                    .problem
+                    .and_then(|p| problems(e).get(p)?.queue_item.clone());
                 self.problem = None;
                 return item.map_or(Took::Moved, Took::Open);
             }
@@ -146,7 +148,7 @@ fn count(n: &Node) -> String {
 fn subs(n: &Node) -> String {
     n.subs
         .iter()
-        .map(|s| s.text.as_str())
+        .map(|s| s.text.full())
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -167,7 +169,7 @@ fn link_seg(l: &Link, selected: bool) -> String {
     } else {
         format!(" {}", l.state.as_str())
     };
-    format!("{} {n}{state}", label(&l.label, selected))
+    format!("{} {n}{state}", label(l.label.full(), selected))
 }
 
 /// `FLOW  as of 09:41  [ ] entry  { } problem  o graph`, the head, and a red line when the
@@ -198,17 +200,17 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
     spans.push(Span::styled(keys, p.dim()));
     let mut out = vec![Line::from(spans)];
     if let Some(h) = &r.head {
-        out.push(Line::styled(h.text.clone(), p.hue(h.tone)));
+        out.push(Line::styled(h.text.full().to_string(), p.hue(h.tone)));
     }
     if let Some(e) = &r.error {
-        out.push(Line::styled(format!("inbox: {e}"), p.bad()));
+        out.push(Line::styled(format!("inbox: {}", e.full()), p.bad()));
     }
     if r.absent {
         out.push(Line::styled("inbox: no snapshot", p.bad()));
     }
     // The stage registry or its holds: every link reads held, and this says why.
     if let Some(e) = &r.stages_error {
-        out.push(Line::styled(format!("stages: {e}"), p.bad()));
+        out.push(Line::styled(format!("stages: {}", e.full()), p.bad()));
     }
     out
 }
@@ -216,14 +218,25 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
 /// The open entry's facts as a grid: each label padded to the panel's widest (muted), then its
 /// value, wrapped under the value column at `w` (0 for no limit).
 fn fact_lines(facts: &[Fact], p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
-    let label_w = facts.iter().map(|f| f.label.width()).max().unwrap_or(0) + 1;
+    let label_w = facts
+        .iter()
+        .map(|f| f.label.full().width())
+        .max()
+        .unwrap_or(0)
+        + 1;
     let value_w = if w == 0 {
         0
     } else {
         w.saturating_sub(label_w + 3).max(1)
     };
     for f in facts {
-        out.extend(labelled(&f.label, &f.value, label_w, value_w, p.dim()));
+        out.extend(labelled(
+            f.label.full(),
+            f.value.full(),
+            label_w,
+            value_w,
+            p.dim(),
+        ));
     }
 }
 
@@ -234,7 +247,7 @@ fn cause(t: &Trouble) -> String {
     } else {
         String::new()
     };
-    format!("{}{n} {}", t.kind, t.why)
+    format!("{}{n} {}", t.kind, t.why.full())
 }
 
 /// The problems as columns `time  kind why  subject`, the cause clipped so the subject keeps
@@ -266,9 +279,9 @@ fn trouble_lines(
         };
         let why = clip(&causes[i], why_w);
         out.push(Line::from(vec![
-            Span::styled(format!("{lead}{:<TIME_COLS$}  ", t.time), time),
+            Span::styled(format!("{lead}{:<TIME_COLS$}  ", t.at), time),
             Span::styled(format!("{why:<why_w$}  "), rest),
-            Span::styled(t.subject.clone(), rest),
+            Span::styled(t.subject.full().to_string(), rest),
         ]));
     }
 }
@@ -277,9 +290,9 @@ fn trouble_lines(
 const INBOX_POINTER: &str = "  its lines and triage: the INBOX fold below (I opens it, a acts)";
 
 /// The registry's question for the open entry, muted, under its title line.
-fn question(q: Option<&String>, p: Palette, out: &mut Vec<Line<'static>>) {
+fn question(q: Option<&hub_core::display::Shown>, p: Palette, out: &mut Vec<Line<'static>>) {
     if let Some(q) = q {
-        out.push(Line::styled(format!("  {q}"), p.dim()));
+        out.push(Line::styled(format!("  {}", q.full()), p.dim()));
     }
 }
 
@@ -294,7 +307,10 @@ fn node_detail(
     out: &mut Vec<Line<'static>>,
 ) {
     if let Some(s) = &n.stop {
-        out.push(Line::styled(format!("STOPPED {}: {s}", n.label), p.bad()));
+        out.push(Line::styled(
+            format!("STOPPED {}: {}", n.label.full(), s.full()),
+            p.bad(),
+        ));
     }
     question(n.question.as_ref(), p, out);
     // The inbox's lines and their triage are the Flow tab's Inbox fold (queuetab), as they are
@@ -320,7 +336,13 @@ fn node_detail(
     for m in &n.moves {
         let c = m.count.map_or("-".to_string(), |c| c.to_string());
         out.push(Line::styled(
-            format!("  {} {} {c}: {}{}", m.kind, m.label, m.path, move_switch(m)),
+            format!(
+                "  {} {} {c}: {}{}",
+                m.kind,
+                m.label.full(),
+                m.path,
+                move_switch(m)
+            ),
             p.dim(),
         ));
     }
@@ -333,7 +355,12 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<
     if let Some(s) = &l.stop {
         let st = link_style(l, p);
         out.push(Line::styled(
-            format!("{} {}: {s}", l.state.as_str().to_uppercase(), l.label),
+            format!(
+                "{} {}: {}",
+                l.state.as_str().to_uppercase(),
+                l.label.full(),
+                s.full()
+            ),
             st,
         ));
     }
@@ -347,6 +374,7 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<
         Toggle::Hold => Some("  H holds it"),
         Toggle::Release => Some("  H releases it"),
         Toggle::Locked => Some("  a session's claim: its holder releases it"),
+        Toggle::HumanInLoop => Some("  human in loop: the human sets human.in_loop off"),
         Toggle::None => None,
     };
     if let Some(s) = switch {
@@ -354,7 +382,7 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<
     }
     if let Some(g) = &l.passes {
         out.push(Line::styled(
-            format!("  while held, gets through: {g}"),
+            format!("  while held, gets through: {}", g.full()),
             p.dim(),
         ));
     }
@@ -387,7 +415,7 @@ fn detail(
 
 fn width(n: &Node) -> usize {
     [
-        UnicodeWidthStr::width(n.label.as_str()),
+        UnicodeWidthStr::width(n.label.full()),
         count(n).len(),
         UnicodeWidthStr::width(subs(n).as_str()),
     ]
@@ -421,7 +449,7 @@ fn wide(r: &Rail, at: Option<usize>, widths: &[usize], p: Palette, out: &mut Vec
             under.push(Span::raw(GAP));
         }
         labels.push(Span::styled(
-            pad(label(&n.label, Some(i) == at), *w),
+            pad(label(n.label.full(), Some(i) == at), *w),
             style(n, p),
         ));
         counts.push(Span::styled(pad(count(n), *w), style(n, p)));
@@ -442,7 +470,7 @@ fn wide(r: &Rail, at: Option<usize>, widths: &[usize], p: Palette, out: &mut Vec
             format!(
                 "{}{}",
                 " ".repeat(before),
-                "^".repeat(UnicodeWidthStr::width(r.nodes[at].label.as_str()))
+                "^".repeat(UnicodeWidthStr::width(r.nodes[at].label.full()))
             ),
             p.dim(),
         ));
@@ -496,7 +524,7 @@ fn narrow(
                 out.push(Line::styled(
                     format!(
                         "{:<LABEL_COLS$} {:>5}  {}{stopped}",
-                        label(&n.label, i == at),
+                        label(n.label.full(), i == at),
                         count(n),
                         subs(n)
                     ),
@@ -521,13 +549,15 @@ fn narrow(
 fn said(r: &Rail, p: Palette, out: &mut Vec<Line<'static>>) {
     let named = r.walk().into_iter().flat_map(|e| {
         let (label, said) = match e {
-            Pick::Node(n) => (n.label.as_str(), &n.said),
-            Pick::Link(l) => (l.label.as_str(), &l.said),
+            Pick::Node(n) => (n.label.full(), &n.said),
+            Pick::Link(l) => (l.label.full(), &l.said),
         };
         said.iter().map(move |s| (Some(label), s))
     });
     for (who, s) in r.unplaced.iter().map(|s| (None, s)).chain(named) {
-        let text = who.map_or(s.line.clone(), |w| format!("{w}: {}", s.line));
+        let text = who.map_or(s.line.full().to_string(), |w| {
+            format!("{w}: {}", s.line.full())
+        });
         out.push(Line::styled(text, p.hue(s.tone)));
     }
 }
@@ -571,7 +601,7 @@ pub fn lines(
     }
     said(r, p, &mut out);
     if let Some(n) = &r.moves_note {
-        out.push(Line::styled(n.clone(), p.dim()));
+        out.push(Line::styled(n.full().to_string(), p.dim()));
     }
     out.into_iter().map(|l| clip_line(l, w)).collect()
 }
@@ -580,6 +610,7 @@ pub fn lines(
 mod tests {
     use super::*;
     use crate::fit::plain;
+    use hub_core::display::Shown;
     use hub_core::flow::{Head, Said, Sub, Target, Trouble};
     use hub_core::vocab::Level;
 
@@ -588,7 +619,7 @@ mod tests {
     fn node(key: &str, label: &str, count: &str) -> Node {
         Node {
             key: key.into(),
-            label: label.into(),
+            label: Shown::name(label),
             count: Some(count.into()),
             subs: vec![],
             hot: false,
@@ -613,26 +644,26 @@ mod tests {
 
     fn fact(label: &str, value: &str) -> Fact {
         Fact {
-            label: label.into(),
-            value: value.into(),
+            label: Shown::chip(label),
+            value: Shown::note(value),
         }
     }
 
     fn trouble(time: &str, subject: &str, kind: &str, why: &str, item: Option<&str>) -> Trouble {
         Trouble {
-            time: time.into(),
-            subject: subject.into(),
+            at: time.into(),
+            subject: Shown::name(subject),
             kind: kind.into(),
             n: 1,
-            why: why.into(),
-            text: format!("{time}  {subject}  {kind}  {why}"),
-            item: item.map(Into::into),
+            why: Shown::note(why),
+            text: Shown::note(&format!("{time} {subject} {kind} {why}")),
+            queue_item: item.map(Into::into),
         }
     }
 
     fn sub(text: &str, hot: bool) -> Sub {
         Sub {
-            text: text.into(),
+            text: Shown::note(text),
             to: None,
             hot,
         }
@@ -641,7 +672,7 @@ mod tests {
     fn link(key: &str, from: &str, to: &str, count: Option<u64>) -> Link {
         Link {
             key: key.into(),
-            label: key.into(),
+            label: Shown::name(key),
             from: from.into(),
             to: to.into(),
             path: format!("{from} -> {to}"),
@@ -649,7 +680,7 @@ mod tests {
             passes: None,
             count,
             state: LinkState::On,
-            hold: key.into(),
+            resource: key.into(),
             switch: Toggle::Hold,
             stop: None,
             held: None,
@@ -674,7 +705,7 @@ mod tests {
         run.moves = vec![Move {
             id: "requeue".into(),
             kind: "loop",
-            label: "requeue".into(),
+            label: Shown::name("requeue"),
             count: Some(64),
             path: "running -> up next".into(),
             to: Some("queued".into()),
@@ -687,8 +718,8 @@ mod tests {
             trouble("00:01", "a line", "refused", "no project", None),
         ];
         let mut d = link("dispatch", "queued", "running", Some(1068));
-        (d.state, d.stop) = (LinkState::Paused, Some("no account has room".into()));
-        d.question = Some("What starts an up-next item in a session?".into());
+        (d.state, d.stop) = (LinkState::Paused, Some(Shown::note("no account has room")));
+        d.question = Some(Shown::note("What starts an up-next item in a session?"));
         d.facts = vec![
             fact("Passes, last hour", "14 held by slots"),
             fact("Clears", "when a session ends"),
@@ -709,12 +740,12 @@ mod tests {
                 link("land", "review", "done", Some(40)),
             ],
             head: Some(Head {
-                text: "Bottleneck: dispatch paused.".into(),
+                text: Shown::note("Bottleneck: dispatch paused."),
                 tone: Level::Warn,
                 key: "dispatch".into(),
                 said: None,
             }),
-            open: "dispatch".into(),
+            open_key: "dispatch".into(),
             as_of: Some("09:41".into()),
             ..Rail::default()
         }
@@ -780,7 +811,7 @@ mod tests {
         ]});
         let g = hub_core::boards::merges_by_hour(&rec, &chrono::Utc);
         let mut r = rail();
-        r.open = "done".into();
+        r.open_key = "done".into();
         let t: Vec<String> = lines(&r, &LineView::default(), true, Some(&g), P, 80)
             .iter()
             .map(plain)
@@ -800,10 +831,10 @@ mod tests {
             "{t:?}"
         );
         // NEGATIVE CONTROL: another state open, or done with no grid, draws none.
-        r.open = "running".into();
+        r.open_key = "running".into();
         let t = lines(&r, &LineView::default(), true, Some(&g), P, 80);
         assert!(t.iter().all(|l| !plain(l).contains("merged ")), "{t:?}");
-        r.open = "done".into();
+        r.open_key = "done".into();
         assert!(text(&r, &LineView::default(), 80)
             .iter()
             .all(|l| !l.contains("merged ")));
@@ -819,11 +850,11 @@ mod tests {
             section: hub_core::flow::INBOX_TABLE,
             only: "",
         });
-        r.open = "inbox".into();
+        r.open_key = "inbox".into();
         let t = text(&r, &LineView::default(), 80);
         assert!(t.iter().any(|l| l == INBOX_POINTER), "{t:?}");
         // NEGATIVE CONTROL: another state open names no table.
-        r.open = "running".into();
+        r.open_key = "running".into();
         let t = text(&r, &LineView::default(), 80);
         assert!(t.iter().all(|l| !l.contains("its lines")), "{t:?}");
     }
@@ -898,8 +929,8 @@ mod tests {
     fn a_held_link_says_held_and_a_rail_that_runs_names_no_state() {
         let mut r = rail();
         r.links[1].state = LinkState::Held;
-        r.links[1].stop = Some("held by human since Dec 01 10:00: verify".into());
-        r.open = "promote".into();
+        r.links[1].stop = Some(Shown::note("held by human since Dec 01 10:00: verify"));
+        r.open_key = "promote".into();
         let t = text(&r, &LineView::default(), 80);
         assert!(
             !t.iter().any(|l| l.contains("its holder releases it")),
@@ -937,7 +968,7 @@ mod tests {
     #[test]
     fn the_verdict_lines_sit_under_the_rail_each_named_by_its_entry_and_one_about_itself_by_none() {
         let say = |line: &str| Said {
-            line: line.into(),
+            line: Shown::note(line),
             tone: Level::Warn,
             to: String::new(),
             run: "",
@@ -982,8 +1013,8 @@ mod tests {
     #[test]
     fn at_phone_width_a_long_fact_wraps_under_its_value_and_a_long_cause_leaves_the_subject_room() {
         let mut r = rail();
-        r.links[2].facts[1].value = "when a session ends and the load falls back".into();
-        r.nodes[3].problems[0].why = "session ended before it closed the item".into();
+        r.links[2].facts[1].value = Shown::note("when a session ends and the load falls back");
+        r.nodes[3].problems[0].why = Shown::note("session ended before it closed the item");
         let t = text(&r, &LineView::default(), 44);
         let at = |s: &str| {
             t.iter()
@@ -1030,7 +1061,7 @@ mod tests {
         assert!(text(&r, &LineView::default(), 80)[0].contains("as of 11-04 12:40 (stale)"));
         (r.stale, r.as_of) = (true, None);
         assert!(text(&r, &LineView::default(), 80)[0].contains("age unknown"));
-        r.error = Some("snapshot cannot be read".into());
+        r.error = Some(Shown::note("snapshot cannot be read"));
         r.absent = true;
         r.nodes[0].count = None;
         r.nodes[1].count = None;
@@ -1038,7 +1069,7 @@ mod tests {
         assert_eq!(t[1], "inbox: snapshot cannot be read");
         assert_eq!(t[2], "inbox: no snapshot");
         assert!(t[4].starts_with("-        -  "), "{t:?}");
-        r.stages_error = Some("holds: denied".into());
+        r.stages_error = Some(Shown::note("holds: denied"));
         assert_eq!(
             text(&r, &LineView::default(), 80)[3],
             "stages: holds: denied"

@@ -1,5 +1,5 @@
 //! What NEEDS YOU reads beyond fleet-sessions' state: the
-//! janitor's NEEDS YOU lines (today's `infra-cleanup.md`), the runners stopped at their budget
+//! janitor's live NEEDS YOU posts (its ntfy topic), the runners stopped at their budget
 //! today (each runner's activity.log) and the standing holds the human set (`holds`). `join` adds
 //! them to the state document beside the live asks (`boards::state`), so Home, `hub needs`, the
 //! pager and the briefing read one list. A source that cannot be read is named in the document's
@@ -23,6 +23,9 @@ pub struct Paths {
     pub agentctl: PathBuf,
     /// agent-hold's hold files (`AGENT_HOLD_DIR`).
     pub holds: PathBuf,
+    /// The janitor's ntfy topic as a JSON stream (`CC_JANITOR_TOPIC_URL`, `prom::config`), the
+    /// same topic `agentctl-infra-digest` drains into the daily note.
+    pub janitor_topic: Option<String>,
 }
 
 impl Paths {
@@ -38,33 +41,66 @@ impl Paths {
             confs: env("AGENTCTL_CONF_DIR").unwrap_or_else(|| home.join(".config/agentctl/agents")),
             agentctl: crate::jobs::Paths::from_env().agentctl,
             holds: crate::holds::dir(),
+            janitor_topic: crate::prom::config("CC_JANITOR_TOPIC_URL"),
         }
     }
 }
 
-/// The janitor's NEEDS YOU items in `infra-cleanup.md`: `- <when> [<who>] NEEDS YOU: <what>`.
-/// The section header names NEEDS YOU too, but is no item.
-/// One item per subject, the newest pass's: the janitor repeats a line on each pass it persists,
-/// with its evidence in parentheses growing each time ("HostSoftLockup x1 (06:20Z)", then "x2 (06:20Z,
-/// 06:50Z)"). `key` is the what without its parenthesized groups, whitespace folded; the Needs id is
-/// built from it, so a kept item keeps its id across passes.
-pub fn janitor(md: &str) -> Vec<Value> {
-    let mut seen = std::collections::HashSet::new();
-    let mut out: Vec<Value> = md
+/// How long a janitor NEEDS YOU stays live after its newest post: two passes of the
+/// cluster-janitor CronJob (`*/15`, home-config `apps/cluster-janitor/cronjob.yaml`). The janitor
+/// reposts a NEEDS YOU on every pass its fault persists, so one not posted for two passes has
+/// cleared. measured: the gap between reposts of one line, p99 815s, max 815s (120 gaps over 48h
+/// of the topic, 2026-12-16). The daily-note digest drains twice a day, so it is no live source:
+/// on 2026-12-15 it kept five cleared pods on Home 17h.
+pub const JANITOR_LIVE_SECS: i64 = 2 * 15 * 60; // mechanism: follows the janitor schedule, no operator choice
+
+/// The janitor's live NEEDS YOU items from its ntfy topic's JSON stream (one message object per
+/// line): `NEEDS YOU: <what>` posts no older than `JANITOR_LIVE_SECS` at `now`. One item per
+/// subject, the newest post's: the janitor repeats a line on each pass it persists, with its
+/// evidence in parentheses growing each time ("HostSoftLockup x1 (06:20Z)", then "x2 (06:20Z,
+/// 06:50Z)"). `key` is the what without its parenthesized groups, whitespace folded; the Needs
+/// id is built from it, so a kept item keeps its id across passes. Oldest first.
+pub fn janitor(stream: &str, now: i64) -> Vec<Value> {
+    let mut newest: std::collections::HashMap<String, Value> = Default::default();
+    for m in stream
         .lines()
-        .rev()
-        .filter_map(|l| {
-            let rest = l.strip_prefix("- ")?;
-            let (when, rest) = rest.split_once(" [")?;
-            let (who, rest) = rest.split_once("] NEEDS YOU")?;
-            let what = rest.trim_start_matches(':').trim();
-            let key = janitor_key(what);
-            seen.insert(key.clone())
-                .then(|| json!({"when": when.trim(), "who": who, "what": what, "key": key}))
-        })
-        .collect();
-    out.reverse();
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    {
+        let (Some(at), Some(msg)) = (m["time"].as_i64(), m["message"].as_str()) else {
+            continue;
+        };
+        let Some(rest) = msg.strip_prefix("NEEDS YOU") else {
+            continue;
+        };
+        if m["event"] != "message" || now - at > JANITOR_LIVE_SECS {
+            continue;
+        }
+        let what = rest.trim_start_matches(':').trim();
+        let key = janitor_key(what);
+        if newest
+            .get(&key)
+            .is_some_and(|o| o["at"].as_i64() >= Some(at))
+        {
+            continue;
+        }
+        let item = json!({"when": clock(at), "at": at, "who": m["title"].as_str().unwrap_or("?"),
+                          "what": what, "key": key});
+        newest.insert(key, item);
+    }
+    let mut out: Vec<Value> = newest.into_values().collect();
+    out.sort_by_key(|j| (j["at"].as_i64(), j["key"].as_str().map(String::from)));
     out
+}
+
+/// A post's local day and clock, as the digest writes it ("Mon 15:16").
+fn clock(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%a %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
 }
 
 /// A janitor line's subject: its text without the parenthesized groups that carry a clock time
@@ -72,7 +108,7 @@ pub fn janitor(md: &str) -> Vec<Value> {
 /// with no time ("(ns-a)") names the subject and stays, so two such lines stay two items. A "(" never
 /// closed and an unbalanced ")" stay as text; a key left empty falls back to the folded text.
 fn janitor_key(what: &str) -> String {
-    let fold = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fold = |t: &str| agent_core::lines::one_line(t);
     let mut kept = String::with_capacity(what.len());
     let mut group = String::new();
     let mut depth = 0usize;
@@ -121,18 +157,16 @@ fn has_clock(t: &str) -> bool {
 /// `day_start`. It waits for a raise or for midnight, so it needs the human whatever its kind.
 /// The hourly call cap (`budget: rate: ...`) clears itself within the hour, so it is no stop.
 pub fn budget_stop(log: &str, day_start: i64) -> Option<(String, Option<i64>)> {
-    let last = log
+    let (at, word, text) = log
         .lines()
         .rev()
-        .find_map(|l| crate::fleet::parse_activity(l.trim()))?;
-    let detail = last
-        .text
+        .find_map(|l| crate::fleet::activity_parts(l.trim()))?;
+    let detail = text
         .strip_prefix("budget:")?
         .trim()
         .strip_prefix("over its daily budget:")?
         .trim();
-    (last.word == "BLOCKED" && last.at.is_some_and(|t| t >= day_start))
-        .then(|| (detail.to_string(), last.at))
+    (word == "BLOCKED" && at.is_some_and(|t| t >= day_start)).then(|| (detail.to_string(), at))
 }
 
 fn unreadable(state: &mut Value, what: &str) {
@@ -142,22 +176,29 @@ fn unreadable(state: &mut Value, what: &str) {
     }
 }
 
+/// The cap on the ntfy poll, which runs on the Home read (agent-web's cached `HomeParts`, the
+/// TUI's build): a slow ntfy costs a render this long, then reads as unreadable, never all clear.
+/// measured: p99 39 ms, max 45 ms over 60 polls of the topic (2026-12-16).
+const NTFY_TIMEOUT_SECS: &str = "2";
+
 /// Adds `janitor`, `budget` and `holds` to the state document; a source that cannot be
-/// read is named in `unreadable` (`notes`, `agentctl`, `holds`). `holds` is the standing
+/// read is named in `unreadable` (`ntfy`, `agentctl`, `holds`). `holds` is the standing
 /// holds `by: human`, oldest first: only the human ends one, so it waits on them (ar-4645). A
 /// standing hold an agent set is red on Alerts, where its fix is routed.
 pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
-    let refs = r.run(&["notes", "path", "refs-today"].map(String::from));
-    match refs {
-        Ok(dir) => {
-            let f = PathBuf::from(dir.trim()).join("infra-cleanup.md");
-            // No file is a morning the janitor found nothing to say.
-            let md = std::fs::read_to_string(f).unwrap_or_default();
-            state["janitor"] = Value::Array(janitor(&md));
-        }
-        Err(_) => {
+    // ntfy keeps 48h; the window asks only what can still be live.
+    let poll = p
+        .janitor_topic
+        .as_deref()
+        .map(|u| format!("{u}?poll=1&since={JANITOR_LIVE_SECS}s"));
+    let read =
+        poll.map(|url| r.run(&["curl", "-fsS", "-m", NTFY_TIMEOUT_SECS, &url].map(String::from)));
+    match read {
+        Some(Ok(stream)) => state["janitor"] = Value::Array(janitor(&stream, now)),
+        // No topic set, or ntfy did not answer: never an empty list that reads as all clear.
+        _ => {
             state["janitor"] = json!([]);
-            unreadable(state, "notes");
+            unreadable(state, "ntfy");
         }
     }
 
@@ -171,7 +212,7 @@ pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
             continue;
         };
         if let Some((detail, at)) = budget_stop(&log, day_start) {
-            stops.push(json!({"runner": c.name, "detail": detail, "at": at}));
+            stops.push(json!({"runner": c.runner, "detail": detail, "at": at}));
         }
     }
     stops.sort_by(|a, b| a["runner"].as_str().cmp(&b["runner"].as_str()));
@@ -199,46 +240,87 @@ pub fn join(state: &mut Value, p: &Paths, r: &dyn Runner, now: i64) {
 mod tests {
     use super::*;
 
+    /// One ntfy JSON line: a janitor post `ago` seconds before `NOW`.
+    fn post(ago: i64, title: &str, msg: &str) -> String {
+        format!(
+            "{}\n",
+            json!({"id": format!("m{ago}"), "time": NOW - ago, "event": "message",
+                   "topic": "homelab-janitor", "title": title, "message": msg})
+        )
+    }
+    const NOW: i64 = 1_797_400_000;
+
     #[test]
-    fn janitor_items_are_its_needs_you_lines_and_not_the_header() {
-        let md = "# Infra cleanup\n\nNEEDS YOU items below.\n\
-                  - Thu 06:30 [janitor] NEEDS YOU: pvc stuck\n\
-                  - Thu 06:31 [janitor] cleaned 3 pods\n\
-                  - Fri 01:00 [digest] NEEDS YOU node disk 91%\n";
-        let j = janitor(md);
-        assert_eq!(j.len(), 2);
-        assert_eq!(
-            j[0],
-            json!({"when": "Thu 06:30", "who": "janitor", "what": "pvc stuck", "key": "pvc stuck"})
-        );
+    fn janitor_items_are_its_live_needs_you_posts() {
+        let stream = [
+            "{\"id\":\"o\",\"time\":1797399990,\"event\":\"open\",\"topic\":\"homelab-janitor\"}\n"
+                .to_string(),
+            post(600, "cluster-janitor", "NEEDS YOU: pvc stuck"),
+            post(590, "cluster-janitor", "cleaned 3 pods"),
+            post(60, "digest", "NEEDS YOU node disk 91%"),
+        ]
+        .concat();
+        let j = janitor(&stream, NOW);
+        assert_eq!(j.len(), 2, "{j:?}");
+        assert_eq!(j[0]["who"], "cluster-janitor");
+        assert_eq!(j[0]["what"], "pvc stuck");
+        assert_eq!(j[0]["key"], "pvc stuck");
+        assert_eq!(j[0]["at"], NOW - 600);
         assert_eq!(j[1]["what"], "node disk 91%");
         // A line the janitor repeats on a later pass is one item, at its newest time.
-        let again = format!("{md}- Fri 02:00 [janitor] NEEDS YOU: pvc stuck\n");
-        let j = janitor(&again);
+        let again = format!(
+            "{stream}{}",
+            post(30, "cluster-janitor", "NEEDS YOU: pvc stuck")
+        );
+        let j = janitor(&again, NOW);
         assert_eq!(j.len(), 2);
+        assert_eq!(j[1]["what"], "pvc stuck");
+        assert_eq!(j[1]["at"], NOW - 30);
+    }
+
+    #[test]
+    fn a_janitor_post_not_repeated_for_two_passes_has_cleared() {
+        // The 2026-12-15 case: the pods recovered, the janitor stopped posting, the line stayed.
+        let last = post(
+            JANITOR_LIVE_SECS + 1,
+            "cluster-janitor",
+            "NEEDS YOU: pod x stuck Terminating",
+        );
+        assert_eq!(janitor(&last, NOW), Vec::<Value>::new());
+        // Negative control: a post inside the window is still live.
+        let live = post(
+            JANITOR_LIVE_SECS - 1,
+            "cluster-janitor",
+            "NEEDS YOU: pod x stuck Terminating",
+        );
+        assert_eq!(janitor(&live, NOW).len(), 1);
+        // A post with no title still shows who is unknown, not an empty field.
         assert_eq!(
-            j[1],
-            json!({"when": "Fri 02:00", "who": "janitor", "what": "pvc stuck", "key": "pvc stuck"})
+            janitor(
+                "{\"time\":1797399999,\"event\":\"message\",\"message\":\"NEEDS YOU: x\"}\n",
+                NOW
+            )[0]["who"],
+            "?"
         );
     }
 
     #[test]
     fn a_janitor_line_whose_evidence_grows_is_one_item_per_node() {
-        let line = |when: &str, node: &str, ev: &str| {
-            format!("- {when} [janitor] NEEDS YOU: node {node} meets quarantine (HostSoftLockup {ev}, host-only) but 2 nodes are already or newly quarantined - not tainted; check the trigger queries\n")
+        let line = |ago: i64, node: &str, ev: &str| {
+            post(ago, "janitor", &format!("NEEDS YOU: node {node} meets quarantine (HostSoftLockup {ev}, host-only) but 2 nodes are already or newly quarantined - not tainted; check the trigger queries"))
         };
-        let md = [
-            line("06:20", "deskslim-1", "x1 (06:20Z)"),
-            line("06:50", "deskslim-1", "x2 (06:20Z, 06:50Z)"),
-            line("07:10", "msi-b550", "x3 (06:50Z, 07:00Z, 07:10Z)"),
-            line("10:50", "deskslim-1", "x3 (06:20Z, 06:50Z, 10:50Z)"),
+        let stream = [
+            line(1500, "deskslim-1", "x1 (06:20Z)"),
+            line(1200, "deskslim-1", "x2 (06:20Z, 06:50Z)"),
+            line(900, "msi-b550", "x3 (06:50Z, 07:00Z, 07:10Z)"),
+            line(300, "deskslim-1", "x3 (06:20Z, 06:50Z, 10:50Z)"),
         ]
         .concat();
-        let j = janitor(&md);
+        let j = janitor(&stream, NOW);
         // Negative control: two nodes stay two items.
         assert_eq!(j.len(), 2);
-        assert_eq!(j[0]["when"], "07:10");
-        assert_eq!(j[1]["when"], "10:50");
+        assert_eq!(j[0]["at"], NOW - 900);
+        assert_eq!(j[1]["at"], NOW - 300);
         // The newest pass's full text is shown; the key drops the evidence.
         assert!(j[1]["what"]
             .as_str()
@@ -249,8 +331,12 @@ mod tests {
             "node deskslim-1 meets quarantine but 2 nodes are already or newly quarantined - not tainted; check the trigger queries"
         );
         // A group with no clock time names the subject: two namespaces stay two items.
-        let ns = "- 06:00 [janitor] NEEDS YOU: pvc stuck (ns-a)\n- 06:10 [janitor] NEEDS YOU: pvc stuck (ns-b)\n";
-        assert_eq!(janitor(ns).len(), 2);
+        let ns = [
+            post(60, "janitor", "NEEDS YOU: pvc stuck (ns-a)"),
+            post(50, "janitor", "NEEDS YOU: pvc stuck (ns-b)"),
+        ]
+        .concat();
+        assert_eq!(janitor(&ns, NOW).len(), 2);
         // A stray "(" stays as text and the evidence group is still dropped.
         assert_eq!(
             janitor_key("node x quarantine (HostSoftLockup x1 (06:20Z)) :("),
@@ -283,12 +369,21 @@ mod tests {
         // A gate, not a budget.
         let gate = "[2026-11-06T03:12:00-0800] outcome=BLOCKED gate: held\n";
         assert_eq!(budget_stop(gate, day), None);
+        // The detail is the line's own words, not the display cleaning (backticks, #tags).
+        let raw = "[2026-11-06T03:12:00-0800] outcome=BLOCKED budget: over its daily budget: $11 of $10 `dream` #lane\n";
+        assert_eq!(
+            budget_stop(raw, day).map(|(d, _)| d),
+            Some("$11 of $10 `dream` #lane".into())
+        );
     }
 
-    struct Notes(Result<String, String>);
-    impl Runner for Notes {
+    struct Ntfy(Result<String, String>);
+    impl Runner for Ntfy {
         fn run(&self, argv: &[String]) -> Result<String, String> {
-            assert_eq!(argv.join(" "), "notes path refs-today");
+            assert_eq!(
+                argv.join(" "),
+                format!("curl -fsS -m 2 http://ntfy.test/janitor/json?poll=1&since={JANITOR_LIVE_SECS}s")
+            );
             self.0.clone()
         }
     }
@@ -297,18 +392,8 @@ mod tests {
     fn join_reads_each_source_and_names_the_ones_it_could_not() {
         let dir = std::env::temp_dir().join(format!("hub-core-signals-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let (comms, confs, agentctl, refs) = (
-            dir.join("comms"),
-            dir.join("confs"),
-            dir.join("agentctl"),
-            dir.join("refs"),
-        );
-        for d in [
-            comms.clone(),
-            confs.clone(),
-            agentctl.join("dream"),
-            refs.clone(),
-        ] {
+        let (comms, confs, agentctl) = (dir.join("comms"), dir.join("confs"), dir.join("agentctl"));
+        for d in [comms.clone(), confs.clone(), agentctl.join("dream")] {
             std::fs::create_dir_all(d).unwrap();
         }
         // A surfaced critical mail is no source here: its human-sheet row is its need.
@@ -326,11 +411,8 @@ mod tests {
             "[2026-11-06T03:12:00-0800] outcome=BLOCKED budget: over its daily budget: $10.20 of $10 (BUDGET_DAY_USD)\n",
         )
         .unwrap();
-        std::fs::write(
-            refs.join("infra-cleanup.md"),
-            "- Fri 06:30 [janitor] NEEDS YOU: pvc stuck\n",
-        )
-        .unwrap();
+        let posted = json!({"time": now - 60, "event": "message", "title": "cluster-janitor",
+                            "message": "NEEDS YOU: pvc stuck"});
         let holds = dir.join("holds");
         std::fs::create_dir_all(&holds).unwrap();
         let since = |days: i64| {
@@ -355,9 +437,10 @@ mod tests {
             confs,
             agentctl,
             holds,
+            janitor_topic: Some("http://ntfy.test/janitor/json".into()),
         };
         let mut s = json!({"unreadable": []});
-        join(&mut s, &p, &Notes(Ok(format!("{}\n", refs.display()))), now);
+        join(&mut s, &p, &Ntfy(Ok(format!("{posted}\n"))), now);
         assert!(s.get("mail").is_none(), "{s}");
         assert_eq!(s["janitor"][0]["what"], "pvc stuck");
         assert_eq!(s["budget"].as_array().unwrap().len(), 1);
@@ -370,9 +453,17 @@ mod tests {
         // A missing surface dir is no unreadable source either: nothing reads it.
         std::fs::remove_dir_all(comms.join("surface")).unwrap();
         let mut s = json!({"unreadable": []});
-        join(&mut s, &p, &Notes(Err("notes: not found".into())), now);
+        join(&mut s, &p, &Ntfy(Err("curl: (6) no host".into())), now);
         assert_eq!(s["janitor"], json!([]));
-        assert_eq!(s["unreadable"], json!(["notes"]));
+        assert_eq!(s["unreadable"], json!(["ntfy"]));
+        // No topic configured reads as unreadable too, never as all clear.
+        let unset = Paths {
+            janitor_topic: None,
+            ..p
+        };
+        let mut s = json!({"unreadable": []});
+        join(&mut s, &unset, &Ntfy(Ok(String::new())), now);
+        assert_eq!(s["unreadable"], json!(["ntfy"]));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

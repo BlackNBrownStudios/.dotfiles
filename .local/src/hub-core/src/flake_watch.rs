@@ -43,7 +43,7 @@ pub fn false_red_problems(f: &File) -> Vec<String> {
 /// Why `flake.json` cannot be trusted: absent, unparseable, or not refreshed for `FLAKE_STALE_SECS`.
 pub fn stale_problems(r: &Reading, now: i64) -> Vec<String> {
     if let Some(e) = &r.error {
-        return vec![e.clone()];
+        return vec![e.full().to_string()];
     }
     match &r.file {
         None => vec!["flake.json is missing: hub-cases score has not written it".into()],
@@ -92,7 +92,7 @@ mod tests {
         assert!(stale_problems(&read(NOW - 3600), NOW).is_empty());
         // a file that cannot be read, or is not there, is a problem too
         let bad = Reading {
-            error: Some("flake.json: expected value".into()),
+            error: Some(crate::display::Shown::note("flake.json: expected value")),
             ..Default::default()
         };
         assert_eq!(stale_problems(&bad, NOW), ["flake.json: expected value"]);

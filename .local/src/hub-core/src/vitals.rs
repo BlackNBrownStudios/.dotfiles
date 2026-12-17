@@ -5,6 +5,7 @@
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::home::Level;
 use crate::infra::Infra;
 use crate::phone::kpi;
@@ -36,20 +37,21 @@ const WORDS: [(&str, &str, Unit); 7] = [
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Row {
-    pub question: String,
+    /// The question's name (`Cost`).
+    pub question: Shown,
     /// Warn when a KPI is past its limit, Nodata when one has no reading, else Ok.
     #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     /// One clause per KPI; joined, they are the row's text, and a narrow screen stacks them.
-    pub parts: Vec<String>,
+    pub parts: Vec<Shown>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Vitals {
     /// "2 of 4 off target".
-    pub head: String,
+    pub head: Shown,
     /// The head and the questions it counts, for the surfaces that carry one line.
-    pub line: String,
+    pub line: Shown,
     /// Every row read and on target, so Home folds to the head (dashboards rule 4).
     pub all_ok: bool,
     pub rows: Vec<Row>,
@@ -69,7 +71,7 @@ impl Vitals {
 
 impl Row {
     pub fn text(&self) -> String {
-        self.parts.join("; ")
+        Shown::joined(&self.parts, "; ")
     }
 
     /// The row's mark: what the color says, for a surface or a reader without one.
@@ -173,7 +175,7 @@ pub fn read(infra: &Infra) -> Option<Vitals> {
     let mut rows: Vec<Row> = vec![];
     for s in keys {
         let key = s.label("kpi");
-        let question = title(s.label("question"));
+        let question = Shown::name(&title(s.label("question")));
         let past = gauge(infra, "agent_bench_kpi_past", key) == Some(1.0);
         let read = kpi(infra, "agent_bench_kpi", key, WINDOW).is_some();
         let level = match (past, read) {
@@ -181,7 +183,7 @@ pub fn read(infra: &Infra) -> Option<Vitals> {
             (false, false) => Level::Nodata,
             (false, true) => Level::Ok,
         };
-        let part = clause(infra, key, past);
+        let part = Shown::note(&clause(infra, key, past));
         match rows.iter_mut().find(|r| r.question == question) {
             Some(r) => {
                 r.parts.push(part);
@@ -210,7 +212,7 @@ fn summed(rows: Vec<Row>) -> Vitals {
     let named = |l: Level| -> Vec<&str> {
         rows.iter()
             .filter(|r| r.level == l)
-            .map(|r| r.question.as_str())
+            .map(|r| r.question.text())
             .collect()
     };
     let (off, unread, total) = (named(Level::Warn), named(Level::Nodata), rows.len());
@@ -235,8 +237,8 @@ fn summed(rows: Vec<Row>) -> Vitals {
     };
     let all_ok = total > 0 && named.is_empty();
     Vitals {
-        head,
-        line,
+        head: Shown::sub(&head),
+        line: Shown::note(&line),
         all_ok,
         rows,
     }
@@ -467,7 +469,7 @@ mod tests {
     #[test]
     fn a_row_with_no_reading_sends_the_neutral_tone() {
         let r = Row {
-            question: "Cost".into(),
+            question: Shown::name("Cost"),
             level: Level::Nodata,
             parts: vec![],
         };

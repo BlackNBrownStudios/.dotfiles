@@ -10,7 +10,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 /// What the report reads: the done items of the window, their sessions' outcome rows, the CI
-/// rows (`pr-ci.jsonl`) and the reds read, with whether that read worked.
+/// rows (`pr-ci.jsonl`) with ci_moved's map of a moved repo's old slug to its new one, and the
+/// reds read, with whether that read worked.
 pub struct Inputs<'a> {
     pub days: i64,
     pub names: BTreeSet<String>,
@@ -19,6 +20,7 @@ pub struct Inputs<'a> {
     pub reds: HashMap<String, Value>,
     pub reds_read: bool,
     pub ci: &'a [Value],
+    pub moved: &'a Value,
 }
 
 /// The skills a slash command may name: each directory of `dir` holding a `SKILL.md`
@@ -117,8 +119,12 @@ struct CiCount {
     red_sum: f64,
 }
 
-fn ci_counts(landed: &[&&&Done], ci: &HashMap<String, &Value>) -> CiCount {
-    let pks: BTreeSet<&String> = landed.iter().flat_map(|d| d.pk.iter()).collect();
+/// The CI rows of the landed items' PRs, each PR once under its canonical slug.
+fn ci_counts(landed: &[&&&Done], ci: &HashMap<String, &Value>, moved: &Value) -> CiCount {
+    let pks: BTreeSet<String> = (landed.iter())
+        .flat_map(|d| d.pk.iter())
+        .map(|k| items::canon(k, moved))
+        .collect();
     let cr: Vec<&Value> = pks
         .iter()
         .filter_map(|k| ci.get(k.as_str()).copied())
@@ -143,7 +149,7 @@ fn score(i: &Inputs, name: &str, it: &[&Done], ci: &HashMap<String, &Value>) -> 
     let n: Vec<&&Done> = it.iter().filter(|d| !d.cancelled()).collect();
     let l: Vec<&&&Done> = n.iter().filter(|d| d.landed()).collect();
     let rated = n.iter().filter(|d| items::rated(d.item)).count();
-    let c = ci_counts(&l, ci);
+    let c = ci_counts(&l, ci, i.moved);
     let tried: Vec<&&Done> = n
         .iter()
         .copied()
@@ -202,7 +208,7 @@ pub fn report(i: &Inputs) -> Result<Value, String> {
     let ci: HashMap<String, &Value> =
         i.ci.iter()
             .filter(|c| c.at("repo").truthy() && c.at("number").truthy())
-            .map(|c| (items::itemkey(c), c))
+            .map(|c| (items::canon(&items::itemkey(c), i.moved), c))
             .collect();
     let all: Vec<&Done> = done.iter().collect();
     let mut rows = vec![score(i, "all items", &all, &ci).1];
@@ -359,6 +365,7 @@ mod tests {
             reds,
             reds_read: true,
             ci: &ci,
+            moved: &Value::Null,
         };
         let j = report(&i).unwrap();
         let rows = columns(&j, &COLS);
@@ -397,6 +404,7 @@ mod tests {
             reds: HashMap::new(),
             reds_read: true,
             ci: &[],
+            moved: &Value::Null,
         };
         assert!(report(&i).is_err());
     }

@@ -123,3 +123,44 @@ setup() {
   assert_equal "$(parent_word 'fix(ui): a bug #size/s')" ''
   assert_equal "$(no_parent 'fix(ui): a bug #of/gm-1 #size/s #of/gm-5')" 'fix(ui): a bug #size/s'
 }
+
+@test "row_checked completes a truncated #why/ slug to its reason, so notes does not refuse the row (ar-8464)" {
+  local line='fix(ui): the cells flicker #agent'
+  run row_checked 'fix(ui): the cells flicker #why/runtim' game "$EPICS" "$line" "$BOARD"
+  assert_output 'fix(ui): the cells flicker #why/runtime-fault'
+  run row_checked 'fix(ui): the cells flicker #why/ru #size/s' game "$EPICS" "$line" "$BOARD"
+  assert_output 'fix(ui): the cells flicker #why/runtime-fault #size/s'
+  run row_checked 'fix(ui): the cells flicker #why/runtime_fault' game "$EPICS" "$line" "$BOARD"
+  assert_output 'fix(ui): the cells flicker #why/runtime-fault'
+  # the model's cut at 150 characters lands inside the slug
+  local long cut
+  long="fix(ui): $(printf 'x%.0s' {1..130}) #why/runtime-fault"
+  cut="$(cut -c1-150 <<<"$long")"
+  run row_checked "$cut" game "$EPICS" "$line" "$BOARD"
+  assert_output "${cut%#why/*}#why/runtime-fault"
+}
+
+@test "row_checked drops a #why/ slug that names no one reason, and the line's own reason takes its place (ar-8464)" {
+  # negative controls: an ambiguous prefix (fault, feature, firing-alert), an unknown slug, a full slug kept
+  run row_checked 'fix(ui): a #why/f' game "$EPICS" 'fix(ui): a #why/requested #agent' "$BOARD"
+  assert_output 'fix(ui): a #why/requested'
+  run row_checked 'fix(ui): a #why/no-such-reason' game "$EPICS" 'fix(ui): a #agent' "$BOARD"
+  assert_output 'fix(ui): a'
+  run row_checked 'fix(ui): a #why/fault' game "$EPICS" 'fix(ui): a #why/requested' "$BOARD"
+  assert_output 'fix(ui): a #why/fault'
+}
+
+@test "row_checked drops a #why/ cut at the slash, never completes to a verify-pass-only reason, and checks the line's own slug (ar-8464)" {
+  run row_checked 'fix(ui): a #why/' game "$EPICS" 'fix(ui): a #why/requested' "$BOARD"
+  assert_output 'fix(ui): a #why/requested'
+  run row_checked 'fix(ui): a #why/qu' game "$EPICS" 'fix(ui): a #agent' "$BOARD"
+  assert_output 'fix(ui): a'
+  run row_checked 'fix(ui): a #why/fi' game "$EPICS" 'fix(ui): a #agent' "$BOARD"
+  assert_output 'fix(ui): a'
+  # the row names none, and the line's own slug is the cut one
+  run row_checked 'fix(ui): a' game "$EPICS" 'fix(ui): a #why/runtim' "$BOARD"
+  assert_output 'fix(ui): a #why/runtime-fault'
+  # negative control: the full verify-pass-only slug stays
+  run row_checked 'fix(ui): a #why/quick-fault' game "$EPICS" 'fix(ui): a' "$BOARD"
+  assert_output 'fix(ui): a #why/quick-fault'
+}

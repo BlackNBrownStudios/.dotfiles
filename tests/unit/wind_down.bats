@@ -632,8 +632,18 @@ disarm() { run bash -c 'printf "%s" "$2" | env -u CLAUDE_CODE_SESSION_ID bash "$
   assert_output --partial "close.sh window '@7'"
 }
 
+@test "close takes a headless opencode run's ses_ id, which the shepherd's takeover closes (ar-9347)" {
+  printf '@7\n' > "$NOTES_FIXTURE/tmux.window_ids"
+  printf '@7 lab:3\n' > "$NOTES_FIXTURE/tmux.window_labels"
+  STUB_WINDOW_ID='@7' wd close --server lab --pane %31 --sid ses_eval4f2a
+  assert_success
+  grep -qx 'sid=ses_eval4f2a' "$SPIN_DIR/ses_eval4f2a.fired"
+  run grep 'run-shell' "$NOTES_FIXTURE/calls.log"
+  assert_output --partial "close.sh window '@7'"
+}
+
 @test "close refuses a missing pane or a malformed session id and touches nothing" {
-  for args in "--server lab --sid 0b0e8a52-1111-4222-8333-444455556666" "--server lab --pane %31 --sid ../x" "--server lab --pane 31 --sid 0b0e8a52-1111-4222-8333-444455556666"; do
+  for args in "--server lab --sid 0b0e8a52-1111-4222-8333-444455556666" "--server lab --pane %31 --sid ../x" "--server lab --pane %31 --sid ses_../x" "--server lab --pane 31 --sid 0b0e8a52-1111-4222-8333-444455556666"; do
     # shellcheck disable=SC2086
     wd close $args
     assert_failure 2

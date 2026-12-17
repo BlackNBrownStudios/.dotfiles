@@ -62,14 +62,18 @@ link_row() {
 link_batch() {
   local p="$1" lane="$2" batch="$3" epics="$4" tsv="$5" listing n sys of epic cache project_systems feature_epics
   local -a raws
-  mapfile -d '' -t raws < <(jq -j '.[] | .raw, "\u0000"' <<<"$batch")
-  listing="$(jq -r 'to_entries[] | "\(.key + 1). [\(.value.id)] \(.value.text)"' <<<"$batch" | cut -c1-300)"
+  jq_into raws nul -j '.[] | .raw, "\u0000"' <<<"$batch" \
+    && listing="$(jq -r 'to_entries[] | "\(.key + 1). [\(.value.id)] \(.value.text)"' <<<"$batch")" \
+    || { feed_failed "$p ($lane) link batch"; return 1; }
+  listing="$(cut -c1-300 <<<"$listing")"
   project_systems="$(systems_of "$p")"
   feature_epics="$(epics_of "$p" "$epics" | grep -viE ' to standard$')"
   ask "$LINK_PROMPT" "${#raws[@]}" "$p ($lane) link" "$INBOX_TRIAGE_CMD" sized || return
   answered "$p ($lane) link" || return 1
   cache="$(link_cache "$p")"
   local -a seen=()
+  local feed
+  feed="$(answer_feed "$LINK_JQ")" || { feed_failed "the model's link answers"; return 1; }
   while IFS=$'\x1f' read -r n sys of epic; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#raws[@]}" ] || continue
     [ -z "${seen[n]:-}" ] || continue   # one answer per row
@@ -78,7 +82,8 @@ link_batch() {
     [ "$DRY" = 1 ] && jq -cn --arg l "$lane" --arg r "${raws[n - 1]}" --arg s "$sys" --arg o "$of" --arg e "$epic" \
       '{lane: $l, raw: $r, system: $s, of: $o, epic: $e}' >>"$cache"
     link_row "$p" "$lane" "${raws[n - 1]}" "$sys" "$of" "$epic" "$epics" "$tsv"
-  done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -rR "$LINK_JQ")
+  done <"$feed"
+  rm -f -- "$feed"
   for ((n = 1; n <= ${#raws[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done
   return 0
 }
@@ -87,7 +92,8 @@ link_batch() {
 # project with the most first. A project with no system list is passed over: there is no
 # standing epic to fall back on.
 link_pass() {
-  local board epics rows p lane tsv cache kept failed mine total off size r rc=0 raw sys of epic
+  local board epics rows p lane tsv cache kept failed mine total off size r rc=0 raw sys of epic feed batch
+  local -a projects
   read_board || return 1
   board="$(managed_board <<<"$BOARD")"
   epics="$(epics_open "$board")"
@@ -96,29 +102,35 @@ link_pass() {
     | select((.lane == "human" or .lane == "agent") and .id != null and (.state == "open" or .state == "doing")
              and .type != null and .type != "epic" and (.tags | any(startswith("of/")) | not)
              and (.raw | test("^\\s") | not)
-             and ($only == "" or .project == $only))]' <<<"$board")"
-  while IFS= read -r p; do
+             and ($only == "" or .project == $only))]' <<<"$board")" || { feed_failed "the link rows"; return 1; }
+  jq_into projects lines -r 'group_by(.project) | sort_by(-length) | .[][0].project' <<<"$rows" || { feed_failed "the link rows' projects"; return 1; }
+  for p in "${projects[@]}"; do
     [ -n "$p" ] || continue
     tsv="$(project-stage-check "$p" --list 2>/dev/null)"
     [ -n "$tsv" ] || { say "$p: no system list, passed over"; continue; }
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     cache="$(link_cache "$p")" failed="$FAILED"
-    kept="$(answers_kept "$cache" "$p" <<<"$rows")"
+    kept="$(answers_kept "$cache" "$p" <<<"$rows")" || { feed_failed "$p's cached link answers"; rc=1; continue; }
     if [ -n "$kept" ]; then
+      feed="$(jq_feed -r '[.lane, .raw, .system, .of, .epic] | join("\u001f")' <<<"$kept")" || { feed_failed "$p's cached link answers"; rc=1; continue; }
       while IFS=$'\x1f' read -r lane raw sys of epic; do
         link_row "$p" "$lane" "$raw" "$sys" "$of" "$epic" "$epics" "$tsv"
-      done < <(jq -r '[.lane, .raw, .system, .of, .epic] | join("\u001f")' <<<"$kept")
+      done <"$feed"
+      rm -f -- "$feed"
     fi
     for lane in human agent; do
       # shellcheck disable=SC2016 # jq source, not shell
       mine="$(jq -c --arg p "$p" --arg l "$lane" --slurpfile have <(printf '%s\n' "$kept") \
         '($have | map("\(.lane)\u0000\(.raw)") | INDEX(.)) as $h
-        | [.[] | select(.project == $p and .lane == $l and ($h["\(.lane)\u0000\(.raw)"] | not))] | sort_by(.line)' <<<"$rows")"
-      total="$(jq length <<<"$mine")"; off=0
+        | [.[] | select(.project == $p and .lane == $l and ($h["\(.lane)\u0000\(.raw)"] | not))] | sort_by(.line)' <<<"$rows")" \
+        && total="$(jq length <<<"$mine")" || { feed_failed "$p ($lane) rows"; rc=1; continue; }
+      off=0
       answers_left "$cache" "$p" "$lane" "$total" && continue
       while [ "$off" -lt "$total" ]; do
         size="$(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
-        link_batch "$p" "$lane" "$(jq -c --slurpfile o <(printf '%s\n' "$off") --slurpfile m <(printf '%s\n' "$size") '.[$o[0]:$o[0] + $m[0]]' <<<"$mine")" "$epics" "$tsv"; r=$?
+        batch="$(jq -c --slurpfile o <(printf '%s\n' "$off") --slurpfile m <(printf '%s\n' "$size") '.[$o[0]:$o[0] + $m[0]]' <<<"$mine")" \
+          || { feed_failed "$p ($lane) batch"; rc=1; break; }
+        link_batch "$p" "$lane" "$batch" "$epics" "$tsv"; r=$?
         [ "$r" = "$CALLS_RC_CAPPED" ] && [ "$size" -gt 1 ] && continue
         [ "$r" = "$EX_BUDGET" ] && break 3
         [ "$r" = 0 ] || rc=1
@@ -126,7 +138,7 @@ link_pass() {
       done
     done
     answers_done "$p" "$cache" "$failed"
-  done < <(jq -r 'group_by(.project) | sort_by(-length) | .[][0].project' <<<"$rows")
+  done
   [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
   return "$rc"
 }

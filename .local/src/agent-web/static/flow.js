@@ -20,7 +20,7 @@ function flowHref(to) {
 // A sub line under a state's count: `past bound, +752 in 24h`, `23 ready`, `7 waiting`. One with a
 // place of its own (`to`: `7 waiting`, running's waiting part) links there from the state's panel,
 // since the point is a button.
-const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(s.text)}</span>`;
+const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(shownFull(s.text))}</span>`;
 
 // A rail entry's tone: a stopped state or a held link is bad, a hot one or a link a gate paused
 // amber. The rail draws it as its class, the picked panel's head as its level.
@@ -32,18 +32,20 @@ const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 function railNode(n, open) {
   const cls = "rnode" + railCls(n) + (open ? " sel" : "");
   return `<button class="${cls}" data-rail="${esc(n.key)}" aria-pressed="${open}"><span class="rdot"></span>` +
-    `<span class="rcount">${esc(n.count ?? "-")}</span><span class="rlabel">${esc(n.label)}</span>` +
-    n.subs.map(railSub).join("") + (n.strip || []).map((t) => `<span class="rsub">${esc(t)}</span>`).join("") + `</button>`;
+    `<span class="rcount">${esc(n.count ?? "-")}</span><span class="rlabel">${esc(shownFull(n.label))}</span>` +
+    n.subs.map(railSub).join("") + (n.strip || []).map((t) => `<span class="rsub">${esc(shownFull(t))}</span>`).join("") + `</button>`;
 }
 
 // A link's switch (hub-core `Toggle`): `on` (or `paused`, a gate's) holds it, `held` releases it,
-// a session's claim is `held` with no button (its holder releases it), and unread holds draw only
+// a session's claim and `human.in_loop` are `held` with no button (its holder releases the claim, the
+// human sets the setting off), and unread holds draw only
 // the state word.
 function railSwitch(l) {
   const a = ` data-switch="${esc(l.key)}"${railPend(l.key)}`;
-  if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(l.label)} is ${esc(l.state)}: hold it">${esc(l.state)}</button>`;
-  if (l.switch === "release") return `<button class="rsw held"${a} aria-label="${esc(l.label)} is held: release it">held</button>`;
+  if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(shownFull(l.label))} is ${esc(l.state)}: hold it">${esc(l.state)}</button>`;
+  if (l.switch === "release") return `<button class="rsw held"${a} aria-label="${esc(shownFull(l.label))} is held: release it">held</button>`;
   if (l.switch === "locked") return `<span class="rsw held" title="its holder releases it">held</span>`;
+  if (l.switch === "human-in-loop") return `<span class="rsw held" title="human.in_loop is on: the human sets it off in Settings">held</span>`;
   return l.state !== "on" ? `<span class="rsub">${esc(l.state)}</span>` : "";
 }
 
@@ -52,7 +54,7 @@ function railSwitch(l) {
 function railLink(l, open) {
   const cls = "rnode arrow" + railCls(l) + (open ? " sel" : "");
   return `<span class="${cls}" data-rail="${esc(l.key)}"><button class="rpick" aria-pressed="${open}"><span class="rdot"></span>` +
-    `<span class="rcount">${esc(l.count ?? "-")}</span><span class="rlabel">${esc(l.label)}</span></button>${railSwitch(l)}</span>`;
+    `<span class="rcount">${esc(l.count ?? "-")}</span><span class="rlabel">${esc(shownFull(l.label))}</span></button>${railSwitch(l)}</span>`;
 }
 
 // The switch's own hold, never the Settings Hold form's draft: a span from HOLD_HOURS
@@ -96,18 +98,19 @@ function railClick(t, r, paint) {
   if (!b) return false;
   const l = r?.links.find((k) => k.key === b.dataset.switch);
   if (!l || mutating("rail")) return true;
+  const name = shownFull(l.label);
   const held = { target: l.hold, hours: String(RAIL_HOLD.hours), reason: RAIL_HOLD.reason }, free = { target: l.hold };
   if (l.switch === "hold" && b.dataset.until === RAIL_UNTIL) {
     railWrite(l.key, "hold-set", { ...held, hours: RAIL_UNTIL },
-      `Hold ${l.label} until you release it? Nothing moves ${l.path} until you release it here or with agent-hold release ${l.hold} --by human; the hold-age watch reminds you after 7 days.`,
-      { text: `${l.label} held until released (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint, `rail:${l.key}:until`);
+      `Hold ${name} until you release it? Nothing moves ${l.path} until you release it here or with agent-hold release ${l.hold} --by human; the hold-age watch reminds you after 7 days.`,
+      { text: `${name} held until released (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint, `rail:${l.key}:until`);
   } else if (l.switch === "hold") {
-    railWrite(l.key, "hold-set", held, `Hold ${l.label} for ${RAIL_HOLD.hours} hours? Nothing moves ${l.path} until the hold ends or is released.`,
-      { text: `${l.label} held for ${RAIL_HOLD.hours} hours (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint);
+    railWrite(l.key, "hold-set", held, `Hold ${name} for ${RAIL_HOLD.hours} hours? Nothing moves ${l.path} until the hold ends or is released.`,
+      { text: `${name} held for ${RAIL_HOLD.hours} hours (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint);
   } else if (l.switch === "release") {
-    railWrite(l.key, "hold-release", free, `Release ${l.label}? Work moves ${l.path} again.`,
+    railWrite(l.key, "hold-release", free, `Release ${name}? Work moves ${l.path} again.`,
       // Its Undo is a new hold of Flow's own span: the old hold's end and reason are gone with it.
-      { text: `${l.label} released (was held by ${l.held?.by || "?"}).`, again: `Hold again for ${RAIL_HOLD.hours} hours`, undo: { key: l.key, name: "hold-set", body: held } }, paint);
+      { text: `${name} released (was held by ${l.held?.by || "?"}).`, again: `Hold again for ${RAIL_HOLD.hours} hours`, undo: { key: l.key, name: "hold-set", body: held } }, paint);
   }
   return true;
 }
@@ -120,10 +123,11 @@ const railNote = () => (rsw.msg ? errPanel(rsw.msg) + `<button class="btn sm" da
 // One problem as a row of the panel's Problems: its time, what happened and why, then what it
 // was about, each one line (the whole sentence is the hover title). One with an item opens it.
 function railProblem(t) {
-  const cells = `<span class="rpt">${esc(t.time)}</span><span class="rpw"><b>${esc(t.kind)}${t.n > 1 ? ` ${t.n}x` : ""}</b> ${esc(t.why)}</span>` +
-    `<span class="rps">${esc(t.subject)}</span>`;
-  return t.item ? `<a class="rprob" href="${esc(hrefTo("queue", t.item))}" title="${esc(t.text)}">${cells}</a>`
-    : `<div class="rprob" title="${esc(t.text)}">${cells}</div>`;
+  const cells = `<span class="rpt">${esc(t.time)}</span><span class="rpw"><b>${esc(t.kind)}${t.n > 1 ? ` ${t.n}x` : ""}</b> ${esc(shownFull(t.why))}</span>` +
+    `<span class="rps">${esc(shownFull(t.subject))}</span>`;
+  const title = esc(shownFull(t.text));
+  return t.item ? `<a class="rprob" href="${esc(hrefTo("queue", t.item))}" title="${title}">${cells}</a>`
+    : `<div class="rprob" title="${title}">${cells}</div>`;
 }
 
 // An entry's problems are a count and one-line rows, the newest few, in a fold the reader may
@@ -141,7 +145,7 @@ function railProblems(e, open) {
 // unread), path, and the stage switch that governs it (flow.json `governed_by`).
 function railMoves(moves) {
   if (!moves.length) return "";
-  const row = (m) => `<span>${esc(m.kind)} ${esc(m.label)}</span><span class="rmn">${esc(m.count ?? "-")}</span>` +
+  const row = (m) => `<span>${esc(m.kind)} ${esc(shownFull(m.label))}</span><span class="rmn">${esc(m.count ?? "-")}</span>` +
     `<span class="muted">${esc(m.path)}</span><span class="muted">${m.switch ? esc(m.switch) + (m.held ? " (held)" : "") : ""}</span>`;
   return `<div class="kb-scroll"><div class="rmoves"><span class="rmh">Leaves by</span><span class="rmh rmn">24h</span>` +
     `<span class="rmh">Path</span><span class="rmh">Switch</span>${moves.map(row).join("")}</div></div>`;
@@ -150,9 +154,11 @@ function railMoves(moves) {
 // A held link's stop is hub-core's whole sentence (`held by human since ... until ...: why`).
 const railCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 function railStop(e, isLink) {
-  if (!e.stop) return "";
-  const text = !isLink ? `Stopped: ${e.stop}` : e.state === "held" ? railCap(e.stop) : `Paused: ${e.stop}`;
-  return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "");
+  const stop = shownFull(e.stop);
+  if (!stop) return "";
+  const text = !isLink ? `Stopped: ${stop}` : e.state === "held" ? railCap(stop) : `Paused: ${stop}`;
+  return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "") +
+    (isLink && e.switch === "human-in-loop" ? `<div class="muted">The human sets human.in_loop off in Settings; no hold stands to release.</div>` : "");
 }
 
 // The picked entry's state as its head's pill: a link's own word (on, held, paused), a state's
@@ -173,13 +179,13 @@ function railPanel(e, isLink, open, acts = "", snap = "") {
   const off = e.table && !(e.table.tab === "flow" && e.table.section);
   const until = isLink && e.switch === "hold"
     ? `<button class="btn sm" data-switch="${esc(e.key)}" data-until="${RAIL_UNTIL}"${railPend(e.key, ":until")}>Hold until released</button>` : "";
-  const subs = isLink ? [] : e.subs.filter((s) => s.to).map((s) => `<a class="glink" href="${esc(flowHref(s.to))}">${esc(s.text)}</a>`);
+  const subs = isLink ? [] : e.subs.filter((s) => s.to).map((s) => `<a class="glink" href="${esc(flowHref(s.to))}">${esc(shownFull(s.text))}</a>`);
   const bar = [until, acts, ...subs, off ? `<a class="glink" href="${esc(flowHref(e.table))}">open</a>` : ""].filter(Boolean);
-  const head = `<div class="fhead rhead"><div class="ftitle">${secHead("", e.label, e.count ?? "-", railTone(e), "h3")}${railPill(e, isLink)}</div>` +
-    (e.question ? `<div class="muted fq">${esc(e.question)}</div>` : "") +
+  const head = `<div class="fhead rhead"><div class="ftitle">${secHead("", shownFull(e.label), e.count ?? "-", railTone(e), "h3")}${railPill(e, isLink)}</div>` +
+    (e.question ? `<div class="muted fq">${esc(shownFull(e.question))}</div>` : "") +
     (bar.length ? `<div class="ract">${bar.join("")}</div>` : "") + `</div>`;
-  const where = isLink ? [["Path", e.path], ["Owner", e.owner], ["While held, gets through", e.passes]] : [];
-  const grid = facts([...where, ...e.facts.map((f) => [f.label, f.value])]);
+  const where = isLink ? [["Path", e.path], ["Owner", e.owner], ["While held, gets through", shownFull(e.passes)]] : [];
+  const grid = facts([...where, ...e.facts.map((f) => [shownFull(f.label), shownFull(f.value)])]);
   return `<div id="sec-state" class="spanel kb-card">${head}${snap}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
     (isLink ? "" : railMoves(e.moves)) + railProblems(e, open) + `</div>`;
 }
@@ -193,8 +199,8 @@ function railSnap(r) {
   if (!r || r.reading || r.absent || r.error) return "";
   if (!r.age) return r.stale ? `<div class="rstop rsnap">Snapshot figures below are of unknown age</div>` : "";
   const at = r.as_of ? `, as of ${esc(r.as_of)}` : "";
-  return r.stale ? `<div class="rstop rsnap">Snapshot figures below are ${esc(r.age)} old (stale${at})</div>`
-    : `<div class="muted fnote rsnap">Snapshot figures below are ${esc(r.age)} old${at}</div>`;
+  return r.stale ? `<div class="rstop rsnap">Snapshot figures below are ${esc(shownFull(r.age))} old (stale${at})</div>`
+    : `<div class="muted fnote rsnap">Snapshot figures below are ${esc(shownFull(r.age))} old${at}</div>`;
 }
 
 // The entry `key` names, with whether it is a link; null when the rail has none.
@@ -214,7 +220,7 @@ function railWalk(r) {
 // pass carries that runner (`run`): its Run now sits on the line. The ones that name no entry (the
 // verdict could not be read) come first. The line the rail's head already says (`Rail::head`
 // built from it) is said once, as the head, with its links: `railHeadLine`.
-const saidRow = (who, l, text) => `<div class="cline qverdict ${toneClass(l.tone)}">${who ? `<b>${esc(who)}</b> ` : ""}${esc(text ?? l.line)}` +
+const saidRow = (who, l, text) => `<div class="cline qverdict ${toneClass(l.tone)}">${who ? `<b>${esc(who)}</b> ` : ""}${esc(text ?? shownFull(l.line))}` +
   `${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
   `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`;
 // The verdict line the head was built from (hub-core `said_ranks`: `Bottleneck: <label>, <line>`).
@@ -229,22 +235,22 @@ function railHeadLine(r) {
   const h = r?.head;
   if (!h) return "";
   const l = railHeadSaid(r, railWalk(r));
-  return l ? saidRow("", { ...l, tone: h.tone }, h.text) : `<div class="cline ${toneClass(h.tone)}">${esc(h.text)}</div>`;
+  return l ? saidRow("", { ...l, tone: h.tone }, shownFull(h.text)) : `<div class="cline ${toneClass(h.tone)}">${esc(shownFull(h.text))}</div>`;
 }
 function railSaid(r, walk) {
   const dup = railHeadSaid(r, walk);
   return (r.unplaced || []).map((l) => saidRow("", l)).join("") +
-    walk.flatMap(([e]) => (e.said || []).filter((l) => l !== dup).map((l) => saidRow(e.label, l))).join("");
+    walk.flatMap(([e]) => (e.said || []).filter((l) => l !== dup).map((l) => saidRow(shownFull(e.label), l))).join("");
 }
 
 // `picked` is the entry whose panel is open under the rail, "" for none.
 function railHtml(r, picked) {
   const walk = railWalk(r);
   const pts = walk.map(([e, isLink]) => (isLink ? railLink : railNode)(e, e.key === picked)).join("");
-  const trouble = [r.error ? `inbox: ${r.error}` : r.absent ? "inbox: no snapshot" : "",
-    r.stages_error ? `stages: ${r.stages_error}` : ""].filter(Boolean);
+  const trouble = [r.error ? `inbox: ${shownFull(r.error)}` : r.absent ? "inbox: no snapshot" : "",
+    r.stages_error ? `stages: ${shownFull(r.stages_error)}` : ""].filter(Boolean);
   return `<div class="flow">${railNote()}<div class="rail">${pts}</div>${railSaid(r, walk)}` +
-    (r.moves_note ? `<div class="muted fnote">${esc(r.moves_note)}</div>` : "") +
+    (r.moves_note ? `<div class="muted fnote">${esc(shownFull(r.moves_note))}</div>` : "") +
     trouble.map((t) => `<div class="rstop">${esc(t)}</div>`).join("") + `</div>`;
 }
 

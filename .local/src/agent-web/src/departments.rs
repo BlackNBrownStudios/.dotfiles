@@ -48,7 +48,7 @@ struct GridRow<'a> {
 struct Grid<'a> {
     rows: Vec<GridRow<'a>>,
     head: String,
-    says: &'a [String],
+    says: &'a [hub_core::display::Shown],
     red: usize,
     amber: usize,
     off: usize,
@@ -68,7 +68,7 @@ fn grid(c: &Coverage, q: &CoverageQuery) -> serde_json::Value {
             .map(|p| GridRow {
                 key: p.key(),
                 profile: &p.profile,
-                name: &p.name,
+                name: &p.project,
                 kind: &p.kind,
                 stage: &p.stage,
                 cells: p
@@ -117,7 +117,12 @@ fn tabs<'a>(c: &'a Coverage, key: &str) -> Tabs<'a> {
     let product = c.product(key);
     let says = match (product, c.says.is_empty()) {
         (Some(_), _) => String::new(),
-        (None, false) => c.says.join(" "),
+        (None, false) => c
+            .says
+            .iter()
+            .map(hub_core::display::Shown::full)
+            .collect::<Vec<_>>()
+            .join(" "),
         (None, true) => format!("{key} has no department tabs: no type in project-map.json"),
     };
     let need_groups = product.map(Product::need_groups).unwrap_or_default();
@@ -148,7 +153,10 @@ pub async fn current() -> Arc<Coverage> {
     // `off` fails only when the blocking task panicked; each store's own failure is in `says`.
     read.unwrap_or_else(|e| {
         Arc::new(Coverage {
-            says: vec![format!("{}: {e}", hub_core::reading::NOT_READ)],
+            says: vec![hub_core::display::Shown::note(&format!(
+                "{}: {e}",
+                hub_core::reading::NOT_READ
+            ))],
             ..Default::default()
         })
     })
@@ -184,7 +192,7 @@ mod tests {
         .collect();
         let p = |name: &str, legal: Cell| Product {
             profile: "bnb".into(),
-            name: name.into(),
+            project: name.into(),
             stage: "beta".into(),
             kind: "app".into(),
             stage_rank: Some(3),
@@ -236,11 +244,11 @@ mod tests {
     fn a_tab_read_names_its_product_or_says_why_it_has_none() {
         let c = coverage();
         assert_eq!(
-            tabs(&c, "bnb/listed").product.map(|p| p.name.as_str()),
+            tabs(&c, "bnb/listed").product.map(|p| p.project.as_str()),
             Some("listed")
         );
         assert_eq!(
-            tabs(&c, "listed").product.map(|p| p.name.as_str()),
+            tabs(&c, "listed").product.map(|p| p.project.as_str()),
             Some("listed")
         );
         let none = tabs(&c, "agent-runtime");

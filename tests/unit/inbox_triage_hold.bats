@@ -12,8 +12,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   agent_conf_seed
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
+  source_untraced "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   LOG="$BATS_TEST_TMPDIR"
   say() { :; }
   left() { printf '%s\n' "$3" >>"$LOG/left"; }
@@ -33,13 +32,13 @@ setup() {
 }
 
 @test "any other exit 6 not in the gate's words is the board's refusal, left with its words; no cap is read" {
-  file_line() { FILE_GATE_WHY="scratch has taken its 200 new agent rows for today (intake.daily_cap)"; return 6; }
+  file_line() { FILE_GATE_WHY="scratch has no room for a new agent row"; return 6; }
   notes() { echo "notes $*" >>"$LOG/notes"; return 0; }
   run file_routed outbox 'fix(x): a line #agent' 'fix(x): a line #agent' scratch '' 0 --lane agent --want outbox
   assert_failure 2
   [ ! -e "$LOG/improve" ] || fail "sent to improvements: $(cat "$LOG/improve")"
   run cat "$LOG/left"
-  assert_output --regexp '^the board refused it: scratch has taken its 200 '
+  assert_output --regexp '^the board refused it: scratch has no room for a new '
   [ ! -e "$LOG/notes" ] || fail "triage asked notes before filing: $(cat "$LOG/notes")"
 }
 
@@ -72,7 +71,7 @@ setup() {
   RECORD="$LOG/ingest.jsonl"
   printf '%s\n' \
     '{"ts":"2026-11-29T01:00:00-08:00","action":"left","from":"scratch","why":"paused: scratch: scratch is paused for intake","text":"fix(x): one #agent"}' \
-    '{"ts":"2026-11-29T01:00:01-08:00","action":"left","from":"scratch","why":"held: cap scratch: no room today for 1 new agent rows past the gate (intake.daily_cap)","text":"fix(x): two #agent"}' \
+    '{"ts":"2026-11-29T01:00:01-08:00","action":"left","from":"scratch","why":"held: cap scratch: no room today for 1 new agent rows past the gate","text":"fix(x): two #agent"}' \
     '{"ts":"2099-01-01T00:00:00-08:00","action":"left","from":"scratch","why":"no new row","text":"fix(x): three #agent"}' \
     '{"ts":"2099-01-02T23:00:00-08:00","action":"left","from":"scratch","why":"the board refused it: scratch is full","text":"fix(x): four #agent"}' >"$RECORD"
   script="$REPO_ROOT/.local/bin/agentctl-inbox-triage"
@@ -82,6 +81,27 @@ setup() {
   PAUSED="other" TODAY=2099-01-03
   rec="$(record_seen "$script")"
   assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): three #agent"]'
+}
+
+# An unfiled (was <id>) line left while its project's dispatch is core or off waits while the switch
+# holds, and is asked again once it is on (rowref.sh, plan show-me-all-347-keen-karp).
+@test "record_seen keeps an unfiled line seen only while its project's dispatch reads core or off" {
+  RECORD="$LOG/ingest.jsonl"
+  printf '%s\n' '{"ts":"2026-11-29T01:00:00-08:00","action":"left","from":"scratch","why":"unfiled: scratch: unfiled as sc-7 while scratch'"'"'s dispatch switch reads core","text":"feat(x): one (was sc-7)"}' >"$RECORD"
+  script="$REPO_ROOT/.local/bin/agentctl-inbox-triage"
+  HELD=$'other\toff\nscratch\tcore'
+  rec="$(record_seen "$script")"
+  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfeat(x): one (was sc-7)"]'
+  HELD=$'other\toff'
+  rec="$(record_seen "$script")"
+  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '[]'
+}
+
+@test "dispatch_core_off lists the projects whose dispatch switch reads core or off, with the word" {
+  notes() { [ "$1 $2" = "projects --switches" ] && printf 'scratch\tdispatch\tcore\nother\tdispatch\ton\nthird\tdispatch\toff\nfourth\tinbox\toff\n'; }
+  run dispatch_core_off
+  assert_success
+  assert_output $'scratch\tcore\nthird\toff'
 }
 
 @test "intake_paused lists the boards whose intake switch reads paused" {

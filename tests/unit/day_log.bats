@@ -3,6 +3,8 @@
 # human and the fleet's telemetry. The PR store (schedules-sync), fleet-bench, agent-usage, agent-hold, agent-queue and
 # ci-failures are stubs; the notes history and the ci-cost clone are real git repositories.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
@@ -12,7 +14,8 @@ setup() {
   export DAYLOG_DIR="$HOME/.agent/daylog" DAYLOG_REFS_DIR="$HOME/refs"
   export DAYLOG_STATE="$SANDBOX/state.json" DAYLOG_WATCH_LOG="$SANDBOX/watch.log"
   export DAYLOG_GROUPS="$SANDBOX/groups" DAYLOG_OUTCOMES_DIR="$HOME/.agent/outcomes"
-  export SCHEDULES_SYNC=ss-stub DAYLOG_AUTHOR=Kblack0610 DAYLOG_BENCH_CMD=bench-stub DAYLOG_USAGE_CMD=usage-stub
+  export SCHEDULES_SYNC=ss-stub DAYLOG_AUTHOR=Kblack0610 DAYLOG_AUTHORS="$SANDBOX/authors" DAYLOG_BENCH_CMD=bench-stub DAYLOG_USAGE_CMD=usage-stub
+  echo fleet-worker > "$SANDBOX/authors"
   export DAYLOG_HOLD_CMD=hold-stub DAYLOG_UNITY_CMD="echo 2" DAYLOG_NEEDS_CMD=needs-stub
   GHD="$SANDBOX/gh"; mkdir -p "$GHD"
   # ss-stub: the PR store, logging every call; `prs all --state merged` serves $GHD/merged and
@@ -26,7 +29,7 @@ setup() {
 echo "\$*" >> "$GHD/calls"
 [ -e "$GHD/fail" ] && exit 1
 case "\$*" in *"--state merged"*) f="$GHD/merged" st=MERGED ;; *"--state open"*) f="$GHD/open" st=OPEN ;; *) exit 2 ;; esac
-jq -c --arg st "\$st" 'map({forge: "github", repo: (.repository.nameWithOwner // "o/\(.repository.name)"), number, title, url,
+jq -c --arg st "\$st" 'map({forge: (.forge // "github"), repo: (.repo // .repository.nameWithOwner // "o/\(.repository.name)"), number, title, url,
   author: (.author // "kblack0610"), state: \$st, merged_at: (if \$st == "MERGED" then .closedAt else null end),
   created_at: .createdAt, updated_at: .updatedAt, draft: (.isDraft // false)})' "\$f"
 [ ! -e "$GHD/stale" ] || { echo "\$(cat "$GHD/stale"): PRs last synced 2026-10-28T09:00:00Z, older than 30m" >&2; exit 1; }
@@ -251,6 +254,26 @@ fleet_cost() {
   assert_success
   run rec -c '[.merged[].number]' 2026-10-28
   assert_output '[1]'
+}
+
+@test "a Forgejo PR by the human or a login in the authors file lists under its bare repo name; an unlisted author's does not" {
+  printf '%s\r\n' '# fleet logins' '' '  Fleet-Worker ' > "$SANDBOX/authors"
+  fj() { pr "$1" "$2" "$3" 2026-10-28T20:00:00Z | jq -c --arg a "$4" '. + {forge: "forgejo", repo: "fj.test/o/\(.repository.name)", author: $a}'; }
+  { fj .dotfiles-private 1 'feat: by worker' fleet-worker; fj home-config 2 'fix: by human' kblack0610
+    fj home-config 3 'fix: by stranger' colleague; pr game 4 'feat: github' 2026-10-28T20:00:00Z; } | merged
+  run "$SUBJECT" snapshot --date 2026-10-28
+  assert_success
+  run rec -c '[.merged | sort_by(.number)[] | [.repo, .number]]' 2026-10-28
+  assert_output '[[".dotfiles-private",1],["home-config",2],["game",4]]'
+}
+
+@test "an authors file that cannot be read leaves the PR store unread, never the human's PRs alone" {
+  rm "$SANDBOX/authors"
+  pr game 1 'feat: x' 2026-10-28T20:00:00Z | merged
+  run "$SUBJECT" snapshot --date 2026-10-28
+  assert_success
+  run rec -c '.unreadable[0]' 2026-10-28
+  assert_output '"PR store merged"'
 }
 
 @test "a repo the PR store is stale for is named, keeps the PRs the record had for it, and the rest still list" {
@@ -487,6 +510,17 @@ status_day() {
   assert_output "$(printf '%s\n' '### trader' '- Backtest (freqtrade_trading_attempt-agent-1, 0 of 2 done)')"
 }
 
+@test "a next row carries its session's project, null when the session row has none (nc-162)" {
+  status_day
+  jq '.sessions += [{target: "lab/freqtrade_trading_attempt-agent-1:1", cwd: "/w/freqtrade_trading_attempt-agent-1", project: "trader",
+    bucket: "WORKING", next_phase: "1. Backtest", phases_done: 0, phases_total: 2}]' "$DAYLOG_STATE" > "$SANDBOX/s.json"
+  mv "$SANDBOX/s.json" "$DAYLOG_STATE"
+  run "$SUBJECT" json
+  assert_success
+  run jq -c '[.next[] | {who, project}]' <<<"$output"
+  assert_output '[{"who":"game-agent-3","project":null},{"who":"game-agent-4","project":null},{"who":"freqtrade_trading_attempt-agent-1","project":"trader"}]'
+}
+
 @test "Needs you groups sessions by why, and the question count is Home's figure, then the newest three rows and where to see all" {
   status_day
   echo 6 > "$SANDBOX/needq"   # Home counts 6; the status file lists 4 rows: the count is Home's
@@ -555,20 +589,54 @@ PROM
 )"
 }
 
-@test "a snapshot on a machine that does not hold the fleet lease (another holds it, or it is no peer) publishes no day_log.prom" {
+@test "a snapshot on a machine that cannot tell who holds the fleet lease writes the record and publishes no day_log.prom" {
   mkdir -p "$PROM_TEXTFILE_DIR"
-  local rc
-  for rc in 1 2; do
-    FLEET_LEASE_STUB_RC=$rc run "$SUBJECT" snapshot
-    assert_success
-    # The record is still written; only the publish is the holder's.
-    [ -s "$output" ]
-    [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
-  done
+  FLEET_LEASE_STUB_RC=2 run "$SUBJECT" snapshot
+  assert_success
+  [ -s "$output" ]
+  [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
   # The holder (the stub's default) publishes.
   run "$SUBJECT" snapshot
   assert_success
   [ -s "$PROM_TEXTFILE_DIR/day_log.prom" ]
+}
+
+@test "today's record has one writer: a machine another holds the fleet lease on writes nothing and reads the synced copy (ar-9016)" {
+  mkdir -p "$PROM_TEXTFILE_DIR" "$DAYLOG_DIR"
+  local rec="$DAYLOG_DIR/2026-10-28.json"
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT='fleet-lease: razer-laptop holds the fleet lease until 05:00 (on origin)'
+  # No synced copy yet: nothing is gathered, and json says the holder writes it.
+  run --separate-stderr "$SUBJECT" snapshot
+  assert_success
+  assert_output ''
+  [[ "$stderr" == *"razer-laptop holds the fleet lease"* ]]
+  [ ! -e "$rec" ]
+  run "$SUBJECT" json
+  assert_failure
+  assert_output --partial 'the fleet-lease holder writes it'
+  # The holder's synced copy stands as it came, and json and snapshot read it.
+  echo '{"schema":2,"date":"2026-10-28","gathered_at":"2026-10-28T15:55:00-0700","merged":[1,2,3]}' > "$rec"
+  run --separate-stderr "$SUBJECT" snapshot
+  assert_success
+  assert_output "$rec"
+  run --separate-stderr "$SUBJECT" json
+  assert_success
+  assert_output "$(cat "$rec")"
+  [[ "$stderr" != *"min ago"* ]]
+  [ "$(jq -r .gathered_at "$rec")" = 2026-10-28T15:55:00-0700 ]
+  [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
+  # A copy past DAYLOG_STALE_S is still read, and says how old it is.
+  jq '.gathered_at = "2026-10-28T13:00:00-0700"' "$rec" > "$rec.new" && mv "$rec.new" "$rec"
+  run --separate-stderr "$SUBJECT" json
+  assert_success
+  [[ "$stderr" == *"gathered 180 min ago"* ]]
+}
+
+@test "a fleet-lease that fails past its own exit codes writes no record of today and says why" {
+  FLEET_LEASE_STUB_RC=127 run "$SUBJECT" snapshot
+  assert_failure
+  assert_output --partial 'fleet-lease held exit 127'
+  [ ! -e "$DAYLOG_DIR/2026-10-28.json" ]
 }
 
 @test "a snapshot of a past day does not overwrite today's metrics" {

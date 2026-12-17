@@ -89,7 +89,7 @@ function tblTiles(t, extra = "") {
   const tiles = shown.map((c) => {
     const on = c === t.states[0] ? !t.state : c.name === t.state;
     const cls = `kb-tile${on ? " on" : ""}${c.n ? "" : " zero"}`;
-    return `<button class="${cls}"${c.tone ? ` data-tone="${esc(c.tone)}"` : ""} data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name)}</span><span class="tv">${c.n}</span></button>`;
+    return `<button class="${cls}"${c.tone ? ` data-tone="${esc(c.tone)}"` : ""} data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(shownFull(c.means))}"` : ""}><span class="tl">${esc(c.name)}</span><span class="tv">${c.n}</span></button>`;
   }).join("");
   return tiles || extra ? `<div class="kb-tiles stiles kb-scroll">${tiles}${extra}</div>` : "";
 }
@@ -343,7 +343,7 @@ function tblTab(o) {
   const wrap = o.wrap || ((html) => html);
   // What the table's state words mean (the summary's `legend`, hub_core::vocab), folded shut under
   // it (rule 3): a phone has no hover for a tile's meaning.
-  const legend = (v) => (v.legend ? cfold(id + "-legend", "Legend", `<div class="muted">${esc(v.legend)}</div>`, open()) : "");
+  const legend = (v) => (v.legend ? cfold(id + "-legend", "Legend", `<div class="muted">${esc(shownFull(v.legend))}</div>`, open()) : "");
   t.html = () => { const v = table(), rows = tblBodyFirst(v, () => part("body", body)); return part("head", o.head) + stale() + wrap(tblBar(id, v, o.hint, extra(), days()) + rows + legend(v)) + part("tail", o.tail); };
   t.render = o.render || (() => {
     const el = $(elId), m = open();
@@ -351,7 +351,7 @@ function tblTab(o) {
     // A fold just opened is in the page and not yet in the map the html is built from: record it first.
     if (m) el.querySelectorAll("details[data-k]").forEach((d) => { m[d.dataset.k] = d.open; });
     if (!table()) {
-      const why = t.err || (t.data?.errors || [])[0];
+      const why = t.err || errText((t.data?.errors || [])[0]);
       // A failed read looks like one, never like an empty table.
       paint(el, (o.lead ? o.lead() : "") + (why ? errPanel(why, { card: true }) : `<div class="empty">${o.wait || "Loading..."}</div>`));
       return;

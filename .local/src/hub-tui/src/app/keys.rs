@@ -92,7 +92,7 @@ impl App {
             let cards = self.cards().cards;
             if let (KeyCode::Char(key @ ('P' | 'I')), true) = (k.code, self.list_keys_free()) {
                 if let Some(c) = self.pv.selected(&cards) {
-                    let (profile, name) = (c.profile.clone(), c.name.clone());
+                    let (profile, name) = (c.profile.clone(), c.project.clone());
                     if key == 'P' {
                         self.prio_act(profile, name, hub_core::projects::next_prio(&c.prio));
                     } else {
@@ -376,11 +376,7 @@ impl App {
             && !armed(&self.controls)
             && matches!(k.code, KeyCode::Left | KeyCode::Right)
         {
-            let to = crate::innertabs::step(
-                sessions_tab(),
-                self.sessions_inner,
-                k.code == KeyCode::Left,
-            );
+            let to = innertabs::step_key("sessions", self.sessions_inner, k.code);
             self.sessions_go(to);
             return true;
         }
@@ -474,7 +470,7 @@ impl App {
         }
         match k.code {
             KeyCode::Left | KeyCode::Right => {
-                let to = crate::innertabs::step(log_tab(), self.log_inner, k.code == KeyCode::Left);
+                let to = innertabs::step_key("log", self.log_inner, k.code);
                 self.log_go(to);
             }
             // `W` and `A` open Work's or Actions' inner tab and give its table the keys.
@@ -508,7 +504,7 @@ impl App {
                 let Some(&(name, ..)) = FOLDS.iter().find(|f| f.1 == c) else {
                     return true;
                 };
-                if let Some(id) = crate::innertabs::named(log_tab(), name) {
+                if let Some(id) = innertabs::named(innertabs::of("log"), name) {
                     self.log_go(id);
                     self.seek = Some(name);
                 }
@@ -608,8 +604,8 @@ impl App {
             _ => None,
         };
         let day = match k.code {
-            KeyCode::Char('[') => note.and_then(|n| n.prev.clone()),
-            KeyCode::Char(']') => note.and_then(|n| n.next.clone()),
+            KeyCode::Char('[') => note.and_then(|n| n.prev_target.clone()),
+            KeyCode::Char(']') => note.and_then(|n| n.next_target.clone()),
             KeyCode::Char('t') if self.focus_day.is_some() => None,
             _ => return false,
         };
@@ -624,11 +620,24 @@ impl App {
         true
     }
 
+    /// Settings' Fleet and Bars table keys (`settingstab::Tables`); a changed view scrolls to the top.
+    pub(super) fn settings_key(&mut self, k: KeyEvent) -> bool {
+        let read = self.polls.settings.data.as_ref();
+        match self.on.tables.key(self.on.settings, k, read) {
+            Took::No => false,
+            Took::Typing => true,
+            Took::View => {
+                self.scroll = 0;
+                true
+            }
+        }
+    }
+
     /// Reports' and Settings' own keys: Left and Right step the inner tab, each from its top.
     pub(super) fn inner_key(&mut self, k: KeyEvent) -> bool {
         let (tab, on) = match self.tab {
-            Tab::Reports => (reportstab::tab(), &mut self.on.reports),
-            Tab::Settings => (crate::settingstab::tab(), &mut self.on.settings),
+            Tab::Reports => (innertabs::of("reports"), &mut self.on.reports),
+            Tab::Settings => (innertabs::of("settings"), &mut self.on.settings),
             _ => return false,
         };
         if k.modifiers
@@ -637,7 +646,7 @@ impl App {
         {
             return false;
         }
-        *on = crate::innertabs::step(tab, on, k.code == KeyCode::Left);
+        *on = innertabs::step(tab, on, k.code == KeyCode::Left);
         self.scroll = 0;
         true
     }
@@ -649,7 +658,7 @@ impl App {
         if self.tab == Tab::Reports {
             let today = chrono::Local::now().format("%Y-%m-%d").to_string();
             self.on.reports = reportstab::inner_of(q, &today);
-        } else if let Some(id) = crate::innertabs::named(crate::settingstab::tab(), q) {
+        } else if let Some(id) = innertabs::named(innertabs::of("settings"), q) {
             self.on.settings = id;
         }
     }
@@ -972,11 +981,7 @@ impl App {
             }
             match k.code {
                 KeyCode::Left | KeyCode::Right => {
-                    self.infra_inner = crate::innertabs::step(
-                        infra_tab(),
-                        self.infra_inner,
-                        k.code == KeyCode::Left,
-                    );
+                    self.infra_inner = innertabs::step_key("infra", self.infra_inner, k.code);
                     // Another inner tab is another page: it opens at its top.
                     self.scroll = 0;
                 }
@@ -1034,7 +1039,7 @@ impl App {
                 }
             }
             KeyCode::Char('h') => {
-                let name = self.selected().map(|j| j.name.clone());
+                let name = self.selected().map(|j| j.job.clone());
                 self.jobs_history(name.filter(|_| self.jv.history.is_none()));
             }
             KeyCode::Char('o') => {
@@ -1069,7 +1074,7 @@ impl App {
         match k.code {
             KeyCode::Left | KeyCode::Right if !typing => {
                 let back = k.code == KeyCode::Left;
-                self.av.inner = crate::innertabs::step(alertstab::tab(), self.av.on(), back);
+                self.av.inner = innertabs::step(innertabs::of("alerts"), self.av.on(), back);
                 self.scroll = 0;
                 self.av.follow = true;
                 return true;
@@ -1095,15 +1100,7 @@ impl App {
             }
         }
         let rows = self.alerts.as_ref().map_or(0, |a| self.av.shown(a).len());
-        if matches!(
-            k.code,
-            KeyCode::Char('j' | 'k' | 'g' | 'G')
-                | KeyCode::Up
-                | KeyCode::Down
-                | KeyCode::Home
-                | KeyCode::End
-        ) && self.av.table.moves(k, rows, self.page)
-        {
+        if DataTable::is_row_key(k.code) && self.av.table.moves(k, rows, self.page) {
             self.av.follow = true;
             return true;
         }
@@ -1318,7 +1315,7 @@ impl App {
         let on = self.rv.on();
         // Left and Right switch the inner tabs (Apps, Flow, Flags); Flags is a pointer with no keys of its own.
         if !typing && matches!(k.code, KeyCode::Left | KeyCode::Right) {
-            let to = crate::innertabs::step(releases::tab(), on, k.code == KeyCode::Left);
+            let to = innertabs::step_key("releases", on, k.code);
             self.rv.show(to);
             return true;
         }
@@ -1373,7 +1370,7 @@ impl App {
 
     pub(super) fn open_log(&mut self) {
         let Some(j) = self.selected() else { return };
-        let title = format!("{} {}", j.source.name(), j.name);
+        let title = format!("{} {}", j.source.name(), j.job);
         let r = j.log.clone();
         let has_url = j.url.is_some();
         self.log_gen += 1;

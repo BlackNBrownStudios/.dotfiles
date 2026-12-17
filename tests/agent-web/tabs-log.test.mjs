@@ -40,12 +40,12 @@ test("Log's Work draws the kept rows at once and reads once", async () => {
 });
 
 test("Log's Actions draws the kept ledger at once and reads once", async () => {
-  const acts = { actions: [{ at: 1793942659, actor: "shepherd", verb: "nudge", text: "kept-action", priority: null, source: "shepherd" }], errors: [], table: table(["when", "actor", "verb", "prio", "source", "text"]) };
+  const acts = { actions: [{ at: 1793942659, actor: "shepherd", verb: "nudge", text: { role: "note", text: "kept-action" }, priority: null, source: "shepherd" }], errors: [], table: table(["when", "actor", "verb", "prio", "source", "text"]) };
   await keptAndOnce({ tab: "log", arg: "actions", shows: "actions", want: "kept-action", kept: { "/api/actions": { path: "/api/actions?hours=24", v: acts } }, reads: ["/api/actions"], fresh: { "/api/actions": acts } });
 });
 
 test("Log's Intake draws the kept trace at once and reads once", async () => {
-  const intake = { rows: [{ when: 1764500000, state: "landed", reached: "pr", project: "notes", line: "kept-intake-line", steps: [] }], errors: [], table: table(["when", "state", "reached", "project", "line"]) };
+  const intake = { rows: [{ when: 1764500000, state: "landed", reached: "pr", project: "notes", line: { role: "note", text: "kept-intake-line" }, steps: [] }], errors: [], table: table(["when", "state", "reached", "project", "line"]) };
   await keptAndOnce({ tab: "log", arg: "intake", shows: "log-intake", want: "kept-intake-line", kept: { "/api/log/intake": intake }, reads: ["/api/log/intake"], fresh: { "/api/log/intake": intake } });
 });
 

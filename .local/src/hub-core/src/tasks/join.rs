@@ -92,17 +92,17 @@ fn by_row(items: &[Item]) -> HashMap<(String, String), &Item> {
 }
 
 fn put_item(r: &mut Row, i: &Item) {
-    r.item = Some(i.slug.clone());
+    r.queue_item = Some(i.slug.clone());
     r.session = i.session.clone().filter(|s| !s.is_empty());
     r.pr = i.pr.clone().filter(|s| !s.is_empty());
     r.started = i.started.clone().filter(|s| !s.is_empty());
     r.account = i.account.clone().filter(|s| !s.is_empty());
     r.source = i.source().map(str::to_string);
-    r.plan = i.plan_label.clone();
+    r.plan = i.plan_label.as_ref().map(|p| p.full().to_string());
     r.cost = i.cost();
     r.unproven = i.unproven();
     if let Some((label, url)) = i.pr_link() {
-        r.pr_label = Some(label);
+        r.pr_ref = Some(label);
         r.pr_url = url;
     }
     if i.state == State::Done {
@@ -151,11 +151,13 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     let Some(c) = cands.get(&lower(p, id)) else {
         return;
     };
-    r.why = Some(c.why.clone()).filter(|s| !s.is_empty());
+    r.why = (!c.why.is_empty()).then(|| c.why.clone());
     r.verdict = Some(c.verdict.clone()).filter(|s| !s.is_empty());
     r.blocked = c.blocked.clone();
     r.order = Some(c.rank as u64);
-    r.start = Some(c.start_label()).filter(|s| !s.is_empty());
+    r.start = Some(c.start_label())
+        .filter(|s| !s.is_empty())
+        .map(|s| Shown::chip(&s));
 }
 
 /// A queue item with no line on the board, as a row of its own. A row id it names (`row:`) is kept
@@ -173,14 +175,14 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
             .kind
             .clone()
             .filter(|k| !k.is_empty())
-            .or_else(|| crate::text::clean(&i.task).kind),
+            .or_else(|| crate::text::clean(&i.item_text).kind),
         area: i.area.clone(),
         state: state_of(i.state).into(),
         priority: i.priority.clone(),
         size: i.size.clone(),
         points: i.points,
         id: i.board_row().map(|(_, id)| id.to_string()),
-        text: i.task.clone(),
+        row_text: i.item_text.clone(),
         stage: stage_of(i.state).into(),
         title: Shown::name(&i.title()),
         // The day it finished, local as the feed's `today`: what `done`'s preset matches.
@@ -204,14 +206,14 @@ fn line_row(l: &Line) -> Row {
         project: Some(l.from.clone()).filter(|p| p != "outbox"),
         lane: l.lane.clone().unwrap_or_default(),
         state: "open".into(),
-        text: l.text.clone(),
-        raw: l.raw.clone(),
+        row_text: l.text.full().to_string(),
+        raw_line: l.raw_line.clone(),
         stage: "inbox".into(),
         source: Some(l.source.to_string()),
         since: day,
         hold: l.held.clone(),
         answer: l.says.clone(),
-        title: Shown::title(&l.text),
+        title: Shown::title(l.text.full()),
         ..Row::default()
     }
 }
@@ -275,13 +277,24 @@ pub fn finished(items: &[Item]) -> Vec<Row> {
         .collect()
 }
 
-/// The `flow.json` states that list tasks, each with a [`preset`].
-pub const PRESET_STAGES: [&str; 7] = [
-    "inbox", "backlog", "queued", "running", "waiting", "review", "done",
+/// The `flow.json` states that list tasks, each with a [`preset`], plus `active`, the work in
+/// progress across them ([`ACTIVE`]): Flow's chip for it is no `flow.json` state, so no rail node
+/// reads its count (ar-8550).
+pub const PRESET_STAGES: [&str; 8] = [
+    "inbox", "backlog", "queued", "running", "waiting", "review", "done", "active",
 ];
 
+/// The stages that are work in progress: up next, running, waiting and on a PR. The `active`
+/// preset lists them together, a repeated key being an OR (`table`).
+pub const ACTIVE: [State; 4] = [State::Queued, State::Running, State::Waiting, State::Review];
+
+/// The states whose rail count is one figure every surface reads, never their table's total: done
+/// (`Queue::done_today`) and the inbox and the agent backlog (fleet-bench's snapshot). Their lists
+/// move after it, so [`stage_counts`] leaves them out (`flow::Ctx::sourced`, ar-8396, ar-8423).
+pub const SNAPSHOT_COUNTED: [&str; 3] = ["inbox", "backlog", "done"];
+
 /// The query a stage's list is: Flow's table for that state reads `/api/tasks/<stage>`, the rail
-/// counts it ([`stage_counts`], done aside), and the same words typed on the Tasks tab list the same rows.
+/// counts it ([`stage_counts`], the [`SNAPSHOT_COUNTED`] states aside), and the same words typed on the Tasks tab list the same rows.
 /// The backlog is the agent board's (dispatch's candidates); done is what closed on `today`, the
 /// feed's local day. None for an id that is no stage.
 pub fn preset(stage: &str, today: &str) -> Option<String> {
@@ -290,19 +303,21 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
         // row, nor one a `run:` marker says is doing with no live item behind it.
         "backlog" => "stage:backlog lane:agent state:open".to_string(),
         "done" => format!("stage:done closed:{today}"),
+        "active" => ACTIVE.map(|s| format!("stage:{}", stage_of(s))).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
         _ => return None,
     })
 }
 
-/// Each stage's count but done's, its [`preset`]'s rows on the list's first chip: the rail's
-/// numbers, so a count and the list it opens never disagree. Done's node is the items shipped
-/// today (`flow::Ctx::sourced`), while its list holds every close, so it has none here (ar-8396).
+/// Each queue stage's count, its [`preset`]'s rows on the list's first chip: the rail's numbers,
+/// so a count and the list it opens never disagree. Done, the inbox and the backlog read the one
+/// figure every surface shows (`flow::Ctx::sourced`), while their lists move after it, so they
+/// have none here (ar-8396, ar-8423).
 pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<String, u64> {
     use crate::table::View;
     PRESET_STAGES
         .iter()
-        .filter(|s| **s != "done")
+        .filter(|s| !SNAPSHOT_COUNTED.contains(s))
         .filter_map(|s| {
             let q = preset(s, today)?;
             let n = View::new::<Row>(&q, "", "", "").apply(rows).len();
@@ -319,13 +334,13 @@ pub fn with_queue(rows: &mut [Row], queue: &[crate::queue::QueueRow]) {
     let by: HashMap<&str, &crate::queue::QueueRow> =
         queue.iter().map(|q| (q.item.slug.as_str(), q)).collect();
     for r in rows {
-        let Some(q) = r.item.as_deref().and_then(|s| by.get(s)) else {
+        let Some(q) = r.queue_item.as_deref().and_then(|s| by.get(s)) else {
             continue;
         };
         r.order = q.start.map(|n| n as u64);
         r.r#in = q.timing.in_state;
         r.run = q.timing.run;
-        r.hold = q.val("hold").shown();
+        r.hold = q.val("hold").shown().map(|h| Shown::note(&h));
         r.ci = q.val("ci").shown();
         r.stuck = q.stuck().then(|| q.state_word().to_string());
     }
@@ -351,8 +366,8 @@ mod tests {
             lane: "agent".into(),
             state: state.into(),
             id: Some(id.into()),
-            text: format!("fix(x): {id}"),
-            raw: format!("- [ ] {id}"),
+            row_text: format!("fix(x): {id}"),
+            raw_line: format!("- [ ] {id}"),
             ..Row::default()
         }
     }
@@ -362,8 +377,8 @@ mod tests {
             slug: slug.into(),
             state,
             project: "dotfiles".into(),
-            row: row.map(|r| format!("dotfiles:{r}")),
-            task: format!("task {slug}"),
+            row_id: row.map(|r| format!("dotfiles:{r}")),
+            item_text: format!("task {slug}"),
             ..Item::default()
         }
     }
@@ -372,8 +387,8 @@ mod tests {
         Line {
             from: "outbox".into(),
             lane: None,
-            raw: raw.into(),
-            text: raw.into(),
+            raw_line: raw.into(),
+            text: Shown::note(raw),
             source: "capture".into(),
             since: Some(midnight()),
             held: None,
@@ -425,7 +440,7 @@ mod tests {
         assert_eq!(rows.len(), 1, "the row and its item are one task");
         let r = &rows[0];
         assert_eq!((r.stage.as_str(), r.key().as_str()), ("running", "ar-1"));
-        assert_eq!(r.item.as_deref(), Some("s1"));
+        assert_eq!(r.queue_item.as_deref(), Some("s1"));
         assert_eq!(r.session.as_deref(), Some("lab:s1"));
         assert_eq!(r.pr.as_deref(), Some("12"));
         assert_eq!(r.account.as_deref(), Some("bnb"));
@@ -481,7 +496,7 @@ mod tests {
         let rows = run(&f, &[d], &[], &[]);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].stage, "backlog");
-        assert_eq!(rows[0].item, None);
+        assert_eq!(rows[0].queue_item, None);
     }
 
     /// nc-160, read back: the item's `row:` (what `agent-queue link` writes) draws it on its task,
@@ -512,11 +527,11 @@ mod tests {
             "running",
             "no row: its own task"
         );
-        assert_eq!(stage(&before, "ar-2").item, None);
+        assert_eq!(stage(&before, "ar-2").queue_item, None);
         assert_eq!(backlog(&before), ["ar-2"], "a human row is not the AI's");
 
         let wired = Item {
-            row: Some("dotfiles:ar-2".into()),
+            row_id: Some("dotfiles:ar-2".into()),
             ..solo
         };
         let sent = Row {
@@ -535,7 +550,7 @@ mod tests {
         );
         let task = stage(&after, "ar-2");
         assert_eq!(
-            (task.item.as_deref(), task.stage.as_str()),
+            (task.queue_item.as_deref(), task.stage.as_str()),
             (Some("solo"), "running")
         );
         assert_eq!(stage(&after, "hm-1").lane, "agent");
@@ -582,10 +597,10 @@ mod tests {
         use crate::worklog::Window;
         let f = feed(vec![], vec![]);
         let mut i = item("shipped", State::Done, None);
-        i.task = "fix(hub): the jump arc".into();
+        i.item_text = "fix(hub): the jump arc".into();
         i.finished = Some("2026-12-03T08:30:00Z".into());
         i.status = Some("failed".into());
-        i.plan_label = Some("a-plan P2".into());
+        i.plan_label = Some(crate::display::Shown::sub("a-plan P2"));
         i.cost_usd = Some(1.5);
         i.pr = Some("Kblack0610-lab/.dotfiles#12, #13".into());
         let all_done = all(&Sources {
@@ -604,7 +619,7 @@ mod tests {
         assert_eq!(r.status.as_deref(), Some("failed"));
         assert_eq!(r.plan.as_deref(), Some("a-plan P2"));
         assert_eq!(r.cost, Some(1.5));
-        assert_eq!(r.pr_label.as_deref(), Some(".dotfiles#12 +1"));
+        assert_eq!(r.pr_ref.as_deref(), Some(".dotfiles#12 +1"));
         assert_eq!(
             r.pr_url.as_deref(),
             Some("https://github.com/Kblack0610-lab/.dotfiles/pull/12")
@@ -629,7 +644,10 @@ mod tests {
         let timeless = item("timeless", State::Done, None);
         let live = item("live", State::Running, Some("ar-7"));
         let rows = finished(&[bad, retry, timeless, live]);
-        let ids: Vec<_> = rows.iter().filter_map(|r| r.item.as_deref()).collect();
+        let ids: Vec<_> = rows
+            .iter()
+            .filter_map(|r| r.queue_item.as_deref())
+            .collect();
         assert_eq!(ids, ["bad", "retry", "timeless"], "no live item, no merge");
         assert!(rows.iter().all(|r| r.stage == "done"));
         assert_eq!(rows[2].done_at(), None);
@@ -645,7 +663,7 @@ mod tests {
         let rows = run(&f, &[a, b], &[], &[]);
         assert_eq!(rows.len(), 1, "one task, not one per run");
         assert_eq!(
-            stage(&rows, "ar-7").item.as_deref(),
+            stage(&rows, "ar-7").queue_item.as_deref(),
             Some("b"),
             "the last run"
         );
@@ -685,7 +703,7 @@ mod tests {
         let c = Candidate {
             project: "dotfiles".into(),
             key: "ar-1".into(),
-            why: "stale".into(),
+            why: crate::display::Shown::note("stale"),
             ..Candidate::default()
         };
         let running = [item("a", State::Running, Some("ar-1"))];
@@ -699,16 +717,16 @@ mod tests {
         let c = Candidate {
             project: "Dotfiles".into(),
             key: "ar-1".into(),
-            why: "due today".into(),
+            why: crate::display::Shown::note("due today"),
             verdict: "pick".into(),
-            blocked: vec!["no worker covers trader".into()],
+            blocked: vec![crate::display::Shown::note("no worker covers trader")],
             ..Candidate::default()
         };
         let rows = run(&f, &[], &[], &[c]);
         let r = stage(&rows, "ar-1");
-        assert_eq!(r.why.as_deref(), Some("due today"));
+        assert_eq!(r.why.as_ref().map(Shown::text), Some("due today"));
         assert_eq!(r.verdict.as_deref(), Some("pick"));
-        assert_eq!(r.blocked, ["no worker covers trader"]);
+        assert_eq!(r.blocked, [Shown::note("no worker covers trader")]);
         assert_eq!(stage(&rows, "ar-2").why, None);
     }
 

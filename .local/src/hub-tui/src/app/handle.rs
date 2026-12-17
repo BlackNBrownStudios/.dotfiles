@@ -8,7 +8,7 @@ impl App {
             Msg::Input(Event::Key(k)) if k.kind != KeyEventKind::Release => self.key(k),
             Msg::Input(_) => {}
             Msg::Tick => self.on_tick(),
-            Msg::Files => {
+            Msg::Files | Msg::JobDir(_) => {
                 self.read_jobs();
                 if self.tab == Tab::Sessions && self.sessions_inner == "runners" {
                     self.read_fleet_shown();
@@ -44,7 +44,11 @@ impl App {
                     self.read_shepherd();
                 }
             }
-            Msg::QueueFiles => self.read_queue(),
+            Msg::QueueFiles => self.queue_files(),
+            Msg::QueueDue => {
+                self.queue_read.armed = false;
+                self.queue_files();
+            }
             m => self.handle_boards(m),
         }
     }
@@ -321,7 +325,7 @@ impl App {
                 self.rv.st.answer(&project, *r);
                 self.sync_changelog();
             }
-            Msg::Page(r) => self.rv.answer(*r),
+            Msg::Page(r) => self.rv.answer(r),
             Msg::Builds(b) => {
                 let key = |v: &bv::BuildsView| {
                     self.builds
@@ -480,6 +484,7 @@ impl App {
                 self.controls.running = None;
                 self.controls.said = Some(r);
                 self.read_sessions();
+                self.read_queue();
             }
             m => self.handle_queue(m),
         }
@@ -533,6 +538,7 @@ impl App {
             Msg::ProposalActed(r) => {
                 self.prv.said = Some(r);
                 self.read_proposals();
+                self.read_queue();
             }
             // Every other variant has its arm in an earlier step of the chain.
             _ => {}
@@ -596,6 +602,9 @@ impl App {
             return true;
         }
         if self.tab == Tab::Log && self.log_key(k) {
+            return true;
+        }
+        if self.tab == Tab::Settings && self.settings_key(k) {
             return true;
         }
         if self.tab == Tab::Daily && self.daily_key(k) || self.inner_key(k) {
@@ -690,6 +699,7 @@ impl App {
         self.read_infra();
         self.read_jobs();
         self.read_boards();
+        queuedue::forget_memo(self.runner.as_ref());
         self.read_queue();
         if self.tab == Tab::Alerts {
             self.read_reds();
@@ -908,12 +918,12 @@ impl App {
                 if let Some(sec) = secs.iter().find(|s| s.eq_ignore_ascii_case(q.trim())) {
                     self.open_section(sec);
                 } else if let (Tab::Log, Some(id)) =
-                    (self.tab, crate::innertabs::named(log_tab(), &q))
+                    (self.tab, innertabs::named(innertabs::of("log"), &q))
                 {
                     // `hub --tab 'log judges'`: an inner tab's own name opens it at its top.
                     self.log_go(id);
                 } else if let (Tab::Infra, Some(id)) =
-                    (self.tab, crate::innertabs::named(infra_tab(), &q))
+                    (self.tab, innertabs::named(innertabs::of("infra"), &q))
                 {
                     // `hub --tab 'infra reds'`: an inner tab's own name opens it at its top.
                     self.infra_inner = id;
@@ -942,7 +952,7 @@ impl App {
             (Tab::Stack, Some(q)) => {
                 let q = q.trim();
                 let (name, rest) = q.split_once(char::is_whitespace).unwrap_or((q, ""));
-                if let Some(id) = crate::innertabs::named(crate::stacktab::tab(), name) {
+                if let Some(id) = innertabs::named(innertabs::of("stack"), name) {
                     match rest.trim() {
                         "" => self.stv.inner = id,
                         words => self.stv.open_query(id, words),
@@ -952,17 +962,17 @@ impl App {
             (Tab::Flow, Some(q)) => self.open_queue(&q),
             // An inner tab's or a section's name (`runners`, `fleet`, `shepherd`) shows that inner
             // tab; any other word is a session to open.
-            (Tab::Sessions, Some(q)) => match crate::innertabs::named(sessions_tab(), &q) {
+            (Tab::Sessions, Some(q)) => match innertabs::named(innertabs::of("sessions"), &q) {
                 Some(id) => self.sessions_go(id),
                 None => self.open_session(q.trim()),
             },
             // An inner tab's or a section's name shows that inner tab, `flow` with the project
             // and window after it (`flow trader 24h`); any other word is the query.
-            (Tab::Releases, Some(q)) => match crate::innertabs::named(releases::tab(), &q) {
+            (Tab::Releases, Some(q)) => match innertabs::named(innertabs::of("releases"), &q) {
                 Some(id) => self.rv.show(id),
                 None => match q.trim().split_once(' ') {
                     Some((w, rest))
-                        if crate::innertabs::named(releases::tab(), w) == Some("flow") =>
+                        if innertabs::named(innertabs::of("releases"), w) == Some("flow") =>
                     {
                         self.rv.flow_ask(rest)
                     }
@@ -1036,17 +1046,17 @@ impl App {
         };
         // A section on another inner tab switches to it.
         if self.tab == Tab::Infra {
-            if let Some(id) = crate::innertabs::named(infra_tab(), sec) {
+            if let Some(id) = innertabs::named(innertabs::of("infra"), sec) {
                 self.infra_inner = id;
             }
         }
         if self.tab == Tab::Alerts {
-            if let Some(id) = crate::innertabs::named(alertstab::tab(), sec) {
+            if let Some(id) = innertabs::named(innertabs::of("alerts"), sec) {
                 self.av.inner = id;
             }
         }
         if self.tab == Tab::Log {
-            if let Some(id) = crate::innertabs::named(log_tab(), sec) {
+            if let Some(id) = innertabs::named(innertabs::of("log"), sec) {
                 self.log_go(id);
             }
         }

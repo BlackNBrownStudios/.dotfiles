@@ -31,7 +31,7 @@ pub struct Query {
 struct Shown<'a> {
     at: i64,
     rows: Vec<&'a Schedule>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     table: Summary,
 }
 
@@ -88,7 +88,7 @@ mod tests {
         let row = |kind: &str, name: &str, state| {
             let mut r = blank.clone();
             r.kind = kind.into();
-            r.name = name.into();
+            r.id = name.into();
             r.state = state;
             r
         };

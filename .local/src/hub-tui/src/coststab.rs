@@ -16,6 +16,7 @@
 use agent_core::fmt::usd_est;
 use hub_core::burn::{self, Account, Burn};
 use hub_core::costs::{self, Board, Costs};
+use hub_core::display::Shown;
 use hub_core::fleet_cost::FleetCost;
 use hub_core::gateway::Consumers;
 use hub_core::layout;
@@ -78,14 +79,12 @@ pub struct CostsView {
     pub inner: &'static str,
 }
 
-/// Costs' layout entry: its sections and inner tabs.
-fn tab() -> &'static layout::Tab {
-    layout::resolve("costs").expect("costs is a tab")
-}
+/// Costs' id in the layout: its sections and inner tabs.
+const TAB: &str = "costs";
 
 /// The inner tab a word names strictly: an inner id, or a section id for the one holding it.
 fn inner_named(word: &str) -> Option<&'static str> {
-    innertabs::named(tab(), word)
+    innertabs::named(innertabs::of(TAB), word)
 }
 
 impl Default for CostsView {
@@ -112,7 +111,7 @@ impl Default for CostsView {
             tokens: TokensView::default(),
             langfuse: None,
             consumers: None,
-            inner: layout::inner_tab(tab(), None).map_or("", |i| i.id),
+            inner: innertabs::first(TAB),
         }
     }
 }
@@ -244,7 +243,7 @@ impl CostsView {
         }
         match code {
             KeyCode::Left | KeyCode::Right => {
-                self.inner = innertabs::step(tab(), self.inner, code == KeyCode::Left);
+                self.inner = innertabs::step_key(TAB, self.inner, code);
             }
             KeyCode::Char('/') => self.typing = Some(self.q.clone()),
             KeyCode::Char(c @ ('b' | 'B')) => {
@@ -478,9 +477,10 @@ impl CostsView {
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let b = self.board(c);
-        let mut out = vec![innertabs::strip(tab(), self.inner, &b.amber, p, w)];
+        let tab = innertabs::of(TAB);
+        let mut out = vec![innertabs::strip(tab, self.inner, &b.amber, p, w)];
         let mut at: Vec<(&'static str, usize)> = vec![];
-        let shown = layout::inner_tab(tab(), Some(self.inner)).map_or(&[][..], |i| i.sections);
+        let shown = layout::inner_tab(tab, Some(self.inner)).map_or(&[][..], |i| i.sections);
         for sec in shown {
             at.push((*sec, out.len()));
             match *sec {
@@ -500,7 +500,7 @@ impl CostsView {
                     };
                     self.sess_n.set(rows);
                     *self.grp_names.borrow_mut() =
-                        b.day.groups.iter().map(|g| g.name.clone()).collect();
+                        b.day.groups.iter().map(|g| g.cut_value.clone()).collect();
                 }
                 "spend" => {
                     out.extend(history(&b.history, self.history_open, p, w));
@@ -533,7 +533,7 @@ impl CostsView {
         out.push(clip_line(Line::from(direct(b, p)), w));
         out.push(clip_line(Line::from(sources(b, p)), w));
         for e in &b.errors {
-            out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+            out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
         }
         if let Some(note) = b.unpriced {
             out.push(clip_line(Line::styled(note, p.warn()), w));
@@ -617,12 +617,20 @@ fn consumers_open(set: Option<bool>) -> bool {
 /// Cells of the usage bar, brackets apart.
 const BAR_CELLS: usize = 10;
 
+/// Why the Allowance section has no allowance to show.
+fn pace_error(v: &settings::View) -> String {
+    v.error
+        .as_ref()
+        .map_or("no pace config", Shown::full)
+        .to_string()
+}
+
 /// The Allowance section: the burn allowance in force, and what it lets through.
 /// Read-only here: a window is set and ended in Settings (agent-web or the `settings` CLI).
 fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     let dim = |s: &str| Span::styled(s.to_string(), p.dim());
     let Some(a) = &v.allowance else {
-        let why = v.error.clone().unwrap_or_else(|| "no pace config".into());
+        let why = pace_error(v);
         return vec![
             clip_line(
                 Line::from(vec![dim("ALLOWANCE  "), Span::styled(why, p.bad())]),
@@ -662,7 +670,7 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
         ]),
         w,
     ));
-    let wrote = a.as_of.map_or(b.no_data.clone(), |t| clock(t, b.at));
+    let wrote = a.as_of.map_or(b.no_data.to_string(), |t| clock(t, b.at));
     let lag = if a.lagging {
         format!("claude-acct's figures are for the allowance before this one (wrote them {wrote}); they catch up on its next run")
     } else if a.as_of.is_some() {
@@ -670,7 +678,7 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
     } else {
         wrote
     };
-    for l in wrap(&[format!("{lag}."), a.note.to_string()], " ", w) {
+    for l in wrap(&[format!("{lag}."), a.note.full().to_string()], " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }
     out.push(clip_line(
@@ -747,8 +755,8 @@ fn spend_chart(bars: &[Bar], sel: &str, p: Palette, w: usize) -> Vec<Line<'stati
         }
         out.push(clip_line(Line::from(spans), w));
     }
-    let first = bars.first().map_or("", |b| b.label.as_str());
-    let last = bars.last().map_or("", |b| b.label.as_str());
+    let first = bars.first().map_or("", |b| b.bar_label.as_str());
+    let last = bars.last().map_or("", |b| b.bar_label.as_str());
     let span = step * bars.len();
     out.push(clip_line(
         Line::styled(
@@ -762,7 +770,7 @@ fn spend_chart(bars: &[Bar], sel: &str, p: Palette, w: usize) -> Vec<Line<'stati
         w,
     ));
     if let Some(b) = bars.iter().find(|b| b.key == sel) {
-        out.push(clip_line(Line::raw(format!("  {}", b.tip)), w));
+        out.push(clip_line(Line::raw(format!("  {}", b.tip.full())), w));
     }
     out
 }
@@ -779,13 +787,36 @@ fn pct_text(v: f64) -> String {
 /// A row of the group table: the day's total, a group, or the opened group.
 fn tot_cells(t: &spend_history::Tot, style: Style) -> Vec<Cell> {
     vec![
-        cell(t.name.clone(), style),
+        cell(t.cut_value.clone(), style),
         cell(t.sessions.to_string(), style),
         cell(usd_est(t.cost), style),
         cell(pct_text(t.share), style),
         cell(usd_est(t.per_session), style),
         cell(pct_text(t.est), style),
     ]
+}
+
+/// Under a day's table when the fleet figure is good: today's coverage and each unpriced model
+/// (live day only), then the foot that says what the figure counts.
+fn fleet_foot(f: &FleetCost, live: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![];
+    if live {
+        out.push(clip_line(
+            Line::styled(f.coverage.full().to_owned(), p.dim()),
+            w,
+        ));
+        for u in &f.unpriced {
+            let words: Vec<&str> = u.full().split(' ').collect();
+            for l in wrap(&words, " ", w.saturating_sub(2)) {
+                out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
+            }
+        }
+    }
+    let foot: Vec<&str> = f.foot.full().split(' ').collect();
+    for l in wrap(&foot, " ", w) {
+        out.push(clip_line(Line::styled(l, p.dim()), w));
+    }
+    out
 }
 
 /// The spend table of the day shown (the live last 24h until a chart day is picked): the day's
@@ -795,7 +826,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
     let mut out = vec![];
     if let Some(why) = &d.why {
         out.push(clip_line(
-            Line::styled(format!("  SPEND TABLE  {why}"), p.dim()),
+            Line::styled(format!("  SPEND TABLE  {}", why.full()), p.dim()),
             w,
         ));
         out.push(Line::raw(""));
@@ -804,7 +835,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
     out.push(clip_line(
         Line::from(vec![
             Span::styled("  SPEND TABLE  ", p.head()),
-            Span::raw(d.head.clone()),
+            Span::raw(d.head.full().to_string()),
         ]),
         w,
     ));
@@ -812,7 +843,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
         .cuts
         .iter()
         .flat_map(|c| {
-            let style = if *c == d.group { p.sel() } else { p.dim() };
+            let style = if *c == d.cut_id { p.sel() } else { p.dim() };
             [Span::styled(c.to_string(), style), Span::raw(" ")]
         })
         .collect();
@@ -891,24 +922,12 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
     }
     if !d.outside.is_empty() {
         out.push(clip_line(
-            Line::styled(format!("  {}", d.outside), p.dim()),
+            Line::styled(format!("  {}", d.outside.full()), p.dim()),
             w,
         ));
     }
     if f.why.is_none() {
-        if d.live {
-            out.push(clip_line(Line::styled(f.coverage.clone(), p.dim()), w));
-            for u in &f.unpriced {
-                let words: Vec<&str> = u.split(' ').collect();
-                for l in wrap(&words, " ", w.saturating_sub(2)) {
-                    out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
-                }
-            }
-        }
-        let foot: Vec<&str> = f.foot.split(' ').collect();
-        for l in wrap(&foot, " ", w) {
-            out.push(clip_line(Line::styled(l, p.dim()), w));
-        }
+        out.extend(fleet_foot(f, d.live, p, w));
     }
     if let Some(s) = &d.series {
         let max = s
@@ -946,7 +965,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
 fn fleet_head(f: &FleetCost, p: Palette, now: i64) -> Line<'static> {
     let title = Span::styled(format!("{} ", hub_core::vocab::tile("fleet_24h")), p.head());
     if let Some(why) = &f.why {
-        return Line::from(vec![title, Span::styled(why.clone(), p.warn())]);
+        return Line::from(vec![title, Span::styled(why.full().to_string(), p.warn())]);
     }
     let as_of = f.as_of.map_or("-".into(), |t| clock(t, now));
     let (age, style) = if f.stale {
@@ -956,9 +975,9 @@ fn fleet_head(f: &FleetCost, p: Palette, now: i64) -> Line<'static> {
     };
     Line::from(vec![
         title,
-        Span::raw(format!("about {}  ", f.usd)),
+        Span::raw(format!("about {}  ", f.usd.full())),
         Span::styled(
-            format!("API cash {}  sub burn {}  ", f.cash, f.burn),
+            format!("API cash {}  sub burn {}  ", f.cash.full(), f.burn.full()),
             p.dim(),
         ),
         Span::styled(age, style),
@@ -971,7 +990,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     if let Some(why) = &b.why {
         return vec![
             clip_line(
-                Line::from(vec![title, Span::styled(why.clone(), p.warn())]),
+                Line::from(vec![title, Span::styled(why.full().to_string(), p.warn())]),
                 w,
             ),
             Line::raw(""),
@@ -994,13 +1013,9 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     }
     let mut out = vec![clip_line(Line::from(head), w)];
     if !b.partial.is_empty() {
-        out.push(clip_line(
-            Line::styled(
-                format!("partial, not counted: {}", b.partial.join(", ")),
-                p.warn(),
-            ),
-            w,
-        ));
+        let partial = Shown::joined(&b.partial, ", ");
+        let line = Line::styled(format!("partial, not counted: {partial}"), p.warn());
+        out.push(clip_line(line, w));
     }
     if !b.needs.is_empty() {
         out.push(clip_line(
@@ -1008,7 +1023,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
             w,
         ));
         for n in &b.needs {
-            let words: Vec<&str> = n.split(' ').collect();
+            let words: Vec<&str> = n.full().split(' ').collect();
             for l in wrap(&words, " ", w.saturating_sub(2)) {
                 out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
             }
@@ -1018,10 +1033,10 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     let mut rows = vec![];
     for g in &b.groups {
         rows.push(vec![
-            cell(g.name.to_uppercase(), p.head()),
+            cell(g.name.text().to_uppercase(), p.head()),
             Cell::from(""),
             Cell::from(""),
-            cell(g.spent.clone(), p.head()),
+            cell(g.spent.text().to_string(), p.head()),
             cell(g.month.clone(), p.head()),
             Cell::from(""),
         ]);
@@ -1032,10 +1047,10 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
                 p.warn()
             };
             rows.push(vec![
-                cell(format!("  {}", x.name), s),
+                cell(format!("  {}", x.account), s),
                 cell(x.kind.clone(), p.dim()),
-                x.cap.clone().into(),
-                cell(x.spent.clone(), s),
+                x.cap.text().to_string().into(),
+                cell(x.spent.text().to_string(), s),
                 x.month.clone().into(),
                 cell(x.note.text().to_string(), p.dim()),
             ]);
@@ -1056,12 +1071,10 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
     let project: Vec<String> = b
         .by_project
         .iter()
-        .map(|c| format!("{} {}", c.name, c.usd))
+        .map(|c| format!("{} {}", c.project, c.usd))
         .collect();
-    for (head, items) in [
-        ("BY PROJECT  ", project),
-        ("BY LANE     ", b.by_lane.clone()),
-    ] {
+    let lanes = b.by_lane.iter().map(|l| l.full().to_string()).collect();
+    for (head, items) in [("BY PROJECT  ", project), ("BY LANE     ", lanes)] {
         for (i, l) in wrap(&items, "  ", w.saturating_sub(head.len()))
             .into_iter()
             .enumerate()
@@ -1077,7 +1090,7 @@ fn budget(b: &hub_core::budget::Budget, p: Palette, now: i64, w: usize) -> Vec<L
             ));
         }
     }
-    let foot: Vec<&str> = b.foot.split(' ').collect();
+    let foot: Vec<&str> = b.foot.full().split(' ').collect();
     for l in wrap(&foot, " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }

@@ -178,9 +178,8 @@ fn repo_refs(s: &str) -> Vec<(usize, usize)> {
 }
 
 /// Whether an add is a land step of work under way: a queue item's session (`item`) files the
-/// landing of PRs still open. Its title starts with the word land, and every PR it names, `pr` and
-/// each `<owner>/<repo>#<n>` or forge URL on `line`, reads OPEN by `state`. A bare `#7` names no repo
-/// to read, so a line with one is no step, nor is one that names no PR; an unread state is not OPEN.
+/// landing of PRs still open, each of `land_step_refs` reading OPEN by `state`; an unread state is
+/// not OPEN.
 pub fn land_step(
     item: &str,
     title: &str,
@@ -188,12 +187,20 @@ pub fn land_step(
     pr: &str,
     mut state: impl FnMut(&str) -> String,
 ) -> bool {
+    let refs = land_step_refs(title, line, pr);
+    !item.is_empty() && !refs.is_empty() && refs.iter().all(|r| state(r) == "OPEN")
+}
+
+/// The PRs a land step lands: its `title` starts with the word land, and they are `pr` and each
+/// `<owner>/<repo>#<n>` or forge URL on `line`. None when the title is not the word land, or `line`
+/// has a bare `#7`, which names no repo. The rule land-step.jq `land_step_refs` keeps for the shell
+/// readers; `fleet-bench prs` reads it here, so a land step owns its PR there as dispatch counts it.
+pub fn land_step_refs(title: &str, line: &str, pr: &str) -> Vec<String> {
     let word = title
         .strip_prefix("land")
         .or_else(|| title.strip_prefix("Land"));
-    let land = word.is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphabetic()));
-    if item.is_empty() || !land {
-        return false;
+    if !word.is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphabetic())) {
+        return Vec::new();
     }
     let listed = pr_list(line).join(" ");
     let found = repo_refs(&listed);
@@ -206,11 +213,11 @@ pub fn land_step(
         .windows(2)
         .any(|w| w[0] == b'#' && w[1].is_ascii_digit())
     {
-        return false;
+        return Vec::new();
     }
     let mut refs = pr_list(pr);
     refs.extend(found.iter().map(|&(a, z)| listed[a..z].to_string()));
-    !refs.is_empty() && refs.iter().all(|r| state(r) == "OPEN")
+    refs
 }
 
 /// The last `<key>=` value of an agentctl conf, its quotes dropped (`sed -n 's/^K=//p' | tail -1 |
@@ -378,7 +385,7 @@ fn hashed(gates: &str) -> String {
         .join(" ")
 }
 
-/// overflow_row's answer to file_story's `kept` (`inbox`, `gated`, `<board>\t<profile>\t<id>`, or
+/// overflow_row's answer to file_story's `kept` (`inbox`, `gated`, `taken`, `<board>\t<profile>\t<id>`, or
 /// empty when the project has no board): the row left un-started with its rank and brief, gated on
 /// `gates` when it waits on any; a project with no board gets the command to run by hand and exit 1.
 pub fn overflow_said(kept: &str, project: &str, name: &str, gates: &str) -> Said {
@@ -393,6 +400,11 @@ pub fn overflow_said(kept: &str, project: &str, name: &str, gates: &str) -> Said
             err: vec![format!("agent-queue: {project}'s board refused {name} (the reason is above): nothing was filed or kept, so file it again tomorrow, or keep it with notes improve {project}")],
             out: None,
             rc: EX_GATED,
+        },
+        "taken" => Said {
+            err: vec![format!("agent-queue: {name} is not held: its words name a row already started (above), and that row is not this add's")],
+            out: None,
+            rc: super::addcheck::EX_OWNED,
         },
         "" => Said {
             err: vec![format!(
@@ -575,6 +587,20 @@ mod tests {
     }
 
     #[test]
+    fn land_step_refs_are_the_prs_a_land_headline_names() {
+        assert_eq!(
+            land_step_refs("Land PR o/r#1 (branch b)", "Land PR o/r#1 (branch b)", ""),
+            ["o/r#1"]
+        );
+        assert_eq!(
+            land_step_refs("land: the fix", "land https://git.h/o/r/pulls/3", "o/r#2"),
+            ["o/r#2", "o/r#3"]
+        );
+        assert!(land_step_refs("landing o/r#1", "landing o/r#1", "").is_empty());
+        assert!(land_step_refs("land #7 o/r#1", "land #7 o/r#1", "").is_empty());
+    }
+
+    #[test]
     fn a_land_step_names_only_open_prs_and_comes_from_an_item() {
         let open = |r: &str| if r.ends_with("#9") { "MERGED" } else { "OPEN" }.to_string();
         let step = |item, title, line, pr| land_step(item, title, line, pr, open);
@@ -722,6 +748,8 @@ mod tests {
             Some("inboxed x -> inbox")
         );
         assert_eq!(overflow_said("gated", "p", "x", "").rc, EX_GATED);
+        let s = overflow_said("taken", "p", "x", "at/2026-12-22/0900");
+        assert_eq!((s.out, s.rc), (None, super::super::addcheck::EX_OWNED));
         let s = overflow_said("", "p", "x", "night");
         assert_eq!(s.rc, 1);
         assert!(s.err[0].ends_with("#size/s #night\""));

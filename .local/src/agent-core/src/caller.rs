@@ -117,7 +117,9 @@ fn argv_of(proc_root: &Path, pid: u32) -> Vec<String> {
         .collect()
 }
 
-fn base(arg: &str) -> &str {
+/// The last `/` part of a path, as jq's `split("/") | last` (its null for "" compares and joins as
+/// "" does here).
+pub fn base(arg: &str) -> &str {
     arg.rsplit('/').next().unwrap_or(arg)
 }
 

@@ -127,7 +127,8 @@ const INBOX_PLAN: &str = "inbox-plan";
 ///   nothing would file that line, so the writer files its row itself ([`Writer::self_files`])
 ///   under the checks triage gives a follow-up: the twin refusal, the evidence gate and the daily
 ///   cap (the human's ask, 2026-12-02, ar-7321). That switch is the one branch: no writer skips
-///   intake (ar-7422).
+///   intake (ar-7422), bar the admission rows [`Writer::inboxes_row`] reads (a walk's story row,
+///   the `epic: new` of a plan the human approved in their own session).
 ///
 /// A name is the process's, never the caller's word: `--origin <name>` counts only when it is
 /// the runner's own `AGENTCTL_NAME` (with no session in the environment) or the parent process
@@ -146,6 +147,8 @@ pub struct Writer {
     /// under another key is no twin ([`refuse_twin`]), and an outbox line under it is not written
     /// twice ([`proposed_earlier`]).
     pub key: Option<String>,
+    /// The row's cause and writer (`--cause`, [`Writer::caused`]), stamped in its marker.
+    pub(crate) cause: Option<Cause>,
     /// The vouched `--origin`, else the runner's own name; a session or queue item has none, so
     /// a runner name a session inherited never names it.
     pub(super) name: Option<String>,
@@ -162,10 +165,20 @@ pub struct Writer {
     /// A claude session writes (the derived caller has a claude ancestor): its own row, filed while
     /// triage is off, is held to triage's grammar ([`Writer::held_to_grammar`]).
     pub(super) session: bool,
+    /// The session id of a claude session the human opened: a session with no queue item and no
+    /// runner. Only its approved plan's epic skips the outbox ([`Writer::approved_plan_epic`]).
+    pub(super) attended: Option<String>,
+    /// The approved-plan ledger [`Writer::approved_plan_epic`] reads: the plans store's in
+    /// [`Writer::from_env`], none elsewhere, so a test's writer reads only the ledger it is given.
+    pub(super) approvals: Option<std::path::PathBuf>,
     /// Whether inbox-triage reads the outbox, so a row may wait there.
     pub(super) triage: Triage,
-    /// The agent-queue asked which live item holds a row like this one ([`overlap`]); none: no check.
+    /// The agent-queue asked which live item holds a row like this one ([`overlap`]), or owns its
+    /// cause or PR ([`owned_elsewhere`]); none: no check.
     pub(crate) queue: Option<String>,
+    /// The PR the row is about (`--pr <owner>/<repo>#<N>`): a live item that owns it refuses the
+    /// row ([`owned_elsewhere`]).
+    pub(crate) pr: Option<String>,
 }
 
 impl Writer {
@@ -182,11 +195,15 @@ impl Writer {
         } else {
             Vec::new()
         };
+        let base = Writer::of(item, session, runner, origin, &parent, plan);
         Writer {
             ingest: Self::ingest_unit(&caller),
             triage: Triage::Probe,
             queue: Some(QUEUE_BIN.to_string()),
-            ..Writer::of(item, session, runner, origin, &parent, plan)
+            // A headless claude (`claude -p`) has no human to approve its plan.
+            attended: base.attended.clone().filter(|_| !caller.headless),
+            approvals: Some(agent_core::store::path("plans").join(APPROVED_LEDGER)),
+            ..base
         }
     }
 
@@ -260,10 +277,14 @@ impl Writer {
             ingest: false,
             runner: runner_name.is_some(),
             key: None,
+            cause: None,
             person: !automated && origin.is_none(),
             session: session.is_some(),
+            attended: session.filter(|_| !unattended),
+            approvals: None,
             triage: Triage::On,
             queue: None,
+            pr: None,
             from: item.clone(),
             name,
             refused,
@@ -278,6 +299,21 @@ impl Writer {
         }
     }
 
+    /// This writer, filing a row about `pr` (`ptask add --pr`), held to `<owner>/<repo>#<N>`.
+    pub fn for_pr(self, pr: Option<&str>) -> Result<Writer> {
+        let Some(raw) = pr else {
+            return Ok(self);
+        };
+        let pr = raw.trim();
+        if !md::is_pr_ref(pr) {
+            bail!("--pr '{raw}' is not <owner>/<repo>#<N>, so nothing was added");
+        }
+        Ok(Writer {
+            pr: Some(pr.to_string()),
+            ..self
+        })
+    }
+
     /// A writer that always files on the sheet and is no person: a test filing for itself,
     /// not an agent write.
     #[cfg(test)]
@@ -287,13 +323,17 @@ impl Writer {
             ingest: false,
             runner: false,
             key: None,
+            cause: None,
             person: false,
             session: false,
+            attended: None,
+            approvals: None,
             triage: Triage::On,
             name: None,
             refused: None,
             from: None,
             queue: None,
+            pr: None,
         }
     }
 
@@ -491,11 +531,10 @@ pub(super) fn followup_refusal(
     let unpaused = carried_unpaused(carried);
     let canon = dest.file_name().unwrap_or_default().to_string_lossy();
     let rows: Vec<&String> = block.iter().filter(|l| md::is_open_task(l)).collect();
-    // A line filed as one row is judged as `notes improve` judges the line triage hands it
-    // (improve.rs board_work): health work there passes, so a row that lost the line's number is
-    // not refused by both. A split's rows are each judged on their own.
-    let health = rows.len() == 1
-        && admission::exempt(admission::GATE_HEALTH)
+    // The rows are judged as `notes improve` judges the line triage hands it (improve.rs
+    // board_work): a health line's rows pass, split or not, so no row that lost the line's number
+    // and no split of it is refused by both and left in the inbox.
+    let health = admission::exempt(admission::GATE_HEALTH)
         && crate::improve::health_of(&line.text).is_some();
     // Every row meets the gate before any meets the pause: triage keeps a gate refusal as an
     // improvement and leaves a paused board's line in the inbox (route.sh `file_routed`), so a split
@@ -589,7 +628,7 @@ pub(super) fn inbox_followup(
         "- [ ] {agent}#p:{name} #from/{}{want}{origin} {text}",
         crate::ingest::writer()
     );
-    let mut block = vec![line];
+    let mut block = vec![stamped(writer.cause.as_ref(), line)];
     block.extend(md::detail_lines("", details));
     match crate::outbox::append(p, log, &block)? {
         crate::outbox::Appended::Written => println!("inboxed: {}", block.join("\n")),
@@ -823,12 +862,39 @@ pub(crate) enum How {
     Skip,
 }
 
-/// The inbox line `pick` names: by words in its text, or byte for byte with `--exact`.
-pub(super) fn inbox_hit(pick: &Pick, l: &sheet::InboxLine) -> bool {
+/// The 1-based sheet line of the inbox line `pick` names: the first whose text holds its words,
+/// or with `--exact` the one [`exact_line`] names.
+fn inbox_line(pick: &Pick, content: &str) -> Result<Option<usize>> {
+    let lines = sheet::lines_in(content, sheet::INBOX);
     match pick {
-        Pick::Words(q) | Pick::Id(q) => l.text.to_lowercase().contains(q.as_str()),
-        Pick::Exact(raw) => l.raw == *raw,
+        Pick::Words(q) | Pick::Id(q) => Ok(lines
+            .iter()
+            .find(|l| l.text.to_lowercase().contains(q.as_str()))
+            .map(|l| l.line)),
+        Pick::Exact(whole) => exact_line(&lines, whole),
     }
+}
+
+/// The inbox line `--exact` names: the first whose whole line (`raw`) is `whole`, else the one
+/// open line whose whole words (`text`, as `ptask inbox` prints them) are. Words match no ticked or
+/// started line, and words two open lines share are refused, so an edited line matches nothing.
+fn exact_line(lines: &[sheet::InboxLine], whole: &str) -> Result<Option<usize>> {
+    if let Some(l) = lines.iter().find(|l| l.raw == whole) {
+        return Ok(Some(l.line));
+    }
+    let open = |l: &&sheet::InboxLine| {
+        !["- [x]", "- [X]", "- [/]"]
+            .iter()
+            .any(|b| l.raw.starts_with(b))
+    };
+    let mut by_words = lines.iter().filter(open).filter(|l| l.text == whole);
+    let Some(first) = by_words.next() else {
+        return Ok(None);
+    };
+    if by_words.next().is_some() {
+        bail!("more than one open inbox line reads '{whole}', so nothing was written: pass the whole line (`raw` of `ptask inbox --json`)");
+    }
+    Ok(Some(first.line))
 }
 
 /// `notes ptask <name> file <query> (--as "<type(area): title>"... | --dup <id>)` - take the
@@ -896,7 +962,8 @@ pub(super) fn file_via(
     let Some((src, content)) = sheet_and_content(p, name, lane)? else {
         bail!("'{name}' has no task sheet, so no inbox");
     };
-    let Some((rest, line)) = sheet::take_inbox(&content, |l| inbox_hit(pick, l)) else {
+    let at = inbox_line(pick, &content)?;
+    let Some((rest, line)) = at.and_then(|n| sheet::take_inbox(&content, |l| l.line == n)) else {
         eprintln!("no inbox line matches '{pick}' in {name}");
         return Ok(1);
     };
@@ -1024,22 +1091,6 @@ fn resolve_dest(
     })
 }
 
-/// The row a filing joins instead of writing rows: the one `--dup` names, else the open row of
-/// `base` a model-written filing (not as written, not a standing link's rows) twins.
-pub(super) fn dup_target(
-    how: &How,
-    as_is: bool,
-    linked: bool,
-    base: &str,
-    line: &sheet::InboxLine,
-) -> Option<String> {
-    match how {
-        How::Dup(id) => Some(id.clone()),
-        How::Rows { texts, .. } if !as_is && !linked => joined_twin(base, texts, line),
-        _ => None,
-    }
-}
-
 /// The rows a filing writes, as `--as` gave them: `texts` aimed at `to`, with `details` under each
 /// (the filing's own, then `--as`'s), and whether the line is filed as written.
 pub(super) struct RowSpec<'a> {
@@ -1095,13 +1146,15 @@ fn build_rows(
     spec: RowSpec,
     pass: &FilePass,
 ) -> Result<Step> {
-    let texts = filing_texts(pass.linked(), spec.as_is, &line.text, spec.texts)?;
+    let text = md::before_marker(&line.text);
+    let texts = filing_texts(pass.linked(), spec.as_is, text, spec.texts)?;
     let to = spec.to.map(parse_to).transpose()?;
     let cur = version_in(&dest.lane.dir(&dest.proj), &dest.base);
     if let Some(v) = to {
         refuse_behind(v, cur)?;
     }
     let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
+    let block = stamp_first_row(block, Cause::of(&line.raw).as_ref());
     // The door (QUEUE.md "Board contract"): the line stays in the Inbox until its rows are ready.
     if let Some((row, why)) = unready_block(dest.lane, &block) {
         let row = md::task_text(&row);
@@ -1248,42 +1301,6 @@ fn report_filing(
     for l in &filed.written {
         println!("  {l}");
     }
-}
-
-/// The open row every text of a model-written filing twins ([`twin_id`]), when it is one and the
-/// same row: a mixed line files as the model wrote it, so no row's words are dropped with no row
-/// to hold them. A sibling of the inbox `line`'s own `#from/` item is no twin.
-pub(super) fn joined_twin(base: &str, texts: &[String], line: &sheet::InboxLine) -> Option<String> {
-    let twins: Vec<Option<String>> = texts
-        .iter()
-        .map(|t| twin_id(base, &md::without_agent_tag(t), Some(&line.text)))
-        .collect();
-    twins
-        .first()
-        .cloned()
-        .flatten()
-        .filter(|first| twins.iter().all(|t| t.as_deref() == Some(first.as_str())))
-}
-
-/// `base` with `details` added under the open row `id` (the `--dup` write), and those detail
-/// lines as written. Refuses a bad id or a row that is not open on `dest`, before any write.
-pub(super) fn join_row(
-    base: &str,
-    dest: &Path,
-    id: &str,
-    details: &[String],
-) -> Result<(String, Vec<String>)> {
-    if !md::is_row_id(id) {
-        bail!("--dup takes the id of an open row (like ar-142), not '{id}'");
-    }
-    let hit = Pick::Id(id.to_string());
-    let Some(new) = md::append_details(base, sheet::TASKS, |l| hit.hits(l), details) else {
-        bail!(
-            "no open row {id} on {}, so nothing was filed",
-            dest.display()
-        );
-    };
-    Ok((new, details.iter().map(|d| format!("  {d}")).collect()))
 }
 
 /// What the filing's event names: the row it joined (`dup_id`), else the first id and the words of

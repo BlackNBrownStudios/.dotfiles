@@ -105,7 +105,7 @@ fn burning() -> Costs {
     let drip = hub_core::burn::Drip {
         hour: 15,
         day: 349,
-        held: Some("fleet-assess says HOLD".into()),
+        held: Some(hub_core::display::Shown::note("fleet-assess says HOLD")),
     };
     Costs {
         burn: burn::build(&all, drip, 1_000_000),
@@ -116,16 +116,17 @@ fn burning() -> Costs {
 
 fn fleet_block() -> FleetCost {
     FleetCost {
-        usd: "$849".into(),
-        cash: "$310".into(),
-        burn: "$538".into(),
+        usd: Shown::chip("$849"),
+        cash: Shown::chip("$310"),
+        burn: Shown::chip("$538"),
         as_of: Some(1_000_000),
-        coverage: "71% of tokens estimated: 280 of 458 sessions have no cost telemetry".into(),
-        unpriced: vec![
-            "claude-sonnet-4-6: 32M tokens in 3 sessions not in the total, no billed sessions"
-                .into(),
-        ],
-        foot: hub_core::fleet_cost::FOOT.into(),
+        coverage: Shown::note(
+            "71% of tokens estimated: 280 of 458 sessions have no cost telemetry",
+        ),
+        unpriced: vec![Shown::note(
+            "32M tokens of claude-sonnet-4-6 in 3 sessions not in the total, no billed sessions",
+        )],
+        foot: Shown::note(hub_core::fleet_cost::FOOT),
         ..FleetCost::default()
     }
 }
@@ -197,7 +198,7 @@ fn the_spend_table_opens_on_the_live_day_by_who_and_g_v_and_the_day_keys_drive_i
         measured: usd,
         origin: Some(origin.into()),
         project: Some(project.into()),
-        title: Some(format!("title {sid}")),
+        title: Some(hub_core::display::Shown::name(&format!("title {sid}"))),
         ..Sess::default()
     };
     let snap = Day {
@@ -566,7 +567,7 @@ fn spend_charts_the_days_and_ranks_the_picked_days_sessions_by_session_within_80
         usd,
         measured: usd,
         origin: Some("runner".into()),
-        title: Some(title.into()),
+        title: Some(hub_core::display::Shown::name(title)),
         ..Sess::default()
     };
     let days = vec![
@@ -929,9 +930,9 @@ fn paced() -> Costs {
         error: None,
         allowance: Some(Allowance {
             key: "pace.BURN_OVER_PCT".into(),
-            in_force: "400%".into(),
+            in_force: hub_core::display::Shown::chip("400%"),
             source: "window to Tue 22:00".into(),
-            default: Some("200%".into()),
+            default: Some(hub_core::display::Shown::chip("200%")),
             level: "warn".into(),
             lagging: false,
             allowed: Some(5.5),
@@ -939,7 +940,7 @@ fn paced() -> Costs {
             burn: Some(4.52),
             spare: Some(3),
             as_of: Some(1_000_000 - 120),
-            note: "Loosens only committed.".into(),
+            note: hub_core::display::Shown::note("Loosens only committed."),
         }),
     };
     c

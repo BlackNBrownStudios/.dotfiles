@@ -17,7 +17,7 @@ The global rules on a work machine (`work-machine/manifest` links this file to `
 - Auth-state safety: do not automate edits to login state: the credential files of Claude, gh and git, ssh keys, keychains and browser sessions, or shell history. Before asking for a credential, look for one already available (env, the repo's secret files) and say where you looked.
 - Never force push. Not `-f`, not `--force`, not `--force-with-lease`, on any branch, ever, and do not propose it. If a branch's pushed history is wrong, the answer is a new branch and a new PR.
 - Scratch holds only throwaway data, never code: a helper you may run again belongs in the repo that owns it. Delete your `/tmp` output when done.
-- Read the slice in few calls: locate and print in one call (`rg -C`), batch independent reads, never re-read unchanged lines. Why: each call re-sends context.
+- Read the slice in few calls: locate and print in one call (`rgs <pattern> <dir or file>`, rg that prints a few hits with their lines), batch independent reads, never re-read unchanged lines. Why: each call re-sends context.
 - No sleep-and-hope timing: never gate logic on an arbitrary delay or poll on a timer in place of an event; await the real signal. Tests too: drive async work deterministically, never sleep.
 - Do not spend turns waiting: run a command expected to finish within 10 minutes in the foreground with a timeout that covers it.
 

@@ -33,7 +33,7 @@ fn the_feed_owner_is_the_rows_owner_tag_and_its_lane_stays_the_sheet() {
         .all(|r| !r.tags.iter().any(|t| t.starts_with("owner/"))));
     // Only the row on the agent sheet counts there; the agent-owned row is asked for a brief,
     // whichever sheet holds it, and the human-owned one on the agent sheet is not (ar-7683 P2).
-    assert_eq!(proj.agent_open, 1);
+    assert_eq!(proj.wire.agent_open, 1);
     assert!(rows[0].unbriefed && !rows[1].unbriefed && !rows[2].unbriefed);
     let _ = std::fs::remove_dir_all(&dir);
 }

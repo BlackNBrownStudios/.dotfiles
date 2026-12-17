@@ -39,6 +39,7 @@ use serde::Serialize;
 
 use crate::artifact_store;
 use crate::builds::{Builds, Run};
+use crate::display::Notes;
 use crate::releases::Level;
 use crate::session_actions::Runner;
 use crate::table::{Row, Summary, Val, View};
@@ -274,15 +275,19 @@ pub fn default_of<'a>(runs: &'a [PickRun], repo: &str) -> Option<&'a PickRun> {
 /// One test of a suite.
 #[derive(Serialize, Debug, Clone, Default, PartialEq)]
 pub struct Case {
-    pub name: String,
+    /// The test's name as its runner reports it, what a search and the `name` column match.
+    #[serde(rename = "name")]
+    pub test: String,
     /// NUnit's full name, what a quarantine entry names; bats has none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub fullname: String,
     /// `passed`, `failed`, `quarantined` or `skipped`.
     pub result: String,
     pub time: f64,
-    /// The failure's text, or the reason it was skipped.
-    pub message: String,
+    /// The failure's text and stack trace, or the reason it was skipped, as the runner wrote
+    /// them: the page shows it as a log and the flake rules match it by regex.
+    #[serde(rename = "message")]
+    pub failure_log: String,
     /// When its results file's run started, so a rerun's result replaces the earlier one.
     #[serde(skip)]
     pub at: String,
@@ -291,7 +296,7 @@ pub struct Case {
     pub repeat: Option<u32>,
     /// NUnit's `label` on the test-case (`Cancelled`, `Error`, `Invalid`), empty when it has none.
     #[serde(skip)]
-    pub label: String,
+    pub nunit_label: String,
 }
 
 /// One bats file, or one NUnit class, of one tier.
@@ -366,7 +371,7 @@ impl Suite {
         let mut hay = format!("{}\n{}", self.suite, self.tier);
         for c in &self.cases {
             hay.push('\n');
-            hay.push_str(&c.name);
+            hay.push_str(&c.test);
         }
         self.hay = hay.to_lowercase();
     }
@@ -399,7 +404,7 @@ impl Row for Case {
     fn val(&self, col: &str) -> Val {
         match col {
             "result" => Val::Text(self.result.clone()),
-            "name" => Val::Text(self.name.clone()),
+            "name" => Val::Text(self.test.clone()),
             "time" => Val::Num(self.time),
             _ => Val::None,
         }
@@ -411,7 +416,7 @@ impl Row for Case {
 
     /// A bare word finds a test by its name, its NUnit full name or its failure's text.
     fn text(&self) -> String {
-        [&self.name, &self.fullname, &self.message]
+        [&self.test, &self.fullname, &self.failure_log]
             .map(|s| s.as_str())
             .join("\n")
             .to_lowercase()
@@ -525,12 +530,17 @@ pub fn fold<'a>(view: &View, rows: Vec<&'a Suite>, t: &Totals) -> (Vec<&'a Suite
 pub struct Loaded {
     pub suites: Vec<Suite>,
     /// A report that could not be read; the rest still list.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
     /// Why there is nothing to list when that is not a fault.
-    pub note: Option<String>,
+    pub note: Option<crate::display::Shown>,
 }
 
 impl Loaded {
+    /// The note's whole words, for a page that draws them as a plain line.
+    pub fn note_words(&self) -> Option<String> {
+        self.note.as_ref().map(|n| n.full().to_string())
+    }
+
     /// These results with each failure of a test in `held` (a quarantine's names) marked
     /// `quarantined`. Applied per read, so the cached results never go stale on a quarantine change.
     pub fn quarantined(&self, held: &HashSet<&str>) -> Loaded {
@@ -723,7 +733,7 @@ fn from_store(
         names.extend(
             listed
                 .into_iter()
-                .map(|l| l.name)
+                .map(|l| l.artifact)
                 .filter(|n| globs.iter().any(|g| matches(g, n))),
         );
     }
@@ -818,7 +828,7 @@ pub fn load(cache: &Path, run: &PickRun, runner: &dyn Runner) -> Result<Loaded, 
     let globs = run.globs();
     let mut out = Loaded::default();
     if !fetch(&dir, run, runner)? {
-        out.note = Some(none_note(&globs, true));
+        out.note = Some(crate::display::Shown::note(&none_note(&globs, true)));
         return Ok(out);
     }
     let Ok(rd) = std::fs::read_dir(&dir) else {
@@ -841,16 +851,18 @@ pub fn load(cache: &Path, run: &PickRun, runner: &dyn Runner) -> Result<Loaded, 
                 .and_then(|x| parse(&x, &tier));
             match parsed {
                 Ok(s) => out.suites.extend(s),
-                Err(e) => out.errors.push(format!("{name}: {e}")),
+                Err(e) => out.errors.note(format!("{name}: {e}")),
             }
         }
     }
     if out.suites.is_empty() && out.errors.is_empty() {
-        out.note = Some(if dir.join(NONE_MARK).exists() {
-            none_note(&globs, false)
-        } else {
-            "the artifacts hold no test report".to_string()
-        });
+        out.note = Some(crate::display::Shown::note(
+            &if dir.join(NONE_MARK).exists() {
+                none_note(&globs, false)
+            } else {
+                "the artifacts hold no test report".to_string()
+            },
+        ));
     }
     out.suites = merged(out.suites);
     sort(&mut out.suites);
@@ -1083,7 +1095,7 @@ fn parse_junit(xml: &str, tier: &str) -> Result<Vec<Suite>, String> {
         match t {
             Tok::Text(text) => {
                 if let (Some(c), true) = (case.as_mut(), detail) {
-                    c.message.push_str(&text);
+                    c.failure_log.push_str(&text);
                 }
             }
             Tok::Close(name) => match name {
@@ -1096,7 +1108,7 @@ fn parse_junit(xml: &str, tier: &str) -> Result<Vec<Suite>, String> {
                 "testcase" => {
                     if let (Some(c), Some(s)) = (case.take(), suite.as_mut()) {
                         s.cases.push(Case {
-                            message: clip(c.message),
+                            failure_log: clip(c.failure_log),
                             ..c
                         });
                     }
@@ -1123,7 +1135,7 @@ fn parse_junit(xml: &str, tier: &str) -> Result<Vec<Suite>, String> {
                     }
                     "testcase" => {
                         let c = Case {
-                            name: attr(&attrs, "name"),
+                            test: attr(&attrs, "name"),
                             result: "passed".into(),
                             time: time(&attrs),
                             ..Default::default()
@@ -1147,10 +1159,10 @@ fn parse_junit(xml: &str, tier: &str) -> Result<Vec<Suite>, String> {
                                 }
                                 .into();
                             }
-                            c.message.push_str(&attr(&attrs, "message"));
+                            c.failure_log.push_str(&attr(&attrs, "message"));
                             detail = !empty;
-                            if detail && !c.message.is_empty() {
-                                c.message.push('\n');
+                            if detail && !c.failure_log.is_empty() {
+                                c.failure_log.push('\n');
                             }
                         }
                     }
@@ -1222,14 +1234,14 @@ fn parse_nunit(xml: &str, tier: &str) -> Result<Vec<Suite>, String> {
                 None,
             ) => {
                 let case = Case {
-                    name: attr(&attrs, "name"),
+                    test: attr(&attrs, "name"),
                     fullname: attr(&attrs, "fullname"),
                     result: nunit_result(&attr(&attrs, "result")).into(),
                     time: attr(&attrs, "duration").parse().unwrap_or(0.0),
-                    message: String::new(),
+                    failure_log: String::new(),
                     at: at.clone(),
                     repeat: None,
-                    label: attr(&attrs, "label"),
+                    nunit_label: attr(&attrs, "label"),
                 };
                 let class = attr(&attrs, "classname");
                 if empty {
@@ -1276,7 +1288,7 @@ fn parse_nunit(xml: &str, tier: &str) -> Result<Vec<Suite>, String> {
                     }
                     text.push_str(&stack.join("\n"));
                 }
-                case.message = clip(text);
+                case.failure_log = clip(text);
                 put(class, case);
             }
             (Tok::Close(_), Some(o)) => {

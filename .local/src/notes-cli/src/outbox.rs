@@ -29,8 +29,8 @@
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
-use crate::logging::Logger;
 use crate::{md, project_tasks, projects, sheet};
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use std::fs;
 
@@ -241,20 +241,22 @@ pub(crate) const PUT_WHY: &str = "edited out of the outbox";
 pub(crate) const INBOXED_WHY: &str = "not ready for its board: it waits in its project's Inbox";
 
 /// Whether `e` is a verdict that turned a proposal away, whichever project it was for: triage's
-/// `dropped` (not a page edit's, [`PUT_WHY`]), or the `moved` of a line left waiting in its
-/// project's Inbox ([`INBOXED_WHY`]). The keyed dedupe (`project_tasks::proposed_earlier`) reads
-/// these, and the intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another
-/// host's too (ar-8529).
+/// `dropped` of a line (not a page edit's, [`PUT_WHY`], and not the close of a board row: that
+/// row was filed, so its done, dup or drop turned nothing away and a key that trips again is a
+/// new proposal, ar-8910), or the `moved` of a line left waiting in its project's Inbox
+/// ([`INBOXED_WHY`]). The keyed dedupe (`project_tasks::proposed_earlier`) reads these, and the
+/// intake ledger keeps them ([`crate::intake_ledger::note`]) so it reads another host's too
+/// (ar-8529).
 pub(crate) fn turns_away(e: &ingest::Event) -> bool {
     match e.action.as_str() {
-        "dropped" => e.why.as_deref() != Some(PUT_WHY),
+        "dropped" => e.why.as_deref() != Some(PUT_WHY) && !e.is_row_write(),
         "moved" => e.from == "outbox" && e.why.as_deref() == Some(INBOXED_WHY),
         _ => false,
     }
 }
 
 /// [`turns_away`] for a proposal for project `name`: a `dropped` counts only from the outbox or
-/// `name`'s own board.
+/// `name`'s own Inbox (`from == name`; the close of one of its board rows is no [`turns_away`]).
 pub(crate) fn turned_away(e: &ingest::Event, name: &str) -> bool {
     turns_away(e) && (e.action != "dropped" || e.from == name || e.from == "outbox")
 }
@@ -316,6 +318,7 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
         bail!("nothing to add (provide the item's text)");
     }
     crate::project_tasks::refuse_carried_origin(text)?;
+    crate::project_tasks::refuse_carried_cause(text)?;
     let line = format!("- [ ] {text}");
     append(p, log, std::slice::from_ref(&line))?;
     println!("outbox: {line}");
@@ -348,6 +351,15 @@ pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<Appe
     let content = read(p)?;
     let waiting = sheet::lines_in(&content, HEADING);
     if waiting.iter().any(|l| &l.raw == line) {
+        return Ok(Appended::Waiting);
+    }
+    // A line keyed by a cause already waiting under that cause is the same fault again.
+    let cause = project_tasks::Cause::of(line);
+    if cause.is_some()
+        && waiting
+            .iter()
+            .any(|l| project_tasks::Cause::of(&l.raw) == cause)
+    {
         return Ok(Appended::Waiting);
     }
     if let Some((twin, joined)) = waiting_twin(&waiting, line) {
@@ -389,6 +401,7 @@ fn waiting_twin<'a>(
     };
     let row = self::waiting(&new)?;
     let from = row.from.as_deref()?;
+    let cause = project_tasks::Cause::of(line);
     // Each candidate as a sheet row, its outbox index as the row id, and one `was:` detail per
     // writer it names, since `sibling` reads one `#from/` item a line: a joined line has several.
     let mut rows = format!("## {}\n", sheet::TASKS);
@@ -398,6 +411,10 @@ fn waiting_twin<'a>(
         else {
             continue;
         };
+        // A line keyed by another cause is another fault, however alike its words.
+        if project_tasks::Cause::of(&l.raw).is_some_and(|c| Some(&c) != cause.as_ref()) {
+            continue;
+        }
         rows.push_str(&format!("- [ ] {} <!-- id:ob-{i} -->\n", w.text));
         for f in md::find_hashtags_cased(&l.text)
             .iter()
@@ -577,6 +594,96 @@ pub fn drop_line(p: &Profile, log: &Logger, raw: &str, why: Option<&str>) -> Res
     take_line(p, log, raw, "dropped", "", why)
 }
 
+/// `idea_line`'s exit when the line is no note to self: an agent's (`#agent` or `#from/`), or
+/// one that asks for a look (`#ask`, `#investigate`) or a plan (`#plan`, `#go`).
+pub(crate) const EXIT_NOT_IDEA: i32 = 2; // mechanism: an exit code callers branch on, no operator choice
+
+/// `notes outbox idea --project <p> -- <raw>`: take the person's own outbox line that is `raw`
+/// byte for byte and append it, its `#p:` word off, to `<p>`'s `ideas.md` as `- [ ] <text>`
+/// (the template header first when the file is new): a note to self that names no task waits
+/// there, not in Needs you (triage's `idea` verdict). `ideas.md` is the person's own file
+/// (`improve` never writes it), so a line an agent wrote stays and exits 2 ([`EXIT_NOT_IDEA`]),
+/// as does a look or a plan line, whose ask would be lost there; a name that is no project exits
+/// 3. The idea is written first, so a failed second write leaves it in both places, never in
+/// neither, and a block already in the file is not written twice.
+pub fn idea_line(p: &Profile, log: &Logger, project: &str, raw: &str) -> Result<i32> {
+    let _lock = lock(p)?;
+    let content = read(p)?;
+    let Some((rest, line)) = sheet::take_in(&content, HEADING, |l| l.raw == raw) else {
+        eprintln!("no outbox line is '{raw}'");
+        return Ok(1);
+    };
+    let from = md::find_hashtags_cased(&line.text)
+        .iter()
+        .any(|t| t.starts_with("from/"));
+    if from || md::agent_tag(&line.text) {
+        eprintln!(
+            "'{raw}' is an agent's line; ideas.md takes only the person's own words, so it stays"
+        );
+        return Ok(EXIT_NOT_IDEA);
+    }
+    let plan = line
+        .text
+        .split_whitespace()
+        .any(|w| w.eq_ignore_ascii_case("#plan") || w.eq_ignore_ascii_case("#go"));
+    if plan || md::look_tag(&line.raw).is_some() {
+        eprintln!("'{raw}' asks for a look or a plan, which ideas.md would lose, so it stays");
+        return Ok(EXIT_NOT_IDEA);
+    }
+    let dir = match projects::project_dir(p, project) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}; the line stays in the outbox");
+            return Ok(EXIT_NO_PROJECT);
+        }
+    };
+    let text = md::without_project_tag(&line.text);
+    let mut block = vec![format!("- [ ] {text}")];
+    block.extend(md::detail_lines("  ", &line.details));
+    let name = project_map::canonical(project);
+    let file = append_idea(&dir, &name, &block)?;
+    md::write_atomic(&p.outbox, &rest)?;
+    let why = format!("moved: {name} ideas.md");
+    ingest::record(p, &closing("dropped", "", &line, Some(&why)));
+    log.info("outbox", &format!("idea to {}", file.display()));
+    println!("moved {text}\n  -> {}", file.display());
+    Ok(0)
+}
+
+/// Add `block` to `dir/ideas.md`, the template header first when the file is new: at the end, or
+/// above the person's `## Doc notes` heading, whose bullets an agent folds into repo docs (README
+/// "Project files"). Nothing when the whole block is already there, so a retried move writes once.
+fn append_idea(dir: &std::path::Path, name: &str, block: &[String]) -> Result<std::path::PathBuf> {
+    let path = dir.join("ideas.md");
+    // Only a missing file is empty: an unreadable one must not get a second header.
+    let mut body = match fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => bail!("reading {}: {e}", path.display()),
+    };
+    if body.is_empty() {
+        body = format!("{}\n\n", projects::ideas_template(name).trim_end());
+    } else if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    let add: String = block.iter().map(|l| format!("{l}\n")).collect();
+    if format!("\n{body}").contains(&format!("\n{add}")) {
+        return Ok(path);
+    }
+    let mut off = 0;
+    let doc_notes = body.split_inclusive('\n').find_map(|l| {
+        let here = off;
+        off += l.len();
+        (l.trim_end() == "## Doc notes").then_some(here)
+    });
+    match doc_notes {
+        Some(at) => body.insert_str(at, &format!("{add}\n")),
+        None => body.push_str(&add),
+    }
+    md::write_atomic(&path, &body)?;
+    Ok(path)
+}
+
 /// Take the outbox line that is `raw` byte for byte out of the outbox and record it as `action`
 /// (`dropped`, or `moved` to `to` for a line that went on waiting in a project's Inbox).
 fn take_line(
@@ -630,7 +737,8 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
     if md::look_tag(&l.raw).is_some() || (tag("from/").is_none() && !agent) {
         return None;
     }
-    let mut text = md::without_agent_tag(&md::without_project_tag(&l.text));
+    let words = md::before_marker(&l.text);
+    let mut text = md::without_agent_tag(&md::without_project_tag(words));
     for t in tags
         .iter()
         .filter(|t| ROUTING.iter().any(|r| t.starts_with(r)))
@@ -681,7 +789,10 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         }
         // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
         let _sheet = p.lock(project_tasks::LOCK)?;
-        let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()).asking(queue);
+        let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref())
+            .asking(queue)
+            // The cause its marker carries (`ptask add --cause`), stamped on the row it files.
+            .with_cause(project_tasks::Cause::of(&l.raw));
         let rc = project_tasks::intake::file(
             p,
             log,
@@ -1207,6 +1318,69 @@ mod tests {
         assert_eq!((m.from.as_str(), m.to.as_str()), ("outbox", "demo"));
         assert_eq!(m.key.as_deref(), Some("fix x a thing"));
         assert!(lines(&p).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The person's note to self goes to `ideas.md` byte for byte, once, with the template header
+    /// on a new file; an agent's line and a name that is no project stay in the outbox.
+    /// Negative control: with the agent check taken out, the `#from/` line lands in `ideas.md`.
+    #[test]
+    fn an_idea_moves_only_the_persons_own_line_to_ideas_md() {
+        let (root, p, log) = vault("idea");
+        let mine = "- [ ] Wings, pauper to king #c1209 #urgent #p:demo";
+        let agents = "- [ ] #p:demo #from/bd-9 feat(x): wings";
+        fs::write(&p.outbox, format!("{}{mine}\n{agents}\n", skeleton())).unwrap();
+        let ideas = root.join("lab/projects/current/demo/ideas.md");
+
+        assert_eq!(idea_line(&p, &log, "demo", agents).unwrap(), EXIT_NOT_IDEA);
+        assert_eq!(idea_line(&p, &log, "nope", mine).unwrap(), EXIT_NO_PROJECT);
+        assert!(!ideas.exists(), "a refused move writes nothing");
+        assert_eq!(lines(&p).unwrap().len(), 2);
+
+        assert_eq!(idea_line(&p, &log, "demo", mine).unwrap(), 0);
+        let got = fs::read_to_string(&ideas).unwrap();
+        assert!(got.starts_with("# demo - ideas\n"), "{got}");
+        assert!(
+            got.ends_with("\n\n- [ ] Wings, pauper to king #c1209 #urgent\n"),
+            "{got}"
+        );
+        let left: Vec<String> = lines(&p).unwrap().into_iter().map(|l| l.raw).collect();
+        assert_eq!(left, [agents]);
+
+        // A retried move of the same words writes nothing twice.
+        fs::write(&p.outbox, format!("{}{mine}\n", skeleton())).unwrap();
+        assert_eq!(idea_line(&p, &log, "demo", mine).unwrap(), 0);
+        assert_eq!(fs::read_to_string(&ideas).unwrap(), got);
+
+        // A look or a plan line is an ask, not a note: it stays.
+        for ask in [
+            "- [ ] #ask does the nas backup still run?",
+            "- [ ] wings for the boss #plan",
+        ] {
+            fs::write(&p.outbox, format!("{}{ask}\n", skeleton())).unwrap();
+            assert_eq!(
+                idea_line(&p, &log, "demo", ask).unwrap(),
+                EXIT_NOT_IDEA,
+                "{ask}"
+            );
+            assert_eq!(lines(&p).unwrap().len(), 1);
+        }
+        assert_eq!(fs::read_to_string(&ideas).unwrap(), got);
+
+        // Above the person's Doc notes; the same first line with a new detail is a new block.
+        fs::write(&ideas, format!("{got}\n## Doc notes\n\n- readme: say X\n")).unwrap();
+        let again = "- [ ] Wings, pauper to king #c1209 #urgent";
+        fs::write(&p.outbox, format!("{}{again}\n  on OLED too\n", skeleton())).unwrap();
+        assert_eq!(idea_line(&p, &log, "demo", again).unwrap(), 0);
+        assert_eq!(
+            fs::read_to_string(&ideas).unwrap(),
+            format!("{got}\n- [ ] Wings, pauper to king #c1209 #urgent\n    on OLED too\n\n## Doc notes\n\n- readme: say X\n")
+        );
+
+        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let ev = ingest::on_day(&p, &day);
+        let d = ev.iter().find(|e| e.action == "dropped").unwrap();
+        assert_eq!(d.why.as_deref(), Some("moved: demo ideas.md"));
         let _ = fs::remove_dir_all(&root);
     }
 }

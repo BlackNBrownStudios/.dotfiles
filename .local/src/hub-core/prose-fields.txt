@@ -1,0 +1,427 @@
+# The prose-field guard's data (display.rs, `no_prose_field_is_a_string`). A `pub` field of type
+# String, Cow<'static, str>, or an Option or Vec of one, in a hub-core source file above its tests
+# module, is refused unless it is listed here. A text a person reads is a display::Shown, Count,
+# When or Block. A line is a whole-line comment or ends in ` # comment`.
+#
+# key <name>: a field name that carries an id, path, key, state or time, never words a person reads,
+#   allowed in every file. A name in display::FIELD_ROLES is never a key
+#   and never open.
+# open <file> <field> <n>: n fields of that name in that file (counted per file, not per struct),
+#   still raw. The list only shrinks: the guard fails on a field not listed, on an entry that counts
+#   more than the file holds, and on a name listed twice.
+
+key account
+key accounts
+key actor
+key agent
+key alertname
+key alias
+key all_cells # the Sections table All PRs row, cell by cell (sections.rs)
+key anchor
+key answered_by
+key app
+key app_href
+key applies
+key area
+key area_group # an area group a sprint row files under, a facet value (sprint_page.rs)
+key argv
+key arm_key
+key artifact
+key artifacts
+key as_of
+key ask_id
+key assignee
+key assignee_href
+key assignee_state
+key assume_at
+key at
+key attach
+key audit_of
+key author
+key bar_label # a chart bar's axis word, a day or a month (spend_history.rs)
+key base
+key before_version
+key body_md
+key branch
+key brief_path
+key brief_target
+key bucket
+key budget_duration
+key budget_from
+key budget_reset_at
+key build
+key bundle
+key buzz
+key by
+key call_json
+key called_by
+key caller
+key cancelled_by
+key card_md # a session's outcome card, markdown drawn whole in a pre (session_page.rs)
+key case
+key category
+key cause_id
+key causes_from
+key chain_step
+key changelog_md
+key channel
+key channels
+key check_groups
+key check_kind
+key check_name
+key checked
+key choices
+key ci
+key ci_url
+key class
+key claude_session
+key clear_q # a facet query with its column terms taken out (table.rs)
+key clock_mode # the mode name a clock part runs in, as full or quiet (settings_live.rs)
+key clock_range
+key close
+key closed
+key closed_at
+key command
+key completed_at
+key component # a ci domain part, the component label of cc:component_status (ci.rs)
+key consumer
+key context_md
+key count
+key coverage_state
+key created
+key created_at
+key crons # a workflow file's cron lines, verbatim (schedules.rs)
+key currency
+key cut_at # when a sprint window was cut (sprint_page.rs)
+key cut_id # the spend table's cut, as who or project (spend_history.rs)
+key cut_value # a spend cut's value, the group a row adds up and opening it sends back (spend_history.rs)
+key cut_workflow
+key date
+key day
+key default_str # a setting default as the store holds it, as text (settings_page.rs)
+key delivery
+key deps
+key dept
+key dept_tabs
+key device
+key dir
+key dispatch
+key domain
+key down_cause
+key draft_path
+key drift_day
+key driver
+key due
+key due_at
+key due_on
+key effect_mode
+key ended
+key ended_at
+key ends
+key enforced_from
+key epic
+key eta_basis
+key eta_day
+key eta_on
+key event
+key evidence_ref
+key exit
+key expires
+key extras_block
+key facet_value # a dropdown value as the rows hold it, the word a tick adds to the query (table.rs)
+key failed
+key failed_jobs
+key failure_log
+key fetched_at
+key fields
+key file
+key filed
+key finished
+key firing
+key fixer
+key fixers # the agent sessions fixing a red cut, joined (version_page.rs)
+key flag
+key flow_id # a Flows table row's name, which the flow and picture routes find it by (stack.rs)
+key focus_until
+key fold_keys
+key forecast
+key forge
+key forgejo
+key form
+key found
+key frame_ms # a Unity run's frame budget in ms as its meta.json says it (cases.rs)
+key from
+key fullname
+key gate
+key gatus_group
+key generated_at
+key git_ref
+key github
+key glob
+key glyphs # a class's nights as one glyph each, `.` `k` `F` `-` (class_history.rs)
+key grafana
+key group_id # a settings group's id (settings.rs)
+key groups
+key harness
+key harnesses
+key hash
+key head_id # a session page's target, short id or queue item (session_page.rs)
+key header_text
+key held_kind
+key held_until
+key host
+key href
+key id
+key id_prefix # a project registry row-id prefix, `ar` of ar-123 (space.rs)
+key ids
+key image
+key inbox
+key inner
+key intake
+key item_ids
+key item_text
+key items_from
+key janitor_topic # the janitor ntfy topic URL (signals.rs)
+key job
+key judge_call
+key judge_eval
+key judge_level
+key judge_rule
+key key
+key keys
+key kind
+key known_tests
+key labels
+key ladder
+key lane
+key langfuse
+key last_closed
+key last_cut
+key last_day
+key last_result
+key lease_holder
+key ledger_line
+key level
+key lift_bound_from
+key link
+key live_rules
+key location
+key locked
+key log_line
+key marker
+key matcher
+key merge_sha
+key merged
+key merged_at
+key metric
+key missing
+key mode
+key model
+key models
+key modified
+key month
+key names
+key namespace
+key next_sort
+key next_target
+key nightly
+key no_split
+key node
+key none
+key now_passing_tests
+key number
+key nunit_label
+key on
+key on_flow
+key op
+key open_key
+key opened
+key order
+key origin
+key oversees
+key owner
+key owner_href
+key page
+key paged
+key pane
+key parent
+key parked_until
+key part
+key partial_flag
+key path
+key paths
+key pattern_keys
+key phase
+key picture
+key plan
+key plans
+key pod
+key pool
+key pools
+key pr
+key pr_ref # a PR as repo#N, then +N for each other one (tasks.rs)
+key pr_state
+key pr_url
+key prev
+key prev_target
+key previews
+key prio
+key priority
+key probe_output
+key process
+key profile
+key project
+key project_href
+key projects
+key prompt_md
+key prompt_path
+key prompt_sha
+key proof
+key provenance
+key provider
+key prs
+key prs_from
+key q # a table query as typed, sent back to filter (table.rs)
+key queue
+key queue_item
+key r#ref
+key r#type
+key raw_line
+key read
+key reader
+key ready
+key reason_text # a hold reason as typed, checked before it is used (settings_live.rs)
+key reasons
+key receivers
+key recommended
+key record
+key red_key
+key reference
+key register_url # the https URL the widget app registers for pushes at (widget_doc.rs)
+key rel
+key release_from
+key repo
+key resource
+key result
+key review
+key reviewer
+key role
+key rollout
+key rollup_md
+key route
+key route_key
+key route_model
+key route_transport
+key row_id
+key row_ids
+key row_text # a board row as typed, tags and all; its title and summary are read from it (tasks.rs)
+key rule_id # the rules.jsonl id behind a setting's owner or lock (settings.rs)
+key run
+key run_type
+key runbook_url
+key runner
+key runner_name
+key runners
+key runs_on
+key schedule
+key scope
+key score
+key script
+key section_id # the section id a site host files under (sites.rs)
+key seed
+key server
+key services
+key set
+key sets # the scale set names holding a pool's labels (ar-8796)
+key session
+key session_id
+key setting
+key sev
+key severity
+key sha
+key shard
+key sheet
+key short_target # a tmux target less its server (session_table/live.rs)
+key sid
+key since
+key site
+key size
+key skill
+key skills
+key slot
+key slug
+key sort
+key source
+key src
+key stage
+key stamp
+key started
+key started_at
+key state
+key state_fact # a live session's fact, sent back as is on a mark (session_page.rs)
+key states
+key status
+key status_date
+key step
+key stream
+key stuck
+key suite
+key switch
+key synced_at
+key system
+key tag
+key tag_glob
+key tag_line
+key tag_range
+key tags
+key takes
+key target
+key target_on
+key target_version
+key team
+key test
+key through
+key tier
+key tiers
+key timed_as
+key tmux_session
+key to
+key tool
+key tools
+key total
+key track
+key tree
+key ts
+key unchecked
+key uncovered
+key undo_at
+key unit
+key unpriced
+key unread_hosts # the hosts the sessions pass could not read (session_table/count.rs)
+key until
+key updated
+key updated_at
+key upstream
+key url
+key urls
+key utm
+key value_str # a setting value as the store holds it, as text, the editor start value (settings_page.rs)
+key values
+key verb
+key verdict
+key version
+key version_href
+key via
+key waiting
+key watch
+key weight
+key when
+key who
+key why_text # what a quarantined red waits on, as typed (settings_live.rs)
+key window
+key window_id
+key worker
+key workflow
+key workflows
+key written
+

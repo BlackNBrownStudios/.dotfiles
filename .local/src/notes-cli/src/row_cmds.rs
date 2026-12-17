@@ -1,8 +1,8 @@
 //! the ptask, row and knowledge subcommand handlers
 
 use super::*;
+use agent_core::cli::Logger;
 use config::Profile;
-use logging::Logger;
 
 /// `notes row parse|types|id` ([`row_cmd`]) is one of them.
 /// The commands that need no profile, run before one is resolved: the row grammar (agent-queue
@@ -156,7 +156,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
 /// (`--children`, and a dup's children move under the row it duplicates).
 pub(super) fn ptask_close(
     prof: &config::Profile,
-    log: &logging::Logger,
+    log: &Logger,
     name: &str,
     pick: &dyn Fn(&[String]) -> Result<Pick>,
     cmd: PtaskCmd,
@@ -203,7 +203,7 @@ pub(super) fn ptask_close(
 /// `ptask tag`: its `--add` tags plus `--why`'s reason and priority, then the retag.
 pub(super) fn ptask_tag(
     prof: &config::Profile,
-    log: &logging::Logger,
+    log: &Logger,
     name: &str,
     pick: &Pick,
     t: TagArgs,
@@ -233,6 +233,8 @@ fn add_row(add: &PtaskCmd) -> Result<Option<AddRow>> {
         origin,
         why,
         key,
+        cause,
+        pr,
         owner,
         text,
     } = add
@@ -244,14 +246,18 @@ fn add_row(add: &PtaskCmd) -> Result<Option<AddRow>> {
         detail: detail.clone(),
         to: to.clone(),
         want: want.clone(),
-        writer: project_tasks::Writer::from_env(origin.as_deref()).keyed(key.clone()),
+        writer: project_tasks::Writer::from_env(origin.as_deref())
+            .keyed(key.clone())
+            .caused(cause.as_deref())?
+            .cause_door(origin.as_deref())?
+            .for_pr(pr.as_deref())?,
     }))
 }
 
 /// `notes ptask <name> add ...`: the row as its flags give it, written by this process's writer.
 pub(super) fn ptask_add(
     prof: &config::Profile,
-    log: &logging::Logger,
+    log: &Logger,
     name: &str,
     lane: Lane,
     add: PtaskCmd,
@@ -267,7 +273,7 @@ pub(super) fn ptask_add(
 /// Some(exit) once posted, None for any other verb or row. It runs before the ptask lock, which the
 /// `agent-ask` it calls may need through `notes ptask add`.
 pub(super) fn ptask_decision(
-    log: &logging::Logger,
+    log: &Logger,
     name: &str,
     lane: Lane,
     sub: &Option<PtaskCmd>,
@@ -294,7 +300,7 @@ pub(super) fn ptask_decision(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ptask_move(
     prof: &config::Profile,
-    log: &logging::Logger,
+    log: &Logger,
     name: &str,
     pick: &Pick,
     to: Option<String>,

@@ -84,7 +84,7 @@ pub struct HoldRow {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Holds {
-    pub error: Option<String>,
+    pub error: Option<Shown>,
     pub rows: Vec<HoldRow>,
     /// What a hold lasts, in hours, for the picker.
     pub hours: Vec<u32>,
@@ -99,7 +99,8 @@ pub struct Holds {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModeRow {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub mode: String,
     pub level: String,
 }
 
@@ -108,7 +109,7 @@ pub struct ModeRow {
 #[serde(default)]
 pub struct Mode {
     #[serde(skip_deserializing)]
-    pub error: Option<String>,
+    pub error: Option<Shown>,
     pub mode: String,
     pub level: String,
     /// `hand` or `clock`: who set the mode in force.
@@ -129,7 +130,8 @@ pub struct Mode {
 /// One Sentinel watch.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct WatchRow {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub watch: String,
     /// `TRIP`, `OK`, `ERROR`, or `new`; the state a paused watch froze at.
     pub state: String,
     pub level: Level,
@@ -154,10 +156,14 @@ pub struct Quarantine {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Watches {
-    pub error: Option<String>,
+    pub error: Option<Shown>,
     /// Red watches first, then the rest by name, the paused last.
     pub rows: Vec<WatchRow>,
+    /// Watches that read TRIP or ERROR, whatever their severity.
     pub tripped: usize,
+    /// Of those, the red ones: an urgent trip (`Watch::level_of`, `alerts::sev_hue`) with no
+    /// quarantine in force, the only count that turns the Watches head red.
+    pub red: usize,
     pub paused: usize,
     pub quarantined: usize,
     /// What a quarantine lasts, in hours, for the picker.
@@ -177,7 +183,7 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
         Ok(h) => h,
         Err(error) => {
             return Holds {
-                error: Some(error),
+                error: Some(Shown::note(&error)),
                 hours: HOLD_HOURS.to_vec(),
                 ..Holds::default()
             }
@@ -192,7 +198,7 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
             by: h.by.clone(),
             since: h.since.map_or("-".into(), at),
             until: h.until.map_or("-".into(), at),
-            reason: Shown::note(&h.reason),
+            reason: h.reason.clone(),
             can_release: h.kind != "claim",
             level: if h.standing(now) { "warn" } else { "ok" },
             since_at: h.since,
@@ -208,7 +214,7 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
 
 fn mode_of(runner: &dyn Runner) -> Mode {
     let err = |error: String| Mode {
-        error: Some(error),
+        error: Some(Shown::note(&error)),
         ..Mode::default()
     };
     let out = match runner.run(&argv_of(&["machine-mode", "--json"])) {
@@ -238,7 +244,7 @@ fn names(dir: &Path, ext: &str) -> Result<Vec<String>, String> {
 
 /// The quarantine on `name` still in force at `now`, or none: a missing or empty file is none (the
 /// loop empties it when the quarantine ends), a past UNTIL is none, and a file that does not parse is
-/// none too, so the watch reads as the loop reads it (`watch_quarantine_open`).
+/// none too, so the watch reads as the loop reads it (fleet-bench's `watch::quarantine_open`).
 fn quarantine_of(paths: &Paths, name: &str, now: i64) -> Option<Quarantine> {
     let text = std::fs::read_to_string(paths.quarantine.join(format!("{name}.quarantine"))).ok()?;
     let mut f = text.lines().next()?.splitn(4, ' ');
@@ -255,7 +261,7 @@ fn quarantine_of(paths: &Paths, name: &str, now: i64) -> Option<Quarantine> {
 
 fn unread_watches(error: String) -> Watches {
     Watches {
-        error: Some(error),
+        error: Some(Shown::note(&error)),
         hours: QUARANTINE_HOURS.to_vec(),
         ..Watches::default()
     }
@@ -281,7 +287,7 @@ fn paused_rows(paths: &Paths, paused: Vec<String>) -> Vec<WatchRow> {
                 severity: crate::fleet::runner::field(&yaml, "severity"),
                 system: crate::fleet::runner::field(&yaml, "system"),
                 what: Shown::note(&crate::fleet::runner::field(&yaml, "what")),
-                name,
+                watch: name,
                 paused: true,
                 quarantine: None,
                 can_quarantine: false,
@@ -307,9 +313,9 @@ fn watches_of(paths: &Paths, now: i64) -> Watches {
     let mut rows: Vec<WatchRow> = live
         .into_iter()
         .map(|w| WatchRow {
-            quarantine: quarantine_of(paths, &w.name, now),
+            quarantine: quarantine_of(paths, &w.watch, now),
             can_quarantine: matches!(w.state.as_str(), "TRIP" | "ERROR"),
-            name: w.name,
+            watch: w.watch,
             state: w.state,
             level: w.level,
             severity: w.severity,
@@ -322,6 +328,10 @@ fn watches_of(paths: &Paths, now: i64) -> Watches {
     Watches {
         error: None,
         quarantined: rows.iter().filter(|r| r.quarantine.is_some()).count(),
+        red: rows
+            .iter()
+            .filter(|r| r.level == Level::Bad && r.quarantine.is_none())
+            .count(),
         rows,
         tripped,
         paused: n_paused,
@@ -354,7 +364,7 @@ pub fn read(runner: &dyn Runner) -> Live {
 }
 
 fn reason_of(raw: &str) -> Result<String, String> {
-    let r = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let r = agent_core::lines::one_line(raw);
     if r.chars().count() > REASON_MAX {
         return Err(format!("the reason is at most {REASON_MAX} characters"));
     }
@@ -370,7 +380,8 @@ fn reason_of(raw: &str) -> Result<String, String> {
 pub struct HoldReq {
     pub resource: String,
     pub hours: Option<u32>,
-    pub reason: String,
+    /// The reason as typed, checked by `reason_of` before it reaches the argv.
+    pub reason_text: String,
     /// The `<repo>[:<path>]` the hold locks for every project's work (`--scope`), or none.
     pub scope: String,
 }
@@ -392,7 +403,7 @@ pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
             ))
         }
     };
-    let reason = reason_of(&req.reason)?;
+    let reason = reason_of(&req.reason_text)?;
     let mut a = argv_of(&[
         "agent-hold",
         "set",
@@ -466,13 +477,13 @@ pub fn mode_argv(m: &Mode, req: &ModeReq) -> Result<Vec<String>, String> {
         }
         return Ok(argv_of(&["machine-mode", "undo", &req.at]));
     }
-    if MODE_VERBS.contains(&req.mode.as_str()) || !m.modes.iter().any(|r| r.name == req.mode) {
+    if MODE_VERBS.contains(&req.mode.as_str()) || !m.modes.iter().any(|r| r.mode == req.mode) {
         return Err(format!(
             "no mode '{}' (modes: {})",
             req.mode,
             m.modes
                 .iter()
-                .map(|r| r.name.as_str())
+                .map(|r| r.mode.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
@@ -484,7 +495,8 @@ pub fn mode_argv(m: &Mode, req: &ModeReq) -> Result<Vec<String>, String> {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WatchReq {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub watch: String,
     pub paused: bool,
 }
 
@@ -493,19 +505,19 @@ pub fn watch_argv(w: &Watches, req: &WatchReq) -> Result<Vec<String>, String> {
     let row = w
         .rows
         .iter()
-        .find(|r| r.name == req.name)
-        .ok_or_else(|| format!("{} is not a watch", req.name))?;
+        .find(|r| r.watch == req.watch)
+        .ok_or_else(|| format!("{} is not a watch", req.watch))?;
     if row.paused == req.paused {
         return Err(format!(
             "{} is already {}",
-            req.name,
+            req.watch,
             if req.paused { "paused" } else { "watching" }
         ));
     }
     Ok(argv_of(&[
         "watch-companion-loop",
         if req.paused { "pause" } else { "resume" },
-        &req.name,
+        &req.watch,
     ]))
 }
 
@@ -513,23 +525,26 @@ pub fn watch_argv(w: &Watches, req: &WatchReq) -> Result<Vec<String>, String> {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuarantineReq {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub watch: String,
     pub hours: u32,
-    /// What the red waits on; `watch-companion-loop` refuses a quarantine with none.
-    pub why: String,
+    /// What the red waits on, as typed; `watch-companion-loop` refuses a quarantine with none.
+    #[serde(rename = "why")]
+    pub why_text: String,
 }
 
 /// A request to end a quarantine early.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnquarantineReq {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub watch: String,
 }
 
 fn watch_named<'a>(w: &'a Watches, name: &str) -> Result<&'a WatchRow, String> {
     w.rows
         .iter()
-        .find(|r| r.name == name)
+        .find(|r| r.watch == name)
         .ok_or_else(|| format!("{name} is not a watch"))
 }
 
@@ -537,14 +552,14 @@ fn watch_named<'a>(w: &'a Watches, name: &str) -> Result<&'a WatchRow, String> {
 /// reads red now and is not paused. The CLI probes the watch once and refuses one that reads OK, an
 /// expiry past its cap and a renewal past the cap from the first quarantine; its words come back.
 pub fn quarantine_argv(w: &Watches, req: &QuarantineReq, now: i64) -> Result<Vec<String>, String> {
-    let row = watch_named(w, &req.name)?;
+    let row = watch_named(w, &req.watch)?;
     if row.paused {
-        return Err(format!("{} is paused: resume it first", req.name));
+        return Err(format!("{} is paused: resume it first", req.watch));
     }
     if !row.can_quarantine {
         return Err(format!(
             "{} reads {}, not red: nothing to quarantine",
-            req.name, row.state
+            req.watch, row.state
         ));
     }
     if !QUARANTINE_HOURS.contains(&req.hours) {
@@ -553,7 +568,7 @@ pub fn quarantine_argv(w: &Watches, req: &QuarantineReq, now: i64) -> Result<Vec
             QUARANTINE_HOURS.map(|h| h.to_string()).join(", ")
         ));
     }
-    let why = req.why.split_whitespace().collect::<Vec<_>>().join(" ");
+    let why = agent_core::lines::one_line(&req.why_text);
     if why.is_empty() {
         return Err("say what the red waits on".into());
     }
@@ -561,7 +576,7 @@ pub fn quarantine_argv(w: &Watches, req: &QuarantineReq, now: i64) -> Result<Vec
         return Err(format!("the reason is at most {REASON_MAX} characters"));
     }
     let until = format!("@{}", now + i64::from(req.hours) * 3600);
-    let mut a = argv_of(&["watch-companion-loop", "quarantine", &req.name]);
+    let mut a = argv_of(&["watch-companion-loop", "quarantine", &req.watch]);
     a.extend(
         [
             "--owner",
@@ -578,14 +593,14 @@ pub fn quarantine_argv(w: &Watches, req: &QuarantineReq, now: i64) -> Result<Vec
 
 /// `watch-companion-loop unquarantine NAME` for a watch with a quarantine in force.
 pub fn unquarantine_argv(w: &Watches, req: &UnquarantineReq) -> Result<Vec<String>, String> {
-    let row = watch_named(w, &req.name)?;
+    let row = watch_named(w, &req.watch)?;
     if row.quarantine.is_none() {
-        return Err(format!("{} is not quarantined", req.name));
+        return Err(format!("{} is not quarantined", req.watch));
     }
     Ok(argv_of(&[
         "watch-companion-loop",
         "unquarantine",
-        &req.name,
+        &req.watch,
     ]))
 }
 
@@ -597,7 +612,7 @@ pub fn holds_now() -> Holds {
 pub fn mode(runner: &dyn Runner, req: &ModeReq) -> Result<String, String> {
     let m = mode_of(runner);
     if let Some(e) = m.error {
-        return Err(e);
+        return Err(e.full().to_string());
     }
     runner.run(&mode_argv(&m, req)?)
 }
@@ -610,7 +625,7 @@ pub fn watch(runner: &dyn Runner, req: &WatchReq) -> Result<String, String> {
 fn watches_now() -> Result<Watches, String> {
     let w = watches_of(&Paths::from_env(), chrono::Utc::now().timestamp());
     match &w.error {
-        Some(e) => Err(e.clone()),
+        Some(e) => Err(e.full().to_string()),
         None => Ok(w),
     }
 }

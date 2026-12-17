@@ -12,6 +12,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::display::Shown;
 use crate::flow;
 use crate::home::FLEET_STATE_STALE_SECS;
 use crate::queue::{self, Candidates, Queue, Stats};
@@ -59,13 +60,18 @@ pub struct BarSession {
     pub bucket: String,
     pub project: String,
     /// The queue item's title, else the session's topic.
-    pub task: String,
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub task: Shown,
     /// Why it is in its bucket (`1 pending ask(s)`, `PR #3076 CI red`).
-    pub reason: String,
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub reason: Shown,
     /// What it is doing now (`Bash: run bats tests`).
-    pub activity: String,
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub activity: Shown,
     pub target: String,
-    pub item: String,
+    /// The queue item's slug, a key.
+    #[serde(rename = "item")]
+    pub queue_item: String,
     pub pr: Option<String>,
     pub pr_state: String,
     pub ci: String,
@@ -111,7 +117,7 @@ impl From<SessionRow> for BarSession {
             reason: r.reason,
             activity: r.activity,
             target: r.target,
-            item: r.item,
+            queue_item: r.slug,
             pr: r.pr,
             pr_state: r.pr_state,
             ci: r.ci,
@@ -167,7 +173,9 @@ pub struct BarCandidate {
 /// A name and how many sessions it has, one part of a Machines line.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Count {
-    pub name: String,
+    /// The tmux space or model counted, a key.
+    #[serde(rename = "name")]
+    pub part: String,
     pub n: usize,
 }
 
@@ -176,7 +184,8 @@ pub struct Count {
 /// the running items no session holds. Hand sessions and finished ones are not in it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct BarHost {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub host: String,
     pub running: usize,
     /// Per tmux space (the server of its target: `lab`, `hub`), most first.
     pub spaces: Vec<Count>,
@@ -192,24 +201,24 @@ pub struct BarHost {
     /// Why it takes no session, when it last booted, the alerts firing with its name, its 7-day
     /// failure rate: in `--json` only, since the Running chip's Machines line is one line per machine
     /// (`chain::machine_line`). None when the snapshot has nothing to say of it, or is stale or unread.
-    pub note: Option<String>,
+    pub note: Option<crate::display::Shown>,
 }
 
 /// One worker, or the lease holder, as the last dispatch pass wrote it (`fleet-dispatch` `host_rows`,
 /// `holder_row`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Slot {
-    pub name: String,
+    pub host: String,
     pub max_live: Option<i64>,
     pub free: Option<i64>,
     /// `host_why`: why it takes no session now, empty when it takes one.
-    pub why: String,
+    pub why: Shown,
     /// Epoch seconds of its last boot, from the probe.
     pub boot: Option<i64>,
     /// Epoch seconds its probe ended (the holder's: its headroom's write), which `why` is as old as.
     pub probed: Option<i64>,
-    /// Alerts firing with its name as their label.
-    pub alerts: Vec<String>,
+    /// The names of the alerts firing with its name as their label, keys.
+    pub firing: Vec<String>,
     /// Sessions that ended `failed`, and that ended at all, on it in the last 7 days.
     pub fails: Option<(i64, i64)>,
     /// When the rate counts from later than 7 days ago: the lease holder's tenure began then
@@ -223,8 +232,8 @@ impl Slot {
         let mut parts: Vec<String> = vec![];
         // Alerts and the rate come first: the width cap cuts the end of the line, and a long `why`
         // would take the parts the line is for.
-        if !self.alerts.is_empty() {
-            parts.push(format!("{} firing", self.alerts.join(", ")));
+        if !self.firing.is_empty() {
+            parts.push(format!("{} firing", self.firing.join(", ")));
         }
         if let Some((failed, total)) = self.fails.filter(|(_, t)| *t > 0) {
             let window = self
@@ -242,10 +251,10 @@ impl Slot {
             match self.probed.filter(|p| now - p > PROBE_STALE_SECS) {
                 Some(p) => parts.push(format!(
                     "{} (read {} ago)",
-                    self.why,
+                    self.why.full(),
                     agent_core::fmt::age(now - p)
                 )),
-                None => parts.push(self.why.clone()),
+                None => parts.push(self.why.full().to_string()),
             }
         }
         (!parts.is_empty()).then(|| parts.join(", "))
@@ -271,13 +280,13 @@ impl Workers {
             .filter_map(|h| {
                 let name = h["name"].as_str().filter(|n| !n.is_empty())?;
                 Some(Slot {
-                    name: name.to_string(),
+                    host: name.to_string(),
                     max_live: h["max_live"].as_i64(),
                     free: h["free"].as_i64(),
-                    why: h["why"].as_str().unwrap_or("").to_string(),
+                    why: Shown::note(h["why"].as_str().unwrap_or("")),
                     boot: h["boot"].as_i64(),
                     probed: h["probed"].as_i64(),
-                    alerts: h["alerts"]
+                    firing: h["alerts"]
                         .as_array()
                         .map(|a| {
                             a.iter()
@@ -334,7 +343,8 @@ pub struct Bar {
     /// The first `CANDIDATES_SENT` cleared candidates, in dispatch's rank order.
     pub candidates: Vec<BarCandidate>,
     /// Whether the queue shrinks or grows (`flow::drain`), None without the stats read.
-    pub drain: Option<String>,
+    #[serde(serialize_with = "crate::display::as_text_opt")]
+    pub drain: Option<Shown>,
     /// Each machine with a running session or a worker slot, most running first, then by name.
     pub hosts: Vec<BarHost>,
     /// Running queue items no live session holds, so the Machines lines plus this equal the Running
@@ -345,8 +355,10 @@ pub struct Bar {
     /// what the six stage chips, tmux and the phone read.
     pub chain: crate::chain::Chain,
     /// `<source>: <why>` for each source that could not be read or is stale: a reader shows
-    /// the rows it has and says what is missing (dashboards.md rule 6).
-    pub errors: Vec<String>,
+    /// the rows it has and says what is missing (dashboards.md rule 6). Sent as plain strings:
+    /// waybar's chain.sh and a reader of the lease holder's bar read them so.
+    #[serde(serialize_with = "crate::display::as_texts")]
+    pub errors: Vec<Shown>,
 }
 
 /// The document from what was read. `state` is fleet-sessions' state document (Null when it
@@ -368,12 +380,12 @@ pub fn build(
         ..Bar::default()
     };
     let queue = Queue::from_reads(items, stats);
-    bar.errors.extend(queue.errors.iter().cloned());
+    let mut errors: Vec<String> = queue.errors.iter().map(|e| e.full().to_string()).collect();
     bar.drain = queue
         .stats
         .as_ref()
         .and_then(|s| s.recent.as_ref())
-        .map(flow::drain);
+        .map(|r| Shown::note(&flow::drain(r)));
 
     let fresh = Reading::of_age(
         state["generated_epoch"].as_i64(),
@@ -386,13 +398,14 @@ pub fn build(
             let all_read = session_table::silent_hosts(state).is_empty();
             bar.unheld = all_read.then(|| unheld(&queue, &bar.sessions));
         }
-        other => bar.errors.push(other.words("fleet state")),
+        other => errors.push(other.words("fleet state")),
     }
-    bar.errors.extend(session_table::silent(state));
+    errors.extend(session_table::silent(state));
 
     bar.ready = ready(&queue, now);
-    bar.candidates = candidates_of(candidates, now, &mut bar.errors);
-    let slots = slots_of(workers, now, &mut bar.errors);
+    bar.candidates = candidates_of(candidates, now, &mut errors);
+    let slots = slots_of(workers, now, &mut errors);
+    bar.errors = Shown::notes(errors);
     bar.hosts = hosts(&bar.sessions, &slots, now);
     bar.chain = chain_of(&bar, &queue, reads, now);
     bar
@@ -438,7 +451,7 @@ fn candidates_of(
                 project: r.project.clone(),
                 key: r.key.clone(),
                 priority: r.priority.clone(),
-                title: crate::display::Shown::name(&r.title()),
+                title: Shown::name(&r.title()),
             })
             .collect(),
         Err(e) => {
@@ -508,7 +521,7 @@ fn counts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<Count> {
     let mut out: Vec<Count> = by
         .into_iter()
         .map(|(name, n)| Count {
-            name: name.to_string(),
+            part: name.to_string(),
             n,
         })
         .collect();
@@ -522,23 +535,25 @@ fn counts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<Count> {
 fn hosts(sessions: &[BarSession], slots: &[Slot], now: i64) -> Vec<BarHost> {
     let running: Vec<&BarSession> = sessions.iter().filter(|s| s.running).collect();
     let mut names: Vec<&str> = running.iter().map(|s| s.host.as_str()).collect();
-    names.extend(slots.iter().map(|s| s.name.as_str()));
+    names.extend(slots.iter().map(|s| s.host.as_str()));
     names.sort_unstable();
     names.dedup();
     let mut out: Vec<BarHost> = names
         .into_iter()
         .map(|name| {
             let on: Vec<&BarSession> = running.iter().copied().filter(|s| s.host == name).collect();
-            let slot = slots.iter().find(|s| s.name == name);
+            let slot = slots.iter().find(|s| s.host == name);
             BarHost {
-                name: name.to_string(),
+                host: name.to_string(),
                 running: on.len(),
                 spaces: counts(on.iter().map(|s| space(&s.target))),
                 models: counts(on.iter().map(|s| s.runs_on.as_str())),
                 stuck: on.iter().filter(|s| s.bucket == STUCK).count(),
                 max_live: slot.and_then(|s| s.max_live),
                 free: slot.and_then(|s| s.free),
-                note: slot.and_then(|s| s.note(now)),
+                note: slot
+                    .and_then(|s| s.note(now))
+                    .map(|n| crate::display::Shown::note(&n)),
             }
         })
         .collect();
@@ -592,7 +607,8 @@ fn sessions(state: &Value, queue: &Queue) -> Vec<BarSession> {
             if s.host.is_empty() {
                 s.host = here.to_string();
             }
-            s.running = running.contains(s.item.as_str()) && held.insert(s.item.clone());
+            s.running =
+                running.contains(s.queue_item.as_str()) && held.insert(s.queue_item.clone());
             s
         })
         .collect()
@@ -616,14 +632,14 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
             .take(READY_SENT)
             .map(|i| {
                 // An item added with no `type` header still has its `type(area):` in the task.
-                let said = crate::text::clean(&i.task);
+                let said = crate::text::clean(&i.item_text);
                 BarItem {
                     slug: i.slug.clone(),
                     project: i.project.clone(),
                     priority: i.priority.trim().to_string(),
                     kind: i.kind.clone().or(said.kind).unwrap_or_default(),
                     area: i.area.clone().or(said.area).unwrap_or_default(),
-                    title: crate::display::Shown::name(&i.title()),
+                    title: Shown::name(&i.title()),
                     ready_min: i.ready_min(at),
                 }
             })
@@ -692,7 +708,8 @@ fn document_with(
         }
         Err(e) => {
             let mut bar = local();
-            bar.errors.insert(0, format!("lease holder's bar: {e}"));
+            bar.errors
+                .insert(0, Shown::note(&format!("lease holder's bar: {e}")));
             serde_json::to_value(bar).unwrap_or_default()
         }
     }

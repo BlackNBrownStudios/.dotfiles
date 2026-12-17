@@ -89,9 +89,9 @@ function feed(now) {
 
 // Log's Changes section: fleet-state's transitions over the last day, newest first.
 function renderLogChanges() {
-  const el = $("log-changes");
-  if (!wst.data) { el.innerHTML = readPanel(wst.err, "Loading."); return; }
-  paint(el, stalePanel(wst.err) + `<div class="ovbar"><label class="tog"><input type="checkbox" data-all${wst.allChanges ? " checked" : ""}> sync and tree too</label></div><div class="panel feed whole">${feed(Date.now())}</div>`);
+  const el = $("log-changes"), head = pageHead("", "Changes");
+  if (!wst.data) { el.innerHTML = head + readPanel(wst.err, "Loading."); return; }
+  paint(el, head + stalePanel(wst.err) + `<div class="ovbar"><label class="tog"><input type="checkbox" data-all${wst.allChanges ? " checked" : ""}> sync and tree too</label></div><div class="panel feed whole">${feed(Date.now())}</div>`);
 }
 $("log-changes").addEventListener("change", (e) => {
   if (e.target.matches("[data-all]")) { wst.allChanges = e.target.checked; renderLogChanges(); }
@@ -145,7 +145,7 @@ const ost = { open: null, cards: {} };
 const rkt = tblTab({
   tab: "log", id: "ranked", el: "log-ranked", pre: "k", api: "/api/outcomes", wait: "Loading.",
   shown: () => logShows("ranked"), hint: "search, or project:dotfiles",
-  body: (t) => rankedBody(t.data),
+  head: (t) => pageHead("", "Ranked", tblCount(t.data.table)), body: (t) => rankedBody(t.data),
 });
 async function loadCard(sid) {
   try { ost.cards[sid] = await query(`/api/outcomes/card?sid=${encodeURIComponent(sid)}`); } catch (e) { ost.cards[sid] = e.message; }
@@ -159,13 +159,12 @@ function rankedBody(d) {
     const open = ost.open === r.session_id;
     const card = open ? `<tr><td colspan="7" class="wrap"><pre class="joblog">${ost.cards[r.session_id] == null ? "Loading the card." : esc(ost.cards[r.session_id])}</pre></td></tr>` : "";
     return `<tr class="click" data-sid="${esc(r.session_id)}"><td class="n">${r.friction}</td><td>${esc(shownFull(r.title).slice(0, 60))} <span class="muted">${esc(r.session_id.slice(0, 8))}</span></td><td>${esc(r.project)}</td>` +
-      `<td class="n">${r.duration_s == null ? "-" : dur(r.duration_s / 60)}</td><td class="n">${usd(r.cost_usd)}</td><td class="n">${prs}</td><td class="wrap">${esc(r.why)}</td></tr>${card}`;
+      `<td class="n">${r.duration_s == null ? "-" : dur(r.duration_s / 60)}</td><td class="n">${usd(r.cost_usd)}</td><td class="n">${prs}</td><td class="wrap">${esc(shownFull(r.why))}</td></tr>${card}`;
   }));
 }
-// Read when the section opens, and again when a link changed the view while it sat unread; the
+// Read when its inner tab opens, and again when a link changed the view while it sat unread; the
 // rows change once a night (its ready event marks them stale), so age alone never re-reads them.
-const rkQ = tblReads(rkt, { shown: () => logShows("ranked") && $("sec-ranked").open, stale: Infinity });
-$("sec-ranked").addEventListener("toggle", (e) => { if (e.target.open && logShows("ranked")) rkQ.show(); });
+const rkQ = tblReads(rkt, { shown: () => logShows("ranked"), stale: Infinity });
 $("log-ranked").addEventListener("click", (e) => {
   const row = e.target.closest("tr[data-sid]");
   if (!row) return;

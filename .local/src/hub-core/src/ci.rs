@@ -130,8 +130,9 @@ pub struct Queued {
     pub n: u32,
     /// Seconds the oldest has waited.
     pub wait: i64,
-    /// The labels it needs, less `COMMON`.
-    pub needs: Vec<String>,
+    /// The labels it needs, less `COMMON`: runner labels, no words.
+    #[serde(rename = "needs")]
+    pub labels: Vec<String>,
     /// Hosts with an online runner holding every label, and the pools holding them, free ones
     /// first. Empty: nobody can.
     pub can: Vec<Fit>,
@@ -165,7 +166,7 @@ impl Queued {
         } else {
             format!("no online runner holds {}", self.missing.join(", "))
         };
-        format!("{what} needs [{}]: {has}", self.needs.join(", "))
+        format!("{what} needs [{}]: {has}", self.labels.join(", "))
     }
 }
 
@@ -186,7 +187,7 @@ pub struct Ci {
     pub local: Option<crate::count_line::CountLine>,
     /// One red line per kind of job no online runner can take (`Queued::problem`), oldest first,
     /// with the count of waiting jobs when more than one. Both surfaces draw these as they are.
-    pub red: Vec<String>,
+    pub red: Vec<Shown>,
     /// The view every CI surface opens on (`glance`), filled once the machines are built.
     pub glance: Glance,
     /// CI runs and local Unity gates that finished since local midnight: the Runners "CI runs
@@ -444,7 +445,7 @@ fn starting(infra: &Infra) -> Vec<Slot> {
         .iter()
         .filter(|p| p.running && !p.reserved && !p.node.is_empty())
         .filter(|p| p.kind != crate::jobpods::FORGEJO_POD)
-        .filter(|p| !busy.contains(p.name.as_str()))
+        .filter(|p| !busy.contains(p.pod.as_str()))
         .map(|p| Slot {
             host: p.node.clone(),
             set: p.kind.clone(),
@@ -479,13 +480,14 @@ pub struct Unity {
     pub ceiling: Option<u32>,
     pub sets: Vec<UnitySet>,
     /// The pool worded once, for the surfaces that only draw it.
-    pub line: String,
+    pub line: Shown,
 }
 
 /// One Unity scale set: `test`, `build`, `wide`.
 #[derive(Serialize, Default, Clone, Debug, PartialEq)]
 pub struct UnitySet {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub set: String,
     pub running: u32,
     /// Its maxRunners.
     pub max: u32,
@@ -518,7 +520,7 @@ impl TreeGroup<'_> {
     }
     /// `test 10/10 trees (maxRunners 12)`, `build+wide 1/4 build trees`, `test 10/- trees unread`.
     fn line(&self) -> String {
-        let names: Vec<&str> = self.sets.iter().map(|s| s.name.as_str()).collect();
+        let names: Vec<&str> = self.sets.iter().map(|s| s.set.as_str()).collect();
         let head = format!("{} {}", names.join("+"), self.running());
         match self.ceiling() {
             None => format!("{head}/- {} unread (maxRunners {})", self.word, self.max()),
@@ -538,7 +540,7 @@ fn unity(infra: &Infra) -> Option<Unity> {
             let name = s.label("name");
             let group = name.strip_prefix(UNITY_SETS)?;
             Some(UnitySet {
-                name: group.into(),
+                set: group.into(),
                 running: infra.ci.rows.iter().filter(|r| r.set == name).count() as u32,
                 max: s.value.unwrap_or(0.0).max(0.0) as u32,
                 tree: UNITY_TREES.iter().find(|t| t.0 == group).map(|t| t.1),
@@ -548,7 +550,7 @@ fn unity(infra: &Infra) -> Option<Unity> {
     if sets.is_empty() {
         return None;
     }
-    sets.sort_by(|a, b| a.name.cmp(&b.name));
+    sets.sort_by(|a, b| a.set.cmp(&b.set));
     Some(Unity::of(sets, |end| unity_trees(infra, end)))
 }
 
@@ -584,7 +586,7 @@ impl Unity {
             running,
             ceiling,
             sets,
-            line,
+            line: Shown::note(&line),
         }
     }
 }
@@ -617,7 +619,9 @@ impl<'a> TreeGroup<'a> {
 /// A part of the ci domain's status (`cc:component_status{domain="ci"}`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Part {
-    pub name: String,
+    /// The component label of `cc:component_status`.
+    #[serde(rename = "name")]
+    pub component: String,
     pub level: Level,
 }
 
@@ -640,10 +644,10 @@ pub struct Glance {
     pub expected: u32,
     pub parts: Vec<Part>,
     /// `Infra::feed`: why runner rows may be missing.
-    pub feed: Option<String>,
+    pub feed: Option<Shown>,
     /// `Infra::unread`: a GitHub read failed, so `busy` and `queued` are not counts; a one-line
     /// surface (the waybar) prints this in their place.
-    pub unread: Option<String>,
+    pub unread: Option<Shown>,
     /// Jobs running now: the Job kinds rows' `running` summed, so the head and the table agree.
     pub busy: u32,
     /// The first waiting groups (`Ci::queue`, oldest first), with where and about when each
@@ -690,8 +694,8 @@ pub struct Glance {
     pub hosted: Vec<Hosted>,
     /// The head line and the waiting line, worded once (`head`, `pending_line`) for the
     /// surfaces that only draw them: agent-web reads these, never rebuilds them.
-    pub head: String,
-    pub pending_line: Option<String>,
+    pub head: Shown,
+    pub pending_line: Option<Shown>,
 }
 
 impl Glance {
@@ -700,8 +704,8 @@ impl Glance {
     fn begin(infra: &Infra, v: &HashMap<String, f64>) -> Glance {
         Glance {
             level: Level::of(v.get("cc:domain_status/ci").copied()),
-            feed: infra.ci_feed(),
-            unread: infra.unread(),
+            feed: infra.ci_feed().map(|f| Shown::note(&f)),
+            unread: infra.unread().map(|u| Shown::note(&u)),
             ..Default::default()
         }
     }
@@ -758,7 +762,10 @@ impl Glance {
                     d.per_hour,
                     d.pool
                 ),
-                (None, why) => format!(", drain - ({})", why.as_deref().unwrap_or("no pace")),
+                (None, why) => format!(
+                    ", drain - ({})",
+                    why.as_ref().map_or("no pace", Shown::full)
+                ),
             };
         }
         if let Some(c) = &self.cpu {
@@ -807,7 +814,7 @@ pub struct Drain {
     pub per_hour: u32,
     /// The pool that drains last, whose pace `per_hour` is; empty when no pool has a pace.
     pub pool: String,
-    pub why: Option<String>,
+    pub why: Option<Shown>,
 }
 
 /// CPU the CI nodes use of the cores they have, from the node readings (`Machine::cpu`, `cores`).
@@ -891,12 +898,12 @@ pub fn glance(infra: &Infra) -> Glance {
     for s in infra.get("cc") {
         if s.label("__name__") == "cc:component_status" && s.label("domain") == "ci" {
             g.parts.push(Part {
-                name: s.label("component").into(),
+                component: s.label("component").into(),
                 level: Level::of(s.value),
             });
         }
     }
-    g.parts.sort_by(|a, b| a.name.cmp(&b.name));
+    g.parts.sort_by(|a, b| a.component.cmp(&b.component));
     for p in &infra.pools {
         g.queued += p.waiting.unwrap_or(0.0) as u32;
         if let Some(o) = p.oldest.filter(|_| p.waiting.unwrap_or(0.0) > 0.0) {
@@ -1017,8 +1024,8 @@ pub fn glance(infra: &Infra) -> Glance {
     g.long = long_runs(infra);
     g.unity = unity(infra);
     g.hosted = hosted(infra);
-    g.head = g.head(|s| agent_core::fmt::dur_secs(s as f64));
-    g.pending_line = g.pending_line();
+    g.head = Shown::note(&g.head(|s| agent_core::fmt::dur_secs(s as f64)));
+    g.pending_line = g.pending_line().map(|l| Shown::note(&l));
     g
 }
 
@@ -1124,7 +1131,7 @@ fn drain(infra: &Infra) -> Option<Drain> {
             secs: None,
             per_hour,
             pool: String::new(),
-            why: Some(why.join("; ")),
+            why: Some(Shown::note(&why.join("; "))),
         });
     }
     // The pool that drains last sets the ETA, and its pace is the rate shown beside it.
@@ -1443,7 +1450,7 @@ pub fn build(infra: &Infra) -> Ci {
     ci.queue = queue(infra, &all);
     ci.queued = ci.queue.iter().map(|q| q.n).sum();
     ci.oldest = ci.queue.iter().map(|q| q.wait).max().unwrap_or(0);
-    ci.red = ci.red_lines();
+    ci.red = Shown::notes(ci.red_lines());
     ci.day = day(infra, crate::text::local_day_start(infra.at as i64));
     ci
 }
