@@ -596,6 +596,75 @@ fn a_tail_starts_at_a_whole_line() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A chain record line as the notes CLI writes it, stamped `at` in a -08:00 zone.
+fn record_line(at: i64, stage: &str, action: &str, from: &str) -> String {
+    let ts = chrono::DateTime::from_timestamp(at, 0)
+        .unwrap()
+        .with_timezone(&chrono::FixedOffset::west_opt(8 * 3600).unwrap())
+        .to_rfc3339();
+    format!(r#"{{"ts":"{ts}","action":"{action}","from":"{from}","stage":"{stage}"}}"#)
+}
+
+#[test]
+fn a_record_day_is_its_windows_dispatch_lines_read_back_to_its_stop() {
+    let dir = std::env::temp_dir().join(format!("hub-fleet-record-day-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(record_day(&dir, T - DAY).unwrap(), "");
+    let since = T - DAY;
+    let lines = [
+        // Above the line older than an import can be late: the read stops there and never sees it.
+        record_line(since + 600, "dispatch", "started", "above-the-stop"),
+        record_line(since - IMPORT_LATE - 1, "dispatch", "started", "stop"),
+        record_line(since - 60, "dispatch", "started", "before-the-window"),
+        record_line(since, "dispatch", "started", "a"),
+        record_line(since + 120, "queue", "item-moved", "not-dispatch"),
+        // A worker's line an import appended late: outside the window, and the read goes on past it.
+        record_line(since - IMPORT_LATE + 60, "land", "settled", "late"),
+        record_line(since + 300, "promote", "promoted", "b"),
+        "free text".to_string(),
+        record_line(since + 400, "land", "settled", "c"),
+    ];
+    // The last line has no newline yet: it is still being appended, and it counts.
+    let last = record_line(T, "dispatch", "reaped", "d");
+    std::fs::write(
+        dir.join("ingest.jsonl"),
+        format!("{}\n{last}", lines.join("\n")),
+    )
+    .unwrap();
+    assert_eq!(
+        record_day(&dir, since).unwrap(),
+        format!("{}\n{}\n{}\n{last}\n", lines[3], lines[6], lines[8])
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_record_day_past_the_old_16_mib_tail_is_read_whole() {
+    let dir = std::env::temp_dir().join(format!("hub-fleet-record-big-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let since = T - DAY;
+    let first = record_line(since + 10, "dispatch", "started", "first");
+    let last = record_line(T - 10, "dispatch", "started", "last");
+    let filler = format!(
+        "{}\n",
+        record_line(since + 100, "queue", "item-moved", "filler")
+    );
+    let mut text = format!(
+        "{}\n{first}\n",
+        record_line(since - DAY, "dispatch", "started", "old")
+    );
+    while text.len() < (17 << 20) {
+        text.push_str(&filler);
+    }
+    text.push_str(&format!("{last}\n"));
+    std::fs::write(dir.join("ingest.jsonl"), &text).unwrap();
+    assert_eq!(
+        record_day(&dir, since).unwrap(),
+        format!("{first}\n{last}\n")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn run(name: &str, start: i64, secs: i64, ok: bool) -> Job {
     let mut j = Job::new(Source::Agentctl, name, State::Done);
     j.ok = Some(ok);

@@ -533,7 +533,7 @@ fn read_burn(base: Option<&str>, paths: &Paths, now: i64, errors: &mut Vec<Strin
             Err(e) => errors.push(format!("claude-acct series: {e}")),
         }
     }
-    let log = crate::fleet::record_day(&paths.notes_state).unwrap_or_else(|e| {
+    let log = crate::fleet::record_day(&paths.notes_state, now - DAY).unwrap_or_else(|e| {
         errors.push(format!("chain record: {e}"));
         String::new()
     });

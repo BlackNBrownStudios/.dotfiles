@@ -18,7 +18,7 @@
 //! Every part is a file read, fresh each time (judge-eval takes seconds, so agent-web keeps the read).
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{BufRead, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -703,7 +703,7 @@ pub(crate) fn read_dispatch(paths: &Paths, at: i64, errors: &mut Vec<String>) ->
             Dispatch::default()
         }
     };
-    match record_day(&paths.notes_state) {
+    match record_day(&paths.notes_state, at - DAY) {
         Ok(text) => dispatch.log_24h = dispatch_counts(&text, at - DAY),
         Err(e) => errors.push(format!("chain record: {e}")),
     }
@@ -1163,8 +1163,12 @@ pub fn verdicts(text: &str, cut: bool, at: i64) -> Dispatch {
     d
 }
 
-/// Enough of the chain record for a day: notes-cli keeps a day to 14 MB (`ingest.rs` DAY_BYTES).
-const RECORD_DAY_TAIL: u64 = 16 << 20; // mechanism: sized to notes-cli's DAY_BYTES, not an operator choice
+/// How far behind the record's newer lines `notes ingest import` can append a worker's line: it re-reads
+/// each worker from two hours before the newest instant it took (notes-cli `ingest.rs` `lines_to_import`).
+const IMPORT_LATE: i64 = 2 * 3600; // mechanism: notes-cli's import overlap, not an operator choice
+
+/// The bytes [`record_day`] reads at a time, back from the end of the record.
+const RECORD_CHUNK: u64 = 256 << 10; // mechanism: a read size, which no count or window depends on
 
 /// The stages whose events `dispatch_counts` reads, as the notes CLI writes them (compact JSON).
 const DISPATCH_STAGES: [&str; 3] = [
@@ -1173,10 +1177,14 @@ const DISPATCH_STAGES: [&str; 3] = [
     r#""stage":"land""#,
 ];
 
-/// The dispatch, promote and land lines of the last day or so of the chain record (`ingest.jsonl`), read line
-/// by line so the rest of the day is never held. It is this machine's: the fleet lease holder's holds every
-/// dispatch event, since dispatch runs there and imports its workers' lines.
-pub(crate) fn record_day(notes_state: &Path) -> Result<String, String> {
+/// The dispatch, promote and land lines of the chain record (`ingest.jsonl`) stamped at or after `since` (unix
+/// seconds), oldest first, whatever the record's size. It is read back from the end a chunk at a time and stops
+/// at the first line stamped more than [`IMPORT_LATE`] before `since`: the record is in stamp order but for the
+/// lines an import appends late, so a busy day is read whole and a quiet one reads only its own bytes. A worker
+/// out of reach for longer comes back with older lines, which end the read early until a prune puts the record
+/// back in stamp order (notes-cli `ingest.rs` `prune`). It is this machine's: the fleet lease holder's holds
+/// every dispatch event, since dispatch runs there and imports its workers' lines.
+pub(crate) fn record_day(notes_state: &Path, since: i64) -> Result<String, String> {
     let p = notes_state.join("ingest.jsonl");
     let err = |e: std::io::Error| format!("{}: {e}", p.display());
     let mut f = match std::fs::File::open(&p) {
@@ -1184,30 +1192,51 @@ pub(crate) fn record_day(notes_state: &Path) -> Result<String, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
         Err(e) => return Err(err(e)),
     };
-    let from = f
-        .metadata()
-        .map_err(err)?
-        .len()
-        .saturating_sub(RECORD_DAY_TAIL);
-    f.seek(SeekFrom::Start(from)).map_err(err)?;
-    let mut r = std::io::BufReader::new(f);
-    let mut line = vec![];
-    if from > 0 {
-        r.read_until(b'\n', &mut line).map_err(err)?; // the cut line's tail
-    }
-    let mut out = String::new();
-    loop {
-        line.clear();
-        if r.read_until(b'\n', &mut line).map_err(err)? == 0 {
-            return Ok(out);
+    let mut pos = f.metadata().map_err(err)?.len();
+    let mut carry: Vec<u8> = vec![]; // the bytes from `pos` not yet read as lines
+    let mut kept: Vec<String> = vec![]; // newest first
+    'read: while pos > 0 {
+        let n = RECORD_CHUNK.min(pos);
+        pos -= n;
+        let mut chunk = vec![0u8; n as usize];
+        f.seek(SeekFrom::Start(pos)).map_err(err)?;
+        f.read_exact(&mut chunk).map_err(err)?;
+        chunk.append(&mut carry);
+        carry = chunk;
+        // Above the chunk the first line may be cut, so it waits for the next chunk.
+        let whole = if pos == 0 {
+            0
+        } else {
+            match carry.iter().position(|&b| b == b'\n') {
+                Some(i) => i + 1,
+                None => continue,
+            }
+        };
+        for line in carry[whole..].rsplit(|&b| b == b'\n') {
+            let Some(at) = record_stamp(line) else {
+                continue;
+            };
+            if at < since - IMPORT_LATE {
+                break 'read;
+            }
+            if at >= since
+                && DISPATCH_STAGES
+                    .iter()
+                    .any(|s| line.windows(s.len()).any(|w| w == s.as_bytes()))
+            {
+                kept.push(format!("{}\n", String::from_utf8_lossy(line)));
+            }
         }
-        if DISPATCH_STAGES
-            .iter()
-            .any(|s| line.windows(s.len()).any(|w| w == s.as_bytes()))
-        {
-            out.push_str(&String::from_utf8_lossy(&line));
-        }
+        carry.truncate(whole);
     }
+    Ok(kept.iter().rev().map(String::as_str).collect())
+}
+
+/// The `ts` a chain record line opens with (`{"ts":"<RFC 3339>",...`, as the notes CLI writes it), in unix seconds.
+fn record_stamp(line: &[u8]) -> Option<i64> {
+    let rest = line.strip_prefix(br#"{"ts":""#)?;
+    let end = rest.iter().position(|&b| b == b'"')?;
+    ts(std::str::from_utf8(&rest[..end]).ok()?)
 }
 
 /// Dispatch's events on the chain record at or after `since` (unix seconds), by verb: `started` and `reaped`
