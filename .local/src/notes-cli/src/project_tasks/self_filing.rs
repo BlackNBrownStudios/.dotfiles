@@ -24,6 +24,54 @@ pub(super) fn keyed_earlier(
     Ok(Some(EXIT_INBOXED))
 }
 
+/// The approved-plan ledger in the plans store: one `{plan, session}` line per plan the human
+/// approved, written by `.claude/hooks/plan-approved.sh` (never for a headless run).
+pub(crate) const APPROVED_LEDGER: &str = "approved.jsonl";
+
+/// Whether `text` is an epic tagged `#plan/<slug>` whose plan `ledger` records as approved in
+/// `session`, and whose `epic: new` line is `text` without that tag (the line plan-phases.sh
+/// `plan_epic_propose` adds). An unreadable ledger or plan is no approval.
+pub(super) fn approved_in(ledger: &std::path::Path, session: &str, text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let Some(slug) = words
+        .iter()
+        .find_map(|w| w.strip_prefix("#plan/"))
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    let title: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !w.starts_with("#plan/"))
+        .collect();
+    if !title.first().is_some_and(|w| w.starts_with("epic(")) {
+        return false;
+    }
+    let plan_file = format!("{slug}.md");
+    let Ok(lines) = fs::read_to_string(ledger) else {
+        return false;
+    };
+    lines
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v["session"].as_str() == Some(session))
+        .filter_map(|v| v["plan"].as_str().map(std::path::PathBuf::from))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy() == plan_file)
+        })
+        .any(|p| {
+            fs::read_to_string(&p).is_ok_and(|plan| {
+                plan.lines().any(|l| {
+                    l.trim()
+                        .strip_prefix("epic: new ")
+                        .is_some_and(|t| t.split_whitespace().eq(title.iter().copied()))
+                })
+            })
+        })
+}
+
 /// The slug prefix of the item `agent-web-shot --walk` makes (`.local/lib/agent_web_walk.py`).
 pub(crate) const WALK_ITEM: &str = "aw-walk-";
 
@@ -73,6 +121,7 @@ impl Writer {
             from: from.map(str::to_string),
             person: false,
             session: false,
+            attended: None,
             triage: Triage::Off,
             queue: None,
             pr: None,
@@ -88,8 +137,9 @@ impl Writer {
     }
 
     /// An automated writer, any claude session the human's own included, that is no intake runner:
-    /// its row is triage's to file. Which way it goes is the one switch,
-    /// whether inbox-triage reads the outbox ([`Writer::inboxes`] or [`Writer::self_files`]).
+    /// its row is triage's to file, bar the admission rows [`Writer::inboxes_row`] reads. Which way
+    /// it goes is the one switch, whether inbox-triage reads the outbox ([`Writer::inboxes`] or
+    /// [`Writer::self_files`]).
     pub(super) fn triages(&self) -> bool {
         self.automated && !self.ingest
     }
@@ -103,8 +153,25 @@ impl Writer {
     /// files at once instead: agent-queue's story row of an `agent-web-shot --walk` item (its
     /// `item:` detail starts [`WALK_ITEM`]), while `notes-admit-walk` is on. The walk tags that row
     /// and drops it before it ends, which it cannot do to an outbox line (ask HyR3Vo, ar-9999).
-    pub(super) fn inboxes_row(&self, details: &[String]) -> bool {
-        self.inboxes() && !self.walk_story(details)
+    /// The `epic: new` of a plan the human approved in this session files at once too
+    /// ([`Writer::approved_plan_epic`]).
+    pub(super) fn inboxes_row(&self, text: &str, details: &[String]) -> bool {
+        self.inboxes() && !self.walk_story(details) && !self.approved_plan_epic(text)
+    }
+
+    /// A session the human opened filing the `epic: new` of a plan the human approved in it, while
+    /// `notes-plan-approved-epic` is on: the approval is the human's go-ahead, so the plan's chain
+    /// is not held behind inbox-triage (planning.md, Epic:). A dispatched, headless or runner
+    /// writer has no `attended` session, so its epic still waits in the outbox.
+    pub(super) fn approved_plan_epic(&self, text: &str) -> bool {
+        self.attended.as_deref().is_some_and(|session| {
+            admission::exempt(admission::PLAN_APPROVED_EPIC)
+                && approved_in(
+                    &agent_core::store::path("plans").join(APPROVED_LEDGER),
+                    session,
+                    text,
+                )
+        })
     }
 
     fn walk_story(&self, details: &[String]) -> bool {
