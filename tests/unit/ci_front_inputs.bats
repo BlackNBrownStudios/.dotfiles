@@ -175,16 +175,16 @@ fake_fronts() {
   cd "$d"
   GITHUB_OUTPUT="$d/out" run bash -e "$BATS_TEST_TMPDIR/match.sh"
   assert_success
-  assert_line '::warning::queue-bin-base did not copy: claude-acct fleet-bench'
-  [ "$(grep -c '^::warning::' <<<"$output")" -eq 1 ] || fail "want one warning: $output"
-  for b in agent-queue agent-ask fleet-sessions fleet-forge; do
+  assert_line '::warning::queue-bin-base did not copy: claude-acct'
+  assert_line "::warning::queue-bin-base copied, but --version refused the base's bash: fleet-bench"
+  [ "$(grep -c '^::warning::' <<<"$output")" -eq 2 ] || fail "want one warning for each kind: $output"
+  # A copy --version refused still goes up, as fail-before's crate_borrow runs its exec'd verbs.
+  for b in agent-queue agent-ask fleet-bench fleet-sessions fleet-forge; do
     [ -x "base/$rel/$b" ] || fail "$b was not copied: $output"
     grep -qx "base/$rel/$b" out || fail "$b is not in the upload list: $(cat out)"
   done
-  for b in claude-acct fleet-bench; do
-    [ ! -e "base/$rel/$b" ] || fail "$b was left in the base"
-    ! grep -q "/$b\$" out || fail "$b is in the upload list: $(cat out)"
-  done
+  [ ! -e "base/$rel/claude-acct" ] || fail "claude-acct was left in the base"
+  ! grep -q '/claude-acct$' out || fail "claude-acct is in the upload list: $(cat out)"
   # Every front copied: no warning, each on the upload list.
   rm -rf "$d"
   fake_fronts "$d" none none
@@ -194,8 +194,8 @@ fake_fronts() {
   refute_output --partial '::warning::'
   [ "$(grep -c "^base/$rel/" out)" -eq "$("$FB" fronts | wc -l)" ] || fail "want every front uploaded: $(cat out)"
   # A failed build: the warning step names every front.
-  run base_step "$WF" warn
+  base_step "$WF" warn | sed 's/\${{ steps\.\([a-z]*\)\.outcome }}/\1-out/g' >"$BATS_TEST_TMPDIR/warn.sh"
+  run bash -e "$BATS_TEST_TMPDIR/warn.sh"
   assert_success
-  assert_output --partial '::warning::queue-bin-base did not copy: '
-  assert_output --partial '.github/actions/fleet-bin/fleet-bin.sh fronts'
+  assert_output "::warning::queue-bin-base did not copy: $("$FB" fronts | sed 's#.*/##' | paste -sd' ') (build build-out, match match-out)"
 }

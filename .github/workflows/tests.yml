@@ -1364,8 +1364,8 @@ jobs:
   # the crate on the base. It runs only for a fix whose diff touches the fronts' inputs (picks'
   # fail-before-base), where queue-bin's build differs from the base's, and only fail-before waits on
   # it. Not a gate: a base that does not build uploads nothing, the base's links then dangle, and
-  # fail-before's verdict says so for any case that runs one. Every front it did not copy is named
-  # in a ::warning:: on the run (ar-10175).
+  # fail-before's verdict says so for any case that runs one. Every front the base names that it did
+  # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175).
   queue-bin-base:
     name: the merge base's fleet fronts
     needs: [image, picks]
@@ -1400,28 +1400,30 @@ jobs:
         run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/fleet/target --bins
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
       # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
-      # Each front is copied and checked on its own (ar-10175): one that fails is named in a warning
-      # and left out, and the upload takes the rest.
+      # Each front is copied and checked on its own (ar-10175): one that does not copy is named in a
+      # warning and left out, and the upload takes the rest. A copy whose --version refuses is named in
+      # a warning of its own and still uploaded, since fail-before's crate_borrow runs its exec'd verbs.
       - name: The base's fronts match its bash
         id: match
         if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
           fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)
-          copied=() missed=()
+          copied=() missed=() refused=()
           for p in $fronts; do
             b=${p##*/}
             grep -qx "name = \"$b\"" base/.local/src/fleet/Cargo.toml || continue
             mkdir -p "base/${p%/*}"
-            if cp -p "$p" "base/$p" && tests/docker.sh --run "base/$p" --version; then
-              copied+=("base/$p")
-            else
-              rm -f "base/$p"
+            if ! cp -p "$p" "base/$p"; then
               missed+=("$b")
+              continue
             fi
+            copied+=("base/$p")
+            tests/docker.sh --run "base/$p" --version || refused+=("$b")
           done
           [ ${#missed[@]} -eq 0 ] || echo "::warning::queue-bin-base did not copy: ${missed[*]}"
-          { echo 'paths<<EOF'; printf '%s\n' "${copied[@]}"; echo EOF; } >>"$GITHUB_OUTPUT"
+          [ ${#refused[@]} -eq 0 ] || echo "::warning::queue-bin-base copied, but --version refused the base's bash: ${refused[*]}"
+          [ ${#copied[@]} -eq 0 ] || { echo 'paths<<EOF'; printf '%s\n' "${copied[@]}"; echo EOF; } >>"$GITHUB_OUTPUT"
       - name: Warn that the base's fronts were not uploaded
         if: steps.match.outcome != 'success'
         run: |
