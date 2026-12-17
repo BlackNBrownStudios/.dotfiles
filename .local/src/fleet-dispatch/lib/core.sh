@@ -268,9 +268,9 @@ load_kinds() {
 # regex matches every row, so a registry that lacks skip, observer or cleanup_not stops the run (78) instead of
 # skipping or ranking every row; an empty skip_words is off.
 #  - skip: the human-merge list fill never promotes, whatever the judge says, matched against a row's kind
-#    (`kind/<kind>`) and each of its tags (`#tier/human`) one by one, never its words (t3_skip_into). Release cuts,
+#    (`kind/<kind>`) and each of its tags (`#needs/human-merge`) one by one, never its words (t3_skip_into). Release cuts,
 #    secrets and auth, production data migrations (ask BwiKfB, 2026-11-21), money (the go hard gate), a device or
-#    the human's own machine: the row carries #tier/human. Case-insensitive ERE.
+#    the human's own machine: the row carries #needs/human-merge. Case-insensitive ERE.
 #  - skip_words: the title words that list matched before it read tags (they held about 60 rows that were agent
 #    work, plan show-me-all-347-keen-karp P5), kept until the human answers ask RZ6TvB.
 #  - observer: an improvement row (`#kpi/<k>`, filed by `fleet-bench improve`) or a typed finding retro and

@@ -48,7 +48,7 @@ kind_off() { kind_off_set "$1"; [ -z "$KIND_OFF" ] || echo "$KIND_OFF"; }
 # an untagged worker takes, and the judge must read it no higher.
 row_worker() {
   local owner="$2" text="$3" tag row_t t rank name max only wlane untagged skip
-  t3_skip_into skip "$text" tags; [ -z "$skip" ] || return 1   # #tier/human: the human merges it, at any tier
+  t3_skip_into skip "$text" tags; [ -z "$skip" ] || return 1   # #needs/human-merge: the human merges it, at any tier
   tag_of "$text" worker; tag=$TAG
   row_tier_set "$text"; row_t=$TIER
   while IFS=$'\t' read -r rank name max only wlane untagged; do
@@ -93,13 +93,13 @@ untagged_reads() {
 
 # t3_skip_into <var> <row text> [tags] -> <var> (the caller's local): what puts the row on the human-merge
 # list, empty when nothing does.
-# DISPATCH_T3_SKIP is matched against its kind (`kind/<kind>`) and each of its tags (`#tier/human`) one by
+# DISPATCH_T3_SKIP is matched against its kind (`kind/<kind>`) and each of its tags (`#needs/human-merge`) one by
 # one, never its words: title words held about 60 rows that named auth, prod, secret or sudo in passing (plan
 # show-me-all-347-keen-karp P5). Without `tags`, DISPATCH_T3_SKIP_WORDS (empty is off) still matches the title,
 # until ask RZ6TvB is answered. The kind is parsed only when the list names one (row_kind_set may fork).
 t3_skip_into() {
   local -n t3_o=$1
-  local body="${2%%<!--*}" t3_w
+  local body="${2%%<!--*}" t3_w t3_re='^[([]?(#[A-Za-z0-9_-]+/[A-Za-z0-9_./-]*[A-Za-z0-9_-])'
   local -a t3_ws
   t3_o=''
   if [[ $DISPATCH_T3_SKIP == *kind/* ]]; then
@@ -107,8 +107,9 @@ t3_skip_into() {
     if [ -n "$KIND" ] && re_icase "kind/$KIND" "$DISPATCH_T3_SKIP"; then t3_o=kind/$KIND; return 0; fi
   fi
   read -ra t3_ws <<<"${body//$'\n'/ }"
-  for t3_w in "${t3_ws[@]}"; do
-    if [[ $t3_w == '#'?*/?* ]] && re_icase "$t3_w" "$DISPATCH_T3_SKIP"; then t3_o=$t3_w; return 0; fi
+  for t3_w in "${t3_ws[@]}"; do   # a tag as tag_of reads it: `(#x/y)` and `#x/y.` are #x/y
+    [[ $t3_w =~ $t3_re ]] || continue
+    if re_icase "${BASH_REMATCH[1]}" "$DISPATCH_T3_SKIP"; then t3_o=${BASH_REMATCH[1]}; return 0; fi
   done
   if [ "${3:-}" != tags ] && [ -n "${DISPATCH_T3_SKIP_WORDS:-}" ] && re_icase "$body" "$DISPATCH_T3_SKIP_WORDS"; then
     t3_o=${BASH_REMATCH[0]}

@@ -597,13 +597,13 @@ lab_states() {
   row game agent gd-1 "- [ ] design(game): a new menu look $T <!-- id:gd-1 -->"
   row game agent gd-2 "- [ ] fix(game): the playtest auth code #tier/3 <!-- id:gd-2 -->"
   # gd-3 is on the list by its tag, not a word (plan show-me-all-347-keen-karp P5, ar-10077)
-  row game agent gd-3 "- [ ] fix(game): the login flow #tier/human <!-- id:gd-3 -->"
+  row game agent gd-3 "- [ ] fix(game): the login flow #needs/human-merge <!-- id:gd-3 -->"
   run cmd_route
   assert_success
   local s="$HOME/.agent/asks/game/sheet1.md"
   grep -q ' - gd-1 (leave): kind design is off' "$s" || fail "$(cat "$s")"
   grep -q ' - gd-2 (leave): its text names playtest, on the human-merge list' "$s" || fail "$(cat "$s")"
-  grep -q ' - gd-3 (leave): its row carries #tier/human, on the human-merge list' "$s" || fail "$(cat "$s")"
+  grep -q ' - gd-3 (leave): its row carries #needs/human-merge, on the human-merge list' "$s" || fail "$(cat "$s")"
   # NEGATIVE CONTROL: a skip naming a capabilities.md key keeps its sheet recommendation and the key
   grep -q ' - gr-2 (sheet, capability: physical): ' "$s" || fail "$(cat "$s")"
   sed -i -e 's/^status: .*/status: answered/' -e '$a answer: recs' -e '$a answered_by: human' "$s"
