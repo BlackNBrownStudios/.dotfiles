@@ -8,14 +8,10 @@
 use super::addcheck::named_row;
 use super::gate::find_item;
 use super::hold::{Eval, World};
-use super::takes::{slugify, word_list};
+use super::takes::{slugify, word_list, SLUG_MAX, SLUG_TEXT_MAX};
 use super::{admit, store, writers};
 use project_map::Registry;
 use std::path::Path;
-
-/// AQ_SLUG_MAX: an explicit --slug keeps up to this many bytes; one cut from the task text keeps 40.
-const SLUG_MAX: usize = 200;
-const SLUG_TEXT_MAX: usize = 40;
 
 /// `trackers.<name>.<key>` as a non-empty string, the scalar project_field read.
 fn field<'a>(reg: &'a Registry, name: &str, key: &str) -> Option<&'a str> {

@@ -253,12 +253,8 @@ item_event() {
   return "$rc"
 }
 
-# An explicit --slug is a join key a caller looks up by, so it is cut only at a filename-safe length.
-AQ_SLUG_MAX=200
-
 # slugify <text> [max]: the first line of text as a slug, cut to max characters (default 40, the cap on a slug
-# derived from a title). add passes AQ_SLUG_MAX for an explicit --slug: a name a caller computes (fleet-dispatch
-# validate's validate-<item>-<head8>, which agent-land stores on the author item) must come back whole.
+# derived from a title). add's own slug is cut in its store op (src/queue/takes.rs SLUG_MAX and SLUG_TEXT_MAX).
 # Rust: fleet src/queue/takes.rs. The text goes on stdin: a task text can pass the 128 KiB one argument may hold.
 slugify() { printf '%s' "$1" | aq_store slugify --max "${2:-40}" || store_rc $?; }
 
