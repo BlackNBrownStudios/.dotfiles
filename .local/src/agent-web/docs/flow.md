@@ -10,8 +10,8 @@ The page mixes four reads of different age, and its "as of" covers only the seco
 
 | Clock | What it feeds | How old it can be | Where |
 |---|---|---|---|
-| Live queue | the up next, running, on a PR and waiting counts, the tables below the rail | 60 s (the queue cache, 15 s floor on a `queue` event) | `agent-web/src/queue.rs:27 QUEUE_SECS` |
-| Snapshot `~/.local/state/agentctl/pipeline/pipeline.json` | inbox, backlog and done counts, every strip, facts grid, moves grid, problems fold, link counts | 10 min (`fleet-bench sample`), red past 30 min | `hub-core/src/flow.rs:115 STALE_SECS`, read uncached per request at `hub-core/src/pipeline.rs:233 read` |
+| Live queue | the up next, running, on a PR, waiting and done counts, the tables below the rail | 60 s (the queue cache, 15 s floor on a `queue` event) | `agent-web/src/queue.rs:27 QUEUE_SECS` |
+| Snapshot `~/.local/state/agentctl/pipeline/pipeline.json` | inbox and backlog counts, every strip, facts grid, moves grid, problems fold, link counts | 10 min (`fleet-bench sample`), red past 30 min | `hub-core/src/flow.rs:115 STALE_SECS`, read uncached per request at `hub-core/src/pipeline.rs:233 read` |
 | The lease holder's MQTT feed | the head line and the verdict lines | 30 s cache over Prometheus; a pass is late after 45 min | `agent-web/src/queue.rs:239 VERDICT_SECS`, `hub-core/src/queue_verdict.rs:21 PASS_LATE_SECS` |
 | This machine's files | the dispatch panel's Dispatch now block | as old as the last pass this machine ran; empty on any machine that is not the lease holder | `hub-core/src/dispatch_now.rs:94 state_dir` |
 
