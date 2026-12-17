@@ -353,13 +353,15 @@ print(" ".join(sorted(j for j, v in jobs.items() if "queue-bin-base" in (v.get("
   assert_output "$(printf '%s\n' rust= notes= fail-before= 'idle=["rust","notes","fail-before"]')"
   # The three jobs run on exactly those outputs: the gate passes their skip only because picks named
   # them idle, so any other skip condition on them would pass unseen. The bats ones also wait on
-  # queue-bin, whose failure the gate reads itself (it needs queue-bin); fail-before also waits on
-  # queue-bin-base, whose skip or failure leaves the base's links dangling, which its verdict names.
+  # queue-bin, whose failure the gate reads itself (it needs queue-bin); fail-before waits on its
+  # success only when it downloads fleet-bin, not on the fleet-bin-base path (ar-10176). It also
+  # needs queue-bin-base, whose skip or failure leaves the base's links dangling, which its verdict names.
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fail-before", "notes", "rust"):
     qb = j != "rust"
-    want = "${{ !cancelled() && needs.image.result == \x27success\x27%s && needs.picks.outputs.%s == \x27true\x27 }}" % (" && needs.queue-bin.result == \x27success\x27" if qb else "", j)
+    gate = {"fail-before": " && (needs.queue-bin.result == \x27success\x27 || needs.picks.outputs.fail-before-base == \x27true\x27)", "notes": " && needs.queue-bin.result == \x27success\x27"}.get(j, "")
+    want = "${{ !cancelled() && needs.image.result == \x27success\x27%s && needs.picks.outputs.%s == \x27true\x27 }}" % (gate, j)
     print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == ["image", "picks"] + (["queue-bin"] if qb else []) + (["queue-bin-base"] if j == "fail-before" else []))' "$SRC/../.github/workflows/tests.yml"
   assert_output "$(printf '%s\n' 'fail-before True True' 'notes True True' 'rust True True')"
 }
