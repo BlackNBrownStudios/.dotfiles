@@ -153,10 +153,16 @@ load 'common'
   # negative control: with no gate repo the checkout's own repo answers, which has none queued and no slot holder
   run landing_of "$SANDBOX/uc" -
   assert_output "$(printf '0\t-')"
-  # a gate repo the store cannot read says nothing, never the checkout's counts
+  # a gate repo the store cannot read, or does not list, says nothing, never the checkout's counts, and names no
+  # unreadable PR store (held_pr_now_read would refuse a held session's close on it)
   touch "$LEDGER_DIR/PRS_FAIL_other"
   run landing_of "$SANDBOX/uc" O/other
   assert_output "$(printf -- '-\t-')"
+  rm "$LEDGER_DIR/PRS_FAIL_other"; touch "$LEDGER_DIR/PRS_UNLISTED"
+  run landing_of "$SANDBOX/uc" O/unlisted
+  assert_output "$(printf -- '-\t-')"
+  ! grep -q '^PR store' "$CACHE/unreadable" 2>/dev/null
+  [ ! -e "$CACHE/blind_row" ]
 }
 
 @test "prs_prefetch: one prs all read a pass fills every repo's file, repo_prs takes it without a call, a repo it lacks reads its own (ar-7952)" {

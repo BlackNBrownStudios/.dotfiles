@@ -102,8 +102,7 @@ prs_for_fill() {
 }
 
 # prs_store_fill <store key> <key> [<dir>]: prs_for_fill's rows and files for the repo the store lists as <store key>.
-# <dir> is a checkout of it, which may say a repo the store does not list is no fault; with none, such a GitHub repo
-# is unreadable.
+# <dir> is a checkout of it, which may say a repo the store does not list is no fault.
 prs_store_fill() {
   local repo="$1" key="$2" dir="${3:-}" out rows rc=0
   out="$(repo_prs "$repo")" || rc=$?
@@ -128,7 +127,10 @@ prs_store_fill() {
     # Each open PR's first body `Item:` slug (the store's `items`), "number \t slug": the one gate-line.py seats a PR by (pr_item).
     jq -r '.[] | select(.state == "OPEN" and ((.items // []) | length) > 0) | [.number, .items[0]] | @tsv' \
         <<<"$out" > "$key.items" 2>/dev/null || { : > "$key.items"; unreadable "PR store items ($repo)"; }
-  elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || { [ -n "$dir" ] && { forge_canonical "$dir" || ! origin_on_github "$dir"; }; }; }; then :
+  # With no <dir> (landing_of) a failed read leaves the counts unknown and names nothing unreadable: they only
+  # describe a wait, and an unreadable PR store blocks a held session's close (held_pr_now_read).
+  elif [ -z "$dir" ]; then :
+  elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then :
   else : > "$key.failed"; unreadable "PR store ($repo)"; fi
 }
 
@@ -193,8 +195,7 @@ merge_queued() {
 landing_of() {
   local key d s
   if [ "${2:--}" != - ]; then
-    # No blind_row on a failed read: the counts only describe the wait, and a repo the store does not list would
-    # freeze the row's cells every pass.
+    # No blind_row on a failed read: the counts only describe the wait (prs_store_fill with no <dir>).
     key="${2//\//_}"; key="$CACHE/gate_${key,,}"
     pass_fill "$key" prs_store_fill "$2" "$key"
   else
