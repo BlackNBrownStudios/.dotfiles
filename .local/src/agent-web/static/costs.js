@@ -295,7 +295,7 @@ function burnPace(b) {
 
 // A back-on-pace cell: Account::back's word (`on pace`, `after reset`) or its time; nothing for a
 // dollar budget, which has no pace line.
-const burnCell = (b) => (b.word ?? (b.at == null ? "-" : when(b.at)));
+const burnCell = (b) => (b.word ? esc(shownFull(b.word)) : b.at == null ? "-" : when(b.at));
 
 // The Burn table's columns (hub_core::burn's Row, the TUI's header).
 const BURN_COLS = {
@@ -314,8 +314,8 @@ function burnRow(a, cols) {
     source: `<td>${esc(a.name)}</td>`, kind: `<td>${esc(a.kind)}</td>`, live: `<td class="n">${a.live}</td>`,
     // the fill is the share used, the tick the share of the week gone; a dollar budget has no week
     bar: `<td>${meter(a.used / 100, null, a.unpaced || a.gone == null ? null : a.gone / 100)}</td>`,
-    used: `<td class="n">${esc(a.used_text)}</td>`, gone: `<td class="n">${pc(a.gone)}</td>`, reserve: `<td class="n">${pc(a.reserve)}</td>`,
-    room: `<td class="${a.room ? (a.room.ok ? "ok" : "bad") : "muted"}">${a.room ? esc(a.room.text) : "-"}</td>`,
+    used: `<td class="n">${esc(shownFull(a.used_text))}</td>`, gone: `<td class="n">${pc(a.gone)}</td>`, reserve: `<td class="n">${pc(a.reserve)}</td>`,
+    room: `<td class="${a.room ? (a.room.ok ? "ok" : "bad") : "muted"}">${a.room ? esc(shownFull(a.room.text)) : "-"}</td>`,
     burn: `<td class="n${a.is_over ? " warn" : ""}">${rate(a.burn)}</td>`, keeps: `<td class="n">${rate(a.sustain)}</td>`,
     at_burn: `<td>${burnCell(a.burn_back)}</td>`, if_idle: `<td>${burnCell(a.idle_back)}</td>`, runs_out: `<td>${when(a.run_out)}</td>`, resets: `<td>${when(a.resets)}</td>`,
     five_hour: `<td class="n">${pc(a.five_hour)}</td>`, five_hour_resets: `<td>${when(a.five_hour_resets)}</td>`, cost_24h: `<td class="n">${usd(a.cost_24h)}</td>`,
@@ -338,13 +338,13 @@ function burnTotal(f, cols) {
 // The top-level sources under their own view (a): the pool's keys are Consumers rows.
 function burnRows(b) {
   const t = b.table, cols = shownKeys(t, BURN_COLS);
-  if (!b.accounts.length) return tblEmpty(t, b.no_data, "panel muted");
+  if (!b.accounts.length) return tblEmpty(t, shownFull(b.no_data), "panel muted");
   const whole = t.shown === t.total && !t.pager;
   return tblPanel(tblHead(t, BURN_COLS), b.accounts.map((a) => burnRow(a, cols)).join("") + (whole ? burnTotal(b.total, cols) : ""));
 }
 
 // The keys inside a pool are Consumers rows, so Burn only points there.
-const burnKeys = (b) => (b.keys ? `<div class="panel"><span class="muted">Keys</span> <span class="${b.keys.level !== "ok" ? "warn" : "muted"}">${esc(b.keys.head)}</span> <a href="${hrefTo("section", "costs/consumers")}">rows in Consumers</a></div>` : "");
+const burnKeys = (b) => (b.keys ? `<div class="panel"><span class="muted">Keys</span> <span class="${b.keys.level !== "ok" ? "warn" : "muted"}">${esc(shownFull(b.keys.head))}</span> <a href="${hrefTo("section", "costs/consumers")}">rows in Consumers</a></div>` : "");
 
 // Every LLM consumer (hub_core::gateway, the TUI's coststab/blocks.rs `consumers`): a runner with a
 // priority, or a gateway key no runner names, with what it runs on, its budget, spend and fallback.
@@ -374,12 +374,12 @@ function costsConsumers(d) {
 function costsBurn(d) {
   const b = d.burn;
   if (!b) return "";
-  if (!b.table?.total) return secHead("burn", "Burn") + `<div class="panel muted">${esc(b.no_data)}</div>`;
+  if (!b.table?.total) return secHead("burn", "Burn") + `<div class="panel muted">${esc(shownFull(b.no_data))}</div>`;
   const cls = b.level === "bad" ? "bad" : b.level === "warn" ? "warn" : "ok";
-  const held = b.drip.held ? ` <a class="warn" href="${hrefTo("tab", "sessions")}" title="${esc(b.drip.held)}">dispatch held -> Sessions</a>` : "";
+  const held = b.drip.held ? ` <a class="warn" href="${hrefTo("tab", "sessions")}" title="${esc(shownFull(b.drip.held))}">dispatch held -> Sessions</a>` : "";
   const key = isPhone() ? "burn-phone" : "burn", open = isPhone() ? !!cost.open[key] : secOpen(cost.open, key);
   return fold("csec", secHead("", "Burn", null, b.level),
-    `<div class="panel"><div><span class="muted">Burn</span> <span class="burn ${cls}">${esc(b.head)}</span></div><div><span class="muted">Drip</span> ${esc(b.drip_line)}${held}</div>` +
+    `<div class="panel"><div><span class="muted">Burn</span> <span class="burn ${cls}">${esc(shownFull(b.head))}</span></div><div><span class="muted">Drip</span> ${esc(shownFull(b.drip_line))}${held}</div>` +
     `<div><span class="muted">Back on pace</span> ${burnPace(b)}</div></div>` +
     tblBlock("a", "costs-burn", b.table, "search, or kind:claude", () => burnRows(b)) + burnKeys(b) +
     (b.legend?.length ? `<div class="muted fold">${b.legend.map(([t, d]) => `${esc(t.toLowerCase())}: ${esc(d)}`).join("; ")}</div>` : ""),
@@ -398,7 +398,7 @@ function costsAllowance(d) {
   const a = p.allowance;
   if (!a) return secHead("allowance", "Allowance") + paceErr(errText(p.error) || "no pace config");
   const lag = a.lagging ? `<span class="warn">claude-acct's figures are for the allowance before this one (wrote them ${when(a.as_of)}); they catch up on its next run</span>`
-    : a.as_of ? esc(`claude-acct wrote the figures ${when(a.as_of)}; a change shows there on its next run`) : esc(d.burn?.no_data || "");
+    : a.as_of ? esc(`claude-acct wrote the figures ${when(a.as_of)}; a change shows there on its next run`) : esc(shownFull(d.burn?.no_data));
   const over = a.level;
   const lines = `<div class="panel"><div><span class="muted">Allowance</span> ${esc(a.in_force.text)} (${esc(a.source)})${a.default ? `, default ${esc(a.default.text)}` : ""}</div>` +
     `<div><span class="muted">Lets through</span> <span class="burn ${over}">${paceRate(a.burn)}/h now</span> against ${paceRate(a.sustain)}/h sustainable and ${paceRate(a.allowed)}/h allowed` +

@@ -84,6 +84,7 @@ key closed
 key closed_at
 key command
 key completed_at
+key component # a ci domain part, the component label of cc:component_status (ci.rs)
 key consumer
 key context_md
 key count
@@ -149,6 +150,7 @@ key forge
 key forgejo
 key form
 key found
+key frame_ms # a Unity run's frame budget in ms as its meta.json says it (cases.rs)
 key from
 key fullname
 key gate
@@ -157,6 +159,7 @@ key generated_at
 key git_ref
 key github
 key glob
+key glyphs # a class's nights as one glyph each, `.` `k` `F` `-` (class_history.rs)
 key grafana
 key group_id # a settings group's id (settings.rs)
 key groups
@@ -427,48 +430,3 @@ key workflow
 key workflows
 key written
 
-open burn.rs drip_line 1
-open burn.rs head 2
-open burn.rs held 1
-open burn.rs name 1
-open burn.rs no_data 1
-open burn.rs stale 1
-open burn.rs text 1
-open burn.rs used_text 1
-open burn.rs word 1
-open capacity.rs confirm 1
-open capacity.rs name 1
-open capacity.rs sub 1
-open capacity.rs text 1
-open capacity.rs value 1
-open cards.rs big 1
-open cards.rs counted 1
-open cards.rs error 1
-open cards.rs head 1
-open cards.rs label 1
-open cards.rs sub 1
-open cards.rs text 1
-open cards.rs value 1
-open cases.rs frame_ms 1
-open cases.rs infra 1
-open cases.rs message 1
-open cases.rs refused 1
-open chain.rs chip 1
-open chain.rs error 1
-open chain.rs head 1
-open chain.rs label 1
-open chain.rs line 1
-open chain.rs rows 1
-open chain.rs sub 1
-open chain.rs why 1
-open ci.rs feed 1
-open ci.rs head 1
-open ci.rs line 1
-open ci.rs name 2
-open ci.rs pending_line 1
-open ci.rs red 1
-open ci.rs unread 1
-open ci.rs why 1
-open ci/pools.rs name 1
-open class_history.rs strip 1
-open costs.rs langfuse_error 1

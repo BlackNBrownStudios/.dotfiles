@@ -501,11 +501,11 @@ fn space(m: &Machine, h: &HostSpace) -> Option<Part> {
 fn slots(infra: &Infra, m: &Machine) -> (Vec<SlotUse>, Shown) {
     let mut out: Vec<SlotUse> = crate::ci::runners_now(infra)
         .into_iter()
-        .filter(|r| r.host == m.host && infra.pod(&r.name).is_none())
+        .filter(|r| r.host == m.host && infra.pod(&r.runner).is_none())
         .map(|r| SlotUse {
             state: r.state,
             job: r.job,
-            slot: r.name,
+            slot: r.runner,
             ..SlotUse::default()
         })
         .collect();

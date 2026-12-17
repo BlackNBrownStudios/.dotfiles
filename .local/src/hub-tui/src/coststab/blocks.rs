@@ -8,7 +8,10 @@ use super::*;
 pub(super) fn burn(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     if b.accounts.is_empty() {
         return vec![clip_line(
-            Line::from(vec![burn_dim("BURN  ", p), Span::raw(b.no_data.clone())]),
+            Line::from(vec![
+                burn_dim("BURN  ", p),
+                Span::raw(b.no_data.text().to_string()),
+            ]),
             w,
         )];
     }
@@ -43,7 +46,10 @@ fn burn_head(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
         _ => p.good(),
     };
     let time = |t: i64| crate::fmt::clock(t, b.at);
-    let mut drip = vec![burn_dim("DRIP  ", p), Span::raw(b.drip_line.clone())];
+    let mut drip = vec![
+        burn_dim("DRIP  ", p),
+        Span::raw(b.drip_line.text().to_string()),
+    ];
     if b.drip.held.is_some() {
         drip.push(Span::styled(
             format!("   dispatch held -> {}", burn::hold_badge()),
@@ -51,7 +57,7 @@ fn burn_head(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
         ));
     }
     // The headline wraps between its clauses, never inside one, so a narrow pane keeps all of it.
-    let parts: Vec<&str> = b.head.split(", ").collect();
+    let parts: Vec<&str> = b.head.full().split(", ").collect();
     let mut out: Vec<Line<'static>> = crate::fit::wrap(&parts, ", ", w.saturating_sub(6))
         .into_iter()
         .enumerate()
@@ -85,7 +91,7 @@ fn burn_note(a: &Account, p: Palette, w: usize) -> Option<Line<'static>> {
     let (text, style) = (a.note.full().to_string(), p.hue(a.note_level));
     Some(clip_line(
         Line::from(vec![
-            Span::styled(a.name.clone(), p.head()),
+            Span::styled(a.account.clone(), p.head()),
             Span::raw("  "),
             Span::styled(text.to_string(), style),
         ]),
@@ -104,18 +110,21 @@ fn burn_row(a: &Account, at: i64, p: Palette) -> Vec<Cell> {
         Cell::from(format!("[{on}{off}]"))
     };
     let room = || match &a.room {
-        Some(r) => cell(r.text.clone(), if r.ok { p.good() } else { p.bad() }),
+        Some(r) => cell(
+            r.text.text().to_string(),
+            if r.ok { p.good() } else { p.bad() },
+        ),
         None => cell("-", p.dim()),
     };
     let rate = |v: Option<f64>| v.map_or("-".into(), |v| format!("{v:.2}"));
     // A dollar budget has no pace line, so its pace cells say nothing.
     let paced = |s: String| if a.unpaced { "-".into() } else { s };
     vec![
-        cell(a.name.clone(), p.head()),
+        cell(a.account.clone(), p.head()),
         a.kind.clone().into(),
         a.live.to_string().into(),
         usage(),
-        a.used_text.clone().into(),
+        a.used_text.text().to_string().into(),
         pc(a.gone).into(),
         pc(a.reserve).into(),
         room(),
@@ -199,7 +208,7 @@ fn burn_foot(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
         out.push(clip_line(
             Line::from(vec![
                 burn_dim("KEYS  ", p),
-                Span::styled(k.head.clone(), head),
+                Span::styled(k.head.text().to_string(), head),
                 burn_dim("   rows in Consumers (K)", p),
             ]),
             w,

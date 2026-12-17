@@ -47,10 +47,8 @@ pub(crate) fn file(
     }
     // Who writes decides first: a row from an inboxing writer, on either lane and an epic too,
     // is a proposal for inbox-triage, and only a direct agent-lane write is refused an epic.
-    let inbox = writer.inboxes_row(&row_details);
-    if !inbox {
-        refuse_epic_on_board(lane, &[text])?;
-    }
+    let inbox = writer.inboxes_row(text, &row_details);
+    writer.refuse_direct(inbox, lane, text, (name, &proj_dir), systems)?;
     if lane == Lane::Agent && !projects::is_typed(text) {
         bail!("'{text}' is not `type(area): title` (README \"The task row\"); the agent board takes typed rows only, so nothing was added");
     }

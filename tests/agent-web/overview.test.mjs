@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { typedCard } from "./cardshape.mjs";
 
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 
@@ -45,7 +46,7 @@ const vitals = (o = {}) => ({ head: { role: "sub", text: "1 of 2 off target" }, 
   row("Outcome", "warn", ["Oldest request 340h, limit 72h", "12 unverified, limit 0"]),
 ], ...o });
 const answer = (v, o = {}) => ({ vitals: v, grafana: "", ...o });
-const card = (tab, title, o = {}) => ({ tab, title, big: "7", unit: "running", tone: "ok", bar: [], parts: [], lists: [], counted: "what was counted", error: null, link: "#" + tab, ...o });
+const card = (tab, title, o = {}) => typedCard({ tab, title, big: "7", unit: "running", tone: "ok", bar: [], parts: [], lists: [], counted: "what was counted", error: null, link: "#" + tab, ...o });
 const sections = () => [
   { site: "work", title: "Work", cards: [card("home", "Needs you", { tone: "warn", big: "2", unit: "asks" }), card("projects", "Projects")] },
   { site: "agents", title: "Agents", cards: [card("sessions", "Sessions"), card("flow", "Queue")] },

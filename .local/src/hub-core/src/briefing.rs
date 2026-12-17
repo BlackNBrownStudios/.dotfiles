@@ -846,14 +846,14 @@ fn costs(i: &Inputs) -> Area {
                 let (Some(s), Some(b)) = (a.usd_used, a.usd_budget) else {
                     // a gateway key or pool claude-acct could not read says so, never drops out
                     if a.kind.starts_with("litellm") {
-                        parts.push(format!("{} unknown", a.name));
+                        parts.push(format!("{} unknown", a.account));
                     }
                     continue;
                 };
                 if b > 0.0 && s >= b * SPEND_WARN {
                     level = level.max(Level::Warn);
                 }
-                parts.push(format!("{} {} of {}", a.name, usd(s), usd(b)));
+                parts.push(format!("{} {} of {}", a.account, usd(s), usd(b)));
             }
         }
         None => parts.push("sources unknown".into()),
