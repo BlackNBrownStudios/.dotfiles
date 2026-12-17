@@ -407,6 +407,32 @@ def mark_merge_queue(rows, entry, t):
             r["merge_queue"] = True
 
 
+def listed_names():
+    """The lowercase store names of the repos `schedules-sync repos` lists, or None when the list is unreadable. A repo
+    dropped from the list is no longer read, so it never reads as stale and never as a bare name's second match."""
+    try:
+        return {pr_name(f, r, h).lower() for f, r, _, h in read_repos() if has_prs(f, r)}
+    except OSError:
+        return None
+
+
+def stored_names(synced, want, listed):
+    """The store names `want` (lowercase) reads: the exact owner/repo, else, for a bare repo name (a landing: line
+    names a project, not owner/repo), every listed stored repo ending in it."""
+    exact = [k for k in synced if k.lower() == want]
+    if exact or "/" in want:
+        return exact
+    return [k for k in synced if k.lower().rsplit("/", 1)[-1] == want and (listed is None or k.lower() in listed)]
+
+
+def store_miss(arg, want, names):
+    """Why `names`, what `arg` read from the store, is no answer (exit 3), or None."""
+    if not names:
+        return f"{arg} is not in the PR store (schedules-sync repos)"
+    if want != "all" and len(names) > 1:
+        return f"{arg} is ambiguous in the PR store: {', '.join(sorted(names))}"
+
+
 def prs(argv, t):
     """`prs <repo|all> [--state S] [--since T] [--branch B] [--checks] [--by-repo]` -> (exit code, JSON, reason).
     With all, a stale repo is named in the reason (exit 1) and the rest still print, so one broken repo never
@@ -415,7 +441,7 @@ def prs(argv, t):
     its repo's GitHub merge queue at the last sync (sync.json's merge_queue) carries merge_queue true."""
     checks, by_repo = "--checks" in argv, "--by-repo" in argv
     argv = [a for a in argv if a not in ("--checks", "--by-repo")]
-    usage = ("prs <owner/repo|host/owner/repo|all> [--state open|merged|closed|all] [--since T] [--branch B] "
+    usage = ("prs <owner/repo|host/owner/repo|bare repo name|all> [--state open|merged|closed|all] [--since T] [--branch B] "
              "[--checks] [--by-repo]")
     if not argv or argv[0].startswith("-") or len(argv) % 2 != 1:
         return 2, "", usage
@@ -431,16 +457,14 @@ def prs(argv, t):
         return 2, "", "prs: --since is YYYY-MM-DDTHH:MM:SSZ"
     synced = read_sync(path=PRS_SYNC)
     want = argv[0].lower()
+    listed = listed_names()
     if want == "all":
-        try:  # a repo dropped from the list is no longer read, so it never reads as stale
-            listed = {pr_name(f, r, h).lower() for f, r, _, h in read_repos() if has_prs(f, r)}
-        except OSError:
-            listed = None
         names = sorted(k for k in synced if listed is None or k.lower() in listed)
     else:
-        names = [k for k in synced if k.lower() == want]
-    if not names:
-        return 3, "", f"{argv[0]} is not in the PR store (schedules-sync repos)"
+        names = stored_names(synced, want, listed)
+    miss = store_miss(argv[0], want, names)
+    if miss:
+        return 3, "", miss
     out, stale, groups = [], [], []
     for name in names:
         entry, at = synced[name], when(synced[name].get("synced_at"))
