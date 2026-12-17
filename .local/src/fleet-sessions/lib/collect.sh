@@ -373,8 +373,10 @@ collect_activity() {
 collect_wait() {
   { IFS= read -r land_wait; IFS= read -r wait_on; } < <(pr_wait "$g" "$state" "$xr" "$gd" "$ci" "$pr" "$oid" "$chain" "$qrow" "$islugs" "$mh")
   if { [ "$host" = - ] || [ -n "$wwait" ]; } && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then IFS=$'\t' read -r qwait qrepo qpr qdir < <(queue_wait_of "$cwd" "$cpid" "$gd" "$wwait"); fi
-  if [ "$g" = 1 ] && [ "$gd" != - ] && [ -n "$FLEET_QUEUE_LABEL" ] && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; }; then
-    qdepth="$(pr_queue_depth "$gd")"; qdepth="${qdepth:--}"
+  # The depth and slot are those of the repo the gate lands in (qrepo, set only when it is not the checkout's own).
+  if [ -n "$FLEET_QUEUE_LABEL" ] && { [ "$ojob" = queue ] || [ -n "$land_wait" ]; } \
+     && { [ "$qrepo" != - ] || { [ "$g" = 1 ] && [ "$gd" != - ]; }; }; then
+    IFS=$'\t' read -r qdepth qslot < <(landing_of "$gd" "$qrepo")
   fi
   wait_on="$(train_lapse "$wait_on" "$land_wait" "$host" "$qwait" "$ojob" "$gd")"
 }
@@ -488,13 +490,17 @@ collect_fact() {
   [ ! -e "$CLOSED/$sid" ] || n=1
 }
 
-# wait_project <gate dir> <session cwd> -> the project of the worktree the session's queue gate runs in when it is not the
-# session's own, else "-": a landing: line names the project the wait is in, so a unity-core-playground PR gated from a
-# dotfiles window reads as a unity-core-playground wait (ar-9013).
+# wait_project <gate dir> <session cwd> [<gate repo>] -> the project the session's queue gate lands in when it is not the
+# session's own, else "-": the project of <gate repo> (queue_wait_of's, an owner/repo other than the checkout's), else
+# of the worktree the gate runs in. A landing: line names the project the wait is in, so a unity-core-playground PR
+# gated from a dotfiles window reads as a unity-core-playground wait (ar-9013), and so does one a unity-core session
+# lands by `agent-land <N> --repo` from its own worktree (ar-10111).
 wait_project() {
-  local gp own
-  [ "$1" != - ] || { echo -; return 0; }
-  gp="$(resolve_project_name "$1" 2>/dev/null)"; own="$(resolve_project_name "$2" 2>/dev/null)"
+  local gp="" own
+  [ "${3:--}" = - ] || gp="$(project_lookup "$3" 2>/dev/null)" || gp=""
+  [ -n "$gp" ] || [ "$1" = - ] || gp="$(resolve_project_name "$1" 2>/dev/null)"
+  [ -n "$gp" ] || { echo -; return 0; }
+  own="$(resolve_project_name "$2" 2>/dev/null)"
   if [ -n "$gp" ] && [ "$gp" != _unscoped ] && [ "$gp" != "$own" ]; then echo "$gp"; else echo -; fi
 }
 
@@ -514,12 +520,12 @@ collect_emit() {
   if [ "${crit%%$'\t'*}" != - ]; then
     if [ "$pit" != - ]; then cpri="$(item_priority "$pit")"; else cpri="$(item_priority "${islugs%%,*}")"; fi
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${bucket%% *}" "$target" "$sid" \
     "$cwd" "$branch" "$pr" "$idle" "$ctx" "$planf" "$n" "${bucket#* }" "${pane:--}" "$e" "${dsp:--}" \
     "$pdone" "$ptotal" "$pnext" "$fin" "$behind" "$conflicts" "$state" "$ci" "$dirty" "$ahead" \
     "$(labels_of "$sid")" "${status:--}" "$age" "$asks" "$fact" "${blk:--}" \
     "$prs" "$(prs_cell <<<"$prs")" "$work" "$jobs" "$human" "$parked" "$compactions" "$topic" "$doing" "$said" "$gate" "$test" "$mh" \
-    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$crit" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}" "$pit" "$(wait_project "$qdir" "$cwd")" "$cpri"
+    "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$crit" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}" "$pit" "$(wait_project "$qdir" "$cwd" "$qrepo")" "$cpri" "${qslot:--}"
 }
 
 # plan_gated_fill: the board's gated phases and whole-plan rows (plan_gated_rows, plan_whole_rows), for plan_holders_fill.
@@ -594,7 +600,7 @@ collect_row() {
   local wait_on="" land_wait="" bitem; bitem="$(handed_item "$item" "$irel" "$state" "$qrow" "$gd" "$xr" "$pr" "$dirty" "$inpr" "$ojob" "$sid" "${target%%/*}:$tsess" "$irow")"
   # A session waiting its landing turn carries how long its gate has waited and how deep its repo's
   # landing queue is, so the shepherd names a multi-hour wait on its own line (ar-2525).
-  local qwait=- qdepth=- qrepo=- qpr=- qdir=-
+  local qwait=- qdepth=- qslot=- qrepo=- qpr=- qdir=-
   prof wait collect_wait
   # The transcript can be 40 MB, so it is read only for an idle session, or the one asking about itself (wake_facts).
   local cron=- wake=-

@@ -139,6 +139,32 @@ load 'common'
   assert_failure 3
 }
 
+@test "landing_of: the depth and slot holders of the repo a gate lands in, not the session checkout's (ar-10111)" {
+  # 2026-12-16 unity-core sessions landing unity-core-playground PRs read "0 PRs in the landing queue", unity-core's,
+  # while playground had #3978 in the slot and 2 queued.
+  git init -q "$SANDBOX/uc"; git -C "$SANDBOX/uc" remote add origin 'git@github.com:O/unity-core.git'
+  CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
+  : > "$LEDGER_DIR/prs_O_unity-core.tsv"
+  printf 'a\t3978\tOPEN\tPENDING\t-\t-\t\tt\tlanding-slot\nb\t3979\tOPEN\tPASS\t-\t-\t\tt\tlanding-queue\nc\t3980\tOPEN\tPASS\t-\t-\t\tt\tlanding-queue,urgent\nd\t3970\tMERGED\tPASS\t-\t-\t\tt\tlanding-queue\n' \
+    > "$LEDGER_DIR/prs_O_unity-core-playground.tsv"
+  run landing_of "$SANDBOX/uc" O/unity-core-playground
+  assert_success
+  assert_output "$(printf '2\t3978')"
+  # negative control: with no gate repo the checkout's own repo answers, which has none queued and no slot holder
+  run landing_of "$SANDBOX/uc" -
+  assert_output "$(printf '0\t-')"
+  # a gate repo the store cannot read, or does not list, says nothing, never the checkout's counts, and names no
+  # unreadable PR store (held_pr_now_read would refuse a held session's close on it)
+  touch "$LEDGER_DIR/PRS_FAIL_other"
+  run landing_of "$SANDBOX/uc" O/other
+  assert_output "$(printf -- '-\t-')"
+  rm "$LEDGER_DIR/PRS_FAIL_other"; touch "$LEDGER_DIR/PRS_UNLISTED"
+  run landing_of "$SANDBOX/uc" O/unlisted
+  assert_output "$(printf -- '-\t-')"
+  ! grep -q '^PR store' "$CACHE/unreadable" 2>/dev/null
+  [ ! -e "$CACHE/blind_row" ]
+}
+
 @test "prs_prefetch: one prs all read a pass fills every repo's file, repo_prs takes it without a call, a repo it lacks reads its own (ar-7952)" {
   CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
   printf '{"O/R":[{"number":11,"state":"OPEN","ci":"PASS"}],"git.example.test/o/x":[]}\n' > "$LEDGER_DIR/prs_by_repo.json"
