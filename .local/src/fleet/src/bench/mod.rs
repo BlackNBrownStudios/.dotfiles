@@ -17,6 +17,7 @@ pub mod landed;
 pub mod lead;
 pub mod ledger;
 pub mod live;
+pub mod models;
 pub mod notes;
 pub mod orphans;
 pub mod outcomes;
