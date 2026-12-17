@@ -263,12 +263,15 @@ load_kinds() {
     | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' <<<"$doc")
 }
 
-# load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_OBSERVER and DISPATCH_CLEANUP_NOT from classes.json `tier3`
-# (skip, observer, cleanup_not); a value already in the environment wins. An empty regex matches every row, so
+# load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_AUTHPR, DISPATCH_T3_OBSERVER and DISPATCH_CLEANUP_NOT from classes.json
+# `tier3` (skip, authpr, observer, cleanup_not); a value already in the environment wins. An empty regex matches every row, so
 # a registry that lacks one stops the run (78) instead of skipping or ranking every row.
 #  - skip: the human-merge list fill never promotes, whatever the judge says. Release cuts, secrets and auth,
 #    production data migrations (ask BwiKfB, 2026-11-21), money (the go hard gate), a device or the human's own
 #    machine, and wishes. Case-insensitive ERE.
+#  - authpr: the auth words of skip, matched (case-insensitive ERE) against each skip match. A row whose every match is
+#    one is an auth row, which policy.md's auth-pr rule may still start as a PR the human merges (authpr_row). Optional:
+#    empty, no row is an auth row.
 #  - observer: an improvement row (`#kpi/<k>`, filed by `fleet-bench improve`) or a typed finding retro and
 #    triage file. jq (Oniguruma) regex, matched case-insensitively against the row body.
 #  - cleanup_not: a row that touches what policy.md's tier 3 calls shared infrastructure is never cleanup,
@@ -279,6 +282,7 @@ load_tier3_policy() {
     IFS=$'\001' read -r s o c < <(jq -j '.tier3 | (.skip // ""), "\u0001", (.observer // ""), "\u0001", (.cleanup_not // "")' "$DISPATCH_CLASSES")
     : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}"
   fi
+  [ -n "${DISPATCH_T3_AUTHPR+x}" ] || DISPATCH_T3_AUTHPR=$(jq -r '.tier3.authpr // ""' "$DISPATCH_CLASSES")
   [ -n "$DISPATCH_T3_SKIP" ] && [ -n "$DISPATCH_T3_OBSERVER" ] && [ -n "$DISPATCH_CLEANUP_NOT" ] ||
     { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit "$EX_CONFIG"; }
 }

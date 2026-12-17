@@ -599,14 +599,39 @@ latest_verdicts() {
     | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
 }
 
-# legal_pr_verdict <project> <lane> <key> -- rc 0 when the row drafts a site's privacy or terms pages: its latest verdict
-# is a dispatch under policy.md's legal-pr rule, or its earlier item (a restart after a `failed` verdict finds none in
-# force) carries the tag. promote tags its item `legal-pr`, item_brief runs that PR-only and parks the PR for the
-# human, who approves the text before it merges (ask VrW5JU, ar-7194).
-legal_pr_verdict() {
-  agent-queue show "$3" --json 2>/dev/null | jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ")' >/dev/null 2>&1 ||
-    latest_verdicts | jq -e --arg p "$1" --arg l "$2" --arg k "$3" \
-      'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == "legal-pr")' >/dev/null
+# pr_rule_verdict <rule> <project> <lane> <key> -- rc 0 when the row's latest verdict is a dispatch under one of
+# policy.md's PR-only rules (legal-pr, auth-pr), or its earlier item (a restart after a `failed` verdict finds none in
+# force) carries the rule as a tag. promote tags its item with the rule, item_brief runs that PR-only and parks the PR
+# for the human: legal-pr a privacy or terms draft whose text the human approves (ask VrW5JU, ar-7194), auth-pr an
+# auth row of the human-merge list (authpr_row, hc-2205).
+pr_rule_verdict() {
+  agent-queue show "$4" --json 2>/dev/null | jq -e --arg r " $1 " '(" " + (.tags // "") + " ") | contains($r)' >/dev/null 2>&1 ||
+    latest_verdicts | jq -e --arg r "$1" --arg p "$2" --arg l "$3" --arg k "$4" \
+      'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == $r)' >/dev/null
+}
+
+# auth_words_only <text> -- rc 0 when the text names a DISPATCH_T3_SKIP word and every one it names is an auth word
+# (DISPATCH_T3_AUTHPR): login or access-control work, with no secret, key, prod, money or release word beside it.
+auth_words_only() {
+  local m n=0
+  [ -n "${DISPATCH_T3_AUTHPR:-}" ] || return 1
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    re_icase "$m" "$DISPATCH_T3_AUTHPR" || return 1
+    n=$((n + 1))
+  done < <(grep -oiE -- "$DISPATCH_T3_SKIP" <<<"$1")
+  [ "$n" -gt 0 ]
+}
+
+# authpr_row <project> <key> <text> [judging] -- rc 0 when a row the human-merge list holds may still pass the tier-3
+# gate under policy.md's auth-pr rule: its text names auth words alone (auth_words_only) and its latest verdict is
+# an auth-pr dispatch (pr_rule_verdict). judging (unjudged_rows) passes any such row, so the judge can name the rule
+# at all; a verdict already in force for its text is held there, and every other walk (fill, trainee) needs the
+# auth-pr verdict, so a `fits` dispatch or no verdict never starts one (hc-2205).
+authpr_row() {
+  auth_words_only "$3" || return 1
+  [ -z "${4:-}" ] || return 0
+  pr_rule_verdict auth-pr "$1" agent "$2"
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.

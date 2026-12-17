@@ -95,14 +95,17 @@ untagged_reads() {
 # tier-3 gate takes it (t3_rows) unless a DISPATCH_T3_SKIP word keeps it with the human; no untagged
 # worker reads its lane; its tier is past the unattended ceiling (a human-owned row); or its tags and
 # tier fit none. A project off_project names never gets here: candidates gives that reason instead.
-# nobody_why_set sets NOBODY.
+# An auth row (authpr_row) the judge dispatched under auth-pr is the gate's, so status leaves it off the human sheet.
+# nobody_why_set <workers> <lane> <text> [project] [key] sets NOBODY.
 nobody_why_set() {
   local lane="$2" text="$3" covers=0 t m   # lane: the row's owner (row_worker)
   ! untagged_reads "$1" "$lane" || covers=1
   row_tier_set "$text"; t=$TIER
   if [ "$lane" = agent ] && { [ "$t" = 3 ] || { [ -z "$t" ] && [ "$covers" = 0 ]; }; }; then
     m=$(grep -oiE -m1 -- "$DISPATCH_T3_SKIP" <<<"${text%%<!--*}" | awk 'NR==1')
-    if [ -n "$m" ]; then NOBODY="tier3 skip: $m"
+    if [ -n "$m" ] && [ -n "${5:-}" ] && authpr_row "${4:-}" "$5" "${text%%<!--*}"; then
+      NOBODY="tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges"
+    elif [ -n "$m" ]; then NOBODY="tier3 skip: $m"
     elif [ "$t" = 3 ]; then NOBODY="tier3 only: the tier-3 gate takes it"
     else NOBODY="tier3 only: no day worker reads the $lane lane"; fi
     return 0
@@ -705,7 +708,7 @@ cmd_candidates() {
             # suggest shows the agent rows no worker takes too, after the ones one does.
             [ "${SUGGEST:-0}" = 1 ] && [ "$own" = agent ] || continue
             rank=99 worker=''; row_tier_set "$text"; tier=${TIER:-null}
-            if [ -n "$poff" ]; then nobody=$poff; else nobody_why_set "$table" "$own" "$text"; nobody=$NOBODY; fi
+            if [ -n "$poff" ]; then nobody=$poff; else nobody_why_set "$table" "$own" "$text" "$name" "$key"; nobody=$NOBODY; fi
           else
             rank=$W_RANK worker=$W_NAME tier=$W_TIER
           fi

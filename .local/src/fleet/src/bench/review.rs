@@ -640,12 +640,12 @@ fn owners(
             ("slug", i.at("slug").clone()),
             ("state", i.at("state").clone()),
         ]);
-        // the human merges it: stamped pr_owner human, or a legal-pr item whatever its pr_owner, as
+        // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
         if str_at(i, "pr_owner") == "human"
             || str_at(i, "tags")
                 .split_whitespace()
-                .any(|t| t == "legal-pr")
+                .any(|t| t == "legal-pr" || t == "auth-pr")
         {
             who.put("human_merges", Value::Bool(true));
         }
@@ -1125,6 +1125,14 @@ mod tests {
         assert_eq!(
             class(
                 r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","tags":"legal-pr agent"}"#,
+                1_796_688_000
+            ),
+            Value::Str("none".into())
+        );
+        // so does an auth-pr item's (hc-2205)
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","tags":"agent auth-pr"}"#,
                 1_796_688_000
             ),
             Value::Str("none".into())
