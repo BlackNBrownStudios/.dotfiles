@@ -122,6 +122,17 @@ pub(crate) fn owner_of(line: &str) -> Option<Lane> {
     owner_words(line).first().and_then(|w| Lane::parse(w))
 }
 
+/// `out`, the retext of `old` to `new`, plus `old`'s owner tag when `new` types none and `old`'s
+/// names a lane (a malformed one is left for the retext to clear). On a one-sheet board the tag
+/// is the row's lane ([`row_lane`]), routing and not words: fleet-triage's `--text` retext of a
+/// red's row dropped it, moving the row off the agent lane its KPI and dispatch read (ar-10181).
+pub(crate) fn carry_owner(old: &str, new: &str, out: String) -> String {
+    match owner_of(old) {
+        Some(lane) if owner_words(new).is_empty() => md::add_tag(&out, &lane.owner_tag()),
+        _ => out,
+    }
+}
+
 /// Who does the row: its `#owner/` tag, else the lane of the sheet `file` it sits on.
 pub(crate) fn owner_or(line: &str, file: Lane) -> Lane {
     owner_of(line).unwrap_or(file)
