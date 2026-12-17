@@ -50,6 +50,7 @@
 .local/src/fleet       .local/src/agent-ask/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-sessions/
+.local/src/fleet       .local/src/fleet-shepherd/
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/project-map .config/shared-hooks/project-name.sh
 .local/src/project-map tests/fixtures/project-names.json

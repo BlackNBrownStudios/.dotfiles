@@ -1334,6 +1334,7 @@ jobs:
           tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-sessions --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-forge --version
+          tests/docker.sh --run .local/src/fleet/target/release/fleet-shepherd --version
       - uses: actions/upload-artifact@v4
         with:
           name: fleet-bin
@@ -1405,7 +1406,7 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p base/.local/src/fleet/target/release
-          for b in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge; do
+          for b in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; do
             grep -qx "name = \"$b\"" base/.local/src/fleet/Cargo.toml || continue
             cp -p ".local/src/fleet/target/release/$b" "base/.local/src/fleet/target/release/$b"
             tests/docker.sh --run "base/.local/src/fleet/target/release/$b" --version
@@ -1421,6 +1422,7 @@ jobs:
             base/.local/src/fleet/target/release/fleet-bench
             base/.local/src/fleet/target/release/fleet-sessions
             base/.local/src/fleet/target/release/fleet-forge
+            base/.local/src/fleet/target/release/fleet-shepherd
           if-no-files-found: error
           # As fleet-bin: a failed-jobs rerun of fail-before downloads this run's copy (ar-8803).
           retention-days: 14
