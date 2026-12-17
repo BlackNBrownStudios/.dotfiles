@@ -24,10 +24,9 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 5] = [
+const TOOLS: [&str; 4] = [
     "agent-queue",
     "claude-acct",
-    "agent-ask",
     "fleet-bench",
     "fleet-sessions",
 ];

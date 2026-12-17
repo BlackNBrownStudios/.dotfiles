@@ -4,7 +4,7 @@
 
 use super::judge::{ask_text, joinable};
 use super::sys::{self, fm_set, Env, Opt};
-use super::{delay, learn, set};
+use super::{delay, floor, learn, session, set};
 use agent_core::asks::Ask;
 use std::io::Write;
 use std::path::Path;
@@ -154,6 +154,7 @@ pub fn capability_unkeyed(env: &Env, ask: &Ask, keys: &[&str], note: bool) -> Op
 
 fn keys_of(env: &Env) -> String {
     sys::ok(
+        &["capabilities.sh"],
         "capability_keys \"$1\"",
         &[env.ctx.s("AGENT_ASK_CAPABILITIES_DOC")],
     )
@@ -360,12 +361,18 @@ fn sheet_row_words<'a>(
     ptask
 }
 
-/// The notes board an ask's rows go on: `ask_board`'s, the project_board map's (dotfiles ->
-/// agent-runtime), else the project's own name.
+/// The notes board an ask's rows go on: project-name.sh `project_board`'s (dotfiles ->
+/// agent-runtime), else the project's own name when the map names none.
 pub fn board_of(ask: &Ask) -> String {
     let project = ask.get("project");
-    sys::ok("ask_board \"$1\"", &[project])
-        .filter(|b| !b.is_empty())
+    let r = sys::bash(
+        &["project-name.sh"],
+        "project_board \"$1\"",
+        &[project],
+        &Opt::quiet(),
+    );
+    Some(r.out.trim().to_string())
+        .filter(|b| r.ok() && !b.is_empty())
         .unwrap_or_else(|| project.to_string())
 }
 
@@ -466,11 +473,11 @@ pub fn reroute_action(env: &Env, file: &Path) -> bool {
     }
     // A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
     for sid in env.sessions(&ask) {
-        match sys::reads("live_row \"$1\"", &[&sid]) {
-            Ok(Some(r)) if !r.is_empty() => return false,
-            Ok(_) => {}
-            // A dead bridge, or a panel that could not be read (live_row status 2), cannot say the
-            // asker is gone: the ask stays until a read works.
+        match session::live_row(&sid) {
+            Ok(Some(_)) => return false,
+            Ok(None) => {}
+            // A panel that could not be read, or a workers' read that failed, cannot say the asker
+            // is gone: the ask stays until a read works.
             Err(_) => return false,
         }
     }
@@ -518,12 +525,9 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
     {
         return None;
     }
-    let f = file.to_string_lossy();
     // A floor that is named, or that could not be read, leaves the ask with the human.
-    if !matches!(
-        sys::probe("human_floor \"$1\"", &[&ask_text(ask)]),
-        sys::Probe::No
-    ) || !matches!(sys::probe("ask_sets_words \"$1\"", &[&f]), sys::Probe::No)
+    if floor::human_floor(env, &ask_text(ask), None, None) != Ok(None)
+        || floor::sets_words(ask).is_some()
     {
         return None;
     }
@@ -548,10 +552,7 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
             .to_string()
     };
     // An answer that could take the human's work off the queue is theirs, however often they gave it.
-    if !matches!(
-        sys::probe("human_cancel \"$1\" \"$2\"", &[&f, &ans]),
-        sys::Probe::No
-    ) {
+    if floor::human_cancel(env, file, Some(&ans)).is_some() {
         return None;
     }
     Some((key, ans))

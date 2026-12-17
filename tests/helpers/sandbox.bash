@@ -206,16 +206,19 @@ sandbox_split_tool() {
   local front="fleet/target/release/$1"
   mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
   rm -rf "${SANDBOX:?}/src/$1"
-  cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
-  # A traced run (tests/run-bats.sh FN_TRACE) records a frame of the copy as the repo file it copies
-  # (PICK_TRACE_COPIES, tests/helpers/fn-trace/hook.bash): without it a test that runs the copy reached no function in the map.
-  if [ -n "${PICK_TRACE_DIR-}" ]; then
-    local copy repo
-    copy="$(cd "$SANDBOX/src/$1" && pwd -P)/" repo="$(cd "$REPO_ROOT/.local/src/$1" && pwd -P)/"
-    case $'\n'"${PICK_TRACE_COPIES-}" in
-      *$'\n'"$copy"$'\t'*) ;;
-      *) export PICK_TRACE_COPIES="${PICK_TRACE_COPIES-}$copy"$'\t'"$repo"$'\n' ;;
-    esac
+  # A tool that is Rust whole (agent-ask, ar-10168) has no folder: only its front is laid out.
+  if [ -d "$REPO_ROOT/.local/src/$1" ]; then
+    cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
+    # A traced run (tests/run-bats.sh FN_TRACE) records a frame of the copy as the repo file it copies
+    # (PICK_TRACE_COPIES, tests/helpers/fn-trace/hook.bash): without it a test that runs the copy reached no function in the map.
+    if [ -n "${PICK_TRACE_DIR-}" ]; then
+      local copy repo
+      copy="$(cd "$SANDBOX/src/$1" && pwd -P)/" repo="$(cd "$REPO_ROOT/.local/src/$1" && pwd -P)/"
+      case $'\n'"${PICK_TRACE_COPIES-}" in
+        *$'\n'"$copy"$'\t'*) ;;
+        *) export PICK_TRACE_COPIES="${PICK_TRACE_COPIES-}$copy"$'\t'"$repo"$'\n' ;;
+      esac
+    fi
   fi
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
@@ -370,7 +373,7 @@ sandbox_stubs() {
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
   done
-  # agent-ask is a split tool behind a Rust front: the folder and the built front, as the repo has them.
+  # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which

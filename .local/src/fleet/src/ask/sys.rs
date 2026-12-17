@@ -1,6 +1,6 @@
-//! What the judge, due and park ports reach outside the ask files: a child process, the bash entry
-//! as a library (the functions that stay bash until their own ports), and the entry's own
-//! configuration, read once from it so no default has a second home here.
+//! What the verbs reach outside the ask files: a child process, a shared bash lib as a library (the
+//! functions that stay bash in `.local/lib`), and agent-ask's settings: each default's one home is
+//! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
 use super::{drop, set, state};
 use crate::clock;
@@ -30,7 +30,7 @@ impl Ran {
     }
 
     /// The bridge itself failed, not the function it called: the shell could not start (127), the
-    /// entry would not load so the function was not found (127), the script was not runnable
+    /// lib would not load so the function was not found (127), the script was not runnable
     /// (126), or a signal ended it (128 and up). A bridged function answers 0 or 1.
     pub fn failed(&self) -> bool {
         self.code >= EX_BRIDGE
@@ -160,39 +160,66 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// The bash entry this binary sits beside (`<checkout>/.local/src/agent-ask/agent-ask`), resolved
-/// from the binary itself as the front resolves it.
-fn entry() -> Result<PathBuf, String> {
+/// `<checkout>/.local`, from this binary at `<checkout>/.local/src/fleet/target/release/<bin>`:
+/// the shared bash libs sit in its `lib/`. Resolved from the binary, as the front resolves a tool.
+pub fn local() -> Result<PathBuf, String> {
     let exe = crate::front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
-    crate::front::bash_dir(&exe, "agent-ask").map(|d| d.join("agent-ask"))
+    match exe.ancestors().nth(5) {
+        Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
+        _ => Err(format!(
+            "{} is not under <checkout>/.local/src/fleet/target/release, so no shared lib can be found",
+            exe.display()
+        )),
+    }
 }
 
-/// Run `script` in a bash that has sourced the agent-ask entry, which defines every function it
-/// has without running a verb. `args` are `$1`... of the script. A function that stays bash (the
-/// answer, the session reads, the shared libs) is called this way, so it keeps one home.
-pub fn bash(script: &str, args: &[&str], o: &Opt) -> Ran {
-    let entry = match entry() {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("agent-ask: {e}");
-            return Ran::none(EX_NO_RUN);
-        }
+/// The shared bash lib `name`: `.local/lib/<name>`, the two that live elsewhere by their own
+/// paths, and the override a test gives fleet-hosts.sh and project-name.sh.
+fn lib_path(name: &str) -> Result<PathBuf, String> {
+    let over = match name {
+        "fleet-hosts.sh" => "FLEET_HOSTS_LIB",
+        "project-name.sh" => "PROJECT_NAME_LIB",
+        _ => "",
     };
-    let entry = entry.to_string_lossy().into_owned();
-    let body = format!(". \"$1\"; shift; {script}");
-    let mut words = vec!["bash", "-c", body.as_str(), "bash", entry.as_str()];
+    if let Some(p) = std::env::var_os(over).filter(|p| !over.is_empty() && !p.is_empty()) {
+        return Ok(PathBuf::from(p));
+    }
+    let l = local()?;
+    Ok(match name {
+        "project-name.sh" => l.join("../.config/shared-hooks/project-name.sh"),
+        "panel-palette.sh" => l.join("src/tmux/panel-palette.sh"),
+        _ => l.join("lib").join(name),
+    })
+}
+
+/// Run `script` in a bash that has sourced the shared libs `libs` (`.local/lib` names) and nothing
+/// else, under the `set -uo pipefail` the libs were written for. `args` are `$1`... of the script.
+/// A function that stays bash in a shared lib (the judge's policy reads, settings, the hosts,
+/// project names) is called this way, so it keeps one home.
+pub fn bash(libs: &[&str], script: &str, args: &[&str], o: &Opt) -> Ran {
+    let mut paths = Vec::with_capacity(libs.len());
+    for l in libs {
+        match lib_path(l) {
+            Ok(p) => paths.push(p.to_string_lossy().into_owned()),
+            Err(e) => {
+                eprintln!("agent-ask: {e}");
+                return Ran::none(EX_NO_RUN);
+            }
+        }
+    }
+    let body = format!(
+        "set -uo pipefail; {}{script}",
+        ". \"$1\"; shift; ".repeat(paths.len())
+    );
+    let mut words = vec!["bash", "-c", body.as_str(), "bash"];
+    words.extend(paths.iter().map(String::as_str));
     words.extend_from_slice(args);
     run(&words, o)
 }
 
-/// `bash` with the stderr kept and nothing on stdin.
-pub fn bash_fn(script: &str, args: &[&str]) -> Ran {
-    bash(script, args, &Opt::default())
-}
-
 /// What a bridged function printed, trimmed of its trailing newline, when it succeeded.
-pub fn ok(script: &str, args: &[&str]) -> Option<String> {
-    let r = bash(script, args, &Opt::default());
+pub fn ok(libs: &[&str], script: &str, args: &[&str]) -> Option<String> {
+    let r = bash(libs, script, args, &Opt::default());
     r.ok().then(|| r.out.trim_end_matches('\n').to_string())
 }
 
@@ -206,26 +233,14 @@ pub enum Probe {
 }
 
 /// `ok`, with the three outcomes kept apart.
-pub fn probe(script: &str, args: &[&str]) -> Probe {
-    let r = bash(script, args, &Opt::default());
+pub fn probe(libs: &[&str], script: &str, args: &[&str]) -> Probe {
+    let r = bash(libs, script, args, &Opt::default());
     if r.ok() {
         Probe::Yes(r.out.trim_end_matches('\n').to_string())
     } else if r.failed() {
         Probe::Failed
     } else {
         Probe::No
-    }
-}
-
-/// A bash yes-or-no reader (exit 0 with its words, 1 for no): Ok(Some(words)), Ok(None), or the
-/// exit code when it could not answer, which a guard must read as a refusal, never as a no. Stricter
-/// than `probe`, which reads any exit under the bridge's as a no: the human-floor guards need this one.
-pub fn reads(script: &str, args: &[&str]) -> Result<Option<String>, i32> {
-    let r = bash(script, args, &Opt::default());
-    match r.code {
-        0 => Ok(Some(r.out.trim_end_matches('\n').to_string())),
-        1 => Ok(None),
-        c => Err(c),
     }
 }
 
@@ -268,7 +283,7 @@ pub fn utc_of(spec: &str) -> Option<String> {
     r.ok().then(|| r.out.trim().to_string())
 }
 
-/// The conf keys the ports read from the entry: ask-judge.conf's, by `judge_conf`.
+/// The conf keys the verbs read: ask-judge.conf's, by `judge_conf`.
 pub const CONF: &[&str] = &["DELAY_RULES", "PROMPT", "STANDING_BAR", "STANDING_DAYS"];
 
 /// A command line a conf holds (`AGENT_ASK_QUEUE_CMD=agent-queue`, a word list) as its words.
@@ -293,30 +308,165 @@ pub fn epoch_of(s: &str) -> Option<i64> {
     r.ok().then(|| r.out.trim().parse().ok()).flatten()
 }
 
-/// The entry's variables the ports read, and the conf keys asked for, taken in one bash. A default
-/// lives in the entry (`: "${AGENT_ASK_X:=...}"`), never here.
+/// The judge's verdict fields one verdict writes beside `judge`, dropped before the next verdict
+/// (judge.rs judge, check_settle) so none outlives the verdict that wrote it.
+const VERDICT_FIELDS: &str = "judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer judge_held_answer";
+
+/// agent-ask's settings: each `AGENT_ASK_*` from the environment when set and not empty, else its
+/// default here (`defaults`), the constants the verbs share, and what the shared libs own (the
+/// judge's levels and hard stops, the call ledger, this host, the panel palette, ask-judge.conf's
+/// keys), read from those libs in one bash.
 pub struct Ctx {
     vars: HashMap<String, String>,
 }
 
 impl Ctx {
+    /// The shared libs' values, and the conf keys asked for (`judge_conf`, which reads
+    /// AGENT_ASK_<key> in the environment first).
     const DUMP: &'static str = r#"
-for v in ASKS_ROOT ASK_SELF ASK_BIN EX_BUDGET JUDGE_KILL_WAIT VERDICT_FIELDS VERDICT_KEYS TIMED_OUT AGAIN REOPEN_RESUME JUDGE_HARD_STOPS JUDGE_LEVELS FLEET_HOST GH_CHECK AGENTCTL_CALLS C_BOLD C_DIM C_INP C_SEL C_ERR C_OFF $(compgen -A variable -- AGENT_ASK_); do
+for v in EX_BUDGET JUDGE_HARD_STOPS JUDGE_LEVELS FLEET_HOST AGENTCTL_CALLS C_BOLD C_DIM C_INP C_SEL C_ERR C_OFF; do
   printf '%s\0%s\0' "$v" "${!v-}"
 done
 for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
 
-    /// The entry's variables, and ask-judge.conf's `conf` keys (AGENT_ASK_<key> in the
-    /// environment first, as `judge_conf` reads them).
+    /// Each setting's default (the bash entry's, before the port). `bin` is `.local/bin`.
+    fn defaults(bin: &Path) -> Vec<(&'static str, String)> {
+        let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let home = env("HOME").unwrap_or_default();
+        let state = format!("{home}/.local/state/agent-ask");
+        let local = bin.parent().unwrap_or(bin).to_string_lossy().into_owned();
+        let agents =
+            env("AGENTCTL_CONF_DIR").unwrap_or_else(|| format!("{home}/.config/agentctl/agents"));
+        let dispatch = env("FLEET_DISPATCH_STATE")
+            .unwrap_or_else(|| format!("{home}/.local/state/agentctl/dispatch"));
+        let home_config =
+            env("HOME_CONFIG").unwrap_or_else(|| format!("{home}/dev/home/home-config"));
+        let lessons = agent_core::store::path("lessons");
+        vec![
+            ("ASK_BIN", bin.to_string_lossy().into_owned()),
+            // The guard's kill wait past the judge timeout (judge_guarded), which rejudge_missed
+            // also waits out.
+            ("JUDGE_KILL_WAIT", "5".into()),
+            ("VERDICT_FIELDS", VERDICT_FIELDS.into()),
+            // The keys verdict_save and verdict_restore carry to and from `<file>.first`.
+            (
+                "VERDICT_KEYS",
+                format!("{VERDICT_FIELDS} judge judge_reason judged_at judge_human_said"),
+            ),
+            // The judge_reason of a call the guard ended, at post or (AGAIN) on the pass that
+            // judged it once more, matched up to the guard's seconds.
+            ("TIMED_OUT", "the judge call timed out after ".into()),
+            ("AGAIN", ", at post and again on the next pass".into()),
+            // The `resume` reopen-on-answer sets; ask-resume runs it as `agent-ask reopen <id>`.
+            ("REOPEN_RESUME", "run: agent-ask reopen".into()),
+            // A question saying gh is signed out gets this check with no flag (check.rs).
+            (
+                "GH_CHECK",
+                "gh auth status --hostname github.com --active".into(),
+            ),
+            ("AGENT_ASK_QUEUE_CMD", "agent-queue".into()),
+            // The dispatch hosts snapshot: a worker with ghwf in its kit takes a gh workflow-scope
+            // ask's item (scope.rs).
+            ("AGENT_ASK_HOSTS_SNAP", format!("{dispatch}/hosts.json")),
+            // The board expire reads for a dropped task row and the rows gated on an ask (due.rs).
+            ("AGENT_ASK_NOTES_CMD", "notes".into()),
+            // What applies an ask's `set:` on the human's answer (answer.rs setting).
+            (
+                "AGENT_ASK_SETTINGS_CMD",
+                format!("{}/settings", bin.display()),
+            ),
+            ("AGENT_ASK_QUESTION_MAX", "150".into()),
+            // The words that make an approval a question about a duplicate or already-done item
+            // (post.rs drop_evidence_refusal).
+            (
+                "AGENT_ASK_DROP_EVIDENCE_WORDS",
+                "duplicate|dup of|already (done|landed|merged|shipped|built)|done by|landed by"
+                    .into(),
+            ),
+            (
+                "AGENT_ASK_JUDGE_CMD",
+                "agentctl-run --agent ask-judge".into(),
+            ),
+            // The guard on post's foreground judge call (seconds); past it the ask stays with the
+            // human.
+            ("AGENT_ASK_JUDGE_TIMEOUT", "30".into()),
+            // The scored rows a judge lane's 7-day score and runner KPI need before they show a
+            // percent (judge-eval), and the window of live answers a demote counts.
+            ("AGENT_ASK_LIVE_BAR", "30".into()),
+            // A live type goes back to shadow when precision over its last LIVE_BAR live answers
+            // falls under DEMOTE_PRECISION percent, counted once it has DEMOTE_MIN.
+            ("AGENT_ASK_DEMOTE_PRECISION", "85".into()),
+            ("AGENT_ASK_DEMOTE_MIN", "10".into()),
+            ("AGENT_ASK_DEMOTED", format!("{state}/demoted")),
+            ("AGENT_ASK_JUDGE_BOARD", "agent-runtime".into()),
+            // mechanism: wait-delivered's guard (seconds), so a delivery that never runs ends the
+            // wait in the state it is in.
+            ("AGENT_ASK_WAIT_TIMEOUT", "120".into()),
+            // How long `park` with no --until keeps an ask off the boards, by the item's priority.
+            (
+                "AGENT_ASK_PARK_CONF",
+                format!("{home}/.config/agent-ask/park.conf"),
+            ),
+            // The human-only actions whose posts share one ask (post, "One ask per blocker").
+            (
+                "AGENT_ASK_ACTIONS_CONF",
+                format!("{home}/.config/agent-ask/human-actions.conf"),
+            ),
+            // A credential for a service we run is minted through this table, so an ask for one
+            // is refused (route.rs).
+            (
+                "AGENT_ASK_CREDENTIALS_DOC",
+                format!("{home_config}/docs/credentials.md"),
+            ),
+            // The human-only table an action ask names its `capability:` key from (route.rs).
+            (
+                "AGENT_ASK_CAPABILITIES_DOC",
+                format!("{local}/src/docs/capabilities.md"),
+            ),
+            ("AGENT_ASK_RBW_CMD", "rbw".into()),
+            ("AGENT_ASK_LESSONS_CMD", "lessons".into()),
+            (
+                "AGENT_ASK_LESSONS_DIR",
+                lessons.to_string_lossy().into_owned(),
+            ),
+            // The standing orders that settle later asks of a shape (learn.rs).
+            (
+                "AGENT_ASK_STANDING_FILE",
+                format!("{agents}/standing-orders.conf"),
+            ),
+            ("AGENT_ASK_PROPOSE_CMD", "agent-propose".into()),
+            ("AGENT_ASK_STANDING_STAMP", format!("{state}/standing-pass")),
+            // The asks the last daily batch listed (due.rs batch).
+            ("AGENT_ASK_BATCH", format!("{state}/batch")),
+            // mechanism: a guard on each check that reaches a host (seconds), no operator choice.
+            ("AGENT_ASK_CHECK_TIMEOUT", "10".into()),
+        ]
+    }
+
+    /// The settings, and ask-judge.conf's `conf` keys.
     pub fn load(conf: &[&str]) -> Result<Ctx, String> {
-        let r = bash(Self::DUMP, conf, &Opt::quiet());
+        let bin = local()?.join("bin");
+        let r = bash(
+            &["judge.sh", "panel-palette.sh", "fleet-hosts.sh"],
+            Self::DUMP,
+            conf,
+            &Opt::quiet(),
+        );
         if !r.ok() {
             return Err(format!(
-                "could not read the bash entry's settings (exit {})",
+                "could not read the shared libs' settings (exit {})",
                 r.code
             ));
         }
-        let mut vars = HashMap::new();
+        let mut vars: HashMap<String, String> = Self::defaults(&bin)
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        for (k, v) in std::env::vars() {
+            if k.starts_with("AGENT_ASK_") && (!v.is_empty() || !vars.contains_key(&k)) {
+                vars.insert(k, v);
+            }
+        }
         let mut it = r.out.split('\0');
         while let (Some(k), Some(v)) = (it.next(), it.next()) {
             vars.insert(k.to_string(), v.to_string());
@@ -324,7 +474,7 @@ for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
         Ok(Ctx { vars })
     }
 
-    /// A variable, empty when the entry sets none.
+    /// A variable, empty when none is set.
     pub fn s(&self, k: &str) -> &str {
         self.vars.get(k).map_or("", String::as_str)
     }
@@ -428,8 +578,25 @@ impl Env {
     }
 
     /// Whether the runner switch `runner.<id>.ENABLED` is no (agentctl disable <id>).
+    /// A malformed override row counts as off, as agentctl-run refuses the call on one.
     pub fn runner_off(&self, id: &str) -> bool {
-        bash_fn("ask_runner_off \"$1\"", &[id]).ok()
+        let agents = std::env::var("AGENTCTL_CONF_DIR")
+            .ok()
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| {
+                format!(
+                    "{}/.config/agentctl/agents",
+                    agent_core::session::home().display()
+                )
+            });
+        let conf = format!("{agents}/{id}.conf");
+        ok(
+            &["settings.sh"],
+            "settings_runner_enabled \"$1\" \"$2\"",
+            &[id, &conf],
+        )
+        .as_deref()
+            != Some("yes")
     }
 
     /// The sessions waiting on the ask, the asker first.
@@ -441,6 +608,25 @@ impl Env {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_queue_holds_by_whole_id_from_one_read_and_an_unread_queue_holds_nothing() {
+        use crate::test_util::{logging_stub, Scratch};
+        let s = Scratch::new("holds");
+        let q = Queue::load(&logging_stub(
+            &s.0,
+            0,
+            "fix-menu\tK1\tyes|go\nship\tK1\t\nother\tK12\tok\n",
+        ));
+        assert!(q.read);
+        assert!(q.waits("K1") && q.waits("K12"));
+        assert!(!q.waits("K") && !q.waits("fix-menu"));
+        assert_eq!(q.holds[1], ("ship".into(), "K1".into(), String::new()));
+        let log = std::fs::read_to_string(s.0.join("stub.log")).unwrap();
+        assert_eq!(log, "ask-holds\n");
+        let dead = Queue::load(&logging_stub(&s.0, 1, ""));
+        assert!(!dead.read && !dead.waits("K1"));
+    }
 
     #[test]
     fn a_bridge_that_could_not_run_is_not_a_no() {
