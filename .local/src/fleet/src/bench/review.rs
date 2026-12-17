@@ -27,10 +27,7 @@ fn key(v: &Value) -> Result<String, String> {
 /// (ci_moved: lowercase old slug -> the slug GitHub answers), so a PR recorded under two slugs of
 /// a moved repo is one key, as kpi.sh's `canon` joins it (ar-9451).
 fn canon_key(v: &Value, moved: &Value) -> Result<String, String> {
-    key(v)?;
-    let repo = v.at("repo").text().to_lowercase();
-    let repo = moved.at(&repo).as_str().map_or(repo, str::to_lowercase);
-    Ok(format!("{repo}#{}", v.at("number").text()))
+    Ok(super::items::canon(&key(v)?, moved))
 }
 
 /// JQ_LIB `claimed`: `(.session_id // "") != ""`.
