@@ -100,7 +100,10 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
 @test "a re-queued validate item for a new PR head is runnable; an item runnable holds is named once with its gate and holder (ar-9880)" {
   started_item validate-ar-9120-fa7575d0 '' '' validate auto:validate running agent-runtime
   started_item validate-ar-9120-19fe819e '' '' validate auto:validate queued agent-runtime
-  sed -i '/^---$/i tags: validate\nreview_pr: o/x#5702' "$AGENT_QUEUE_DIR"/running/*-validate-ar-9120-fa7575d0.md "$AGENT_QUEUE_DIR"/queued/*-validate-ar-9120-19fe819e.md
+  # Both name their author, closed ok: a validate item with no after: is dead (ar-10087).
+  started_item ar-9120 '' '' '' '' done/2026-11-03 agent-runtime
+  sed -i '/^---$/i status: ok' "$AGENT_QUEUE_DIR"/done/2026-11-03/*-ar-9120.md
+  sed -i '/^---$/i tags: validate\nreview_pr: o/x#5702\nafter: ar-9120' "$AGENT_QUEUE_DIR"/running/*-validate-ar-9120-fa7575d0.md "$AGENT_QUEUE_DIR"/queued/*-validate-ar-9120-19fe819e.md
   started_item holder '' '' views '' running agent-runtime
   started_item waiter '' '' views '' queued agent-runtime
   started_item again '' '' '' '' queued agent-runtime

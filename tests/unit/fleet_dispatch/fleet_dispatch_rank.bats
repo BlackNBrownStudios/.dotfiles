@@ -162,7 +162,10 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   started_item vlive '' '' validate '' running agent-runtime
   started_item v1 '' '' validate '' queued agent-runtime
   started_item v2 '' '' validate '' queued agent-runtime
-  sed -i '/^---$/i tags: validate\nreview_pr: o/x#3' "$AGENT_QUEUE_DIR"/running/*-vlive.md "$AGENT_QUEUE_DIR"/queued/*-v[12].md
+  # Each validate item names its author, closed ok: one with no after: is dead (ar-10087).
+  started_item author '' '' '' '' done/2026-11-03 agent-runtime
+  sed -i '/^---$/i status: ok' "$AGENT_QUEUE_DIR"/done/2026-11-03/*-author.md
+  sed -i '/^---$/i tags: validate\nreview_pr: o/x#3\nafter: author' "$AGENT_QUEUE_DIR"/running/*-vlive.md "$AGENT_QUEUE_DIR"/queued/*-v[12].md
   # An item that changes code in that area is neither held by the validate items nor holds them.
   started_item fix '' '' validate '' queued agent-runtime
   run area_holders
