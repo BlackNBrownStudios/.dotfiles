@@ -25,7 +25,7 @@ const STOPS_RED: usize = 2; // mechanism: one stop can be a slow outlier, two in
 /// One step of a pass as its steps line says it: `reap settle-after 483s`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Step {
-    pub name: String,
+    pub name: Shown,
     pub secs: u64,
 }
 
@@ -87,7 +87,10 @@ pub fn steps(line: &str) -> Vec<Step> {
             Some((n.to_string(), secs))
         });
         if let Some((n, secs)) = timed {
-            out.push(Step { name: n, secs });
+            out.push(Step {
+                name: Shown::name(&n),
+                secs,
+            });
             name.clear();
         }
     }
@@ -100,9 +103,12 @@ fn slowest(v: &Value) -> Option<Step> {
     if v["stopped"] == true {
         let open = v["open"].as_u64().unwrap_or(0);
         let name = all.last().map_or("the first step".into(), |s| {
-            format!("the step after {}", s.name)
+            format!("the step after {}", s.name.full())
         });
-        all.push(Step { name, secs: open });
+        all.push(Step {
+            name: Shown::name(&name),
+            secs: open,
+        });
     }
     // The first of the slowest: max_by_key keeps the last of equals, so reverse first.
     all.into_iter().rev().max_by_key(|s| s.secs)
@@ -171,7 +177,7 @@ pub(crate) mod tests {
     #[test]
     fn a_step_ends_at_its_seconds_so_a_comma_in_its_name_stays() {
         let s = steps("reap wait 50s, queue (5 started) 140s, headroom, candidates and hosts 19s");
-        let names: Vec<_> = s.iter().map(|s| (s.name.as_str(), s.secs)).collect();
+        let names: Vec<_> = s.iter().map(|s| (s.name.full(), s.secs)).collect();
         assert_eq!(
             names,
             [
@@ -193,7 +199,7 @@ pub(crate) mod tests {
         assert_eq!(p.stops_in_row, 4, "all four of ctl-hel1's passes stopped");
         assert_eq!(p.outcome, None, "a stopped pass settled no outcome");
         let s = p.slowest.unwrap();
-        assert_eq!((s.name.as_str(), s.secs), ("reap sessions", 774));
+        assert_eq!((s.name.full(), s.secs), ("reap sessions", 774));
         // A pass of another host between two stops ends neither host's run of them.
         let mixed: Vec<_> = STOPPED_ON_HEL1.lines().skip(1).collect();
         let finished_between = format!(
@@ -211,10 +217,7 @@ pub(crate) mod tests {
         let p = last(one).unwrap();
         assert_eq!(p.stops_in_row, 1);
         let s = p.slowest.unwrap();
-        assert_eq!(
-            (s.name.as_str(), s.secs),
-            ("the step after reap rows", 1650)
-        );
+        assert_eq!((s.name.full(), s.secs), ("the step after reap rows", 1650));
     }
 
     #[test]

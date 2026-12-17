@@ -439,7 +439,7 @@ const fireFlow = (ev, e) => (onFlow[ev] || []).forEach((f) => f(e));
 test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each limit with the binding one marked, the counts, and the projects not taken", () => {
   const now0 = Math.floor(Date.now() / 1000) - 600;
   Object.assign(run("dnow"), { err: null, data: {
-    last_pass: { at: "2026-12-07T10:00:00", epoch: now0, outcome: "BLOCKED", reason: shown("load 5.1 over the 4.0 cap"), gate: "headroom", started: 0 },
+    last_pass: { host: "ctl-hel1", epoch: now0, secs: 754, stopped: false, outcome: "BLOCKED", gate: shown("load 5.1 over the 4.0 cap"), started: 0, slowest: { name: shown("reap sessions"), secs: 400 }, stops_in_row: 0, red: false, stale: false },
     pass_error: null, held: shown("load 5.1 over the 4.0 cap"),
     limits: [
       { key: "pace", label: lname("pace"), now: chip("3"), cap: chip("5"), room: chip("2"), binding: false, note: shown("under") },
@@ -450,8 +450,8 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
     waiting: [{ project: "personal/held", dispatch: "off", open: 7 }, { project: "personal/later", dispatch: "backfill", open: 2 }],
   } });
   const h = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
-  assert.match(h, /<span class="warn">BLOCKED<\/span> <span class="muted">\d\d:\d\d, 10m ago<\/span>/, "the pass, when, and its hue");
-  assert.match(h, /load 5\.1 over the 4\.0 cap/);
+  assert.match(h, /<span class="warn">BLOCKED<\/span> <span class="muted">ctl-hel1, \d\d:\d\d, 10m ago, ran 12m<\/span>/, "the holder, when, how long, and its hue");
+  assert.match(h, /load 5\.1 over the 4\.0 cap; slowest step reap sessions 6m/, "the gate, then the slowest step");
   assert.match(h, /Held: load 5\.1 over the 4\.0 cap/);
   assert.match(h, /<div id="q-dnow">/, "the block has its own box, so it repaints while the switch table holds focus");
   assert.match(h, /4 ready, 2 held by a gate, 1 waiting on an ask/);
@@ -459,6 +459,12 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   assert.equal((h.match(/>binding</g) || []).length, 1);
   assert.match(h, /<span class="n">personal\/held<\/span> <span class="warn" title="starts none of its rows">off<\/span> <span class="muted">7 open<\/span>/);
   assert.match(h, /<span class="muted" title="taken once no other board has a row">backfill<\/span>/);
+  // A stopped pass is amber, red with its run of stops when pass_health marks it red, and a stale stop says none ended since.
+  const stop = { stopped: true, outcome: null, gate: shown(""), secs: 1800, slowest: { name: shown("reap sessions"), secs: 720 } };
+  Object.assign(run("dnow").data.last_pass, stop, { red: true, stops_in_row: 3, stale: false });
+  assert.match(showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } })), /<span class="bad">stopped<\/span> <span class="muted">ctl-hel1, \d\d:\d\d, 10m ago, at 30m, 3 in a row<\/span>/, "a red stop: its hue and its run");
+  Object.assign(run("dnow").data.last_pass, { red: false, stale: true });
+  assert.match(showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } })), /<span class="warn">stopped<\/span> <span class="muted">ctl-hel1, \d\d:\d\d, 10m ago, at 30m, none ended since<\/span>/, "a stale stop is amber");
   // Each source fails on its own: a failed pass read leaves the limits and the counts drawn.
   Object.assign(run("dnow").data, { pass_error: shown("passes.jsonl: unreadable"), last_pass: null, counts: null, counts_error: shown("queue: no stats") });
   const part = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
@@ -470,7 +476,7 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
   Object.assign(run("dnow").data, { waiting_error: null });
   Object.assign(run("dnow").data, { pass_error: null, last_pass: null, counts: { ready: null, held: null, asks: 0 }, counts_error: null });
   const none = showControls(page([item()], { projects: { error: null, rows: [], focus_hours: [] } }));
-  assert.match(none, /No dispatch pass is recorded on this machine\./, "no pass is said, not drawn as zero");
+  assert.match(none, /No dispatch pass is recorded in the dispatch store\./, "no pass is said, not drawn as zero");
   assert.match(none, /- ready, - held by a gate, 0 waiting on an ask/, "an unsent count is a dash, never a zero");
   // A project's switch link searches the switch table for it.
   const picked = [];

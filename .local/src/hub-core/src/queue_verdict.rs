@@ -746,7 +746,11 @@ fn pass_says(p: &Pass, now: i64) -> (Level, String) {
         return (Level::Ok, text);
     }
     let slow = p.slowest.as_ref().map_or(String::new(), |s| {
-        format!(", slowest step {} {}", s.name, dur_secs(s.secs as f64))
+        format!(
+            ", slowest step {} {}",
+            s.name.full(),
+            dur_secs(s.secs as f64)
+        )
     });
     if p.stale {
         let text = format!(

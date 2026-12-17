@@ -65,7 +65,7 @@ function dnowPass(d) {
   const p = d.last_pass;
   if (!p) return `<div class="muted">No dispatch pass is recorded in the dispatch store.</div>`;
   const when = p.epoch ? `${clock(p.epoch * 1e3)}, ${ago(p.epoch)} ago` : "time unknown";
-  const slow = p.slowest ? `slowest step ${p.slowest.name} ${durSecs(p.slowest.secs)}` : "";
+  const slow = p.slowest ? `slowest step ${shownFull(p.slowest.name)} ${durSecs(p.slowest.secs)}` : "";
   const [word, tone, verb, extra] = p.stopped
     ? ["stopped", p.red ? "bad" : "warn", "at", p.red ? `, ${p.stops_in_row} in a row` : p.stale ? ", none ended since" : ""]
     : [p.outcome || "no outcome", DNOW_TONE[p.outcome] ?? "", "ran", p.started ? `, started ${p.started}` : ""];
