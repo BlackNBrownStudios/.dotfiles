@@ -138,7 +138,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
                 let _ = new_dirs.send(p.clone());
             }
             // The task below gathers each burst (`Burst`) and sends it once.
-            if let Some(msg) = classify(p) {
+            for msg in classify(p) {
                 let _ = raw.send(msg);
             }
         }
@@ -358,7 +358,7 @@ fn send_burst(tx: &broadcast::Sender<String>, burst: Vec<String>) {
 
 /// Events may have been missed: every page refetches and every event cache reads afresh.
 pub(super) const RESYNC_EVENT: &str = r#"{"kind":"resync"}"#;
-/// A new token snapshot: the Costs tab reads afresh.
+/// A new token snapshot, or a line on the chain record (Burn's drip): the Costs tab reads afresh.
 pub(super) const COSTS_EVENT: &str = r#"{"kind":"costs"}"#;
 /// Events whose kept read is dropped before the page is told: a refresh that raced ahead would
 /// get the old snapshot back.
@@ -407,6 +407,8 @@ pub(super) const QUEUE_EVENT: &str = r#"{"kind":"queue"}"#;
 /// The outbox or notes' ingest log moved, which `notes` appends each row write to: the board
 /// feed and its stats read afresh.
 pub(super) const OUTBOX_EVENT: &str = r#"{"kind":"outbox"}"#;
+/// A runner ledger or the chain record moved: Runners, a runner's page and Log's Judges read afresh.
+pub(super) const FLEET_EVENT: &str = r#"{"kind":"fleet"}"#;
 /// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
 pub(super) const SETTINGS_EVENT: &str = r#"{"kind":"settings"}"#;
 /// schedules-sync wrote state.json: the Pipelines section reads afresh.
@@ -438,7 +440,29 @@ pub(super) const CANDIDATES_EVENT: &str = r#"{"kind":"candidates"}"#;
 /// A Sentinel watch changed state: the Alerts tab reads afresh.
 pub(super) const ALERTS_EVENT: &str = r#"{"kind":"alerts"}"#;
 
-pub(super) fn classify(p: &Path) -> Option<String> {
+/// The events a changed path stands for, each a view that reads it. Most paths are one view's; the
+/// chain record (notes' `ingest.jsonl`) is read by Daily's outbox and the board feed, by Runners
+/// (dispatch's day, the ingest runner's steps) and by Costs' Burn (dispatch's drip), so a dispatch or
+/// land line refreshes all three.
+pub(super) fn classify(p: &Path) -> Vec<String> {
+    if is_chain_record(p) {
+        return [OUTBOX_EVENT, FLEET_EVENT, COSTS_EVENT]
+            .map(String::from)
+            .into();
+    }
+    kind(p).into_iter().collect()
+}
+
+/// notes' chain event log, `<state>/notes/ingest.jsonl`.
+fn is_chain_record(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| n == "ingest.jsonl")
+        && p.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "notes")
+}
+
+/// The one event a path other than the chain record stands for.
+fn kind(p: &Path) -> Option<String> {
     if p == agent_core::vocab::fleet_state_file() || p == boards::shepherd_dir().join("watch.log") {
         return Some(r#"{"kind":"watch"}"#.to_string());
     }
@@ -497,16 +521,15 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     {
         return Some(r#"{"kind":"actions"}"#.to_string());
     }
-    // Daily's outbox: the doc and the chain event log of what intake did with its lines. Before
-    // `ext`, which reads any other `.jsonl` as a transcript.
-    if name == "outbox.md" || (parent == "notes" && name == "ingest.jsonl") {
+    // Daily's outbox doc (its chain event log is `classify`'s).
+    if name == "outbox.md" {
         return Some(OUTBOX_EVENT.to_string());
     }
     let ext = p.extension()?.to_str()?;
     if (parent == "agentctl" && name == "runs.jsonl")
         || (parent == "dispatch" && name == "verdicts.jsonl")
     {
-        return Some(r#"{"kind":"fleet"}"#.to_string());
+        return Some(FLEET_EVENT.to_string());
     }
     match ext {
         JSON if parent == "sessions" => Some(r#"{"kind":"sessions"}"#.to_string()),

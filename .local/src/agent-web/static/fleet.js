@@ -432,8 +432,7 @@ function runnersShow() {
   if (rst.name !== name) Object.assign(rst, { name, data: null, err: null, log: null, sel: "", open: new Set(), folds: {} });
   return fleetQ.show();
 }
+// The chain record pushes a fleet event too, so the ingest runner page re-reads on it.
 function runnersEvent(ev) {
   fleetQ.onEvent(ev);
-  // The chain event log pushes as the outbox's kind; only a runner page with the ingest table reads it.
-  if (ev.kind === "outbox" && rst.data?.extras?.kind === "ingest") queryStale("/api/fleet/runner");
 }
