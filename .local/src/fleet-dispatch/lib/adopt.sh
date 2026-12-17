@@ -648,6 +648,30 @@ partial_own_open_pr() {
   own_parked_pr "$1" "$2" "$view" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs" || :
 }
 
+# partial_validate_held <slug> <session> <item json> <state> <merged> -- settle_partial's wait on a live validate
+# item (agent-land validate_gate), whose session makes the final landing: a requeue starts a session with nothing
+# to do, and a second end files a stuck row (ar-5237, ar-5334). Succeeds when the item waits on it (moved to review
+# once). With the rest of its PRs merged (<merged>, partial_rest_merged's), a verdict has nothing left to merge and the
+# validate item, held on the author by its after:, never starts: it is cancelled as moot and this fails, so the
+# unpark runs; a refused cancel goes to reap_stuck's ask. Why: ar-8975 sat in review from 2026-12-15 on
+# validate-ar-8975-94ecfb67 after .dotfiles#5618 merged (ar-10202). Reads settle_item's st through <state>.
+partial_validate_held() {
+  local v; v=$(live_validate "$1" "$3")
+  [ -n "$v" ] || return 1
+  if [ -n "$5" ]; then
+    if agent-queue cancel "$v" --as moot --why "its author $1's PR $5 merged without its verdict" >/dev/null 2>&1; then
+      logline "reaped $2: cancelled validate item $v: $5 merged without its verdict"; return 1
+    fi
+    reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: its validate item $v, moot since $5 merged, did not cancel" \
+      "chore(land): validate item $v of a partial whose rest merged ($5) will not cancel, so the partial stays parked; cancel it or close the partial"
+    return 0
+  fi
+  [ "$4" != review ] || return 0
+  reap_move "$1" review --if "$4" >/dev/null || return 0
+  note_add "$1" "$3" "session $2 ended; $v lands its final landing"
+  logline "reaped $2: queue item $1 in review: $v lands its final landing"
+}
+
 # partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the PRs it
 # parked on (partial_waits_on; an older stamp of the raw pr: also counts). A later --partial landing changes
 # that list (agent-land), and that stage gets its own one requeue.

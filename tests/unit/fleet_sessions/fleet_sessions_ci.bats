@@ -241,10 +241,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   # NEGATIVE CONTROL: a single failed PR run raises nothing
   run pr_stuck <<<"[$(pr feat/a startup_failure 11 1)]"
   assert_output ''
-  # a new PR the workflow fails to start on moves the newest run, not the fact: the shepherd escalates it once
-  assert_equal "$(fact_key 'NIGHTLY o PR-only workflow fails to start on PRs: Gate guard (3 branches, newest run 14)')" \
-    "$(fact_key 'NIGHTLY o PR-only workflow fails to start on PRs: Gate guard (3 branches, newest run 13)')"
-  [ "$(fact_key 'NIGHTLY o red: Tests @abcd1234 (#5)')" = 'NIGHTLY o red: Tests @abcd1234 (#5)' ]
+  # the fact key that keeps it one fact across new runs: fleet crate sessions::ledger, a_fact_key_keeps_what_names_the_fact_and_drops_what_moves
 }
 
 @test "end to end: a PR-only workflow failing to start on every PR is its own NIGHTLY row, not a base red; one failed PR run none (ar-9632)" {
