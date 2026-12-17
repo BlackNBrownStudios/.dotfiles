@@ -234,11 +234,16 @@ pub(crate) mod test_util {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    /// A fresh scratch dir per test, removed on drop; `name` is unique per test.
+    /// A fresh scratch dir per call, removed on drop. A process-wide count makes each path its own, so a
+    /// helper that several parallel tests call with one `name` (bench::models `rt()`) never has its dir
+    /// removed by another test's drop while it reads (PR #6057's red).
     pub struct Scratch(pub PathBuf);
     impl Scratch {
         pub fn new(name: &str) -> Self {
-            let p = std::env::temp_dir().join(format!("fleet-test-{}-{name}", std::process::id()));
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p =
+                std::env::temp_dir().join(format!("fleet-test-{}-{n}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&p);
             fs::create_dir_all(&p).unwrap();
             Scratch(p.canonicalize().unwrap())
