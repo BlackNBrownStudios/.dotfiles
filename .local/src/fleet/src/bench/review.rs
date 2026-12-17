@@ -83,22 +83,6 @@ fn unique_vals(mut v: Vec<Value>) -> Vec<Value> {
     v
 }
 
-/// One `@tsv` cell.
-pub(super) fn tsv(v: &Value) -> Result<String, String> {
-    Ok(match v {
-        Value::Null => String::new(),
-        Value::Str(s) => s
-            .replace('\\', "\\\\")
-            .replace('\t', "\\t")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r"),
-        Value::Arr(_) | Value::Obj(_) => {
-            return Err(format!("{} is not valid in a tsv row", v.to_json()))
-        }
-        v => v.to_json(),
-    })
-}
-
 fn merge_row(repo: Value, number: Value, sid: Value, merged: i64) -> Value {
     Value::obj(vec![
         ("repo", repo),
@@ -185,7 +169,7 @@ pub fn merged(
         if have.get(&k).is_some_and(|row| claimed(row) || !claimed(&r)) {
             continue;
         }
-        let cells = ["repo", "number", "merged", "session_id"].map(|f| tsv(r.at(f)));
+        let cells = ["repo", "number", "merged", "session_id"].map(|f| json::tsv_cell(r.at(f)));
         out.push_str(&cells.into_iter().collect::<Result<Vec<_>, _>>()?.join("\t"));
         out.push('\n');
     }

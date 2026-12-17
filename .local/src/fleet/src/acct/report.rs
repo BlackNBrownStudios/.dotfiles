@@ -316,10 +316,7 @@ fn tail(r: &Value, now: i64) -> String {
 }
 
 fn why_of(r: &Value) -> String {
-    match r.at("room").at("why") {
-        Value::Null => String::new(),
-        v => v.text(),
-    }
+    crate::json::join_cell(r.at("room").at("why"))
 }
 
 /// The best Claude account with room, whether one is unread, and the account a refused start

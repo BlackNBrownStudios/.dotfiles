@@ -343,21 +343,13 @@ pub fn done_from(items: &[Value], since: i64) -> Result<i64, String> {
     Ok(first)
 }
 
-/// What a join of fields makes of a value: a string as it is, nothing for null.
-fn joined(v: &Value) -> String {
-    match v {
-        Value::Null => String::new(),
-        v => v.text(),
-    }
-}
-
 fn cell(label: &str, v: &Value) -> Option<String> {
     (!matches!(v, Value::Null)).then(|| format!("{label}{}", v.text()))
 }
 
 /// One active request's line.
 fn active_line(a: &Value) -> String {
-    let mut p = vec![joined(a.at("request"))];
+    let mut p = vec![json::join_cell(a.at("request"))];
     if !matches!(a.at("n"), Value::Null) {
         p.push(format!("{} of {}", a.at("n").text(), a.at("m").text()));
     }
@@ -392,7 +384,10 @@ fn finished_line(f: &Value) -> Result<String, String> {
         .as_str()
         .and_then(|s| clock::from_utc_iso(s).ok())
         .ok_or_else(|| format!("finished is no time: {}", f.at("finished").to_json()))?;
-    let mut p = vec![joined(f.at("request")), joined(f.at("outcome"))];
+    let mut p = vec![
+        json::join_cell(f.at("request")),
+        json::join_cell(f.at("outcome")),
+    ];
     p.push(if prs.is_empty() {
         "no PR".into()
     } else {

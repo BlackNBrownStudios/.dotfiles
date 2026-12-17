@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-sessions lib/state.sh: The state document and everything over it: tick, write_state, json_rows, sessions_prom, the mark, escalate, nudged and label subcommands, and the list, explain and close views.
+# fleet-sessions lib/state.sh: The state document and everything over it: tick, write_state, json_rows, sessions_prom, the mark, escalate, nudged and label subcommands, and the list, explain, close and worker views, each a `sess_store` call into the fleet crate's src/sessions/views.rs.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # ledger_store <op> [word]... -> `sess_store <op>` over the shepherd ledger and the labels (the fleet crate's
@@ -283,59 +283,16 @@ tick_summary() {
 
 # explain <who>: one session as the last pass saw it, from the state document. It runs no pass,
 # so it answers at once and can be up to one pass old, which the first line says.
-explain() {
-  local who="${1:-}"
-  [ -n "$who" ] || { echo "usage: fleet-sessions explain <target|session|session id>" >&2; return 2; }
-  [ -f "$STATE_FILE" ] || { echo "fleet-sessions: no state document at $STATE_FILE" >&2; return 1; }
-  # bounded: an epoch second or a count
-  jq -re --arg w "$who" --argjson now "$(date +%s)" '
-    def hrs: if . == null or . == 0 then "0m" elif . < 60 then "\(.)m" else "\((. / 60 + 0.5) | floor)h" end;
-    def line($k; $v): "\($k | . + ("         " | .[($k | length):]))\($v)";
-    . as $d
-    | [.sessions[] | select(.session_id == $w or .target == $w or (.target | sub("^[^/]*/"; "")) == $w
-        or (.target | sub("^[^/]*/"; "") | sub(":[^:]*$"; "")) == $w)][0] // empty
-    | ((.prs // []) | [(map(select(.state == "MERGED")) | length), length]) as [$m, $n]
-    | (.time // {}) as $t
-    | ["\(.target)  \(.bucket)  (state \(($now - $d.generated_epoch) / 60 | floor)m old)",
-       line("task"; .topic // "-"),
-       line("time"; "open \(.age_min | hrs): \($t.work_min | hrs) work, \($t.gate_min // 0 | hrs) gate, \($t.test_min // 0 | hrs) test, \($t.jobs_min | hrs) jobs, \($t.human_min | hrs) you, \($t.parked_min | hrs) parked; idle \(.idle_min | hrs) now; \(.compactions // 0) compactions"),
-       line("plan"; if .phases_total then "\(.phases_done)/\(.phases_total)\(if .next_phase then ", next: \(.next_phase)" else "" end)" elif ((.reason // "") | test("plan file is missing")) then "plan file missing" else "no checklist" end),
-       line("branch"; "\(.branch)\(if .pr != "-" then " (PR #\(.pr))" else "" end)"),
-       line("PRs"; "\($m) merged of \($n)"),
-       ((.prs // [])[] | "  \(.repo)#\(.number)  \((.state // "unknown") | ascii_downcase)\(if .merged_at then "  \(.merged_at | fromdate | strflocaltime("%a %H:%M"))" else "" end)"),
-       line("doing"; .doing // "-"),
-       line("said"; .said // "-"),
-       line("why"; .reason),
-       (.pr as $pr | .critical // empty | line("critical"; "PR #\($pr) \(.place), \(.rows | join(", ")) wait on it")),
-       ((.blockers // [])[] | "  - \(.)")] | .[]' "$STATE_FILE" \
-    || { echo "fleet-sessions: no session in the state document matches '$who'" >&2; return 2; }
-}
+explain() { sess_store explain --state "$STATE_FILE" -- "${1:-}"; }
 
 # close_view [--json]: every session in the state document by its close verdict, now first, then
 # after, then keep, each oldest-quiet first: where it is (bucket, phases, eta) and why. Reads the
 # document `tick` wrote a minute ago, so it costs no collect; one read, so counts and rows agree.
 # A document older than FLEET_STATE_STALE_SECS, or one without verdicts, is named on stderr.
 close_view() {
-  [ -r "$STATE_FILE" ] || { echo "fleet-sessions: no state document at $STATE_FILE" >&2; return 1; }
-  local doc age
-  # bounded: an epoch second or a count
-  doc="$(jq -c --argjson now "$(date +%s)" '{age: ($now - (.generated_epoch // 0)),
-    rows: ([.sessions[] | select((.labels // []) | index("shepherd") | not)]),
-    } | .bare = (.rows | map(select(.close == null)) | length)
-      | .rows |= (map(select(.close != null))
-                  | sort_by((.close.verdict | {now: 0, after: 1, keep: 2}[.] // 3), -(.idle_min // 0)))' \
-    "$STATE_FILE")" || return 1
-  age="$(jq -r .age <<<"$doc")"
-  [ "$age" -le "$(state_stale_secs)" ] \
-    || echo "fleet-sessions: the state document is $((age / 60))m old: is fleet-state.timer running?" >&2
-  [ "$(jq -r .bare <<<"$doc")" = 0 ] \
-    || echo "fleet-sessions: $(jq -r .bare <<<"$doc") session(s) carry no verdict (a document from before close)" >&2
-  if [ "${1:-}" = --json ]; then jq -c '.rows[]' <<<"$doc"; return; fi
-  jq -r '.rows | [("now", "after", "keep") as $v | "\($v) \(map(select(.close.verdict == $v)) | length)"]
-    | join(", ")' <<<"$doc"
-  jq -r '.rows[] | [.close.verdict, (.target | sub("^[a-z]+/"; "")), .bucket,
-      (if .phases_total then "\(.phases_done)/\(.phases_total) \(.pct)%" else "-" end),
-      "\(.idle_min // 0)m", (.eta // "-"), .close.why] | @tsv' <<<"$doc" | column -t -s $'\t'
+  local as=()
+  [ "${1:-}" != --json ] || as=(--json)
+  sess_store close-view --state "$STATE_FILE" --stale "$(state_stale_secs)" "${as[@]}"
 }
 
 # close_self <rows>: this session's own verdict, from a fresh collect (CLOSE_SELF names it) and not
@@ -381,16 +338,10 @@ on_worker() {
 # worker's transcript, so what will wake this session (pending_wakes) is read here too, from agent-panel's
 # transcript and start for it.
 close_self_held() {
-  local f doc age row cwd dirty=0 ahead=0 tx started wake
-  f=$STATE_FILE
-  doc="$(jq -c . "$f" 2>/dev/null)" && [ -n "$doc" ] \
-    || { echo "after: the lease holder has sent no state to this worker yet ($f); ask again in a minute"; return 1; }
-  age=$(( $(date +%s) - $(jq -r '.generated_epoch // 0' <<<"$doc") ))
-  [ "$age" -le "$(state_stale_secs)" ] \
-    || { echo "after: the lease holder's state is $((age / 60))m old; ask again once it is fresh"; return 1; }
-  row="$(jq -c --arg s "$CLOSE_SELF" '[.sessions[]? | select(.session_id == $s)][0] // empty' <<<"$doc")"
-  [ -n "$row" ] \
-    || { echo "after: the lease holder has not read session $CLOSE_SELF yet; ask again in a minute"; return 1; }
+  local row cwd dirty=0 ahead=0 tx started wake
+  # The holder's row for this session, or the line saying why there is none yet (views.rs holder_row).
+  row="$(sess_store holder-row --state "$STATE_FILE" --stale "$(state_stale_secs)" -- "$CLOSE_SELF")" \
+    || { printf '%s\n' "$row"; return 1; }
   cwd="$(jq -r '.cwd // empty' <<<"$row")"
   if [ -d "$cwd" ] && git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; then
     dirty="$(dirty_paths "$cwd" "" | grep -c .)" || dirty=0
@@ -540,15 +491,7 @@ worker_state_push() {
 }
 
 # worker_view <worker> <state document> -> the document as that worker reads it (worker_state_push).
-worker_view() {
-  jq -c --arg h "$1" --arg me "${FLEET_HOST:-}" '
-    .written_by = (.host // $me) | .host = $h
-    | .sessions |= map(
-        if .target == null then .
-        elif .host == $h then .host = null | .target |= ltrimstr($h + "@")
-        elif .host == null then .host = $me | .target = ($me + "@" + .target)
-        else . end)' "$2"
-}
+worker_view() { sess_store worker-view --me "${FLEET_HOST:-}" -- "$1" "$2"; }
 
 # takeover_pages -> {"<sid>\t<fact>": true} for each page line in $TAKEOVERS (json_rows' takeover_paged), with or
 # without its epoch; the shepherd drops a line once its session works again (takeover_unpage). No ledger
@@ -830,36 +773,8 @@ sessions_prom() {
 # (worker_state_push). Its age is the first line; one older than FLEET_STATE_STALE_SECS, or none, exits 1
 # naming --fresh (a full pass) and the timer, and never runs a pass of its own.
 list_view() {
-  local f=$STATE_FILE where="" epoch age
-  local fix="run \`fleet-sessions --fresh\` or check fleet-state.timer"
-  if on_worker; then
-    # A worker runs no timer, and its own pass is blind (on_worker): only the lease holder's push helps.
-    where=" (pushed by the lease holder)"
-    fix="the lease holder pushes this document each minute: ask again shortly, or check fleet-state.timer on the lease holder"
-  fi
-  [ -r "$f" ] || { echo "fleet-sessions: no state document at $f: $fix" >&2; return 1; }
-  epoch="$(jq -r '.generated_epoch // empty' "$f" 2>/dev/null)"
-  [[ "$epoch" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $f is not a state document: $fix" >&2; return 1; }
-  age=$(( $(date +%s) - epoch ))
-  if [ "$age" -gt "$(state_stale_secs)" ]; then
-    echo "fleet-sessions: the state document $f is $((age / 60))m old: $fix" >&2
-    return 1
-  fi
-  echo "state document $((age / 60))m old$where; \`fleet-sessions --fresh\` runs a full pass"
-  # Fields join on the unit separator, not @tsv, which would double a backslash in a reason. A row's
-  # target sorts as the full pass sorts it (server prefix first) and prints without that prefix.
-  jq -r --arg order "$BUCKET_ORDER" '(.vocab.buckets // ($order | split(" "))) as $order
-    | def s: if . == null then "" else tostring | gsub("[\t\n\u001f]"; " ") end;
-    [(.main // [] | .[] | [((.fact // "NIGHTLY") | split(" ")[0]), .repo, "-", "-", 0, .reason, .nudged, "-", "-"]),
-       (.shared // [] | .[] | ["SHARED", .test, "-", "-", 0, .reason, .nudged, "-", "-"]),
-       (.sessions[] | [.bucket, .target, .branch, .pr, (.idle_min // 0), .reason, .nudged,
-                       (.dispatch // "-"), ((.labels // []) | if length == 0 then "-" else join(",") end)])]
-    | . as $rows
-    | (["NIGHTLY", "CHECKOUT", "SHARED"] + $order)[] as $b
-    | ($rows | map(select(.[0] == $b)) | sort_by(.[1])) as $g
-    | select($g | length > 0)
-    | "H\u001f\($b)", ($g[] | "R\u001f" + (.[1:] | .[0] |= sub("^[^/]*/"; "") | map(s) | join("\u001f")))' "$f" \
-    | awk -F'\037' '$1 == "H" { print $2; next }
-        { printf "  %-44s %-28s %-6s %4sm  %s%s%s%s\n", $2, $3, $4, $5, $6, ($7 == "true" ? "  (nudged)" : ""),
-            ($8 != "-" ? "  [dispatch: " $8 "]" : ""), ($9 != "-" ? "  [labels: " $9 "]" : "") }'
+  local worker=()
+  # A worker runs no timer, and its own pass is blind (on_worker): only the lease holder's push helps.
+  ! on_worker || worker=(--worker)
+  sess_store list-view --state "$STATE_FILE" --stale "$(state_stale_secs)" --order "$BUCKET_ORDER" "${worker[@]}"
 }

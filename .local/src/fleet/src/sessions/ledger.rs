@@ -589,16 +589,21 @@ impl Live {
     }
 }
 
+/// A target without its server prefix (`sub("^[^/]*/"; "")`).
+pub(super) fn past_server(t: &str) -> &str {
+    t.split_once('/').map_or(t, |(_, rest)| rest)
+}
+
 /// Whether row `r` is named by `w`: its id, its target, the target past its server, or that past
 /// its window.
-fn names(r: &Value, w: &str) -> bool {
+pub(super) fn names(r: &Value, w: &str) -> bool {
     if r.at("session_id").as_str() == Some(w) {
         return true;
     }
     let Some(t) = r.at("target").as_str() else {
         return false;
     };
-    let tm = t.split_once('/').map_or(t, |(_, rest)| rest);
+    let tm = past_server(t);
     let sess = tm.rsplit_once(':').map_or(tm, |(s, _)| s);
     t == w || tm == w || sess == w
 }

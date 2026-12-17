@@ -57,14 +57,21 @@ const DNOW_PATH = "/api/dispatch/now";
 const DNOW_TONE = { WORKED: "", NOOP: "muted", BLOCKED: "warn", FAILED: "bad", STALLED: "bad" };
 const DNOW_WAITS = { off: "starts none of its rows", core: "starts only its core rows", backfill: "taken once no other board has a row" };
 
+// The lease holder's last pass (hub_core::pass_health), the same on every machine: a pass the unit
+// stopped is amber, red when pass_health marks it red (the dispatch node's own judgment), and a
+// stale stop (Pass::at, older than the pass cadence) stays amber.
 function dnowPass(d) {
   if (d.pass_error) return errPanel(errText(d.pass_error), { card: true });
   const p = d.last_pass;
-  if (!p) return `<div class="muted">No dispatch pass is recorded on this machine.</div>`;
-  const when = p.epoch ? `${clock(p.epoch * 1e3)}, ${ago(p.epoch)} ago` : p.at;
-  const why = shownFull(p.reason) || (p.gate ? `stopped at ${p.gate}` : "");
-  return `<div><span class="${DNOW_TONE[p.outcome] ?? ""}">${esc(p.outcome)}</span> <span class="muted">${esc(when)}${p.started ? `, started ${p.started}` : ""}</span></div>` +
-    (why ? `<div class="wrap muted">${esc(why)}</div>` : "");
+  if (!p) return `<div class="muted">No dispatch pass is recorded in the dispatch store.</div>`;
+  const when = p.epoch ? `${clock(p.epoch * 1e3)}, ${ago(p.epoch)} ago` : "time unknown";
+  const slow = p.slowest ? `slowest step ${shownFull(p.slowest.name)} ${durSecs(p.slowest.secs)}` : "";
+  const [word, tone, verb, extra] = p.stopped
+    ? ["stopped", p.red ? "bad" : "warn", "at", p.red ? `, ${p.stops_in_row} in a row` : p.stale ? ", none ended since" : ""]
+    : [p.outcome || "no outcome", DNOW_TONE[p.outcome] ?? "", "ran", p.started ? `, started ${p.started}` : ""];
+  const head = `<span class="${tone}">${esc(word)}</span> <span class="muted">${esc(p.host)}, ${esc(when)}, ${verb} ${durSecs(p.secs)}${extra}</span>`;
+  const why = [shownFull(p.gate), slow].filter(Boolean).join("; ");
+  return `<div>${head}</div>` + (why ? `<div class="wrap muted">${esc(why)}</div>` : "");
 }
 
 // Ready and held are the rail's own counts (hub_core::queue::Queued): `-` when agent-queue sent none.
