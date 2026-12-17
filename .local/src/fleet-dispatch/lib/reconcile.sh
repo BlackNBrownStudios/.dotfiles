@@ -404,8 +404,6 @@ settle_answered_gates() {
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
   while IFS=$'\x1f' read -r prof p id t; do
-    # shellcheck disable=SC2086  # $t is a space-separated tag list
-    regate_human_holds "$prof" "$p" "$id" $t
     for g in $t; do
       [[ $g == ask/?* && $g != ask/*/left ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
       aid=${g#ask/}; aid=${aid%%/*}
@@ -642,17 +640,16 @@ drop_cancelled_row() {
 
 # settle_routed_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> <board json> -- a
 # row gated on an ask agent-ask routed to the human's sheet (route_physical: a sheet row, the ask closed with
-# `routed_row:`; an ask routed before the row replaced the hold has `routed_hold:`). That ask is never posed again: a
+# `routed_row:`). That ask is never posed again: a
 # post files a second row for the same act (18 orphan holds from hc-1712 and hc-1713, 2026-12-08, ar-8410). Cancelled
 # after it was routed (agent-ask marks `routed_cancelled:`, or a later cancel's reason replaced "routed at ..."), the
-# act is off whatever its row or hold says, own or joined: the row is dropped when the human's dated words say close
+# act is off whatever its row says, own or joined: the row is dropped when the human's dated words say close
 # (cancel_closes_row), else it goes on the decision sheet (sheet_leave), never kept on the dead gate (ar-8874). Otherwise the ask stands for the act and the row keeps its
 # #ask gate, and the wait shows as the ask, never as a hold the human could release (ar-8574). The ask is answered `done`
-# when the sheet row closes (agent-ask's settle_released); a legacy `routed_hold:` ask is no longer read by agent-ask
-# (ar-8575): it stays cancelled, and ar-8800 drops this branch with the last of them; the answered gate then comes off as any does. Returns 1, doing nothing, for an ask never routed, which the caller settles as any cancel.
+# when the sheet row closes (agent-ask's settle_released); the answered gate then comes off as any does. Returns 1, doing nothing, for an ask never routed, which the caller settles as any cancel.
 settle_routed_gate() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 board=$9
-  [ -n "$(sed -n '/^routed_\(hold\|row\): */{s///p;q;}' <<<"$ask")" ] || return 1
+  [ -n "$(sed -n '/^routed_row: */{s///p;q;}' <<<"$ask")" ] || return 1
   if [ -n "$(sed -n '/^routed_cancelled: */{s///p;q;}' <<<"$ask")" ] ||
     [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then
     if cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g"; then
@@ -662,26 +659,6 @@ settle_routed_gate() {
     fi
   fi
   return 0
-}
-
-# regate_human_holds <profile> <project> <row id> <tag>... -- a row an earlier pass moved onto `#hold/human-<id>`
-# (the hold agent-ask set for an action ask, before ar-8573) goes back to `#ask/<id>`, the ask that stands for the
-# act, once: the wait reads as the ask, not a hold the human could release. Only a hold the ask itself set (its
-# `routed_hold:`) moves; a hold named for no such ask is left.
-regate_human_holds() {
-  local prof=$1 p=$2 id=$3 g aid ask; shift 3
-  for g in "$@"; do
-    [[ $g == hold/human-?* ]] || continue
-    aid=${g#hold/human-}
-    ask=$(ask_show "$aid") || continue
-    # Only the ask that set this hold: an unrelated ask sharing the suffix, or a hold the human set by hand, stays.
-    grep -qxF "routed_hold: human-$aid" <<<"$ask" && ! grep -q '^routed_cancelled:' <<<"$ask" || continue
-    if np "$prof" ptask "$p" --agent tag --add "ask/$aid" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
-      logline "moved $p row $id from #$g back to #ask/$aid: the ask stands for the act, no hold is joined"
-    else
-      say "settle_answered_gates: could not retag $p row $id from #$g to #ask/$aid"
-    fi
-  done
 }
 
 repose_ask() {
