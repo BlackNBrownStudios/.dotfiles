@@ -1168,7 +1168,7 @@ pub fn verdicts(text: &str, cut: bool, at: i64) -> Dispatch {
 const IMPORT_LATE: i64 = 2 * 3600; // mechanism: notes-cli's import overlap, not an operator choice
 
 /// The bytes [`record_day`] reads at a time, back from the end of the record.
-const RECORD_CHUNK: u64 = 256 << 10;
+const RECORD_CHUNK: u64 = 256 << 10; // mechanism: a read size, which no count or window depends on
 
 /// The stages whose events `dispatch_counts` reads, as the notes CLI writes them (compact JSON).
 const DISPATCH_STAGES: [&str; 3] = [
