@@ -108,6 +108,28 @@ field() { jq -r ".$1" <<<"$LINE"; }
   assert_output 'inputs >|submap pinbar-input'
 }
 
+@test "the pinbar-input leaves are the list's keys and labels, in its order" {
+  run hypr_dump registry
+  assert_success
+  run jq -r '.[] | select(.submap == "pinbar-input" and (.arg | test("audio_input.sh set "))) | "\(.key)|\(.description)"' <<<"$output"
+  assert_output $'m|Mic direct\ng|Rig Guitar\nb|Rig Mix UMC'
+}
+
+@test "an input on the leader's own q key is skipped, so q still leaves" {
+  echo 'q|Q|Quiet mic|mic_q' >> "$AUDIO_INPUTS"
+  run hypr_dump registry
+  assert_success
+  run jq -r '.[] | select(.submap == "pinbar-input" and .key == "q") | .arg' <<<"$output"
+  assert_output 'reset'
+}
+
+@test "with no list pinbar-input has no input leaves" {
+  AUDIO_INPUTS="$FX/absent" run hypr_dump registry
+  assert_success
+  run jq -r '[.[] | select(.submap == "pinbar-input" and (.arg | test("audio_input.sh set ")))] | length' <<<"$output"
+  assert_output 0
+}
+
 @test "with no list the chip prints nothing and exits" {
   AUDIO_INPUTS="$FX/absent" run "$M" watch
   assert_success
