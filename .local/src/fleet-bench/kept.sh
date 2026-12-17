@@ -2,11 +2,15 @@
 # kept.sh - fleet-bench's kept reads: kpi, rules and ledger, plain or --json, answered from the last run of the same
 # verb and options. Each re-reads every outcome, the register's measures or the ledger's sources, 1 to 2 minutes on the
 # lease holder at load 30 (2026-12-08, ar-7988), while what they count moves by the hour. Sourced by fleet-bench (main).
+# The sampler keeps them warm (kept_step), so on the holder no read waits on a run of its own (ar-10065).
 
 : "${BENCH_KEPT_FRESH_S:=600}"   # a kept read younger than this is the answer, with no refresh # mechanism: the fleet-bench runner's cadence
 : "${BENCH_KEPT_MAX_S:=86400}"   # one older, up to this, is still the answer while one refresh runs behind; past it the read runs now; 0 keeps nothing (tests) # mechanism: a day, past which a count is no answer for a daily read
 : "${BENCH_KEPT_WAIT_S:=300}"   # how long a read with no kept result waits on one already running before it runs its own # mechanism: twice the slowest seen, kpi 112 s
 : "${BENCH_KEPT_DIR:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet-bench/kept}"   # <verb>[_<option>].out a kept read; derived, so host-local and out of the agent store
+
+: "${BENCH_KEPT_KEEP_S:=21600}"   # the sampler refreshes a kept read older than this, oldest first, one a pass # mechanism: six reads at one a 10-min pass refresh within the hour, so passes missed for hours still leave each read under BENCH_KEPT_MAX_S
+KEPT_READS="kpi ledger rules"   # the verbs kept, each plain and --json; core.sh routes them through kept
 
 # kept <verb> [options] [--live] -> what cmd_<verb> prints, and its status. Only the plain and --json reads are kept:
 # every other option (--check, --at, --trend, --scenarios ...) is a probe or a past time and runs now. --live runs
@@ -74,4 +78,32 @@ kept_behind() {
   flock -n "$1.lock" true 2>/dev/null || return 0
   shift
   BENCH_KEPT_BEHIND=1 setsid -f "$BENCH_BIN/fleet-bench" "$@" </dev/null >/dev/null 2>&1 9>&- || true
+}
+
+# kept_step -> the sampler's step: the oldest of the six kept reads, when it is older than BENCH_KEPT_KEEP_S or was
+# never kept, refreshed in the foreground, so a read on the holder answers from a kept result even after a day no
+# one read it (kpi 37 s and ledger 18 s on razer on 2026-12-15, each past BENCH_KEPT_MAX_S). One a pass, never
+# detached: a refresh started behind would die with the runner's unit, and two at once sum past a GB each (agent-web,
+# 2026-12-06). It runs as the refresh behind does, so a read holding the lock skips it and a failure is kept in .err.
+kept_step() {
+  local verb opt f age oldest='' max=-1 err
+  [ "$BENCH_KEPT_MAX_S" != 0 ] || return 0
+  for verb in $KEPT_READS; do
+    for opt in '' --json; do
+      f="$BENCH_KEPT_DIR/$verb${opt:+_json}.out"
+      age=$(kept_age "$f")
+      age=${age:-2147483647}   # never kept, or dated ahead of now: before any kept one
+      [ "$age" -gt "$max" ] || continue
+      max=$age oldest="$verb${opt:+ $opt}"
+    done
+  done
+  [ "$max" -ge "$BENCH_KEPT_KEEP_S" ] || return 0
+  f="$BENCH_KEPT_DIR/${oldest/ --/_}.out"
+  err=$(stat -c %Y -- "$f.err" 2>/dev/null) || err=''
+  # shellcheck disable=SC2086  # the verb and its option are words
+  BENCH_KEPT_BEHIND=1 "$BENCH_BIN/fleet-bench" $oldest </dev/null >/dev/null 2>&1 9>&- || true
+  # an .err this refresh left (one from an earlier failure was said then, and stays when a read held the lock)
+  if [ -e "$f.err" ] && [ "$(stat -c %Y -- "$f.err")" != "$err" ]; then
+    say "kept: the refresh of fleet-bench $oldest failed; the last kept read stays ($f.err)"
+  fi
 }

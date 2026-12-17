@@ -3,14 +3,14 @@
 # A stub fleet-bench sources kept.sh over one cmd_kpi that counts its runs and prints $SANDBOX/kpi.src, so each
 # case says how many times the read ran; setsid is a stub that logs each start and runs the refresh behind in the
 # foreground, so the test reads its result with no wait. The wiring in fleet-bench's main: consolidation_ledger.bats.
-# shard-seconds: 8 (an estimate: seven stub cases, about 1 s a test)
+# shard-seconds: 10 (an estimate: nine stub cases, about 1 s a test)
 
 setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
-  export BENCH_KEPT_MAX_S=86400 BENCH_KEPT_FRESH_S=600 BENCH_KEPT_WAIT_S=5
+  export BENCH_KEPT_MAX_S=86400 BENCH_KEPT_FRESH_S=600 BENCH_KEPT_WAIT_S=5 BENCH_KEPT_KEEP_S=21600
   export BENCH_KEPT_DIR="$SANDBOX/kept" KEPT_SRC="$SANDBOX/kpi.src" KEPT_RUNS="$SANDBOX/kpi.runs" KEPT_FAIL="$SANDBOX/kpi.fail"
   mkdir -p "$SANDBOX/kept-bin"
   SUBJECT="$SANDBOX/kept-bin/fleet-bench"
@@ -20,6 +20,9 @@ BENCH_BIN=\$(dirname "\$0")
 say() { printf '%s\n' "\$*" >&2; }
 . "$REPO_ROOT/.local/src/fleet-bench/kept.sh"
 cmd_kpi() { echo "\$*" >> "\$KEPT_RUNS"; [ ! -e "\$KEPT_FAIL" ] || { echo broken; return 3; }; cat "\$KEPT_SRC"; }
+cmd_ledger() { echo "ledger \$*" >> "\$KEPT_RUNS"; echo ledger; }
+cmd_rules() { echo "rules \$*" >> "\$KEPT_RUNS"; echo rules; }
+[ "\$1" != step ] || { kept_step; exit; }
 verb=\$1; shift; kept "\$verb" "\$@"
 EOF
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ "$1" != -f ] || shift\nexec "$@"\n' "$SANDBOX/setsid.log" > "$SANDBOX/bin/setsid"
@@ -134,4 +137,55 @@ kept_files() { find "$BENCH_KEPT_DIR" -type f ! -name '*.lock' -printf '%f\n' | 
   touch -d '+1 hour' "$BENCH_KEPT_DIR/kpi.out"
   run "$SUBJECT" kpi
   assert_output three
+}
+
+# age_all <touch -d date>: every one of the six kept reads written, dated then
+age_all() {
+  local f
+  for f in kpi kpi_json ledger ledger_json rules rules_json; do echo "$f" > "$BENCH_KEPT_DIR/$f.out"; touch -d "$1" "$BENCH_KEPT_DIR/$f.out"; done
+}
+
+@test "the sampler's step refreshes the oldest kept read past BENCH_KEPT_KEEP_S, one a pass, a read never kept first, and none while all are younger (ar-10065)" {
+  mkdir -p "$BENCH_KEPT_DIR"
+  age_all '-1 hour'
+  rm "$BENCH_KEPT_DIR/rules_json.out"
+  touch -d '-30 hours' "$BENCH_KEPT_DIR/ledger.out"
+  run "$SUBJECT" step
+  assert_success
+  assert_equal "$(cat "$KEPT_RUNS")" 'rules --json'
+  assert_equal "$(cat "$BENCH_KEPT_DIR/rules_json.out")" rules
+  run "$SUBJECT" step
+  assert_equal "$(cat "$KEPT_RUNS")" $'rules --json\nledger '
+  assert_equal "$(cat "$BENCH_KEPT_DIR/ledger.out")" ledger
+  run "$SUBJECT" step
+  assert_success
+  assert_equal "$(runs)" 2
+  [ ! -e "$SANDBOX/setsid.log" ] || fail "the step detached its refresh: $(cat "$SANDBOX/setsid.log")"
+}
+
+@test "the sampler's step skips a read whose lock a refresh holds, says a failed refresh once, and keeps the last read; BENCH_KEPT_MAX_S=0 runs none" {
+  mkdir -p "$BENCH_KEPT_DIR"
+  age_all '-1 hour'
+  touch -d '-7 hours' "$BENCH_KEPT_DIR/kpi.out"
+  exec 8>"$BENCH_KEPT_DIR/kpi.out.lock"
+  flock 8
+  run "$SUBJECT" step
+  exec 8>&-
+  assert_success
+  assert_equal "$(runs)" 0
+  touch "$KEPT_FAIL"
+  run "$SUBJECT" step
+  assert_success
+  assert_output --partial "kept: the refresh of fleet-bench kpi failed"
+  assert_equal "$(cat "$BENCH_KEPT_DIR/kpi.out")" kpi
+  assert_equal "$(cat "$BENCH_KEPT_DIR/kpi.out.err")" broken
+  exec 8>"$BENCH_KEPT_DIR/kpi.out.lock"
+  flock 8
+  run "$SUBJECT" step
+  exec 8>&-
+  assert_success
+  refute_output --partial "failed"
+  assert_equal "$(runs)" 1
+  BENCH_KEPT_MAX_S=0 run "$SUBJECT" step
+  assert_equal "$(runs)" 1
 }
