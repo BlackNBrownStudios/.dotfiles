@@ -41,6 +41,7 @@ key author
 key bar_label # a chart bar's axis word, a day or a month (spend_history.rs)
 key base
 key before_version
+key board # a queue item's board, a work class rule's match (spend_work.rs)
 key body_md
 key branch
 key brief_path
@@ -178,6 +179,7 @@ key image
 key inbox
 key inner
 key intake
+key item # the queue item slug a session worked (costs.rs)
 key item_ids
 key item_text
 key items_from
@@ -315,6 +317,7 @@ key route_transport
 key row_id
 key row_ids
 key row_text # a board row as typed, tags and all; its title and summary are read from it (tasks.rs)
+key row_tags # a board row's tags, a work class rule's match (spend_work.rs)
 key rule_id # the rules.jsonl id behind a setting's owner or lock (settings.rs)
 key run
 key run_type
@@ -420,6 +423,7 @@ key who
 key why_text # what a quarantined red waits on, as typed (settings_live.rs)
 key window
 key window_id
+key work # a work class from spend-work/classes, a spend cut's facet value (costs.rs)
 key worker
 key workflow
 key workflows

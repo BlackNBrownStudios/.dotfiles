@@ -701,7 +701,7 @@ impl App {
                 ),
                 vec![],
             ),
-            // Every dollar, cut eight ways (coststab.rs, the same board agent-web draws).
+            // Every dollar, cut nine ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => self.reading("the costs"),
                 Some(c) => self.cv.lines(c, self.p, now, w),
