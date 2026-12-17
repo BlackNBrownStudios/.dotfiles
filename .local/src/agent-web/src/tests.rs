@@ -427,6 +427,20 @@ fn settings_overrides_is_settings_and_its_temp_file_is_nothing() {
     assert_eq!(classify(&settings_overrides().with_extension("tmp")), None);
 }
 
+/// The chain record refreshes Daily's outbox and Runners (both re-read on `outbox`) and Costs' Burn.
+#[test]
+fn the_chain_record_is_outbox_and_costs() {
+    assert_eq!(
+        events(Path::new("/h/.local/state/notes/ingest.jsonl")),
+        [OUTBOX_EVENT, COSTS_EVENT]
+    );
+    assert_eq!(events(Path::new("/h/.notes/outbox.md")), [OUTBOX_EVENT]);
+    assert_eq!(
+        events(Path::new("/h/.local/state/notes/ingest.jsonl.tmp")),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn classifies_watched_paths() {
     let queue = hub_core::queue::store_dir();
@@ -531,10 +545,7 @@ fn classifies_watched_paths() {
         "/h/.local/state/agentctl/runs.jsonl",
         "/h/.agent/dispatch/verdicts.jsonl",
     ] {
-        assert_eq!(
-            classify(Path::new(p)).as_deref(),
-            Some(r#"{"kind":"fleet"}"#)
-        );
+        assert_eq!(classify(Path::new(p)).as_deref(), Some(FLEET_EVENT));
     }
     for p in [
         "/h/.agent/shepherd/rundowns/2026-11-03T1201Z.md",

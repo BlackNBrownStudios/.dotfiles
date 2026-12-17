@@ -17,8 +17,9 @@ use crate::cache::{self, failed, off, within, EventCache, Keep};
 use crate::infra::{paged, with_tables, ViewQuery};
 use crate::Shared;
 
-/// The files that reach the page as a `fleet` event (main.rs `classify`): the run ledger and
-/// dispatch's verdicts and log.
+/// The files that reach the page as a `fleet` event (watcher.rs `classify`): the run ledger and
+/// dispatch's verdicts. The chain record is an `outbox` event, which Runners re-reads on but
+/// judge-eval does not read.
 const KINDS: [&str; 1] = ["fleet"];
 /// Not every ledger judge-eval scores pushes an event, and a verdict a minute late changes no
 /// decision, so its answer is not kept past this.

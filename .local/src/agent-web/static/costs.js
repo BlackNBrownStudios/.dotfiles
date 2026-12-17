@@ -52,7 +52,8 @@ const COST_TABLES = {
 // The keys of the columns `labels` draws, in the order tblHead draws them.
 const shownKeys = (t, labels) => tblCols(t, labels).map((c) => c.key);
 
-// Every source is a file written nightly or per call; only the token snapshots push (onEvent), so
+// Every source is a file written nightly or per call; only the token snapshots and the chain record
+// (Burn's drip) push (onEvent), so
 // the open tab re-reads on the Infra cadence; the server folds reads inside two minutes into one.
 const COSTS_REFRESH_MS = INFRA_REFRESH_MS;
 
