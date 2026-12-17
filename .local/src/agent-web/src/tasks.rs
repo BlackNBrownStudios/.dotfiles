@@ -73,7 +73,7 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
         layout::page_rows("tasks"),
     );
     if let Some(first) = table.states.first_mut() {
-        first.name = FIRST_CHIP.into();
+        first.state = FIRST_CHIP.into();
     }
     let tree = view.chip_order::<Row>().is_some();
     let rows: Vec<Value> = kept
@@ -86,7 +86,7 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
         .collect();
     let count = tasks::count::words(&q.s, &table.states, table.shown);
     json!({
-        "today": r.feed.today,
+        "today": r.feed.day,
         "count": count,
         "rows": rows,
         "errors": r.errors,
@@ -147,7 +147,7 @@ impl Got {
         Got {
             feed,
             blank: Feed {
-                today: chrono::Local::now().format("%Y-%m-%d").to_string(),
+                day: chrono::Local::now().format("%Y-%m-%d").to_string(),
                 ..Feed::default()
             },
             items,
@@ -225,7 +225,7 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
 pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
     let got = Got::read(s, false).await;
     let r = got.of();
-    tasks::stage_counts(&rows_of(&r), &r.feed.today)
+    tasks::stage_counts(&rows_of(&r), &r.feed.day)
 }
 
 /// Flow's view keys for a stage's table: the inbox's and the backlog's sit under their own URL
@@ -264,7 +264,7 @@ fn staged(
         s if sel_row.is_some() => (s, ""),
         s => (s, arg("only")),
     };
-    let today = r.feed.today.as_str();
+    let today = r.feed.day.as_str();
     let base = tasks::preset(stage, today)?;
     let keys = table::Keys::of(q, prefix(stage));
     let mut rows = rows_of(r);
@@ -309,14 +309,14 @@ type Slugs<'a> = HashMap<&'a str, (usize, &'a QueueRow<'a>)>;
 fn in_order(rows: &mut [Row], stage: &str, by_slug: &Slugs) {
     rows.sort_by_cached_key(|t| match stage {
         "backlog" => t.order.map_or(usize::MAX, |n| n as usize),
-        _ => (t.item.as_deref())
+        _ => (t.queue_item.as_deref())
             .and_then(|s| by_slug.get(s))
             .map_or(usize::MAX, |&(n, _)| n),
     });
 }
 
-/// Narrows a stage's rows by `only`: running, on a PR and done to their stuck rows, running to its
-/// waiting part (`waits`). Answers the narrowing it applied.
+/// Narrows a stage's rows by `only`: running, on a PR, done and active to their stuck rows, running
+/// to its waiting part (`waits`). Answers the narrowing it applied.
 fn narrow<'a>(
     kept: &mut Vec<&'a Row>,
     waits: Option<Vec<&'a Row>>,
@@ -324,7 +324,7 @@ fn narrow<'a>(
     only: &str,
 ) -> &'static str {
     match only {
-        "stuck" if matches!(stage, "running" | "review" | "done") => {
+        "stuck" if matches!(stage, "running" | "review" | "done" | "active") => {
             kept.retain(|t| t.stuck.is_some());
             "stuck"
         }
@@ -356,7 +356,8 @@ fn paged(
         _ => layout::page_rows(&format!("flow/{}", hub_core::flow::STATE_TABLE)),
     };
     let page = keys.pg.parse().unwrap_or_else(|_| {
-        let pos = (kept.iter()).position(|t| !sel.is_empty() && t.item.as_deref() == Some(sel));
+        let pos =
+            (kept.iter()).position(|t| !sel.is_empty() && t.queue_item.as_deref() == Some(sel));
         pos.map_or(1, |n| n / per + 1)
     });
     table::page(kept, table, page, per);
@@ -371,19 +372,21 @@ fn rows_out(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Value> {
     let lines: HashMap<(&str, &str), &Line> = (r.inbox.iter())
-        .map(|l| ((l.from.as_str(), l.raw.as_str()), l))
+        .map(|l| ((l.from.as_str(), l.raw_line.as_str()), l))
         .collect();
     (kept.iter())
         .map(|t| {
             let mut v = row_json(r, t);
             v["held"] = json!(t.held());
-            let item = t.item.as_deref().and_then(|s| by_slug.get(s));
+            let item = t.queue_item.as_deref().and_then(|s| by_slug.get(s));
             if let Some(&(_, x)) = item {
                 v["detail"] = crate::queue::row_view(x, now);
             } else if t.stage == "inbox" {
                 let from = t.project.as_deref().unwrap_or("outbox");
-                if let Some(l) = lines.get(&(from, t.raw.as_str())) {
+                if let Some(l) = lines.get(&(from, t.raw_line.as_str())) {
                     v["detail"] = json!(l);
+                    // The line as written, tags kept: what the File prompt starts from.
+                    v["detail"]["written"] = json!(l.written());
                 }
             }
             v
@@ -401,6 +404,12 @@ async fn review_prs(
         hub_queue::pr_live::kept(&hub_core::session_actions::System, &items).transpose()
     });
     read.await.map_err(|e| format!("the read died: {e}"))?
+}
+
+/// Whether a stage's table reads the PR store: an on-a-PR row's `ci` cell is its PR, and `active`
+/// lists those rows too; another stage never waits on the store.
+fn reads_prs(asked: &str) -> bool {
+    [tasks::stage_of(hub_queue::State::Review), "active"].contains(&asked)
 }
 
 /// One stage's table for Flow (`staged`), at its own path so the page keeps each stage's read
@@ -422,11 +431,10 @@ pub async fn stage(
     // still opens, so the queue's rows are every item the kept list holds. Its failure is
     // `got.errors`' already (the same read).
     let items = recent.unwrap_or_default();
-    // Only the review stage's `ci` cell is a PR's, so another stage never waits on the store.
     let sel = q.get("sel").map(String::as_str);
     let review =
         (items.iter()).any(|i| i.state == hub_queue::State::Review && Some(i.slug.as_str()) == sel);
-    let prs = if review || asked == tasks::stage_of(hub_queue::State::Review) {
+    let prs = if review || reads_prs(&asked) {
         review_prs(&items).await
     } else {
         Ok(None)
@@ -490,8 +498,8 @@ mod tests {
                     lane: "agent".into(),
                     state: "open".into(),
                     id: Some("ar-1".into()),
-                    text: "fix(x): one".into(),
-                    raw: "- [ ] one".into(),
+                    row_text: "fix(x): one".into(),
+                    raw_line: "- [ ] one".into(),
                     ..Row::default()
                 },
                 Row {
@@ -499,26 +507,26 @@ mod tests {
                     lane: "human".into(),
                     state: "open".into(),
                     id: Some("ar-2".into()),
-                    text: "fix(x): two".into(),
-                    raw: "- [ ] two".into(),
+                    row_text: "fix(x): two".into(),
+                    raw_line: "- [ ] two".into(),
                     ..Row::default()
                 },
             ],
-            today: "2026-12-07".into(),
+            day: "2026-12-07".into(),
             ..Feed::default()
         };
         let items = [Item {
             slug: "s1".into(),
             state: State::Running,
             project: "dotfiles".into(),
-            row: Some("dotfiles:ar-1".into()),
+            row_id: Some("dotfiles:ar-1".into()),
             ..Item::default()
         }];
         let inbox = [Line {
             from: "outbox".into(),
             lane: None,
-            raw: "a thought".into(),
-            text: "a thought".into(),
+            raw_line: "a thought".into(),
+            text: hub_core::display::Shown::note("a thought"),
             source: "capture".into(),
             since: None,
             held: None,
@@ -616,8 +624,8 @@ mod tests {
         Line {
             from: "outbox".into(),
             lane: None,
-            raw: "- a thought".into(),
-            text: "a thought".into(),
+            raw_line: "- a thought".into(),
+            text: hub_core::display::Shown::note("a thought"),
             source: "capture".into(),
             since: None,
             held: None,
@@ -641,13 +649,13 @@ mod tests {
             lane: lane.into(),
             state: "open".into(),
             id: Some(id.into()),
-            text: format!("fix(x): {id}"),
-            raw: format!("- [ ] {id}"),
+            row_text: format!("fix(x): {id}"),
+            raw_line: format!("- [ ] {id}"),
             ..Row::default()
         };
         let feed = Feed {
             rows: vec![row("ar-1", "agent"), row("ar-2", "human")],
-            today: "2026-12-07".into(),
+            day: "2026-12-07".into(),
             ..Feed::default()
         };
         let all = hub_queue::parse(queue);
@@ -722,6 +730,33 @@ mod tests {
         assert_eq!(listed, 4, "d1, d2 and both runs of d3, not old: {done}");
         assert!(!items(&done).contains(&"old"), "{done}");
         assert_eq!(done["all"], listed, "the table's total is its rows");
+    }
+
+    #[test]
+    fn active_lists_every_in_progress_row_and_its_total_is_the_stages_sum() {
+        // Flow's active chip (ar-8550): one preset over the list, so its total is up next plus
+        // running plus running's waiting part plus on a PR, and the backlog, inbox and done stay out.
+        let all = |v: &Value| v["all"].as_u64().unwrap();
+        let active = staged_answer("active", &[]);
+        let running = staged_answer("running", &[]);
+        let sum = all(&staged_answer("queued", &[]))
+            + all(&running)
+            + running["waiting"].as_u64().unwrap()
+            + all(&staged_answer("review", &[]));
+        assert_eq!((all(&active), sum), (4, 4), "{active}");
+        let mut got = items(&active);
+        got.sort_unstable();
+        assert_eq!(got, ["p1", "q1", "r1", "w1"]);
+        assert_eq!(
+            active["waiting"],
+            Value::Null,
+            "waiting is a row here, not a tile"
+        );
+        // The stuck tile narrows it as it does running's: r1 runs two hours with no session.
+        assert_eq!(
+            items(&staged_answer("active", &[("only", "stuck")])),
+            ["r1"]
+        );
     }
 
     #[test]
@@ -816,6 +851,6 @@ mod tests {
             i["rows"][0]["detail"]["hash"], "h1",
             "the line, its kept answer with it"
         );
-        assert_eq!(i["rows"][0]["answer"], "file it");
+        assert_eq!(i["rows"][0]["answer"]["text"], "file it");
     }
 }

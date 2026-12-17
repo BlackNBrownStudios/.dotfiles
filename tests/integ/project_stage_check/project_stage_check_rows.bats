@@ -65,6 +65,30 @@ EOF2
   assert_output --regexp 'PASS +alpha +A cell with a \| pipe'
 }
 
+@test "a HUMAN or TODO row links the lab evidence naming its stage and exact text; a PASS row and a near miss do not" {
+  mkdir -p "$LAB/docs/evidence"
+  printf '# drill\n\nStage: alpha\nRequirement: Plays start to finish\n' > "$LAB/docs/evidence/play.md"
+  printf 'Stage: alpha\nRequirement: A deploy workflow\n' > "$LAB/docs/evidence/deploy.md"
+  printf 'Stage: alpha\nRequirement: Plays start to finish\n' > "$LAB/docs/evidence/play-2.md"
+  printf 'Stage: beta\nRequirement: Plays start to finish\n' > "$LAB/docs/evidence/wrong-stage.md"
+  printf 'Stage: alpha\nRequirement: Plays start\n' > "$LAB/docs/evidence/prefix.md"
+  printf 'Stage: alpha\nRequirement: A cell with a | pipe\n' > "$LAB/docs/evidence/pass.md"
+  run "$CHECK" shooter --stage alpha
+  assert_success
+  assert_output --regexp 'HUMAN alpha +Plays start to finish \(evidence: .*/docs/evidence/play-2\.md, .*/docs/evidence/play\.md\)'
+  assert_output --regexp 'TODO +alpha +A deploy workflow \(not yet: needs the forge API\) \(evidence: .*/deploy\.md\)'
+  refute_output --partial 'pass.md'
+  refute_output --partial 'wrong-stage'
+  refute_output --partial 'prefix.md'
+  run "$CHECK" shooter --stage alpha --json
+  assert_success
+  assert_equal "$(jq -c '[.requirements[] | .evidence // [] | map(sub(".*/"; ""))]' <<<"$output")" '[[],[],[],["play-2.md","play.md"],["deploy.md"],[]]'
+  assert_equal "$(jq -c '[.met, .human, .todo]' <<<"$output")" '[4,1,1]'
+  run "$CHECK" shooter --stage alpha --by-dept
+  assert_success
+  assert_output --regexp '  HUMAN alpha +Plays start to finish \(evidence: '
+}
+
 @test "before the Enforced from date a failing row reports and exits 0" {
   run "$CHECK" shooter --stage beta
   assert_success

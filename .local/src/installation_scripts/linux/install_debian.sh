@@ -5,14 +5,14 @@
 
 # Get script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BASE_DIR="$(dirname "$SCRIPT_DIR")"
 
 # Source base functions
-source "$BASE_DIR/base_functions.sh"
+source "$SCRIPT_DIR/../base_functions.sh"
 
 # Load configuration
 load_config
 PKG_INSTALL=install_apt_package PKG_OS=debian
+PKG_REFRESH="sudo apt update" PKG_UPGRADE="sudo apt upgrade -y"
 
 # Helper: Install package with apt
 install_apt_package() {
@@ -30,19 +30,6 @@ install_apt_package() {
         log_info "✓ $package installed"
     else
         log_warn "✗ Failed to install $package"
-    fi
-}
-
-# Override: Update system
-update_system() {
-    log_section "Updating system packages"
-    
-    if sudo apt update &>/dev/null; then
-        log_info "Package lists updated"
-    fi
-    
-    if sudo apt upgrade -y &>/dev/null; then
-        log_info "Packages upgraded"
     fi
 }
 
@@ -185,20 +172,8 @@ install_lazygit() {
 
 # Helper: Install GPU-specific drivers for Sunshine on Debian/Ubuntu
 install_sunshine_gpu_drivers_debian() {
-    log_info "Detecting GPU for driver installation..."
-
-    local gpu_info gpu_type
-
-    # Try to detect GPU
-    if [[ -x "$HOME/.local/bin/detect-gpu" ]]; then
-        gpu_info=$("$HOME/.local/bin/detect-gpu" 2>/dev/null || echo "TYPE=unknown")
-    else
-        log_warn "detect-gpu not available, installing common packages"
-        gpu_info="TYPE=unknown"
-    fi
-
-    gpu_type=$(echo "$gpu_info" | grep "^TYPE=" | cut -d= -f2)
-    log_info "Detected GPU type: $gpu_type"
+    local gpu_type
+    gpu_type=$(detect_gpu_type)
 
     case "$gpu_type" in
         amd)
@@ -280,55 +255,7 @@ setup_sunshine() {
         log_info "Sunshine already installed"
     fi
 
-    # Install and configure UFW
-    install_apt_package "ufw"
-
-    # Enable UFW if not already enabled
-    if ! sudo ufw status | grep -q "Status: active"; then
-        log_info "Enabling UFW..."
-        sudo ufw --force enable
-    fi
-
-    # Add Sunshine firewall rules
-    log_info "Configuring firewall rules for Sunshine..."
-
-    # TCP ports
-    sudo ufw allow 47984/tcp comment 'Sunshine HTTPS'
-    sudo ufw allow 47989/tcp comment 'Sunshine HTTP'
-    sudo ufw allow 48010/tcp comment 'Sunshine RTSP'
-
-    # UDP ports
-    sudo ufw allow 47998/udp comment 'Sunshine Video'
-    sudo ufw allow 47999/udp comment 'Sunshine Control'
-    sudo ufw allow 48000/udp comment 'Sunshine Audio'
-    sudo ufw allow 48002/udp comment 'Sunshine Mic'
-    sudo ufw allow 48010/udp comment 'Sunshine RTSP'
-
-    # Detect GPU and install appropriate drivers
-    install_sunshine_gpu_drivers_debian
-
-    # Generate configuration using sunshine-configure
-    if [[ -x "$HOME/.local/bin/sunshine-configure" ]]; then
-        log_info "Generating Sunshine configuration..."
-        "$HOME/.local/bin/sunshine-configure"
-    else
-        log_warn "sunshine-configure not found - run 'stow .local' first, then 'sunshine-configure'"
-    fi
-
-    # Add user to input group for input passthrough
-    if ! groups "$USER" | grep -q '\binput\b'; then
-        log_info "Adding $USER to input group..."
-        sudo usermod -aG input "$USER"
-    fi
-
-    # Enable Sunshine service for current user
-    log_info "Enabling Sunshine service..."
-    systemctl --user enable sunshine
-
-    log_info "Sunshine configured"
-    log_info "Access web UI at: https://localhost:47990"
-    log_info "NOTE: Log out and back in for input group changes to take effect"
-    log_info "To reconfigure GPU settings anytime: sunshine-configure"
+    configure_sunshine_host install_sunshine_gpu_drivers_debian
 }
 
 # Override: Install Moonlight game streaming client
@@ -400,29 +327,12 @@ install_flatpak() {
     fi
 }
 
-install_all() {
-    # Create structure
-    step base       create_directories
-    
-    # System updates
-    step base       update_system
-    
-    # Core installations
-    step base       install_basics
+post_basics_steps() {
     step base       install_gitleaks_release
-    step dev        install_tools
-    step shell      install_terminal
-    step base       install_runtime
-    
-    # Shell setup
-    step shell      install_zsh
-    step shell      install_oh_my_zsh
-    step shell      install_starship
-    
-    # Development tools
-    step dev        install_nvim
-    step dev        install_tmux
-    step dev        install_lazygit
+}
+
+install_all() {
+    install_core_steps
     step dev        install_kitty
     step dev        install_rust
 

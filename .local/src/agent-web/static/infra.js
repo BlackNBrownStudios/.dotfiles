@@ -44,7 +44,7 @@ const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc
 // hub too. A tile's colour is its tone; a count with no verdict (SESSIONS) has none and is blue, and
 // SPEND, a link to Costs, is fixed.
 function kpis(list = []) {
-  const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(k.sub), k.href));
+  const tiles = list.map((k) => tile(esc(k.name), esc(shownFull(k.value)), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(shownFull(k.sub)), k.href));
   tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile(TILE_WORD.spend, "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
   return `<div class="kb-tiles roomy">${tiles.join("")}</div>`;
 }
@@ -55,9 +55,9 @@ function kpis(list = []) {
 function spaceSection(sp) {
   if (!sp) return `${secHead("", "Space", NO_DATA, "", "h3")}<div class="empty">${NO_DATA}</div>`;
   const done = sp.done > 0 ? `<div class="muted">done ${tblLink(sp.done_link, `24h ${sp.done}`)}</div>` : "";
-  const line = (t) => (t ? `<div class="muted">${esc(t)}</div>` : "");
+  const line = (t) => (shownFull(t) ? `<div class="muted">${esc(shownFull(t))}</div>` : "");
   // The head is hub_core::workload::Space::stats: other's share is amber at OTHER_HIGH (its `warn`).
-  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="kb-tiles roomy stats">${sp.stats.map((s) => statTile(s)).join("")}</div>${done}` +
+  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="kb-tiles roomy stats">${sp.stats.map((s) => statTile({ ...s, value: shownFull(s.value), sub: shownFull(s.sub) })).join("")}</div>${done}` +
     INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note) + line(sp.no_owner_note);
 }
 
@@ -113,7 +113,7 @@ function poolSection(u) {
   const role = (i) => (i === 0 ? ' data-role="lead"' : i >= u.columns.length - 2 ? ' data-role="glance" data-named' : "");
   const th = u.columns.map((c, i) => `<th${i ? ' class="n"' : ""}${role(i)} data-label="${esc(c)}">${esc(c)}</th>`).join("");
   const rows = u.rows.map((r) => `<tr>${r.map((x, i) => td(i ? "n" : "", esc(x))).join("")}</tr>`).join("");
-  return `<div class="cline"><b>${esc(u.head)}</b></div><div class="cline">${meter(share, share >= 1 ? "var(--b-stalled)" : "var(--c1)")} ${esc(u.line)}</div>` +
+  return `<div class="cline"><b>${esc(shownFull(u.head))}</b></div><div class="cline">${meter(share, share >= 1 ? "var(--b-stalled)" : "var(--c1)")} ${esc(shownFull(u.line))}</div>` +
     tblPanel(`<tr>${th}</tr>`, rows);
 }
 // hub_core::ci::Next::line: the oldest waiting job that fits the machine, its repo and how long it has waited.
@@ -132,19 +132,20 @@ const HOT_C = 85;
 const barPct = (bar, v) => `<span class="mp">${bar}<span>${pct(v)}</span></span>`;
 const MACH_COLS = { machine: ["machine"], state: ["state"], booked: ["booked", "n"], cpu: ["cpu now"], "6h": ["6h", "n"], load: ["load", "n"],
   mem: ["mem"], temp: ["temp", "n"], disk: ["disk free", "n"], running: ["running"], next: ["next"], up: ["up since", "n"] };
+// A machine's state as its pill's level: up is ok, a recent boot or any other state amber, no reading grey.
+const machLevel = (m) => (m.rebooted ? "warn" : m.state === "up" ? "ok" : m.state === NO_DATA ? "neutral" : "warn");
 const MACH_CELLS = {
   machine: (m, l) => td("", tblLink(l.machine, m.host)),
   // hub_core::machines::Machine::rebooted: a CI machine's recent boot, amber beside its state.
-  state: (m) => td(m.rebooted ? "warn" : m.state === "up" ? "" : m.state === NO_DATA ? "muted" : "warn",
-    esc(m.rebooted ? `${m.state}, ${m.rebooted}` : m.state)),
-  booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
+  state: (m) => td("", statePill(m.rebooted ? `${m.state}, ${shownFull(m.rebooted)}` : m.state, machLevel(m))),
+  booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.map(shownFull).join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
   cpu: (m) => td("m", barPct(m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.level.cpu === "warn" ? "var(--b-stalled)" : "var(--c1)"), m.cpu)),
   "6h": (m) => td("n", pct(m.cpu6h)),
   load: (m) => td(`n${lvl(m.level.load)}`, m.load == null ? "-" : `${m.load.toFixed(1)}/${m.cores ?? "?"}`),
   mem: (m) => `<td class="m" title="${esc(`mem ${gbOf(m.mem_used, m.mem_total)}`)}">${barPct(meter(m.mem, m.level.mem === "warn" ? "var(--b-stalled)" : "var(--c3)"), m.mem)}</td>`,
   temp: (m) => td(`n${lvl(m.level.temp)}`, degC(m.temp)),
   disk: diskCell,
-  running: (m) => td("wrap", esc(m.running.join(", ")) || "-"),
+  running: (m) => td("wrap", esc(m.running.map(shownFull).join(", ")) || "-"),
   next: (m) => td("wrap", m.next ? esc(nextLine(m.next)) : "-"),
   up: (m) => td("n muted", m.boot ? when(m.boot) : "-"),
 };
@@ -322,7 +323,7 @@ function infraPageHtml() {
   const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "infra/" + ENTITY_PAGES.infra[o.p.word]), st.views.infra)}">${o.p.back}</a>`;
   const d = pgst.data;
   if (!d) return `<div class="bhead"><span>${esc(o.name)}</span>${back}</div>${readPanel(pgst.err, "Loading...")}`;
-  let h = `<div class="bhead"><span>${esc(d.head)}</span>${back}</div>`;
+  let h = `<div class="bhead"><span>${esc(shownFull(d.head))}</span>${back}</div>`;
   return h + stalePanel(pgst.err) + errPanels(d.errors) + o.p.body(d);
 }
 // Each pool one slot colour on the history chart, by name.
@@ -338,7 +339,7 @@ function poolColors(d) {
 const SLOTUSE_COLS = { slot: ["slot"], now: ["now"], job: ["job"], cores: ["cores", "n"], mem: ["mem", "n"] };
 const SLOTUSE_CELLS = {
   slot: (r) => td(r.now ? "" : "muted", esc(r.slot)),
-  now: (r) => td(r.now === "off" ? "warn" : "", esc(r.now)),
+  now: (r) => td("", r.now ? statePill(r.now, r.now === "off" ? "warn" : "") : ""),
   job: (r) => td("wrap", r.now ? esc(r.job || "-") : ""),
   cores: (r) => td("n", r.cores == null ? "" : short(r.cores)),
   mem: (r) => td("n", r.mem == null ? "" : `${short(r.mem / GIB)}G`),
@@ -369,7 +370,7 @@ const DOWN_CELLS = {
   to: (r) => td("", stamp(r.to)),
   took: (r) => td("n", secs(r.to - r.from)),
   cause: (r) => td(r.cause === "unknown" ? "warn" : "", esc(r.cause)),
-  why: (r) => td("muted", esc(r.why)),
+  why: (r) => td("muted", esc(shownFull(r.why))),
 };
 const RECENT_COLS = { started: ["started"], repo: ["repo"], job: ["job"], runner: ["runner"], conclusion: ["conclusion"], took: ["took", "n"] };
 const RECENT_CELLS = {
@@ -377,16 +378,16 @@ const RECENT_CELLS = {
   repo: (r) => td("muted", esc(r.repo)),
   job: (r, l) => td("wrap", tblLink(l.job, r.job)),
   runner: (r) => td("muted", esc(r.runner)),
-  conclusion: (r) => td(r.conclusion === "failure" ? "bad" : r.conclusion === "success" ? "" : "muted", esc(r.conclusion || "running")),
+  conclusion: (r) => td("", statePill(r.conclusion || "running", conclusionLevel(r.conclusion))),
   took: (r) => td("n", secs(r.took)),
 };
 const PAGE_ALERT_COLS = { sev: ["sev"], what: ["what"], source: ["source"], since: ["since", "n"], state: ["state"] };
 const PAGE_ALERT_CELLS = {
-  sev: (a) => td("warn", esc(a.sev)),
+  sev: (a) => td("", statePill(a.sev, a.sev_level)),
   what: (a, l) => td("wrap", tblLink(l.what, shownFull(a.what))),
   source: (a) => td("muted", esc(a.source)),
   since: (a) => td("n", a.since ? stamp(a.since) : "-"),
-  state: (a) => td("muted", esc(a.state)),
+  state: (a) => td("", statePill(a.state, a.state_level)),
 };
 // The third-party services we depend on (hub_core::providers): the open incidents first, by
 // hub-core's verdict, then every provider with its status page. An answer that was not read is a
@@ -394,8 +395,8 @@ const PAGE_ALERT_CELLS = {
 const PROV_COLS = { provider: ["provider"], state: ["state"], incident: ["incident"] };
 const PROV_CELLS = {
   provider: (r, l) => td("", tblLink(l.provider, r.name)),
-  state: (r) => td(lvl(r.level).trim(), esc(r.state)),
-  incident: (r, l) => td(`wrap${lvl(r.level)}`, tblLink(l.incident, r.incidents.map((i) => `${i.name} (${i.impact})`).join("; "))),
+  state: (r) => td("", statePill(r.state, r.level)),
+  incident: (r, l) => td(`wrap${lvl(r.level)}`, tblLink(l.incident, r.incidents.map((i) => `${shownFull(i.name)} (${i.impact})`).join("; "))),
 };
 const PROV_T = infraTab(PROV_PRE, () => ist.data?.providers, () => refreshInfra(), PROV_COLS, PROV_CELLS, "search, or state:incident", "");
 function providersSection(p) {
@@ -447,7 +448,7 @@ const SCOPE_CELLS = {
   item: (r) => td("wrap", r.item ? esc(r.item) : "-"),
   cpu: (r) => td("n", cpuCores(r.cpu)),
   mem: (r) => td("n", bytes(r.mem)),
-  tests: (r) => td("muted wrap", r.tests ? esc(r.tests) : "-"),
+  tests: (r) => td("muted wrap", shownFull(r.tests) ? esc(shownFull(r.tests)) : "-"),
 };
 
 // The machine page's lists on the machine's Running panel: the runners' columns but its host.
@@ -516,14 +517,14 @@ function machineBody(d) {
   const hot = d.sensors_hot;
   h += secHead("", "Sensors", pageN(d, "devices"), hot ? "warn" : "", "h3") + (!d.live ? `<div class="empty">${NOT_READ}.</div>` : unread(d.live, "sensors") || pageList(d, "machines", "devices"));
   // The heading is hub-core's (MachinePage::slots_head): runners busy, then the pods placed.
-  h += secHead("", "Slots", d.slots_head || null, "", "h3") + pageList(d, "machines", "slots");
+  h += secHead("", "Slots", shownFull(d.slots_head) || null, "", "h3") + pageList(d, "machines", "slots");
   h += secHead("", "Running", pageN(d, "running"), "", "h3") + pageList(d, "machines", "running");
   if (d.live) h += liveBody(d);
   const hist = d.history;
   if (hist) {
     h += secHead("", "7 days", `${hist.readings} reading${hist.readings === 1 ? "" : "s"}`, "", "h3") + historyChart(hist, d.cores, colors) + tempChart(hist);
     // An unread list says not read and why, never the empty text; a record lands once its downtime ends.
-    h += secHead("", "Downtime", hist.down_unread == null ? pageN(d, "down") : null, "", "h3") + (hist.down_unread != null ? `<div class="empty">${NOT_READ}: ${esc(hist.down_unread)}</div>` : pageList(d, "machines", "down"));
+    h += secHead("", "Downtime", hist.down_unread == null ? pageN(d, "down") : null, "", "h3") + (hist.down_unread != null ? `<div class="empty">${NOT_READ}: ${esc(shownFull(hist.down_unread))}</div>` : pageList(d, "machines", "down"));
   }
   h += secHead("", "Recent CI jobs", pageN(d, "recent"), "", "h3") + pageList(d, "machines", "recent");
   h += secHead("", "Alerts", pageN(d, "alerts"), d.tables.alerts.table.total ? "warn" : "", "h3") + pageList(d, "machines", "alerts");
@@ -576,7 +577,7 @@ function drawInfra() {
   const links = `${gLink("kb-command-center", "Command Center")} ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-fleet", "Machines")} ${gLink("kb-agents-overview", "Agents")}`;
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
   const grafana = pfold("infra-links", "Grafana", links);
-  if (!d.ok) { paint(el, strip + head(grafana) + stalePanel(ist.err) + errPanel(d.error || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
+  if (!d.ok) { paint(el, strip + head(grafana) + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   // Home owns what waits on you; Infra shows its count (Home::waiting, the badge's number) as a link to it.
   const w = st.waiting;

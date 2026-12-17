@@ -20,12 +20,14 @@ pub struct Candidate {
     pub lane: String,
     /// The row's id (`ucp-408`), or its text when it has none.
     pub key: String,
-    /// The board line as it stands, what a promote passes back.
-    pub text: String,
+    /// The board line as it stands, what a promote passes back; sent as `text`.
+    #[serde(rename = "text")]
+    pub raw_line: String,
     pub stage: String,
     pub priority: String,
-    /// Why it ranks where it does, e.g. "due today, #high, beta".
-    pub why: String,
+    /// Why it ranks where it does, e.g. "due today, beta".
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub why: Shown,
     /// A dispatch worker takes it.
     pub auto: bool,
     /// The judge's cached verdict, or `unjudged`.
@@ -37,7 +39,8 @@ pub struct Candidate {
     pub prio: Option<u8>,
     /// Each reason no worker would start it, as fleet-dispatch words it ("no worker covers
     /// trader", "judge: skip, <reason>"); empty when one would.
-    pub blocked: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes_kept")]
+    pub blocked: Vec<Shown>,
     /// No worker covers it and its repo has a commit in the last day: a gap in cover.
     pub active: bool,
 }
@@ -51,7 +54,7 @@ impl Candidate {
 
     /// The row's words, [`crate::text::clean`] and capped.
     pub fn title(&self) -> String {
-        cap(&crate::text::clean(&self.text).shown(), TITLE_MAX)
+        cap(&crate::text::clean(&self.raw_line).shown(), TITLE_MAX)
     }
 
     /// Each blocked reason as a chip names it: the judge's own reason cut off, so every skip
@@ -59,16 +62,20 @@ impl Candidate {
     pub fn reasons(&self) -> Vec<String> {
         self.blocked
             .iter()
-            .map(|b| b.split(", ").next().unwrap_or(b).to_string())
+            .map(|b| b.full().split(", ").next().unwrap_or(b.full()).to_string())
             .collect()
     }
 
     /// The why, then what blocks it: the WHY cell of both views.
     pub fn why_line(&self) -> String {
         if self.blocked.is_empty() {
-            self.why.clone()
+            self.why.full().to_string()
         } else {
-            format!("{}; blocked: {}", self.why, self.blocked.join("; "))
+            format!(
+                "{}; blocked: {}",
+                self.why.full(),
+                Shown::joined(&self.blocked, "; ")
+            )
         }
     }
 
@@ -91,7 +98,7 @@ impl Candidate {
             project: self.project.clone(),
             lane: self.lane.clone(),
             verb: crate::tasks::Verb::Start {
-                raw: self.text.clone(),
+                raw: self.raw_line.clone(),
             },
         }
     }
@@ -180,7 +187,7 @@ pub fn parse_candidates(jsonl: &str) -> Candidates {
             c.urgent_blocked += 1;
         }
         if row.active
-            && row.blocked.iter().any(|r| uncovered_reason(r))
+            && row.blocked.iter().any(|r| uncovered_reason(r.full()))
             && !c.uncovered.contains(&row.project)
         {
             c.uncovered.push(row.project.clone());

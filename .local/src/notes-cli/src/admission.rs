@@ -38,6 +38,21 @@ pub const PAUSE_PLAN: &str = "notes-pause-plan";
 pub const PAUSE_URGENT: &str = "notes-pause-urgent";
 /// The per-project pause: the rows `ptask split` writes in place of a board row.
 pub const PAUSE_SPLIT: &str = "notes-pause-split";
+/// The cause door: a plan's phase row, which its plan owns.
+pub const CAUSE_PLAN: &str = "notes-cause-plan";
+/// The cause door: agent-queue's story row, which its item owns.
+pub const CAUSE_STORY: &str = "notes-cause-story";
+/// The cause door: an ask's row, which the ask owns.
+pub const CAUSE_ASK: &str = "notes-cause-ask";
+/// The cause door: project-stage-check's rows, which its PASS closer closes.
+pub const CAUSE_STAGE: &str = "notes-cause-stage";
+/// The cause door: credit-backfill's reviewed epic and story rows.
+pub const CAUSE_CREDIT: &str = "notes-cause-credit";
+/// The cause door: comms's critical mail rows on the human sheet, which the human closes.
+pub const CAUSE_MAIL: &str = "notes-cause-mail";
+/// The outbox: agent-queue's story row of an `agent-web-shot --walk` item, filed at once so the walk
+/// tags it and drops it before it ends.
+pub const ADMIT_WALK: &str = "notes-admit-walk";
 
 /// The fixture's table: every row active.
 #[cfg(test)]
@@ -88,6 +103,13 @@ mod tests {
             PAUSE_PLAN,
             PAUSE_URGENT,
             PAUSE_SPLIT,
+            CAUSE_PLAN,
+            CAUSE_STORY,
+            CAUSE_ASK,
+            CAUSE_STAGE,
+            CAUSE_CREDIT,
+            CAUSE_MAIL,
+            ADMIT_WALK,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");
         }

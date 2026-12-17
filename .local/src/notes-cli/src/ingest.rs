@@ -163,6 +163,12 @@ impl Event {
             .unwrap_or_else(|| agent_core::lines::fold_line(&self.text))
     }
 
+    /// Whether it is a verb's write to a board row ([`Event::row`] from a project's board, stage
+    /// `backlog`), not a step on a line that waits in the outbox or an inbox.
+    pub fn is_row_write(&self) -> bool {
+        self.stage.as_deref() == Some("backlog")
+    }
+
     /// Whether the inbox page and the board channel read it: intake and row writes, not the
     /// chain steps (promote, queue, dispatch, land) that `notes ingest record --stage` writes.
     pub fn is_intake(&self) -> bool {
@@ -667,6 +673,12 @@ pub fn log(
 pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
     let hits = trace_events(p, words);
     if hits.is_empty() {
+        // `--json` is the machine read (plan_epic_verdicts): no event is an empty stream, a result
+        // and not a failure, so a caller reads the exit code alone and never this message's words,
+        // which changed once (#5294) and made every `epic: new` plan read unknown.
+        if json {
+            return Ok(0);
+        }
         eprintln!(
             "no event matches '{words}' in this record ({KEEP_DAYS} days) or the other hosts' intake ledgers ({} days)",
             crate::intake_ledger::KEEP_DAYS
@@ -917,6 +929,20 @@ mod tests {
         assert!(f(Some("hc"), Some("ucp-1")).hits(&e));
         assert!(!f(Some("other"), None).hits(&e));
         assert!(!f(None, Some("ucp-2")).hits(&e));
+    }
+
+    #[test]
+    fn a_json_trace_that_matches_nothing_is_an_empty_stream_and_exit_0_the_text_one_fails() {
+        // plan_epic_verdicts reads `--trace --json` by its exit code: a no-match exit 1 there was
+        // read by its words, and when #5294 reworded them every `epic: new` plan read unknown.
+        let dir = std::env::temp_dir().join(format!("ingest-trace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        record(&p, &Event::new("added", "outbox", "", "an unrelated line"));
+        assert_eq!(trace(&p, "#plan/never-proposed", true).unwrap(), 0);
+        assert_eq!(trace(&p, "#plan/never-proposed", false).unwrap(), 1);
+        assert_eq!(trace(&p, "unrelated", true).unwrap(), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

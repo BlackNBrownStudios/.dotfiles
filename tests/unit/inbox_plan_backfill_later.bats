@@ -11,8 +11,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   agent_conf_seed
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/bin/agentctl-inbox-plan"
+  source_untraced "$REPO_ROOT/.local/bin/agentctl-inbox-plan"
   LOG="$BATS_TEST_TMPDIR"
   say() { :; }
   notes() {

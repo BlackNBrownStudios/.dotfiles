@@ -15,7 +15,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 
+use crate::alerts;
 use crate::display::Shown;
+use crate::fleet::runner::Watch;
 use crate::kube_proxy::label;
 use crate::links::{Kind, Link};
 use crate::prom::{self, Series};
@@ -60,26 +62,32 @@ pub struct Day {
     pub ok: u64,
     pub fail: u64,
     /// `100%`, `99.5%` or `no data`.
-    pub text: String,
+    pub text: Shown,
 }
 
 /// A stretch a check was down: from its first failed result until 2 good ones in a row.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Incident {
-    pub check: String,
+    /// The Gatus check's name, a key.
+    #[serde(rename = "check")]
+    pub check_name: String,
     pub from: i64,
     /// None while it is still down.
     pub to: Option<i64>,
     pub fails: u64,
     /// `11-03 14:02  down 6m` or `11-03 14:02  down, ongoing`.
-    pub text: String,
+    pub text: Shown,
 }
 
 /// One Gatus check of the app.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Check {
-    pub name: String,
-    pub group: String,
+    /// The check's name in Gatus, a key.
+    #[serde(rename = "name")]
+    pub check_name: String,
+    /// Its Gatus group, a key.
+    #[serde(rename = "group")]
+    pub gatus_group: String,
     /// `Operational`, `Failing` (one failed result, not yet down), `Down` or `no data`.
     pub state: String,
     pub level: Level,
@@ -90,7 +98,7 @@ pub struct Check {
     /// The last 24h of response times: (unix seconds, milliseconds).
     pub latency: Vec<(i64, f64)>,
     /// `p50 180ms, p95 420ms`, or `no data`.
-    pub latency_text: String,
+    pub latency_text: Shown,
 }
 
 /// The app's page.
@@ -103,7 +111,7 @@ pub struct AppStatus {
     pub unchecked: Vec<String>,
     /// `Operational`, `Failing check: <names>`, `Partial outage: <names>`, `Down`, `Waiting for
     /// every check to report`, `Monitor stopped reporting at <t>` or `not read: <why>`.
-    pub banner: String,
+    pub banner: Shown,
     pub level: Level,
     /// The newest result of any check, unix seconds.
     pub newest: Option<i64>,
@@ -192,7 +200,7 @@ pub fn days(ok: &BTreeMap<i64, u64>, fail: &BTreeMap<i64, u64>, end: i64) -> Vec
                 at,
                 ok: o,
                 fail: f,
-                text: uptime(o, f),
+                text: Shown::chip(&uptime(o, f)),
             }
         })
         .collect()
@@ -288,7 +296,7 @@ pub fn banner(checks: &[Check], newest: Option<i64>, now: i64) -> (String, Level
     let down: Vec<&str> = checks
         .iter()
         .filter(|c| c.state == "Down")
-        .map(|c| c.name.as_str())
+        .map(|c| c.check_name.as_str())
         .collect();
     if down.len() == checks.len() {
         return ("Down".into(), Level::Bad);
@@ -299,7 +307,7 @@ pub fn banner(checks: &[Check], newest: Option<i64>, now: i64) -> (String, Level
     let failing: Vec<&str> = checks
         .iter()
         .filter(|c| c.state == "Failing")
-        .map(|c| c.name.as_str())
+        .map(|c| c.check_name.as_str())
         .collect();
     if !failing.is_empty() {
         return (
@@ -310,44 +318,24 @@ pub fn banner(checks: &[Check], newest: Option<i64>, now: i64) -> (String, Level
     ("Operational".into(), Level::Ok)
 }
 
-/// The watches on the app's channels and which are firing, each a link to Alerts. What is
-/// deployed is the app page's own channels, so it is not said again here.
-pub fn context(channels: &Result<Vec<Release>, String>) -> Vec<Part> {
-    let Ok(rows) = channels else {
+/// The watches whose `project:` is the app and which are firing, each a link to Alerts: the
+/// count the project head shows (`alerts::project_badge`), read the same way. What is deployed
+/// is the app page's own channels, so it is not said again here. An app no watch names has no
+/// line, as on its project card.
+pub fn context(app: &str, watches: &[Watch]) -> Vec<Part> {
+    let (mine, firing) = alerts::project_watches(watches, app);
+    if mine.is_empty() {
         return vec![];
-    };
-    let mut out = vec![];
-    let mut watches: BTreeMap<&str, &str> = BTreeMap::new();
-    for r in rows {
-        for w in &r.telemetry {
-            let s = watches.entry(&w.watch).or_insert(&w.state);
-            if w.state == "TRIP" {
-                *s = "TRIP";
-            }
-        }
     }
-    let firing: Vec<&str> = watches
-        .iter()
-        .filter(|(_, s)| **s == "TRIP")
-        .map(|(w, _)| *w)
-        .collect();
-    out.push(
-        Part::new(
-            "Watches",
-            format!(
-                "{} watch{}, {} firing",
-                watches.len(),
-                if watches.len() == 1 { "" } else { "es" },
-                firing.len()
-            ),
-        )
-        .link(Link::tab("alerts"))
-        .warn(!firing.is_empty()),
-    );
+    let mut out = vec![
+        Part::new("Watches", alerts::count_says(mine.len(), firing.len()))
+            .link(Link::tab("alerts"))
+            .warn(!firing.is_empty()),
+    ];
     for w in firing {
         out.push(
-            Part::new("Firing", w)
-                .link(Link::to(Kind::Alert, w))
+            Part::new("Firing", &w.watch)
+                .link(Link::to(Kind::Alert, &w.watch))
                 .warn(true),
         );
     }
@@ -374,13 +362,7 @@ pub struct Answers {
 /// on (24h uptime, incidents, newest result), the banner is `not read`, and a failed daily bars or
 /// latency read leaves the banner to the rest. The checks are those that reported in 24h, so a
 /// retired or renamed check drops off instead of holding the banner at waiting or down.
-pub fn build(
-    app: &str,
-    groups: Vec<String>,
-    channels: &Result<Vec<Release>, String>,
-    a: Answers,
-    now: i64,
-) -> AppStatus {
+pub fn build(app: &str, groups: Vec<String>, watches: &[Watch], a: Answers, now: i64) -> AppStatus {
     let mut errors = Vec::new();
     // The first failed read the banner rests on.
     let mut blind: Option<String> = None;
@@ -445,18 +427,18 @@ pub fn build(
         let (state, runs) = state(&results(steps.get(&key)));
         for (from, to, fails) in runs {
             incidents_all.push(Incident {
-                check: key.1.clone(),
+                check_name: key.1.clone(),
                 from,
                 to,
                 fails,
-                text: match to {
+                text: Shown::note(&match to {
                     Some(to) => format!(
                         "{}  down {}",
                         hm(from),
                         agent_core::fmt::dur_secs((to - from) as f64)
                     ),
                     None => format!("{}  down, ongoing", hm(from)),
-                },
+                }),
             });
         }
         let mine = |s: &&Series| s.label("group") == key.0 && s.label("name") == key.1;
@@ -485,12 +467,12 @@ pub fn build(
                 _ => Level::Warn,
             },
             state: state.into(),
-            name: key.1,
-            group: key.0,
+            check_name: key.1,
+            gatus_group: key.0,
             uptime,
             days: days(dok, dfail, end),
             latency: lat,
-            latency_text,
+            latency_text: Shown::note(&latency_text),
         });
     }
     incidents_all.sort_by_key(|i| std::cmp::Reverse(i.from));
@@ -504,17 +486,17 @@ pub fn build(
     };
     let unchecked = groups
         .iter()
-        .filter(|g| !checks.iter().any(|c| &c.group == *g))
+        .filter(|g| !checks.iter().any(|c| &c.gatus_group == *g))
         .cloned()
         .collect();
     AppStatus {
         app: app.into(),
         groups,
         unchecked,
-        banner,
+        banner: Shown::note(&banner),
         level,
         newest,
-        context: context(channels),
+        context: context(app, watches),
         checks,
         incidents: incidents_all,
         monitor: None,
@@ -597,7 +579,7 @@ pub fn read(runner: &(dyn Runner + Sync), app: &str, now: i64) -> Result<AppStat
         pct: next(),
         newest: next(),
     };
-    let mut page = build(app, groups, &channels, a, now);
+    let mut page = build(app, groups, &alerts::watches_here(), a, now);
     page.monitor = prom::config("CC_GATUS_URL").map(Link::Url);
     if page.checks.is_empty() && page.errors.is_empty() && channels.is_ok_and(|c| c.is_empty()) {
         return Err(format!("no app named {app}"));
@@ -662,8 +644,8 @@ pub fn verdicts(
                 .iter()
                 .filter(|((g, _), _)| groups.contains(g))
                 .map(|((g, name), c)| Check {
-                    name: name.clone(),
-                    group: g.clone(),
+                    check_name: name.clone(),
+                    gatus_group: g.clone(),
                     state: state(&results(Some(c))).0.into(),
                     ..Check::default()
                 })
@@ -741,7 +723,46 @@ mod tests {
     }
 
     fn page(a: Answers) -> AppStatus {
-        build("pmp", vec!["pmp".into()], &Ok(vec![]), a, NOW)
+        build("pmp", vec!["pmp".into()], &[], a, NOW)
+    }
+
+    #[test]
+    fn the_app_page_and_the_project_head_count_the_same_watches() {
+        let w = |name: &str, project: &str, state: &str| Watch {
+            watch: name.into(),
+            project: project.into(),
+            state: state.into(),
+            ..Default::default()
+        };
+        let ws = vec![
+            w("pg-a", "unity-core-playground", "OK"),
+            w("pg-b", "unity-core-playground", "TRIP"),
+            w("pg-c", "unity-core-playground", "ERROR"),
+            w("kbp", "kenneth-black-portfolio", "OK"),
+            w("fleet", "", "TRIP"),
+        ];
+        for (app, says, firing) in [
+            ("unity-core-playground", "3 watches, 2 firing", 2),
+            ("kenneth-black-portfolio", "1 watch, 0 firing", 0),
+        ] {
+            let page = build(
+                app,
+                vec![app.into()],
+                &ws,
+                answers(10.0, 0.0, NOW - 30),
+                NOW,
+            );
+            let head = alerts::project_badge(&ws, app).expect("a watch names it");
+            assert_eq!(page.context[0].text, head.says.text(), "{app}");
+            assert_eq!(page.context[0].text, says, "{app}");
+            assert_eq!(
+                page.context.len(),
+                1 + firing,
+                "{app}: one line per firing watch"
+            );
+        }
+        let none = page(answers(10.0, 0.0, NOW - 30));
+        assert!(none.context.is_empty(), "no watch, no line, as on the card");
     }
 
     #[test]
@@ -761,7 +782,7 @@ mod tests {
         let p = build(
             "pmp",
             vec!["pmp".into(), "pmp-beta".into()],
-            &Ok(vec![]),
+            &[],
             answers(10.0, 0.0, NOW - 30),
             NOW,
         );
@@ -818,7 +839,7 @@ mod tests {
     fn a_silent_monitor_says_so_before_its_last_results() {
         let p = page(answers(100.0, 0.0, NOW - STALE_SECS - 1));
         assert!(
-            p.banner.starts_with("Monitor stopped reporting at "),
+            p.banner.text().starts_with("Monitor stopped reporting at "),
             "{}",
             p.banner
         );
@@ -882,7 +903,7 @@ mod tests {
         let p = page(a);
         assert_eq!(p.banner, "Partial outage: api");
         assert_eq!(p.incidents.len(), 1);
-        assert!(p.incidents[0].text.ends_with("down, ongoing"));
+        assert!(p.incidents[0].text.text().ends_with("down, ongoing"));
     }
 
     #[test]

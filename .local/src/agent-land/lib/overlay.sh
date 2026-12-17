@@ -5,11 +5,14 @@
 
 # The public repo whose landings are checked, the private checkout they are checked against, and the
 # workflow that names the suites: the private repo calls it on every push to its main, with this repo's main.
-OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-kblack0610-lab/.dotfiles}"
+OVERLAY_REPO="${AGENT_LAND_OVERLAY_REPO:-BlackNBrownStudios/.dotfiles}"
 OVERLAY_PRIVATE="${AGENT_LAND_OVERLAY_PRIVATE:-$PRIV}"
 OVERLAY_WORKFLOW=.github/workflows/queue-doc.yml
 # A guard on one suite run, the workflow's own job timeout: a hung suite never holds the landing.
 OVERLAY_SUITE_TIMEOUT="${AGENT_LAND_OVERLAY_SUITE_TIMEOUT:-300}" # mechanism: a guard on a hung run
+# A guard on one fetch from the private forge, so an unreachable host falls back to the cached main (overlay_main) at
+# once instead of waiting out a dead connection. measured: about 1.1s a fetch of private main (6 runs, 2026-12-16).
+OVERLAY_FETCH_TIMEOUT="${AGENT_LAND_OVERLAY_FETCH_TIMEOUT:-30}" # mechanism: a guard on a hung fetch
 
 # overlay_gate: the private queue doc job runs this repo's main against private main, so a public PR that
 # adds what only a private row satisfies (an admission id, a QUEUE.md-checked fact, a settings or flow row)
@@ -18,9 +21,10 @@ OVERLAY_SUITE_TIMEOUT="${AGENT_LAND_OVERLAY_SUITE_TIMEOUT:-300}" # mechanism: a 
 # So before the merge, the suites OVERLAY_WORKFLOW names at the head run here with the head against private
 # main, and a case red there that is green with <base> refuses, naming the open private PR for the item,
 # which lands first. A fact checked both ways (the private PR is red against <base> too, and the head is
-# green against it) cannot land private first, so the two land back to back and the line says so. A gate that
-# cannot run (no private checkout, a fetch or clone that failed) refuses (die, nothing recorded) and never
-# passes unchecked; the refusal says to re-run, or to land from a machine with the private checkout.
+# green against it) cannot land private first, so the two land back to back and the line says so. Private main is
+# fetched live, and read from the checkout's cached origin/main when the private forge cannot be reached (overlay_main).
+# A gate that cannot run (no private checkout, no cached main, a clone or private PR fetch that failed) refuses
+# (die, nothing recorded) and never passes unchecked; the refusal says to re-run, or to land from a machine with the private checkout.
 overlay_gate() {
   local me=${pr_ref%#*} new ppr ov_main ov_ppr mb private_red
   [ "${me,,}" = "${OVERLAY_REPO,,}" ] || return 0
@@ -28,7 +32,7 @@ overlay_gate() {
   [ -n "$ov_suites" ] || die "overlay: $OVERLAY_WORKFLOW at ${head:0:8} names no public/tests/*.bats suite to run against private main"
   [ -d "$OVERLAY_PRIVATE" ] && [ "$(git -C "$OVERLAY_PRIVATE" rev-parse --show-toplevel 2>/dev/null)" = "$(realpath -q "$OVERLAY_PRIVATE")" ] ||
     die "overlay: no private checkout at $OVERLAY_PRIVATE, so #$pr cannot be checked against private main; land it from a machine that has one"
-  ov_main=$(overlay_fetch main) || die "overlay: fetching private main failed, nothing touched: $(lastline "$ov_main"); re-run"
+  overlay_main
   mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail overlay "the merge base of HEAD and $remote/$base: $(lastline "$mb")"
   overlay_setup
   overlay_new "$mb" "$ov_main" "$head" "$ov_main"
@@ -38,10 +42,10 @@ overlay_gate() {
     overlay_done
     return 0
   fi
-  ppr=$(overlay_private_pr) || { overlay_done; die "overlay: the search for open PRs naming $item failed, nothing touched: $(lastline "$ppr"); re-run"; }
+  ppr=$(overlay_private_pr) || { overlay_done; pair_held_requeue "the search for private PRs naming $item"; die "overlay: the search for open PRs naming $item failed, nothing touched: $(lastline "$ppr"); re-run"; }
   # gate: al-overlay-gate
   [ -n "$ppr" ] || { overlay_done; die "overlay: #$pr is red against private main ${ov_main:0:8}, where a private row is missing or one it drops is still listed: $(overlay_list "$new"); no open Forgejo .dotfiles-private PR names ${item:-its item} on its first Item: line, so open one that adds or drops that row, land it (agent-land <N> --repo <owner>/.dotfiles-private --item ${item:-<item>} --partial), then re-run this landing"; }
-  ov_ppr=$(overlay_fetch "refs/pull/${ppr##*#}/head") || { overlay_done; die "overlay: fetching $ppr's head failed, nothing touched: $(lastline "$ov_ppr"); re-run"; }
+  ov_ppr=$(overlay_fetch "refs/pull/${ppr##*#}/head") || { overlay_done; pair_held_requeue "fetching $ppr's head"; die "overlay: fetching $ppr's head failed, nothing touched: $(lastline "$ov_ppr"); re-run"; }
   overlay_new "$mb" "$ov_main" "$head" "$ov_ppr"
   # gate: al-overlay-gate
   [ -z "$ov_new" ] || { overlay_done; die "overlay: #$pr is red against private main ${ov_main:0:8} and still red with $ppr applied: $(overlay_list "$ov_new"); fix $ppr or this head so the two pass together, then re-run"; }
@@ -57,10 +61,26 @@ overlay_gate() {
   die "overlay: #$pr is red against private main ${ov_main:0:8} until $ppr lands: $(overlay_list "$new"); land it first (agent-land ${ppr##*#} --repo ${ppr%#*} --item $item --partial), then re-run this landing"
 }
 
-# overlay_fetch REF -> the commit REF is on the private checkout's origin, fetched into its objects.
+# overlay_main: ov_main, private main as the private checkout's origin has it, fetched live. When that fetch fails, it is
+# the checkout's cached origin/main (every fetch of it and dotfiles-autopull's pull move that ref), with a line naming the
+# failure and the commit read; no cached ref refuses. Why: the private forge answered 403 from 2026-12-12 to 12-14 and every
+# public dotfiles landing stopped here, though the cached main answers the same question (ar-9726). The cache has no age
+# bound: private main cannot move while its forge is down, so the cache lags only by what landed after this checkout's
+# last fetch, and dotfiles-autopull fetches every 15 minutes.
+overlay_main() {
+  local out date
+  ov_main=$(overlay_fetch main) && return 0
+  out=$ov_main
+  ov_main=$(git -C "$OVERLAY_PRIVATE" rev-parse -q --verify 'refs/remotes/origin/main^{commit}') ||
+    { pair_held_requeue "fetching private main"; die "overlay: fetching private main failed and $OVERLAY_PRIVATE has no cached origin/main, nothing touched: $(lastline "$out"); re-run"; }
+  date=$(git -C "$OVERLAY_PRIVATE" log -1 --format=%cI "$ov_main" 2>/dev/null) || date=unknown
+  echo "overlay: fetching private main failed ($(lastline "$out")), so the gate reads the cached origin/main ${ov_main:0:8}, committed $date"
+}
+
+# overlay_fetch REF -> the commit REF is on the private checkout's origin, fetched into its objects (a fetch of main also moves its origin/main).
 overlay_fetch() {
   local out
-  out=$(git -C "$OVERLAY_PRIVATE" fetch -q origin "$1" 2>&1) || { printf '%s' "$out"; return 1; }
+  out=$(timeout "$OVERLAY_FETCH_TIMEOUT" git -C "$OVERLAY_PRIVATE" fetch -q origin "$1" 2>&1) || { printf '%s' "${out:-timed out after ${OVERLAY_FETCH_TIMEOUT}s}"; return 1; }
   git -C "$OVERLAY_PRIVATE" rev-parse FETCH_HEAD 2>&1
 }
 

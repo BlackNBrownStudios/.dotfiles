@@ -84,19 +84,24 @@ pub struct Alert {
     /// Who is fixing it while its fix is in hand and not past its due time: the item's tmux
     /// session, else its slug while it waits to start. Empty when it has no owner, its fix
     /// did not hold, it waits on someone or is late: the rows `unfixed` keeps.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub fixing_by: String,
+    #[serde(rename = "fixing_by", skip_serializing_if = "String::is_empty")]
+    pub fixer: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
-    /// What a row opens to: the watch's `what:`, `where:`, `action:` and last probe output.
-    pub about: String,
-    pub place: String,
-    pub action: String,
-    pub evidence: String,
+    /// What a row opens to: the watch's `what:` and `action:`.
+    pub about: Shown,
+    pub action: Shown,
+    /// The watch's `where:` (a host, path or label set): with `source` and `what` it names the
+    /// row, so `/api/alerts/row` finds it by these words exactly.
+    #[serde(rename = "place")]
+    pub location: String,
+    /// The watch's last probe output, its lines as the probe printed them.
+    #[serde(rename = "evidence")]
+    pub probe_output: String,
     /// Why a watch is red in one line (`Watch::reason`); empty for any other row. The health
     /// hover prints it beside the watch's name (`hub alerts --reasons`).
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub reason: String,
+    #[serde(skip_serializing_if = "Shown::is_empty")]
+    pub reason: Shown,
     /// An Alertmanager rule's row: each place it fires in (`am_row`), worst first; empty for any
     /// other row. `Alerts::pages` lists them flat.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -143,7 +148,7 @@ impl Alert {
     /// row to the human: it has a hue and nobody is fixing it on time. A row with an owner in
     /// hand reads "being fixed by <fixing_by>" there instead; the Alerts tab lists every row.
     pub fn unfixed(&self) -> bool {
-        self.hue() != Level::Ok && self.fixing_by.is_empty()
+        self.hue() != Level::Ok && self.fixer.is_empty()
     }
 }
 
@@ -202,14 +207,14 @@ impl Row for Alert {
             &self.source,
             &self.owner,
             &self.state,
-            &self.about,
-            &self.place,
+            self.about.full(),
+            &self.location,
         ]
         .into_iter()
         .chain(
             self.pages
                 .iter()
-                .flat_map(|p| [p.what.full(), p.place.as_str(), p.about.as_str()]),
+                .flat_map(|p| [p.what.full(), p.location.as_str(), p.about.full()]),
         )
         .collect::<Vec<_>>()
         .join("\n")
@@ -236,14 +241,14 @@ impl Row for Watch {
         };
         let num = |t: Option<i64>| t.map_or(Val::None, |t| Val::Num(t as f64));
         match col {
-            "name" => text(&self.name),
+            "name" => text(&self.watch),
             "state" => text(&self.state),
             "severity" => text(&self.severity),
             "project" => text(&self.project),
             "system" => text(&self.system),
             "since" => num(self.since),
             "lastrun" => num(self.lastrun),
-            "place" => text(&self.place),
+            "place" => text(self.place.full()),
             _ => Val::None,
         }
     }
@@ -262,10 +267,10 @@ impl Row for Watch {
 
     fn text(&self) -> String {
         [
-            self.name.as_str(),
+            self.watch.as_str(),
             &self.project,
             &self.system,
-            &self.place,
+            self.place.full(),
             &self.severity,
             self.what.full(),
         ]
@@ -477,7 +482,7 @@ fn ntfy_line(pending: Result<&[Pending], &str>, now: i64) -> PulseLine {
 /// A domain's line: its chip's level and `why`, or no data when it has no chip, saying why and
 /// keeping `why` when it comes from a read of its own.
 fn chip_line(a: &Alerts, name: &'static str, why: Option<String>) -> PulseLine {
-    let missing = match a.health.iter().find(|c| c.name == name) {
+    let missing = match a.health.iter().find(|c| c.domain == name) {
         Some(c) => return pulse_line(name, c.level, why.as_deref().unwrap_or_default()),
         None if a.health.is_empty() => "no status: Prometheus did not answer".to_string(),
         None => format!("no {name} status in Prometheus"),
@@ -517,8 +522,8 @@ fn agents_why(a: &Alerts) -> String {
         return "sessions unread: fleet state stale or missing".into();
     };
     let mut w = format!("{} open, {} stalled", c.total, c.bucket("STALLED"));
-    if !c.unread.is_empty() {
-        w.push_str(&format!(", {} unread", c.unread.join(", ")));
+    if !c.unread_hosts.is_empty() {
+        w.push_str(&format!(", {} unread", c.unread_hosts.join(", ")));
     }
     w
 }
@@ -711,9 +716,9 @@ fn owner(a: &mut Alert, key: Option<&str>, fixes: Option<&[Red]>, now: i64) {
         }
         return;
     };
-    let o = fix_owner(fixes, |r| key == Some(r.red.as_str()), now);
+    let o = fix_owner(fixes, |r| key == Some(r.red_key.as_str()), now);
     a.owner = o.owner;
-    a.fixing_by = o.fixing_by;
+    a.fixer = o.fixer;
     if let Some(r) = o.fix {
         if a.project.is_empty() {
             a.project = r.project.clone();
@@ -746,19 +751,21 @@ fn order(a: &Alert) -> (usize, usize, i64, String) {
     )
 }
 
-/// The hue a severity gives a firing row (rule 5): urgent and high are broken, normal needs a
-/// look, low and none are neither (a firing watch still floors at amber, `Alert::hue`).
-fn sev_hue(sev: &str) -> Level {
+/// The hue a severity gives a firing row (rule 5), the one colour rule for every watch and
+/// alert: only urgent (critical: prod, the home cluster, the fleet dead) is red; high and normal
+/// need a look; low and none are neither (a firing watch still floors at amber, `Alert::hue`).
+/// The human, 2026-12-15: red means critical only.
+pub(crate) fn sev_hue(sev: &str) -> Level {
     match sev {
-        "urgent" | "high" => Level::Red,
-        "normal" => Level::Warn,
+        "urgent" => Level::Red,
+        "high" | "normal" => Level::Warn,
         _ => Level::Ok,
     }
 }
 
 /// An Alertmanager rule's `severity` in the watches' words: `critical` pages (ntfy-critical)
-/// as a high watch does. Any other or no severity is a warning, so a rule nobody labelled still
-/// raises the tab.
+/// as a high watch does, amber here: the critical systems are the urgent watches. Any other or
+/// no severity is a warning, so a rule nobody labelled still raises the tab.
 fn am_sev(sev: &str) -> &'static str {
     match sev {
         "critical" => "high",
@@ -770,20 +777,20 @@ fn am_sev(sev: &str) -> &'static str {
 /// One Alertmanager alert as a firing row. Nothing files a fix for one by its name, so it is
 /// `firing` and not `no owner`; what it checks, where and what to do come from its rule.
 fn am_row(f: &Firing) -> Alert {
-    let about = [f.name.as_str(), f.description.as_str()]
+    let about = [f.alertname.as_str(), f.description.full()]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(": ");
-    let place = f
+    let location = f
         .labels
         .iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join(", ");
     let mut action: Vec<String> = Vec::new();
-    if !f.runbook.is_empty() {
-        action.push(format!("runbook {}", f.runbook));
+    if !f.runbook_url.is_empty() {
+        action.push(format!("runbook {}", f.runbook_url));
     }
     if !f.receivers.is_empty() {
         action.push(format!("routed to {}", f.receivers.join(", ")));
@@ -792,15 +799,15 @@ fn am_row(f: &Firing) -> Alert {
     Alert {
         sev: am_sev(&f.severity).into(),
         what: if f.summary.is_empty() {
-            Shown::note(&f.name)
+            Shown::note(&f.alertname)
         } else {
             Shown::note(f.summary.full())
         },
         source: ALERTMANAGER.into(),
         since: f.since,
-        about,
-        place,
-        action: action.join("; "),
+        about: Shown::note(&about),
+        location,
+        action: Shown::next(&action.join("; ")),
         owner: "-".into(),
         state: "firing".into(),
         ..Default::default()
@@ -815,18 +822,21 @@ fn am_row(f: &Firing) -> Alert {
 fn am_rows(list: &[Firing]) -> Vec<Alert> {
     let mut rules: BTreeMap<&str, Vec<Alert>> = BTreeMap::new();
     for f in list {
-        rules.entry(f.name.as_str()).or_default().push(am_row(f));
+        rules
+            .entry(f.alertname.as_str())
+            .or_default()
+            .push(am_row(f));
     }
     rules
         .into_iter()
         .map(|(name, mut pages)| {
             pages.sort_by_cached_key(order);
-            let shared = |text: fn(&Alert) -> &String| {
+            let shared = |text: fn(&Alert) -> &Shown| {
                 let first = text(&pages[0]);
                 if pages.iter().all(|p| text(p) == first) {
                     first.clone()
                 } else {
-                    String::new()
+                    Shown::default()
                 }
             };
             let (about, action) = (shared(|p| &p.about), shared(|p| &p.action));
@@ -859,7 +869,7 @@ fn machinery_rows(infra: &Infra, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
         .into_iter()
         .map(|item| {
             let mut a = Alert {
-                sev: "high".into(),
+                sev: "urgent".into(),
                 what: Shown::note(&item),
                 source: "infra".into(),
                 ..Default::default()
@@ -870,8 +880,8 @@ fn machinery_rows(infra: &Infra, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
         .collect()
 }
 
-/// One red row per standing hold, oldest first: only the human releases one, so it is red until
-/// they do (ar-4645). Its owner is the `hold-age` watch's fix item, when one is filed; a row opens
+/// One amber row per standing hold, oldest first: only the human releases one, so it stands until
+/// they do (ar-4645); a hold is not a critical system, so it is never red. Its owner is the `hold-age` watch's fix item, when one is filed; a row opens
 /// to the hold's reason and to `agent-hold show`.
 fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
     holds::standing(list, now)
@@ -883,16 +893,16 @@ fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
                 source: HOLD.into(),
                 since: h.since,
                 about: h.reason.clone(),
-                place: format!(
+                location: format!(
                     "{} ({})",
                     agent_core::paths::tilde(&crate::holds::dir().join(&h.resource)),
                     h.show()
                 ),
-                action: format!(
+                action: Shown::next(&format!(
                     "{}; release it once its work is done (Release, here or in Settings), or ask its setter. Nothing releases a hold on its age.",
                     h.show()
-                ),
-                evidence: h.held(now),
+                )),
+                probe_output: h.held(now),
                 ..Default::default()
             };
             owner(&mut a, Some(&format!("watch {HOLD_WATCH}")), open, now);
@@ -933,7 +943,7 @@ fn counted(firing: &[Alert], fixes: Option<&Reds>, watches: &[Watch]) -> Counts 
         errors: firing.iter().filter(|a| a.error()).count(),
         no_owner: firing.iter().filter(|a| a.in_state("no owner")).count(),
         unfixed: firing.iter().filter(|a| a.unfixed()).count(),
-        being_fixed: firing.iter().filter(|a| !a.fixing_by.is_empty()).count(),
+        being_fixed: firing.iter().filter(|a| !a.fixer.is_empty()).count(),
         fixes_open: fixes.map_or(0, |r| r.open.len()),
         fixes_settled: fixes.map_or(0, |r| r.settled.len()),
         watches: watches.len(),
@@ -961,7 +971,7 @@ pub fn join(
     if !infra_ok {
         errors.push(format!(
             "prometheus: {}",
-            infra.error.as_deref().unwrap_or("no answer")
+            infra.error.as_ref().map_or("no answer", |e| e.full())
         ));
     }
     let watches = watches
@@ -979,22 +989,22 @@ pub fn join(
         };
         let mut a = Alert {
             sev: label(&w.severity).to_string(),
-            what: Shown::note(&w.name),
+            what: Shown::note(&w.watch),
             project: w.project.clone(),
             system: w.system.clone(),
             source: "sentinel".into(),
             since: w.since,
             state: if error { "error".into() } else { String::new() },
-            about: w.what.full().to_string(),
-            place: w.place.clone(),
+            about: Shown::note(w.what.full()),
+            location: w.place.full().to_string(),
             action: w.action.clone(),
-            evidence: w.evidence.clone(),
-            reason: w.reason(),
+            probe_output: w.probe_output.clone(),
+            reason: Shown::note(&w.reason()),
             ..Default::default()
         };
         owner(
             &mut a,
-            Some(&format!("watch {}", w.name.replace('_', "-"))),
+            Some(&format!("watch {}", w.watch.replace('_', "-"))),
             open,
             now,
         );
@@ -1016,7 +1026,7 @@ pub fn join(
                 continue;
             }
             let mut a = Alert {
-                sev: "high".into(),
+                sev: "urgent".into(),
                 what: Shown::note(item),
                 source: "red_now".into(),
                 ..Default::default()
@@ -1131,31 +1141,47 @@ fn reasons(watches: &[Watch]) -> BTreeMap<String, String> {
     watches
         .iter()
         .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
-        .map(|w| (w.name.replace('-', "_"), w.reason()))
+        .map(|w| (w.watch.replace('-', "_"), w.reason()))
         .collect()
 }
 
+/// The watches whose `project:` is `project`, the one count every view of a project reads (its
+/// card's badge and the app page's Watches line): `.0` of them, `.1` the tripped or failing ones.
+pub fn project_watches<'a>(
+    watches: &'a [Watch],
+    project: &str,
+) -> (Vec<&'a Watch>, Vec<&'a Watch>) {
+    let mine: Vec<&Watch> = watches.iter().filter(|w| w.project == project).collect();
+    let firing = mine
+        .iter()
+        .copied()
+        .filter(|w| matches!(w.state.as_str(), "TRIP" | "ERROR"))
+        .collect();
+    (mine, firing)
+}
+
+/// "3 watches, 2 firing", the words both views of a project's watches say.
+pub fn count_says(total: usize, firing: usize) -> String {
+    format!(
+        "{total} watch{}, {firing} firing",
+        if total == 1 { "" } else { "es" }
+    )
+}
+
 /// A project card's count line over `watches`: how many carry `project:` and how many of them
-/// are tripped or failing, red only when a tripped one pages high or urgent (`sev_hue`). None when no watch names the project, so a project nothing watches
+/// are tripped or failing, red only when a tripped one is urgent (`sev_hue`). None when no watch names the project, so a project nothing watches
 /// shows no line rather than "0 watches".
 pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases::Badge> {
-    let mine: Vec<&Watch> = watches.iter().filter(|w| w.project == project).collect();
-    let n = |s: &str| mine.iter().filter(|w| w.state == s).count();
-    let (trip, error) = (n("TRIP"), n("ERROR"));
+    let (mine, firing) = project_watches(watches, project);
     (!mine.is_empty()).then(|| {
         crate::releases::Badge {
-            says: Shown::note(&format!(
-                "{} watch{}, {} firing",
-                mine.len(),
-                if mine.len() == 1 { "" } else { "es" },
-                trip + error
-            )),
+            says: Shown::note(&count_says(mine.len(), firing.len())),
             level: if mine
                 .iter()
                 .any(|w| w.state == "TRIP" && sev_hue(&w.severity) == Level::Red)
             {
                 crate::releases::Level::Bad
-            } else if trip + error > 0 {
+            } else if !firing.is_empty() {
                 crate::releases::Level::Warn
             } else {
                 crate::releases::Level::Ok
@@ -1164,6 +1190,13 @@ pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases
         }
         .linked(crate::links::Kind::ProjectAlerts, project)
     })
+}
+
+/// Every watch this process's environment names; unreadable is none (the Alerts tab is the one
+/// that says why).
+pub fn watches_here() -> Vec<Watch> {
+    let (dir, state) = watch_dirs();
+    runner::watches(&dir, &state).unwrap_or_default()
 }
 
 /// `project_badge` over the watches this process's environment names; an unreadable watch

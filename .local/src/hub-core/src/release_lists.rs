@@ -40,10 +40,10 @@ impl Row for Release {
         match col {
             "channel" => Val::word(&self.channel),
             "id" => Val::word(&self.id),
-            "live" => Val::word(&self.live_text),
-            "pinned" => Val::word(&self.pinned_text),
-            "status" => Val::word(&self.status_text),
-            "where" => Val::word(self.place.as_deref().unwrap_or("")),
+            "live" => Val::word(self.live_text.full()),
+            "pinned" => Val::word(self.pinned_text.full()),
+            "status" => Val::word(self.status_text.full()),
+            "where" => Val::word(self.location.as_deref().unwrap_or("")),
             _ => Val::None,
         }
     }
@@ -77,11 +77,11 @@ impl Row for Shipment {
     fn val(&self, col: &str) -> Val {
         match col {
             "tag" => Val::word(&self.tag),
-            "at" => Val::word(&self.at_text),
-            "prev" => Val::word(&self.prev_text),
-            "reached" => Val::word(&self.reached_text),
-            "prs" => Val::word(&self.prs_text),
-            "rows" => Val::word(&self.rows_text),
+            "at" => Val::word(self.at_text.full()),
+            "prev" => Val::word(self.prev_text.full()),
+            "reached" => Val::word(self.reached_text.full()),
+            "prs" => Val::word(self.prs_text.full()),
+            "rows" => Val::word(self.rows_text.full()),
             _ => Val::None,
         }
     }
@@ -127,8 +127,8 @@ impl Row for AppBuild {
             "tag" => Val::word(&self.tag),
             "workflow" => Val::word(&self.workflow),
             "state" => Val::word(&self.state),
-            "started" => Val::word(&self.started_text),
-            "ended" => Val::word(&self.ended_text),
+            "started" => Val::word(self.started_text.full()),
+            "ended" => Val::word(self.ended_text.full()),
             _ => Val::None,
         }
     }
@@ -179,8 +179,8 @@ impl Row for Flag<'_> {
     fn val(&self, col: &str) -> Val {
         match col {
             "app" => Val::word(self.app),
-            "name" => Val::word(&self.item.name),
-            "value" => Val::word(&self.item.value),
+            "name" => Val::word(&self.item.flag),
+            "value" => Val::word(&self.item.setting),
             "gates" => Val::word(self.item.gates.full()),
             _ => Val::None,
         }
@@ -215,13 +215,13 @@ impl Row for Cut {
         match col {
             "app" => Val::word(&self.app),
             "tag" => Val::word(&self.tag),
-            "at" => Val::word(&self.at_text),
+            "at" => Val::word(self.at_text.full()),
             "state" => Val::word(&self.state),
-            "runs" => Val::word(&self.results.join(" ")),
-            "wall" => Val::word(&self.wall_text),
-            "wait" => Val::word(&self.wait_text),
-            "reached" => Val::word(&self.reached_text),
-            "prs" => Val::word(&self.prs_text),
+            "runs" => Val::word(&self.states.join(" ")),
+            "wall" => Val::word(self.wall_text.full()),
+            "wait" => Val::word(self.wait_text.full()),
+            "reached" => Val::word(self.reached_text.full()),
+            "prs" => Val::word(self.prs_text.full()),
             _ => Val::None,
         }
     }
@@ -263,7 +263,7 @@ impl Row for version_page::Row {
                 &self
                     .prs
                     .iter()
-                    .map(|p| p.text.as_str())
+                    .map(|p| p.pr_ref.as_str())
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
@@ -289,8 +289,8 @@ impl Row for AppRelease {
             "app" => Val::word(&self.app),
             "tag" => Val::word(&self.tag),
             "state" => Val::word(&self.state),
-            "reached" => Val::word(&self.reached_text),
-            "fixing" => Val::word(&self.fixing),
+            "reached" => Val::word(self.reached_text.full()),
+            "fixing" => Val::word(&self.fixers),
             "cuts" => Val::Num(self.page.as_ref().map_or(0, |p| p.cuts.len()) as f64),
             _ => Val::None,
         }
@@ -316,7 +316,7 @@ impl Row for Incident {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "check" => Val::word(&self.check),
+            "check" => Val::word(&self.check_name),
             "from" => Val::Num(self.from as f64),
             "to" => self.to.map(|t| t as f64).into(),
             "fails" => Val::Num(self.fails as f64),
@@ -326,7 +326,7 @@ impl Row for Incident {
 
     /// A bare word searches the check and what the incident says.
     fn text(&self) -> String {
-        format!("{}\n{}", self.check, self.text).to_lowercase()
+        format!("{}\n{}", self.check_name, self.text.full()).to_lowercase()
     }
 
     fn in_state(&self, state: &str) -> bool {
@@ -354,7 +354,7 @@ mod tests {
             channel: channel.into(),
             id: format!("{channel}-1"),
             status: status.into(),
-            status_text: status.into(),
+            status_text: crate::display::Shown::chip(status),
             status_level: level,
             ..Default::default()
         }
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn flags_list_every_app_and_chip_on_what_a_flip_can_change() {
         let item = |n: &str, on: Option<bool>| Item {
-            name: n.into(),
+            flag: n.into(),
             on,
             ..Default::default()
         };
@@ -434,14 +434,13 @@ mod tests {
         let build = |tag: &str, started: i64, took: &str| AppBuild {
             tag: tag.into(),
             state: "in progress".into(),
-            state_text: format!("in progress {took}"),
+            state_text: crate::display::Shown::note(&format!("in progress {took}")),
             started,
-            started_text: if started < 100 {
+            started_text: crate::display::Shown::note(if started < 100 {
                 "12-30 10:00"
             } else {
                 "01-02 10:00"
-            }
-            .into(),
+            }),
             live: true,
             ..Default::default()
         };
@@ -511,11 +510,11 @@ mod tests {
     #[test]
     fn incidents_chip_on_ongoing_and_search_what_they_say() {
         let inc = |check: &str, to: Option<i64>| Incident {
-            check: check.into(),
+            check_name: check.into(),
             from: 10,
             to,
             fails: 3,
-            text: "503 from the edge".into(),
+            text: crate::display::Shown::note("503 from the edge"),
         };
         let rows = vec![inc("home", None), inc("api", Some(20))];
         assert_eq!(kept(&rows, "", "ongoing"), 1);

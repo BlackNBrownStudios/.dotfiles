@@ -99,6 +99,9 @@ fn forecast_cmd(c: &Call) -> Result<(), Fail> {
     };
     let cal = cal_of(c)?;
     let slots = need(c, "--slots")?;
+    // the pace rows (10 MB) are read first: the caller may still be reading the items it pipes in (epics_read_forecast)
+    let (live, progress) = (values_of(c, "--live")?, values_of(c, "--pace")?);
+    let scores = rows_at(c, "--scores")?;
     let (names, iphases) = (first_at(c, "--names")?, first_at(c, "--iphases")?);
     let (flow, map) = (first_at(c, "--flow")?, first_at(c, "--map")?);
     let queue = text_of(Some(need(c, "--queue")?))?;
@@ -106,8 +109,6 @@ fn forecast_cmd(c: &Call) -> Result<(), Fail> {
         Some(_) => None,
         None => Some(text_of(Some(need(c, "--items")?))?),
     };
-    let (live, progress) = (values_of(c, "--live")?, values_of(c, "--pace")?);
-    let scores = rows_at(c, "--scores")?;
     let fc = forecast::forecast(&forecast::Input {
         t,
         win,

@@ -20,6 +20,13 @@
 # unreachable too, with its line number on stderr.
 # Exit (both forms): 0 all clear, 1 a relevant incident is open, 2 a feed or the roster could
 # not be read.
+# Impact is always Statuspage's word (minor, major, critical: degraded, partial outage, major
+# outage); every other kind maps its feed onto it, so the hub and this page level read one scale.
+# Page level: on a nonzero exit the text form ends with one `page: <level>` line, which Sentinel
+# pages the trip at (~/.config/agentctl/SENTINEL.md, "A trip's level"): urgent when an incident is
+# critical (a major outage), high when one is major (a partial outage), normal for a minor one or
+# one with no impact (frequent degradations, as before), or when a feed or the roster could not
+# be read.
 # Env: PROVIDER_STATUS_ROSTER, the roster file (default under $XDG_CONFIG_HOME).
 set -uo pipefail
 
@@ -51,12 +58,83 @@ verdict() {
     '{$name, $kind, $page, $state, incidents: $incidents[0]}' >> "$tmp/rows"
 }
 
+# forgejo_incidents <path>: our Forgejo, read at its health endpoint (IETF health+json) at <path>
+# on each host in $forge_hosts, at once so two dead hosts cost one timeout. No -f: Forgejo answers
+# fail with HTTP 424, so the body is read on any status. pass (and the health+json aliases ok, up)
+# is clear, warn is minor, and fail, on any code, is critical. Any other answer is critical only
+# as a 5xx (a proxy in front of a dead Forgejo); otherwise (a redirect, an Access 403, a moved
+# endpoint's 404 or a 429, with or without some other status string) it proves nothing about
+# Forgejo, so it is unreadable, never an outage. A host that does not answer is
+# major when no host answered; while another name answers it is minor (pages normal), since it may
+# be only this machine's path (one name is tailnet-only) but users of that name are cut off
+# too. Prints the incidents array; nonzero when none is open and a host was unreadable.
+forgejo_incidents() {
+  local h hits st impact i=0 unread=0
+  for h in $forge_hosts; do
+    i=$((i + 1))
+    ( if ! code="$(curl -s -m 10 --retry 1 --retry-all-errors --retry-delay 2 -o "$tmp/forge$i" -w '%{http_code}' "https://$h$1")"; then
+        printf '%s' "$h" > "$tmp/forge$i.silent"; exit 0
+      fi
+      : > "$tmp/forge$i.answered"
+      st="$(jq -er '.status | strings' "$tmp/forge$i" 2>/dev/null)" || st=""
+      case "$st" in
+        pass|ok|up) exit 0 ;;
+        warn) impact=minor ;;
+        fail) impact=critical ;;
+        *) if [[ "$code" == 5* ]]; then st="HTTP $code${st:+ $st}" impact=critical
+           else
+             echo "provider-status: Forgejo $h answered HTTP $code with no health status" >&2
+             : > "$tmp/forge$i.unread"; exit 0
+           fi ;;
+      esac
+      jq -nc --arg name "$h health: $st" --arg impact "$impact" --arg url "https://$h$1" \
+        '{$name, $impact, components: [], shortlink: $url}' > "$tmp/forge$i.hit" ) &
+  done
+  wait
+  st="no answer" impact=major
+  compgen -G "$tmp/forge*.answered" > /dev/null && st="no answer, another name answers" impact=minor
+  for h in "$tmp"/forge*.silent; do
+    [ -e "$h" ] || continue
+    jq -nc --arg name "$(cat "$h") health: $st" --arg impact "$impact" --arg url "https://$(cat "$h")$1" \
+      '{$name, $impact, components: [], shortlink: $url}' > "${h%.silent}.hit"
+  done
+  hits="$(cat "$tmp"/forge*.hit 2>/dev/null | jq -cs .)"
+  compgen -G "$tmp/forge*.unread" > /dev/null && unread=1
+  rm -f "$tmp"/forge*
+  [ "$hits" = '[]' ] && [ "$unread" = 1 ] && return 1
+  printf '%s\n' "$hits"
+}
+
+# hetzner_incidents <page file>: the status.hetzner.com page's Next.js data, as the incidents
+# array: open incidents (every list, by id) whose components are the system they name and its
+# parents, so a datacenter incident also names its location. An outage counts in any state but
+# closed ones; a notice only while in_progress, since advisories sit open for months as `update`
+# or `identified`. Nonzero when the page holds no such data.
+hetzner_incidents() {
+  sed -n '/__NEXT_DATA__/{s/.*<script id="__NEXT_DATA__"[^>]*>//;s/<\/script>.*//;p;}' "$1" \
+    | jq -ce '.props.pageProps as $p
+      | if ($p.systems | type) != "array" or ($p.incidents | type) != "object" then error("not the status page") else . end
+      | ($p.systems | map({key: .["@id"], value: .}) | from_entries) as $sys
+      | def chain($id; $n): if $id == null or $n == 0 or $sys[$id] == null then []
+          else [$sys[$id].titleEn] + chain($sys[$id].parent; $n - 1) end;
+      [$p.incidents[] | arrays | .[]] | unique_by(.id)
+      | map(select(if .incidentType == "outage" then (.incidentState | IN("resolved","planned","scheduled") | not)
+          else .incidentType != "maintenance" and .incidentState == "in_progress" end)
+        | {name: .titleEn, impact: (if .incidentType == "outage" then "major" else "minor" end),
+           components: [chain(.system; 8)[] | {name: .}], shortlink: "https://status.hetzner.com/incident/\(.uuid)"})' 2>/dev/null
+}
+
 # incidents <kind> <url>: the feed's open incidents as a Statuspage-shaped JSON array on stdout
 # ({name, impact, components: [{name}], shortlink}); nonzero when it cannot be read.
 incidents() {
+  if [ "$1" = forgejo ]; then forgejo_incidents "$2"; return; fi
   curl -sf -m 10 --retry 1 --retry-all-errors --retry-delay 5 "$2" > "$tmp/raw" || return 1
   case "$1" in
     statuspage) jq -ce '.incidents | arrays' "$tmp/raw" 2>/dev/null ;;
+    incidentio)
+      jq -ce '.ongoing_incidents | arrays | map({name, impact: ({full_outage: "critical", partial_outage: "major"}[.current_worst_impact // ""] // "minor"),
+          components: [.affected_components[]? | {name}], shortlink: (.url // null)})' "$tmp/raw" 2>/dev/null ;;
+    hetzner) hetzner_incidents "$tmp/raw" ;;
     aws-health)
       # UTF-16 with a byte order mark when it has events; UTF-8 (a BOM dropped) is read as is.
       case "$(head -c 3 "$tmp/raw" | od -An -tx1 | tr -d ' \n')" in
@@ -74,7 +152,7 @@ incidents() {
   esac
 }
 
-rows=0 lineno=0
+rows=0 lineno=0 forge_hosts=""
 if [ -r "$ROSTER" ]; then
   while IFS= read -r line <&3 || [ -n "$line" ]; do
     lineno=$((lineno + 1))
@@ -83,10 +161,19 @@ if [ -r "$ROSTER" ]; then
     [ "${#only[@]}" -eq 0 ] || [[ " ${only[*]} " == *" $name "* ]] || continue
     rows=$((rows + 1))
     host="${feed#*://}"; host="${host%%/*}"
+    if [ "$kind" = forgejo ]; then
+      # The private runner conf names the hosts (SO_FORGEJO_HOSTS), which this public roster cannot:
+      # none listed is unreachable, never clear.
+      forge_hosts="$(fleet-forge hosts 2>/dev/null)" || forge_hosts=""
+      read -r host _ <<<"$forge_hosts"
+    fi
     tabs="${line//[^$'\t']/}"
     if [ "${#tabs}" != 3 ] || [ -z "$relevant" ]; then
       echo "provider-status: $ROSTER:$lineno: not four tab-separated fields" >&2
       verdict "$name" "$kind" "https://$host" unreachable '[]'
+    elif [ "$kind" = forgejo ] && [ -z "$host" ]; then
+      echo "provider-status: $name: fleet-forge hosts lists no Forgejo host" >&2
+      verdict "$name" "$kind" "fleet-forge hosts" unreachable '[]'
     elif all="$(incidents "$kind" "$feed")" \
        && hits="$(jq -ce "map(select($relevant) | {name, impact, url: (.shortlink // null), components: [.components[]?.name]})" <<<"$all" 2>/dev/null)"; then
       if [ "$hits" = '[]' ]; then verdict "$name" "$kind" "https://$host" ok '[]'
@@ -106,5 +193,9 @@ if [ "$json" = 1 ]; then
 else
   jq -r 'if .state == "unreachable" then "UNREACHABLE \(.name): \(.page | ltrimstr("https://"))"
     else .incidents[] as $i | "\(.name): \($i.name) (\($i.impact))" end' "$tmp/rows"
+  [ "$rc" = 0 ] || jq -rs 'map(if .state == "unreachable" then 1
+      elif .state != "incident" then 0
+      else [.incidents[].impact | {critical: 3, major: 2}[.] // 1] | max end)
+    | max | "page: \(["", "normal", "high", "urgent"][.])"' "$tmp/rows"
 fi
 exit "$rc"

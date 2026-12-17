@@ -193,7 +193,7 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
         .collect();
     let count = tasks::count::words(&q.s, &table.states, table.shown);
     json!({
-        "today": f.today,
+        "today": f.day,
         "projects": f.projects,
         "count": count,
         "rows": rows,
@@ -376,7 +376,7 @@ pub async fn write(
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|f| match f.kind {
-        Fail::Failed => bad(StatusCode::CONFLICT, f.words),
+        Fail::Failed => bad(StatusCode::CONFLICT, f.words().to_string()),
         _ => failed(f),
     })?;
     // A start, done or drop moves the queue too, so the re-read shows its word at once.
@@ -399,19 +399,19 @@ mod tests {
 
     fn fixture() -> Feed {
         let row = |project: &str, priority: &str, text: &str| Row {
-            section: Some(if priority == "low" { "board" } else { "next" }.into()),
+            section_id: Some(if priority == "low" { "board" } else { "next" }.into()),
             rank: text.len() as u64,
             profile: "bnb".into(),
             project: Some(project.into()),
             lane: "agent".into(),
             state: "open".into(),
             priority: priority.into(),
-            text: text.into(),
-            raw: format!("- [ ] {text}"),
+            row_text: text.into(),
+            raw_line: format!("- [ ] {text}"),
             ..Default::default()
         };
         Feed {
-            today: "2026-11-06".into(),
+            day: "2026-11-06".into(),
             rows: vec![
                 row("demo", "low", "tidy"),
                 row("demo", "urgent", "ship"),
@@ -419,7 +419,7 @@ mod tests {
             ],
             done: vec![Row {
                 state: "done".into(),
-                section: Some("done".into()),
+                section_id: Some("done".into()),
                 closed: Some("2026-11-05".into()),
                 prs: vec!["63".into()],
                 ..row("demo", "high", "lint")
@@ -587,8 +587,8 @@ mod tests {
         f.rows = (0..per + 5)
             .map(|i| Row {
                 rank: i as u64,
-                text: format!("row {i}"),
-                raw: format!("- [ ] row {i}"),
+                row_text: format!("row {i}"),
+                raw_line: format!("- [ ] row {i}"),
                 ..f.rows[1].clone()
             })
             .collect();

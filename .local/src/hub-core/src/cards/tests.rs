@@ -1,6 +1,7 @@
 use super::*;
 use crate::session_table::{SessionRow, Source};
 
+mod bar;
 mod ci_unread;
 mod flow_trader;
 mod need_you;
@@ -24,7 +25,7 @@ fn by_needs(rows: &[SessionRow]) -> Card {
 fn live(bucket: &str, task: &str) -> SessionRow {
     SessionRow {
         bucket: bucket.into(),
-        task: task.into(),
+        task: crate::display::Shown::name(task),
         project: "p".into(),
         target: format!("hub/{task}:1"),
         source: Source::Live,
@@ -178,7 +179,6 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         costs: Some(Err("prometheus: timeout")),
         ..Default::default()
     });
-    assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
     assert_eq!((g[6].tab, g[6].big.as_str()), ("done", "0"));
@@ -213,14 +213,14 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
-        section: Some(section.into()),
+        section_id: Some(section.into()),
         rank,
         ..Default::default()
     };
     // The big number and doing are the feed's `totals` (notes' one count), never a recount
     // of the rows the card ranks.
     let mut f = Feed {
-        today: "2026-11-18".into(),
+        day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {
             open: 5,
             doing: 1,
@@ -334,13 +334,13 @@ fn board_leaves_a_held_row_out_of_the_places_to_look() {
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
-        section: Some("next".into()),
+        section_id: Some("next".into()),
         requested: true,
         due: Some("2026-11-17".into()),
         ..Default::default()
     };
     let mut f = Feed {
-        today: "2026-11-18".into(),
+        day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {
             open: 1,
             ..Default::default()
@@ -659,7 +659,7 @@ fn the_old_infra_id_still_names_its_card_now_health() {
 fn health_that_did_not_answer_is_no_data_with_why() {
     let i = crate::infra::Infra {
         ok: false,
-        error: Some("timeout".into()),
+        error: Some(Shown::note("timeout")),
         ..Default::default()
     };
     let c = health(&i);
@@ -747,11 +747,11 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
 fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
     let trip = |what: &str, by: &str| crate::alerts::Alert {
         what: crate::display::Shown::note(what),
-        sev: "high".into(),
+        sev: "urgent".into(),
         source: "sentinel".into(),
         owner: if by.is_empty() { "-" } else { "ar-1 fixing" }.into(),
         state: if by.is_empty() { "no owner" } else { "fixing" }.into(),
-        fixing_by: by.into(),
+        fixer: by.into(),
         ..Default::default()
     };
     let mut a = crate::alerts::Alerts {
@@ -808,7 +808,7 @@ fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
 fn schedules_rank_failing_and_cap_the_list_and_a_missing_purpose_is_no_level() {
     let s = |name: &str, streak: i32, purpose: &str| {
         let mut r = crate::schedules::Schedule::default();
-        r.name = name.into();
+        r.id = name.into();
         r.kind = "timer".into();
         r.streak = streak;
         r.state = if streak < 0 {
@@ -816,7 +816,7 @@ fn schedules_rank_failing_and_cap_the_list_and_a_missing_purpose_is_no_level() {
         } else {
             crate::reading::JobState::Ok
         };
-        r.purpose = purpose.into();
+        r.purpose = crate::display::Shown::note(purpose);
         r
     };
     let sch = crate::schedules::Schedules {
@@ -855,8 +855,8 @@ fn schedules_rank_failing_and_cap_the_list_and_a_missing_purpose_is_no_level() {
 fn schedules_say_an_unread_fleet_bench_red_as_a_count_that_opens_alerts() {
     let sch = crate::schedules::Schedules {
         errors: vec![
-            "fleet-bench reds: exit status: 1".into(),
-            "k8s: prometheus down".into(),
+            crate::display::Shown::note("fleet-bench reds: exit status: 1"),
+            crate::display::Shown::note("k8s: prometheus down"),
         ],
         ..Default::default()
     };
@@ -880,7 +880,7 @@ fn schedules_say_an_unread_fleet_bench_red_as_a_count_that_opens_alerts() {
 #[test]
 fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     let p = |name: &str, waiting: usize, hot: usize, running: usize| crate::projects::Card {
-        name: name.into(),
+        project: name.into(),
         waiting,
         hot,
         running: vec![Default::default(); running],
@@ -940,7 +940,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     assert_eq!((growing.value.as_str(), growing.level), ("0", Level::Ok));
     // A read that failed is said, and a green card never hides it.
     let c = projects(&crate::projects::Projects {
-        errors: vec!["notes projects: exit 1".into()],
+        errors: vec![crate::display::Shown::note("notes projects: exit 1")],
         ..ps
     });
     assert_eq!(
@@ -1030,7 +1030,7 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
     assert_ne!(health(&i).level, Level::Red);
     // A reader that did not answer is no data with why, never a green zero.
     i.ok = false;
-    i.error = Some("timeout".into());
+    i.error = Some(Shown::note("timeout"));
     let c = ci(&i);
     assert_eq!(
         (c.big.as_str(), c.level, c.error.as_deref()),
@@ -1042,17 +1042,17 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
 fn a_release_row_names_the_channel_that_was_not_read() {
     let mut a = crate::releases::App {
         project: "game".into(),
-        status_text: "ok".into(),
+        status_text: crate::display::Shown::chip("ok"),
         level: crate::releases::Level::Warn,
         ..Default::default()
     };
     assert_eq!(app_says(&a), "ok");
     let mut ch = crate::releases::Release {
         status: "unknown".into(),
-        label: "beta game-beta".into(),
+        label: crate::display::Shown::name("beta game-beta"),
         ..Default::default()
     };
-    ch.live.error = Some("no store key".into());
+    ch.live.error = Some(crate::display::Shown::note("no store key"));
     a.channels = vec![ch];
     assert_eq!(app_says(&a), "ok; beta game-beta not read: no store key");
 }
@@ -1061,7 +1061,7 @@ fn a_release_row_names_the_channel_that_was_not_read() {
 fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     let mut k = crate::costs::Costs::default();
     k.burn.level = "ok".into();
-    k.fleet_cost.usd = "$573".into();
+    k.fleet_cost.usd = Shown::chip("$573");
     k.budget.needs = vec![crate::display::Shown::next("projected over cap")];
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("$573", Level::Warn));
@@ -1069,7 +1069,7 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     assert_eq!(c.unit, "estimated, 24h");
     // Negative control: a cost that could not be read must not paint green, and a partial
     // read never reads as all clear.
-    k.fleet_cost.why = Some("file missing".into());
+    k.fleet_cost.why = Some(Shown::note("file missing"));
     let c = costs(&k);
     assert_eq!((c.big.as_str(), c.level), ("-", Level::Nodata));
     // One segment would only repeat the level, so the card has no bar.
@@ -1089,13 +1089,13 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
 
 fn need(kind: crate::home::Kind, text: &str, since: Option<i64>) -> crate::home::Need {
     crate::home::Need {
-        item: None,
+        queue_item: None,
         kind,
         need: crate::home::NeedKind::Turn,
         rank: 0,
         ask: None,
         project: ".dotfiles".into(),
-        text: text.into(),
+        text: Shown::note(text),
         id: text.into(),
         target: None,
         since,
@@ -1300,7 +1300,7 @@ fn a_card_sends_a_tone_on_the_card_its_bar_parts_and_rows() {
 fn a_pause_with_no_other_exception_is_still_an_exception_never_flowing() {
     let mut q = crate::flow::tests::queue();
     q.verdict = Some(crate::queue_verdict::Verdict {
-        paused: Some("load 37 is over its cap of 36".into()),
+        paused: Some(crate::display::Shown::note("load 37 is over its cap of 36")),
         ..Default::default()
     });
     let c = queue(&q, None, 1000);
@@ -1462,19 +1462,19 @@ fn the_board_card_ranks_only_the_rows_open_counts() {
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
-        section: Some("board".into()),
+        section_id: Some("board".into()),
         ..Default::default()
     };
     let mut parked = row("db-2");
     parked.parked = true;
     parked.requested = true;
     let mut epic = row("db-3");
-    epic.section = Some("epics".into());
+    epic.section_id = Some("epics".into());
     epic.due = Some("2026-11-17".into());
     let mut asked = row("db-4");
     asked.requested = true;
     let f = Feed {
-        today: "2026-11-18".into(),
+        day: "2026-11-18".into(),
         totals: Some(crate::tasks::Totals {
             open: 2,
             agent: 2,

@@ -33,7 +33,7 @@ show() { printf '%s\n' "$3" > "$NOTES_FIXTURE/systemctl.show.$1.$2"; }
 stamp() { printf '@%s' "$((NOW - $1))"; }
 # streak <name> <n> - proof_report's count of bad passes in a row
 streak() { printf '%s' "$2" > "$AGENTCTL_STATE_DIR/$1/bad_streak"; }
-# liveness_run - the probe's second pass in a row: a runner-level fault pages from its second pass
+# liveness_run - the probe's second pass in a row: every fault line pages from its second pass
 # (LIVENESS_FAULT_STREAK), so a test of the fault line itself runs one pass, ages its count past
 # LIVENESS_PASS_GAP_S, and asserts on the next. The one-pass cases below call the probe directly.
 liveness_run() {
@@ -471,4 +471,84 @@ outcome() {
   run "$AGENTCTL_BIN" liveness
   assert_failure
   assert_line --partial 'alpha: timer not armed'
+}
+
+# ar-8865: 12 urgent trips 12-09 to 12-10 after ar-7908, most back on the next pass, from the lines it left out:
+# no lease holder known, and a FAILED whose bad_streak (a count of runs) reached 2 inside one pass.
+@test "the lease line, an invalid conf and a standing bad verdict page on their second pass in a row, not their first" {
+  runner beta 'SCHEDULE=hourly' 'CRITICAL=maybe'
+  runner gamma 'SCHEDULE=hourly' 'SCOPE=every-node'
+  outcome gamma FAILED 0
+  streak gamma 2
+  export FLEET_LEASE_STUB_RC=2 FLEET_LEASE_STUB_OUT='fleet-lease: no machine is known to hold the fleet lease: fleet-lease status'
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  assert_output ''
+  age_faults
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_line 'fleet: no machine is known to hold the fleet lease: fleet-lease status'
+  assert_line --partial 'beta: invalid conf (invalid CRITICAL=maybe'
+  assert_line 'gamma: FAILED'
+  # A holder known again clears the lease count: the next pass without one is a first.
+  export FLEET_LEASE_STUB_RC=0
+  age_faults
+  run "$AGENTCTL_BIN" liveness
+  refute_output --partial 'fleet:'
+  export FLEET_LEASE_STUB_RC=2
+  age_faults
+  run "$AGENTCTL_BIN" liveness
+  refute_output --partial 'fleet:'
+}
+
+@test "the skip streak and an empty roster page on their second pass in a row, not their first" {
+  show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
+  show agentctl@alpha.service Result exec-condition
+  outcome alpha WORKED 90000
+  printf 3 > "$AGENTCTL_STATE_DIR/alpha/skip_streak"
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  assert_output ''
+  age_faults
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_output --partial 'alpha: 3 starts in a row skipped on the lease holder'
+  echo 'ENABLED=no' >> "$AGENTCTL_CONF_DIR/alpha.conf"
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  assert_output ''
+  age_faults
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_output 'fleet: no enabled runner on the roster: the config is broken'
+}
+
+# The hub and agent-web read liveness on every refresh: each read counted a pass, so a fault 10 minutes old
+# paged on the watch's next pass.
+@test "--peek shows a fault at once and counts nothing" {
+  runner beta 'SCHEDULE=hourly'
+  show agentctl-alpha.timer ActiveState inactive
+  # No count on file (a machine the watch never counts on): the fault shows on the first read.
+  run "$AGENTCTL_BIN" liveness --peek
+  assert_failure
+  assert_line --partial 'alpha: timer not armed'
+  [ ! -e "$AGENTCTL_STATE_DIR/alpha/fault_streak" ]
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  age_faults
+  local before
+  before=$(stat -c '%Y %s' "$AGENTCTL_STATE_DIR/alpha/fault_streak")
+  run "$AGENTCTL_BIN" liveness --peek
+  assert_failure
+  assert_line --partial 'alpha: timer not armed'
+  [ "$(cat "$AGENTCTL_STATE_DIR/alpha/fault_streak")" = 'timer-not-armed 1' ]
+  [ "$(stat -c '%Y %s' "$AGENTCTL_STATE_DIR/alpha/fault_streak")" = "$before" ]
+  # The watch's own pass is still its second.
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_line --partial 'alpha: timer not armed'
+  run "$AGENTCTL_BIN" liveness --bogus
+  assert_failure
+  run "$AGENTCTL_BIN" liveness --peek extra
+  assert_failure
 }

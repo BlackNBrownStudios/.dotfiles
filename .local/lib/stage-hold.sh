@@ -29,13 +29,21 @@ stage_hold() {
     { echo "stage_held: the stage registry $f names no hold for stage $1" >&2; return 1; }
 }
 
-# stage_in_loop: rc 0 while human.in_loop is on (`settings get`, the value in force; $STAGE_SETTINGS_BIN, else the
-# settings beside this file's bin dir). Anything it cannot read is off, with the fault on stderr.
+# stage_in_loop: rc 0 while human.in_loop is on, the value in force: settings_get when the caller sourced settings.sh
+# (fleet-dispatch: a pass asked about 10 times, 40 ms a `settings` run), else `settings get` ($STAGE_SETTINGS_BIN,
+# else the settings beside this file's bin dir). Anything it cannot read is off, with the fault on stderr.
 stage_in_loop() {
   local v
-  v=$("${STAGE_SETTINGS_BIN:-$_STAGE_HOLD_DIR/../bin/settings}" get human.in_loop 2>&1) ||
-    { echo "stage_held: human.in_loop cannot be read ($(printf '%s' "$v" | tail -n 1 | cut -c1-200)), so it reads as off" >&2; return 1; }
-  [ "$v" = on ]
+  if [ -z "${STAGE_SETTINGS_BIN-}" ] && declare -F settings_get >/dev/null; then
+    # settings_get prints the value, or nothing and why on stderr
+    v=$(settings_get human.in_loop 2>&1)
+    case $v in on) return 0 ;; off) return 1 ;; esac
+  elif v=$("${STAGE_SETTINGS_BIN:-$_STAGE_HOLD_DIR/../bin/settings}" get human.in_loop 2>&1); then
+    [ "$v" = on ]
+    return
+  fi
+  echo "stage_held: human.in_loop cannot be read ($(printf '%s' "$v" | tail -n 1 | cut -c1-200)), so it reads as off" >&2
+  return 1
 }
 
 stage_held() {

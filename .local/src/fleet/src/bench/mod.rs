@@ -5,10 +5,12 @@ pub mod board;
 pub mod chain;
 pub mod churn;
 pub mod cli;
+pub mod events;
 pub mod findings;
 pub mod flow;
 pub mod forecast;
 pub mod holds;
+pub mod inflow;
 pub mod kpi;
 pub mod lead;
 pub mod ledger;
@@ -24,12 +26,13 @@ pub mod reds_ops;
 pub mod requests;
 pub mod review;
 pub mod routes;
-pub mod rules;
-pub mod rules_ops;
 pub mod sample;
 pub mod scorecard;
 pub mod startup;
+pub mod triage;
+pub mod vals;
 pub mod wants;
+pub mod watch;
 
 /// A reader's result: its value, or why jq would have failed.
 pub(crate) type R<T> = Result<T, String>;

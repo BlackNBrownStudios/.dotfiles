@@ -96,7 +96,7 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   echo $(( 2 * 1073741824 )) > "$cg/memory.current"; printf 'active_file 1073741824\n' > "$cg/memory.stat"; echo $(( 4 * 1073741824 )) > "$cg/memory.max"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
   assert_success
-  # 4 GiB limit, 1 GiB held (2 GiB current less 1 GiB file cache), against the fixture host's 60 GiB available.
+  # 4 GiB limit, 1 GiB held (2 GiB current less 1 GiB file cache: no session is live, so the active file nets off), against the fixture host's 60 GiB available.
   assert_line --index 0 'mem 67108864 62914560 - 4194304 1048576 0'
   # The room follows that limit: 4.0 less the 20% floor and the 1.0 held is 2.2 GiB, not the host's 60.
   DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
@@ -115,6 +115,32 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
   rm "$cg/memory.max" "$cg/memory.current" "$cg/memory.stat"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
   assert_line --index 0 'mem 67108864 62914560 - - - 0'
+}
+
+@test "a full slice whose pages are mostly active file reads no room: the working set stays charged (ar-8758)" {
+  local slice=$DISPATCH_CGROUP/user.slice/user-$(id -u).slice
+  mkdir -p "$slice" "$slice/user@$(id -u).service/app.slice/agent-game-fix-1.scope"
+  echo 104857600 > "$slice/user@$(id -u).service/app.slice/agent-game-fix-1.scope/memory.current"; : > "$slice/user@$(id -u).service/app.slice/agent-game-fix-1.scope/memory.stat"
+  # hp-victus 2026-12-09: a 9 GiB slice at its limit, 6 GiB of it active file (node, claude, pnpm), 0.5 GiB inactive.
+  echo 9663676416 > "$slice/memory.max"; echo 9600000000 > "$slice/memory.current"
+  printf 'active_file 6442450944\ninactive_file 536870912\n' > "$slice/memory.stat"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
+  assert_line --index 0 'mem 67108864 62914560 - 9437184 8850712 0'
+  assert_line --index 1 --regexp '^s 102400 '
+  DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
+  assert_output --regexp '^0 1 0 its slice MemoryMax 9\.0 GiB '
+  # NEGATIVE CONTROL: the same slice holding that as inactive file cache is room, read as before.
+  printf 'active_file 0\ninactive_file 6979321856\n' > "$slice/memory.stat"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
+  DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
+  assert_output --regexp '^[1-9]'
+  # NEGATIVE CONTROL: the full-active-file slice with no session live (a finished build) nets it off and reads room.
+  rm -r "$slice/user@$(id -u).service/app.slice/agent-game-fix-1.scope"
+  printf 'active_file 6442450944\ninactive_file 536870912\n' > "$slice/memory.stat"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" mem
+  assert_line --index 0 'mem 67108864 62914560 - 9437184 2559256 0'
+  DISPATCH_HOST_MEM_MIN_PCT=20 run mem_room "$output"
+  assert_output --regexp '^[1-9]'
 }
 
 @test "hosts reads hp-victus's 2026-12-08 memory and booking as open, with its room; the old percent arithmetic read it as under the floor" {

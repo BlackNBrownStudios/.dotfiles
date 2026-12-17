@@ -14,12 +14,12 @@
 #
 # Host-generic: pass your fleet board URL via FLEET_GATUS (else it prompts). Run it
 # downloaded, not piped, so the prompts have a terminal:
-#   curl -fsSLO https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main/.local/bin/termux-fleet-onboard
+#   curl -fsSLO https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main/.local/bin/termux-fleet-onboard
 #   FLEET_GATUS=https://fleet.example.lan bash termux-fleet-onboard
 # (It also reads prompts from /dev/tty, so `curl ... | bash` still works.)
 set -euo pipefail
 
-RAW_BASE="${DOTFILES_RAW_BASE:-https://raw.githubusercontent.com/kblack0610-lab/.dotfiles/main}"
+RAW_BASE="${DOTFILES_RAW_BASE:-https://raw.githubusercontent.com/BlackNBrownStudios/.dotfiles/main}"
 GATUS="${FLEET_GATUS:-}"
 GROUP="${FLEET_GROUP:-android}"
 SRC_DIR="$HOME/.local/src/fleet-pulse"
@@ -152,7 +152,7 @@ case "${STYLE_ANS:-N}" in
         if [ -x "$HOME/.dotfiles/.local/bin/termux-style" ]; then
             "$HOME/.dotfiles/.local/bin/termux-style"
         else
-            say "needs the dotfiles clone: git clone --depth 1 https://github.com/kblack0610-lab/.dotfiles ~/.dotfiles && ~/.dotfiles/.local/bin/termux-style"
+            say "needs the dotfiles clone: git clone --depth 1 https://github.com/BlackNBrownStudios/.dotfiles ~/.dotfiles && ~/.dotfiles/.local/bin/termux-style"
         fi
         ;;
     *) say "skipping terminal profile" ;;

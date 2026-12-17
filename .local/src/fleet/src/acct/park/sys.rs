@@ -663,10 +663,7 @@ pub fn record(env: &Env, key: &str, msg: &str, action: Option<&str>, sid: &str) 
 // --- the usage ranking ------------------------------------------------------------------
 
 fn row_dest(r: &Value) -> Dest {
-    let n = |k: &str| match r.get(k) {
-        Some(Value::Num(n)) => *n,
-        _ => 0.0,
-    };
+    let n = |k: &str| r.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let text = |k: &str| match r.get(k) {
         None | Some(Value::Null) => String::new(),
         Some(v) => v.text(),

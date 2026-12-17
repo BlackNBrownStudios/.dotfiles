@@ -30,8 +30,8 @@ jobs:
 fn job(name: &str, conclusion: Option<&str>, start: i64) -> Job {
     Job {
         id: start as u64 + 1,
-        name: name.into(),
-        conclusion: conclusion.map(String::from),
+        job: name.into(),
+        result: conclusion.map(String::from),
         started_at: Some(iso(1_800_000_000 + start)),
         completed_at: conclusion.map(|_| iso(1_800_000_000 + start + 60)),
         url: Some(format!("https://example.test/jobs/{start}")),
@@ -49,7 +49,7 @@ fn the_scanner_reads_needs_names_and_the_upstream_workflows() {
         .map(|j| {
             (
                 j.id.as_str(),
-                j.name.as_deref(),
+                j.job.as_deref(),
                 j.deps.iter().map(String::as_str).collect(),
             )
         })
@@ -81,8 +81,8 @@ fn jobs_draw_as_columns_by_their_depth_and_a_matrix_job_finds_its_file_job() {
         .iter()
         .map(|c| {
             (
-                c.label.clone(),
-                c.jobs.iter().map(|j| j.name.as_str()).collect(),
+                c.label.full().to_string(),
+                c.jobs.iter().map(|j| j.job.as_str()).collect(),
             )
         })
         .collect();
@@ -107,18 +107,18 @@ fn a_failing_step_and_an_unfinished_job_read_as_they_are() {
     let mut j = job("plan", Some("failure"), 0);
     j.steps = vec![
         crate::run_detail::Step {
-            name: "checkout".into(),
-            conclusion: Some("success".into()),
+            step: "checkout".into(),
+            result: Some("success".into()),
             ..Default::default()
         },
         crate::run_detail::Step {
-            name: "PlayMode".into(),
-            conclusion: Some("failure".into()),
+            step: "PlayMode".into(),
+            result: Some("failure".into()),
             ..Default::default()
         },
     ];
     let sj = stage_job(&j);
-    assert_eq!((sj.failing.as_str(), sj.log), ("PlayMode", true));
+    assert_eq!((sj.step.as_str(), sj.log), ("PlayMode", true));
     let live = Job {
         status: Some("in_progress".into()),
         started_at: Some(iso(1_800_000_000)),
@@ -309,7 +309,7 @@ fn a_job_is_only_found_among_the_jobs_of_the_run() {
     let gh = Fake::new(Ok(JOBS));
     let o = env(&b, &p, &d, &gh, None);
     let r = run_of(9, "abc1234", "green", 0);
-    assert_eq!(job_of(&o, &r, None, 5).unwrap().name, "a");
+    assert_eq!(job_of(&o, &r, None, 5).unwrap().job, "a");
     assert_eq!(
         job_of(&o, &r, None, 6).unwrap_err(),
         "job 6 is not a job of run 9"
@@ -319,7 +319,7 @@ fn a_job_is_only_found_among_the_jobs_of_the_run() {
         ..Default::default()
     };
     let calls = gh.count();
-    assert_eq!(job_of(&o, &r, Some(&rec), 10).unwrap().name, "z");
+    assert_eq!(job_of(&o, &r, Some(&rec), 10).unwrap().job, "z");
     assert_eq!(gh.count(), calls, "an archive record answers without gh");
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -552,7 +552,7 @@ fn a_build_runs_artifacts_come_from_github_and_the_store_expired_ones_last() {
     let names: Vec<_> = a
         .items
         .iter()
-        .map(|x| (x.name.as_str(), x.place.as_str(), x.expired))
+        .map(|x| (x.artifact.as_str(), x.source.as_str(), x.expired))
         .collect();
     assert_eq!(
         names,
@@ -652,7 +652,9 @@ fn the_store_lister_is_a_path_inside_the_clone() {
         .unwrap();
     let a = artifacts(&env(&b, &p, &d, &both, Some(&reg)), &build_run(5, "green"));
     assert!(
-        a.errors[0].starts_with("store: artifactStore ../x.py"),
+        a.errors[0]
+            .full()
+            .starts_with("store: artifactStore ../x.py"),
         "{:?}",
         a.errors
     );
@@ -706,7 +708,9 @@ fn a_rerun_reads_its_own_list_an_empty_finished_list_is_asked_again_and_a_lister
     };
     let a = artifacts(&env(&b, &p, &d, &odd, Some(&reg)), &build_run(11, "green"));
     assert!(
-        a.errors[0].starts_with("store: 2 lines of the lister's answer"),
+        a.errors[0]
+            .full()
+            .starts_with("store: 2 lines of the lister's answer"),
         "{:?}",
         a.errors
     );

@@ -110,31 +110,41 @@ const ARCH: &str = "# map\n\n## Flows\n\n| Flow | Question | Defined in | Pictur
 
 const STATES_MD: &str = "# states\n\n## Close verdict\n\n![close](close.svg)\n\nOne chain.\n\n```sh\n# not a heading\n```\n\n### Changing it\n\nRun the diff.\n\n## The chain: `a` -> b\n\nA then B.\n";
 
-const RULES: &str = r#"[{"rule":"cap at 50","kind":"provisional","number":"50","confidence":"high","state":"moved"},{"rule":"never force push","kind":"invariant","state":"ok"},{"rule":"old","kind":"provisional","state":"stale"},{"rule":"cap read from config","kind":"provisional","number":"max_live in sources","confidence":"low","value":2,"state":"ok"},{"rule":"copied cap","kind":"provisional","number":"3","confidence":"low","value":3,"state":"restates"},{"rule":"elsewhere","kind":"invariant","state":"absent"},{"rule":"asks are filed","kind":"invariant","source":"~/hooks/stop-post.d/88-ask-filed.sh","form":"mechanism","state":"ok"},{"rule":"a namesake elsewhere","kind":"invariant","source":"/x/88-ask-filed.sh","form":"mechanism","state":"ok"},{"rule":"a broken enforcer","kind":"invariant","source":"~/hooks/stop-post.d/88-ask-filed.sh","form":"mechanism","state":"stale"}]"#;
+const RULES: &str = r#"[{"rule":"cap at 50","kind":"provisional","number":"50","confidence":"high","state":"moved"},{"rule":"never force push","kind":"invariant","state":"ok","why":"restates `git push -f` (ar-4846) #high"},{"rule":"old","kind":"provisional","state":"stale"},{"rule":"cap read from config","kind":"provisional","number":"max_live in sources","confidence":"low","value":2,"state":"ok"},{"rule":"copied cap","kind":"provisional","number":"3","confidence":"low","value":3,"state":"restates"},{"rule":"elsewhere","kind":"invariant","state":"absent"},{"rule":"asks are filed","kind":"invariant","source":"~/hooks/stop-post.d/88-ask-filed.sh","form":"mechanism","state":"ok"},{"rule":"a namesake elsewhere","kind":"invariant","source":"/x/88-ask-filed.sh","form":"mechanism","state":"ok"},{"rule":"a broken enforcer","kind":"invariant","source":"~/hooks/stop-post.d/88-ask-filed.sh","form":"mechanism","state":"stale"}]"#;
 
 #[test]
 fn each_part_is_read_from_its_own_store() {
     let p = fixture("parts");
     let s = read(&p, &Fixed(Ok(RULES.into())), 100);
     assert!(s.errors.is_empty(), "{:?}", s.errors);
-    let names: Vec<&str> = s.skills.iter().map(|k| k.name.as_str()).collect();
+    let names: Vec<&str> = s.skills.iter().map(|k| k.skill.as_str()).collect();
     assert_eq!(
         names,
         ["bare", "hz-build", "shepherd"],
         "a dir with no frontmatter keeps its name"
     );
-    let sh = s.skills.iter().find(|k| k.name == "shepherd").unwrap();
+    let sh = s.skills.iter().find(|k| k.skill == "shepherd").unwrap();
     assert_eq!(sh.description, "Move every session through its plan.");
     assert_eq!(sh.category, "monitoring");
     assert_eq!(sh.calls, Some(5), "spans summed across the day snapshots");
     assert_eq!(sh.runners, ["fleet-shepherd"]);
+    let push = s
+        .rules
+        .iter()
+        .find(|r| r.rule == "never force push")
+        .unwrap();
+    assert_eq!(
+        push.why.full(),
+        "restates `git push -f` (ar-4846) #high",
+        "kept as written"
+    );
     assert_eq!(
         sh.drift_words(),
         ["deadpath"],
         "the newest snapshot only, each kind once"
     );
     assert_eq!(sh.drift.len(), 2);
-    let hz = s.skills.iter().find(|k| k.name == "hz-build").unwrap();
+    let hz = s.skills.iter().find(|k| k.skill == "hz-build").unwrap();
     assert_eq!(hz.paths, ["**/*.unity", "Packages/**"]);
     assert_eq!(hz.description, "Build a Quest app");
     assert!(
@@ -145,7 +155,7 @@ fn each_part_is_read_from_its_own_store() {
     assert_eq!(s.drift_day, "2026-11-18");
     assert_eq!(s.use_days, 2);
     assert_eq!(s.runners, 2);
-    assert_eq!(s.agents[0].name, "root-cause-analyst");
+    assert_eq!(s.agents[0].agent, "root-cause-analyst");
     assert_eq!(s.agents[0].tools, "Read, Grep, Bash");
     assert_eq!(s.rule_files[0].paths, [".local/bin/agentctl*"]);
 }
@@ -158,7 +168,7 @@ fn flows_are_the_architecture_table_each_checked_against_its_paths() {
     let states: Vec<(&str, &str)> = s
         .flows
         .iter()
-        .map(|f| (f.flow.as_str(), f.state.as_str()))
+        .map(|f| (f.flow_id.as_str(), f.state.as_str()))
         .collect();
     assert_eq!(
         states,
@@ -231,7 +241,7 @@ fn no_flows_table_is_an_error_not_an_empty_list_that_reads_as_fine() {
     let s = read(&p, &Fixed(Ok(RULES.into())), 100);
     assert!(s.flows.is_empty());
     assert!(
-        s.errors.iter().any(|e| e.contains("no ## Flows")),
+        s.errors.iter().any(|e| e.full().contains("no ## Flows")),
         "{:?}",
         s.errors
     );
@@ -365,7 +375,7 @@ fn a_skill_carries_the_sessions_that_ran_it_and_a_failed_read_says_so() {
     );
     let s = read(&p, &ByArgv(Ok(ran.into())), 100);
     assert!(s.errors.is_empty(), "{:?}", s.errors);
-    let sh = s.skills.iter().find(|k| k.name == "shepherd").unwrap();
+    let sh = s.skills.iter().find(|k| k.skill == "shepherd").unwrap();
     assert_eq!(sh.ran.len(), 1);
     assert_eq!(sh.ran[0].calls, 3);
     assert_eq!(sh.ran[0].project, "dotfiles");
@@ -373,14 +383,14 @@ fn a_skill_carries_the_sessions_that_ran_it_and_a_failed_read_says_so() {
         sh.ran[0].link,
         Link::to(Kind::Session, "6f296b73-b7a5-4f30-8046-5d583d1f7c61")
     );
-    let bare = s.skills.iter().find(|k| k.name == "bare").unwrap();
+    let bare = s.skills.iter().find(|k| k.skill == "bare").unwrap();
     assert!(bare.ran.is_empty(), "a skill nobody ran has no backlinks");
 
     let s = read(&p, &ByArgv(Err("boom".into())), 100);
     assert!(s
         .errors
         .iter()
-        .any(|e| e.starts_with("skill sessions: not read")));
+        .any(|e| e.full().starts_with("skill sessions: not read")));
     assert!(s.skills.iter().all(|k| k.ran.is_empty()));
 }
 
@@ -390,7 +400,7 @@ fn the_skill_query_matches_one_skill_exactly() {
     let s = read(&p, &Fixed(Ok(RULES.into())), 100);
     let rows = crate::table::View::new::<Skill>("skill:=shepherd", "", "", "").apply(&s.skills);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].name, "shepherd");
+    assert_eq!(rows[0].skill, "shepherd");
 }
 
 #[test]
@@ -402,8 +412,11 @@ fn a_store_that_cannot_be_read_says_so() {
     assert!(s
         .errors
         .iter()
-        .any(|e| e.starts_with("skill drift: not read")));
-    assert!(s.errors.iter().any(|e| e.starts_with("rules: not read")));
+        .any(|e| e.full().starts_with("skill drift: not read")));
+    assert!(s
+        .errors
+        .iter()
+        .any(|e| e.full().starts_with("rules: not read")));
     assert!(
         s.skills.iter().all(|k| k.calls.is_none()),
         "no snapshot is no data, not zero"

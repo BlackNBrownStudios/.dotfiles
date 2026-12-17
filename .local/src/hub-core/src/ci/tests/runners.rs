@@ -398,7 +398,8 @@ fn pool_match_counts_the_runners_that_fit_the_long_waiting_jobs_offline_out() {
             slots: 3,
             busy: 1,
             runners: 4,
-            labels: "unity/linux,self-hosted,unity-full".into()
+            labels: "unity/linux,self-hosted,unity-full".into(),
+            scale: ScalePods::default()
         }]
     );
     assert!(pool_match_rows(&i, 3600)
@@ -452,7 +453,7 @@ fn slots_and_queued_jobs_link_their_machine_and_pool() {
         .unwrap()
         .values
         .iter()
-        .map(|v| v.value.clone())
+        .map(|v| v.facet_value.clone())
         .collect();
     assert!(
         can.iter()

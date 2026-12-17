@@ -9,7 +9,17 @@
 # question, not a reason to send it again. A NEEDS fact is what the human owes, so it drops the
 # branch and head: a session holding an ask that switched branch or pushed paged again (ar-233). A
 # LANDED fact is the same: its "next phase: queued:<slugs>" tail shrinks as the items start (ar-1576).
-fact_key() { case "$1" in DONE\ *) echo DONE ;; LANDED\ *) echo LANDED ;; NEEDS\ *) printf '%s\n' "${1%% @*}" ;; *) printf '%s\n' "$1" ;; esac; }
+# A NIGHTLY fact drops pr_stuck's newest run id, which every new PR the workflow fails to start on moves
+# (ar-9632): the red is one fact until it clears.
+fact_key() {
+  case "$1" in
+    DONE\ *) echo DONE ;;
+    LANDED\ *) echo LANDED ;;
+    NEEDS\ *) printf '%s\n' "${1%% @*}" ;;
+    NIGHTLY\ *) sed -E 's/(\([0-9]+ branches), newest run [0-9]+\)/\1)/g' <<<"$1" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
 
 # nudged <sid> <fact> -> exit 0 when this fact was already nudged for this session.
 nudged() { [ "$(fact_key "$(sed -n 's/^fact: //p' "$LEDGER/$1" 2>/dev/null)")" = "$(fact_key "$2")" ]; }
@@ -64,6 +74,7 @@ mark() {
     ( flock 8; rm -f "$CLOSED/$2" && nudge_log "$2" close-released "" ) 8>"$LEDGER/mark.lock"
     return
   fi
+  [ $# -ge 2 ] || { echo "usage: fleet-sessions mark <sid> <fact>" >&2; return 2; }
   case "$1" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
   mkdir -p "$LEDGER"
   (
@@ -86,7 +97,10 @@ release_left() {
   done <<<"$1"
 }
 
-escalate() { ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"; }
+escalate() {
+  [ $# -ge 2 ] || { echo "usage: fleet-sessions escalate <sid> <fact>" >&2; return 2; }
+  ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"
+}
 
 # finding_paged <sid> <key>: a fleet-bench finding (sid finding-*, key "<fact> <class>") that went to
 # the human is a page on that finding's episode, so `fleet-bench loop` can tell a page from an act.
@@ -377,6 +391,7 @@ end_pass() {
     wait "$PASS_PID" 2>/dev/null
     timeout 10 pidwait -g "$PASS_PID"
   fi
+  tick_summary "was stopped after"
   rm -rf "$CACHE"
 }
 
@@ -385,14 +400,20 @@ end_pass() {
 # costs ~12s of gh and git. It logs what moved since the last tick to watch.log (the state file
 # is shared and locked, so two ticks log each change once), keeps watch.state for the next
 # compare, and writes the state document with each session's eta. It then closes the agent's idle
-# and surplus Playwright browsers (agent_browsers_reap; ar-6856).
+# and surplus Playwright browsers (store browsers-reap; ar-6856). With FLEET_SESSIONS_PROFILE set
+# (fleet-state.service sets it), it ends on one stderr line, the journal's, with the tick's wall and CPU
+# time and each step's (prof_summary): which stage grew is read there, not guessed (ar-8456).
 tick() {
   export FLEET_FETCH=1
-  local rows cur new now t0 rc=0
+  local rows cur new now t0 rc=0 brc=0 tick_pw0= tick_poff=0
   t0="$(date +%s)"
+  if [ -n "${FLEET_SESSIONS_PROFILE:-}" ]; then
+    tick_pw0=${EPOCHREALTIME//[!0-9]/}
+    tick_poff="$(stat -c %s "$FLEET_SESSIONS_PROFILE" 2>/dev/null || echo 0)"
+  fi
   pass; rows="$PASS_ROWS"
-  eta_cells "$CACHE/eta.json" > "$CACHE/eta"
-  cur="$CACHE/cells"; board_cells "$CACHE/eta" <<<"$rows" > "$cur"
+  prof eta eta_cells "$CACHE/eta.json" > "$CACHE/eta"
+  cur="$CACHE/cells"; prof cells board_cells "$CACHE/eta" <<<"$rows" > "$cur"
   now="$(date '+%Y-%m-%d %H:%M')"
   mkdir -p "$LEDGER"
   (
@@ -411,10 +432,25 @@ tick() {
     fi
     cp "$cur" "$LEDGER/watch.state"
   ) 9>"$LEDGER/watch.lock" || rc=$?
-  [ "$rc" != 3 ] || return 0
-  release_left "$rows"
-  write_state "$t0" "$rows" > /dev/null
-  agent_browsers_reap
+  [ "$rc" != 3 ] || { tick_summary took; return 0; }
+  prof release release_left "$rows"
+  prof write_state write_state "$t0" "$rows" > /dev/null
+  prof browsers sess_store browsers-reap --proc "$AGENT_BROWSER_PROC" --root "$AGENT_BROWSER_ROOT" \
+    --idle-min "$AGENT_BROWSER_IDLE_MIN" --cap "$AGENT_BROWSER_CAP" --grace-min "$AGENT_BROWSER_CAP_GRACE_MIN" || brc=$?
+  tick_summary took
+  return "$brc"
+}
+
+# tick_summary <verb>: this tick's prof_summary line on stderr, once, when the tick profiles (tick_pw0, tick's local read
+# by dynamic scope, is set). tick prints it as "took" when it ends; end_pass, the EXIT trap, prints it as "was stopped
+# after" when the unit's timeout or a signal ends the tick first (the trap still sees tick's locals), naming the steps
+# that finished: the run that times out is the one whose stages matter.
+tick_summary() {
+  local pc
+  [ -n "${tick_pw0:-}" ] || return 0
+  prof_cpu pc
+  prof_summary "$FLEET_SESSIONS_PROFILE" "$tick_poff" $(( (${EPOCHREALTIME//[!0-9]/} - tick_pw0) / 1000 )) "$pc" "$1" >&2
+  tick_pw0=
 }
 
 # explain <who>: one session as the last pass saw it, from the state document. It runs no pass,
@@ -503,9 +539,7 @@ close_report() {
 # holder known (exit 2) it reads its own state: the roster lists every lease peer, and a lapsed lease
 # must not leave the usual holder waiting on a push nobody sends.
 on_worker() {
-  local rc=0
-  "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 1 ] || return 1
+  ! fleet_lease_here || return 1
   jq -e '.written_by // empty' "$STATE_FILE" >/dev/null 2>&1 && return 0
   fleet_hosts 2>/dev/null | jq -e --arg me "$FLEET_HOST" 'select(.name == $me)' >/dev/null 2>&1
 }
@@ -592,7 +626,17 @@ held_pr_now() {
   # Its own pass cache (prs_for and store_refresh write under CACHE), local so a caller's pass cache is untouched.
   local CACHE
   CACHE="$(mktemp -d)"
-  trap 'rm -rf "$CACHE"; trap - RETURN' RETURN
+  # The scratch goes however held_pr_now_read ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
+  # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+  # The `||` turns set -e off inside it; fleet-sessions runs without it (set -uo pipefail), so nothing changes.
+  local rc=0
+  held_pr_now_read || rc=$?
+  rm -rf "$CACHE"
+  return "$rc"
+}
+
+# held_pr_now_read -- held_pr_now's work past its scratch, in held_pr_now's locals.
+held_pr_now_read() {
   if [ -n "$pr" ]; then what="PR #$pr" line="$(prs_for "$cwd" | awk -F'\t' -v n="$pr" '$2 == n {print; exit}')"
   else what="branch $branch" line="$(prs_for "$cwd" | awk -F'\t' -v b="$branch" '$1 == b {print; exit}')"; fi
   # Only a failed refresh or PR list read is a wait: a trains or labels parse does not touch the PR's state.
@@ -618,23 +662,35 @@ held_pr_now() {
                    + ($why | split("; ") | map(select(. != ""))))' <<<"$row"
 }
 
-# held_item_now <holder row> -> the row without an "its item <slug> is running here" (or "still open with every
-# phase done or queued", "waits until watch <w> reads OK, ...", or "failed: its PR <refs> closed without merging") blocker whose item this worker's queue already reads closed. agent-land moves the item done
-# here, and the holder reads the queue store only once it has synced, so its row still held the session on the
-# item it had just closed (hc-1550: hc-1547 after home-config#1996). A read that fails, or an item still running,
-# waiting or in review, keeps the blocker.
+# held_item_now <holder row> -> the row without an item blocker ("its item <slug> is running here", "is still
+# open with every phase done or queued", "waits until watch <w> reads OK, ...", "failed: its PR <refs> closed
+# without merging") whose item this worker's queue no longer reads running here. agent-land moves the item done
+# here, `agent-queue move <slug> queued` requeues it and `move <slug> waiting` parks it, while the holder reads the queue store only
+# once it has synced, so its row still held the session on the item it had just closed (hc-1550: hc-1547 after
+# home-config#1996), requeued (ar-8986: ar-8865) or parked waiting on an ask (ar-8936: verify-tr-605-3-t2 moved its
+# item to waiting and close --self still read it running here). Every one of those blockers comes from an item
+# running in this session (item_of's own:), so only an item this worker's queue reads running keeps it, and only
+# while it is this run's: host: unset or FLEET_HOST, or this session the newest in its sessions: (a host: that
+# names a peer while this session still claims it last is a name that differs, never a hand-off). Waiting,
+# review, done, queued, or running on a peer host under a newer session drops it. The slug alone decides: slugs
+# are unique queue ids. A read that fails keeps the blocker.
 held_item_now() {
-  local row="$1" slug st
-  local -a done_slugs=()
+  local row="$1" slug st host last
+  local -a moved_slugs=()
   while IFS= read -r slug; do
     [ -n "$slug" ] || continue
-    st="$("${AGENT_QUEUE:-agent-queue}" show "$slug" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" || continue
-    [ "$st" = "done" ] && done_slugs+=("$slug")
+    IFS=$'\t' read -r st host last < <("${AGENT_QUEUE:-agent-queue}" show "$slug" --json 2>/dev/null \
+      | jq -r '[.state, .host, (.sessions // "" | split(" ") | map(select(. != "")) | last)]
+               | map(. // "" | if . == "" then "-" else . end) | @tsv' 2>/dev/null) || continue
+    # Empty fields read "-": a tab IFS folds an empty field and shifts the later ones left.
+    [ "$st" != - ] || continue
+    [ "$st" = running ] && { [ "$host" = - ] || [ "$host" = "${FLEET_HOST:-}" ] || [ "$last" = "${CLOSE_SELF:-}" ]; } \
+      || moved_slugs+=("$slug")
   done < <(jq -r '(.blockers // [])[] | capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued|failed: its PR [^ ]+ closed without merging)$").s' <<<"$row" 2>/dev/null)
-  [ ${#done_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }
+  [ ${#moved_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }
   jq -c --args '($ARGS.positional) as $d
     | .blockers = [(.blockers // [])[] | select((capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued|failed: its PR [^ ]+ closed without merging)$").s // "") as $s
-                     | $s | IN($d[]) | not)]' "${done_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
+                     | $s | IN($d[]) | not)]' "${moved_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
 
 # worker_state_push <state document>: on the lease holder, every fleet worker this pass reached (the roster less
@@ -750,7 +806,7 @@ json_rows() {
       phase_runner: (if (.[59] // "-") == "-" then null else .[59] end),
       phase_queued: ((.[60] // "-") == "1"),
       wake: (if (.[61] // "-") == "-" then null else .[61] end),
-      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} end),
+      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} + (if (.[73] // "-") == "-" then {} else {item: .[73]} end) end),
       # The human is looking at it (attached in agent-panel: the active window of an attached tmux
       # session). Not a close step (no presence keeps, fleet-states.md): close_sample never closes a
       # window on screen, so session-close-overdue skips a row with it.
@@ -761,7 +817,7 @@ json_rows() {
       quiet_before_min: (if (.[66] // "-") == "-" then null else .[66] | tonumber end),
       # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (queue_gate_of).
       wait_repo: (if (.[67] // "-") == "-" then null else .[67] end),
-      wait_pr: (if (.[68] // "-") == "-" then null else .[68] end),
+      wait_pr: (if (.[68] // "-") == "-" then null else .[68] end), wait_project: (if (.[74] // "-") == "-" then null else .[74] end),
       # The model id running (agent-panel, from the last turn of the transcript), null before the first turn, never guessed.
       # A run whose log names no model has none: hub-core takes the model of its queue item, and shortens either (costs::alias).
       model: (if (.[69] // "-") == "-" then null else .[69] end),
@@ -782,8 +838,10 @@ json_rows() {
 # with no base sampled yet there is no verdict. Not
 # overdue: a finished plan; a phase whose queue item has not started (phase_queued: queued, held by an
 # after: or at: gate, or a gated board row; ar-528), since nothing works it yet; a session in a landing
-# wait (wait_min: on 2026-11-15 unity-core-playground-agent-3 sat 3.5h in the landing queue with #2726
-# green and was nudged overdue, ar-2525). The verdict goes on the session running the phase
+# wait (wait_min, or landing_queue: set while the session's gate is queued or its open PR is in the landing
+# queue, rides a train or was refused by the slot holder, whether or not a gate is live to give it minutes, and
+# 0 is still set; on 2026-11-15 unity-core-playground-agent-3 sat 3.5h in the landing queue with #2726
+# green and was nudged overdue, ar-2525; ar-8854). The verdict goes on the session running the phase
 # (phase_runner), not on every session on the plan file (ar-1497); a runner with no row of its own
 # leaves it on the plan row. One verdict a session, the longest open: {phase ("phase k/n"), name,
 # age_min, expected_min, limit_min, escalate_min (how long a nudge waits before it goes to the human:
@@ -797,13 +855,13 @@ overdue_of() {
        | select((.finished | not) and .phase_min != null and .phase_since_epoch != null
                 and $rows[.session_id] != null and .phases_done < .phases_total)
        | $rows[.session_id] as $o
-       | select($o.wait_min == null and ($o.phase_queued | not))
+       | select(($o.wait_min == null and $o.landing_queue == null) and ($o.phase_queued | not))
        | ([2 * .phase_min, $floor] | max) as $limit | (($now - .phase_since_epoch) / 60 | floor) as $wall
        | select($wall >= $limit)
        | ($o.phase_runner // null) as $run
        | (if $run == null or $run == ($o.target | split(":")[0]) or ($live | index($run) | not) then $o
           else ($r | map(select((.target | split(":")[0]) == $run))[0]) end) as $at
-       | select($at != null and $at.wait_min == null and $at.active_min != null)
+       | select($at != null and ($at.wait_min == null and $at.landing_queue == null) and $at.active_min != null)
        | (if $at == $o then .phase_active_base else 0 end) as $base
        | select($base != null)
        | ([[$at.active_min - $base, 0] | max, $wall] | min) as $age

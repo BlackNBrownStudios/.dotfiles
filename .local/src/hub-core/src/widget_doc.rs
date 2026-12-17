@@ -142,7 +142,8 @@ pub struct Document {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Push {
-    pub register: String,
+    #[serde(rename = "register")]
+    pub register_url: String,
 }
 
 impl Document {
@@ -478,9 +479,9 @@ mod tests {
     fn the_costs_figures_survive_an_error_of_a_source_only_the_tab_draws() {
         let mut k = crate::costs::Costs::default();
         k.burn.level = "ok".into();
-        k.fleet_cost.usd = "$573".into();
-        k.fleet_cost.cash = "$12".into();
-        k.fleet_cost.burn = "$561".into();
+        k.fleet_cost.usd = crate::display::Shown::chip("$573");
+        k.fleet_cost.cash = crate::display::Shown::chip("$12");
+        k.fleet_cost.burn = crate::display::Shown::chip("$561");
         k.errors = vec![Shown::note(
             "fleet-bench models: invalid type: null, expected f64",
         )];
@@ -542,9 +543,9 @@ mod tests {
     #[test]
     fn the_costs_card_publishes_the_fleet_cost_and_its_named_parts_in_whole_dollars() {
         let mut k = crate::costs::Costs::default();
-        k.fleet_cost.usd = "$1,203".into();
-        k.fleet_cost.cash = "$403".into();
-        k.fleet_cost.burn = "$800".into();
+        k.fleet_cost.usd = crate::display::Shown::chip("$1,203");
+        k.fleet_cost.cash = crate::display::Shown::chip("$403");
+        k.fleet_cost.burn = crate::display::Shown::chip("$800");
         let figs = figures(&[crate::cards::costs(&k)]);
         let got =
             ["costs_headline", "costs_api_cash", "costs_sub_burn"].map(|n| figs.get(n).copied());
@@ -583,8 +584,8 @@ mod tests {
     #[test]
     fn a_cost_that_could_not_be_read_is_bad_and_keeps_the_bills() {
         let mut k = crate::costs::Costs::default();
-        k.budget.spent = "$1,013".into();
-        k.fleet_cost.why = Some("fleet-cost: file missing".into());
+        k.budget.spent = crate::display::Shown::chip("$1,013");
+        k.fleet_cost.why = Some(crate::display::Shown::note("fleet-cost: file missing"));
         let s = &document(&[crate::cards::costs(&k)], &[], 0, None).sections[0];
         assert_eq!(s.level, Level::Bad);
         assert!(
@@ -618,7 +619,7 @@ mod tests {
         let waits = Default::default();
         let rail = crate::flow::tests::rail::fixture();
         let trader = vec![crate::money::Source {
-            name: "Alpaca (paper)".into(),
+            account: "Alpaca (paper)".into(),
             made: Some(vec![]),
             ..Default::default()
         }];
@@ -644,6 +645,7 @@ mod tests {
         let home = crate::home::Home::default();
         let mut all = vec![cards::needs(&home), cards::main_red(&home)];
         all.extend(cards::grid(&reads));
+        let mut all = cards::with_bar(all);
         all.push(Card::reading("health", "Health"));
         assert_eq!(all.len(), cards::ORDER.len() + 1);
         let d = document(&all, &[], 0, None);
@@ -731,7 +733,7 @@ mod tests {
             Card::reading("infra", "Infra"),
             crate::cards::flow(&crate::flow::tests::rail::fixture(), Some(3)),
             crate::cards::trader(&[crate::money::Source {
-                name: "Alpaca (paper)".into(),
+                account: "Alpaca (paper)".into(),
                 made: Some(vec![crate::money::Amount {
                     currency: "USD".into(),
                     amount: -3.1,
@@ -746,7 +748,7 @@ mod tests {
             Some("https://agents.example.com"),
         );
         d.push = Some(Push {
-            register: "https://agents.example.com/widget/push-register".into(),
+            register_url: "https://agents.example.com/widget/push-register".into(),
         });
         std::fs::write(out, serde_json::to_string_pretty(&d).unwrap()).unwrap();
     }

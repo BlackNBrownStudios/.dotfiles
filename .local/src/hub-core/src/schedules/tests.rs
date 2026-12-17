@@ -182,7 +182,7 @@ fn a_ci_row_joins_its_workflow_and_its_finished_runs() {
     assert_eq!(at, fleet::ts("2026-11-06T21:30:00Z"));
     assert_eq!(rows.len(), 1, "a workflow with no cron is not a schedule");
     let r = &rows[0];
-    assert_eq!((r.kind.as_str(), r.name.as_str()), (CI, "app / Tests"));
+    assert_eq!((r.kind.as_str(), r.id.as_str()), (CI, "app / Tests"));
     assert_eq!(r.repo, "app");
     assert_eq!(r.schedule, "02:00 daily");
     assert_eq!(r.purpose, "Every class.");
@@ -229,9 +229,9 @@ fn a_state_file_that_is_not_json_is_an_error_not_a_panic() {
 
 fn conf(name: &str, schedule: &str, enabled: bool) -> Conf {
     Conf {
-        name: name.into(),
+        runner: name.into(),
         schedule: schedule.into(),
-        description: "Consolidates memory".into(),
+        description: crate::display::Shown::note("Consolidates memory"),
         enabled,
         ..Default::default()
     }
@@ -270,7 +270,7 @@ fn a_runner_row_keeps_the_summary_and_opens_its_fleet_page() {
     for r in &mut rows {
         r.judge(30);
     }
-    let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+    let names: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(
         names,
         ["dream", "off", "kicked", "faulted"],
@@ -289,7 +289,7 @@ fn a_runner_row_keeps_the_summary_and_opens_its_fleet_page() {
     );
     let off = &rows[1];
     assert_eq!(
-        (off.name.as_str(), off.state, off.next),
+        (off.id.as_str(), off.state, off.next),
         ("off", JobState::Off, None)
     );
     let r = &rows[0];
@@ -415,7 +415,7 @@ fn a_cronjob_row_reads_its_annotation_and_a_suspended_one_has_no_next() {
     }
     let zoned: Vec<(&str, &str)> = rows[2..]
         .iter()
-        .map(|r| (r.schedule.as_str(), r.before.as_str()))
+        .map(|r| (r.schedule.as_str(), r.before.full()))
         .collect();
     assert_eq!(
         zoned,
@@ -429,7 +429,7 @@ fn a_cronjob_row_reads_its_annotation_and_a_suspended_one_has_no_next() {
     );
     rows.truncate(2);
     let (a, b) = (&rows[0], &rows[1]);
-    assert_eq!(a.name, "nas/phones-backup");
+    assert_eq!(a.id, "nas/phones-backup");
     assert_eq!(a.schedule, "20:15 Sat");
     assert_eq!(a.purpose, "Phone photos to the NAS");
     assert_eq!((a.next, a.streak), (Some(500), 1));
@@ -494,7 +494,7 @@ fn a_word_is_mentioned_only_on_its_own() {
 fn a_watch_is_about_the_rows_its_where_names_and_nothing_else_in_its_file() {
     let yaml = "name: n\nwhere: >-\n  GitHub, Org/app, test.yml\n  and multi.yml\nprobe: dream\n";
     let mut w = watch("nightly", "OK");
-    w.place = runner::field(yaml, "where");
+    w.place = crate::display::Shown::sub(&runner::field(yaml, "where"));
     assert_eq!(w.place, "GitHub, Org/app, test.yml and multi.yml");
     assert_eq!(
         runner::field("where: one line\nprobe: x", "where"),
@@ -503,7 +503,7 @@ fn a_watch_is_about_the_rows_its_where_names_and_nothing_else_in_its_file() {
     assert_eq!(runner::field("name: none", "where"), "");
 
     let row = |name: &str, words: &[&str]| Schedule {
-        name: name.into(),
+        id: name.into(),
         words: words.iter().map(|w| w.to_string()).collect(),
         ..Default::default()
     };
@@ -525,7 +525,7 @@ fn a_watch_is_about_the_rows_its_where_names_and_nothing_else_in_its_file() {
 
 fn watch(name: &str, state: &str) -> Watch {
     Watch {
-        name: name.into(),
+        watch: name.into(),
         state: state.into(),
         severity: "urgent".into(),
         ..Default::default()
@@ -535,8 +535,8 @@ fn watch(name: &str, state: &str) -> Watch {
 fn red(slug: &str, what: &str, outcome: &str) -> Red {
     Red {
         slug: slug.into(),
-        red: what.into(),
-        outcome: outcome.into(),
+        red_key: what.into(),
+        result: outcome.into(),
         ..Default::default()
     }
 }
@@ -622,7 +622,7 @@ fn a_runner_and_a_unit_match_their_own_reds_and_routes() {
     let routes = reds::parse_routes("runner dream\talert\t-\t\n");
     let mut row = Schedule {
         kind: AGENTCTL.into(),
-        name: "dream".into(),
+        id: "dream".into(),
         unit: "agentctl@dream.service".into(),
         ..Default::default()
     };
@@ -643,11 +643,11 @@ fn a_runner_and_a_unit_match_their_own_reds_and_routes() {
 fn row(kind: &str, name: &str, streak: i32, purpose: &str) -> Schedule {
     let mut r = Schedule {
         kind: kind.into(),
-        name: name.into(),
+        id: name.into(),
         streak,
         last: (streak != 0).then_some(AT - 60),
-        purpose: purpose.into(),
-        triage: "-".into(),
+        purpose: Shown::note(purpose),
+        triage: Shown::note_kept("-"),
         ..Default::default()
     };
     r.judge(AT);
@@ -672,7 +672,7 @@ fn exceptions_lead_and_the_summary_counts_them() {
         row(TIMER, "red", -6, "why"),
     ];
     rank(&mut rows);
-    let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+    let names: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(names, ["red", "quiet", "new", "gap", "a", "b", "off"]);
     assert_eq!(
         summary(&rows, Some(AT - 600), AT),
@@ -697,7 +697,7 @@ fn within_a_class_the_soonest_start_leads_and_no_next_start_is_last() {
     red.next = Some(AT + 99999);
     rows.push(red);
     rank(&mut rows);
-    let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+    let names: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
     assert_eq!(names, ["red", "soon", "late", "none"]);
     assert_eq!(
         Schedule::COLUMNS[4],
@@ -715,8 +715,7 @@ fn the_table_filters_by_kind_repo_and_state_and_sorts_the_longest_red_first() {
         row(TIMER, "pulse", 3, ""),
         row(TIMER, "log", -1, "the words"),
     ];
-    let names =
-        |v: View| -> Vec<String> { v.apply(&rows).iter().map(|r| r.name.clone()).collect() };
+    let names = |v: View| -> Vec<String> { v.apply(&rows).iter().map(|r| r.id.clone()).collect() };
     let view = |q: &str, s: &str| View::new::<Schedule>(q, s, "", "");
     assert_eq!(names(view("kind:timer", "")), ["pulse", "log"]);
     assert_eq!(names(view("repo:app", "")), ["app / Tests"]);
@@ -736,7 +735,7 @@ fn the_table_filters_by_kind_repo_and_state_and_sorts_the_longest_red_first() {
 fn status_says_how_it_stands_what_is_on_it_and_when_next() {
     let mut r = row(CI, "x", -6, "why");
     r.red_since = Some(AT - 5 * 86400);
-    r.triage = "no fix ar-1".into();
+    r.triage = Shown::note_kept("no fix ar-1");
     r.next = Some(AT + 12 * 3600);
     assert_eq!(
         status(&r, AT, PST),
@@ -771,7 +770,7 @@ fn a_liveness_fault_folds_into_the_state_and_says_why() {
     let mut plan = row(AGENTCTL, "inbox-plan", 4, "why");
     plan.fault(&live["inbox-plan"]);
     assert_eq!(
-        (plan.state, plan.state_why.as_str()),
+        (plan.state, plan.state_why.full()),
         (JobState::Failing, "liveness: FAILED")
     );
     let mut dream = row(AGENTCTL, "dream", 4, "why");
@@ -796,7 +795,7 @@ fn a_timer_that_never_fired_reads_never_and_its_interval_comes_from_systemd() {
     t.next = Some((AT as u64 + 3600) * 1_000_000);
     let rows = timer_rows(&[t], &HashMap::new(), &HashMap::new(), &[], "/h");
     let mut r = rows[0].clone();
-    r.triage = "-".into();
+    r.triage = Shown::note_kept("-");
     r.judge(AT);
     assert_eq!((r.state, r.state.level()), (JobState::Never, Level::Warn));
     assert_eq!(status(&r, AT, PST), "never ran, next 15:00");
@@ -833,7 +832,7 @@ fn the_tab_reads_back_the_same_so_a_restart_can_load_it() {
         at: AT,
         summary: Shown::sub(&summary(&rows, Some(AT - 600), AT)),
         rows,
-        errors: vec!["k8s: kubectl not found".into()],
+        errors: vec![crate::display::Shown::note("k8s: kubectl not found")],
     };
     crate::assert_reads_back(&s);
 }

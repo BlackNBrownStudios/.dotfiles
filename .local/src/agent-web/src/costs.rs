@@ -53,11 +53,6 @@ pub struct CostsQuery {
     pub gv: String,
 }
 
-/// A new token snapshot: the kept read is answered once more and refreshed behind it.
-pub fn outdate() {
-    LAST.outdate();
-}
-
 /// A write the page shows (a budget raise, a settings override): the next read waits for the
 /// fresh one.
 pub fn written() {
@@ -171,7 +166,7 @@ mod tests {
                 },
                 rows: (0..sper + 2)
                     .map(|i| hub_core::sections::Section {
-                        section: format!("s{i}"),
+                        area: format!("s{i}"),
                         ..Default::default()
                     })
                     .collect(),
@@ -209,8 +204,8 @@ mod tests {
             ..Default::default()
         };
         let bill = |name: &str, group: &str| hub_core::budget::Bill {
-            name: name.into(),
-            group: group.into(),
+            account: name.into(),
+            group: hub_core::display::Shown::name(group),
             ..Default::default()
         };
         let c = Costs {
@@ -220,7 +215,7 @@ mod tests {
             },
             budget: hub_core::budget::Budget {
                 groups: vec![hub_core::budget::Group {
-                    name: "CI".into(),
+                    name: hub_core::display::Shown::name("CI"),
                     bills: vec![bill("github", "CI"), bill("aws", "Infra")],
                     ..Default::default()
                 }],
@@ -237,7 +232,7 @@ mod tests {
         assert_eq!(names, ["codex"]);
         let t = b.burn.table.as_ref().unwrap();
         assert_eq!((t.total, t.shown), (2, 1));
-        let bills: Vec<&str> = b.budget.rows.iter().map(|r| r.name.as_str()).collect();
+        let bills: Vec<&str> = b.budget.rows.iter().map(|r| r.account.as_str()).collect();
         assert_eq!(bills, ["aws"], "the bills table reads only its own prefix");
         assert_eq!(b.budget.table.as_ref().map(|t| t.total), Some(2));
     }

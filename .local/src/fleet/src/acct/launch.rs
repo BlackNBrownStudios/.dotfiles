@@ -75,9 +75,10 @@ pub(crate) fn accounts_json(c: &Ctx) -> Vec<Value> {
 /// in file order on a tie (so main wins it). A rank that is not a number sorts first, as `sort -g`
 /// put one.
 pub(crate) fn best(rows: &[Value]) -> Option<&Value> {
-    let rank = |r: &Value| match r.get("rank") {
-        Some(Value::Num(n)) => *n,
-        _ => f64::NEG_INFINITY,
+    let rank = |r: &Value| {
+        r.get("rank")
+            .and_then(Value::as_f64)
+            .unwrap_or(f64::NEG_INFINITY)
     };
     rows.iter()
         .filter(|r| r.get("state").and_then(Value::as_str) != Some("unread"))
@@ -274,7 +275,8 @@ fn user_manager() -> bool {
 /// left once the pane closes (worktree.sh wt_closed_pane_scopes reads both pids by word position:
 /// keep the shape). A hand start outside tmux is the human's own terminal session: it stays in that
 /// terminal's scope, which agent-hold never lowers and the agent CPU cap never holds. With no user
-/// manager, or when the manager refuses the scope, the command runs unscoped, and says so.
+/// manager, or when the manager refuses the scope, the command runs unscoped, and says so. Either
+/// way an agent session writes no core files (`no_core_files`); the human's terminal keeps its limit.
 fn scope(args: &[String]) -> i32 {
     let Some((prog, rest)) = args.split_first() else {
         eprintln!("claude-acct scope: name a command");
@@ -294,6 +296,7 @@ fn scope(args: &[String]) -> i32 {
     if item.is_empty() && pane.is_none() {
         return exec_or_die("scope", &mut cmd);
     }
+    no_core_files();
     if !user_manager() {
         eprintln!(
             "claude-acct scope: no systemd user manager here, so this session runs in no agent scope"
@@ -308,6 +311,35 @@ fn scope(args: &[String]) -> i32 {
         );
     }
     exec_or_die("scope", &mut cmd)
+}
+
+/// The `struct rlimit` of Linux, whose `rlim_t` is a u64 on every target the fleet runs.
+#[repr(C)]
+struct Rlimit {
+    cur: u64,
+    max: u64,
+}
+
+const RLIMIT_CORE: i32 = 4; // mechanism: the kernel resource number, 4 on every Linux arch the fleet runs
+
+extern "C" {
+    fn getrlimit(resource: i32, rlim: *mut Rlimit) -> i32;
+    fn setrlimit(resource: i32, rlim: *const Rlimit) -> i32;
+}
+
+/// Set this process's soft core limit to 0, so nothing an agent session runs writes a core file.
+/// Its crash repros (ar-9931's 13 bash aborts on hp-victus, ar-9978) paged NodeCoreDumpStorm,
+/// which counts core files. systemd-coredump still logs each crash, and the hard limit stays, so a
+/// session that needs a core raises it with `ulimit -c unlimited`.
+fn no_core_files() {
+    let mut r = Rlimit { cur: 0, max: 0 };
+    // SAFETY: both calls only read or write the one struct passed, which outlives them.
+    unsafe {
+        if getrlimit(RLIMIT_CORE, &mut r) == 0 {
+            r.cur = 0;
+            setrlimit(RLIMIT_CORE, &r);
+        }
+    }
 }
 
 /// The pane's pid, the ancestor of `pid` the tmux server `spid` started; `None` outside a pane.
@@ -348,32 +380,43 @@ fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
 /// refuses it) would then start no session at all.
 fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
     Command::new("busctl")
-        .args([
-            "--user",
-            "call",
-            "org.freedesktop.systemd1",
-            "/org/freedesktop/systemd1",
-            "org.freedesktop.systemd1.Manager",
-            "StartTransientUnit",
-            "ssa(sv)a(sa(sv))",
-            unit,
-            "fail",
-            "3",
-            "PIDs",
-            "au",
-            "1",
-            &pid.to_string(),
-            "Description",
-            "s",
-            d,
-            "CollectMode",
-            "s",
-            "inactive-or-failed",
-            "0",
-        ])
+        .args(scope_args(unit, pid, d))
         .stdout(Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// The busctl call for `start_scope`. OOMPolicy=continue: a kernel OOM kill of one child (a rustc)
+/// fails only that command, where the default `stop` fails the scope and ends the session with it.
+fn scope_args(unit: &str, pid: u32, d: &str) -> Vec<String> {
+    [
+        "--user",
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "StartTransientUnit",
+        "ssa(sv)a(sa(sv))",
+        unit,
+        "fail",
+        "4",
+        "PIDs",
+        "au",
+        "1",
+        &pid.to_string(),
+        "Description",
+        "s",
+        d,
+        "CollectMode",
+        "s",
+        "inactive-or-failed",
+        "OOMPolicy",
+        "s",
+        "continue",
+        "0",
+    ]
+    .map(String::from)
+    .into()
 }
 
 #[cfg(test)]
@@ -449,8 +492,33 @@ mod tests {
     }
 
     #[test]
+    fn best_reads_a_rank_written_with_a_fraction_as_a_number() {
+        let r = rows(&[
+            r#"{"name":"main","rank":2.0}"#,
+            r#"{"name":"alt","rank":1.0}"#,
+        ]);
+        assert_eq!(
+            best(&r)
+                .and_then(|b| b.get("name"))
+                .map(Value::text)
+                .as_deref(),
+            Some("alt")
+        );
+    }
+
+    #[test]
     fn note_floors_a_literal_written_with_a_fraction() {
         let r = json::parse(r#"{"five_hour":null,"week_used":32.0}"#).unwrap();
         assert_eq!(note(&r), "5h -, 7d 32%");
+    }
+
+    #[test]
+    fn the_scope_keeps_running_past_a_kernel_oom_kill_of_one_child() {
+        let a = scope_args("agent-x-y-1.scope", 42, "d");
+        let props = a.iter().position(|s| s == "fail").unwrap() + 1;
+        assert_eq!(a[props], "4", "the property count matches the list");
+        let oom = a.iter().position(|s| s == "OOMPolicy").unwrap();
+        assert_eq!(a[oom + 1..oom + 3], ["s", "continue"]);
+        assert_eq!(a.last().map(String::as_str), Some("0"), "no aux units");
     }
 }

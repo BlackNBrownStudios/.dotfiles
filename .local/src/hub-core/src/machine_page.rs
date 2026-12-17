@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::alerts::Alert;
 use crate::ci::Slot;
+use crate::display::Shown;
 use crate::host_history::{self, HostHistory};
 use crate::host_now::{self, HostNow};
 use crate::infra::{self, Infra};
@@ -28,7 +29,8 @@ pub const NO_MACHINE: &str = "no machine named";
 pub const BOARD: &str = "kb-fleet";
 /// The most recent CI jobs the page lists.
 pub const RECENT: usize = 50;
-const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+/// Bytes in a GiB, the divisor both machine tables print memory and disk in.
+pub(crate) const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// One fixed runner on the machine, one kind of CI job pod placed on it (`JobPod::kind`, the
 /// scale set or ScaledJob), or one class of the rest of the machine (`workload`: apps, agents,
@@ -42,7 +44,8 @@ pub struct SlotUse {
     /// A runner as `ci::runners_now` says it (busy, idle or off); a pod kind `busy` while one of
     /// its pods runs a job, `starting` while placed and not yet running, `reserved` for a
     /// reservation pod (`JobPod::reserved`).
-    pub now: String,
+    #[serde(rename = "now")]
+    pub state: String,
     /// A runner's job, or how many pods of the kind: `3 pods`.
     pub job: String,
     /// The cores and bytes the kind's pods request there, or a class uses.
@@ -100,7 +103,7 @@ impl Row for SlotUse {
         let text = Val::word;
         match col {
             "slot" => text(&self.slot),
-            "now" => text(&self.now),
+            "now" => text(&self.state),
             "job" => text(&self.job),
             "cores" => self.cores.into(),
             "mem" => self.mem.into(),
@@ -108,7 +111,7 @@ impl Row for SlotUse {
         }
     }
     fn in_state(&self, s: &str) -> bool {
-        self.now == s
+        self.state == s
     }
 }
 
@@ -123,7 +126,8 @@ pub struct RecentJob {
     pub job: String,
     pub runner: String,
     /// `success`, `failure`, `cancelled`, or empty while it runs.
-    pub conclusion: String,
+    #[serde(rename = "conclusion")]
+    pub result: String,
     pub started: Option<i64>,
     pub took: Option<i64>,
     pub url: Option<String>,
@@ -145,13 +149,13 @@ impl Row for RecentJob {
             "repo" => text(&self.repo),
             "job" => text(&self.job),
             "runner" => text(&self.runner),
-            "conclusion" => text(&self.conclusion),
+            "conclusion" => text(&self.result),
             "took" => self.took.map(|t| t as f64).into(),
             _ => Val::None,
         }
     }
     fn in_state(&self, s: &str) -> bool {
-        self.conclusion == s
+        self.result == s
     }
     fn link(&self, col: &str) -> Option<Link> {
         match col {
@@ -170,14 +174,14 @@ pub struct MachinePage {
     /// Every name it goes by, its Prometheus host first: the history and alerts match on these.
     pub names: Vec<String>,
     /// The header line: `workstation, local, up`.
-    pub head: String,
+    pub head: Shown,
     pub machine: Machine,
     pub parts: Vec<Part>,
     /// Its cores, which the slots rows' cores add up to when it has a reading.
     pub cores: Option<f64>,
     pub slots: Vec<SlotUse>,
     /// The slots heading on both surfaces (`slots_head`): `1 of 2 runners busy, 4 pods`.
-    pub slots_head: String,
+    pub slots_head: Shown,
     /// Its busy CI slots and local gates, as the slots table has them.
     pub running: Vec<Slot>,
     pub history: Option<HostHistory>,
@@ -186,7 +190,7 @@ pub struct MachinePage {
     pub recent: Vec<RecentJob>,
     pub alerts: Vec<Alert>,
     /// `<part>: <why>` for each part that could not be read; the rest still show.
-    pub errors: Vec<String>,
+    pub errors: Vec<crate::display::Shown>,
 }
 
 /// The machine `host` names, as the Machines table has it, through `Infra::aliases`.
@@ -305,7 +309,7 @@ pub fn build(
     MachinePage {
         host: m.host.clone(),
         at: now,
-        head: format!("{}, {}, {}", m.host, m.place, m.state),
+        head: Shown::sub(&format!("{}, {}, {}", m.host, m.site, m.state)),
         parts: page_parts,
         cores: m.cores,
         slots,
@@ -323,7 +327,7 @@ pub fn build(
         live,
         recent: recent_jobs,
         alerts,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 
@@ -422,7 +426,7 @@ fn parts(m: &Machine, split: &HostSpace, grafana: Option<&str>, at: u64) -> Vec<
             None => format!("{} running", m.busy),
         };
         if !m.running.is_empty() {
-            t = format!("{t}: {}", m.running.join(", "));
+            t = format!("{t}: {}", Shown::joined(&m.running, ", "));
         }
         if let Some(n) = &m.next {
             t = format!("{t}; next {}", n.line(agent_core::fmt::age));
@@ -494,12 +498,12 @@ fn space(m: &Machine, h: &HostSpace) -> Option<Part> {
 /// its job pods by kind with what they request, then the rest of the machine by class
 /// (`workload`), the CI class being the rows above; no class rows when it has no split. With
 /// them, their heading (`slots_head`).
-fn slots(infra: &Infra, m: &Machine) -> (Vec<SlotUse>, String) {
+fn slots(infra: &Infra, m: &Machine) -> (Vec<SlotUse>, Shown) {
     let mut out: Vec<SlotUse> = crate::ci::runners_now(infra)
         .into_iter()
         .filter(|r| r.host == m.host && infra.pod(&r.name).is_none())
         .map(|r| SlotUse {
-            now: r.state,
+            state: r.state,
             job: r.job,
             slot: r.name,
             ..SlotUse::default()
@@ -511,7 +515,7 @@ fn slots(infra: &Infra, m: &Machine) -> (Vec<SlotUse>, String) {
             .then_with(|| a.slot.cmp(&b.slot))
     });
     let runners = out.len();
-    let busy = out.iter().filter(|s| s.now == "busy").count();
+    let busy = out.iter().filter(|s| s.state == "busy").count();
     // (kind, now) -> pods, cores, bytes.
     let mut pods: std::collections::BTreeMap<(&str, &str), (u32, f64, f64)> = Default::default();
     for p in infra.pods.iter().filter(|p| p.node == m.host) {
@@ -527,7 +531,7 @@ fn slots(infra: &Infra, m: &Machine) -> (Vec<SlotUse>, String) {
     for ((kind, now), (n, cpu, mem)) in pods {
         out.push(SlotUse {
             slot: kind.into(),
-            now: now.into(),
+            state: now.into(),
             job: agent_core::fmt::counted(n as usize, "pod"),
             cores: Some(cpu),
             mem: Some(mem),
@@ -547,7 +551,7 @@ fn slots(infra: &Infra, m: &Machine) -> (Vec<SlotUse>, String) {
             ..SlotUse::default()
         });
     }
-    (out, slots_head(runners, busy, placed))
+    (out, Shown::note(&slots_head(runners, busy, placed)))
 }
 
 /// The slots heading: the fixed runners busy of all of them, then the job pods placed there
@@ -574,7 +578,7 @@ fn cut(jobs: &[RecentJob], boot: i64) -> Vec<RecentJob> {
     };
     jobs.iter()
         .rev()
-        .filter(|j| j.conclusion != "success" && across(j))
+        .filter(|j| j.result != "success" && across(j))
         .cloned()
         .collect()
 }
@@ -631,9 +635,9 @@ fn ran_on(text: &str, runners: &HashSet<String>, names: &[String]) -> Vec<Recent
                 id: j.id,
                 run_id,
                 repo,
-                job: j.name,
+                job: j.job,
                 runner: j.runner_name.unwrap_or_default(),
-                conclusion: j.conclusion.unwrap_or_default(),
+                result: j.result.unwrap_or_default(),
                 started,
                 took: run_detail::span(started, run_detail::ts(&j.completed_at)),
                 url: j.url,
@@ -674,7 +678,7 @@ fn naming(alerts: &[Alert], names: &[String]) -> Vec<Alert> {
     alerts
         .iter()
         .filter(|a| {
-            [a.what.full(), &a.place, &a.about, &a.evidence]
+            [a.what.full(), &a.location, a.about.full(), &a.probe_output]
                 .iter()
                 .any(|t| names.iter().any(|n| names_word(t, n)))
         })
@@ -741,7 +745,7 @@ mod tests {
         let slots: Vec<(&str, &str)> = p
             .slots
             .iter()
-            .map(|x| (x.slot.as_str(), x.now.as_str()))
+            .map(|x| (x.slot.as_str(), x.state.as_str()))
             .collect();
         assert_eq!(slots, [("mini-1", "idle")]);
         assert_eq!(p.slots[0].cores_text(), "");
@@ -752,8 +756,8 @@ mod tests {
         let p = page(&infra(), "workstation", "", &[]);
         assert_eq!(p.head, "workstation, local, up");
         let now = &p.parts[0];
-        assert!(now.text.starts_with("cpu 62%, "), "{}", now.text);
-        assert!(now.text.contains("71C"));
+        assert!(now.text.full().starts_with("cpu 62%, "), "{}", now.text);
+        assert!(now.text.full().contains("71C"));
         assert!(p
             .parts
             .iter()
@@ -776,7 +780,7 @@ mod tests {
         let i = infra();
         let m = find(&i, "workstation").unwrap();
         let h = HostHistory {
-            down_unread: Some("Loki answer 503".into()),
+            down_unread: Some(Shown::note("Loki answer 503")),
             ..HostHistory::default()
         };
         let p = build(
@@ -792,7 +796,10 @@ mod tests {
         );
         assert_eq!(p.errors, ["down: Loki answer 503", "now: prometheus down"]);
         let h = p.history.unwrap();
-        assert_eq!(h.down_unread.as_deref(), Some("Loki answer 503"));
+        assert_eq!(
+            h.down_unread.as_ref().map(Shown::full),
+            Some("Loki answer 503")
+        );
     }
 
     const G: f64 = GIB;
@@ -804,7 +811,7 @@ mod tests {
         let mut i = infra();
         let pod = |name: &str, kind: &str, node: &str, running: bool, reserved: bool, cpu: f64| {
             crate::jobpods::JobPod {
-                name: name.into(),
+                pod: name.into(),
                 kind: kind.into(),
                 node: node.into(),
                 running,
@@ -850,7 +857,7 @@ mod tests {
         let s = &p.slots;
         let rows: Vec<(&str, &str, &str)> = s
             .iter()
-            .map(|x| (x.slot.as_str(), x.now.as_str(), x.job.as_str()))
+            .map(|x| (x.slot.as_str(), x.state.as_str(), x.job.as_str()))
             .collect();
         assert_eq!(
             rows,
@@ -879,7 +886,7 @@ mod tests {
         // The classes and the pods placed and running add to the machine's 24.
         let total: f64 = s
             .iter()
-            .filter(|x| x.now != "starting")
+            .filter(|x| x.state != "starting")
             .filter_map(|x| x.cores)
             .sum();
         assert!((total - 24.0).abs() < 1e-9);
@@ -902,7 +909,11 @@ mod tests {
             sp.text,
             "cores 14.9 of 24 busy (ci 6.0, apps 1.0, agents 0.8, other 7.1), mem 39 of 64G, disk 190 of 500G free"
         );
-        assert!(!p.parts[0].text.contains("mem"), "{}", p.parts[0].text);
+        assert!(
+            !p.parts[0].text.full().contains("mem"),
+            "{}",
+            p.parts[0].text
+        );
         let p = page(&i, "raspberrypi", "", &[]);
         let sp = p.parts.iter().find(|x| x.label == "Space").unwrap();
         assert_eq!(sp.text, "cores 0.2 of 4 busy, mem no data, disk no data");
@@ -1026,12 +1037,12 @@ mod tests {
         let part = rebooted_part(&p).unwrap();
         assert!(part.warn);
         assert!(
-            part.text.starts_with("rebooted 5m ago, at "),
+            part.text.full().starts_with("rebooted 5m ago, at "),
             "{}",
             part.text
         );
         let cut = "; it cut rust (o/r run 1 on arc-runner-a), rust (o/r run 3 on ws-unity-2)";
-        assert!(part.text.ends_with(cut), "{}", part.text);
+        assert!(part.text.full().ends_with(cut), "{}", part.text);
         assert_eq!(part.link, Some(Link::Url("https://gh/j/1".into())));
     }
 
@@ -1042,11 +1053,13 @@ mod tests {
         let p = reboot_page(&i, &text, Err("503".into()));
         let part = rebooted_part(&p).unwrap();
         assert!(
-            part.text.ends_with("; the jobs it cut were not read"),
+            part.text
+                .full()
+                .ends_with("; the jobs it cut were not read"),
             "{}",
             part.text
         );
-        assert!(p.errors.contains(&"pods at boot: 503".to_string()));
+        assert!(p.errors.iter().any(|e| e.full() == "pods at boot: 503"));
         // A machine that did not reboot has no such part.
         assert!(rebooted_part(&page(&infra(), "workstation", &text, &[])).is_none());
     }

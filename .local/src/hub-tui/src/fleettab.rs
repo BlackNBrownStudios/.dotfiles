@@ -15,6 +15,7 @@ use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, len, wrap, Cell, Table};
 use crate::fmt::{clock, heading, older, pct, Palette};
 use agent_core::fmt::{dur_secs, tokens, usd_opt};
+use hub_core::display::Shown;
 use hub_core::layout::FOLD_ROWS;
 use hub_core::shepherd::Card;
 
@@ -52,10 +53,14 @@ pub fn page(
         ),
         w,
     ));
-    for l in wrap(&f.legend, " | ", w) {
+    for l in wrap(
+        &f.legend.iter().map(|l| l.full()).collect::<Vec<_>>(),
+        " | ",
+        w,
+    ) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }
-    let unled: Vec<&str> = f.unled.split_whitespace().collect();
+    let unled: Vec<&str> = f.unled.full().split_whitespace().collect();
     for l in wrap(&unled, " ", w) {
         out.push(clip_line(Line::styled(l, p.warn()), w));
     }
@@ -136,9 +141,9 @@ fn who_table(
                 r.since
                     .map_or("-".into(), |s| dur_secs((now - s) as f64))
                     .into(),
-                r.purpose.clone().into(),
-                r.doing.clone().into(),
-                cell(r.under.clone(), p.dim()),
+                r.purpose.full().to_string().into(),
+                r.doing.full().to_string().into(),
+                cell(r.under.full().to_string(), p.dim()),
             ]
         })
         .collect();
@@ -207,9 +212,9 @@ pub fn shepherd_page(
                         t => dur_secs((now - t as i64) as f64).into(),
                     },
                     if l.unhandled {
-                        cell(format!("unhandled: {}", l.line), p.warn())
+                        cell(format!("unhandled: {}", l.ledger_line), p.warn())
                     } else {
-                        l.line.clone().into()
+                        l.ledger_line.clone().into()
                     },
                 ]
             })
@@ -254,19 +259,25 @@ fn pass_card(pass: Option<&Result<Card, String>>, p: Palette, w: usize) -> Vec<L
     };
     let mut out = vec![clip_line(heading("PASS", String::new(), p), w)];
     if !c.flags.is_empty() {
-        out.push(clip_line(Line::styled(c.flags.join(", "), p.warn()), w));
+        out.push(clip_line(
+            Line::styled(Shown::joined(&c.flags, ", "), p.warn()),
+            w,
+        ));
     }
     if !c.why.is_empty() {
-        out.push(clip_line(Line::raw(c.why.clone()), w));
+        out.push(clip_line(Line::raw(c.why.full().to_string()), w));
     }
     let now = if c.attach.is_empty() {
-        c.now.clone()
+        c.now.full().to_string()
     } else {
-        format!("{} {}", c.now, c.attach)
+        format!("{} {}", c.now.full(), c.attach)
     };
     out.push(clip_line(Line::raw(now), w));
-    out.push(clip_line(Line::raw(c.last.clone()), w));
-    out.push(clip_line(Line::styled(c.totals.clone(), p.dim()), w));
+    out.push(clip_line(Line::raw(c.last.full().to_string()), w));
+    out.push(clip_line(
+        Line::styled(c.totals.full().to_string(), p.dim()),
+        w,
+    ));
     out.push(Line::raw(""));
     out
 }
@@ -292,8 +303,8 @@ const PAD: &str = "    ";
 /// model, prompt and its sha, trigger, 24h calls, the newest call's Langfuse trace, and a judge's
 /// per-rule table.
 fn registry(r: &Registry, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let c = &r.calls;
-    let prompt = if r.prompt.is_empty() {
+    let (c, trigger) = (&r.calls, r.trigger.full());
+    let prompt = if r.prompt_path.is_empty() {
         "-".to_string()
     } else {
         let sha = if c.prompt_sha.is_empty() {
@@ -301,7 +312,7 @@ fn registry(r: &Registry, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> 
         } else {
             &c.prompt_sha
         };
-        format!("{} {sha}", r.prompt.rsplit('/').next().unwrap_or(&r.prompt))
+        format!("{} {sha}", r.prompt_path.rsplit('/').next().unwrap_or(""))
     };
     let dash = |s: &str| {
         if s.is_empty() {
@@ -314,7 +325,7 @@ fn registry(r: &Registry, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> 
         Line::from(vec![
             Span::raw(PAD),
             Span::styled(dash(&r.role), p.head()),
-            Span::styled(format!("  {}", r.caps), p.dim()),
+            Span::styled(format!("  {}", r.caps.full()), p.dim()),
         ]),
         Line::from(vec![
             Span::raw(PAD),
@@ -322,14 +333,14 @@ fn registry(r: &Registry, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> 
                 format!(
                     "model {}  prompt {prompt}  effect {}",
                     dash(&r.model),
-                    dash(&r.effect)
+                    dash(&r.effect_mode)
                 ),
                 p.dim(),
             ),
         ]),
         Line::from(vec![
             Span::raw(PAD),
-            Span::raw(format!("trigger {} | 24h: {} calls, ", r.trigger, c.n_24h)),
+            Span::raw(format!("trigger {trigger} | 24h: {} calls, ", c.n_24h)),
             Span::styled(
                 format!("{} errors", c.errors_24h),
                 if c.errors_24h > 0 {
@@ -387,7 +398,7 @@ fn eval(e: &Eval, p: Palette, w: usize) -> Vec<Line<'static>> {
         .map(|r| {
             let live = if r.live { "yes" } else { "no" };
             vec![
-                cell(r.rule.clone(), Default::default()),
+                cell(r.judge_rule.clone(), Default::default()),
                 r.verdicts.to_string().into(),
                 r.scored.to_string().into(),
                 pct(r.precision).into(),
@@ -473,7 +484,7 @@ fn dispatch_list(d: &Dispatch, p: Palette, now: i64, w: usize) -> Vec<Line<'stat
                 }
                 .into(),
                 v.key.clone().into(),
-                cell(v.reason.clone(), p.dim()),
+                cell(v.reason.full().to_string(), p.dim()),
             ]
         })
         .collect();
@@ -502,10 +513,10 @@ fn judge_head(j: &Judge, p: Palette, w: usize) -> Line<'static> {
         .precision
         .map(|x| format!(" ({x}% precision)"))
         .unwrap_or_default();
-    let prompt = if j.prompt.is_empty() {
+    let prompt = if j.prompt_sha.is_empty() {
         "none"
     } else {
-        j.prompt.as_str()
+        j.prompt_sha.as_str()
     };
     clip_line(
         heading(
@@ -549,10 +560,10 @@ fn judge_cells(j: &Judge, p: Palette, w: usize) -> Vec<Line<'static>> {
             Line::styled(
                 format!(
                     "{PAD}no verdicts under prompt {}",
-                    if j.prompt.is_empty() {
+                    if j.prompt_sha.is_empty() {
                         "none"
                     } else {
-                        &j.prompt
+                        &j.prompt_sha
                     }
                 ),
                 p.dim(),
@@ -667,16 +678,14 @@ fn judge_list(
             vec![
                 x.at.map_or("-".into(), |t| clock(t, now)).into(),
                 x.project.clone().into(),
-                if x.kind.is_empty() { &x.rule } else { &x.kind }
-                    .clone()
-                    .into(),
-                x.said.clone().into(),
-                x.question.clone().into(),
+                x.ask_type().to_owned().into(),
+                x.state.clone().into(),
+                x.question.full().to_string().into(),
                 why(x).into(),
                 if wrong {
-                    cell(x.you.clone(), p.warn())
+                    cell(x.you.full().to_string(), p.warn())
                 } else {
-                    x.you.clone().into()
+                    x.you.full().to_string().into()
                 },
             ]
         })
@@ -748,12 +757,16 @@ fn runner_summary(r: &Runner, p: Palette, now: i64, w: usize) -> Vec<Line<'stati
         &r.lane
     };
     out.push(clip_line(
-        heading(&r.name.to_uppercase(), format!("  {lane}  {PAGE_KEYS}"), p),
+        heading(
+            &r.runner.to_uppercase(),
+            format!("  {lane}  {PAGE_KEYS}"),
+            p,
+        ),
         w,
     ));
     if !r.description.is_empty() {
         out.push(clip_line(
-            Line::styled(format!("  {}", r.description), p.dim()),
+            Line::styled(format!("  {}", r.description.full()), p.dim()),
             w,
         ));
     }
@@ -807,7 +820,7 @@ fn runner_runs(r: &Runner, p: Palette, now: i64, w: usize) -> Vec<Line<'static>>
             format!(
                 "  14 days of runs.jsonl; a run's log: {}, h on {}",
                 hub_core::layout::bar_label("infra"),
-                r.name
+                r.runner
             ),
             p,
         ),
@@ -830,7 +843,7 @@ fn runner_runs(r: &Runner, p: Palette, now: i64, w: usize) -> Vec<Line<'static>>
     }
     if r.runs.is_empty() {
         let call = if r.registry.kind == "call" {
-            format!(" ({}; its calls are below)", r.registry.trigger)
+            format!(" ({}; its calls are below)", r.registry.trigger.full())
         } else {
             String::new()
         };
@@ -876,7 +889,7 @@ fn runner_run_rows(r: &Runner, p: Palette, now: i64) -> Vec<Vec<Cell>> {
                 j.started.map_or("-".into(), |t| clock(t, now)).into(),
                 j.secs.map_or("-".into(), |x| dur_secs(x as f64)).into(),
                 cell(result, style),
-                cell(j.detail.clone(), p.dim()),
+                cell(j.detail.full(), p.dim()),
             ]
         })
         .collect()
@@ -908,8 +921,8 @@ fn runner_status(r: &Runner, p: Palette, now: i64, w: usize) -> Vec<Line<'static
         out.push(clip_line(
             Line::from(vec![
                 Span::raw(format!("  {} ", a.at.map_or("-".into(), |t| clock(t, now)))),
-                Span::styled(format!("{} ", a.word), style),
-                Span::styled(a.text.clone(), p.dim()),
+                Span::styled(format!("{} ", a.verdict), style),
+                Span::styled(a.text.full().to_string(), p.dim()),
             ]),
             w,
         ));
@@ -961,7 +974,7 @@ fn conf(r: &Runner, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.push(clip_line(
         heading(
             "CONF",
-            format!("  ~/.config/agentctl/agents/{}.conf", r.name),
+            format!("  ~/.config/agentctl/agents/{}.conf", r.runner),
             p,
         ),
         w,
@@ -970,7 +983,7 @@ fn conf(r: &Runner, p: Palette, w: usize) -> Vec<Line<'static>> {
         out.push(clip_line(
             Line::from(vec![
                 Span::raw(format!("  {}=", c.key)),
-                Span::styled(c.value.clone(), p.dim()),
+                Span::styled(c.setting.clone(), p.dim()),
             ]),
             w,
         ));
@@ -981,7 +994,7 @@ fn conf(r: &Runner, p: Palette, w: usize) -> Vec<Line<'static>> {
 /// A lane's instructions (`judge-eval prompts`) under their heading, each line wrapped to the pane;
 /// nothing for any other runner.
 fn instructions(r: &Runner, p: Palette, w: usize) -> Vec<Line<'static>> {
-    if r.instructions.is_empty() {
+    if r.prompt_md.is_empty() {
         return vec![];
     }
     let mut out = vec![
@@ -989,13 +1002,13 @@ fn instructions(r: &Runner, p: Palette, w: usize) -> Vec<Line<'static>> {
         clip_line(
             heading(
                 "INSTRUCTIONS",
-                format!("  judge-eval prompts {}", r.name),
+                format!("  judge-eval prompts {}", r.runner),
                 p,
             ),
             w,
         ),
     ];
-    for l in r.instructions.lines() {
+    for l in r.prompt_md.lines() {
         out.extend(crate::projtab::wrapped(
             "  ",
             l,
@@ -1054,9 +1067,9 @@ fn extras(x: &Extras, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
                 };
                 out.push(clip_line(
                     Line::from(vec![
-                        Span::raw(format!("  {at} {} ", t.action)),
+                        Span::raw(format!("  {at} {} ", t.verb)),
                         Span::styled(format!("{}{to} ", t.from), p.dim()),
-                        Span::raw(t.text.clone()),
+                        Span::raw(t.text.full().to_string()),
                     ]),
                     w,
                 ));
@@ -1085,15 +1098,15 @@ fn extras(x: &Extras, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
 
 /// The rule behind the call, the quote that decided it, then the judge's reason.
 fn why(x: &AskVerdict) -> String {
-    let rule = if x.rule.is_empty() || x.rule == x.kind {
+    let rule = if x.judge_rule.is_empty() || x.judge_rule == x.kind {
         String::new()
     } else {
-        format!("{}: ", x.rule)
+        format!("{}: ", x.judge_rule)
     };
     if x.evidence.is_empty() {
-        format!("{rule}{}", x.reason)
+        format!("{rule}{}", x.reason.full())
     } else {
-        format!("{rule}\"{}\" {}", x.evidence, x.reason)
+        format!("{rule}\"{}\" {}", x.evidence.full(), x.reason.full())
     }
 }
 

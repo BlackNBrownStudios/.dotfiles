@@ -4,6 +4,9 @@
 # when it is stale. Its one writer is fleet-state.service (`fleet-sessions tick`): its timer each minute, its
 # path unit on an ask change, and a reader's start (state_refresh).
 
+# STATE_FILE: the document itself, FLEET_STATE_FILE for a test or a second view; the one spelling of its path.
+STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
+
 # state_stale_secs: FLEET_STATE_STALE_SECS from .config/fleet-sessions/state.conf, the one home of
 # how old the state document may be (hub-core home.rs includes the same file). No default here: a
 # conf without the number prints the fault and -1, which no age is under, so the document reads stale.

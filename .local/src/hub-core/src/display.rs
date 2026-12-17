@@ -12,6 +12,7 @@
 use crate::{plans, text};
 
 use agent_core::fmt;
+use agent_core::lines::one_line;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -110,7 +111,7 @@ impl Shown {
         let raw = plans::words(raw);
         let t = text::title(raw);
         let whole = text::clean(raw).shown();
-        Shown::fit(Role::Title, &t.title, &one_line(&whole))
+        Shown::fit(Role::Title, t.head(), &one_line(&whole))
     }
 
     /// A name its author wrote to be read whole (a report's title): cleaned as any text is (ids,
@@ -152,14 +153,74 @@ impl Shown {
         Shown::fit(role, &whole, &whole)
     }
 
+    /// A note led by `lead` as written (a project name, which the cleaning would take for a
+    /// `docs:` head and drop), then `words` a constructor already cleaned (a title's
+    /// [`Shown::full`]): neither is cleaned here, since a second clean takes the slash word a
+    /// first one can leave in front (`/book passes the gate` -> `passes the gate`).
+    pub fn note_led(lead: &str, words: &str) -> Shown {
+        let words = one_line(words);
+        let whole = [lead.trim(), words.as_str()]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(": ");
+        Shown::fit(Role::Note, &whole, &whole)
+    }
+
+    /// A note kept as written, past [`one_line`] and the caps: a list of reasons whose `#high`
+    /// is a word the reader ranks by, which the cleaning would take for a tag and drop.
+    pub fn note_kept(raw: &str) -> Shown {
+        Shown::note_led("", raw)
+    }
+
+    /// A text kept as its author wrote it, spacing and line breaks too (a setting's conf comment
+    /// block, a page part's `path  branch`): `text` is its one-line cut, `full` the text as is.
+    pub fn note_lines(raw: &str) -> Shown {
+        let raw = raw.trim();
+        Shown::fit(Role::Note, &one_line(raw), raw)
+    }
+
+    /// [`Shown::note`] ending in `tail` (a count it must keep): the words before it are cut to
+    /// leave the tail room under the caps, so a long text never cuts the count off.
+    pub fn note_ending(raw: &str, tail: &str) -> Shown {
+        let head = one_line(&text::clean(raw).shown());
+        if tail.is_empty() {
+            return Shown::fit(Role::Note, &head, &head);
+        }
+        let room = |cap: usize, used: usize| {
+            if cap == 0 {
+                0
+            } else {
+                cap.saturating_sub(used).max(1)
+            }
+        };
+        let caps = Role::Note.caps();
+        let caps = Caps {
+            chars: room(caps.chars, tail.chars().count() + 1),
+            words: room(caps.words, tail.split_whitespace().count()),
+        };
+        let cut = Shown::fit_in(Role::Note, caps, &head, &head);
+        let text = format!("{} {tail}", cut.text).trim().to_string();
+        let whole = format!("{head} {tail}").trim().to_string();
+        Shown {
+            role: Role::Note,
+            full: (text != whole).then_some(whole),
+            text,
+        }
+    }
+
     /// `text` cut to the role's caps; `whole` is what it was cut from.
     fn fit(role: Role, text: &str, whole: &str) -> Shown {
+        Shown::fit_in(role, role.caps(), text, whole)
+    }
+
+    /// `text` cut to `caps`; `whole` is what it was cut from.
+    fn fit_in(role: Role, caps: Caps, text: &str, whole: &str) -> Shown {
         // No words is one value under every role, the default: a field a record leaves out reads
         // as that, so it writes and reads back the same (agent-web's kept reads).
         if text.is_empty() && whole.is_empty() {
             return Shown::default();
         }
-        let caps = role.caps();
         let mut out = text.to_string();
         let words: Vec<&str> = out.split_whitespace().collect();
         let too_many = caps.words > 0 && words.len() > caps.words;
@@ -240,6 +301,14 @@ impl PartialEq<&str> for Shown {
 /// read off MQTT.
 pub fn as_text<S: serde::Serializer>(s: &Shown, ser: S) -> Result<S::Ok, S::Error> {
     ser.serialize_str(s.full())
+}
+
+/// [`as_text`] for an optional one: its whole text, or `null` (the bar's `drain`).
+pub fn as_text_opt<S: serde::Serializer>(s: &Option<Shown>, ser: S) -> Result<S::Ok, S::Error> {
+    match s {
+        Some(s) => ser.serialize_some(s.full()),
+        None => ser.serialize_none(),
+    }
 }
 
 /// A page's `errors`: `note` pushes one line as a [`Shown::note`].
@@ -353,9 +422,29 @@ pub mod read {
         list(d, Role::Note, Shown::note)
     }
 
+    /// [`Shown::note_kept`] read from a snapshot.
+    pub fn note_kept<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Role::Note, Shown::note_kept)
+    }
+
+    /// [`Shown::note_lines`] read from a snapshot.
+    pub fn note_lines<'de, D: Deserializer<'de>>(d: D) -> Result<Shown, D::Error> {
+        with(d, Role::Note, Shown::note_lines)
+    }
+
+    /// [`note_kept`] for a list of them.
+    pub fn notes_kept<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Note, Shown::note_kept)
+    }
+
     /// [`next`] for a list of them.
     pub fn nexts<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
         list(d, Role::Next, Shown::next)
+    }
+
+    /// [`name`] for a list of them.
+    pub fn names<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Shown>, D::Error> {
+        list(d, Role::Title, Shown::name)
     }
 
     fn with_opt<'de, D: Deserializer<'de>>(
@@ -371,19 +460,35 @@ pub mod read {
         with_opt(d, Role::Note, Shown::note)
     }
 
+    /// [`Shown::note_lines`] for an optional field, read as `note_opt` is.
+    pub fn note_lines_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Note, Shown::note_lines)
+    }
+
+    /// [`Shown::note_kept`] for an optional field, read as `note_opt` is.
+    pub fn note_kept_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Note, Shown::note_kept)
+    }
+
     /// [`name`] for an optional field, read as `note_opt` is.
     pub fn name_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
         with_opt(d, Role::Title, Shown::name)
+    }
+
+    /// [`sub`] for an optional field, read as `note_opt` is.
+    pub fn sub_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Sub, Shown::sub)
+    }
+
+    /// [`chip`] for an optional field, read as `note_opt` is.
+    pub fn chip_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
+        with_opt(d, Role::Chip, Shown::chip)
     }
 
     /// [`next`] for an optional field, read as `note_opt` is.
     pub fn next_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shown>, D::Error> {
         with_opt(d, Role::Next, Shown::next)
     }
-}
-
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A number with its unit: `3 phases`, `1 phase`, `0/1 phases`.
@@ -419,7 +524,7 @@ impl Count {
 
 /// A time, exact: a clock time beside a row (`14:05`), or how long ago (`5m ago`), with the
 /// epoch for the ISO time a hover shows.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct When {
     epoch: i64,
     text: String,
@@ -428,11 +533,20 @@ pub struct When {
 impl When {
     /// The local clock time of `epoch`.
     pub fn clock(epoch: i64) -> When {
+        When::local(epoch, "%H:%M")
+    }
+
+    /// The local weekday and clock time of `epoch` (`Thu 18:00`), for a time up to a week off.
+    pub fn day_clock(epoch: i64) -> When {
+        When::local(epoch, "%a %H:%M")
+    }
+
+    fn local(epoch: i64, format: &str) -> When {
         use chrono::{Local, TimeZone};
         let text = Local
             .timestamp_opt(epoch, 0)
             .single()
-            .map_or_else(String::new, |t| t.format("%H:%M").to_string());
+            .map_or_else(String::new, |t| t.format(format).to_string());
         When { epoch, text }
     }
 
@@ -456,6 +570,13 @@ pub struct Fact {
     pub label: Shown,
     #[serde(deserialize_with = "read::note")]
     pub value: Shown,
+}
+
+/// `Age: p90 2.8d, oldest 3.8d, limit 12h00m`, for a surface that draws a fact as one line.
+impl std::fmt::Display for Fact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.label.full(), self.value.full())
+    }
 }
 
 /// What a section holds. There is no variant for a list of sentences: a record is a row of
@@ -531,7 +652,15 @@ pub const FIELD_ROLES: &[(&str, Role)] = &[
 pub struct Text {
     pub path: String,
     pub role: Role,
-    pub text: String,
+    /// The words as the page sent them, uncut, for the lint to grade: a [`Shown`] would clean and
+    /// cut them again, so a raw string over its caps would pass. Only [`walk`] makes one.
+    text: String,
+}
+
+impl Text {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 /// Every text in `page`: a [`Shown`] by its own role, else a string in a [`FIELD_ROLES`] field
@@ -551,11 +680,13 @@ fn visit(path: &str, v: &Value, role: Option<Role>, out: &mut Vec<Text>) {
                 .and_then(Role::of_key)
                 .zip(m.get("text").and_then(Value::as_str));
             if let Some((role, text)) = shown {
-                out.push(Text {
-                    path: path.to_string(),
-                    role,
-                    text: text.to_string(),
-                });
+                if !text.trim().is_empty() {
+                    out.push(Text {
+                        path: path.to_string(),
+                        role,
+                        text: text.to_string(),
+                    });
+                }
                 return;
             }
             for (k, v) in m {
@@ -690,6 +821,21 @@ mod tests {
         assert!(serde_json::from_value::<Titled>(json!({ "t": null })).is_err());
     }
 
+    /// A setting's `why` is its conf's comment block, drawn with its line breaks
+    /// (`.sdet .why { white-space: pre-line }`): its whole words keep their lines, ticks and ids.
+    #[test]
+    fn a_registry_text_keeps_its_lines_whole() {
+        let why = "2026-11-02: cut to 3 (`pace.conf`, ar-1234)\n2026-11-09: back to 4";
+        let s = Shown::note_lines(why);
+        assert_eq!(s.full(), why);
+        assert!(!s.text().contains('\n'), "{}", s.text());
+        let one = Shown::note_lines("a short `line`");
+        assert_eq!(
+            (one.text(), one.full()),
+            ("a short `line`", "a short `line`")
+        );
+    }
+
     /// A name cleaned of its `type(area):` head can lead with a slash word (`/book passes ...`,
     /// a page, not a command). Read back, it is not cleaned again, so agent-web's kept builds read
     /// writes back the same (razer dropped builds.json for these runs, 2026-12-07).
@@ -799,6 +945,36 @@ mod tests {
     }
 
     #[test]
+    fn a_led_note_keeps_its_lead_and_cleans_nothing_twice() {
+        let n = Shown::note_led("ci", Shown::title("fix(hub): Do d (ar-1)").full());
+        assert_eq!(n.text(), "ci: Do d");
+        let cleaned = Shown::title("fix(book): /book passes the gate");
+        assert_eq!(cleaned.full(), "/book passes the gate");
+        assert_eq!(
+            Shown::note_led("book", cleaned.full()).text(),
+            "book: /book passes the gate"
+        );
+        assert_eq!(Shown::note_led("docs", "").text(), "docs");
+        assert_eq!(Shown::note_led("", "Do d"), Shown::note("Do d"));
+    }
+
+    #[test]
+    fn a_note_ending_keeps_its_tail_under_the_cap() {
+        let tail = "(2 failed 24h)";
+        let short = Shown::note_ending("ran ok", tail);
+        assert_eq!(
+            (short.text(), short.full()),
+            ("ran ok (2 failed 24h)", "ran ok (2 failed 24h)")
+        );
+        let long = Shown::note_ending(&"word ".repeat(80), tail);
+        assert!(long.text().ends_with("... (2 failed 24h)"), "{long:?}");
+        assert!(long.text().chars().count() <= Role::Note.caps().chars);
+        assert!(long.full().ends_with("word (2 failed 24h)"));
+        assert_eq!(Shown::note_ending("", tail).text(), tail);
+        assert_eq!(Shown::note_ending("ran ok", ""), Shown::note("ran ok"));
+    }
+
+    #[test]
     fn a_count_carries_its_unit_and_a_time_is_exact() {
         assert_eq!(Count::of(1, "phase").shown(), "1 phase");
         assert_eq!(Count::of(3, "phase").shown(), "3 phases");
@@ -824,7 +1000,7 @@ mod tests {
     fn walk_reads_shown_objects_and_the_prose_fields_of_a_page() {
         let page = json!({
             "needs": [{"title": "Answer the ask", "id": "ar-1", "text": "ignored"}],
-            "running": [{"title": Shown::title("Fix it"), "slug": "x"}],
+            "running": [{"title": Shown::title("Fix it"), "slug": "x", "summary": Shown::default()}],
             "headline": "Two things need you.",
             "money": ["Spent $3"],
             "count": 4,
@@ -1110,6 +1286,25 @@ mod tests {
                 "`{name}` is a FIELD_ROLES name, not a key"
             );
         }
+    }
+
+    /// The OPEN list holds no FIELD_ROLES name: every field a role names is a `Shown` in every
+    /// file, so a new raw `note` or `errors` fails the guard instead of joining a listed count.
+    #[test]
+    fn a_field_role_name_is_never_open() {
+        let list = prose_list();
+        let mut open: Vec<String> = list
+            .open
+            .keys()
+            .filter(|(_, name)| FIELD_ROLES.iter().any(|(r, _)| r == name))
+            .map(|(file, name)| format!("{file} {name}"))
+            .collect();
+        open.sort();
+        assert!(
+            open.is_empty(),
+            "FIELD_ROLES names still open in prose-fields.txt, move each to Shown:\n{}",
+            open.join("\n")
+        );
     }
 
     /// The briefing `Area` as it was before its `line` and `details` moved to `Shown`: a `line` and a

@@ -13,15 +13,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::vocab::HUMAN;
+
 /// How long a hold stands before it is red: `agent-hold aged`'s default, one day.
 pub const STANDING_SECS: i64 = 86400;
 
 /// How long a hold the human set until released stands before it is red: `agent-hold aged`'s
 /// `HUMAN_RELEASED_AGE_DAYS`, seven days.
 pub const HUMAN_STANDING_SECS: i64 = 7 * 86400; // mechanism: agent-hold aged's HUMAN_RELEASED_AGE_DAYS, mirrored so Home reds what the watch pages
-
-/// The `by:` a hold the human set carries.
-pub const HUMAN: &str = "human";
 
 /// One hold file, the fields a reader shows.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -38,7 +37,7 @@ pub struct Hold {
     pub ends: bool,
     /// The `until:` as an epoch, none when it has none or does not read.
     pub until: Option<i64>,
-    pub reason: String,
+    pub reason: crate::display::Shown,
 }
 
 impl Hold {
@@ -63,7 +62,7 @@ impl Hold {
             since: crate::fleet::ts(&field("since")),
             ends: !field("until").is_empty(),
             until: crate::fleet::ts(&field("until")),
-            reason: field("reason"),
+            reason: crate::display::Shown::note(&field("reason")),
         }
     }
 
@@ -115,7 +114,7 @@ impl Hold {
             "resource": self.resource,
             "since": self.since,
             "held": self.held(now),
-            "reason": self.reason,
+            "reason": self.reason.full(),
         })
     }
 }
@@ -170,7 +169,7 @@ mod tests {
             since: Some(NOW - age),
             ends: false,
             until: None,
-            reason: "why".into(),
+            reason: crate::display::Shown::note("why"),
         }
     }
 

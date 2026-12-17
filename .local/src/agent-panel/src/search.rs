@@ -5,7 +5,7 @@
 //! row. The sessions index (`~/.agent/sessions/index.tsv`, written only by `sessions index`)
 //! keeps every title a session had, its first and last prompt, branch and touched files. Each
 //! row gets a note of that text, saved beside the map file, and every typed word must appear in
-//! the note: the rule `sessions search` (Prefix+R) applies, `.local/bin/sessions` cmd_filter.
+//! the note: the rule `sessions search` applies, `.local/bin/sessions` cmd_filter.
 //! A typed word that names a topic in `topics.conf` also matches any of that topic's words, so
 //! "audio" finds the session that only ever said "music" or "speaker".
 
@@ -116,7 +116,7 @@ pub fn notes(rows: &[Row], agents: &[Agent], index: &HashMap<String, String>) ->
 }
 
 /// Every typed word, case-insensitive, is somewhere in the note. Each entry of `words` is one
-/// typed word (matched anywhere, as Prefix+R does) and, for a topic, its words, which match only
+/// typed word (matched anywhere, as `sessions search` does) and, for a topic, its words, which match only
 /// at the start of a word: "helm" is not in "overwhelm", "pod" not in "tripod".
 fn matches(note: &str, words: &[Vec<&str>]) -> bool {
     words.iter().all(|alts| {

@@ -170,21 +170,21 @@ LOG
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" refused
 }
 
-@test "reap: an opencode item whose sessions are in no database records no end_reason" {
+@test "reap: an opencode item whose sessions are in no database close failed with end_reason stopped, the read found nothing (ar-8380)" {
   oc_end_item ses_evalx 'stop'
   sqlite3 "$OC_DB" "UPDATE session_message SET session_id = 'ses_elsewhere'"   # its session is in no database
   agent-queue claim oc --sid ses_nothere >/dev/null
   run cmd_reap
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" ''
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-oc.md)" end_reason)" stopped
 }
 
-@test "reap: a Claude item, and a Codex item whose rollout is missing, record no end_reason" {
+@test "reap: a Claude item, and a Codex item whose rollout is missing, close failed with end_reason stopped, the read found nothing (ar-8380)" {
   started_item cl lab:game-agent-2 run
   agent-queue set cl lane_run=r-cl >/dev/null
   codex_end_item th-none '{"type":"task_complete","error":null}'
   rm -f "$HOME"/.codex/sessions/2026/11/09/*   # the thread the item names has no rollout
   run cmd_reap
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cl.md)" end_reason)" ''
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cx.md)" end_reason)" ''
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cl.md)" end_reason)" stopped
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cx.md)" end_reason)" stopped
 }
 

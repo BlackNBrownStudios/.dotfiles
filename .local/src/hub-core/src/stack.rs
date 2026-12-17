@@ -23,7 +23,8 @@ use crate::outcomes;
 use crate::reading::NOT_READ;
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
-use crate::vocab::Level;
+use crate::vocab::{Level, ALL, MISSING};
+use agent_core::conf::unquote;
 
 /// The window a skill's uses are counted over: a month of day snapshots.
 pub const USE_DAYS: usize = 30;
@@ -93,15 +94,19 @@ pub struct Stack {
     pub flows: Vec<Flow>,
     /// Each inner tab's count of rows that need a look, by inner id: the strip's pills.
     pub strip: BTreeMap<String, usize>,
-    pub errors: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub errors: Vec<Shown>,
 }
 
 /// One skill.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Skill {
-    pub name: String,
+    /// Sent as `name`.
+    #[serde(rename = "name")]
+    pub skill: String,
     pub category: String,
-    pub description: String,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub description: Shown,
     /// `public` or `private`: the repo its SKILL.md lives in.
     pub repo: String,
     /// The `paths:` globs: a skill with any is listed only once a session touches a match.
@@ -159,11 +164,13 @@ pub const RAN_PER_SKILL: usize = 10;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     pub kind: String,
-    pub item: String,
-    pub detail: String,
+    /// What it names: a path, or `30d` for an unused skill. Sent as `item`.
+    #[serde(rename = "item")]
+    pub target: String,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub detail: Shown,
 }
 
-pub const ALL: &str = "all";
 pub const DRIFT: &str = "drift";
 pub const SCOPED: &str = "scoped";
 pub const RUN: &str = "runner";
@@ -189,7 +196,7 @@ impl Row for Skill {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "skill" => Val::Text(self.name.clone()),
+            "skill" => Val::Text(self.skill.clone()),
             "category" => Val::word(&self.category),
             "repo" => Val::word(&self.repo),
             "calls" => self.calls.map(|n| n as f64).into(),
@@ -217,7 +224,13 @@ impl Row for Skill {
     }
 
     fn text(&self) -> String {
-        format!("{}\n{}\n{}", self.name, self.category, self.description).to_lowercase()
+        format!(
+            "{}\n{}\n{}",
+            self.skill,
+            self.category,
+            self.description.full()
+        )
+        .to_lowercase()
     }
 
     fn link(&self, col: &str) -> Option<Link> {
@@ -249,12 +262,15 @@ impl Skill {
 /// One subagent definition.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
-    pub name: String,
+    /// Sent as `name`.
+    #[serde(rename = "name")]
+    pub agent: String,
     /// The `model:` it pins; empty inherits the caller's.
     pub model: String,
     pub tools: String,
     pub repo: String,
-    pub description: String,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub description: Shown,
 }
 
 impl Row for Agent {
@@ -266,7 +282,7 @@ impl Row for Agent {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "agent" => Val::Text(self.name.clone()),
+            "agent" => Val::Text(self.agent.clone()),
             "model" => Val::word(if self.model.is_empty() {
                 "inherit"
             } else {
@@ -283,7 +299,13 @@ impl Row for Agent {
     }
 
     fn text(&self) -> String {
-        format!("{}\n{}\n{}", self.name, self.tools, self.description).to_lowercase()
+        format!(
+            "{}\n{}\n{}",
+            self.agent,
+            self.tools,
+            self.description.full()
+        )
+        .to_lowercase()
     }
 }
 
@@ -311,8 +333,6 @@ pub struct Hook {
     /// Those rows' `source` as the ledger spells it, so a link to them filters on exactly that.
     pub source: String,
 }
-
-pub const MISSING: &str = "missing";
 
 impl Row for Hook {
     const COLUMNS: &'static [&'static str] =
@@ -362,14 +382,17 @@ impl Row for Hook {
 /// One rule of `rules.jsonl`, as `fleet-bench rules --json` states it today.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
-    pub rule: String,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub rule: Shown,
     /// `invariant` or `provisional`.
     pub kind: String,
     pub source: String,
     /// `rule` (text a session reads) or `mechanism` (a hook, script or config that enforces one).
     pub form: String,
     pub number: String,
-    pub confidence: String,
+    /// `high`, `med` or `low`.
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub confidence: Shown,
     /// fleet-bench's one verdict: `ok`, `stale` (its anchor is gone from its source), `absent`
     /// (the source is not on this machine, or the API its measure reads did not answer), `dead` (its measure printed no number), `restates`
     /// (its bound is a copy of the number its measure reads), `layer` (a global row that applies to fewer than two repos, or a repo
@@ -378,9 +401,12 @@ pub struct Rule {
     pub state: String,
     /// The hue of `state`, judged once here (`Row::TONES`) for both surfaces.
     pub level: Level,
-    pub today: String,
-    pub revisit: String,
-    pub why: String,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub today: Shown,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub revisit: Shown,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub why: Shown,
 }
 
 pub const OK: &str = "ok";
@@ -456,10 +482,10 @@ impl Row for Rule {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "rule" => Val::Text(self.rule.clone()),
+            "rule" => Val::Text(self.rule.full().to_string()),
             "kind" => Val::word(&self.kind),
             "number" => Val::word(&self.number),
-            "confidence" => Val::word(&self.confidence),
+            "confidence" => Val::word(self.confidence.text()),
             "state" => Val::word(&self.state),
             "source" => Val::word(&self.source),
             _ => Val::None,
@@ -484,7 +510,10 @@ impl Row for Rule {
     fn text(&self) -> String {
         format!(
             "{}\n{}\n{}\n{}",
-            self.rule, self.source, self.today, self.why
+            self.rule.full(),
+            self.source,
+            self.today.full(),
+            self.why.full()
         )
         .to_lowercase()
     }
@@ -493,7 +522,9 @@ impl Row for Rule {
 /// One path-scoped rule file: its name and the globs that load it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RuleFile {
-    pub name: String,
+    /// Sent as `name`.
+    #[serde(rename = "name")]
+    pub file: String,
     pub paths: Vec<String>,
 }
 
@@ -501,8 +532,11 @@ pub struct RuleFile {
 /// that defines it, its picture, and the test that fails when the code leaves that section.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Flow {
-    pub flow: String,
-    pub question: String,
+    /// The row's Flow cell, the name the flow and picture routes find it by. Sent as `flow`.
+    #[serde(rename = "flow")]
+    pub flow_id: String,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub question: Shown,
     /// As the table writes it, `~/<path>#<anchor>`.
     pub source: String,
     /// `~/<path>.svg`, or empty.
@@ -515,7 +549,8 @@ pub struct Flow {
     /// The hue of `state`, judged once here (`Row::TONES`) for both surfaces.
     pub level: Level,
     /// What is broken, one line each.
-    pub why: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes_kept")]
+    pub why: Vec<Shown>,
     /// The doc, anchor and picture files the flow and picture routes read; written with the rest
     /// so a kept read (agent-web's, across a restart) still opens them.
     pub doc: PathBuf,
@@ -556,8 +591,8 @@ impl Row for Flow {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "flow" => Val::Text(self.flow.clone()),
-            "question" => Val::word(&self.question),
+            "flow" => Val::Text(self.flow_id.clone()),
+            "question" => Val::word(self.question.full()),
             "source" => Val::word(self.source.strip_prefix("~/").unwrap_or(&self.source)),
             "picture" => Val::word(self.picture.rsplit('/').next().unwrap_or_default()),
             "checked" => Val::word(
@@ -580,8 +615,8 @@ impl Row for Flow {
     fn text(&self) -> String {
         format!(
             "{}\n{}\n{}\n{}",
-            self.flow,
-            self.question,
+            self.flow_id,
+            self.question.full(),
             self.source,
             self.checked.join(" ")
         )
@@ -737,14 +772,14 @@ fn read_flows(paths: &Paths, errors: &mut Vec<String>) -> Vec<Flow> {
                 OK
             };
             Flow {
-                flow: c[fi].clone(),
-                question: c[qi].clone(),
+                flow_id: c[fi].clone(),
+                question: Shown::note_kept(&c[qi]),
                 source: c[di].clone(),
                 picture,
                 checked,
                 state: state.to_string(),
                 level: Flow::level_of(state),
-                why,
+                why: why.iter().map(|w| Shown::note_kept(w)).collect(),
                 doc,
                 anchor: anchor.to_string(),
                 svg,
@@ -771,10 +806,10 @@ pub fn read(paths: &Paths, runner: &dyn Runner, now: i64) -> Stack {
     let mut ran = read_ran(runner, &mut errors);
     let mut skills = read_skills(paths, &mut errors);
     for s in &mut skills {
-        s.calls = (use_days > 0).then(|| calls.get(&s.name).copied().unwrap_or(0));
-        s.runners = by_skill.get(&s.name).cloned().unwrap_or_default();
-        s.drift = drift.get(&s.name).cloned().unwrap_or_default();
-        s.ran = ran.remove(&s.name).unwrap_or_default();
+        s.calls = (use_days > 0).then(|| calls.get(&s.skill).copied().unwrap_or(0));
+        s.runners = by_skill.get(&s.skill).cloned().unwrap_or_default();
+        s.drift = drift.get(&s.skill).cloned().unwrap_or_default();
+        s.ran = ran.remove(&s.skill).unwrap_or_default();
     }
     let agents = read_agents(paths, &mut errors);
     let runners = conf_names(&paths.runners).len();
@@ -841,7 +876,7 @@ pub fn read(paths: &Paths, runner: &dyn Runner, now: i64) -> Stack {
         rule_files,
         flows,
         strip,
-        errors,
+        errors: crate::display::Shown::notes(errors),
     }
 }
 
@@ -917,14 +952,6 @@ pub fn frontmatter(md: &str) -> BTreeMap<String, String> {
     out
 }
 
-fn unquote(s: &str) -> &str {
-    let s = s.trim();
-    s.strip_prefix('"')
-        .and_then(|x| x.strip_suffix('"'))
-        .or_else(|| s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
-        .unwrap_or(s)
-}
-
 /// A frontmatter list value: a `- item` block (one per line) or a `[a, b]` flow list.
 fn list(v: &str) -> Vec<String> {
     let v = v.trim();
@@ -965,16 +992,16 @@ fn read_skills(paths: &Paths, errors: &mut Vec<String>) -> Vec<Skill> {
             let fm = frontmatter(&md);
             let dir_name = e.file_name().to_string_lossy().to_string();
             Some(Skill {
-                name: fm.get("name").cloned().unwrap_or(dir_name),
+                skill: fm.get("name").cloned().unwrap_or(dir_name),
                 category: fm.get("metadata.category").cloned().unwrap_or_default(),
-                description: fm.get("description").cloned().unwrap_or_default(),
+                description: Shown::note_kept(fm.get("description").map_or("", String::as_str)),
                 repo: repo_of(&file, &paths.private),
                 paths: fm.get("paths").map(|p| list(p)).unwrap_or_default(),
                 ..Default::default()
             })
         })
         .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.sort_by(|a, b| a.skill.cmp(&b.skill));
     out
 }
 
@@ -1020,18 +1047,18 @@ fn read_agents(paths: &Paths, errors: &mut Vec<String>) -> Vec<Agent> {
             let fm = frontmatter(&std::fs::read_to_string(&p).ok()?);
             let stem = p.file_stem()?.to_string_lossy().to_string();
             Some(Agent {
-                name: fm.get("name").cloned().unwrap_or(stem),
+                agent: fm.get("name").cloned().unwrap_or(stem),
                 model: fm.get("model").cloned().unwrap_or_default(),
                 tools: fm
                     .get("tools")
                     .map(|t| list(t).join(", "))
                     .unwrap_or_default(),
                 repo: repo_of(&p, &paths.private),
-                description: fm.get("description").cloned().unwrap_or_default(),
+                description: Shown::note_kept(fm.get("description").map_or("", String::as_str)),
             })
         })
         .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.sort_by(|a, b| a.agent.cmp(&b.agent));
     out
 }
 
@@ -1067,8 +1094,8 @@ fn read_drift(dir: &Path, errors: &mut Vec<String>) -> (String, BTreeMap<String,
         };
         by.entry(skill.to_string()).or_default().push(Finding {
             kind: f["type"].as_str().unwrap_or_default().to_lowercase(),
-            item: f["item"].as_str().unwrap_or_default().to_string(),
-            detail: f["detail"].as_str().unwrap_or_default().to_string(),
+            target: f["item"].as_str().unwrap_or_default().to_string(),
+            detail: Shown::note_kept(f["detail"].as_str().unwrap_or_default()),
         });
     }
     let day = format!("{}-{}-{}", &day[..4], &day[4..6], &day[6..]);
@@ -1239,7 +1266,7 @@ fn read_rules(runner: &dyn Runner, errors: &mut Vec<String>) -> Vec<Rule> {
         .map(|r| {
             let state = s(&r["state"]);
             Rule {
-                rule: s(&r["rule"]),
+                rule: Shown::note_kept(&s(&r["rule"])),
                 kind: s(&r["kind"]),
                 source: s(&r["source"]),
                 form: s(&r["form"]),
@@ -1249,13 +1276,13 @@ fn read_rules(runner: &dyn Runner, errors: &mut Vec<String>) -> Vec<Rule> {
                     (n, true) if n.is_empty() => s(&r["value"]),
                     (n, true) => format!("{n} (now {})", s(&r["value"])),
                 },
-                confidence: s(&r["confidence"]),
+                confidence: Shown::chip(&s(&r["confidence"])),
                 // fleet-bench decides the state, the one verdict `rules --check` fails on too.
                 state: state.clone(),
                 level: Rule::level_of(&state),
-                today: s(&r["today"]),
-                revisit: s(&r["revisit"]),
-                why: s(&r["why"]),
+                today: Shown::note_kept(&s(&r["today"])),
+                revisit: Shown::note_kept(&s(&r["revisit"])),
+                why: Shown::note_kept(&s(&r["why"])),
             }
         })
         .collect()
@@ -1270,14 +1297,14 @@ fn read_rule_files(dir: &Path) -> Vec<RuleFile> {
                 .filter_map(|p| {
                     let fm = frontmatter(&std::fs::read_to_string(&p).ok()?);
                     Some(RuleFile {
-                        name: p.file_name()?.to_string_lossy().to_string(),
+                        file: p.file_name()?.to_string_lossy().to_string(),
                         paths: fm.get("paths").map(|v| list(v)).unwrap_or_default(),
                     })
                 })
                 .collect()
         })
         .unwrap_or_default();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.sort_by(|a, b| a.file.cmp(&b.file));
     out
 }
 

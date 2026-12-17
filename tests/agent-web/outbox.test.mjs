@@ -110,8 +110,8 @@ test("Handled today is the shared table: each step says what was done, left line
   const h = run("handledBody(input)", {
     table,
     rows: [
-      { ts: "2026-11-05T13:40:00-08:00", action: "left", to: "", text: "maybe tidy <stuff>", why: "too vague", lane: "", by: "inbox-triage" },
-      { ts: "2026-11-05T14:01:00-08:00", action: "filed", to: "dodginballs", text: "fix(audio): gun shot late", id: "db-51", lane: "agent", by: "human" },
+      { ts: "2026-11-05T13:40:00-08:00", action: "left", to: "", text: { role: "note", text: "maybe tidy <stuff>" }, why: { role: "note", text: "too vague" }, lane: "", by: "inbox-triage" },
+      { ts: "2026-11-05T14:01:00-08:00", action: "filed", to: "dodginballs", text: { role: "note", text: "gun shot late" }, id: "db-51", lane: "agent", by: "human" },
     ],
   });
   assert.match(h, /<tr class="warn"><td class="n muted">13:40<\/td><td>left<\/td>/, "a left step is the warm row");
@@ -135,7 +135,7 @@ test("Handled today reads its own route under the h view keys, never the doc's",
 });
 
 test("the tag legend is drawn from the doc's tags, escaped, and nothing when the CLI sends none", () => {
-  const h = run("tagsHtml(input)", [{ tag: "#investigate", does: "a longer read-only look" }, { tag: "<id>: <words>", does: "adds to that row" }]);
+  const h = run("tagsHtml(input)", [{ tag: "#investigate", does: { role: "note", text: "a longer read-only look" } }, { tag: "<id>: <words>", does: { role: "note", text: "adds to that row" } }]);
   assert.match(h, /^<details class="o-tags"><summary class="muted">Tags<\/summary><table class="rec">/);
   assert.match(h, /<tr><td><code>#investigate<\/code><\/td><td><span class="muted">a longer read-only look<\/span><\/td><\/tr>/);
   assert.match(h, /<code>&lt;id&gt;: &lt;words&gt;<\/code>/);

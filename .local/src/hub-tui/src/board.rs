@@ -3,6 +3,7 @@
 //! machines, pools and CI rows `hub_core` builds once for both surfaces (`infratables` draws
 //! them), so it cannot disagree with Grafana or agent-web's Infra tab.
 
+use hub_core::display::Shown;
 use hub_core::infra::Infra;
 use ratatui::text::{Line, Span};
 
@@ -43,7 +44,7 @@ impl<'a> Board<'a> {
         let sp = &self.infra.space;
         let mut head = vec![
             Span::styled("SPACE", self.p.head()),
-            Span::raw(format!("  {}", sp.head)),
+            Span::raw(format!("  {}", sp.head.full())),
         ];
         if sp.done > 0 {
             head.push(Span::styled(
@@ -55,8 +56,8 @@ impl<'a> Board<'a> {
             return vec![clip_line(Line::from(head), w)];
         }
         let other = match sp.other_warn {
-            true => Span::styled(sp.other_line.clone(), self.p.warn()),
-            false => Span::raw(sp.other_line.clone()),
+            true => Span::styled(sp.other_line.full().to_string(), self.p.warn()),
+            false => Span::raw(sp.other_line.full().to_string()),
         };
         // Other's share rides the head where it fits, else its own line, never clipped away.
         let used: usize = head.iter().map(|s| crate::fit::len(&s.content)).sum();
@@ -75,7 +76,8 @@ impl<'a> Board<'a> {
     /// other holds past the cap), the machines with no split and those with no owner reading, dim.
     pub fn space_notes(&self) -> Vec<Line<'static>> {
         let sp = &self.infra.space;
-        [&*sp.notes, &*sp.no_split_note, sp.no_owner_note.text()]
+        [&sp.notes, &sp.no_split_note, &sp.no_owner_note]
+            .map(Shown::full)
             .into_iter()
             .filter(|t| !t.is_empty())
             .map(|t| self.dim(format!("  {t}")))
@@ -93,7 +95,7 @@ impl<'a> Board<'a> {
         let share = (u.share() * 100.0).round() as u32;
         let (on, off) = crate::fmt::bar(Some(share), None, BAR);
         let mut out = vec![
-            Line::styled(u.head.clone(), self.p.head()),
+            Line::styled(u.head.full().to_string(), self.p.head()),
             Line::raw(format!("[{on}{off}] {}", u.line)),
         ];
         let rows: Vec<&[String]> = u.rows.iter().map(Vec::as_slice).collect();
@@ -196,7 +198,7 @@ pub fn infra(
                         " {}",
                         infra
                             .error
-                            .as_deref()
+                            .as_ref().map(|e| e.full())
                             .unwrap_or("Prometheus did not answer")
                     )),
                 ]),
@@ -285,7 +287,7 @@ fn provider_rows(
             };
             let st = p.hue(r.level());
             vec![
-                cell(r.name.clone(), st),
+                cell(r.provider.clone(), st),
                 cell(r.state.clone(), st),
                 cell(incident, st),
             ]
@@ -688,7 +690,7 @@ pub(crate) mod tests {
         .join("\n")
     }
     fn squash(s: &str) -> String {
-        s.split_whitespace().collect::<Vec<_>>().join(" ")
+        agent_core::lines::one_line(s)
     }
     /// A line whose words, blanks squashed, are exactly these.
     fn has_line(out: &str, want: &str) -> bool {
@@ -794,7 +796,7 @@ pub(crate) mod tests {
         assert!(
             has(
                 &ci,
-                "razer-laptop up 4 3 75% 91% 1 slot - 3 [unity] unity-core-playground x2, [unity] platform"
+                "razer-laptop up 4 3 75% 91% - 3 [unity] unity-core-playground x2, [unity] platform"
             ),
             "{ci}"
         );
@@ -1009,14 +1011,14 @@ pub(crate) mod tests {
             "arc-org-light 2 1.25 2.5 62%",
             "other - - 0.5 12%",
             "free 1.0 25%",
-            "MACHINE STATE UNITS TAKEN REAL FREE MEM JOBS RUNNING",
+            "MACHINE STATE UNITS TAKEN REAL MEM JOBS RUNNING",
         ] {
             assert_line(&ci, line);
         }
         assert!(
             has(
                 &ci,
-                "razer-laptop up 4 3.0 75% 91% 1.0 cpu 2.0G/16G 3 [starting] x2"
+                "razer-laptop up 4 3.0 75% 91% 2.0G/16G 3 [starting] x2"
             ),
             "{ci}"
         );
@@ -1403,7 +1405,9 @@ pub(crate) mod tests {
     fn a_failed_read_shows_the_error_and_no_machine_at_all() {
         let mut i = fixture();
         i.ok = false;
-        i.error = Some("cannot read http://prom.test".into());
+        i.error = Some(hub_core::display::Shown::note(
+            "cannot read http://prom.test",
+        ));
         let out = text(&i, 160);
         assert!(has(&out, "QUERY FAILED cannot read http://prom.test"));
         assert!(!out.contains("razer-laptop"));

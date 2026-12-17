@@ -493,6 +493,59 @@ EOF2
   assert_output --partial "claims dropped, not in the PR store: git.public.test/o/audio"
 }
 
+# moved_setup -> sess-m claims PR 20 on Kblack0610/.dotfiles and sess-n PR 21 on kblack0610-lab/.dotfiles, two
+# old slugs the store does not list; the store holds both PRs under NewOrg/.dotfiles.
+moved_setup() {
+  local s n slug
+  for s in m:20:Kblack0610 n:21:kblack0610-lab; do
+    IFS=: read -r s n slug <<<"$s"
+    cat > "$TR/$s.jsonl" <<EOF2
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"${s}1","name":"Bash","input":{"command":"gh pr create --title 'fix: $s' --body x"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"${s}1","content":"https://github.com/$slug/.dotfiles/pull/$n\\n"}]}}
+EOF2
+    jq -cn --arg t "$TR/$s.jsonl" --arg s "$s" --argjson u "$STOP" \
+      '{session_id: "sess-\($s)", project: "proj", transcript: $t, title: "title \($s)", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \
+      >> "$SO_SESSIONS/proj/sessions.jsonl"
+    touch "$GH_FIXTURE/prs.$slug-.dotfiles.unlisted"
+  done
+  printf '[{"number":20,"state":"MERGED","title":"fix: m","mergedAt":"2026-10-19T03:00:00Z"},{"number":21,"state":"MERGED","title":"fix: n","mergedAt":"2026-10-19T03:00:00Z"}]\n' \
+    > "$GH_FIXTURE/prs.NewOrg-.dotfiles"
+}
+
+@test "a claim on either old slug of a moved repo is counted under the slug GitHub answers now, not dropped (ar-8857)" {
+  moved_setup
+  gh_script <<'EOF2'
+echo "$*" >> "$GH_FIXTURE/gh.calls"
+case "$*" in
+  "api repos/Kblack0610/.dotfiles --jq .full_name"|"api repos/kblack0610-lab/.dotfiles --jq .full_name") echo NewOrg/.dotfiles ;;
+  *) exit 1 ;;
+esac
+EOF2
+  run "$SUBJECT" run
+  assert_success
+  assert_equal "$(outcome)" WORKED
+  refute_output --partial "claims dropped"
+  assert_equal "$(field m '[.prs[] | "\(.repo)#\(.number) \(.state)"] | join(",")')" "NewOrg/.dotfiles#20 MERGED"
+  assert_equal "$(field n '[.prs[] | "\(.repo)#\(.number) \(.state)"] | join(",")')" "NewOrg/.dotfiles#21 MERGED"
+  assert_equal "$(field m .prs_merged)" 1
+  # The new slug is read once, each move is asked of GitHub once, and the answer is kept (repo_moved).
+  assert_equal "$(grep -c '^prs NewOrg/.dotfiles' "$SANDBOX/ss.calls")" 1
+  assert_equal "$(grep -c '^api repos/' "$GH_FIXTURE/gh.calls")" 2
+  assert_equal "$(cat "$XDG_CACHE_HOME/repo-moved/kblack0610_.dotfiles")" NewOrg/.dotfiles
+}
+
+@test "a claim on a repo GitHub does not say moved is still dropped and named (ar-8857)" {
+  moved_setup
+  gh_script 'exit 1'
+  run "$SUBJECT" run
+  assert_success
+  assert_output --partial "claims dropped, not in the PR store: "
+  assert_output --partial "Kblack0610/.dotfiles"
+  assert_output --partial "kblack0610-lab/.dotfiles"
+  refute_output --partial "NewOrg"
+  assert_equal "$(field m '.prs | length')" 0
+}
+
 @test "so_canon_claims: only a listed alias host is rewritten; GitHub claims, other hosts and a null metrics pass through" {
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/lib/session-outcomes.sh"
@@ -939,6 +992,37 @@ EOF
   assert_line --index 2 '  Stages    never sampled by fleet-bench'
   run "$SUBJECT" card sess-a --json
   assert_equal "$(jq -r '[.friction, .why] | @tsv' <<<"$output")" "$(printf '3\t2 nudges + 1 CI reds before merge')"
+}
+
+# so_newest streams the store, so it must keep the ranking the slurp it replaced had (ar-9309): the
+# newest [observed, updated] per session, the later row on a tie, a missing and a null session_id as
+# one group, and the sessions in session_id order.
+@test "so_newest: the newest row per session, the later on a tie, in session_id order (ar-9309)" {
+  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; so_newest | jq -c "[.session_id, .n]"' <<'EOF'
+{"session_id":"b","observed":"2026-12-02","updated":"2026-12-01","n":1}
+{"session_id":"a","observed":"2026-12-01","updated":"2026-12-01","n":2}
+{"session_id":"b","observed":"2026-12-02","updated":"2026-12-03","n":3}
+{"session_id":"a","observed":"2026-12-01","updated":"2026-12-01","n":4}
+{"session_id":"b","observed":"2026-12-01","updated":"2026-12-09","n":5}
+{"observed":"2026-12-01","updated":"2026-12-01","n":6}
+{"session_id":null,"observed":"2026-12-01","updated":"2026-12-01","n":7}
+{"session_id":"a","observed":"2026-11-30","updated":"2026-12-09","n":8}
+EOF
+  assert_success
+  assert_output "$(printf '%s\n' '[null,7]' '["a",4]' '["b",3]')"
+}
+
+# The store outgrew a slurp: 152 MB read into one jq array peaked at 1.2 GB and got the morning
+# briefing killed by systemd-oomd (ar-9309). 80 MB of rows for 10 sessions under a 40 MB address-space
+# cap: a slurp runs out of memory, the stream keeps 10 rows.
+@test "so_newest: memory follows the sessions, not the store (ar-9309)" {
+  awk 'BEGIN { p = sprintf("%20000s", ""); gsub(/ /, "x", p)
+               for (i = 0; i < 4000; i++) printf "{\"session_id\":\"s%d\",\"observed\":\"%05d\",\"updated\":1,\"pad\":\"%s\"}\n", i % 10, i, p }' \
+    > "$BATS_TEST_TMPDIR/store.jsonl"
+  bash -c 'ulimit -v 40000; jq -n 1' >/dev/null 2>&1 || skip "jq does not start under a 40 MB address-space cap here"
+  run bash -c 'ulimit -v 40000; . "$SO_LIB_DIR/session-outcomes.sh"; so_newest < "$1" | jq -r .observed' _ "$BATS_TEST_TMPDIR/store.jsonl"
+  assert_success
+  assert_output "$(printf '%s\n' 03990 03991 03992 03993 03994 03995 03996 03997 03998 03999)"
 }
 
 # card reads its own session's lines alone (so_latest_of), so a row that names the session only in a

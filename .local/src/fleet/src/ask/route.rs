@@ -192,7 +192,7 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     if let Some(open) = agent_core::sheet_rows::open_row_ask(&notes, &lead).filter(|o| o != id) {
         return join_row(env, file, when, &board, &open);
     }
-    let row = add_sheet_row(&ask, &board, &q);
+    let row = add_sheet_row(&ask, &board, &q, routed_capability(env, &ask).as_deref());
     // An open row of the sheet already names the action: the ask joins its ask. The row an earlier
     // pass of this ask filed is no other's: the ask is closed on it.
     let row = match row {
@@ -229,6 +229,23 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
         stands_for(env, id)
     );
     true
+}
+
+/// The capability key the `run(` row's detail line names, so doctor's `uncapable_finding` reads the
+/// row as the human's: the first key the context names that is in the human-only table
+/// (`action_routable` routes only an ask that names one). With no table read, the first key named.
+fn routed_capability(env: &Env, ask: &Ask) -> Option<String> {
+    let keys = keys_of(env);
+    routed_key(ask.get("context"), &keys.lines().collect::<Vec<_>>())
+}
+
+/// `routed_capability` over a context and the human-only `keys` read.
+fn routed_key(context: &str, keys: &[&str]) -> Option<String> {
+    let named = named_capabilities(context);
+    if keys.is_empty() {
+        return named.into_iter().next();
+    }
+    named.into_iter().find(|n| keys.contains(&n.as_str()))
 }
 
 /// What a routed post tells its session: which ask stands for the act. fleet-dispatch's repose_ask
@@ -282,16 +299,16 @@ enum SheetRow {
     Failed,
 }
 
-/// The `run(` row on the project's human sheet, at `#high`. Exit 4 is a row waiting in the outbox
-/// for inbox-triage: the ask is routed all the same.
-fn add_sheet_row(ask: &Ask, board: &str, q: &str) -> SheetRow {
+/// The `run(` row on the project's human sheet, at `#high` with `--why blocks-work`: the ask stands
+/// on this row, and a row with no reason is one inbox-triage may demote to improvements.md, leaving
+/// the ask on no open row (ar-8850). The reason also ranks the row with the fault rows and passes the
+/// intake evidence gate, which is wanted: keep it a `blocks-work` reason. Exit 4 is a row waiting in the outbox for inbox-triage: the ask
+/// is routed all the same.
+fn add_sheet_row(ask: &Ask, board: &str, q: &str, capability: Option<&str>) -> SheetRow {
     let (id, project) = (ask.get("id"), ask.get("project"));
     let row_text = format!("run({project}): {q} (agent-ask {id}; close this row when done) #high");
-    let mut ptask = vec!["notes", "ptask"];
-    if !ask.get("profile").is_empty() {
-        ptask.extend(["--profile", ask.get("profile")]);
-    }
-    ptask.extend([board, "add", &row_text]);
+    let detail = capability.map(|k| format!("capability: {k}"));
+    let ptask = sheet_row_words(ask.get("profile"), board, detail.as_deref(), &row_text);
     let row = sys::run(
         &ptask,
         &Opt {
@@ -321,6 +338,26 @@ fn add_sheet_row(ask: &Ask, board: &str, q: &str) -> SheetRow {
     } else {
         rid
     })
+}
+
+/// The `notes ptask` words that file the `run(` row: the reason is `blocks-work`, and the
+/// `capability: <key>` detail line when there is one, before the row text.
+fn sheet_row_words<'a>(
+    profile: &'a str,
+    board: &'a str,
+    detail: Option<&'a str>,
+    row_text: &'a str,
+) -> Vec<&'a str> {
+    let mut ptask = vec!["notes", "ptask"];
+    if !profile.is_empty() {
+        ptask.extend(["--profile", profile]);
+    }
+    ptask.extend([board, "add", "--why", "blocks-work"]);
+    if let Some(d) = detail {
+        ptask.extend(["--detail", d]);
+    }
+    ptask.push(row_text);
+    ptask
 }
 
 /// The notes board an ask's rows go on: `ask_board`'s, the project_board map's (dotfiles ->
@@ -408,7 +445,7 @@ fn refused_unkeyed(env: &Env, ask: &Ask) -> bool {
     true
 }
 
-/// The same route for a pending action ask that post left with the human (the hold or the row
+/// The same route for a pending action ask that post left with the human (the row
 /// failed, the judge ran after post, or the type changed on a later judgment): sweep and rejudge call
 /// it. A question that is no audit only, as at post, one no queue item waits on (its answer releases
 /// that work, so the ask stays) and one no live session asked (it may be waiting on the ask). An
@@ -444,43 +481,14 @@ pub fn reroute_action(env: &Env, file: &Path) -> bool {
     action_routable(env, &ask) && route_physical(env, file, "sweep")
 }
 
-/// `agent-hold check --no-caller <hold>`'s exit.
-pub(crate) fn hold_exit(env: &Env, hold: &str) -> i32 {
-    let mut w = sys::words(env.ctx.s("AGENT_ASK_HOLD_CMD"));
-    w.extend(["check", "--no-caller", hold]);
-    sys::run(
-        &w,
-        &Opt {
-            quiet: true,
-            mute: true,
-            ..Opt::default()
-        },
-    )
-    .code
-}
-
-/// agent-hold reads the hold held (exit 1); free or unreadable reads as not.
-pub fn hold_stands(env: &Env, hold: &str) -> bool {
-    hold_exit(env, hold) == 1
-}
-
-/// agent-hold reads the hold free (exit 0); held or unreadable reads as not.
-pub fn hold_free(env: &Env, hold: &str) -> bool {
-    hold_exit(env, hold) == 0
-}
-
 /// The ask was routed and the human has not done the action yet: the sheet row it names is still
-/// open (`routed_row:`), or, on an ask routed before the row replaced the hold, its hold is still
-/// set (`routed_hold:`). One cancelled after it was routed (`routed_cancelled:`) stands for nothing: the act
+/// open (`routed_row:`). One cancelled after it was routed (`routed_cancelled:`) stands for nothing: the act
 /// is off, whatever its row says. A sheet that cannot be read is no proof the row closed, so it stands.
-pub fn routed_stands(env: &Env, ask: &Ask) -> bool {
+pub fn routed_stands(ask: &Ask) -> bool {
     if !ask.routed() || !ask.get("routed_cancelled").is_empty() {
         return false;
     }
-    match ask.get("routed_row") {
-        "" => hold_stands(env, ask.get("routed_hold")),
-        row => row_open(row),
-    }
+    row_open(ask.get("routed_row"))
 }
 
 /// The sheet row of ask `id` is still open, or the sheets cannot be read to say it closed.
@@ -493,7 +501,7 @@ pub fn row_open(id: &str) -> bool {
 /// The standing-orders.conf row that settles this ask, `(row key, answer)`. The human accepted each
 /// row as a proposal, so it is their word for that shape. It never settles an ask that has a resume of
 /// its own (the answer starts work), an audit, one at the human floor, one the judge sent to the human
-/// as critical, or one whose answer is not among its options.
+/// as critical, one with a check (its check answers it), or one whose answer is not among its options.
 pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, String)> {
     let orders = learn::standing_orders(env.ctx.s("AGENT_ASK_STANDING_FILE"));
     if orders.is_empty() {
@@ -506,6 +514,7 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
         || ask.get("judge_level") == "critical"
         || ask.get("judge_human_only") == "true"
         || matches!(ask.get("judge_rule"), "external" | "knowledge")
+        || delay::has_check(ask)
     {
         return None;
     }
@@ -688,7 +697,13 @@ pub fn settle_by_verdict(env: &Env, file: &Path) -> Option<String> {
     let ask = env.ask(file);
     let by = ask.get("judge_settled_by");
     let id = ask.get("id");
-    if by.is_empty() || !joinable(env, &ask) || env.queue().waits(id) || !env.queue().read {
+    // An ask with a check is never joined: the join cancels it, and its check with it (ar-9091).
+    if by.is_empty()
+        || !joinable(env, &ask)
+        || delay::has_check(&ask)
+        || env.queue().waits(id)
+        || !env.queue().read
+    {
         return None;
     }
     let to_id = by.strip_prefix("ask:").filter(|s| !s.is_empty())?;
@@ -748,6 +763,57 @@ mod tests {
         assert!(named_capabilities("xcapability: a").is_empty());
         assert!(named_capabilities("capability: ").is_empty());
         assert_eq!(named_capabilities("capability: a"), ["a"]);
+    }
+
+    #[test]
+    fn an_actions_sheet_row_is_filed_with_the_blocks_work_reason() {
+        let row = "run(p): plug in the drive? (agent-ask a1; close this row when done) #high";
+        assert_eq!(
+            sheet_row_words("", "demo", None, row),
+            ["notes", "ptask", "demo", "add", "--why", "blocks-work", row]
+        );
+        assert_eq!(
+            sheet_row_words("bnb", "demo", None, row),
+            [
+                "notes",
+                "ptask",
+                "--profile",
+                "bnb",
+                "demo",
+                "add",
+                "--why",
+                "blocks-work",
+                row
+            ]
+        );
+    }
+
+    #[test]
+    fn a_routed_row_carries_its_capability_line_before_the_row_text() {
+        let row = "run(p): plug in the drive? (agent-ask a1; close this row when done) #high";
+        let ask = Ask::parse("context: capability: deploy-key, the drive capability: physical\n");
+        let key = routed_key(ask.get("context"), &["physical", "credential"]);
+        assert_eq!(key.as_deref(), Some("physical"));
+        assert_eq!(
+            routed_key(ask.get("context"), &[]).as_deref(),
+            Some("deploy-key")
+        );
+        assert_eq!(routed_key("no key here", &["physical"]), None);
+        let detail = key.map(|k| format!("capability: {k}"));
+        assert_eq!(
+            sheet_row_words("", "demo", detail.as_deref(), row),
+            [
+                "notes",
+                "ptask",
+                "demo",
+                "add",
+                "--why",
+                "blocks-work",
+                "--detail",
+                "capability: physical",
+                row
+            ]
+        );
     }
 
     #[test]

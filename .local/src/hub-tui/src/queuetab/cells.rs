@@ -75,7 +75,7 @@ pub(super) fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
         i.points.map_or("-".into(), |n| n.to_string()).into(),
         or_dash(i.account.as_deref()).into(),
         or_dash(Some(&i.mode)).into(),
-        or_dash(i.plan_label.as_deref()).into(),
+        or_dash(i.plan_label.as_ref().map(|l| l.text())).into(),
         or_dash(r.val("session").shown().as_deref()).into(),
         match ci_tone {
             Some(l) => cell(or_dash(ci.as_deref()), crate::laddertab::tone(l, p)),

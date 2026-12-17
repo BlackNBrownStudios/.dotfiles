@@ -18,8 +18,8 @@ cmd_throughput() {
   [ "$to" -gt "$from" ] || { say "--to must be after --from"; return 2; }
   snap=$(prom_snapshot "$to") || snap='null'
   merges=$(merge_rows "$to" "$from")
-  # The exporter's own quantiles over the jobs finished in 24h; a recorded fixture has none.
-  [ -n "${BENCH_PROM_TSV:-}" ] || queue=$(prom_q github_job_queue_seconds "$to" | jq -r '.data.result[] | [.metric.pool, .metric.quantile, .value[1]] | @tsv')
+  # The exporter's own quantiles over the jobs finished in 24h, GitHub's runners' as pool github-hosted (POOL_HOSTED); a fixture has none.
+  [ -n "${BENCH_PROM_TSV:-}" ] || queue=$(prom_q "label_replace(github_job_queue_seconds, $POOL_HOSTED)" "$to" | jq -r '.data.result[] | [.metric.pool, .metric.quantile, .value[1]] | @tsv')
   # Merges and the snapshot grow with the window and the fleet, so they go by file, never --arg (128 KB each).
   # bounded: a number, flag or timestamp
   jq -rn --slurpfile a <(printf '%s\n' "$from") --slurpfile b <(printf '%s\n' "$to") --slurpfile sf <(printf '%s\n' "$snap") --rawfile m <(printf '%s\n' "$merges") \
@@ -68,13 +68,70 @@ cmd_throughput() {
        | "wait \($p): finished jobs waited p50 \($wait[$p]["0.5"] | dur), p90 \($wait[$p]["0.9"] | dur) (24h)")'
 }
 
+# How long a burst's jobs waited for a runner, per run and runner kind: the measure a shard, picker or
+# capacity change is judged by (ci.md "Queue waits"). A job's wait is created_at to started_at, counted
+# for a job a runner took (runner_name set); one no runner has taken yet waits until --to and counts as
+# `still queued`, and one cancelled before any runner took it is `unrun`. The jobs come from the job archive
+# and the branch from the run ledger, each through its one reader; a Forgejo run is skipped, as its jobs
+# never name a runner. Why: three checks (ar-8305, ar-8455, ar-8890) rebuilt this by hand over jobs.jsonl.
+cmd_waits() {
+  local repo="$BENCH_WAITS_REPO" job="$BENCH_WAITS_JOB" from='' to='' json=0 since jobs runs
+  local usage='usage: fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]'
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repo|--job|--from|--to) [ -n "${2:-}" ] || { say "$usage"; return 2; } ;;&
+      --repo) repo=$2; shift 2 ;;
+      --job) job=$2; shift 2 ;;
+      --from) from=$(throughput_epoch "$2") || return 2; shift 2 ;;
+      --to) to=$(throughput_epoch "$2") || return 2; shift 2 ;;
+      --json) json=1; shift ;;
+      *) say "$usage"; return 2 ;;
+    esac
+  done
+  [ -n "$to" ] || to=$(now)
+  [ -n "$from" ] || from=$((to - 7200))
+  [ "$to" -gt "$from" ] || { say "--to must be after --from"; return 2; }
+  since=$(date -u -d "@$from" +%Y-%m-%dT%H:%M:%SZ)
+  jobs=$($BENCH_JOBS_CMD "$repo" --since "$since") || { say "waits: the job archive is unreadable for $repo"; return 1; }
+  runs=$($BENCH_CI_RUNS_CMD "$repo" --since "$since") \
+    || { runs='[]'; say "waits: the run ledger is unreadable for $repo, so every branch reads -"; }
+  # bounded: an epoch and a 0/1 flag; the records go by file
+  jq -rn --argjson to "$to" --arg job "$job" --argjson json "$json" --arg repo "$repo" \
+      --slurpfile j <(printf '%s\n' "$jobs") --slurpfile r <(printf '%s\n' "$runs") "$JQ_LIB"'
+    (($r[0] // []) | map({key: "\(.id)", value: .branch}) | from_entries) as $br
+    | ($j[0] // []) as $all | ([$all[] | select((.forge // "github") != "github")] | length) as $other
+    | [$all[] | select((.forge // "github") == "github" and (.created_at | epoch) <= $to)
+       | [(.jobs // [])[] | select(.name | startswith($job))] as $js | select($js | length > 0)
+       | {run: .run_id, attempt, created: .created_at, branch: ($br["\(.run_id)"] // "-"),
+          kinds: ($js | group_by(.kind) | map({key: .[0].kind, value: {
+            n: map(select(.runner_name != null)) | length,
+            queued: map(select(.runner_name == null and .conclusion == null)) | length,
+            unrun: map(select(.runner_name == null and .conclusion == "cancelled")) | length,
+            max: (map(select(.runner_name != null and .started_at != null) | (.started_at | epoch) - (.created_at | epoch))
+                  + map(select(.runner_name == null and .conclusion == null) | $to - (.created_at | epoch))
+                  | map(select(. >= 0)) | max)}}) | from_entries)}] as $rows
+    | ([$rows[].kinds | keys[]] | unique | map(. as $k | {key: $k, value: ([$rows[].kinds[$k] | select(. != null)] as $ks
+        | {runs: ($ks | length), median: ($ks | map(.max // empty) | median), max: ($ks | map(.max // empty) | max),
+           unrun: ($ks | map(.unrun) | add), queued: ($ks | map(.queued) | add)})}) | from_entries) as $sum
+    | def tail: (if .unrun > 0 then ", \(.unrun) unrun" else "" end) + (if .queued > 0 then ", \(.queued) still queued" else "" end);
+      if $json == 1 then {repo: $repo, job: $job, skipped: $other, runs: $rows, kinds: $sum} | tojson
+      else "\($repo), jobs \"\($job)*\", \($rows | length) runs"
+          + (if $other > 0 then ", \($other) Forgejo runs skipped (their jobs carry no runner)" else "" end),
+        ($rows[] | "\(.run)\(if (.attempt // 1) > 1 then "/\(.attempt)" else "" end) \(.created) \(.branch): "
+          + (.kinds | to_entries | map("\(.key) \(.value.n) max \(.value.max // "-") s" + (.value | tail)) | join("; "))),
+        ($sum | to_entries[] | "\(.key): \(.value.runs) runs, longest wait per run median \(.value.median // "-") s, max \(.value.max // "-") s" + (.value | tail))
+      end'
+}
+
 # queue_slots -> how many sessions fleet-dispatch keeps live: BENCH_QUEUE_SLOTS, else the pace target its
 # last pass published (stats room_max_live, the `target` of `headroom --json`: what the Claude accounts
 # carry: the live count plus their spare). Unreadable or stale (stats drops it after 45 min)
-# fails. One source, read, never restated.
+# fails. One source, read, never restated. A failed stats read is kept for the read scope (--once):
+# epics runs this twice, and the second run would pay the failure again (ar-9142).
 queue_slots() {
   local n="${BENCH_QUEUE_SLOTS:-}"
-  [ -n "$n" ] || n=$(bench_read $BENCH_DISPATCH_STATS_CMD 2>/dev/null | jq -r '.room_max_live // empty' 2>/dev/null)
+  # a failed read gives no count, even when it printed one before it died (the timeout)
+  [ -n "$n" ] || { n=$(bench_read --once $BENCH_DISPATCH_STATS_CMD 2>/dev/null) && n=$(jq -r '.room_max_live // empty' <<<"$n" 2>/dev/null); } || return 1
   [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] && printf '%s' "$n"
 }
 
@@ -88,46 +145,96 @@ queue_slots() {
 # file order, which the sampler's appends keep equal to epoch order per session.
 progress_pace() {
   has_progress || return 0
+  # a sealed segment never changes (progress.sh), so its compaction is made once and kept: the 127 MB of history was
+  # 0.85 s of awk on every epics read, the most of any section (ar-9942). The second pass drops the repeats a
+  # segment boundary leaves, so the rows are the ones one pass over the whole log gives. A failed write is a read
+  # with no cache, never a wrong row. The temp name carries $BASHPID, not $$: two sections of one run share $$ and
+  # would write one file.
+  local LC_COLLATE=C cache="${BENCH_PACE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/fleet-bench/pace}" f c sz
+  mkdir -p -- "$cache" 2>/dev/null || cache=
+  (
+    flock -s 7 || true
+    for f in "$PROGRESS_SEALED"/*.jsonl; do
+      [ -f "$f" ] || continue
+      sz=$(stat -c %s -- "$f")
+      c=$cache/${f##*/}.$sz
+      if [ -n "$cache" ] && [ -e "$c" ]; then cat -- "$c"
+      elif [ -n "$cache" ] && pace_compact <"$f" >"$c.$BASHPID" 2>/dev/null && mv -f -- "$c.$BASHPID" "$c" 2>/dev/null; then cat -- "$c"
+      else rm -f -- "${c:+$c.$BASHPID}"; pace_compact <"$f"; fi
+    done
+    [ ! -f "$PROGRESS" ] || cat -- "$PROGRESS"
+  ) 7>>"$PROGRESS_LOCK" | pace_compact
+}
+
+# pace_compact: progress rows on stdin -> the rows that moved a session's (phases_done, phases_total), as progress_pace
+pace_compact() {
   LC_ALL=C awk '
     function after(m,   i) { i = index($0, m); return i ? substr($0, i + length(m)) : "" }
     function head(x,   i) { i = index(x, ","); return i ? substr(x, 1, i - 1) : "" }
     { s = head(after("\"session_id\":")); d = head(after("\"phases_done\":")); t = head(after("\"phases_total\":")); p = after("\"plan_file\":")
       if (s == "" || d == "" || t == "" || p == "") { print; next }
       k = s SUBSEP p; v = d SUBSEP t
-      if (!(k in last) || last[k] != v) { last[k] = v; print } }' <(progress_cat)
+      if (!(k in last) || last[k] != v) { last[k] = v; print } }'
 }
 
-# forecast_json <now> [queue json lines] [items json lines|"!"] [items] -> one object: the schedule of
+# live_open_phases -> {<session id>: [its plan's open phase names]} for the live sessions on stdin (live_now): the
+# forecast's names. A fork per session's plan, 0.8 s on hp-victus, so epics_json warms it beside the items read
+# its forecast waits on (ar-8853); bench_read keys it by name alone, as the live sessions are one read a run.
+live_open_phases() {
+  jq -r '[.session_id, .plan_file // ""] | @tsv' | while IFS=$'\t' read -r sid pf; do
+      [ -n "$pf" ] && printf '{"%s":%s}\n' "$sid" "$(plan_session_phases "$pf" | jq -c 'map(select(.state == "open") | .name)')"
+    done | jq -cs 'add // {}'
+}
+
+# forecast_json <now> [queue json lines] [items json lines|"-"|"!"] [items] -> one object: the schedule of
 # every open phase, the fleet's all-done-by at both ends of the band, the drain against the
 # last window's flow, the board rows behind the live work, and the agent queue's items placed
-# on the dispatcher's slots ("!" when the queue could not be read, null in .items). A fourth
+# on the dispatcher's slots ("!" when the queue could not be read, null in .items; "-" reads the
+# open items of the whole queue here, beside the store op, which reads its 10 MB of pace rows
+# before its items: 0.17 s that ran after the queue's read now runs under it, ar-10008). A fourth
 # argument `items` says the caller reads only .items (epics): the drain, a flow over every
-# sample, is null then. The live rows and the slots go through
+# sample, is null then. The live rows, their open phases (names) and the slots go through
 # bench_read, so a concurrent section can read them first (epics_json).
 forecast_json() {
-  local t="$1" queue="${2:-}" items="${3:-}" f=null live names iphases sc="$SCORES" map=/dev/null slots
+  local t="$1" queue="${2:-}" items="${3:-}" f=null live names sc="$SCORES" map=/dev/null slots
   [ "${4:-}" = items ] || { f=$(bench_store flow --rows <(progress_cat) --from "$((t - BENCH_WINDOW_H * 3600))" --to "$t") || return 1; }
   live=$(bench_read live_now)
   [ -s "$sc" ] || sc=/dev/null
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
   slots=$(queue_slots) || slots=''
-  names=$(jq -r '[.session_id, .plan_file // ""] | @tsv' <<<"$live" | while IFS=$'\t' read -r sid pf; do
-      [ -n "$pf" ] && printf '{"%s":%s}\n' "$sid" "$(plan_session_phases "$pf" | jq -c 'map(select(.state == "open") | .name)')"
-    done | jq -cs 'add // {}')
-  # an item with `phases:` (agent-queue add --plan) counts those; one that only names its plan, its plan's open phases
-  iphases=$( [ "$items" = "!" ] || jq -r 'select((.plan // "") != "" and (.phases // "") == "") | [.slug, .plan] | @tsv' <<<"$items" 2>/dev/null \
-    | while IFS=$'\t' read -r slug pf; do
-        printf '{"%s":%s}\n' "$slug" "$(plan_session_phases "$pf" | jq 'map(select(.state == "open")) | length')"
-      done | jq -cs 'add // {}')
-  # the items go on stdin: a <(...) opened in an assignment is closed before the command runs
+  names=$(bench_read live_open_phases <<<"$live")
   local it=(--items /dev/stdin)
   [ "$items" = "!" ] && it=(--no-items)
   # the schedule, the band, the drain and the placed items: forecast.rs
-  bench_store forecast --now "$t" --win "$BENCH_WINDOW_H" --names <(printf '%s\n' "$names") --queue <(printf '%s' "$queue") \
-    "${it[@]}" --iphases <(printf '%s\n' "${iphases:-"{}"}") --slots "$slots" --flow <(printf '%s\n' "$f") \
+  forecast_items "$items" | bench_store forecast --now "$t" --win "$BENCH_WINDOW_H" --names <(printf '%s\n' "$names") --queue <(printf '%s' "$queue") \
+    "${it[@]}" --iphases <(forecast_iphases "$items") --slots "$slots" --flow <(printf '%s\n' "$f") \
     --default-min "$BENCH_DEFAULT_PHASE_MIN" --basis-min "$BENCH_BASIS_MIN_N" \
     "${CAL_FLAGS[@]}" --map "$map" \
-    --live <(printf '%s\n' "$live") --pace <(bench_read progress_pace) --scores "$sc" <<<"$items"
+    --live <(printf '%s\n' "$live") --pace <(bench_read progress_pace) --scores "$sc"
+}
+
+# forecast_items <items json lines|"-"|"!"> -> forecast_json's items: the lines given, with "-" the open items of the
+# whole queue (none when it cannot be read), nothing for "!". The "-" read is held whole before it is printed:
+# bench_read prints under its lock, and a reader that has not drained the pipe yet (the store op reads its
+# --iphases first) would hold forecast_iphases' read of the same command on that lock for good
+forecast_items() {
+  local x
+  case "$1" in
+    -) x=$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/null | jq -c 'select(.state != "done")') || :; printf '%s\n' "$x" ;;
+    !) ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+# forecast_iphases <items json lines|"-"|"!"> -> {<slug>: its plan's open phases} for each item that names its plan and
+# carries no `phases:` (one added with agent-queue add --plan counts those); {} with none
+forecast_iphases() {
+  local x
+  x=$(forecast_items "$1" | jq -r 'select((.plan // "") != "" and (.phases // "") == "") | [.slug, .plan] | @tsv' 2>/dev/null \
+    | while IFS=$'\t' read -r slug pf; do
+        printf '{"%s":%s}\n' "$slug" "$(plan_session_phases "$pf" | jq 'map(select(.state == "open")) | length')"
+      done | jq -cs 'add // {}')
+  printf '%s\n' "${x:-"{}"}"
 }
 
 # cmd_forecast [--json] [--queue] [--baseline <label>]: when the live work should be done, and in
@@ -218,22 +325,44 @@ cmd_flow() {
 
 # epic_projects [project] -> one JSON line per project with its roadmap: {name, profile, dir, rm,
 # ideas, briefs}, only the named one when given. A project whose roadmap cannot be read is left out
-# and named on stderr.
+# and named on stderr. The roadmap (2 MB for agent-runtime) goes in as text between a head and a
+# tail jq made, never parsed here: a parse to wrap it and another to slurp the lines were 0.18 s of
+# a page's read (ar-10008). notes writes it as one compact line, so its newline is all tr drops.
 epic_projects() {
-  local stats name profile dir ideas briefs
-  stats=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce --arg p "${1:-}" 'arrays | if $p == "" then . else map(select(.name == $p)) end') || return 1
+  local stats name profile dir ideas head tail rmf f rpid= rc=0 rrc=0 files
+  rmf=$(mktemp) || return 1
+  # a named project's roadmap is read beside the stats, not after them (ar-8853)
+  if [ -n "${1:-}" ]; then
+    $BENCH_ROADMAP_CMD "$1" --json >"$rmf" 2>/dev/null &
+    rpid=$!
+  fi
+  # the named project is asked for by name: notes reads only its sheets, not all twenty (ar-9942); the jq still
+  # filters, so a notes that ignores the name gives the same row
+  stats=$(bench_read $BENCH_PROJECTS_CMD ${1:+"$1"} 2>/dev/null | jq -ce --arg p "${1:-}" 'arrays | if $p == "" then . else map(select(.name == $p)) end') || rc=1
+  [ -z "$rpid" ] || wait "$rpid" || rrc=1
+  [ "$rc" -eq 0 ] || { rm -f -- "$rmf"; return 1; }
   while IFS=$'\t' read -r name profile dir; do
     ideas=$(grep -c '^- \[ \]' "$dir/ideas.md" 2>/dev/null) || ideas=0
-    briefs=$(for f in "$dir"/docs/briefs/*.md; do
-        [ -f "$f" ] && jq -cn --arg f "$f" --arg e "$(brief_epic "$f")" '{file: $f, epic: $e}'
-      done | jq -cs .)
-    # the roadmap goes in on stdin: a big project's is past the length of one argument
-    # bounded: a number, flag or timestamp
-    $BENCH_ROADMAP_CMD "$name" --json 2>/dev/null \
-      | jq -ce --arg n "$name" --arg p "$profile" --arg d "$dir" --argjson i "$ideas" --slurpfile b <(printf '%s\n' "$briefs") \
-          'arrays | {name: $n, profile: $p, dir: $d, rm: ., ideas: $i, briefs: $b[0]}' \
-      || say "epics: no roadmap for $name"
+    files=()
+    for f in "$dir"/docs/briefs/*.md; do [ -f "$f" ] && files+=("$f"); done
+    # one awk over every brief for their Epic: lines, not one awk and one jq per brief
+    { IFS= read -r head; IFS= read -r tail; } < <(
+      # bounded: $ideas is a count
+      { [ ${#files[@]} -eq 0 ] || awk -v k=Epic -v multi=1 "$_EPIC_LINE_AWK" "${files[@]}"; } \
+        | jq -rRn --arg n "$name" --arg p "$profile" --arg d "$dir" --argjson i "$ideas" \
+            '([inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries) as $e
+             | "{\"name\":\($n | tojson),\"profile\":\($p | tojson),\"dir\":\($d | tojson),\"rm\":",
+               ",\"ideas\":\($i),\"briefs\":\($ARGS.positional | map({file: ., epic: ($e[.] // "")}) | tojson)}"' \
+            --args "${files[@]}")
+    if [ -z "$rpid" ]; then rrc=0; $BENCH_ROADMAP_CMD "$name" --json >"$rmf" 2>/dev/null || rrc=1; fi
+    # a roadmap is a JSON array, checked whole (50 ms on 2 MB): a cut-off one spliced in would fail every project's read
+    if [ "$rrc" -eq 0 ] && [ -n "$tail" ] && jq -e 'type == "array"' <"$rmf" >/dev/null 2>&1; then
+      printf '%s' "$head"; tr -d '\n' <"$rmf"; printf '%s\n' "$tail"
+    else
+      say "epics: no roadmap for $name"
+    fi
   done < <(jq -r '.[] | [.name, .profile // "", .dir // ""] | @tsv' <<<"$stats")
+  rm -f -- "$rmf"
 }
 
 # epic_scores -> every epic score, oldest first (each project's outcomes/<p>/epics/scores.jsonl)
@@ -242,28 +371,63 @@ epic_scores() {
   for f in "$BENCH_OUTCOMES_DIR"/*/epics/scores.jsonl; do [ -s "$f" ] && cat "$f"; done
 }
 
+# of_project <name> -> stdin's JSON lines, only those that name that project (all of them with no name). A text filter
+# ahead of jq: the join keys everything by project, and 9.5k baseline rows of 25 projects were 0.15 s of a page's join
+# for one project's 600 (ar-9980). A row that holds the text elsewhere (a title) passes and is keyed out by the join.
+of_project() { if [ -n "${1:-}" ]; then grep -F -- "\"project\":\"$1\"" || :; else cat; fi; }
+
 # epics_read_projects [project] -> epic_projects as one JSON array, nothing when the stats could not be read
-epics_read_projects() { local out; out=$(epic_projects "${1:-}" | jq -cs .) && printf '%s\n' "$out"; }
+# epic_projects' lines are compact JSON, so commas join them; a jq slurp re-parsed 2 MB (ar-10008)
+epics_read_projects() {
+  local out
+  out=$(epic_projects "${1:-}" | awk 'BEGIN { printf "[" } { printf "%s%s", (NR > 1 ? "," : ""), $0 } END { print "]" }') \
+    && printf '%s\n' "$out"
+}
 
 # epics_read_items -> every queue item, done included, as one JSON array; nothing when the queue could not be read
 epics_read_items() { local out; out=$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/null | jq -cs .) && printf '%s\n' "$out"; }
+
+# epics_read_accuracy -> the ETA accuracy per basis over every epic score, for epics_json to read beside its other sections
+epics_read_accuracy() { bench_store accuracy --scores <(epic_scores) "${CAL_FLAGS[@]}"; }
+
+# epics_warm_forecast: epics_json's sections that warm the forecast's four cached reads, beside the items read it
+# waits on; without flock bench_read caches nothing, so it would run them twice
+epics_warm_forecast() {
+  command -v flock >/dev/null || return 0
+  par_go live bench_read live_now
+  par_go names bench_read live_open_phases < <(bench_read live_now)
+  par_go slots queue_slots
+  par_go pace bench_read progress_pace
+}
 
 # epics_read_forecast <now> -> the forecast's .items over the open queue items (an unread queue counts as
 # none); null with no samples or when the forecast fails
 epics_read_forecast() {
   local fc=null
   if has_progress; then
-    fc=$(forecast_json "$1" "" "$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/null | jq -c 'select(.state != "done")')" items | jq -c '.items') || fc=null
+    fc=$(forecast_json "$1" "" - items | jq -c '.items') || fc=null
   fi
   printf '%s\n' "${fc:-null}"
 }
 
 # epics_json's keyed lookups, made once and not scanned per epic or per item: a scan per epic of every row and
 # plan, and of every plan per active item, was most of the 1.3 s join over 335 epics and 655 plans (ar-7871).
-# by_epic: rows or plans in -> {<epic>: [them]}; plan_files: plans in -> the set of their file names;
-# unlinked_plans($plans; $PB): active items in -> the plans they name that no read plan is
+# by_epic: rows or plans in -> {<epic>: [them]}, in their order (a group_by: a reduce that appended to each list
+# copied it, 0.2 s over 7k roadmap rows, ar-10008); plan_files: plans in -> the set of their file names;
+# unlinked_plans($plans; $PB): active items in -> the plans they name that no read plan is;
+# plan_keyed: items in -> the keys names_plan reads (plan_names), made once per item and not once per plan, for
+# names_base to test: 0.35 s of a 0.58 s join (ar-8853). A plan file is a .md, so an item with no plan: field
+# and no ".md" in its task names none and is left out
 EPICS_JQ='
-def by_epic: reduce (.[] | select(.epic != null)) as $x ({}; .[$x.epic] += [$x]);
+def plan_keyed: map(plan_names | select(.b != null or (.t | contains(".md"))));
+# plan_counts: plan_keyed items in -> {<name>: how many of them name it}, each item counted once under its plan: name
+# and each "/<name>.md" in its task, to the first ".md" after the slash; names_base run over every item for each of
+# 500 plans was 80 ms of the join (ar-10008). The two agree for a name that ends in its one ".md" (one_md), which
+# every plan file has; any other name is counted by names_base.
+def plan_counts: map([.b // empty, (.t | match("/([^/]*?\\.md)"; "g") | .captures[0].string)] | unique[])
+  | group_by(.) | map({key: .[0], value: length}) | from_entries;
+def one_md: type == "string" and endswith(".md") and (.[:-3] | contains(".md") | not);
+def by_epic: map(select(.epic != null)) | group_by(.epic) | map({key: .[0].epic, value: .}) | from_entries;
 def plan_files: map({key: (.file | split("/") | last), value: true}) | from_entries;
 def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
   | select(($PB[.plan | split("/") | last] | not) and all($plans[]; . as $pl | $i | names_plan($pl.file) | not)) | .plan) | unique;
@@ -277,48 +441,42 @@ def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
 # after another, after the agent queue drains, at the repo's calibrated phase pace.
 # The reads are side by side (par_go), one bench_read each, so the forecast's live rows and slots
 # start with the roadmaps and the plans, not after them: one project's epics took 16s in a row,
-# every Prefix+p preview move (ar-1140).
+# every Prefix+p preview move (ar-1140). The sections go to jq as the files they are: a bash read of the 3 MB
+# of them was 0.14 s (ar-10008).
 epics_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads epics_json "$@"; return; }
-  local t="$1" PAR PAR_PIDS pj items plans fc ac map=/dev/null
+  local t="$1" PAR PAR_PIDS head= map=/dev/null
   par_open || return 1
   par_go pj epics_read_projects "${2:-}"
   par_go plans epic_plans
   par_go items epics_read_items
-  # warms the forecast's three cached reads; without flock bench_read caches nothing, so it would run them twice
-  if command -v flock >/dev/null; then
-    par_go live bench_read live_now
-    par_go slots queue_slots
-    par_go pace bench_read progress_pace
-  fi
+  epics_warm_forecast
   par_go fc epics_read_forecast "$t"
+  par_go ac epics_read_accuracy
   par_wait
-  pj=$(<"$PAR/pj")
-  [ -n "$pj" ] || return 1
-  if [ "$pj" = "[]" ]; then
+  [ -s "$PAR/pj" ] || return 1
+  IFS= read -r -n 2 head <"$PAR/pj"
+  if [ "$head" = "[]" ]; then
     if [ -n "${2:-}" ]; then say "epics: no project $2: not listed, or its roadmap could not be read"
     else say "epics: no project could be read"; fi
     return 1
   fi
-  items=$(<"$PAR/items")
-  [ -n "$items" ] || { say "epics: the agent queue could not be read"; items='[]'; }
-  plans=$(jq -cs . "$PAR/plans")
-  fc=$(<"$PAR/fc")
+  [ -s "$PAR/items" ] || { say "epics: the agent queue could not be read"; echo '[]' >"$PAR/items"; }
+  [ -s "$PAR/fc" ] || echo null >"$PAR/fc"
+  [ "$(<"$PAR/ac.rc")" = 0 ] || return 1
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
-  ac=$(bench_store accuracy --scores <(epic_scores) "${CAL_FLAGS[@]}") || return 1
-  # the big inputs go in as files: the projects alone are past the length of one argument
   # bounded: a number, flag or timestamp
-  jq -cn --argjson t "$t" --slurpfile pj <(printf '%s\n' "$pj") --slurpfile items <(printf '%s\n' "$items") \
-     --slurpfile fc <(printf '%s\n' "${fc:-null}") --slurpfile map "$map" --slurpfile base <(cat "$EPIC_BASELINES" 2>/dev/null) \
-     --slurpfile plans <(printf '%s\n' "$plans") --slurpfile sc <(epic_scores) --slurpfile ac <(printf '%s\n' "$ac") \
+  jq -cn --argjson t "$t" --slurpfile pj "$PAR/pj" --slurpfile items "$PAR/items" \
+     --slurpfile fc "$PAR/fc" --slurpfile map "$map" --slurpfile base <(of_project "${2:-}" 2>/dev/null <"$EPIC_BASELINES") \
+     --slurpfile plans "$PAR/plans" --slurpfile sc <(epic_scores | of_project "${2:-}") --slurpfile ac "$PAR/ac" \
      "$JQ_LIB$PLAN_ITEMS_JQ$EPICS_JQ"'
-    ($map[0] // {}) as $map | $pj[0] as $pj | $items[0] as $items | $plans[0] as $plans | $fc[0] as $fc
+    ($map[0] // {}) as $map | $pj[0] as $pj | $items[0] as $items | $plans as $plans | $fc[0] as $fc
     | ($base | group_by([.project, .epic]) | map({key: "\(.[0].project)/\(.[0].epic)",
         value: (sort_by(.made_epoch) | last + {n: length})}) | from_entries) as $B
     | ($sc | map({key: "\(.project)/\(.epic)", value: .}) | from_entries) as $S
     | ($ac | INDEX(.basis)) as $acc
     | ($items | map(select((.row // "") | test(":"))) | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $byrow
-    | ($items | map(select(.state != "done"))) as $act
+    | ($items | map(select(.state != "done"))) as $act | ($act | plan_keyed) as $actn | ($actn | plan_counts) as $PC
     | ($plans | by_epic) as $PE | ($plans | plan_files) as $PB
     | {made_epoch: $t, made_at: ($t | iso),
        projects: [$pj[] | . as $P
@@ -338,7 +496,8 @@ epics_json() {
         | ($er | map(. as $r | $byrow["\($P.name):\($r.id)"] // [] | .[]
                      | {slug, state, pr: (.pr // null), row: $r.id})) as $ei
         | ($PE[$e.id] // [] | map(. as $pl
-            | ($act | map(select(names_plan($pl.file))) | length) as $na
+            | ($pl.file | split("/") | last) as $b
+            | (if $b | one_md then $PC[$b] // 0 else $actn | map(select(names_base($b))) | length end) as $na
             | {file, done: (.phases | map(select(.state != "open")) | length), total: (.phases | length),
                open: (.phases | map(select(.state == "open") | .name)), queued: $na})) as $ep
         | ($P.briefs | map(select(.epic == $e.id)) | first | .file // null) as $brief
@@ -441,8 +600,9 @@ cmd_epics() {
       *) say "usage: fleet-bench epics [--json] [--project P]"; return 2 ;;
     esac
   done
+  # --json streams the 1.4 MB, not held in a variable first (ar-10008)
+  if [ "$json" = 1 ]; then epics_json "$(now)" "$proj"; return; fi
   ej=$(epics_json "$(now)" "$proj") || return 1
-  if [ "$json" = 1 ]; then printf '%s\n' "$ej"; return 0; fi
   jq -r "$JQ_LIB"'
     def cut($n): if length > $n then .[:$n - 3] + "..." else . end;
     def when: if .eta == null then "no ETA: \(.no_eta // "-")"

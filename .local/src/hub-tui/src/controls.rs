@@ -411,7 +411,8 @@ impl Controls {
                 out.push(clip_line(Line::styled(t, p.dim()), w));
             }
         }
-        out.extend(self.feed.errors.iter().chain(&self.silent).map(|e| warn(e)));
+        let feed = self.feed.errors.iter().map(|e| e.full());
+        out.extend(feed.chain(self.silent.iter().map(String::as_str)).map(warn));
         let chips = self.table.status(&self.all, p);
         out.push(clip_line(Line::from(chips), w));
         out
@@ -525,7 +526,7 @@ impl Controls {
             },
             None => "".into(),
         };
-        let task = match x.task.as_str() {
+        let task = match x.task.text() {
             "" => dash(r.live.map_or("", |(a, _)| a.plan_slug.as_str())).into(),
             t => t.into(),
         };
@@ -553,7 +554,7 @@ impl Controls {
         };
         vec![
             stage,
-            dash(&x.activity).into(),
+            dash(x.activity.text()).into(),
             dash(&x.project).into(),
             task,
             dash(&x.by).into(),
@@ -564,7 +565,7 @@ impl Controls {
             dash(&x.account).into(),
             dash(&x.harness).into(),
             dash(&x.close).into(),
-            dash(&x.item).into(),
+            dash(&x.slug).into(),
             x.source.name().into(),
             session.into(),
             cell(dash(&x.runs_on), p.dim()),
@@ -612,7 +613,7 @@ impl Controls {
             Some(None) => out.push(field("PAGE", "nothing names this session")),
             Some(Some(page)) => {
                 for e in &page.errors {
-                    out.push(field("ERROR", e));
+                    out.push(field("ERROR", e.full()));
                 }
                 for part in &page.parts {
                     out.push(page_field(part, p, w));
@@ -642,7 +643,7 @@ impl Controls {
         if r.row.source != Source::Live {
             let card = page
                 .and_then(|(_, p)| p.as_ref())
-                .map(|p| p.outcome.as_str());
+                .map(|p| p.card_md.as_str());
             out.push(field("OUTCOME", ""));
             for l in card.unwrap_or_default().lines() {
                 out.push(clip_line(Line::raw(format!("  {l}")), w));
@@ -700,8 +701,8 @@ pub(crate) fn page_field(part: &PagePart, p: Palette, w: usize) -> Line<'static>
         _ => None,
     };
     let text = match url {
-        Some(u) => format!("{}  {u}", part.text),
-        None => part.text.clone(),
+        Some(u) => format!("{}  {u}", part.text.full()),
+        None => part.text.full().to_string(),
     };
     let style = if part.warn {
         p.warn()
@@ -762,7 +763,7 @@ pub mod tests {
             ..Default::default()
         };
         let mut s = Session::from(&a);
-        s.items = vec!["fix-the-thing".into()];
+        s.item_ids = vec!["fix-the-thing".into()];
         (a, s)
     }
 

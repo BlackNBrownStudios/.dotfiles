@@ -56,12 +56,14 @@ const alst = run("alst");
 const NOW = Math.floor(Date.now() / 1e3);
 const fix = (slug, outcome, o = {}) => ({ slug, red: `watch ${slug}`, outcome, level: { "came back": "bad", queued: "neutral", fixed: "ok", cancelled: "ok" }[outcome] || "ok", queued: new Date(Date.now() - 3 * 3600e3).toISOString(), pr: null, pr_url: null, ...o });
 const openFixes = [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", pr: "Kblack0610-lab/.dotfiles#1170 988", pr_url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170", links: [
-    { what: "row", text: "ar-3", href: "#projects/all?q=id:=ar-3" }, { what: "item", text: "red-x-1124", href: "#queue/red-x-1124" },
-    { what: "pr", text: ".dotfiles#1170", href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" }, { what: "ci", text: "CI runs of Kblack0610-lab/.dotfiles#1170", href: "#infra/runs?bq=pr:=Kblack0610-lab%2F.dotfiles%231170" }] }),
-    fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: "ar-2", href: "#queue/ar-2" }] })];
+    { what: "row", text: { role: "sub", text: "ar-3" }, href: "#projects/all?q=id:=ar-3" }, { what: "item", text: { role: "sub", text: "red-x-1124" }, href: "#queue/red-x-1124" },
+    { what: "pr", text: { role: "sub", text: ".dotfiles#1170" }, href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" }, { what: "ci", text: { role: "sub", text: "CI runs of Kblack0610-lab/.dotfiles#1170" }, href: "#infra/runs?bq=pr:=Kblack0610-lab%2F.dotfiles%231170" }] }),
+    fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: { role: "sub", text: "ar-2" }, href: "#queue/ar-2" }] })];
 const fixes = { open: [], settled: [], summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m" };
 // sev_level and state_level are hub-core's (`Alert::settle`): urgent and high are bad, a missing owner is bad, fixing and queued are warn.
-const alert = (what, o = {}) => ({ sev_level: ["urgent", "high"].includes(o.sev || "high") ? "bad" : "neutral", state_level: { error: "bad", "no owner": "bad", unfixed: "bad", fixing: "warn", queued: "warn" }[o.state || "no owner"] || "ok", sev: "high", what: { role: "note", text: what }, project: "", source: "sentinel", since: NOW - 3600, owner: "-", state: "no owner", about: "", place: "", action: "", evidence: "", ...o });
+// about and action are display::Shown on the wire (hub-core alerts.rs); the fixtures write their words.
+const shownAlert = (a) => ({ ...a, about: { role: "note", text: a.about }, action: { role: "next", text: a.action } });
+const alert = (what, o = {}) => shownAlert({ sev_level: ["urgent", "high"].includes(o.sev || "high") ? "bad" : "neutral", state_level: { error: "bad", "no owner": "bad", unfixed: "bad", fixing: "warn", queued: "warn" }[o.state || "no owner"] || "ok", sev: "high", what: { role: "note", text: what }, project: "", source: "sentinel", since: NOW - 3600, owner: "-", state: "no owner", about: "", place: "", action: "", evidence: "", ...o });
 const col = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const table = { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states: [{ name: "all", n: 2 }, { name: "trip", n: 1 }, { name: "error", n: 1 }, { name: "no owner", n: 1 }],
   columns: ["sev", "what", "project", "system", "source", "since", "owner", "state"].map(col), facets: [] };
@@ -85,7 +87,7 @@ const historyTable = { q: "", state: "", sort: "", dir: "", total: 1, shown: 1, 
   columns: ["when", "actor", "verb", "prio", "source", "text"].map(col), facets: [] };
 const data = (o = {}) => ({
   at: NOW, tone: "bad", health: [{ name: "ci", tone: "ok" }, { name: "k3s", tone: "bad" }],
-  rows: firing, table, fixes, history: [{ at: NOW - 600, actor: "sentinel", verb: "tripped", text: "Sentinel: playground-nightly", source: "agent-notify" }],
+  rows: firing, table, fixes, history: [{ at: NOW - 600, actor: "sentinel", verb: "tripped", text: { role: "note", text: "Sentinel: playground-nightly" }, source: "agent-notify" }],
   watches: [watch("playground-nightly", "TRIP"), watch("dream", "ERROR"), watch("disk", "OK")], counts, strip, errors: [],
   fix_rows: openFixes, fixes_table: fixesTable, pending: [], pending_table: pendingTable(0),
   watches_table: watchesTable, history_table: historyTable, ...o,
@@ -223,7 +225,7 @@ test("a firing row names its project, a fleet-wide one a dash, and the watches l
   const h = show(data({ watches: [{ ...watch("playground-nightly", "TRIP"), project: "unity-core-playground" }, watch("disk", "OK")] }));
   assert.match(h, /<td class="wrap">playground-nightly<\/td><td class="muted">unity-core-playground<\/td><td class="muted">-<\/td><td class="muted">sentinel<\/td>/);
   assert.match(h, /<td class="wrap">dream<\/td><td class="muted">-<\/td><td class="muted">-<\/td><td class="muted">sentinel<\/td>/);
-  assert.match(h, /<td>playground-nightly<\/td><td class="bad">TRIP<\/td><td class="muted">normal<\/td><td class="muted">unity-core-playground<\/td>/);
+  assert.match(h, /<td>playground-nightly<\/td><td><span class="cchip state bad">TRIP<\/span><\/td><td class="muted">normal<\/td><td class="muted">unity-core-playground<\/td>/);
 });
 
 test("health names every domain, the red first, and lists no component row", () => {
@@ -266,7 +268,7 @@ test("health opens on one line each for ntfy, agents and ci, each its level and 
 test("a firing row shows its owner as a link to its queue item, and opens what the watch says", async () => {
   show(data());
   assert.match(box.innerHTML, /<a href="#queue\/ar-9">ar-9 fixing<\/a>/, "the owner opens hub-core's queue link, built by no JS");
-  assert.match(box.innerHTML, /<span class="cchip bad">error<\/span>/);
+  assert.match(box.innerHTML, /<span class="cchip state bad">Error<\/span>/);
   assert.ok(!box.innerHTML.includes("PlayMode 2 failed"), "the detail starts closed");
   const tr = { dataset: { key: "sentinel|playground-nightly|GitHub, unity" } };
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });

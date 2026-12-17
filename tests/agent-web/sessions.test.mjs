@@ -39,6 +39,7 @@ const state = (target, bucket, o) => ({ target, session_id: target + "-id", buck
 // st, wst and shst are top-level consts of the page's scripts: the vm sees them, ctx does not.
 // The vm's arrays are another realm's: compare their JSON.
 const plain = (v) => JSON.parse(JSON.stringify(v));
+const note = (text) => ({ role: "note", text });
 const run = (code, d) => { ctx.__d = d; return vm.runInContext(code, ctx); };
 run(`var __api = api`);
 // A write goes out through mutate's reach, never api: the tests' api stub answers it as the server
@@ -49,14 +50,14 @@ run(`reach = ((low) => async (p, o) => {
   catch (e) { return { ok: false, status: 400, statusText: "", headers: { get: () => "text/plain" }, text: async () => e.message }; }
 })(reach)`);
 
-const row = (key, o) => ({ key, bucket: "WORKING", project: "dotfiles", task: `task of ${key}`, item: "", target: key, session_id: key + "-id", pr: null, pr_state: "", ci: "", phases_done: null, phases_total: null, idle_min: 3, ended: "", finished: null, cost_usd: null, account: "a", harness: "claude", source: "live", unlinked: false, ...o });
+const row = (key, o) => ({ key, bucket: "WORKING", project: "dotfiles", activity: { role: "note", text: "" }, task: { role: "name", text: `task of ${key}` }, item: "", target: key, session_id: key + "-id", pr: null, pr_state: "", ci: "", phases_done: null, phases_total: null, idle_min: 3, ended: "", finished: null, cost_usd: null, account: "a", harness: "claude", source: "live", unlinked: false, ...o });
 const ROWS = [
   row("hub/b:1", { bucket: "NEEDS", pr: "12", pr_state: "open", ci: "PASS", phases_done: 2, phases_total: 4, cost_usd: 1.2, runs_on: "local", agent: { target: "hub/b:1", session: "hub/b:1-id", attached: false, parked: true } }),
   row("lab/x:1", { bucket: "STALLED", idle_min: 1980, runs_on: "razer-laptop" }),
   row("ucp-394", { bucket: "DONE", target: "", session_id: "s9", item: "ucp-394", pr: "1915", pr_state: "merged", ended: "ended", idle_min: null, source: "queue", harness: "codex", close: "now" }),
 ];
 const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project", clear: "", on: [], values: [{ q: "project:dotfiles", value: "dotfiles", n: 3, pct: 50, on: false }] }],
-  states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: "ended today" }, { name: "all", n: 3 }],
+  states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: note("ended today") }, { name: "all", n: 3 }],
   columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
 const CAP = { parts: [{ name: "LIVE", value: "38", sub: "14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other", warn: false, action: null, confirm: "" },
   { name: "DISPATCH", value: "on", sub: "next 13:01", text: "dispatch on, next 13:01", warn: false, action: null, confirm: "" },
@@ -79,7 +80,7 @@ function setup() {
     agents: [agent("hub/a:1"), agent("hub/b:1", { parked: true }), agent("hub/shep:1"), agent("hub/c:1")],
     watch: { state: { sessions: [state("hub/a:1", "WORKING", { pr: "12", ci: "PASS", eta: "14:05" }), state("hub/b:1", "NEEDS"), state("lab/x:1", "STALLED")] }, transitions: [],
       lanes: { t0: 0, until: 86400000, lanes: [{ target: "a:1", gone: false, segs: [{ a: 0, b: 86400000, key: "WORKING", span: "00:00-00:00" }] }, { target: "old:2", gone: true, segs: [] }] } },
-    shep: { target: "hub/shep:1", status: "idle", pass: { flags: [], why: "", now: "pass 0123abcd running, 4m:", attach: "tmux attach -t sh", last: "no verdict on record", totals: "last 24h: 1 passes, 0 nudges, 0 escalations, 0 skips; 2 due, 0 skipped, 0 paged" }, ledger: { due: [{}, {}] }, rundowns: [] },
+    shep: { target: "hub/shep:1", status: "idle", pass: { flags: [], why: note(""), now: note("pass 0123abcd running, 4m:"), attach: "tmux attach -t sh", last: note("no verdict on record"), totals: note("last 24h: 1 passes, 0 nudges, 0 escalations, 0 skips; 2 due, 0 skipped, 0 paged") }, ledger: { due: [{}, {}] }, rundowns: [] },
   });
   // The page already holds these answers (query.js), so a show reads only what is stale or missing.
   run(`querySet("/api/watch", wst.data); querySet("/api/sessions/capacity", sst.cap); querySet(sst.path(), sst.data)`);
@@ -270,8 +271,8 @@ test("a row says what the columns do not: parked, no session here, and where an 
   assert.match(html, /<td class="n">ended<\/td>/);
 });
 
-const PAGE = { name: "ucp-394", session_id: "s9", target: "", bucket: "DONE", task: "the <task>", idle: "ended", errors: ["notes board: exit 1"], outcome: "card of s9",
-  parts: [{ label: "Queue item", text: "ucp-394 (done, high)", link: "#queue", warn: false }, { label: "PR", text: "#1915 merged", link: "https://github.com/o/r/pull/1915", warn: false }, { label: "Asks", text: "1 open: ship?", link: null, warn: true }] };
+const PAGE = { name: "ucp-394", session_id: "s9", target: "", bucket: "DONE", task: { role: "name", text: "the <task>" }, idle: { role: "sub", text: "ended" }, errors: [{ role: "note", text: "notes board: exit 1" }], outcome: "card of s9",
+  parts: [{ label: "Queue item", text: { role: "note", text: "ucp-394 (done, high)" }, link: "#queue", warn: false }, { label: "PR", text: { role: "note", text: "#1915 merged" }, link: "https://github.com/o/r/pull/1915", warn: false }, { label: "Asks", text: { role: "note", text: "1 open: ship?" }, link: null, warn: true }] };
 
 test("the overview has no spend tile (Costs owns it), and the tile in force clears the filter", () => {
   setup();
@@ -558,7 +559,7 @@ test("the Shepherd inner tab draws its chat, pass and due lines only while it sh
   assert.match(html, /<div class="rd-body muted">last 24h: 1 passes/);
   run(`shst.data = Object.assign({}, shst.data, { pass: null, pass_error: "exit 1" }); renderShepherd()`);
   assert.match(boxes["ov-shepherd"].innerHTML, /fleet-shepherd stats gave nothing: exit 1\./, "a failed read is named, never a page of zeros");
-  run(`shst.data = Object.assign({}, shst.data, { pass: { flags: ["stuck", "2 unhandled, 3 checks in a row"], why: "no pass for 3h", now: "no pass on record", attach: "", last: "no verdict on record", totals: "t" }, pass_error: null }); renderShepherd()`);
+  run(`shst.data = Object.assign({}, shst.data, { pass: { flags: [{ role: "note", text: "stuck" }, { role: "note", text: "2 unhandled, 3 checks in a row" }], why: { role: "note", text: "no pass for 3h" }, now: { role: "note", text: "no pass on record" }, attach: "", last: { role: "note", text: "no verdict on record" }, totals: { role: "note", text: "t" } }, pass_error: null }); renderShepherd()`);
   assert.match(boxes["ov-shepherd"].innerHTML, /<div class="pills"><span class="pill ask">stuck<\/span><span class="pill ask">2 unhandled, 3 checks in a row<\/span><\/div><div class="rd-body">no pass for 3h<\/div>/);
 });
 
@@ -617,8 +618,8 @@ test("Log's ranked sessions are a shared table: the week worst first under tblHe
   run(`rkt.data = __d; ost.open = __d.rows[0].session_id; ost.cards[ost.open] = __d.card;`, { card: "fix the gate (6f296b73)\n  Time      work 2h05",
     table: { q: "", state: "all", shown: 2, total: 2, columns: cols, facets: [], states: [{ name: "all", n: 2 }] },
     rows: [
-      { session_id: "6f296b73-b7a5", project: "dotfiles", title: { role: "name", text: "fix the gate" }, friction: 11, why: "9 nudges", cost_usd: 41.2, duration_s: 22200, prs_merged: 24, prs_open: 0, prs_closed_unmerged: 1 },
-      { session_id: "aa11bb22-cc", project: "hub", title: { role: "title", text: "t" }, friction: 1, why: "1 denied", cost_usd: null, duration_s: null, prs_merged: 0, prs_open: 0, prs_closed_unmerged: 0 },
+      { session_id: "6f296b73-b7a5", project: "dotfiles", title: { role: "name", text: "fix the gate" }, friction: 11, why: { role: "note", text: "9 nudges" }, cost_usd: 41.2, duration_s: 22200, prs_merged: 24, prs_open: 0, prs_closed_unmerged: 1 },
+      { session_id: "aa11bb22-cc", project: "hub", title: { role: "title", text: "t" }, friction: 1, why: { role: "note", text: "1 denied" }, cost_usd: null, duration_s: null, prs_merged: 0, prs_open: 0, prs_closed_unmerged: 0 },
     ] });
   run("rkt.render()");
   const html = boxes["log-ranked"].innerHTML;
@@ -764,8 +765,8 @@ test("the header says whether the fleet is spun down; Spin down asks twice and p
   setup();
   ctx.CSS = { escape: (x) => x };
   try {
-    run(`__posted = []; AB.rows = __d; sst.snap = { down: false, text: "up" };
-      api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: "down since 10:00" } : __d2; }`, ACT_ROWS);
+    run(`__posted = []; AB.rows = __d; sst.snap = { down: false, text: { role: "note", text: "up" } };
+      api = async (u, o) => { if (o && o.method === "POST") { __posted.push([u, JSON.parse(o.body)]); return { action: "fleet.spun-down", output: "dispatch held" }; } return u.includes("snapshot") ? { down: true, text: { role: "note", text: "down since 10:00" } } : __d2; }`, ACT_ROWS);
     ctx.__d2 = CAP;
     run("sst.render()");
     let html = boxes["ov-sessions"].innerHTML;

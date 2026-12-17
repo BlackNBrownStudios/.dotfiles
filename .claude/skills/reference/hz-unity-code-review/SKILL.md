@@ -34,6 +34,8 @@ Use this skill when reviewing Unity C# code or project settings that target Meta
 
 Not for a general diff review (`/code-review`) or for reading a captured trace (`hz-perfetto-debug`).
 
+Which host has `metavr`, and how it is installed: `metavr-cli`, section `On this fleet`.
+
 ## Key Review Areas
 
 ### 1. Rendering Pipeline Configuration

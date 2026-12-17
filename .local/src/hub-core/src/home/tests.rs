@@ -48,7 +48,7 @@ fn item(slug: &str, state: State, session: Option<&str>) -> Item {
         slug: slug.into(),
         state,
         project: "p".into(),
-        task: format!("Do {slug}."),
+        item_text: format!("Do {slug}."),
         session: session.map(String::from),
         ..Default::default()
     }
@@ -99,7 +99,7 @@ fn a_janitor_need_takes_its_id_from_the_key_and_its_text_from_the_newest_line() 
     let h = build_all(Some(&st), None, None, None, NOW);
     let n = h.needs.iter().find(|n| n.kind == Kind::Janitor).unwrap();
     assert_eq!(n.id, "janitor:node a quarantine");
-    assert!(n.text.contains("x3 (06:20Z, 06:50Z, 10:50Z)"));
+    assert!(n.text.full().contains("x3 (06:20Z, 06:50Z, 10:50Z)"));
 }
 
 #[test]
@@ -182,12 +182,12 @@ fn the_briefing_only_inputs_are_conditions_after_every_wait() {
 #[test]
 fn an_unreadable_signal_source_is_said_not_shown_as_nothing() {
     let mut st = state();
-    st["unreadable"] = json!(["notes", "agentctl", "something-else"]);
+    st["unreadable"] = json!(["ntfy", "agentctl", "something-else"]);
     let h = build(Some(&st), None, None, None, NOW);
     assert_eq!(
         h.errors[..2],
         [
-            "notes could not be read, so no janitor lines are shown",
+            "ntfy could not be read, so no janitor lines are shown",
             "agentctl could not be read, so no budget stops are shown",
         ]
     );
@@ -309,7 +309,7 @@ fn an_audit_ask_lists_nothing_but_still_stands_for_its_item() {
 /// A waiting item with `after:` and `session` as given.
 fn waiting_on(slug: &str, after: Option<&str>, session: Option<&str>) -> Item {
     let mut i = item(slug, State::Waiting, session);
-    i.after = after.map(String::from);
+    i.deps = after.map(String::from);
     i
 }
 
@@ -565,7 +565,7 @@ fn the_waiting_count_is_what_needs_you_lists_and_links_home() {
 fn a_rows_holds_line_says_what_it_holds_and_a_priority_alone_is_just_the_tag() {
     let mut h = build_all(Some(&state()), None, None, None, NOW);
     h.needs[0].score = Some(Score {
-        holds: "session, 2 queued".into(),
+        holds: Shown::note("session, 2 queued"),
         ..Default::default()
     });
     h.needs[1].score = Some(Score {
@@ -698,7 +698,7 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
     busy.from = Some("board:Trader:tr-9".into());
     // No session: its PR is its own, a Forgejo one with no checks page, and no CI is said.
     let mut lone = item("lone", State::Running, None);
-    lone.row = Some("trader:tr-50".into());
+    lone.row_id = Some("trader:tr-50".into());
     lone.pr = Some("https://forge.example.internal/k/r/pulls/3".into());
     let q = Queue {
         items: vec![busy, lone],
@@ -719,7 +719,7 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
     assert_eq!(r.area.as_deref(), Some("data"));
     assert_eq!(
         (
-            r.row.as_deref(),
+            r.row_id.as_deref(),
             r.epic.as_deref(),
             r.pr.as_deref(),
             r.pr_url.as_deref()
@@ -747,7 +747,7 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
     );
     let l = &run[1];
     assert_eq!(
-        (l.row.as_deref(), l.epic.as_deref(), l.area.as_deref()),
+        (l.row_id.as_deref(), l.epic.as_deref(), l.area.as_deref()),
         (Some("tr-50"), None, None),
         "a row under no epic has no area, never its own scope"
     );
@@ -762,7 +762,7 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
         (
             bare[0].epic.as_deref(),
             bare[0].area.as_deref(),
-            bare[0].row.as_deref()
+            bare[0].row_id.as_deref()
         ),
         (None, None, Some("tr-9"))
     );
@@ -835,7 +835,7 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
     parent.started = Some("2026-11-05T08:40:00-0800".into());
     let kid = |slug: &str, after: &str| {
         let mut i = item(slug, State::Queued, None);
-        i.after = Some(after.into());
+        i.deps = Some(after.into());
         i
     };
     // `after:` is a list: k2 waits on parent among others; k3 names only a look-alike slug.
@@ -882,7 +882,7 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
     assert_eq!(score(&h.needs[4]).5, 0);
     let auto = &h.needs[5];
     assert_eq!(score(auto), (false, false, 0, 0, 14_400, 14_400));
-    assert_eq!(auto.recommend.as_deref(), Some("yes"));
+    assert_eq!(auto.recommend.as_ref().map(Shown::full), Some("yes"));
 }
 
 #[test]
@@ -911,7 +911,7 @@ fn a_stopped_dispatch_leads_needs_you_as_one_unscored_line() {
     let top = &h.needs[0];
     assert_eq!(top.kind, Kind::Stopped);
     assert_eq!(top.id, "stopped:fleet-dispatch");
-    assert!(top.text.starts_with("Dispatch stopped 13h: "));
+    assert!(top.text.full().starts_with("Dispatch stopped 13h: "));
     assert_eq!(top.since, Some(NOW - 13 * 3600));
     assert!(top.score.is_none());
     assert_eq!(serde_json::to_value(top).unwrap()["kind"], "stopped");
@@ -975,7 +975,7 @@ fn a_red_now_item_is_routed_not_needed() {
         .routed
         .iter()
         .filter(|n| n.kind == Kind::Red)
-        .map(|n| n.text.as_str())
+        .map(|n| n.text.full())
         .collect();
     assert_eq!(red, ["watch:a"]);
 }
@@ -1026,7 +1026,7 @@ fn sheet(id: &str, lane: &str, ty: &str, priority: &str, since: &str) -> Row {
         state: "open".into(),
         priority: priority.into(),
         id: Some(id.into()),
-        text: format!("{ty}(markets): do {id} #{priority}"),
+        row_text: format!("{ty}(markets): do {id} #{priority}"),
         since: Some(since.into()),
         ..Row::default()
     }
@@ -1058,7 +1058,7 @@ fn board() -> Result<Feed, String> {
 #[test]
 fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
     let mut asked = item("asked", State::Waiting, Some("lab:repo-agent-1"));
-    asked.row = Some("trader:tr-51".into());
+    asked.row_id = Some("trader:tr-51".into());
     let q = Queue {
         items: vec![asked],
         ..Default::default()
@@ -1083,7 +1083,8 @@ fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
     assert!(age > 60 * 24, "a day-old row waits more than a day: {age}");
     assert_eq!(score(top), (true, false, 0, 0, age, age));
     assert_eq!(top.project, "trader");
-    assert_eq!(top.text, "run(markets): do tr-50 #urgent");
+    // A note drops the type head and tags: the priority has its own field.
+    assert_eq!(top.text, "do tr-50");
     let json = serde_json::to_value(top).unwrap();
     assert_eq!(json["kind"], "sheet");
     assert_eq!(json["score"]["priority"], "urgent");
@@ -1112,7 +1113,7 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
     // Running with no session, so it is no need itself, and its row was never started: its `row:`
     // and `takes:` still name open human rows.
     let mut running = item("works", State::Running, None);
-    running.row = Some("trader:tr-117".into());
+    running.row_id = Some("trader:tr-117".into());
     running.takes = Some("trader:tr-50".into());
     let mut q = Queue {
         items: vec![running],
@@ -1121,7 +1122,7 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
     assert!(sheet_ids(&q).is_empty());
     // Negative control: with `takes` and `row` gone, every open row is listed again.
     q.items[0].takes = None;
-    q.items[0].row = None;
+    q.items[0].row_id = None;
     assert_eq!(sheet_ids(&q), ["tr-50", "tr-117"]);
     // A queued item already claims what it takes (agent-queue's `live_owner`); a done one works
     // nothing.
@@ -1136,7 +1137,7 @@ fn a_live_item_hides_each_sheet_row_it_works_or_takes_whatever_the_row_says() {
 fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
     let mut mail = sheet("ar-9", "human", "check", "high", "2026-11-30");
     mail.project = Some("agent-runtime".into());
-    mail.text = "check(mail): answer \"Security alert\" from google #high".into();
+    mail.row_text = "check(mail): answer \"Security alert\" from google #high".into();
     let feed = |m: &Row| {
         Ok(Feed {
             rows: vec![m.clone()],
@@ -1151,7 +1152,7 @@ fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
     let ids: Vec<&str> = open
         .needs
         .iter()
-        .filter(|n| n.text.contains("Security alert"))
+        .filter(|n| n.text.full().contains("Security alert"))
         .map(|n| n.id.as_str())
         .collect();
     assert_eq!(ids, ["ar-9"]);
@@ -1162,7 +1163,7 @@ fn a_critical_mail_is_its_sheet_row_and_closing_the_row_clears_it_at_once() {
         !closed
             .needs
             .iter()
-            .any(|n| n.text.contains("Security alert")),
+            .any(|n| n.text.full().contains("Security alert")),
         "{:?}",
         closed.needs
     );
@@ -1204,7 +1205,7 @@ fn health_keeps_the_known_domains_and_red_now_items_are_needs() {
     let chips: Vec<(&str, Level)> = h
         .health
         .iter()
-        .map(|c| (c.name.as_str(), c.level))
+        .map(|c| (c.domain.as_str(), c.level))
         .collect();
     assert_eq!(
         chips,
@@ -1216,7 +1217,7 @@ fn health_keeps_the_known_domains_and_red_now_items_are_needs() {
         ]
     );
     assert_eq!(h.exceptions().count(), 3);
-    let red: Vec<&str> = h.needs.iter().map(|n| n.text.as_str()).collect();
+    let red: Vec<&str> = h.needs.iter().map(|n| n.text.full()).collect();
     assert_eq!(red, ["watch:a", "watch:b"]);
     assert!(h.errors[0].full().starts_with("no fleet state"));
 }
@@ -1225,7 +1226,7 @@ fn health_keeps_the_known_domains_and_red_now_items_are_needs() {
 fn a_failed_prometheus_read_is_an_error_not_a_green_strip() {
     let i = Infra {
         ok: false,
-        error: Some("timeout".into()),
+        error: Some(Shown::note("timeout")),
         ..Default::default()
     };
     let h = build(Some(&state()), None, None, Some(&i), NOW);
@@ -1289,8 +1290,12 @@ fn a_view_of_needs_filters_by_kind_and_project_and_sorts_by_the_wait() {
 fn only_the_chips_with_rows_or_in_force_are_offered() {
     use crate::table::View;
     let rows = needs(&state(), None, None, None);
-    let names =
-        |v: &View| -> Vec<String> { v.states(&rows).iter().map(|c| c.name.to_string()).collect() };
+    let names = |v: &View| -> Vec<String> {
+        v.states(&rows)
+            .iter()
+            .map(|c| c.state.to_string())
+            .collect()
+    };
     let v = View::default();
     assert_eq!(names(&v), ["all", "Question", "Your turn", "Failing"]);
     let v = View::new::<Need>("kind:ask", "Blocked", "", "");
@@ -1450,7 +1455,7 @@ fn a_chip_sends_its_level_and_the_tone_of_that_level() {
         (Level::Nodata, "nodata", "neutral"),
     ] {
         let c = Chip {
-            name: "ci".into(),
+            domain: "ci".into(),
             level,
         };
         assert_eq!(

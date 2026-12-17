@@ -30,7 +30,7 @@ const KPIS: [&str; 4] = [
 ];
 
 /// `.ts[0:10]`: a string's first 10 codepoints, null's null; `Err` where jq fails (a number).
-fn day(ev: &Value) -> Result<Option<String>, ()> {
+pub(super) fn day(ev: &Value) -> Result<Option<String>, ()> {
     match ev.at("ts") {
         Value::Str(s) => Ok(Some(s.chars().take(10).collect())),
         Value::Null => Ok(None),
@@ -39,7 +39,7 @@ fn day(ev: &Value) -> Result<Option<String>, ()> {
 }
 
 /// `test("^[0-9a-f]{8}$")`: a session's id.
-fn session_id(s: &str) -> bool {
+pub(super) fn session_id(s: &str) -> bool {
     s.len() == 8 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 

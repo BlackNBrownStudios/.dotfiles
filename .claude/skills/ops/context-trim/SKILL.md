@@ -45,7 +45,7 @@ A hard scenario is a situation where a session without the rule's text does some
 ## Steps
 
 1. **In flight first,** per the method: a home on another session's open branch waits for the next pass.
-2. **Baseline.** `agent-usage burn --days 7 --json` into `~/.cache/context-trim/p<N>/`, `wc -c` on every home above, `fleet-bench rules` (the `scenarios=` line) and `fleet-bench rules --check`.
+2. **Baseline.** `agent-usage burn --days 7 --json` into `~/.cache/context-trim/p<N>/`, `wc -c` on every home above, `fleet-bench rules` (the `scenarios=` line) and `fleet-bench rules --check`. <!-- skill-drift: ignore (the pass directory is made on its first save) -->
 3. **Cut by cause,** largest part first, in this order:
    - duplicate: the rule already has a home (`skill-drift --dups` names the winner); delete the copy;
    - restated skill: a procedure or description a skill owns; name the skill instead;

@@ -75,7 +75,7 @@ load 'pick'
   assert_success
   [ "$output" = "$all" ]
   [[ "$stderr" == *"rust: all $n crates (full: not a pull request)"* ]]
-  # agent-panel, hub-core, agent-web and notes-cli name agent-core by path, hub-tui names hub-core: two levels.
+  # agent-panel, hub-core, agent-web, notes-cli and timebox (timebox-cli, feature cli) name agent-core by path, hub-tui names hub-core: two levels.
   PICK_CHANGED=.local/src/agent-core/src/lib.rs run --separate-stderr "$SUBJECT" rust HEAD
   assert_success
   assert_line .local/src/agent-core
@@ -84,7 +84,7 @@ load 'pick'
   assert_line .local/src/hub-tui
   assert_line .local/src/agent-web
   assert_line .local/src/notes-cli
-  refute_line .local/src/timebox
+  assert_line .local/src/timebox
   [[ "$stderr" == *"rust: picked ${#lines[@]} of $n crates for 1 changed"* ]]
   PICK_CHANGED=.local/src/timebox/crates/timebox-core/src/lib.rs run --separate-stderr "$SUBJECT" rust HEAD
   [ "$output" = .local/src/timebox ]
@@ -148,6 +148,50 @@ load 'pick'
     done < <(git -C "$root" grep -n -E '"/?(\.\./)+' -- "$c/*.rs")
   done
   [ -z "$missing" ] || fail "not in tests/rust-inputs.txt:$missing"
+}
+
+
+# A test runs agent-queue, never src/queue/hold.rs: #5705's hold.rs change picked no agent_queue file
+# and went green while two agent_queue_holds.bats tests failed (ar-9382).
+@test "a change the fleet crate compiles in picks the tests that run its fronts; a bash tool tree it only hashes does not" {
+  local f
+  PICK_CHANGED=.local/src/fleet/src/queue/hold.rs run --separate-stderr "$SUBJECT" integ HEAD
+  assert_success
+  # agent-ask too: queue adds methods to call::Call, which ask uses (crate_bins, impl_edges).
+  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions,"* ]] || fail "stderr: $stderr"
+  [[ "$stderr" == *"for 1 changed"* ]]
+  for f in "$BATS_TEST_DIRNAME"/../integ/agent_queue/*.bats; do assert_line "integ/agent_queue/${f##*/}"; done
+  # A path dependency (agent-core), an input fleet's build.rs embeds (board-keys.sh) and one its
+  # dependency embeds (agent-core's priorities.json) rebuild the fronts too.
+  for f in .local/src/agent-core/src/lib.rs .local/lib/board-keys.sh .config/priority/priorities.json; do
+    PICK_CHANGED=$f run --separate-stderr "$SUBJECT" integ HEAD
+    [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue"* ]] || fail "$f: stderr: $stderr"
+    assert_line integ/agent_queue/agent_queue_holds.bats
+  done
+  PICK_CHANGED=.local/src/agent-queue/agent-queue run --separate-stderr "$SUBJECT" integ HEAD
+  assert_success
+  [[ "$stderr" != *rebuilds* ]] || fail "stderr: $stderr"
+}
+
+@test "a change to the fleet crate's own modules rebuilds only the fronts whose module closure reaches it" {
+  local c want
+  # module -> the fronts that name it, directly or through another module; lib.rs, build.rs and
+  # a dependency rebuild every front, and so does a crate-only change mixed with a dependency's.
+  while IFS='|' read -r c want; do
+    PICK_CHANGED=$(tr ' ' '\n' <<<"$c") run --separate-stderr "$SUBJECT" integ HEAD
+    assert_success
+    [[ "$stderr" == *"rebuilds $want,"* ]] || fail "$c: stderr: $stderr"
+  done <<'EOF2'
+.local/src/fleet/src/bench/reds.rs|.local/bin/fleet-bench
+.local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/fleet-bench
+.local/src/fleet/src/bin/agent-ask.rs|.local/bin/agent-ask
+.local/src/fleet/src/acct/core.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions
+.local/src/fleet/src/forge.rs|.local/bin/fleet-forge
+.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions
+.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions
+.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions
+.local/src/fleet/src/sessions/git.rs|.local/bin/fleet-sessions
+EOF2
 }
 
 

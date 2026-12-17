@@ -92,7 +92,7 @@ test("Reports on Archive lists Today and Archive, never Today's sections", () =>
 });
 
 test("an inner tab with no anchor of its own is still listed (Releases' Flow)", () => {
-  show("releases", [anchor("sec-releases", "Releases")]);
+  show("releases", [anchor("sec-releases", "Apps")]);
   const want = JSON.parse(vm.runInContext("JSON.stringify(INNER_TABS.releases.tabs.map((t) => t[1]))", ctx));
   assert.ok(want.includes("Flow"));
   assert.deepEqual(entries().map((e) => e[2]), want);

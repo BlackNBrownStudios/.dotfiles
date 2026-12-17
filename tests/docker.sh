@@ -86,10 +86,19 @@ fi
 # fail-before step runs bats through --run, and rust_gate.bats expects the default pool of 1).
 # Set before the in-place branch below, which passes nothing through. A caller's own value stays,
 # if it is a positive integer without a leading zero (the shell reads 08 as octal).
+# The crate gate gates as many crates at once as the run has CPUs, never more than it picked
+# (its CRATES= argument; none means every crate), and gives each cargo its share of the CPUs, so
+# one picked crate on a 4-CPU pod builds with 4 rustc. The CI rust job runs on a set that books
+# 4 cores (tests.yml, LINUX_RUNNER_RUST), so cpus.sh reads 4 there (ar-9048, after ar-8963's
+# floor of 4 crates on a pod that booked 1).
 if [ -n "${CI:-}" ] && { [ "${1:-}" = "--run" ] || [ "${1:-}" = "test-rust" ]; }; then
   cpus="$("$HERE/cpus.sh")"
   if [ "$1" = "test-rust" ]; then
-    [[ "${RUST_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || RUST_JOBS="$cpus"
+    picked=0
+    for a in "$@"; do
+      case $a in CRATES=*) read -ra c <<<"${a#CRATES=}"; picked=${#c[@]} ;; esac
+    done
+    [[ "${RUST_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || RUST_JOBS=$((picked > 0 && picked < cpus ? picked : cpus))
     [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || CARGO_BUILD_JOBS=$(((cpus + RUST_JOBS - 1) / RUST_JOBS))
     export RUST_JOBS
   else
@@ -210,11 +219,13 @@ fi
 # uploads (tests/Makefile). RUST_JOBS, CARGO_BUILD_JOBS and CARGO_INCREMENTAL are cargo's (tests/rust.sh; the first two set above on CI),
 # TILECAST_READ_TOKEN the Tilecast schema check's (tests/agent-web/tilecast-schema.sh). CI_CPU_MILLI
 # is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
-# SHARD_DEADLINE is the epoch second a main fast shard stops its bats run (tests/Makefile test-files).
+# SHARD_DEADLINE is the epoch second a main fast shard stops its bats run (tests/Makefile test-files),
+# FN_TRACE=1 the sweep run's function trace (tests/run-bats.sh).
+# UI_FILES is the ui files tests.yml's picks job picked, relative to tests/ (tests/Makefile test-ui-inner).
 # No path goes through: the checkout is /work in here, so a path is passed as /work/...
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
-for v in BATS_FLAGS CI CI_CPU_MILLI JUNIT RUST_JOBS CARGO_BUILD_JOBS CARGO_INCREMENTAL SHARD_DEADLINE TILECAST_READ_TOKEN; do
+for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS CARGO_INCREMENTAL SHARD_DEADLINE TILECAST_READ_TOKEN UI_FILES; do
   [ -n "${!v:-}" ] && export "${v?}" && run_args+=(--env "$v")
 done
 

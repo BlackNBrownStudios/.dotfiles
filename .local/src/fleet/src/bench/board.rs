@@ -3,6 +3,8 @@
 //! render that report, `tree` lists every open row of both lanes as epic trees. Each prints what
 //! the jq it replaced printed, byte for byte.
 
+use super::vals::cnt;
+use crate::acct::park::text::cut;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -55,11 +57,6 @@ fn d(v: &Value) -> String {
         Value::Null => "?".into(),
         v => show(v),
     }
-}
-
-/// `.[:n]` on a string: its first `n` codepoints.
-fn cut(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
 }
 
 /// `gsub(" #[^ ]+"; "")`: a row title without its tags.
@@ -158,10 +155,6 @@ impl Reads {
     }
 }
 
-fn n(x: usize) -> Value {
-    Value::Num(x as f64)
-}
-
 /// The counts of a set of rows (board_json's `counts`); `stale` is how many are doing with no
 /// item that owns them, none when the queue was unread.
 fn counts(
@@ -169,7 +162,7 @@ fn counts(
     stale: Option<usize>,
     today: i64,
 ) -> Result<Vec<(String, Value)>, String> {
-    let count = |f: &dyn Fn(&Value) -> bool| n(rows.iter().filter(|(_, r)| f(r)).count());
+    let count = |f: &dyn Fn(&Value) -> bool| cnt(rows.iter().filter(|(_, r)| f(r)).count());
     let is = |k: &'static str, want: &'static str| move |r: &Value| r.at(k).as_str() == Some(want);
     let lines = |r: &Value| -> Vec<String> {
         r.or("details", &Value::Arr(vec![]))
@@ -186,11 +179,11 @@ fn counts(
     for (_, r) in rows {
         ages.push(age_days(r, today)?.unwrap_or(0));
     }
-    let over = |days: i64| n(ages.iter().filter(|&&a| a > days).count());
+    let over = |days: i64| cnt(ages.iter().filter(|&&a| a > days).count());
     Ok(vec![
-        ("rows".into(), n(rows.len())),
+        ("rows".into(), cnt(rows.len())),
         ("doing".into(), count(&is("state", "doing"))),
-        ("doing_stale".into(), stale.map_or(Value::Null, n)),
+        ("doing_stale".into(), stale.map_or(Value::Null, cnt)),
         ("urgent".into(), count(&is("priority", "urgent"))),
         ("high".into(), count(&is("priority", "high"))),
         ("normal".into(), count(&is("priority", "normal"))),

@@ -32,12 +32,9 @@ item="${AGENT_QUEUE_ITEM:-}"
 [ "${CLAUDE_CODE_SESSION_ATTENDED:-0}" = 1 ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 
-PAYLOAD=""
-[ ! -t 0 ] && PAYLOAD=$(cat 2>/dev/null || true)
-[ -n "$PAYLOAD" ] || exit 0
-[ "$(jq -r '.stop_hook_active // false' <<<"$PAYLOAD" 2>/dev/null)" = false ] || exit 0
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/stop-hook-context.sh" ||
   { echo "94-self-close: cannot source stop-hook-context.sh, so the hook did not run" >&2; exit 0; }
+hook_payload || exit 0
 hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 # shellcheck source=/dev/null
@@ -71,7 +68,9 @@ if [ -n "${TMUX:-}" ]; then
 fi
 
 # Cheap gate first: close --self takes about 10 seconds, so it runs only once the item is done.
-show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json 2>/dev/null) || exit 0
+# --sid: a copy not naming this session is read again from origin; exit 3 (this run's own start has not
+# reached this clone or origin) passes, so a reused session is not claimed onto an earlier run's done copy (ar-9389).
+show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json --sid "$SID" 2>/dev/null) || exit 0
 IFS=$'\t' read -r state by < <(jq -r --arg s "$SID" --arg o "$own" --arg w "${win:-}" '[.state,
   (if ((.sessions // "") | split(" ") | index($s)) != null then "sid"
    elif $o != "" and (.session // "") == $o and ((.window // "") == "" or .window == $w) then "session"

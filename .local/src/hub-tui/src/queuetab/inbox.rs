@@ -91,7 +91,7 @@ fn row(l: &InboxLine, v: &QueueView, p: Palette) -> Vec<Cell> {
         (_, true) => cell(acts::unkept(l).unwrap_or_default(), p.dim()),
         (Some(s), _) => s.full().to_string().into(),
         (None, _) => cell(
-            l.held.clone().unwrap_or_else(|| "no kept answer".into()),
+            l.held.as_ref().map_or("no kept answer", |h| h.full()),
             p.dim(),
         ),
     };
@@ -99,7 +99,7 @@ fn row(l: &InboxLine, v: &QueueView, p: Palette) -> Vec<Cell> {
         (if ok { "[x]" } else { "[ ]" }).into(),
         l.from.clone().into(),
         l.source.to_string().into(),
-        l.text.clone().into(),
+        l.text.full().to_string().into(),
         says,
     ]
 }

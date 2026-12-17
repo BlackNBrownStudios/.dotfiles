@@ -26,7 +26,7 @@ setup() {
   # The scripts count as changed files, not as changed .local/bin/ directories: fleet_lease.bats
   # names that directory and no store script.
   refute_line unit/fleet_lease.bats
-  # A lib a lib sources: agent-queue sources session-outcomes.sh, which sources origin-repo.sh,
+  # A lib a lib sources: agent-queue sources forge-pr.sh, which sources origin-repo.sh,
   # and agent_queue/agent_queue_admission.bats names agent-queue only.
   run grep -c origin-repo "$BATS_TEST_DIRNAME/agent_queue/agent_queue_admission.bats"
   assert_output 0

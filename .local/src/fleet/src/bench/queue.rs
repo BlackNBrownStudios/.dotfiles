@@ -4,21 +4,13 @@
 //! them. Each prints what the jq it replaced printed, byte for byte, and an answer jq could not
 //! read (a count that is no number, a table that is no object) fails with nothing printed.
 
+use super::vals::each;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 
 /// Whether the stats are the answer `agent-queue stats` gives: `.done and .by_project`.
 pub fn is_stats(v: &Value) -> bool {
     v.at("done").truthy() && v.at("by_project").truthy()
-}
-
-/// `.[]`: an object's values, an array's items; any other value has none to iterate.
-fn each(v: &Value) -> Result<Vec<&Value>, String> {
-    match v {
-        Value::Obj(kv) => Ok(kv.iter().map(|(_, v)| v).collect()),
-        Value::Arr(a) => Ok(a.iter().collect()),
-        other => Err(format!("cannot iterate over {}", other.to_json())),
-    }
 }
 
 /// `add // 0`: numbers summed, a null adding nothing, 0 for none.

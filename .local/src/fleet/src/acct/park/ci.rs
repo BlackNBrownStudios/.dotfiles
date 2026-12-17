@@ -4,6 +4,7 @@
 
 use super::sys::{self, Env};
 use crate::json::{self, Value};
+use agent_core::cmd::stdout_of;
 use agent_core::parked;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -25,19 +26,6 @@ pub trait Sh {
 /// The commands as they run on this machine.
 pub struct Real<'a>(pub &'a Env);
 
-fn run_out(cmd: &mut Command) -> Option<String> {
-    let out = cmd
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status.success().then(|| {
-        String::from_utf8_lossy(&out.stdout)
-            .trim_end_matches('\n')
-            .to_string()
-    })
-}
-
 impl Sh for Real<'_> {
     fn out(&self, line: &str) {
         println!("{line}");
@@ -46,10 +34,10 @@ impl Sh for Real<'_> {
         eprintln!("{line}");
     }
     fn git(&self, cwd: &str, args: &[&str]) -> Option<String> {
-        run_out(Command::new("git").arg("-C").arg(cwd).args(args))
+        stdout_of(Command::new("git").arg("-C").arg(cwd).args(args))
     }
     fn gh(&self, args: &[&str]) -> Option<String> {
-        run_out(Command::new("gh").args(args))
+        stdout_of(Command::new("gh").args(args))
     }
     fn default_branch(&self, cwd: &str) -> Option<String> {
         sys::merge_proof_branch(self.0, cwd)
@@ -124,10 +112,15 @@ fn pr_open(sh: &dyn Sh, verb: &str, pr: &str) -> Result<(), ()> {
         return Err(());
     }
     let want = repo.to_ascii_lowercase();
+    let want_n = n.parse::<f64>().ok();
     let open = json::parse(&rows).is_some_and(|v| {
         v.items().iter().any(|r| {
-            let number = matches!(r.get("number"), Some(Value::Num(x)) if n.parse::<f64>().is_ok_and(|n| n == *x));
-            let name = r.get("repo").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+            let number = r.get("number").and_then(Value::as_f64) == want_n;
+            let name = r
+                .get("repo")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
             number && (name == want || name.ends_with(&format!("/{want}")))
         })
     });

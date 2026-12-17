@@ -202,11 +202,12 @@ check_fixture() {
   assert_output '[["ar-579","improved",0.5,0.25,"1765"]]'
 }
 
-@test "retro check: regressed files one #high revert row and claims it from the new value; a rerun files nothing" {
+@test "retro check: regressed files one #high find-the-cause row and claims it from the new value; a rerun files nothing" {
   kpi_setup; kpi_fixture; check_fixture
   "$SUBJECT_TRIAGE" retro
   run grep ' add ' "$NLOG"
-  assert_output 'ptask agent-runtime --agent add fix(kpi): revert 983, merged_prs went from 8 to 2 #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
+  # no done item landed ar-3, so the bare pr:983 names no repo
+  assert_output 'ptask agent-runtime --agent add fix(kpi): find why merged_prs went from 8 to 2 after PR 983 (repo unknown); revert it only if it is the cause #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench --cause kpi:merged_prs'
   run jq -c 'select(.subject == "ar-92") | del(.at)' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '{"type":"claim","kpi":"merged_prs","subject":"ar-92","from":2,"bound":"min","threshold":1}'
   : > "$NLOG"
@@ -216,11 +217,40 @@ check_fixture() {
   refute grep -q ' add ' "$NLOG"
   run outcome
   assert_output --partial NOOP
+  # merged_prs still reads 2, worse than the 8 it fell from: the find-the-cause row stays open
+  run grep -c 'cause:kpi:merged_prs origin:fleet-bench' "$BOARD"
+  assert_output 1
+  # a later regression from 2 that the 7d value is back to reads flat: the KPI recovered, so its row retires (P6)
+  # bounded: a test fixture value
+  jq -cn --argjson t "$T0" '{type: "verdict", at: ($t + 1), kpi: "merged_prs", subject: "ar-9", from: 2, verdict: "regressed", bound: "min", threshold: 1}' >> "$FLEET_BENCH_DIR/effect.jsonl"
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  run grep -c 'cause:kpi:merged_prs' "$BOARD"
+  assert_output 0
+}
+
+@test "retro check: a row closed with a bare pr:N names <owner/repo>#N from the done item that landed it, and asks for the cause (ar-8315)" {
+  kpi_setup; kpi_fixture
+  claim ar-579 revert_rate 0.1 max 0.1 16
+  jq -n '{rows: [{id: "ar-579", state: "done", closed: "'"$(date -u -d @$((T0 - 15 * 86400)) +%F)"'", marker: "id:ar-579 done pr:1765 commit:1b81d639af25", prs: ["1765"]}]}' > "$BOARD.feed"
+  # the item that landed the row carries the repo; another row's item with the same number does not count
+  printf '%s\n' '{"slug":"ar-579","row":"agent-runtime:ar-579","pr":"Kblack0610/.dotfiles#1765 kblack0610/.dotfiles-private#202"}' \
+    '{"slug":"ar-9","row":"agent-runtime:ar-9","pr":"o/other#1765"}' > "$SANDBOX/done.jsonl"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  BENCH_DONE_ITEMS_CMD=done-stub run "$SUBJECT_TRIAGE" retro
+  assert_success
+  run grep ' add ' "$NLOG"
+  assert_output --partial 'add fix(kpi): find why revert_rate went from 0.1 to 0.25 after Kblack0610/.dotfiles#1765; revert it only if it is the cause #kpi/revert_rate #high #size/s --detail'
+  # NEGATIVE CONTROL: before ar-8315 this row read "fix(kpi): revert 1765, ...", a revert of a bare number
+  refute grep -qE 'revert [0-9]' "$NLOG"
+  run jq -sc '[.[] | select(.type == "verdict") | [.subject, .verdict, .pr]]' "$FLEET_BENCH_DIR/effect.jsonl"
+  assert_output '[["ar-579","regressed","Kblack0610/.dotfiles#1765"]]'
 }
 
 @test "upsert: a key a person started on the human sheet is neither filed nor reopened; an open copy dispatch left there is a stray, so the key is filed again (ar-6265)" {
   kpi_setup
-  printf 'board.md\t5\tcheck(watch): board-chain tripped since 2026-11-24, x (agent row ar-77)\t- [/] check(watch): board-chain tripped since 2026-11-24, x (agent row ar-77) <!-- id:hm-5 -->\n' > "$BOARD.agent-runtime"
+  printf 'board.md\t5\tcheck(watch): board-chain tripped since 2026-11-24, x (agent row ar-77)\t- [/] check(watch): board-chain tripped since 2026-11-24, x (agent row ar-77) <!-- %s -->\n' "$(caused 'check(watch): board-chain tripped since' hm-5)" > "$BOARD.agent-runtime"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): board-chain tripped since' 'check(watch): board-chain tripped since 2026-11-25, y' '#high')
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
@@ -287,7 +317,8 @@ check_fixture() {
 
 @test "upsert: two open rows on one key edit the first by its id and drop the twin as its dup, so the write never fails (ar-5690)" {
   kpi_setup
-  printf 'board.md\t2\tcheck(watch): spend tripped since 2026-11-24, x\t- [/] check(watch): spend tripped since 2026-11-24, x <!-- id:ar-31 -->\nboard.md\t3\tcheck(watch): spend tripped since 2026-11-25, y\t- [ ] check(watch): spend tripped since 2026-11-25, y #low <!-- id:ar-32 -->\n' >> "$BOARD"
+  board_row / 'check(watch): spend tripped since 2026-11-24, x <!-- id:ar-31 -->'
+  board_row ' ' 'check(watch): spend tripped since 2026-11-25, y #low <!-- id:ar-32 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-25, z' '#high')
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
@@ -300,7 +331,7 @@ check_fixture() {
   assert_output 1
   run grep -c 'spend tripped since' "$BOARD"
   assert_output 1
-  run grep -c '2026-11-25 #size/s <!-- id:ar-31 -->' "$BOARD"
+  run grep -c '2026-11-25 #size/s <!-- id:ar-31 cause:check.watch:spend+tripped+since origin:fleet-bench -->' "$BOARD"
   assert_output 1
   # Negative control: one row on the key drops nothing, and its edit (its title moved a day) still names it by id.
   : > "$NLOG"
@@ -311,11 +342,13 @@ check_fixture() {
   assert_output 0
   run grep -c -- '--agent edit ar-31 --text ' "$NLOG"
   assert_output 1
-  # A hand row with no id ahead of a row being done: the key's row is the first with an id (the one
+  # A hand row with no id or cause ahead of a row being done: the key's row is the first with its cause (the one
   # being done), the open twin after it is dropped as its dup, and the hand row is left.
   : > "$NLOG"
-  printf 'board.md\t1\tcheck(watch): spend tripped since hand\t- [ ] check(watch): spend tripped since hand\nboard.md\t4\tcheck(watch): spend tripped since d\t  - [/] check(watch): spend tripped since d <!-- id:ar-33 -->\n' > "$BOARD.top"
-  cat "$BOARD" >> "$BOARD.top" && mv "$BOARD.top" "$BOARD"
+  mv "$BOARD" "$BOARD.rest"
+  hand_row ' ' 'check(watch): spend tripped since hand'
+  board_row / 'check(watch): spend tripped since d <!-- id:ar-33 -->'
+  cat "$BOARD.rest" >> "$BOARD" && rm "$BOARD.rest"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-25, v' '#high')
   run up
   assert_success
@@ -332,7 +365,7 @@ check_fixture() {
 
 @test "upsert: a row filed as written with its leading #from/fleet-bench is found by its key, so a pass edits it and files no twin (ar-8618)" {
   kpi_setup
-  printf 'board.md\t2\t#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s\t- [ ] #from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->\n' >> "$BOARD"
+  board_row ' ' '#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): triage-coverage tripped since' 'check(watch): triage-coverage tripped since 2026-12-08, a watch has no route' '#high')
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
@@ -376,6 +409,29 @@ check_fixture() {
   run grep -c -- '--agent add check(alert): NodeDown hp-victus firing' "$NLOG"
   assert_output 1
   run grep -c 'NodeDown hp-victus firing' "$BOARD"
+  assert_output 1
+}
+
+@test "upsert: a filing the board door refuses because a live item owns its cause (exit 3, the owner on stdout) is a no-op, so the runner records NOOP (ar-9810)" {
+  kpi_setup
+  rows=$(printf '%s\t%s\t%s\n' 'fix(ci): the pr 5902 checks red' 'fix(ci): the pr 5902 checks red since 2026-12-15' '#high')
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  ADD_RC=3 ADD_OUT=$'cause:x\tfix-item\trunning\t' run up
+  assert_success
+  assert_output --partial 'live item fix-item owns its cause'
+  assert_output --partial '1 owned already'
+  refute_output --partial 'board write failed'
+  run outcome
+  assert_output --partial NOOP
+  run grep -c 'pr 5902 checks red' "$BOARD"
+  assert_output 0
+  # Negative control: with no owner the same pass files the one row and the runner WORKED
+  run up
+  assert_success
+  assert_output --partial '1 added'
+  run outcome
+  assert_output --partial WORKED
+  run grep -c 'pr 5902 checks red' "$BOARD"
   assert_output 1
 }
 
@@ -474,5 +530,26 @@ check_fixture() {
   printf -- '- **Has a sig.** x <!-- sig:2026-10-01 nosuchcmd -->\n  <!-- seen:9 2026-11-05 -->\n' >> "$SO_LESSONS_DIR/dotfiles.md"
   run "$SUBJECT_TRIAGE" retro
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
+  assert_output 1
+}
+
+@test "retro: a lesson row whose lesson no longer recurs retires by its cause; a hand row stays (P6)" {
+  kpi_setup
+  board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
+  hand_row ' ' 'check(lesson): guard 1b2c3d4e: a hand row'
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 0
+  run grep -c 'guard 1b2c3d4e' "$BOARD"
+  assert_output 1
+  run grep -c -- '--agent retire --origin fleet-bench --within check.lesson: --keep' "$NLOG"
+  assert_output 1
+  # NEGATIVE CONTROL: a retire the board refuses is said, and the row stays
+  board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
+  touch "$BOARD.retire-fails"
+  run "$SUBJECT_TRIAGE" retro
+  assert_output --partial 'retro: the cleared lesson rows were not all retired'
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
   assert_output 1
 }

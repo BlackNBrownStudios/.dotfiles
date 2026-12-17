@@ -21,8 +21,9 @@ use crate::session_actions::Runner;
 use crate::table::{Keys, Row, Summary, Val};
 use agent_core::fmt::usd;
 
-/// A snapshot older than this is amber: the timer writes it every 15 minutes.
-pub const STALE_SECS: i64 = 2 * 3600;
+/// A snapshot older than this is amber: the timer writes it every 15 minutes, and the Costs tab
+/// reads it as stale on the same two hours as fleet-cost.json.
+pub const STALE_SECS: i64 = crate::fleet_cost::STALE_SECS;
 
 /// What each column says, defined once for both surfaces.
 pub const LEGEND: &[(&str, &str)] = &[
@@ -77,7 +78,9 @@ pub struct Key {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Source {
-    pub name: String,
+    /// The source's name, the key `ROUTE_KEY_SOURCE` and an account row name it by.
+    #[serde(rename = "name")]
+    pub source: String,
     pub kind: String,
     pub reserve: Option<f64>,
     pub parent: Option<String>,
@@ -102,7 +105,9 @@ pub struct Snapshot {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Conf {
-    pub name: String,
+    /// The runner's conf name.
+    #[serde(rename = "name")]
+    pub runner: String,
     pub invalid: bool,
     pub enabled: bool,
     pub priority: Option<String>,
@@ -159,9 +164,9 @@ pub struct Consumer {
     pub kind: &'static str,
     pub priority: String,
     pub runs_on: String,
-    pub budget: String,
-    pub spent: String,
-    pub fallback: String,
+    pub budget: Shown,
+    pub spent: Shown,
+    pub fallback: Shown,
     pub status: String,
     /// Who the key says uses it (its metadata.consumer), for a key row.
     pub who: Option<String>,
@@ -200,9 +205,9 @@ impl Consumer {
             "consumer" => &self.consumer,
             "priority" => &self.priority,
             "runs_on" => &self.runs_on,
-            "budget" => &self.budget,
-            "spent" => &self.spent,
-            "fallback" => &self.fallback,
+            "budget" => self.budget.full(),
+            "spent" => self.spent.full(),
+            "fallback" => self.fallback.full(),
             "status" => &self.status,
             _ => "",
         }
@@ -222,12 +227,12 @@ fn prio_rank(p: &str) -> u8 {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Consumers {
     /// The folded line: counts, each team's spend, the Codex lines and any MISMATCH.
-    pub head: String,
+    pub head: Shown,
     /// `bad` with a MISMATCH or a must consumer at its cap, `warn` with a stale, missing or
     /// unreadable input or a key Burn calls unreadable, `ok` otherwise.
     pub level: &'static str,
     /// Set when the snapshot is older than `STALE_SECS`.
-    pub stale: Option<String>,
+    pub stale: Option<Shown>,
     pub errors: Vec<Shown>,
     pub columns: &'static [&'static str],
     pub headers: Vec<&'static str>,
@@ -235,7 +240,7 @@ pub struct Consumers {
     /// One line per team and per unlabelled-by-the-gateway source (Codex): its priority and budget.
     pub pools: Vec<String>,
     /// The gateway's aliases and fallback edges, one line, or why they are unknown.
-    pub routes: String,
+    pub routes: Shown,
     pub legend: &'static [(&'static str, &'static str)],
     pub table: Option<Summary>,
 }
@@ -296,7 +301,7 @@ impl<'a> Ctx<'a> {
             .find(|k| k.alias.as_deref() == Some(alias))
     }
     fn source(&self, name: &str) -> Option<&'a Source> {
-        self.snap?.sources.iter().find(|s| s.name == name)
+        self.snap?.sources.iter().find(|s| s.source == name)
     }
     fn account(&self, name: &str) -> Option<&'a Account> {
         self.burn.accounts.iter().find(|a| a.name == name)
@@ -382,7 +387,7 @@ impl<'a> Ctx<'a> {
             }
         }
         if let Some(s) = src.filter(|s| s.priority.as_deref() == Some("low")) {
-            return Some(format!("source {} is low priority", s.name));
+            return Some(format!("source {} is low priority", s.source));
         }
         None
     }
@@ -414,7 +419,7 @@ fn key_status(c: &Ctx, k: &Key, team: Option<&Team>) -> Option<String> {
         .sources
         .iter()
         .find(|s| s.key.as_deref() == Some(alias))?;
-    room_status(c.account(&src.name)?)
+    room_status(c.account(&src.source)?)
 }
 
 fn room_status(a: &Account) -> Option<String> {
@@ -454,7 +459,7 @@ fn runner_row(c: &Ctx, f: &Conf, key: Option<&Key>) -> Consumer {
         .as_deref()
         .is_some_and(|t| t.ends_with("-native"));
     let mut row = Consumer {
-        consumer: f.name.clone(),
+        consumer: f.runner.clone(),
         kind: "runner",
         priority: prio.clone(),
         runs_on: format!("{} {model} via {route}", f.harness),
@@ -464,35 +469,35 @@ fn runner_row(c: &Ctx, f: &Conf, key: Option<&Key>) -> Consumer {
     let (mut team, mut src) = (None, None);
     if let Some(k) = key {
         team = c.team(k.team.as_deref());
-        row.budget = format!(
+        row.budget = Shown::note(&format!(
             "{} (key {})",
             k.team.as_deref().unwrap_or("no team"),
             k.alias.as_deref().unwrap_or("-")
-        );
-        row.spent = spent(k);
-        row.fallback = c.fallback(&f.route_model.iter().cloned().collect::<Vec<_>>());
+        ));
+        row.spent = Shown::note(&spent(k));
+        row.fallback = Shown::note(&c.fallback(&f.route_model.iter().cloned().collect::<Vec<_>>()));
         status = key_status(c, k, team);
     } else if let Some(s) = f.source.as_deref() {
         src = c.source(s);
         let acct = c.account(s);
-        row.budget = match src {
+        row.budget = Shown::note(&match src {
             Some(x) if x.kind == "codex" => format!("{s} plan, {}", stops(x)),
             Some(x) => format!("{s} ({})", x.kind),
             None => format!("{s} (not a source)"),
-        };
-        row.spent = acct.map_or("-".into(), |a| format!("{} week", a.used_text));
+        });
+        row.spent = Shown::note(&acct.map_or("-".into(), |a| format!("{} week", a.used_text)));
         status = acct.and_then(room_status);
     } else if f.harness == "claude" && native {
-        row.budget = "Claude accounts".into();
-        row.spent = "in Burn".into();
+        row.budget = Shown::note("Claude accounts");
+        row.spent = Shown::note("in Burn");
     } else {
-        row.budget = "-".into();
-        row.spent = "-".into();
+        row.budget = Shown::note("-");
+        row.spent = Shown::note("-");
     }
     if native {
-        row.fallback = "none (native)".into();
+        row.fallback = Shown::note("none (native)");
     } else if row.fallback.is_empty() {
-        row.fallback = c.fallback(&f.route_model.iter().cloned().collect::<Vec<_>>());
+        row.fallback = Shown::note(&c.fallback(&f.route_model.iter().cloned().collect::<Vec<_>>()));
     }
     if !f.enabled {
         status = Some("disabled".into());
@@ -523,9 +528,9 @@ fn key_row(c: &Ctx, k: &Key, taken: &BTreeSet<&str>) -> Consumer {
         kind: "key",
         priority: prio.clone(),
         runs_on,
-        budget: k.team.clone().unwrap_or_else(|| "own budget".into()),
-        spent: spent(k),
-        fallback: c.fallback(&k.models),
+        budget: Shown::note(k.team.as_deref().unwrap_or("own budget")),
+        spent: Shown::note(&spent(k)),
+        fallback: Shown::note(&c.fallback(&k.models)),
         status: status.unwrap_or_else(|| "ok".into()),
         who: k.consumer.clone(),
         ..Consumer::default()
@@ -556,7 +561,7 @@ pub fn build(r: &Read, burn: &Burn, now: i64, k: Keys) -> Consumers {
             runner_row(&c, f, key)
         })
         .collect();
-    let taken: BTreeSet<&str> = confs.iter().map(|f| f.name.as_str()).collect();
+    let taken: BTreeSet<&str> = confs.iter().map(|f| f.runner.as_str()).collect();
     if let Some(s) = c.snap {
         rows.extend(
             s.keys
@@ -576,10 +581,10 @@ pub fn build(r: &Read, burn: &Burn, now: i64, k: Keys) -> Consumers {
     });
     let mut errors = r.errors.clone();
     let stale = c.snap.filter(|s| now - s.at > STALE_SECS).map(|s| {
-        format!(
+        Shown::note(&format!(
             "stale: the gateway snapshot is {}h old (claude-acct gateway, timer claude-acct-usage)",
             (now - s.at) / 3600
-        )
+        ))
     });
     if c.snap.is_some_and(|s| s.aliases.is_none()) {
         errors.note(
@@ -601,7 +606,7 @@ pub fn build(r: &Read, burn: &Burn, now: i64, k: Keys) -> Consumers {
     let view_rows: Vec<Consumer> = view_rows.into_iter().cloned().collect();
     let pools = pools(&c);
     Consumers {
-        head: head(&rows, mismatches, &c),
+        head: Shown::note(&head(&rows, mismatches, &c)),
         level,
         stale,
         errors,
@@ -609,7 +614,7 @@ pub fn build(r: &Read, burn: &Burn, now: i64, k: Keys) -> Consumers {
         headers: Consumer::COLUMNS.iter().map(|k| header(k)).collect(),
         rows: view_rows,
         pools,
-        routes: routes(c.snap),
+        routes: Shown::note(&routes(c.snap)),
         legend: LEGEND,
         table: Some(table),
     }
@@ -680,12 +685,12 @@ fn pools(c: &Ctx) -> Vec<String> {
         .collect();
     out.extend(s.sources.iter().filter(|x| x.kind == "codex").map(|x| {
         let used = c
-            .account(&x.name)
+            .account(&x.source)
             .map_or("-".into(), |a| a.used_text.clone());
         format!(
             "source {} {} Codex plan, {}, week used {used}",
             x.priority.as_deref().unwrap_or("-"),
-            x.name,
+            x.source,
             stops(x)
         )
     }));
@@ -751,7 +756,7 @@ mod tests {
 
     fn conf(name: &str, prio: &str, harness: &str, route: &str, transport: &str) -> Conf {
         Conf {
-            name: name.into(),
+            runner: name.into(),
             enabled: true,
             priority: Some(prio.into()),
             harness: harness.into(),
@@ -815,7 +820,7 @@ mod tests {
         assert_eq!(r.status, "MISMATCH: lazer-pool is low priority");
         assert_eq!(r.level, "bad");
         assert_eq!(c.level, "bad");
-        assert!(c.head.starts_with("1 MISMATCH | "), "{}", c.head);
+        assert!(c.head.full().starts_with("1 MISMATCH | "), "{}", c.head);
         assert_eq!(c.rows[0].consumer, "nightly-thing", "a MISMATCH leads");
     }
 
@@ -976,7 +981,7 @@ mod tests {
         assert_eq!(row(&c, "claude-reserve").who.as_deref(), Some("cl --lazer"));
         let s = row(&c, "claude-acct");
         assert_eq!(
-            (s.budget.as_str(), s.spent.as_str()),
+            (s.budget.full(), s.spent.full()),
             ("Claude accounts", "in Burn")
         );
         assert!(c
@@ -988,7 +993,7 @@ mod tests {
             .iter()
             .any(|p| p.contains("codex-core Codex plan, stops at 95%")));
         assert_eq!(
-            c.routes,
+            c.routes.full(),
             "aliases: fast -> gpt-oss-120b; fallbacks: gpt-oss-120b -> gemini-flash"
         );
     }
@@ -1006,8 +1011,9 @@ mod tests {
         assert_eq!(c.level, "warn");
         assert!(c
             .stale
-            .as_deref()
+            .as_ref()
             .unwrap()
+            .full()
             .starts_with("stale: the gateway snapshot is 2h old"));
         let r = Read {
             snapshot: None,
@@ -1024,7 +1030,7 @@ mod tests {
         let mut none = conf("x", "low", "claude", "subscription", "anthropic-native");
         none.priority = None;
         let bad = Conf {
-            name: "y".into(),
+            runner: "y".into(),
             invalid: true,
             priority: Some("must".into()),
             ..Conf::default()

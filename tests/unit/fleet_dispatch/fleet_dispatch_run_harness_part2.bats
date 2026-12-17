@@ -120,7 +120,10 @@ load 'fleet_dispatch_run_harness_part2'
   worker '2.0 16 1 50' false
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'wt new'
-  assert_not_called 'ssh'
+  # No probe and no start: the one call an unplaced peer gets is the pass's headroom push (headroom_push, ar-8965).
+  local push="'fleet-put' 'agentctl/dispatch/headroom.json'"
+  assert_called "$push"
+  assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" "$(grep -cF -- "$push" "$NOTES_FIXTURE/calls.log")"
   worker '2.0 16 0 50'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   assert_output --partial 'razer-laptop has no wt, or a store that is not a peer clone (store-sync join)'
@@ -150,6 +153,25 @@ load 'fleet_dispatch_run_harness_part2'
   WORKER_MEM='' worker '2.0 16 1 50'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
   assert_output --partial 'razer-laptop did not report its memory (fleet-dispatch mem there'
+}
+
+
+# ar-8968: hp-victus answered the pass's probe, a later call ran past 90s, and every item after it was placed there and failed.
+@test "a worker whose ssh call ran past the deadline earlier in the run takes no more starts, though its probe answered (ar-8968)" {
+  game_ready
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  worker '2.0 16 1 50'
+  # NEGATIVE CONTROL: the probe answers and nothing marks the worker, so it takes the start.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  refute_output --partial 'earlier in this run'
+  # The probe answers, then the run's marker for the worker's dest appears (_fh_ssh, a call past the deadline).
+  echo 'kb@192.0.2.26' > "$NOTES_FIXTURE/ssh.wedge"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_output --partial 'razer-laptop did not answer over ssh earlier in this run'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued fix-menu)" ] || fail "the pass moved the item: $output"
 }
 
 

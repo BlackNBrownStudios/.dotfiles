@@ -28,8 +28,8 @@ const agent = (o) => ({ target: "lab:w-1", short: "w-1", session: "c1", project:
   question: { kind: "tool", text: "Run `rm x`?" }, wrote: now() - 300, need: { kind: "perm", label: "Permission" }, ...o });
 // An ask as hub_core::boards::Ask serves it: `session` is the tmux session that filed it,
 // `claude_session` the Claude session, `judge_line` the server's wording of the judge's verdict.
-const ask = (o) => ({ id: "a1", project: "p", kind: "question", question: "Ship it? CI is green.", title: { role: "title", text: "Ship it?" }, body: "CI is green.",
-  options: ["yes", "no"], recommend: "no", session: "shepherd", claude_session: "", judge: "", judge_line: "", created: now() - 3 * 3600, ...o });
+const ask = (o) => ({ id: "a1", project: "p", kind: "question", question: { role: "note", text: "Ship it? CI is green." }, title: { role: "title", text: "Ship it?" }, body: "CI is green.",
+  options: ["yes", "no"], recommend: "no", session: "shepherd", claude_session: "", judge: "", judge_line: { role: "note", text: "" }, created: now() - 3 * 3600, ...o });
 // A Needs you row for an ask: the label and holds line come from hub_core::home::NeedRow.
 const needRow = (a, o) => ({ ask: a, label: "Question", holds_line: "", ...o });
 
@@ -88,7 +88,7 @@ test("an ask's band shows the server's label and what it holds, nothing the page
 });
 
 test("an ask's options say what each does, the recommended one why, and its context shows", () => {
-  const html = askHtml(ask({ notes: ["ship now", "wait a day"], why: "CI flaked twice", context: "the release is Friday" }));
+  const html = askHtml(ask({ notes: [{ role: "note", text: "ship now" }, { role: "note", text: "wait a day" }], why: { role: "note", text: "CI flaked twice" }, context: "the release is Friday" }));
   assert.match(html, /<button class="aopt" data-a="yes"><span class="aok">yes<\/span><span class="aon">ship now<\/span><\/button>/);
   assert.match(html, /<button class="aopt rec" data-a="no"><span class="aok">no<\/span><span class="aon">wait a day<\/span><span class="aow">recommended: CI flaked twice<\/span>/);
   assert.match(html, /<div class="actx md"><p>the release is Friday<\/p><\/div>/);
@@ -103,13 +103,13 @@ test("an ask's preview images show between its context and its answers, each ser
 test("the judge's line is the server's wording, shown as it came, and an ask never judged has none", () => {
   // The wording (answered, would answer, assumes at, deferred) is hub_core::boards::Ask::judge_words,
   // tested there; the page only draws the line.
-  assert.match(askHtml(ask({ judge: "human", judge_line: "Judge: deferred (taste) - only you know" })), /<div class="cline">Judge: deferred \(taste\) - only you know<\/div>/);
-  assert.match(askHtml(ask({ judge_line: "Judge: would answer \"yes\", type not proven" })), /Judge: would answer &quot;yes&quot;, type not proven<\/div>/);
+  assert.match(askHtml(ask({ judge: "human", judge_line: { role: "note", text: "Judge: deferred (taste) - only you know" } })), /<div class="cline">Judge: deferred \(taste\) - only you know<\/div>/);
+  assert.match(askHtml(ask({ judge_line: { role: "note", text: "Judge: would answer \"yes\", type not proven" } })), /Judge: would answer &quot;yes&quot;, type not proven<\/div>/);
   assert.doesNotMatch(askHtml(ask()), /Judge:/);
 });
 
 test("an ask's Details fold carries the judge's fields and a Full log fold that reads the trace when opened", () => {
-  const html = askHtml(ask({ judge: "human", rule: "taste", reason: "only you know", answered_by: "", answer_note: "" }));
+  const html = askHtml(ask({ judge: "human", rule: "taste", reason: { role: "note", text: "only you know" }, answered_by: "", answer_note: { role: "note", text: "" } }));
   assert.match(html, /<details class="cfold" data-k="ask:a1"><summary>Details<\/summary><dl>.*<dt>judge<\/dt><dd>human<\/dd><dt>rule<\/dt><dd>taste<\/dd><dt>reason<\/dt><dd>only you know<\/dd><\/dl>/s);
   assert.doesNotMatch(html, /answered by/, "an empty field is left out");
   assert.match(html, /<details class="cfold" data-k="trace:a1"><summary>Full log<\/summary><div class="muted">Reading\.\.\.<\/div><\/details>/);
@@ -375,7 +375,7 @@ test("a failed read of the parked asks says so in the Parked fold, never an empt
 });
 
 test("the Parked fold is the shared table over the served rows, each with its Unpark button", () => {
-  ctx.input = parkedData([{ id: "c3", project: "dotfiles", parked_until: "2026-12-01", question: "Ship it?", title: { role: "title", text: "Ship it?" } }]);
+  ctx.input = parkedData([{ id: "c3", project: "dotfiles", parked_until: "2026-12-01", question: { role: "note", text: "Ship it?" }, title: { role: "title", text: "Ship it?" } }]);
   vm.runInContext("pkd.data = input; pkd.err = null", ctx);
   const html = vm.runInContext("parkedSection()", ctx);
   assert.match(html, /Parked <span class="muted">1<\/span>/);

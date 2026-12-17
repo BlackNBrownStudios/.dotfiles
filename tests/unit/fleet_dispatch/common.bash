@@ -123,8 +123,12 @@ setup() {
   # runner's own /proc/stat would otherwise decide the load cases.
   export DISPATCH_CPU_SAMPLES="$SANDBOX/cpu.samples" DISPATCH_PROC_STAT="$SANDBOX/stat"
   echo 'cpu  0 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
+  # No live run unless a test is about it (codex_run): process_run_live reads this empty /proc, so a sibling test's
+  # agent-codex stub on the CI runner is not a live run here (run 49658115630 read one as cx's and failed a start).
+  export DISPATCH_PROC="$SANDBOX/proc"
   export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
   export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
+  export DISPATCH_GRANT_CACHE="$SANDBOX/bot-grants"
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
   export DISPATCH_KEPT_MIN=0   # headroom and hosts read now unless a test is about kept_read, as a test changes the fixtures after a pass
   export DISPATCH_START_LOAD=0   # a start adds no pending load unless a test is about it, whatever the runner's cores
@@ -133,12 +137,19 @@ setup() {
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
   stub_notes
   stub_notes_log
+  stub_notes_retire
   # logline's journal (`logger -t fleet-dispatch`): each line to $FLEET_DISPATCH_JOURNAL.
   export FLEET_DISPATCH_JOURNAL="$SANDBOX/journal"
   stub logger 'printf "%s\n" "${@: -1}" >> "$FLEET_DISPATCH_JOURNAL"'
   stub agent-hold 'exit 0'
   stub store-sync 'exit 0'   # reap reads a peer host's items from origin (stores_fresh); this one is current
   stub store-sync-age 'exit 0'
+  # headless_land's transient unit (dispatch_land): land-unit.rc, when present, is its start's exit; with none the
+  # start fails, so a green PR goes to its lander unless a test is about the headless land, and no test starts a real
+  # unit or agent-land. Any other systemd-run (no_inherit's scope) runs its command.
+  stub systemd-run "$LAND_UNIT_STUB"'
+while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done
+exec "$@"'
   stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   stub fleet-presence 'echo "away 45 tmux"'
   # A fresh fleet state document with no session in it: the pace target counts none unless a test adds them.
@@ -159,6 +170,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   stub judge-stub 'echo "judge called" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/judge.out" 2>/dev/null'
   # The real agent-queue, copied (never linked: a test that restubs it must not write through).
   sandbox_split_tool agent-queue
+  export WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"; echo "$(date +%s) no" > "$WORKFLOW_SCOPE_FILE"   # kit never reads the real gh token (workflow_scope_held)
   # The ladder `notes projects --stages` prints; the stub answers projects lists only.
   export LAB_STAGES="draft dev alpha beta prod"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
@@ -176,8 +188,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   unset CLAUDE_AUTO_DROP_TOOLS
   # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
   LAUNCH_ENV=$(bash -c '. "$HOME/.config/shared-hooks/claude-telemetry.sh" && claude_launch_env' 2>/dev/null)
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/bin/fleet-dispatch"
+  source_untraced "$REPO_ROOT/.local/bin/fleet-dispatch"
 }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
@@ -195,10 +206,13 @@ class_floors() {
 
 # The rm first: $SANDBOX/bin/agent-queue is a link into its split folder (sandbox_split_tool), and a write through it
 # made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
+# The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
+LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
+'
 stub() { rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
-# mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID`, so a test
-# can assert the whole command line.
-mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g' "$@"; }
+# mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
+# AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
+mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g; s/AGENT_QUEUE_SID=[0-9a-f-]{36}/AGENT_QUEUE_SID=SID/g' "$@"; }
 
 # started_item <slug> <session> [origin] [area] [from] [state] [project] -- a started queue item on
 # that session (<server>:<name>): the one record of a running session.
@@ -223,6 +237,7 @@ started_item() {
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
 # `tag (--add|--remove <tag>)... <id>` edits the row's tags, and the feed reads an #owner/<human|agent> tag as `owner` (null with none); `log` prints log.jsonl, or fails once log.fail exists, and `ingest record` appends to it.
 # `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
+# `outbox list` prints $F/outbox, the waiting lines as `line<TAB>text`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
 #!/usr/bin/env bash
@@ -233,6 +248,7 @@ while [ $# -gt 0 ]; do
 done
 case "${args[0]}" in
   log|ingest) exec "${0%/*}/notes-log" "${args[@]}" ;;   # stub_notes_log
+  outbox) cat "$F/outbox" 2>/dev/null || true ;;   # an empty outbox lists nothing and succeeds, as notes does
   projects)   # $F/projects.fail fails the plain list (the project read), as a lock or timeout would
     [[ " ${args[*]} " == *" --"* ]] || [ ! -f "$F/projects.fail" ] || exit 1
     case " ${args[*]} " in
@@ -355,6 +371,7 @@ case "${args[0]}" in
         Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src"
         # as notes does (rehome_items), an active queue item on the row follows it to the new lane
         agent-queue rehome "$Q" --from "$p" --board "$p" --lane "$to" >/dev/null 2>&1 || true ;;
+      retire) exec "${0%/*}/notes-retire" "$f" "${args[@]:3}" ;;   # stub_notes_retire
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
         [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
@@ -392,6 +409,26 @@ case "${args[0]}" in
 esac
 EOF
   chmod +x "$SANDBOX/bin/notes-log"
+}
+
+# stub_notes_retire -- the notes stub's `ptask <p> [--agent] retire` ($SANDBOX/bin/notes-retire <rows file> <args after retire>):
+# `--origin <o> [--within <prefix>] --keep <cause>... [--dry-run]` ticks each open [ ] row of that origin whose cause is under
+# the prefix and not kept (dry run: prints `would retire <id> (cause <c>)` and changes nothing), as notes does.
+stub_notes_retire() {
+  cat > "$SANDBOX/bin/notes-retire" <<'EOF'
+#!/usr/bin/env bash
+f=$1; shift; o= w= keep=" " dry=0
+while [ $# -gt 0 ]; do case $1 in --origin) o=$2; shift ;; --within) w=$2; shift ;; --keep) ;; --dry-run) dry=1 ;; *) keep+="$1 " ;; esac; shift; done
+awk -F'\t' -v OFS='\t' -v o="$o" -v w="$w" -v keep="$keep" -v dry="$dry" '{
+    c = match($2, / cause:[^ ]+/) ? substr($2, RSTART + 7, RLENGTH - 7) : ""
+    if ($2 ~ /^- \[ \]/ && index($2, " origin:" o " ") && c != "" && index(c, w) == 1 && !index(keep, " " c " ")) {
+      match($2, /id:[^ ]+/); id = substr($2, RSTART + 3, RLENGTH - 3)
+      if (dry) print "would retire " id " (cause " c ")"; else sub(/^- \[ \]/, "- [x]", $2)
+    }
+    if (!dry) print }' "$f" > "$f.out"
+if [ "$dry" = 1 ]; then cat "$f.out"; rm -f "$f.out"; else mv "$f.out" "$f"; fi
+EOF
+  chmod +x "$SANDBOX/bin/notes-retire"
 }
 
 # dispatch_started <date -d time> <item> [origin] -- a dispatch `started` event at that time in the record `notes log` prints.
@@ -820,14 +857,16 @@ regate_gh() {
 if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id"; exit; fi
 [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
 }
-# steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`)
-# and `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id>; a job with no file is one gh cannot read.
-# lost_rollup <head> <step conclusions of job 11>... writes both, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
-# lint passed; job 11 ran those steps (none: its runner was lost before it began), the gate ran two.
+# steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`),
+# `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id> and `gh api .../check-runs/<id>/annotations`
+# answering $NOTES_FIXTURE/ann.<id> (ann writes one); a job with no file is one gh cannot read.
+# lost_rollup <head> <step conclusions of job 11>... writes them, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
+# lint passed; job 11 ran those steps (none: its runner was lost before it began) and failed a test, the gate ran two and failed on its needs.
 steps_gh() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 case "$*" in
 api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/job.$id" ;;
+api\ */check-runs/*/annotations*) id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE/ann.$id" ] || exit 1; cat "$NOTES_FIXTURE/ann.$id" ;;
 *"--json headRefOid,statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
 *) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
 esac'
@@ -839,6 +878,8 @@ lost_rollup() {
         startedAt: "2026-12-07T\(.[3])Z", completedAt: "2026-12-07T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/101/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
   jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$NOTES_FIXTURE/job.11"
   jq -cn '{conclusion: "failure", steps: [{name: "s", conclusion: "success"}, {name: "t", conclusion: "failure"}]}' > "$NOTES_FIXTURE/job.13"
+  ann 11 'not ok 3 a pane keeps its title'
+  ann 13 'a shell tests job ended failure'
 }
 ann() {
   local id=$1; shift
@@ -1134,7 +1175,7 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 # worker <load cores ready mem% [conflict [notes]]> [place] [first] [harnesses] [kit] -- one fleet worker, razer-laptop, in an inventory whose
 # ansible_host sits in another group and that lists the workstation, state, with the game repo cloned. ssh answers its probe with those
 # four words (a fifth, 1, says its store is in a merge conflict; a sixth, 0, that it has no ~/.notes clone) and runs any other command here, so the tmux stub stands in for the worker's server.
-# ssh.rc, when present, is ssh's own exit (255: the worker did not answer).
+# ssh.rc, when present, is ssh's own exit (255: the worker did not answer); ssh.wedge, a dest the run marks wedged after the probe answers.
 # first is its fleet_first, a YAML list such as "[canary]"; harnesses its fleet_harnesses, such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
 # WORKER_MEM is its `fleet-dispatch mem` section, default 64 GiB with 60 available and no session (about 47 sessions of
@@ -1173,7 +1214,11 @@ EOF
 [ ! -e "$NOTES_FIXTURE/ssh.rc" ] || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
 eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
-case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || : ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
+case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || :
+  # ssh.wedge, when present, is the ssh dest _fh_ssh marks wedged once the probe has answered: a later call that ran past the deadline.
+  [ ! -e "$NOTES_FIXTURE/ssh.wedge" ] || [ -z "${FLEET_SSH_WEDGED_DIR:-}" ] || { mkdir -p "$FLEET_SSH_WEDGED_DIR"; : > "$FLEET_SSH_WEDGED_DIR/$(cat "$NOTES_FIXTURE/ssh.wedge")"; } ;; "fleet-dispatch kit") cat "$NOTES_FIXTURE/ssh.kit" ;; "awk /^btime "*) cat "$NOTES_FIXTURE/ssh.btime" 2>/dev/null || : ;; *) export HOME="${WORKER_HOME:-$HOME}"; "$@" ;; esac'
+  # The worker's boot time (reap's booted_since) is ssh.btime, an epoch, and none without one: this machine's
+  # /proc/stat would read every item started on the fixtures' 2026-11-03 as killed by a reboot.
   # The worker's fleet-dispatch is this checkout's, never the one deployed on this machine's PATH.
   stub fleet-dispatch "exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\""
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
@@ -1181,7 +1226,13 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   # systemd-run.rc, when present, is the pull's exit. WORKER_HOME, when set, is the worker's home: a command
   # the ssh stub runs sees it as $HOME, so the worker's store clone is a directory apart from this one's.
   stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
+  stub systemd-run "$LAND_UNIT_STUB"'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
+  # The worker's user journal (reap's oom_killed) is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
+  # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
+  stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
+while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
+[ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
+while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   unset FLEET_HOSTS_JSON
 }
 

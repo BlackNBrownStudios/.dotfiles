@@ -1,7 +1,5 @@
 //! Wall-clock strings the bash tools wrote with `date`, from libc's own calendar (gmtime_r,
-//! localtime_r), so the crate needs no dependency and reads TZ as `date` does.
-
-use std::time::{SystemTime, UNIX_EPOCH};
+//! localtime_r), so the calendar needs no dependency and reads TZ as `date` does.
 
 #[repr(C)]
 struct Tm {
@@ -24,12 +22,8 @@ extern "C" {
     fn mktime(tm: *mut Tm) -> i64;
 }
 
-/// Whole seconds since the epoch, now.
-pub fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+/// Whole seconds since the epoch, now: agent-core's one clock.
+pub use agent_core::now;
 
 fn broken_down(t: i64, local: bool) -> Tm {
     let mut tm = Tm {
@@ -134,6 +128,11 @@ pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe - 719_468
+}
+
+/// C's isspace in the C locale.
+pub(crate) fn c_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 
 /// Seconds since the epoch of an ISO time a queue header holds (`started:`): `YYYY-MM-DDTHH:MM:SS`
@@ -281,7 +280,7 @@ pub fn from_utc_iso(s: &str) -> Result<i64, String> {
     let b = s.as_bytes();
     let mut at = 0;
     let mut num = |max: usize, lo: i64, hi: i64, then: u8| -> Option<i64> {
-        while b.get(at).is_some_and(u8::is_ascii_whitespace) || b.get(at) == Some(&0x0b) {
+        while b.get(at).copied().is_some_and(c_space) {
             at += 1;
         }
         let start = at;

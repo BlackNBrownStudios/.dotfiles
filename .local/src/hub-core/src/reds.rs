@@ -53,12 +53,13 @@ pub struct Red {
     /// The queue item's project; empty when the item names none.
     #[serde(default)]
     pub project: String,
-    /// `<area> <name>` (`watch playground-nightly`), else the item's title.
-    #[serde(default)]
-    pub red: String,
-    /// The `cause:` tag: a commit or the fault's key.
-    #[serde(default)]
-    pub cause: Option<String>,
+    /// `<area> <name>` (`watch playground-nightly`), else the item's title: the key alerts and
+    /// schedules match a red by, so it is kept as written; sent as `red`.
+    #[serde(default, rename = "red")]
+    pub red_key: String,
+    /// The `cause:` tag: a commit or the fault's key; sent as `cause`.
+    #[serde(default, rename = "cause")]
+    pub cause_id: Option<String>,
     #[serde(default)]
     pub state: String,
     /// The tmux session working the item (`lab:dotfiles-agent-24`), once one started it.
@@ -68,8 +69,9 @@ pub struct Red {
     /// window's merged fix times after it was queued; none once settled or with too few fixes.
     #[serde(default)]
     pub due: Option<i64>,
-    #[serde(default)]
-    pub queued: Option<String>,
+    /// When it was queued, the item's stamp; sent as `queued`.
+    #[serde(default, rename = "queued")]
+    pub filed: Option<String>,
     #[serde(default)]
     pub finished: Option<String>,
     /// As the queue item stores it: `owner/repo#N`, a URL, or a bare number.
@@ -81,7 +83,9 @@ pub struct Red {
     /// Minutes from queued to finished, for a merged fix.
     #[serde(default)]
     pub fix_min: Option<i64>,
-    pub outcome: String,
+    /// fleet-bench's word for where the fix stands (`OPEN`, `SETTLED`); sent as `outcome`.
+    #[serde(rename = "outcome")]
+    pub result: String,
     /// Where the PR opens, when `pr` says enough to build it; filled here, never read.
     #[serde(default, skip_deserializing)]
     pub pr_url: Option<String>,
@@ -90,8 +94,8 @@ pub struct Red {
     pub level: Level,
     /// The board row the fix works as, its id alone (`ar-5133`): the ticket. None when the item
     /// names no row.
-    #[serde(default, deserialize_with = "text")]
-    pub row: Option<String>,
+    #[serde(default, rename = "row", deserialize_with = "text")]
+    pub row_id: Option<String>,
     /// What the fix names, each to its one page ([`Red::links`]); filled here, never read.
     #[serde(default, skip_deserializing)]
     pub links: Vec<ItemLink>,
@@ -137,7 +141,7 @@ impl Red {
     /// The outcome's hue: broken (came back, still red, no fix) is red, a fix waiting on a merge
     /// is amber, one in hand (queued, fixing) is grey, a settled one green.
     pub fn outcome_level(&self) -> Level {
-        match self.outcome.as_str() {
+        match self.result.as_str() {
             "came back" | "still red" | "no fix" => Level::Bad,
             "needs merge" => Level::Warn,
             "queued" | "fixing" => Level::Neutral,
@@ -147,12 +151,12 @@ impl Red {
 
     /// True while the red needs something: anything but fixed, cleared or cancelled.
     pub fn open(&self) -> bool {
-        !SETTLED.contains(&self.outcome.as_str())
+        !SETTLED.contains(&self.result.as_str())
     }
 
     /// When the fix was queued, as epoch seconds.
     pub fn queued_at(&self) -> Option<i64> {
-        self.queued.as_deref().and_then(crate::fleet::ts)
+        self.filed.as_deref().and_then(crate::fleet::ts)
     }
 
     /// When the fix item finished, as epoch seconds; none while it is open.
@@ -170,14 +174,8 @@ impl Red {
     /// row (the ticket), its queue item (the run), its session, then each PR and its CI runs.
     pub fn links(&self) -> Vec<ItemLink> {
         let mut out = vec![];
-        let mut add = |what, text: &str, link| {
-            out.push(ItemLink {
-                what,
-                text: text.to_string(),
-                link,
-            })
-        };
-        if let Some(id) = self.row.as_deref().filter(|r| !r.is_empty()) {
+        let mut add = |what, text: &str, link| out.push(ItemLink::new(what, text, link));
+        if let Some(id) = self.row_id.as_deref().filter(|r| !r.is_empty()) {
             add("row", id, Link::to(Kind::Row, id));
         }
         if !self.slug.is_empty() {
@@ -197,7 +195,7 @@ impl Red {
 
     fn rank(&self) -> usize {
         OPEN.iter()
-            .position(|o| *o == self.outcome)
+            .position(|o| *o == self.result)
             .unwrap_or(OPEN.len())
     }
 }
@@ -213,9 +211,9 @@ impl Row for Red {
 
     fn val(&self, col: &str) -> Val {
         match col {
-            "outcome" => Val::word(&self.outcome),
-            "row" => Val::word(self.row.as_deref().unwrap_or("")),
-            "red" => Val::word(&self.red),
+            "outcome" => Val::word(&self.result),
+            "row" => Val::word(self.row_id.as_deref().unwrap_or("")),
+            "red" => Val::word(&self.red_key),
             "project" => Val::word(&self.project),
             "queued" => self.queued_at().map_or(Val::None, |t| Val::Num(t as f64)),
             _ => Val::None,
@@ -239,7 +237,7 @@ impl Row for Red {
             "outcome" => Val::Num(
                 SETTLED
                     .iter()
-                    .position(|o| *o == self.outcome)
+                    .position(|o| *o == self.result)
                     .map_or(self.rank(), |i| OPEN.len() + 1 + i) as f64,
             ),
             c => self.val(c),
@@ -248,13 +246,13 @@ impl Row for Red {
 
     fn text(&self) -> String {
         [
-            self.red.as_str(),
+            &self.red_key,
             &self.project,
-            &self.outcome,
+            &self.result,
             &self.slug,
-            self.row.as_deref().unwrap_or(""),
+            self.row_id.as_deref().unwrap_or(""),
             self.pr.as_deref().unwrap_or(""),
-            self.cause.as_deref().unwrap_or(""),
+            self.cause_id.as_deref().unwrap_or(""),
         ]
         .join("\n")
         .to_lowercase()
@@ -316,7 +314,7 @@ fn failed(e: &str) -> String {
     format!("{SOURCE}: {}", why.join("; "))
 }
 
-/// A route from `fleet-triage triage`'s table (TRIAGE_ROUTES), as `--route` prints it: where a red
+/// A route from fleet-triage's table (TRIAGE_ROUTES), as `triage --route` prints it: where a red
 /// filed under its key goes, the skill that takes it and the row's tags.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Route {
@@ -335,7 +333,7 @@ impl Route {
     }
 }
 
-/// `fleet-triage triage --route` lines by key; a key the table has no route for (`-`) is left out.
+/// `triage --route` lines (`key TAB route TAB skill TAB tags`) by key; a key the table has no route for (`-`) is left out.
 pub fn parse_routes(out: &str) -> HashMap<String, Route> {
     out.lines()
         .filter_map(|l| {
@@ -350,9 +348,21 @@ pub fn parse_routes(out: &str) -> HashMap<String, Route> {
         .collect()
 }
 
-/// The route of each key (`watch X`, `runner X`, `unit X`), from one `fleet-triage triage --route`.
-pub fn routes(
-    runner: &dyn Runner,
+/// The route of each key (`watch X`, `runner X`, `unit X`): fleet-triage's `triage --route`, run in
+/// process through the fleet crate, its settings read from this process's environment.
+pub fn routes(keys: Vec<String>) -> Result<HashMap<String, Route>, String> {
+    let watches = agent_core::store::path("watches");
+    routes_in(
+        &fleet_tools::bench::routes::process_env,
+        &watches.to_string_lossy(),
+        keys,
+    )
+}
+
+/// `routes` with the environment `var` reads and the watch folder TRIAGE_WATCHES falls back to.
+pub fn routes_in(
+    var: &dyn Fn(&str) -> Option<String>,
+    watches: &str,
     mut keys: Vec<String>,
 ) -> Result<HashMap<String, Route>, String> {
     keys.sort();
@@ -360,11 +370,9 @@ pub fn routes(
     if keys.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut argv: Vec<String> = ["fleet-triage", "triage", "--route"]
-        .map(String::from)
-        .to_vec();
-    argv.extend(keys);
-    runner.run(&argv).map(|o| parse_routes(&o))
+    let mut ctx = fleet_tools::bench::routes::Ctx::from_env(var, watches)?;
+    ctx.load_table()?;
+    Ok(parse_routes(&ctx.triage_lookup(&keys)))
 }
 
 /// The rows as the section shows them; see `Reds`.
@@ -403,14 +411,14 @@ fn summary(open: &[Red], settled: &[Red]) -> String {
     let counts = |rows: &[Red], order: &[&str]| -> Vec<String> {
         let mut words: Vec<&str> = order.to_vec();
         for r in rows {
-            if !words.contains(&r.outcome.as_str()) {
-                words.push(&r.outcome);
+            if !words.contains(&r.result.as_str()) {
+                words.push(&r.result);
             }
         }
         words
             .iter()
             .filter_map(|w| {
-                let n = rows.iter().filter(|r| r.outcome == *w).count();
+                let n = rows.iter().filter(|r| r.result == *w).count();
                 (n > 0).then(|| format!("{n} {w}"))
             })
             .collect()
@@ -549,8 +557,8 @@ mod tests {
             .0;
         assert_eq!(
             (
-                by_outcome[0].outcome.as_str(),
-                by_outcome[by_outcome.len() - 1].outcome.as_str()
+                by_outcome[0].result.as_str(),
+                by_outcome[by_outcome.len() - 1].result.as_str()
             ),
             ("came back", "owned"),
             "outcome sorts worst first, the settled after the open"
@@ -589,11 +597,11 @@ mod tests {
         let line = r#"{"slug":"red-fleet-liveness-1124","row":"ar-5133","red":"watch fleet-liveness","state":"done","session":"lab:dotfiles-agent-1","queued":"2026-11-24T15:13:08Z","pr":"Kblack0610-lab/.dotfiles#3409","merged":"d231ad22","outcome":"fixed"}"#;
         let r = split(vec![serde_json::from_str(line).unwrap()]);
         let f = &r.settled[0];
-        assert_eq!(f.row.as_deref(), Some("ar-5133"));
+        assert_eq!(f.row_id.as_deref(), Some("ar-5133"));
         let got: Vec<(&str, String, String)> = f
             .links
             .iter()
-            .map(|l| (l.what, l.text.clone(), l.link.href()))
+            .map(|l| (l.what, l.text.full().to_string(), l.link.href()))
             .collect();
         assert_eq!(
             got,
@@ -631,7 +639,7 @@ mod tests {
         let bare = split(vec![bare]);
         let w: Vec<&str> = bare.open[0].links.iter().map(|l| l.what).collect();
         assert_eq!(w, ["item"], "no empty ticket link");
-        assert_eq!(bare.open[0].row, None);
+        assert_eq!(bare.open[0].row_id, None);
     }
 
     #[test]
@@ -684,6 +692,45 @@ mod tests {
     }
 
     #[test]
+    fn routes_read_the_table_in_process_and_fail_on_a_missing_one() {
+        let d = std::env::temp_dir().join(format!("hub-reds-routes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("routes"),
+            "^fix.runner.: dream is\tagent\tfix-red\tfix it\t#size/s\n",
+        )
+        .unwrap();
+        let root = d.display().to_string();
+        let var = |table: &'static str| {
+            let root = root.clone();
+            move |k: &str| match k {
+                "TRIAGE_ROUTES" => Some(format!("{root}/{table}")),
+                "TRIAGE_WATCH_STATE" => Some(format!("{root}/state")),
+                "BENCH_SKILLS_DIR" => Some(format!("{root}/skills")),
+                "BENCH_NOTES_CMD" => Some("no-such-notes-command".into()),
+                _ => None,
+            }
+        };
+        let watches = format!("{root}/watches");
+        let keys = vec![
+            "runner dream".into(),
+            "runner other".into(),
+            "runner dream".into(),
+        ];
+        let got = routes_in(&var("routes"), &watches, keys.clone()).unwrap();
+        assert_eq!(got.len(), 1, "a key no line routes is left out: {got:?}");
+        assert_eq!(got["runner dream"].word(), "agent fix-red");
+        assert_eq!(got["runner dream"].tags, "#size/s");
+        assert!(routes_in(&var("routes"), &watches, vec![])
+            .unwrap()
+            .is_empty());
+        let err = routes_in(&var("missing"), &watches, keys).unwrap_err();
+        assert!(err.starts_with("cannot read "), "{err}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn the_summary_says_when_nothing_is_open_or_queued() {
         let r = read(&fixed(Ok(""))).unwrap();
         assert!(r.open.is_empty() && r.settled.is_empty());
@@ -704,7 +751,7 @@ mod tests {
             "2 open: 1 fixing, 1 retrying | none settled in 7d"
         );
         assert_eq!(
-            r.open[1].outcome, "retrying",
+            r.open[1].result, "retrying",
             "an unknown outcome is open, last"
         );
     }

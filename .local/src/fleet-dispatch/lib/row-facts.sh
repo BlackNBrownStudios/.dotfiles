@@ -259,25 +259,26 @@ gates_reread() {
   [ -z "$GATE_ERR" ]
 }
 
-# load_extras -- fill the caller's `local -A DET PLN PAR RNK RLD GAT` from one board read, by "<project>\t<lane>\t<id>":
+# load_extras -- fill the caller's `local -A DET PLN PAR RNK FLT RLD GAT` from one board read, by "<project>\t<lane>\t<id>":
 # DET the row's "<planned 0|1>\t<details json>", PLN 1 when the row is tagged #plan, RNK its feed `rank`
-# (RANK_JQ's `frank`), RLD its feed `release_due` (the project's Target: day the rank read, RANK_JQ's why), GAT its gate tags (load_gates); PAR by id alone (a child may sit on another
+# (RANK_JQ's `frank`), FLT 1 when that rank ranks it a fault (the feed's `fault`, the one source of RANK_JQ's `fault` why), RLD its feed `release_due` (the project's Target: day the rank read, RANK_JQ's why), GAT its gate tags (load_gates); PAR by id alone (a child may sit on another
 # project's board), 1 for a parent: an open row names it in `#of/`, in any release (the feed's `open_of`; its
 # `rows` hold the open release alone, so a parent whose children were aimed later read as a leaf and ran
 # empty, ar-1836 twice on 2026-11-30).
 load_extras() {
-  local board p l i r t g d rd
+  local board p l i r f t g d rd
   load_gates
   board=$(notes board --json 2>/dev/null) && load_sprints "$board"
-  while IFS=$'\t' read -r p l i r rd t g d; do
+  while IFS=$'\t' read -r p l i r f rd t g d; do
     DET["$p"$'\t'"$l"$'\t'"$i"]="$g"$'\t'"$d"
     [ "$rd" = - ] || RLD["$p"$'\t'"$l"$'\t'"$i"]=$rd
     [ "$t" = 1 ] && PLN["$p"$'\t'"$l"$'\t'"$i"]=1
+    [ "$f" = 1 ] && FLT["$p"$'\t'"$l"$'\t'"$i"]=1
     [ "$r" = - ] || RNK["$p"$'\t'"$l"$'\t'"$i"]=$r
   # bounded: a numeric setting
   done < <(jq -r --argjson n "$DISPATCH_DETAIL_CHARS" "$ROW_JQ"'
     .rows[]? | select(.id != null)
-    | "\(.project)\t\(.lane)\t\(.id)\t\(.rank // "-")\t\(.release_due // "-")\t\(if plan_tagged then 1 else 0 end)\t\(if planned then 1 else 0 end)\t\(details_json($n))"' <<<"$board")
+    | "\(.project)\t\(.lane)\t\(.id)\t\(.rank // "-")\t\(if .fault == true then 1 else 0 end)\t\(.release_due // "-")\t\(if plan_tagged then 1 else 0 end)\t\(if planned then 1 else 0 end)\t\(details_json($n))"' <<<"$board")
   # Every row's dsig in one batch, so a walk hashes no details row by row (ar-4512).
   local -a ds=()
   for d in "${DET[@]}"; do d=${d#*$'\t'}; [ "$d" = '""' ] || ds+=("$d"); done
@@ -441,6 +442,18 @@ core_off_set() {
   esac
 }
 
+# core_gate <project> <id> <row text> -> core_off_set's reason for a row of a core project about to start, nothing when it
+# may. load_extras read the board's verdicts (CORE_ROW) in a fill's walk; a start outside it reads them once here and
+# leaves CORE_ROW as it was. rc 1 when that board read fails. Used by row_start_gate and, for an item already queued,
+# start_item_prep (ar-8752).
+core_gate() {
+  dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
+  local CORE_ROW=$CORE_ROW feed
+  row_kind_set "$3"
+  [ -n "$CORE_ROW" ] || { feed=$(promote_feed) || return 1; CORE_ROW=$(core_row_ids "$feed"); }
+  core_off_set "$1" "$2" "$KIND"
+}
+
 # row_off_set <project> <key> <text> -> sets OFF to why the row may not dispatch whatever the judge says:
 # its kind (kind_off), or it is a parent, which closes when its children do. Nothing when it may. A
 # hand `fleet-dispatch start` reads none of this; promote refuses a parent itself (parent_gate). Every
@@ -514,7 +527,12 @@ asker_map() {
 # when the record does not reach the row.
 row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 
-# queue_areas -> "<project>/<area>" for every active queue item that names an area. An item holds
+# land_wait <slug>: 0 while reap_stuck holds a partial settle_partial parked for its final landing (PARTIAL_LAND_TITLE).
+land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TITLE"* ]]; }
+
+# area_holders -> "<slug><TAB><project>/<area>" for every active queue item that holds its area (a "-" area, what agent-queue stores for none, is none), and queue_areas
+# -> "<project>/<area>" alone, for every active queue item that names an area; area_holders fails on an unread
+# queue, so runnable never reads a failed read as no area held. An item holds
 # its area from start until reap closes it, so a session that ended unreaped still holds it. A queued
 # item with no work in flight (no branch:, pr: or open_pr:; one requeued with a PR still holds) holds none:
 # hc-1865, queued on a codex provider hold, kept its sibling hc-1864 off for 11h (ar-8361). Nor does a red item reap holds in review for its watch (watch_wait: reap read its
@@ -522,22 +540,56 @@ row_asker() { asker_map; jq -r --arg k "$1" '.[$k] // empty' <<<"$ASKER_MAP"; }
 # partial landing left, whose marker was written since its started:, so a --repeat rerun's live session
 # is not read by an old run's marker. It works no area. Why: ar-3447 and ar-4665 held agent-runtime/watch
 # for days, and db-519 and ucp-3391 kept 35 dodginballs and playground rows 'area held by a queue item' (ar-8064).
-queue_areas() {
-  local f gone=()
-  for f in "$DIR"/stuck/*; do
-    [ -e "$f" ] && watch_wait "${f##*/}" && gone+=("${f##*/}" "$(stat -c %Y "$f")")
-  done
-  agent-queue list --json --state active 2>/dev/null | jq -r '
-    def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
-    def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
+# Nor does a partial settle_partial parked in review (land_wait: reap read its session gone after a second run
+# ended without its final landing) whose every pr: and open_pr: is in landed_by, agent-land's record of each
+# merge (partial_waits_on's list, by its PARTIAL_REST_JQ, is empty), its marker again newer than started:. Why: ucp-4319 held
+# unity-core-playground/tests from 2026-12-07 with both PRs merged, and four rows waited on it (ar-9022).
+# Nor does one that sat past DISPATCH_ORPHAN_HOURS and waits on the ask reap_stuck posted (waiting, its marker gone; ar-9811).
+# Either one whose rest the PR store reads closed unmerged (schedules-sync prs all --state closed) holds none either:
+# nothing of it is in flight, and its ask decides retry or close. A store that cannot be read keeps the hold. Why:
+# ar-9068's .dotfiles#5672 closed on 2026-12-15 after reap last read it, and it held agent-runtime/model against
+# ar-9725, the revert of its landed half (ar-9835).
+# A validate item (the validate tag) works no area either, queued or active: AREA_JQ works_area.
+#
+# AREA_JQ is which queue item works an area, once: area_holders reads who holds one and runnable who waits on one.
+# in_flight is work of its own in flight (branch:, pr: or open_pr:). works_area is an item that names an area ("-",
+# what agent-queue stores for none, is none) and is no validate item: one reviews another item's PR (its review_pr:)
+# and changes nothing, so it neither holds an area nor waits on one. Why: every validate item is filed with area
+# validate and no pr:, so the area rule ran them one at a time fleet-wide, and high chains handed off at a p90 of
+# 316m against a 60m bound (ar-9852).
+AREA_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
-    def marked($m): $m[.slug] as $t | $t != null and $t >= (.started // "" | tostring | try fromdateiso8601 catch 0);
-    ($ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: (.[$i + 1] | tonumber)}] | from_entries) as $m
-    | select((.area // "") != "" and (.state != "queued" or in_flight))
-    | select((.state == "review" and (.partial // "" | tostring) != "yes" and landed and marked($m)) | not)
-    | "\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} 2>/dev/null
-  return 0
+    def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null;'
+area_holders() {
+  local f k gone=() q m rest out closed='[]'
+  for f in "$DIR"/stuck/*; do
+    [ -e "$f" ] || continue
+    if watch_wait "${f##*/}"; then k=watch; elif land_wait "${f##*/}"; then k=land; else continue; fi
+    gone+=("${f##*/}" "$k" "$(stat -c %Y "$f")")
+  done
+  q=$(active_items) || return 1
+  m='def marked($k): ($ARGS.positional | [range(0; length; 3) as $i | {key: .[$i], value: {k: .[$i + 1], at: (.[$i + 2] | tonumber)}}]
+      | from_entries)[.slug] as $t | $t != null and $t.k == $k and $t.at >= (.started // "" | tostring | try fromdateiso8601 catch 0);
+    def partial: (.partial // "" | tostring) == "yes";
+    def parked_partial: partial and ((.state == "review" and marked("land")) or .state == "waiting");'
+  # The PR store is read only while a parked partial still waits on a PR: one read a call then, about 0.2 s beside
+  # agent-queue list's 0.5 s (measured 2026-12-16), and none otherwise.
+  rest=$(jq -r "$PARTIAL_REST_JQ$m"'select(parked_partial) | partial_rest[]' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null) || return 1
+  if [ -n "$rest" ]; then
+    # Exit 1 is a repo synced over 30 minutes ago, the rest still printed: a PR it reads closed stays closed.
+    # Any other failure reads nothing closed, so every rest keeps its hold.
+    out=$(schedules-sync prs all --state closed 2>/dev/null)
+    case $? in 0 | 1) closed=$(jq -c 'map("\(.repo)#\(.number)" | ascii_downcase)' <<<"$out" 2>/dev/null) || closed='[]' ;; esac
+    [ -n "$closed" ] || closed='[]'
+  fi
+  jq -r --slurpfile closed <(printf '%s\n' "$closed") "$PARTIAL_REST_JQ$AREA_JQ$m"'
+    def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
+    def rest_settled: any(.pr, .open_pr; words | length > 0) and (partial_rest | map(ascii_downcase | IN($closed[0][]) | not) | any | not);
+    select(works_area and (.state != "queued" or in_flight))
+    | select((parked_partial and rest_settled) or (.state == "review" and (partial | not) and landed and marked("watch")) | not)
+    | "\(.slug)\t\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
 }
+queue_areas() { area_holders | cut -f2; return 0; }
 
 # busy_areas -> queue_areas as the JSON array, lowercased, that ROW_JQ area_held reads as $busy.
 busy_areas() { queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)'; }
@@ -608,7 +660,7 @@ cmd_candidates() {
   held_load "$judged"
   # A caller that walks many times (trainee_rows) declares and loads the extras once for every walk.
   if ! declare -p DET >/dev/null 2>&1; then
-    local -A DET=() PLN=() PAR=() RNK=() GAT=() RLD=()
+    local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
     load_extras
   fi
   [ -z "${GATES_FAILED:-}" ] || [ "${SUGGEST:-0}" = 1 ] || return 0
@@ -669,7 +721,7 @@ cmd_candidates() {
           row_size_set "$text"; rsize=$SIZE
           recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$plan$ROW_US$line$ROW_US$prio$ROW_US"
           recs+="$priority$ROW_US$tier$ROW_US$worker$ROW_US$rank$ROW_US$cleanup$ROW_US$sprint$ROW_US$uncommitted$ROW_US$nobody$ROW_US"
-          recs+="$kind$ROW_US${KIND_RANK[${kind:-_}]:-1}$ROW_US${KIND_LABEL[${kind:-_}]:-}$ROW_US$rsize$ROW_US$off$ROW_US"
+          recs+="$kind$ROW_US${KIND_RANK[${kind:-_}]:-1}$ROW_US${FLT["$name"$'\t'"$lane"$'\t'"$key"]:-0}$ROW_US$rsize$ROW_US$off$ROW_US"
           recs+="${RNK["$name"$'\t'"$lane"$'\t'"$key"]:-null}$ROW_US$gates$ROW_US$gwait$ROW_US${RLD["$name"$'\t'"$lane"$'\t'"$key"]:-}$ROW_US$own$ROW_RS"
         done <<<"$board"
         [ -z "$recs" ] || jq -Rsc --arg profile "$prof" --arg project "$name" --arg stage "$stage" \
@@ -679,12 +731,12 @@ cmd_candidates() {
             | (.[4] | fromjson) as $planned | (.[5] | fromjson) as $plan | .[6] as $line | (.[7] | fromjson) as $prio
             | .[8] as $priority | (.[9] | fromjson) as $tier | .[10] as $worker | (.[11] | fromjson) as $wrank
             | (.[12] | fromjson) as $cleanup | (.[13] | fromjson) as $sprint | (.[14] | fromjson) as $uncommitted
-            | .[15] as $nobody | .[16] as $kind | (.[17] | fromjson) as $krank | .[18] as $klabel | .[19] as $rsize
+            | .[15] as $nobody | .[16] as $kind | (.[17] | fromjson) as $krank | (.[18] | fromjson) as $fault | .[19] as $rsize
             | .[20] as $off | (.[21] | fromjson) as $frank | .[22] as $gates | .[23] as $gwait | .[24] as $rdue | .[25] as $owner
             | {profile: $profile, project: $project, stage: $stage, lane: $lane, owner: $owner, key: $key,
               text: $text, repo: $repo, prio: $prio, priority: $priority, tier: $tier, line: $line,
               worker: $worker, wrank: $wrank, frank: $frank, cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted, details: $details, dsig: $dsig, planned: ($planned == 1),
-              kind: $kind, krank: $krank, klabel: $klabel, row_size: $rsize}
+              kind: $kind, krank: $krank, fault: ($fault == 1), row_size: $rsize}
               + (if $plan == 1 then {plan: true} else {} end)
               + (if $off != "" then {off: $off} else {} end)
               + (if $rdue != "" then {release_due: $rdue} else {} end)

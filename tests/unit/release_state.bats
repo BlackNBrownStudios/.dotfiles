@@ -217,10 +217,11 @@ EOF2
   run "$RS" check
   assert_success
   refute_output --partial 'TELEMETRY'
-  : > "$WATCH_DIR/web-health.yaml"
+  echo "severity: urgent" > "$WATCH_DIR/web-health.yaml"
   echo OK > "$WATCH_STATE_DIR/web-health.state"
   "$RS" refresh >/dev/null
   [ "$(field web-prod '.telemetry[0].state')" = OK ]
+  [ "$(field web-prod '.telemetry[0].severity')" = urgent ]
 }
 
 @test "a declared telemetry watch set aside as .yaml.paused reads paused, not missing" {
@@ -645,6 +646,31 @@ commit_tag() {
   # A hand back-fill of a flow version, a version no cut made, the start, and history before it.
   assert_equal "$(jq -c '.history | map(.provenance)' <<<"$d")" '["outside","flow","outside","flow","legacy"]'
   assert_equal "$(jq -c '.history[0].creator' <<<"$d")" '"Kblack0610"'
+}
+
+@test "provenance: a Deployment with no x.y.z is placed by its date, legacy before the line starts (ar-8480)" {
+  jq '.trackers.shop.releaseFrom = "v1.0.0"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  git -C "$CODE" -c user.name=t -c user.email=t@t commit -q --allow-empty -m c
+  # No tag to date the line by: a sha stays outside. Tags but no flow tag yet: the line has not
+  # started, so it is legacy.
+  run "$RS" provenance --dated shop abc1234 1795701600
+  assert_equal "$(jq -r .provenance <<<"$output")" outside
+  git -C "$CODE" -c user.name=Kenneth -c user.email=t@t tag -a -m hand shop-v1.0.1
+  run "$RS" provenance --dated shop abc1234 1795701600
+  assert_equal "$(jq -r .provenance <<<"$output")" legacy
+  GIT_COMMITTER_DATE=2026-11-20T00:00:00Z git -C "$CODE" -c user.name=cut.yml -c user.email=t@t tag -a -m cut shop-v1.1.0
+  # Before the line's oldest flow tag, a sha and `latest` are legacy; the same sha after it is outside.
+  reply "$(node abc1234 SUCCESS 2026-11-21T10:00:00Z "" github-actions)" "$(node abc1234 FAILURE 2026-11-11T10:00:00Z "" github-actions)" \
+    "$(node latest SUCCESS 2026-11-10T10:00:00Z "" github-actions)"
+  run "$RS" refresh shop
+  assert_success
+  local d; d="$(row shop-prod | jq -c .deploys)"
+  assert_equal "$(jq -c '.history | map(.provenance)' <<<"$d")" '["outside","legacy","legacy"]'
+  assert_equal "$(jq '[.. | objects | select(has("recorded"))] | length' <<<"$d")" 0
+  # The door release-legacy-archive reads: <value> <epoch> pairs, the same rule.
+  run "$RS" provenance --dated shop abc1234 1794830400 abc1234 1795701600 1.2.0 1794830400
+  assert_success
+  assert_equal "$(jq -sc 'map(.provenance)' <<<"$output")" '["legacy","outside","outside"]'
 }
 
 @test "provenance: a store channel is flow only while it serves the workflow's own upload" {

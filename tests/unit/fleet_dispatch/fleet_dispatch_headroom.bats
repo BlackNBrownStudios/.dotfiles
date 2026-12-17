@@ -68,7 +68,7 @@ load 'main'
   mkdir -p "$(dirname "$TRAINEE_DRY")"
   printf 'gotrain\t%s\n' "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))" > "$TRAINEE_DRY"
   # Held by load, the pass prints its held line too; triage files a red under the evidence's last
-  # line (watch_red_lines), so that line is the dead row, not the held or the dry line.
+  # line (fleet-bench's watch red lines), so that line is the dead row, not the held or the dry line.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   kpi_bar 99; run row_state_write; assert_success
   run cmd_starved

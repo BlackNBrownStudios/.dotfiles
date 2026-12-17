@@ -8,9 +8,12 @@ pub mod bench;
 pub mod call;
 pub mod clock;
 pub mod ere;
+pub mod forge;
 pub mod hash;
 pub mod json;
 pub mod queue;
+pub mod sessions;
+pub mod sha1;
 pub mod sha256;
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
@@ -73,6 +76,7 @@ pub mod front {
             "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
             "agent-ask" => Some(env!("FLEET_BASH_HASH_AGENT_ASK")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
+            "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
             _ => None,
         }
     }
@@ -417,6 +421,12 @@ mod tests {
     }
 
     #[test]
+    fn skew_is_none_for_the_fleet_sessions_it_was_built_against() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-sessions");
+        assert_eq!(front::skew(&here).unwrap(), None);
+    }
+
+    #[test]
     fn version_line_names_both_hashes() {
         let v = front::version_line("agent-queue");
         assert!(v.starts_with("agent-queue "), "{v}");
@@ -425,7 +435,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["claude-acct", "agent-ask", "fleet-bench"] {
+        for other in ["claude-acct", "agent-ask", "fleet-bench", "fleet-sessions"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("agent-land"), None);

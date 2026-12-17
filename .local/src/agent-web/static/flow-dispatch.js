@@ -43,7 +43,7 @@ function controlsFocus(r, hours) {
 
 function dispatchProjects(g) {
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
-  if (g.error) return errPanel(g.error, { card: true });
+  if (g.error) return errPanel(errText(g.error), { card: true });
   return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html() +
     `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/core</code>, <code>#dispatch/backfill</code>, <code>#dispatch/share/N</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
 }
@@ -58,11 +58,11 @@ const DNOW_TONE = { WORKED: "", NOOP: "muted", BLOCKED: "warn", FAILED: "bad", S
 const DNOW_WAITS = { off: "starts none of its rows", core: "starts only its core rows", backfill: "taken once no other board has a row" };
 
 function dnowPass(d) {
-  if (d.pass_error) return errPanel(d.pass_error, { card: true });
+  if (d.pass_error) return errPanel(errText(d.pass_error), { card: true });
   const p = d.last_pass;
   if (!p) return `<div class="muted">No dispatch pass is recorded on this machine.</div>`;
   const when = p.epoch ? `${clock(p.epoch * 1e3)}, ${ago(p.epoch)} ago` : p.at;
-  const why = p.reason || (p.gate ? `stopped at ${p.gate}` : "");
+  const why = shownFull(p.reason) || (p.gate ? `stopped at ${p.gate}` : "");
   return `<div><span class="${DNOW_TONE[p.outcome] ?? ""}">${esc(p.outcome)}</span> <span class="muted">${esc(when)}${p.started ? `, started ${p.started}` : ""}</span></div>` +
     (why ? `<div class="wrap muted">${esc(why)}</div>` : "");
 }
@@ -74,15 +74,15 @@ const dnowCounts = (c) => {
 };
 
 function dnowLimits(d) {
-  if (d.limits_error) return errPanel(d.limits_error, { card: true });
+  if (d.limits_error) return errPanel(errText(d.limits_error), { card: true });
   const head = `<tr><th data-role="lead">limit</th><th data-role="glance" data-named>now</th><th data-role="glance" data-named>cap</th><th title="what is left under the cap">room</th><th></th></tr>`;
-  const rows = d.limits.map((l) => `<tr${l.binding ? ' class="warn"' : ""}><td class="n">${esc(l.label)}</td><td class="n">${esc(l.now)}</td><td class="n muted">${esc(l.cap || "-")}</td>` +
-    `<td class="n muted">${esc(l.room ?? "-")}</td><td>${l.binding ? '<span class="warn" title="what held the last pass">binding</span>' : `<span class="muted">${esc(l.note.text)}</span>`}</td></tr>`);
+  const rows = d.limits.map((l) => `<tr${l.binding ? ' class="warn"' : ""}><td class="n">${esc(shownFull(l.label))}</td><td class="n">${esc(shownFull(l.now))}</td><td class="n muted">${esc(shownFull(l.cap) || "-")}</td>` +
+    `<td class="n muted">${esc(shownFull(l.room) || "-")}</td><td>${l.binding ? '<span class="warn" title="what held the last pass">binding</span>' : `<span class="muted">${esc(l.note.text)}</span>`}</td></tr>`);
   return tblPanel(head, rows);
 }
 
 function dnowWaiting(d) {
-  if (d.waiting_error) return secHead("", "Not taken now", "", "", "h3") + errPanel(d.waiting_error, { card: true });
+  if (d.waiting_error) return secHead("", "Not taken now", "", "", "h3") + errPanel(errText(d.waiting_error), { card: true });
   if (!d.waiting.length) return "";
   const rows = d.waiting.map((w) => `<div class="row"><span class="n">${esc(w.project)}</span> <span class="${w.dispatch === "off" ? "warn" : "muted"}" title="${esc(DNOW_WAITS[w.dispatch] || "")}">${esc(w.dispatch)}</span> ` +
     `<span class="muted">${w.open} open</span> <a href="${hrefTo("section", "flow/controls")}" data-dnow-pick="${esc(w.project)}">switch</a></div>`);
@@ -93,8 +93,8 @@ function dispatchNow() {
   if (!dnow.data) return readPanel(dnow.err, "Reading the dispatch picture...");
   const d = dnow.data;
   return stalePanel(dnow.err) + secHead("", "Dispatch now", "", d.held ? "warn" : "", "h3") +
-    `<div class="panel">${dnowPass(d)}${d.held ? `<div class="warn">Held: ${esc(d.held)}</div>` : ""}` +
-    (d.counts ? `<div>${esc(dnowCounts(d.counts))}</div>` : errPanel(d.counts_error)) + `</div>` +
+    `<div class="panel">${dnowPass(d)}${d.held ? `<div class="warn">Held: ${esc(shownFull(d.held))}</div>` : ""}` +
+    (d.counts ? `<div>${esc(dnowCounts(d.counts))}</div>` : errPanel(errText(d.counts_error))) + `</div>` +
     secHead("", "Limits", d.limits.length, "", "h3") + dnowLimits(d) + dnowWaiting(d);
 }
 
@@ -117,7 +117,7 @@ function dispatchControls(d) {
 // lets dispatchPaint repaint it alone.
 function dispatchInner() {
   return `<div id="q-dnow">${dispatchNow()}</div>` + (!sset.data ? readPanel(sset.err, "Reading the settings...")
-    : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : dispatchControls(sset.data)));
+    : stalePanel(sset.err) + (sset.data.error ? errPanel(errText(sset.data.error), { card: true }) : dispatchControls(sset.data)));
 }
 
 // settings.js's render calls this while Flow shows: the panel repaints in place, and the field in

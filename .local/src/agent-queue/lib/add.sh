@@ -18,10 +18,7 @@ row_last_done() { aq_store row-last-done --row "$1" || store_rc $? || return 0; 
 # open by hand in nvim writes no event, so it reads 1 (src/queue/addcheck.rs reopened).
 row_reopened() { aq_store row-reopened --row "$1" --since "$2" --profile "${3-}" || { local rc=$?; [ "$rc" -le 2 ] || rc=2; return "$rc"; }; }
 
-# The story row is Rust: `agent-queue store file-story` and its siblings (fleet src/queue/story.rs), which call `notes`.
-# Fd 8 (the queue lock) is closed for the call, as the notes function in core.sh does, so a board write's detached
-# lab-refresh never inherits it.
-aq_story() { aq_store "$@" 8>&-; }
+# The story row is Rust: `agent-queue store file-story` and its siblings (fleet src/queue/story.rs), called by aq_story.
 
 # row_prios <states...> -> {"<board>:<id>": priority} of each open board row an item in those states
 # (done aside) works (its row: or from: board: header, ITEM_JQ's .row), one board_ids read of those rows,
@@ -29,9 +26,10 @@ aq_story() { aq_store "$@" 8>&-; }
 # row is where an item's priority lives (ar-3011): ORDER's row_prio reads it, so a retag re-ranks the
 # item. Only the rows items work: the map is bound into the jq program text, and the whole board's
 # (4,700 rows) was past the kernel's argument limit, so every ordered list failed. An untagged row reads
-# normal in the feed, as fleet-dispatch row_priority maps it.
+# normal in the feed, as fleet-dispatch row_priority maps it. With AQ_ROW_FEED set (cmd_list) the board
+# read itself goes to that file too, for the listing's sizes (sizing_join).
 row_prios() {
-  aq_story row-prios --states "$*" || store_rc $?
+  aq_story row-prios --states "$*" ${AQ_ROW_FEED:+--feed "$AQ_ROW_FEED"} || store_rc $?
 }
 
 # row_prio_write <file> <priority> -- put the item's new priority on its board row through notes (`ptask
@@ -147,6 +145,34 @@ cmd_overlaps() {
   [ $# -gt 0 ] || die "usage: agent-queue overlaps [--self <slug>]... <row id>..."
   [ -z "${AQ_OVERLAP_SELF:-}" ] || self+=("$AQ_OVERLAP_SELF")
   aq_store overlaps ${AQ_HELD:+--held} --self "${self[*]-}" --own-plan "${AQ_OVERLAP_PLAN:-}" "$@" || store_rc $?
+}
+
+# cmd_owner_check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]... -> the first live
+# item other than --self that owns the cause (its cause: tag), the PR or one of the rows, as
+# `<what><TAB><slug><TAB><state><TAB><session>`, exit 3; no owner, exit 0. The board door asks it for an automated
+# filing that carries a cause or a PR and refuses the filing on 3, so one red or one PR has one live item and no
+# second row (notes project_tasks/intake.rs, ar-9810). Reads only; a queue it cannot read exits 1, which notes warns on.
+cmd_owner_check() {
+  local usage="usage: agent-queue owner-check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]..."
+  local self='' asks=() i own
+  while [ $# -gt 0 ]; do
+    [ -n "${2-}" ] || die "$usage"
+    case "$1" in
+      --self) self="$2" ;;
+      --cause) asks+=(cause "cause:${2#cause:}") ;;
+      --pr) [[ "$2" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr takes <owner>/<repo>#<N>, not $2"; asks+=(pr "$2") ;;
+      --row) [[ "$2" == ?*:?* ]] || die "--row takes <board>:<id>, not $2"; asks+=(row "$2") ;;
+      *) die "$usage" ;;
+    esac
+    shift 2
+  done
+  [ ${#asks[@]} -gt 0 ] || die "$usage"
+  for ((i = 0; i < ${#asks[@]}; i += 2)); do
+    own="$(live_owner "${asks[i]}" "${asks[i + 1]}" "$self")" || exit 1
+    [ -n "$own" ] || continue
+    printf '%s\t%s\n' "${asks[i + 1]}" "${own%%$'\n'*}"
+    exit 3
+  done
 }
 
 # owner_check <flag> <value>... -- the owner checks of src/queue/addcheck.rs over the live items, under the lock
@@ -303,7 +329,7 @@ add_parse_args() {
       --row) row="${2:?}"; shift 2 ;;
       --why) story_why="${2:?}"; shift 2 ;;   # file_story reads it, on every route that files a row (add_story, add_board_hold, overflow_row)
       --takes) takes="$takes ${2:?}"; shift 2 ;;
-      --pr) pr="$(pr_list "${2:?}")"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N> or its PR URL, not $2"; shift 2 ;;
+      --pr) pr="$(pr_list "${2:?}")"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N> or its PR URL, not $2"; check_pr_known "$pr"; shift 2 ;;
       --running) running=1; shift ;;
       --session) session="${2:?}"; shift 2 ;;
       --plan) planf="${2:?}"; shift 2 ;;
@@ -409,8 +435,9 @@ add_row_type() {
 add_admit() {
   # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
   # starts no held item (cmd_next), and admission counts none as able to start, so the item needs no board
-  # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) has no form on an item,
-  # so that add is filed as its row gated #after/<id> (add_board_hold). A --running record is already
+  # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) or on an outbox line
+  # (--after outbox/<slug>, ar-9763) has no form on an item, so that add is filed as its row gated #after/<id>
+  # or #outbox/<slug> (add_board_hold). A --running record is already
   # started, so it waits on nothing: an --after it names must already have closed ok, or the add is refused
   # (ar-3260). Dispatch's pull of a board row (promote) judged that row's gates clear the moment before, so
   # none is read twice.
@@ -459,27 +486,11 @@ add_hold() {
 
 # add_takes: `takes` (add --takes, and a plan phase's AQ_ITEM_TAKES) resolved to the open rows it names, as
 # `<board>:<id>` (takes_resolve), with the lock let go while notes reads the board. An explicit row another live
-# item works is refused, as --row is (live_owner); a plan phase's taken row that a landing closed or another item
-# works adds nothing, as file_story leaves it (ar-6672).
+# item works is refused, as --row is (live_owner); a plan phase's taken row that a landing closed, someone
+# started or another item works adds nothing, as file_story leaves it (ar-6672). Rust: fleet src/queue/takes.rs.
 add_takes() {
-  local t own out="" ph=""
-  if [ -n "$takes" ]; then
-    out="$(takes_resolve "$takes")" || exit 1
-    while IFS= read -r t; do
-      [ -n "$t" ] || continue
-      own="$(live_owner row "$t")"
-      own="${own%%$'\t'*}"
-      [ -z "$own" ] || die "--takes ${t#*:}: $own already works that row; to take it over: agent-queue claim $own"
-    done <<<"$out"
-  fi
-  if [ -n "${AQ_ITEM_TAKES:-}" ]; then
-    while IFS= read -r t; do
-      [ -n "$t" ] || continue
-      [ -z "$(live_owner row "$t")" ] || continue
-      ph+="$t"$'\n'
-    done < <(takes_resolve "$AQ_ITEM_TAKES" lenient)
-  fi
-  takes="$(printf '%s\n%s\n' "$out" "$ph" | awk 'NF && !seen[$0]++' | paste -sd' ')"
+  takes="$(aq_story add-takes --takes "$takes" --item-takes "${AQ_ITEM_TAKES:-}" --own-plan "${AQ_ITEM_PLAN:-}" \
+    ${AQ_HELD:+--held})" || store_rc $? || exit 1
 }
 
 # takes_warn: an add that names an open board row in its title or task, and links it neither as its row nor in
@@ -637,6 +648,9 @@ cmd_add() {
   # A session's --running add with no priority files its new story at normal, real work in its turn; a
   # row it links gives its own below. The human's add by hand (no session) keeps high (ar-4374).
   [ -z "$running" ] || [ -n "$priority_given" ] || ! caller_in_session || priority=normal
+  # --why names one priority (priority-reasons.tsv): checked before anything is written, since notes refuses a row of
+  # another priority and the item was written anyway, row-less (ar-9974); an add that named no priority takes the reason's.
+  [ -z "$story_why" ] || priority="$(aq_store add-why --why "$story_why" --priority "$priority" --named "$priority_given")" || exit 1
   if [ -n "$planf" ]; then add_plan_cmd; return; fi
   [ -z "$keep" ] || die "--keep goes with --plan"
   add_check_args

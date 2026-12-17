@@ -8,6 +8,7 @@
 //! printed them, `five_hour_resets` as fmt.sh's `JQ_EPOCH` read it, jq's `//` (null and false are
 //! absent), and its `max_by`/`min` and `floor`/`ceil` on the numbers.
 
+use super::report::strings;
 use crate::clock;
 use crate::json::{self, Value};
 
@@ -466,10 +467,6 @@ impl Calc {
             _ => "it has room".into(),
         }
     }
-}
-
-fn strings(v: &Value) -> Vec<String> {
-    v.items().iter().map(Value::text).collect()
 }
 
 fn room_mut(row: &mut Value) -> Option<&mut Value> {

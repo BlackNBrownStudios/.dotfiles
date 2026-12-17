@@ -11,7 +11,7 @@ const covst = tblTab({
   tab: "projects", id: "p-cv", el: "p-cov", pre: "c", api: "/api/coverage", hint: "search, or type:game stage:beta",
   shown: cShown, wait: "Reading every product's departments (it probes their URLs)...",
   got: (t) => pCountSet("coverage", t.data?.failing),
-  head: (t) => secHead("coverage", "Coverage", t.data.head, t.data.red ? "bad" : null) +
+  head: (t) => pageHead("coverage", "Coverage", t.data.head, null, t.data.red ? "bad" : null) +
     errPanels((t.data.says || []).map(shownFull)),
   body: (t) => cBody(t.data),
 });
@@ -20,12 +20,12 @@ function cRow(r, i, t, depts) {
   const l = tblLinks(t, i);
   return `<tr class="jr" tabindex="0" data-open="${esc(r.key)}"><td>${tblLink(l.project, r.name)}</td>` +
     `<td>${pDash(r.type)}</td><td>${pDash(r.stage)}</td>` +
-    depts.map(([d]) => { const w = r.cells[d] || "off", c = levelClass(r.tones?.[d] || "neutral"); return `<td${c ? ` class="${c}"` : ""}>${tblLink(l[d], w)}</td>`; }).join("") + `</tr>`;
+    depts.map(([d]) => { const p = statePill(r.cells[d] || "off", r.tones?.[d] || "neutral"); return `<td>${l[d] ? `<a class="tl" href="${esc(l[d])}">${p}</a>` : p}</td>`; }).join("") + `</tr>`;
 }
 
 function cBody(d) {
   const t = d.table;
-  const legend = t.legend ? `<div class="muted qstats">${esc(t.legend)}</div>` : "";
+  const legend = t.legend ? `<div class="muted qstats">${esc(shownFull(t.legend))}</div>` : "";
   if (d.rows.length) return tblPanel(tblHead(t, C_COLS), d.rows.map((r, i) => cRow(r, i, t, d.departments))) + legend;
   return `<div class="kb-card muted">${esc(t.total ? "No product matches." : "No typed project: project-map.json gives none a type.")}</div>`;
 }
@@ -66,16 +66,16 @@ const D_LISTS = {
       kind: (i) => `<td>${esc(i.kind)}</td>`,
       item: (i) => `<td class="wrap">${tblLink(i.url, shownFull(i.title))} <span class="muted">${esc(i.id)}</span></td>`,
       review: (i) => `<td>${pDash([i.verdict, i.reviewed_by].filter(Boolean).join(" by "))}</td>`,
-      state: (i) => `<td class="${i.state === "sent" ? "" : i.state === "review" ? "warn" : "muted"}">${esc(i.state)}</td>`,
-      result: (i) => `<td>${pDash(i.results)}</td>`,
+      state: (i) => `<td>${statePill(i.state, i.state === "sent" ? "ok" : i.state === "review" ? "warn" : "neutral")}</td>`,
+      result: (i) => `<td>${pDash(shownFull(i.results))}</td>`,
     },
   },
   checks: {
     hint: "search, or state:ok", empty: "No checklist item matches.",
     labels: { item: ["item"], state: ["state"], says: ["says"], evidence: ["evidence"] },
     cells: {
-      item: (c) => `<td>${esc(c.item)}</td>`,
-      state: (c) => `<td class="${levelClass(c.level) || (c.state === "ok" ? "" : "muted")}">${esc(c.state)}</td>`,
+      item: (c) => `<td>${esc(shownFull(c.item))}</td>`,
+      state: (c) => `<td>${statePill(c.state, c.level)}</td>`,
       says: (c) => `<td>${pDash(shownFull(c.says))}</td>`,
       evidence: (c) => `<td class="wrap">${/^https?:/.test(c.evidence) ? tblLink(c.evidence, c.evidence) : pDash(c.evidence)}</td>`,
     },
@@ -87,8 +87,8 @@ const D_LISTS = {
       source: (p) => `<td>${esc(p.source)}</td>`,
       kind: (p) => `<td>${esc(p.kind)}</td>`,
       for: (p) => `<td class="muted">${p.shared ? "every product" : "this one"}</td>`,
-      last: (p) => `<td${p.found === "ok" ? "" : p.found === "missing" ? ` class="${p.shared ? "warn" : "bad"}"` : ` class="muted"`}>${pDash(p.last_says)}</td>`,
-      verdict: (p) => `<td class="${levelClass(p.level)}">${pDash(p.verdict)}</td>`,
+      last: (p) => `<td${p.found === "ok" ? "" : p.found === "missing" ? ` class="${p.shared ? "warn" : "bad"}"` : ` class="muted"`}>${pDash(shownFull(p.last_says))}</td>`,
+      verdict: (p) => `<td>${statePill(p.verdict, p.level)}</td>`,
       record: (p) => `<td class="wrap">${pDash(p.record)}</td>`,
     },
   },
@@ -96,17 +96,17 @@ const D_LISTS = {
 
 const D_PART = {
   "-needs": (d, sec) => secHead(sec, "Needs you", d.needs.length, d.needs[0]?.level) + (d.needs.length
-    ? `<div class="kb-card">${d.needs.map((n) => `<div class="${n.level === "ok" ? "" : esc(n.level)}">${esc(shownFull(n.says))}</div>`).join("")}</div>`
+    ? `<div class="kb-card">${d.needs.map((n) => `<div class="${levelClass(n.level)}">${esc(shownFull(n.says))}</div>`).join("")}</div>`
     : `<div class="kb-card muted">${d.due_at ? `Nothing; ${esc(shownFull(d.title))} is due at ${esc(d.due_at)}.` : "Nothing."}</div>`),
   "-outbound": (d, sec) => secHead(sec, "Outbound", d.outbound.length ? `${d.outbound.filter((i) => i.state === "sent").length} sent in 30d` : null) + (d.outbound.length
     ? `<div data-plist="outbound"></div>`
-    : `<div class="kb-card muted">${esc(d.outbound_says || "Nothing in the outbound ledger: mkt draft opens an item, mkt log records a hand post.")}</div>`),
+    : `<div class="kb-card muted">${esc(shownFull(d.outbound_says) || "Nothing in the outbound ledger: mkt draft opens an item, mkt log records a hand post.")}</div>`),
   "-checks": (d, sec) => secHead(sec, "Checklist", d.checks.length ? `${d.checks.filter((c) => c.state === "ok").length} of ${d.checks.length}` : null) + (d.checks.length
     ? `<div data-plist="checks"></div>`
     : `<div class="kb-card muted">No store file yet: game.json or mobile/metadata.yaml.</div>`),
   "-numbers": (d, sec) => secHead(sec, "Numbers", d.numbers.length || null) + `<div class="kb-card">` + (d.numbers.length
     ? d.numbers.map((n) => `<div class="cline"><b>${esc(n.metric)}</b> ${esc(shownFull(n.says))}</div>`).join("")
-    : `<div class="muted">${esc(d.numbers_says)}</div>`) +
+    : `<div class="muted">${esc(shownFull(d.numbers_says))}</div>`) +
     (d.grafana ? `<div class="cline">${tblLink(d.grafana, "trends in Grafana")}</div>` : "") + `</div>`,
   "-pipes": (d, sec) => secHead(sec, "Pipelines", d.pipes.length) + (d.pipes.length
     ? `<div data-plist="pipes"></div>`
@@ -121,6 +121,6 @@ function deptPane(key, id) {
   const d = deptOf(key, id);
   if (!d) return `<div class="kb-card muted">${esc(got.data.says || NOT_READ)}</div>`;
   const secs = PROJECT_DEPTS.find((t) => t[0] === id)[2];
-  return stalePanel(got.err) + `<div class="muted qstats">${esc(d.question)}</div>` +
+  return stalePanel(got.err) + `<div class="muted qstats">${esc(shownFull(d.question))}</div>` +
     secs.map((s) => D_PART[s.slice(s.lastIndexOf("-"))](d, s)).join("");
 }

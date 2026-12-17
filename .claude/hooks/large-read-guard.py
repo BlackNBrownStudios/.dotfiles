@@ -14,7 +14,6 @@ dumpers (`sed p`, `tail -n +1`, `echo "$(cat f)"`) and a cwd changed by anything
 `cd <dir>` earlier in the command. Fail-open on any error.
 """
 import os
-import re
 import shlex
 
 import hooklib
@@ -25,7 +24,6 @@ BINARY_EXT = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".pdf", ".ipynb", ".zip", ".gz",
     ".tar", ".so", ".o", ".bin", ".wasm", ".mp3", ".mp4", ".wav", ".ttf", ".otf", ".woff", ".woff2",
 }
-HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 SEGMENT_END = {";", ";;", "&&", "||", "&", "(", ")", "{", "}"}
 KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time"}
 # Operators that send stdout to a file; stderr (2>) and dups (2>&1, >&2) still reach the context.
@@ -33,14 +31,13 @@ STDOUT_OPS = {">", ">>", ">|", "&>", "&>>"}
 
 READ_MSG = (
     "large-read-guard: {path} has {lines}+ lines, past Read's 2,000-line page, and the session "
-    "re-sends whatever it reads on every later request. Find the part you need first "
-    "(`rg -n -C 8 <symbol> {path}`), then Read it with offset and limit. To read the first page "
-    "anyway, call Read again with limit set."
+    "re-sends whatever it reads on every later request. Print the part you need with its lines in "
+    "one call: `rgs <pattern> {path}`. To read the first page anyway, call Read again with limit set."
 )
 CAT_MSG = (
     "large-read-guard: `cat` prints all of {path} ({lines}+ lines) into the context, and the "
-    "session re-sends it on every later request. Print only the part you need: "
-    "`rg -n -C 8 <symbol> {path}`, `sed -n '<a>,<b>p' {path}` or `head -n <N> {path}`."
+    "session re-sends it on every later request. Print only the part you need, with its lines in "
+    "one call: `rgs <pattern> {path}`, or `head -n <N> {path}` for the first page."
 )
 
 
@@ -75,7 +72,7 @@ def strip_heredocs(cmd):
             if line.strip() == end:
                 end = None
             continue
-        m = HEREDOC.search(line)
+        m = hooklib.HEREDOC.search(line)
         if m:
             end = m.group(2)
         out.append(line)

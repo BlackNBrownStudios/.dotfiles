@@ -31,7 +31,7 @@ fn suite(name: &str, results: &[&str]) -> Suite {
         .iter()
         .enumerate()
         .map(|(i, r)| Case {
-            name: format!("t{i}"),
+            test: format!("t{i}"),
             result: r.to_string(),
             ..Default::default()
         })
@@ -281,7 +281,7 @@ fn a_report_that_could_not_be_read_is_an_error_not_a_night() {
     let report = read(&runs, REPO, 14, &mut |_| {
         Ok(Loaded {
             suites: vec![suite("A", &["passed"])],
-            errors: vec!["playmode: cut short".into()],
+            errors: vec![crate::display::Shown::note("playmode: cut short")],
             note: None,
         })
     });

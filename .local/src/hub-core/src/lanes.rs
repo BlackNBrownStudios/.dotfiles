@@ -68,9 +68,10 @@ pub struct Seg {
 
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Lane {
-    pub label: String,
+    /// The workflow, `<app> tags`, `<app> builds` or the channel id a reach lane is for.
+    pub label: Shown,
     /// `12 runs, 2 red`, or the channel a reach lane is for (`beta`).
-    pub sub: String,
+    pub sub: Shown,
     pub segs: Vec<Seg>,
 }
 
@@ -84,7 +85,7 @@ pub struct Flow {
     pub keep_days: i64,
     /// Why the window drawn is not the one asked (`the ledger keeps 30 days, drawn from
     /// 2026-10-22`); empty when it is.
-    pub clipped: String,
+    pub clipped: Shown,
     pub t0: i64,
     pub t1: i64,
     /// Every project with a run in the window or an app: the picker, sorted.
@@ -94,12 +95,12 @@ pub struct Flow {
     pub ci: Vec<Lane>,
     pub release: Vec<Lane>,
     /// Why the CI lanes are empty (`no CI runs in 7d`); empty when there are lanes.
-    pub ci_empty: String,
+    pub ci_empty: Shown,
     /// Why the Release lanes are empty: `no release joins` for a project no app and no run's
     /// release names (a Forgejo-only repo), else nothing in the window.
-    pub release_empty: String,
+    pub release_empty: Shown,
     /// What the runs ledger and the releases snapshot could not read.
-    pub errors: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// The window `name` names, else the default: (its name, its length).
@@ -261,9 +262,9 @@ fn says(segs: &[Seg]) -> String {
 
 fn run_lane(label: String, segs: Vec<Seg>, tol: i64) -> Lane {
     Lane {
-        sub: says(&segs),
+        sub: Shown::sub(&says(&segs)),
         segs: merge(segs, tol),
-        label,
+        label: Shown::name(&label),
     }
 }
 
@@ -293,7 +294,7 @@ fn ci_lanes(ci: BTreeMap<String, Vec<Seg>>, stages: &[String], tol: i64) -> Vec<
         let n = rest.len();
         let segs: Vec<Seg> = rest.into_iter().flat_map(|x| x.1).collect();
         let mut lane = run_lane("other workflows".into(), segs, tol);
-        lane.sub = format!("{n} workflows, {}", lane.sub);
+        lane.sub = Shown::sub(&format!("{n} workflows, {}", lane.sub.full()));
         ci.push(lane);
     }
     ci
@@ -327,8 +328,8 @@ fn app_lanes(
     if !tags.is_empty() {
         let n = tags.len();
         out.push(Lane {
-            label: format!("{name} tags"),
-            sub: format!("{n} {}", if n == 1 { "tag" } else { "tags" }),
+            label: Shown::name(&format!("{name} tags")),
+            sub: Shown::sub(&format!("{n} {}", if n == 1 { "tag" } else { "tags" })),
             segs: merge(tags, tol),
         });
     }
@@ -337,8 +338,8 @@ fn app_lanes(
         let mut segs: Vec<Seg> = by_tag.into_values().flat_map(|s| merge(s, tol)).collect();
         segs.sort_by_key(|s| (s.a, s.b));
         out.push(Lane {
-            label: format!("{name} builds"),
-            sub: says(&segs),
+            label: Shown::name(&format!("{name} builds")),
+            sub: Shown::sub(&says(&segs)),
             segs,
         });
     }
@@ -349,7 +350,7 @@ fn app_lanes(
             .filter(|(_, x)| x.id == ch.id)
             .filter_map(|(s, x)| Some((s, x, x.at.filter(|&at| at >= t0 && at <= t1)?)))
             .map(|(s, x, at)| {
-                let how = if x.how == "pin" { " (pin)" } else { "" };
+                let how = if x.kind == "pin" { " (pin)" } else { "" };
                 mark(
                     at,
                     "reached",
@@ -359,8 +360,8 @@ fn app_lanes(
             .collect();
         if !reached.is_empty() {
             out.push(Lane {
-                label: ch.id.clone(),
-                sub: ch.channel.clone(),
+                label: Shown::name(&ch.id),
+                sub: Shown::sub(&ch.channel),
                 segs: merge(reached, tol),
             });
         }
@@ -443,19 +444,19 @@ pub fn build(b: &Builds, rel: &Releases, project: &str, window_name: &str, now: 
         })
         .collect();
     let ci_empty = if ci.is_empty() {
-        format!("no CI runs in {window}")
+        Shown::note(&format!("no CI runs in {window}"))
     } else {
-        String::new()
+        Shown::default()
     };
     let release_empty = if !release.is_empty() {
-        String::new()
+        Shown::default()
     } else if names.is_empty() {
-        "no release joins".into()
+        Shown::note("no release joins")
     } else {
-        format!("nothing tagged, built or deployed in {window}")
+        Shown::note(&format!("nothing tagged, built or deployed in {window}"))
     };
     // Both reads carry the queue's error when the queue would not read: say it once.
-    let mut errors: Vec<String> = b.errors.iter().map(|e| e.full().to_string()).collect();
+    let mut errors = b.errors.clone();
     for e in &rel.errors {
         if !errors.contains(e) {
             errors.push(e.clone());
@@ -465,7 +466,7 @@ pub fn build(b: &Builds, rel: &Releases, project: &str, window_name: &str, now: 
         project,
         window,
         keep_days: KEEP_DAYS,
-        clipped,
+        clipped: Shown::note(&clipped),
         t0,
         t1,
         projects,
@@ -554,7 +555,7 @@ mod tests {
                     id: "dodginballs-steam-development".into(),
                     channel: "alpha".into(),
                     at: Some(NOW - 3600),
-                    how: "deploy".into(),
+                    kind: "deploy".into(),
                     run: None,
                 }],
                 ..Default::default()
@@ -577,7 +578,7 @@ mod tests {
     }
 
     fn labels(l: &[Lane]) -> Vec<&str> {
-        l.iter().map(|x| x.label.as_str()).collect()
+        l.iter().map(|x| x.label.full()).collect()
     }
 
     #[test]
@@ -621,7 +622,7 @@ mod tests {
             .iter()
             .all(|l| l.segs.iter().all(|s| !s.link.ends_with("%2F1"))));
         let dev = &f.release[2];
-        assert_eq!((dev.sub.as_str(), dev.segs[0].key), ("alpha", "reached"));
+        assert_eq!((dev.sub.full(), dev.segs[0].key), ("alpha", "reached"));
         assert_eq!(dev.segs[0].link, "#releases/apps/dodginballs");
         assert!(f.ci_empty.is_empty() && f.release_empty.is_empty());
     }
@@ -712,6 +713,7 @@ mod tests {
         assert_eq!(f.t0, floor, "drawn from the ledger's floor");
         assert!(
             f.clipped
+                .full()
                 .starts_with("the ledger keeps 30 days, drawn from "),
             "{}",
             f.clipped
@@ -722,6 +724,7 @@ mod tests {
         assert_eq!((out.t0, out.t1), (NOW - 7 * 86_400, NOW));
         assert!(
             out.clipped
+                .full()
                 .starts_with("2000-01-01..2000-01-05 is outside the ledger's 30 days"),
             "{}",
             out.clipped
@@ -743,7 +746,7 @@ mod tests {
             &format!("{}..{}", day_before(2), local_day(NOW)),
             NOW,
         );
-        assert_eq!((today.t1, today.clipped.as_str()), (NOW, ""));
+        assert_eq!((today.t1, today.clipped.full()), (NOW, ""));
     }
 
     #[test]
@@ -906,7 +909,7 @@ mod tests {
         let other = f.ci.last().unwrap();
         assert_eq!(other.label, "other workflows");
         assert!(
-            other.sub.starts_with("4 workflows, 10 runs"),
+            other.sub.full().starts_with("4 workflows, 10 runs"),
             "{}",
             other.sub
         );
@@ -922,13 +925,17 @@ mod tests {
         assert_eq!(labels(&staged[..2]), ["wf00", "wf05"]);
         assert!(staged[MAX_CI_LANES - 1]
             .sub
+            .full()
             .starts_with("4 workflows, 14 runs"));
         // Declared past the cap, every stage keeps its lane and the rest are the one `other`.
         let many: Vec<String> = (0..MAX_CI_LANES).map(|w| format!("wf{w:02}")).collect();
         let over = ci_lanes(ci, &many, 1);
         assert_eq!(over.len(), MAX_CI_LANES + 1);
         assert_eq!(over[0].label, "wf00");
-        assert!(over[MAX_CI_LANES].sub.starts_with("3 workflows, 36 runs"));
+        assert!(over[MAX_CI_LANES]
+            .sub
+            .full()
+            .starts_with("3 workflows, 36 runs"));
         // Workflow names pool as Run times does: one run id or tag per name is one lane.
         let (b, r) = reads(
             vec![

@@ -10,12 +10,12 @@
 
 use crate::config::Profile;
 use crate::epics;
-use crate::logging::Logger;
 use crate::md;
 use crate::project_tasks;
 use crate::projects::{self, Bump};
 use crate::sheet::V;
 use crate::standing;
+use agent_core::cli::Logger;
 use anyhow::{bail, Result};
 use chrono::{Datelike, NaiveDate};
 use std::collections::{BTreeMap, HashMap};

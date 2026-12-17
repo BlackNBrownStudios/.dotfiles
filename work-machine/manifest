@@ -19,6 +19,9 @@
 # Terminal, editor, desktop
 .tmux.conf
 .local/src/tmux/
+# The hub world opens `notes path`, which the notes profile resolves to the work notes here
+.config/tmux-servers/hub.conf
+.local/bin/rgs
 .local/bin/tmx
 .local/bin/wt
 .local/bin/keys
@@ -39,17 +42,19 @@
 .local/bin/dotfiles-autopull
 .local/bin/work-deploy
 
-# Claude Code: the core rules and settings, no fleet hooks, and the generic skills
+# Claude Code: the core rules and settings (whose only hook is large-read-guard), and the generic skills
 .claude/core/CLAUDE.md -> .claude/CLAUDE.md
 .claude/core/settings.json -> .claude/settings.json
-.claude/hooks/hooklib.py
-.claude/hooks/large-read-guard.py
+# The hooks this repo's own .claude/settings.json calls when Claude works in ~/.dotfiles
+.claude/hooks/
+.local/bin/review-findings
 .claude/skills/ops/debug -> .claude/skills/debug
 .claude/skills/ops/gh-workflows -> .claude/skills/gh-workflows
 .claude/skills/workstreams/final-pass -> .claude/skills/final-pass
 .claude/skills/workstreams/code-hygiene -> .claude/skills/code-hygiene
 .claude/skills/workstreams/rigor -> .claude/skills/rigor
 .claude/skills/workstreams/discuss -> .claude/skills/discuss
+.claude/skills/workstreams/env-test -> .claude/skills/env-test
 .claude/skills/authoring/docs-write -> .claude/skills/docs-write
 .claude/skills/authoring/svg-diagram -> .claude/skills/svg-diagram
 .claude/skills/authoring/marp-slide -> .claude/skills/marp-slide

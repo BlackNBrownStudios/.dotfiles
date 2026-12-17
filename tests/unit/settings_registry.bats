@@ -23,6 +23,8 @@ setup() {
     | [ (if (.key | test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.-]+$")) then empty else "key is not <group>.<NAME>" end),
         (if (.type | IN("int", "float", "bool", "enum", "list", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list or locked" end),
         (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
+        (if (.description // "") | (length > 80 or test("\n")) then "description is over 80 characters or has a newline: the longer text goes in detail" else empty end),
+        (if has("detail") and (.detail // "") == "" then "detail is present but empty" else empty end),
         (if (.scope | IN("fleet", "host")) then empty else "scope \(.scope) is not fleet or host" end),
         (if .type == "enum" and ((.values // []) | length) == 0 then "an enum with no values" else empty end),
         (if .min != null and .max != null and .min > .max then "min \(.min) over max \(.max)" else empty end),
@@ -55,7 +57,7 @@ setup() {
 }
 
 @test "human.in_loop is one who: human off/on row, off by default, with its reason (ar-8563)" {
-  run jq -r '.settings[] | select(.key == "human.in_loop") | [.type, (.values | join("/")), .who, .default, .rule, (.description | test("Why it is human only"))] | join(" ")' "$REG"
+  run jq -r '.settings[] | select(.key == "human.in_loop") | [.type, (.values | join("/")), .who, .default, .rule, ((.detail // .description) | test("Why it is human only"))] | join(" ")' "$REG"
   assert_success
   assert_output 'enum off/on human off settings-who-human true'
   run jq -r '[.settings[] | select(.key | startswith("human."))] | length' "$REG"

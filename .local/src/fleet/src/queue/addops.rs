@@ -17,7 +17,7 @@ use project_map::Registry;
 use std::path::Path;
 
 /// The add check ops and their own flags.
-const OPS: [(&str, &[&str]); 9] = [
+const OPS: [(&str, &[&str]); 10] = [
     (
         "owner-check",
         &[
@@ -55,6 +55,7 @@ const OPS: [(&str, &[&str]); 9] = [
             "--in-session",
         ],
     ),
+    ("add-why", &["--why", "--priority", "--named"]),
     ("add-item", &ITEM),
 ];
 
@@ -139,6 +140,33 @@ fn op_add_priority(c: &Call) -> i32 {
             if let Some(w) = warn {
                 eprintln!("agent-queue: {w}");
             }
+            println!("{p}");
+            0
+        }
+        Err(why) => refuse(Err(why)),
+    }
+}
+
+/// `add-why`: the priority an add with `--why` files at on stdout (additem::why_priority), read from the reason
+/// list notes reads (NOTES_PRIORITY_REASONS, else ~/.config/inbox-triage/rules/priority-reasons.tsv); a reason
+/// unknown, of another priority than the named one, or a list that cannot be read is refused.
+fn op_add_why(c: &Call) -> i32 {
+    let path = std::env::var_os("NOTES_PRIORITY_REASONS").map_or_else(
+        || agent_core::session::home().join(".config/inbox-triage/rules/priority-reasons.tsv"),
+        std::path::PathBuf::from,
+    );
+    let checked = std::fs::read_to_string(&path)
+        .map_err(|e| format!("--why: the reason list {}: {e}", path.display()))
+        .and_then(|tsv| {
+            additem::why_priority(
+                &tsv,
+                v(c, "--why"),
+                v(c, "--priority"),
+                !v(c, "--named").is_empty(),
+            )
+        });
+    match checked {
+        Ok(p) => {
             println!("{p}");
             0
         }
@@ -255,8 +283,7 @@ fn op_owner_check(c: &Call) -> Result<i32, String> {
 }
 
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, own) = OPS.iter().find(|(o, _)| *o == c.op)?;
-    if let Err(e) = c.only(own) {
+    if let Err(e) = c.owned(&OPS)? {
         return Some(Err(e));
     }
     Some(match c.op.as_str() {
@@ -287,6 +314,7 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
             )))
         }
         "add-priority" => Ok(op_add_priority(c)),
+        "add-why" => Ok(op_add_why(c)),
         "add-item" => op_add_item(c),
         "owner-check" => op_owner_check(c),
         "finished-ok" => c.need("--dir").map(|d| {

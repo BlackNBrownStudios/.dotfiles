@@ -12,6 +12,8 @@
 //! If none exist, a built-in `personal` default is used so the tool works out of the box.
 //! Either way, `profiles.toml` beside it adds the profiles every machine shares (`merge_shared`).
 
+use agent_core::paths::expand_home;
+use agent_core::session::home;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -102,6 +104,10 @@ pub struct SheetShape {
     /// The fewest unpinned rows a release window commits whatever they weigh
     /// (`window::record`), so a project that shipped nothing this week still gets a sprint.
     pub agent_board_floor: usize,
+    /// Hours into a day before a row that left the Done window at midnight counts as old
+    /// ([`crate::project_sweep::swept_day`]): only the nightly sweep (project-index, 04:30) rolls
+    /// it, so until then it is not a fault (ar-9049).
+    pub sweep_grace_hours: i64,
 }
 
 impl Default for SheetShape {
@@ -110,6 +116,7 @@ impl Default for SheetShape {
             done_days: 7,
             done_max: 30,
             agent_board_floor: 3,
+            sweep_grace_hours: 6,
         }
     }
 }
@@ -696,21 +703,6 @@ pub struct Comms {
     pub accounts: Vec<Account>,
 }
 
-pub(crate) fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
-}
-
-/// Expand a leading `~` to $HOME.
-fn expand(s: &str) -> PathBuf {
-    if let Some(rest) = s.strip_prefix("~/") {
-        home().join(rest)
-    } else if s == "~" {
-        home()
-    } else {
-        PathBuf::from(s)
-    }
-}
-
 pub(crate) fn detect_hostname() -> String {
     if let Ok(h) = std::env::var("NOTES_HOSTNAME") {
         if !h.is_empty() {
@@ -750,7 +742,7 @@ fn env_config() -> Option<PathBuf> {
     std::env::var("NOTES_CONFIG")
         .ok()
         .filter(|p| !p.is_empty())
-        .map(|p| expand(&p))
+        .map(|p| expand_home(&p))
 }
 
 fn config_paths() -> Vec<PathBuf> {
@@ -926,10 +918,10 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         )
     })?;
 
-    let root = expand(&rp.root);
-    let vault = expand(&raw.vault);
+    let root = expand_home(&rp.root);
+    let vault = expand_home(&raw.vault);
     let join = |s: &str| -> PathBuf {
-        let p = expand(s);
+        let p = expand_home(s);
         if p.is_absolute() {
             p
         } else {
@@ -1151,7 +1143,7 @@ pub fn managed_path(path: &Path) -> bool {
 fn managed_in(raw: &RawConfig, path: &Path) -> bool {
     !raw.profile
         .values()
-        .any(|p| !p.automation && path.starts_with(expand(&p.root)))
+        .any(|p| !p.automation && path.starts_with(expand_home(&p.root)))
 }
 
 /// Resolve the board layout. Read independently of the active profile, like
@@ -1198,7 +1190,7 @@ pub fn comms_config() -> Result<Comms> {
     let state_dir = rc
         .state_dir
         .as_ref()
-        .map(|s| expand(s))
+        .map(|s| expand_home(s))
         .unwrap_or_else(|| home().join(".local/state/notes-comms"));
     // Fallbacks only: the real gateway URL/model come from machine-local config.toml
     // (this is the PUBLIC repo - no private hostnames here). Generic LiteLLM localhost.
@@ -1206,7 +1198,7 @@ pub fn comms_config() -> Result<Comms> {
         .llm_base_url
         .unwrap_or_else(|| "http://localhost:4000/v1".to_string());
     let llm_model = rc.llm_model.unwrap_or_else(|| "local".to_string());
-    let stats_bin = rc.stats_bin.as_ref().map(|s| expand(s));
+    let stats_bin = rc.stats_bin.as_ref().map(|s| expand_home(s));
     let accounts = rc
         .account
         .into_iter()

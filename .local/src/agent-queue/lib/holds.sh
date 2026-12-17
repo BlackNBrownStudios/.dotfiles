@@ -11,7 +11,7 @@ hold_run() {
   local op="$1"; shift
   aq_store "$op" "$@" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" --hold-bin "$AQ_HOLD" --presence "$AQ_PRESENCE" \
     --schedules "$AQ_SCHEDULES" --pr-cache "$AQ_PR_CACHE" --pr-ttl "$AQ_PR_TTL" --desk-start-min "$AQ_DESK_START_MIN" \
-    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --add-project "${AQ_ADD_PROJECT-}" \
+    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --add-project "${AQ_ADD_PROJECT-}" --map "$AQ_MAP" \
     ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} ${AQ_ADD_STACKS:+--add-stacks} 8>&-
 }
 
@@ -55,8 +55,16 @@ add_stacks() {
 # one hold-for call, which the caller declares. A listing asks every hold in one evaluation, so
 # a probe (presence, the rbw listing, a PR's state, an agent-hold check) runs once, never a fork per item (ar-7868).
 holds_load() {
-  local out why dead stk i=1
+  local out
   out="$(hold_store hold-for)" || return
+  holds_apply "$out" "$@"
+}
+
+# holds_apply <hold-for answer> <key>... -- sets HB_WHY, HB_DEAD and HB_STACK of each key from that answer, in
+# order: holds_load's read, for a caller that ran the call itself (items_json runs it in the background).
+holds_apply() {
+  local out="$1" why dead stk i=1
+  shift
   while IFS=$'\x1f' read -r -d $'\x1e' why dead stk; do
     HB_WHY[${!i}]="$why" HB_DEAD[${!i}]="$dead" HB_STACK[${!i}]="$stk"
     i=$((i + 1))
@@ -99,9 +107,10 @@ gate_board_tag() {
 # gate is clear, else 3.
 cmd_gate() { gate_store gate "$@"; }
 
-# cmd_outbox_filed <slug> <board>:<id> [profile=<p>] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
+# cmd_outbox_filed <slug> <board>:<id> [profile=<p>] [blocker=yes] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
 # open row gated #outbox/<slug> (a row its session returned on that line, `return --gate outbox/<slug>`) takes
-# #after/<id> in its place (beside it while another line from <slug> still waits), so it starts once the prerequisite's row closes. A row never waits on its own id. Prints
+# #after/<id> in its place (beside it while another blocker line from <slug> still waits), so it starts once the prerequisite's row closes.
+# The blocker is the line marked #why/blocks-work (blocker=yes); with none marked, every line is (board.rs outbox_regate). A row never waits on its own id. Prints
 # `<board>:<row> after/<id>` for each row it moved; exits 1 when one could not be moved (the gate reads dead until it is).
 cmd_outbox_filed() { gate_store outbox-filed "$@"; }
 
@@ -117,7 +126,8 @@ hold_pending() { hold_store hold-pending "$1"; }
 # option the answer names, agent-ask answer-names), or in free text, an answer that names no option,
 # which reaches the work through the item's brief (fleet-dispatch ask_decisions). Pending, cancelled, no such ask,
 # an empty answer, an answer naming another option or several, any other answer to an ask that lists no options,
-# and free text to a want the ask does not offer all hold. The rule and its history: src/queue/asks.rs pending.
+# and free text to a want the ask does not offer all hold; a routed ask (cancelled with routed_row:) holds, not dead,
+# until its row's close answers it done, which releases any want. The rule and its history: src/queue/asks.rs pending.
 # gate: aq-ask-pending
 ask_pending() { aq_store ask-pending "$1" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" || store_rc $?; }
 
@@ -168,7 +178,8 @@ pending_gates() {
 }
 
 # add_gates <slug> <after> <tags> -> sets AFTER_ITEMS to the item slugs of <after>, AFTER_ROWS to each
-# <after> word that is an open row's id and no item's slug and whose gate is still pending, and ADD_HOLD to
+# <after> word that is an open row's id and no item's slug and whose gate is still pending, or an
+# outbox/<slug> whose line still waits for triage (ar-9763), and ADD_HOLD to
 # what the item's own after: and tags hold it on now, empty when it can start. An add the queue
 # takes waits on ADD_HOLD in queued/ (add_hold); a wait on a board row has no form on an item, so that add
 # is filed as its row gated #after/<id> (add_board_hold, board_gates). Dies on a hold that never releases.
@@ -180,7 +191,8 @@ add_gates() {
 }
 
 # board_gates <slug> <tags> -> sets GATES to the board gate tags (no #, space-separated) of an add filed as
-# its board row (add_board_hold): pending_gates for ADD_HOLD, plus after/<id> for each AFTER_ROWS.
+# its board row (add_board_hold): pending_gates for ADD_HOLD, plus after/<id> for each AFTER_ROWS id and
+# each outbox/<slug> as given.
 board_gates() {
   GATES="$(gate_store board-gates "$1" "$AFTER_ITEMS" "$2" --hold-why "$ADD_HOLD" --rows "$AFTER_ROWS" \
     --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}")" || exit 1
@@ -222,7 +234,8 @@ dispatch_held() { gate_store dispatch-held "$1"; }
 # --- Intake admission (src/queue/admit.rs, its ops admitops.rs) ---------------------------------------
 
 # admit_run [hold_run] <op> <arg>... -- an admission op; one that reads the hold world (land-step) is named after hold_run.
-# Exit 0 is done and 1 the op's own no, each returned; AQ_EX_HELD and AQ_EX_GATED end the add with that exit; any
+# Exit 0 is done and 1 the op's own no, each returned; AQ_EX_HELD, AQ_EX_GATED and AQ_EX_OWNED (a held add whose words
+# notes matched to a row already started, overflow_said `taken`) end the add with that exit; any
 # other exit is a refusal the op printed (`agent-queue: <why>`), which stops the whole command as `die` did, from
 # inside a $(...) too (store_rc). A held or gated exit ends only a subshell, so an op that can answer one is
 # never called inside $(...). Each wrapper below returns in bash first when its op has nothing to decide, so a
@@ -233,7 +246,7 @@ admit_run() {
   "$run" "$@" || rc=$?
   case "$rc" in
     0 | 1) return "$rc" ;;
-    "$AQ_EX_HELD" | "$AQ_EX_GATED") exit "$rc" ;;
+    "$AQ_EX_HELD" | "$AQ_EX_GATED" | "$AQ_EX_OWNED") exit "$rc" ;;
   esac
   store_rc "$rc"
 }

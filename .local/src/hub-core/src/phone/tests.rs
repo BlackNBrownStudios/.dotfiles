@@ -1,4 +1,5 @@
 use super::*;
+use crate::display::Shown;
 use crate::home;
 use crate::prom;
 use crate::queue::{Item, State};
@@ -69,7 +70,7 @@ fn reds() -> (
         ),
     ]);
     let watch = |name: &str, state: &str| crate::fleet::runner::Watch {
-        name: name.into(),
+        watch: name.into(),
         state: state.into(),
         ..Default::default()
     };
@@ -244,7 +245,7 @@ fn texts(p: &Phone, head: &str) -> Vec<String> {
     p.rows
         .iter()
         .filter(|r| r.head == head)
-        .map(|r| r.text.clone())
+        .map(|r| r.text.full().to_string())
         .collect()
 }
 
@@ -382,9 +383,9 @@ fn disagree(
 /// fleet-bench reads).
 fn read_costs() -> crate::costs::Costs {
     let mut costs = crate::costs::Costs::default();
-    costs.fleet_cost.usd = "$1,203".into();
-    costs.fleet_cost.cash = "$403".into();
-    costs.fleet_cost.burn = "$800".into();
+    costs.fleet_cost.usd = crate::display::Shown::chip("$1,203");
+    costs.fleet_cost.cash = crate::display::Shown::chip("$403");
+    costs.fleet_cost.burn = crate::display::Shown::chip("$800");
     costs
 }
 
@@ -430,19 +431,19 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     q.items[1].project = "agent-runtime".into();
     let mut shipped = done_item("a", "agent-runtime", NOW);
     shipped.merged = Some("abc123".into());
-    shipped.outcome = Some("landed".into());
+    shipped.result = Some("landed".into());
     q.items.push(shipped);
     q.items.push(done_item("b", "agent-runtime", NOW));
     // An item whose project is no lab project still counts: one figure for the whole queue.
     let mut stray = done_item("c", "scratch", NOW);
     stray.merged = Some("def456".into());
-    stray.outcome = Some("landed".into());
+    stray.result = Some("landed".into());
     q.items.push(stray);
     let (inf, alerts, _) = reds();
     let stats: Vec<crate::projects::Stats> = ["agent-runtime", "unity-core-playground"]
         .iter()
         .map(|n| crate::projects::Stats {
-            name: n.to_string(),
+            project: n.to_string(),
             ..Default::default()
         })
         .collect();
@@ -457,8 +458,6 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         &[],
     );
     let costs = read_costs();
-    let releases = crate::releases::Releases::default();
-    let schedules = crate::schedules::Schedules::default();
     let mut cards = vec![crate::cards::needs(&home), crate::cards::main_red(&home)];
     // A day-log record is read: a card with a source unread carries an error and publishes
     // no figures, so the Done card's would not be in the check.
@@ -473,11 +472,12 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         alerts: Some(Ok(&alerts)),
         infra: Some(Ok(&inf)),
         costs: Some(Ok(&costs)),
-        releases: Some(Ok(&releases)),
-        schedules: Some(Ok(&schedules)),
+        releases: Some(Ok(&Default::default())),
+        schedules: Some(Ok(&Default::default())),
         projects: Some(Ok(&projects)),
         ..Default::default()
     }));
+    let cards = crate::cards::with_bar(cards);
     assert_eq!(
         cards.iter().map(|c| c.tab).collect::<Vec<_>>(),
         crate::cards::ORDER,
@@ -525,7 +525,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     let mut ph = p.clone();
     let done = ph.rows.iter_mut().find(|r| r.head == "done").unwrap();
     // The old Projects card's count: shipped over the lab projects only.
-    done.text = "Done today: 1 shipped, 1 check".into();
+    done.text = crate::display::Shown::note("Done today: 1 shipped, 1 check");
     assert_eq!(
         disagree(&cards, &doc, &figs, &ph).len(),
         1,
@@ -534,7 +534,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     let mut ph = p.clone();
     let proj = ph.rows.iter_mut().find(|r| r.head == "projects").unwrap();
     let of = format!("of {}", projects.cards.len());
-    proj.text = proj.text.replacen(&of, &format!("{of}0"), 1);
+    proj.text = crate::display::Shown::note(&proj.text.full().replacen(&of, &format!("{of}0"), 1));
     assert_eq!(
         disagree(&cards, &doc, &figs, &ph).len(),
         1,
@@ -646,7 +646,7 @@ fn done_leads_with_the_day_per_project_and_counts_only_what_was_read() {
     // a and c merged (shipped); b merged nothing (a check), and so did a's second run.
     let merged = |mut x: Item| {
         x.merged = Some("abc123".into());
-        x.outcome = Some("landed".into());
+        x.result = Some("landed".into());
         x
     };
     q.items.push(merged(done_item("a", "agent-runtime", NOW)));
@@ -658,7 +658,7 @@ fn done_leads_with_the_day_per_project_and_counts_only_what_was_read() {
     // Negative control: a failed run with a merge counts in neither.
     let mut failed = merged(done_item("bad", "agent-runtime", NOW));
     failed.status = Some("failed".into());
-    failed.outcome = Some("failed".into());
+    failed.result = Some("failed".into());
     q.items.push(failed);
     let p = phone(&state(), Some(&q), Some(&infra(vec![])));
     assert_eq!(
@@ -721,7 +721,8 @@ fn a_failed_queue_list_is_not_a_zero_and_a_missing_status_counts_in_neither() {
         "Done today: 0 shipped, 0 checks, 85 PRs merged"
     );
     q.items.clear();
-    q.errors.push("agent-queue list: boom".into());
+    q.errors
+        .push(crate::display::Shown::note("agent-queue list: boom"));
     let p = phone(&state(), Some(&q), None);
     assert_eq!(texts(&p, "done")[0], "Done today: 85 PRs merged");
 }
@@ -816,7 +817,7 @@ fn an_all_green_fleet_is_one_line_a_section() {
     let p = phone(&s, Some(&q), Some(&inf));
     assert_eq!(p.state, "ok");
     assert_eq!(
-        p.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        p.rows.iter().map(|r| r.text.full()).collect::<Vec<_>>(),
         [
             "Needs you: nothing",
             "Done today: 0 shipped, 0 checks, 85 PRs merged",
@@ -840,7 +841,7 @@ fn a_red_main_is_critical_and_leads() {
 #[test]
 fn no_prometheus_says_so_and_keeps_what_it_can_read() {
     let inf = Infra {
-        error: Some("cannot read https://p".into()),
+        error: Some(Shown::note("cannot read https://p")),
         ..Infra::default()
     };
     let p = phone(&state(), None, Some(&inf));
@@ -872,7 +873,7 @@ fn card(name: &str, window: Option<(u32, u32)>, running: usize, waiting: usize) 
         ..Default::default()
     };
     Card {
-        name: name.into(),
+        project: name.into(),
         window: window.map(|(delivered, committed)| crate::projects::Window {
             due: Some("2026-11-22".into()),
             delivered,
@@ -906,7 +907,10 @@ fn projects_head_counts_in_flight_then_names_the_first_two() {
         [Level::Ok, Level::Warn, Level::Ok],
         "a row wears its state's hue"
     );
-    let rows: Vec<String> = projects(&p).into_iter().map(|r| r.text).collect();
+    let rows: Vec<String> = projects(&p)
+        .into_iter()
+        .map(|r| r.text.full().to_string())
+        .collect();
     assert_eq!(
         rows,
         vec![
@@ -952,7 +956,10 @@ fn projects_with_nothing_in_flight_is_one_line_and_no_cards_is_none() {
         cards: vec![card("idle", None, 0, 0)],
         ..Projects::default()
     };
-    let rows: Vec<String> = projects(&p).into_iter().map(|r| r.text).collect();
+    let rows: Vec<String> = projects(&p)
+        .into_iter()
+        .map(|r| r.text.full().to_string())
+        .collect();
     assert_eq!(rows, vec!["Projects: nothing in flight of 1"]);
     assert!(projects(&Projects::default()).is_empty());
 }
@@ -1009,7 +1016,7 @@ fn the_rows_pass_the_phone_channel() {
     let rows: Vec<String> = phone(&s, Some(&q), Some(&inf))
         .rows
         .into_iter()
-        .map(|r| r.text)
+        .map(|r| r.text.full().to_string())
         .collect();
     assert!(lint(&rows), "{rows:#?}");
     // Negative control: a line past the budget fails, so the pass above means something.
@@ -1031,10 +1038,10 @@ fn done_queue() -> Queue {
     let mut q = queue_of(vec![]);
     let mut a = done_item("a", "agent-runtime", NOW);
     a.merged = Some("abc123".into());
-    a.outcome = Some("landed".into());
+    a.result = Some("landed".into());
     let mut c = done_item("c", ".dotfiles", NOW);
     c.merged = Some("def456".into());
-    c.outcome = Some("landed".into());
+    c.result = Some("landed".into());
     q.items.extend([a, done_item("b", "agent-runtime", NOW), c]);
     q
 }
@@ -1089,7 +1096,8 @@ fn the_done_card_and_the_done_section_are_one_count() {
 #[test]
 fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
     let mut q = queue_of(vec![]);
-    q.errors.push("agent-queue list: boom".into());
+    q.errors
+        .push(crate::display::Shown::note("agent-queue list: boom"));
     let m = merged(3);
     let c = crate::cards::done(Done::read(Some(&q), Some(&m), NOW).as_ref(), None);
     // The headline is the items shipped, which were not read: the PRs merged are detail.

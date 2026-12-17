@@ -265,16 +265,30 @@ loose_fixture() {
   assert_output 'plan_rows_loose 1 (max 0)'
 }
 
+@test "chain: plan_rows_loose counts no row of a plan approved before the cutover, which no agent link files (ar-9112)" {
+  loose_fixture
+  export PLAN_CUTOVER_EPOCH=$(( $(date +%s) + 60 ))
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
+  # NEGATIVE CONTROL: the same plan approved after the cutover leaves its epic's row loose
+  PLAN_CUTOVER_EPOCH=$(( PLAN_CUTOVER_EPOCH - 3600 ))
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_failure 1
+  assert_output 'plan_rows_loose 1 (max 0)'
+}
+
 # loose_from_item_fixture: every phase landed, and the one loose row is a row an item of the plan filed (an epic's row
 # is the epic's own work once the plan is finished, ar-6541); the item is gone from the active queue, so the plan is orphaned for it alone
 loose_from_item_fixture() {
   loose_fixture
   sed -i -e '/^epic:/d' -e 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
-  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  # done today, as agent-queue lists it: in every --state all listing, in no active one
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' "{\"slug\":\"item-a\",\"plan\":\"/x/done.md\",\"row\":\"ar-90\",\"state\":\"done\",\"file\":\"/q/done/$(date +%F)/item-a.md\"}" > "$SANDBOX/bin/agent-queue"
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
 }
 
-@test "chain: plans_unqueued leaves out a plan orphaned for its loose rows alone; plan_rows_loose counts those (ar-6523)" {
+@test "chain: plans_unqueued leaves out a finished plan with loose rows; plan_rows_loose counts those (ar-6523)" {
   loose_from_item_fixture
   printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   chmod +x "$SANDBOX/bin/agent-ask"
@@ -304,7 +318,7 @@ loose_from_item_fixture() {
 @test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the chain event log cannot be read (P3)" {
   loose_fixture
   sed -i '/^epic:/d' "$SANDBOX/done.md"
-  printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90","state":"queued"}' > "$SANDBOX/bin/agent-queue"
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 1

@@ -145,7 +145,7 @@ fn gates(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
 /// The registry groups drawn on the `inner` panel, or why there are none.
 fn registry(page: &Page, inner: &str, none: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
     let why = match &page.error {
-        Some(why) => why.clone(),
+        Some(why) => why.full().to_string(),
         None => match groups(page, inner, p, w) {
             g if !g.is_empty() => return g,
             _ => format!("{none} in the settings registry."),
@@ -157,7 +157,7 @@ fn registry(page: &Page, inner: &str, none: &str, p: Palette, w: usize) -> Vec<L
 /// One row per project with its intake paused or its inbox off.
 fn projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = &page.projects.error {
-        return vec![failed(&format!("Projects: {why}"), p, w)];
+        return vec![failed(&format!("Projects: {}", why.full()), p, w)];
     }
     let all = &page.projects.rows;
     let rows: Vec<_> = all
@@ -207,7 +207,7 @@ fn controls(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
 /// the count says how many projects there are.
 fn dispatch_projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = &g.error {
-        return vec![failed(&format!("Projects: {why}"), p, w)];
+        return vec![failed(&format!("Projects: {}", why.full()), p, w)];
     }
     let set = |r: &&ProjectRow| &*r.dispatch != "on" || r.share.is_some() || r.prio == "focus";
     let rows: Vec<_> = g.rows.iter().filter(set).collect();
@@ -261,7 +261,7 @@ mod tests {
     fn board(profile: &str, name: &str, intake: &'static str) -> ProjectRow {
         ProjectRow {
             profile: profile.into(),
-            name: name.into(),
+            project: name.into(),
             intake: intake.into(),
             inbox: "on".into(),
             dispatch: "on".into(),
@@ -287,10 +287,9 @@ mod tests {
                     inner: "dispatch".into(),
                     items: vec![Item {
                         key: "dispatch.FILL_MAX".into(),
-                        value_text: "4".into(),
+                        value_str: "4".into(),
                         ..Item::default()
                     }],
-                    runners: vec![],
                 },
                 Group {
                     id: "queue".into(),
@@ -298,10 +297,9 @@ mod tests {
                     inner: "intake".into(),
                     items: vec![Item {
                         key: "queue.AQ_HELD_DAYS".into(),
-                        value_text: "7".into(),
+                        value_str: "7".into(),
                         ..Item::default()
                     }],
-                    runners: vec![],
                 },
             ],
             projects: ProjectsGroup {
@@ -412,7 +410,7 @@ mod tests {
             "{s}"
         );
         let g = gates(Page {
-            error: Some("settings: boom".into()),
+            error: Some(Shown::note("settings: boom")),
             ..page()
         });
         let s = text(&lines("intake", Some(&g), Palette::default(), 120));

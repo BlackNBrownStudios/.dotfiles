@@ -40,7 +40,7 @@ struct Shown<'a> {
     at: i64,
     window_secs: i64,
     jobs: Vec<&'a Job>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
     /// The CI runs as one line that links to Infra's Runs inner tab, which owns them.
     ci: Option<CiLine>,
     table: Summary,
@@ -65,7 +65,7 @@ fn collect(
     q: &JobsQuery,
 ) -> impl std::future::Future<Output = Result<Jobs, String>> + Send + 'static {
     let mut opts = Opts {
-        name: q.name.clone().filter(|n| !n.is_empty()),
+        job: q.name.clone().filter(|n| !n.is_empty()),
         ..Opts::default()
     };
     if let Some(w) = q.window {

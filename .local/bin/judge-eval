@@ -58,7 +58,8 @@ FLEET_DISPATCH_DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 : "${JUDGE_EVAL_QUEUE_CMD:=agent-queue list --json --state all}"
 # The notes ingest record: what became of each row a runner wrote (its 7 days are all it keeps, KEEP_DAYS in notes-cli ingest.rs).
 : "${JUDGE_EVAL_INGEST_CMD:=notes log --json --days 7}"
-CONF_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
+# shellcheck source=../lib/settings.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # AGENTCTL_CONF_DIR
 # The findings record's one reader: its reviewers are the review-fixed lanes, and label scores them.
 # One executable path, quoted where it runs: an override with arguments goes in a wrapper script.
 : "${JUDGE_EVAL_REVIEW_CMD:=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/review-findings}"
@@ -95,7 +96,7 @@ LEVELS_JSON="$(jq -cn --arg l "$JUDGE_LEVELS" '$l | split(" ")')"
 lane_shas() {
   local prompt p
   local -a files
-  prompt="$( . "$CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")"
+  prompt="$( . "$AGENTCTL_CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")"
   IFS=: read -ra files <<<"$prompt"
   for p in "${files[@]+"${files[@]}"}"; do prompt_sha "$p" 2>/dev/null || true; done
 }
@@ -104,7 +105,7 @@ lane_shas() {
 # findings record, scored review-fixed (a conf of the same name wins).
 # SCORES is {lane: its conf's SCORE, the truth source it is scored by (judges.md)}.
 SCORES="$({ "$JUDGE_EVAL_REVIEW_CMD" lanes 2>/dev/null | awk 'length { print $0 "\treview-fixed" }'
-  for c in "$CONF_DIR"/*.conf; do s="$( . "$c" 2>/dev/null; printf '%s' "${SCORE:-}")"
+  for c in "$AGENTCTL_CONF_DIR"/*.conf; do s="$( . "$c" 2>/dev/null; printf '%s' "${SCORE:-}")"
     [ -n "$s" ] && printf '%s\t%s\n' "$(basename "$c" .conf)" "$s"; done; } |
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}')"
 AGENTS="$(jq -r 'keys | join(" ")' <<<"$SCORES")"
@@ -259,6 +260,9 @@ JQ_EVAL="$JQ_EPOCH"'
    # Every start of a queue item, keyed by its board row, with who started it (`by`, agent-queue ORIGIN_BY).
    ($queue | map(select(.started != null) | {key: (.row // (.from | ltrimstr("board:"))), e: (.started | epoch), by})) as $starts
    | ($starts | bykey(.key)) as $startsby | ($starts | bykey(.key | split(":") | last)) as $startsbyid
+   # The slug of every queue item from a board row, keyed by its row id: the writer of the touches of that session.
+   | ($queue | map(select(.slug != null and ((.from // "") | startswith("board:"))) | {key: (.from | split(":") | last), slug})
+      | bykey(.key) | map_values(map(.slug))) as $slugsbyid
    # The chain event log, each event with its epoch. The planner writes in the minute up to its
    # `planned` record on the row, and those writes touch nothing.
    | ($ingest | map(. + {e: (.ts | epoch)}) | map(select(.e != null))) as $ev
@@ -277,15 +281,15 @@ JQ_EVAL="$JQ_EPOCH"'
    | def prios: (.why // "") | split(" ") | map(select(test("^[+-]#(urgent|high|normal|low)$")));
    def prio_only: .action == "tagged" and (((.why // "") | split(" ") | map(select(length > 0))) as $w
        | ($w | length) > 0 and ($w | length) == (prios | length));
-   # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at or nightly words (#pts/N from inbox-size,
-   # #why/<x> filled in with the priority by the priority pass, #plan #go from dispatch, a hold, an ordering, or dispatch
+   # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at, nightly or pr words (#pts/N from inbox-size,
+   # #why/<x> filled in with the priority by the priority pass, #plan #go from dispatch, a hold, an ordering, the PR a row waits on, or dispatch
    # lifting an #at/ or #nightly/ wait once it is due) is gating,
    # sizing or labelling the row, not a correction of what the triager filed. Only adding a why label is ignored:
    # removing or swapping one changes what the row was filed with.
    # A human re-tag (by human) stays a touch: the triager files a size, and a person changing it corrects it.
    def pass_only: prio_only or (.action == "tagged" and ((.by // "") | IN("", "human") | not)
        and (((.why // "") | split(" ") | map(select(length > 0))) as $w
-       | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|pts/[0-9]+|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+)$|^\\+#why/[^ ]+$")))));
+       | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|pts/[0-9]+|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+|pr/[^ ]+)$|^\\+#why/[^ ]+$")))));
    # A dup is a later line joined to the row: it repeats the row, so it corrects nothing.
    ($ev | map(select((.action | IN("edited", "dropped", "rehomed", "tagged")) and (pass_only | not))) | bykey(.id)) as $touch
    # A row a runner wrote is right when nothing edits, drops, moves or re-tags it for the settle
@@ -296,12 +300,17 @@ JQ_EVAL="$JQ_EPOCH"'
    # A session line (`#agent ... #from/<writer>`) is filed on the lane its writer tagged, whatever the model says, so a
    # dispatch skip that moves its row to the sheet of a person corrects the lane the writer chose, not the filing; the skip itself
    # is a call of the dispatch lane, scored by its false defers (ar-5230: 52 of 90 inbox-triage misses in a week).
-   # Only the triager files session lines; skip_move reads the why the retired fleet-dispatch skip exits wrote on an unfile ("dispatch skipped it"), and "never starts it" on older drops; route_rows drops no row, so the ledger holds only past ones.
+   # Any other fleet-dispatch drop of a session line (already fixed, a duplicate, a twin, in flight) is likewise the dispatch
+   # lane call on the work, not on the filing: 54 of 103 misses in 3 days (ar-9065). A drop of a line the triager chose the lane for stays a miss.
    | def session_line: (.text // "") | test("(^|\\s)#agent(\\s|$)") and test("(^|\\s)#from/\\S");
-   def skip_move: .action == "dropped" and (.by // "") == "fleet-dispatch" and ((.why // "") | test("dispatch (skipped|never starts) it"));
-   def untouched($src): . as $f | ($src == "triage-untouched" and ($f | session_line)) as $sl
+   def dispatch_drop: .action == "dropped" and (.by // "") == "fleet-dispatch";
+   # The own session of a triage row (`by` the row id, or the slug of a queue item from the row) shaping or closing the row it
+   # works is the work going on, not a correction of the filing: 41 of 103 misses in 3 days (ar-9065). Its rehome still is one:
+   # it moves the row off the project the triager chose.
+   def own($f): .action != "rehomed" and ((.by // "") as $b | $b != "" and ($b == $f.id or (($slugsbyid[$f.id] // []) | index($b)) != null));
+   def untouched($src): . as $f | ($src == "triage-untouched") as $tr | ($tr and ($f | session_line)) as $sl
       | ([($touch[$f.id] // [])[] | select(.e > $f.e and .e <= ($f.e + $settle) and (planner($f.id; .e) | not)
-           and (($sl and skip_move) | not))] | first) as $t
+           and (($sl and dispatch_drop) | not) and (($tr and own($f)) | not))] | first) as $t
       | {agent: $by[$src], id: $f.id, project: (if ($f.to // "") == "" then $f.from else $f.to end),
          question: ($f.text // ""), rule: "", kind: "answer", want: "untouched",
          human: (if $t == null then "" else $t.action + (if ($t.by // "") == "" then "" else " by \($t.by)" end) end), reason: "", at: $f.ts,
@@ -687,7 +696,7 @@ promote() {
 }
 
 # conf_var <lane> <VAR>: one variable of a lane's conf.
-conf_var() { ( . "$CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${!2:-}" ); }
+conf_var() { ( . "$AGENTCTL_CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${!2:-}" ); }
 # lane_var <id> <NAME>: the setting runner.<id>.<NAME> when it has a registry row (an override or window
 # over its conf line; exit 1 naming it when it cannot be read), else the conf line as the conf sets it.
 lane_var() { if settings_has "runner.$1.$2"; then settings_require "runner.$1.$2"; else conf_var "$1" "$2"; fi; }
@@ -710,7 +719,7 @@ BIN_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # defines it, the rule hub-core's Conf::instructed also reads.
 prompt_lanes() {
   local c a
-  for c in "$CONF_DIR"/*.conf; do
+  for c in "$AGENTCTL_CONF_DIR"/*.conf; do
     [ -f "$c" ] || continue
     a="$(basename "$c" .conf)"
     [ -n "$(conf_var "$a" SCORE)$(conf_var "$a" PROMPT)" ] && printf '%s\n' "$a"
@@ -719,7 +728,7 @@ prompt_lanes() {
 
 # prompt_lane <lane>: the lane's full instruction set on stdout, its problems on stderr; 1 when any.
 prompt_lane() {
-  local a="$1" conf="$CONF_DIR/$1.conf" prompt schema caller cc gates f p k l v sites rc=0 body gf
+  local a="$1" conf="$AGENTCTL_CONF_DIR/$1.conf" prompt schema caller cc gates f p k l v sites rc=0 body gf
   local -a files
   prompt="$(conf_var "$a" PROMPT)"; schema="$(conf_var "$a" SCHEMA)"; caller="$(conf_var "$a" CALLER)"
   printf '=== %s ===\n' "$a"
@@ -749,11 +758,11 @@ prompt_lane() {
   done
   [ -n "$(conf_var "$a" DELAY_RULES)" ] && gates+="${gates:+$'\n'}JUDGE_HARD_STOPS=\"$JUDGE_HARD_STOPS\""
   printf '\n--- gates in %s.conf ---\n%s\n' "$a" "${gates:-none}"
-  if [ -n "$caller" ] && [ ! -f "$CONF_DIR/$caller.conf" ]; then
+  if [ -n "$caller" ] && [ ! -f "$AGENTCTL_CONF_DIR/$caller.conf" ]; then
     printf '\n--- gates in %s.conf (its caller) ---\nno conf named %s (it is a script)\n' "$caller" "$caller"
   fi
-  if [ -n "$caller" ] && [ -f "$CONF_DIR/$caller.conf" ]; then
-    cc="$(grep -E '^[A-Z][A-Z0-9_]*=' "$CONF_DIR/$caller.conf" | while IFS= read -r l; do
+  if [ -n "$caller" ] && [ -f "$AGENTCTL_CONF_DIR/$caller.conf" ]; then
+    cc="$(grep -E '^[A-Z][A-Z0-9_]*=' "$AGENTCTL_CONF_DIR/$caller.conf" | while IFS= read -r l; do
       k="${l%%=*}"; [[ "$RUNNER_KEYS" == *[[:space:]]"$k"[[:space:]]* ]] || printf '%s\n' "$l"; done)"
     printf '\n--- gates in %s.conf (its caller) ---\n%s\n' "$caller" "${cc:-none}"
   fi
@@ -789,7 +798,7 @@ prompts() {
   local lanes a rc=0
   local -a want=()
   lanes="$(prompt_lanes)"
-  [ -n "$lanes" ] || { say "no runner conf in $CONF_DIR names a SCORE or a PROMPT"; return 1; }
+  [ -n "$lanes" ] || { say "no runner conf in $AGENTCTL_CONF_DIR names a SCORE or a PROMPT"; return 1; }
   while [ $# -gt 0 ]; do
     case "$1" in
       --all) shift ;;

@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_holds.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 160 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 162 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_holds'
 
@@ -48,9 +48,28 @@ load 'fleet_dispatch_run_holds'
     fail "the start was not pushed, pulled on the worker and read back there in that order (wt=$wtnew push=$push pull=$pull check=$check)"
   refute_output --partial 'a close there before its next sync conflicts'
   # The start says each step's seconds, so a slow start names its slow step; the round's push and pull are not its steps (ar-8066).
-  assert_output --regexp 'start steps for fix-menu: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
-  refute_output --regexp 'start steps for fix-menu: [a-z0-9, ]*(sync|pull)'
+  assert_output --regexp 'start steps for fix-menu on razer-laptop: lock [0-9]+s, load [0-9]+s, checks [0-9]+s, brief [0-9]+s, link [0-9]+s, wt [0-9]+s, record [0-9]+s, events [0-9]+s'
+  refute_output --regexp 'start steps for fix-menu on razer-laptop: [a-z0-9, ]*(sync|pull)'
   assert_output --regexp 'start: store pull on razer-laptop for fix-menu: [0-9]+s'
+}
+
+
+# ar-8969: claude-acct link exits 0, so a failed link is ssh's own exit; 255 is a worker that did not answer, which fleet-hosts or ssh already said.
+@test "a start whose claude-acct link on the worker exits 255 says no first-run screen, and another exit says its number (ar-8969)" {
+  game_ready
+  worker '2.0 16 1 50'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  sed -i '2i [ "${1:-}" != link ] || exit "$(cat "$NOTES_FIXTURE/link.rc")"' "$SANDBOX/bin/claude-acct"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  echo 255 > "$NOTES_FIXTURE/link.rc"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'on razer-laptop'
+  refute_output --partial 'claude-acct link failed'
+  # NEGATIVE CONTROL: another exit is still said, with its number and no first-run claim.
+  agent-queue add --project game --slug fix-tabs --priority high "Fix the tab sides" >/dev/null
+  echo 7 > "$NOTES_FIXTURE/link.rc"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'claude-acct link failed on razer-laptop (exit 7)'
 }
 
 
@@ -160,4 +179,54 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure
   assert_equal "$(last_pass)" '{"outcome":"FAILED","gate":"a start failed","started":0,"floor":false}'
+}
+
+
+# ar-9861: room_fits counts free units, not the holds a pick then applies, so a read whose every runnable item was held
+# recorded room the pass could not start, and close_to_start_p90_s counted closes waiting on it. The line's room is
+# what the read's own picks readied (room_flush).
+@test "room record: a read whose runnable item a hold keeps from starting records room 0; one it starts records its room (ar-9861)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  project game beta "$SANDBOX/repos/game"
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"   # over this machine's load pace, and no worker
+  agent-queue add --project game --slug held-by-load --priority high "held by load" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -s "$f" ] || fail "no room record: $output"
+  assert_not_called 'wt new'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,0]'
+  # NEGATIVE CONTROL: under the load pace the same item starts, and the read that started it owed that start
+  echo "1.00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_called 'wt new'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
+}
+
+# /code-review high on ar-9861: the room line waits for its read's picks, and only a timed pass arms pass_stopped, so a
+# kick its unit stopped mid-start lost the read it had made. main's kick arm writes it on TERM, owing what fit.
+@test "room record: a kick stopped by TERM in its start still writes its room read, owing what fit (ar-9861)" {
+  local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
+  project game beta "$SANDBOX/repos/game"
+  echo "1.00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug stopped-kick --priority high "stopped in its start" >/dev/null
+  # No .wake watch: a kick killed without its trap (the base) orphans it, holding run's output open.
+  stub inotifywait 'exit 1'
+  # A stub the kick's start calls TERMs the kick's main shell, as its unit's stop does (the walk of ar-8757's test).
+  stub wt 'p=$PPID; top=; while [ "$p" -gt 1 ] && ! tr "\0" " " < /proc/$p/cmdline | grep -q bats-exec; do tr "\0" " " < /proc/$p/cmdline | grep -q "fleet-dispatch kick" && top=$p; p=$(awk "{print \$4}" /proc/$p/stat); done; kill -TERM "${top:?no kick found}"; echo game-agent-1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_failure 143
+  [ -s "$f" ] || fail "the stopped kick wrote no room line: $output"
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
+}
+
+# ar-9931: the test above aborted 1 run in 30 with 134 ("longjmp causes uninitialized stack frame"). Its TERM landed in
+# round_watch's 1 s `read -t`, so main's kick trap ran inside the read; once the trap outlasted the tick, bash jumped back
+# into the read. Here the TERM lands 0.3 s into the watch and the trap outlasts the tick every time, which aborted the old
+# watch 6 runs in 6 (bash 5.2 and 5.3). A TERM that came early would only pass the old watch, never fail the new one.
+@test "round_watch: a TERM while it waits on the watch runs the trap to its exit, never a longjmp abort (ar-9931)" {
+  stub inotifywait 'sleep 0.3; kill -TERM $PPID; exit 1'
+  run bash -c 'source "$1/.local/src/fleet-dispatch/lib/queue.sh"; DIR=$2; w=
+    trap '\''x=$(sleep 1.2); y=$(echo 1); echo trap-done; exit 143'\'' TERM
+    round_watch "$2/wake.fifo"; echo "returned $?"' _ "$REPO_ROOT" "$SANDBOX"
+  assert_failure 143
+  assert_output 'trap-done'
 }

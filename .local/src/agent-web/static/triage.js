@@ -61,7 +61,7 @@ const triPend = (id, off = false) => pendingAttrs(`tri:${id}`, { lock: "tri", of
 const triFrom = (l) => (triOutbox(l) ? `<span class="muted">outbox</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
 
 function triLine(l, i, opts, cols = Object.keys(TRI_COLS)) {
-  const says = l.off ? `${l.held || "inbox off"}: no sweep reads it` : shownFull(l.says) || "no kept answer yet: Propose keeps one";
+  const says = l.off ? `${shownFull(l.held) || "inbox off"}: no sweep reads it` : shownFull(l.says) || "no kept answer yet: Propose keeps one";
   const can = !l.off;
   const kept = can && l.hash;
   const at = (t, on) => triPend(`${t}:${l.hash || l.raw}`, !on);
@@ -79,8 +79,8 @@ function triLine(l, i, opts, cols = Object.keys(TRI_COLS)) {
   }
   acts.push(`<button type="button" class="btn sm" data-t="drop" data-i="${i}"${at("drop", true)}>Drop</button>`);
   const cell = {
-    title: `${box} ${esc(l.text)}`, project: triFrom(l), source: esc(l.source || ""), since: l.since != null ? ago(l.since) : "-",
-    hold: l.held ? `<span class="warn">${esc(l.held)}</span>` : "", answer: `<div class="muted">${esc(says)}</div><div class="cline">${acts.join(" ")}</div>`,
+    title: `${box} ${esc(shownFull(l.text))}`, project: triFrom(l), source: esc(l.source || ""), since: l.since != null ? ago(l.since) : "-",
+    hold: l.held ? `<span class="warn">${esc(shownFull(l.held))}</span>` : "", answer: `<div class="muted">${esc(says)}</div><div class="cline">${acts.join(" ")}</div>`,
   };
   // The cells in the server's column order, as tblHead draws the headers.
   return `<tr${l.off ? ' class="muted"' : ""}>${cols.map((k) => `<td>${cell[k] ?? ""}</td>`).join("")}</tr>`;
@@ -109,7 +109,7 @@ function triHead(d) {
   const btn = (t, label, on) => `<button type="button" class="btn" data-t="${t}"${triPend(t, !on)}>${esc(label)}</button>`;
   const sw = (d?.inboxes || []).map(triSwitch).join(" ");
   // A failed re-read over kept rows is tblTab's stale part; these are the parts the review could not read.
-  const errs = errPanels((d?.errors || []).map((e) => `${NOT_READ}: ${e}`));
+  const errs = errPanels((d?.errors || []).map((e) => `${NOT_READ}: ${errText(e)}`));
   const said = tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
   return `<div class="cline"><span class="muted">runner <a class="wl" href="${hrefTo("runner", "inbox-triage")}">inbox-triage</a>: ${runner}</span> ` +
     `${btn("propose", "Propose", true)} ${btn("apply", `Apply ${n} approved`, n > 0)}</div>` +
@@ -162,7 +162,7 @@ async function triSet(key, value) {
 // An empty value is an absent param (action_table), so an optional field is sent as typed.
 const TRI_ACTS = {
   file(l) {
-    const rows = prompt("File as: the row's words with its tags (empty files the line as it reads).", l.text);
+    const rows = prompt("File as: the row's words with its tags (empty files the line as it reads).", l.written);
     if (rows == null) return null;
     return ["intake-change", { target: l.hash, action: "file", rows: rows.trim() }];
   },
@@ -179,7 +179,7 @@ const TRI_ACTS = {
   drop(l) {
     // The prompt is the drop's one ask: OK with no words drops it with no why.
     const where = triOutbox(l) ? "the outbox" : `${l.from}'s inbox`;
-    const why = prompt(`Drop "${l.text}" from ${where}? Why (optional):`, "");
+    const why = prompt(`Drop "${shownFull(l.text)}" from ${where}? Why (optional):`, "");
     if (why == null) return null;
     if (triOutbox(l)) return ["outbox-drop", { target: l.raw, why: why.trim(), confirm: true }];
     return ["inbox-drop", { target: l.raw, project: l.from, lane: l.lane || "", why: why.trim(), confirm: true }];
@@ -211,7 +211,7 @@ function triChange(e) {
   if (!s || !s.value || mutating("tri")) return;
   const l = triRows()[Number(s.dataset.i)], to = s.value;
   s.value = "";
-  if (l) triRun("outbox-move", { target: l.raw, project: to }, `Move "${l.text}" to ${to}'s inbox?`, s.dataset.pending);
+  if (l) triRun("outbox-move", { target: l.raw, project: to }, `Move "${shownFull(l.text)}" to ${to}'s inbox?`, s.dataset.pending);
 }
 
 // queue.js calls these: html under the rail, bind when the inbox shows (its listeners, once; Flow's

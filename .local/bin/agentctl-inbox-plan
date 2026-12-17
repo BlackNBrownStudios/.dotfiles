@@ -46,20 +46,21 @@ TYPES=""   # the row types from `notes row types`, read once a pass
 : "${INBOX_PLAN_CMD:=agentctl-run --agent inbox-plan}"
 
 HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
-LIB="$HERE/../lib"
 # shellcheck source=/dev/null
-. "$LIB/agent-proof.sh"
+. "$HERE/../lib/agent-proof.sh"
 # shellcheck source=/dev/null
-. "$LIB/md-render.sh"
+. "$HERE/../lib/md-render.sh"
 # shellcheck source=../lib/settings.sh
-. "$LIB/settings.sh"
+. "$HERE/../lib/settings.sh"
 # The two caps are settings: the conf line is the default, a live override moves it (settings.md).
 INBOX_PLAN_MAX="$(settings_require runner.inbox-plan.INBOX_PLAN_MAX)" || exit 1
 INBOX_PLAN_REVIEW_MAX="$(settings_require runner.inbox-plan.INBOX_PLAN_REVIEW_MAX)" || exit 1
 # shellcheck source=/dev/null
-. "$LIB/inbox-epics.sh"
+. "$HERE/../lib/inbox-epics.sh"
+# shellcheck source=../lib/board-keys.sh
+. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE, BOARD_TAGS_ERE: keyed_title
 # shellcheck source=/dev/null
-. "$LIB/prompt-render.sh"
+. "$HERE/../lib/prompt-render.sh"
 # The planner's instructions, a template its conf names as PROMPT (judges.md): found beside this
 # script in its repo, as the conf's PROMPT path resolves to the same file once stowed.
 PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
@@ -323,6 +324,19 @@ plan_row() {
   file_planned "$row" "$ans" "$board" "$epics"
 }
 
+# keyed_title <line text>: the line as written, its leading #tags (a priority, #from/) moved after its
+# title, when that title opens with a key fleet-bench files a red row by (lib/board-keys.sh); status
+# 1 for any other line. Such a row keeps its words, uncut, and takes the plan as detail lines and a
+# size only: board_upsert finds a red's row by its key, so a model's title left the next red of the
+# same runner with no row, and it filed a twin (ar-9290, ar-9301 and ar-9306, one playground-train
+# red; inbox-triage files a keyed line as written the same way, ar-8344).
+keyed_title() {
+  local t=$1 tags=''
+  [[ $t =~ $BOARD_TAGS_ERE ]] && { tags=${BASH_REMATCH[0]}; t=${t:${#tags}}; }
+  [[ $t =~ $BOARD_KEY_ERE ]] || return 1
+  printf '%s\n' "$t${tags:+ ${tags% }}"
+}
+
 # plan_words <words>: the model's row without the words this script or the writer sets (#plan, #go,
 # #requested, a size, a parent), one space apart.
 plan_words() {
@@ -364,7 +378,8 @@ file_planned() {
   local -a rows=() args=()
   p="$(jq -r .project <<<"$row")"; from="$(jq -r .from <<<"$row")"; lane="$(jq -r .lane <<<"$row")"
   text="$(jq -r .text <<<"$row")"; raw="$(jq -r .raw <<<"$row")"; hold="$(jq -r .hold <<<"$row")"
-  as="$(plan_words "$(jq -r '.row // "" | tostring' <<<"$ans" | clean 150)")"
+  as="$(keyed_title "$text")" || as="$(jq -r '.row // "" | tostring' <<<"$ans" | clean 150)"
+  as="$(plan_words "$as")"
   [ -n "$as" ] || { refused "$from" "the plan named no row" "$text"; return 1; }
   as="$(line_words "$as" "$text")"
   [ "$hold" = true ] || mapfile -t rows < <(jq -r "$SPLIT_JQ" <<<"$ans")

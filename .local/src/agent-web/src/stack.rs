@@ -86,7 +86,7 @@ struct Shown<'a> {
     drift_day: &'a str,
     use_days: usize,
     strip: &'a std::collections::BTreeMap<String, usize>,
-    errors: &'a [String],
+    errors: &'a [hub_core::display::Shown],
 }
 
 pub struct Cache(ReadCache<Stack, CACHE_SECS>);
@@ -179,7 +179,7 @@ impl Cache {
             .await?
             .flows
             .iter()
-            .find(|f| f.flow == name)
+            .find(|f| f.flow_id == name)
             .cloned()
             .ok_or_else(|| format!("no flow {name}"))
     }
@@ -206,7 +206,7 @@ mod tests {
         let s = Stack {
             skills: vec![
                 Skill {
-                    name: "shepherd".into(),
+                    skill: "shepherd".into(),
                     ran: vec![stack::SkillRun {
                         session_id: "6f296b73-b7a5".into(),
                         link: hub_core::links::Link::to(
@@ -221,7 +221,7 @@ mod tests {
                     ..Default::default()
                 },
                 Skill {
-                    name: "debug".into(),
+                    skill: "debug".into(),
                     ..Default::default()
                 },
             ],
@@ -241,7 +241,7 @@ mod tests {
         };
         let q = Query {
             q: "shep".into(),
-            ks: stack::MISSING.into(),
+            ks: hub_core::vocab::MISSING.into(),
             ..Default::default()
         };
         let v: serde_json::Value = serde_json::from_str(&render(&s, &q)).unwrap();
@@ -270,7 +270,7 @@ mod tests {
         let s = Stack {
             rules: (0..per * 2 + 5)
                 .map(|i| Rule {
-                    rule: format!("r{i:03}"),
+                    rule: hub_core::display::Shown::note_kept(&format!("r{i:03}")),
                     ..Default::default()
                 })
                 .collect(),
@@ -286,7 +286,7 @@ mod tests {
         let rules = &v["rules"];
         assert_eq!(rules["rows"].as_array().unwrap().len(), per);
         assert_eq!(
-            rules["rows"][0]["rule"],
+            rules["rows"][0]["rule"]["text"],
             format!("r{per:03}"),
             "page 2 starts after page 1"
         );

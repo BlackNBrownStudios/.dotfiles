@@ -17,6 +17,7 @@
 //! after their merge. A candidate is a lead, not a defect.
 
 use super::board::{values, values_with};
+use super::vals::cnt;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -72,10 +73,6 @@ pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
 /// jq's `split(" ")` on a key list: none for an empty one, an empty key between two spaces.
 pub(super) fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(move |_| !s.is_empty())
-}
-
-fn n(x: usize) -> Value {
-    Value::Num(x as f64)
 }
 
 /// `.a.b` on a row.
@@ -154,11 +151,14 @@ fn canary_batch(r: &Value) -> String {
     }
 }
 
-/// The entry's `canary_base`: claude as dispatch runs it, no pinned effort.
+/// The entry's `canary_base`: claude as dispatch runs it, no pinned effort, the full context.
 fn canary_base(r: &Value) -> bool {
     let claude = Value::Str("claude".into());
     let none = Value::Str(String::new());
-    r.or("harness", &claude) == &claude && r.or("effort", &none) == &none
+    let full = Value::Str("full".into());
+    r.or("harness", &claude) == &claude
+        && r.or("effort", &none) == &none
+        && r.or("context", &full) == &full
 }
 
 /// A canary score row and its pass once graded (the entry's `canary_graded`): null for an
@@ -396,8 +396,8 @@ impl Rows {
         let first = ran.iter().filter(|r| r.at("gate_red") == &zero).count();
         let gate = |k: &str| tot(&s, &["plan_gate", k]);
         vec![
-            ("sessions".into(), n(s.len())),
-            ("merged_prs".into(), n(prs_seen.len())),
+            ("sessions".into(), cnt(s.len())),
+            ("merged_prs".into(), cnt(prs_seen.len())),
             ("revert_rate".into(), ratio(tot(&s, &["reverted_7d"]), prs)),
             (
                 "interrupts_per_day".into(),
@@ -431,7 +431,7 @@ impl Rows {
             .collect();
         let per_task = |a: f64| ratio(a, ks.len() as f64);
         vec![
-            ("canary_runs".into(), n(kw.len())),
+            ("canary_runs".into(), cnt(kw.len())),
             (
                 "canary_pass_rate".into(),
                 ratio(passed as f64, kw.len() as f64),
@@ -480,10 +480,8 @@ impl Rows {
                     .collect(),
             )
         };
-        let ctx = match per(&tp, &["totals", "context"], &["merged_prs"]) {
-            Value::Num(x) => Value::Num(x.round()),
-            v => v,
-        };
+        let ctx = per(&tp, &["totals", "context"], &["merged_prs"]);
+        let ctx = ctx.as_f64().map_or(ctx, |x| Value::Num(x.round()));
         let reads = |k: &str| w(&["reads", k], &["reads", "reads"]);
         let start_med = (tw.iter().map(|r| r.at("start_context_median")))
             .filter(|v| v.as_f64().is_some())
@@ -870,6 +868,25 @@ mod tests {
     }
 
     const T: i64 = 1_765_000_000;
+
+    #[test]
+    fn the_canary_baseline_is_claude_at_no_pinned_effort_on_the_full_context() {
+        for row in [
+            r#"{}"#,
+            r#"{"harness":"claude","effort":"","context":"full"}"#,
+            r#"{"context":null}"#,
+        ] {
+            assert!(canary_base(&v(row)), "{row} is the baseline");
+        }
+        for row in [
+            r#"{"harness":"codex"}"#,
+            r#"{"effort":"high"}"#,
+            r#"{"context":"domain"}"#,
+            r#"{"context":"minimal"}"#,
+        ] {
+            assert!(!canary_base(&v(row)), "{row} is a lane of its own");
+        }
+    }
 
     #[test]
     fn a_key_list_splits_as_jq_splits_it() {

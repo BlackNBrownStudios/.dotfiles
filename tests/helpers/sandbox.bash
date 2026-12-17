@@ -15,6 +15,20 @@ export REPO_ROOT TESTS_DIR
 # scripts makes sourcing them about 12x cheaper, and a failure still reports at the calling test line.
 bats_add_debug_exclude_path "$REPO_ROOT/.local/"
 
+# source_untraced <file>: source a repo script with that trap off, then put it back. The exclude still
+# costs a call and a path loop per command, so a script that runs much at source time (fleet-dispatch
+# loads every setting) took about 1.2 s under bats against 0.2 s in plain bash, in every test's setup.
+# A failure while sourcing still fails the test, reported at the caller's line.
+source_untraced() {
+  local _su_file=$1 _su_trap
+  shift
+  _su_trap=$(trap -p DEBUG)
+  trap - DEBUG
+  # shellcheck source=/dev/null
+  source "$_su_file"
+  eval "$_su_trap"
+}
+
 FLEET="$REPO_ROOT/.local/src/tmux/fleet.sh"
 STATUS_SH="$REPO_ROOT/.local/src/tmux/claude-status.sh"
 EDITOR_SH="$REPO_ROOT/.local/src/tmux/editor.sh"
@@ -193,6 +207,16 @@ sandbox_split_tool() {
   mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
   rm -rf "${SANDBOX:?}/src/$1"
   cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
+  # A traced run (tests/run-bats.sh FN_TRACE) records a frame of the copy as the repo file it copies
+  # (PICK_TRACE_COPIES, tests/helpers/fn-trace/hook.bash): without it a test that runs the copy reached no function in the map.
+  if [ -n "${PICK_TRACE_DIR-}" ]; then
+    local copy repo
+    copy="$(cd "$SANDBOX/src/$1" && pwd -P)/" repo="$(cd "$REPO_ROOT/.local/src/$1" && pwd -P)/"
+    case $'\n'"${PICK_TRACE_COPIES-}" in
+      *$'\n'"$copy"$'\t'*) ;;
+      *) export PICK_TRACE_COPIES="${PICK_TRACE_COPIES-}$copy"$'\t'"$repo"$'\n' ;;
+    esac
+  fi
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
     if [ "${2:-}" = shared ] && [ ! -x "$REPO_ROOT/.local/src/$front" ]; then
@@ -255,7 +279,7 @@ sandbox_detach_env() {
   # The suite runs from inside a Claude session, whose id, attended flag and dispatched queue
   # item would otherwise be read as the test's own: an attended post renders into the pane,
   # and agent-land lands on the item. With none of them (and no AGENT_CALLER_FAKE), the agent-panel stub reports the human at a terminal, so an agent-queue add is a hand start.
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM AGENT_QUEUE_SID CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
 
   # A suite run from a dispatched session (agentctl-run) also inherits AGENTCTL_MODEL, which
   # outranks the conf MODEL and the route's model. It is not a transport name, so the scrub.list
@@ -597,6 +621,18 @@ assert_called() {
     } >&2
     return 1
   fi
+}
+
+# assert_called_soon <substring> -- assert_called for a call a backgrounded child makes after its caller returned
+# (a peer's `nohup ... &` over the ssh stub): polls one cadence, ASSERT_CALLED_SOON_SECS (10s), because no event
+# says when that child has run. assert_called reads the log once and loses that race on a loaded runner.
+assert_called_soon() {
+  local deadline=$((SECONDS + ${ASSERT_CALLED_SOON_SECS:-10}))
+  while (( SECONDS < deadline )); do
+    grep -qF -- "$1" "$NOTES_FIXTURE/calls.log" 2>/dev/null && return 0
+    sleep 0.05
+  done
+  assert_called "$1"
 }
 
 # assert_not_called <substring>

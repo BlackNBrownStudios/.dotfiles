@@ -5,8 +5,8 @@
 //! extractions WARN loudly instead of failing silently (the old Python bug).
 
 use crate::config::Profile;
-use crate::logging::Logger;
 use crate::md;
+use agent_core::cli::Logger;
 use anyhow::{Context, Result};
 use chrono::{Duration, Local, NaiveDate};
 use std::fs;

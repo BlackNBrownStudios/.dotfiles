@@ -223,13 +223,21 @@ fn running_rows(f: &Feeds) -> Rows {
         } else {
             format!(", PR {pr}")
         };
-        let line = format!("{} {}{said}, {}{on_pr}", s.project, s.task, s.runs_on);
+        let line = format!(
+            "{} {}{said}, {}{on_pr}",
+            s.project,
+            s.task.full(),
+            s.runs_on
+        );
         let state = if s.bucket == "STALLED" {
             "stuck"
         } else {
             "working"
         };
-        cells(line, &[&s.project, state, &pr, &idle, &s.runs_on, &s.task])
+        cells(
+            line,
+            &[&s.project, state, &pr, &idle, &s.runs_on, s.task.full()],
+        )
     };
     let closing = f.sessions.iter().filter(|s| s.done).count();
     // Stuck first, as the old Agents dropdown led with them, then a red PR's session.
@@ -257,11 +265,11 @@ fn running_rows(f: &Feeds) -> Rows {
 fn machine_line(h: &BarHost) -> String {
     let named = |cs: &[Count]| {
         cs.iter()
-            .map(|c| format!("{} {}", c.name, c.n))
+            .map(|c| format!("{} {}", c.part, c.n))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let mut line = format!("{} {} running", h.name, h.running);
+    let mut line = format!("{} {} running", h.host, h.running);
     if h.stuck > 0 {
         line += &format!(", {} stuck", h.stuck);
     }
@@ -310,8 +318,8 @@ fn review_rows(f: &Feeds) -> Rows {
             "no checks".to_string()
         };
         let pr = s.pr.as_deref().unwrap_or_default();
-        let line = format!("PR #{pr} {ci}: {} {}", s.project, s.task);
-        cells(line, &[&format!("#{pr}"), &ci, &s.project, &s.task])
+        let line = format!("PR #{pr} {ci}: {} {}", s.project, s.task.full());
+        cells(line, &[&format!("#{pr}"), &ci, &s.project, s.task.full()])
     };
     Rows {
         list: prs.iter().map(row).collect(),
@@ -471,11 +479,15 @@ impl Chain {
             });
         }
         // A registry that loads but marks no state with a chip is a registry the bar cannot draw.
-        let error = stages.error.clone().or_else(|| {
-            nodes
-                .is_empty()
-                .then(|| "no state in flow.json has a chip".to_string())
-        });
+        let error = stages
+            .error
+            .as_ref()
+            .map(|e| e.full().to_string())
+            .or_else(|| {
+                nodes
+                    .is_empty()
+                    .then(|| "no state in flow.json has a chip".to_string())
+            });
         let mut c = Chain {
             nodes,
             stale: rail.stale,
@@ -493,7 +505,7 @@ impl Chain {
 fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Option<String>) {
     if r.count.is_none() {
         (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
-    } else if let Some(s) = r.stop.clone().or(held) {
+    } else if let Some(s) = r.stop.as_ref().map(|s| s.full().to_string()).or(held) {
         (Level::Bad, Some(s))
     } else if r.hot {
         (Level::Warn, Some("past its age bound".to_string()))

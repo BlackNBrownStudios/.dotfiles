@@ -38,14 +38,14 @@ pub async fn get(State(s): State<Shared>) -> ApiResult<Json<DispatchNow>> {
         Err(e) => Err(e.clone()),
     };
     let queue_read = if queue.stats.is_none() && !queue.errors.is_empty() {
-        Err(queue.errors.join("; "))
+        Err(hub_core::display::Shown::joined(&queue.errors, "; "))
     } else {
         Ok(&queue)
     };
     // The projects come from the same page the switch table below it draws.
     let rows = match &page {
         Ok(p) => match p.error.as_ref().or(p.projects.error.as_ref()) {
-            Some(e) => Err(e.clone()),
+            Some(e) => Err(e.full().to_string()),
             None => Ok(p.projects.rows.as_slice()),
         },
         Err(e) => Err(format!("projects: {e}")),

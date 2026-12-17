@@ -276,7 +276,7 @@ fn daily_body(text: &str) -> (String, usize) {
     let mut focus = 0;
     for h in DAILY_SKIP {
         if let Some(span) = md::section_span(&lines, h) {
-            if h == "Focus" {
+            if h == crate::md::FOCUS {
                 focus = lines[span.clone()]
                     .iter()
                     .filter(|l| md::is_task(l))

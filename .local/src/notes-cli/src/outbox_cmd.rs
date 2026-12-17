@@ -54,6 +54,14 @@ pub(crate) enum OutboxCmd {
         #[arg(required = true, num_args = 1..)]
         raw: Vec<String>,
     },
+    /// Move the person's own line that is RAW byte for byte into PROJECT's `ideas.md` (triage's
+    /// write path for an `idea`: a note to self that names no task); an agent's line exits 2
+    Idea {
+        #[arg(long, value_name = "PROJECT")]
+        project: String,
+        #[arg(required = true, num_args = 1..)]
+        raw: Vec<String>,
+    },
     /// While inbox-triage is off, file each automated line waiting (`#p:` plus `#from/` or
     /// `#agent`, a typed row) on its board through `ptask add`'s path, dropping each line once its
     /// row is on the board or joined a twin; a line the gate, the pause or the add refuses stays,

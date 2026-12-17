@@ -15,9 +15,8 @@
 # docs/operations/store-reviews.md, "Sentry issues".
 set -uo pipefail
 
-PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
-. "$PROJECT_NAME_LIB"
+. "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/store-auth.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
 # shellcheck source=../lib/fmt.sh
@@ -60,16 +59,8 @@ for t in jq curl; do
   command -v "$t" >/dev/null 2>&1 || die "$t is not installed"
 done
 
-MODE=json
-case "${1:-}" in
-  ""|--json) ;;
-  publish) MODE=publish ;;
-  -h|--help|help) usage 0 ;;
-  *) usage ;;
-esac
-
-TMP="$(mktemp -d)" || die "cannot make a scratch dir"
-trap 'rm -rf "$TMP"' EXIT
+prom_tool_mode "$@"
+prom_tool_scratch
 NOW="$(now_epoch)"
 
 # slugs -> one {project, sentry} per line: every product's Sentry project slugs, each pair once.

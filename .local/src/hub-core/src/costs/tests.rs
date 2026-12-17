@@ -175,7 +175,7 @@ fn the_board_carries_the_sections_block_under_its_own_sort() {
         &Default::default(),
     );
     assert_eq!(b.table.sort, "cost", "the main table's sort is its own");
-    assert_eq!(b.sections.all[0], "All PRs");
+    assert_eq!(b.sections.all_cells[0], "All PRs");
     assert!(board(
         &Costs::default(),
         "model",
@@ -896,8 +896,9 @@ fn the_fleet_block_reads_its_file_and_history_reads_the_snapshots() {
     assert!(c
         .fleet_cost
         .why
-        .as_deref()
+        .as_ref()
         .unwrap()
+        .full()
         .starts_with("nothing read: "));
     assert!(c.live.is_none(), "no file, no live day");
     std::fs::write(
@@ -917,12 +918,12 @@ fn the_fleet_block_reads_its_file_and_history_reads_the_snapshots() {
     read_files(&mut c, &paths, NOW);
     let f = &c.fleet_cost;
     assert_eq!(
-        (f.why.clone(), f.usd.as_str(), f.as_of),
-        (None, "$5.00", Some(NOW))
+        (f.why.is_none(), f.usd.text(), f.as_of),
+        (true, "$5.00", Some(NOW))
     );
     let days: Vec<_> = c.history.rows.iter().filter(|r| r.kind == "day").collect();
     assert_eq!(
-        (days.len(), days[0].period.as_str(), days[0].total.as_str()),
+        (days.len(), days[0].when.as_str(), days[0].total.as_str()),
         (1, "01-14", "$738"),
         "a day with no fitted rate is not a $0 day"
     );
@@ -1003,7 +1004,7 @@ fn the_board_carries_direct_lazer_beside_the_live_tile() {
     assert_eq!((b.direct.usd, b.direct.unpriced), (2.5, 0));
     let j = serde_json::to_value(&b).unwrap();
     assert_eq!(j["direct"]["note"], DIRECT_NOTE);
-    assert!(j["fleet_cost"]["usd"].is_string());
+    assert!(j["fleet_cost"]["usd"]["text"].is_string(), "a Shown: {j}");
 }
 
 #[test]

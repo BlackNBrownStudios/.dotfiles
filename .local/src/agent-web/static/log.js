@@ -122,7 +122,7 @@ const logBench = tblTab({
 });
 
 function benchBody(d) {
-  const row = (s) => `<tr><td class="wrap" title="${esc(s.plan || "")}">${esc(s.name || s.plan || shortTarget(s.target))}</td><td class="n">${esc(s.phase || "-")}</td><td class="n">${s.prs_merged ?? "-"}</td><td class="n">${hrs(s.working_h)}</td><td class="n">${hrs(s.waiting_h)}</td><td class="n">${hrs(s.stalled_h)}</td><td class="n">${s.ci_reds ?? "-"}</td><td class="n">${s.peak_k ?? "-"}k</td><td class="muted" title="${esc(s.target)}">${esc(clip(shortTarget(s.target), 30))}</td></tr>`;
+  const row = (s) => `<tr><td class="wrap" title="${esc(s.plan || "")}">${esc(shownFull(s.name) || s.plan || shortTarget(s.target))}</td><td class="n">${esc(s.phase || "-")}</td><td class="n">${s.prs_merged ?? "-"}</td><td class="n">${hrs(s.working_h)}</td><td class="n">${hrs(s.waiting_h)}</td><td class="n">${hrs(s.stalled_h)}</td><td class="n">${s.ci_reds ?? "-"}</td><td class="n">${s.peak_k ?? "-"}k</td><td class="muted" title="${esc(s.target)}">${esc(clip(shortTarget(s.target), 30))}</td></tr>`;
   return d.rows.length ? tblPanel(tblHead(d.table, BENCH_COLS), d.rows.map(row), "", { table: "bench" }) : tblEmpty(d.table, "No sessions.", "empty");
 }
 
@@ -134,16 +134,16 @@ function benchPart() {
 }
 
 function renderLog() {
-  const el = $("log-day");
-  if (lst.err && !lst.rec) { el.innerHTML = `<div class="empty">${esc(lst.err)}</div>`; return; }
-  if (!lst.rec) { el.innerHTML = '<div class="empty">Loading...</div>'; return; }
+  const el = $("log-day"), head = pageHead("", "Day");
+  if (lst.err && !lst.rec) { el.innerHTML = head + `<div class="empty">${esc(lst.err)}</div>`; return; }
+  if (!lst.rec) { el.innerHTML = head + '<div class="empty">Loading...</div>'; return; }
   if (logBench.repaint()) return;
   const rec = lst.rec, day = rec.date;
   const ds = lst.hist.map((r) => r.date), i = ds.indexOf(day);
   const total = (rec.usage || []).find((u) => u.project === "TOTAL") || {};
   // hub_core::boards::day_counts and waiting_total: every figure on these tiles is the server's.
   const nWait = rec.waiting_total, n = rec.counts;
-  let html = `<div class="bhead daynav">
+  let html = head + `<div class="bhead daynav">
     <span><button class="btn" data-step="-1"${i > 0 ? "" : " disabled"}>Previous day</button>
     <b>${weekday(day)} ${esc(day)}</b> <span class="muted">${rec.live ? "live" : "closed"}, gathered ${rec.gathered_at ? hm(rec.gathered_at) : "?"}</span>
     <button class="btn" data-step="1"${i >= 0 && i < ds.length - 1 ? "" : " disabled"}>Next day</button>

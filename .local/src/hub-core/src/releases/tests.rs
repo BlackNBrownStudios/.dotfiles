@@ -178,7 +178,8 @@ fn a_legacy_drift_is_grey_and_calm_and_one_off_the_flow_is_at_least_amber() {
     );
     // A tripped watch on a legacy channel is a fault in what runs: it still shows.
     let mut tripped = marked("old", "drift", "legacy");
-    tripped["telemetry"] = serde_json::json!([{"watch": "w", "state": "TRIP", "since": 3}]);
+    tripped["telemetry"] =
+        serde_json::json!([{"watch": "w", "state": "TRIP", "since": 3, "severity": "urgent"}]);
     let r = read(&snapshot(vec![tripped]));
     assert_eq!(r.rows[0].level, Level::Bad);
 }
@@ -187,11 +188,15 @@ fn a_legacy_drift_is_grey_and_calm_and_one_off_the_flow_is_at_least_amber() {
 fn a_watch_raises_a_green_channel_and_pending_does_not() {
     let tel = |state: &str| {
         let mut v = row("a", "a", "ok");
-        v["telemetry"] = serde_json::json!([{"watch": "w", "state": state, "since": 3}]);
+        v["telemetry"] =
+            serde_json::json!([{"watch": "w", "state": state, "since": 3, "severity": "urgent"}]);
         v
     };
     let level = |state: &str| read(&snapshot(vec![tel(state)])).rows[0].level;
     assert_eq!(level("TRIP"), Level::Bad);
+    let mut normal = tel("TRIP");
+    normal["telemetry"][0]["severity"] = "normal".into();
+    assert_eq!(read(&snapshot(vec![normal])).rows[0].level, Level::Warn);
     assert_eq!(level("missing"), Level::Warn);
     assert_eq!(level("pending"), Level::Ok);
     assert_eq!(level("paused"), Level::Ok);
@@ -260,18 +265,18 @@ fn a_channel_with_no_history_says_why() {
     };
     let none = with(serde_json::json!({"source": "none", "history": []}));
     assert_eq!(
-        (none.prev_text.as_str(), none.last_deploy_text.as_str()),
+        (none.prev_text.full(), none.last_deploy_text.full()),
         ("none declared", "none declared")
     );
     assert!(none.green());
     let empty = with(serde_json::json!({"source": "o/r", "history": []}));
     assert_eq!(
-        (empty.prev_text.as_str(), empty.last_deploy_text.as_str()),
+        (empty.prev_text.full(), empty.last_deploy_text.full()),
         ("not recorded", "not recorded")
     );
     let broken = with(serde_json::json!({"source": "o/r", "error": "gh api failed"}));
     assert_eq!(
-        (broken.prev_text.as_str(), broken.last_deploy_text.as_str()),
+        (broken.prev_text.full(), broken.last_deploy_text.full()),
         ("not read", "not read")
     );
     assert!(
@@ -294,10 +299,13 @@ fn a_failed_last_deploy_is_amber_and_stops_the_row_folding() {
     let now = chrono::Local::now().timestamp();
     let ok = with("ok");
     assert_eq!(ok.prev_text, "v1");
-    assert_eq!(ok.last_deploy_text, format!("{} ok", stamp(at, now)));
+    assert_eq!(ok.last_deploy_text.full(), format!("{} ok", stamp(at, now)));
     assert!(ok.green());
     let failed = with("fail");
-    assert_eq!(failed.last_deploy_text, format!("{} fail", stamp(at, now)));
+    assert_eq!(
+        failed.last_deploy_text.full(),
+        format!("{} fail", stamp(at, now))
+    );
     assert_eq!(
         (failed.deploy_level, failed.level),
         (Level::Warn, Level::Warn)
@@ -323,7 +331,7 @@ fn an_implicit_row_labels_only_its_channel() {
     v["implicit"] = true.into();
     v["channel"] = "release".into();
     let r = read(&snapshot(vec![v, row("b", "b-prod", "ok")]));
-    let labels: Vec<&str> = r.rows.iter().map(|x| x.label.as_str()).collect();
+    let labels: Vec<&str> = r.rows.iter().map(|x| x.label.full()).collect();
     assert_eq!(labels, ["prod b-prod", "release"]);
 }
 
@@ -371,7 +379,7 @@ fn an_app_is_one_row_and_a_channel_it_could_not_read_does_not_hide_its_prod() {
     let r = shipped();
     let app = r.apps.iter().find(|a| a.project == "app").unwrap();
     assert_eq!(app.live_text, "v1.19.0 prod");
-    assert_eq!((app.status_text.as_str(), app.level), ("ok", Level::Ok));
+    assert_eq!((app.status_text.full(), app.level), ("ok", Level::Ok));
     assert_eq!(app.channels_text, "2 not read, 3 ok, 1 released");
     assert_eq!(app.unread, 2);
     let ids: Vec<&str> = app.channels.iter().map(|c| c.id.as_str()).collect();
@@ -405,10 +413,10 @@ fn an_app_with_nothing_read_is_amber_and_leads() {
     let game = &r.apps[0];
     assert_eq!(game.project, "game");
     assert_eq!(
-        (game.status_text.as_str(), game.level),
+        (game.status_text.full(), game.level),
         ("not read", Level::Warn)
     );
-    assert_eq!((game.live_text.as_str(), game.unread), ("not read", 2));
+    assert_eq!((game.live_text.full(), game.unread), ("not read", 2));
     assert_eq!(r.summary, "2 apps: 1 not read, 1 ok");
 }
 
@@ -416,7 +424,7 @@ fn an_app_with_nothing_read_is_amber_and_leads() {
 fn the_gap_line_names_each_cause_once_biggest_first() {
     let r = shipped();
     assert_eq!(
-        r.gaps,
+        r.gaps.full(),
         format!(
             "4 channels not read: {} (2), steam 403 (2)",
             crate::reading::NO_CREDENTIAL
@@ -455,7 +463,7 @@ fn an_unread_channels_pin_does_not_speak_for_what_is_live() {
     assert_eq!(a.live_text, "1.19.0 (7) beta");
     let a = &read(&snapshot(vec![pinned])).apps[0];
     assert_eq!(
-        (a.live_text.as_str(), a.status_text.as_str()),
+        (a.live_text.full(), a.status_text.full()),
         ("not read", "not read")
     );
 }
@@ -463,9 +471,9 @@ fn an_unread_channels_pin_does_not_speak_for_what_is_live() {
 #[test]
 fn a_tripped_watch_on_an_app_with_nothing_read_is_red_not_amber() {
     let mut c = chan("game", "game-steam-default", "prod", None, "unknown");
-    c["telemetry"] = serde_json::json!([{"watch": "game-probe", "state": "TRIP", "since": 1}]);
+    c["telemetry"] = serde_json::json!([{"watch": "game-probe", "state": "TRIP", "since": 1, "severity": "urgent"}]);
     let a = &read(&snapshot(vec![c])).apps[0];
-    assert_eq!((a.status_text.as_str(), a.level), ("not read", Level::Bad));
+    assert_eq!((a.status_text.full(), a.level), ("not read", Level::Bad));
 }
 
 #[test]
@@ -495,7 +503,7 @@ fn an_implicit_app_says_its_tag_with_no_env() {
     v["live"] = serde_json::json!({"value": null, "source": "none"});
     let a = &read(&snapshot(vec![v])).apps[0];
     assert_eq!(
-        (a.live_text.as_str(), a.status_text.as_str()),
+        (a.live_text.full(), a.status_text.full()),
         ("t-v1.0.1", "released")
     );
 }
@@ -566,11 +574,11 @@ fn the_real_row_shape_reads() {
           "live": {"value": null, "source": "none"}, "status": "unreleased", "drift_since": null,
           "telemetry": [], "deps": [], "probed_at": 9}]}"#;
     let r = read(&Fake(Ok(raw.into())));
-    assert_eq!(r.errors, Vec::<String>::new());
+    assert!(r.errors.is_empty());
     assert_eq!(r.rows[0].pinned_text, "not recorded");
     assert_eq!(r.rows[0].live_text, "none declared");
     assert_eq!(
-        (r.apps[0].line.as_str(), r.apps[0].released_text.as_str()),
+        (r.apps[0].tag_line.as_str(), r.apps[0].released_text.full()),
         ("none", "none declared")
     );
 }
@@ -590,10 +598,10 @@ fn released_says_what_waits_to_be_cut_past_the_newest_tag() {
     };
     let released = |ahead: &str| {
         let r = read(&Fake(Ok(snap(ahead))));
-        assert_eq!(r.errors, Vec::<String>::new());
+        assert!(r.errors.is_empty());
         (
-            r.apps[0].released_text.clone(),
-            r.apps[0].waiting_text.clone(),
+            r.apps[0].released_text.full().to_string(),
+            r.apps[0].waiting_text.full().to_string(),
         )
     };
     let (text, waiting) = released(
@@ -634,7 +642,7 @@ fn released_drops_the_waiting_count_while_the_cut_builds() {
     let build = AppBuild {
         tag: "site-v1.1.2".into(),
         workflow: "deploy".into(),
-        state_text: "in progress 2m".into(),
+        state_text: crate::display::Shown::note("in progress 2m"),
         live: true,
         ..AppBuild::default()
     };
@@ -659,16 +667,16 @@ fn an_app_reads_its_tag_history_joined_to_its_channels() {
             {"tag": "pmp-v1.18.0", "version": "1.18.0", "sha": "ab12", "at": 1792000000, "prev": null}]}}}"#;
     let r = read(&Fake(Ok(raw.into())));
     let a = &r.apps[0];
-    assert_eq!(a.line, "release");
+    assert_eq!(a.tag_line, "release");
     assert_eq!(a.history.len(), 2);
     assert!(
-        a.released_text.starts_with("v1.19.0 "),
+        a.released_text.full().starts_with("v1.19.0 "),
         "{}",
         a.released_text
     );
     assert_eq!(a.history[0].prev.as_deref(), Some("pmp-v1.18.0"));
     // The prod pin names v1.19.0, so the newest release reached it; the older one did not.
-    assert_eq!(a.history[0].reached[0].how, "pin");
+    assert_eq!(a.history[0].reached[0].kind, "pin");
     assert_eq!(a.history[1].reached_text, "not recorded");
     assert_eq!(r.rows[0].pinned.prev.as_deref(), Some("v1.18.0"));
     // Each column counted, the undeployed channel with its cause; a tag that merged no PR
@@ -768,12 +776,12 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
     let b = builds::read(&paths, Some(join()), now.timestamp());
     let mut r = read(&fake);
     r.with_builds(&b.rows);
-    assert_eq!(r.errors, Vec::<String>::new());
+    assert!(r.errors.is_empty());
     let a = &r.apps[0];
     let got: Vec<(&str, &str, &str)> = a
         .builds
         .iter()
-        .map(|b| (b.tag.as_str(), b.workflow.as_str(), b.state_text.as_str()))
+        .map(|b| (b.tag.as_str(), b.workflow.as_str(), b.state_text.full()))
         .collect();
     // The running one's elapsed time is read against the clock: 10m, or 10m01 a second on.
     assert!(got[0].2.starts_with("in progress 10m"), "{}", got[0].2);
@@ -801,24 +809,24 @@ fn an_app_lists_its_build_runs_newest_first_and_its_row_says_one_is_running() {
         ]
     );
     assert_eq!(a.builds[0].ended_text, "-");
-    assert_eq!(a.builds[2].started_text.len(), "11-11 00:16".len());
+    assert_eq!(a.builds[2].started_text.full().len(), "11-11 00:16".len());
     assert!(a.builds[2].url.ends_with("/runs/10"));
+    let said = a.released_text.full();
     assert!(
-        a.released_text
-            .contains("; building v0.5.0-game8 (Release builds 10m"),
-        "{}",
-        a.released_text
+        said.contains("; building v0.5.0-game8 (Release builds 10m"),
+        "{said}"
     );
     // A newer builds read replaces the runs rather than adding to them.
     r.with_builds(&b.rows);
     assert_eq!(r.apps[0].builds.len(), 3);
-    assert_eq!(r.apps[0].released_text.matches("building").count(), 1);
+    let said = r.apps[0].released_text.full();
+    assert_eq!(said.matches("building").count(), 1);
     // negative control: no ledger is no builds, and the cell names no build.
     std::fs::remove_dir_all(&dir).unwrap();
     let b = builds::read(&paths, Some(join()), now.timestamp());
     r.with_builds(&b.rows);
     assert_eq!(r.apps[0].builds.len(), 0);
-    assert!(!r.apps[0].released_text.contains("building"));
+    assert!(!r.apps[0].released_text.full().contains("building"));
 }
 
 #[test]
@@ -845,7 +853,7 @@ fn each_app_says_what_its_stage_asks_of_its_deploys() {
     let r = read(&Fake(Ok(raw)));
     let says = |p: &str| {
         let a = r.apps.iter().find(|a| a.project == p).unwrap();
-        (a.stage.as_str(), a.stage_text.as_str(), a.stage_level)
+        (a.stage.as_str(), a.stage_text.full(), a.stage_level)
     };
     // A draft deployed to prod is fine: a deploy is not the app being live.
     assert_eq!(

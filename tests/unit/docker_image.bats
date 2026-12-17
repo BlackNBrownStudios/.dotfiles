@@ -161,7 +161,7 @@ FAKE
 }
 
 # A runner pod books 370m and sees the host's cores, so cargo's own default ran nproc rustc in it (ar-8475).
-@test "on CI the crate gate's job counts are the CPUs tests/cpus.sh gives, passed into the container" {
+@test "on CI the crate gate's job counts come from tests/cpus.sh and pass into the container" {
   touch "$BATS_TEST_TMPDIR/present"
   printf '#!/bin/sh\necho 32\n' >"$T/bin/nproc"
   chmod +x "$T/bin/nproc"
@@ -171,6 +171,33 @@ FAKE
   assert_output 1
   run grep -vxF '1/1' "$LOG.jobs"
   assert_failure
+}
+
+# The rust job's pod books 4 cores (LINUX_RUNNER_RUST): every crate's run gates 4 at once with 1
+# rustc each, a pick of fewer crates gives each its share, and a 1-CPU pod gates one (ar-9048).
+@test "on CI the crate gate runs as many crates at once as the pod books CPUs, at most the picked ones" {
+  touch "$BATS_TEST_TMPDIR/present"
+  printf '#!/bin/sh\necho 32\n' >"$T/bin/nproc"
+  chmod +x "$T/bin/nproc"
+  PATH="$T/bin:$PATH" CI=true CI_CPU_MILLI=4000 run "$T/tests/docker.sh" test-rust
+  assert_success
+  run sort -u "$LOG.jobs"
+  assert_output '1/4'
+  rm -f "$LOG.jobs"
+  PATH="$T/bin:$PATH" CI=true CI_CPU_MILLI=4000 run "$T/tests/docker.sh" test-rust 'CRATES=.local/src/a .local/src/b '  # tests.yml's tr leaves a trailing space
+  assert_success
+  run sort -u "$LOG.jobs"
+  assert_output '2/2'
+  rm -f "$LOG.jobs"
+  PATH="$T/bin:$PATH" CI=true CI_CPU_MILLI=4000 run "$T/tests/docker.sh" test-rust 'CRATES=.local/src/a'
+  assert_success
+  run sort -u "$LOG.jobs"
+  assert_output '4/1'
+  rm -f "$LOG.jobs"
+  PATH="$T/bin:$PATH" CI=true CI_CPU_MILLI=1000 run "$T/tests/docker.sh" test-rust
+  assert_success
+  run sort -u "$LOG.jobs"
+  assert_output '1/1'
 }
 
 @test "on CI a caller's positive counts stay, a zero, a leading zero or a word is replaced, and off CI neither is set" {

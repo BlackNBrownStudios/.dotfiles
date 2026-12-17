@@ -7,7 +7,7 @@
 //! refuses (a string, a number) fails the op, `//` takes null and false alike, and a number
 //! prints as `json::num` writes it (a -0 as 0).
 
-use crate::clock;
+use super::vals::{each, ep, round1};
 use crate::json::{cmp, Value};
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,26 +17,6 @@ pub(super) fn index<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
     match v {
         Value::Obj(_) | Value::Null => Ok(v.at(key)),
         _ => Err(format!("cannot index {} with \"{key}\"", v.to_json())),
-    }
-}
-
-/// jq's `ep` (fleet-bench's JQ_LIB, a queue time): null or "" is no time, a string its epoch (none
-/// when it is not a date), anything else an error.
-fn ep(v: &Value) -> Result<Option<i64>, String> {
-    match v {
-        Value::Null => Ok(None),
-        Value::Str(s) if s.is_empty() => Ok(None),
-        Value::Str(s) => Ok(clock::jq_epoch(s)),
-        _ => Err(format!("{} is not a time", v.to_json())),
-    }
-}
-
-/// `.[]`: the items of an array or the values of an object; an error for anything else.
-pub(super) fn each(v: &Value) -> Result<Vec<&Value>, String> {
-    match v {
-        Value::Arr(a) => Ok(a.iter().collect()),
-        Value::Obj(kv) => Ok(kv.iter().map(|(_, v)| v).collect()),
-        _ => Err(format!("cannot iterate over {}", v.to_json())),
     }
 }
 
@@ -235,10 +215,6 @@ fn lead_of(d: &Done, g: &Graph, tags: &HashMap<String, &Value>) -> Result<Lead, 
     Ok(lead(Kind::InRelease, at.and_then(|a| a.as_f64())))
 }
 
-fn round1(x: f64) -> f64 {
-    (x * 10.0).round() / 10.0
-}
-
 /// jq's `median` of numbers: the middle one, or the mean of the middle two; null for none.
 fn median(xs: &[f64]) -> Value {
     let mut s = xs.to_vec();
@@ -363,6 +339,7 @@ fn shown_line(k: &str, v: &str, min: &str, out: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock;
     use crate::json::parse;
 
     fn vals(texts: &[&str]) -> Vec<Value> {

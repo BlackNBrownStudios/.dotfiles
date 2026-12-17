@@ -196,13 +196,9 @@ setup() {
   refute_output --partial 'No tagged windows'
 }
 
-@test "t and C-t open the window-tags table, and it has no s" {
-  # The C- twin catches Ctrl still held from the C-b prefix, which otherwise lands on an
-  # unbound key and looks like the bind "not working half the time".
-  local k conf="$REPO_ROOT/.tmux.conf"
-  for k in t C-t; do
-    grep -qE "^bind (-N \"[^\"]*\" )?$k switch-client -T tags\$" "$conf" || fail "prefix+$k does not open the tags table"
-  done
+@test "t opens the window-tags table, and it has no s" {
+  local conf="$REPO_ROOT/.tmux.conf"
+  grep -qE "^bind (-N \"[^\"]*\" )?t switch-client -T tags\$" "$conf" || fail "prefix+t does not open the tags table"
   run grep -nE '^bind (-N "[^"]*" )?-T tags s ' "$conf"
   assert_failure
 }

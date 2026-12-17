@@ -164,17 +164,60 @@ $(idjob gate FAILURE 7 13 2026-12-07T10:10:05Z 2026-12-07T10:10:09Z)
 {\"__typename\": \"StatusContext\", \"context\": \"ci/legacy\", \"state\": \"SUCCESS\"}")
   steps 11
   steps 13 success failure
+  ann 13 'a shell tests job ended failure'
   run stepped <<<"$pr"
   assert_output 'FAIL true 0,-,2,-'
   # only the failed jobs are read
   run grep -c 'actions/jobs/12' "$BATS_TEST_TMPDIR/calls.log"
   assert_output 0
+  # the gate's annotations gh cannot read decide nothing here: the lost shard still reads infra
+  rm "$BATS_TEST_TMPDIR/ann.13"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 0,-,2,-'
+  assert_equal "$(pr_ci_steps o/r <<<"$pr" | jq -c '[.statusCheckRollup[] | has("pullCut")]')" '[false,false,false,false]'
+  ann 13 'a shell tests job ended failure'
   # NEGATIVE CONTROL: the shard ran and failed a step, so the red is the code's
   steps 11 success failure
+  ann 11 'not ok 3 a pane keeps its title'
   run stepped <<<"$pr"
   assert_output 'FAIL false 2,-,2,-'
   # a job gh cannot read prints nothing, rc 1: no verdict
   rm "$BATS_TEST_TMPDIR/job.13"
+  run pr_ci_steps o/r <<<"$pr"
+  assert_failure 1
+  assert_output ''
+}
+
+# ar-8724: PR 5268 run 48233639630: the ui tier job (148065306566) failed in its test-image step because the
+# registry did not serve the image inside its cap, beside a cancelled job; it read as a code red and spent fix-ci tries.
+@test "pr_ci_steps: a job red only on the test-image pull is the runners' red; beside another failure line it is the code's" {
+  local pr reg='registry did not serve registry.invalid:5000/kblab-ci/dotfiles/test-image:tmux3.8-fzf0.74.1-20c6d33d33d2-2026-W50 in 306 s (cap 300 s); this job loads from the registry only (no cache restore, no build)'
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'ui tier (tmux 3.8, container)' FAILURE 48233639630 148065306566 2026-12-09T05:15:44Z 2026-12-09T05:21:36Z)
+$(idjob 'fix tests fail on the base' CANCELLED 48233639630 148065306541 2026-12-09T05:15:45Z 2026-12-09T05:26:02Z)")
+  steps 148065306566 success success failure
+  ann 148065306566 "$reg"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 3,-'
+  assert_equal "$(pr_ci_steps o/r <<<"$pr" | jq -c '[.statusCheckRollup[].pullCut]')" '[true,null]'
+  # NEGATIVE CONTROL: the pull line beside a test failure, or another line alone, is the code's
+  ann 148065306566 "$reg" 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,-'
+  ann 148065306566 'docker build failed: COPY failed'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,-'
+  ann 148065306566 "not ok 3 a pane keeps its title"$'\n'"$reg"
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,-'
+  # switched off, no annotation is read and the job is the code's
+  ann 148065306566 "$reg"
+  : > "$BATS_TEST_TMPDIR/calls.log"
+  PR_CI_PULL_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 3,-'
+  run grep -c annotations "$BATS_TEST_TMPDIR/calls.log"
+  assert_output 0
+  # annotations gh cannot read, on the job that decides the verdict, print nothing, rc 1: no verdict
+  rm "$BATS_TEST_TMPDIR/ann.148065306566"
   run pr_ci_steps o/r <<<"$pr"
   assert_failure 1
   assert_output ''

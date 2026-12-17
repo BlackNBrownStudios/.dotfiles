@@ -116,7 +116,10 @@ pub(crate) fn lock_file(path: &Path) -> Result<FileLock> {
 /// into this note's Focus overnight, and `summarize` would fold them into the append-only
 /// continuous log permanently. Both read through `capture`, so both are fixed here rather
 /// than at each call site.
-pub const ROLLUP_START: &str = "<!-- rollup:start -->";
+pub use agent_core::lines::ROLLUP_START;
+
+/// The daily note's active-task section, which the focus verbs and the ClickUp bridge edit.
+pub const FOCUS: &str = "Focus";
 
 /// 0-based `[start, end)` line indices of the AUTHORED region under `## heading`: the
 /// lines after the heading, up to the next `## ` H2, a [`ROLLUP_START`] sentinel, the
@@ -323,9 +326,15 @@ pub fn is_empty_unchecked(line: &str) -> bool {
 /// same-day signal: `stamp_line` drops any trailing comment on the overnight carry, so the
 /// bridge re-attaches it (matching on `task_key` derived from the ClickUp title) each day.
 pub fn cu_marker(line: &str) -> Option<String> {
-    let marker = "<!-- cu:";
-    let i = line.find(marker)?;
-    let after = &line[i + marker.len()..];
+    comment_marker(line, "cu")
+}
+
+/// The id of a `<!-- {name}:ID -->` marker on a line (`cu`, the ClickUp bridge's; `session`, an
+/// inbox line's writer), `None` when the line has none or it is empty.
+pub fn comment_marker(line: &str, name: &str) -> Option<String> {
+    let after = line
+        .match_indices("<!-- ")
+        .find_map(|(i, m)| line[i + m.len()..].strip_prefix(name)?.strip_prefix(':'))?;
     let end = after.find("-->")?;
     let id = after[..end].trim();
     if id.is_empty() {
@@ -350,7 +359,7 @@ pub fn cu_marker(line: &str) -> Option<String> {
 /// and swallow the rest of the line, so it is neutralised rather than trusted.
 pub fn add_marker(line: &str, token: &str) -> String {
     let token = token.replace("-->", "--&gt;");
-    let token = token.split_whitespace().collect::<Vec<_>>().join(" ");
+    let token = agent_core::lines::one_line(&token);
     if token.is_empty() {
         return line.to_string();
     }
@@ -370,6 +379,20 @@ pub fn marker_of(line: &str) -> Option<String> {
     let t = line.trim_end().strip_suffix("-->")?;
     let inner = t[t.rfind("<!--")? + 4..].trim();
     (!inner.is_empty()).then(|| inner.to_string())
+}
+
+/// Whether `s` is one PR across repos, `<owner>/<repo>#<N>`: no blank word, no space, no
+/// second `/`, and a number. The grammar `agent-queue owner-check --pr` holds too.
+pub fn is_pr_ref(s: &str) -> bool {
+    s.split_once('#').is_some_and(|(repo, n)| {
+        repo.split_once('/').is_some_and(|(o, r)| {
+            [o, r]
+                .iter()
+                .all(|w| !w.is_empty() && !w.contains(char::is_whitespace))
+                && !r.contains('/')
+        }) && !n.is_empty()
+            && n.bytes().all(|b| b.is_ascii_digit())
+    })
 }
 
 /// The PRs a row's marker names, in order and without repeats: each `pr:<ref>` token with the

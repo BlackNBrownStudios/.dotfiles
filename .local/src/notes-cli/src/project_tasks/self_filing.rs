@@ -3,10 +3,11 @@
 //! writer whose row would wait there files it on its board under triage's own checks.
 
 use super::*;
+use crate::admission;
 
 /// A keyed filer triage files for proposes its key once, on the outbox path and while it files
-/// its own row: an open outbox line, or a triage drop within the window, under the key holds the
-/// add, and the filer still takes exit 4 ([`proposed_earlier`]).
+/// its own row: an open outbox line under the key, or a triage drop of the same incident within
+/// the window, holds the add, and the filer still takes exit 4 ([`proposed_earlier`]).
 pub(super) fn keyed_earlier(
     p: &Profile,
     writer: &Writer,
@@ -16,12 +17,15 @@ pub(super) fn keyed_earlier(
     let Some(k) = writer.key.as_deref().filter(|_| writer.triages()) else {
         return Ok(None);
     };
-    if !proposed_earlier(p, name, k)? {
+    if !proposed_earlier(p, name, k, text)? {
         return Ok(None);
     }
     println!("inboxed earlier: {text}");
     Ok(Some(EXIT_INBOXED))
 }
+
+/// The slug prefix of the item `agent-web-shot --walk` makes (`.local/lib/agent_web_walk.py`).
+pub(crate) const WALK_ITEM: &str = "aw-walk-";
 
 /// The origin an outbox line's row records when the line names no writer (`#agent` alone).
 pub(crate) const OUTBOX_ORIGIN: &str = "outbox";
@@ -63,6 +67,7 @@ impl Writer {
             ingest: false,
             runner: true,
             key: None,
+            cause: None,
             name: Some(origin.or(from).unwrap_or(OUTBOX_ORIGIN).to_string()),
             refused: None,
             from: from.map(str::to_string),
@@ -70,6 +75,7 @@ impl Writer {
             session: false,
             triage: Triage::Off,
             queue: None,
+            pr: None,
         }
     }
 
@@ -91,6 +97,23 @@ impl Writer {
     /// A row triage files ([`Writer::triages`]) while inbox-triage reads the outbox: it goes there.
     pub(crate) fn inboxes(&self) -> bool {
         self.triages() && self.triage.on()
+    }
+
+    /// Whether this writer's row with `details` goes to the outbox ([`Writer::inboxes`]). One row
+    /// files at once instead: agent-queue's story row of an `agent-web-shot --walk` item (its
+    /// `item:` detail starts [`WALK_ITEM`]), while `notes-admit-walk` is on. The walk tags that row
+    /// and drops it before it ends, which it cannot do to an outbox line (ask HyR3Vo, ar-9999).
+    pub(super) fn inboxes_row(&self, details: &[String]) -> bool {
+        self.inboxes() && !self.walk_story(details)
+    }
+
+    fn walk_story(&self, details: &[String]) -> bool {
+        self.name.as_deref() == Some(crate::ingest::ORIGIN_STORY)
+            && details.iter().any(|d| {
+                d.strip_prefix("item: ")
+                    .is_some_and(|slug| slug.starts_with(WALK_ITEM))
+            })
+            && admission::exempt(admission::ADMIT_WALK)
     }
 
     /// A row triage would file while inbox-triage is off: nothing reads the outbox, so the writer

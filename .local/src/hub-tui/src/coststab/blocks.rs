@@ -82,7 +82,7 @@ fn burn_note(a: &Account, p: Palette, w: usize) -> Option<Line<'static>> {
     if a.note.is_empty() {
         return None;
     }
-    let (text, style) = (a.note.to_string(), p.hue(a.note_level));
+    let (text, style) = (a.note.full().to_string(), p.hue(a.note_level));
     Some(clip_line(
         Line::from(vec![
             Span::styled(a.name.clone(), p.head()),
@@ -224,7 +224,7 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
         _ => Style::new(),
     };
     // The headline wraps between its clauses, never inside one, so a narrow pane keeps all of it.
-    let parts: Vec<&str> = c.head.split(" | ").collect();
+    let parts: Vec<&str> = c.head.full().split(" | ").collect();
     let title = format!("{mark} CONSUMERS  ");
     let mut out: Vec<Line<'static>> = wrap(&parts, " | ", w.saturating_sub(title.len()))
         .into_iter()
@@ -246,9 +246,8 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
         out.push(Line::raw(""));
         return out;
     }
-    let errors = c.errors.iter().map(ToString::to_string);
-    let warn = |e: String| clip_line(Line::styled(e, p.warn()), w);
-    out.extend(c.stale.iter().cloned().chain(errors).map(warn));
+    let warn = |e: &Shown| clip_line(Line::styled(e.full().to_string(), p.warn()), w);
+    out.extend(c.stale.iter().chain(&c.errors).map(warn));
     let rows = c
         .rows
         .iter()
@@ -306,7 +305,7 @@ pub(super) fn consumers(c: &Consumers, open: bool, p: Palette, w: usize) -> Vec<
         .iter()
         .map(|(t, d)| format!("{t}: {d}. "))
         .collect();
-    for text in [c.routes.as_str(), terms.as_str()] {
+    for text in [c.routes.full(), terms.as_str()] {
         let words: Vec<&str> = text.split_whitespace().collect();
         for l in wrap(&words, " ", w) {
             out.push(clip_line(Line::styled(l, p.dim()), w));
@@ -326,7 +325,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
     let mut out = vec![clip_line(
         Line::from(vec![
             Span::styled(format!("{mark} SECTIONS  "), p.head()),
-            Span::raw(b.head.clone()),
+            Span::raw(b.head.full().to_string()),
             Span::styled(if open { "" } else { "   e opens" }, p.dim()),
         ]),
         w,
@@ -339,7 +338,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
     let row = |cells: &Vec<String>, style: Style| -> Vec<Cell> {
         cells.iter().map(|c| cell(c.clone(), style)).collect()
     };
-    let mut rows = vec![row(&b.all, p.head())];
+    let mut rows = vec![row(&b.all_cells, p.head())];
     rows.extend(b.rows[..shown].iter().map(|r| row(r, Style::new())));
     let at = |k: &str| b.columns.iter().position(|c| *c == k);
     // The section and the gate minutes never drop; the claimed-session figures go first.
@@ -389,7 +388,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
         out.push(more);
     }
     for n in &b.notes {
-        out.push(clip_line(Line::styled(n.clone(), p.dim()), w));
+        out.push(clip_line(Line::styled(n.full().to_string(), p.dim()), w));
     }
     out.push(Line::raw(""));
     out
@@ -403,7 +402,7 @@ pub(super) fn history(h: &History, open: bool, p: Palette, w: usize) -> Vec<Line
     if let Some(why) = &h.why {
         return vec![
             clip_line(
-                Line::from(vec![title, Span::styled(why.clone(), p.dim())]),
+                Line::from(vec![title, Span::styled(why.full().to_string(), p.dim())]),
                 w,
             ),
             Line::raw(""),
@@ -437,13 +436,13 @@ pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec
         .iter()
         .map(|r| {
             [
-                &r.period,
-                &r.total,
+                r.when.as_str(),
+                r.total.as_str(),
                 &r.days.to_string(),
-                &r.per_day,
-                &r.per_session,
-                &r.vs_prev,
-                &r.est,
+                r.per_day.text(),
+                r.per_session.text(),
+                r.vs_prev.text(),
+                r.est.text(),
             ]
             .iter()
             .map(|c| cell(c.to_string(), Style::new()))
@@ -483,7 +482,7 @@ pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec
             w,
         ));
     }
-    let note: Vec<&str> = h.note.split(' ').collect();
+    let note: Vec<&str> = h.note.full().split(' ').collect();
     for l in wrap(&note, " ", w) {
         out.push(clip_line(Line::styled(l, p.dim()), w));
     }

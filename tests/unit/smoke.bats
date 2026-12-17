@@ -29,6 +29,18 @@ setup() {
   [ -n "$hit" ] || fail "$REPO_ROOT/.local/ is not in BATS_DEBUG_EXCLUDE_PATHS: ${BATS_DEBUG_EXCLUDE_PATHS[*]}"
 }
 
+@test "source_untraced sources with bats' DEBUG trap off and puts it back" {
+  local before lib="$BATS_TEST_TMPDIR/lib.sh"
+  before=$(trap -p DEBUG)
+  [[ "$before" == *bats_debug_trap* ]] || fail "bats set no DEBUG trap to keep: $before"
+  printf '%s\n' 'SEEN_TRAP=$(trap -p DEBUG)' 'lib_fn() { echo from-lib; }' >"$lib"
+  source_untraced "$lib"
+  assert_equal "$SEEN_TRAP" ''
+  assert_equal "$(trap -p DEBUG)" "$before"
+  run lib_fn
+  assert_output from-lib
+}
+
 @test "every in-repo symlink in .local/bin resolves" {
   # A dangling dispatch alias is a SILENT no-op, which is the failure class this repo keeps
   # getting bitten by. `.local/bin/wt` shipped pointing at `../../.dotfiles/.local/src/...`

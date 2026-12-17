@@ -214,8 +214,8 @@ EOF
   item tidy 'board:dotfiles:tidy it' agent
   run "$LAND" 42 --item tidy --dry-run
   assert_success
-  assert_line --index 16 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
-  assert_line --index 17 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
+  assert_line --index 19 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
+  assert_line --index 20 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
   run agent-queue show tidy --json
   assert_equal "$(jq -r .state <<<"$output")" running
 }
@@ -392,6 +392,13 @@ EOF
   item ship2 'board:dotfiles:ship it too' agent
   agent-queue set ship2 pr=o/r#41 >/dev/null
   printf '{"state":"CLOSED","headRefOid":"5eed","body":"no item line","createdAt":"2026-11-11T03:00:00Z"}\n' >"$NOTES_FIXTURE/sup.json"
+  # the dry run drops it before the one-PR-per-repo gate too, as the real run does (ar-8808); without --supersedes it refuses
+  run "$LAND" 42 --item ship2 --dry-run
+  assert_failure 2
+  assert_output --partial 'queue item ship2 is open and already carries o/r#41, and an item carries one PR per repo'
+  run "$LAND" 42 --item ship2 --supersedes 41 --dry-run
+  assert_success
+  refute_output --partial 'one PR per repo'
   run "$LAND" 42 --item ship2 --supersedes 41
   assert_success
   run agent-queue show ship2 --json
@@ -421,6 +428,26 @@ EOF
   assert_output 0
   run agent-queue show ship --json
   assert_equal "$(jq -r '"\(.state) \(.pr // "-")"' <<<"$output")" 'running -'
+}
+
+@test "--supersedes reads when the PRs opened and merged under BSD date, which has no -d, offset or not (ar-9207)" {
+  # The mac-mini's BSD date has no -d, so supersedes_mine died there: cannot read when #41 opened or #42 merged.
+  local real; real=$(command -v date)
+  printf '#!/usr/bin/env bash\nfor a; do case $a in -d* | --date*) echo "date: illegal option -- d" >&2; exit 1 ;; esac; done\nexec %q "$@"\n' "$real" >"$SANDBOX/bin/date"
+  chmod +x "$SANDBOX/bin/date"
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
+  touch "$NOTES_FIXTURE/head.foreign"
+  printf 'Item: other\n' >"$NOTES_FIXTURE/body"
+  # NEGATIVE CONTROL: Forgejo's -01:00 puts 08:00 at 09:00Z, after the 08:39Z merge; a parse that drops the offset passes it
+  jq -nc '{state: "CLOSED", headRefOid: "5eed", body: "Item: ship", createdAt: "2026-11-11T08:00:00-01:00"}' >"$NOTES_FIXTURE/sup.json"
+  run "$LAND" 42 --item ship --supersedes 41
+  assert_failure
+  assert_output --partial '#42 merged before #41 was opened'
+  jq -nc '{state: "CLOSED", headRefOid: "5eed", body: "Item: ship", createdAt: "2026-11-11T05:00:00.5+02:00"}' >"$NOTES_FIXTURE/sup.json"
+  run "$LAND" 42 --item ship --supersedes 41
+  assert_success
+  assert_line 'supersedes: #41 closed, replaced by #42'
+  assert_line 'landed #42'
 }
 
 @test "a MERGED PR whose head is not in HEAD is the item's when its body names the item, CRLF or not" {
@@ -657,9 +684,9 @@ EOF
   assert_success
   assert_line 'item: huge done with pr:o/r#42, credited to arena (touches arena)'
   assert_line 'landed #42'
-  run grep -c '^git fetch -q origin 5eedbase5eedbase 0123456789abcdef$' "$LOG"
+  run grep -c '^git -C [^ ]* fetch -q origin 5eedbase5eedbase 0123456789abcdef$' "$LOG"
   assert_output 2  # workflow_gate, then validate_gate after the catch-up
-  run grep -c '^git diff --name-status -M 5eedbase5eedbase...0123456789abcdef$' "$LOG"
+  run grep -c '^git -C [^ ]* diff --name-status -M 5eedbase5eedbase...0123456789abcdef$' "$LOG"
   assert_output 2
 }
 
@@ -789,13 +816,23 @@ EOS
   assert_output 0
 }
 
-@test "a --partial landing keeps the item's open_pr: its other PRs are still open (ar-3852)" {
+@test "a --partial landing hands open_pr: back to the item's other open PR (ar-3852, ar-9167)" {
   item tidy-loader
   agent-queue set tidy-loader open_pr=o/r#9
   run "$LAND" 42 --item tidy-loader --partial
   assert_success
   run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r '.open_pr // "gone"' <<<"$output")" 'o/r#42'
+  assert_equal "$(jq -r '.open_pr // "gone"' <<<"$output")" 'o/r#9'
+}
+
+@test "a --partial landing of the PR open_pr: names clears it, so the item never parks on a merged PR (ar-9167)" {
+  item tidy-loader
+  agent-queue set tidy-loader open_pr=o/r#42
+  run "$LAND" 42 --item tidy-loader --partial
+  assert_success
+  assert_line --partial 'item: tidy-loader partial with pr:o/r#42'
+  run agent-queue show tidy-loader --json
+  assert_equal "$(jq -r '"\(.state) \(.partial) \(.pr) \(.open_pr // "" | if . == "" then "gone" else . end)"' <<<"$output")" 'running yes o/r#42 gone'
 }
 
 @test "a partial landing on an item another session owns records the PR without claiming the item (ar-3368)" {
@@ -813,7 +850,7 @@ EOS
   # It still landed #42, so landed_by names it (ar-2779).
   assert_equal "$(jq -r .landed_by <<<"$output")" 'sid-lander=o/r#42'
 
-  # Negative control: landing without --partial claims the item on its final landing.
+  # The final landing from the same non-worker session leaves sessions: alone too (ar-8585); landed_by still names it.
   echo '{"state":"MERGED","mergeCommit":{"oid":"abcdef0123456789abcdef0123456789abcdef01"}}' >"$NOTES_FIXTURE/prior.json"
   echo OPEN >"$NOTES_FIXTURE/state"
   echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
@@ -821,7 +858,25 @@ EOS
   CLAUDE_CODE_SESSION_ID=sid-lander run "$LAND" 43 --item ship
   assert_success
   run agent-queue show ship --json
-  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-owner sid-lander|sid-lander=o/r#42 sid-lander=o/p#43'
+  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-owner|sid-lander=o/r#42 sid-lander=o/p#43'
+}
+
+@test "a hand land from a non-worker session leaves the item's sessions: unchanged, the worker's own land records it (ar-8585)" {
+  item handed
+  agent-queue claim handed --sid sid-worker >/dev/null
+  CLAUDE_CODE_SESSION_ID=sid-coord run "$LAND" 42 --item handed
+  assert_success
+  run agent-queue show handed --json
+  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-worker|sid-coord=o/r#42'
+
+  # Negative control: the item's own worker (AGENT_QUEUE_ITEM names it) is recorded.
+  item mine
+  agent-queue claim mine --sid sid-old >/dev/null
+  echo https://github.com/o/r/pull/43 >"$NOTES_FIXTURE/url"
+  AGENT_QUEUE_ITEM=mine CLAUDE_CODE_SESSION_ID=sid-new run "$LAND" 43 --item mine
+  assert_success
+  run agent-queue show mine --json
+  assert_equal "$(jq -r .sessions <<<"$output")" 'sid-old sid-new'
 }
 
 @test "a partial landing on an item owned via tmux session does not claim the item (ar-3368)" {

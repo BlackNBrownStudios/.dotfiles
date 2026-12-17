@@ -59,7 +59,7 @@ impl Ev {
     fn line(&self) -> String {
         self.key
             .clone()
-            .unwrap_or_else(|| agent_core::lines::fold_line(&self.text))
+            .unwrap_or_else(|| agent_core::lines::fold_line(self.text.full()))
     }
 }
 
@@ -77,10 +77,10 @@ pub struct Step {
     /// When it first happened, in epoch seconds.
     pub at: i64,
     /// What happened, in words: `refused`, `admitted`, `queued as ar-12`.
-    pub word: String,
+    pub word: Shown,
     /// Why, when the record says (the gate's reason, how triage decided).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
+    pub why: Option<Shown>,
     /// `ok`, `warn` or `bad` for a step that is good, needs a look or went wrong; plain otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tone: Option<&'static str>,
@@ -102,7 +102,7 @@ pub struct Line {
     /// The board row's id once it has one, else the line's words folded; what `id:=` names.
     pub id: String,
     /// The line's words without its tags.
-    pub line: String,
+    pub line: Shown,
     pub project: String,
     /// How far it got now: one of the table's chips.
     pub state: &'static str,
@@ -112,12 +112,12 @@ pub struct Line {
     pub when: i64,
     /// The step that stopped it (a refusal, a line left for the human): its words and why.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stopped: Option<String>,
+    pub stopped: Option<Shown>,
     pub steps: Vec<Step>,
     /// Each of its events' words folded (`fold_line`), the key a waiting line finds it by
     /// (`intake_review`); not shown.
     #[serde(skip)]
-    pub words: Vec<String>,
+    pub fold_keys: Vec<String>,
 }
 
 /// What a read gives: the lines, attention first, and what went wrong reading.
@@ -162,8 +162,13 @@ fn step(e: &Ev, phase: &'static str, word: impl Into<String>) -> Step {
     Step {
         phase,
         at,
-        word: word.into(),
-        why: e.why.clone().filter(|w| !w.trim().is_empty()),
+        word: Shown::note(&word.into()),
+        why: e
+            .why
+            .as_ref()
+            .map(Shown::full)
+            .filter(|w| !w.trim().is_empty())
+            .map(Shown::note),
         tone: None,
         by: e.by.clone(),
         n: 1,
@@ -234,7 +239,7 @@ fn opened(e: &Ev, id: &str) -> Step {
 
 /// Inbox and triage: a line captured, split, routed, filed, left or answered.
 fn intake_steps(e: &Ev) -> Option<Vec<Step>> {
-    let s = match e.action.as_str() {
+    let s = match e.verb.as_str() {
         "added" if CAPTURE_FROM.contains(&e.from.as_str()) => {
             step(e, "inbox", format!("captured from {}", e.from))
         }
@@ -262,7 +267,7 @@ fn intake_steps(e: &Ev) -> Option<Vec<Step>> {
 
 /// The gate and the board row: a row admitted, refused, opened, dropped, done or reopened.
 fn row_steps(e: &Ev) -> Option<Vec<Step>> {
-    let s = match e.action.as_str() {
+    let s = match e.verb.as_str() {
         "added" => {
             let mut v: Vec<Step> = admission(e).into_iter().collect();
             v.extend(id_of(e).map(|i| opened(e, i)));
@@ -286,7 +291,7 @@ fn row_steps(e: &Ev) -> Option<Vec<Step>> {
 
 /// Dispatch and the session.
 fn run_steps(e: &Ev) -> Option<Vec<Step>> {
-    let s = match e.action.as_str() {
+    let s = match e.verb.as_str() {
         "started" => {
             let to_item = item_of(e).map(queue_link);
             let mut v = vec![linked(
@@ -308,7 +313,7 @@ fn run_steps(e: &Ev) -> Option<Vec<Step>> {
         "unparked" => step(e, "session", "unparked"),
         // `why` holds the claiming session's id.
         "item-claimed" => {
-            let sid = e.why.as_deref().filter(|s| !s.is_empty())?;
+            let sid = e.why.as_ref().map(Shown::full).filter(|s| !s.is_empty())?;
             let word = format!("claimed by session {}", short(sid));
             linked(quiet(step(e, "session", word)), Some(session_link(sid)))
         }
@@ -319,7 +324,7 @@ fn run_steps(e: &Ev) -> Option<Vec<Step>> {
 
 /// The queue item and its PR.
 fn item_steps(e: &Ev) -> Option<Vec<Step>> {
-    let s = match e.action.as_str() {
+    let s = match e.verb.as_str() {
         "item-added" => {
             let i = item_of(e)?;
             linked(
@@ -332,10 +337,10 @@ fn item_steps(e: &Ev) -> Option<Vec<Step>> {
             let i = item_of(e)?;
             let w = e
                 .why
-                .clone()
-                .unwrap_or_else(|| format!("moved to {}", e.to));
+                .as_ref()
+                .map_or_else(|| format!("moved to {}", e.to), |w| w.full().to_string());
             linked(
-                quiet(step(e, "item", format!("{i}: {w}"))),
+                quiet(step(e, "item", format!("{i} {w}"))),
                 Some(queue_link(i)),
             )
         }
@@ -369,7 +374,7 @@ fn item_steps(e: &Ev) -> Option<Vec<Step>> {
 /// Whether the event joins its line by its words: the intake ones. A row's later events carry
 /// the row's id and its words as the row now reads, which two rows of one title would share.
 fn by_words(e: &Ev) -> bool {
-    match e.action.as_str() {
+    match e.verb.as_str() {
         "added" => CAPTURE_FROM.contains(&e.from.as_str()) || e.id.is_some(),
         "moved" => CAPTURE_FROM.contains(&e.from.as_str()),
         // A promote `refused` is a row's later event: it joins by the row's id.
@@ -425,7 +430,7 @@ impl Joins {
 
 fn keys(e: &Ev) -> Vec<String> {
     let mut k = Vec::new();
-    if by_words(e) && !e.text.trim().is_empty() {
+    if by_words(e) && !e.text.is_empty() {
         k.push(format!("line:{}", e.line()));
     }
     if let Some(i) = id_of(e) {
@@ -461,7 +466,7 @@ fn phase_index(p: &str) -> usize {
 fn state_of(steps: &[Step], item_to: Option<&str>) -> &'static str {
     let has =
         |phase: &str, f: &dyn Fn(&Step) -> bool| steps.iter().any(|s| s.phase == phase && f(s));
-    if has("pr", &|s| s.word.starts_with("merged")) {
+    if has("pr", &|s| s.word.full().starts_with("merged")) {
         return "landed";
     }
     if let Some(to) = item_to {
@@ -475,16 +480,16 @@ fn state_of(steps: &[Step], item_to: Option<&str>) -> &'static str {
             _ => {}
         }
     }
-    if has("item", &|s| s.word.ends_with("cancelled")) {
+    if has("item", &|s| s.word.full().ends_with("cancelled")) {
         return "dropped";
     }
-    let row_opened = has("row", &|s| s.word.ends_with("opened"));
-    if has("row", &|s| s.word == "done") {
+    let row_opened = has("row", &|s| s.word.full().ends_with("opened"));
+    if has("row", &|s| s.word.full() == "done") {
         return "done";
     }
-    if has("row", &|s| s.word == "dropped")
+    if has("row", &|s| s.word.full() == "dropped")
         || has("triage", &|s| {
-            s.word == "dropped" || s.word.starts_with("duplicate")
+            s.word.full() == "dropped" || s.word.full().starts_with("duplicate")
         })
     {
         return "dropped";
@@ -493,7 +498,7 @@ fn state_of(steps: &[Step], item_to: Option<&str>) -> &'static str {
         return "refused";
     }
     if has("triage", &|s| {
-        s.word == "left for you" || s.word == "asked you"
+        s.word.full() == "left for you" || s.word.full() == "asked you"
     }) && !row_opened
     {
         return "left";
@@ -503,7 +508,7 @@ fn state_of(steps: &[Step], item_to: Option<&str>) -> &'static str {
         .iter()
         .rev()
         .find(|s| s.phase == "dispatch")
-        .is_some_and(|s| s.word.starts_with("started"));
+        .is_some_and(|s| s.word.full().starts_with("started"));
     if live {
         return "running";
     }
@@ -511,7 +516,7 @@ fn state_of(steps: &[Step], item_to: Option<&str>) -> &'static str {
 }
 
 /// What stopped the line, for the one that did not get through.
-fn stopped(steps: &[Step], state: &str) -> Option<String> {
+fn stopped(steps: &[Step], state: &str) -> Option<Shown> {
     let s = match state {
         "refused" => steps
             .iter()
@@ -524,7 +529,7 @@ fn stopped(steps: &[Step], state: &str) -> Option<String> {
         _ => None,
     }?;
     Some(match &s.why {
-        Some(w) => format!("{}: {w}", s.word),
+        Some(w) => Shown::note(&format!("{}: {}", s.word.full(), w.full())),
         None => s.word.clone(),
     })
 }
@@ -567,9 +572,9 @@ pub fn build(log: &str) -> Vec<Line> {
 /// opening. The record's other steps (an old row's `done`, a landing) belong to a line that came in
 /// before the window, which this view does not trace.
 fn entered(l: &Line) -> bool {
-    l.steps
-        .iter()
-        .any(|s| matches!(s.phase, "inbox" | "triage" | "gate") || s.word.ends_with("opened"))
+    l.steps.iter().any(|s| {
+        matches!(s.phase, "inbox" | "triage" | "gate") || s.word.full().ends_with("opened")
+    })
 }
 
 fn attention(state: &str) -> u8 {
@@ -603,12 +608,14 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
     // The words as the row reads, else the first the line was seen as.
     let text = evs
         .iter()
-        .find(|(e, _)| matches!(e.action.as_str(), "filed" | "added") && e.id.is_some())
+        .find(|(e, _)| matches!(e.verb.as_str(), "filed" | "added") && e.id.is_some())
         .or_else(|| evs.first())
-        .map_or(String::new(), |(e, _)| clip(&plain(&e.text), LINE_MAX));
+        .map_or(String::new(), |(e, _)| {
+            clip(&plain(e.text.full()), LINE_MAX)
+        });
     let project = evs
         .iter()
-        .find_map(|(e, _)| match e.action.as_str() {
+        .find_map(|(e, _)| match e.verb.as_str() {
             "filed" | "moved" | "planned" => Some(e.to.clone()).filter(|t| !t.is_empty()),
             "added" => Some(e.from.clone()).filter(|t| !CAPTURE_FROM.contains(&t.as_str())),
             _ => None,
@@ -625,7 +632,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
         .rev()
         .find(|(e, _)| {
             matches!(
-                e.action.as_str(),
+                e.verb.as_str(),
                 "item-added" | "item-moved" | "item-cancelled"
             ) && !e.to.is_empty()
         })
@@ -638,14 +645,14 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
         .unwrap_or("inbox");
     Line {
         id,
-        line: text,
+        line: Shown::note(&text),
         project,
         state,
         reached,
         when: steps.iter().map(|s| s.last).max().unwrap_or(0),
         stopped: stopped(&steps, state),
         steps,
-        words: evs.iter().map(|(e, _)| e.line()).collect(),
+        fold_keys: evs.iter().map(|(e, _)| e.line()).collect(),
     }
 }
 
@@ -698,14 +705,14 @@ pub fn hours(lines: &[Line], now: i64, n: usize) -> Vec<Hour> {
     let marks: [Mark; 5] = [
         (
             |s| {
-                (s.phase == "inbox" && s.word.starts_with("captured"))
+                (s.phase == "inbox" && s.word.full().starts_with("captured"))
                     || s.phase == "gate"
-                    || (s.phase == "row" && s.word.ends_with("opened"))
+                    || (s.phase == "row" && s.word.full().ends_with("opened"))
             },
             |h| h.came_in += 1,
         ),
         (
-            |s| s.phase == "gate" && s.word == "admitted",
+            |s| s.phase == "gate" && s.word.full() == "admitted",
             |h| h.admitted += 1,
         ),
         (
@@ -713,13 +720,13 @@ pub fn hours(lines: &[Line], now: i64, n: usize) -> Vec<Hour> {
             |h| h.refused += 1,
         ),
         (
-            |s| s.phase == "dispatch" && s.word.starts_with("started"),
+            |s| s.phase == "dispatch" && s.word.full().starts_with("started"),
             |h| h.started += 1,
         ),
         (
             |s| {
-                (s.phase == "row" && s.word == "done")
-                    || (s.phase == "pr" && s.word.starts_with("merged"))
+                (s.phase == "row" && s.word.full() == "done")
+                    || (s.phase == "pr" && s.word.full().starts_with("merged"))
             },
             |h| h.done += 1,
         ),
@@ -759,7 +766,7 @@ impl Row for Line {
             "state" => text(self.state),
             "reached" => text(self.reached),
             "project" => text(&self.project),
-            "line" => text(&self.line),
+            "line" => text(self.line.full()),
             "id" => text(&self.id),
             _ => Val::None,
         }
@@ -775,9 +782,9 @@ impl Row for Line {
         let steps = self
             .steps
             .iter()
-            .flat_map(|s| [s.word.as_str(), s.why.as_deref().unwrap_or("")]);
+            .flat_map(|s| [s.word.full(), s.why.as_ref().map_or("", Shown::full)]);
         [
-            self.line.as_str(),
+            self.line.full(),
             self.id.as_str(),
             self.state,
             self.reached,
@@ -835,7 +842,7 @@ mod tests {
             r##""action":"dropped","from":"demo","text":"#agent an old flake line","why":"human: no flake lines","by":"human","stage":"intake""##,
         );
         let lines = build(&format!("{}\n{swept}", record()));
-        assert!(lines.iter().any(|l| l.line.contains("old flake")));
+        assert!(lines.iter().any(|l| l.line.full().contains("old flake")));
         let door = lines.iter().find(|l| l.id == "de-1").unwrap();
         // 12:30 the same day: the record's lines fall in the 10:00, 11:00 and 12:00 hours.
         let now = door.steps[0].at + 9000;
@@ -861,7 +868,7 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("refused", "gate", "check watch pool tripped"),
+                ("refused", "gate", "pool tripped"),
                 ("left", "triage", "where is it"),
                 ("landed", "pr", "de-1"),
             ],
@@ -884,7 +891,7 @@ mod tests {
     #[test]
     fn the_landed_line_has_every_phase_in_order_with_its_records_linked() {
         let l = &build(&record())[2];
-        let path: Vec<(&str, &str)> = l.steps.iter().map(|s| (s.phase, s.word.as_str())).collect();
+        let path: Vec<(&str, &str)> = l.steps.iter().map(|s| (s.phase, s.word.full())).collect();
         assert_eq!(
             path,
             [
@@ -896,7 +903,7 @@ mod tests {
                 ("item", "queued as de-1"),
                 ("dispatch", "started in lab:demo-1"),
                 ("session", "session 4eba05fd"),
-                ("item", "de-1: queued -> running"),
+                ("item", "de-1 queued -> running"),
                 ("pr", "merged o/r#9 at 01234567"),
             ],
             "a tag edit is no step; the item's events join the row by its id"
@@ -922,7 +929,7 @@ mod tests {
         let s = &l.steps[0];
         assert_eq!((s.phase, s.n, s.tone), ("gate", 2, Some("bad")));
         assert_eq!(
-            l.stopped.as_deref(),
+            l.stopped.as_ref().map(Shown::full),
             Some("turned away by the daily cap: demo has taken its 10 new agent rows for today")
         );
         assert!(s.last > s.at);
@@ -932,7 +939,7 @@ mod tests {
     fn a_line_left_for_the_human_names_its_reason_and_tags_never_split_a_line() {
         let l = &build(&record())[1];
         assert_eq!(
-            l.stopped.as_deref(),
+            l.stopped.as_ref().map(Shown::full),
             Some("left for you: can't tell what it asks")
         );
         // The capture carries tags the filing does not: still one line.

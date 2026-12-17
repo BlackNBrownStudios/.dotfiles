@@ -158,16 +158,7 @@ pub fn set_ci_cancelled(file: &Path, ids: &str) -> std::io::Result<()> {
             .map_or(String::new(), |n| n.to_string_lossy().into_owned()),
         std::process::id()
     ));
-    fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?
-        .write_all(out.as_bytes())?;
-    fs::rename(&tmp, file).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    crate::files::replace_private(&tmp, file, out.as_bytes())
 }
 
 /// Delete a ledger; one already gone is fine.

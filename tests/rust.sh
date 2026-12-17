@@ -90,7 +90,7 @@ fi
 # An empty list is a BROKEN GATE, not a clean tree -- the exact bug this whole file was
 # written to close. Six crates are tracked; zero can only mean rust-crates.sh could not
 # enumerate them, and exiting 0 here would report "clean" having compiled nothing. A pick that
-# names no crate never calls this script (the CI weights job picks, and the rust job skips).
+# names no crate never calls this script (the CI picks job picks, and the rust job skips).
 [ "${#CRATES[@]}" -gt 0 ] || {
   echo "rust: refusing to pass - the crate list came back EMPTY (see rust-crates.sh)" >&2
   exit 1
@@ -100,7 +100,7 @@ fi
 # (its own crate compiles alone at the end), and the CI rust job is the critical path of a picked
 # run: 3 crates one after another were 197 s of a 284 s job (run 44958645304). CI sets it; a
 # local push keeps the default, 1, because many worktrees push at once on this machine.
-# On CI tests/docker.sh sets it from tests/cpus.sh, with CARGO_BUILD_JOBS the share of CPUs per crate (ar-8475).
+# On CI tests/docker.sh sets it from tests/cpus.sh, at most the picked crates, with CARGO_BUILD_JOBS the share of CPUs per crate (ar-8475, ar-9048).
 RUST_JOBS="${RUST_JOBS:-1}"
 [[ "$RUST_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "rust: RUST_JOBS must be a positive integer, got '$RUST_JOBS'" >&2; exit 1; }
 

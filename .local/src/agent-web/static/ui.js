@@ -273,11 +273,12 @@ const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).p
 // When a tab's data was read (epoch seconds), as a quiet line at its foot: a time is not a count,
 // so it is never a tile (dashboards.md). `more` is trusted HTML.
 const readLine = (at, more = "") => `<div class="muted fold">Read ${at ? clock(at * 1e3) : "-"}${more ? `, ${more}` : ""}.</div>`;
-// A hub level (a row's tone, hub_core::vocab::Level) as a cell's class: "bad", "warn", "neutral"
-// (a legacy release, grey) as muted, "" for the rest.
+// A hub level (a row's tone, hub_core::vocab::Level) as the class of hued text that is not a state word
+// (a note, a sentence line, a number, a time): "bad", "warn", "neutral" (a legacy release, grey) as
+// muted, "" for the rest. A state word is statePill, never a levelClass cell (ui.md rule 4, look.test.mjs).
 const levelClass = (level) => (level === "bad" ? "bad" : level === "warn" ? "warn" : level === "neutral" ? "muted" : "");
 // A row's tone as the class of a chip, tile, bar run or banner, which wears green for ok and stays
-// plain for neutral (no data); a table cell takes levelClass.
+// plain for neutral (no data).
 const toneClass = (tone) => (tone === "ok" || tone === "warn" || tone === "bad" ? tone : "");
 
 // A time (epoch seconds, or an ISO string) as HH:MM today, with its weekday within six days,
@@ -297,7 +298,8 @@ function when(t) {
 const pageRow = (label, html, warn) => `<div class="pgrow"><span class="pgk">${esc(label)}</span><span class="pgv${warn ? " capwarn" : ""}">${html}</span></div>`;
 function pagePart(p) {
   const out = p.link && !p.link.startsWith("#") ? ' target="_blank" rel="noopener"' : "";
-  return pageRow(p.label, p.link ? `<a href="${esc(p.link)}"${out}>${esc(p.text)}</a>` : esc(p.text), p.warn);
+  const text = esc(shownFull(p.text));
+  return pageRow(p.label, p.link ? `<a href="${esc(p.link)}"${out}>${text}</a>` : text, p.warn);
 }
 // A time (epoch seconds, or an ISO string) as epoch milliseconds, NaN when it is neither.
 const tms = (t) => new Date(typeof t === "number" ? t * 1e3 : t).getTime();
@@ -372,10 +374,16 @@ const statTile = (s, more = "") => tile(esc(s.name), esc(s.value), s.warn ? KPI_
 // A small label tinted by cls: waiting, running, ok, bad, or prio with urgent or high.
 const cchip = (cls, html, tip) => `<span class="cchip ${cls}"${tip ? ` title="${esc(tip)}"` : ""}>${html}</span>`;
 // A state word as ui.md rule 4's soft pill: a dot and the word in sentence case, in the hue of
-// level (ok, warn, bad), grey with none; "-" for no word.
-const statePill = (word, level) => word
-  ? cchip(`state${level ? ` ${level}` : ""}`, esc(word[0].toUpperCase() + word.slice(1)))
-  : "-";
+// level (ok, warn, bad), grey with any other (neutral, info) or none; "-" for no word.
+const statePill = (word, level) => {
+  const w = word == null ? "" : String(word);
+  return w ? cchip(`state${level ? ` ${level}` : ""}`, esc(w[0].toUpperCase() + w.slice(1))) : "-";
+};
+// A forge run or job conclusion's pill level, as hub_core::builds state_of reads one: a failure is
+// bad, a cancel or a stale run warn, success ok, and none (still running) or a skip grey.
+const conclusionLevel = (c) =>
+  c === "failure" || c === "timed_out" || c === "startup_failure" || c === "action_required" ? "bad"
+    : c === "success" ? "ok" : c === "cancelled" || c === "stale" ? "warn" : "neutral";
 // A word in a status pill (ui.md rule 6): sentence case, whatever case the vocabulary sends it in.
 const pillWord = (w) => { const t = String(w ?? "").toLowerCase(); return t[0] ? t[0].toUpperCase() + t.slice(1) : t; };
 // The card's title (text) and its chips (html); tip is the title's tooltip.
@@ -428,8 +436,8 @@ function facts(rows) {
 function etaText(p) {
   const o = p && p.overdue;
   const eta = p && p.eta_epoch ? `ETA ${stamp(p.eta_epoch)}` : "";
-  if (o) return `<span class="qlate" title="estimate ${esc(p.eta || "-")}; ${esc(o.phase || "")} open ${ageMin(o.age_min)}, expected ${ageMin(o.expected_min)}">overdue ${ageMin(o.age_min)}${eta ? ` (${eta})` : ""}</span>`;
-  return eta ? `<span title="estimate ${esc(p.eta || "")}">${eta}</span>` : "";
+  if (o) return `<span class="qlate" title="estimate ${esc(shownFull(p.eta) || "-")}; ${esc(o.phase || "")} open ${ageMin(o.age_min)}, expected ${ageMin(o.expected_min)}">overdue ${ageMin(o.age_min)}${eta ? ` (${eta})` : ""}</span>`;
+  return eta ? `<span title="estimate ${esc(shownFull(p.eta))}">${eta}</span>` : "";
 }
 // A linked count served by hub_core::count_line::CountLine: its words are the link to the fact's one
 // full home (`href` is the hub_core::links address), hued by its level, and an unread source says so.

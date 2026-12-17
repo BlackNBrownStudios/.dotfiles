@@ -78,6 +78,7 @@ jobs:
             --build-arg FLEET_REV="$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" .
       - name: Smoke - a fresh node reads not ready, a signed-in one ready
         run: tests/fleet-agent-smoke.sh "$IMAGE:$GITHUB_SHA"
+      # The sha tag first, :latest once it is complete; a transient registry error retries (push.sh).
       - name: Push
         if: github.ref == 'refs/heads/main'
         env:
@@ -85,4 +86,4 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          docker push --all-tags "$IMAGE"
+          containers/fleet-agent/push.sh "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"

@@ -12,11 +12,10 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BASE_DIR="$(dirname "$SCRIPT_DIR")"
 
-source "$BASE_DIR/base_functions.sh"
+source "$SCRIPT_DIR/../base_functions.sh"
 load_config
-PKG_INSTALL=install_pacman_package PKG_OS=arch
+use_pacman
 
 # Minimal ArchWSL ships as root with no sudo. Make `sudo` a no-op when we're
 # already root; require it (and bail clearly) when we aren't.

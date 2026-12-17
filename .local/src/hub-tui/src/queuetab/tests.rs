@@ -33,8 +33,10 @@ pub fn fixture() -> Queue {
         verdict: Some(Verdict {
             exceptions: vec![VerdictLine {
                 level: Level::Warn,
-                text: "Dispatch paused 2h00m: load 31 is over its cap of 24".into(),
-                act: "See the fleet-pace skill".into(),
+                text: hub_core::display::Shown::note(
+                    "Dispatch paused 2h00m: load 31 is over its cap of 24",
+                ),
+                act: hub_core::display::Shown::next("See the fleet-pace skill"),
                 run: "",
                 to: String::new(),
                 node: "dispatch",
@@ -578,7 +580,7 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     assert!(text(&q, &v, 100).contains("HISTORY  reading..."));
     let step = hub_core::item_history::Line {
         at: "2026-11-03T09:30:00Z".into(),
-        text: "merged o/r#7".into(),
+        text: hub_core::display::Shown::note("merged o/r#7"),
     };
     let read = History {
         attempts: 2,
@@ -963,7 +965,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
             .iter()
             .map(|k| hub_core::flow::Node {
                 key: k.to_string(),
-                label: k.to_string(),
+                label: hub_core::display::Shown::name(k),
                 count: None,
                 subs: vec![],
                 hot: false,
@@ -1036,7 +1038,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
     v.gates = Some(read());
     let n = hub_core::flow::Node {
         key: "running".into(),
-        label: "running".into(),
+        label: hub_core::display::Shown::name("running"),
         count: None,
         subs: vec![],
         hot: false,

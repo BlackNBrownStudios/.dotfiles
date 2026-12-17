@@ -35,6 +35,9 @@
 // cap off and fails unless the check reports it.
 // The rail check (railCheck): at 420px and 360px each Flow rail entry keeps its count and name on one line; under
 // --control the items shrink in one row again and it fails unless that is reported.
+// The tap check (ui.md rule 14, web-kit ui.css): at phone width every visible button, select and input (not a checkbox,
+// radio or range) in #main of each tab is at least TAP_PX tall; --control squashes them to 20px and fails unless every
+// tab with one reports it.
 // The dialog check: each page head's dialog (Board's New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
@@ -55,7 +58,8 @@ const STATIC = join(WEB, "static");
 const KIT = join(ROOT, ".local/src/web-kit");
 const WIDE = { width: 1280, height: 800 };
 const NAV = { menu: "kb-shell .kb-menu", nav: "kb-shell .kb-nav", group: ".kb-nav .kb-group", item: ".kb-nav > [id^=tab-]", cur: "kb-shell .kb-cur", script: "kb-shell.js" };
-const CONTROL_CSS = "body { min-width: 900px !important; }";
+const TAP_PX = 44; // ui.md rule 14: a phone tap target is 44px tall.
+const CONTROL_CSS = "body { min-width: 900px !important; } #main :is(button, .btn, select, input) { min-height: 0 !important; height: 20px !important; }";
 const DESK = { width: 1400, height: 900 };
 // Home holds the work site's three cards (hub_core::cards::site), which run in one row at DESK's
 // auto-fill columns; at 1000px they run two across (app.css .kgrid), the width a card sits under
@@ -92,6 +96,8 @@ const TABS = [
   { tab: "stack", inner: "skills", row: `#stack tr.jr` },
   { tab: "stack", inner: "flows", name: "stack-flows", row: `#stack tr.jf` },
   { tab: "releases", row: `#releases tr.jr` },
+  { tab: "settings", inner: "fleet", name: "settings-fleet", row: `#settings [data-in="fleet"] ${DATA_ROW}` },
+  { tab: "settings", inner: "bars", name: "settings-bars", row: `#settings [data-in="bars"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
   { tab: "settings", inner: "watches", name: "settings-watches", row: `#settings [data-in="watches"] ${DATA_ROW}` },
 ];
@@ -222,7 +228,7 @@ async function wire(context, page, { index, csp, roles }, seen) {
 
 // Runs in the page. Every width is against the viewport constant: a phone zooms out to fit a page
 // that is too wide, which grows innerWidth to match and would read as no overflow.
-function measure({ width, row: selector }) {
+function measure({ width, row: selector, tapPx }) {
   // A closed fold keeps its boxes in layout (content-visibility), so it is ruled out by name.
   const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !e.closest("details:not([open])"); };
   const scrollBox = (e) => {
@@ -241,12 +247,19 @@ function measure({ width, row: selector }) {
   const boxes = new Set([...document.querySelectorAll("table")].filter(shown).map(scrollBox));
   for (const e of document.querySelectorAll(".kb-scroll")) if (shown(e)) boxes.add(e);
   const uncued = [...boxes].filter((e) => e && ["auto", "scroll"].includes(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1 && !scrollCue(e));
+  // Each visible tap target in the page body under tapPx tall, named by its tag, class and text.
+  const taps = [...document.querySelectorAll("#main :is(button, .btn, select, input:not([type=checkbox], [type=radio], [type=range], [type=hidden]))")]
+    .filter((e) => shown(e) && getComputedStyle(e).visibility !== "hidden");
+  const name = (e) => `${e.tagName.toLowerCase()}${[...e.classList].map((c) => "." + c).join("")} "${(e.textContent || e.getAttribute("aria-label") || "").trim().slice(0, 20)}"`;
   return {
+    taps: taps.length,
+    shortTaps: taps.filter((e) => e.getBoundingClientRect().height < tapPx - 0.5).map((e) => `${name(e)} ${Math.round(e.getBoundingClientRect().height)}px`),
     uncued: uncued.map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")} (${e.scrollWidth - e.clientWidth}px cut)`),
     pageOverflowX: document.documentElement.scrollWidth - width,
     firstRowTop: row ? Math.round(row.getBoundingClientRect().top + window.scrollY) : null,
     tableOverflowX: widest ? widest.scrollWidth - scrollBox(widest).clientWidth : null,
-    leadVisible: box ? box.left >= 0 && box.right <= width : null,
+    // A lead drawn zero wide (a desktop max-width: 0 left on in the phone layout) is hidden, not visible.
+    leadVisible: box ? box.width > 0 && box.height > 0 && box.left >= 0 && box.right <= width : null,
     leadMethod: marked ? "data-role" : lead ? "widest-text" : null,
     badText: document.body.innerText.match(/.{0,50}(\b(undefined|NaN)\b|\[object ).{0,20}/)?.[0] ?? null,
   };
@@ -272,7 +285,7 @@ async function openPage(browser, page0, viewport, phone) {
 
 async function renderTab(browser, spec, page0) {
   const { context, page, seen } = await openPage(browser, page0, wide ? WIDE : VIEWPORT, !wide);
-  const result = { tab: spec.name || spec.tab, pageOverflowX: null, firstRowTop: null, tableOverflowX: null, leadVisible: null, leadMethod: null };
+  const result = { tab: spec.name || spec.tab, pageOverflowX: null, firstRowTop: null, tableOverflowX: null, leadVisible: null, leadMethod: null, taps: null, shortTaps: [] };
   try {
     await page.goto(`${ORIGIN}/#${spec.tab}${spec.inner ? "/" + spec.inner : ""}`, { waitUntil: "load" });
     if (control) await page.addStyleTag({ content: CONTROL_CSS });
@@ -281,7 +294,7 @@ async function renderTab(browser, spec, page0) {
     await page.waitForSelector(spec.row, { state: "visible", timeout: WAIT_MS });
     await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
     if (spec.name) await page.locator(spec.row).first().scrollIntoViewIfNeeded();
-    const { badText, uncued, ...numbers } = await page.evaluate(measure, { width: (wide ? WIDE : VIEWPORT).width, row: spec.row });
+    const { badText, uncued, ...numbers } = await page.evaluate(measure, { width: (wide ? WIDE : VIEWPORT).width, row: spec.row, tapPx: TAP_PX });
     Object.assign(result, numbers);
     if (badText) seen.errors.push(`a fixture field is missing: the page shows "${badText}"`);
     for (const u of uncued) seen.errors.push(`${u} scrolls sideways with no cue (web-kit .kb-scroll)`);
@@ -324,10 +337,11 @@ async function heightOf(browser, spec, page0) {
 }
 
 // One row, one height (ui.md rule 9): at 1280px a data row of Home, Sessions and Releases is at most two
-// lines of text, however long its cells are, so 50 rows still fit a screen. ROW_MAX_PX is two 13px lines at 1.5
-// plus the cell padding and the hairline, with a little room. `css` is the --control breakage: the clamp of a
-// long cell taken off, which must be reported.
-const ROW_MAX_PX = 58;
+// lines of text, however long its cells are, so 50 rows still fit a screen. A row's cap is read from its first
+// cell's computed style, so it follows the kit's spacing scale: two lines at the cell's line-height, plus its
+// padding and hairline, plus ROW_ROOM_PX. `css` is the --control breakage: the clamp of a long cell taken off,
+// which must be reported.
+const ROW_ROOM_PX = 1;
 const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", "#releases tr.jr"]];
 const ROWS_CONTROL_CSS = ".c2, .c12 { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; max-width: 14ch !important; }";
 const PANEL_CONTROL_CSS = ".tbl-body > .panel.kb-scroll { max-height: none !important; overflow-y: visible !important; }";
@@ -340,11 +354,15 @@ async function panelCheck(browser, page0, css) {
     await page.waitForSelector(`${box} table.tbl tbody tr, ${box} table.tbl tr td`, { state: "attached", timeout: WAIT_MS });
     if (css) await page.addStyleTag({ content: css });
     await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
-    const v = await page.evaluate((box) => {
+    const v = await page.evaluate(async (box) => {
+      document.querySelector(box).scrollTop = 1e9;
+      // The head is read in the frame the scroll draws, not in the task that set it: read there, it once
+      // measured at its unscrolled 13px on unchanged code (ar-9443). A live repaint in that frame keeps the
+      // place (ui.js paint), so the panel is looked up again.
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const p = document.querySelector(box), head = p.querySelector("th[data-role]");
-      p.scrollTop = p.scrollHeight;
       const gap = head ? Math.round(head.getBoundingClientRect().top - p.getBoundingClientRect().top) : null;
-      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap };
+      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap, top: p.scrollTop };
       // A repaint of the body (a live refresh) keeps the reader's place in the panel (ui.js paint).
       p.scrollTop = 200;
       const body = p.parentNode;
@@ -353,7 +371,7 @@ async function panelCheck(browser, page0, css) {
     }, box);
     if (v.client >= v.screen) errors.push(`Flow's table panel is ${v.client}px, taller than the ${v.screen}px screen (${v.rows} rows)`);
     if (v.scroll <= v.client) errors.push(`Flow's table panel does not scroll its ${v.rows} rows (${v.scroll}px in ${v.client}px)`);
-    else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled, not pinned`);
+    else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled to ${v.top}px, not pinned`);
     if (v.scroll > v.client && v.kept !== 200) errors.push(`a repaint moved Flow's table panel from 200px to ${v.kept}px`);
   } catch (e) {
     errors.push(e.message.split("\n")[0]);
@@ -380,9 +398,11 @@ async function railCheck(browser, page0, css) {
       await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
       const v = await page.evaluate((w) => {
         const lines = (e) => { const r = document.createRange(); r.selectNodeContents(e); return new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size; };
+        // Middles, not tops: a 44px switch shares a line with a 20px count (ui.md rule 14).
+        const mid = (e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
         const nodes = [...document.querySelectorAll("#flow .rail .rnode")].map((n) => {
           const c = n.querySelector(".rcount"), l = n.querySelector(".rlabel");
-          return { name: l.textContent.trim(), cut: [c, l].filter((e) => lines(e) > 1).map((e) => e.className), apart: [l, ...n.querySelectorAll(".rsw")].some((e) => Math.abs(c.getBoundingClientRect().top - e.getBoundingClientRect().top) > 8),
+          return { name: l.textContent.trim(), cut: [c, l].filter((e) => lines(e) > 1).map((e) => e.className), apart: [l, ...n.querySelectorAll(".rsw")].some((e) => Math.abs(mid(c) - mid(e)) > 8),
             subs: [...n.querySelectorAll(".rsub")].filter((e) => lines(e) > 2).map((e) => e.textContent.trim().slice(0, 24)) };
         });
         return { nodes, pageOverflowX: document.documentElement.scrollWidth - w };
@@ -413,10 +433,14 @@ async function rowsCheck(browser, page0, css) {
       await page.waitForSelector(row, { state: "visible", timeout: WAIT_MS });
       if (css) await page.addStyleTag({ content: css });
       await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
-      const tall = await page.evaluate(({ row, max }) => [...document.querySelectorAll(row)]
-        .map((tr) => ({ px: Math.round(tr.getBoundingClientRect().height), what: tr.textContent.trim().replace(/\s+/g, " ").slice(0, 40) }))
-        .filter((r) => r.px > max), { row, max: ROW_MAX_PX });
-      if (tall.length) errors.push(`${tab}: ${tall.length} row(s) taller than ${ROW_MAX_PX}px at 1280px, the tallest ${Math.max(...tall.map((r) => r.px))}px ("${tall[0].what}")`);
+      const tall = await page.evaluate(({ row, room }) => [...document.querySelectorAll(row)]
+        .map((tr) => {
+          const c = getComputedStyle(tr.cells[0]), px = (k) => parseFloat(c[k]);
+          const max = Math.round(2 * px("lineHeight") + px("paddingTop") + px("paddingBottom") + px("borderBottomWidth") + room);
+          return { px: Math.round(tr.getBoundingClientRect().height), max, what: tr.textContent.trim().replace(/\s+/g, " ").slice(0, 40) };
+        })
+        .filter((r) => !(r.px <= r.max)), { row, room: ROW_ROOM_PX });
+      if (tall.length) errors.push(`${tab}: ${tall.length} row(s) taller than two lines (${tall[0].max}px) at 1280px, the tallest ${Math.max(...tall.map((r) => r.px))}px ("${tall[0].what}")`);
     } catch (e) {
       errors.push(`${tab}: ${e.message.split("\n")[0]}`);
     }
@@ -901,7 +925,7 @@ async function main() {
   if (!control && railErrors.length) fail.push(`rail check, ${railErrors.length} error(s)`);
   else if (!control && !wide) console.log(`rail ok: Flow's rail shows each stage's count and name on one line, its sublines under them, at ${RAIL_WIDTHS.join("px and ")}px`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);
-  else if (!control && !wide) console.log(`rows ok: Home, Sessions and Releases rows stay under ${ROW_MAX_PX}px at ${WIDE.width}px`);
+  else if (!control && !wide) console.log(`rows ok: Home, Sessions and Releases rows stay within two lines at ${WIDE.width}px`);
   if (!control && dialogErrors.length) fail.push(`dialog check, ${dialogErrors.length} error(s)`);
   else if (!control && !wide) console.log(`dialog ok: ${DLGS.map((d) => d.name).join(", ")} each open a full-width bottom sheet at ${VIEWPORT.width}px with 16px fields and a centred panel under ${DLG_MAX_PX}px at ${WIDE.width}px; Escape closes it and a reopen keeps the draft`);
   writeFileSync(join(out, "numbers.json"), JSON.stringify(results, null, 2) + "\n");
@@ -921,7 +945,17 @@ async function main() {
   // A tab whose row has no lead, or whose lead runs off the screen, is what this harness exists to catch.
   const cut = control ? [] : results.filter((r) => r.leadVisible !== true || r.leadMethod !== "data-role");
   if (cut.length) fail.push(`no visible lead on ${cut.map((r) => r.tab).join(", ")}`);
+  // A tap target is a phone rule, so --wide skips it.
+  const short = wide ? [] : results.filter((r) => r.shortTaps.length);
+  for (const r of short) {
+    for (const t of r.shortTaps.slice(0, 5)) console.log(`TAP ${r.tab}: ${t}`);
+    if (r.shortTaps.length > 5) console.log(`TAP ${r.tab}: and ${r.shortTaps.length - 5} more`);
+  }
+  if (!control && short.length) fail.push(`a tap under ${TAP_PX}px on ${short.map((r) => `${r.tab} (${r.shortTaps.length})`).join(", ")}`);
+  else if (!control && !wide) console.log(`tap ok: every visible button, select and input in #main of ${results.length} tabs is at least ${TAP_PX}px tall at ${VIEWPORT.width}px`);
   if (control) {
+    const missedTap = wide ? [] : results.filter((r) => r.taps > 0 && !r.shortTaps.length);
+    if (missedTap.length) fail.push(`control short tap not reported on ${missedTap.map((r) => r.tab).join(", ")}`);
     const missedTall = heights.filter((h) => h.big && !(h.height > budget));
     if (missedTall.length) fail.push(`control height not reported on ${missedTall.map((h) => h.page).join(", ")}`);
     const missed = results.filter((r) => !(r.pageOverflowX > 0));
@@ -929,7 +963,7 @@ async function main() {
   }
   for (const f of fail) console.log(`FAIL: ${f}`);
   if (fail.length) process.exit(1);
-  if (control) console.log("control ok: every tab reported the forced overflow, and the big project page the height");
+  if (control) console.log("control ok: every tab reported the forced overflow and its squashed taps, and the big project page the height");
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

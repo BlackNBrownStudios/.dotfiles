@@ -145,10 +145,27 @@ install_basics() {
     install_catalog BASIC
 }
 
+# An OS whose package manager refreshes its lists and then upgrades sets both commands (each a command
+# with its arguments, word-split as written) after sourcing this file; one that does it another way
+# overrides update_system.
+PKG_REFRESH=""
+PKG_UPGRADE=""
+
 # Update system packages
 update_system() {
-    log_section "Updating system"
-    log_info "No default implementation - override in OS-specific file"
+    log_section "Updating system packages"
+    if [[ -z "$PKG_REFRESH" ]]; then
+        log_info "No default implementation - override in OS-specific file"
+        return 0
+    fi
+    # shellcheck disable=SC2086
+    if $PKG_REFRESH &>/dev/null; then
+        log_info "Package lists updated"
+    fi
+    # shellcheck disable=SC2086
+    if $PKG_UPGRADE &>/dev/null; then
+        log_info "Packages upgraded"
+    fi
 }
 
 # Install development tools
@@ -172,6 +189,7 @@ install_gui() {
 # The pacman helper Arch and Arch-on-WSL share. install_wsl.sh empties SUDO on a root shell,
 # which has no sudo; set here, so an exported SUDO never changes how Arch installs.
 SUDO=sudo
+use_pacman() { PKG_INSTALL=install_pacman_package PKG_OS=arch; }
 install_pacman_package() {
     local package="$1"
 
@@ -327,6 +345,72 @@ setup_printing() {
 setup_sunshine() {
     log_section "Setting up Sunshine (game streaming)"
     log_info "No default implementation - override in OS-specific file"
+}
+
+# The GPU type detect-gpu reports (amd, nvidia, intel, rpi, or unknown) on stdout; the log goes to stderr.
+detect_gpu_type() {
+    local gpu_info
+    log_info "Detecting GPU for driver installation..."
+    if [[ -x "$HOME/.local/bin/detect-gpu" ]]; then
+        gpu_info=$("$HOME/.local/bin/detect-gpu" 2>/dev/null || echo "TYPE=unknown")
+    else
+        log_warn "detect-gpu not available, installing common packages"
+        gpu_info="TYPE=unknown"
+    fi
+    local gpu_type
+    gpu_type=$(echo "$gpu_info" | grep "^TYPE=" | cut -d= -f2)
+    log_info "Detected GPU type: $gpu_type"
+    echo "$gpu_type"
+}
+
+# What the Linux Sunshine setups do once the package is in: firewall rules, GPU drivers, the generated
+# config, the input group and the user service. $1 names the function that installs this distro's drivers.
+configure_sunshine_host() {
+    local gpu_drivers="$1"
+
+    # Install and configure UFW
+    "$PKG_INSTALL" "ufw"
+
+    # Enable UFW if not already enabled
+    if ! sudo ufw status | grep -q "Status: active"; then
+        log_info "Enabling UFW..."
+        sudo ufw --force enable
+    fi
+
+    log_info "Configuring firewall rules for Sunshine..."
+    sudo ufw allow 47984/tcp comment 'Sunshine HTTPS'
+    sudo ufw allow 47989/tcp comment 'Sunshine HTTP'
+    sudo ufw allow 48010/tcp comment 'Sunshine RTSP'
+    sudo ufw allow 47998/udp comment 'Sunshine Video'
+    sudo ufw allow 47999/udp comment 'Sunshine Control'
+    sudo ufw allow 48000/udp comment 'Sunshine Audio'
+    sudo ufw allow 48002/udp comment 'Sunshine Mic'
+    sudo ufw allow 48010/udp comment 'Sunshine RTSP'
+
+    "$gpu_drivers"
+
+    # Generate configuration using sunshine-configure
+    if [[ -x "$HOME/.local/bin/sunshine-configure" ]]; then
+        log_info "Generating Sunshine configuration..."
+        "$HOME/.local/bin/sunshine-configure"
+    else
+        log_warn "sunshine-configure not found - run 'stow .local' first, then 'sunshine-configure'"
+    fi
+
+    # Add user to input group for input passthrough
+    if ! groups "$USER" | grep -q '\binput\b'; then
+        log_info "Adding $USER to input group..."
+        sudo usermod -aG input "$USER"
+    fi
+
+    # Enable Sunshine service for current user
+    log_info "Enabling Sunshine service..."
+    systemctl --user enable sunshine
+
+    log_info "Sunshine configured"
+    log_info "Access web UI at: https://localhost:47990"
+    log_info "NOTE: Log out and back in for input group changes to take effect"
+    log_info "To reconfigure GPU settings anytime: sunshine-configure"
 }
 
 # Install Moonlight game streaming client
@@ -1031,23 +1115,35 @@ run_install() {
     esac
 }
 
-# Main installation orchestrator. Steps run in this order; the module label
-# only decides whether a step runs.
-install_all() {
+# The steps every installer starts with, in order. An OS with a step of its own among them defines the
+# hook for that point after sourcing this file: pre_update_steps, post_basics_steps, post_zsh_steps.
+run_hook() {
+    if declare -F "$1" >/dev/null; then "$1"; fi
+}
+install_core_steps() {
     step base       create_directories
+    run_hook pre_update_steps
     step base       update_system
     step base       install_basics
+    run_hook post_basics_steps
     step dev        install_tools
     step shell      install_terminal
     step base       install_runtime
 
     step shell      install_zsh
+    run_hook post_zsh_steps
     step shell      install_oh_my_zsh
     step shell      install_starship
 
     step dev        install_nvim
     step dev        install_tmux
     step dev        install_lazygit
+}
+
+# Main installation orchestrator. Steps run in this order; the module label
+# only decides whether a step runs.
+install_all() {
+    install_core_steps
     step dev        install_kitty
     step dev        install_rust
     step dev        build_local_rust_tools
@@ -1072,6 +1168,8 @@ install_all() {
 # Export all functions for overriding
 export -f log_info log_ok log_error log_warn log_section
 export -f create_directories update_system
+export -f install_core_steps
+export -f use_pacman detect_gpu_type configure_sunshine_host
 export -f install_catalog install_pacman_package
 export -f install_basics install_tools install_terminal install_gui install_runtime
 export -f install_zsh install_oh_my_zsh install_starship
