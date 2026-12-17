@@ -39,5 +39,6 @@ An action only the human can do is a row on the human sheet, and a choice is an 
 | `delete-account` | delete an account that holds data or keys | `vendor-accounts` Gates |
 | `physical` | be somewhere, wear or plug in a device, play a playtest | no agent has a body |
 | `security-click` | a phone sign-in prompt whose device, place or time does not match the sign-in the agent started | `store-console` Gates |
+| `fleet-lease-pin` | move the fleet lease: `fleet-lease pin <host>`, or `fleet-failover-drill`, which pins it away and back (the human's word, 2026-12-15, row ar-9816) | `cmd_pin` in `.local/bin/fleet-lease` and `.local/bin/fleet-failover-drill` refuse any session `settings_agent_session` names |
 
 A row moves between the tables only on the human's word, in a PR to this file that names it. A tool that refuses an agent an action in the first table is a fault: fix it or file it (`notes ptask <board> --agent add`), and never hand the action to the human instead.

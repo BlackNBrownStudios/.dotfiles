@@ -156,7 +156,7 @@
 #       with every gate clear and no other live item on it (the ask's resume lands under it, ar-8222); an ok close only with --unland naming the PR it
 #       closed on that was not its work, which comes off pr:, merged: and closing_pr:, and its row reopens through
 #       `notes ptask reopen`. Items `after:` it that the ok close released stay started.
-#   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N]    Nd and N: that many days ago, a local day
+#   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N] [--fix-since <epoch>]    Nd and N: that many days ago, a local day
 #   admission [--json] [--exemptions]    the runnable items, the adds sent to the board and the land steps let in in 7 days
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it

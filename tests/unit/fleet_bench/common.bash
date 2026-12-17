@@ -54,9 +54,9 @@ setup() {
   export BENCH_WAKES_CMD=wakes-stub WAKES="$SANDBOX/wakes.json"
   printf '#!/usr/bin/env bash\n[ "$1 $2 $3" = "--since 24h --json" ] && cat "%s"\n' "$WAKES" > "$SANDBOX/bin/wakes-stub"
   chmod +x "$SANDBOX/bin/wakes-stub"
-  # agent-queue stats, canned: records --since and serves $QSTATS when it exists, else fails
+  # agent-queue stats, canned: records --since and every argument, and serves $QSTATS when it exists, else fails
   export BENCH_QUEUE_STATS_CMD=qstats-stub QSTATS="$SANDBOX/qstats.json"
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$QSTATS" "$QSTATS" > "$SANDBOX/bin/qstats-stub"
+  printf '#!/usr/bin/env bash\necho "$*" > "%s.args"\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$QSTATS" "$QSTATS" "$QSTATS" > "$SANDBOX/bin/qstats-stub"
   chmod +x "$SANDBOX/bin/qstats-stub"
   # agent-usage tokens line, canned: serves $TOKLINE when it exists, else fails like no snapshot
   export BENCH_TOKENS_CMD=tokens-stub TOKLINE="$SANDBOX/tokline"

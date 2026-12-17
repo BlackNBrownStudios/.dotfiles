@@ -9,16 +9,53 @@
 : "${BENCH_KEPT_WAIT_S:=300}"   # how long a read with no kept result waits on one already running before it runs its own # mechanism: twice the slowest seen, kpi 112 s
 : "${BENCH_KEPT_DIR:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet-bench/kept}"   # <verb>[_<option>].out a kept read; derived, so host-local and out of the agent store
 : "${BENCH_KEPT_KEEP_S:=21600}"   # kept_step refreshes a kept read this old, or never kept, one a sample pass # mechanism: six reads at one a 10-min pass all refresh within an hour, so missed passes still leave each under BENCH_KEPT_MAX_S
+: "${BENCH_HOP_VERBS:=kpi}"   # the kept verbs a machine off the lease holder reads from the holder, whose kept result is the answer (ledger and rules read this machine's own sources)
+: "${BENCH_HOP_CONNECT_S:=3}"   # seconds ssh to the holder may take to connect # mechanism: measured: a refused key answered in 0.53 s, 2026-12-16 (ar-10106); 3 s leaves 2 s of the 5 s for the holder's kept answer
 : "${BENCH_KEPT_VERBS:=kpi ledger rules}"   # the verbs main answers through kept, which kept_step refreshes, plain and --json
 
-# kept <verb> [options] [--live] -> what cmd_<verb> prints, and its status. Only the plain and --json reads are kept:
+# kept_holder <verb> [option...] -> the lease holder's name, rc 0, when this read is the holder's to answer: a verb in
+# BENCH_HOP_VERBS, plain or --json, on a machine another one holds the lease on, and not already the holder's own hop.
+kept_holder() {
+  local verb=$1 a
+  shift
+  [ -z "${BENCH_HOLDER_HOP:-}${BENCH_KEPT_BEHIND:-}" ] || return 1
+  [[ " $BENCH_HOP_VERBS " == *" $verb "* ]] || return 1
+  for a in "$@"; do [ "$a" = --json ] || return 1; done
+  holder_remote
+}
+
+# kept_hop <holder> <verb> [option...] -> the read as the holder answers it, from its own kept result, with its status.
+# One that cannot reach the holder (ssh rc 255) is "unreadable: <why>" and 2, in under BENCH_HOP_CONNECT_S: this machine's
+# own full read of what the holder's record holds ran 35 s to print nothing but nulls (ar-10106). The line goes to stdout,
+# as fleet-dispatch's holder_hop does, but to stderr on --json, where a reader parses stdout.
+kept_hop() {
+  local h=$1 verb=$2 err rc=0 why line a json=0
+  shift 2
+  for a in "$@"; do [ "$a" != --json ] || json=1; done
+  # shellcheck source=/dev/null
+  declare -F fleet_host_run >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1
+  local FLEET_SSH_TIMEOUT=$BENCH_HOP_CONNECT_S
+  # stdout passes through on fd 3; stderr is kept for fleet_ssh_why, then written out unless it is ssh's own failure, which the unreadable line names.
+  { err=$(fleet_host_run "$h" env BENCH_HOLDER_HOP=1 fleet-bench "$verb" "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
+  [ "$rc" = 255 ] || { [ -z "$err" ] || printf '%s\n' "$err" >&2; return "$rc"; }
+  why=$(fleet_ssh_why "$h" "$err") || true
+  # a failure with no ssh line may be the holder's own command exiting 255: keep what it wrote
+  case "$why" in *"no ssh line says why") [ -z "$err" ] || printf '%s\n' "$err" >&2 ;; esac
+  line="unreadable: $verb answers on the fleet lease holder, and $why (rc 255)"
+  if [ "$json" = 1 ]; then say "$line"; else echo "$line"; fi
+  return 2
+}
+
+# kept <verb> [options] [--live] -> what cmd_<verb> prints, and its status. Off the lease holder a BENCH_HOP_VERBS read is
+# the holder's answer instead (kept_hop). Only the plain and --json reads are kept:
 # every other option (--check, --at, --trend, --scenarios ...) is a probe or a past time and runs now. --live runs
 # the read now and keeps it. A run that fails keeps nothing, so the next read runs again.
 kept() {
-  local verb=$1 live=0 a f age
+  local verb=$1 live=0 a f age h
   local -a opts=()
   shift
   for a in "$@"; do if [ "$a" = --live ]; then live=1; else opts+=("$a"); fi; done
+  if h=$(kept_holder "$verb" "${opts[@]}"); then kept_hop "$h" "$verb" "$@"; return; fi
   f="$BENCH_KEPT_DIR/$verb${opts[0]:+_json}.out"
   case "${opts[*]}" in '' | --json) ;; *) f='' ;; esac
   if [ -z "$f" ] || [ "$BENCH_KEPT_MAX_S" = 0 ] || ! mkdir -p "$BENCH_KEPT_DIR" 2>/dev/null; then

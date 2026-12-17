@@ -260,3 +260,30 @@ approved_fixture() {
   run moves
   assert_output $'gm-1 sheet\ngm-2 sheet\ngm-3 shape'
 }
+
+@test "route: a compliance skip with an empty capability joins the decision sheet and is never shaped (ar-10102)" {
+  printf '%s\n' '- (compliance) privacy' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] feat(game): privacy check gm-1 $T <!-- id:gm-1 -->"
+  SKIPV_CAP='' skipv gm-1 compliance
+  # a compliance skip the judge read as agent-only (its cap blanked by the cache) is agent work: shaped, never sheeted
+  row game agent gm-2 "- [ ] feat(game): redact pii in logs gm-2 $T <!-- id:gm-2 -->"
+  SKIPV_AO=true SKIPV_CAP='' skipv gm-2 compliance
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  stub agentctl 'exit 0'
+  kpi_bar 0
+  run moves
+  assert_output $'gm-1 sheet\ngm-2 shape'
+  sheet_asks
+  run cmd_route
+  assert_success
+  grep -q '#ask/sheet1/line <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -q ' - gm-1 (leave): ' "$HOME/.agent/asks/game/sheet1.md" || fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
+  run qitem queued gm-1
+  assert_failure
+  # a second route pass does not shape it either
+  run cmd_route
+  assert_success
+  run qitem queued gm-1
+  assert_failure
+}
