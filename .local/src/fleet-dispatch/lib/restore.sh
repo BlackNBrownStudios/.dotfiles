@@ -162,10 +162,12 @@ pull_live() {
   local ofile="$dir/pull.offset" pfile="$dir/pull.pending" mark="${NOTES_INGEST%.jsonl}.rewound" back
   # Taken by a rename before the size is read (an import that rewrites after it marks again for the next read)
   # into pull.rewound, which goes once the offset is written, so a read killed in between leaves it for the next.
-  if mv -f "$mark" "$mark.$BASHPID" 2>/dev/null; then
-    { cat "$dir/pull.rewound" 2>/dev/null; cat "$mark.$BASHPID"; } | sort -n | awk 'NR == 1' > "$dir/pull.rewound.tmp" &&
+  # Named once: a pipeline's brace group is a subshell with its own BASHPID.
+  local taken="$mark.$BASHPID"
+  if mv -f "$mark" "$taken" 2>/dev/null; then
+    { cat "$dir/pull.rewound" 2>/dev/null; cat "$taken"; } | sort -n | awk 'NR == 1' > "$dir/pull.rewound.tmp" &&
       mv -f "$dir/pull.rewound.tmp" "$dir/pull.rewound"
-    rm -f "$mark.$BASHPID"
+    rm -f "$taken"
   fi
   back=$(cat "$dir/pull.rewound" 2>/dev/null)
   size=$(stat -c %s "$NOTES_INGEST" 2>/dev/null) || return 0
