@@ -250,6 +250,23 @@ fn ledger_op(c: &Call) -> Result<i32, String> {
             l.release_left(&rows);
             Ok(())
         }
+        _ => labels_op(c, &l, t)?,
+    };
+    Ok(match done {
+        Ok(()) => 0,
+        Err(Refused(code, msg)) => {
+            if !msg.is_empty() {
+                eprintln!("{msg}");
+            }
+            code
+        }
+    })
+}
+
+/// The label ops of `ledger_op`: `labels-of`, `resolve-sid`, `label`, `prune-labels`.
+fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    Ok(match c.op.as_str() {
         "labels-of" => {
             exactly(c, 1)?;
             emit(&l.labels_of(w(0)));
@@ -272,15 +289,6 @@ fn ledger_op(c: &Call) -> Result<i32, String> {
             Ok(())
         }
         op => return Err(format!("no op {op}")),
-    };
-    Ok(match done {
-        Ok(()) => 0,
-        Err(Refused(code, msg)) => {
-            if !msg.is_empty() {
-                eprintln!("{msg}");
-            }
-            code
-        }
     })
 }
 

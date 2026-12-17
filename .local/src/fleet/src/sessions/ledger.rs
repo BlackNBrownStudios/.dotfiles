@@ -513,9 +513,7 @@ impl Live {
     /// session's id, target (lab/s1:1), tmux target (s1:1) or tmux session (s1), else the one live id
     /// it starts, 8 characters or more (the short id the list views print).
     pub fn resolve(&self, who: &str) -> Result<String, Refused> {
-        let sid_of = |r: &Value| r.at("session_id").text();
-        let mut pane = String::new();
-        let hits: Vec<&Value> = if who == "self" {
+        let (hits, pane) = if who == "self" {
             let (Some(tmux), Some(tp)) = (&self.tmux, &self.tmux_pane) else {
                 return self.env_sid.clone().ok_or(refused(
                     2,
@@ -527,50 +525,12 @@ impl Live {
                 .file_name()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            pane = format!("{server}/{tp}");
-            let by_pane: Vec<&Value> = self
-                .rows
-                .iter()
-                .filter(|r| r.at("pane").as_str() == Some(pane.as_str()))
-                .collect();
-            if by_pane.is_empty() {
-                self.rows
-                    .iter()
-                    .filter(|r| {
-                        self.env_sid.is_some()
-                            && r.at("session_id").as_str() == self.env_sid.as_deref()
-                    })
-                    .collect()
-            } else {
-                by_pane
-            }
+            let pane = format!("{server}/{tp}");
+            (self.in_pane(&pane), pane)
         } else {
-            let named: Vec<&Value> = self.rows.iter().filter(|r| names(r, who)).collect();
-            if !named.is_empty() || who.chars().count() < 8 {
-                named
-            } else {
-                let starts: Vec<&Value> = self
-                    .rows
-                    .iter()
-                    .filter(|r| {
-                        r.at("session_id")
-                            .as_str()
-                            .is_some_and(|s| s.starts_with(who))
-                    })
-                    .collect();
-                if starts.len() > 1 {
-                    return Err(refused(
-                        2,
-                        format!(
-                            "fleet-sessions: '{who}' starts {} live session ids; give more of it",
-                            starts.len()
-                        ),
-                    ));
-                }
-                starts
-            }
+            (self.named(who)?, String::new())
         };
-        match hits.first().map(|r| sid_of(r)) {
+        match hits.first().map(|r| r.at("session_id").text()) {
             Some(s) if !s.is_empty() => Ok(s),
             _ => Err(refused(
                 2,
@@ -580,6 +540,52 @@ impl Live {
                 ),
             )),
         }
+    }
+
+    /// The rows in `pane`, else the one carrying this process's session id.
+    fn in_pane(&self, pane: &str) -> Vec<&Value> {
+        let by_pane: Vec<&Value> = self
+            .rows
+            .iter()
+            .filter(|r| r.at("pane").as_str() == Some(pane))
+            .collect();
+        if !by_pane.is_empty() {
+            return by_pane;
+        }
+        self.rows
+            .iter()
+            .filter(|r| {
+                self.env_sid.is_some() && r.at("session_id").as_str() == self.env_sid.as_deref()
+            })
+            .collect()
+    }
+
+    /// The rows `who` names, else the one whose id it starts (8 characters or more); two such
+    /// rows are refused.
+    fn named(&self, who: &str) -> Result<Vec<&Value>, Refused> {
+        let named: Vec<&Value> = self.rows.iter().filter(|r| names(r, who)).collect();
+        if !named.is_empty() || who.chars().count() < 8 {
+            return Ok(named);
+        }
+        let starts: Vec<&Value> = self
+            .rows
+            .iter()
+            .filter(|r| {
+                r.at("session_id")
+                    .as_str()
+                    .is_some_and(|s| s.starts_with(who))
+            })
+            .collect();
+        if starts.len() > 1 {
+            return Err(refused(
+                2,
+                format!(
+                    "fleet-sessions: '{who}' starts {} live session ids; give more of it",
+                    starts.len()
+                ),
+            ));
+        }
+        Ok(starts)
     }
 }
 
