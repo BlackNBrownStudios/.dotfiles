@@ -2,8 +2,7 @@
 //! (host, time, run time, outcome or stop), each limit the pass judges with the binding one marked,
 //! the queue's runnable, gated and waiting-on-ask counts, and the projects dispatch leaves off or
 //! takes last. Nothing here runs `fleet-dispatch`: the pass is `pass_health`'s read of the synced
-//! `pass-steps.jsonl`, so every machine shows the holder's, the limits are the
-//! last pass's `headroom.json` (the one `capacity` already reads and agent-web caches), the counts
+//! `pass-steps.jsonl`, the same on every machine; the limits are the last pass's `headroom.json` (the one `capacity` already reads and agent-web caches), the counts
 //! are the Queue read the rail shares (`Queue::queued_counts`), and the projects are the rows of
 //! the dispatch switch table. Every figure is counted; a source that could not be read says so in
 //! its own `*_error`, never as a zero (dashboards rule 6).

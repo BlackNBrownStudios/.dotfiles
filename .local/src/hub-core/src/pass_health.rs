@@ -6,11 +6,8 @@
 //! holder's own logs are local, and ctl-hel1's passes stopped at the unit's 30 minutes for hours
 //! while every other machine showed nothing wrong (ar-10155).
 
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use chrono::DateTime;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -20,20 +17,23 @@ use crate::display::Shown;
 /// several passes however long the file has grown.
 const TAIL_BYTES: u64 = 64 * 1024; // mechanism: a read bound, no operator choice
 
+/// How many stops in a row make the holder red on the dispatch node and the panel: it cannot finish
+/// a pass, so a Run now would stop the same way.
+const STOPS_RED: usize = 2; // mechanism: one stop can be a slow outlier, two in a row is the unit's cap
+
 /// One step of a pass as its steps line says it: `reap settle-after 483s`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Step {
     pub name: String,
     pub secs: u64,
 }
 
 /// The holder's last pass.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Pass {
     /// The machine that ran it: the lease holder.
     pub host: String,
-    /// When it ended, as the line stamps it.
-    pub at: String,
+    /// When it ended, None when the line's stamp does not parse.
     pub epoch: Option<i64>,
     /// How long it ran.
     pub secs: u64,
@@ -48,29 +48,14 @@ pub struct Pass {
     /// Its slowest step; for a stopped pass the step it was in counts, named after the one before.
     pub slowest: Option<Step>,
     /// How many of this host's passes in a row, newest back, stopped: 0 when the last one ended.
-    pub stops_in_row: u32,
+    pub stops_in_row: usize,
+    /// STOPS_RED or more stops in a row: the holder cannot finish a pass (red on every surface).
+    pub red: bool,
 }
 
-/// The dispatch store's pass-steps file (`FLEET_DISPATCH_DIR`, as fleet-dispatch reads it).
+/// The dispatch store's pass-steps file.
 pub fn path() -> PathBuf {
-    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch").join("pass-steps.jsonl")
-}
-
-/// The last `TAIL_BYTES` of a file as text, from the start of its first whole line.
-pub(crate) fn tail(path: &Path) -> Result<String, String> {
-    let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let len = f.metadata().map_err(|e| e.to_string())?.len();
-    let from = len.saturating_sub(TAIL_BYTES);
-    f.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
-    let mut bytes = Vec::new();
-    f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    Ok(if from > 0 {
-        text.split_once('\n')
-            .map_or(String::new(), |(_, r)| r.to_string())
-    } else {
-        text
-    })
+    crate::boards::dispatch_dir().join("pass-steps.jsonl")
 }
 
 /// The steps of a steps line, `reap wait 50s, ..., headroom, candidates and hosts 19s`: a step ends
@@ -123,16 +108,12 @@ pub fn last(text: &str) -> Option<Pass> {
             .filter(|l| l["host"].as_str() == Some(host.as_str()))
             .take_while(|l| l["stopped"] == true)
             .count();
-        u32::try_from(before + 1).unwrap_or(u32::MAX)
+        before + 1
     } else {
         0
     };
-    let at = v["ts"].as_str().unwrap_or_default().to_string();
     Some(Pass {
-        epoch: DateTime::parse_from_rfc3339(&at)
-            .ok()
-            .map(|t| t.timestamp()),
-        at,
+        epoch: v["ts"].as_str().and_then(crate::fleet::ts),
         secs: v["secs"].as_u64().unwrap_or(0),
         stopped,
         outcome: v["outcome"].as_str().map(str::to_string),
@@ -140,6 +121,7 @@ pub fn last(text: &str) -> Option<Pass> {
         started: v["started"].as_u64().unwrap_or(0),
         slowest: slowest(&v),
         stops_in_row,
+        red: stops_in_row >= STOPS_RED,
         host,
     })
 }
@@ -147,11 +129,7 @@ pub fn last(text: &str) -> Option<Pass> {
 /// The holder's last pass read from `path`, None when no pass is recorded yet, or why it could not
 /// be read.
 pub fn read(path: &Path) -> Result<Option<Pass>, String> {
-    match tail(path) {
-        Ok(t) => Ok(last(&t)),
-        Err(_) if !path.exists() => Ok(None),
-        Err(e) => Err(e),
-    }
+    crate::fleet::tail(path, TAIL_BYTES).map(|(t, _)| last(&t))
 }
 
 #[cfg(test)]

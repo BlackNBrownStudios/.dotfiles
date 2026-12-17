@@ -58,16 +58,17 @@ const DNOW_TONE = { WORKED: "", NOOP: "muted", BLOCKED: "warn", FAILED: "bad", S
 const DNOW_WAITS = { off: "starts none of its rows", core: "starts only its core rows", backfill: "taken once no other board has a row" };
 
 // The lease holder's last pass (hub_core::pass_health), the same on every machine: a pass the unit
-// stopped is amber, two or more in a row red, as the dispatch node judges it.
+// stopped is amber, red when pass_health marks it red (the dispatch node's own judgment).
 function dnowPass(d) {
   if (d.pass_error) return errPanel(errText(d.pass_error), { card: true });
   const p = d.last_pass;
   if (!p) return `<div class="muted">No dispatch pass is recorded in the dispatch store.</div>`;
-  const when = p.epoch ? `${clock(p.epoch * 1e3)}, ${ago(p.epoch)} ago` : p.at;
+  const when = p.epoch ? `${clock(p.epoch * 1e3)}, ${ago(p.epoch)} ago` : "time unknown";
   const slow = p.slowest ? `slowest step ${p.slowest.name} ${durSecs(p.slowest.secs)}` : "";
-  const head = p.stopped
-    ? `<span class="${p.stops_in_row > 1 ? "bad" : "warn"}">stopped</span> <span class="muted">${esc(p.host)}, ${esc(when)}, at ${durSecs(p.secs)}${p.stops_in_row > 1 ? `, ${p.stops_in_row} in a row` : ""}</span>`
-    : `<span class="${DNOW_TONE[p.outcome] ?? ""}">${esc(p.outcome || "no outcome")}</span> <span class="muted">${esc(p.host)}, ${esc(when)}, ran ${durSecs(p.secs)}${p.started ? `, started ${p.started}` : ""}</span>`;
+  const [word, tone, verb, extra] = p.stopped
+    ? ["stopped", p.red ? "bad" : "warn", "at", p.red ? `, ${p.stops_in_row} in a row` : ""]
+    : [p.outcome || "no outcome", DNOW_TONE[p.outcome] ?? "", "ran", p.started ? `, started ${p.started}` : ""];
+  const head = `<span class="${tone}">${esc(word)}</span> <span class="muted">${esc(p.host)}, ${esc(when)}, ${verb} ${durSecs(p.secs)}${extra}</span>`;
   const why = [shownFull(p.gate), slow].filter(Boolean).join("; ");
   return `<div>${head}</div>` + (why ? `<div class="wrap muted">${esc(why)}</div>` : "");
 }

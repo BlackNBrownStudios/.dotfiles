@@ -741,22 +741,23 @@ fn pass_says(p: &Pass, now: i64) -> (Level, String) {
     let slow = p.slowest.as_ref().map_or(String::new(), |s| {
         format!(", slowest step {} {}", s.name, dur_secs(s.secs as f64))
     });
-    match p.stops_in_row {
-        n if n >= 2 => (
+    if p.red {
+        let n = p.stops_in_row;
+        return (
             Level::Red,
             format!(
                 "{}'s last {n} dispatch passes were stopped before they ended: the last ran {run}{slow}",
                 p.host
             ),
-        ),
-        _ => (
-            Level::Warn,
-            format!(
-                "{}'s last dispatch pass was stopped at {run}, {age} ago{slow}",
-                p.host
-            ),
-        ),
+        );
     }
+    (
+        Level::Warn,
+        format!(
+            "{}'s last dispatch pass was stopped at {run}, {age} ago{slow}",
+            p.host
+        ),
+    )
 }
 
 #[cfg(test)]

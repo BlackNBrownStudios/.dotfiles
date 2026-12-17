@@ -3,8 +3,8 @@
 //! waiting. It starts no CLI of its own: the limits ride the header's cached read of the last
 //! pass's `headroom.json` (`sessions::Cache::capacity`), the counts the queue's cached read, the
 //! projects the settings page's cached read, and the pass is `pass_health`'s read of the synced
-//! `pass-steps.jsonl`, the same on every machine. The page
-//! asks for it only while the dispatch link shows (dashboards rule 10).
+//! `pass-steps.jsonl`, the same on every machine. The page asks for it only while the dispatch
+//! link shows (dashboards rule 10).
 
 use axum::extract::State;
 use axum::Json;
