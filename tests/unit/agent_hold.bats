@@ -1147,6 +1147,9 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   assert_line 'cancelled (no hold left to grant under): g4'
   grep -qx 'answered_by: agent' "$d/g3.md"
   grep -qx 'status: cancelled' "$d/g4.md"
+  # NEGATIVE CONTROL: before ar-10142 the reason had no `moot:`, so fleet-dispatch posed g4 again and
+  # its row stayed gated (hSxXoj -> pNWnAJ); the reap side is the moot case in fleet_dispatch_reap_rows.bats.
+  grep -qx 'closed_reason: moot: hold unity-tests released, so there is no hold left to grant under' "$d/g4.md" || fail "$(cat "$d/g4.md")"
   ask g5 pending "May hc-10 run under the chores hold?" "grant|hold"
   run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" release chores
   # n4 named critical and chores; with both gone it is settled too.
