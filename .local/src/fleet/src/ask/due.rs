@@ -1343,7 +1343,7 @@ fn batch_park_left(env: &Env, file: &str) {
 
 /// How a decision sheet's question opens: fleet-dispatch's `SHEET_Q` (lib/verdicts.sh) writes it.
 /// The batch's bats case posts its sheet with the question verdicts.sh sets, so it fails when the two drift.
-const SHEET_Q: &str = "Decision sheet:";
+pub(crate) const SHEET_Q: &str = "Decision sheet:";
 
 /// The asks an open board row is gated on: `notes board --json --later` (both lanes, every
 /// profile, a later release's rows too). None when the board cannot be read.
