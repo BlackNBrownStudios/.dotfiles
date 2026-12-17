@@ -62,7 +62,7 @@ pub(super) fn v<'a>(c: &'a Call, name: &str) -> &'a str {
     c.flag(name).unwrap_or("")
 }
 
-fn say(s: &Said) -> i32 {
+pub(super) fn say(s: &Said) -> i32 {
     for l in &s.err {
         eprintln!("{l}");
     }
@@ -74,7 +74,12 @@ fn say(s: &Said) -> i32 {
 
 /// The held-days window, or None with why on stderr.
 fn days(c: &Call) -> Option<i64> {
-    match admit::held_days(v(c, "--days")) {
+    window(v(c, "--days"))
+}
+
+/// The held-days window of a setting's raw value, or None with why on stderr.
+fn window(raw: &str) -> Option<i64> {
+    match admit::held_days(raw) {
         Ok(d) => Some(d),
         Err(why) => {
             if !why.is_empty() {
@@ -85,21 +90,38 @@ fn days(c: &Call) -> Option<i64> {
     }
 }
 
-/// `admission-log --from --project --slug --title --why`: one line in `--log`, which keeps the
-/// window only; exit 1, the log left as it is, when the window cannot be read. Called under the
-/// queue lock: the log is rewritten through a tmp file.
+/// `admission-log --from --project --slug --title --why`: [`admission_log`] over the flags.
 fn op_admission_log(c: &Call) -> Result<i32, String> {
-    let Some(d) = days(c) else { return Ok(EX_NO) };
-    let log = Path::new(c.need("--log")?);
+    admission_log(
+        v(c, "--days"),
+        Path::new(c.need("--log")?),
+        [
+            v(c, "--from"),
+            v(c, "--project"),
+            v(c, "--slug"),
+            v(c, "--title"),
+            v(c, "--why"),
+        ],
+    )
+}
+
+/// One line `[from, project, slug, title, why]` in `log`, which keeps the window of `days` (the
+/// held-days setting) only; exit 1, the log left as it is, when the window or the log cannot be
+/// read. Called under the queue lock: the log is rewritten through a tmp file.
+pub(super) fn admission_log(days: &str, log: &Path, words: [&str; 5]) -> Result<i32, String> {
+    let Some(d) = window(days) else {
+        return Ok(EX_NO);
+    };
     let now = clock::now();
     let at = clock::utc_z(now);
+    let [from, project, slug, title, why] = words;
     let line = [
         ("at", at.as_str()),
-        ("from", v(c, "--from")),
-        ("project", v(c, "--project")),
-        ("slug", v(c, "--slug")),
-        ("title", v(c, "--title")),
-        ("why", v(c, "--why")),
+        ("from", from),
+        ("project", project),
+        ("slug", slug),
+        ("title", title),
+        ("why", why),
     ];
     let old = match std::fs::read_to_string(log) {
         Ok(t) => t,
