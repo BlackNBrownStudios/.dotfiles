@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 /// The exit `live_row` gives when this machine's panel could not be read and no row was found:
 /// the session is unseen, not gone.
-pub const UNSEEN: i32 = 2;
+pub const UNSEEN: i32 = 2; // mechanism: an exit code the callers match, no operator choice
 
 /// A session's agent-panel row while it lives.
 pub(crate) struct Live {
