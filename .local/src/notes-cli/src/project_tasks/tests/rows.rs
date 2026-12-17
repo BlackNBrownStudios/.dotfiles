@@ -561,7 +561,10 @@ fn a_text_edit_keeps_the_rows_owner_unless_it_types_one() {
         "the --was rewrite carries the owner once, never twice"
     );
     // A value that names no lane is not carried: `--text` still clears a typo.
-    assert_eq!(carry_sizing("fix(x): a #owner/agnt", "fix(x): b"), "fix(x): b");
+    assert_eq!(
+        carry_sizing("fix(x): a #owner/agnt", "fix(x): b"),
+        "fix(x): b"
+    );
     // A tag inside the marker is record, not routing, and is not carried.
     assert_eq!(
         carry_sizing("fix(x): a <!-- was #owner/agent -->", "fix(x): b"),
