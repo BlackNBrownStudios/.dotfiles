@@ -729,13 +729,12 @@ def waits_gate($own; $texts):
     | ([$t | match("\\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+\\b"; "g").string] | first) as $pr
     | if $pr != null then "pr/\($pr | split("#")[0])/\($pr | split("#")[1])"
       else first($t | match("\\b[a-z]{2,4}-[0-9]+\\b"; "g").string | select(. != $own) | "after/\(.)") end) // null;
-# signed_off: a sign-off of the human is recorded on this row: #requested (their words or a plan they approved) or an
-# answered #ask/<id>/<option> (take_approved_rows moves such a row with that gate kept). A leave (/left) or a sheet or
-# project line (/line, /project, which no answer clears) is no sign-off.
+# signed_off: a sign-off of the human is recorded on this row: an answered #ask/<id>/<option> (take_approved_rows
+# moves such a row with that gate kept). A leave (/left) or a sheet or project line (/line, /project, which no answer
+# clears) is no sign-off, and neither is #requested, which an agent may write (asker_map).
 def signed_off:
-  .id as $i | .requested == true or any((.tags_cased // .tags // [])[]; (ascii_downcase == "requested")
-    or (test("^ask/[^/]+/[^/]+$") and (test("/(left|line|project)$") | not)
-        and ((($g["\(.)@\($i)"] // $g[.]) // {}).st == "clear")));
+  .id as $i | any((.tags_cased // .tags // [])[]; test("^ask/[^/]+/[^/]+$") and (test("/(left|line|project)$") | not)
+    and ((($g["\(.)@\($i)"] // $g[.]) // {}).st == "clear"));
 # skip_move($s): the state the judge skip $s gives this row, by its rule (policy.md "Always skip"): waits on the gate it
 # names when the judge read the rest as one it would start (S or M, clear, agent-only, one area) and an #after/ names a
 # row on the board, else shaping; a plan rule is shaping; a human rule is the sheet when its capability is a
@@ -743,9 +742,10 @@ def signed_off:
 # read as agent-only ($s.ao; the cache blanks cap on an agent-only verdict); a non-key (a decision class)
 # is a choice, an ask and never a sheet row: shaping with rec ask, whose brief posts it (shape_brief; 30 lines asked
 # the sheet for `external`, show-me-all-347 P4); any other empty capability is shaping. A compliance skip naming no
-# key on a row signed_off is neither: the human already decided it (policy.md compliance), so it waits for the judge
-# to read it again once the skip expires (DISPATCH_SKIP_TTL_HOURS); pmp-18 went pmp-422 -> pmp-432 between shaping and
-# the sheet after its take-all answer (ar-10103).
+# capability on a row signed_off is neither: the human already decided it (policy.md compliance), so it waits for
+# the judge to read it again once the skip expires (DISPATCH_SKIP_TTL_HOURS), not live, so a judge that skips it again
+# shows on board_unowned_rows; pmp-18 went pmp-422 -> pmp-432 between shaping and the sheet after its take-all
+# answer (ar-10103).
 # Any other rule is skipped, which no route moves.
 def skip_move($s):
   (.raw // .text // "" | sub("^- \\[.\\] "; "") | sub("<!--.*$"; "")) as $body
@@ -757,8 +757,8 @@ def skip_move($s):
     elif ($plan_rules | index($s.rule)) != null then shape($s.why)
     elif ($human_rules | index($s.rule)) != null then
       (if any($keys[]; . == $s.cap) then sheet("\($s.why) (\($s.cap))"; $s.rule; $s.cap)
-       elif $s.rule == "compliance" and signed_off then
-         st("waits"; "the judge, when its skip expires"; true; "\($s.why), but its human sign-off is recorded on it, which the compliance rule does not hold")
+       elif $s.rule == "compliance" and $s.cap == "" and signed_off then
+         st("waits"; "the judge, when its skip expires"; false; "\($s.why), but its human sign-off is recorded on it, which the compliance rule does not hold")
        elif $s.cap != "" then shape("\($s.why), and its human step is a \($s.cap) decision, which is an ask, not a sheet line") + {rec: "ask", cap: $s.cap}
        elif $s.rule == "compliance" and ($s.ao // false | not) then sheet($s.why; $s.rule; "")
        else shape("\($s.why), and it names no person") end)
