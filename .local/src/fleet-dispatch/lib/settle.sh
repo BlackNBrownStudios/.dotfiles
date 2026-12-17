@@ -1359,7 +1359,8 @@ reap_steps() {
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
   reap_settle_after; pass_mark "reap settle-after"
-  reap_after_rows; pass_mark "reap after-rows"
+  reap_held_rows; pass_mark "reap held-rows"
+  reap_ask_aged; pass_mark "reap ask-aged"
   reap_ask_held; pass_mark "reap ask-held"
   settle_landed; pass_mark "reap landed"
 }

@@ -77,9 +77,12 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// (`failing`: run passes failed more starts than they made) is dispatch's and leads its line: it is
 /// the cause an item or hold trip would otherwise only show the effect of. Stalled (`stalled`: at the
 /// pace target with most live dispatch sessions STALLED) rides its own line on the running sessions,
-/// beside the slots pause it explains: only closing those sessions frees the slots.
+/// beside the slots pause it explains: only closing those sessions frees the slots. Held (`held`: a queue
+/// item with a board row held over an hour on what that row could carry) rides its own line too: no start
+/// clears it, only reap returning the item to its row.
 const TRIPS: &[&str] = &[
-    "failing", "stalled", "hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill",
+    "failing", "stalled", "hold", "item", "twin", "held", "rows", "rowstate", "unjudged", "low",
+    "fill",
 ];
 
 /// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
@@ -125,6 +128,7 @@ fn promote_says(trip: &str, rows: i64) -> String {
         "twin" => "A queue item sits in two active files, so no pass can start it".into(),
         "rowstate" => "The row-state record failed to write on every pass, so no stuck row can be named".into(),
         "fill" => "The fill held pass after pass on a board behind origin, with rows to pick".into(),
+        "held" => "Queue items sat held over an hour on a gate their board row could carry".into(),
         _ => "Up next ran low with rows to pick and no start".into(),
     }
 }
@@ -137,7 +141,7 @@ fn act(key: &str) -> &'static str {
         "rows" | "rowstate" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
         "fill" => "Run store-sync, which says why the store cannot reach origin",
-        "unnamed" | "twin" => "Run fleet-dispatch starved",
+        "unnamed" | "twin" | "held" => "Run fleet-dispatch starved",
         "load" => "See the fleet-pace skill",
         "assess" => "Run fleet-assess",
         "account" => "Run claude-acct status",
@@ -171,7 +175,7 @@ pub const BACKLOG: &str = "#flow/candidates";
 fn to(key: &str) -> &'static str {
     match key {
         "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved"
-        | "unnamed" | "twin" => UP_NEXT,
+        | "unnamed" | "twin" | "held" => UP_NEXT,
         "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
         "flapping" | "failed" | "failing" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" | "stalled" => "#sessions/shepherd",
@@ -901,6 +905,34 @@ pub(crate) mod tests {
                 "13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears | Run fleet-dispatch row-state --dry-run",
                 "Paused: the fleet is at its session target of 24",
             ]
+        );
+    }
+
+    #[test]
+    fn a_held_trip_is_its_own_red_dispatch_line() {
+        // ar-10197: a held queue item is named on its own line, never as "unnamed".
+        let l = judge(&[
+            "watch_queue_starved.tripped=1",
+            "summary_dispatch.starve_held=1",
+        ])
+        .lines(Ready::default);
+        let t = l
+            .iter()
+            .find(|l| l.text.full().contains("board row could carry"))
+            .unwrap_or_else(|| panic!("{l:?}"));
+        assert_eq!(
+            (t.level, t.act.full(), t.node, t.to.as_str()),
+            (
+                Level::Red,
+                "Run fleet-dispatch starved",
+                "dispatch",
+                UP_NEXT
+            )
+        );
+        assert!(
+            !l.iter()
+                .any(|l| l.text.full().contains("does not say on what")),
+            "{l:?}"
         );
     }
 
