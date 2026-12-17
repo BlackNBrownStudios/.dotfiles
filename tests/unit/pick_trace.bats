@@ -333,18 +333,25 @@ EOF
   [[ "$stderr" == *"cannot speak for this change (a top-level statement of .local/src/fleet-dispatch/fleet-dispatch changed since the map and names land_brief)"* ]]
 }
 
-@test "a changed top-level statement that can stop the script has every statement read" {
-  fix_init
-  sed -i 's/^esac$/  land) land_brief ;;\nesac/' "$FIX/.local/src/fleet-dispatch/fleet-dispatch"
-  fix_commit land-arm
-  "$FIX/tests/fn-trace.sh" "$TRACE" >"$BATS_TEST_TMPDIR/map"
-  # After the map: a guard that ends the script before the arms, which names no function.
-  sed -i 's/^case /[ -z "${FD_OFF:-}" ] || exit 0\ncase /' "$FIX/.local/src/fleet-dispatch/fleet-dispatch"
-  fix_commit guard
-  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
-  fix_commit land
-  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
-  assert_success
-  assert_line unit/fleet_dispatch/run_plain.bats
-  [[ "$stderr" == *"(a top-level statement of .local/src/fleet-dispatch/fleet-dispatch changed since the map and names land_brief)"* ]]
+@test "a changed top-level statement that can stop the script, or a moved one, has every statement read" {
+  local change
+  # After the map: a guard that ends the script before the arms through exit, one through a function
+  # of the scope that exits, and the land arm moved ahead of the run arm. None names a reached function.
+  for change in 's/^case /[ -z "${FD_OFF:-}" ] || exit 0\ncase /' 's/^case /[ -z "${FD_OFF:-}" ] || die off\ncase /' \
+    '/^  land) land_brief ;;$/d; s/^  run) /  land) land_brief ;;\n  run) /'; do
+    rm -rf "$BATS_TEST_TMPDIR/repo" "$BATS_TEST_TMPDIR/trace"
+    fix_init
+    sed -i 's/^esac$/  land) land_brief ;;\nesac/' "$FIX/.local/src/fleet-dispatch/fleet-dispatch"
+    printf 'die() {\n  echo "$*" >&2\n  exit 1\n}\n' >>"$FIX/.local/src/fleet-dispatch/lib/start.sh"
+    fix_commit land-arm
+    "$FIX/tests/fn-trace.sh" "$TRACE" >"$BATS_TEST_TMPDIR/map"
+    sed -i "$change" "$FIX/.local/src/fleet-dispatch/fleet-dispatch"
+    fix_commit change
+    sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+    fix_commit land
+    PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+    assert_success
+    assert_line unit/fleet_dispatch/run_plain.bats
+    [[ "$stderr" == *"(a top-level statement of .local/src/fleet-dispatch/fleet-dispatch changed since the map and names land_brief)"* ]]
+  done
 }

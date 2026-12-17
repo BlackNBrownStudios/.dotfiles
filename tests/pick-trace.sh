@@ -45,14 +45,31 @@ _test_pick_trace_tests() {
 # `|`, `&&` or `||`, or inside a quote, heredoc or `$( )` it opened), led by the first lines of the
 # blocks around it (each opener less indented above it, and one at its indent keep() says the line
 # stays in), so a changed `if` or `case` line changes the sum of each statement inside it. A sum
-# ends in `!` when its own lines name exit, return, exec, break, continue or set, which change
-# whether what follows runs (_test_pick_trace_read). Why: plan ci-queue-run-pick P7.
+# ends in `!` when its own lines name exit, return, exec, break, continue or set, or a function of
+# the scope that can stop the script (stops()), which change whether what follows runs
+# (_test_pick_trace_read). Why: plan ci-queue-run-pick P7; a guard such as `|| die` names no stop word.
 _TEST_PICK_TOP_AWK='
+  # stops(): stopn[w] for exit, exec and each function of the scope whose body names one, to any depth.
+  function stops(   f, i, s, w, m, j, id, more) {
+    stopn["exit"]; stopn["exec"]
+    do {
+      more = 0
+      for (f = 1; f <= nf; f++) if (!bad[f]) for (i = 1; i <= n[f]; i++) {
+        if (!((f, i) in sid)) continue
+        id = sid[f, i]; if (id in stopid) continue
+        s = line[f, i]; if ((f, i) in CC) s = substr(s, 1, CC[f, i] - 1)
+        m = split(s, w, /[^A-Za-z0-9_-]+/)
+        for (j = 1; j <= m; j++) if (w[j] in stopn) break
+        if (j > m) continue
+        stopid[id]; more = 1; m = split(fname[id], w, " "); for (j = 1; j <= m; j++) stopn[w[j]]
+      }
+    } while (more)
+  }
   function keep(o, s) {
     if (s ~ /^[[:space:]]*(then|do|else|elif)([^A-Za-z0-9_]|$)/) return 1
     return o ~ /^[[:space:]]*case[[:space:]].*[[:space:]]in([[:space:]]*(#.*)?)?$/ && s !~ /^[[:space:]]*esac([^A-Za-z0-9_]|$)/
   }
-  function top(f,   sp, u, cont, stop, i, s, out, ind, j, sind, stxt) {
+  function top(f,   sp, u, cont, stop, i, s, out, ind, j, sind, stxt, w, m) {
     for (i = 1; i <= n[f]; i++) {
       s = line[f, i]
       if (!((f, i) in sid) && (f, i) in CC) { s = substr(s, 1, CC[f, i] - 1); sub(/[[:space:]]+$/, "", s) }
@@ -73,6 +90,7 @@ _TEST_PICK_TOP_AWK='
       if ((f, i) in sid) continue
       cont = !((f, i) in H) && s ~ /(\\|\||&&)[[:space:]]*$/
       if (s ~ /(^|[^A-Za-z0-9_-])(exit|return|exec|break|continue|set)([^A-Za-z0-9_-]|$)/) stop[u] = 1
+      m = split(s, w, /[^A-Za-z0-9_-]+/); for (j = 1; j <= m; j++) if (w[j] in stopn) stop[u] = 1
     }
     for (j = 1; j <= u; j++) print "t" f "." j "\t" name[f] "\t(top)" (j in stop ? "\t!" : "") > "index"
   }
@@ -96,7 +114,7 @@ _test_pick_trace_sums() {
     FNR == 1 { k = substr(FILENAME, 5) + 0 }
     { span(k, FNR, $0); line[k, FNR] = $0; n[k] = FNR }
     END {
-      finish(); nf = split(ENVIRON["PICK_FILES"], name, "\n")
+      finish(); nf = split(ENVIRON["PICK_FILES"], name, "\n"); stops()
       for (f = 1; f <= nf; f++) {
         if (bad[f]) { print "-\t" name[f] > "index"; continue }
         top(f)
@@ -135,22 +153,26 @@ _test_pick_trace_names() {
 # A file's top-level code is read by its statements whose sum the map lacks (topnew()), so a new
 # default or source line does not send a change to the read when no changed statement names a
 # function the change reaches; a statement that can stop the script (a sum ending in `!`), changed
-# or gone, reads all of them, as it changes what runs after it. Limit: a statement only moved, or
-# gone (its text is not in the map), is not read.
+# or gone, or a change to the order of the statements the map and HEAD share, reads all of them, as
+# it changes what runs after it. Limits: a statement gone is not read (its text is not in the map), a
+# function from outside the scope is not known to stop the script, and neither is a command failing
+# under `set -e`, as data flow is out of P5's reach.
 _test_pick_trace_read() {
   local map=$1
   [[ $map == /* ]] || map=$PWD/$map
   (cd "$2" && awk -F'\t' "$_TEST_PICK_TOK_AWK"'
     # topnew(<map sums>, <sums>, <ids>): the ids of the statements whose sum the map lacks (counted:
-    # two equal statements are two); all when one ending in `!` changed, or the map predates P7.
-    function topnew(ms, hs, hi,   cnt, a, b, m, j, r, stp) {
-      m = split(ms, a, ","); for (j = 1; j <= m; j++) cnt[a[j]]++
-      m = split(hs, a, ","); split(hi, b, ",")
-      for (j = 1; j <= m; j++)
-        if (cnt[a[j]] > 0) cnt[a[j]]--
+    # two equal statements are two); all when one ending in `!` changed, the statements both hold
+    # are in another order (hk, mk), or the map predates P7.
+    function topnew(ms, hs, hi,   cnt, kept, a, b, c, m, nh, j, r, stp, hk, mk) {
+      m = split(ms, c, ","); for (j = 1; j <= m; j++) cnt[c[j]]++
+      nh = split(hs, a, ","); split(hi, b, ",")
+      for (j = 1; j <= nh; j++)
+        if (cnt[a[j]] > 0) { cnt[a[j]]--; kept[a[j]]++; hk = hk "," a[j] }
         else { r = r "," b[j]; if (a[j] ~ /!$/) stp = 1 }
       for (j in cnt) if (cnt[j] > 0 && j ~ /!$/) stp = 1
-      return stp ? hi : substr(r, 2)
+      for (j = 1; j <= m; j++) if (kept[c[j]] > 0) { kept[c[j]]--; mk = mk "," c[j] }
+      return stp || hk != mk ? hi : substr(r, 2)
     }
     FILENAME == ARGV[1] {
       if ($1 == "F") mapsum[$2 FS $3] = $4
