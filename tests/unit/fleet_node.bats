@@ -89,6 +89,11 @@ owners_all() {
   done
   export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1
   echo 'https://hc.example.invalid/ping/abc' >"$SENTINEL_DEADMAN_URL_FILE"
+  # A user slice with no cap and an empty kernel log: the runner's own slice and journal never decide a test.
+  export FLEET_NODE_CGROUP="$SANDBOX/cgroup" FLEET_NODE_KLOG="$SANDBOX/klog"
+  mkdir -p "$FLEET_NODE_CGROUP/user.slice/user-$(id -u).slice"
+  echo max >"$FLEET_NODE_CGROUP/user.slice/user-$(id -u).slice/memory.max"
+  : >"$FLEET_NODE_KLOG"
   mkdir -p "$HOME/.agent/watches"
   export AGENT_STORE_DIR="$HOME/.agent"
 }
@@ -824,6 +829,61 @@ tools_all() {
   FLEET_READY_MEM_FLOOR_MB=5G run "$FLEET_NODE" ready
   assert_failure 1
   assert_output --partial "FLEET_READY_MEM_FLOOR_MB is '5G', not a number of MiB"
+}
+
+# slice_fixture <max> <shmem bytes> -> this user's slice in the sandbox cgroup tree, as razer-laptop's read on 2026-12-14.
+slice_fixture() {
+  local slice="$FLEET_NODE_CGROUP/user.slice/user-$(id -u).slice"
+  echo "$1" >"$slice/memory.max"
+  printf 'anon 9663676416\nfile 1073741824\nshmem %s\nfile_mapped 52428800\n' "$2" >"$slice/memory.stat"
+}
+
+@test "tmpfs over 10% of the user slice's MemoryMax is a need; under it, or a slice with no cap, is not" {
+  lease_ready_all
+  # razer-laptop on 2026-12-14: 8.1 GiB of shmem in a 20 GiB slice, when the OOM kills began.
+  slice_fixture 21474836480 8697308774
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "shared memory (tmpfs /tmp, /dev/shm) holds 8.1 GiB, 40% of this user slice's 20.0 GiB MemoryMax, over FLEET_READY_SHMEM_MAX_PCT (10)"
+  FLEET_READY_SHMEM_MAX_PCT=50 run "$FLEET_NODE" ready
+  assert_success
+  # The same slice with /tmp cleaned on 2026-12-17: 1.1 GiB.
+  slice_fixture 21474836480 1181116006
+  run "$FLEET_NODE" ready
+  assert_success
+  slice_fixture max 8697308774
+  run "$FLEET_NODE" ready
+  assert_success
+  rm "$FLEET_NODE_CGROUP/user.slice/user-$(id -u).slice/memory.max"
+  run "$FLEET_NODE" ready
+  assert_success
+}
+
+@test "a kernel OOM kill at this user slice's cap in the last day is a need; an old one, another slice's, or an unreadable log is not" {
+  lease_ready_all
+  local now uid
+  now=$(date +%s) uid=$(id -u)
+  kill_line() { echo "$1.123456 razer-laptop kernel: oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=user.slice,mems_allowed=0,oom_memcg=$2,task_memcg=$2/session-3.scope,task=tmux,pid=4242,uid=$uid"; }
+  { kill_line $((now - 7200)) "/user.slice/user-$uid.slice"
+    kill_line $((now - 600)) "/user.slice/user-$uid.slice"
+    echo "$((now - 500)).000001 razer-laptop kernel: Memory cgroup out of memory: Killed process 4242 (tmux)"; } >"$FLEET_NODE_KLOG"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "the kernel OOM-killed in this user slice 2 time(s) in the last 24 h, the newest at $(date -d "@$((now - 600))" '+%m-%d %H:%M')"
+  # Two days old: the slice has run a day since without one.
+  kill_line $((now - 172800)) "/user.slice/user-$uid.slice" >"$FLEET_NODE_KLOG"
+  run "$FLEET_NODE" ready
+  assert_success
+  # A unit with its own cap (agent-web) is that unit's kill, not the slice's.
+  kill_line $((now - 600)) "/user.slice/user-$uid.slice/user@$uid.service/app.slice/agent-web.service" >"$FLEET_NODE_KLOG"
+  run "$FLEET_NODE" ready
+  assert_success
+  # A log this user cannot read is unknown, never a need.
+  FLEET_NODE_KLOG="$SANDBOX/no-such-klog" run "$FLEET_NODE" ready
+  assert_success
+  FLEET_READY_OOM_WINDOW_S=1d run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "FLEET_READY_OOM_WINDOW_S is '1d', not a number of seconds"
 }
 
 @test "a home whose roster row says fleet_place: false needs only the no-place floor" {

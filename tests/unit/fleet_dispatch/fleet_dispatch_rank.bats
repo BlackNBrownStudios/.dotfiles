@@ -176,6 +176,31 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'fix,v1,v2'
 }
 
+@test "runnable: an item whose kind opens no PR works no area until it opens one; an untyped item keeps the rule (ar-10135)" {
+  started_item clive '' '' deploy '' running agent-runtime
+  started_item c1 '' '' deploy '' queued agent-runtime
+  started_item c2 '' '' deploy '' queued agent-runtime
+  sed -i '/^---$/i type: check' "$AGENT_QUEUE_DIR"/running/*-clive.md "$AGENT_QUEUE_DIR"/queued/*-c[12].md
+  started_item fix '' '' deploy '' queued agent-runtime
+  sed -i '/^---$/i type: fix' "$AGENT_QUEUE_DIR"/queued/*-fix.md
+  # A running check holds nothing, so the checks and a fix of its area all start.
+  run area_holders
+  assert_success
+  assert_output ''
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1,c2,fix'
+  # A check that opened a PR of its own changes code: it holds the area against the fix, never the other checks.
+  sed -i '/^---$/i pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-clive.md
+  run area_holders
+  assert_output "$(printf 'clive\tagent-runtime/deploy')"
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1,c2'
+  # An item with no type is held as before.
+  sed -i '/^type: check$/d' "$AGENT_QUEUE_DIR"/queued/*-c2.md
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1'
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
