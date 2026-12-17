@@ -590,9 +590,13 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # and changes nothing, so it neither holds an area nor waits on one. Why: every validate item is filed with area
 # validate and no pr:, so the area rule ran them one at a time fleet-wide, and high chains handed off at a p90 of
 # 316m against a 60m bound (ar-9852).
+# An After deploy: step (agent-land deploy_steps, slug after-deploy-<pr>-...) works no area either: it proves a
+# change already merged, and every one is filed with area deploy. Why: on 2026-12-17 one stuck step held
+# agent-runtime/deploy for two days and 54 queued checks waited on it, and one waiting item held home-config's 26.
 AREA_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
-    def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null;'
+    def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null
+      and (.slug // "" | startswith("after-deploy-") | not);'
 area_holders() {
   local f k gone=() q m rest out closed='[]'
   for f in "$DIR"/stuck/*; do

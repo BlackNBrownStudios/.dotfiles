@@ -176,6 +176,21 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'fix,v1,v2'
 }
 
+@test "runnable: an After deploy: step works no area, so a running one holds none and queued ones never wait; an after-merge apply still does" {
+  started_item after-deploy-1-abc1234-dotfiles '' '' deploy '' running agent-runtime
+  started_item after-deploy-2-abc1234-dotfiles '' '' deploy '' queued agent-runtime
+  started_item after-deploy-3-abc1234-dotfiles '' '' deploy '' queued agent-runtime
+  # A code change in area deploy holds it, and still no After deploy: step waits on it.
+  started_item change '' '' deploy '' running agent-runtime
+  started_item after-merge-4-abc1234-dotfiles '' '' deploy '' queued agent-runtime
+  run area_holders
+  assert_success
+  assert_output "$(printf 'change\tagent-runtime/deploy')"
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'after-deploy-2-abc1234-dotfiles,after-deploy-3-abc1234-dotfiles'
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
