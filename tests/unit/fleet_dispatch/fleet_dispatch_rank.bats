@@ -381,6 +381,33 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_output 'no untagged worker reads the agent lane'
 }
 
+# The human-merge list reads a row's kind and tags, never its words: title words held about 60 rows of agent work
+# that named auth, prod or sudo in passing (plan show-me-all-347-keen-karp P5, ar-10077).
+@test "t3 skip: #tier/human keeps a row from every worker at any tier; a title word holds only through skip_words, and not with it off; a kind the list names holds" {
+  echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
+  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token #tier/human'
+  assert_failure
+  # NEGATIVE CONTROL: the same row without the tag goes to the untagged worker
+  row_worker "$(workers)" agent '- [ ] fix(box): rotate the token'
+  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token #TIER/Human <!-- id:x-1 -->'
+  assert_output 'tier3 skip: #TIER/Human'
+  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token #tier/3 #tier/human'
+  assert_output 'tier3 skip: #tier/human'
+  # a title word, held on the tier-3 path while skip_words is on and not with it off; a word in the id comment never
+  run nobody_why "$(workers)" agent '- [ ] chore(box): run it with sudo #tier/3'
+  assert_output 'tier3 skip: sudo'
+  DISPATCH_T3_SKIP_WORDS='' run nobody_why "$(workers)" agent '- [ ] chore(box): run it with sudo #tier/3'
+  assert_output 'tier3 only: the tier-3 gate takes it'
+  run nobody_why "$(workers)" agent '- [ ] chore(box): tidy it #tier/3 <!-- id:x-2 sudo #tier/human -->'
+  assert_output 'tier3 only: the tier-3 gate takes it'
+  # a tag-shaped word that is not the tag does not match: the list anchors each tag whole
+  run nobody_why "$(workers)" agent '- [ ] chore(box): tidy it #tier/3 #tier/humanish'
+  assert_output 'tier3 only: the tier-3 gate takes it'
+  # a kind the list names, as kind/<kind>
+  DISPATCH_T3_SKIP='^#tier/human$|^kind/release$' run nobody_why "$(workers)" agent '- [ ] release(box): ship v1 #tier/3'
+  assert_output 'tier3 skip: kind/release'
+}
+
 @test "rank: a cleanup kind (kinds.json) of an AI system outranks the rest of its bucket; a feature, docs or an adding refactor there, or a fix elsewhere, does not" {
   echo '{"personal": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
   export DISPATCH_CLEANUP_PROJECTS="app"

@@ -48,6 +48,7 @@ kind_off() { kind_off_set "$1"; [ -z "$KIND_OFF" ] || echo "$KIND_OFF"; }
 # an untagged worker takes, and the judge must read it no higher.
 row_worker() {
   local owner="$2" text="$3" tag row_t t rank name max only wlane untagged
+  t3_skip_set "$text" tags; [ -z "$T3SKIP" ] || return 1   # #tier/human: the human merges it, at any tier
   tag_of "$text" worker; tag=$TAG
   row_tier_set "$text"; row_t=$TIER
   while IFS=$'\t' read -r rank name max only wlane untagged; do
@@ -90,22 +91,46 @@ untagged_reads() {
   return 1
 }
 
+# t3_skip_set <row text> [tags] -> T3SKIP: what puts the row on the human-merge list, empty when nothing does.
+# DISPATCH_T3_SKIP is matched against its kind (`kind/<kind>`) and each of its tags (`#tier/human`) one by
+# one, never its words: title words held about 60 rows that named auth, prod, secret or sudo in passing (plan
+# show-me-all-347-keen-karp P5). Without `tags`, DISPATCH_T3_SKIP_WORDS (empty is off) still matches the title,
+# until ask RZ6TvB is answered. The kind is parsed only when the list names one (row_kind_set may fork).
+t3_skip_set() {
+  local body="${1%%<!--*}" w
+  local -a ws
+  T3SKIP=''
+  if [[ $DISPATCH_T3_SKIP == *kind/* ]]; then
+    row_kind_set "$1"
+    if [ -n "$KIND" ] && re_icase "kind/$KIND" "$DISPATCH_T3_SKIP"; then T3SKIP=kind/$KIND; return 0; fi
+  fi
+  read -ra ws <<<"${body//$'\n'/ }"
+  for w in "${ws[@]}"; do
+    if [[ $w == '#'?*/?* ]] && re_icase "$w" "$DISPATCH_T3_SKIP"; then T3SKIP=$w; return 0; fi
+  done
+  if [ "${2:-}" != tags ] && [ -n "${DISPATCH_T3_SKIP_WORDS:-}" ] && re_icase "$body" "$DISPATCH_T3_SKIP_WORDS"; then
+    T3SKIP=${BASH_REMATCH[0]}
+  fi
+  return 0
+}
+
 # nobody_why <workers> <owner> <row text> -> why no worker takes a row row_worker turned
-# down, the first of: it is tier 3, or untiered where no untagged worker reads its lane, so the
-# tier-3 gate takes it (t3_rows) unless a DISPATCH_T3_SKIP word keeps it with the human; no untagged
+# down, the first of: its kind or a tag puts it on the human-merge list (t3_skip_set); it is tier 3, or
+# untiered where no untagged worker reads its lane, so the tier-3 gate takes it (t3_rows) unless a
+# DISPATCH_T3_SKIP_WORDS word keeps it with the human; no untagged
 # worker reads its lane; its tier is past the unattended ceiling (a human-owned row); or its tags and
 # tier fit none. A project off_project names never gets here: candidates gives that reason instead.
 # nobody_why_set sets NOBODY.
 nobody_why_set() {
-  local lane="$2" text="$3" covers=0 t m   # lane: the row's owner (row_worker)
+  local lane="$2" text="$3" covers=0 t   # lane: the row's owner (row_worker)
   ! untagged_reads "$1" "$lane" || covers=1
   row_tier_set "$text"; t=$TIER
-  if [ "$lane" = agent ] && { [ "$t" = 3 ] || { [ -z "$t" ] && [ "$covers" = 0 ]; }; }; then
-    m=$(grep -oiE -m1 -- "$DISPATCH_T3_SKIP" <<<"${text%%<!--*}" | awk 'NR==1')
-    if [ -n "$m" ]; then NOBODY="tier3 skip: $m"
-    elif [ "$t" = 3 ]; then NOBODY="tier3 only: the tier-3 gate takes it"
-    else NOBODY="tier3 only: no day worker reads the $lane lane"; fi
-    return 0
+  if [ "$lane" = agent ]; then
+    t3_skip_set "$text" tags
+    if [ -z "$T3SKIP" ] && { [ "$t" = 3 ] || { [ -z "$t" ] && [ "$covers" = 0 ]; }; }; then t3_skip_set "$text"; fi
+    if [ -n "$T3SKIP" ]; then NOBODY="tier3 skip: $T3SKIP"; return 0; fi
+    if [ "$t" = 3 ]; then NOBODY="tier3 only: the tier-3 gate takes it"; return 0; fi
+    if [ -z "$t" ] && [ "$covers" = 0 ]; then NOBODY="tier3 only: no day worker reads the $lane lane"; return 0; fi
   fi
   if [ "$covers" = 0 ]; then NOBODY="no untagged worker reads the $lane lane"; return 0; fi
   if [ -n "$t" ] && [ "$t" -gt "$UNATTENDED_TIER_CEILING" ]; then NOBODY="tier $t: past the unattended ceiling"; return 0; fi
