@@ -313,16 +313,16 @@ fn began(ev: &[Value]) -> Result<Value, String> {
     Ok(days.into_iter().min().map_or(Value::Null, Value::Str))
 }
 
-/// The `owner:id` board row a queue item works: its row, else the `board:` it came from.
-fn rowkey(it: &Value) -> String {
+/// The `owner:id` board row a queue item works: its row, else the `board:` it came from; none
+/// for an item with neither, as jq's `rowkey` is empty then (so a select on it drops the item).
+fn rowkey(it: &Value) -> Option<String> {
     match it.at("row") {
-        r if r.truthy() => r.text(),
+        r if r.truthy() => Some(r.text()),
         _ => it
             .at("from")
             .as_str()
             .and_then(|f| f.strip_prefix("board:"))
-            .unwrap_or("")
-            .to_string(),
+            .map(str::to_string),
     }
 }
 
@@ -359,8 +359,8 @@ impl Asks<'_> {
     }
 
     fn of_row(&self, it: &Value) -> Option<String> {
-        let rk = rowkey(it);
-        (!rk.is_empty()).then(|| self.row_target(&rk)).flatten()
+        let rk = rowkey(it).filter(|rk| !rk.is_empty())?;
+        self.row_target(&rk)
     }
 
     /// An item's plan, then what filed it; `d` bounds the climb through boards and items.
@@ -395,7 +395,8 @@ impl Asks<'_> {
                 self.items
                     .iter()
                     .filter(|o| {
-                        o.at("slug") != it.at("slug") && (rowkey(o) == k || *o.at("slug") == filer)
+                        o.at("slug") != it.at("slug")
+                            && rowkey(o).is_some_and(|rk| rk == k || *o.at("slug") == filer)
                     })
                     .find_map(|o| self.ask_target(o, d - 1))
             })
@@ -587,7 +588,7 @@ impl<'a> Ctx<'a> {
     /// The item as the report scores it.
     fn row(&self, it: &'a Value, asks: &Asks) -> Result<Row<'a>, String> {
         let i = self.i;
-        let rk = rowkey(it);
+        let rk = rowkey(it).unwrap_or_default();
         let rid = rk.split(':').nth(1);
         let evs = self.by.get(&rk).map_or(&[][..], Vec::as_slice);
         let tags = fold(evs);
@@ -964,6 +965,9 @@ mod tests {
             ("s", r#""plan":"/q.md","row":"p:p-19""#, "requested"),
             ("t", r#""row":"p:p-20","from":"item:m""#, "requested"),
             ("u", r#""row":"p:p-21","from":"board:p:p-17""#, "requested"),
+            // w filed p-22 but works no row, so the climb from p-22 skips it, as jq's rowkey does
+            ("v", r#""from":"board:p:p-22""#, "none"),
+            ("w", r#""from":"human""#, "requested"),
         ];
         let items: Vec<Value> = cases
             .iter()
@@ -976,6 +980,7 @@ mod tests {
             r##"{"action":"added","from":"p","id":"p-12","ts":"2026-11-20T10:11:00","by":"x","text":"#why/fault a fix"}"##,
             r##"{"action":"added","from":"p","id":"p-13","ts":"2026-11-20T10:12:00","by":"human","text":"a phase #requested"}"##,
             r##"{"action":"added","from":"p","id":"p-19","ts":"2026-11-20T10:13:00","by":"human","text":"a phase #requested"}"##,
+            r##"{"action":"added","from":"p","id":"p-22","ts":"2026-11-20T10:14:00","by":"w","text":"a line"}"##,
         ]);
         let i = Inputs {
             project: "p",
