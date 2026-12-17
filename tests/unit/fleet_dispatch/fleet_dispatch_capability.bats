@@ -89,6 +89,10 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   run moves
   assert_output $'gc-1 shape\ngc-2 sheet\ngc-3 shape\ngc-4 shape'
   SKIPV_CAP=external skipv gc-4 needs-person 'posts to the store'
+  # a doc with no key read is unreadable, never every keyed row turned into an ask
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md" run cmd_row_state --dry-run --json
+  assert_equal "$status" 2
+  assert_output --partial 'unreadable: no key in the human-only table'
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
   assert_success
