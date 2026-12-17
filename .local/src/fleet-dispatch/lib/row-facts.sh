@@ -99,7 +99,7 @@ untagged_reads() {
 # until ask RZ6TvB is answered. The kind is parsed only when the list names one (row_kind_set may fork).
 t3_skip_into() {
   local -n t3_o=$1
-  local body="${2%%<!--*}" t3_w t3_re='^[([]?(#[A-Za-z0-9_-]+/[A-Za-z0-9_./-]*[A-Za-z0-9_-])'
+  local body="${2%%<!--*}" t3_w t3_t t3_re='^[([]?(#[A-Za-z0-9_-]+/[A-Za-z0-9_./-]*[A-Za-z0-9_-])'
   local -a t3_ws
   t3_o=''
   if [[ $DISPATCH_T3_SKIP == *kind/* ]]; then
@@ -109,7 +109,8 @@ t3_skip_into() {
   read -ra t3_ws <<<"${body//$'\n'/ }"
   for t3_w in "${t3_ws[@]}"; do   # a tag as tag_of reads it: `(#x/y)` and `#x/y.` are #x/y
     [[ $t3_w =~ $t3_re ]] || continue
-    if re_icase "${BASH_REMATCH[1]}" "$DISPATCH_T3_SKIP"; then t3_o=${BASH_REMATCH[1]}; return 0; fi
+    t3_t=${BASH_REMATCH[1]}   # re_icase's own =~ overwrites BASH_REMATCH
+    if re_icase "$t3_t" "$DISPATCH_T3_SKIP"; then t3_o=$t3_t; return 0; fi
   done
   if [ "${3:-}" != tags ] && [ -n "${DISPATCH_T3_SKIP_WORDS:-}" ] && re_icase "$body" "$DISPATCH_T3_SKIP_WORDS"; then
     t3_o=${BASH_REMATCH[0]}

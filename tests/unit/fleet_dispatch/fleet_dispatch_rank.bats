@@ -386,16 +386,17 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
 @test "t3 skip: #needs/human-merge keeps a row from every worker at any tier; a title word holds only through skip_words, and not with it off; a kind the list names holds" {
   echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
   run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token #needs/human-merge'
-  assert_failure
+  assert_failure; assert_output ''   # refused, not crashed
   # NEGATIVE CONTROL: the same row without the tag goes to the untagged worker
-  row_worker "$(workers)" agent '- [ ] fix(box): rotate the token'
+  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token'
+  assert_success
   run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token #NEEDS/Human-Merge <!-- id:x-1 -->'
   assert_output 'tier3 skip: #NEEDS/Human-Merge'
   # read as tag_of reads a tag: one closing a sentence or in parentheses is still the tag
   run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token, see #needs/human-merge.'
   assert_output 'tier3 skip: #needs/human-merge'
   run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token (#needs/human-merge)'
-  assert_failure
+  assert_failure; assert_output ''   # refused, not crashed
   run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token #tier/3 #needs/human-merge'
   assert_output 'tier3 skip: #needs/human-merge'
   # a title word, held on the tier-3 path while skip_words is on and not with it off; a word in the id comment never
