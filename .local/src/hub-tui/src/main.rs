@@ -474,7 +474,7 @@ fn needs(args: Vec<String>) -> i32 {
         &hub_core::session_actions::System,
     ) {
         Ok(Some(p)) => {
-            println!("paged ({}): {}", p.priority, p.text);
+            println!("paged ({}): {}", p.priority, p.text.full());
             0
         }
         Ok(None) => 0,
@@ -582,7 +582,8 @@ fn ci(args: Vec<String>) -> i32 {
             "hub ci: {}",
             infra
                 .error
-                .as_deref()
+                .as_ref()
+                .map(|e| e.full())
                 .unwrap_or("Prometheus did not answer")
         );
         return 1;
@@ -795,7 +796,7 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
     for r in &soon.rows {
         println!(
             "{}\t{}\t{}\t{}\t{}",
-            r.repo, r.row, r.entries, r.ends, r.days_left
+            r.repo, r.row_id, r.entries, r.ends, r.days_left
         );
     }
     for e in soon.stderr() {
@@ -823,9 +824,9 @@ fn vitals(args: Vec<String>) -> i32 {
         println!("{}", serde_json::to_string(&v).unwrap_or_default());
         return 0;
     }
-    println!("{}", v.line);
+    println!("{}", v.line.full());
     for r in &v.rows {
-        println!("{:<8}{}  {}", r.question, r.mark(), r.text());
+        println!("{:<8}{}  {}", r.question.text(), r.mark(), r.text());
     }
     0
 }

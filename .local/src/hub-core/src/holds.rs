@@ -37,7 +37,7 @@ pub struct Hold {
     pub ends: bool,
     /// The `until:` as an epoch, none when it has none or does not read.
     pub until: Option<i64>,
-    pub reason: String,
+    pub reason: crate::display::Shown,
 }
 
 impl Hold {
@@ -62,7 +62,7 @@ impl Hold {
             since: crate::fleet::ts(&field("since")),
             ends: !field("until").is_empty(),
             until: crate::fleet::ts(&field("until")),
-            reason: field("reason"),
+            reason: crate::display::Shown::note(&field("reason")),
         }
     }
 
@@ -114,7 +114,7 @@ impl Hold {
             "resource": self.resource,
             "since": self.since,
             "held": self.held(now),
-            "reason": self.reason,
+            "reason": self.reason.full(),
         })
     }
 }
@@ -169,7 +169,7 @@ mod tests {
             since: Some(NOW - age),
             ends: false,
             until: None,
-            reason: "why".into(),
+            reason: crate::display::Shown::note("why"),
         }
     }
 

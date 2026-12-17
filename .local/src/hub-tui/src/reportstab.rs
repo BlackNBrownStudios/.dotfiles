@@ -143,7 +143,10 @@ fn archive(v: &View, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
     if !v.moved.is_empty() {
         out.push(Line::raw(""));
-        out.push(clip_line(Line::styled(v.moved.clone(), p.warn()), w));
+        out.push(clip_line(
+            Line::styled(v.moved.full().to_string(), p.warn()),
+            w,
+        ));
     }
     if v.archive.is_empty() {
         out.push(Line::raw(""));

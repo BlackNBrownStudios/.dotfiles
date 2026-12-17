@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
-# agent-queue sources its libs before project-name.sh, so a lib function that project-name.sh also defines is
-# replaced by that one: project_board once returned the board alone where the lib's returned board, lab and code
-# (ar-6698). The monolith defined its own after the source, so the clash only shows once the file is split.
+# agent-queue stubs its libs (lazy_lib) before it sources project-name.sh, so a function both define runs
+# project-name.sh's copy until its lib loads and the lib's after: project_board once returned the board alone where
+# the lib's returned board, lab and code (ar-6698). The monolith defined its own after the source, so the clash only
+# shows once the file is split.
 
 setup() {
   load '../../vendor/bats-support/load'

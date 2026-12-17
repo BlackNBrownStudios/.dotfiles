@@ -408,7 +408,7 @@ mod tests {
             ..HoldRow::default()
         };
         let watch = |name: &str, state: &str| WatchRow {
-            name: name.into(),
+            watch: name.into(),
             state: state.into(),
             system: "fleet".into(),
             ..WatchRow::default()
@@ -440,7 +440,7 @@ mod tests {
     fn flow_gets_the_projects_as_two_tables_with_their_own_views() {
         let row = |name: &str, intake: &'static str, dispatch: &'static str| ProjectRow {
             profile: "personal".into(),
-            name: name.into(),
+            project: name.into(),
             intake: intake.into(),
             inbox: "on".into(),
             dispatch: dispatch.into(),
@@ -473,7 +473,7 @@ mod tests {
         use hub_core::settings_page::Group;
         let item = |key: &str| Item {
             key: key.into(),
-            label: key.into(),
+            label: hub_core::display::Shown::name(key),
             ..Item::default()
         };
         let group = |id: &str, title: &str, inner: &'static str, keys: &[&str]| Group {

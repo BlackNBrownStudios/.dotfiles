@@ -56,9 +56,9 @@ const alst = run("alst");
 const NOW = Math.floor(Date.now() / 1e3);
 const fix = (slug, outcome, o = {}) => ({ slug, red: `watch ${slug}`, outcome, level: { "came back": "bad", queued: "neutral", fixed: "ok", cancelled: "ok" }[outcome] || "ok", queued: new Date(Date.now() - 3 * 3600e3).toISOString(), pr: null, pr_url: null, ...o });
 const openFixes = [fix("ar-3", "came back", { slug: "red-x-1124", row: "ar-3", pr: "Kblack0610-lab/.dotfiles#1170 988", pr_url: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170", links: [
-    { what: "row", text: "ar-3", href: "#projects/all?q=id:=ar-3" }, { what: "item", text: "red-x-1124", href: "#queue/red-x-1124" },
-    { what: "pr", text: ".dotfiles#1170", href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" }, { what: "ci", text: "CI runs of Kblack0610-lab/.dotfiles#1170", href: "#infra/runs?bq=pr:=Kblack0610-lab%2F.dotfiles%231170" }] }),
-    fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: "ar-2", href: "#queue/ar-2" }] })];
+    { what: "row", text: { role: "sub", text: "ar-3" }, href: "#projects/all?q=id:=ar-3" }, { what: "item", text: { role: "sub", text: "red-x-1124" }, href: "#queue/red-x-1124" },
+    { what: "pr", text: { role: "sub", text: ".dotfiles#1170" }, href: "https://github.com/Kblack0610-lab/.dotfiles/pull/1170" }, { what: "ci", text: { role: "sub", text: "CI runs of Kblack0610-lab/.dotfiles#1170" }, href: "#infra/runs?bq=pr:=Kblack0610-lab%2F.dotfiles%231170" }] }),
+    fix("ar-2", "queued", { pr: "986", links: [{ what: "item", text: { role: "sub", text: "ar-2" }, href: "#queue/ar-2" }] })];
 const fixes = { open: [], settled: [], summary: "2 open: 1 came back, 1 queued | 1 fixed, 1 cancelled in 7d, fix p50 34m" };
 // sev_level and state_level are hub-core's (`Alert::settle`): urgent and high are bad, a missing owner is bad, fixing and queued are warn.
 // about and action are display::Shown on the wire (hub-core alerts.rs); the fixtures write their words.
@@ -225,7 +225,7 @@ test("a firing row names its project, a fleet-wide one a dash, and the watches l
   const h = show(data({ watches: [{ ...watch("playground-nightly", "TRIP"), project: "unity-core-playground" }, watch("disk", "OK")] }));
   assert.match(h, /<td class="wrap">playground-nightly<\/td><td class="muted">unity-core-playground<\/td><td class="muted">-<\/td><td class="muted">sentinel<\/td>/);
   assert.match(h, /<td class="wrap">dream<\/td><td class="muted">-<\/td><td class="muted">-<\/td><td class="muted">sentinel<\/td>/);
-  assert.match(h, /<td>playground-nightly<\/td><td class="bad">TRIP<\/td><td class="muted">normal<\/td><td class="muted">unity-core-playground<\/td>/);
+  assert.match(h, /<td>playground-nightly<\/td><td><span class="cchip state bad">TRIP<\/span><\/td><td class="muted">normal<\/td><td class="muted">unity-core-playground<\/td>/);
 });
 
 test("health names every domain, the red first, and lists no component row", () => {
@@ -268,7 +268,7 @@ test("health opens on one line each for ntfy, agents and ci, each its level and 
 test("a firing row shows its owner as a link to its queue item, and opens what the watch says", async () => {
   show(data());
   assert.match(box.innerHTML, /<a href="#queue\/ar-9">ar-9 fixing<\/a>/, "the owner opens hub-core's queue link, built by no JS");
-  assert.match(box.innerHTML, /<span class="cchip bad">error<\/span>/);
+  assert.match(box.innerHTML, /<span class="cchip state bad">Error<\/span>/);
   assert.ok(!box.innerHTML.includes("PlayMode 2 failed"), "the detail starts closed");
   const tr = { dataset: { key: "sentinel|playground-nightly|GitHub, unity" } };
   fire("click", { target: { closest: (sel) => (sel === "tr.jr" ? tr : null), dataset: {} } });

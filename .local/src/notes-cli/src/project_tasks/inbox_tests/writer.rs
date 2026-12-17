@@ -147,6 +147,76 @@ fn a_plan_phase_takes_one_path_from_any_session_and_passes_the_gate_by_its_origi
 }
 
 #[test]
+fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_the_outbox() {
+    // notes-admit-walk (ask HyR3Vo, ar-9999): the walk tags its item's row and drops it before it
+    // ends, so that one story row skips the outbox while triage reads it.
+    let v = vault("walk-story", "", "");
+    let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
+    let add = |name: Option<&str>, item: &str, text: &str| {
+        let w = Writer::of(None, Some("c1".into()), None, name, &parent, false);
+        let mut details = brief();
+        details.push(format!("item: {item}"));
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &details,
+            None,
+            None,
+            Lane::Agent,
+            &w,
+            None,
+        )
+        .unwrap()
+    };
+    let board =
+        || fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap_or_default();
+    let story = Some(crate::ingest::ORIGIN_STORY);
+    assert_eq!(
+        add(
+            story,
+            "aw-walk-261216-1200",
+            "test(views): the walk item #size/s"
+        ),
+        0
+    );
+    assert!(board().contains("the walk item"), "{}", board());
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
+    // NEGATIVE CONTROL: another item's story row, and a walk slug on a row with no story origin,
+    // wait in the outbox as before.
+    assert_eq!(
+        add(story, "fix-thing", "test(views): another item #size/s"),
+        EXIT_INBOXED
+    );
+    assert_eq!(
+        add(
+            None,
+            "aw-walk-261216-1201",
+            "test(views): not a story #size/s"
+        ),
+        EXIT_INBOXED
+    );
+    assert!(!board().contains("another item"), "{}", board());
+    assert!(!board().contains("not a story"), "{}", board());
+    assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), 2);
+}
+
+#[test]
+fn the_walk_makes_its_item_slug_from_walk_item() {
+    // The walk's slug and WALK_ITEM change together: a walk item named another way would wait in
+    // the outbox and the walk would refuse setup.
+    let walk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/agent_web_walk.py");
+    let src = std::fs::read_to_string(&walk).unwrap();
+    let line = format!("slug = slug or \"{WALK_ITEM}\" + time.strftime(");
+    assert!(
+        src.contains(&line),
+        "{} makes its slug without {WALK_ITEM}",
+        walk.display()
+    );
+}
+
+#[test]
 fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_paused_like_any_row() {
     // The ingest bypass went in ar-8168: the red that says intake is stuck has no door of its own.
     let s = |v: &str| Some(v.to_string());
@@ -625,4 +695,122 @@ fn triage_files_a_carried_origin_plan_line_with_the_origin_on_its_event_never_on
         .map(|e| e.origin)
         .collect();
     assert_eq!(origins, [Some(ORIGIN_PLAN.to_string()), None]);
+}
+
+/// A plans store holding `plan` (named `<slug>.md`, with `epic: new <title>`) and an approved-plan
+/// ledger line for it in `session`. Returns the ledger path.
+fn approved_plan(tag: &str, slug: &str, title: &str, session: &str) -> (PathBuf, PathBuf) {
+    let root = std::env::temp_dir().join(format!("notes-approved-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let plan = root.join(format!("{slug}.md"));
+    fs::write(
+        &plan,
+        format!("# a plan\n\nepic: new {title}\n\n## Phases\n- [ ] one\n"),
+    )
+    .unwrap();
+    let ledger = root.join(APPROVED_LEDGER);
+    let line =
+        serde_json::json!({"epoch": 1, "plan": plan, "project": "scratch", "session": session});
+    fs::write(&ledger, format!("{line}\n")).unwrap();
+    (root, ledger)
+}
+
+#[test]
+fn an_epic_of_a_plan_the_human_approved_in_this_session_is_approved_and_nothing_else_is() {
+    let title = "epic(ui): a pause menu the player can open";
+    let (root, ledger) = approved_plan("in", "pause-stuck", title, "s1");
+    let epic = format!("{title} #plan/pause-stuck");
+    assert!(approved_in(&ledger, "s1", &epic));
+    // The tag may sit anywhere, and spacing is not the plan's words.
+    assert!(approved_in(
+        &ledger,
+        "s1",
+        &format!("#plan/pause-stuck  {title}")
+    ));
+    // NEGATIVE CONTROLS: another session's approval, other words than the plan's epic: new line,
+    // another plan's tag, no tag, a row that is no epic, and no ledger.
+    assert!(!approved_in(&ledger, "s2", &epic));
+    assert!(!approved_in(
+        &ledger,
+        "s1",
+        "epic(ui): a lobby #plan/pause-stuck"
+    ));
+    assert!(!approved_in(&ledger, "s1", &format!("{title} #plan/other")));
+    assert!(!approved_in(&ledger, "s1", title));
+    assert!(!approved_in(
+        &ledger,
+        "s1",
+        "fix(ui): a pause menu the player can open #plan/pause-stuck"
+    ));
+    assert!(!approved_in(&root.join("none.jsonl"), "s1", &epic));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn only_a_session_the_human_opened_is_attended() {
+    // A session with no queue item and no runner is the human's own; a queue item's session, a
+    // runner's claude and a headless claude are not, so their epics wait in the outbox.
+    let own = derived(&caller(Kind::Human, "", "s1", ""), None);
+    assert_eq!(own.attended.as_deref(), Some("s1"));
+    assert!(own.inboxes() && !own.approved_plan_epic("fix(ui): no epic #plan/x"));
+    let item = derived(&caller(Kind::Session, "fix-x", "s1", ""), None);
+    assert_eq!(item.attended, None);
+    assert!(!item.approved_plan_epic("epic(ui): anything #plan/x"));
+    let runner = derived(&caller(Kind::Machine, "", "s1", "agentctl@x.service"), None);
+    assert_eq!(runner.attended, None);
+    let person = derived(&caller(Kind::Human, "", "", ""), None);
+    assert_eq!(person.attended, None);
+}
+
+#[test]
+fn an_approved_plans_epic_skips_the_outbox_under_the_checks_a_sessions_own_epic_meets() {
+    // notes-plan-approved-epic: the human's approval is their go-ahead, so the epic skips the
+    // outbox, and still meets, before anything is written, the system and standing-epic checks a
+    // session's own epic meets with triage off. (No test project has a project-map code, so
+    // filing any epic ends at new_rows' id refusal; the checks before it are what is proved.)
+    let title = "epic(ui): a pause menu the player can open";
+    let (root, ledger) = approved_plan("intake", "pause-x", title, "s1");
+    let (root2, ledger2) = approved_plan("standing", "std-x", "epic(ui): ui to standard", "s1");
+    let v = vault("approved-epic", "", "");
+    let session = || Writer::of(None, Some("s1".into()), None, None, &[], false);
+    let with = |l: &PathBuf| Writer {
+        approvals: Some(l.clone()),
+        ..session()
+    };
+    let add = |w: &Writer, text: &str, systems: Option<&str>| {
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &[],
+            None,
+            None,
+            Lane::Human,
+            w,
+            systems,
+        )
+        .map_err(|e| e.to_string())
+    };
+    let epic = format!("{title} #plan/pause-x");
+    let e = add(&with(&ledger), &epic, Some("/nonexistent/systems")).expect_err("refused");
+    assert!(e.contains("names one of scratch's systems"), "{e}");
+    let e = add(
+        &with(&ledger2),
+        "epic(ui): ui to standard #plan/std-x",
+        None,
+    )
+    .expect_err("refused");
+    assert!(e.contains("standing epic"), "{e}");
+    assert!(!with(&ledger).inboxes_row(&epic, &[]));
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
+    // NEGATIVE CONTROL: the same session with no ledger sends the epic to the outbox and never
+    // reaches the system check (its add stops at the id refusal instead).
+    assert!(session().inboxes_row(&epic, &[]));
+    let e = add(&session(), &epic, Some("/nonexistent/systems")).expect_err("no code");
+    assert!(e.contains("no `code`"), "{e}");
+    for r in [root, root2, v.root.clone()] {
+        let _ = fs::remove_dir_all(r);
+    }
 }

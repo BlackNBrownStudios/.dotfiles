@@ -68,6 +68,10 @@ EOF
   assert_failure 1
   assert_output --partial 'an agent session (CLAUDECODE=1) never moves the lease'
   [ ! -e "$SANDBOX/pins.log" ]
+  # The key the refusal names is a human-only key, so agent-ask post files the ask for the drill (ar-10100).
+  assert_output --partial 'capability: fleet-lease-pin'
+  . "$REPO_ROOT/.local/lib/capabilities.sh"
+  capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md" | grep -qx fleet-lease-pin
 }
 
 @test "--dry-run checks the preconditions and pins nothing" {

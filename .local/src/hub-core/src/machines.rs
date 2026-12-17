@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::infra::{self, Infra};
 use crate::links::{Kind, Link};
 use crate::prom::Series;
@@ -57,7 +58,7 @@ pub struct Machine {
     pub host: String,
     /// `cloud` when any of its runners is, else `local`.
     #[serde(rename = "where")]
-    pub place: String,
+    pub site: String,
     /// `up` with readings, `NO_DATA` without; a cluster node that is not Ready, quarantined,
     /// off for CI or cordoned says so instead (`jobpods::node_states`).
     pub state: String,
@@ -91,18 +92,18 @@ pub struct Machine {
     /// None for a machine that is no CI node.
     pub booked: Option<crate::jobpods::Booked>,
     /// Each job running there by kind and repo (`ci::running_by_host`): `[unity] unity-core-playground x2`.
-    pub running: Vec<String>,
+    pub running: Vec<Shown>,
     /// The oldest waiting job that fits it (`ci::next_by_host`).
     pub next: Option<crate::ci::Next>,
     /// What its cores and memory go to, one line per class (`workload::Use::line`); empty with
     /// no class reading.
-    pub split: Vec<String>,
+    pub split: Vec<Shown>,
     /// When it last booted, unix seconds.
     pub boot: Option<f64>,
     /// `rebooted 41m ago` for a CI machine that booted under `REBOOTED_WITHIN` before the read
     /// (`Infra::at`), judged once here so the CI MACHINES row and agent-web say the same; none
     /// otherwise. Its page names the jobs the boot cut (`machine_page`).
-    pub rebooted: Option<String>,
+    pub rebooted: Option<Shown>,
     /// The hue of each cell, judged once (`levels`, set by `build`).
     pub level: Levels,
 }
@@ -131,7 +132,7 @@ impl Machine {
                 false => Level::Ok,
             },
             disk: match self.disk {
-                None if self.place == "cloud" => Level::Warn,
+                None if self.site == "cloud" => Level::Warn,
                 None => Level::Neutral,
                 Some(f) if f < DISK_CRIT => Level::Bad,
                 Some(f) if f < DISK_LOW => Level::Warn,
@@ -160,8 +161,8 @@ impl Machine {
         let taken = self.slot_busy.min(self.slots);
         let share = f64::from(taken) / f64::from(self.slots);
         Some(SlotUnits {
-            units: self.slots.to_string(),
-            taken: format!("{taken} {}", crate::jobpods::percent(share)),
+            units: self.slots,
+            taken,
             share,
         })
     }
@@ -284,10 +285,19 @@ impl Pool {
 /// The CI MACHINES cells of a machine outside the pod pool (`Machine::slot_units`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlotUnits {
-    pub units: String,
-    pub taken: String,
+    /// Its fixed slots.
+    pub units: u32,
+    /// Its slots running a job.
+    pub taken: u32,
     /// Busy slots of its slots.
     pub share: f64,
+}
+
+impl SlotUnits {
+    /// The TAKEN cell, `1 50%`.
+    pub fn taken_cell(&self) -> String {
+        format!("{} {}", self.taken, crate::jobpods::percent(self.share))
+    }
 }
 
 /// The machines table on both surfaces.
@@ -313,7 +323,7 @@ impl Row for Machine {
             "mem" => self.mem.into(),
             "temp" => self.temp.into(),
             "disk" => self.disk.into(),
-            "running" => Val::word(&self.running.join(", ")),
+            "running" => Val::word(&Shown::joined(&self.running, ", ")),
             "next" => self
                 .next
                 .as_ref()
@@ -327,15 +337,15 @@ impl Row for Machine {
             "busy" => self.busy > 0,
             "idle" => (self.slots > 0 || self.booked.is_some()) && self.busy == 0,
             NO_DATA => self.state == NO_DATA,
-            "cloud" => self.place == "cloud",
+            "cloud" => self.site == "cloud",
             // A node state (`NotReady`, `quarantined`, `off for CI`, `cordoned`), alone or joined.
             _ => self.state.split(", ").any(|p| p == s),
         }
     }
     /// A bare word finds a machine by its name, what its slots do and its jobs.
     fn text(&self) -> String {
-        let mut t = vec![self.host.clone(), self.place.clone(), self.state.clone()];
-        t.extend(self.running.iter().cloned());
+        let mut t = vec![self.host.clone(), self.site.clone(), self.state.clone()];
+        t.extend(self.running.iter().map(|r| r.full().to_string()));
         if let Some(n) = &self.next {
             t.push(n.job.clone());
             t.push(n.repo.clone());
@@ -404,7 +414,7 @@ impl Row for Pool {
 fn at(by: &mut BTreeMap<String, Machine>, h: String) -> &mut Machine {
     by.entry(h.clone()).or_insert_with(|| Machine {
         host: h,
-        place: "local".into(),
+        site: "local".into(),
         ..Default::default()
     })
 }
@@ -441,7 +451,7 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
         }
         let mm = at(&mut by, infra.runner_host(&alias, s));
         if s.label("site") == "cloud" {
-            mm.place = "cloud".into();
+            mm.site = "cloud".into();
         }
     }
     // Off is the Down list's count here, so a stale runner the Down list leaves out never reads
@@ -463,13 +473,13 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
         .pods
         .iter()
         .filter(|p| p.running && !p.reserved && !p.node.is_empty())
-        .filter(|p| busy.contains(p.name.as_str()))
+        .filter(|p| busy.contains(p.pod.as_str()))
     {
         at(&mut by, p.node.clone()).busy += 1;
     }
     let node_state = crate::jobpods::node_states(infra);
     for (h, jobs) in crate::ci::running_by_host(infra) {
-        at(&mut by, h).running = jobs;
+        at(&mut by, h).running = jobs.iter().map(|j| Shown::sub(j)).collect();
     }
     for (h, n) in crate::ci::next_by_host(infra) {
         at(&mut by, h).next = Some(n);
@@ -526,10 +536,10 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
 
 /// `rebooted 41m ago` when a CI machine booted at most `REBOOTED_WITHIN` before `now`. A boot
 /// after `now` (a clock skew) counts as just now.
-fn rebooted(m: &Machine, now: i64) -> Option<String> {
+fn rebooted(m: &Machine, now: i64) -> Option<Shown> {
     let ago = now - m.boot? as i64;
     (m.carries_ci() && ago <= REBOOTED_WITHIN)
-        .then(|| format!("rebooted {} ago", agent_core::fmt::age(ago)))
+        .then(|| Shown::note(&format!("rebooted {} ago", agent_core::fmt::age(ago))))
 }
 
 /// Its cluster node's state when it is one, else `up` with any reading and `NO_DATA` with none.
@@ -560,10 +570,13 @@ fn hosted_machine(infra: &Infra) -> Option<Machine> {
     jobs.retain(|_, n| *n > 0);
     let mut m = Machine {
         host: crate::ci::HOSTED.into(),
-        place: "cloud".into(),
+        site: "cloud".into(),
         state: "github".into(),
         busy,
-        running: crate::ci::job_lines(jobs),
+        running: crate::ci::job_lines(jobs)
+            .iter()
+            .map(|j| Shown::sub(j))
+            .collect(),
         ..Default::default()
     };
     m.level = Levels {
@@ -593,10 +606,10 @@ pub fn running_by_kind(infra: &Infra) -> BTreeMap<String, BTreeMap<String, u32>>
         .pods
         .iter()
         .filter(|p| p.running && !p.reserved && !p.node.is_empty())
-        .filter(|p| busy.contains(p.name.as_str()))
+        .filter(|p| busy.contains(p.pod.as_str()))
     {
         add(
-            kinds.get(p.name.as_str()).map_or(OTHER_POOL, |k| k),
+            kinds.get(p.pod.as_str()).map_or(OTHER_POOL, |k| k),
             &p.node,
             1,
         );
@@ -791,13 +804,12 @@ pub(crate) mod tests {
             slots,
             ..Default::default()
         };
-        let cells = |m: Machine| m.slot_units().map(|s| (s.units, s.taken, s.share));
-        let row = |a: &str, b: &str, s: f64| -> Option<(String, String, f64)> {
-            Some((a.into(), b.into(), s))
-        };
-        assert_eq!(cells(mini(1, 1, 1)), row("1", "1 100%", 1.0));
-        assert_eq!(cells(mini(0, 0, 2)), row("2", "0 0%", 0.0));
-        assert_eq!(cells(mini(3, 1, 2)), row("2", "1 50%", 0.5));
+        let cells = |m: Machine| m.slot_units().map(|s| (s.units, s.taken_cell(), s.share));
+        let row =
+            |a: u32, b: &str, s: f64| -> Option<(u32, String, f64)> { Some((a, b.into(), s)) };
+        assert_eq!(cells(mini(1, 1, 1)), row(1, "1 100%", 1.0));
+        assert_eq!(cells(mini(0, 0, 2)), row(2, "0 0%", 0.0));
+        assert_eq!(cells(mini(3, 1, 2)), row(2, "1 50%", 0.5));
         assert_eq!(cells(mini(0, 0, 0)), None);
         assert_eq!(mini(1, 1, 1).ci_share(), 1.0);
         let node = Machine {
@@ -929,7 +941,10 @@ pub(crate) mod tests {
         );
         let (ms, _) = build(&f);
         assert_eq!(
-            machine(&ms, "workstation").rebooted.as_deref(),
+            machine(&ms, "workstation")
+                .rebooted
+                .as_ref()
+                .map(Shown::text),
             Some("rebooted 5m ago")
         );
         // The Pi runs no CI, so its boot cut no job.
@@ -948,7 +963,7 @@ pub(crate) mod tests {
         let (ms, _) = build(&fleet());
         assert!(!ms.iter().any(|m| m.host == "cachyos-x8664-main"));
         let ws = machine(&ms, "workstation");
-        assert_eq!(ws.place, "local");
+        assert_eq!(ws.site, "local");
         assert_eq!(ws.state, "up");
         // One running runner and one idle; a local gate is no slot.
         assert_eq!((ws.busy, ws.slots, ws.off), (1, 2, 0));
@@ -1026,7 +1041,7 @@ pub(crate) mod tests {
         let (ms, _) = build(&f);
         let burst = machine(&ms, "aws-burst-1");
         assert_eq!(
-            (burst.place.as_str(), burst.state.as_str()),
+            (burst.site.as_str(), burst.state.as_str()),
             ("cloud", NO_DATA)
         );
         assert_eq!((burst.busy, burst.slots, burst.off), (0, 0, 1));
@@ -1064,15 +1079,15 @@ pub(crate) mod tests {
         let (ms, _) = build(&f);
         let (rows, s) = View::new::<Machine>("", "", "", "").summary(&ms);
         assert_eq!(rows.len(), 4);
-        let chip = |n: &str| s.states.iter().find(|c| c.name == n).map(|c| c.n);
+        let chip = |n: &str| s.states.iter().find(|c| c.state == n).map(|c| c.n);
         assert_eq!(chip("busy"), Some(1));
         assert_eq!(chip("idle"), Some(1));
         assert_eq!(chip(NO_DATA), Some(2));
         assert_eq!(chip("cloud"), Some(1));
-        assert!(s.states.iter().all(|c| c.name != "governed"));
+        assert!(s.states.iter().all(|c| c.state != "governed"));
         let facet = |k: &str| -> Vec<String> {
             let f = s.facets.iter().find(|f| f.key == k).unwrap();
-            f.values.iter().map(|v| v.value.clone()).collect()
+            f.values.iter().map(|v| v.facet_value.clone()).collect()
         };
         assert_eq!(facet("state"), [NO_DATA, "up"]);
         assert!(s
@@ -1144,7 +1159,7 @@ pub(crate) mod tests {
         };
         assert_eq!(none.levels().disk, Level::Neutral);
         let cloud = Machine {
-            place: "cloud".into(),
+            site: "cloud".into(),
             ..none
         };
         assert_eq!(cloud.levels().disk, Level::Warn);
@@ -1267,7 +1282,7 @@ pub(crate) mod tests {
             ],
         );
         let pod = |name: &str, node: &str, running: bool, reserved: bool| crate::jobpods::JobPod {
-            name: name.into(),
+            pod: name.into(),
             kind: "arc-org-light".into(),
             node: node.into(),
             running,

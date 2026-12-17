@@ -66,7 +66,7 @@ pub(crate) fn shipped(mut q: Queue, at: i64) -> Queue {
         slug: slug.into(),
         state: State::Done,
         status: Some(status.into()),
-        outcome: outcome.map(Into::into),
+        result: outcome.map(Into::into),
         finished: Some(stamp.clone()),
         ..Item::default()
     };
@@ -83,37 +83,37 @@ pub(crate) fn shipped(mut q: Queue, at: i64) -> Queue {
 /// three problems at the inbox.
 fn stuck() -> Pipeline {
     let mut p = pipe(2.25);
-    let q = p.steps.iter_mut().find(|s| s.step == "queued").unwrap();
+    let q = p.steps.iter_mut().find(|s| s.stage == "queued").unwrap();
     (q.oldest_min, q.in_24h, q.out_24h) = (Some(5472.0), Some(110), Some(220));
     (q.age_p90_min, q.bound, q.ratio, q.score) =
         (Some(4080.0), Some(720.0), Some(5.67), Some(5.67));
-    let d = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
+    let d = p.stages.iter_mut().find(|s| s.stage == "dispatch").unwrap();
     // Dispatch has no age, only a hold measured against its starved bound.
     (d.age_p90_min, d.bound, d.ratio) = (None, None, None);
     d.verdict = Some("stopped".into());
     d.moves_24h = Some(1068);
     (d.score, d.measure, d.measure_bound) = (Some(1.06), Some(64.0), Some(60.0));
-    d.held = Some("slots, 41 live sessions over the target of 40".into());
+    d.held = Some(Shown::note("slots, 41 live sessions over the target of 40"));
     d.held_kind = Some("slots".into());
-    d.clears = Some("Clears when a session ends".into());
+    d.clears = Some(Shown::next("Clears when a session ends"));
     d.why = vec![
         Reason {
-            reason: "held by slots".into(),
+            reason: Shown::note("held by slots"),
             n: 14,
         },
         Reason {
-            reason: "started on a floor".into(),
+            reason: Shown::note("started on a floor"),
             n: 4,
         },
     ];
-    let i = p.steps.iter_mut().find(|s| s.step == "inbox").unwrap();
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     i.problems_n = Some(3);
     for (n, why, kind) in [(1, "", "failed"), (4, "no project", "refused")] {
         i.problems.push(Problem {
             ts: "2026-11-09T01:16:00-08:00".into(),
-            subject: "ucp-412".into(),
+            target: "ucp-412".into(),
             kind: kind.into(),
-            why: why.into(),
+            why: Shown::note(why),
             n,
         });
     }
@@ -138,7 +138,7 @@ fn lines(facts: &[Fact]) -> Vec<String> {
 }
 
 fn subs(n: &Node) -> Vec<&str> {
-    n.subs.iter().map(|s| s.text.as_str()).collect()
+    n.subs.iter().map(|s| s.text.full()).collect()
 }
 
 /// A snapshot's loop and exit counts, by registry id.
@@ -174,7 +174,7 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
             Some("1")
         ]
     );
-    let labels: Vec<_> = r.nodes.iter().map(|n| n.label.as_str()).collect();
+    let labels: Vec<_> = r.nodes.iter().map(|n| n.label.full()).collect();
     assert_eq!(
         labels,
         [
@@ -233,16 +233,13 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
         .links
         .iter()
         .all(|l| l.state == LinkState::On && l.stop.is_none()));
-    assert_eq!((r.head.clone(), r.open.as_str()), (None, "inbox"));
+    assert_eq!((r.head.clone(), r.open_key.as_str()), (None, "inbox"));
     assert!(!r.stale);
     // Done is the items shipped since midnight (3 runs of one item and a check make 1), not the
     // 280 runs the rolling `recent.done_24h` counts.
     assert_eq!(
         node_at(&r, "done").facts,
-        [Fact {
-            label: "Closed with no merge".into(),
-            value: "1 check".into()
-        }]
+        [fact("Closed with no merge", "1 check")]
     );
 }
 
@@ -303,13 +300,13 @@ fn every_fact_on_the_rail_has_a_label_and_a_value() {
         .collect();
     assert!(facts.len() >= 6, "{facts:?}");
     for f in &facts {
-        let (l, v) = (f.label.trim(), f.value.trim());
+        let (l, v) = (f.label.full().trim(), f.value.full().trim());
         assert!(!l.is_empty() && !v.is_empty(), "{f:?}");
         assert!(!l.ends_with(':') && !v.starts_with(':'), "{f:?}");
     }
     // NEGATIVE CONTROL: a fact with no value fails the check.
     let empty = fact("Age", "");
-    assert!(empty.value.trim().is_empty());
+    assert!(empty.value.full().trim().is_empty());
 }
 
 /// The registry's `question` reaches the state and the arrow that carry one, and no other.
@@ -317,11 +314,11 @@ fn every_fact_on_the_rail_has_a_label_and_a_value() {
 fn a_state_and_an_arrow_say_their_question_from_the_registry() {
     let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
     assert_eq!(
-        node_at(&r, "inbox").question.as_deref(),
+        node_at(&r, "inbox").question.as_ref().map(|s| s.full()),
         Some("Where does a new line wait until intake routes it?")
     );
     assert_eq!(
-        link_at(&r, "dispatch").question.as_deref(),
+        link_at(&r, "dispatch").question.as_ref().map(|s| s.full()),
         Some("What starts an up-next item in a session, and what holds it back?")
     );
     // NEGATIVE CONTROL: a state and an arrow whose registry entry has none say none.
@@ -418,7 +415,7 @@ fn a_loop_sits_on_the_state_it_leaves_only() {
 fn the_inbox_says_its_arrivals_by_source_and_its_growth_while_past_bound() {
     let mut p = pipe(0.5);
     counted(&mut p);
-    let i = p.steps.iter_mut().find(|s| s.step == "inbox").unwrap();
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     (i.in_24h, i.out_24h, i.score) = (Some(800), Some(48), Some(1.2));
     let r = build(Some(&queue()), Some(p), &stages());
     let inbox = node_at(&r, "inbox");
@@ -433,31 +430,31 @@ fn the_inbox_says_its_arrivals_by_source_and_its_growth_while_past_bound() {
 fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
     let mut q = queue();
     q.verdict = Some(Verdict {
-        paused: Some("no account has room".into()),
+        paused: Some(Shown::note("no account has room")),
         ..Verdict::default()
     });
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
     let d = link_at(&r, "dispatch");
     assert_eq!(
-        (d.state, d.stop.as_deref(), d.held.is_none()),
+        (d.state, d.stop.as_ref().map(|s| s.full()), d.held.is_none()),
         (LinkState::Paused, Some("no account has room"), true)
     );
     assert!(
-        d.said.iter().all(|s| !s.line.starts_with("Paused")),
+        d.said.iter().all(|s| !s.line.full().starts_with("Paused")),
         "{:?}",
         d.said
     );
     let h = r.head.as_ref().unwrap();
     assert_eq!(
-        (h.text.as_str(), h.tone, h.key.as_str()),
+        (h.text.full(), h.tone, h.key.as_str()),
         ("Bottleneck: dispatch paused.", Level::Warn, "dispatch")
     );
-    assert_eq!(r.open, "dispatch");
+    assert_eq!(r.open_key, "dispatch");
     // A snapshot that calls dispatch stopped pauses it too, with the gate's words.
     let r = build(Some(&queue()), Some(stuck()), &stages());
     let d = link_at(&r, "dispatch");
     assert_eq!(
-        (d.state, d.stop.as_deref()),
+        (d.state, d.stop.as_ref().map(|s| s.full())),
         (
             LinkState::Paused,
             Some("slots, 41 live sessions over the target of 40")
@@ -482,18 +479,18 @@ fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
 fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail() {
     let mut p = pipe(0.5);
     let mut i = p.stages[0].clone();
-    i.step = "intake".into();
+    i.stage = "intake".into();
     (i.age_p90_min, i.bound, i.ratio, i.problems_n) = (None, None, None, None);
     (i.measure, i.measure_bound, i.score) = (Some(156.0), Some(360.0), Some(0.43));
     i.verdict = Some("stopped".into());
-    i.held = Some("inbox-triage is held (stopped at its budget)".into());
+    i.held = Some(Shown::note("inbox-triage is held (stopped at its budget)"));
     i.why = vec![
         Reason {
-            reason: "blocked (stopped at its budget)".into(),
+            reason: Shown::note("blocked (stopped at its budget)"),
             n: 3,
         },
         Reason {
-            reason: "worked".into(),
+            reason: Shown::note("worked"),
             n: 1,
         },
     ];
@@ -502,7 +499,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
     let r = build(Some(&queue()), Some(p), &stages());
     let l = link_at(&r, "intake");
     assert_eq!(
-        (l.state, l.stop.as_deref()),
+        (l.state, l.stop.as_ref().map(|s| s.full())),
         (
             LinkState::Paused,
             Some("inbox-triage is held (stopped at its budget)")
@@ -516,7 +513,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
         ]
     );
     assert_eq!(
-        r.head.as_ref().map(|h| (h.text.as_str(), h.key.as_str())),
+        r.head.as_ref().map(|h| (h.text.full(), h.key.as_str())),
         Some(("Bottleneck: intake paused.", "intake"))
     );
     // NEGATIVE CONTROL: a pass that worked after the stop leaves intake on, with no stop line.
@@ -525,7 +522,10 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
     p.stages.push(on);
     let r = build(Some(&queue()), Some(p), &stages());
     let l = link_at(&r, "intake");
-    assert_eq!((l.state, l.stop.as_deref()), (LinkState::On, None));
+    assert_eq!(
+        (l.state, l.stop.as_ref().map(|s| s.full())),
+        (LinkState::On, None)
+    );
     assert_eq!(
         lines(&l.facts),
         ["Inbox runner runs, 24h: 3 blocked (stopped at its budget), 1 worked"]
@@ -537,7 +537,7 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     let hold = crate::settings_live::HoldRow {
         resource: "promote".into(),
         by: "human".into(),
-        reason: crate::display::Shown::note("verify"),
+        reason: Shown::note("verify"),
         ..Default::default()
     };
     let holds = Holds {
@@ -550,7 +550,7 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     assert_eq!(promote.state, LinkState::Held);
     assert!(promote.held.is_some());
     assert_eq!(
-        promote.passes.as_deref(),
+        promote.passes.as_ref().map(|s| s.full()),
         Some("the human's own Start on a row")
     );
     assert!(link_at(&r, "dispatch").passes.is_none());
@@ -562,7 +562,7 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     assert_eq!(mv("queued", "return"), (Some("promote".into()), true));
     assert_eq!(mv("running", "requeue"), (Some("dispatch".into()), false));
     assert_eq!(mv("running", "ask"), (None, false));
-    let stop = promote.stop.as_deref().unwrap();
+    let stop = promote.stop.as_ref().map(|s| s.full()).unwrap();
     assert!(stop.contains("agent-hold release promote"), "{stop}");
     assert_eq!(
         r.links.iter().filter(|l| l.state != LinkState::On).count(),
@@ -572,12 +572,12 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "promote"));
     // The head names the held link; its stop is said once, in the panel the head opens.
     assert_eq!(h.text, "Bottleneck: promote held.");
-    assert_eq!(r.open, "promote");
-    assert!(!h.text.contains("verify"), "{}", h.text);
+    assert_eq!(r.open_key, "promote");
+    assert!(!h.text.full().contains("verify"), "{}", h.text);
     // A gate on dispatch is amber, so the hold still heads the rail.
     let mut q = queue();
     q.verdict = Some(Verdict {
-        paused: Some("no account has room".into()),
+        paused: Some(Shown::note("no account has room")),
         ..Verdict::default()
     });
     let r = build(Some(&q), None, &held);
@@ -590,7 +590,7 @@ fn switched() -> Rail {
         resource: resource.into(),
         by: "human".into(),
         until: "Dec 01 14:00".into(),
-        reason: crate::display::Shown::note("held from Flow"),
+        reason: Shown::note("held from Flow"),
         can_release,
         ..Default::default()
     };
@@ -600,7 +600,7 @@ fn switched() -> Rail {
     };
     let mut q = queue();
     q.verdict = Some(Verdict {
-        paused: Some("no account has room".into()),
+        paused: Some(Shown::note("no account has room")),
         ..Verdict::default()
     });
     let reg = agent_core::stages::fixture();
@@ -612,7 +612,7 @@ fn each_link_switch_says_what_a_click_does() {
     let r = switched();
     let at = |k: &str| {
         let l = link_at(&r, k);
-        (l.state, l.switch, l.hold.as_str())
+        (l.state, l.switch, l.resource.as_str())
     };
     // Intake names no hold, so it has no switch to click.
     assert_eq!(at("intake"), (LinkState::On, Toggle::None, ""));
@@ -635,15 +635,15 @@ fn each_link_switch_says_what_a_click_does() {
 fn a_held_link_names_who_since_until_and_why_and_unread_holds_leave_no_switch() {
     let stop = link_at(&switched(), "promote").stop.clone().unwrap();
     assert!(
-        stop.starts_with("held by human since ")
-            && stop.contains(" until Dec 01 14:00: held from Flow"),
+        stop.full().starts_with("held by human since ")
+            && stop.full().contains(" until Dec 01 14:00: held from Flow"),
         "{stop}"
     );
     // NEGATIVE CONTROL: holds that cannot be read leave no link a switch.
     let unread = Stages::of(
         Ok(agent_core::stages::fixture()),
         &Holds {
-            error: Some("denied".into()),
+            error: Some(crate::display::Shown::note("denied")),
             ..Holds::default()
         },
     );
@@ -662,7 +662,10 @@ fn a_move_that_leaves_no_state_is_named_not_drawn_under_the_inbox() {
     let id = reg.exits[0].id.clone();
     let r = build(None, None, &Stages::of(Ok(reg), &Holds::default()));
     assert!(r.nodes.iter().all(|n| n.moves.iter().all(|m| m.id != id)));
-    assert_eq!(r.stages_error, Some(format!("no from in flow.json: {id}")));
+    assert_eq!(
+        r.stages_error,
+        Some(Shown::note(&format!("no from in flow.json: {id}")))
+    );
     // NEGATIVE CONTROL: the registry as it is seats every move and says nothing.
     assert_eq!(build(None, None, &stages()).stages_error, None);
 }
@@ -670,7 +673,7 @@ fn a_move_that_leaves_no_state_is_named_not_drawn_under_the_inbox() {
 #[test]
 fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     let holds = Holds {
-        error: Some("denied".into()),
+        error: Some(crate::display::Shown::note("denied")),
         ..Holds::default()
     };
     let unread = Stages::of(Ok(agent_core::stages::fixture()), &holds);
@@ -678,14 +681,14 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     assert!(r
         .links
         .iter()
-        .filter(|l| !l.hold.is_empty())
+        .filter(|l| !l.resource.is_empty())
         .all(|l| l.state == LinkState::Held && l.stop.is_some()));
     // A stage with no hold has no switch to read, so unread holds do not stop it.
     assert_eq!(link_at(&r, "intake").state, LinkState::On);
     let none = Stages::of(Err("gone".into()), &Holds::default());
     let r = build(None, None, &none);
     assert!(r.nodes.is_empty() && r.links.is_empty());
-    assert_eq!(r.stages_error.as_deref(), Some("gone"));
+    assert_eq!(r.stages_error.as_ref().map(|s| s.full()), Some("gone"));
     // A registry that marks no state with a chip draws every state and says why.
     let mut reg = agent_core::stages::fixture();
     reg.states.iter_mut().for_each(|s| s.chip.clear());
@@ -693,7 +696,7 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     let r = build(Some(&queue()), None, &bare);
     assert_eq!(r.nodes.len(), 7);
     assert_eq!(
-        r.stages_error.as_deref(),
+        r.stages_error.as_ref().map(|s| s.full()),
         Some("no state in flow.json has a chip")
     );
 }
@@ -702,18 +705,18 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
 fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
     let line = |level, text: &str, node: &'static str| Line {
         level,
-        text: text.into(),
-        act: String::new(),
+        text: Shown::note(text),
+        act: Shown::default(),
         to: String::new(),
         run: "",
         node,
     };
     let mut p = pipe(0.5);
-    let i = p.steps.iter_mut().find(|s| s.step == "inbox").unwrap();
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     (i.age_p90_min, i.bound, i.score) = (Some(3024.0), Some(2880.0), Some(1.05));
     let calm = build(Some(&queue()), Some(p.clone()), &stages());
     assert_eq!(
-        calm.head.as_ref().map(|h| (h.text.as_str(), h.tone)),
+        calm.head.as_ref().map(|h| (h.text.full(), h.tone)),
         Some((
             "Bottleneck: inbox, 4 items, the slowest 10% over 2.1d (limit 2.0d).",
             Level::Warn
@@ -727,7 +730,7 @@ fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
     let r = build(Some(&q), Some(p), &stages());
     let h = r.head.as_ref().unwrap();
     assert_eq!(
-        (h.text.as_str(), h.tone, h.key.as_str()),
+        (h.text.full(), h.tone, h.key.as_str()),
         (
             "Bottleneck: dispatch, No pass in 40m.",
             Level::Bad,
@@ -744,56 +747,56 @@ fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
 #[test]
 fn a_head_past_its_bound_says_its_first_reason_as_the_snapshot_does() {
     let mut p = pipe(0.5);
-    let i = p.steps.iter_mut().find(|s| s.step == "inbox").unwrap();
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     (i.age_p90_min, i.bound, i.score) = (Some(5472.0), Some(2880.0), Some(1.9));
     i.why = vec![
         Reason {
-            reason: "dropped".into(),
+            reason: Shown::note("dropped"),
             n: 32,
         },
         Reason {
-            reason: "dup".into(),
+            reason: Shown::note("dup"),
             n: 5,
         },
     ];
     let r = build(Some(&queue()), Some(p.clone()), &stages());
     assert_eq!(
-        r.head.as_ref().map(|h| h.text.as_str()),
+        r.head.as_ref().map(|h| h.text.full()),
         Some("Bottleneck: inbox, 4 items, the slowest 10% over 3.8d (limit 2.0d): dropped (32).")
     );
     // A link past its bound says its reason too: with no hold, dispatch's first.
     let mut p = pipe(0.5);
-    let a = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
+    let a = p.stages.iter_mut().find(|s| s.stage == "dispatch").unwrap();
     (a.measure, a.measure_bound, a.score) = (Some(70.0), Some(50.0), Some(1.4));
     a.why = vec![Reason {
-        reason: "a start failed".into(),
+        reason: Shown::note("a start failed"),
         n: 3,
     }];
     let r = build(Some(&queue()), Some(p), &stages());
     assert_eq!(
-        r.head.as_ref().map(|h| h.text.as_str()),
+        r.head.as_ref().map(|h| h.text.full()),
         Some("Bottleneck: dispatch, past its bound: a start failed (3).")
     );
     // Dispatch's reason is its hold, as the snapshot's.
     let mut p = pipe(0.5);
-    let d = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
-    (d.score, d.held) = (Some(1.2), Some("slots, 41 live over 40".into()));
+    let d = p.stages.iter_mut().find(|s| s.stage == "dispatch").unwrap();
+    (d.score, d.held) = (Some(1.2), Some(Shown::note("slots, 41 live over 40")));
     let r = build(Some(&queue()), Some(p), &stages());
     assert_eq!(
-        r.head.as_ref().map(|h| h.text.as_str()),
+        r.head.as_ref().map(|h| h.text.full()),
         Some("Bottleneck: dispatch, past its bound: slots, 41 live over 40.")
     );
     // NEGATIVE CONTROL: a runnable item is no reason, and a step with none ends at its age.
     let mut p = pipe(0.5);
-    let i = p.steps.iter_mut().find(|s| s.step == "inbox").unwrap();
+    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     (i.age_p90_min, i.bound, i.score) = (Some(5472.0), Some(2880.0), Some(1.9));
     i.why = vec![Reason {
-        reason: "runnable".into(),
+        reason: Shown::note("runnable"),
         n: 8,
     }];
     let r = build(Some(&queue()), Some(p), &stages());
     assert_eq!(
-        r.head.as_ref().map(|h| h.text.as_str()),
+        r.head.as_ref().map(|h| h.text.full()),
         Some("Bottleneck: inbox, 4 items, the slowest 10% over 3.8d (limit 2.0d).")
     );
 }
@@ -806,7 +809,11 @@ fn waiting_past_its_bound_heads_the_rail_under_running() {
     assert!(running.subs[0].hot);
     let h = r.head.as_ref().unwrap();
     assert_eq!(h.key, "running");
-    assert!(h.text.starts_with("Bottleneck: waiting, "), "{}", h.text);
+    assert!(
+        h.text.full().starts_with("Bottleneck: waiting, "),
+        "{}",
+        h.text
+    );
 }
 
 #[test]
@@ -817,7 +824,7 @@ fn the_backlog_is_the_snapshots_count_the_board_feed_made() {
     let unread = build(Some(&queue()), None, &stages());
     assert_eq!(node_at(&unread, "backlog").count, None);
     let mut p = pipe(0.5);
-    p.steps.retain(|s| s.step != "backlog");
+    p.steps.retain(|s| s.stage != "backlog");
     let no_step = build(Some(&queue()), Some(p), &stages());
     assert_eq!(node_at(&no_step, "backlog").count, None);
 }
@@ -825,31 +832,31 @@ fn the_backlog_is_the_snapshots_count_the_board_feed_made() {
 #[test]
 fn the_promote_link_counts_its_moves_and_land_its_failures() {
     let mut p = pipe(0.5);
-    let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
+    let a = p.stages.iter_mut().find(|s| s.stage == "promote").unwrap();
     (a.age_p90_min, a.bound, a.ratio) = (None, None, None);
     a.moves_24h = Some(12);
-    let review = p.steps.iter_mut().find(|s| s.step == "review");
+    let review = p.steps.iter_mut().find(|s| s.stage == "review");
     if let Some(rv) = review {
         rv.why = vec![
             Reason {
-                reason: "land failed, checks: gate".into(),
+                reason: Shown::note("land failed, checks: gate"),
                 n: 31,
             },
             Reason {
-                reason: "land failed, queue doc".into(),
+                reason: Shown::note("land failed, queue doc"),
                 n: 25,
             },
         ];
     } else {
         let mut rv = p.steps[0].clone();
-        rv.step = "review".into();
+        rv.stage = "review".into();
         rv.why = vec![
             Reason {
-                reason: "land failed, checks: gate".into(),
+                reason: Shown::note("land failed, checks: gate"),
                 n: 31,
             },
             Reason {
-                reason: "land failed, queue doc".into(),
+                reason: Shown::note("land failed, queue doc"),
                 n: 25,
             },
         ];
@@ -867,10 +874,7 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
     assert!(!n.hot && n.state == LinkState::On);
     assert_eq!(
         link_at(&r, "land").facts,
-        [Fact {
-            label: "Failed, 24h".into(),
-            value: "56 (checks: gate 31, queue doc 25)".into()
-        }]
+        [fact("Failed, 24h", "56 (checks: gate 31, queue doc 25)")]
     );
 }
 
@@ -879,7 +883,7 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
 #[test]
 fn a_promote_measure_from_an_old_snapshot_says_nothing_about_a_cap() {
     let mut p = pipe(0.5);
-    let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
+    let a = p.stages.iter_mut().find(|s| s.stage == "promote").unwrap();
     (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
     let r = build(Some(&queue()), Some(p), &stages());
     let facts = lines(&link_at(&r, "promote").facts);
@@ -897,12 +901,12 @@ fn a_promote_measure_from_an_old_snapshot_says_nothing_about_a_cap() {
 #[test]
 fn up_next_says_its_holds_in_words_and_leaves_the_ready_ones_to_its_subline() {
     let mut p = pipe(0.5);
-    let q = p.steps.iter_mut().find(|s| s.step == "queued").unwrap();
+    let q = p.steps.iter_mut().find(|s| s.stage == "queued").unwrap();
     q.why = ["runnable", "after", "ask", "held"]
         .iter()
         .zip([3, 20, 12, 0])
         .map(|(r, n)| Reason {
-            reason: (*r).into(),
+            reason: Shown::note(r),
             n,
         })
         .collect();
@@ -919,56 +923,53 @@ fn a_problem_says_when_what_and_why_and_only_an_item_opens() {
     let r = build(Some(&queue()), Some(stuck()), &stages());
     let i = node_at(&r, "inbox");
     assert_eq!(i.problems_n, 3);
-    assert_eq!(
-        i.problems[0].text,
-        "01:16  ucp-412  failed  no cause recorded"
-    );
-    assert_eq!(i.problems[0].item.as_deref(), Some("ucp-412"));
+    assert_eq!(i.problems[0].text, "01:16 ucp-412 failed no cause recorded");
+    assert_eq!(i.problems[0].queue_item.as_deref(), Some("ucp-412"));
     let t = &i.problems[0];
     assert_eq!(
         (
-            t.time.as_str(),
-            t.subject.as_str(),
+            t.at.as_str(),
+            t.subject.full(),
             t.kind.as_str(),
             t.n,
-            t.why.as_str()
+            t.why.full()
         ),
         ("01:16", "ucp-412", "failed", 1, "no cause recorded")
     );
-    assert_eq!(i.problems[1].text, "01:16  ucp-412  refused 4x  no project");
+    assert_eq!(i.problems[1].text, "01:16 ucp-412 refused 4x no project");
     assert_eq!(
-        (i.problems[1].n, i.problems[1].why.as_str()),
+        (i.problems[1].n, i.problems[1].why.full()),
         (4, "no project")
     );
-    assert_eq!(i.problems[1].item, None);
-    assert_eq!(r.open, "dispatch", "the paused gate starts open");
+    assert_eq!(i.problems[1].queue_item, None);
+    assert_eq!(r.open_key, "dispatch", "the paused gate starts open");
     // Nothing wrong opens the state with the most problems.
     let mut p = pipe(0.5);
     p.steps
         .iter_mut()
-        .find(|s| s.step == "inbox")
+        .find(|s| s.stage == "inbox")
         .unwrap()
         .problems_n = Some(2);
     let r = build(Some(&queue()), Some(p), &stages());
-    assert_eq!((r.head.is_none(), r.open.as_str()), (true, "inbox"));
+    assert_eq!((r.head.is_none(), r.open_key.as_str()), (true, "inbox"));
 }
 
 #[test]
 fn a_parts_problems_are_its_parents() {
     let mut p = pipe(0.5);
-    let w = p.steps.iter_mut().find(|s| s.step == "waiting").unwrap();
+    let w = p.steps.iter_mut().find(|s| s.stage == "waiting").unwrap();
     w.problems_n = Some(2);
     w.problems.push(Problem {
         ts: "2026-11-09T01:16:00-08:00".into(),
-        subject: "ucp-9".into(),
+        target: "ucp-9".into(),
         kind: "failed".into(),
-        why: "asked twice".into(),
+        why: Shown::note("asked twice"),
         n: 1,
     });
     let r = build(Some(&queue()), Some(p), &stages());
     let running = node_at(&r, "running");
     assert_eq!(running.problems_n, 2);
-    assert_eq!(running.problems[0].item.as_deref(), Some("ucp-9"));
+    assert_eq!(running.problems[0].queue_item.as_deref(), Some("ucp-9"));
 }
 
 #[test]
@@ -984,7 +985,7 @@ fn negative_control_nothing_read_is_dash_never_zero() {
     p.as_of = None;
     assert!(Rail::build(None, Some(&Ok(Some(p))), &stages(), now).stale);
     let bad = Rail::build(Some(&queue()), Some(&Err("broken".into())), &stages(), now);
-    assert_eq!(bad.error.as_deref(), Some("broken"));
+    assert_eq!(bad.error.as_ref().map(|s| s.full()), Some("broken"));
     assert_eq!(node_at(&bad, "inbox").count, None);
     assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("2"));
     assert!(Rail::build(None, Some(&Ok(None)), &stages(), now).absent);
@@ -993,7 +994,7 @@ fn negative_control_nothing_read_is_dash_never_zero() {
 #[test]
 fn a_queue_that_could_not_be_listed_reads_dash_never_zero() {
     let q = Queue {
-        errors: vec![crate::display::Shown::note(&format!("{LIST_FAILED}: boom"))],
+        errors: vec![Shown::note(&format!("{LIST_FAILED}: boom"))],
         ..Queue::default()
     };
     let r = build(Some(&q), None, &stages());
@@ -1024,7 +1025,7 @@ fn on_a_pr_says_why_its_items_wait() {
             item("b", |i| i.pr = Some("o/r#2".into())),
             item("c", |i| {
                 i.pr = Some("o/r#3".into());
-                i.partial = Some("yes".into());
+                i.partial_flag = Some("yes".into());
             }),
         ],
         ..Queue::default()
@@ -1076,8 +1077,8 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
 fn line(level: crate::home::Level, text: &str, node: &'static str) -> Line {
     Line {
         level,
-        text: text.into(),
-        act: String::new(),
+        text: Shown::note(text),
+        act: Shown::default(),
         to: crate::queue_verdict::UP_NEXT.into(),
         run: "",
         node,
@@ -1100,7 +1101,8 @@ fn each_verdict_line_rides_its_node_or_link() {
         ..Verdict::default()
     });
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
-    let said = |s: &[Said]| -> Vec<String> { s.iter().map(|s| s.line.clone()).collect() };
+    let said =
+        |s: &[Said]| -> Vec<String> { s.iter().map(|s| s.line.full().to_string()).collect() };
     assert_eq!(said(&link_at(&r, "dispatch").said), ["Dispatch slow 10m."]);
     assert_eq!(
         said(&node_at(&r, "running").said),
@@ -1122,7 +1124,7 @@ fn a_verdict_about_itself_or_an_unknown_node_rides_the_rail() {
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
     assert!(r.nodes.iter().all(|n| n.said.is_empty()) && r.unplaced.is_empty());
     q.verdict = Some(Verdict {
-        error: Some("prometheus is down".into()),
+        error: Some(Shown::note("prometheus is down")),
         ..Verdict::default()
     });
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
@@ -1130,6 +1132,7 @@ fn a_verdict_about_itself_or_an_unknown_node_rides_the_rail() {
     assert_eq!(r.unplaced.len(), 1);
     assert!(r.unplaced[0]
         .line
+        .full()
         .starts_with("No flow verdict: prometheus is down"));
     // A line for a node the registry lacks is still said, never dropped.
     q.verdict = Some(Verdict {
@@ -1155,7 +1158,8 @@ fn negative_control_a_snapshot_that_could_not_count_says_so_and_never_zero() {
         .all(|m| m.count.is_none()));
     assert!(r
         .moves_note
-        .as_deref()
+        .as_ref()
+        .map(|s| s.full())
         .unwrap()
         .contains("no counts for them"));
     let none = Rail::build(Some(&queue()), Some(&Ok(None)), &stages(), 0);
@@ -1173,23 +1177,26 @@ fn negative_control_a_snapshot_that_could_not_count_says_so_and_never_zero() {
     counted(&mut p);
     let r = build(Some(&queue()), Some(p), &planted);
     let l = node_at(&r, "review").moves.last().unwrap();
-    assert_eq!((l.label.as_str(), l.count), ("planted loop", None));
+    assert_eq!((l.label.full(), l.count), ("planted loop", None));
 }
 
 #[test]
 fn a_land_failure_opens_its_item_unless_it_only_knows_the_pr() {
     let p = |subject: &str| Problem {
         ts: "2026-11-09T10:00:00Z".into(),
-        subject: subject.into(),
+        target: subject.into(),
         kind: "land failed".into(),
-        why: "checks: Checks".into(),
+        why: Shown::note("checks: Checks"),
         n: 1,
     };
-    assert_eq!(Trouble::from(&p("ship")).item.as_deref(), Some("ship"));
-    assert_eq!(Trouble::from(&p("o/r#42")).item, None);
+    assert_eq!(
+        Trouble::from(&p("ship")).queue_item.as_deref(),
+        Some("ship")
+    );
+    assert_eq!(Trouble::from(&p("o/r#42")).queue_item, None);
     let mut no_ts = p("ship");
     no_ts.ts.clear();
-    assert_eq!(Trouble::from(&no_ts).time, "-");
+    assert_eq!(Trouble::from(&no_ts).at, "-");
 }
 
 #[test]
@@ -1286,10 +1293,10 @@ fn a_planted_table_and_action_that_exist_nowhere_are_reported() {
 /// the facts it draws on `key`'s link.
 fn gate_facts(gates: Option<Vec<crate::pipeline::GateWait>>, key: &str) -> Vec<String> {
     let mut p = pipe(0.5);
-    let d = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
+    let d = p.stages.iter_mut().find(|s| s.stage == "dispatch").unwrap();
     d.gates = gates;
     let mut i = p.stages[0].clone();
-    i.step = "intake".into();
+    i.stage = "intake".into();
     p.stages.push(i);
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), key).facts)
 }
@@ -1366,7 +1373,7 @@ fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
         ..Row::default()
     };
     let feed = Feed {
-        today: today.into(),
+        day: today.into(),
         rows: vec![
             row("ar-1", "agent", "open"),
             row("ar-2", "agent", "open"),
@@ -1437,7 +1444,7 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
     let running = rail.nodes.iter().find(|n| n.key == "running").unwrap();
     let waiting = format!("{} waiting", listed("waiting"));
     assert!(
-        running.subs.iter().any(|s| s.text == waiting),
+        running.subs.iter().any(|s| s.text.full() == waiting),
         "{:?}",
         running.subs
     );
@@ -1469,7 +1476,7 @@ fn human_in_loop_holds_every_link_with_a_switch_and_reads_as_its_own_switch_not_
             (
                 LinkState::Held,
                 Toggle::HumanInLoop,
-                Some("human in loop".to_string())
+                Some(Shown::note("human in loop"))
             ),
             "{k}"
         );

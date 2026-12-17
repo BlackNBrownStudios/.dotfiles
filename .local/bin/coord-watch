@@ -14,7 +14,7 @@
 # $AGENT_QUEUE_ITEM, $CLAUDE_CODE_SESSION_ID's first 8 characters (notes-cli ingest.rs writer()),
 # each --from. The session's own writes and bookkeeping actions drop, and so does a child row's
 # progress under a tracked item (CHILD_PROGRESS); every other action passes, so an unlisted failure
-# still reaches the coordinator.
+# still reaches the coordinator. An action in FLEET_WIDE passes whatever it names: it stops every line.
 # Sources: this machine's chain record, which holds only what ran here (the fleet lease holder also
 # imports its workers' lines), and store-sync's pull feed: one item-added, -moved or -claimed line per queue
 # item a pull brought into a new state, so a close on any peer of the store reaches a coordinator on
@@ -42,6 +42,9 @@ NOISE='["item-set","tagged","edited","detailed","sweep","sweep-stopped","item-cl
 # pass closing rows does not wake the coordinator per row (2026-11-25: about once a minute). Its
 # failures (land-failed, item-cancelled, reopened, refused) and any other action still pass.
 CHILD_PROGRESS='["done","dropped","rehomed"]'
+# Actions that stop the whole fleet, so they wake every coordinator whatever ids it tracks: dispatch-blind is a
+# pass that found the pass lock held past DISPATCH_LOCK_STALE_S, so nothing starts until its holder ends (ar-10011).
+FLEET_WIDE='["dispatch-blind"]'
 
 usage() { grep '^#   coord-watch ' "$0" | sed 's/^#   //' >&2; exit 2; }
 
@@ -84,7 +87,7 @@ filter() {
   # A process substitution, not a pipe, so a --batch loop that ends can kill jq: a pipeline would
   # wait on jq, which waits on a quiet tail -F forever.
   # bounded: a fixed list of event names; one entry per writer, a handful
-  events() { jq --unbuffered -rR --slurpfile ids <(printf '%s\n' "$tracked") --argjson noise "$NOISE" --argjson child "$CHILD_PROGRESS" --arg since "$since" \
+  events() { jq --unbuffered -rR --slurpfile ids <(printf '%s\n' "$tracked") --argjson noise "$NOISE" --argjson child "$CHILD_PROGRESS" --argjson fleet "$FLEET_WIDE" --arg since "$since" \
     --argjson writers "$(printf '%s\n' "${writers[@]}" | jq -R 'select(. != "")' | jq -sc .)" '
     def s: if . == null then "" else tostring end;
     fromjson? // empty
@@ -100,7 +103,7 @@ filter() {
     # A child row (its own untracked id) closed under a tracked item is that item at work.
     | ($via_item and ($own | not) and $id != "" and $id != $item and ($child | index([$a]) != null)) as $child_progress
     | if ($noise | index([$a]) != null) or ((.by | s) as $b | $writers | index([$b]) != null)
-         or (($own or $via_item) | not) or $child_progress
+         or (($own or $via_item or ($fleet | index([$a]) != null)) | not) or $child_progress
       then "R\u001f\($ts)"
       else "E\u001f\($ts)\u001f" +([(.action | s), ((.id // .item) | s | if . == "" then "-" else . end),
              (if (.item | s) != "" and (.id | s) != "" then "item=\(.item)" else empty end),

@@ -27,10 +27,7 @@ fn key(v: &Value) -> Result<String, String> {
 /// (ci_moved: lowercase old slug -> the slug GitHub answers), so a PR recorded under two slugs of
 /// a moved repo is one key, as kpi.sh's `canon` joins it (ar-9451).
 fn canon_key(v: &Value, moved: &Value) -> Result<String, String> {
-    key(v)?;
-    let repo = v.at("repo").text().to_lowercase();
-    let repo = moved.at(&repo).as_str().map_or(repo, str::to_lowercase);
-    Ok(format!("{repo}#{}", v.at("number").text()))
+    Ok(super::items::canon(&key(v)?, moved))
 }
 
 /// JQ_LIB `claimed`: `(.session_id // "") != ""`.
@@ -570,8 +567,8 @@ pub fn pr_repos(prs: &[Value]) -> Result<Vec<String>, String> {
 }
 
 /// What prs_json reads: the open PRs, the live queue items, the pushed branches no PR owns, the
-/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`), the repos of projects off and
-/// the Forgejo repos as `host/owner/repo`.
+/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`), the repos of projects off or
+/// hidden on this machine (a client's), and the Forgejo repos as `host/owner/repo`.
 pub struct PrsIn {
     pub prs: Vec<Value>,
     pub items: Vec<Value>,
@@ -640,12 +637,12 @@ fn owners(
             ("slug", i.at("slug").clone()),
             ("state", i.at("state").clone()),
         ]);
-        // the human merges it: stamped pr_owner human, or a legal-pr item whatever its pr_owner, as
+        // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
         if str_at(i, "pr_owner") == "human"
             || str_at(i, "tags")
                 .split_whitespace()
-                .any(|t| t == "legal-pr")
+                .any(|t| t == "legal-pr" || t == "auth-pr")
         {
             who.put("human_merges", Value::Bool(true));
         }
@@ -1125,6 +1122,14 @@ mod tests {
         assert_eq!(
             class(
                 r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","tags":"legal-pr agent"}"#,
+                1_796_688_000
+            ),
+            Value::Str("none".into())
+        );
+        // so does an auth-pr item's (hc-2205)
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","tags":"agent auth-pr"}"#,
                 1_796_688_000
             ),
             Value::Str("none".into())

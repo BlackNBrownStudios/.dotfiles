@@ -47,6 +47,9 @@ junit_mk  = $(if $(junit_on),mkdir -p $(call junit_dir,$(1)) &&)
 # Wall-clock cap for the ui tier (seconds). Generous enough for a cold container on a slow
 # runner, short enough that a blocked test fails the job instead of hanging it.
 UI_TIMEOUT  ?= 420
+# The ui files to run, relative to tests/ (tests.yml passes the ones tests/pick.sh ui picked); unset,
+# every file. Why: a pick of one file of 28 ran all 202 tests (ar-9862).
+UI_FILES    ?=
 
 .PHONY: test test-fast test-pr test-unit test-integ test-files test-ui test-ui-inner test-container \
         test-docker test-rust lint fmt bootstrap clean clean-vendor help
@@ -64,7 +67,7 @@ help:
 	@echo "  make test-rust    cargo test/clippy/fmt over the tracked Rust crates (CRATES=<dirs> for some, CLIPPY=0 skips clippy, RUST_JOBS=<n> gates n at once)"
 	@echo ""
 	@echo "container-only (real tmux servers; NEVER runs on this machine):"
-	@echo "  make test-ui      the tmux ui tier, inside docker"
+	@echo "  make test-ui      the tmux ui tier, inside docker (UI_FILES=\"ui/a.bats ...\" for some)"
 	@echo "  make test-docker  the whole suite inside docker"
 	@echo "  make test         test-fast here, then test-ui in docker"
 	@echo ""
@@ -163,7 +166,7 @@ test-ui-inner: $(BATS)
 	@# this a hung test burns the whole CI job and reports nothing useful.
 	@# No core dumps (ar-9326): a container's cores go to the host's coredump store. run-bats.sh does
 	@# the same for the other tiers.
-	@ulimit -S -c 0; $(call junit_mk,ui) PATH=/opt/ui/bin:$$PATH timeout --foreground $(UI_TIMEOUT) $(BATS) $(BATS_FLAGS) $(call junit,ui) -r $(HERE)ui \
+	@ulimit -S -c 0; $(call junit_mk,ui) PATH=/opt/ui/bin:$$PATH timeout --foreground $(UI_TIMEOUT) $(BATS) $(BATS_FLAGS) $(call junit,ui) $(if $(strip $(UI_FILES)),$(addprefix $(HERE),$(UI_FILES)),-r $(HERE)ui) \
 	  || { rc=$$?; [ $$rc -eq 124 ] && { echo "ui tier TIMED OUT after $(UI_TIMEOUT)s (a test is probably blocked on an attach)" >&2; \
 	       $(if $(junit_on),printf '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites><testsuite name="timeout" tests="1" failures="1" errors="0" skipped="0"><testcase classname="ui" name="ui tier timed out after $(UI_TIMEOUT)s"><failure message="timed out; a test is probably blocked on an attach"/></testcase></testsuite></testsuites>\n' >$(call junit_dir,ui)/report.xml;) }; exit $$rc; }
 

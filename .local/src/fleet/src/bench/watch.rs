@@ -8,6 +8,13 @@
 use super::routes::{cut_comment, is_ifs, is_space, lines_of, manifest_value};
 use crate::ere::Ere;
 
+/// A slug in log_norm: a hyphenated word led by letters with a digit in a later part, or of four
+/// parts or more. A date or a number range starts with a digit, so it stays `N-N-N`. The pattern
+/// ends on a word boundary, so a global replace never resumes mid-word.
+const SLUG: &str = concat!(
+    r"\b([a-z]+(-[a-z0-9]+)*-[a-z0-9]*[0-9][a-z0-9]*(-[a-z0-9]+)*",
+    r"|[a-z]+(-[a-z0-9]+){3,})\b"
+);
 /// A watch whose last poll is older than this many intervals is stale.
 const STALE_FACTOR: i64 = 3; // mechanism: the factor watch-companion-loop polls within
 /// The interval of a manifest with none, or one the loop's to_secs refuses.
@@ -136,18 +143,20 @@ impl Sed {
     }
 
     /// log_norm: a line with what varies between runs taken out, so one error is one signature: a
-    /// leading timestamp, quoted strings, paths, hex ids and numbers become placeholders, and so
-    /// does a queue item slug (four or more hyphenated words, `have-bee-gone-for-snoopy-dewdrop-p8`;
-    /// no runner name is that long), so "worktree: no free slot" over many items is one row.
+    /// leading timestamp, quoted strings, paths, slugs, hex ids and numbers become placeholders. A
+    /// slug is a letter-led hyphenated word with a digit after its first part, or of four parts or
+    /// more (a queue item, a row id, a branch: `ar-9180`, `pelsa-lok-at-the-abundant-karp-p2`); a
+    /// tool or host name such as `fleet-dispatch-kick` or `hp-victus` is neither and stays, and a
+    /// date keeps its `N-N-N`.
     pub fn log_norm() -> Sed {
         Sed::new(&[
             (r"^\[[^]]*\][[:space:]]*", "", false),
             (r#""[^"]*""#, "\"Q\"", true),
             ("'[^']*'", "'Q'", true),
             (r#"(~|\.)?(/[^[:space:]/:"']+)+/?"#, "P", true),
+            (SLUG, "S", true),
             (r"\b[0-9a-f]{7,}\b", "H", true),
             ("[0-9]+", "N", true),
-            (r"\b[[:alnum:]]+(-[[:alnum:]]+){3,}\b", "S", true),
             ("[[:space:]]+", " ", true),
             (" $", "", false),
         ])
@@ -338,6 +347,20 @@ mod tests {
             "failed \"Q\" at P:N sha H 'Q'"
         );
         assert_eq!(n.run("open ./rel/path/ and ~/x"), "open P and P");
+        assert_eq!(
+            n.run(
+                "fleet-dispatch-kick: could not start queue item pelsa-lok-at-the-abundant-karp-p2"
+            ),
+            "fleet-dispatch-kick: could not start queue item S"
+        );
+        assert_eq!(
+            n.run("row ar-9180 of have-bee-gone-for-snoopy-dewdrop on hp-victus: validate-ar-8622-27e53e17 failed"),
+            "row S of S on hp-victus: S failed"
+        );
+        assert_eq!(
+            n.run("at 2026-12-10T08:13 a1-b x-2 pod web-12"),
+            "at N-N-NTN:N aN-b S pod S"
+        );
         // Negative control (P3): two item slugs, one fault, one signature; a runner name stays.
         let slug = |s: &str| {
             n.run(&format!("fleet-dispatch-kick: could not start queue item {s} (exit 1): worktree: no free slot"))
@@ -348,7 +371,7 @@ mod tests {
         );
         assert_eq!(
             slug("ar-9015"),
-            "fleet-dispatch-kick: could not start queue item ar-N (exit N): worktree: no free slot"
+            "fleet-dispatch-kick: could not start queue item S (exit N): worktree: no free slot"
         );
         let k = Sed::red_key();
         assert_eq!(

@@ -18,7 +18,7 @@ const schedKey = (r) => `${r.kind}|${r.name}`;
 
 const SCHED_COLS = { kind: ["kind"], name: ["name"], state: ["state"], schedule: ["schedule"], next: ["next", "n"], last: ["last", "n"], took: ["took", "n"], passed: ["passed", "n"], failed: ["failed", "n"], streak: ["streak"], triage: ["triage"] };
 // A job state's hue is its level (hub_core::reading::JobState::level).
-const schedState = (r) => `<td class="${levelClass(r.state_level)}" title="${esc(r.state_why || r.status || "")}">${esc(r.state)}</td>`;
+const schedState = (r) => `<td title="${esc(shownFull(r.state_why) || r.status || "")}">${statePill(r.state, r.state_level)}</td>`;
 
 
 // A start as the time alone when it is today, else the day too: the TUI's clock().
@@ -30,16 +30,16 @@ function nextStart(t) {
 
 function scheduleRow(r) {
   const open = schedKey(r) === schst.sel;
-  const none = r.purpose ? "" : ` <span class="warn" title="this schedule does not say why it exists">no purpose</span>`;
+  const none = r.purpose.text ? "" : ` <span class="warn" title="this schedule does not say why it exists">no purpose</span>`;
   const row = `<tr class="jr${open ? " sel" : ""}" data-key="${esc(schedKey(r))}">` +
     `<td class="muted">${esc(r.kind)}</td><td class="wrap">${esc(r.name)}${none}</td>${schedState(r)}<td>${esc(r.schedule)}</td>` +
     `<td class="n">${nextStart(r.next)}</td><td class="n">${r.last ? when(r.last) : "-"}</td><td class="n">${secs(r.took)}</td>` +
     `<td class="n">${r.ok_at ? when(r.ok_at) : "-"}</td><td class="n${r.state_level === "bad" ? " bad" : ""}">${r.fail_at ? when(r.fail_at) : "-"}</td>` +
-    `<td class="${levelClass(r.streak_level)}">${esc(r.streak_word)}</td><td class="wrap muted">${esc(r.triage)}</td></tr>`;
+    `<td>${statePill(shownFull(r.streak_word), r.streak_level)}</td><td class="wrap muted">${esc(shownFull(r.triage))}</td></tr>`;
   return open ? row + scheduleDetail(r) : row;
 }
 
-const runLine = (u) => `<div>${u.at ? when(u.at) : "-"} <span class="${u.ok === false ? "bad" : ""}">${esc(u.result)}</span>` +
+const runLine = (u) => `<div>${u.at ? when(u.at) : "-"} ${statePill(u.result, u.ok === false ? "bad" : u.ok === true ? "ok" : "neutral")}` +
   (u.took > 0 ? ` <span class="muted">in ${secs(u.took)}</span>` : "") +
   (u.failed.length ? `<span class="muted">: ${esc(u.failed.join(", "))}</span>` : "") +
   (u.url ? ` <a href="${esc(u.url)}" target="_blank" rel="noopener">Open run</a>` : "") + `</div>`;
@@ -51,10 +51,10 @@ function scheduleRuns(runs) {
 }
 
 function scheduleDetail(r) {
-  const list = (xs) => xs.map(esc).join("; ");
-  const why = r.purpose ? esc(r.purpose) : `<span class="warn">no purpose written: it says what it is, not why it runs</span>`;
+  const list = (xs) => xs.map((x) => esc(shownFull(x))).join("; ");
+  const why = r.purpose.text ? esc(shownFull(r.purpose)) : `<span class="warn">no purpose written: it says what it is, not why it runs</span>`;
   return `<tr class="wdet"><td colspan="${Object.keys(SCHED_COLS).length}"><div class="sdet"><div class="muted">${esc(r.status)}</div>` +
-    kvLine("Why it exists", why) + kvLine("Inside", esc(r.inside)) + kvLine("Before", esc(r.before)) +
+    kvLine("Why it exists", why) + kvLine("Inside", esc(shownFull(r.inside))) + kvLine("Before", esc(shownFull(r.before))) +
     kvLine("After", list(r.after)) + kvLine("Open triage", list(r.open)) +
     kvLine("Runs", r.runs.length ? scheduleRuns(r.runs) : "") + `</div></td></tr>`;
 }

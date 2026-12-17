@@ -178,7 +178,8 @@ pending_gates() {
 }
 
 # add_gates <slug> <after> <tags> -> sets AFTER_ITEMS to the item slugs of <after>, AFTER_ROWS to each
-# <after> word that is an open row's id and no item's slug and whose gate is still pending, and ADD_HOLD to
+# <after> word that is an open row's id and no item's slug and whose gate is still pending, or an
+# outbox/<slug> whose line still waits for triage (ar-9763), and ADD_HOLD to
 # what the item's own after: and tags hold it on now, empty when it can start. An add the queue
 # takes waits on ADD_HOLD in queued/ (add_hold); a wait on a board row has no form on an item, so that add
 # is filed as its row gated #after/<id> (add_board_hold, board_gates). Dies on a hold that never releases.
@@ -190,7 +191,8 @@ add_gates() {
 }
 
 # board_gates <slug> <tags> -> sets GATES to the board gate tags (no #, space-separated) of an add filed as
-# its board row (add_board_hold): pending_gates for ADD_HOLD, plus after/<id> for each AFTER_ROWS.
+# its board row (add_board_hold): pending_gates for ADD_HOLD, plus after/<id> for each AFTER_ROWS id and
+# each outbox/<slug> as given.
 board_gates() {
   GATES="$(gate_store board-gates "$1" "$AFTER_ITEMS" "$2" --hold-why "$ADD_HOLD" --rows "$AFTER_ROWS" \
     --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}")" || exit 1
@@ -232,7 +234,8 @@ dispatch_held() { gate_store dispatch-held "$1"; }
 # --- Intake admission (src/queue/admit.rs, its ops admitops.rs) ---------------------------------------
 
 # admit_run [hold_run] <op> <arg>... -- an admission op; one that reads the hold world (land-step) is named after hold_run.
-# Exit 0 is done and 1 the op's own no, each returned; AQ_EX_HELD and AQ_EX_GATED end the add with that exit; any
+# Exit 0 is done and 1 the op's own no, each returned; AQ_EX_HELD, AQ_EX_GATED and AQ_EX_OWNED (a held add whose words
+# notes matched to a row already started, overflow_said `taken`) end the add with that exit; any
 # other exit is a refusal the op printed (`agent-queue: <why>`), which stops the whole command as `die` did, from
 # inside a $(...) too (store_rc). A held or gated exit ends only a subshell, so an op that can answer one is
 # never called inside $(...). Each wrapper below returns in bash first when its op has nothing to decide, so a
@@ -243,7 +246,7 @@ admit_run() {
   "$run" "$@" || rc=$?
   case "$rc" in
     0 | 1) return "$rc" ;;
-    "$AQ_EX_HELD" | "$AQ_EX_GATED") exit "$rc" ;;
+    "$AQ_EX_HELD" | "$AQ_EX_GATED" | "$AQ_EX_OWNED") exit "$rc" ;;
   esac
   store_rc "$rc"
 }

@@ -256,7 +256,7 @@ fn local_reader(q: &WidgetQuery, headers: &HeaderMap) -> bool {
 /// there only when it has the document's origin, so `base` must be the address the app fetches.
 fn push_register(base: &str) -> Option<widget_doc::Push> {
     base.starts_with("https://").then(|| widget_doc::Push {
-        register: format!("{}{}", base.trim_end_matches('/'), crate::push::REGISTER),
+        register_url: format!("{}{}", base.trim_end_matches('/'), crate::push::REGISTER),
     })
 }
 
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(
             push_register("https://agents.example.com/")
                 .unwrap()
-                .register,
+                .register_url,
             "https://agents.example.com/widget/push-register"
         );
         // Negative control: the format allows push.register only as https.

@@ -17,12 +17,12 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
     let mut levels = vec![];
     match needs {
         Some(n) => {
-            c.big = n.to_string();
+            c.big = Shown::note(&n.to_string());
             levels.push(lvl(n, Level::Warn));
         }
         // Unknown, never a 0 (rule 6), and never green.
         None => {
-            c.big = "-".into();
+            c.big = Shown::note("-");
             levels.push(Level::Nodata);
         }
     }
@@ -35,13 +35,18 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
         };
         let value = n.count.clone().unwrap_or_else(|| NO_DATA.into());
         levels.push(level);
-        c = c.part(&crate::reading::upper_first(&n.label), value, level);
+        c = c.part(&crate::reading::upper_first(n.label.full()), value, level);
     }
     // The stage registry or the snapshot unread is said, never Flowing.
     let unread = rail.error.as_ref().or(rail.stages_error.as_ref());
     let head = match (&rail.head, unread) {
-        (Some(h), _) => Some(row(&h.text, "", h.tone.into(), None)),
-        (None, Some(e)) => Some(row(format!("Flow not read: {e}"), "", Level::Warn, None)),
+        (Some(h), _) => Some(row(h.text.full(), "", h.tone.into(), None)),
+        (None, Some(e)) => Some(row(
+            format!("Flow not read: {}", e.full()),
+            "",
+            Level::Warn,
+            None,
+        )),
         (None, None) if rail.reading => None,
         (None, None) => Some(row("Flowing", "", Level::Ok, None)),
     };

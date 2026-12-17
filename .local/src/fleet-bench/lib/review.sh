@@ -296,12 +296,13 @@ prs_branches() {
 # counts as no owner) once idle past pr_idle_h_max; else blocked once idle past pr_blocked_h_max: checks
 # still pending (CI that never started or hung, whoever owns it), green with a running item that has not
 # landed it (a live item is no proof of progress: 30 such PRs sat 1 to 6 days after the 2026-12-13 forge
-# outage, every watch reading their item as at work; one the human merges, pr_owner human or a legal-pr item, waits on the human), or red checks
+# outage, every watch reading their item as at work; one the human merges, pr_owner human or a legal-pr or auth-pr item, waits on the human), or red checks
 # or a conflict with no running or queued item on it (a queued one is the fix waiting its turn); else
 # aged: a draft, or a PR opened before the last pr_window_d days, that no running or
 # queued item works (a backlog the human decides on, not a fresh stall, but never unlisted); else none.
 # A PR whose repo is a project the human turned off is class off whatever its state, so pr-stranded and
-# pr-blocked never name it (ar-7109). A GitHub PR of a repo whose canonical forge is Forgejo is class mirror:
+# pr-blocked never name it (ar-7109); so is one of a client's project this machine hides (project_visible): the
+# human's own work PRs share the fleet's gh login, and client work is never the personal fleet's to land (ar-9893). A GitHub PR of a repo whose canonical forge is Forgejo is class mirror:
 # no item can own it (a bare ref names the Forgejo PR) and the fleet never lands one (ar-9023).
 # branches: pushed branches no open PR names and no merged PR landed (prs_branches), idle past
 # pr_idle_h_max, each one to land, open a PR for or delete.
@@ -312,12 +313,14 @@ prs_json() {
   $BENCH_PRS_CMD > "$d/prs" || return 1
   : > "$d/off"
   off=$(dispatch_off_list) || { warn "prs: the off projects (#dispatch/off) cannot be read, so none is classed off"; off=; }
-  if [ -n "$off" ]; then
-    mapfile -t names < <(bench_store review-pr-repos < "$d/prs")
+  mapfile -t names < <(bench_store review-pr-repos < "$d/prs")
+  if [ "${#names[@]}" -gt 0 ]; then
     mapped=$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_of_repos_json "${names[@]}") ||
       { warn "prs: the PRs' repos cannot be mapped to projects ($BENCH_PROJECT_MAP)"; return 1; }
     jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$mapped" |
-      while IFS=$'\t' read -r repo p; do dispatch_off_project "$off" "$p" && printf '%s\n' "$repo"; done > "$d/off"
+      while IFS=$'\t' read -r repo p; do
+        if dispatch_off_project "$off" "$p" || ! PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_visible "$p"; then printf '%s\n' "$repo"; fi
+      done > "$d/off"
   fi
   $BENCH_BRANCHES_CMD > "$d/branches" || return 1
   $BENCH_FORGEJO_CMD > "$d/forgejo" || return 1
@@ -329,7 +332,7 @@ prs_json() {
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
 # stranded (no running, queued or waiting item names it in pr:/open_pr: or lands it as a land step, and no review item
 # is stacked on a live one: review.rs owners), blocked (cannot land and nobody pushed, or green and its running item has not landed it), aged (a draft or a PR past the window
-# that no live item works), off (its project is turned off), mirror (a GitHub mirror PR of a Forgejo repo), and the pushed branches no PR owns (salvage/* included): land, open a PR or
+# that no live item works), off (its project is turned off, or a client's this machine hides), mirror (a GitHub mirror PR of a Forgejo repo), and the pushed branches no PR owns (salvage/* included): land, open a PR or
 # delete. --check prints one `RED <line>` per PR or branch in that class, so a Sentinel quarantine covers
 # each one, not only the last line (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any is (stranded and
 # blocked are Sentinel watches, pr-stranded and pr-blocked, so one that stays red masks no other); 2 when
@@ -351,7 +354,7 @@ cmd_prs() {
            | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | "RED \(line)") end end)' <<<"$json") \
         || { echo "unreadable: fleet-bench prs could not class the PRs"; return 2; }
       [ -z "$out" ] || { printf '%s\n' "$out"; return 1; } ;;
-    *) jq -r "$PRS_LINE"'"open PRs: \(.prs | length), stranded after \(.bounds.idle_h)h with no live item, blocked after \(.bounds.blocked_h)h idle, aged past \(.bounds.window_d)d or a draft, off when its project is off (#dispatch/off), mirror when it is a GitHub mirror PR of a Forgejo repo; idle counts from the last commit",
+    *) jq -r "$PRS_LINE"'"open PRs: \(.prs | length), stranded after \(.bounds.idle_h)h with no live item, blocked after \(.bounds.blocked_h)h idle, aged past \(.bounds.window_d)d or a draft, off when its project is off (#dispatch/off) or a client project hidden here, mirror when it is a GitHub mirror PR of a Forgejo repo; idle counts from the last commit",
         (["stranded", "blocked", "aged", "off", "mirror"][] as $c | [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
           | "", "\($c): \(length)", (.[] | "  " + line)),
         "", "unowned branches (land, open a PR or delete): \(.branches | length)", (.branches | sort_by(-.idle_h) | (.[:20][] | "  " + branch_line), if length > 20 then "  and \(length - 20) more: fleet-bench prs --check branches" else empty end)' <<<"$json" ;;

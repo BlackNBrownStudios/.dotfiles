@@ -741,6 +741,38 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_failure 255
 }
 
+@test "fleet-host-run with one shell-string arg containing = runs it as a command and never prints the worker env (ar-9969)" {
+  stub ssh 'exec env WORKER_SECRET=top-secret-token sh -c "${*: -2}"'
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'x=ok; echo "res=$x"'
+  assert_success
+  assert_output 'res=ok'
+
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'echo a=b'
+  assert_success
+  assert_output 'a=b'
+
+  # Same on this machine (_fh_here).
+  FLEET_HOST=hp-victus WORKER_SECRET=top-secret-token run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'x=here; echo "res=$x"'
+  assert_success
+  assert_output 'res=here'
+
+  # Calls with only NAME=VALUE args or an env flag are refused instead of printing env.
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus A=1 B=2
+  assert_failure 2
+  refute_output --partial 'WORKER_SECRET'
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus --
+  assert_failure 2
+  refute_output --partial 'WORKER_SECRET'
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus A=1
+  assert_failure 2
+  refute_output --partial 'WORKER_SECRET'
+
+  # NAME=VALUE words before a real command still pass through as env assignments.
+  run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus GREETING=hi sh -c 'echo "$GREETING"'
+  assert_success
+  assert_output 'hi'
+}
+
 @test "fleet_cap_hosts: every host that sets agent_cpus, in any group, worker or not" {
   cat >> "$FLEET_INVENTORY" <<'YAML'
           agent_cpus: 1-7,9-15
@@ -778,4 +810,48 @@ YAML
   FLEET_INVENTORY=/nonexistent run fleet_ci_only_hosts
   assert_success
   assert_output ''
+}
+
+@test "fleet_lease_here is false only when another machine holds the lease (fleet-lease held exit 1), and passes --lease on" {
+  local rc
+  for rc in 0 1 2; do
+    stub fleet-lease "echo \"\$*\" >> \"\$NOTES_FIXTURE/lease.calls\"; echo noise; exit $rc"
+    run fleet_lease_here --lease tools
+    if [ "$rc" = 1 ]; then assert_failure 1; else assert_success; fi
+    assert_output ''
+  done
+  assert_equal "$(sort -u "$NOTES_FIXTURE/lease.calls")" 'held --lease tools'
+  # FLEET_LEASE names the command, as a test's stub does.
+  FLEET_LEASE=false run fleet_lease_here
+  assert_failure 1
+}
+
+@test "fleet_ssh_why names a refused login or an unknown host key with rc 0, and a host down, slow or off the roster with rc 1" {
+  run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
+  assert_success
+  assert_output "hp-victus refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
+  run fleet_ssh_why hp-victus 'Host key verification failed.'
+  assert_success
+  assert_output "hp-victus's ssh host key is not the one this machine knows (home-config docs/host-access.md)"
+  run fleet_ssh_why hp-victus 'fleet-hosts: kb@192.0.2.30 did not finish in 1s'
+  assert_failure 1
+  assert_output 'hp-victus did not finish within the ssh deadline (FLEET_SSH_DEADLINE)'
+  run fleet_ssh_why hp-victus 'fleet-hosts: hp-victus skipped: a call to it ran past 1s earlier in this run'
+  assert_failure 1
+  assert_output --partial 'did not finish within the ssh deadline'
+  # The remote command's own "ran past" or "did not finish in" text is no ssh deadline: only fleet-hosts' line is.
+  run fleet_ssh_why hp-victus 'step 3 ran past its budget; build did not finish in 60s'
+  assert_failure 1
+  assert_output 'hp-victus failed over ssh, and no ssh line says why'
+  run fleet_ssh_why nobox "fleet-hosts: nobox is not in $FLEET_HOSTS_GROUP"
+  assert_failure 1
+  assert_output "nobox is not on the fleet roster ($FLEET_HOSTS_GROUP)"
+  # A local file's "Permission denied;" is no login refusal (the negative control).
+  run fleet_ssh_why hp-victus 'open ~/.ssh/config: Permission denied; connect to host 192.0.2.30 port 22: Connection timed out'
+  assert_failure 1
+  assert_output 'hp-victus did not answer ssh'
+  # No ssh line: the command it ran may have exited 255 itself, so ssh is not blamed.
+  run fleet_ssh_why hp-victus ''
+  assert_failure 1
+  assert_output 'hp-victus failed over ssh, and no ssh line says why'
 }

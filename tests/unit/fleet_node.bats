@@ -83,11 +83,11 @@ owners_all() {
     chmod +x "$HOME/.local/bin/$name"
   done
   # The tracked links into the fleet crate's build: fronts whose --version passes.
-  for name in agent-queue claude-acct agent-ask fleet-bench fleet-forge; do
+  for name in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
-  export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1
+  export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1
   echo 'https://hc.example.invalid/ping/abc' >"$SENTINEL_DEADMAN_URL_FILE"
   mkdir -p "$HOME/.agent/watches"
   export AGENT_STORE_DIR="$HOME/.agent"
@@ -362,7 +362,7 @@ homes_with_peer() {
   homes_with_peer 'kblack0610@host: Permission denied (publickey,password).'
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output "node2 refuses this machine's ssh login, so its sessions go uncounted here: authorize this machine's key there (home-config authorized_keys_extra)"
+  assert_output "node2 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra), so its sessions go uncounted here"
 }
 
 @test "a lease home whose host key this node does not know is named" {
@@ -824,6 +824,26 @@ tools_all() {
   FLEET_READY_MEM_FLOOR_MB=5G run "$FLEET_NODE" ready
   assert_failure 1
   assert_output --partial "FLEET_READY_MEM_FLOOR_MB is '5G', not a number of MiB"
+}
+
+@test "a home whose roster row says fleet_place: false needs only the no-place floor" {
+  lease_ready_all
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n          fleet_place: false\n' >"$FLEET_INVENTORY"
+  # A roster row makes node1 a fleet worker, which reads its account tokens differently: only the memory line matters here.
+  FLEET_READY_MEM_FLOOR_MB=999999999 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1 run "$FLEET_NODE" ready
+  refute_output --partial 'MiB of memory'
+  FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_NOPLACE_MEM_FLOOR_MB=999999999 run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial 'under the 999999999 MiB agent-web and the singleton lanes (fleet_place: false, no sessions) need (FLEET_READY_NOPLACE_MEM_FLOOR_MB)'
+  FLEET_READY_NOPLACE_MEM_FLOOR_MB=5G run "$FLEET_NODE" ready
+  assert_output --partial "FLEET_READY_NOPLACE_MEM_FLOOR_MB is '5G', not a number of MiB"
+  # A placing row, and no row at all, stay on the session floor.
+  sed -i '/fleet_place: false/d' "$FLEET_INVENTORY"
+  FLEET_READY_MEM_FLOOR_MB=999999999 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1 run "$FLEET_NODE" ready
+  assert_output --partial 'under the 999999999 MiB agent-web, the singleton lanes and the sessions need (FLEET_READY_MEM_FLOOR_MB)'
+  rm "$FLEET_INVENTORY"
+  FLEET_READY_MEM_FLOOR_MB=999999999 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1 run "$FLEET_NODE" ready
+  assert_output --partial '(FLEET_READY_MEM_FLOOR_MB)'
 }
 
 @test "a home with no Sentinel watches store is a need, not a pass" {

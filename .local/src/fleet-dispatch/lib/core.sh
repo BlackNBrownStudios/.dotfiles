@@ -2,6 +2,17 @@
 # fleet-dispatch lib/core.sh: The shared vocabulary every other concern uses: the conf load, say and logline, repo and item lookups, the harness and canary predicates, runnable and next_items, the lease guard and the main verb dispatch (item-tier).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# scratch_run <dir> <fn> -- run <fn> (it sees the caller's locals), then remove the scratch <dir> however it ended, with <fn>'s
+# status. Not a RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace one
+# would fire on every nested return (tests/lint.sh rule 8). The `||` turns set -e off inside <fn>; fleet-dispatch runs
+# without it (set -uo pipefail), so <fn> runs as it did under the trap.
+scratch_run() {
+  local _scratch_rc=0
+  "$2" || _scratch_rc=$?
+  rm -rf "$1"
+  return "$_scratch_rc"
+}
+
 # dispatch_conf_load -- set each DISPATCH_* the environment does not from its live dispatch.* setting, else the
 # conf line (dispatch_conf_pairs), then exit 78 (EX_CONFIG) when any of DISPATCH_CONF_KEYS is still unset or an
 # override row is malformed
@@ -252,21 +263,29 @@ load_kinds() {
     | map(tostring | gsub("[\t\n]"; " ")) | join("\t")' <<<"$doc")
 }
 
-# load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_OBSERVER and DISPATCH_CLEANUP_NOT from classes.json `tier3`
-# (skip, observer, cleanup_not); a value already in the environment wins. An empty regex matches every row, so
-# a registry that lacks one stops the run (78) instead of skipping or ranking every row.
-#  - skip: the human-merge list fill never promotes, whatever the judge says. Release cuts, secrets and auth,
-#    production data migrations (ask BwiKfB, 2026-11-21), money (the go hard gate), a device or the human's own
-#    machine, and wishes. Case-insensitive ERE.
+# load_tier3_policy: DISPATCH_T3_SKIP, DISPATCH_T3_SKIP_WORDS, DISPATCH_T3_AUTHPR, DISPATCH_T3_OBSERVER and
+# DISPATCH_CLEANUP_NOT from classes.json `tier3` (skip, skip_words, authpr, observer, cleanup_not); a value already in
+# the environment wins. An empty regex matches every row, so a registry that lacks skip, observer or cleanup_not stops
+# the run (78) instead of skipping or ranking every row; an empty skip_words or authpr is off.
+#  - skip: the human-merge list fill never promotes, whatever the judge says, matched against a row's kind
+#    (`kind/<kind>`) and each of its tags (`#needs/human-merge`) one by one, never its words (t3_skip_into). Release cuts,
+#    secrets and auth, production data migrations (ask BwiKfB, 2026-11-21), money (the go hard gate), a device or
+#    the human's own machine: the row carries #needs/human-merge. Case-insensitive ERE.
+#  - skip_words: the title words that list matched before it read tags (they held about 60 rows that were agent
+#    work, plan show-me-all-347-keen-karp P5), kept until the human answers ask RZ6TvB.
+#  - authpr: the auth words of skip_words, matched (case-insensitive ERE) against each skip_words match. A row whose
+#    every match is one is an auth row, which policy.md's auth-pr rule may still start as a PR the human merges
+#    (authpr_row); a skip tag or kind holds it all the same.
 #  - observer: an improvement row (`#kpi/<k>`, filed by `fleet-bench improve`) or a typed finding retro and
 #    triage file. jq (Oniguruma) regex, matched case-insensitively against the row body.
 #  - cleanup_not: a row that touches what policy.md's tier 3 calls shared infrastructure is never cleanup,
 #    whatever its kind (review of #1222, 2026-11-06). Matched case-blind.
 load_tier3_policy() {
-  local s o c
-  if [ -z "${DISPATCH_T3_SKIP:-}" ] || [ -z "${DISPATCH_T3_OBSERVER:-}" ] || [ -z "${DISPATCH_CLEANUP_NOT:-}" ]; then
-    IFS=$'\001' read -r s o c < <(jq -j '.tier3 | (.skip // ""), "\u0001", (.observer // ""), "\u0001", (.cleanup_not // "")' "$DISPATCH_CLASSES")
-    : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}"
+  local s w o c a
+  if [ -z "${DISPATCH_T3_SKIP:-}" ] || [ -z "${DISPATCH_T3_SKIP_WORDS+x}" ] || [ -z "${DISPATCH_T3_OBSERVER:-}" ] ||
+    [ -z "${DISPATCH_CLEANUP_NOT:-}" ] || [ -z "${DISPATCH_T3_AUTHPR+x}" ]; then
+    IFS=$'\001' read -r s w o c a < <(jq -j '.tier3 | (.skip // ""), "\u0001", (.skip_words // ""), "\u0001", (.observer // ""), "\u0001", (.cleanup_not // ""), "\u0001", (.authpr // "")' "$DISPATCH_CLASSES")
+    : "${DISPATCH_T3_SKIP:=$s}" "${DISPATCH_T3_SKIP_WORDS=$w}" "${DISPATCH_T3_OBSERVER:=$o}" "${DISPATCH_CLEANUP_NOT:=$c}" "${DISPATCH_T3_AUTHPR=$a}"
   fi
   [ -n "$DISPATCH_T3_SKIP" ] && [ -n "$DISPATCH_T3_OBSERVER" ] && [ -n "$DISPATCH_CLEANUP_NOT" ] ||
     { echo "fleet-dispatch: tier3 skip, observer and cleanup_not are not all set in $DISPATCH_CLASSES" >&2; exit "$EX_CONFIG"; }
@@ -580,30 +599,33 @@ lease_guard() {
 # carries it there.
 reads_here() {
   [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 0
-  fleet-lease held >/dev/null 2>&1
-  [ $? != 1 ]
+  fleet_lease_here
 }
 
 # holder_hop <verb> [args] -- run the verb on the fleet lease holder, one hop (fleet_host_run), with its rc;
 # 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one);
-# 2 and an `unreadable:` line when ssh to the holder fails (rc 255: a refused login, a holder down, a
-# deadline or wedged skip, each with fleet-hosts' or ssh's own line above it). A one-way worker always
-# does: hp-victus logs in to no peer (home-config ansible/inventory.yml), so its hop was a raw publickey
-# refusal and rc 255 (2026-12-11, after #5620). The line goes to stdout, as the verbs' own failed reads do.
+# 2 and an `unreadable:` line when ssh to the holder fails (rc 255), naming the cause fleet_ssh_why reads
+# from fleet-hosts' or ssh's own line, which goes to stderr first. A one-way worker always fails: hp-victus
+# logs in to no peer (home-config ansible/inventory.yml), so its hop was a raw publickey refusal and rc 255
+# (2026-12-11, after #5620). The line goes to stdout, as the verbs' own failed reads do.
 # row-state then adds the last pass's count from the holder's synced KPI log (unowned_last), still rc 2: a worker
 # with no ssh to the holder had no count at all (verify-ar-4364, ar-9268).
 holder_hop() {
-  local holder rc=0
+  local holder err rc=0
   if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
     [ "$1" != row-state ] || unowned_last
     return 2
   fi
   # Twice the deadline: the holder's own verb ends its worker calls by one (fleet_ssh_bound), so a wedged
-  # worker there reads as that worker, never as the holder.
-  FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 )) fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" || rc=$?   # mechanism: derived from the verb's own bound
+  # worker there reads as that worker, never as the holder. Local, so fleet_host_run reads it and no caller does.
+  local FLEET_SSH_DEADLINE=$(( ${FLEET_SSH_DEADLINE:-0} * 2 ))   # mechanism: derived from the verb's own bound
+  # stdout passes through on fd 3; stderr is kept for fleet_ssh_why, then written out whatever the rc, so a
+  # hopped verb's stderr comes after its stdout, not as it goes.
+  { err=$(fleet_host_run "$holder" env FLEET_DISPATCH_HOP=1 fleet-dispatch "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
+  [ -z "$err" ] || printf '%s\n' "$err" >&2
   [ "$rc" = 255 ] || return "$rc"
-  echo "unreadable: $1 answers on the fleet lease holder $holder, and ssh to it failed (rc 255)"
+  echo "unreadable: $1 answers on the fleet lease holder, and $(fleet_ssh_why "$holder" "$err") (rc 255)"
   [ "$1" != row-state ] || unowned_last
   return 2
 }
@@ -658,28 +680,37 @@ item_pinned() {
 # One change an area at a time: an item with no work in flight (no branch:, pr: or open_pr:) and an area is left out
 # while another item holds that area (area_holders), and of several such items of one free area only the first in
 # agent-queue's order (the start order next_items keeps) is listed, as picks lists the first row of an area: one a
-# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it, and a validate item works no area (AREA_JQ, which area_holders reads too), so validate items never wait on each other (ar-9852).
+# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it, and a validate item works no area (AREA_JQ, which area_holders reads too), so validate items never wait on each other (ar-9852). Each item it leaves out is named with its gate once a pass (runnable_held, held_mark; ar-9880).
 # Why: items that enter the queue directly (plan phases, reds, triage) skipped the fill-time area rule, and 9 dispatch
 # fixes ran at once on 2026-12-14 (plan plsea-look-at-all-composed-chipmunk P4).
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
 # RUNNABLE_JQ is that rule once, for a queued item: runnable and room_record read it.
 RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
-runnable() {
+runnable() { runnable_read kept "$@"; }
+# runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
+# (by: its live session) or area (by: the item that holds its area, and area: that project/area). held_mark names each.
+runnable_held() { runnable_read held; }
+# runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
+runnable_read() {
   local q
   local holders
-  q=$(agent-queue list --json ${1:+"$1"} --state queued 2>/dev/null) || return 1
+  q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || return 1
   holders=$(area_holders) || return 1
   # bounded: one line per active item that holds an area
-  jq -sc --arg live " $(live_session_ids | paste -sd' ') " \
+  jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " \
     --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ$AREA_JQ"'
     def area_bound: works_area and (in_flight | not) and (.tags | words | index("red")) == null;
     def akey: "\(.project)/\(.area)" | ascii_downcase;
-    map(select(runnable and (any((.sessions // "") | split(" ")[] | select(. != ""); . as $s | $live | contains(" " + $s + " ")) | not)))
-    | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: []};
-        if ($i | area_bound) then ($i | akey) as $a
-          | if (.taken[$a] // $i.slug) != $i.slug then . else .taken[$a] = $i.slug | .out += [$i] end
+    def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;
+    map(select(runnable))
+    | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: [], hold: []};
+        ($i | live_run) as $s
+        | if $s != null then .hold += [$i + {held: {gate: "live", by: $s}}]
+        elif ($i | area_bound) then ($i | akey) as $a
+          | if (.taken[$a] // $i.slug) != $i.slug then .hold += [$i + {held: {gate: "area", by: .taken[$a], area: $a}}]
+            else .taken[$a] = $i.slug | .out += [$i] end
         else .out += [$i] end)
-    | .out[] | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
+    | (if $want == "held" then .hold else .out end)[] | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
@@ -700,16 +731,16 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" && forge_ready || return 1 ;; stats | starved | headroom | hosts | row-state) reads_here || [ "$1 ${2:-}" = "stats --room" ] || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed (room_snapshot)
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" && forge_ready || return 1 ;; stats | starved | headroom | hosts | row-state) [ "$1 ${2:-}" = "stats --room" ] || reads_here || { holder_hop "$@"; return; } ;;   # --room reads the copy the holder pushed and asks reads_here itself (room_snapshot), once: a second `fleet-lease held` here was 0.15 s of the 0.67 s a page read waited on (ar-9980)
   esac
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; cmd_run "$@"; start_failed_end $?; local rc=$?
+      shift; local room_line='' room_picks=0; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
-      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red or the core-only policy says so (outside_mark).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; }; pass_mark share
+      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red or the core-only policy says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; held_mark; }; pass_mark share
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
@@ -731,7 +762,7 @@ main() {
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       pass_steps_end "$ran"
       return "$rc" ;;
-    kick) cmd_kick ;;
+    kick) local room_line='' room_picks=0 krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; trap - TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     covered) cmd_covered ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;

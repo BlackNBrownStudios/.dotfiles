@@ -50,7 +50,7 @@ const spa = tblTab({
 
 function spgAreas(d) {
   const t = d.area_table, labels = sprLabels(d.area_heads, ["rows", "delivered", "pending", "dropped", "pts"]), cols = tblCols(t, labels);
-  const row = (a) => `<tr class="jr" data-spgroup="${esc("group:" + sprQuote(a.group))}" title="rows of ${esc(a.group)}">${cols.map((c) => `<td${c.key === "group" ? "" : ` class="n"`}>${esc(a[c.key])}</td>`).join("")}</tr>`;
+  const row = (a) => `<tr class="jr" data-spgroup="${esc("group:" + sprQuote(a.group))}" title="rows of ${esc(a.group)}">${cols.map((c) => `<td${c.key === "group" ? "" : ` class="n"`}>${esc(c.key === "pts" ? shownFull(a.pts) : a[c.key])}</td>`).join("")}</tr>`;
   return d.areas.length ? tblPanel(tblHead(t, labels), d.areas.map(row)) : tblEmpty(t, "No row in this window.");
 }
 
@@ -63,7 +63,7 @@ function spgHead(d) {
     ` ${near(g.prev, "previous")} ${near(g.next, "next")}</nav>` +
     secHead("p-sprint-page", `Sprint ${g.version}`, null) +
     (g.state === "open" ? `<div class="opts"><a class="btn" href="${esc(withQuery(hrefTo("project", pst.open + "/rows"), "q=" + encodeURIComponent("version:=" + g.version)))}">Compose wave</a></div>` : "") +
-    `<div class="kb-card">${g.head.map((l) => `<div class="cline">${esc(l)}</div>`).join("")}</div>` +
+    `<div class="kb-card">${g.head.map((l) => `<div class="cline">${esc(shownFull(l))}</div>`).join("")}</div>` +
     errPanels(g.errors) +
     secHead("p-sprint-areas", "By area", at.total) +
     tblBlock("sb", "spg-area", at, "search, or group:Engine", () => spgAreas(d)) +
@@ -75,7 +75,7 @@ function spgRows(d) {
   const cell = (r, i, k) => {
     if (k === "pts") return `<td class="n">${r.pts}</td>`;
     if (k === "interrupt") return `<td>${r.interrupt ? `<span class="qtag">interrupt</span>` : "-"}</td>`;
-    if (k === "title") return `<td class="wrap">${esc(r.title)}</td>`;
+    if (k === "title") return `<td class="wrap">${esc(shownFull(r.title))}</td>`;
     if (k === "outcome") return `<td${r.outcome === "dropped" ? ` class="warn"` : ""}>${pDash(r.outcome)}</td>`;
     const v = r[SPG_CELL[k] || k];
     return `<td>${k === "id" ? tblLink(tblLinks(t, i).id, v) : pDash(v)}</td>`;
@@ -107,10 +107,12 @@ function sprWindows(d) {
   const t = d.table, labels = sprLabels(d.heads), cols = tblCols(t, labels);
   const cell = (s, i, k) => {
     if (k === "version" || k === "project") return `<td>${tblLink(tblLinks(t, i)[k], s[k])}</td>`;
-    if (k === "finish" && s.late) return `<td class="warn">${esc(s.finish)} late</td>`;
-    if (k === "left" && s.left === "over") return `<td class="warn">over</td>`;
-    if (k === "left" && s.left === "queued") return `<td class="muted">queued</td>`;
-    return `<td>${pDash(k === "build" && s.build === "none" ? "" : s[k])}</td>`;
+    if (k === "finish" && s.late) return `<td class="warn">${esc(shownFull(s.finish))} late</td>`;
+    if (k === "left" && shownFull(s.left) === "over") return `<td class="warn">over</td>`;
+    if (k === "left" && shownFull(s.left) === "queued") return `<td class="muted">queued</td>`;
+    // left, done and finish are a Shown chip (an object); the rest of a window's cells are plain words.
+    const v = s[k] && typeof s[k] === "object" ? shownFull(s[k]) : s[k];
+    return `<td>${pDash(k === "build" && s.build === "none" ? "" : v)}</td>`;
   };
   return d.rows.length
     ? tblPanel(tblHead(t, labels), d.rows.map((s, i) => `<tr>${cols.map((c) => cell(s, i, c.key)).join("")}</tr>`))
@@ -120,7 +122,7 @@ function sprWindows(d) {
 // Each project's last scored window, unscoped only.
 function sprLast(d) {
   const t = d.last_table, labels = sprLabels(d.last_heads), cols = tblCols(t, labels);
-  const cell = (l, i, k) => (k === "line" ? `<td class="wrap muted">${esc(l.line)}</td>` : `<td>${tblLink(tblLinks(t, i)[k], l[k])}</td>`);
+  const cell = (l, i, k) => (k === "line" ? `<td class="wrap muted">${esc(shownFull(l.line))}</td>` : `<td>${tblLink(tblLinks(t, i)[k], l[k])}</td>`);
   return d.last.length
     ? tblPanel(tblHead(t, labels), d.last.map((l, i) => `<tr>${cols.map((c) => cell(l, i, c.key)).join("")}</tr>`))
     : tblEmpty(t, "No project has a scored window.");

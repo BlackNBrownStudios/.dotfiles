@@ -56,10 +56,10 @@ triage_rows() {
 # log_lines -> each readable run of the last TRIAGE_LOG_HOURS, oldest first, as "<name> TAB <err
 # start>", then one "<name> TAB <err start> TAB <normalized> TAB <line>" per error line it logged.
 # Each run's bytes come from its runs.jsonl err range; a range past the end of the log was rotated
-# away and is no run. An error line is one TRIAGE_ERR_RE matches, case folded, and its normalized form
-# is log_norm's (the binary's triage-log-lines). rc 1 when runs.jsonl cannot be read. In a triage
-# pass (TRIAGE_LOG_READ set) it answers from the one read triage_snap kept, which triage_log_rows and
-# log_recent then share.
+# away and is no run. An error line is one TRIAGE_ERR_RE matches and TRIAGE_INFO_RE does not, case
+# folded, and its normalized form is log_norm's (the binary's triage-log-lines). rc 1 when
+# runs.jsonl cannot be read. In a triage pass (TRIAGE_LOG_READ set) it answers from the one read
+# triage_snap kept, which triage_log_rows and log_recent then share.
 log_lines() {
   local sd
   if [ -n "${TRIAGE_LOG_READ:-}" ]; then
@@ -69,7 +69,7 @@ log_lines() {
   fi
   proof_lib && sd=$(proof_state_dir)
   [ -n "$sd" ] && [ -r "$sd/runs.jsonl" ] || return 1
-  bench_store triage-log-lines --state-dir "$sd" --since $(($(now) - TRIAGE_LOG_HOURS * 3600)) --err-re "$TRIAGE_ERR_RE"
+  bench_store triage-log-lines --state-dir "$sd" --since $(($(now) - TRIAGE_LOG_HOURS * 3600)) --err-re "$TRIAGE_ERR_RE" --info-re "$TRIAGE_INFO_RE"
 }
 
 # triage_log_rows -> one row per runner stderr error signature seen in BENCH_GUARD_RECUR or more

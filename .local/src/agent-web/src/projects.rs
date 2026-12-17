@@ -238,14 +238,14 @@ mod tests {
     fn cards() -> Projects {
         let card = |name: &str, stage: &str, waiting: usize| Card {
             profile: "personal".into(),
-            name: name.into(),
+            project: name.into(),
             stage: stage.into(),
             waiting,
             ..Default::default()
         };
         Projects {
             cards: vec![card("garden", "alpha", 1), card("demo", "beta", 0)],
-            unlinked: vec!["dotfiles: tidy".into()],
+            unlinked: vec![hub_core::display::Shown::note("dotfiles: tidy")],
             errors: vec![hub_core::display::Shown::note("notes projects failed")],
             board_open: Some(7),
             board_running: Some(2),
@@ -345,7 +345,7 @@ mod tests {
         assert_eq!(got["cards"][0]["pace"], 0.0);
         assert_eq!(got["table"]["total"], 2);
         assert_eq!(got["table"]["shown"], 1);
-        assert_eq!(got["unlinked"][0], "dotfiles: tidy");
+        assert_eq!(got["unlinked"][0]["text"], "dotfiles: tidy");
         assert_eq!(got["errors"][0]["text"], "notes projects failed");
         // The Focus strip offers every card, never only the view's.
         assert_eq!(got["focus"]["all"].as_array().unwrap().len(), 2);

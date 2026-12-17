@@ -175,7 +175,7 @@ fn the_board_carries_the_sections_block_under_its_own_sort() {
         &Default::default(),
     );
     assert_eq!(b.table.sort, "cost", "the main table's sort is its own");
-    assert_eq!(b.sections.all[0], "All PRs");
+    assert_eq!(b.sections.all_cells[0], "All PRs");
     assert!(board(
         &Costs::default(),
         "model",
@@ -747,7 +747,7 @@ fn a_row_with_no_models_books_its_whole_cost_unrecorded() {
     let mut row = sess("x", "p", "claude", "queue", &[]);
     row.usd = 3.0;
     let d = day("2027-01-14", vec![row.clone()]);
-    let v = slices(&[&d]);
+    let v = slices(&Costs::default(), &[&d]);
     assert_eq!(
         (v.len(), v[0].model.as_str(), v[0].cost),
         (1, "unrecorded", 3.0)
@@ -756,7 +756,7 @@ fn a_row_with_no_models_books_its_whole_cost_unrecorded() {
     row.models.insert("claude-opus-5-5".into(), 0.0);
     let d = day("2027-01-14", vec![row]);
     assert_eq!(
-        slices(&[&d])[0].model,
+        slices(&Costs::default(), &[&d])[0].model,
         "unrecorded",
         "a model with no dollars splits nothing"
     );
@@ -768,7 +768,7 @@ fn a_row_with_no_models_books_its_whole_cost_unrecorded() {
         &[("<synthetic>", 1.0), ("gpt-5.4+gpt-5.4-mini", 4.0)],
     );
     let d = day("2027-01-14", vec![odd]);
-    let v = slices(&[&d]);
+    let v = slices(&Costs::default(), &[&d]);
     assert_eq!(
         (v.len(), v[0].model.as_str(), v[0].alias.as_str(), v[0].cost),
         (1, "gpt-5.4+gpt-5.4-mini", "", 5.0),
@@ -896,8 +896,9 @@ fn the_fleet_block_reads_its_file_and_history_reads_the_snapshots() {
     assert!(c
         .fleet_cost
         .why
-        .as_deref()
+        .as_ref()
         .unwrap()
+        .full()
         .starts_with("nothing read: "));
     assert!(c.live.is_none(), "no file, no live day");
     std::fs::write(
@@ -917,12 +918,12 @@ fn the_fleet_block_reads_its_file_and_history_reads_the_snapshots() {
     read_files(&mut c, &paths, NOW);
     let f = &c.fleet_cost;
     assert_eq!(
-        (f.why.clone(), f.usd.as_str(), f.as_of),
-        (None, "$5.00", Some(NOW))
+        (f.why.is_none(), f.usd.text(), f.as_of),
+        (true, "$5.00", Some(NOW))
     );
     let days: Vec<_> = c.history.rows.iter().filter(|r| r.kind == "day").collect();
     assert_eq!(
-        (days.len(), days[0].period.as_str(), days[0].total.as_str()),
+        (days.len(), days[0].when.as_str(), days[0].total.as_str()),
         (1, "01-14", "$738"),
         "a day with no fitted rate is not a $0 day"
     );
@@ -1003,7 +1004,7 @@ fn the_board_carries_direct_lazer_beside_the_live_tile() {
     assert_eq!((b.direct.usd, b.direct.unpriced), (2.5, 0));
     let j = serde_json::to_value(&b).unwrap();
     assert_eq!(j["direct"]["note"], DIRECT_NOTE);
-    assert!(j["fleet_cost"]["usd"].is_string());
+    assert!(j["fleet_cost"]["usd"]["text"].is_string(), "a Shown: {j}");
 }
 
 #[test]
@@ -1027,4 +1028,240 @@ fn the_models_read_takes_a_row_fleet_bench_could_not_price() {
     let mut l = Line::default();
     evaluate(&mut l, &[&e.models[0], &odd]);
     assert_eq!(l.per_pr, Some(5.0));
+}
+
+/// A done queue item's facts for the work cut.
+fn done_item(board: &str, tags: &[&str], rows: &[&str], plan: bool, landed: bool) -> Facts {
+    Facts {
+        board: board.into(),
+        tags: tags.iter().map(|s| s.to_string()).collect(),
+        row_tags: rows.iter().map(|s| s.to_string()).collect(),
+        plan,
+        done: true,
+        landed,
+        landed_on: None,
+    }
+}
+
+/// A $`usd` session with `origin` that worked `slug`.
+fn worked(id: &str, origin: &str, slug: Option<&str>, usd: f64) -> Sess {
+    Sess {
+        queue_item: slug.map(String::from),
+        ..sess(id, "p", "claude", origin, &[("claude-opus-5-5", usd)])
+    }
+}
+
+/// A $47 day with one session per work class, "(no class)" being a hand run whose item the
+/// queue read did not find, and the items the others name.
+fn work_costs() -> Costs {
+    let rows = vec![
+        worked("a", "interactive", None, 1.0),
+        worked("b", "queue", Some("prod"), 2.0),
+        worked("b2", "queue", Some("prod2"), 2.0),
+        worked("c", "queue", Some("alarm"), 3.0),
+        worked("d", "queue", Some("fault"), 4.0),
+        worked("e", "queue", Some("phase"), 5.0),
+        worked("f", "queue", Some("infra"), 6.0),
+        worked("g", "resume", Some("prod"), 7.0),
+        worked("h", "runner", None, 8.0),
+        worked("i", "hand", Some("gone"), 9.0),
+    ];
+    let items = [
+        ("prod", done_item("shop", &[], &[], false, true)),
+        ("prod2", done_item("shop", &[], &[], false, false)),
+        (
+            "alarm",
+            done_item(
+                "agent-runtime",
+                &["watch"],
+                &["why/firing-alert"],
+                false,
+                true,
+            ),
+        ),
+        (
+            "fault",
+            done_item("agent-runtime", &[], &["why/runtime-fault"], false, true),
+        ),
+        ("phase", done_item("agent-runtime", &[], &[], true, true)),
+        ("infra", done_item("home-config", &[], &[], false, false)),
+    ];
+    Costs {
+        at: NOW,
+        spend_days: vec![day("2027-01-14", rows)],
+        items: items.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        ..Costs::default()
+    }
+}
+
+/// The work cut: one session per class, each class a line, and the lines sum to the day total.
+/// Its landed rate is a class's landed items over its done ones, and $ per PR its cost over them.
+#[test]
+fn the_work_cut_classes_each_session_by_its_item_and_sums_to_the_total() {
+    let b = board(
+        &work_costs(),
+        "work",
+        "7d",
+        "",
+        "",
+        "",
+        Keys::default(),
+        &Default::default(),
+    );
+    assert_eq!(b.columns, columns("work"));
+    let mut got = names(&b, "work");
+    got.sort();
+    let want = [
+        "(no class)",
+        "fleet alarm check",
+        "fleet fix",
+        "fleet plan phase",
+        "infra",
+        "product",
+        "resume or nudge",
+        "runner",
+        "you",
+    ];
+    assert_eq!(got, want);
+    assert!(
+        (b.shown_usd - 47.0).abs() < 1e-9,
+        "the work lines sum to the day total"
+    );
+    let line = |w: &str| {
+        b.rows
+            .iter()
+            .find(|r| r.work.as_deref() == Some(w))
+            .unwrap()
+    };
+    assert_eq!(
+        (
+            line("product").sessions,
+            line("product").landed,
+            line("product").per_pr
+        ),
+        (Some(2), Some(0.5), Some(4.0)),
+        "two done items, one landed: the class's $4 over its one PR"
+    );
+    let infra = line("infra");
+    assert_eq!(
+        (infra.landed, infra.per_pr),
+        (Some(0.0), None),
+        "none landed: no $ per PR"
+    );
+    assert_eq!(
+        line("resume or nudge").per_pr,
+        Some(7.0),
+        "a resume of a landed item counts its PR"
+    );
+}
+
+/// Three nightly days: one outside the 30d the queue read covers, product work whose item landed
+/// the next day, and a fleet fix that landed that day beside the human's own session.
+fn work_days() -> Costs {
+    let on = |s: Sess, item: &str| Sess {
+        queue_item: Some(item.into()),
+        ..s
+    };
+    let landed = |board: &str, day: &str| Facts {
+        board: board.into(),
+        done: true,
+        landed: true,
+        landed_on: Some(day.into()),
+        ..Facts::default()
+    };
+    Costs {
+        at: NOW,
+        spend_days: vec![
+            // outside the 30d the queue read covers
+            day(
+                "2026-11-01",
+                vec![sess(
+                    "old",
+                    "dotfiles",
+                    "claude",
+                    "interactive",
+                    &[("opus", 3.0)],
+                )],
+            ),
+            // product work whose item landed the next day
+            day(
+                "2027-01-12",
+                vec![on(
+                    sess("p", "unity", "claude", "run", &[("opus", 2.0)]),
+                    "pr2",
+                )],
+            ),
+            // a fleet fix that landed that day, and the human's own session
+            day(
+                "2027-01-13",
+                vec![
+                    on(
+                        sess("f", "dotfiles", "claude", "queue", &[("opus", 4.0)]),
+                        "fx",
+                    ),
+                    sess("you", "dotfiles", "claude", "interactive", &[("opus", 6.0)]),
+                ],
+            ),
+        ],
+        items: [
+            ("fx".to_string(), landed("agent-runtime", "2027-01-13")),
+            ("pr2".to_string(), landed("unity-core", "2027-01-13")),
+        ]
+        .into_iter()
+        .collect(),
+        ..Costs::default()
+    }
+}
+
+/// The History day rows: each landed item on the day it finished, the day's $ over them, and the
+/// `fleet ...` classes' share of the day; `-` on a month row and on a day the queue read missed.
+#[test]
+fn the_day_rows_count_landed_items_and_the_fleet_share_of_the_day() {
+    let mut c = work_days();
+    c.history = crate::spend_history::build(&c.spend_days, "2027-01-14");
+    day_work(&mut c);
+    crate::assert_reads_back(&c.history);
+    let row = |when: &str| {
+        let r = c.history.rows.iter().find(|r| r.when == when).unwrap();
+        (r.landed.text(), r.per_pr.text(), r.fleet.text())
+    };
+    let five = agent_core::fmt::usd_est(5.0);
+    assert_eq!(row("01-13"), ("2", five.as_str(), "40%"));
+    assert_eq!(row("01-12"), ("0", "-", "0%"));
+    assert_eq!(row("11-01"), ("-", "-", "-"), "a day the queue read missed");
+    assert_eq!(row("2027-01"), ("-", "-", "-"), "a month row");
+}
+
+/// The older list is kept for the day, so it never overwrites the memo's fresher read of an item
+/// both hold: an item that landed after the older list was read still reads landed.
+#[test]
+fn the_older_list_fills_only_the_items_the_memo_missed() {
+    let item = |slug: &str, landed: bool| queue::Item {
+        slug: slug.into(),
+        project: "p".into(),
+        state: if landed {
+            queue::State::Done
+        } else {
+            queue::State::Running
+        },
+        result: landed.then(|| "landed".into()),
+        ..queue::Item::default()
+    };
+    let named: BTreeSet<String> = ["now", "old"].iter().map(|s| s.to_string()).collect();
+    let mut items = Items::new();
+    take_named(
+        &mut items,
+        &[item("now", true), item("other", true)],
+        &named,
+    );
+    take_named(&mut items, &[item("now", false), item("old", true)], &named);
+    assert!(items["now"].landed, "the memo's landed read stands");
+    assert!(
+        items["old"].landed,
+        "the older list fills what the memo missed"
+    );
+    assert!(
+        !items.contains_key("other"),
+        "an item no row names is not kept"
+    );
 }

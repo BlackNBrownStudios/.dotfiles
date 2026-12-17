@@ -868,7 +868,7 @@ load 'main'
   one_exit() {
     local r n bad=''
     for r in $(judge_rules "$1"); do
-      [ "$r" != fits ] && [ "$r" != legal-pr ] || continue   # the dispatch rules: no skip, so no exit
+      [ "$r" != fits ] && [ "$r" != legal-pr ] && [ "$r" != auth-pr ] || continue   # the dispatch rules: no skip, so no exit
       n=0
       [[ " $DISPATCH_PLAN_RULES " != *" $r "* ]] || n=$((n + 1))
       [[ " $DISPATCH_HUMAN_RULES " != *" $r "* ]] || n=$((n + 1))

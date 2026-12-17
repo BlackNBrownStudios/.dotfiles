@@ -65,3 +65,25 @@ STUB
   assert_failure 1
   assert_line --partial 'reason: 1 web commands failed in 24h'
 }
+
+@test "seat-check counts no failed web command from before the fix watermark SENTINEL_SINCE" {
+  now=$(date +%s)
+  printf '{"at":%s,"actor":"k","action":"board.tagged","target":"r","outcome":"failed: 409 Conflict","via":"web"}\n' $((now - 3600)) >>"$S/log"
+  SENTINEL_SINCE=$((now - 1800)) run "$CHECK"
+  assert_success
+  assert_line --regexp '^commands: 0 web commands failed or refused since the fix at [0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$'
+  SENTINEL_SINCE=$((now - 7200)) run "$CHECK"
+  assert_failure 1
+  assert_line --partial 'board.tagged r failed: 409 Conflict'
+  assert_line --partial 'reason: 1 web commands failed since the fix at '
+}
+
+@test "seat-check keeps its 24 h window when SENTINEL_SINCE is older than it, 0 or not a number" {
+  printf '{"at":%s,"actor":"k","action":"board.tagged","target":"r","outcome":"failed: 409 Conflict","via":"web"}\n' $(($(date +%s) - 72000)) >>"$S/log"
+  for w in $(($(date +%s) - 172800)) 0 abc ''; do
+    SENTINEL_SINCE=$w run "$CHECK"
+    assert_failure 1
+    assert_line 'commands: 1 web commands failed or refused in 24h'
+    refute_line --partial 'failed: old'
+  done
+}

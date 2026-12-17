@@ -12,9 +12,11 @@ const ctx = vm.createContext({ console, document: { getElementById: el, addEvent
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "convo.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const html = (evs) => { vm.runInContext("convoReset()", ctx); ctx.__e = evs; return vm.runInContext("convoHtml(__e)", ctx); };
 
-const said = (role, text) => ({ ts: "2026-11-07T10:00:00Z", role, kind: "text", text });
-const call = (id, name, text) => ({ ts: "", role: "assistant", kind: "tool_use", id, name, text });
-const done = (id, text, error) => ({ ts: "", role: "user", kind: "tool_result", id, text, ...(error ? { error: true } : {}) });
+// An event's text as transcript.rs sends it (`Shown::note_lines`): its first line, the whole in `full`.
+const lines = (t) => ({ role: "note", text: t.split("\n")[0], ...(t.includes("\n") ? { full: t } : {}) });
+const said = (role, text) => ({ ts: "2026-11-07T10:00:00Z", role, kind: "text", text: lines(text) });
+const call = (id, name, text) => ({ ts: "", role: "assistant", kind: "tool_use", id, name, text: lines(text) });
+const done = (id, text, error) => ({ ts: "", role: "user", kind: "tool_result", id, text: lines(text), ...(error ? { error: true } : {}) });
 
 test("a run of calls between two turns is one step group, counted by tool", () => {
   const h = html([said("user", "fix it"), call("a", "Read", "/x"), done("a", "1"), call("b", "Read", "/y"), done("b", "2"), call("c", "Bash", "ls"), done("c", "ok"), said("assistant", "**Done.**")]);
@@ -49,7 +51,7 @@ test("a result whose call is on an older page pairs when that page is read", () 
 });
 
 test("a result with no id, from a transcript older than ids, is a step of its own", () => {
-  const h = html([{ ts: "", role: "user", kind: "tool_result", text: "plain old result" }]);
+  const h = html([{ ts: "", role: "user", kind: "tool_result", text: lines("plain old result") }]);
   assert.match(h, /<summary>1 step: result<\/summary>/);
   assert.match(h, /<b>result<\/b> <span class="sta">plain old result/);
 });

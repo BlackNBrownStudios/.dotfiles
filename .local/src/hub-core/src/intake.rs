@@ -75,8 +75,8 @@ pub fn read(runner: &dyn Runner) -> Intake {
             .map(|confs| {
                 confs
                     .into_iter()
-                    .filter(|c| c.name.starts_with(RUNNER_PREFIX))
-                    .map(|c| (c.name, c.enabled))
+                    .filter(|c| c.runner.starts_with(RUNNER_PREFIX))
+                    .map(|c| (c.runner, c.enabled))
                     .collect()
             }),
     }

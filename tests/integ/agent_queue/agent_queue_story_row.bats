@@ -1081,11 +1081,9 @@ OUT
   [ -n "$(item running sturdy)" ]
 }
 
-# The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
-# is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
-# and a retask rewrites the row first. NEGATIVE CONTROL: before ar-2927 the re-promoted body was the
-# row line alone. CI's notes bats job builds notes and sets NOTES_BIN (ci_gate.bats checks it is listed).
-@test "end to end: a returned item's brief comes back from its row on the next promote, and retask rewrites the row" {
+# real_notes_game -- the real notes (NOTES_BIN, built by CI's notes bats job) on a sandbox vault with an empty
+# game board (code gm, profile personal); skips when there is no built notes.
+real_notes_game() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"; export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' # a hand start: dispatch's pull, and the person's own rows
   # fleet-dispatch promote reads gates through `agent-queue` on PATH; CI has no stowed copy.
@@ -1098,6 +1096,17 @@ OUT
   export PROJECT_MAP_FILE="$AGENT_QUEUE_PROJECT_MAP" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
   unset NOTES_PROFILE
   jq -n --arg r "$REPO" '{paths: {($r): "game"}, trackers: {game: {code: "gm", lab: "personal"}}}' >"$AGENT_QUEUE_PROJECT_MAP"
+}
+
+# gm_row <words> -> the raw line of the one open row on the game board whose title holds <words>.
+gm_row() { notes --profile personal ptask game --agent list | awk -F'\t' -v w="$1" 'index($4, w) { print $4 }'; }
+
+# The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
+# is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
+# and a retask rewrites the row first. NEGATIVE CONTROL: before ar-2927 the re-promoted body was the
+# row line alone. CI's notes bats job builds notes and sets NOTES_BIN (ci_gate.bats checks it is listed).
+@test "end to end: a returned item's brief comes back from its row on the next promote, and retask rewrites the row" {
+  real_notes_game
   tail=$'goal: one record per task\n\n- a list\n  - nested\n\n```sh\n    echo hi\n```\n## Phases\n- [ ] P1 one'
   run "$AQ" add --project game --slug title -- $'feat(menu): the title screen\n'"$tail"
   assert_success
@@ -1221,7 +1230,22 @@ OUT
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug why-1 --from auto:validate --why sot "chore(menu): with a reason"
   assert_success
-  assert_called "ptask level --agent add --detail=item: why-1 --origin agent-queue --why sot -- chore(menu): with a reason #high"
+  # sot is a normal reason (priority-reasons.tsv): an add that names no priority files at its reason's, never the #high default notes refuses.
+  assert_called "ptask level --agent add --detail=item: why-1 --origin agent-queue --why sot -- chore(menu): with a reason #normal"
+  [ "$(field "$(item queued why-1)" priority)" = normal ]
+  # NEGATIVE CONTROL: a named priority of another level than the reason's is refused before anything is written, never
+  # queued row-less (ar-9974: --priority normal --why blocks-work queued an item notes gave no row).
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --project level --slug why-2 --from human --priority normal --why blocks-work "chore(menu): mixed reason"
+  assert_failure
+  assert_output --partial "--why blocks-work is a #high reason, but --priority is normal"
+  [ -z "$(item queued why-2)" ]
+  run grep -c -- '--agent add' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  run "$AQ" add --project level --slug why-3 --from human --priority normal --why no-such "chore(menu): unknown reason"
+  assert_failure
+  assert_output --partial "--why no-such is no reason"
+  [ -z "$(item queued why-3)" ]
   # NEGATIVE CONTROL: an epic's verify add is new work, so the cap holds its row (the 2026-11-29 side door).
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project level --slug verify-1 --from auto:epics --tags verify "check(epics): verify it"
@@ -1235,4 +1259,30 @@ OUT
   assert_output --partial " --detail=item: orig-p1 --origin plan -- "
   # A filer that does name one keeps it.
   assert_output --partial "one (P1, P) #low"
+}
+
+# ar-9798: an analysis stream queues its next pass while the current pass's row is still open (analysis-streams.md),
+# held on a time. notes read "pass 10" and "pass 9" as one title (a number is no title word), so the held add
+# was linked to pass 9's running row and gated it with #at; no pass 10 line was filed.
+@test "end to end: the next pass held on a time is filed for triage on its own, and pass 9's running row takes no gate" {
+  real_notes_game
+  words='run the usage-cleanup skill; the baseline is'
+  run "$AQ" add --project game --running --slug usage-cleanup-p9 "chore(usage): usage-cleanup pass 9: $words"
+  assert_success
+  p9="$(gm_row 'pass 9:')"
+  [[ "$p9" == '- [/] '* ]] || fail "pass 9's row is not started: $p9"
+  unset AGENT_CALLER_FAKE # the running pass's session queues the next: its follow-up goes to the outbox for triage
+  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p10 --tags at:2026-12-22T09:00 "chore(usage): usage-cleanup pass 10: $words"
+  assert_failure 5
+  assert_output --partial 'inboxed usage-cleanup-p10 -> inbox'
+  refute_output --partial "$(grep -o 'id:gm-[0-9]*' <<<"$p9" | sed 's/id:/game:/')"
+  run awk '/^## / { s = $0 } index($0, "usage-cleanup pass 10") { print s }' "$dir/README.md"
+  assert_output '## Inbox' # its own line, for intake to file as a row
+  [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"
+  # NEGATIVE CONTROL: words notes still matches to the running row (the same pass again) are refused with
+  # exit 8 (AQ_EX_OWNED), and that row stays ungated; before ar-9798 this printed held -> pass 9's row.
+  run "$AQ" add --project game --from shepherd --priority high --slug usage-cleanup-p9b --tags at:2026-12-22T09:00 "chore(usage): usage-cleanup pass 9: $words"
+  assert_failure 8
+  assert_output --partial 'is not held: its words name a row already started'
+  [[ "$(gm_row 'pass 9:')" != *'#at/'* ]] || fail "pass 9's row took the gate: $(gm_row 'pass 9:')"
 }

@@ -15,7 +15,7 @@ const vitals = { error: null, rows: [] };
 
 // Settings (settings_page) and its live switches (settings_live): an error only the kept copy has.
 const settingsPage = (error) => ({
-  error, tally: { total: 0, overridden: 0, windows: 0, next_end: null, next_end_text: "", stale: 0, unreadable: 0, stale_days: 14, window_max_days: 7 },
+  error, tally: { total: 0, overridden: 0, windows: 0, next_end: null, next_end_text: { role: "sub", text: "" }, stale: 0, unreadable: 0, stale_days: 14, window_max_days: 7 },
   groups: [], projects: { error: null, rows: [] },
 });
 const live = (error) => ({
@@ -64,7 +64,7 @@ for (const c of CASES) {
 // page reads /api/reports once in all, and the kept copy draws the tab and the badge before it
 // lands. The two tables are the show's own reads.
 test("reports draws the kept answer and badge at once and the load's read is the show's", async () => {
-  const day = (word, unread) => ({ today: "2026-11-24", moved: word, unread });
+  const day = (word, unread) => ({ today: "2026-11-24", moved: { role: "note", text: word }, unread });
   const p = page({ kept: { "/api/reports": day("KEPT-REPORTS", 3) } });
   assert.match(p.el("reports-badge").innerHTML, /kb-badge">3</, "the badge draws from the kept copy at load");
   const from = p.sent.length;

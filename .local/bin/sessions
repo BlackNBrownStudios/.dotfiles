@@ -489,8 +489,17 @@ plan_lib() {
 
 plans_build() {
   local tmp; tmp="$(mktemp "$PLANS_DIR/.plans.XXXXXX")" || return 1
-  # shellcheck disable=SC2064 # expand now: tmp is local and gone when the trap runs
-  trap "rm -f '$tmp' '$tmp'.*; trap - RETURN" RETURN
+  # The scratch goes however plans_build_into ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
+  # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+  # The `||` turns set -e off inside it; sessions runs without it (set -uo pipefail), so nothing changes.
+  local rc=0
+  plans_build_into || rc=$?
+  rm -f "$tmp" "$tmp".*
+  return "$rc"
+}
+
+# plans_build_into -- plans_build's work past its scratch, in plans_build's locals.
+plans_build_into() {
   plan_lib || return 2
   # A run killed mid-build leaves its temp files; the next build sweeps any an hour old.
   find "$PLANS_DIR" -maxdepth 1 -name '.plans*' -mmin +60 -delete 2>/dev/null
@@ -834,7 +843,7 @@ cmd_jump() {
     return
   fi
   [ "${later:-0}" -gt 0 ] && tmux send-keys -t "$pane" -N "$later" -X search-again 2>/dev/null
-  # Close the prefix R popup this runs in; with no popup open it does nothing.
+  # Close the `sessions search --window` popup this runs in; with no popup open it does nothing.
   tmux display-popup -C 2>/dev/null
   return 0
 }
@@ -1021,7 +1030,7 @@ ctrl-g escalates the query to a full-text sweep. To carry on from an old
 prompt: resume, then Esc Esc to it.
 
 -w/--window opens the chosen session in a NEW tmux window rather than in place.
-That is what `prefix R` uses: exec'ing inside a display-popup would trap a live
+Use it from a popup: exec'ing inside a display-popup would trap a live
 Claude session in a transient popup, and closing it would kill the session.
 Picking a session that is ALREADY running never opens a second copy - it jumps
 to the window that has it.

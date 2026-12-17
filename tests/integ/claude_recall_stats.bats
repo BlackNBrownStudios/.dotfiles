@@ -13,7 +13,7 @@ setup() {
   T="$SANDBOX/projects"
   P="$T/-home-u-proj"
   mkdir -p "$P/s1/subagents"
-  export CLAUDE_TRANSCRIPTS="$T" CLAUDE_RECALL_INTENTS="$SANDBOX/intents.tsv" TZ=UTC
+  export CLAUDE_TRANSCRIPTS="$T" CLAUDE_RECALL_INTENTS="$SANDBOX/intents.tsv" CLAUDE_RECALL_CACHE="$SANDBOX/recall-cache" TZ=UTC
   printf 'land\tfinal-pass\tland it | merge it\nperf\t-\tfps\n' > "$CLAUDE_RECALL_INTENTS"
 
   local ts='"timestamp":"2026-10-20T10:00:00Z"' cli='"entrypoint":"cli"'
@@ -171,4 +171,59 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   run "$RECALL" stats --kind bogus
   assert_failure 2
   assert_output --partial 'unknown kind bogus'
+}
+
+@test "event cache: a rerun answers as the first run did, a transcript's new lines count, a half-written line waits, a removed transcript goes (ar-10066)" {
+  local cli='"entrypoint":"sdk-cli"' ts='"timestamp":"2026-10-20T10:00:00Z"'
+  local line="{\"type\":\"user\",$cli,\"cwd\":\"/home/u/other\",$ts,\"message\":{\"role\":\"user\",\"content\":\"<command-name>/one-shot</command-name>\"}}"
+  first="$(stats --kind slash,skill,agent,prompt)"
+  [ -s "$CLAUDE_RECALL_CACHE"/stats-*.json ]
+  [ "$first" = "$(stats --kind slash,skill,agent,prompt)" ]
+  echo "$line" >> "$P/s2.jsonl"
+  run row slash one-shot <<<"$(stats --kind slash)"
+  assert_output --partial '"calls":3,"sessions":2'
+  printf '%s' "${line:0:60}" >> "$P/s2.jsonl"
+  run row slash one-shot <<<"$(stats --kind slash)"
+  assert_output --partial '"calls":3,"sessions":2'
+  printf '%s\n' "${line:60}" >> "$P/s2.jsonl"
+  run row slash one-shot <<<"$(stats --kind slash)"
+  assert_output --partial '"calls":4,"sessions":2'
+  rm "$P/s3.jsonl"
+  run row slash fleet-lead <<<"$(stats --kind slash)"
+  assert_output ""
+  run jq -r 'keys[] | select(endswith("s3.jsonl"))' "$CLAUDE_RECALL_CACHE"/stats-*.json
+  assert_output ""
+}
+
+@test "event cache: a transcript that got shorter is read again, and each scan shape has its own cache file" {
+  stats --kind slash >/dev/null
+  head -n 1 "$P/s1.jsonl" > "$P/s1.new" && mv "$P/s1.new" "$P/s1.jsonl"
+  run row skill one-shot <<<"$(stats --kind skill)"
+  assert_output --partial '"calls":1,"sessions":1'
+  CLAUDE_SKILLS="$SANDBOX/none" stats --kind skill,read >/dev/null
+  [ "$(ls "$CLAUDE_RECALL_CACHE" | wc -l)" -eq 2 ]
+}
+
+@test "event cache: a first run over many transcripts reads them in workers and counts what one process counts (ar-10066)" {
+  local i
+  for i in $(seq 1 80); do
+    printf '%s\n' '{"type":"assistant","entrypoint":"cli","cwd":"/home/u/proj","timestamp":"2026-10-20T10:00:00Z","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"bulk"}}]}}' > "$P/bulk$i.jsonl"
+  done
+  run row skill bulk <<<"$(CLAUDE_RECALL_WORKERS=3 stats --kind skill)"
+  assert_output --partial '"calls":80,"sessions":80'
+  run row skill bulk <<<"$(stats --kind skill)"
+  assert_output --partial '"calls":80,"sessions":80'
+}
+
+@test "event cache: a rewritten transcript and a last line with no newline are counted (ar-10066)" {
+  local line='{"type":"user","entrypoint":"sdk-cli","cwd":"/home/u/other","timestamp":"2026-10-20T10:00:00Z","message":{"role":"user","content":"<command-name>/one-shot</command-name>"}}'
+  printf '%s' "$line" >> "$P/s2.jsonl"
+  run row slash one-shot <<<"$(stats --kind slash)"
+  assert_output --partial '"calls":3,"sessions":2'
+  # replaced by a longer file with other first bytes: not an append, so read again
+  { echo "${line//one-shot/rewritten}"; cat "$P/s3.jsonl" "$P/s3.jsonl"; } > "$P/s2.jsonl"
+  run row slash rewritten <<<"$(stats --kind slash)"
+  assert_output --partial '"calls":1,"sessions":1'
+  run row slash one-shot <<<"$(stats --kind slash)"
+  assert_output --partial '"calls":1,"sessions":1'
 }

@@ -884,13 +884,13 @@ settle_item() {
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (lost_line), and a session it names that wakes with its host is told to stop
-    # (10-git-workflow.sh). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
+    # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts place_host never sends the item back to (ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
     if [ -n "${3:-}" ] && [[ $st == running || $st == waiting ]] && [[ -n $state || -z $pr ]]; then
-      local br sids cause said was; IFS=$'\t' read -r cause said was <<<"${4:-}"
+      local br sids cause said was oom=''; IFS=$'\t' read -r cause said was <<<"${4:-}"; [[ "$cause" != oom-killed* ]] || oom=$(jq -r --arg h "$3" '[(.oom // "") | splits(" +") | select(. != "")] + [$h] | unique | join(" ")' <<<"$it")
       agent-queue move "$1" queued --cause lost --if "$st" >/dev/null || return 0
       br=$(jq -r 'select((.pr // "") == "") | .branch // empty' <<<"$it")
       sids=$(jq -r '.sessions // ""' <<<"$it")
-      agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} >/dev/null ||
+      agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} ${oom:+"oom=$oom"} >/dev/null ||
         logline "reaped $2: queue item $1 requeued, but lost: and salvage: did not record: its next brief starts from the trunk"
       note_add "$1" "$it" "session $2 $was; requeued from ${br:-${pr:-the trunk}}"
       dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "$cause" --item "$1" --why "item was $st"
@@ -1275,7 +1275,8 @@ reap_replays() {
 # ar-4798). A reap that finds one running waits for it, up to REAP_WAIT_S, and then reaps, so it reads
 # what that one settled and what changed since it began; past the wait it stands down and says so.
 cmd_reap() {
-  local fd rc=0
+  # headless_started: headless_land's one start a reap, local here so no earlier reap or environment carries it.
+  local fd rc=0 headless_started=
   mkdir -p "$DIR" && exec {fd}>"$DIR/.reap" || { say "reap: cannot open $DIR/.reap, so no reap ran"; pass_mark "reap wait"; return 1; }
   flock -w "$REAP_WAIT_S" "$fd" || {
     # Closed first: the holder scan's own processes would inherit it and name themselves.

@@ -156,7 +156,7 @@ fn session(parked: bool, status: &str) -> sa::Session {
         pane: "%4".into(),
         parked,
         status: status.into(),
-        items: vec!["a-1".into()],
+        item_ids: vec!["a-1".into()],
         ..sa::Session::default()
     }
 }

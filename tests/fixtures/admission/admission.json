@@ -271,6 +271,26 @@
       "reason": "a critical mail's Needs-you row on the human sheet, which the human closes once the mail is handled",
       "owner": "human",
       "active": true
+    },
+    {
+      "id": "notes-admit-walk",
+      "layer": "notes-cli",
+      "who": "agent-queue (the story row of an agent-web-shot --walk item)",
+      "trigger": "a vouched --origin agent-queue row whose item: detail names an aw-walk- slug",
+      "skips": "outbox",
+      "reason": "the walk's own test item: its row files at once so the walk tags it and drops it before it ends, leaving no outbox line for triage (ask HyR3Vo, ar-9999)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-plan-approved-epic",
+      "layer": "notes-cli",
+      "who": "a claude session the human opened (no queue item, no runner)",
+      "trigger": "the epic: new of a plan the human approved in that same session: a #plan/<slug> epic whose plan the approved-plan ledger (plans/approved.jsonl) records for this session, and whose epic: new line names this epic",
+      "skips": "outbox",
+      "reason": "the human's plan approval is their go-ahead, so the epic files at once and the plan's chain is not held behind inbox-triage (planning.md Epic:, 2026-12-16)",
+      "owner": "human",
+      "active": true
     }
   ]
 }

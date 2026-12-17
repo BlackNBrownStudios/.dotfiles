@@ -467,7 +467,7 @@ retag_rollup() {
 }
 
 # file_rollup: a stage's gaps on one agent row, `chore(stage): meet the <target> stage standard`,
-# its brief a from line and one `#<stage>: <requirement>, check: <check>` line per gap. A run
+# its brief a from line, a `goal:` line and a `check:` line, then one `#<stage>: <requirement>, check: <check>` line per gap. A run
 # rewrites that list in place, retitles a rollup of a lower stage when the target rises, folds
 # into it each open row this check filed for one of its gaps (`drop --dup`, undone by `reopen`),
 # and closes it once no gap is left to list. A gap closed by hand, or held by an open row this
@@ -532,7 +532,7 @@ file_rollup() {
       fi
     done <<<"$rid"$'\t'"$rmark"$'\n'"$others"
   else
-    brief="from project-stage-check $NAME --file: $head"$'\n'"${lines%$'\n'}"
+    brief="from project-stage-check $NAME --file: $head"$'\n'"goal: meet the $TARGET stage standard"$'\n'"check: every failing row of #$TARGET is listed, held or closed by its own row"$'\n'"${lines%$'\n'}"
     if [ -z "$rid" ]; then
       by_hand="$(awk -F'\t' -v r=" $ROLLUP_IDS " -v want="#$TARGET," '$1 == "closed" && $3 == "agent" &&
         $9 ~ /^the stages\.md rows / && index($9, want) && $6 != "met" && !($6 ~ /^dup:/ && index(r, " " substr($6, 5) " ")) { print $4; exit }' <<<"$have")"

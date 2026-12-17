@@ -103,7 +103,7 @@ function briefFold() {
 // day with none, or whose reports could not be read, keeps its ## Refs as written.
 function refsLine() {
   const r = fcs.data.reports;
-  return r ? `<a class="dref" href="${esc(r.link)}"><b>${esc(r.label)}</b> <span class="muted">${esc(r.text)}</span></a>` : "";
+  return r ? `<a class="dref" href="${esc(r.link)}"><b>${esc(r.label)}</b> <span class="muted">${esc(shownFull(r.text))}</span></a>` : "";
 }
 
 const liveRows = () => !!fcs.data && !!fcs.data.note.date && !fcs.edit;
@@ -140,7 +140,8 @@ function laneCard(l) {
 // A link's short name for a button: its label when it has one, else the last part of its path
 // that is a word (not a date, a number, an index or a _folder): `status/inbox` is Inbox.
 function linkName(l) {
-  if (l.label && l.label !== l.target) return l.label;
+  const label = shownFull(l.label);
+  if (label && label !== l.target) return label;
   const parts = l.target.split("/").reverse();
   const w = parts.find((p) => !/^(\d[\d-]*|index|moc|_.*)$/i.test(p)) || parts[0];
   return w.charAt(0).toUpperCase() + w.slice(1).replace(/[-_]/g, " ");

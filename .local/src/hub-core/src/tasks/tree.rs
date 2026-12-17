@@ -17,7 +17,7 @@ impl Feed {
     /// window cuts), then each row's place in the tree (`tree_order`).
     pub fn titles(&mut self, home: &str) {
         for r in self.rows.iter_mut().chain(&mut self.done) {
-            let (title, summary) = row_title(home, &r.text);
+            let (title, summary) = row_title(home, &r.row_text);
             (r.title, r.summary) = (Shown::name(&title), Shown::sub(&summary));
         }
         let by: std::collections::HashMap<(String, String), String> = self

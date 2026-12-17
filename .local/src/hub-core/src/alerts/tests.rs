@@ -50,7 +50,7 @@ fn infra(red: &[&str]) -> Infra {
 
 fn watch(name: &str, state: &str, sev: &str, since: Option<i64>) -> Watch {
     Watch {
-        name: name.into(),
+        watch: name.into(),
         state: state.into(),
         severity: sev.into(),
         since,
@@ -61,8 +61,8 @@ fn watch(name: &str, state: &str, sev: &str, since: Option<i64>) -> Watch {
 fn red(slug: &str, key: &str, outcome: &str) -> Red {
     Red {
         slug: slug.into(),
-        red: key.into(),
-        outcome: outcome.into(),
+        red_key: key.into(),
+        result: outcome.into(),
         ..Default::default()
     }
 }
@@ -84,7 +84,7 @@ fn a_standing_hold_is_an_amber_row_in_place_of_the_hold_age_watch_and_a_load_hol
         since: Some(NOW - age),
         ends: false,
         until: None,
-        reason: format!("why {resource}"),
+        reason: crate::display::Shown::note(&format!("why {resource}")),
     };
     let mut ws = ok_watches();
     ws.push(watch(HOLD_WATCH, "TRIP", "high", Some(NOW - 600)));
@@ -139,7 +139,7 @@ fn a_standing_hold_is_an_amber_row_in_place_of_the_hold_age_watch_and_a_load_hol
 #[test]
 fn a_watch_reason_is_its_first_probe_line_past_the_status_header() {
     let probe = |state: &str, out: &str| Watch {
-        evidence: out.into(),
+        probe_output: out.into(),
         ..watch("chain-lag", state, "high", Some(NOW))
     };
     let w = probe(
@@ -560,7 +560,7 @@ fn a_queued_job_no_runner_can_take_is_a_machinery_red_beside_the_down_runners() 
         ok: true,
         ..Default::default()
     };
-    i.ci.red = vec!["Tests (web) needs [gpu]: no online runner holds gpu".into()];
+    i.ci.red = Shown::notes(["Tests (web) needs [gpu]: no online runner holds gpu"]);
     assert!(machinery(&i)
         .iter()
         .any(|l| l == "Tests (web) needs [gpu]: no online runner holds gpu"));
@@ -570,7 +570,7 @@ fn a_queued_job_no_runner_can_take_is_a_machinery_red_beside_the_down_runners() 
 fn a_source_that_fails_is_an_error_line_never_an_empty_green() {
     let down = Infra {
         ok: false,
-        error: Some("connection refused".into()),
+        error: Some(Shown::note("connection refused")),
         ..Default::default()
     };
     let a = join(
@@ -872,7 +872,7 @@ fn the_chips_filter_the_firing_rows() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].what, "echo");
     assert!(
-        s.states.iter().any(|c| c.name == "trip" && c.n == 1),
+        s.states.iter().any(|c| c.state == "trip" && c.n == 1),
         "{:?}",
         s.states
     );
@@ -924,7 +924,10 @@ fn a_firing_row_takes_its_watchs_project_else_its_fix_items_and_the_facet_filter
         .find(|f| f.key == "project")
         .expect("a project facet");
     assert!(
-        facet.values.iter().any(|x| x.value == "agent-runtime"),
+        facet
+            .values
+            .iter()
+            .any(|x| x.facet_value == "agent-runtime"),
         "{:?}",
         facet.values
     );
@@ -967,7 +970,11 @@ fn a_firing_row_takes_its_watchs_system_and_the_facet_filters_on_it() {
         .iter()
         .find(|f| f.key == "system")
         .expect("a system facet");
-    let values: Vec<&str> = facet.values.iter().map(|x| x.value.as_str()).collect();
+    let values: Vec<&str> = facet
+        .values
+        .iter()
+        .map(|x| x.facet_value.as_str())
+        .collect();
     assert!(
         values.contains(&"unity") && values.contains(&"fleet"),
         "{values:?}"
@@ -1030,7 +1037,7 @@ fn a_watch_table_tiles_its_states_in_their_hue_and_searches_name_project_place_a
         watch("disk", "OK", "normal", None),
     ];
     ws[0].project = "dotfiles".into();
-    ws[3].place = "nas:/mnt".into();
+    ws[3].place = crate::display::Shown::sub("nas:/mnt");
     let n = |q: &str, s: &str| View::new::<Watch>(q, s, "", "").apply(&ws).len();
     for (s, want) in [("trip", 1), ("error", 1), ("new", 1), ("ok", 1), ("all", 4)] {
         assert_eq!(n("", s), want, "{s}");
@@ -1043,10 +1050,10 @@ fn a_watch_table_tiles_its_states_in_their_hue_and_searches_name_project_place_a
     assert_eq!(n("zzz", ""), 0);
     let (rows, s) = View::new::<Watch>("", "", "", "").summary(&ws);
     assert_eq!(
-        rows[0].name, "board-open",
+        rows[0].watch, "board-open",
         "no sort keeps the reader's order, worst first"
     );
-    let tone = |name: &str| s.states.iter().find(|c| c.name == name).unwrap().tone;
+    let tone = |name: &str| s.states.iter().find(|c| c.state == name).unwrap().tone;
     assert_eq!(
         (tone("trip"), tone("error"), tone("ok"), tone("new")),
         (Some(Level::Bad), Some(Level::Bad), Some(Level::Ok), None)
@@ -1169,7 +1176,7 @@ fn health_opens_on_ntfy_agents_and_ci_and_the_last_two_carry_their_chips_level()
         "three lines, in this order"
     );
     // Negative control: the chips differ, so each line took its own.
-    let chip = |n: &str| a.health.iter().find(|c| c.name == n).unwrap().level;
+    let chip = |n: &str| a.health.iter().find(|c| c.domain == n).unwrap().level;
     assert_eq!((chip("agents"), chip("ci")), (Level::Warn, Level::Ok));
     let agents = ("agents", chip("agents"), "7 open, 2 stalled".to_string());
     assert_eq!(lines[1], agents);

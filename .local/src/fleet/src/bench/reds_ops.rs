@@ -38,8 +38,9 @@
 //!   items on stdin, one a line, as one compact array.
 //! - `triage-watch-since --watch-state DIR --watch W`: the epoch W's `.since` holds when its first
 //!   line is all digits, else nothing (a missing file too); exits 1 when the file cannot be read.
-//! - `triage-log-lines --state-dir DIR --since EPOCH --err-re ERE`: log_lines' lines from the proof
-//!   runs in DIR (each run's range, then each line ERE matches, case folded, with its log_norm);
+//! - `triage-log-lines --state-dir DIR --since EPOCH --err-re ERE [--info-re ERE]`: log_lines'
+//!   lines from the proof runs in DIR (each run's range, then each line the err ERE matches and the
+//!   info ERE does not, case folded, with its log_norm; no or an empty info ERE skips none);
 //!   exits 1 when DIR/runs.jsonl cannot be read.
 //! - `triage-routed [--routes FILE] [--unrouted R]`: `<route> TAB <text>` for each text on stdin, one
 //!   a line, the first FILE line whose ERE matches routes, else R, else none; no FILE is the
@@ -457,13 +458,10 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             since.map_or(String::new(), |s| s + "\n")
         }
         "triage-log-lines" => {
-            flags_only(c, &["--state-dir", "--since", "--err-re"])?;
-            let (sd, since, re) = (
-                need(c, "--state-dir")?,
-                whole(c, "--since")?,
-                need(c, "--err-re")?,
-            );
-            return print(&triage::log_lines(Path::new(sd), since, re).map_err(Fail::Read)?);
+            flags_only(c, &["--state-dir", "--since", "--err-re", "--info-re"])?;
+            let (sd, since) = (need(c, "--state-dir")?, whole(c, "--since")?);
+            let (re, info) = (need(c, "--err-re")?, c.flag("--info-re").unwrap_or(""));
+            return print(&triage::log_lines(Path::new(sd), since, re, info).map_err(Fail::Read)?);
         }
         "triage-routed" => {
             flags_only(c, &["--routes", "--unrouted"])?;
@@ -599,21 +597,23 @@ mod tests {
             "needs the state dir"
         );
         assert_eq!(run_args(&["triage-watch-keys", "TRIP"]), EX_USAGE);
+    }
+
+    #[test]
+    fn triage_log_lines_needs_the_err_ere_and_takes_no_or_an_empty_info_ere() {
+        let s = Scratch::new("cli-log-lines");
+        let d = s.0.display().to_string();
+        let call = |more: &[&str]| {
+            let mut a = vec!["triage-log-lines", "--state-dir", &d, "--since", "0"];
+            a.extend_from_slice(more);
+            run_args(&a)
+        };
+        assert_eq!(call(&[]), EX_USAGE);
+        assert_eq!(call(&["--err-re", "x"]), 1, "no runs.jsonl");
         assert_eq!(
-            run_args(&["triage-log-lines", "--state-dir", &d, "--since", "0"]),
-            EX_USAGE
-        );
-        assert_eq!(
-            run_args(&[
-                "triage-log-lines",
-                "--state-dir",
-                &d,
-                "--since",
-                "0",
-                "--err-re",
-                "x"
-            ]),
-            1
+            call(&["--err-re", "x", "--info-re", ""]),
+            1,
+            "no runs.jsonl"
         );
     }
 }

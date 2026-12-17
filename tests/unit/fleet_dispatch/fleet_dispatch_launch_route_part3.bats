@@ -82,7 +82,7 @@ load 'main'
   assert_output 'check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
   # start.sh cause_line and spent-asks red_family test the title for this prefix; triage_kind reads it as an alert.
   [[ "$output" == 'check(alert): '* ]]
-  source "$REPO_ROOT/.local/bin/fleet-triage"
+  source_untraced "$REPO_ROOT/.local/bin/fleet-triage"
   run red_family "$(row_task "$c")" c1
   assert_output HomelabCronJobFailed
   run triage_kind "$(row_task "$c")"

@@ -114,7 +114,7 @@ const settingsToast = () => slive.toast
 const liveMsg = (sec) => errPanel(slive.msg[sec], { id: `live-msg-${sec}` });
 
 function liveRead(what, err) {
-  return errPanel(`${NOT_READ}: ${what}: ${err}`, { card: true });
+  return errPanel(`${NOT_READ}: ${what}: ${errText(err)}`, { card: true });
 }
 
 // The machine mode and the fleet lease, two setrow.js rows: the switch, its control, what is in force.
@@ -208,7 +208,7 @@ function liveWatchesBody(w) {
   if (!w.rows.length) return tblEmpty(w.table, "No watch is set.", "panel muted");
   const rows = w.rows.map((r) => {
     const act = liveButton(r.paused ? "watch-resume" : "watch-pause", r.name, r.paused ? "Resume" : "Pause");
-    const state = r.paused ? `<span class="muted">paused (was ${esc(r.state)})</span>` : `<span class="${levelClass(r.level)}">${esc(r.state)}${r.quarantine ? "/Q" : ""}</span>`;
+    const state = r.paused ? statePill(`paused (was ${r.state})`, "") : statePill(`${r.state}${r.quarantine ? "/Q" : ""}`, r.level);
     return setRowOf(`watch:${r.name}`, r.name, "", [state, { html: esc(r.severity), cls: "muted" }, { html: esc(r.system), cls: "muted" },
       { html: esc(shownFull(r.what)), cls: "wrap" }, { html: `${watchQuarantine(r, w.hours)} ${act}`, cls: "wrap" }]);
   });
@@ -220,7 +220,7 @@ function settingsWatches(d) {
   if (w.error) return secHead("settings-watches", "Watches", null, "bad") + liveRead("the watches", w.error);
   const note = `<div class="panel"><div>${w.table.total} watches, ${w.tripped} tripped, ${w.paused} paused, ${w.quarantined} quarantined</div>${liveMsg("watch")}` +
     `<div class="muted fold">A paused watch stays in its file and is skipped until it is resumed; it keeps the state it stopped at, so a tripped watch shows red again on resume if it still trips. The same verb as <code>watch-companion-loop pause NAME</code>. A quarantine parks a red its owner has taken on: it counts as a warning, not red, until it ends or the watch reads OK, and covers only the reds it was taken on (<code>watch-companion-loop quarantine</code>, <code>unquarantine</code>). Only the machine holding the fleet lease runs Sentinel.</div></div>`;
-  return secHead("settings-watches", "Watches", w.table.total, w.tripped ? "bad" : w.paused ? "warn" : "") + note + liveWatchT.html();
+  return secHead("settings-watches", "Watches", w.table.total, w.red ? "bad" : w.tripped || w.paused ? "warn" : "") + note + liveWatchT.html();
 }
 
 const settingsLiveBody = (render) => (slive.data ? stalePanel(slive.err) + render(slive.data) : readPanel(slive.err, "Reading the switches..."));

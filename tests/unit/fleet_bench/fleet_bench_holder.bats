@@ -188,7 +188,7 @@ churn_holder_fixture() {
   assert_output --partial 'the chain event log cannot be read'
 }
 
-@test "holder: landed scores an item's row source from the holder's record (landed_events, ar-9017)" {
+@test "holder: landed scores an item's row source from the holder's record (ar-9017)" {
   log_triage_setup
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
   export BENCH_DONE_ITEMS_CMD=items-stub

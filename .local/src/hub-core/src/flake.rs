@@ -552,7 +552,7 @@ impl Scorer {
                 msg: if r.result == "passed" {
                     0
                 } else {
-                    self.intern(&r.message)
+                    self.intern(r.message.full())
                 },
             };
             self.cases
@@ -1072,7 +1072,8 @@ mod tests {
         let t = table();
         let mut rows = passes("T.Load", 5, 100);
         let mut a = row("T.Load", "p100", 600, false);
-        a.message = "SetUp : Timed out after 20s at Host() waiting".into();
+        a.message =
+            crate::display::Shown::note_lines("SetUp : Timed out after 20s at Host() waiting");
         rows.push(a);
         let mut slow = row("T.Slow", "s", 10, false);
         slow.frame_ms = "250".into();
@@ -1084,7 +1085,7 @@ mod tests {
         let mut batch = row("T.Batch", "b", 20, false);
         batch.role = "batch".into();
         let mut odd = row("T.Odd", "o", 30, false);
-        odd.message = "Expected 1 but was 2".into();
+        odd.message = crate::display::Shown::note_lines("Expected 1 but was 2");
         let mut rows2 = vec![
             slow,
             slow_pass,

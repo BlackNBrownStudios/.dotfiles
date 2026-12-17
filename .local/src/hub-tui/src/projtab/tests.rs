@@ -6,10 +6,10 @@ use hub_core::projects::Progress;
 pub fn fixture() -> Projects {
     let card = |name: &str, done: u32, open: u32| Card {
         profile: "personal".into(),
-        name: name.into(),
+        project: name.into(),
         stage: "alpha".into(),
         version: Some("v0.0.1".into()),
-        goal: "the human can see where each project is".into(),
+        goal: Shown::note("the human can see where each project is"),
         progress: Progress {
             open,
             done,
@@ -53,7 +53,7 @@ pub fn fixture() -> Projects {
     };
     Projects {
         cards: vec![card("garden", 3, 1), card("demo", 0, 2)],
-        unlinked: vec!["dotfiles: fix the hook".into()],
+        unlinked: vec![Shown::note("dotfiles: fix the hook")],
         errors: vec![],
         board_open: Some(4),
         board_7d: None,
@@ -70,17 +70,17 @@ fn a_page() -> Page {
         alerts: None,
         checks: None,
         check_groups: vec![],
-        flow_line: Some(
-            "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0".into(),
-        ),
+        flow_line: Some(Shown::note(
+            "ideas 3 | briefs 1 | plans 1 | epics 2 | rows 5 | landed 1 | verified 0",
+        )),
         systems: vec![
             hub_core::page::System {
                 id: "ui".into(),
-                head: "ui  25%  1 feature, 0 done  criteria 5 of 7".into(),
+                head: Shown::sub("ui  25%  1 feature, 0 done  criteria 5 of 7"),
                 percent: Some(25),
                 epics: vec![hub_core::page::EpicLine {
                     id: "gm-1".into(),
-                    line: "Menus  25%  [rows]  brief yes  plan 1 of 3  rows 2 of 4  behind".into(),
+                    line: Shown::note("Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4 behind"),
                     behind: true,
                 }],
                 closed: "+1 closed, 1 verified".into(),
@@ -89,35 +89,35 @@ fn a_page() -> Page {
             },
             hub_core::page::System {
                 id: "ci".into(),
-                head: "ci  criteria 1 of 2".into(),
+                head: Shown::sub("ci  criteria 1 of 2"),
                 ..Default::default()
             },
         ],
-        systems_says: "2 systems, 1 open epics (2 rows with no epic)".into(),
-        next_says: "beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet".into(),
+        systems_says: Shown::sub("2 systems, 1 open epics (2 rows with no epic)"),
+        next_says: Shown::sub("beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet"),
         gate: None,
         next_rows: vec![hub_core::page::Requirement {
             stage: "beta".into(),
             result: "FAIL".into(),
-            requirement: "a soak test".into(),
+            requirement: Shown::note("a soak test"),
         }],
-        shipped_says: "none yet".into(),
+        shipped_says: Shown::sub("none yet"),
         shipped: vec![],
         need_groups: vec![hub_core::page::NeedGroup {
             kind: "verify".into(),
-            says: hub_core::display::Shown::note("1 epic landed with no live proof"),
-            items: vec!["Saves (4 of 4 rows landed)".into()],
+            says: Shown::note("1 epic landed with no live proof"),
+            items: vec![Shown::note("Saves (4 of 4 rows landed)")],
         }],
         need_count: 1,
         timeline: Some(hub_core::timeline::Timeline {
-            says: hub_core::display::Shown::note("7d: 1 commit (1 red on CI)"),
+            says: Shown::note("7d: 1 commit (1 red on CI)"),
             lines: vec![hub_core::timeline::Line {
-                line: "14:02  commit  fix(web): keep the cart (#12)  CI red".into(),
+                line: Shown::note_lines("14:02  commit  fix(web): keep the cart (#12)  CI red"),
                 level: hub_core::releases::Level::Bad,
                 url: String::new(),
             }],
             older: 3,
-            notes: vec!["PRs: the origin is not GitHub".into()],
+            notes: vec![Shown::note("PRs: the origin is not GitHub")],
         }),
         errors: vec![Shown::note("project-stage-check --systems: exited 2")],
         ..Default::default()
@@ -132,6 +132,26 @@ fn draw(c: &Card, pg: Option<&Page>, pv: &ProjView) -> Vec<String> {
         .collect()
 }
 
+/// IN FLIGHT carries the agent board and epic counts once the feed joined them in.
+#[test]
+fn in_flight_carries_the_board_and_epic_counts_once_the_feed_joined_them() {
+    let pr = fixture();
+    let mut pg = a_page();
+    pg.build.rows = vec![deliverable("garden", "gm-1", "Menus", "ui", "behind")];
+    let mut tiered = pr.cards[0].clone();
+    tiered.agent_tiers = Some(hub_core::tasks::Tiers {
+        words: Some(Shown::note(
+            "Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5",
+        )),
+        ..Default::default()
+    });
+    let t = draw(&tiered, Some(&pg), &ProjView::default()).join("\n");
+    assert!(
+            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5"),
+            "{t}"
+        );
+}
+
 #[test]
 fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first() {
     let pr = fixture();
@@ -142,7 +162,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     assert_eq!(l[0], "Projects > garden  on track  personal, alpha");
     assert_eq!(l[2], "  goal     the human can see where each project is");
     assert!(l[3].starts_with("  flow     ideas 3 | briefs 1"), "{l:?}");
-    assert!(l[4].starts_with("  next     beta  4 of 12 met"), "{l:?}");
+    assert!(l[4].starts_with("  next     beta 4 of 12 met"), "{l:?}");
     assert_eq!(l[5], "  project-stage-check --systems: exited 2");
     // An untyped project has no department tabs, so its strip has no break.
     assert_eq!(
@@ -163,29 +183,19 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     assert!(body.contains("SYSTEMS  2 systems, 1 open epics"), "{body}");
     // IN FLIGHT carries the agent board and epic counts once the feed joined them in.
     assert!(!body.contains("Epic backlog"), "no feed, no tiers:\n{body}");
-    let mut tiered = pr.cards[0].clone();
-    tiered.agent_tiers = Some(hub_core::tasks::Tiers {
-        words: Some("Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5".into()),
-        ..Default::default()
-    });
-    let t = draw(&tiered, Some(&pg), &pv).join("\n");
-    assert!(
-            t.contains("IN FLIGHT  0 running, 0 waiting, 0 queued; 0 rows #requested, 0 in the inbox; Sprint 12/71 | Today 75 | Release epics 2 | Epic backlog 5"),
-            "{t}"
-        );
     // In flight is a linked count to the Queue filtered to the project, never a table.
     let mut busy = pr.cards[0].clone();
     busy.running = vec![hub_core::home::Running {
         slug: "s1".into(),
-        title: hub_core::display::Shown::name("wire the bar"),
-        project: busy.name.clone(),
+        title: Shown::name("wire the bar"),
+        project: busy.project.clone(),
         ..Default::default()
     }];
     let flight = draw(&busy, Some(&pg), &pv).join("\n");
     assert!(
         flight.contains(&format!(
             "In flight: 1 running -> Flow (project:{0})  (hub --tab flow --q 'project:{0}')",
-            busy.name
+            busy.project
         )),
         "{flight}"
     );
@@ -244,7 +254,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
         "{reading:?}"
     );
     let mut c = pr.cards[0].clone();
-    c.goal.clear();
+    c.goal = Shown::default();
     assert_eq!(draw(&c, None, &pv)[2], "  goal     no goal set");
     c.versions = vec![projects::VersionEpics {
         version: "v0.3.0".into(),
@@ -359,7 +369,7 @@ fn knowledge_lists_the_projects_docs_asks_and_queue_and_says_so_when_unread() {
     // Home's Needs you is the one list of asks: the space counts them and lists none.
     pg.space.as_mut().unwrap().asks = vec![hub_core::boards::Ask {
         id: "a1".into(),
-        title: hub_core::display::Shown::name("Which menu ships first?"),
+        title: Shown::name("Which menu ships first?"),
         ..Default::default()
     }];
     let k = at(&pg);
@@ -449,13 +459,13 @@ fn releases_draws_the_line_first_and_f_lists_the_legacy_fold() {
     let v = |n: &str, line: &str| Version {
         version: n.into(),
         status: "released".into(),
-        line_text: line.into(),
+        line_text: Shown::sub(line),
         ..Default::default()
     };
     let a = |n: &str, line: &str| AppLine {
         app: n.into(),
-        status_text: "live".into(),
-        line_text: line.into(),
+        status_text: Shown::chip("live"),
+        line_text: Shown::sub(line),
         ..Default::default()
     };
     pg.release_tab.versions = vec![
@@ -465,8 +475,8 @@ fn releases_draws_the_line_first_and_f_lists_the_legacy_fold() {
     pg.release_tab.apps = vec![a("garden-web", "from v0.5.0")];
     pg.release_tab.legacy_versions = vec![v("v0.1.0", "before the line")];
     pg.release_tab.legacy_apps = vec![a("garden-old", "no line")];
-    pg.release_tab.legacy_says = "1 versions, 1 apps".into();
-    pg.release_tab.line_text = "line from v0.5.0".into();
+    pg.release_tab.legacy_says = Shown::note("1 versions, 1 apps");
+    pg.release_tab.line_text = Shown::sub("line from v0.5.0");
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
     pv.open(&mut tv, Some(&pr.cards[0]));
     pv.go(&mut tv, &pr.cards, "garden/releases");
@@ -558,7 +568,7 @@ fn a_re_read_that_shrinks_the_view_leaves_the_last_row_selected() {
         },
         TaskView::default(),
     );
-    assert_eq!(pv.selected(&pr.cards).unwrap().name, "demo");
+    assert_eq!(pv.selected(&pr.cards).unwrap().project, "demo");
     let (l, at) = page(
         &pr,
         None,
@@ -1082,7 +1092,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     );
     // A Coverage read without this product says why, too.
     let none = Coverage {
-        says: vec![hub_core::display::Shown::note("catalog not read")],
+        says: vec![Shown::note("catalog not read")],
         ..Default::default()
     };
     let t = lines(&open_lines(&pr.cards[0], Some(&pg), Some(&none), None, &pv, p, 80).0);
@@ -1117,7 +1127,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
 
     // A project named like a chip is the project: `bnb/ops` is not chip `ops` of `bnb`.
     let mut ops = pr.cards[1].clone();
-    (ops.profile, ops.name) = ("bnb".into(), "ops".into());
+    (ops.profile, ops.project) = ("bnb".into(), "ops".into());
     let cards = [pr.cards[0].clone(), ops];
     pv.go(&mut tv, &cards, "bnb/ops");
     assert!(
@@ -1165,7 +1175,7 @@ fn the_sprints_tab_lists_every_open_and_queued_window_then_each_projects_last_sc
     let mut pr = fixture();
     pr.cards[0].last_window = Some(projects::LastWindow {
         version: "v0.2.0".into(),
-        line: "delivered 3 of 4".into(),
+        line: Shown::note("delivered 3 of 4"),
     });
     let pv = ProjView {
         sfocus: true,

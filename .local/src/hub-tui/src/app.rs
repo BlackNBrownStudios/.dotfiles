@@ -462,7 +462,7 @@ pub enum Msg {
     /// One app's checks (`hub_core::app_status`), for the project named.
     AppStatus(String, Box<Result<hub_core::app_status::AppStatus, String>>),
     /// A release or version page read (`ReleasesView::answer`).
-    Page(Box<releases::PageRead>),
+    Page(releases::PageRead),
     Builds(Box<Builds>),
     /// The Pipelines view's sources, read with the runs on Infra.
     Pipes(Box<hub_core::pipelines::Sources>),
@@ -1226,8 +1226,8 @@ fn opened(
     let (profile, name) = tv.project.as_ref()?;
     cards
         .into_iter()
-        .find(|c| c.profile == *profile && c.name == *name)
-        .map(|c| (c.name, c.stage))
+        .find(|c| c.profile == *profile && c.project == *name)
+        .map(|c| (c.project, c.stage))
 }
 
 #[cfg(test)]

@@ -254,6 +254,33 @@ fleet_lease_host() {
   printf '%s' "$h"
 }
 
+# fleet_lease_here [--lease L] -- rc 0 unless another machine holds the lease (`fleet-lease held` exit 1): this
+# machine holds it, or no holder is known (exit 2), when no machine has fresher state than this one's. For a
+# verb that answers on the holder and must not answer from a stale copy elsewhere (fleet-dispatch reads_here,
+# fleet-sessions on_worker); a read of "this machine holds it" is `fleet-lease held` rc 0, a different question.
+# FLEET_LEASE names the command (a test's stub).
+fleet_lease_here() {
+  local rc=0
+  "${FLEET_LEASE:-fleet-lease}" held "$@" >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 1 ]
+}
+
+# fleet_ssh_why <host> <stderr> -> one line naming why a fleet_host_run to <host> that exited 255 failed, read
+# from what it wrote on stderr (a caller passes only an rc-255 call's); rc 0 for a login fault this machine's owner must fix (a refused key, an unknown host key), rc 1
+# for a host down, slow, not on the roster, or a failure with no ssh line (the command it ran may have exited 255
+# itself). The one reader of ssh's failure text: fleet-node home_logins names
+# only the rc-0 kind, fleet-dispatch holder_hop names any.
+fleet_ssh_why() {
+  case "$2" in
+    *"Permission denied ("*) echo "$1 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)" ;;
+    *"Host key verification failed"*) echo "$1's ssh host key is not the one this machine knows (home-config docs/host-access.md)" ;;
+    *"fleet-hosts: "*" did not finish in "* | *"fleet-hosts: "*"a call to it ran past "*) echo "$1 did not finish within the ssh deadline (FLEET_SSH_DEADLINE)"; return 1 ;;
+    *"is not in $FLEET_HOSTS_GROUP"*) echo "$1 is not on the fleet roster ($FLEET_HOSTS_GROUP)"; return 1 ;;
+    *"Connection timed out"* | *"Connection refused"* | *"No route to host"* | *"Could not resolve"*) echo "$1 did not answer ssh"; return 1 ;;
+    *) echo "$1 failed over ssh, and no ssh line says why"; return 1 ;;
+  esac
+}
+
 # fleet_host <name> -> that host's roster line; rc 1 when the roster does not list it.
 fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/null | grep -m1 .; }
 
@@ -281,11 +308,16 @@ fleet_host_wedged() {
 # The roster lists this machine too: a call naming it ($FLEET_HOST) runs here (_fh_here), never over
 # ssh, which a machine may refuse to itself (razer-laptop has no key for its own login).
 fleet_host_run() {
-  local h dest port
-  [ "$1" != "$FLEET_HOST" ] || { shift; _fh_here "$@"; return; }
-  fleet_hosts >/dev/null
-  h=$(fleet_host "$1") || { echo "fleet-hosts: $1 is not in $FLEET_HOSTS_GROUP" >&2; return 255; }
+  local w=${1:-} h dest port
   shift
+  # Both paths run `env <args>`, which reads a leading NAME=VALUE word as an assignment: a single shell string
+  # holding = became one with no command, and env printed the worker's environment, secrets included (ar-9969).
+  # A lone bare NAME=VALUE word stays as it is, so the guard below refuses it rather than bash running nothing.
+  [ $# -ne 1 ] || [[ $1 != *=* ]] || [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]\;\&\|]*$ ]] || set -- bash -c "$1"
+  _fh_has_cmd "$@" || { echo "fleet-hosts: fleet_host_run <worker> <command> [args...]: no command after the NAME=VALUE words" >&2; return 2; }
+  [ "$w" != "$FLEET_HOST" ] || { _fh_here "$@"; return; }
+  fleet_hosts >/dev/null
+  h=$(fleet_host "$w") || { echo "fleet-hosts: $w is not in $FLEET_HOSTS_GROUP" >&2; return 255; }
   IFS=$'\t' read -r dest port < <(jq -r '[.dest, .port] | @tsv' <<<"$h")
   _fh_ssh "$dest" -p "$port" -- "$@"
 }
@@ -471,6 +503,20 @@ _fh_here() {
   else
     env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@" </dev/null
   fi
+}
+
+# _fh_has_cmd <args...> -- rc 0 when the words name a command after any leading NAME=VALUE ones; rc 1 for
+# none (env alone prints the environment), or an empty word or a - flag where the command should be.
+_fh_has_cmd() {
+  local a
+  for a in "$@"; do
+    case "$a" in
+      *=*) continue ;;
+      ''|-*) return 1 ;;
+      *) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 # _fh_identity <command> -> the caller's queue identity as quoted env assignments, for an agent-queue

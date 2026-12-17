@@ -163,6 +163,8 @@ dir=''
 case "$1" in
 rev-list)
   # merges: the head's first-parent merges off the base (rev-list --first-parent --merges; none when absent)
+  # merges.parents: "<merge> <parent1> <parent2>" a line, the head's merges past a reviewed head (rev-list --merges --parents)
+  case "$*" in *' --parents '*) cat "$NOTES_FIXTURE/merges.parents" 2>/dev/null; exit 0 ;; esac
   case "$*" in *' --merges '*) cat "$NOTES_FIXTURE/merges" 2>/dev/null; exit 0 ;; esac
   # behind.seq: one count per call, popped as read; then behind
   q="$NOTES_FIXTURE/behind.seq"
@@ -205,7 +207,10 @@ merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo
 # push.fail: git push is refused, printing the file's text on stderr as a pre-push hook and git would
 push) [ ! -f "$NOTES_FIXTURE/push.fail" ] || { cat "$NOTES_FIXTURE/push.fail" >&2; exit 1; } ;;
 # tree.conflicts: a trial merge of the base (merge-tree) conflicts, and the real merge does too from then on
-merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; } ;;
+# merge.tree: the tree git's own merge of two parents makes (merge-tree --write-tree), when it differs from the
+# merge commit's (rev-parse <m>^{tree}, 0123456789abcdef): a merge carrying a resolution or an edit
+merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; }
+  [ "$2" != --write-tree ] || cat "$NOTES_FIXTURE/merge.tree" 2>/dev/null || echo 0123456789abcdef ;;
 # after-merge: the base's .agent-land/after-merge (none when absent); any other show prints nothing
 # role-targets: the merged commit's .agent-land/role-targets (none when absent)
 show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2>/dev/null || exit 128 ;;
@@ -510,8 +515,12 @@ case "$method $path" in
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;
 # fj.search.json: the owner's open PRs (page 1; later pages none); fj.search.fail: the search fails;
-# fj.search.bad400: a 400
-'GET issues/search'*) [ ! -f "$F/fj.search.fail" ] || { echo '{"message":"search unavailable"}'; echo 'curl: (22) The requested URL returned error: 500' >&2; exit 22; }
+# fj.search.bad400: a 400; fj.search.timeout: a search whose query holds the field it names (page=1 when empty; owner=me, page=2)
+# gets no answer in time, curl's --max-time exit 28 with no body
+'GET issues/search'*) if [ -f "$F/fj.search.timeout" ] && [[ "$path&" == *"$(grep . "$F/fj.search.timeout" || echo page=1)&"* ]]; then
+    echo 'curl: (28) Operation timed out after 30002 milliseconds with 0 bytes received' >&2; exit 28
+  fi
+  [ ! -f "$F/fj.search.fail" ] || { echo '{"message":"search unavailable"}'; echo 'curl: (22) The requested URL returned error: 500' >&2; exit 22; }
   [ ! -f "$F/fj.search.bad400" ] || { echo '{"message":"invalid limit"}'; echo 'curl: (22) The requested URL returned error: 400' >&2; exit 22; }
   [ "${path##*page=}" = 1 ] || { echo '[]'; exit 0; }
   cat "$F/fj.search.json" 2>/dev/null || echo '[]' ;;

@@ -93,22 +93,42 @@ pass_record() {
 
 # room_record <active items json> <room> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
 # {ts, runnable, room, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), room the
-# starts that fit a runnable item (room_fits: free units and workers, up to the target), live and target are the pace's
-# (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick round serves (KICK_WAKE), else
-# null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close (ar-8065). Past twice
-# DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP. A dry run or an unread queue writes nothing.
+# starts that fit a runnable item (room_fits: free units and workers, up to the target) and that the read's own picks
+# did not hold (room_flush), live and target are the pace's (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick
+# round serves (KICK_WAKE), else null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close
+# (ar-8065). The line is built at the read, its ts the read's, and written once the read's picks are known
+# (room_line, room_flush). A dry run or an unread queue writes nothing. Sets the caller's locals room_line and
+# room_picks (main declares them per verb).
 room_record() {
+  room_flush
   [ "$DRY" != 1 ] && [ -n "$1" ] && [[ "${2:-}" =~ ^[0-9]+$ ]] && [ -n "${TOTAL_LIVE:-}" ] && [ -n "${TARGET:-}" ] || return 0
-  declare -F proof_state_dir >/dev/null || . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0   # loaded lazily, as settle does
-  local f ts wake=null
-  f="$(proof_state_dir)/fleet-dispatch/room.jsonl"
+  local ts wake=null
   printf -v ts '%(%Y-%m-%dT%H:%M:%S%z)T' -1
   [ "${KICK:-}" = 1 ] && [[ "${KICK_WAKE%% *}" =~ ^[0-9]+$ ]] && wake=${KICK_WAKE%% *}
+  # bounded: room, live, target and wake are numbers; the items come on stdin
+  room_line=$(jq -sc --arg ts "$ts" --argjson m "$2" --argjson l "$TOTAL_LIVE" --argjson g "$TARGET" --argjson w "$wake" \
+    "$RUNNABLE_JQ"'{ts: $ts, runnable: (map(select(.state == "queued" and runnable)) | length),
+      room: $m, live: $l, target: $g, wake: $w}' <<<"$1" 2>/dev/null) || room_line=''
+  room_picks=0
+}
+
+# room_flush [rc] -- write the pending room line (room_record), its room capped at the items the read's picks readied
+# (room_picks, round_picks: start_item_prep's rc 0, a launch that then failed included). room_fits counts the units
+# free, not pick_item's and start_item_prep's holds (core-only, a red cluster, no checkout here, the run-units
+# reserve, overlap, the gate, no account room), so a read whose every runnable item was held owed no start: from
+# 2026-12-11 to 12-15 the kick log named such a hold on 470 reads, and their room lines read room 2 to 79 while
+# nothing could start, about half of close_to_start_p90_s's 1556 s (ar-9861). A read stopped by a fault or a yield
+# (a nonzero rc: usage unreadable, a run of failed launches, a kick yielding to a pass, a stopped pass) owed what fit.
+# Called by the next room read, the end of a run or kick (main) and a stopped pass (pass_stopped). Past twice
+# DISPATCH_ROOM_KEEP lines a timed pass keeps the newest DISPATCH_ROOM_KEEP.
+room_flush() {
+  [ -n "${room_line:-}" ] || return 0
+  local line=$room_line p=${room_picks:-0} f; room_line=''
+  [ "${1:-0}" = 0 ] || p=null   # a fault: no cap
+  declare -F proof_state_dir >/dev/null || . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0   # loaded lazily, as settle does
+  f="$(proof_state_dir)/fleet-dispatch/room.jsonl"
   [ -d "${f%/*}" ] || mkdir -p "${f%/*}" 2>/dev/null &&
-    # bounded: room, live, target and wake are numbers; the items come on stdin
-    jq -sc --arg ts "$ts" --argjson m "$2" --argjson l "$TOTAL_LIVE" --argjson g "$TARGET" --argjson w "$wake" \
-      "$RUNNABLE_JQ"'{ts: $ts, runnable: (map(select(.state == "queued" and runnable)) | length),
-        room: $m, live: $l, target: $g, wake: $w}' <<<"$1" >> "$f" 2>/dev/null || return 0
+    jq -c --argjson p "$p" 'if $p == null then . else .room = ([.room, $p] | min) end' <<<"$line" >> "$f" 2>/dev/null || return 0   # bounded: p is a number or null
   [ "${KICK:-}" = 1 ] && return 0   # the trim runs on timed passes, off the kick path
   [ "$(wc -l < "$f")" -le $(( DISPATCH_ROOM_KEEP * 2 )) ] ||
     { tail -n "$DISPATCH_ROOM_KEEP" "$f" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"
@@ -198,6 +218,7 @@ pass_steps_end() {
 # it got, records it, exits 143.
 pass_stopped() {
   trap - TERM
+  room_flush 143   # stopped mid-read: what its picks would have done is unknown, so what fit stays owed
   [ -z "${PICK_SHARE:-}" ] || rm -rf "$PICK_SHARE"   # stopped in a round's picks: its share (start_round_pick)
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
   pass_steps_record 1
@@ -218,11 +239,10 @@ pass_reset() {
 # own, 6 or 7 queue reads of about 0.85 s and an ssh per worker session per count, 10 to 19 s of every kick round
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
 pass_room() {
-  local ACTIVE_SNAP runs q key rc remote; local -A SESSION_SNAP=()
-  if q=$(agent-queue list --json --state active 2>/dev/null); then
-    ACTIVE_SNAP=$q
-    while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q")
-  fi
+  local ACTIVE_SNAP runs key rc remote; local -A SESSION_SNAP=()
+  if ACTIVE_SNAP=$(active_items); then
+    while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$ACTIVE_SNAP")
+  else unset ACTIVE_SNAP; fi
   runs=$(live_runs)
   live=$(units_on '' <<<"$runs")
   probe_hosts
@@ -573,6 +593,43 @@ run_args() {
   done
 }
 
+# pass_lock_busy -- settle a pass that found the pass lock taken. A holder older than DISPATCH_LOCK_STALE_S is
+# wedged: the pass fails naming it, and the first pass to find that oldest holder emits dispatch-blind ($DIR/.blind
+# keeps it; its children come and go), which wakes every coordinator (coord-watch FLEET_WIDE). A green NOOP here hid
+# a wedged holder for hours (ar-10011). Otherwise a NOOP that never read the gates leaves a standing hold as it is
+# (PROOF_HELD_KEEP, agent-proof.sh).
+pass_lock_busy() {
+  local stale oldest held
+  exec 9>&-   # file_holders must not name this pass
+  if stale=$(lock_stale "$DIR/.lock"); then
+    oldest=${stale%%$'\t'*} held=${stale#*$'\t'}
+    settle FAILED "pass lock held $held"
+    if [ "$DRY" != 1 ] && [ "$(cat "$DIR/.blind" 2>/dev/null)" != "$oldest" ]; then
+      printf '%s\n' "$oldest" > "$DIR/.blind"
+      dispatch_event dispatch-blind - "pass lock held $held"
+    fi
+    return 1
+  fi
+  PROOF_HELD_KEEP=1 settle NOOP "another pass is running"
+}
+
+# lock_stale <path> -> "<pid> <comm>" of the oldest process holding <path> open, a tab, "<age>s by <holders>", and rc 0
+# when that process has run past DISPATCH_LOCK_STALE_S, rc 1 otherwise. A process's age bounds its hold from above:
+# a pass takes the lock as it starts.
+lock_stale() {
+  local holders h a age=0 oldest=
+  holders=$(file_holders "$1")
+  [ -n "$holders" ] || return 1
+  while IFS= read -r h; do
+    a=$(ps -o etimes= -p "${h%% *}" 2>/dev/null) || continue
+    a=${a//[[:space:]]/}
+    [ "${a:-0}" -ge "$age" ] || continue
+    age=$a oldest=${h%% (parent *}
+  done <<< "${holders//; /$'\n'}"
+  [ "$age" -gt "$DISPATCH_LOCK_STALE_S" ] || return 1
+  printf '%s\t%ss by %s' "$oldest" "$age" "$holders"
+}
+
 cmd_run() {
   local why live room gap
   run_args "$@"; why=$?
@@ -580,9 +637,8 @@ cmd_run() {
   fleet_hosts >/dev/null   # once, so each subshell of the pass inherits the roster
   mkdir -p "$DIR"
   exec 9>"$DIR/.lock"
-  # A NOOP that never read the gates leaves a standing hold as it is (PROOF_HELD_KEEP, agent-proof.sh).
-  # A kick holds it for seconds: the pass waits out KICK_WAIT_S for it, never for another pass.
-  flock -n 9 || { [ -e "$DIR/.kick" ] && pass_wait 9; } || { PROOF_HELD_KEEP=1 settle NOOP "another pass is running"; return 0; }
+  # The pass waits out KICK_WAIT_S for a kick, never for another pass; a holder it does not wait on settles it (pass_lock_busy).
+  flock -n 9 || { [ -e "$DIR/.kick" ] && pass_wait 9; } || { pass_lock_busy; return; }
   # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open), one that
   # started beside the last pass included: only its starts wait on that kick (beside_shut). A pass that stood down
   # on it here reaped nothing while its exits still wrote the row state, so the rows of items cancelled meanwhile

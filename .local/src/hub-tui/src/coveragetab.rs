@@ -233,7 +233,7 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
                     "review" => p.warn(),
                     _ => p.dim(),
                 };
-                let review = [i.verdict.as_str(), i.reviewed_by.as_str()]
+                let review = [i.verdict.as_str(), i.reviewer.as_str()]
                     .iter()
                     .filter(|s| !s.is_empty())
                     .copied()
@@ -249,7 +249,7 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
                     i.title.text().into(),
                     dash(&review).into(),
                     cell(i.state.as_ref(), style),
-                    dash(&i.results).into(),
+                    dash(i.results.text()).into(),
                     dash(&i.url).into(),
                 ]
             })
@@ -407,9 +407,9 @@ pub(crate) mod tests {
                 let title = format!("{}{}", id[..1].to_uppercase(), &id[1..]);
                 Department {
                     id: id.to_string(),
-                    question: format!("Is {title} in hand?"),
+                    question: Shown::sub(&format!("Is {title} in hand?")),
                     title: hub_core::display::Shown::name(&title),
-                    owns: String::new(),
+                    owns: Shown::default(),
                 }
             })
             .collect()
@@ -420,7 +420,7 @@ pub(crate) mod tests {
         Dept {
             id: d.id,
             title: Shown::title(d.title.full()),
-            question: Shown::sub(&d.question),
+            question: d.question,
             cell,
             ..Default::default()
         }
@@ -497,9 +497,9 @@ pub(crate) mod tests {
                 channel: "bluesky".into(),
                 title: hub_core::display::Shown::name("clip"),
                 verdict: "hand".into(),
-                reviewed_by: "human".into(),
+                reviewer: "human".into(),
                 url: "https://bsky.app/x".into(),
-                results: "9 wishlist adds 7d".into(),
+                results: hub_core::display::Shown::note("9 wishlist adds 7d"),
                 state: "sent".into(),
                 sent: Some(1_794_650_000),
                 ..Default::default()
@@ -609,7 +609,7 @@ pub(crate) mod tests {
         let c = coverage();
         let cards = [hub_core::projects::Card {
             profile: "bnb".into(),
-            name: "demo".into(),
+            project: "demo".into(),
             dept_tabs: vec!["analytics".into(), "legal".into()],
             ..Default::default()
         }];

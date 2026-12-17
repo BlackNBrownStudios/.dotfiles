@@ -31,27 +31,33 @@ pub struct ChainNode {
     /// The registry's state id (`backlog`, `running`).
     pub key: String,
     /// The short bar word, `flow.json` `chip`.
-    pub chip: String,
-    pub label: String,
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub chip: Shown,
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub label: Shown,
     /// The live count as text; None reads `-`.
     pub count: Option<String>,
     /// A part of the count in words: `12 ready` under queue, `2 stuck` under session.
-    pub sub: Option<String>,
+    #[serde(serialize_with = "crate::display::as_text_opt")]
+    pub sub: Option<Shown>,
     /// `ok`, `warn` past the age bound, `bad` when stopped or unread.
     pub tone: Level,
     /// Why the tone is not ok, in words.
-    pub why: Option<String>,
+    #[serde(serialize_with = "crate::display::as_text_opt")]
+    pub why: Option<Shown>,
     /// The lines above the rows that sum the whole stage up, outside the `ROWS_MAX` cap (a surface
     /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 running, 14 free (opus 1)`), then `N running with no session` when a running item has none. Empty on every other node.
     #[serde(serialize_with = "crate::display::as_texts")]
     pub summary: Vec<Shown>,
     /// The dropdown rows, worst first, at most `ROWS_MAX`.
-    pub rows: Vec<String>,
+    #[serde(serialize_with = "crate::display::as_texts")]
+    pub rows: Vec<Shown>,
     /// Rows past the cap: the `+N more`.
     pub more: usize,
     /// The list rows among `rows` as table cells under `head`, for a dropdown that lines them up
     /// in columns: `table[i]` is `rows[table_at + i]`. Empty when the node's list has no columns.
-    pub head: Vec<String>,
+    #[serde(serialize_with = "crate::display::as_texts")]
+    pub head: Vec<Shown>,
     pub table: Vec<Vec<String>>,
     pub table_at: usize,
     /// The Flow section or tab a click opens.
@@ -67,10 +73,10 @@ impl ChainNode {
     /// The node's word where no icon font draws: the chip when it is plain text, else the state's
     /// label with a capital (`Running`).
     pub fn plain(&self) -> String {
-        if self.chip.is_ascii() {
-            return self.chip.clone();
+        if self.chip.full().is_ascii() {
+            return self.chip.full().to_string();
         }
-        let mut cs = self.label.chars();
+        let mut cs = self.label.full().chars();
         cs.next()
             .map(|c| c.to_uppercase().chain(cs).collect())
             .unwrap_or_default()
@@ -97,10 +103,12 @@ pub struct Chain {
     pub as_of: Option<String>,
     /// Why the stage registry or the holds could not be read: with no registry there are no nodes;
     /// with no holds every node with an arrow leaving it is red.
-    pub error: Option<String>,
+    #[serde(serialize_with = "crate::display::as_text_opt")]
+    pub error: Option<Shown>,
     /// The one-line form, `In 1.4k Board 13 Q 49 <icon> 27 CI 18 Done 10`: what the tmux status
     /// line reads. A surface with no icon font joins `Chain::joined(true)` instead.
-    pub line: String,
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub line: Shown,
 }
 
 /// What the rows read besides the Rail: the bar's own session, ready, candidate and machine lists
@@ -422,7 +430,11 @@ impl Chain {
         self.nodes
             .iter()
             .map(|n| {
-                let name = if plain { n.plain() } else { n.chip.clone() };
+                let name = if plain {
+                    n.plain()
+                } else {
+                    n.chip.full().to_string()
+                };
                 format!("{name} {}", n.said())
             })
             .collect::<Vec<_>>()
@@ -438,9 +450,9 @@ impl Chain {
             .iter()
             .filter(|n| matches!(n.tone, Level::Bad | Level::Warn))
             .min_by_key(|n| n.tone)?;
-        let said = [worst.why.clone(), worst.rows.first().cloned()];
-        let said: Vec<String> = said.into_iter().flatten().collect();
-        Some(format!("{}: {}", worst.label, said.join(". ")))
+        let said = [worst.why.as_ref(), worst.rows.first()];
+        let said: Vec<&str> = said.into_iter().flatten().map(Shown::full).collect();
+        Some(format!("{}: {}", worst.label.full(), said.join(". ")))
     }
 
     /// The chain from the Rail (the one count of each state) and the bar's feeds. A registry that
@@ -463,35 +475,39 @@ impl Chain {
             let l = rows.laid();
             nodes.push(ChainNode {
                 key: st.id.clone(),
-                chip: st.chip.clone(),
-                label: st.label.clone(),
+                chip: Shown::chip(&st.chip),
+                label: Shown::name(&st.label),
                 count: r.count.clone(),
-                sub: sub_of(&st.id, f),
+                sub: sub_of(&st.id, f).map(|s| Shown::sub(&s)),
                 tone,
-                why,
+                why: why.map(|w| Shown::note_kept(&w)),
                 summary: l.summary.iter().map(|s| Shown::sub(s)).collect(),
-                rows: l.rows,
+                rows: l.rows.iter().map(|r| Shown::note_kept(r)).collect(),
                 more: l.more,
-                head: l.head,
+                head: l.head.iter().map(|h| Shown::chip(h)).collect(),
                 table: l.table,
                 table_at: l.table_at,
                 to: r.to,
             });
         }
         // A registry that loads but marks no state with a chip is a registry the bar cannot draw.
-        let error = stages.error.clone().or_else(|| {
-            nodes
-                .is_empty()
-                .then(|| "no state in flow.json has a chip".to_string())
-        });
+        let error = stages
+            .error
+            .as_ref()
+            .map(|e| e.full().to_string())
+            .or_else(|| {
+                nodes
+                    .is_empty()
+                    .then(|| "no state in flow.json has a chip".to_string())
+            });
         let mut c = Chain {
             nodes,
             stale: rail.stale,
             as_of: rail.as_of.clone(),
-            error,
-            line: String::new(),
+            error: error.map(|e| Shown::note_kept(&e)),
+            line: Shown::default(),
         };
-        c.line = c.joined(false);
+        c.line = Shown::note_kept(&c.joined(false));
         c
     }
 }
@@ -501,7 +517,7 @@ impl Chain {
 fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Option<String>) {
     if r.count.is_none() {
         (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
-    } else if let Some(s) = r.stop.clone().or(held) {
+    } else if let Some(s) = r.stop.as_ref().map(|s| s.full().to_string()).or(held) {
         (Level::Bad, Some(s))
     } else if r.hot {
         (Level::Warn, Some("past its age bound".to_string()))

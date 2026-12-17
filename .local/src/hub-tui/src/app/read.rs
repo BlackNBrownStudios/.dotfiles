@@ -456,7 +456,7 @@ impl App {
             let records = hub_core::release_page::records(&jobs, &keys);
             let r = hub_core::release_page::build(&a, &runs, &records, &version)
                 .ok_or_else(|| format!("{} has no tag of version {version}", a.project));
-            let _ = tx.send(Msg::Page(Box::new(releases::PageRead::Release(want, r))));
+            let _ = tx.send(Msg::Page(releases::PageRead::Release(want, Box::new(r))));
         });
     }
 
@@ -510,7 +510,7 @@ impl App {
             .ok_or_else(|| {
                 format!("{project} has no cut of version {version} and no row names it")
             });
-            let _ = tx.send(Msg::Page(Box::new(releases::PageRead::Version(want, r))));
+            let _ = tx.send(Msg::Page(releases::PageRead::Version(want, Box::new(r))));
         });
     }
 
@@ -1236,13 +1236,13 @@ impl App {
         std::thread::spawn(move || {
             let add = hub_core::queue::Add {
                 project: fix.project.into(),
-                task: fix.item_text,
+                item_text: fix.item_text,
                 ..Default::default()
             };
             let r = hub_core::queue::add(runner.as_ref(), &add).map(|o| o.trim().to_string());
             queuedue::forget_memo(runner.as_ref());
             audited(
-                entry("queue.added", &add.project).to(serde_json::json!({ "task": add.task })),
+                entry("queue.added", &add.project).to(serde_json::json!({ "task": add.item_text })),
                 &r,
             );
             let _ = tx.send(Msg::FixQueued(name, r));
@@ -1470,7 +1470,7 @@ impl App {
             let tx = self.tx.clone();
             let paths = self.paths.clone();
             let opts = Opts {
-                name: self.jv.history.clone(),
+                job: self.jv.history.clone(),
                 ..Default::default()
             };
             std::thread::spawn(move || {

@@ -89,7 +89,7 @@ fn item_comment() -> Def {
             if running {
                 let sessions = (ctx.gather)(ctx.runner).sessions();
                 let mut live = sessions.iter().filter(|s| {
-                    !s.parked && s.status != "waiting" && s.items.iter().any(|i| i == slug)
+                    !s.parked && s.status != "waiting" && s.item_ids.iter().any(|i| i == slug)
                 });
                 if let (Some(s), None) = (live.next(), live.next()) {
                     let pane = format!("{}/{}", s.server, s.pane);
@@ -258,7 +258,7 @@ fn hold_repo() -> Def {
             let resource = repo_hold(repo);
             let held = (ctx.holds)();
             if let Some(e) = held.error {
-                return Err(e);
+                return Err(e.full().to_string());
             }
             if held.rows.iter().any(|r| r.resource == resource) {
                 return Err(format!("{repo} is already held ({resource})"));
@@ -266,7 +266,7 @@ fn hold_repo() -> Def {
             let req = HoldReq {
                 resource,
                 hours: Some(hours),
-                reason: a.get("reason").cloned().unwrap_or_default(),
+                reason_text: a.get("reason").cloned().unwrap_or_default(),
                 scope: repo.to_string(),
             };
             Ok(vec![Step {

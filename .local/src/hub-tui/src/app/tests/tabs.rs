@@ -373,7 +373,7 @@ fn enter_on_a_machines_row_opens_its_page_and_esc_comes_back() {
     assert!(screen(&mut a, 160, 30).contains(&format!("Reading {want}...")));
     let page = hub_core::machine_page::MachinePage {
         host: want.clone(),
-        head: format!("{want}, local, up"),
+        head: hub_core::display::Shown::sub(&format!("{want}, local, up")),
         ..Default::default()
     };
     a.handle(Msg::InfraPage(Box::new(InfraPage::Machine(
@@ -444,7 +444,7 @@ fn enter_on_a_pools_row_opens_its_page_a_link_and_tab_request_do_too_and_esc_com
     assert!(screen(&mut a, 160, 30).contains(&format!("Reading {want}...")));
     let page = hub_core::pool_page::PoolPage {
         pool: want.clone(),
-        head: format!("{want}, 1/3 busy, 2 waiting"),
+        head: hub_core::display::Shown::sub(&format!("{want}, 1/3 busy, 2 waiting")),
         ..Default::default()
     };
     a.handle(Msg::InfraPage(Box::new(InfraPage::Pool(
@@ -940,7 +940,7 @@ fn infra_strip_counts_red_ci_lines_on_runners_and_red_pipelines() {
         strip(&a)
     );
     if let Some(i) = a.infra.as_mut() {
-        i.ci.red = vec!["queued job needs gpu".into()];
+        i.ci.red = hub_core::display::Shown::notes(["queued job needs gpu"]);
     }
     assert!(
         strip(&a).starts_with("[Machines] Runners 1  Runs"),
@@ -1058,7 +1058,7 @@ fn a_refresh_keeps_the_selected_schedule_and_a_query_takes_every_key() {
         schedule("ci", "a", ""),
         schedule("ci", "b", ""),
     ]));
-    assert_eq!(a.selected_schedule().map(|r| r.name.as_str()), Some("b"));
+    assert_eq!(a.selected_schedule().map(|r| r.id.as_str()), Some("b"));
     a.handle(key('/'));
     a.handle(key('q'));
     a.handle(key('2'));

@@ -213,7 +213,7 @@ impl InfraTables {
                         .glance
                         .pending_line
                         .as_ref()
-                        .map(|l| Line::styled(l.clone(), p.warn())),
+                        .map(|l| Line::styled(l.text().to_string(), p.warn())),
                 );
                 out
             }
@@ -295,15 +295,15 @@ fn ci_machine_rows(d: &Draw, rows: &[Machine]) -> Vec<Line<'static>> {
                         .map_or(m.state.clone(), |r| format!("{}, {r}", m.state)),
                     state,
                 ),
-                or_dash(|b| format!("{:.0}", b.cpu_alloc), |s| s.units.clone()).into(),
+                or_dash(|b| format!("{:.0}", b.cpu_alloc), |s| s.units.to_string()).into(),
                 match m.ci_share() >= 1.0 {
-                    true => cell(or_dash(|b| b.taken_cell(), |s| s.taken.clone()), p.warn()),
-                    false => or_dash(|b| b.taken_cell(), |s| s.taken.clone()).into(),
+                    true => cell(or_dash(|b| b.taken_cell(), |s| s.taken_cell()), p.warn()),
+                    false => or_dash(|b| b.taken_cell(), |s| s.taken_cell()).into(),
                 },
                 pct(m.cpu).into(),
                 b.map_or("-".into(), |b| b.mem_cell()).into(),
                 m.busy.to_string().into(),
-                dash(m.running.join(", ")).into(),
+                dash(hub_core::display::Shown::joined(&m.running, ", ")).into(),
             ]
         },
         Table {
@@ -542,7 +542,7 @@ fn machines(d: &Draw, rows: &[Machine], now: i64) -> Vec<Line<'static>> {
                 cell(pct(m.mem), p.hue(lv.mem)),
                 temp,
                 cell(pct(m.disk), p.hue(lv.disk)),
-                dash(m.running.join(", ")).into(),
+                dash(hub_core::display::Shown::joined(&m.running, ", ")).into(),
                 m.next
                     .as_ref()
                     .map_or("-".into(), |n| n.line(|s| dur_secs(s as f64)).into()),
@@ -761,7 +761,7 @@ mod tests {
     fn a_ci_machine_that_rebooted_says_so_in_its_state() {
         let mut i = infra();
         let m = i.machines.iter_mut().find(|m| m.carries_ci()).unwrap();
-        m.rebooted = Some("rebooted 5m ago".into());
+        m.rebooted = Some(hub_core::display::Shown::note("rebooted 5m ago"));
         let host = m.host.clone();
         let rows: Vec<String> = ci_machines(&i, Palette { no_color: true }, 200)
             .iter()
@@ -782,7 +782,7 @@ mod tests {
             busy: 1,
             slot_busy: 1,
             slots: 1,
-            running: vec!["[macos] platform".into()],
+            running: vec![hub_core::display::Shown::sub("[macos] platform")],
             ..Default::default()
         });
         let rows: Vec<String> = ci_machines(&i, Palette { no_color: true }, 200)
@@ -891,7 +891,7 @@ mod tests {
         assert_eq!(t.focus("machines"), Some(0));
         let i = infra();
         let m = text(&t, &i, "machines", "machines", 200);
-        for h in i.machines.iter().filter(|m| m.place != "cloud") {
+        for h in i.machines.iter().filter(|m| m.site != "cloud") {
             assert!(!m.contains(&format!("\n{} ", h.host)), "{}: {m}", h.host);
         }
     }

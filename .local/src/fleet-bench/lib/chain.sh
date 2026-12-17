@@ -113,9 +113,10 @@ release_kpis() {
 
 # chain_counts <now> -> one key=value line per KPI_CHAIN entry, ? when its source cannot be read
 # Its sections read on their own, so they run at once and print in this order; one read cache
-# serves the queue and board reads they share.
+# serves the queue and board reads they share, and every queue view is cut from one listing (chain_share).
 chain_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_counts "$@"; return; }
+  [ -n "${BENCH_QUEUE_SINCE:-}" ] || { chain_share "$1" chain_counts "$@"; return; }
   local t=$1 PAR PAR_PIDS s
   par_open || return 1
   par_go links chain_links "$t"
@@ -242,14 +243,23 @@ links_read() { bench_read "$@" 2>/dev/null | jq -sc .; }
 # its owner (it waits in waiting/ until the human answers), so ownerless skips it; a waiting item with no ask tag, or an
 # answered or cancelled ask, is not marked. Fails when the items or the asks cannot be read, so a caller reads ? and never
 # a false ownerless count off a transient ask-store fault.
+# A review item with a live validate item is marked validate_live: true: that review's session lands it on a pass or sends
+# it back on a fail, so it owns it. The playground train's runner, which has no session, parks its land-train item so
+# (train.py land, ar-8316); a closed or missing validate item is no owner (ar-9895). Live is fleet-dispatch's live_validate:
+# the validate: field's item is active, or any active item tagged validate is after: this one, as a split item files one
+# per PR and the field names only the latest (ar-8740). A queued one counts, as it does there: dispatch owns it.
 items_owned() {
   local items asks pending
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || return 1
   asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || return 1
   pending=$(awk -F'\t' '$4 == "pending" { print $1 }' <<<"$asks")
-  jq -c --arg pending "$pending" '($pending | split("\n")) as $p
+  jq -sc --arg pending "$pending" '($pending | split("\n")) as $p | (map(.slug // empty)) as $live
+    | (map(select((.tags // "") | split(" ") | index("validate")) | .after // empty)) as $vafter | .[]
     | if .state == "waiting" and ((.tags // "") | [scan("(?:^| )ask:([A-Za-z0-9_-]+)") | .[0]] | any(. as $a | $p | index($a)))
-      then . + {ask_pending: true} else . end' <<<"$items"
+      then . + {ask_pending: true} else . end
+    | if .state == "review" and (((.validate // "") as $v | $v != "" and ($live | index([$v])))
+        or (.slug as $s | ($s // "") != "" and ($vafter | index([$s]))))
+      then . + {validate_live: true} else . end' <<<"$items"
 }
 
 # items_owned_array -> items_owned slurped into one JSON array, for chain_links
@@ -596,6 +606,7 @@ chain_json() {
 # so a watch with its own fix watermark counts only these (chain_snapshot).
 chain_fix_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads chain_fix_counts "$@"; return; }
+  [ -n "${BENCH_QUEUE_SINCE:-}" ] || { chain_share "$1" chain_fix_counts "$@"; return; }
   local t=$1 PAR PAR_PIDS
   par_open || return 1
   par_go links chain_links "$t"

@@ -5,10 +5,10 @@
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
 //!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions the JSON
 //!   values in FILE name.
-//! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over the files board_reads wrote
-//!   in DIR, as `jq` prints it.
+//! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over board_reads' files in DIR.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
 //! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
 //!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
@@ -23,11 +23,11 @@
 //! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
 //! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
 //! - `health-rows --parts FILE --tags FILE`: each part joined to the watches that probe it.
-//! - sample.sh's readers, each over the progress, estimates and scores files (a missing estimates
-//!   or scores file reads as empty, a missing progress one fails), one JSON line a value: `new-estimates --now EPOCH --default-min M --basis-min N
-//!   --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F --scores F`, `new-scores
-//!   --progress F --estimates F --scores F`, `window-stats --since EPOCH --cap SECS --progress F`
-//!   and `live --progress F --estimates F [--phases]` (latest_live with `--phases`, else live_now).
+//! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
+//!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
+//!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
+//!   --scores F`, `new-scores` (those three files), `window-stats --since EPOCH --cap SECS
+//!   --progress F` and `live --progress F --estimates F [--phases]` (latest_live, else live_now).
 //! - The ETA readers `eta` and `accuracy`, and `forecast` and `forecast-text`: cli/eta.rs.
 //! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
@@ -72,13 +72,14 @@
 //!   VictoriaMetrics answer (nothing with no pool knob).
 //! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
 //!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
-//! - `bottleneck-low --data FILE --max N --win H`: the low-water check's hours line, on a pass too;
-//!   its verdict is the exit, 0 inside the bound, 1 past it, 2 with no hours on the row.
+//! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `trainee-pairs`,
+//!   `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
 //!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
 //!   a `rows` array).
+//! - `source-attr`, `sources-brief`, `sources-table`, `sizes`: in `cli/sources_cmd.rs`.
 //!
 //! The queue ops read `agent-queue stats` on stdin.
 //!
@@ -122,6 +123,9 @@ use std::path::Path;
 mod chain;
 mod events_cmd;
 mod leadops;
+mod models_cmd;
+mod report;
+mod sources_cmd;
 
 pub use crate::call::EX_USAGE;
 
@@ -331,11 +335,8 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "board-tree" => {
             flags_only(c, &["--feed", "--items", "--now"])?;
             let t = whole::<i64>(c, "--now")?;
-            print(&board::tree(
-                &first_at(c, "--feed")?,
-                &first_at(c, "--items")?,
-                t,
-            ))?;
+            let (feed, items) = (first_at(c, "--feed")?, first_at(c, "--items")?);
+            print(&board::tree(&feed, &items, t))?;
         }
         "finding-limits" => op_limits(c)?,
         "finding-facts" => op_facts(c)?,
@@ -345,12 +346,13 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
-        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || super::reds_ops::op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? => {}
+        _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
-        "bottleneck-low" => return super::scorecard::low_op(c),
         "churn" | "inflow" => return events_cmd::op(c),
+        "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
@@ -545,6 +547,12 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
             print_lines(
                 &sample::window(since, cap, &values_of(c, "--progress")?).map_err(Fail::Read)?,
             )?;
+        }
+        "run-carry" => {
+            flags_only(c, &["--since", "--cap", "--prev", "--rows"])?;
+            let (since, cap) = (real(c, "--since")?, real(c, "--cap")?);
+            let (prev, rows) = (values_of(c, "--prev")?, values_of(c, "--rows")?);
+            print_lines(&sample::carry(since, cap, &prev, &rows))?;
         }
         "live" => {
             flags_only(c, &["--progress", "--estimates", "--phases"])?;
@@ -1079,7 +1087,7 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 12] = [
+const SWITCHES: [&str; 13] = [
     "--no-items",
     "--cells",
     "--report",
@@ -1092,12 +1100,13 @@ const SWITCHES: [&str; 12] = [
     "--no-merges",
     "--count",
     "--keep",
+    "--no-reds",
 ];
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &SWITCHES)
+    match Call::parse(args, &[&SWITCHES[..], &sources_cmd::NO_READS].concat())
         .map_err(Fail::Usage)
-        .and_then(|c| dispatch(&c))
+        .and_then(|c| models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)))
     {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {

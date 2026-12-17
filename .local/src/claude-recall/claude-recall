@@ -44,6 +44,7 @@ before it in this list; this entry keeps `main` and the argument parser (.local/
   base         account roots, transcript line parsing, ANSI colour, the --since/--until window, shared session and text helpers
   commands     reading a Bash call: command heads, shell structure, the file a read names
   classify     who typed a prompt (fleet or human), a session's kind, the hook and panel-conf tables those read
+  scan_cache   the per-transcript event cache stats reads through, and the line reader it resumes with
   search       search
   sessions     list, show, cards, roots
   stats        stats

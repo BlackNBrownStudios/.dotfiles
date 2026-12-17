@@ -302,9 +302,16 @@ apply_proposal() {
     file|dup) ;;
     skip|improvement)
       [ -n "$why" ] || { leave "$action of an epic proposal with no why"; return 1; }
-      if [ "$action" = skip ]; then drop_session "$from" "$raw" "$text" "$how" || return 1
-      else keep_improvement "$from" "$raw" "$text" "$dest" "$how" "$board" || return 1; fi
-      PROPOSAL_DEST="${dest:-$from}"; return 0 ;;
+      # An improvement `notes improve` refuses as board work is filed as the epic, as file_instead
+      # does for a row: left on that refusal, every later sweep skips it and its plan never queues
+      # (are-seesoin-getign-stuck-zany-locket, 2026-12-16).
+      if [ "$action" = improvement ] && board_work_line "${dest:-$from}" "$text"; then
+        action=file how="board work, not an improvement; $how"
+      else
+        if [ "$action" = skip ]; then drop_session "$from" "$raw" "$text" "$how" || return 1
+        else keep_improvement "$from" "$raw" "$text" "$dest" "$how" "$board" || return 1; fi
+        PROPOSAL_DEST="${dest:-$from}"; return 0
+      fi ;;
     *) leave "${why:-skipped}"; return 1 ;;
   esac
   if [ "$action" = dup ]; then

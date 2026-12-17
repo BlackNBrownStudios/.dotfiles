@@ -171,6 +171,12 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
   assert_failure 1
   assert_equal "$output" ''
   [[ "$stderr" == *'human.in_loop cannot be read'*'so it reads as off'* ]] || fail "no stderr line: $stderr"
+  # In process (ar-9956): with no STAGE_SETTINGS_BIN, settings_get is the read, so a value it cannot give is off too.
+  unset STAGE_SETTINGS_BIN
+  settings_get() { echo "fleet-dispatch: human.in_loop is not set to on or off" >&2; }
+  run --separate-stderr stage_held promote
+  assert_failure 1
+  [[ "$stderr" == *'human.in_loop cannot be read (fleet-dispatch: human.in_loop is not set'*'so it reads as off'* ]] || fail "no stderr line: $stderr"
 }
 
 @test "land held: reap closes the merged item but settles no row, and once released the same close takes it" {

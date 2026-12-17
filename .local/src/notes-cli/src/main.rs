@@ -576,6 +576,10 @@ struct ProjectsArgs {
     /// One of the ladder `--stages` prints (requirements: ~/.local/src/docs/stages.md)
     #[arg(long, value_name = "NAME")]
     stage: Option<String>,
+    /// Print the date of a project's STATUS line (`YYYY-MM-DD`, empty when it has none): the
+    /// `status_date` of `--stats --json`, read from that one project's summary.md
+    #[arg(long, value_name = "NAME")]
+    status_date: Option<String>,
     /// Print the maturity ladder, least to most real, on one line. Shell readers take
     /// the vocabulary from here instead of keeping a copy
     #[arg(long)]
@@ -1006,6 +1010,12 @@ enum PtaskCmd {
         /// `agent-queue retask` corrects a task, since the row is the task's record
         #[arg(long, value_name = "TEXT", allow_hyphen_values = true, conflicts_with_all = ["detail", "was", "text", "append"])]
         brief: Option<String>,
+        /// With --brief: write it even when it leaves an open agent row with no brief (a `goal:`
+        /// plus a `check:` line), which is refused otherwise. Only for a writer that copies text
+        /// another record owns (agent-queue's item body, project-stage-check's gap list); a session
+        /// writing a row's brief never passes it
+        #[arg(long, requires = "brief")]
+        allow_unbriefed: bool,
         /// The triager's rewrite: --text must be `type(area): title`, the old words stay as a
         /// `was:` detail line (a title over 80 chars is cut at a word, whole on a `full:` line), and the old row's own tags (#requested, #tier/N, #size/x) carry over
         #[arg(long, requires = "text")]

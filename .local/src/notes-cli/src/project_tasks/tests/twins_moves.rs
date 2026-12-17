@@ -199,6 +199,37 @@ fn a_near_duplicate_is_the_same_type_and_most_title_words() {
 }
 
 #[test]
+fn the_next_pass_of_a_series_is_its_own_row() {
+    let mut n: Vec<String> = names("- [ ] chore(x): pass 9: phase 2, exit 1 for 3 days")
+        .into_iter()
+        .collect();
+    n.sort();
+    assert_eq!(
+        n,
+        ["pass 9", "phase 2"],
+        "the ordinal after a series word is a name; a count after any other word is not"
+    );
+    // ar-9798: the next pass of an analysis stream is queued while the current pass's row is open.
+    let pass = "## Tasks\n- [/] usage-cleanup pass 9: run the usage-cleanup skill; the baseline is <!-- id:ar-8266 -->\n";
+    assert!(
+        near_twin(
+            pass,
+            "usage-cleanup pass 10: run the usage-cleanup skill; the baseline is"
+        )
+        .is_none(),
+        "the next pass is its own row, though the short number drops out of its words"
+    );
+    assert!(
+        near_twin(
+            pass,
+            "usage-cleanup pass 9: run the usage-cleanup skill; the baseline was"
+        )
+        .is_some(),
+        "NEGATIVE CONTROL: the same pass reworded is still the row"
+    );
+}
+
+#[test]
 fn a_keyed_add_is_a_near_twin_only_of_a_row_under_its_own_key() {
     let route = "firing, alertmanager-fleet tripped since 2026-11-26, expected: no fleet=fix alert, evidence: watch-companion-loop list --long alertmanager-fleet #size/s #high";
     let board = format!("## Tasks\n- [ ] check(alert): NodeQuarantined razer {route}\n");

@@ -2,7 +2,7 @@
 # agent-queue - the one intake for agent work, and the only writer of its store.
 #
 #   add [--project p] [--mode oneshot|plan|job [--run "<runner> [args]"]] [--priority urgent|high|normal|low] [--tags "t1 t2"]
-#       [--weight heavy|light] [--after slug|row-id[,...]] [--from human|session|shepherd|canary|trainee|research:<facet>|auto:<filer>|item:<slug>|ask:<id>|board:<project>:<key>] [--agent claude] [--slug s] [--title t]
+#       [--weight heavy|light] [--after slug|row-id|outbox/<slug>[,...]] [--from human|session|shepherd|canary|trainee|research:<facet>|auto:<filer>|item:<slug>|ask:<id>|board:<project>:<key>] [--agent claude] [--slug s] [--title t]
 #       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--why <reason>] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
 #       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
 #       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
@@ -12,7 +12,8 @@
 #       --want names the channel a human's want came in by (`notes ptask add --want`): its story row gets #requested from
 #       the notes writer. Without it the row carries no stamp, as a session's own add does not.
 #       --why names the reason of the story row (`notes ptask add --why`, a slug of priority-reasons.tsv): the row gets #why/<slug>, which the
-#       intake gate reads. A runner's row with none is kept as an improvement, never a row (agentctl-docs-cleanup files its knowledge pass with --why sot).
+#       intake gate reads. Each reason names one priority: an add that names none files at it, and a --priority of another is
+#       refused before anything is written (add-why, fleet src/queue/additem.rs why_priority; ar-9974). A runner's row with none is kept as an improvement, never a row (agentctl-docs-cleanup files its knowledge pass with --why sot).
 #       A --plan add files each phase's row with its --why while the phase keeps the plan's priority, else with epic-turn at normal, else with none (phase_why, lib/plan.sh): a phase at high or low needs the plan's own --why to be ranked by it.
 #       --tags interrupt puts #interrupt on its story row (or an open twin), so a locked sprint takes it (notes' interrupt
 #       lane, window.rs): for a bounded machine filer whose row must start under any sprint (research-pick, one a night).
@@ -21,6 +22,7 @@
 #       --plan queues at high at most: urgent stays for the human's own add, a red, and dispatch's promote.
 #       The human's own add that links a row (--running --row, the title's row) with an explicit --priority retags that row.
 #       --after holds the item until every slug it names closed ok: a comma or space list, and it repeats.
+#       --after outbox/<slug> waits on a follow-up still in the outbox (its #from/<slug>): the add is filed as its row gated #outbox/<slug>, which outbox-filed swaps for #after/<its row>.
 #       A queue item's session adding a task that says land, from an item with a PR recorded, with no --after is gated on that item's own live `after:` blockers (landing_after).
 #       A plan phase that is no check (src/queue/hold.rs stack_dependent), after a slug whose item is live with an open PR (open_pr:, set by agent-land before its checks, or a --pr-only run's pr:) does not hold: it is stacked on it
 #       (the evaluator's HOLD_STACK, `stacked_on` in list --json; gate after/<row-id> clears with stack: <slug>), fleet-dispatch starts it in a worktree cut from that PR's
@@ -46,7 +48,7 @@
 #       `(independent)` (after --after alone) or `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused; `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
 #       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
-#   list [--json [--points | --brief | --keys K,K...]] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
+#   list [--json [--points | --brief | --keys K,K...]] [--cached] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
 #       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work, board_ids): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board for those rows' priority (row_prios, ar-3011), and a listing with no done state joins from that same read (ar-9524); done items and rowless ones pay no board read
 #       --json --brief cuts each item's `task` to its first line, the lines in it that name a plan phase and its last `## Blocked`/`## Unblocked` heading (the order and the hold read those): every other field and the order are the full listing's, for a reader that never reads a body (fleet-bench's scorecard reads, ar-9435).
 #       --json --keys k,k... leaves the body out and keeps only those header keys, with `state` and `file`, in file order (done by day): derived only `by` and `row`, and only when named (no hold, ready, comments, priority or weight), for a reader of header keys alone over a month of done items (fleet-bench's models, sizes, lead and close reads, ar-9435).
@@ -181,22 +183,8 @@ SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/holds.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/glue.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/add.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/plan.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/list.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/move.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/settle.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/set.sh"
+# The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
+lazy_lib "$SPLIT_DIR"/lib/{holds,glue,add,plan,list,move,settle,set,flow,row-parent}.sh
 # <<< fleet-split
 
 set -uo pipefail
@@ -218,29 +206,16 @@ PROJECT_MAP_FILE="$AQ_MAP"
 . "$AQ_BIN/../lib/exit-codes.sh"
 # shellcheck source=../lib/priority.sh
 . "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
-# shellcheck source=../lib/settings.sh
-_SETTINGS_LAZY=1 . "$AQ_BIN/../lib/settings.sh"; unset _SETTINGS_LAZY   # settings_get (held_days_setting: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on)
-# shellcheck source=../lib/chain-event.sh
-. "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
+# Shared libs that set nothing read at load also load on first call (lazy_lib, core.sh). _SETTINGS_LAZY stays
+# set so a later settings.sh load skips the registry read until a setting is asked for.
+_SETTINGS_LAZY=1
+lazy_lib "$AQ_BIN/../lib/settings.sh" "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}" \
+  "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}" "$AQ_BIN"/../lib/{dispatch-wake,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof}.sh
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
 # shellcheck source=../lib/plan-phases.sh
 . "${PLAN_PHASES_LIB:-$AQ_BIN/../lib/plan-phases.sh}"
-# shellcheck source=../lib/machine-mode.sh
-. "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}"
 # shellcheck source=../lib/end-reasons.sh
 . "$AQ_BIN/../lib/end-reasons.sh"
-# shellcheck source=../lib/dispatch-wake.sh
-. "$AQ_BIN/../lib/dispatch-wake.sh"
-# so_pr_view: the one forge rule pr_state reads a pr: hold's PR by.
-# shellcheck source=../lib/forge-pr.sh
-. "$AQ_BIN/../lib/forge-pr.sh"
-# item_watch and watch_probe: the close-ok check of a red watch item, shared with agent-land.
-# shellcheck source=../lib/watch-item.sh
-. "$AQ_BIN/../lib/watch-item.sh"
-# shellcheck source=../src/agent-queue/lib/flow.sh
-. "$AQ_BIN/../src/agent-queue/lib/flow.sh"   # flow_steps: stats --flow from the chain record
-# shellcheck source=../src/agent-queue/lib/row-parent.sh
-. "$AQ_BIN/../src/agent-queue/lib/row-parent.sh"   # row_parent_unstart: a parent waits on its children
 # A `pr:<owner>/<repo>#<N>` item waits for that PR to merge; its state is cached here.
 AQ_PR_CACHE="${AGENT_QUEUE_PR_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-queue/pr}"
 AQ_PR_TTL="${AGENT_QUEUE_PR_TTL:-120}"
@@ -252,22 +227,14 @@ AQ_SCHEDULES="$AQ_BIN/schedules-sync"
 # shellcheck source=../lib/ask-store.sh
 . "$AQ_BIN/../lib/ask-store.sh"
 AQ_ASKS="$(ask_root)" || exit 2
-# shellcheck source=../lib/fmt.sh
-. "$AQ_BIN/../lib/fmt.sh"   # now_utc, oneline
-# shellcheck source=../lib/frontmatter.sh
-. "$AQ_BIN/../lib/frontmatter.sh"   # fm_get, fm_set
 # shellcheck source=../lib/human-ask.sh
 . "$AQ_BIN/../lib/human-ask.sh"   # human_work, requested_tag: whose work this is
-# shellcheck source=../lib/caller.sh
-. "$AQ_BIN/../lib/caller.sh"      # caller_pull, caller_hand, caller_at_hand: who is adding (agent-panel caller)
 # Every item write runs under the queue lock (lock, below), so fm_set takes none of its own, and
 # item_write_ok refuses one made without it. The lock this process holds is its own: AQ_LOCKED and
 # AQ_HELD from the environment would let it write with no lock at all, and AQ_ITEM_PLAN, which add --plan sets
 # for its own phases, would let any shell's add pass as a plan's phase (pull_ok).
 FM_LOCKED=1 FM_GUARD=item_write_ok
 unset AQ_LOCKED AQ_HELD AQ_ITEM_PLAN
-# shellcheck source=../lib/agent-merge-proof.sh
-. "$AQ_BIN/../lib/agent-merge-proof.sh"   # merge_proof_ref: the one reader of a repo's default branch
 # A `hold:<resource>` item waits while this tree's agent-hold says that resource is held.
 AQ_HOLD="$AQ_BIN/agent-hold"
 # Of the items waiting on one resource, the best `desk:<class>` (agent-hold classes) starts once it
@@ -642,14 +609,16 @@ PHASE_KEY_JQ='def phase_unmarked: gsub(" ?\\(with [0-9]+([;,][^)]*)?\\)"; "") | 
 # plan_add_waiting: add_plan, rerun while the queue stays locked. Each take_lock already waits
 # LOCK_WAIT, so a rerun is the wait, not a delay: PLAN_LOCK_TRIES of them bound it. A rerun keeps the
 # items an earlier try queued (add_plan "kept"), so the chain ends whole, or short with the same add
-# resuming it (ar-2922: one busy queue left P1 only and every later phase was added by hand).
-PLAN_LOCK_TRIES=6
+# resuming it (ar-2922: one busy queue left P1 only and every later phase was added by hand). A caller that
+# itself runs under a timeout sets AGENT_QUEUE_PLAN_LOCK_TRIES lower, so the add gives up before it is killed
+# (plan-approved.sh, whose hook timeout equals 6 tries of two LOCK_WAITs, ar-9990).
+PLAN_LOCK_TRIES="${AGENT_QUEUE_PLAN_LOCK_TRIES:-6}" # mechanism: a retry bound a caller sets from its own timeout, not an operator knob
 
 # The fields only the dispatcher and the session record. Identity fields (slug, queued) are not
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort context size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries partial_parked own_pr takeover_tries provider_tries rerun_tries regate_wait queue_stall queue_stall_given steps_read pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate review_pr verdict verdict_head share_door compact_window outside_hold outside_cleared overlaps intake "
+SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort context size lane_run end_reason salvage branch lost oom plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries headless_land partial_parked own_pr takeover_tries provider_tries rerun_tries regate_wait queue_stall queue_stall_given steps_read pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate review_pr verdict verdict_head share_door compact_window outside_hold outside_cleared overlaps intake "
 
 # One landed_by pair, <session id>=<owner>/<repo>#<N> (cmd_set).
 LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'

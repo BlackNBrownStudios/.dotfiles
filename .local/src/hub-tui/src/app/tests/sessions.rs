@@ -561,7 +561,7 @@ fn the_detail_draws_the_page_for_its_row_and_drops_one_for_a_row_left_since() {
     use hub_core::links::{Kind, Link};
     let part = |label, text: &str, link: Option<Link>, warn| Part {
         label,
-        text: text.into(),
+        text: hub_core::display::Shown::note_lines(text),
         link,
         warn,
     };
@@ -667,7 +667,7 @@ fn the_ranked_sessions_are_read_only_when_their_inner_tab_opens() {
         project: "dotfiles".into(),
         title: hub_core::display::Shown::name("fix the gate"),
         friction: 11,
-        why: "9 nudges".into(),
+        why: hub_core::display::Shown::note("9 nudges"),
         prs_merged: Some(1),
         ..Ranked::default()
     }])));

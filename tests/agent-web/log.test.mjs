@@ -110,7 +110,7 @@ test("what waits on you is one tile, the server's total, linking to Home, not a 
 
 test("a session row leads with what its plan is called, and a phone sees phase, PRs and hours working, never its cost", () => {
   const bench = { sessions: [
-    { target: "lab/unity-core-playground-agent-21:1", plan: "ucp-145", name: "ucp-145: first premium sets", phase: "5/6", prs_merged: 2, cost_usd: 3 },
+    { target: "lab/unity-core-playground-agent-21:1", plan: "ucp-145", name: { role: "name", text: "ucp-145: first premium sets" }, phase: "5/6", prs_merged: 2, cost_usd: 3 },
     { target: "hub/dotfiles:4", phase: "1/1" },
   ] };
   const html = between(draw(rec({ bench }), bench.sessions), "Sessions");

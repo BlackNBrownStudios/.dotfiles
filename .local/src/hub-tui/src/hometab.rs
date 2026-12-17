@@ -95,12 +95,12 @@ fn needs(h: &Home, view: &DataTable, p: Palette, now: i64, w: usize) -> Vec<Line
                     dur_since(n.since, now).into(),
                     dash(n.holds()).into(),
                     if machine {
-                        cell(n.text.clone(), p.dim())
+                        cell(n.text.full(), p.dim())
                     } else {
-                        n.text.clone().into()
+                        n.text.full().to_string().into()
                     },
                     // A red or nightly row is its own id: say it once.
-                    if n.id == n.text {
+                    if n.id == n.text.full() {
                         "".into()
                     } else {
                         n.id.clone().into()
@@ -242,7 +242,7 @@ fn card_lines(c: &Card, p: Palette, cw: usize) -> [Line<'static>; 4] {
         Span::styled(c.title.to_uppercase(), p.head()),
         Span::raw("  "),
         Span::styled(
-            c.big.clone(),
+            c.big.text().to_string(),
             level_style(c.level, p).add_modifier(ratatui::style::Modifier::BOLD),
         ),
         Span::raw(" "),
@@ -290,7 +290,7 @@ fn card_lines(c: &Card, p: Palette, cw: usize) -> [Line<'static>; 4] {
         } else {
             level_style(x.level, p)
         };
-        parts.push(Span::styled(x.value.clone(), style));
+        parts.push(Span::styled(x.value.text().to_string(), style));
     }
     // The worst row of any list, else the last list's first (the verdict list, as the web's compact card): the heads are the web's, 38 columns keep the row.
     let rows = || c.lists.iter().flat_map(|l| l.rows.iter());
@@ -298,10 +298,10 @@ fn card_lines(c: &Card, p: Palette, cw: usize) -> [Line<'static>; 4] {
         .find(|f| f.level != Level::Ok)
         .or_else(|| c.lists.last().and_then(|l| l.rows.first()));
     let last = match (&c.error, look) {
-        (Some(e), _) => Line::styled(e.clone(), p.warn()),
+        (Some(e), _) => Line::styled(e.full().to_string(), p.warn()),
         (None, Some(f)) => Line::from(vec![
             Span::styled("> ", p.dim()),
-            Span::styled(f.text.clone(), level_style(f.level, p)),
+            Span::styled(f.text.text().to_string(), level_style(f.level, p)),
             Span::styled(
                 if f.sub.is_empty() {
                     String::new()
@@ -353,7 +353,7 @@ pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>
         return vec![head(vec![Span::styled("reading", p.dim())])];
     };
     if let Some(e) = &c.error {
-        return vec![head(vec![Span::styled(e.clone(), p.warn())])];
+        return vec![head(vec![Span::styled(e.full().to_string(), p.warn())])];
     }
     let mut spans = vec![];
     for (i, n) in c.nodes.iter().enumerate() {
@@ -477,13 +477,13 @@ mod tests {
     fn home() -> Home {
         Home {
             needs: vec![Need {
-                item: None,
+                queue_item: None,
                 kind: Kind::Ask,
                 need: NeedKind::Ask,
                 rank: 1,
                 ask: None,
                 project: "dodginballs".into(),
-                text: "Which lobby?".into(),
+                text: hub_core::display::Shown::note("Which lobby?"),
                 id: "a1".into(),
                 target: None,
                 since: Some(1_000 - 120),
@@ -529,11 +529,19 @@ mod tests {
         let mut h = home();
         let mut turn = h.needs[0].clone();
         (turn.need, turn.rank, turn.kind) = (NeedKind::Turn, 2, Kind::Session);
-        (turn.project, turn.id, turn.text) = ("hub".into(), "hub/x:1".into(), "Go on?".into());
+        (turn.project, turn.id, turn.text) = (
+            "hub".into(),
+            "hub/x:1".into(),
+            hub_core::display::Shown::note("Go on?"),
+        );
         turn.since = Some(1_000 - 3_900);
         let mut red = h.needs[0].clone();
         (red.need, red.rank, red.kind) = (NeedKind::Red, 3, Kind::Nightly);
-        (red.project, red.id, red.text) = ("repo".into(), "repo".into(), "red: Tests".into());
+        (red.project, red.id, red.text) = (
+            "repo".into(),
+            "repo".into(),
+            hub_core::display::Shown::note("red: Tests"),
+        );
         (red.since, red.score) = (None, None);
         h.needs.extend([turn, red]);
         h
@@ -623,8 +631,8 @@ mod tests {
     ) -> hub_core::chain::ChainNode {
         hub_core::chain::ChainNode {
             key: key.into(),
-            chip: chip.into(),
-            label: label.into(),
+            chip: hub_core::display::Shown::chip(chip),
+            label: hub_core::display::Shown::name(label),
             count: count.map(str::to_string),
             sub: None,
             tone,
@@ -643,8 +651,11 @@ mod tests {
     fn the_chain_head_is_one_line_of_counts_and_the_worst_nodes_words() {
         use hub_core::vocab::Level as L;
         let mut stuck = node("running", "\u{f06a9}", "running", Some("5"), L::Warn);
-        (stuck.sub, stuck.why) = (Some("2 stuck".into()), Some("2 past the bound".into()));
-        stuck.rows = vec!["ar-1 stalled 41m".into()];
+        (stuck.sub, stuck.why) = (
+            Some(hub_core::display::Shown::sub("2 stuck")),
+            Some(hub_core::display::Shown::note_kept("2 past the bound")),
+        );
+        stuck.rows = vec![hub_core::display::Shown::note_kept("ar-1 stalled 41m")];
         let c = hub_core::chain::Chain {
             nodes: vec![
                 node("backlog", "In", "inbox", Some("1448"), L::Ok),
@@ -680,6 +691,20 @@ mod tests {
         );
     }
 
+    // A chain that could not be drawn says its whole error, cut only by the width.
+    #[test]
+    fn a_long_chain_error_is_drawn_whole() {
+        let why = format!("{}; flow.json has no chip", "queue read failed ".repeat(14));
+        let e = hub_core::display::Shown::note(&why);
+        assert_ne!(e.text(), why, "the note cuts it");
+        let c = hub_core::chain::Chain {
+            error: Some(e),
+            ..Default::default()
+        };
+        let t = plain(&chain_lines(Some(&c), Palette { no_color: true }, 400)[0]);
+        assert!(t.ends_with("flow.json has no chip"), "{t}");
+    }
+
     #[test]
     fn the_cards_lead_and_home_lists_nothing_the_queue_tab_lists() {
         let out = text(&home());
@@ -699,7 +724,7 @@ mod tests {
 
     fn card(tab: &'static str, level: Level, bar: &[(Level, usize)]) -> Card {
         let mut c = hub_core::cards::Card::reading(tab, "Alerts");
-        (c.big, c.unit, c.level) = ("3".into(), "firing".into(), level);
+        (c.big, c.unit, c.level) = (hub_core::display::Shown::note("3"), "firing".into(), level);
         c.bar = bar
             .iter()
             .map(|&(level, n)| hub_core::cards::Seg { level, n })
@@ -766,8 +791,8 @@ mod tests {
     fn a_card_draws_no_chip_for_a_count_of_none_and_no_filler_under_it() {
         let mut c = card("alerts", Level::Ok, &[(Level::Ok, 4)]);
         let part = |label: &str, value: &str| hub_core::cards::Part {
-            label: label.into(),
-            value: value.into(),
+            label: hub_core::display::Shown::name(label),
+            value: hub_core::display::Shown::note(value),
             level: Level::Ok,
             link: None,
         };
@@ -807,7 +832,8 @@ mod tests {
             prop("a2", "1970-01-01T00:05:00Z"),
             prop("a3", "1970-01-01T00:00:00Z"),
         ];
-        h.proposals_head = hub_core::proposals::heading(&h.proposals);
+        h.proposals_head =
+            hub_core::display::Shown::sub(&hub_core::proposals::heading(&h.proposals));
         let out = text(&h);
         let row = out
             .lines()
@@ -847,7 +873,7 @@ mod tests {
         let mut h = home();
         let mut auto = h.needs[0].clone();
         auto.id = "b2".into();
-        auto.text = "Keep the alias?".into();
+        auto.text = hub_core::display::Shown::note("Keep the alias?");
         auto.score = Some(Score::new(false, false, 0, 0, 2));
         h.needs.push(auto);
         let out = text(&h);

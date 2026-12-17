@@ -4,15 +4,17 @@ use crate::flow::tests::rail::fixture as rail;
 
 fn trader_src(name: &str, made: Option<f64>) -> crate::money::Source {
     crate::money::Source {
-        name: name.into(),
-        basis: crate::money::PNL.into(),
+        account: name.into(),
+        kind: crate::money::PNL.into(),
         made: made.map(|amount| {
             vec![crate::money::Amount {
                 currency: "USD".into(),
                 amount,
             }]
         }),
-        error: made.is_none().then(|| "no data at 2026-11-13 00:00".into()),
+        error: made
+            .is_none()
+            .then(|| crate::display::Shown::note("no data at 2026-11-13 00:00")),
         ..Default::default()
     }
 }
@@ -22,11 +24,19 @@ fn the_flow_card_counts_the_rail_in_flow_order_under_needs_you() {
     let rail = rail();
     let c = crate::cards::flow(&rail, Some(3));
     assert_eq!(
-        (c.tab, c.big.as_str(), c.unit.as_str()),
+        (c.tab, c.big.full(), c.unit.as_str()),
         ("flow", "3", "need you")
     );
-    let labels: Vec<_> = c.parts.iter().map(|p| p.label.to_lowercase()).collect();
-    let nodes: Vec<_> = rail.nodes.iter().map(|n| n.label.to_lowercase()).collect();
+    let labels: Vec<_> = c
+        .parts
+        .iter()
+        .map(|p| p.label.full().to_lowercase())
+        .collect();
+    let nodes: Vec<_> = rail
+        .nodes
+        .iter()
+        .map(|n| n.label.full().to_lowercase())
+        .collect();
     assert!(!nodes.is_empty());
     assert_eq!(labels, nodes, "one part per main state, in flow order");
     assert_eq!(
@@ -57,12 +67,12 @@ fn a_flow_card_with_home_or_the_rail_unread_says_so_and_is_never_green() {
     );
     assert!(!c.parts.is_empty(), "the rail's parts stay");
     let rail = crate::flow::Rail {
-        error: Some("snapshot: timed out".into()),
+        error: Some(crate::display::Shown::note("snapshot: timed out")),
         ..Default::default()
     };
     let c = crate::cards::flow(&rail, Some(0));
     assert_eq!(c.level, Level::Warn);
-    assert!(c.lists[0].rows[0].text.contains("timed out"));
+    assert!(c.lists[0].rows[0].text.full().contains("timed out"));
     // Still building: reading, never a number.
     assert_eq!(grid(&Reads::default())[1].big, "-");
 }
@@ -74,9 +84,9 @@ fn the_trader_card_sums_its_accounts_only_when_every_one_was_read() {
         trader_src("League", Some(-3.1)),
     ];
     let c = crate::cards::trader(&both);
-    assert_eq!((c.big.as_str(), c.unit.as_str()), ("+$9.40", "P&L today"));
+    assert_eq!((c.big.full(), c.unit.as_str()), ("+$9.40", "P&L today"));
     assert_eq!(c.level, Level::Ok, "a read card is green whatever its sign");
-    let values: Vec<_> = c.parts.iter().map(|p| p.value.as_str()).collect();
+    let values: Vec<_> = c.parts.iter().map(|p| p.value.full()).collect();
     assert_eq!(values, ["+$12.50", "-$3.10"]);
     // One unread: its part says no data and the sum is unknown, never the other's alone.
     let one = [
@@ -84,9 +94,14 @@ fn the_trader_card_sums_its_accounts_only_when_every_one_was_read() {
         trader_src("League", None),
     ];
     let c = crate::cards::trader(&one);
-    assert_eq!((c.big.as_str(), c.level), ("-", Level::Warn));
+    assert_eq!((c.big.full(), c.level), ("-", Level::Warn));
     assert_eq!(c.parts[1].level, Level::Nodata);
-    assert!(c.error.as_deref().unwrap().starts_with("League: "));
+    assert!(c
+        .error
+        .as_ref()
+        .map(Shown::full)
+        .unwrap()
+        .starts_with("League: "));
     // None read: NO DATA, not a $0.
     let none = [trader_src("Alpaca (paper)", None)];
     let c = crate::cards::trader(&none);

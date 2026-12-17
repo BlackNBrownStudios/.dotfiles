@@ -473,7 +473,7 @@ cmd_retask() {
     words="$(notes board --json 2>/dev/null | jq -r --arg p "${row%%:*}" --arg k "${row#*:}" \
       'first(.rows[]? | select(.project == $p and .id == $k) | .text) // empty')"
     [ -n "$words" ] || die "$slug: its board row ${row#*:} is not open on ${row%%:*}, so nothing was rewritten"
-    out="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" edit "${row#*:}" "--brief=$(row_brief "$words" "$text")" 2>&1)" ||
+    out="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" edit "${row#*:}" --allow-unbriefed "--brief=$(row_brief "$words" "$text")" 2>&1)" ||
       die "$slug: its board row ${row#*:} on ${row%%:*} was not rewritten, so neither was the item: ${out##*$'\n'}"
     lock
     f="$(find_item "$slug")"

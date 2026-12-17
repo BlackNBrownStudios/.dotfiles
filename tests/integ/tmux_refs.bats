@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# refs.sh -- Prefix+C-r, today's dated reference directory in a tmux window.
+# refs.sh -- today's dated reference directory in a tmux window.
 #
 # integ tier: the script runs as a subprocess against the recording tmux stub, so the
 # assertions are "which tmux command did it issue" plus "what did it do on disk". No real

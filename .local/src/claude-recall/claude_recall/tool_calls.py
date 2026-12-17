@@ -764,7 +764,7 @@ def read_summary(al):
     rate = {side: f"{100 * al[f'nudge_{side}_pairs'] / al[f'nudge_{side}_reads']:.1f}%" if al.get(f"nudge_{side}_reads") else "n/a"
             for side in ("before", "after")}
     return (f"  {reads:,} file reads: {share['locate_then_read']:.1f}% read lines near a numbered hit an earlier grep printed "
-            f"(one rg -C could do both), {share['reread_same_lines']:.1f}% read lines already read with no write between\n"
+            f"(one rgs call could do both), {share['reread_same_lines']:.1f}% read lines already read with no write between\n"
             f"  read triggers: {share['read_after_compaction']:.1f}% first re-read after a compaction, "
             f"{share['read_after_subagent']:.1f}% a file an Agent report named, {share['read_rule_doc']:.1f}% a doc a rule says to read\n"
             f"  locate-read-nudge: {al.get('nudge_fires', 0):,} fires; {al.get('locate_unnudged', 0):,} of "

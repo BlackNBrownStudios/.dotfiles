@@ -20,8 +20,9 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/.." && pwd -P)
-# The files that make up the picker: pick.sh sources test-pick.sh, which sources uncomment.sh.
-PICKER_FILES='tests/pick.sh .local/lib/test-pick.sh .local/lib/uncomment.sh'
+# The files that make up the picker: pick.sh sources test-pick.sh, which sources uncomment.sh, and
+# with a map tests/pick-trace.sh, which a picker rev older than the trace pick lacks.
+PICKER_FILES='tests/pick.sh .local/lib/test-pick.sh .local/lib/uncomment.sh tests/pick-trace.sh'
 # The commits report's second set: a change to a fast fleet tool.
 FLEET_RE='^\.local/src/(agent-queue|fleet-dispatch)/'
 
@@ -30,7 +31,11 @@ die() { echo "pick-replay: $*" >&2; exit 2; }
 run_one() { # <worktree> <sha> <picker rev> <outdir>
   local wt=$1 sha=$2 rev=$3 out=$4 f
   git -C "$wt" checkout -q --detach "$sha"
-  for f in $PICKER_FILES; do git -C "$REPO" show "$rev:$f" >"$wt/$f"; done
+  for f in $PICKER_FILES; do
+    # Only pick-trace.sh may be missing at the rev; a failed read of any other picker file is a broken replay.
+    if [ "$f" = tests/pick-trace.sh ] && ! git -C "$REPO" cat-file -e "$rev:$f" 2>/dev/null; then rm -f "$wt/$f"; continue; fi
+    git -C "$REPO" show "$rev:$f" >"$wt/$f" || die "cannot read $f at $rev"
+  done
   chmod +x "$wt/tests/pick.sh"
   if (cd "$wt" && ./tests/pick.sh unit "$sha^" >"$out/$sha.picked" 2>"$out/$sha.why"); then : >"$out/$sha.done"; else echo "pick-replay: pick failed on $sha" >&2; fi
   git -C "$wt" checkout -q -- .
@@ -66,8 +71,10 @@ cmd_run() {
     ) &
     pids+=($!)
   done
-  for i in "${pids[@]}"; do wait "$i"; done
+  local rc=0
+  for i in "${pids[@]}"; do wait "$i" || rc=2; done
   echo "pick-replay: $(wc -l <"$out/commits") commits in $out" >&2
+  [ "$rc" -eq 0 ] || die "a replay slot failed (above)"
 }
 
 # seconds <weights> <picked file list on stdin>: the predicted seconds, one number. A file the table lacks

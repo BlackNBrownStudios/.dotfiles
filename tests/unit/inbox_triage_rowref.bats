@@ -11,8 +11,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   agent_conf_seed
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
+  source_untraced "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   LOG="$BATS_TEST_TMPDIR"
   : >"$LOG/typed"; : >"$LOG/routed"; : >"$LOG/left"
   say() { :; }
@@ -20,7 +19,14 @@ setup() {
   split_waiting() { :; }
   budget_batch() { echo 40; }
   read_board() { BOARD='{"projects":[{"project":"scratch","inbox":4}],"rows":[]}'; }
-  notes() { [ "$1 $2" = "outbox list" ] && echo '[]'; return 0; }
+  SWITCHES=''
+  notes() {
+    case "$1 $2" in
+      "outbox list") echo '[]' ;;
+      "projects --switches") printf '%b' "$SWITCHES" ;;
+    esac
+    return 0
+  }
   file_typed() { printf '%s\n' "$3" >>"$LOG/typed"; }
   route() { jq -r '.[] | .text' <<<"$1" >>"$LOG/routed"; }
   project_inbox() {
@@ -50,6 +56,27 @@ setup() {
   run cat "$LOG/routed"
   assert_output --partial 'feat(ui): a team board #normal (was sc-7)'
   assert_output --partial 'feat(ui): a score board #normal (was sc-6, shape it)'
+}
+
+@test "a (was <id>) line of a project whose dispatch reads core or off is left with its reopen, never filed again" {
+  SWITCHES='scratch\tdispatch\tcore\nother\tdispatch\toff\nthird\tdispatch\ton\n'
+  run pass
+  run cat "$LOG/typed" "$LOG/routed"
+  refute_output --partial 'team board'
+  refute_output --partial 'score board'
+  assert_output --partial 'chore(build): drop the old cache'
+  run cat "$LOG/left"
+  assert_output --partial "unfiled: scratch: unfiled as sc-7 while scratch's dispatch switch reads core, so it waits here, not filed again: notes ptask scratch reopen --why <why> sc-7 takes it back"
+  assert_output --partial 'unfiled as sc-6 while'
+  assert_output --partial 'names its row sc-9'
+}
+
+@test "a failed switches read stops the pass before any line is filed or routed" {
+  notes() { case "$1 $2" in "outbox list") echo '[]' ;; "projects --switches") echo boom >&2; return 2 ;; esac; return 0; }
+  run pass
+  assert_failure
+  run cat "$LOG/typed" "$LOG/routed"
+  assert_output ''
 }
 
 @test "the route prompt puts a line on lane human only for what only the person can do, and its examples file game work to agent" {

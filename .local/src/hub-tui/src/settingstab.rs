@@ -174,10 +174,10 @@ fn row(i: &Item, p: Palette) -> Vec<Cell> {
     };
     vec![
         cell(i.key.clone(), p.head()),
-        cell(i.value_text.clone(), level),
-        cell(i.source_text.clone(), source),
-        i.default_text.clone().into(),
-        cell(i.range.clone(), p.dim()),
+        cell(i.value_str.clone(), level),
+        cell(i.source_text.full(), source),
+        i.default_str.clone().into(),
+        cell(i.range.full(), p.dim()),
     ]
 }
 
@@ -209,7 +209,7 @@ pub fn lines(
 fn registry(read: &Read, t: &DataTable, p: Palette, w: usize) -> Vec<Line<'static>> {
     let page = &read.page;
     if let Some(why) = &page.error {
-        return vec![failed(why, p, w)];
+        return vec![failed(why.full(), p, w)];
     }
     let mut out = vec![tally(page, p, w), Line::raw("")];
     out.extend(table(&read.fleet, t, p, w));
@@ -224,7 +224,7 @@ fn registry(read: &Read, t: &DataTable, p: Palette, w: usize) -> Vec<Line<'stati
 /// Bars: the scorecard's bars, the registry's KPI section, on the same table as Fleet's rows.
 fn bars(read: &Read, t: &DataTable, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = &read.page.error {
-        return vec![failed(why, p, w)];
+        return vec![failed(why.full(), p, w)];
     }
     let mut out = table(&read.bars, t, p, w);
     out.extend(hint(
@@ -288,14 +288,14 @@ fn setting_cells(r: &SettingRow, p: Palette) -> Vec<Cell> {
     let value = if i.kind == "locked" {
         cell("locked", p.dim())
     } else {
-        cell(i.value_text.clone(), hue(&i.level, p))
+        cell(i.value_str.clone(), hue(&i.level, p))
     };
     vec![
-        cell(i.label.clone(), p.head()),
+        cell(i.label.full(), p.head()),
         cell(r.section.full(), p.dim()),
         value,
         cell(
-            i.source_text.clone(),
+            i.source_text.full(),
             if i.overridden {
                 ratatui::style::Style::new()
             } else {
@@ -388,7 +388,7 @@ pub(crate) fn failed(why: &str, p: Palette, w: usize) -> Line<'static> {
 /// The machine mode, and what the clock wants when it was set by hand.
 fn mode_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     if let Some(e) = &l.mode.error {
-        out.push(failed(e, p, w));
+        out.push(failed(e.full(), p, w));
     } else {
         let m = &l.mode;
         let by = if m.by == "hand" {
@@ -425,7 +425,7 @@ fn mode_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
 /// The holds: one row each, or none held.
 fn holds_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     if let Some(e) = &l.holds.error {
-        out.push(failed(e, p, w));
+        out.push(failed(e.full(), p, w));
     } else if l.holds.rows.is_empty() {
         out.push(clip_line(Line::raw("none held"), w));
     } else {
@@ -459,7 +459,7 @@ fn holds_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
 fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     let ws = &l.watches;
     if let Some(e) = &ws.error {
-        out.push(failed(e, p, w));
+        out.push(failed(e.full(), p, w));
     } else {
         out.extend(
             Table {
@@ -476,7 +476,7 @@ fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
                     .iter()
                     .map(|r| {
                         vec![
-                            cell(r.name.clone(), p.head()),
+                            cell(r.watch.clone(), p.head()),
                             cell(r.state.clone(), p.hue(r.level)),
                             r.severity.clone().into(),
                             cell(r.system.clone(), p.dim()),
@@ -557,14 +557,14 @@ mod tests {
         let source = if overridden { "override" } else { "default" };
         Item {
             key: key.into(),
-            label: key.rsplit('.').next().unwrap_or(key).to_lowercase(),
-            value_text: value.into(),
+            label: Shown::name(&key.rsplit('.').next().unwrap_or(key).to_lowercase()),
+            value_str: value.into(),
             source: source.into(),
-            source_text: source.into(),
+            source_text: Shown::sub(source),
             by: if overridden { "hand" } else { "-" }.into(),
             since: "-".into(),
-            default_text: "200".into(),
-            range: "0 to 1000".into(),
+            default_str: "200".into(),
+            range: Shown::sub("0 to 1000"),
             overridden,
             note: Shown::note(note),
             level: level.into(),
@@ -615,7 +615,7 @@ mod tests {
                 rows: vec![
                     ProjectRow {
                         profile: "bnb".into(),
-                        name: "shape-city".into(),
+                        project: "shape-city".into(),
                         intake: "paused".into(),
                         inbox: "on".into(),
                         dispatch: "off".into(),
@@ -626,7 +626,7 @@ mod tests {
                     },
                     ProjectRow {
                         profile: "bnb".into(),
-                        name: "demo".into(),
+                        project: "demo".into(),
                         intake: "open".into(),
                         inbox: "on".into(),
                         dispatch: "on".into(),
@@ -788,7 +788,7 @@ mod tests {
         let s = text(&lines(None, "", &Tables::default(), Palette::default(), 80));
         assert!(s.contains("Reading the settings"), "{s}");
         let bad = Page {
-            error: Some("settings: boom".into()),
+            error: Some(Shown::note("settings: boom")),
             ..Page::default()
         };
         let s = text(&lines(
@@ -834,7 +834,7 @@ mod tests {
             },
             watches: Watches {
                 rows: vec![WatchRow {
-                    name: "disk-full".into(),
+                    watch: "disk-full".into(),
                     state: "TRIP".into(),
                     severity: "high".into(),
                     paused: true,
@@ -904,7 +904,7 @@ mod tests {
     fn a_registry_that_cannot_be_read_does_not_hide_the_switches() {
         let r = Read::of(
             Page {
-                error: Some("settings: boom".into()),
+                error: Some(Shown::note("settings: boom")),
                 ..page()
             },
             live(),

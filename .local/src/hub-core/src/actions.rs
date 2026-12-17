@@ -307,7 +307,7 @@ pub fn triage(
                 if let Some((project, id)) = item.and_then(Item::board_row) {
                     parts.push(format!("row {project} {id}"));
                 }
-                parts.push(format!("item {} {}", fix.slug, fix.outcome));
+                parts.push(format!("item {} {}", fix.slug, fix.result));
                 if let Some(pr) = &fix.pr {
                     parts.push(format!("PR {pr}"));
                 }
@@ -323,7 +323,7 @@ pub fn triage(
 /// after it and before that watch's next trip at `before`: triage files one row per key, so a trip
 /// while a fix is in hand is that fix's.
 fn fix_for<'a>(reds: &'a [Red], key: &str, at: i64, before: i64) -> Option<&'a Red> {
-    let mine = || reds.iter().filter(move |r| r.red == key);
+    let mine = || reds.iter().filter(move |r| r.red_key == key);
     mine()
         .filter(|r| {
             r.queued_at().is_some_and(|q| q <= at) && r.finished_at().map_or(r.open(), |f| f >= at)
@@ -658,7 +658,7 @@ pub fn failed_runs(text: &str) -> (Vec<Action>, usize) {
     let failed = runs
         .into_iter()
         .filter_map(|r| {
-            let verb = match r.outcome.as_str() {
+            let verb = match r.verdict.as_str() {
                 "FAILED" => "failed",
                 "STALLED" => "stalled",
                 _ => return None,
@@ -670,7 +670,7 @@ pub fn failed_runs(text: &str) -> (Vec<Action>, usize) {
             };
             let text = format!(
                 "{} {}: result {}, exit {}",
-                r.name, r.outcome, r.result, r.exit
+                r.runner, r.verdict, r.result, r.exit
             );
             Some(Action::new(at, "agentctl", verb, &text, "runs"))
         })
@@ -696,7 +696,7 @@ pub fn from_queue(items: &[Item]) -> Vec<Action> {
     };
     let mut out = vec![];
     for i in items {
-        if let Some(t) = at(&i.queued) {
+        if let Some(t) = at(&i.filed) {
             let text = format!("{} ({}): {}", i.slug, i.project, i.title());
             out.push(Action::new(t, &source_of(i), "queue", &text, "queue"));
         }
@@ -742,8 +742,8 @@ pub fn parse_ingest(text: &str) -> Vec<Action> {
 fn intake_action(e: crate::outbox::Step) -> Option<Action> {
     // Log lists the intake steps and a capture: a row put on the outbox. A row added anywhere
     // else is a row write, and row and queue writes have their own sources.
-    let capture = e.action == "added" && e.from == "outbox";
-    if !capture && !agent_core::lines::INTAKE_STEPS.contains(&e.action.as_str()) {
+    let capture = e.verb == "added" && e.from == "outbox";
+    if !capture && !agent_core::lines::INTAKE_STEPS.contains(&e.verb.as_str()) {
         return None;
     }
     let at = crate::fleet::ts(&e.ts)?;
@@ -754,26 +754,28 @@ fn intake_action(e: crate::outbox::Step) -> Option<Action> {
     let id = e.id.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
     let row = e
         .row
-        .as_deref()
-        .filter(|r| *r != e.text)
+        .as_ref()
+        .map(Shown::full)
+        .filter(|r| *r != e.text.full())
         .map(|r| format!(" => {r}"))
         .unwrap_or_default();
     let why = e
         .why
-        .as_deref()
+        .as_ref()
+        .map(Shown::full)
         .filter(|w| !w.is_empty())
         .map(|w| format!(" (why: {w})"))
         .unwrap_or_default();
     let actor = if e.by.is_empty() { "intake" } else { &e.by };
-    let text = format!("{place}{id}: {}{row}{why}", e.text);
-    Some(Action::new(at, actor, &e.action, &text, "ingest"))
+    let text = format!("{place}{id}: {}{row}{why}", e.text.full());
+    Some(Action::new(at, actor, &e.verb, &text, "ingest"))
 }
 
 /// A dispatch step (`fleet-dispatch`'s start, reap, requeue, rerun, park or skip) as the `dispatch`
 /// actor: `<project>: <item or row>: <text>[ on <session>][ (<why>)]`, a start's verb `start` and a reap's `reap`.
 fn dispatch_action(e: crate::outbox::Step, item: Option<&str>) -> Option<Action> {
     let at = crate::fleet::ts(&e.ts)?;
-    let verb = match e.action.as_str() {
+    let verb = match e.verb.as_str() {
         "started" => "start",
         "reaped" => "reap",
         a => a,
@@ -788,7 +790,8 @@ fn dispatch_action(e: crate::outbox::Step, item: Option<&str>) -> Option<Action>
         .unwrap_or_default();
     let why = e
         .why
-        .as_deref()
+        .as_ref()
+        .map(Shown::full)
         .filter(|w| !w.is_empty())
         .map(|w| format!(" ({w})"))
         .unwrap_or_default();

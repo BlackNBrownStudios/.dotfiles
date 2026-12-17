@@ -8,7 +8,7 @@ fn promote_facts(promote: Option<crate::pipeline::PromoteDay>) -> Vec<String> {
     let mut p = pipe(0.5);
     p.stages
         .iter_mut()
-        .find(|s| s.step == "promote")
+        .find(|s| s.stage == "promote")
         .unwrap()
         .promote_24h = promote;
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), "promote").facts)
@@ -22,8 +22,8 @@ fn busy_promote_day() -> crate::pipeline::PromoteDay {
         n,
     };
     let why = |action: &str, why: &str, n| PromoteWhy {
-        action: action.into(),
-        why: why.into(),
+        state: action.into(),
+        why: Shown::note(why),
         n,
     };
     PromoteDay {
@@ -38,7 +38,7 @@ fn busy_promote_day() -> crate::pipeline::PromoteDay {
         ],
         low_water: Some(500),
         queued: Some(90),
-        holder: Some("razer-laptop".into()),
+        lease_holder: Some("razer-laptop".into()),
     }
 }
 
@@ -111,14 +111,14 @@ fn a_rows_starve_heads_the_rail_on_promote_and_an_item_starve_on_dispatch() {
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
     let h = r.head.as_ref().unwrap();
     assert_eq!(
-        (h.text.as_str(), h.tone, h.key.as_str()),
+        (h.text.full(), h.tone, h.key.as_str()),
         (
             "Bottleneck: promote, 13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears. Run fleet-dispatch row-state --dry-run.",
             Level::Bad,
             "promote"
         )
     );
-    assert_eq!(r.open, "promote");
+    assert_eq!(r.open_key, "promote");
     assert!(link_at(&r, "dispatch").said.is_empty());
     // NEGATIVE CONTROL: an urgent item that sat ready is still dispatch's.
     q.verdict = Some(judge(&[
@@ -128,7 +128,7 @@ fn a_rows_starve_heads_the_rail_on_promote_and_an_item_starve_on_dispatch() {
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
     let h = r.head.as_ref().unwrap();
     assert_eq!(
-        (h.text.as_str(), h.key.as_str()),
+        (h.text.full(), h.key.as_str()),
         (
             "Bottleneck: dispatch, An urgent or high item sat ready too long, and nothing started it. Run agentctl start fleet-dispatch, then read its verdicts.",
             "dispatch"

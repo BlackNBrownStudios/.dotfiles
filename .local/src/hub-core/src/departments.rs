@@ -310,7 +310,7 @@ impl Product {
                             d.title.full(),
                             needs.len()
                         )),
-                        items: needs.iter().map(|n| n.says.full().to_string()).collect(),
+                        items: needs.iter().map(|n| n.says.clone()).collect(),
                     },
                 ))
             })
@@ -469,7 +469,7 @@ pub fn read(runner: &(dyn Runner + Sync), paths: &Paths) -> Coverage {
         let cards = s.spawn(|| {
             crate::projects::stats(runner).map(|st| {
                 st.into_iter()
-                    .map(|c| (c.profile, c.name, c.stage))
+                    .map(|c| (c.profile, c.project, c.stage))
                     .collect()
             })
         });
@@ -790,7 +790,7 @@ fn dept(
     Dept {
         id: d.id.clone(),
         title: Shown::title(d.title.full()),
-        question: Shown::sub(&d.question),
+        question: d.question.clone(),
         cell,
         due_at: due.map(|i| LADDER[i].to_string()),
         required,
@@ -825,7 +825,7 @@ fn ledger_needs(items: &[Item], now: i64) -> Vec<Need> {
                 level: Level::Warn,
                 says: Shown::note(&format!(
                     "{what} has waited {w} days on your review (ask {})",
-                    i.ask
+                    i.ask_id
                 )),
             }),
             ("approved", _) if i.verdict == "hand" => out.push(Need {
@@ -1019,7 +1019,7 @@ fn last_workflow_run(
         .flat_map(|w| &w.runs)
         .filter_map(|r| {
             let at = crate::fleet::ts(r.created_at.as_deref()?)?;
-            Some((at, r.conclusion.clone().unwrap_or_default()))
+            Some((at, r.result.clone().unwrap_or_default()))
         })
         .max_by_key(|(t, _)| *t);
     run.map_or((None, String::new()), |(t, c)| (Some(t), c))

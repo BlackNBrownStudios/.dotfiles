@@ -249,7 +249,7 @@ ask_failed_rows() {
 # line: start, sheet, leave, drop or inbox, else nothing (the answer does not decide it). The row's own word first
 # ("gm-4 sheet", "gm-4: leave", "gm-4:leave"; drop only so, by the human's word); on a project line ([project] given),
 # then the project's word ("gungan inbox", PROJECT_WORD: no drop); else the one bulk option the rest of the answer
-# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line has none), start-all,
+# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line's "(project, leave)" or "(project, inbox)", project_join), start-all,
 # sheet-all and leave-all their word. inbox is a project line's word alone: a row's own inbox elsewhere decides nothing.
 SHEET_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|drop|inbox)([^a-z0-9_-]|$)'
 PROJECT_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|inbox)([^a-z0-9_-]|$)'
@@ -270,7 +270,9 @@ sheet_pick() {
     b=$o
   done
   case "$b" in
-    recs) [ -n "$p" ] && return 0; re="(^| )- $id \\((start|sheet|leave)"; [[ ${ctx,,} =~ $re ]] && printf '%s' "${BASH_REMATCH[2]}" ;;
+    recs)
+      if [ -n "$p" ]; then re="(^| )- $p \\(project, (leave|inbox)\\)"; else re="(^| )- $id \\((start|sheet|leave)"; fi
+      [[ ${ctx,,} =~ $re ]] && printf '%s' "${BASH_REMATCH[2]}" ;;
     ?*) printf '%s' "${b%-all}" ;;
   esac
   return 0
@@ -578,8 +580,9 @@ follow_moved_gates() {
 # one, as the sheet's terms say of a line its answer did not name. Their words on a sheet name no row, so they drop
 # none (only the human drops a row, P15). The human's words on an ask close the row only when they say so, dated, and
 # no other gate still holds it (cancel_closes_row); else the row goes on the decision sheet, never posed the dismissed
-# question again (ar-8367). Any other cancel is posed again once (repose_ask), and a row repose_ask will not pose goes
-# on the decision sheet: no row stays hidden on a gate that cannot clear (ar-8874).
+# question again (ar-8367). A moot cancel says nothing waits on the answer, so the gate comes off and the row goes on
+# without it (cancelled_moot). Any other cancel is posed again once (repose_ask), and a row repose_ask will not pose
+# goes on the decision sheet: no row stays hidden on a gate that cannot clear (ar-8874).
 settle_cancelled_gate() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 board=$9 sheet=${10}
   if [ -n "$sheet" ]; then
@@ -587,6 +590,12 @@ settle_cancelled_gate() {
   elif cancelled_by_human "$rsn"; then
     if cancel_closes_row "$rsn" "$t" "$g"; then drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
     else sheet_leave "$prof" "$p" "$id" "$g" "ask $aid was cancelled in the human's words, and $g waited on it: $rsn" "$board"; fi
+  elif cancelled_moot "$rsn"; then
+    if np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+      logline "took #$g off $p row $id: ask $aid was cancelled as moot ($rsn)"
+    else
+      say "settle_answered_gates: could not take #$g off $p row $id (ask $aid cancelled as moot)"
+    fi
   elif ! repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; then
     sheet_leave "$prof" "$p" "$id" "$g" "ask $aid was cancelled (${rsn:-no reason given}) and is not posed again, and $g waited on it" "$board"
   fi
@@ -599,6 +608,12 @@ settle_cancelled_gate() {
 # ar-5747), else it goes on the decision sheet, which asks start, sheet or leave of the row, not the dismissed question
 # (sheet_leave, ar-8874). A sheet's rows join the next sheet whatever its cancel says (sheet_rejoin).
 cancelled_by_human() { [[ $1 =~ ^(the\ )?human(\ [0-9]{4}-[0-9]{2}-[0-9]{2}[^:]*)?: ]]; }
+
+# cancelled_moot <closed reason> -- true when the cancel says the question no longer needs an answer: agent-ask
+# expire's "moot: ..." (a landed or dropped row) or an agent's "premise gone". Posed again, it asked the human what
+# nothing waits on: xFC9YE re-posed avKvrw ("moot: the outbox is empty") and cStdJP re-posed uu7FdU ("premise gone"),
+# both cancelled again by hand in the row review (ar-10072).
+cancelled_moot() { [[ ${1,,} =~ ^(moot|premise\ gone)([^a-z]|$) ]]; }
 
 # cancel_closes_row <closed reason> <row tags> <dead gate> -- true when the cancel is the human's dated words
 # ("human <date>: ...", an agent can write "the human:") and they say to close or skip the work, and no other gate

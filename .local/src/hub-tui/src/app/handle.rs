@@ -325,7 +325,7 @@ impl App {
                 self.rv.st.answer(&project, *r);
                 self.sync_changelog();
             }
-            Msg::Page(r) => self.rv.answer(*r),
+            Msg::Page(r) => self.rv.answer(r),
             Msg::Builds(b) => {
                 let key = |v: &bv::BuildsView| {
                     self.builds

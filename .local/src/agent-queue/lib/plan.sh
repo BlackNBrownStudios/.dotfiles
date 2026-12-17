@@ -461,7 +461,8 @@ add_plan_start() {
 add_plan() {
   local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait fresh ln lsl s0 ph0 open
   local n total why by skipped added out rc held pend at ptags pprio pwhy f
-  local -A rowof rowph landed key landed_as holder unpicked
+  # each starts empty, not unset: `local -A x` leaves x unset, and bash 5.3 under set -u calls ${#x[@]} of it unbound (add_plan_scan's refusal reads ${#holder[@]})
+  local -A rowof=() rowph=() landed=() key=() landed_as=() holder=() unpicked=()
   local kph kat
   add_plan_load
   add_plan_scan
@@ -679,10 +680,11 @@ plan_lock_short() {
 # plan_add_short <rc> <n> <total> <plan> <slug> <held>: a phase add failed for any other reason; the chain stops
 # there, with what to do next. A rerun keeps a phase held on a gated row but files one on an ungated row again, so
 # that case names the plain adds; a phase whose story row is an open twin another live item works (story_owner,
-# exit AQ_EX_OWNED) meets the same row on a rerun, so that case names the row's owner instead.
+# exit AQ_EX_OWNED) or a started row it would be held on (`taken`, ar-9798) meets the same row on a rerun, so that
+# case names the row instead.
 plan_add_short() {
   local head="queued $2 of $3 items from $4"
-  [ "$1" != "$AQ_EX_OWNED" ] || die "$head; $5 and the rest are not queued: its story row is another live item's (above); reword the phase line or finish that item first"
+  [ "$1" != "$AQ_EX_OWNED" ] || die "$head; $5 and the rest are not queued: its story row is one already started (above); reword the phase line or finish that work first"
   [ "$6" = 0 ] || die "$head ($6 of them wait on their board rows); $5 and the rest are not queued: add each with a plain add --after the phase before it (its slug or row id)"
   die "$head; $5 and the rest are not queued: run the same add again to queue them"
 }

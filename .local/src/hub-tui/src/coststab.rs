@@ -129,6 +129,7 @@ pub fn header(col: &str) -> &'static str {
         "tool" => "TOOL",
         "skill" => "SKILL",
         "kind" => "KIND",
+        "work" => "WORK",
         "project" => "PROJECT",
         "harness" => "HARNESS",
         "model" => "MODEL",
@@ -500,7 +501,7 @@ impl CostsView {
                     };
                     self.sess_n.set(rows);
                     *self.grp_names.borrow_mut() =
-                        b.day.groups.iter().map(|g| g.name.clone()).collect();
+                        b.day.groups.iter().map(|g| g.cut_value.clone()).collect();
                 }
                 "spend" => {
                     out.extend(history(&b.history, self.history_open, p, w));
@@ -617,12 +618,20 @@ fn consumers_open(set: Option<bool>) -> bool {
 /// Cells of the usage bar, brackets apart.
 const BAR_CELLS: usize = 10;
 
+/// Why the Allowance section has no allowance to show.
+fn pace_error(v: &settings::View) -> String {
+    v.error
+        .as_ref()
+        .map_or("no pace config", Shown::full)
+        .to_string()
+}
+
 /// The Allowance section: the burn allowance in force, and what it lets through.
 /// Read-only here: a window is set and ended in Settings (agent-web or the `settings` CLI).
 fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     let dim = |s: &str| Span::styled(s.to_string(), p.dim());
     let Some(a) = &v.allowance else {
-        let why = v.error.clone().unwrap_or_else(|| "no pace config".into());
+        let why = pace_error(v);
         return vec![
             clip_line(
                 Line::from(vec![dim("ALLOWANCE  "), Span::styled(why, p.bad())]),
@@ -662,7 +671,7 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
         ]),
         w,
     ));
-    let wrote = a.as_of.map_or(b.no_data.clone(), |t| clock(t, b.at));
+    let wrote = a.as_of.map_or(b.no_data.to_string(), |t| clock(t, b.at));
     let lag = if a.lagging {
         format!("claude-acct's figures are for the allowance before this one (wrote them {wrote}); they catch up on its next run")
     } else if a.as_of.is_some() {
@@ -747,8 +756,8 @@ fn spend_chart(bars: &[Bar], sel: &str, p: Palette, w: usize) -> Vec<Line<'stati
         }
         out.push(clip_line(Line::from(spans), w));
     }
-    let first = bars.first().map_or("", |b| b.label.as_str());
-    let last = bars.last().map_or("", |b| b.label.as_str());
+    let first = bars.first().map_or("", |b| b.bar_label.as_str());
+    let last = bars.last().map_or("", |b| b.bar_label.as_str());
     let span = step * bars.len();
     out.push(clip_line(
         Line::styled(
@@ -762,7 +771,7 @@ fn spend_chart(bars: &[Bar], sel: &str, p: Palette, w: usize) -> Vec<Line<'stati
         w,
     ));
     if let Some(b) = bars.iter().find(|b| b.key == sel) {
-        out.push(clip_line(Line::raw(format!("  {}", b.tip)), w));
+        out.push(clip_line(Line::raw(format!("  {}", b.tip.full())), w));
     }
     out
 }
@@ -779,13 +788,36 @@ fn pct_text(v: f64) -> String {
 /// A row of the group table: the day's total, a group, or the opened group.
 fn tot_cells(t: &spend_history::Tot, style: Style) -> Vec<Cell> {
     vec![
-        cell(t.name.clone(), style),
+        cell(t.cut_value.clone(), style),
         cell(t.sessions.to_string(), style),
         cell(usd_est(t.cost), style),
         cell(pct_text(t.share), style),
         cell(usd_est(t.per_session), style),
         cell(pct_text(t.est), style),
     ]
+}
+
+/// Under a day's table when the fleet figure is good: today's coverage and each unpriced model
+/// (live day only), then the foot that says what the figure counts.
+fn fleet_foot(f: &FleetCost, live: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![];
+    if live {
+        out.push(clip_line(
+            Line::styled(f.coverage.full().to_owned(), p.dim()),
+            w,
+        ));
+        for u in &f.unpriced {
+            let words: Vec<&str> = u.full().split(' ').collect();
+            for l in wrap(&words, " ", w.saturating_sub(2)) {
+                out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
+            }
+        }
+    }
+    let foot: Vec<&str> = f.foot.full().split(' ').collect();
+    for l in wrap(&foot, " ", w) {
+        out.push(clip_line(Line::styled(l, p.dim()), w));
+    }
+    out
 }
 
 /// The spend table of the day shown (the live last 24h until a chart day is picked): the day's
@@ -795,7 +827,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
     let mut out = vec![];
     if let Some(why) = &d.why {
         out.push(clip_line(
-            Line::styled(format!("  SPEND TABLE  {why}"), p.dim()),
+            Line::styled(format!("  SPEND TABLE  {}", why.full()), p.dim()),
             w,
         ));
         out.push(Line::raw(""));
@@ -804,7 +836,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
     out.push(clip_line(
         Line::from(vec![
             Span::styled("  SPEND TABLE  ", p.head()),
-            Span::raw(d.head.clone()),
+            Span::raw(d.head.full().to_string()),
         ]),
         w,
     ));
@@ -812,7 +844,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
         .cuts
         .iter()
         .flat_map(|c| {
-            let style = if *c == d.group { p.sel() } else { p.dim() };
+            let style = if *c == d.cut_id { p.sel() } else { p.dim() };
             [Span::styled(c.to_string(), style), Span::raw(" ")]
         })
         .collect();
@@ -891,24 +923,12 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
     }
     if !d.outside.is_empty() {
         out.push(clip_line(
-            Line::styled(format!("  {}", d.outside), p.dim()),
+            Line::styled(format!("  {}", d.outside.full()), p.dim()),
             w,
         ));
     }
     if f.why.is_none() {
-        if d.live {
-            out.push(clip_line(Line::styled(f.coverage.clone(), p.dim()), w));
-            for u in &f.unpriced {
-                let words: Vec<&str> = u.split(' ').collect();
-                for l in wrap(&words, " ", w.saturating_sub(2)) {
-                    out.push(clip_line(Line::styled(format!("  {l}"), p.warn()), w));
-                }
-            }
-        }
-        let foot: Vec<&str> = f.foot.split(' ').collect();
-        for l in wrap(&foot, " ", w) {
-            out.push(clip_line(Line::styled(l, p.dim()), w));
-        }
+        out.extend(fleet_foot(f, d.live, p, w));
     }
     if let Some(s) = &d.series {
         let max = s
@@ -946,7 +966,7 @@ fn day_table(d: &DayView, f: &FleetCost, at: usize, p: Palette, w: usize) -> Vec
 fn fleet_head(f: &FleetCost, p: Palette, now: i64) -> Line<'static> {
     let title = Span::styled(format!("{} ", hub_core::vocab::tile("fleet_24h")), p.head());
     if let Some(why) = &f.why {
-        return Line::from(vec![title, Span::styled(why.clone(), p.warn())]);
+        return Line::from(vec![title, Span::styled(why.full().to_string(), p.warn())]);
     }
     let as_of = f.as_of.map_or("-".into(), |t| clock(t, now));
     let (age, style) = if f.stale {
@@ -956,9 +976,9 @@ fn fleet_head(f: &FleetCost, p: Palette, now: i64) -> Line<'static> {
     };
     Line::from(vec![
         title,
-        Span::raw(format!("about {}  ", f.usd)),
+        Span::raw(format!("about {}  ", f.usd.full())),
         Span::styled(
-            format!("API cash {}  sub burn {}  ", f.cash, f.burn),
+            format!("API cash {}  sub burn {}  ", f.cash.full(), f.burn.full()),
             p.dim(),
         ),
         Span::styled(age, style),
@@ -1166,6 +1186,13 @@ pub fn show(l: &costs::Line, col: &str) -> String {
     }
 }
 
+/// The order `table` keeps columns in as the width drops: the key column and its cost never drop;
+/// the evaluation goes before the share.
+const ORDER: [&str; 19] = [
+    "session", "tool", "skill", "kind", "work", "project", "harness", "model", "runner", "cost",
+    "landed", "per_pr", "sessions", "calls", "share", "tokens", "redo", "reverts", "src",
+];
+
 fn table(b: &Board, p: Palette, w: usize) -> Vec<Line<'static>> {
     let cols = b.columns;
     let shown = b.rows.len().min(hub_core::layout::FOLD_ROWS);
@@ -1192,13 +1219,8 @@ fn table(b: &Board, p: Palette, w: usize) -> Vec<Line<'static>> {
     let num = [
         "sessions", "calls", "tokens", "cost", "share", "landed", "redo", "reverts", "per_pr",
     ];
-    // The key column and its cost never drop; the evaluation goes before the share.
-    let order = [
-        "session", "tool", "skill", "kind", "project", "harness", "model", "runner", "cost",
-        "landed", "per_pr", "sessions", "calls", "share", "tokens", "redo", "reverts", "src",
-    ];
     let mut keep: Vec<usize> = vec![0];
-    keep.extend(order.iter().filter_map(|k| at(k)).filter(|i| *i != 0));
+    keep.extend(ORDER.iter().filter_map(|k| at(k)).filter(|i| *i != 0));
     let mark = cols.iter().position(|c| *c == b.table.sort).map(|i| {
         (
             i,

@@ -47,12 +47,12 @@ fn need_groups_put_each_departments_needs_on_overview_red_first() {
             (
                 "dept:legal".into(),
                 crate::display::Shown::note("Legal: 2"),
-                vec!["no privacyUrl".to_string(), "no terms".into()]
+                Shown::notes(["no privacyUrl", "no terms"])
             ),
             (
                 "dept:marketing".into(),
                 crate::display::Shown::note("Marketing: 1"),
-                vec!["post waited 9 days".to_string()]
+                Shown::notes(["post waited 9 days"])
             ),
         ],
         "red before amber, worst need first; an ok need and an empty department add no group"
@@ -86,7 +86,7 @@ fn a_departments_tab_count_is_its_needs_that_are_not_ok_and_overview_adds_them_t
         need_groups: vec![crate::page::NeedGroup {
             kind: "verify".into(),
             says: crate::display::Shown::default(),
-            items: vec!["a".into(), "b".into(), "c".into()],
+            items: crate::display::Shown::notes(["a", "b", "c"]),
         }],
         ..Default::default()
     };
@@ -120,7 +120,7 @@ fn req(dept: &str, stage: &str, applies: &[&str], text: &str) -> Requirement {
         dept: dept.into(),
         stage: stage.into(),
         applies: applies.iter().map(|a| a.to_string()).collect(),
-        requirement: text.into(),
+        requirement: crate::display::Shown::note(text),
         ..Default::default()
     }
 }
@@ -268,15 +268,15 @@ fn a_reworded_requirement_keeps_its_department_and_a_wrong_dept_does_not_count()
     let mut r = reqs();
     r.requirements
         .iter_mut()
-        .find(|r| r.requirement.starts_with("A privacy and compliance"))
+        .find(|r| r.requirement.full().starts_with("A privacy and compliance"))
         .unwrap()
-        .requirement = "Rewritten from scratch".into();
+        .requirement = crate::display::Shown::note("Rewritten from scratch");
     assert_eq!(due(&build_with(r), "legal").as_deref(), Some("beta"));
     // NEGATIVE CONTROL: the same row under another Dept makes that one due, not Legal.
     let mut r = reqs();
     r.requirements
         .iter_mut()
-        .find(|r| r.requirement.starts_with("A privacy and compliance"))
+        .find(|r| r.requirement.full().starts_with("A privacy and compliance"))
         .unwrap()
         .dept = "support".into();
     let cov = build_with(r);

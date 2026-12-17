@@ -7,8 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/bin/fleet-assess"
+  source_untraced "$REPO_ROOT/.local/bin/fleet-assess"
   FLEET_GH_PROBE_TTL_S=0 # every test reads the stubbed bucket fresh; the cache tests set their own
   # No sensor unless a test makes one: a hot CI runner must not flip the probe tests to a critical HOLD.
   export CPU_TEMP_HWMON="$BATS_TEST_TMPDIR/hwmon" CPU_TEMP_THERMAL="$BATS_TEST_TMPDIR/thermal"
@@ -1130,14 +1129,14 @@ case "$*" in
 esac
 STUB
   chmod +x "$SANDBOX/bin/systemctl"
-  FLEET_CAP_DROPIN_DIR="$d" source "$REPO_ROOT/.local/bin/fleet-assess"
+  FLEET_CAP_DROPIN_DIR="$d" source_untraced "$REPO_ROOT/.local/bin/fleet-assess"
   run bash -c "$CAP_PROBE"
   assert_success
   assert_output $'tmux-spawn-a.scope 2-11 18-27\nfleet-b.service 2-15 18-31\ndropin 2-11,18-27 2-15,18-31'
   run cap_line ws 2-11,18-27 <<<"$output"
   assert_output 'cap: ws NOT deployed: drop-ins hold 2-15,18-31, agent_cpus is 2-11,18-27 (1 of 2 units outside)'
   rm -r "$d"
-  FLEET_CAP_DROPIN_DIR="$d" source "$REPO_ROOT/.local/bin/fleet-assess"
+  FLEET_CAP_DROPIN_DIR="$d" source_untraced "$REPO_ROOT/.local/bin/fleet-assess"
   run bash -c "$CAP_PROBE"
   assert_line 'dropin '
 }

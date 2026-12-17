@@ -4,7 +4,8 @@
 #   fleet-lease <lane>           exit 0 when this machine may run <lane> now: the units' ExecCondition
 #   fleet-lease renew            renew each lease when held, take it when free, and start or stop the
 #                                persistent singleton units to match (fleet-lease.timer, every machine);
-#                                a machine another holds a lease from removes that lease's textfiles
+#                                a machine another holds a lease from removes that lease's textfiles,
+#                                and pages urgent when the holder of a pinned lease stopped renewing it
 #   fleet-lease pin <host> [--lease L]  the human's hand, never an agent's: write <host> as the holder of the
 #                                lease (fleet by default) on both remotes, then renew on the old holder and
 #                                on <host> so the singletons move now. The only way a pinned lease moves.
@@ -90,6 +91,15 @@ HOMES_FILE="${FLEET_LEASE_HOMES_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl
 # The leases that stay on the holder they name. `tools` is not one: it has no pin and stays where the
 # tools are, taken by any machine fleet-node tools passes once it lapses.
 PINNED="${FLEET_LEASE_PINNED-fleet}"
+# A pinned lease whose holder is down leaves its singletons, Sentinel among them, running nowhere, and
+# Sentinel cannot page its own holder's death. So every other machine's renew pages urgent once the
+# lease is this far past its expiry, and clears the page when a holder renews it. The holder renews with
+# half the TTL left each minute, so a live one never gets here: killing it pages within TTL_S + this +
+# one renew, 7 min. A home outage takes ntfy down too; Sentinel's off-site dead-man covers that.
+# mechanism: one renew cadence past expiry, so a renew still in flight never pages; derived from the timer, not an operator choice
+LAPSE_PAGE_S="${FLEET_LEASE_LAPSE_PAGE_S:-60}"
+# Under systemd the login PATH is absent, hence the fallback (tests point it at a stub).
+NOTIFY="${FLEET_LEASE_NOTIFY:-$(command -v agent-notify 2>/dev/null || echo "$HOME/.local/bin/agent-notify")}"
 SYNC_DIR="$STORE/.sync"
 # A peer that must never hold the lease: one without what the holder runs (agent-web, hub, notes).
 # home-config's fleet-worker role writes it from fleet_lease.
@@ -241,6 +251,7 @@ observe() {
   for r in origin backup; do
     url_of "$r" >/dev/null && fetch "$r" || continue
     read -r tip h e < <(read_lease "$r")
+    [ "$tip" = - ] || HOLDER=$h HELD_TO=$e READ_ON=$r
     [ "$tip" = - ] || [ "$e" -le "$(now)" ] || save "$h" "$e" "$r"
     return 0
   done
@@ -266,7 +277,7 @@ take() {
       0) SOURCE=origin
          ! url_of backup >/dev/null || take_on backup "$exp" over "$who" || :
          save "$who" "$exp" origin; tenure "$who" "$mine" "$prev"; return 0 ;;
-      1) save "$HOLDER" "$HELD_TO" origin; return 1 ;;
+      1) save "$HOLDER" "$HELD_TO" origin; READ_ON=origin; return 1 ;;
       4) return 2 ;;
     esac
   fi
@@ -274,7 +285,7 @@ take() {
   take_on backup "$exp" '' "$who"; rc=$?
   case "$rc" in
     0) SOURCE=backup; save "$who" "$exp" backup; tenure "$who" "$mine" "${PREV:-}"; return 0 ;;
-    1) save "$HOLDER" "$HELD_TO" backup; return 1 ;;
+    1) save "$HOLDER" "$HELD_TO" backup; READ_ON=backup; return 1 ;;
   esac
   return 2
 }
@@ -304,6 +315,7 @@ verify() {
   # A lapsed unpinned lease (tools) is free: this machine may have taken it on backup while origin was down.
   lease_pinned || [ "$e" -gt "$(now)" ] || return 0
   save "$h" "$e" "$r"
+  HOLDER=$h HELD_TO=$e READ_ON=$r
   echo "fleet-lease: $r names $h as the holder of the $NAME lease, so $ME stops its singletons"
   return 1
 }
@@ -397,19 +409,43 @@ unpublish() {
   return 0
 }
 
+# outside <holder> <expires>: the holder-down page, raised from every machine but the holder of a pinned
+# lease once it is LAPSE_PAGE_S past <expires>, every renew while it lasts: agent-notify's key makes it one
+# page per machine and one phone card for all of them. Cleared on the first renew that reads it held again.
+# The mark says this machine raised it, so a healthy renew never calls agent-notify. Only a lapse read on
+# the remote that decides pages (READ_ON): backup is written best effort, so a machine that reaches only
+# backup may read an old expiry while the holder renews on origin. No remote read keeps the page as it is.
+outside() {
+  local mark="$SYNC_DIR/paged-$NAME" key="fleet-lease-lapsed:$NAME" decides=origin
+  [ -n "$1" ] && [ "$1" != - ] || return 0
+  url_of origin >/dev/null || decides=backup
+  if lease_pinned && [ "$1" != "$ME" ] && [ "${READ_ON:-}" = "$decides" ] && [ $(( $2 + LAPSE_PAGE_S )) -le "$(now)" ]; then
+    [ -x "$NOTIFY" ] || { echo "fleet-lease: $1 stopped renewing the pinned $NAME lease, and no agent-notify at $NOTIFY pages it" >&2; return 0; }
+    "$NOTIFY" -p urgent -k safety -d "$key" -t "Fleet lease holder down: $1" \
+      "$1 holds the pinned $NAME lease and stopped renewing it: it lapsed at $(hm "$2"), seen from $ME. Dispatch, Sentinel and agent-web run nowhere until $1 is back, or until you pin another host: fleet-lease pin <host>." >/dev/null 2>&1
+    [ -e "$mark" ] || echo "fleet-lease: paged urgent: $1 stopped renewing the pinned $NAME lease (lapsed at $(hm "$2"))"
+    touch "$mark"
+  elif [ -e "$mark" ] && { [ "$1" = "$ME" ] || [ "$2" -gt "$(now)" ] || ! lease_pinned; }; then
+    [ ! -x "$NOTIFY" ] || "$NOTIFY" clear -d "$key" >/dev/null 2>&1
+    rm -f "$mark" && echo "fleet-lease: cleared the holder-down page: $1 holds the $NAME lease again"
+  fi
+  return 0
+}
+
 # renew_one: the current lease, renewed when held, taken when free and this machine may, and its
-# units started or stopped to match.
+# units started or stopped to match; off the holder, the holder-down page (outside).
 renew_one() {
   local rc h=0
+  HOLDER='' HELD_TO=0 READ_ON=''
   # Not a peer, or never a holder: this machine runs none of the holder's units. A no-lease peer still
   # reads who holds it, so `holder` there names the machine agent-web runs on (agent-web-shot --login).
   [ -f "$(store_peer_file)" ] || { follow 0; unpublish; return; }
-  [ ! -f "$NOLEASE" ] || { observe; follow 0; unpublish; return; }
+  [ ! -f "$NOLEASE" ] || { observe; follow 0; unpublish; outside "$HOLDER" "$HELD_TO"; return; }
   if held $(( TTL_S / 2 )); then
     if verify; then h=1; else h=0; unpublish; fi
   # A holder keeps renewing what it holds even if a tool lapsed (a locked rbw): only a machine that
   # lacks what the lease needs does not take it, so the lanes there never start and fail.
-  elif ! held && [ -n "$(lacks)" ]; then observe; follow 0; unpublish; return
+  elif ! held && [ -n "$(lacks)" ]; then observe; follow 0; unpublish; outside "$HOLDER" "$HELD_TO"; return
   else
     take; rc=$?
     case "$rc" in
@@ -421,6 +457,7 @@ renew_one() {
     esac
   fi
   follow "$h"
+  if [ "$h" = 1 ]; then outside "$ME" 0; else outside "$HOLDER" "$HELD_TO"; fi
 }
 
 # cmd_renew: every lease, one lock, so the timer and a gate never race each other.
@@ -518,7 +555,7 @@ cmd_pin() {
   local to="${1:-}" exp old h rc rec hosts
   [ $# = 1 ] && [[ "$to" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "usage: fleet-lease pin <host> [--lease L]"
   if h=$(settings_agent_session); then
-    echo "fleet-lease: an agent session ($h) never moves the $NAME lease: the human runs fleet-lease pin $to" >&2
+    echo "fleet-lease: an agent session ($h) never moves the $NAME lease: the human runs fleet-lease pin $to (ask with capability: fleet-lease-pin)" >&2
     exit 1
   fi
   # A pinned lease never moves on its own, so a typo or a machine that never renews would leave every

@@ -401,7 +401,7 @@ fn the_hold_cell_says_what_every_waiting_or_review_row_waits_on() {
         Some("merge")
     );
     assert_eq!(
-        cell(&item(State::Review, &|i| i.partial = Some("yes".into()))).as_deref(),
+        cell(&item(State::Review, &|i| i.partial_flag = Some("yes".into()))).as_deref(),
         Some("landing")
     );
     // NEGATIVE CONTROLS: a hold line left from an older agent-queue neither hides a review
@@ -457,7 +457,7 @@ fn the_queue_filters_sorts_and_counts_on_the_shared_table() {
     );
     assert_eq!(slugs(View::new::<QueueRow>("", "ready", "", "")), ["b"]);
     let states = View::new::<QueueRow>("project:dotfiles", "", "", "").states(&rows);
-    let chips: Vec<(&str, usize)> = states.iter().map(|c| (&*c.name, c.n)).collect();
+    let chips: Vec<(&str, usize)> = states.iter().map(|c| (&*c.state, c.n)).collect();
     assert_eq!(
         chips,
         [
@@ -783,7 +783,7 @@ fn a_lapse_alone_answers_the_kept_past_days_and_reads_them_again_off_the_caller(
             items.iter().map(|i| i.slug.as_str()).collect::<Vec<_>>(),
             ["q", "old"]
         );
-        items[1].task.clone()
+        items[1].item_text.clone()
     };
     let bg = || again.runs.load(std::sync::atomic::Ordering::SeqCst);
     assert_eq!(task(), "t", "a cold read is the caller's");

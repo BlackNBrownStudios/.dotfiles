@@ -26,6 +26,7 @@ pub(crate) mod systemd;
 
 use std::path::PathBuf;
 
+use crate::display::Shown;
 use serde::{Deserialize, Serialize};
 
 pub use log::read_log;
@@ -117,7 +118,9 @@ pub enum LogRef {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Job {
     pub source: Source,
-    pub name: String,
+    /// The runner, timer, workflow or gate the run is of: what `job=` names.
+    #[serde(rename = "name")]
+    pub job: String,
     pub state: State,
     /// Done only: true passed, false failed, None neither (cancelled, blocked, skipped).
     pub ok: Option<bool>,
@@ -128,7 +131,8 @@ pub struct Job {
     /// How long it ran, or for a queued job how long it has waited.
     pub secs: Option<i64>,
     /// One line of context: branch, project, worktree.
-    pub detail: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub detail: Shown,
     /// The machine it ran on, where the source says (a Unity gate's `host` label); blank for the
     /// rest.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -146,14 +150,14 @@ impl Job {
     pub fn new(source: Source, name: impl Into<String>, state: State) -> Job {
         Job {
             source,
-            name: name.into(),
+            job: name.into(),
             state,
             ok: None,
             result: String::new(),
             started: None,
             finished: None,
             secs: None,
-            detail: String::new(),
+            detail: Shown::default(),
             host: String::new(),
             url: None,
             log: None,
@@ -170,7 +174,7 @@ impl Job {
 
     /// Every run of this job, as Jobs lists them: its history, which Jobs keeps.
     pub fn history(&self) -> crate::links::Link {
-        crate::links::Link::to(crate::links::Kind::Job, self.name.clone())
+        crate::links::Link::to(crate::links::Kind::Job, self.job.clone())
     }
 }
 
@@ -202,12 +206,12 @@ impl crate::table::Row for Job {
         match col {
             "state" => text(self.state.name()),
             "source" => text(self.source.name()),
-            "name" => text(&self.name),
+            "name" => text(&self.job),
             "runs" => Val::Num(f64::from(self.runs)),
             "started" => num(self.started),
             "took" => num(self.secs),
             "result" => Val::word(&self.result),
-            "detail" => text(&self.detail),
+            "detail" => text(self.detail.full()),
             "host" => Val::word(&self.host),
             _ => Val::None,
         }
@@ -218,7 +222,7 @@ impl crate::table::Row for Job {
     fn link(&self, col: &str) -> Option<crate::links::Link> {
         use crate::links::{Kind, Link};
         match col {
-            "name" if self.scheduled() => Some(Link::to(Kind::Schedule, self.name.clone())),
+            "name" if self.scheduled() => Some(Link::to(Kind::Schedule, self.job.clone())),
             "name" => Some(self.history()),
             "host" if !self.host.is_empty() => Some(Link::to(Kind::Machine, self.host.clone())),
             _ => None,
@@ -243,8 +247,8 @@ impl crate::table::Row for Job {
     /// A bare word searches what the row says, not its state, which the chips filter.
     fn text(&self) -> String {
         [
-            self.name.as_str(),
-            &self.detail,
+            self.job.as_str(),
+            self.detail.full(),
             &self.host,
             &self.result,
             self.source.name(),
@@ -320,7 +324,7 @@ impl Paths {
 pub struct Opts {
     pub window_secs: i64,
     /// Every run of this one job, none folded: the history behind one row.
-    pub name: Option<String>,
+    pub job: Option<String>,
     pub sources: Vec<Source>,
 }
 
@@ -328,7 +332,7 @@ impl Default for Opts {
     fn default() -> Opts {
         Opts {
             window_secs: DEFAULT_WINDOW_SECS,
-            name: None,
+            job: None,
             sources: Source::ALL.to_vec(),
         }
     }
@@ -444,14 +448,14 @@ pub fn collect(paths: &Paths, opts: &Opts) -> Jobs {
                 .map(|e| crate::display::Shown::note(&format!("{}: {e}", src.name()))),
         );
     }
-    if let Some(n) = &opts.name {
-        out.jobs.retain(|j| &j.name == n);
+    if let Some(n) = &opts.job {
+        out.jobs.retain(|j| &j.job == n);
     } else {
         out.jobs = collapse(std::mem::take(&mut out.jobs));
     }
     sort(&mut out.jobs);
     // The CI line belongs to the whole list: a source filter or one job's history has none.
-    if opts.name.is_none() && opts.sources.len() == Source::ALL.len() {
+    if opts.job.is_none() && opts.sources.len() == Source::ALL.len() {
         let builds = crate::builds::read(&paths.builds, None, at);
         out.ci = Some(builds.counts);
         let ci =
@@ -475,7 +479,7 @@ pub fn collapse(jobs: Vec<Job>) -> Vec<Job> {
         if !foldable(j) {
             continue;
         }
-        let k = (j.source, j.name.clone());
+        let k = (j.source, j.job.clone());
         *counts.entry(k.clone()).or_default() += 1;
         let e = latest.entry(k).or_insert(i);
         if j.finished > jobs[*e].finished {
@@ -488,7 +492,7 @@ pub fn collapse(jobs: Vec<Job>) -> Vec<Job> {
         .filter(|(i, j)| !foldable(j) || keep.contains(i) || j.ok == Some(false))
         .map(|(i, mut j)| {
             if keep.contains(&i) {
-                j.runs = counts[&(j.source, j.name.clone())];
+                j.runs = counts[&(j.source, j.job.clone())];
             }
             j
         })
@@ -646,13 +650,13 @@ mod tests {
             done(Source::Unity, "gate", 200, true),
         ];
         let out = collapse(jobs);
-        let pulse: Vec<_> = out.iter().filter(|j| j.name == "pulse").collect();
+        let pulse: Vec<_> = out.iter().filter(|j| j.job == "pulse").collect();
         assert_eq!(pulse.len(), 2, "latest + the failure");
         let latest = pulse.iter().find(|j| j.finished == Some(300)).unwrap();
         assert_eq!(latest.runs, 3);
         assert!(pulse.iter().any(|j| j.ok == Some(false)));
         assert_eq!(
-            out.iter().filter(|j| j.name == "gate").count(),
+            out.iter().filter(|j| j.job == "gate").count(),
             2,
             "unity runs are never folded"
         );
@@ -679,7 +683,7 @@ mod tests {
             r,
         ];
         sort(&mut v);
-        let names: Vec<_> = v.iter().map(|j| j.name.as_str()).collect();
+        let names: Vec<_> = v.iter().map(|j| j.job.as_str()).collect();
         assert_eq!(names, ["r", "q", "new", "old"]);
     }
 
@@ -697,7 +701,7 @@ mod tests {
         let f = fs.iter().find(|f| f.key == "source").unwrap();
         assert_eq!(f.on, ["ag"]);
         assert!(
-            f.values.iter().any(|x| x.value == "ag" && x.n == 1),
+            f.values.iter().any(|x| x.facet_value == "ag" && x.n == 1),
             "a prefix is its own option"
         );
     }

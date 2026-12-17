@@ -82,6 +82,14 @@ holder_takes() {
   [ "$2" -le "$free" ]
 }
 
+# live_counts -> LIVE_JQ's counts over the fleet state document ({live, needs, working, dispatch, stalled}), or nothing
+# when it is missing, unreadable or older than state_stale_secs: pace_target's read, and stalled_full's.
+live_counts() {
+  # bounded: an epoch second or a count
+  jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
+    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" "$FLEET_STATE_FILE" 2>/dev/null
+}
+
 # pace_target -- TARGET is the live Claude sessions the fleet fills to now: the live count plus what the
 # Claude accounts' spend has spare at their weekly pace (claude-acct's fleet.spare, from ACCT_ROWS when
 # the caller already read it: the working Opus sessions more that keeps holds on top of the measured
@@ -110,10 +118,7 @@ holder_takes() {
 pace_target() {
   local spare live
   spare=$(jq -r '.fleet.spare // empty' <<<"$(acct_rows)" 2>/dev/null)
-  # bounded: an epoch second or a count
-  live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
-    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" \
-    "$FLEET_STATE_FILE" 2>/dev/null)
+  live=$(live_counts)
   # A profile file that fails its check reads every run as unwatched: no live run to count, so no pace (cmd_run holds).
   TOTAL_LIVE=$(run_types_ok && jq -r '.live // empty' <<<"$live" 2>/dev/null)
   NEEDS_LIVE=$(jq -r '.needs // empty' <<<"$live" 2>/dev/null)
@@ -215,6 +220,28 @@ held_return() {
   return 0
 }
 
+# held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: area (another
+# item holds its area, or an earlier queued one of that area goes first) or live (a run of its own is live). item_skip
+# writes one an item a gate, so an item held pass after pass writes one. Run after the pass.
+# Why: those items never reached a pick, so nothing named them: validate-ar-9120-19fe819e sat queued 3h behind the
+# area rule on 2026-12-15 with no line saying why (ar-9880).
+held_mark() {
+  local it by project
+  while IFS= read -r it; do
+    [ -n "$it" ] || continue
+    # A client's project hidden here gets pick's hidden event, by slug: its headline and area stay off the chain log.
+    project=$(jq -r '.project // ""' <<<"$it")
+    [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
+    if [ -n "$project" ] && ! project_visible "$project"; then item_skip "$it" hidden "$(jq -r .slug <<<"$it")"; continue; fi
+    by=$(jq -r '.held.by // ""' <<<"$it")
+    case $(jq -r '.held.gate // ""' <<<"$it") in
+      area) item_skip "$it" area "$(item_headline "$it") (area $(jq -r '.held.area // ""' <<<"$it") is held by $by)" ;;
+      live) item_skip "$it" live "$(item_headline "$it") (session $by is still live)" ;;
+    esac
+  done < <(runnable_held 2>/dev/null)
+  return 0
+}
+
 # outside_mark -- records on each queued item what holds it from outside dispatch's own wait, as agent-queue's
 # `outside_hold`: another open red ("cluster <fleet-shepherd infra>" for cluster work), or the human's core-only
 # policy for its row (core_gate's reason, the words start_item_prep refuses it with). It clears the mark with an
@@ -255,7 +282,8 @@ outside_mark() {
 }
 
 # active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`), or
-# pass_room's one read of them (ACTIVE_SNAP) while it counts. item_sessions and live_where read through it.
+# the one read of them a step that moves no item took into its local ACTIVE_SNAP (each agent-queue start is about
+# 50 ms, ar-9956), unset again when that read failed. item_sessions, live_where and area_holders read through it.
 active_items() {
   if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"
   else agent-queue list --json --state active 2>/dev/null; fi
@@ -891,7 +919,7 @@ bot_read_item() {
 
 # dispatch_lease_item <item json> -- rc 0 for an item tagged needs:lease: its proof reads the fleet lease holder's live
 # dispatch state (fleet-dispatch headroom --live and stats, claude-acct room --json), which answers only there: a worker
-# holds no onward ssh key to the holder, so holder_hop ends in 'Permission denied' (verify-ar-8419, ar-8906).
+# holds no onward ssh key to the holder, so holder_hop ends in a refused ssh login (verify-ar-8419, ar-8906).
 dispatch_lease_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:lease "* ]]; }
 
 # lease_item <item json> -- rc 0 for an item only one lease's holder starts (lease_host): it reads the fleet lease

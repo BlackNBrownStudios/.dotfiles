@@ -73,13 +73,14 @@ It is the one watch: its `land-failed`, `merged` and `done` events already carry
 | `added`, `started`, `item-moved`, `planned`, `settled` | Progress; nothing to say unless the human asked for it. |
 | `merged` | One PR of the line merged; a row can carry several. Nothing to tick yet. |
 | `done` (or `item-moved` with `to=done`) | The line's work is closed: prove it live the way that repo goes live (deploy, autopull, a release), then tick it. Merge is not live. |
+| `dispatch-blind` (whatever ids it names) | Dispatch is wedged: a pass found the pass lock held past its bound, so nothing starts. Its text names the holder (`<pid> <comm>`): find what it hangs on (`ps -o pid,etime,args`, its children), and take over the lines it stalls, starting each queued item by hand (`fleet-dispatch start --project <p> --item <slug>`). |
 | `land-failed`, `item-cancelled`, `reopened`, `unstarted`, `refused`, `reaped`, or any action not listed here | Read the item (`agent-queue show <slug>`) or the row and the `why`; fix the cause, re-file it, or take the step over: get the item session's go-ahead over SendMessage and push, fix CI or land from its worktree, never report "waiting on" it. |
 
 Tell the human one line per tick or intervention, never per event. Then arm `coord-watch --until` again (step 3); a wake whose events changed nothing ends its turn with no text.
 
 ### 5. Stalls and waits reach you as events
 
-You run no timed stall check. A stalled item session is the shepherd's to find: it nudges it, then closes its window, and the `unstarted`, `item-cancelled` or `reopened` that follows reaches you through step 4. A pending ask needs no watch either: relay it once in plain words, and `agent-ask deliver` types the answer into this window. A row dispatch never starts is the `fleet-dispatch` skill's question when the human asks why it is slow. While every open line waits on the human, the window wakes zero times, which is the point.
+You run no timed stall check. A stalled item session is the shepherd's to find: it nudges it, then closes its window, and the `unstarted`, `item-cancelled` or `reopened` that follows reaches you through step 4. A pending ask needs no watch either: relay it once in plain words, and `agent-ask deliver` types the answer into this window. Dispatch itself going blind (a wedged pass lock) reaches you as `dispatch-blind` (step 4). A row dispatch never starts is the `fleet-dispatch` skill's question when the human asks why it is slow. While every open line waits on the human, the window wakes zero times, which is the point.
 
 ### 6. Report and close
 

@@ -198,6 +198,7 @@ validate_gate() {
     vsha=$(git rev-parse --verify -q "$vhead^{commit}") || fail validate "$vslug names $vhead, a commit this checkout cannot read"
     out=$(review_status "$vsha" 2>&1) || fail validate "could not read the $REVIEW_CONTEXT status on ${vsha:0:8} ($(lastline "$out")); re-run"
     IFS=$'\t' read -r st desc <<<"$out"
+    [ "$st" != failure ] || fail_holds "$vslug" "$vhead" || { st='' cov=0; }
   fi
   if [[ "$st" =~ ^(success|failure)$ ]]; then
     [[ "$desc" == "$vslug: "* ]] || fail validate "the $REVIEW_CONTEXT status on ${vsha:0:8} names no $vslug (\"$desc\"): a verdict comes from $vslug's session, by agent-land --verdict"
@@ -349,6 +350,28 @@ covers() {
   [[ "$head" == "$1"* ]] && return 0
   git merge-base --is-ancestor "$1" HEAD 2>/dev/null &&
     [ "$(git rev-list --count --no-merges HEAD "^$1" "^$remote/$base" 2>/dev/null)" = 0 ]
+}
+
+# fail_holds <vslug> <sha>: a fail <vslug> posted on <sha> holds on HEAD only across git's own merges of <base>: a
+# merge that resolved a conflict (often the very fix the verdict asked for) is the author's own code, which a new
+# validate item reviews.
+fail_holds() {
+  clean_merges "$2" && return 0
+  echo "validate: $1 failed ${2:0:8}; HEAD ${head:0:8} merged $base with changes of its own, so a new validate item reviews it"
+  return 1
+}
+
+# clean_merges <sha>: every merge HEAD adds to <sha> outside <base> is git's own merge of its two parents (the
+# tree `git merge-tree --write-tree` makes), so it carries no line of its own: no conflict resolution, no edit.
+# A history it cannot read, or an octopus merge, is not clean.
+clean_merges() {
+  local out m p1 p2 more t
+  out=$(git rev-list --merges --parents HEAD "^$1" "^$remote/$base" 2>/dev/null) || return 1
+  while read -r m p1 p2 more; do
+    [ -n "$m" ] || continue
+    [ -z "$more" ] && t=$(git merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || return 1
+    [ "${t%%$'\n'*}" = "$(git rev-parse "$m^{tree}")" ] || return 1
+  done <<<"$out"
 }
 
 # pin_gate: a PR whose submodule pin does not contain its base's pin stops before the checks, since merged
@@ -508,6 +531,8 @@ dups_gate() {
 watch_gate() {
   local w out verb route
   w=$(json_watch "$1")
+  watch_gate_taken "$1" "$w"
+  watch_gate_adopt "$1" "$w"
   [ -n "$w" ] || return 0
   if route=$(watch_route_owned "$w"); then
     # Only the refusal is the owner's: the merge is still the fix watermark, so a windowed probe counts from it.
@@ -519,6 +544,40 @@ watch_gate() {
   [[ "$pr_ref" != */* ]] || verb=(resolve "$w" --pr "$pr_ref")
   out=$(watch_probe "${verb[@]}") || fail item "$out"
   echo "$out"
+}
+
+# watch_gate_taken <item json> <its own watch>: a red item that took over another red's cause (fix-red section 6
+# tags the owner with its cause:) resolves that red's watch with this PR too, as watch_gate does its own, so a watch
+# probed daily reads the fix now and not at its next pass. Why: free-routes kept its pre-fix TRIP after ar-9887's PR
+# removed the route, and once TRIAGE_WATCH_AFTER passed triage read the merged fix as one that did not hold (ar-9891).
+# Never refuses: the item's own red decides its close, and a taken watch that still trips is triage's to retry.
+# The owner can be any item (fix-red names another project's work), red or not, so every cause: counts; the red causes
+# (fleet-triage triage --causes) are read only for an item with a cause: that is not just its own watch's one.
+watch_gate_taken() {
+  local tags hashes causes h key w out verb
+  tags=$(jq -r '.tags // ""' <<<"$1")
+  hashes=$(tr ' ' '\n' <<<"$tags" | sed -n 's/^cause://p')
+  [ -n "$hashes" ] || return 0
+  [ -z "$2" ] || [ "$(grep -c . <<<"$hashes")" -gt 1 ] || return 0
+  causes=$(red_causes) || { echo "agent-land: the causes this item took over were not resolved (fleet-triage triage --causes could not be read)" >&2; return 0; }
+  while IFS= read -r h; do
+    key=$(awk -F'\t' -v c="cause:$h" '{ n = split($1, t, " "); for (i = 1; i <= n; i++) if (t[i] == c) { print $2; exit } }' <<<"$causes")
+    w=$(key_watch "$key") && [ "$w" != "$2" ] || continue
+    verb=(recheck "$w")
+    [[ "$pr_ref" != */* ]] || verb=(resolve "$w" --pr "$pr_ref")
+    if out=$(watch_probe "${verb[@]}"); then echo "$out (a red this item took over)"; else echo "agent-land: $out (a red this item took over, left to triage)" >&2; fi
+  done <<<"$hashes"
+}
+
+# watch_gate_adopt <item json> <its own watch>: an item adopt-prs filed for a stranded PR (tag adopt) rechecks ADOPT_WATCH once its PR
+# merges, so the watch drops that PR now. Why: #5885 merged at 20:45Z on its adopt item, pr-stranded kept the TRIP of
+# its 20:13Z probe, and triage at 20:48Z reopened ar-9842 for a PR already landed. A recheck, not a resolve: this merge
+# is no fix of the watch, so it sets no watermark. Skipped when ADOPT_WATCH is the item's own watch, which watch_gate
+# probes. Never refuses: a watch still tripping on another PR, or a lock busy past the recheck's own wait, is triage's.
+watch_gate_adopt() {
+  local out
+  [ "$2" != "$ADOPT_WATCH" ] && [[ " $(jq -r '.tags // ""' <<<"$1") " == *" adopt "* ]] || return 0
+  if out=$(watch_probe recheck "$ADOPT_WATCH"); then echo "$out (this adopted PR's watch)"; else echo "agent-land: $out (this adopted PR's watch, left to triage)" >&2; fi
 }
 
 # ledger_cause <store key> -> the fix(ledger) row's cause, ledger:<key>:unlisted, each byte notes' cause

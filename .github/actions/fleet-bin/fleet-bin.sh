@@ -27,13 +27,13 @@ inputs() {
   # them (unit/ci_front_inputs.bats).
   printf '%s\n' tests/rust-toolchain tests/Dockerfile \
     .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue \
-    .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench \
+    .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .local/src/fleet-sessions \
     .config/agent-stores/stores.json .local/lib/board-keys.sh .config/agent-panel \
     .config/priority/priorities.json tests/fixtures/flow/flow.json \
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
 }
 
-front_paths() { printf "$REL/%s\n" agent-queue claude-acct agent-ask fleet-bench fleet-forge; }
+front_paths() { printf "$REL/%s\n" agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge; }
 
 # fronts_key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
 fronts_key() {

@@ -539,7 +539,7 @@ fn the_daily_tab_reads_today_then_steps_a_day_with_its_keys() {
         exists: true,
         date: Some("2026-11-05".into()),
         prev_target: Some("2026-11-04".into()),
-        markdown: "## Focus\n### Urgent\n- [ ] fix the menu\n".into(),
+        body_md: "## Focus\n### Urgent\n- [ ] fix the menu\n".into(),
         ..Default::default()
     };
     a.handle(Msg::Focus(Box::new(Ok(hub_core::focus::build(note)))));
@@ -588,7 +588,7 @@ fn o_on_daily_toggles_the_outbox_and_hub_tab_outbox_opens_it() {
     assert!(a.daily_outbox);
     let doc = hub_core::outbox::Doc {
         path: "/vault/outbox.md".into(),
-        text: "- call the vet\n".into(),
+        body_md: "- call the vet\n".into(),
         waiting: 1,
         ..Default::default()
     };
@@ -633,7 +633,7 @@ fn a_runner_picked_under_a_wrapped_legend_stays_on_screen() {
     // pick is the one the page names, so it never scrolls out of view.
     let mut f = fleettab::tests::fixture();
     f.legend = (0..8)
-        .map(|i| format!("kind{i} means a long thing"))
+        .map(|i| hub_core::display::Shown::note(&format!("kind{i} means a long thing")))
         .collect();
     let one = f.who[0].clone();
     f.who = (0..30)
@@ -948,8 +948,8 @@ fn a_log_and_a_detail_read_land_on_infras_runs_pane_by_their_gen() {
     assert!(!screen(&mut a, 110, 40).contains("stale"));
     let opened = |title: &str| hub_core::run_detail::RunDetail {
         title: hub_core::display::Shown::name(title),
-        header: "end to end 46m | complete".into(),
-        coverage: "complete".into(),
+        header: hub_core::display::Shown::sub("end to end 46m | complete"),
+        coverage_state: "complete".into(),
         ..Default::default()
     };
     a.handle(Msg::BuildDetail(gen + 9, Box::new(Ok(opened("#9 stale")))));
@@ -1353,7 +1353,7 @@ fn a_day_log_record_carrying_points_puts_growing_on_the_home_projects_card() {
         card.parts
             .iter()
             .find(|p| p.label == "Growing")
-            .map(|p| p.value.clone())
+            .map(|p| p.value.full().to_string())
     };
     // A day-log record of today where demo filed more points than it closed, read through the
     // same `projects::board_flow` `projtab::load` calls on the App's `files.daylog`.

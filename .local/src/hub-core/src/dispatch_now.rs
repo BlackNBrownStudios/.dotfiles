@@ -485,7 +485,7 @@ mod tests {
     fn waiting_lists_off_and_backfill_projects_most_open_first() {
         let row = |name: &str, dispatch: &'static str, open: u32| ProjectRow {
             profile: "bnb".into(),
-            name: name.into(),
+            project: name.into(),
             dispatch: dispatch.into(),
             open,
             ..ProjectRow::default()

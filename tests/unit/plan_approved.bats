@@ -214,6 +214,9 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_output --partial 'is in the queue, phase 1 running under this session'
   run cat "$CALLS"
   assert_output "agent-queue add --plan $HOME/plans/p.md --project agame --from auto:plans --keep 1"
+  # ar-9990: the started line goes before the add, so a killed hook still leaves one; each line carries the open count
+  run jq -c '[.outcome, .open, .rc, .project, .session]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["started",2,null,"agame","s-1"]\n["filed",2,0,"agame","s-1"]'
 }
 
 @test "a session that works a queue item keeps no phase: every phase goes to a fresh session" {
@@ -230,6 +233,8 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
   assert_success
   [ ! -s "$CALLS" ] || fail "agent-queue called: $(cat "$CALLS")"
+  run jq -c '[.outcome, .open]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output '["not a chain",1]'
 }
 
 @test "a plan already queued says nothing on a second approval; a held or failed add is told only when it failed" {
@@ -243,6 +248,21 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_success
   assert_output --partial 'was not queued (agent-queue exit 1)'
   assert_output --partial 'File it with agent-queue add --plan'
+  run jq -c 'select(.outcome != "started") | [.outcome, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["already queued",1]\n["held",5]\n["refused",1]'
+}
+
+# ar-9990: an add that runs past its bound is told at once, naming reap, and logged as timed out.
+# The lock-held case runs the real queue: tests/integ/agent_queue/agent_queue_plan.bats.
+@test "an add killed past its bound is told and logged timed out" {
+  chaining "$HUMAN"
+  AQ_RC=124 AQ_OUT='' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'was not queued: agent-queue gave up'
+  assert_output --partial 'past 60s'
+  assert_output --partial 'fleet-dispatch reap files it'
+  run jq -c '[.outcome, .open, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["started",2,null]\n["timed out",2,124]'
 }
 
 @test "an epic: new plan is proposed and its chain waits behind the proposal: no add" {
@@ -254,4 +274,20 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_success
   run grep -c 'agent-queue' "$CALLS"
   assert_output 0
+}
+
+# ar-10006: an unknown epic verdict skips file_chain, so it must still log a chain_note and tell the session the chain was not queued.
+@test "an epic: new chain with an unknown verdict logs a chain_note and tells the session the chain was not queued" {
+  chaining "$HUMAN"
+  proposing 0 'unused'
+  printf '# P\n\nepic: new epic(ui): a lobby\n\n## Reviewed\n\n- Overlap: ag-1 and ag-2 are other work.\n- Standards: none\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$HOME/plans/p.md"
+  printf '#!/usr/bin/env bash\necho "agent-queue $*" >> "$CALLS"\n' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  LOG_FAIL='notes: index locked' run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'could not read whether it already was'
+  assert_output --partial 'was not queued'
+  run grep -c 'ptask\|agent-queue' "$CALLS"
+  assert_output 0
+  run jq -c '[.outcome, .open, .project, .session]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output '["epic unknown",2,"agame","s-1"]'
 }

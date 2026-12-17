@@ -109,20 +109,6 @@ unknown() { comm -13 <(jobs "$1") <(gate_needs "$1"); }
   assert_output "\${{ needs.picks.result == 'success' && needs.picks.outputs.idle || '[]' }}"
 }
 
-# cargo_keys <wf>: the cargo cache key every job restores, one a line
-cargo_keys() { grep -E '^ +key: cargo-target-' "$1"; }
-
-@test "the rust, queue-bin, queue-bin-base and notes jobs restore the same cargo cache key" {
-  run cargo_keys "$WF"
-  assert_success
-  [ "$(wc -l <<<"$output")" -eq 4 ] || fail "want the rust, queue-bin, queue-bin-base and notes restores: $output"
-  [ "$(sort -u <<<"$output" | wc -l)" -eq 1 ] || fail "the cargo cache keys differ: $output"
-  # Negative control: a notes key that drifted is named.
-  sed '/^  notes:$/,$ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
-  run cargo_keys "$BATS_TEST_TMPDIR/drift.yml"
-  [ "$(sort -u <<<"$output" | wc -l)" -gt 1 ]
-}
-
 # rust_job <wf>: the whole rust job's text, to the next job
 rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
 
@@ -455,7 +441,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 7 ] || fail "want the rust restore and save, the queue-bin and queue-bin-base cargo restores, queue-bin's fleet-bin restore and save, and the notes-bin restore"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 5 ] || fail "want the rust restore and save, queue-bin's fleet-bin restore and save, and the notes-bin restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
@@ -780,7 +766,7 @@ print([s for s in steps if s.get("id") == sys.argv[3]][0]["run"])' "$1" "$2" "$3
 # run_step <wf> <job> <id> <event>: the clock step (weights only), the pick base step, then step <id>, of job <job>, in a scratch dir,
 # under stub gh and git (any call is a fault the test sees in calls.log: no step asks GitHub for a
 # base) and tests/pick.sh and shard.sh stubs. STUB_TABLE, when set, is the table the cache restore left.
-# GITHUB_SHA is head0000. Every call is logged to calls.log.
+# GITHUB_SHA is head0000, a merge queue run's group base (QUEUE_BASE) base0000. Every call is logged to calls.log.
 run_step() {
   local d=$BATS_TEST_TMPDIR/w
   rm -rf "$d" && mkdir -p "$d/bin" "$d/tests" "$d/.git/objects"
@@ -813,28 +799,40 @@ EOF
   [ -s "$d/step.sh" ] || fail "no $3 step read from $1"
   : >"$d/calls.log"
   : >"$d/env"
-  (cd "$d" && export PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$4 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 \
+  (cd "$d" && export PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$4 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 QUEUE_BASE=base0000 \
     RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary GITHUB_ENV=$d/env &&
     bash -e clock.sh && bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
 }
 
-@test "a pull request picks against its first parent; a merge queue run, the schedule and a manual run pick every file, and no push trigger is left" {
+@test "a pull request picks against its first parent, a merge queue run against its fetched group base; the schedule and a manual run pick every file, and no push trigger is left" {
   run run_step "$WF" weights plan pull_request
   assert_success
   run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
   assert_output "$(printf '%s\n' 'pick unit HEAD^1' 'pick integ HEAD^1')"
-  # A merge queue run is the full gate: two PRs in a group can break main in files neither touched.
+  # A merge queue run fetches the main tip its group sits on and picks what the whole group can affect (plan ci-queue-run-pick P2).
   run run_step "$WF" weights plan merge_group
   assert_success
   run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
-  run grep -c 'merge queue: every file' "$BATS_TEST_TMPDIR/w/summary"
-  assert_output 1
-  # Negative control: a base step that picks for a merge queue run is caught.
-  sed 's/\*) echo PICK_BASE= ;;$/*) echo PICK_BASE=HEAD^1 ;;/' "$WF" >"$BATS_TEST_TMPDIR/picky.yml"
-  run run_step "$BATS_TEST_TMPDIR/picky.yml" weights plan merge_group
+  assert_output "$(printf '%s\n' 'git fetch --no-tags --depth=1 --filter=blob:none origin base0000' 'pick unit base0000' 'pick integ base0000')"
+  run python3 -I -c 'import sys, yaml
+s = [s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"] if s.get("id") == "base"][0]
+print(s["env"]["QUEUE_BASE"])' "$WF"
+  assert_output '${{ github.event.merge_group.base_sha }}'
+  # The picks job runs the same step, so its rust, notes and ui picks read the group base too.
+  run run_step "$WF" picks jobs merge_group
+  run grep -E '^pick rust' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output 'pick rust base0000'
+  # A fetch that fails still names the base, so pick.sh's diff fails and it runs the whole tier, with a warning.
+  STUB_FETCH_RC=128 run run_step "$WF" weights plan merge_group
+  assert_success
+  assert_output --partial '::warning::the group base base0000 did not fetch'
   run grep -E '^pick unit' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output 'pick unit HEAD^1'
+  assert_output 'pick unit base0000'
+  # Negative control: a base step that leaves a merge queue run with no base is caught.
+  sed 's/^              base=\$QUEUE_BASE ;;$/              ;;/' "$WF" >"$BATS_TEST_TMPDIR/full.yml"
+  run run_step "$BATS_TEST_TMPDIR/full.yml" weights plan merge_group
+  run grep -E '^pick unit' "$BATS_TEST_TMPDIR/w/calls.log"
+  assert_output 'pick unit'
   for ev in schedule workflow_dispatch; do
     run run_step "$WF" weights plan "$ev"
     assert_success
@@ -903,8 +901,8 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   run grep -E '^(notes|rust|idle)=' "$BATS_TEST_TMPDIR/w/out"
   assert_output "$(printf '%s\n' 'rust=' 'notes=true' 'idle=["rust","fail-before"]')"
   STUB_EMPTY_PICK=ui run run_step "$WF" picks jobs schedule
-  run grep -E '^(ui|idle)=' "$BATS_TEST_TMPDIR/w/out"
-  assert_output "$(printf '%s\n' 'ui=' 'idle=["ui","fail-before"]')"
+  run grep -E '^(ui|ui_files|idle)=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output "$(printf '%s\n' 'ui=' 'ui_files=' 'idle=["ui","fail-before"]')"
   # The ui job waits on picks and skips on its pick; negative control: the old job, which ran on
   # every pull request.
   run ui_skips "$WF"
@@ -912,6 +910,32 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   sed "/^  ui:\$/,/^  [a-z]/ s/ \&\& needs.picks.outputs.ui == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/always.yml"
   run ui_skips "$BATS_TEST_TMPDIR/always.yml"
   assert_failure
+}
+
+# ar-9862: the ui job ran all 202 tests of its tier for a pick of one file of 28.
+@test "the ui job runs the files the picks job picked for it, not the whole tier" {
+  run run_step "$WF" picks jobs schedule
+  assert_success
+  run grep -E '^ui_files=' "$BATS_TEST_TMPDIR/w/out"
+  assert_output 'ui_files=ui/a.bats'
+  run ui_files_env "$WF"
+  assert_output '${{ needs.picks.outputs.ui_files }}'
+  # Negative controls: a picks job that writes no ui_files, and a ui step that does not pass them.
+  sed '/echo "ui_files=/d' "$WF" >"$BATS_TEST_TMPDIR/noout.yml"
+  run run_step "$BATS_TEST_TMPDIR/noout.yml" picks jobs schedule
+  run grep -E '^ui_files=' "$BATS_TEST_TMPDIR/w/out"
+  assert_failure
+  sed '/UI_FILES: ${{ needs.picks.outputs.ui_files }}/d' "$WF" >"$BATS_TEST_TMPDIR/noenv.yml"
+  run ui_files_env "$BATS_TEST_TMPDIR/noenv.yml"
+  assert_output ''
+}
+
+# ui_files_env <wf>: the UI_FILES the ui job's tier step passes, empty when it passes none.
+ui_files_env() {
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["ui"]["steps"]
+step = next(s for s in steps if "test-ui-inner" in s.get("run", ""))
+print(step.get("env", {}).get("UI_FILES", ""))' "$1"
 }
 
 # ui_skips <wf>: succeeds when the ui job needs picks and runs only on its pick.
@@ -1026,10 +1050,11 @@ print(ids.index("table") < ids.index("tiers"), steps[ids.index("save")]["uses"].
   # Only main saves a table, and only a green full run starts it over: a red one may lack a shard's
   # files, so it merges. A fast tier with a shard past its timeout reads cancelled and
   # still saves the other shards' times: a run that saved nothing then never seeded a cold cache.
+  # The traced sweep run saves none: the trace slows its tests.
   run python3 -I -c 'import sys, yaml
 env = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["env"]
 print(env["TABLE"]); print("needs.fast.result == '"'"'success'"'"'" in env["FULL"])' "$WF"
-  assert_output "\${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' }}
+  assert_output "\${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.fast.result != 'skipped' && needs.image.outputs.sweep != 'true' }}
 True"
   # Negative control: a step that lays a full run over the old table keeps a deleted file.
   sed 's/\[ "\$FULL" = true \] || //' "$WF" >"$BATS_TEST_TMPDIR/keep.yml"
@@ -1309,7 +1334,7 @@ print(s["name"], s.get("continue-on-error"), s.get("if"), s.get("timeout-minutes
   assert_output 'Cancel the runs of dropped groups True ${{ !cancelled() }} 1 write'
 }
 
-@test "the merge queue runs the full gate: tests.yml triggers on merge_group, never cancels a queue run, splits its fast shards by CI_HOSTED_CAP, and saves no cache from one but the fleet fronts (toasty-spindle P4, ar-9054)" {
+@test "the merge queue gate: tests.yml triggers on merge_group, never cancels a queue run, splits its fast shards by CI_HOSTED_CAP, and saves no cache from one but the fleet fronts (toasty-spindle P4, ar-9054)" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" act="$BATS_TEST_DIRNAME/../../.github/actions/bats-vendor/action.yml"
   run own_triggers "$wf"
   assert_line merge_group
@@ -1397,41 +1422,6 @@ needs_editors() {
   printf '@test "x" {\n  nvim --headless -c q\n}\n' >"$BATS_TEST_TMPDIR/t/unit/sneaky.bats"
   run needs_editors "$BATS_TEST_TMPDIR/t"
   assert_output 'unit/sneaky.bats'
-}
-
-# weights_run <json>: tests/weights-run.sh with a stub curl that answers the artifact list with <json>
-# (STUB_CURL_RC, when set, is curl's exit code and prints nothing).
-weights_run() {
-  local d=$BATS_TEST_TMPDIR/wr
-  rm -rf "$d" && mkdir -p "$d/bin"
-  printf '%s\n' '#!/bin/bash' 'echo "curl $*" >>"$W/calls.log"' '[ -z "${STUB_CURL_RC:-}" ] || exit "$STUB_CURL_RC"' 'printf "%s\n" "$STUB_JSON"' >"$d/bin/curl"
-  chmod +x "$d/bin/curl"
-  PATH="$d/bin:$PATH" W=$d STUB_JSON=$1 GH_TOKEN=t GITHUB_REPOSITORY=o/r "$BATS_TEST_DIRNAME/../weights-run.sh"
-}
-
-@test "weights-run.sh names the run of the newest live shard-weights artifact, nothing when none exists, and fails when the API cannot be read" {
-  run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-03T01:00:00Z","expired":false,"workflow_run":{"id":33,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-02T01:00:00Z","expired":false,"workflow_run":{"id":22,"head_branch":"main","head_repository_id":7,"repository_id":7}}]}'
-  assert_success
-  assert_output 33
-  run grep -c 'name=shard-weights' "$BATS_TEST_TMPDIR/wr/calls.log"
-  assert_output 1
-  # A newer artifact from a branch run or a fork run is never read: only a main run of this repo.
-  run weights_run '{"artifacts":[{"created_at":"2026-12-01T01:00:00Z","expired":false,"workflow_run":{"id":11,"head_branch":"main","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-09T01:00:00Z","expired":false,"workflow_run":{"id":99,"head_branch":"feature","head_repository_id":7,"repository_id":7}},{"created_at":"2026-12-09T02:00:00Z","expired":false,"workflow_run":{"id":98,"head_branch":"main","head_repository_id":8,"repository_id":7}}]}'
-  assert_success
-  assert_output 11
-  # Nothing saved yet, or every artifact expired: no output and success, the weights job warns.
-  run weights_run '{"artifacts":[]}'
-  assert_success
-  assert_output ''
-  run weights_run '{"artifacts":[{"created_at":"2026-12-05T01:00:00Z","expired":true,"workflow_run":{"id":55,"head_branch":"main","head_repository_id":7,"repository_id":7}}]}'
-  assert_success
-  assert_output ''
-  # A failed call or an answer that is not the list is a failure, never "no table".
-  STUB_CURL_RC=22 run weights_run '{}'
-  assert_failure
-  assert_output --partial 'could not list the shard-weights artifacts'
-  run weights_run '<html>502</html>'
-  assert_failure
 }
 
 @test "a job container's registry password is never empty, so a fork's run (no secrets) passes Set up job (ar-9090)" {

@@ -261,6 +261,49 @@ fi
 rm -rf "$rn_plant"
 ran+=("retired-names")
 
+# RULE 8: no tracked script sets a RETURN trap. A traced test run (tests/run-bats.sh FN_TRACE) turns on
+# functrace in every bash process and owns the RETURN trap (tests/helpers/fn-trace/hook.bash): one a
+# script set would replace it, and under functrace fire on every nested return, deleting a scratch dir
+# mid-read. Clean up in the caller instead: `local rc=0; body || rc=$?; rm -rf "$tmp"; return "$rc"`.
+# The planted line is the negative control.
+rt_re='^[^#]*(^|[;&|({[:space:]])trap[[:space:]][^#]*[[:space:]]RETURN([[:space:];)]|$)'
+if ! grep -qE "$rt_re" <<<"  trap 'rm -rf \"\$tmp\"' RETURN"; then
+  echo "house-rules: FAILED - the RETURN-trap match missed its planted trap (tests/lint.sh rule 8 is broken)" >&2
+  rc=1
+elif rt_hits=$(git grep -nE "$rt_re" -- . ':!tests/vendor' ':!*.md' ':!tests/helpers/fn-trace'); then
+  echo "house-rules: FAILED - a script sets a RETURN trap (a traced test run owns that trap):" >&2
+  printf '%s\n' "$rt_hits" | sed 's/^/  /' >&2
+  echo "  Clean up in the caller: local rc=0; body || rc=\$?; rm -rf \"\$tmp\"; return \"\$rc\". See tests/lint.sh." >&2
+  rc=1
+else
+  echo "house-rules: no RETURN trap outside the trace hook"
+fi
+ran+=("return-traps")
+
+# RULE 9: a test sources an entry script (.local/bin/<x>, or a tool's own .local/src/<tool>/<tool>) through
+# source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
+# time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
+# untraced, ar-9947). The planted lines are the controls: two bare sources it must catch, one library it must pass.
+su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/(bin/|src/([^/"]+)/\4("|$|[[:space:]]))'
+if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/fleet-dispatch"'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted line (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && x)'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; then
+  echo "house-rules: FAILED - the bare-source match took a library for an entry script (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif su_hits=$(git grep -nE "$su_re" -- tests ':!tests/vendor' ':!tests/lint.sh'); then
+  echo "house-rules: FAILED - a test sources an entry script bare, so bats traces every command it runs:" >&2
+  printf '%s\n' "$su_hits" | sed 's/^/  /' >&2
+  echo "  Use source_untraced \"\$REPO_ROOT/.local/bin/<script>\" (or .local/src/<tool>/<tool>) (tests/helpers/sandbox.bash)." >&2
+  rc=1
+else
+  echo "house-rules: every test sources an entry script through source_untraced"
+fi
+ran+=("untraced-source")
+
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then

@@ -260,6 +260,50 @@ held_slot() {
   run wt_in_merged_pr "$MAIN" feat/x "$HEAD_OID"
   assert_failure
   assert [ ! -e "$SANDBOX/fetched" ]
+  # a slot scan's one walk of every merged head (ar-9889: 2026-12-15, this walk lazy-fetched for 5h41m
+  # inside a local `wt new`, so the dispatch kick waiting on it held the reap pass lock for 4h)
+  local WT_MERGED_HEADS_ALL='' WT_MERGED_HEADS_READ='' WT_MERGED_ONLY='' WT_MERGED_ONLY_MAINS=''
+  wt_merged_heads_warm "$MAIN"
+  assert_equal "$WT_MERGED_ONLY_MAINS" "$MAIN"$'\n'
+  assert [ ! -e "$SANDBOX/fetched" ]
+}
+
+@test "every rev-list over merged heads on stdin goes through wt_walk_heads (ar-9889)" {
+  # #5883 added a walk while #5876 gave the walks then on main GIT_NO_LAZY_FETCH, and the new one
+  # shipped without it. The one helper sets it, so a walk that bypasses it fails here.
+  run grep -rnE --include='*.sh' '^[^#]*\bgit\b[^#]*rev-list[^#]*--stdin' "$REPO_ROOT/.local/src/tmux"
+  assert_success
+  assert_equal "${#lines[@]}" 1
+  assert_output --partial 'GIT_NO_LAZY_FETCH=1 git -C "$dir" rev-list --ignore-missing --stdin "$@"'
+}
+
+@test "a walk over merged heads hands rev-list only the heads the repo holds, and fails when it cannot list them (ar-9905)" {
+  # 2026-12-15: the playground clone has 2137 packs, and git rescans them for each head it lacks, so a
+  # walk of the store's 16,937 heads took 380s; gc paid it once for the warm walk and once a tree.
+  make_squash_candidate
+  local absent=0123456789abcdef0123456789abcdef01234567 real
+  real=$(command -v git)
+  mkdir -p "$SANDBOX/spybin" "$SANDBOX/failbin"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" rev-list "*" --stdin "*) tee -a %q | %q "$@"; exit ;; esac\nexec %q "$@"\n' \
+    "$SANDBOX/revs" "$real" "$real" > "$SANDBOX/spybin/git"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" cat-file "*) exit 128 ;; esac\nexec %q "$@"\n' "$real" > "$SANDBOX/failbin/git"
+  chmod +x "$SANDBOX/spybin/git" "$SANDBOX/failbin/git"
+  # the work commit is a held head; the absent one never reaches git
+  PATH="$SANDBOX/spybin:$PATH" run wt_walk_heads "$MAIN" --not --remotes < <(printf '%s\n' "$absent" "$HEAD_OID")
+  assert_success
+  assert_output "$HEAD_OID"
+  assert_equal "$(cat "$SANDBOX/revs")" "$HEAD_OID"
+  # an exclusion keeps its ^, so the head pass still reads a tree in a merged head as landed
+  rm "$SANDBOX/revs"
+  PATH="$SANDBOX/spybin:$PATH" run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$absent" "$HEAD_OID"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/revs")" "^$HEAD_OID"
+  # a listing that fails is a failed walk, never an empty one that reads as landed
+  PATH="$SANDBOX/failbin:$PATH" run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$HEAD_OID"
+  assert_failure
+  # NEGATIVE CONTROL: with the listing working, that same tree reads landed
+  run wt_nothing_only_here "$WT_ROOT/repo-agent-1" "$HEAD_OID"
+  assert_success
 }
 
 @test "a slot scan and a gc read every repo's merged PRs once, not once a tree (ar-9172)" {

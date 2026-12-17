@@ -385,7 +385,7 @@ fn hashed(gates: &str) -> String {
         .join(" ")
 }
 
-/// overflow_row's answer to file_story's `kept` (`inbox`, `gated`, `<board>\t<profile>\t<id>`, or
+/// overflow_row's answer to file_story's `kept` (`inbox`, `gated`, `taken`, `<board>\t<profile>\t<id>`, or
 /// empty when the project has no board): the row left un-started with its rank and brief, gated on
 /// `gates` when it waits on any; a project with no board gets the command to run by hand and exit 1.
 pub fn overflow_said(kept: &str, project: &str, name: &str, gates: &str) -> Said {
@@ -400,6 +400,11 @@ pub fn overflow_said(kept: &str, project: &str, name: &str, gates: &str) -> Said
             err: vec![format!("agent-queue: {project}'s board refused {name} (the reason is above): nothing was filed or kept, so file it again tomorrow, or keep it with notes improve {project}")],
             out: None,
             rc: EX_GATED,
+        },
+        "taken" => Said {
+            err: vec![format!("agent-queue: {name} is not held: its words name a row already started (above), and that row is not this add's")],
+            out: None,
+            rc: super::addcheck::EX_OWNED,
         },
         "" => Said {
             err: vec![format!(
@@ -743,6 +748,8 @@ mod tests {
             Some("inboxed x -> inbox")
         );
         assert_eq!(overflow_said("gated", "p", "x", "").rc, EX_GATED);
+        let s = overflow_said("taken", "p", "x", "at/2026-12-22/0900");
+        assert_eq!((s.out, s.rc), (None, super::super::addcheck::EX_OWNED));
         let s = overflow_said("", "p", "x", "night");
         assert_eq!(s.rc, 1);
         assert!(s.err[0].ends_with("#size/s #night\""));

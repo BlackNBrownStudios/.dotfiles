@@ -168,7 +168,7 @@ impl ProjView {
 
     /// Open one project's page on Overview, or with None every project's rows.
     pub fn open(&mut self, tv: &mut TaskView, c: Option<&Card>) {
-        tv.project = c.map(|c| (c.profile.clone(), c.name.clone()));
+        tv.project = c.map(|c| (c.profile.clone(), c.project.clone()));
         tv.table.clear();
         tv.said = None;
         self.open = true;
@@ -454,8 +454,8 @@ impl ProjView {
             _ => (name, None),
         };
         let is_card = |name: &str, c: &Card| {
-            c.name.eq_ignore_ascii_case(name)
-                || format!("{}/{}", c.profile, c.name).eq_ignore_ascii_case(name)
+            c.project.eq_ignore_ascii_case(name)
+                || format!("{}/{}", c.profile, c.project).eq_ignore_ascii_case(name)
         };
         // A project named like an inner tab (`bnb/ops`) is the project, not a chip of `bnb`.
         let (name, target) = if cards.iter().any(|c| is_card(name, c)) {
@@ -568,7 +568,7 @@ impl ProjView {
 
 /// The card a deliverable's project is.
 fn same(c: &Card, r: &Deliverable) -> bool {
-    c.profile == r.profile && c.name == r.project
+    c.profile == r.profile && c.project == r.project
 }
 
 /// The warning style when `b`, else none.
@@ -696,7 +696,7 @@ fn state_style(c: &Card, p: Palette) -> ratatui::style::Style {
 fn head(c: &Card, p: Palette, w: usize) -> Line<'static> {
     let spans = vec![
         Span::styled("Projects > ", p.dim()),
-        Span::styled(c.name.clone(), p.head()),
+        Span::styled(c.project.clone(), p.head()),
         Span::styled(
             if c.state.is_empty() {
                 String::new()
@@ -896,14 +896,14 @@ pub fn open_lines(
     p: Palette,
     w: usize,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let key = format!("{}/{}", c.profile, c.name);
+    let key = format!("{}/{}", c.profile, c.project);
     let prod = cov.and_then(|cv| cv.product(&key));
     let mut out = vec![head(c, p, w)];
     out.extend(bar_lines(c, p, w));
     let (goal, style) = if c.goal.is_empty() {
         ("no goal set", p.dim())
     } else {
-        (c.goal.as_str(), Default::default())
+        (c.goal.full(), Default::default())
     };
     out.extend(wrapped("  goal     ", goal, style, p, w));
     for v in &c.versions {
@@ -912,7 +912,7 @@ pub fn open_lines(
     }
     if let Some(pg) = page {
         if let Some(f) = &pg.flow_line {
-            out.extend(wrapped("  flow     ", f, Default::default(), p, w));
+            out.extend(wrapped("  flow     ", f.full(), Default::default(), p, w));
         }
         if let Some(b) = &pg.releases {
             out.extend(wrapped(
@@ -944,7 +944,7 @@ pub fn open_lines(
         let failing = pg.gate.as_ref().is_some_and(|g| g.fail > 0);
         out.extend(wrapped(
             "  next     ",
-            &pg.next_says,
+            pg.next_says.full(),
             warn_if(failing, p),
             p,
             w,
@@ -1027,7 +1027,7 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
         cell(n.to_string(), style)
     };
     vec![
-        c.name.clone().into(),
+        c.project.clone().into(),
         cell(dash(&*c.state), state_style(c, p)),
         c.profile.clone().into(),
         dash(&c.stage).into(),
@@ -1228,7 +1228,7 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
         .view
         .states(&pr.cards)
         .iter()
-        .find(|c| c.name == "in flight")
+        .find(|c| c.state == "in flight")
         .map_or(0, |c| c.n);
     let mut out = vec![clip_line(
         Line::from(vec![
@@ -1289,7 +1289,7 @@ fn list(pr: &Projects, pv: &ProjView, p: Palette, w: usize) -> (Vec<Line<'static
             w,
         ));
         for u in &pr.unlinked {
-            out.extend(wrapped("  ", u, p.dim(), p, w));
+            out.extend(wrapped("  ", u.full(), p.dim(), p, w));
         }
     }
     (out, at)

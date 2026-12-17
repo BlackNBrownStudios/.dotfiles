@@ -576,6 +576,44 @@ epics_fixture() {
   assert_output '[7200,1]'
 }
 
+@test "epics counts a plan's queued items by its plan: name and by its path in a task, each item once (ar-10008)" {
+  epics_fixture
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  jq -cn --arg p "$SANDBOX/plans/p.md" '
+    {slug: "n1", project: "game", mode: "plan", state: "queued", plan: $p, task: "phase two of \($p)"},
+    {slug: "n2", project: "game", mode: "oneshot", state: "queued", task: "phase 3 of the plan ~/x/plans/p.md"},
+    {slug: "n3", project: "game", mode: "oneshot", state: "done", plan: $p},
+    {slug: "n4", project: "game", mode: "oneshot", state: "queued", task: "see ~/x/plans/xp.md and p.md"}' >> "$SANDBOX/all-items.jsonl"
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
+  assert_success
+  run jq -c '.projects[0].epics | INDEX(.id) | .["gm-1"].plans | map(.queued)' <<<"$output"
+  assert_output '[2]'
+}
+
+@test "epics leaves out a project whose roadmap read is cut off and keeps the others (ar-10008)" {
+  epics_fixture
+  jq -cn --arg d "$SANDBOX/lab/game" '[{name: "game", profile: "lab", dir: $d}, {name: "other", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
+  printf '#!/usr/bin/env bash\ncase "$1" in game) cat "%s" ;; other) printf "[{\\"id\\":\\"x\\"" ;; esac\n' "$RM" > "$SANDBOX/bin/roadmap-stub"
+  row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
+  BENCH_NOW=$((T0 + 600)) run --separate-stderr "$SUBJECT" epics --json
+  assert_success
+  run jq -c '[.projects[] | {project, epics: (.epics | length)}]' <<<"$output"
+  assert_output '[{"project":"game","epics":3}]'
+  [[ "$stderr" == *"epics: no roadmap for other"* ]]
+}
+
+@test "forecast_items - lets go of the queue read's lock before it writes, so a reader of the same read beside it never waits on it for good (ar-10008)" {
+  epics_fixture
+  # 6000 open items of 300 bytes, 2 MB: a pipe and jq held 0.34 MB and not 0.7 MB on the workstation. The reader takes the first line, so the
+  # writer is under way, then reads the queue through bench_read, as forecast_iphases does beside the forecast's items
+  jq -cn --arg pad "$(printf '%0300d' 0)" 'range(6000) | {slug: "b\(.)", project: "game", mode: "oneshot", state: "queued", task: $pad}' >> "$SANDBOX/all-items.jsonl"
+  run timeout 60 bash -c 'source "$1"
+    side() { forecast_items - | { IFS= read -r _; bench_read $BENCH_ALL_ITEMS_CMD | wc -l; wc -l; }; }
+    with_reads side' items "$SUBJECT_SRC"
+  assert_success
+  assert_output $'6003\n6001'
+}
+
 @test "epics --project reads only that project's roadmap, and a project not listed fails naming it" {
   epics_fixture
   jq -cn --arg d "$SANDBOX/lab/game" '[{name: "game", profile: "lab", dir: $d}, {name: "other", profile: "lab", dir: $d}]' > "$SANDBOX/projects.json"
@@ -593,6 +631,17 @@ epics_fixture() {
   BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
   run cat "$SANDBOX/roadmap.calls"
   assert_output $'game\nother'
+  # the stats read is asked for the one project too (ar-9942); a notes that filters (the stub) and one that ignores the name give its row alike
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ -z "$1" ] && cat "%s" || jq -c --arg n "$1" "map(select(.name == \$n))" "%s"\n' \
+    "$SANDBOX/projects.calls" "$SANDBOX/projects.json" "$SANDBOX/projects.json" > "$SANDBOX/bin/projects-stub"
+  : > "$SANDBOX/projects.calls"
+  BENCH_NOW=$((T0 + 600)) run bash -c '"$0" epics --json --project game 2>/dev/null' "$SUBJECT"
+  assert_success
+  one=$(jq -cS '.projects[0] | del(.eta_made, .made_at)' <<<"$output")
+  run cat "$SANDBOX/projects.calls"
+  assert_output 'game'
+  BENCH_NOW=$((T0 + 600)) run bash -c '"$0" epics --json 2>/dev/null' "$SUBJECT"
+  assert_equal "$one" "$(jq -cS '.projects[] | select(.project == "game") | del(.eta_made, .made_at)' <<<"$output")"
   BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json --project nosuch
   assert_failure
   assert_output --partial 'no project nosuch: not listed, or its roadmap could not be read'
@@ -666,6 +715,45 @@ epics_fixture() {
   assert_output same
 }
 
+@test "progress_pace keeps a sealed segment's compaction and reads it again as it is, a boundary repeat dropped as one pass drops it (ar-9942)" {
+  mkdir -p "$FLEET_BENCH_DIR/progress.d"
+  r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" '{epoch: $e, session_id: $s, project: "game", phases_done: $d, phases_total: 4, finished: false, plan_file: "pa"}'; }
+  { r a 60 0; r a 120 0; r a 180 1; } > "$FLEET_BENCH_DIR/progress.d/0001.jsonl"
+  { r a 240 1; r a 300 2; r b 310 0; } > "$FLEET_BENCH_DIR/progress.jsonl"
+  export BENCH_PACE_CACHE="$SANDBOX/pace-cache"
+  run bash -c '. "$1"; progress_pace | jq -r "[.epoch, .session_id] | @tsv" | tr "\t\n" " "' _ "$SUBJECT_SRC"
+  # a:240 repeats a:180's phases across the segment boundary
+  assert_output "60 a 180 a 300 a 310 b "
+  run bash -c 'ls "$1"' _ "$BENCH_PACE_CACHE"
+  assert_output --regexp '^0001\.jsonl\.[0-9]+$'
+  # a hit is read from the cache, not the segment: the segment's rows are gone from the log but the cache still gives them
+  cached=$(ls "$BENCH_PACE_CACHE"/*) && printf '%s\n' "$(r z 5 0)" > "$cached"
+  run bash -c '. "$1"; progress_pace | jq -r ".session_id" | tr "\n" " "' _ "$SUBJECT_SRC"
+  assert_output "z a a b "
+  # a segment that changed size is a new key, so the stale cache is not read
+  r a 400 3 >> "$FLEET_BENCH_DIR/progress.d/0001.jsonl"
+  run bash -c '. "$1"; progress_pace | jq -r ".epoch" | tr "\n" " "' _ "$SUBJECT_SRC"
+  assert_output "60 180 400 240 300 310 "
+}
+
+@test "epic_plans reads a store once however many PLAN_DIRS reach it, and a store nested inside another by a link or a dir, but still reads _archive/_live (ar-9942)" {
+  mkdir -p "$SANDBOX/agent/_live" "$SANDBOX/agent/_archive/_live" "$SANDBOX/agent/proj"
+  printf 'epic: gm-1\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/agent/_live/a.md"
+  printf 'epic: gm-2\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/agent/_archive/_live/old.md"
+  printf 'epic: gm-3\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/agent/proj/p.md"
+  ln -s "$SANDBOX/agent/_live" "$SANDBOX/claude-plans"
+  ln -s "$SANDBOX/agent/_live" "$SANDBOX/agent/proj/live"
+  run bash -c '. "$1"; PLAN_DIRS="$2/claude-plans:$2/agent" epic_plans | jq -r "[.file | sub(\".*/\"; \"\")] | .[]" | sort | tr "\n" " "' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output "a.md old.md p.md "
+  # two finds, not three: the linked dir is the store, and the dir that holds it prunes it by its path
+  run bash -c '. "$1"; log="$2/finds"; find() { echo "$*" >> "$log"; command find "$@"; }; PLAN_DIRS="$2/claude-plans:$2/agent/_live:$2/agent" epic_plans >/dev/null; wc -l < "$2/finds"; grep -c -- "-prune" "$2/finds"' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output $'2\n1'
+  # the holding store first: the linked dir inside it is already read, so one find
+  rm -f "$SANDBOX/finds"
+  run bash -c '. "$1"; log="$2/finds"; find() { echo "$*" >> "$log"; command find "$@"; }; PLAN_DIRS="$2/agent:$2/claude-plans" epic_plans >/dev/null; wc -l < "$2/finds"' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output 1
+}
+
 @test "epic_plans reads every plan in one pass of each parser, in file order: the first file of a name wins, a plan with no epic is skipped, a superseded plan lists its open phases as deferred (ar-7871)" {
   mkdir -p "$SANDBOX/p1" "$SANDBOX/p2"
   for i in 1 2 3 4 5 6 7; do printf '# plan %s\n\nepic: gm-%s\n\n## Phases\n\n- [x] P1 one\n- [ ] P2 two\n' "$i" "$i" > "$SANDBOX/p1/plan$i.md"; done
@@ -699,6 +787,12 @@ epics_fixture() {
   # was 1.7 s on hp-victus, ar-9144), then each plan alone reads the board and traces its own tag (e has no proposal)
   run cat "$SANDBOX/calls"
   assert_output $'board --json --epics\nlog --trace #plan/ --json\nboard --json --epics\nlog --trace #plan/a --json\nboard --json --epics\nlog --trace #plan/b --json\nboard --json --epics\nlog --trace #plan/c --json\nboard --json --epics\nlog --trace #plan/d --json'
+  # --log takes a record read the caller started: no read of its own, and a file that is not there is an unreadable record (ar-9942)
+  : > "$SANDBOX/calls"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts --board /dev/null --log "$2/trace" a.md b.md c.md d.md; plan_epic_verdicts --board /dev/null --log "$2/none" a.md' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output $'a.md\tepic gm-5\nb.md\tdropped not one\nc.md\tpending\nd.md\tnone\na.md\tunknown'
+  run cat "$SANDBOX/calls"
+  assert_output ''
   # an epic the board names on a was: line settles its plan with no log read, whatever the log says (ar-8334): the
   # board is synced, the log is the triaging machine's alone; a row that is no epic names nothing
   jq -n '{rows: [{id: "gm-8", type: "epic", state: "open", text: "epic(ui): thing", details: ["was: epic(ui): thing c #plan/c"]},
