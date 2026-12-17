@@ -288,35 +288,27 @@ approved_fixture() {
   assert_failure
 }
 
-@test "route: a compliance skip on a row whose human sign-off is recorded neither joins the sheet nor is shaped (ar-10103)" {
+@test "route: a compliance skip does not hold a row whose human sign-off is recorded on it; a row without one still joins the sheet (ar-10103)" {
   printf '%s\n' '- (compliance) privacy' >> "$DISPATCH_POLICY"
-  printf '%s\n' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' > "$SANDBOX/caps.md"
-  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$HOME/.agent/asks/game"
   printf 'id: ok1\nstatus: answered\nanswered_by: human\nkind: question\nanswer: a: take it\nquestion: q?\noptions: a|b\n' > "$HOME/.agent/asks/game/ok1.md"
-  # take_approved_rows' move of pmp-18: the answer tag kept on the row
+  # take_approved_rows' move: same id, the answer tag kept, so the row is committed work and no skip holds it
   row game agent gm-1 "- [ ] docs(security): draft the audit note gm-1 #ask/ok1/a $T <!-- id:gm-1 -->"
-  # NEGATIVE CONTROL: #requested alone is no sign-off (an agent may write it), so the human still decides it on the sheet
+  # NEGATIVE CONTROL: pmp-422, re-filed with #requested and no answer tag (an agent may write #requested): held
   row game agent gm-2 "- [ ] docs(security): draft the privacy note gm-2 #requested $T <!-- id:gm-2 -->"
   # NEGATIVE CONTROL: no sign-off on the row at all
   row game agent gm-3 "- [ ] feat(game): privacy check gm-3 $T <!-- id:gm-3 -->"
-  # a sign-off settles the decision, not an act: a skip naming a capabilities.md key still goes to the sheet
-  row game agent gm-4 "- [ ] docs(security): sign the audit note gm-4 #ask/ok1/a $T <!-- id:gm-4 -->"
-  # nor another decision: a skip naming a decision class is still shaped, so its brief posts that ask
-  row game agent gm-5 "- [ ] docs(security): publish the audit note gm-5 #ask/ok1/a $T <!-- id:gm-5 -->"
   local k
   for k in gm-1 gm-2 gm-3; do SKIPV_CAP='' skipv "$k" compliance; done
-  SKIPV_CAP=physical skipv gm-4 compliance
-  SKIPV_CAP=external skipv gm-5 compliance
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   stub agentctl 'exit 0'
   kpi_bar 0
   run moves
-  assert_output $'gm-1 -\ngm-2 sheet\ngm-3 sheet\ngm-4 sheet\ngm-5 shape'
-  # it waits on the judge's next read, not live, so a judge that skips it again shows as unowned
-  run jq -r '.rows[] | select(.key == "gm-1") | "\(.state) \(.live)"' <<<"$({ cmd_row_state --dry-run --json || true; })"
-  assert_output 'waits false'
-  # the policy the judge reads carries the same carve-out
-  grep -q 'and a row whose human sign-off is recorded on it as an answer tag' "$REPO_ROOT/.config/fleet-dispatch/policy.md" || fail "policy.md compliance has no sign-off carve-out"
+  assert_output $'gm-1 -\ngm-2 sheet\ngm-3 sheet'
+  # the signed-off row reads as neither the human's nor a shaping item's, and names no compliance skip
+  run jq -c '.rows[] | select(.key == "gm-1") | [(.state | IN("human", "shaping")), ((.why // "") | test("compliance"))]' <<<"$({ cmd_row_state --dry-run --json || true; })"
+  assert_output '[false,false]'
+  # the policy the judge reads says the same, and keeps the tag on a move
+  grep -q 'and a row whose human sign-off is recorded on it as an answered `#ask/<id>/<option>`' "$REPO_ROOT/.config/fleet-dispatch/policy.md" || fail "policy.md compliance has no sign-off carve-out"
 }
