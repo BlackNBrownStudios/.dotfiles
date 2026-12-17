@@ -242,7 +242,7 @@ ASK_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 ASK_SELF=${BASH_SOURCE[0]}   # this script's own path, to run it again (judge); a lib's BASH_SOURCE is the lib
 
 : "${AGENT_ASK_QUEUE_CMD:=agent-queue}"
-# the dispatch hosts snapshot (fleet-dispatch HOSTS_SNAP): a worker with ghwf in its kit takes a gh workflow-scope ask's item (ask/post.rs workflow_scope_route)
+# the dispatch hosts snapshot (fleet-dispatch HOSTS_SNAP): a worker with ghwf in its kit takes a gh workflow-scope ask's item (ask/scope.rs)
 : "${AGENT_ASK_HOSTS_SNAP:=${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json}"
 # notes: the board expire reads for a dropped task row and the open rows gated on an ask (ask/due.rs row_dropped)
 : "${AGENT_ASK_NOTES_CMD:=notes}"
