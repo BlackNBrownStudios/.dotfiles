@@ -72,17 +72,17 @@ snapshot_tree() {
 # 1 unreachable (FETCH_ERR), 3 the push failed (PUSH_ERR; another machine's snapshot landed first, and the next
 # round builds on it).
 backup_snapshot() {
-  local out tip base parent c ref=refs/remotes/backup/snapshot
+  local out tip parent from=snapshot c ref=refs/remotes/backup/snapshot
   if ! out=$(net backup -C "$STORE" ls-remote backup refs/heads/snapshot "refs/heads/$BRANCH" 2>&1); then
     FETCH_ERR=$(printf '%s' "$out" | tail -n 1 | cut -c1-200)
     return 1
   fi
   tip=$(awk '$2 == "refs/heads/snapshot" { print $1 }' <<<"$out")
-  base=$(awk -v b="refs/heads/$BRANCH" '$2 == b { print $1 }' <<<"$out")
-  parent=${tip:-$base}
+  parent=$tip
+  [ -n "$tip" ] || { from=$BRANCH; parent=$(awk -v b="refs/heads/$BRANCH" '$2 == b { print $1 }' <<<"$out"); }
   # The parent is fetched only when this clone lacks it: the commit-tree and the push both need it here.
   if [ -n "$parent" ] && ! g cat-file -e "$parent^{commit}" 2>/dev/null \
-    && ! FETCH_ERR=$(net backup -C "$STORE" fetch -q backup "refs/heads/$([ -n "$tip" ] && echo snapshot || echo "$BRANCH")" 2>&1); then
+    && ! FETCH_ERR=$(net backup -C "$STORE" fetch -q backup "refs/heads/$from" 2>&1); then
     FETCH_ERR=$(printf '%s' "$FETCH_ERR" | tail -n 1 | cut -c1-200)
     return 1
   fi
@@ -111,9 +111,9 @@ log_left_out() {
   printf '%s\n' "$SNAPSHOT_LEFT_OUT" > "$seen"
 }
 
-# sync_paced <remote>: sync_one, except a failing backup not yet due while origin takes writes,
-# which returns 1 (down) with FETCH_ERR saying why. Offline, backup is still tried: its snapshot is the only
-# off-site copy of the write.
+# sync_paced <remote>: sync_one for origin, backup_snapshot for backup, except a failing backup not yet due while
+# origin takes writes, which returns 1 (down) with FETCH_ERR saying why. Offline, backup is still tried: its
+# snapshot is the only off-site copy of the write.
 sync_paced() {
   local first by=""
   if [ "$1" = backup ] && [ -z "${down[origin]:-}" ] && ! backup_due; then
@@ -122,6 +122,7 @@ sync_paced() {
     FETCH_ERR="refusing HEAD for $(( ($(date +%s) - ${first:-0}) / 60 )) min, retried every $((BACKUP_RETRY_S / 60)) min$by"
     return 1
   fi
+  [ "$1" != backup ] || { backup_snapshot; return; }
   sync_one "$1"
 }
 

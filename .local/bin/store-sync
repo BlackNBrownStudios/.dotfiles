@@ -1242,12 +1242,11 @@ merge_ref() {
 }
 
 # 0 the remote holds HEAD, 1 unreachable (FETCH_ERR says why), 2 a merge conflict, 3 the push failed
-# (rejected because another machine pushed first, or a transient error). backup takes a snapshot and
-# is never merged (backup_snapshot).
+# (rejected because another machine pushed first, or a transient error). Origin only: backup is never
+# merged, and sync_paced sends it to backup_snapshot.
 sync_one() {
-  local r="$1" ref files=() err cf="$CONFLICT"
+  local r="$1" ref files=() err
   PUSH_ERR=""
-  [ "$r" != backup ] || { backup_snapshot; return; }
   # master alone: the lease branch (fleet-lease) is not the store, and its history stays off clones.
   if ! FETCH_ERR=$(net "$r" -C "$STORE" fetch -q "$r" "+refs/heads/$BRANCH:refs/remotes/$r/$BRANCH" 2>&1); then
     FETCH_ERR=$(printf '%s' "$FETCH_ERR" | tail -n 1 | cut -c1-200)
@@ -1263,15 +1262,15 @@ sync_one() {
     fi
     if g merge-base --is-ancestor HEAD "$ref"; then
       g merge -q --ff-only "$ref" >/dev/null 2>&1 || return 3
-    elif [ "$(cat "$cf" 2>/dev/null)" = "$(g rev-parse HEAD) $ref" ]; then
+    elif [ "$(cat "$CONFLICT" 2>/dev/null)" = "$(g rev-parse HEAD) $ref" ]; then
       CONFLICT_FILES=""
       return 2
     else
       merge_ref "$ref" "$HOST_TAG store-sync: merge $r $(date '+%Y-%m-%d_%H:%M:%S')"
       case $? in
         2) # Page on entering the stuck state only: a notes conflict once sat unseen for two days.
-          [ -f "$cf" ] || notify high "The $STORE_NAME store on $HOST_TAG hit a merge conflict with $r in ${CONFLICT_FILES:-some files} and stopped syncing with $r; local commits are kept. Resolve it in $STORE; see $LOG"
-          record_conflict "$cf" "$(g rev-parse HEAD) $ref"
+          [ -f "$CONFLICT" ] || notify high "The $STORE_NAME store on $HOST_TAG hit a merge conflict with $r in ${CONFLICT_FILES:-some files} and stopped syncing with $r; local commits are kept. Resolve it in $STORE; see $LOG"
+          record_conflict "$CONFLICT" "$(g rev-parse HEAD) $ref"
           return 2 ;;
         3) PUSH_ERR="merging $r: $MERGE_ERR"; return 3 ;;
         4) log "ERROR: store-sync's own merge of $r could not be aborted (a write landed on a file it brought in); in $STORE: git merge --abort, or finish the merge, then store-sync"
@@ -1280,7 +1279,7 @@ sync_one() {
       [ "$STORE_NAME" != notes ] || cross_renumber "$ref" || log "merge-board: renumbering a clash across a project's files after merging $r failed (a sheet written since the merge, or git); the duplicate id stands"
     fi
   fi
-  rm -f "$cf"
+  rm -f "$CONFLICT"
   [ "$(ref_of "$r")" = "$(g rev-parse HEAD)" ] && return 0
   push_head "$r"
 }
@@ -1403,7 +1402,7 @@ cmd_sync() {
       esac
     done
     # A remote not yet at HEAD (a refused push, or backup held until origin had it) runs again.
-    for r in "${rs[@]}"; do [ -n "${down[$r]:-}" ] || at_head "$r" || again=1; done
+    [ "$again" = 1 ] || for r in "${rs[@]}"; do [ -n "${down[$r]:-}" ] || at_head "$r" || again=1; done
     [ "$again" = 1 ] || break
   done
 
