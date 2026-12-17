@@ -77,7 +77,7 @@ fn str_val(s: &str) -> Value {
 /// explain's `hrs`: minutes under an hour as written, an hour or more rounded to hours.
 fn hours_text(v: &Value) -> String {
     match v.as_f64() {
-        Some(n) if n == 0.0 => "0m".into(),
+        Some(0.0) => "0m".into(),
         Some(n) if n >= 60.0 => format!("{}h", json::num((n / 60.0 + 0.5).floor())),
         _ if matches!(v, Value::Null) => "0m".into(),
         _ => format!("{}m", v.text()),
@@ -505,7 +505,7 @@ fn bucket_lines(doc: &Value, order: &str) -> Vec<String> {
         out.extend(
             json::sort_by(g, |r| r[1].clone())
                 .into_iter()
-                .map(|r| table_line(r)),
+                .map(table_line),
         );
     }
     out
