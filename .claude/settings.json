@@ -143,6 +143,7 @@
     "content-rating": "name-only",
     "cred-status": "name-only",
     "dataviz": "name-only",
+    "env-test": "name-only",
     "fewer-permission-prompts": "name-only",
     "figma-use": "name-only",
     "fleet-env-rebuild": "name-only",
