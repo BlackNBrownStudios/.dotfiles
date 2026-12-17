@@ -638,6 +638,11 @@ load 'common'
     n=$((n + 1))
   done < "$REPO_ROOT/tests/fixtures/at-gates.tsv"
   [ "$n" -ge 6 ]
+  # ar-10069: a date-only tag read none, so dispatch started its row a week early; dead holds it and names the hour.
+  run "$AQ" gate --json at/2026-12-31
+  assert_failure 3
+  [ "$(jq -r .state <<<"$output")" = dead ] || { echo "$output"; return 1; }
+  assert_output --partial "write #at/2026-12-31/HHMM"
 }
 
 @test "gate after/<row-id> reads each row by id wherever it sits, and --all answers every open row's gates" {
