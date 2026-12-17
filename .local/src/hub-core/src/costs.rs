@@ -416,8 +416,8 @@ fn day_work(c: &mut Costs) {
                             c.classes.class(s.origin.as_deref().unwrap_or(""), item),
                         )
                     })
-                    .map(|s| s.usd)
-                    .sum(),
+                    // a fold from +0.0: an empty f64 sum is -0.0, which prints "-0%"
+                    .fold(0.0, |sum, s| sum + s.usd),
             })
     };
     crate::spend_history::with_work(&mut history, &c.spend_days, work);
