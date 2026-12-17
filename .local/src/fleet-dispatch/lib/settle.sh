@@ -651,7 +651,10 @@ settle_partial() {
   local cleared='' merged='' since head v a
   # Its final landing waits on a live validate item (agent-land validate_gate), whose session lands it:
   # a requeue starts a session with nothing to do, and a second end files a stuck row (ar-5237, ar-5334).
+  # Not once the PR that item reviews has merged: it is held after: this item and starts only while that PR is
+  # open (hold.rs review_stack), so each waited on the other, and ar-8975 sat in review from 12-15 (ar-10198).
   v=$(live_validate "$1" "$it")
+  [ -z "$v" ] || ! validate_pr_merged "$v" "$it" || v=''
   if [ -n "$v" ]; then
     [ "$st" != review ] || return 0
     reap_move "$1" review --if "$st" >/dev/null || return 0
@@ -702,6 +705,17 @@ settle_partial() {
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
   reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
     "$PARTIAL_LAND_TITLE$(jq -r '.pr // "its PR"' <<<"$it") merged as a partial and two runs ended without the final landing; land the rest or close it"
+}
+
+# validate_pr_merged <validate slug> <author item json> -- 0 when the PR the validate item reviews (review_pr:) reads
+# MERGED, read as partial_rest_merged reads one. With no review_pr:, or one its forge cannot read, it fails, so the
+# item keeps waiting on the validate item as before.
+validate_pr_merged() {
+  local ref st
+  ref=$(reap_item "$1" | jq -r '.review_pr // ""' 2>/dev/null)
+  [[ "$ref" == */*#* ]] || return 1
+  st=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(jq -r '.project // ""' <<<"$2")")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
+  [ "${st%% *}" = MERGED ]
 }
 
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land

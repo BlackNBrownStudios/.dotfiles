@@ -164,3 +164,28 @@ open_pr_partial() {
   assert_output --partial 'ended: its final landing, after o/game#12 o/game#13 merged as a partial, now that o/game#12 o/game#13 o/game#14 merged)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.partial_parked // ""), (.own_pr // "")] | join("|")')" "queued|||"
 }
+
+# ar-10198, on ar-8975's record: it landed its private PR as a partial, its validate item for the public one
+# (review_pr:) is held after: it, and that PR merged with the item parked in review. The validate item starts
+# only while its PR is open, so each waited on the other and the item sat in review from 12-15.
+@test "reap: a parked partial whose live validate item's PR has merged goes back for its final landing" {
+  open_pr_partial
+  agent-queue move fix-crash review >/dev/null
+  agent-queue set fix-crash 'pr=o/game#11 o/game#12' open_pr=o/game#12 landed_by=s1=o/game#11 \
+    validate=validate-fix-crash-22222222 review=2026-01-01T00:00:00Z >/dev/null
+  started_item validate-fix-crash-22222222 '' '' '' auto:validate queued
+  agent-queue set validate-fix-crash-22222222 tags=validate after=fix-crash review_pr=o/game#12 >/dev/null
+  set_pr 11 'MERGED 2026-01-02T00:00:00Z'
+  # NEGATIVE CONTROL: while the PR it reviews is open, the validate item lands the final landing, so it stays parked.
+  set_pr 12 "OPEN - $H1 PENDING"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # Without validate_pr_merged this stayed in review on every pass.
+  set_pr 12 'MERGED 2026-06-01T00:00:00Z'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'ended: its final landing, after o/game#11 o/game#12 merged as a partial, now that o/game#12 merged)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join("|")')" "queued|yes"
+}
