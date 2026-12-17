@@ -8,7 +8,7 @@ use super::due::Out;
 use super::reply::oneline;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
-use super::{check, delay, judge, route, set, EX_BAD_CALL, EX_MISSING};
+use super::{check, delay, judge, options, route, set, EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::{self, Ask, Scope};
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -229,31 +229,12 @@ fn resume_form(resume: &str, bin: &str) -> Res<()> {
 /// `option_notes`. Every option carries its meaning: a bare label is what the judge defers on
 /// and what the human cannot weigh from a board.
 fn split_options(raw: &str) -> Res<(String, String)> {
-    match option_pairs(raw) {
+    match options::option_pairs(raw) {
         Ok(pairs) => {
             let (slugs, notes): (Vec<String>, Vec<String>) = pairs.into_iter().unzip();
             Ok((slugs.join("|"), notes.join("|")))
         }
         Err(bare) => no(&format!("agent-ask post: every option needs its meaning, --options 'slug=what it does|slug=what it does' (no meaning: {bare})."), EX_BAD_CALL),
-    }
-}
-
-/// Each `slug=meaning` of a pipe-separated option spec as a (slug, meaning) pair, both one line;
-/// Err names the slugs with no meaning, comma-separated. post and line both read a spec here.
-pub(crate) fn option_pairs(raw: &str) -> Result<Vec<(String, String)>, String> {
-    let (mut pairs, mut bare) = (Vec::new(), Vec::new());
-    for o in raw.split('|') {
-        let (slug, note) = o.split_once('=').unwrap_or((o, ""));
-        let (slug, note) = (oneline(slug), oneline(note));
-        if note.is_empty() {
-            bare.push(slug.clone());
-        }
-        pairs.push((slug, note));
-    }
-    if bare.is_empty() {
-        Ok(pairs)
-    } else {
-        Err(bare.join(", "))
     }
 }
 

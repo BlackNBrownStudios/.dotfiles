@@ -4,7 +4,7 @@
 
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use super::{answer, board, check, delay, judge, learn, list, relay, route, set};
+use super::{answer, board, check, delay, judge, learn, list, options, relay, route, set};
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
 use std::collections::{HashMap, HashSet};
@@ -1160,30 +1160,16 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
 }
 
 /// Append one line to a pending ask's context, " - <text>", under the ask's lock, so a later item
-/// joins an open ask instead of posting a second one. `--options 'slug=meaning|...'` adds the
-/// answers that line offers to the ask's options in the same write (with_options), so an answer
-/// naming one is an option the answer verb takes (a decision sheet's project line, ar-10079). Exit
-/// 1, nothing written, when the ask is gone or no longer pending; 2 on a bad call; 3 when the write
-/// failed on a pending ask.
+/// joins an open ask; `--options` adds that line's answers in the same write (ar-10079). Exit 1,
+/// nothing written, when the ask is gone or not pending; 2 on a bad call; 3 when the write failed.
 pub fn line(env: &Env, words: &[String]) -> Out {
-    let usage = || {
-        eprintln!("usage: agent-ask line [--options 'slug=meaning|...'] <id> <text...>");
-        (String::new(), 2)
+    let (spec, id, text) = match options::line_args(words) {
+        Ok(args) => args,
+        Err(why) => {
+            eprintln!("{why}");
+            return (String::new(), 2);
+        }
     };
-    let (spec, words) = match words {
-        [flag, spec, rest @ ..] if flag == "--options" => (spec.as_str(), rest),
-        [flag, ..] if flag == "--options" => return usage(),
-        _ => ("", words),
-    };
-    let id = words.first().map_or("", String::as_str);
-    let text = oneline(&words.get(1..).unwrap_or_default().join(" "));
-    if id.is_empty() || words.len() < 2 || text.is_empty() {
-        return usage();
-    }
-    if let Err(why) = with_options("", "", spec) {
-        eprintln!("agent-ask line: {why}");
-        return (String::new(), 2);
-    }
     let Some(f) = env.find(id) else {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
@@ -1195,17 +1181,7 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         }
         let context = format!("{} - {text}", a.get("context"));
         let mut pairs = vec![("context".to_string(), context)];
-        if !spec.is_empty() {
-            let (o, n) = with_options(a.get("options"), a.get("option_notes"), spec)
-                .unwrap_or_else(|_| {
-                    (
-                        a.get("options").to_string(),
-                        a.get("option_notes").to_string(),
-                    )
-                });
-            pairs.push(("options".to_string(), o));
-            pairs.push(("option_notes".to_string(), n));
-        }
+        pairs.extend(options::line_fields(&a, spec));
         Ok(if set::set_fields(&f, &pairs, true).is_ok() {
             0
         } else {
@@ -1219,32 +1195,6 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         _ => eprintln!("agent-ask: {id} is not pending; nothing added"),
     }
     (String::new(), rc)
-}
-
-/// `options` and `option_notes` with each `slug=meaning` of `spec` not already an option (compared
-/// lower-case) appended, pipe-aligned; `spec` empty changes nothing. Every option carries its
-/// meaning, as at post, and no slug holds a pipe or an equals sign.
-fn with_options(options: &str, notes: &str, spec: &str) -> Result<(String, String), String> {
-    let split = |s: &str| -> Vec<String> { s.split('|').map(|f| f.trim().to_string()).collect() };
-    let (mut opts, mut meant) = if options.trim().is_empty() {
-        (Vec::new(), Vec::new())
-    } else {
-        (split(options), split(notes))
-    };
-    meant.resize(opts.len(), String::new());
-    if spec.trim().is_empty() {
-        return Ok((opts.join("|"), meant.join("|")));
-    }
-    let pairs = super::post::option_pairs(spec).map_err(|bare| {
-        format!("every option needs its meaning, 'slug=what it does' (no meaning: {bare})")
-    })?;
-    for (slug, note) in pairs {
-        if !opts.iter().any(|x| x.eq_ignore_ascii_case(&slug)) {
-            opts.push(slug);
-            meant.push(note);
-        }
-    }
-    Ok((opts.join("|"), meant.join("|")))
 }
 
 /// The ids in the batch file's second column.
@@ -1453,27 +1403,6 @@ fn batch_cut(env: &Env, today: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_line_adds_only_the_options_the_ask_lacks_each_with_its_meaning() {
-        let (o, n) = with_options(
-            "recs|start-all",
-            "each line|start every row",
-            "game start=start it|START-ALL=dup|game inbox=to its Inbox",
-        )
-        .unwrap();
-        assert_eq!(o, "recs|start-all|game start|game inbox");
-        assert_eq!(n, "each line|start every row|start it|to its Inbox");
-        assert_eq!(
-            with_options("a|b", "x|y", "").unwrap(),
-            ("a|b".into(), "x|y".into())
-        );
-        assert_eq!(
-            with_options("", "", "go=do it").unwrap(),
-            ("go".into(), "do it".into())
-        );
-        assert!(with_options("a", "x", "bare").is_err());
-    }
 
     fn codes() -> Vec<String> {
         vec!["ar".into(), "hc".into()]
