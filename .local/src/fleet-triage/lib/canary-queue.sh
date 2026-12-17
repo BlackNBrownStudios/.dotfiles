@@ -193,9 +193,7 @@ canary_lane_queue() {
   while IFS= read -r t; do
     { read -r id; read -r tproject; } < <(jq -r '.id, (.project // "")' <<<"$t")
     # A claude lane (the baseline has no harness) leaves out a task of a project whose share is full (--off-claude).
-    if [ -n "${off_claude:-}" ] && { [ -z "$harness" ] || [ "$harness" = claude ]; } && [[ ",$off_claude," == *",$tproject,"* ]]; then
-      continue
-    fi
+    if [ -n "${off_claude:-}" ] && { [ -z "$harness" ] || [ "$harness" = claude ]; } && [[ ",$off_claude," == *",$tproject,"* ]]; then continue; fi
     [ -z "$held" ] || harness_project_why "$BENCH_HARNESSES" "$harness" "$tproject" >/dev/null ||
       { off=$((off + 1)); continue; }
     slug=$(canary_slug "$id" "$week" "$lane") || { say "canary: lane '$lane' leaves no room for $id in a 40-char slug"; return 1; }
@@ -287,14 +285,12 @@ canary_ablate_queue() {
   canary_known_load || { say "canary ablate: the queue is unreadable, so no cell is known"; return 1; }
   for rep in $(seq 1 "$reps"); do
     for ctx in full domain minimal; do
-      missing=''
-      for id in ${only_ids//,/ }; do
-        grep -qE "^check\(canary\): $id [0-9]{4}w[0-9]{2} claude#$ctx$([ "$rep" -lt 2 ] || echo "~$rep")\$" <<<"$CANARY_KNOWN" ||
-          { missing+="${missing:+,}$id"; cells+="${cells:+, }$id $ctx r$rep"; w=$((w + 1)); }
+      missing=''; for id in ${only_ids//,/ }; do
+        grep -qE "^check\(canary\): $id [0-9]{4}w[0-9]{2} claude#$ctx$([ "$rep" -lt 2 ] || echo "~$rep")\$" <<<"$CANARY_KNOWN" || { missing+="${missing:+,}$id"; cells+="${cells:+, }$id $ctx r$rep"; w=$((w + 1)); }
       done
       [ -n "$missing" ] && [ -z "$dry" ] || continue   # every task of this cell already has a run, in any week
-      CANARY_QUIET=1 only_ids=$missing canary_lane_queue claude "" "" 0 "$ctx" "$([ "$rep" -lt 2 ] || echo "$rep")" || { rc=1; say "canary ablate: rep $rep of $ctx could not be queued"; continue; }
-      n=$((n + CANARY_ADDED))
+      CANARY_QUIET=1 only_ids=$missing canary_lane_queue claude "" "" 0 "$ctx" "$([ "$rep" -lt 2 ] || echo "$rep")" && n=$((n + CANARY_ADDED)) ||
+        { rc=1; say "canary ablate: rep $rep of $ctx could not be queued"; }
     done
   done
   [ -z "$dry" ] || { say "canary ablate: would queue $w runs: $cells"; return 0; }
