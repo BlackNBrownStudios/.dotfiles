@@ -838,10 +838,9 @@ main() {
   if [ "$json" = 1 ]; then printf '%s\n' "$out"; else report "$out"; fi
 }
 
-# JE_TMP: the run's one scratch dir, which eval_json and kpi_json collect under. The traps remove it however the
-# run ends: a TERM, INT or HUP with no trap of its own skips EXIT, and a killed run's eval dirs stayed in /tmp
-# (9 on hp-victus, ar-10138). Each signal trap then dies of its signal, so a caller still reads the kill.
+# JE_TMP: the run's one scratch dir, which eval_json and kpi_json collect under; the EXIT trap removes it however
+# the run ends (bash runs it on a fatal TERM, INT or HUP too). Per-call dirs a killed run never reached the rm of
+# stayed in /tmp (9 on hp-victus, ar-10138). No signal trap: one holds the signal until the foreground jq ends.
 JE_TMP="$(mktemp -d)" || exit 1
 trap 'rm -rf -- "$JE_TMP"' EXIT
-for je_sig in TERM INT HUP; do trap "rm -rf -- \"\$JE_TMP\"; trap - $je_sig EXIT; kill -$je_sig \$\$" "$je_sig"; done
 main "$@"
