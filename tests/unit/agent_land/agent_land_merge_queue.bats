@@ -575,12 +575,14 @@ STUB
   assert_success
   assert_equal "$(jq -r '[.state, .priority, .from] | join("|")' <<<"$output")" 'queued|high|auto:validate'
   assert_equal "$(jq -r "$(cat "$REPO_ROOT/.local/lib/land-step.jq")"' lands_pr("o/r#42")' <<<"$output")" true
-  # Re-running with land-crit-01234567 already queued does not duplicate it.
+  # A queue run that reads merged while the PR still reads OPEN fails after pr_merge and goes through the same
+  # handoff; land-crit-01234567 already exists, so it is not duplicated.
   echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
-  printf '%s\n' "$IN_QUEUE" "$REMOVED" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"
+  printf '%s\n' "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
   assert_failure 1
-  assert_line 'validate: land-crit-01234567 is already queued to re-land o/r#42'
+  assert_output --partial '#42 reads OPEN, not MERGED'
+  assert_line 'validate: land-crit-01234567 already exists, so no second re-land item was queued for o/r#42'
   # NEGATIVE CONTROL: when the author item is in review/ (not waiting/), fleet-dispatch reap owns it once
   # the validate item closes, so no separate land-step item is queued.
   agent-queue cancel land-crit-01234567 --why test >/dev/null
