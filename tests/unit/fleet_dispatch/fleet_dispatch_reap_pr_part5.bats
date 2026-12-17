@@ -258,12 +258,34 @@ load 'fleet_dispatch_reap_pr'
   assert_success
   refute_output --partial 'land queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  fix_ended "$h1" PASS CONFLICTING
-  run cmd_reap
-  refute_output --partial 'land queue item fix-crash'
   fix_ended "$h1" FAIL
   run cmd_reap
   assert_output --partial 'fix-ci queue item fix-crash'
+}
+
+
+# ar-9893: platform#1896, a legal-pr Terms fix, sat in review in conflict with no owner: no lander may merge it, and the human cannot merge a conflict.
+@test "reap: a legal-pr item's PR in conflict gets fix-ci told to merge the base in, never a lander (ar-9893)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash tags=legal-pr pr_owner=fix >/dev/null
+  fix_ended "$h1" PASS CONFLICTING
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .fix_tries] | join("|")')" "queued|fix|1 $h1 conflict"
+  run item_brief "$(agent-queue show fix-crash --json)"
+  assert_output --partial 'is in conflict with its base at 111111111111, the human merges it'
+  assert_output --partial 'Merge its base into its branch and resolve the conflicts first'
+  assert_output --partial 'Do not merge'
+  refute_output --partial 'agent-land'
+  # NEGATIVE CONTROL: a red one's brief still names the red
+  agent-queue set fix-crash "fix_tries=1 $h1" >/dev/null
+  run item_brief "$(agent-queue show fix-crash --json)"
+  assert_output --partial 'Its PR o/game#12 is red at 111111111111'
+  refute_output --partial 'in conflict'
 }
 
 

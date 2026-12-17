@@ -721,10 +721,11 @@ plan_open_loose_rows() {
 }
 
 # plan_loose_phase_text <row json> <label> -> the checklist text of the phase that takes a loose row
-# (plan_phase_append): `P<label> close out <row>: <its title> (takes <row>)`, the marker agent-queue add
-# --plan ranks and closes the row by.
+# (plan_phase_append): `P<label> close out <row>: <its title> (takes <row>) (independent)`. agent-queue add
+# --plan ranks and closes the row by the takes marker; (independent) waits on --after alone, since a row whose
+# own #after names a later close-out phase closed a cycle with a serial chain (ar-10183).
 plan_loose_phase_text() {
-  jq -r --arg n "$2" '"P\($n) close out \(.row): \(.title) (takes \(.row))"' <<<"$1"
+  jq -r --arg n "$2" '"P\($n) close out \(.row): \(.title) (takes \(.row)) (independent)"' <<<"$1"
 }
 
 # plan_rows_add <plan file> <row id> -- put <row id> on the plan's `rows:` line, a new line under its

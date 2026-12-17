@@ -1364,7 +1364,8 @@ jobs:
   # the crate on the base. It runs only for a fix whose diff touches the fronts' inputs (picks'
   # fail-before-base), where queue-bin's build differs from the base's, and only fail-before waits on
   # it. Not a gate: a base that does not build uploads nothing, the base's links then dangle, and
-  # fail-before's verdict says so for any case that runs one.
+  # fail-before's verdict says so for any case that runs one. Every front the base names that it did
+  # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175).
   queue-bin-base:
     name: the merge base's fleet fronts
     needs: [image, picks]
@@ -1399,28 +1400,40 @@ jobs:
         run: tests/docker.sh --run cargo build --release --locked --manifest-path base/.local/src/fleet/Cargo.toml --target-dir .local/src/fleet/target --bins
       # A front finds its bash from its own path, so each runs from the base's tree, against its bash.
       # A front the PR adds has no [[bin]] on the base, so the base has none to build or check.
+      # Each front is copied and checked on its own (ar-10175): one that does not copy is named in a
+      # warning and left out, and the upload takes the rest. A copy whose --version refuses is named in
+      # a warning of its own and still uploaded, since fail-before's crate_borrow runs its exec'd verbs.
       - name: The base's fronts match its bash
         id: match
         if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
-          mkdir -p base/.local/src/fleet/target/release
-          for b in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge; do
+          fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)
+          copied=() missed=() refused=()
+          for p in $fronts; do
+            b=${p##*/}
             grep -qx "name = \"$b\"" base/.local/src/fleet/Cargo.toml || continue
-            cp -p ".local/src/fleet/target/release/$b" "base/.local/src/fleet/target/release/$b"
-            tests/docker.sh --run "base/.local/src/fleet/target/release/$b" --version
+            mkdir -p "base/${p%/*}"
+            if ! cp -p "$p" "base/$p"; then
+              missed+=("$b")
+              continue
+            fi
+            copied+=("base/$p")
+            tests/docker.sh --run "base/$p" --version || refused+=("$b")
           done
-      - if: steps.match.outcome == 'success'
+          [ ${#missed[@]} -eq 0 ] || echo "::warning::queue-bin-base did not copy: ${missed[*]}"
+          [ ${#refused[@]} -eq 0 ] || echo "::warning::queue-bin-base copied, but --version refused the base's bash: ${refused[*]}"
+          [ ${#copied[@]} -eq 0 ] || { echo 'paths<<EOF'; printf '%s\n' "${copied[@]}"; echo EOF; } >>"$GITHUB_OUTPUT"
+      - name: Warn that the base's fronts were not uploaded
+        if: steps.match.outcome != 'success'
+        run: |
+          names=$(.github/actions/fleet-bin/fleet-bin.sh fronts | sed 's#.*/##' | xargs)
+          echo "::warning::queue-bin-base did not copy: $names (build ${{ steps.build.outcome }}, match ${{ steps.match.outcome }})"
+      - if: steps.match.outcome == 'success' && steps.match.outputs.paths != ''
         uses: actions/upload-artifact@v4
         with:
           name: fleet-bin-base
-          path: |
-            base/.local/src/fleet/target/release/agent-queue
-            base/.local/src/fleet/target/release/claude-acct
-            base/.local/src/fleet/target/release/agent-ask
-            base/.local/src/fleet/target/release/fleet-bench
-            base/.local/src/fleet/target/release/fleet-sessions
-            base/.local/src/fleet/target/release/fleet-forge
+          path: ${{ steps.match.outputs.paths }}
           if-no-files-found: error
           # As fleet-bin: a failed-jobs rerun of fail-before downloads this run's copy (ar-8803).
           retention-days: 14
@@ -1617,12 +1630,14 @@ jobs:
   # The base's links into the fleet crate's build get the base's own fronts (FAIL_BEFORE_BASE_BUILD,
   # ar-8489): queue-bin-base's build for a fix that touches their inputs, else queue-bin's, whose
   # inputs are the base's. A base build that is missing leaves those links dangling, which the
-  # verdict names, so only fleet-bin-base's download may fail without failing the job; queue-bin
-  # passed, so a fleet-bin that does not download is a CI fault, not a verdict.
+  # verdict names, so only fleet-bin-base's download may fail without failing the job. The job waits
+  # on queue-bin's success only when it downloads fleet-bin, so a fleet-bin that does not download is
+  # a CI fault, not a verdict; on the fleet-bin-base path a failed or skipped queue-bin does not hide
+  # its verdict (the gate needs queue-bin itself, so that red still fails the pull request).
   fail-before:
     name: fix tests fail on the base
     needs: [image, picks, queue-bin, queue-bin-base]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.picks.outputs.fail-before == 'true' }}
+    if: ${{ !cancelled() && needs.image.result == 'success' && (needs.queue-bin.result == 'success' || needs.picks.outputs.fail-before-base == 'true') && needs.picks.outputs.fail-before == 'true' }}
     runs-on: *pool
     timeout-minutes: 10
     env:
