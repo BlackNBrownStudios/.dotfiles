@@ -1109,3 +1109,45 @@ ended_on_row() {
   grep -q '#ask/rep1/a <!-- id:gm-4 -->' "$NOTES_FIXTURE/rows.game.agent"
   assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
 }
+
+# shaping_item <slug> <row id> <state> [tags] -- an agent-lane item promoted from game row <row id>, tagged shaping unless <tags> says otherwise.
+shaping_item() {
+  started_item "$1" lab:game-agent-5 '' '' "board:game:$2" "$3"
+  sed -i -e 's/^lane: human$/lane: agent/' -e "/^from: /a tags: ${4-shaping}" "$AGENT_QUEUE_DIR/$3"/*-"$1".md
+}
+
+@test "reap: a queued shaping item whose row closed by a split is cancelled as moot; an open row's, a started one and a plain item stay (ar-10153)" {
+  # NEGATIVE CONTROL: before ar-10153 nothing read a queued item's row once it closed, so shape-split stayed
+  # queued, as ar-8625's did on 2026-12-17 after a plan session split its row into ar-10136 and ar-10137.
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-3 '- [x] shape me <!-- id:gm-3 dropped: split -> gm-4, gm-5 -->'
+  row game agent gm-6 '- [/] shape me too <!-- id:gm-6 -->'
+  shaping_item shape-split gm-3 queued
+  shaping_item shape-open gm-6 queued
+  shaping_item shape-live gm-3 running
+  shaping_item plain-split gm-3 queued fix
+  run cancel_shaped_away
+  assert_success
+  assert_output 'cancelled shaping item shape-split (row gm-3 closed: dropped: split -> gm-4, gm-5)'
+  assert_equal "$(agent-queue show shape-split --json | jq -r '[.state, .status, .cancel_as, .cancel_why] | join("|")')" \
+    'done|cancelled|moot|row gm-3 closed before its shaping started (dropped: split -> gm-4, gm-5)'
+  assert_equal "$(agent-queue show shape-open --json | jq -r .state)" queued
+  assert_equal "$(agent-queue show shape-live --json | jq -r .state)" running
+  assert_equal "$(agent-queue show plain-split --json | jq -r .state)" queued
+  grep -qF -- '- [/] shape me too' "$NOTES_FIXTURE/rows.game.agent" || fail "the open row was touched"
+}
+
+@test "reap: a shaping item whose row the id read cannot return, or whose read fails, stays queued (ar-10153)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-3 '- [x] shape me <!-- id:gm-3 dropped: split -> gm-4 -->'
+  shaping_item shape-gone gm-9 queued
+  run cancel_shaped_away
+  assert_success
+  assert_output ''
+  shaping_item shape-split gm-3 queued
+  echo 'notes: board locked' > "$NOTES_FIXTURE/board.id.fail"
+  run cancel_shaped_away
+  assert_success
+  assert_output ''
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | xargs)" 'shape-gone shape-split'
+}
