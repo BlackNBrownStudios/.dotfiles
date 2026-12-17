@@ -234,6 +234,10 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   run -1 agent CLAUDECODE=1 b pin b
   assert_output --partial "an agent session (CLAUDECODE=1) never moves the fleet lease"
   assert_equal "$(holder "$ORIGIN")" a
+  # The key the refusal names is a human-only key, so agent-ask post files the pin ask (ar-10100).
+  assert_output --partial "capability: fleet-lease-pin"
+  . "$REPO_ROOT/.local/lib/capabilities.sh"
+  capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md" | grep -qx fleet-lease-pin
   run -1 agent AGENT_QUEUE_ITEM=x b pin b
   assert_equal "$(holder "$ORIGIN")" a
   run -2 human b pin

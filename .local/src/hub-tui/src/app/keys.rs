@@ -92,7 +92,7 @@ impl App {
             let cards = self.cards().cards;
             if let (KeyCode::Char(key @ ('P' | 'I')), true) = (k.code, self.list_keys_free()) {
                 if let Some(c) = self.pv.selected(&cards) {
-                    let (profile, name) = (c.profile.clone(), c.name.clone());
+                    let (profile, name) = (c.profile.clone(), c.project.clone());
                     if key == 'P' {
                         self.prio_act(profile, name, hub_core::projects::next_prio(&c.prio));
                     } else {
@@ -1039,7 +1039,7 @@ impl App {
                 }
             }
             KeyCode::Char('h') => {
-                let name = self.selected().map(|j| j.name.clone());
+                let name = self.selected().map(|j| j.job.clone());
                 self.jobs_history(name.filter(|_| self.jv.history.is_none()));
             }
             KeyCode::Char('o') => {
@@ -1370,7 +1370,7 @@ impl App {
 
     pub(super) fn open_log(&mut self) {
         let Some(j) = self.selected() else { return };
-        let title = format!("{} {}", j.source.name(), j.name);
+        let title = format!("{} {}", j.source.name(), j.job);
         let r = j.log.clone();
         let has_url = j.url.is_some();
         self.log_gen += 1;

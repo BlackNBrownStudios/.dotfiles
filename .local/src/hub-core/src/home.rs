@@ -276,7 +276,7 @@ pub struct Need {
     /// Its place in `needs`' order, from 1, whatever a view does to the rows.
     pub rank: usize,
     pub project: String,
-    pub text: String,
+    pub text: Shown,
     /// What the row acts on: the ask id, the session's tmux target, the queue slug, the sheet
     /// row's id (its text when it has none), the repo or the red item.
     pub id: String,
@@ -288,7 +288,7 @@ pub struct Need {
     pub since: Option<i64>,
     /// An ask's recommended option, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub recommend: Option<String>,
+    pub recommend: Option<Shown>,
     /// What the row counted, for an ask, a session, a queue item or a sheet row; a condition
     /// (Stopped, Hold to Red) is not a wait, and has none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -299,8 +299,8 @@ pub struct Need {
     pub ask: Option<boards::Ask>,
     /// The queue item the row stands for (an ask's, a session's, a waiting item's own), so a
     /// surface that lists the item draws this row's card for it (`Home::needs_for`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub item: Option<String>,
+    #[serde(rename = "item", skip_serializing_if = "Option::is_none")]
+    pub queue_item: Option<String>,
 }
 
 /// A row as the pages receive it: the row, and the words every surface draws it with, so no page
@@ -379,7 +379,7 @@ impl Need {
     /// Why it sits where it does: what it holds, or a sheet row's `#priority`.
     pub fn holds(&self) -> String {
         match &self.score {
-            Some(s) if !s.holds.is_empty() => s.holds.clone(),
+            Some(s) if !s.holds.is_empty() => s.holds.full().to_string(),
             Some(Score {
                 priority: Some(p), ..
             }) => format!("#{p}"),
@@ -425,7 +425,7 @@ impl crate::table::Row for Need {
             // Earlier is bigger, so a header's first click puts the longest wait on top.
             "waited" => self.since.map_or(Val::None, |s| Val::Num(-(s as f64))),
             "holds" => Val::word(&self.holds()),
-            "what" => Val::word(&self.text),
+            "what" => Val::word(self.text.full()),
             _ => Val::None,
         }
     }
@@ -440,7 +440,7 @@ impl crate::table::Row for Need {
             self.need.label(),
             &self.project,
             &self.holds(),
-            &self.text,
+            self.text.full(),
             &self.id,
         ]
         .join("\n")
@@ -476,8 +476,8 @@ pub struct Running {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phases: Option<boards::Phases>,
     /// The board row's id (`ar-1494`): the item's `row:`, else its `from: board:`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub row: Option<String>,
+    #[serde(rename = "row", skip_serializing_if = "Option::is_none")]
+    pub row_id: Option<String>,
     /// The epic the row's `#of/` names, when the board feed was read and has the row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub epic: Option<String>,
@@ -585,7 +585,8 @@ impl Level {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Chip {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub domain: String,
     #[serde(flatten, serialize_with = "toned")]
     pub level: Level,
 }
@@ -609,7 +610,7 @@ pub struct Home {
     pub parked: Vec<Parked>,
     /// What analysis streams propose, newest first, and their count worded once.
     pub proposals: Vec<Proposal>,
-    pub proposals_head: String,
+    pub proposals_head: Shown,
     pub proposals_failed: bool,
     /// No read has answered yet, so nothing can be said about what is open.
     pub proposals_unread: bool,
@@ -680,7 +681,7 @@ impl Home {
     /// day's decision stands for its item too, listed after the rows to act on now.
     pub fn needs_for(&self, slug: &str) -> Vec<Value> {
         (self.needs.iter().chain(&self.decisions))
-            .filter(|n| n.item.as_deref() == Some(slug))
+            .filter(|n| n.queue_item.as_deref() == Some(slug))
             .filter_map(|n| serde_json::to_value(NeedRow::of(n)).ok())
             .collect()
     }
@@ -804,7 +805,7 @@ pub(crate) fn tmux_name(s: &str) -> &str {
 /// The board row a queue item works, `<project>:<id>`: its ledger `row`, else its `from:
 /// board:<project>:<id>`.
 fn item_row(i: &Item) -> Option<&str> {
-    i.row
+    i.row_id
         .as_deref()
         .or_else(|| i.from.as_deref().and_then(|f| f.strip_prefix("board:")))
 }
@@ -945,7 +946,7 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
                 overdue: live.is_some_and(|s| s["overdue"].is_object()),
                 phases,
                 target,
-                row: board_row.map(|(_, id)| id.to_string()),
+                row_id: board_row.map(|(_, id)| id.to_string()),
                 epic,
                 area,
                 ci_url: ci
@@ -975,16 +976,16 @@ fn ask_need(
     }
     let recommend = str_of(a, "recommend");
     Need {
-        item: item.map(|i| i.slug.clone()),
+        queue_item: item.map(|i| i.slug.clone()),
         kind: Kind::Ask,
         need: NeedKind::Ask,
         rank: 0,
         ask: boards::Ask::deserialize(a).ok(),
         project: str_of(a, "project").into(),
-        text: short(str_of(a, "question")),
+        text: Shown::note(&short(str_of(a, "question"))),
         id: str_of(a, "id").into(),
         score: Some(score),
-        recommend: (!recommend.is_empty()).then(|| recommend.into()),
+        recommend: (!recommend.is_empty()).then(|| Shown::note(recommend)),
         target,
         since,
     }
@@ -1140,7 +1141,7 @@ impl Home {
     pub fn set_proposals(&mut self, open: &Result<Vec<Proposal>, String>) {
         match open {
             Ok(p) => {
-                self.proposals_head = crate::proposals::heading(p);
+                self.proposals_head = Shown::sub(&crate::proposals::heading(p));
                 self.proposals = p.clone();
             }
             Err(e) => {
@@ -1176,17 +1177,17 @@ fn hold_needs(state: &Value) -> Vec<Need> {
     rows.map(|h| {
         let resource = str_of(h, "resource");
         Need {
-            item: None,
+            queue_item: None,
             kind: Kind::Hold,
             need: NeedKind::of_condition(Kind::Hold),
             rank: 0,
             ask: None,
             project: String::new(),
-            text: short(&format!(
+            text: Shown::note(&short(&format!(
                 "Hold {resource}, {}: {}. Release it once its work is done: Release on its card in Home or Settings (agent-web).",
                 str_of(h, "held"),
                 str_of(h, "reason").trim_end_matches('.')
-            )),
+            ))),
             id: format!("hold:{resource}"),
             target: None,
             since: h["since"].as_i64(),
@@ -1228,7 +1229,7 @@ pub fn build(
     {
         let what = match u {
             "agent-ask" => "no asks are shown",
-            "notes" => "no janitor lines are shown",
+            "ntfy" => "no janitor lines are shown",
             "agentctl" => "no budget stops are shown",
             "holds" => "no standing holds are shown",
             _ => continue,
@@ -1255,7 +1256,7 @@ pub fn build(
         None => h.errors.note("Prometheus: reading"),
         Some(i) if !i.ok => h.errors.note(format!(
             "Prometheus: {}",
-            i.error.as_deref().unwrap_or("did not answer")
+            i.error_text().unwrap_or("did not answer")
         )),
         Some(i) => {
             h.health = i.health();

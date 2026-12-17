@@ -107,6 +107,67 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   [ "$id" != "$first" ]
 }
 
+# ar-10083: asks XU0Qdb and dKGEOX waited on the human for the gh workflow scope while a fleet worker held it.
+@test "post: a queue session blocked on the gh workflow scope tags its item needs:workflow-scope and requeues it, filing no ask" {
+  export AGENT_ASK_ACTIONS_CONF="$REPO_ROOT/.config/agent-ask/human-actions.conf"
+  export AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md"
+  export AGENT_ASK_HOSTS_SNAP="$BATS_TEST_TMPDIR/hosts.json"
+  echo '[{"name":"w1","kit":["claude"]},{"name":"w2","kit":["claude","ghwf"]},{"name":"ws","holder":true}]' >"$AGENT_ASK_HOSTS_SNAP"
+  queue_stub
+  export AQ_SHOW=running AQ_TAGS=tier3
+  local bl=kblack0610/fleet:local-auth-state-gh-workflow
+  asks() { find "$HOME/.agent/asks" -name '*.md' | wc -l; }
+  wf() { CLAUDE_CODE_SESSION_ATTENDED='' CLAUDE_CODE_SESSION_ID=${SID:-sid-1} AGENT_QUEUE_ITEM=wf-1 "$AGENT_ASK" post --project demo --options 'run=you run it|skip=leave it' "$@"; }
+  run --separate-stderr wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_failure 2
+  [[ "$stderr" == *"no ask filed"*"wf-1 is tagged needs:workflow-scope"* ]]
+  assert_called 'agent-queue set wf-1 tags=tier3 needs:workflow-scope'
+  assert_called 'agent-queue move wf-1 queued --cause blocked --if running'
+  assert_equal "$(asks)" 0
+  # A blocker derived from words that name the gh scope takes the same route.
+  : >"$NOTES_FIXTURE/calls.log"
+  run wf 'Run gh auth refresh -s workflow on the workstation so PR 12 can merge?'
+  assert_failure 2
+  assert_called 'agent-queue move wf-1 queued --cause blocked --if running'
+  assert_equal "$(asks)" 0
+  # A move that fails puts the tags back and files the ask.
+  : >"$NOTES_FIXTURE/calls.log"
+  SID=sid-2 AQ_MOVE_FAIL=1 run --separate-stderr wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_success
+  [[ "$stderr" == *"could not move wf-1 back to the queue, so put its tags back"* ]]
+  assert_called 'agent-queue set wf-1 tags=tier3'
+  assert_equal "$(asks)" 1
+  # Negative controls, each filing the ask (joining the one above) and touching no item: an item already
+  # tagged, one not running, a red or stacked item (dispatch keeps those here), an attended session, a
+  # derived blocker from words that name no gh scope, a snapshot with no ghwf worker, no item at all.
+  : >"$NOTES_FIXTURE/calls.log"
+  SID=sid-3 AQ_TAGS=needs:workflow-scope run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_success
+  SID=sid-4 AQ_SHOW=queued run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_success
+  SID=sid-5 AQ_TAGS=red run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_success
+  SID=sid-6 AQ_AFTER=ar-1 run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_success
+  CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID=sid-7 AGENT_QUEUE_ITEM=wf-1 run "$AGENT_ASK" post --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_success
+  SID=sid-8 run wf 'Should I add a lint for the workflow scope of reusable workflows?'
+  assert_success
+  echo '[{"name":"w1","kit":["claude"]}]' >"$AGENT_ASK_HOSTS_SNAP"
+  SID=sid-9 run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_success
+  rm "$AGENT_ASK_HOSTS_SNAP"
+  SID=sid-10 run wf --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_success
+  echo '[{"name":"w2","kit":["ghwf"]}]' >"$AGENT_ASK_HOSTS_SNAP"
+  CLAUDE_CODE_SESSION_ATTENDED='' CLAUDE_CODE_SESSION_ID=sid-11 run "$AGENT_ASK" post --project demo --options 'run=you run it|skip=leave it' --blocker "$bl" 'Grant the workflow scope so PR 12 can push?'
+  assert_success
+  assert_not_called 'agent-queue move'
+  assert_not_called 'agent-queue set'
+  # One ask on the blocker, the derived control's included: each control took the ask path on this blocker.
+  assert_equal "$(asks)" 1
+}
+
 @test "sessions that hit one blocker at once file one ask between them" {
   local s
   for s in 1 2 3 4 5 6; do blocked "sid-$s" demo kblack0610/.dotfiles-private:billing >/dev/null 2>&1 & done

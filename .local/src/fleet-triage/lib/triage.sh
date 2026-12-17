@@ -747,7 +747,9 @@ triage_backfill() {
     IFS=$'\t' read -r scope _ _ title raw cause _ <<<"$line"
     lane=(); [ "$scope" = - ] || lane=("$scope")
     if [ -z "$cause" ] && [[ $title =~ $BOARD_KEY_ERE ]]; then
-      key=${BASH_REMATCH[1]}
+      # a runner's key carries the space after `is` (fix(runner): gc is ): cut it, so the
+      # cause matches board_upsert's pass key (fix.runner:gc+is, never fix.runner:gc+is+)
+      key=${BASH_REMATCH[1]% }
       if ! [[ $raw =~ $marker_id ]]; then
         say "backfill: no id on $key" >&2
       elif id=${BASH_REMATCH[1]} && ! c=$(key_cause "$key"); then

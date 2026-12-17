@@ -42,13 +42,14 @@ pub struct Add {
     /// arguments. Empty for any other mode, and refused there.
     #[serde(default)]
     pub run: String,
-    /// The task's words. A `job` item may leave it empty: agent-queue titles it from its `run`.
-    #[serde(default)]
-    pub task: String,
+    /// The task's words, passed to agent-queue as written; read as `task`. A `job` item may
+    /// leave it empty: agent-queue titles it from its `run`.
+    #[serde(rename = "task", default)]
+    pub item_text: String,
     /// Hold the item until each named item or board row closed ok (`--after`): slugs or row ids,
-    /// a comma or space list.
-    #[serde(default)]
-    pub after: String,
+    /// a comma or space list; read as `after`.
+    #[serde(rename = "after", default)]
+    pub deps: String,
 }
 
 /// A job's `run`: slug words (the characters a runner name, a version, a tag, a sha or a player
@@ -102,8 +103,8 @@ pub fn add_argv(a: &Add) -> Result<Vec<String>, &'static str> {
     if !is_tags(&a.tags) {
         return Err("tags are words, or at:HH:MM");
     }
-    let links = links(priority, &a.after)?;
-    let task = a.task.trim();
+    let links = links(priority, &a.deps)?;
+    let task = a.item_text.trim();
     if task.is_empty() && !job {
         return Err("type the task");
     }

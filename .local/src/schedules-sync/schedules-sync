@@ -55,7 +55,8 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           feed has ever named its repos
   schedules-sync prs <repo|all> [--state open|merged|closed|all] [--since T] [--branch B] [--checks] [--by-repo]
                           the PR store's PRs of one repo (owner/repo on GitHub, host/owner/repo
-                          on Forgejo) or of every repo, a JSON array, newest number first, one
+                          on Forgejo; a bare repo name when one listed repo has it, else exit 3 naming each)
+                          or of every repo, a JSON array, newest number first, one
                           object per PR: forge, repo, number, branch, base, state (OPEN, MERGED,
                           CLOSED), draft, title, author, created_at, updated_at, closed_at,
                           merged_at (UTC), merge_sha, head_sha, url, links (the claude.ai/code

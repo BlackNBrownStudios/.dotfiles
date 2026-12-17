@@ -95,8 +95,9 @@
 #   agent-ask mark-resumed <id>         stamp `resumed_at`; the answer is consumed
 #   agent-ask recommend <id> <option> [why...]
 #                                       set/replace the recommended option and its why
-#   agent-ask line <id> <text...>       append " - <text>" to a pending ask's context, so a later item
-#                                       joins it (fleet-dispatch's decision sheet); rc 1 when not pending
+#   agent-ask line [--options 'slug=meaning|...'] <id> <text...>
+#                                       append " - <text>" to a pending ask's context, so a later item
+#                                       joins it (fleet-dispatch's decision sheet), --options adding the answers it offers; rc 1 when not pending
 #   agent-ask settle-session <sid> answered [text...]
 #                                       close every pending ask a Claude session owns (the
 #                                       UserPromptSubmit hook): answered when the text picks an
@@ -124,7 +125,8 @@
 #   agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
 #                                       was posted, each today or tonight ask once its day is over
 #                                       (DATED_HOURS), and each audit older than AUDIT_HOURS or on a
-#                                       row whose item landed since it was posted; park
+#                                       row whose item landed since it was posted, and each ask whose
+#                                       task row was dropped with no hand-off (AGENT_ASK_NOTES_CMD); park
 #                                       each ask older than IDLE_DAYS no live session or queue item
 #                                       waits on (`parked_by: idle`), and cancel one back from that
 #                                       park still idle (park.conf). One line per ask it acts on
@@ -240,6 +242,10 @@ ASK_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 ASK_SELF=${BASH_SOURCE[0]}   # this script's own path, to run it again (judge); a lib's BASH_SOURCE is the lib
 
 : "${AGENT_ASK_QUEUE_CMD:=agent-queue}"
+# the dispatch hosts snapshot (fleet-dispatch HOSTS_SNAP): a worker with ghwf in its kit takes a gh workflow-scope ask's item (ask/scope.rs)
+: "${AGENT_ASK_HOSTS_SNAP:=${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json}"
+# notes: the board expire reads for a dropped task row and the open rows gated on an ask (ask/due.rs row_dropped)
+: "${AGENT_ASK_NOTES_CMD:=notes}"
 # settings: what applies an ask's `set:` on the human's answer (ask/answer.rs setting)
 : "${AGENT_ASK_SETTINGS_CMD:=$ASK_BIN/settings}"
 : "${AGENT_ASK_QUESTION_MAX:=150}"

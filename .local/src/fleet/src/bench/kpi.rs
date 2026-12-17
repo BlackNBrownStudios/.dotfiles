@@ -70,6 +70,18 @@ pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
     }
 }
 
+pub(super) fn string(s: &str) -> Value {
+    Value::Str(s.into())
+}
+
+/// jq's `d` in the tables: `-` for null, else the value's text.
+pub(super) fn dash(v: &Value) -> String {
+    match v {
+        Value::Null => "-".into(),
+        v => v.text(),
+    }
+}
+
 /// jq's `split(" ")` on a key list: none for an empty one, an empty key between two spaces.
 pub(super) fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(move |_| !s.is_empty())

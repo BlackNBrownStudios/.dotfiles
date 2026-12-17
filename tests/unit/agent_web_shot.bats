@@ -526,17 +526,18 @@ PY
   assert_line "left: "
 }
 
-@test "agent-web-shot --walk from a session adds its item --running on the session's own tmux session, held, moves it to queued, skips tag with no row, and removes it" {
-  TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_ROW= WALK_AUDIT=$ALL_AUDITED run walk
+@test "agent-web-shot --walk from a session adds its item --running on the session's own tmux session, held, moves it to queued, tags its story row, and removes both" {
+  TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_AUDIT=$ALL_AUDITED run walk
   assert_line --partial "run: env -u CLAUDE_CODE_SESSION_ID agent-queue add --project agent-runtime --priority low --running --session lab:dotfiles-agent-7 --tags at:2099-01-01T00:00 --slug aw-walk-t"
   # with no Claude session id, so session outcomes never join the caller to the throwaway item
   # agent-web draws Return to board on a queued item only, and the move drops the session
   assert_line "run: agent-queue move aw-walk-t queued --if running"
-  # its row is in intake, so tag is skipped and the other four run on the item alone
-  assert_line "$(printf "skip tag: the item has no story row: a session's add files it through intake (ar-7422)\t")"
+  # notes files the walk item's story row at once (notes-admit-walk), so tag runs on it like the human's
+  assert_line "$(printf 'ok tag\t/out/walk-tag.png')"
   assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
   assert_line "$(printf 'ok return-why\t/out/walk-return-why.png')"
-  refute_line --partial "run: notes"
+  refute_line --partial "skip tag"
+  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "code: 0"
   assert_line "left: "
 }
@@ -560,12 +561,18 @@ PY
   refute_line --partial "run: notes"
 }
 
-@test "agent-web-shot --walk cancels an item whose add filed no row, and drops nothing" {
+@test "agent-web-shot --walk cancels an item whose add filed no row, from either caller, and drops nothing" {
   WALK_ROW= run walk
   assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: item aw-walk-t has no story row"
   assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
   refute_line --partial "run: notes"
   assert_line "left: "
+  # a session's row the outbox kept is refused the same way, before any control runs
+  TMUX=/tmp/tmux-1000/lab,123,0 WALK_TMUX_NAME=dotfiles-agent-7 WALK_CALLER=session WALK_ROW= run walk
+  assert_line --partial "code: exit: agent-web-shot: --walk: refused setup: item aw-walk-t has no story row"
+  assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
+  refute_line --partial "ok bump"
+  refute_line --partial "run: notes"
 }
 
 @test "agent-web-shot --walk fails the open when agent-web never shows its item, and still removes it" {
@@ -574,6 +581,27 @@ PY
   assert_line "code: 1"
   assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "left: "
+}
+
+@test "agent-web-shot --walk opens its item only on a button flow.json gives the queued state alone, not the running bar's (ar-10029)" {
+  run python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" "$BATS_TEST_DIRNAME/../fixtures/flow/flow.json" <<'PY'
+import json, re, sys
+sys.path.insert(0, sys.argv[1])
+import agent_web_walk as w
+# A bare [data-abn] passed the running bar (Comment, Stop and cancel), so return-no-why found no Return to board.
+probe = w.SEEN_ITEM.removeprefix(w.PRELUDE)
+print("bare: " + str("[data-abn]" in probe))
+# action-load opens on a bar that failed its read: that line still counts as shown
+print("not read: " + str("Actions not read" in probe))
+for verb in re.findall(r'\[data-abn="([^"]+)"\]', probe):
+    states = [s["id"] for s in json.load(open(sys.argv[2]))["states"] if verb in s.get("actions", [])]
+    print(f"{verb}: {' '.join(states)}")
+PY
+  assert_success
+  assert_line "bare: False"
+  assert_line "not read: True"
+  assert_line "item-return: queued"
+  assert_equal "${#lines[@]}" 3
 }
 
 @test "agent-web-shot --walk signalled during its add still cancels the item and drops the row the item names" {
@@ -592,4 +620,69 @@ PY
   assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line --partial "aw-walk-t or its row is left: see above"
   assert_line "left: "
+}
+
+@test "agent-web-shot --walk's tag step opens the Board on the row's pinned id:= link and waits for the row at the priority its bump left" {
+  run python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" <<'PY'
+import sys, types
+sys.path.insert(0, sys.argv[1])
+import agent_web_walk as w
+loaded, probes = [], []
+class M:
+    def __init__(self, bump):
+        self.bump = bump
+    def cmd(self, name, script=None, args=None, **_):
+        if script == w.SEEN_ROW:
+            probes.append(args[2:])
+            return {"value": True}
+        return {"value": self.bump if script == w.BUMP else {"ok": ""}}
+rec = types.SimpleNamespace(slug="aw-walk-t", row="agent-runtime:ar-7")
+for bump in ({"ok": ""}, {"refused": "no"}, {"fail": "never settled"}, None):
+    walk = w.Walk(M(bump), rec, lambda h: loaded.append(h) or True, lambda n: f"/out/walk-{n}.png")
+    walk.bump()
+    print(walk.tag())
+print("loaded: " + " ".join(sorted(set(loaded))))
+print("probes: " + " ".join(str(p) for p in probes))
+PY
+  assert_success
+  assert_line --index 0 "({'ok': ''}, '/out/walk-tag.png')"
+  # Board opens on `mine`; only the pinned link lists the agent's row there (hub-core table.rs on_chip)
+  assert_line "loaded: projects/all?q=id:=ar-7"
+  # agent-web's first read after the bump is its kept copy, the row's old line, which Save tags refuses
+  assert_line "probes: ['ar-7', 'normal'] ['ar-7', 'low'] ['ar-7', None] ['ar-7', None]"
+}
+
+@test "agent-web-shot --walk's action-load clears the kept rows on the walk's own host, after the step before left the browser on another site's (ar-10021)" {
+  run python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" <<'PY'
+import sys, types
+sys.path.insert(0, sys.argv[1])
+import agent_web_walk as w
+# A browser with localStorage per host: tag ends on the Board, the work site's, and both hosts keep
+# /api/action's rows. The item's bar says not read only when its host keeps no rows and the read is refused.
+class M:
+    def __init__(self):
+        self.host, self.ctx, self.refused = "work", "content", False
+        self.kept = {"agents": True, "work": True}
+    def cmd(self, name, script=None, args=None, value=None, **_):
+        if name == "Marionette:SetContext":
+            self.ctx = value
+        elif self.ctx == "chrome":
+            self.refused = script == w.BREAK
+        elif script == w.DROP_KEPT:
+            self.kept[self.host] = False
+        elif script == w.NOT_READ:
+            ok = self.refused and not self.kept[self.host]
+            return {"value": {"seen": "Actions not read"} if ok else {"fail": "the bar reads Start now"}}
+        return {"value": {"ok": ""}}
+m = M()
+def ready(h):
+    m.host = "agents"  # the walk's base: every hash it loads opens there
+    return True
+rec = types.SimpleNamespace(slug="aw-walk-t", row="agent-runtime:ar-7")
+print(w.Walk(m, rec, ready, lambda n: f"/out/walk-{n}.png").action_load())
+print("refused after:", m.refused)
+PY
+  assert_success
+  assert_line "({'ok': ''}, '/out/walk-action-load.png')"
+  assert_line "refused after: False"
 }

@@ -495,11 +495,20 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
   # dD: a /one-shot run is dispatched (claude-recall session_kind), not hand, though it compacts.
   { hand_rec user '<command-message>one-shot</command-message> <command-name>/one-shot</command-name>'
     hand_rec user 'one more'; hand_rec assistant d1; hand_compact; hand_rec assistant d2; } > "$d/dD.jsonl"
+  # dE and dF: a fleet brief as the first prompt, a rescue brief and a canary's (typed-prefixes.conf task
+  # lines), are dispatched too; read as hand, each would add a compacted entry of 2 prompts.
+  { hand_rec user 'This is agent-queue item x. Its PR o/r#1 is red and the session that opened it has ended.'
+    hand_rec user 'go on'; hand_rec assistant e1; hand_rec assistant e2; hand_compact; } > "$d/dE.jsonl"
+  { hand_rec user 'Canary eval c-1: a fixed task from o/r#2, run each week to score the fleet.'
+    hand_rec user 'go on'; hand_rec assistant f1; hand_compact; } > "$d/dF.jsonl"
   out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
   # s1 (the fixture's worktree session) is hand too: 1 prompt, 3 responses; its peer message is no
-  # prompt. hA is the 3 prompts and 3 responses; hB, hC and dD add no list entry.
+  # prompt. hA is the 3 prompts and 3 responses; hB, hC, dD, dE and dF add no list entry.
   assert_equal "$(jq -c '.hand_to_compact' <<<"$out")" \
     '{"sessions":3,"compacted":2,"continued":1,"prompts_median":2.0,"responses_median":3.0,"prompts":[1,3],"responses":[3,3]}'
+  # The session card (claude-recall cards, kind column) reads the same kind; hC, which opens on a typed prompt, stays hand.
+  assert_equal "$(CLAUDE_TRANSCRIPTS="$d" "$REPO_ROOT/.local/bin/claude-recall" cards | cut -f1,13 | grep -E '^(hC|dD|dE|dF)'$'\t' | sort | tr '\t\n' ': ')" \
+    'dD:dispatched dE:dispatched dF:dispatched hC:hand '
   # Negative control: with hA's first boundary before the window, its first compaction is not in it.
   sed -i 's/"2026-01-01T06:00:00.000Z"/"2025-12-30T06:00:00.000Z"/' "$d/hA.jsonl"
   assert_equal "$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '.hand_to_compact | [.sessions, .compacted, .prompts]')" '[3,1,[1]]'
@@ -601,6 +610,49 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
   printf 's1\t1767225600\t1\t%%5\n' > "$HOME/.agent/shepherd/.pass"
   run bash -c "TZ=UTC '$AU' burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.by_session.s1.origin, .by_session.s1.item, .by_session.h1.origin]'"
   assert_output '["shepherd",null,"runner"]'
+}
+
+# peer_burn <peers> <jq>: burn with BURN_PEERS listing <peers> and a BURN_PEER_RUN stub standing in for
+# fleet-host-run: host gone answers 255 as ssh does, host bad sends a shard cut short, host self scans this machine's own transcripts,
+# any other host scans $BATS_TEST_TMPDIR/peers/<host>, each through the real burn --transcripts-json.
+peer_burn() {
+  cat > "$BATS_TEST_TMPDIR/peer-run" <<EOF
+#!/usr/bin/env bash
+host=\$1; shift 5   # host timeout N agent-usage burn -> --transcripts-json ...
+# the script itself, since the agent-usage shim sets PROJECTS_ROOT to this machine's
+case \$host in
+  gone) echo "ssh: connect to host gone: No route to host" >&2; exit 255 ;;
+  bad) echo '{"schema": 1, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
+  self) exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
+  *) PROJECTS_ROOT="$BATS_TEST_TMPDIR/peers/\$host" exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
+esac
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/peer-run"
+  BURN_PEERS="echo $1" BURN_PEER_RUN="$(printf %q "$BATS_TEST_TMPDIR/peer-run")" TZ=UTC \
+    "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c "$2"
+}
+
+@test "burn: a session whose transcript stayed on a fleet peer counts through that peer's scan" {
+  burn_home
+  mkdir -p "$BATS_TEST_TMPDIR/peers/w"
+  mv "$HOME/.claude/projects/-home-demo-cli" "$BATS_TEST_TMPDIR/peers/w/"
+  # h1 billed $1, but its transcript is on peer w: without it, h1 is a bill with no tokens
+  assert_equal "$(peer_burn '' '[.window.transcripts, .by_kind.headless, .fleet_cost.coverage.sessions_billed_no_transcript, .peers]')" \
+    '[2,null,1,{"read":[],"unread":{}}]'
+  assert_equal "$(peer_burn w '[.window.transcripts, .by_kind.headless.sessions, .by_session.h1.turns, .fleet_cost.coverage.sessions_billed_no_transcript, .peers]')" \
+    '[3,1,1,0,{"read":["w"],"unread":{}}]'
+  BURN_PEERS='echo w' BURN_PEER_RUN="$(printf %q "$BATS_TEST_TMPDIR/peer-run")" TZ=UTC run "$AU" fleet-cost --days 2 --before 2026-01-02T00:00:00+00:00
+  assert_line '0 of 2 billed sessions have no transcript here or on a peer read'
+  assert_line 'peers read: w'
+}
+
+@test "burn: a peer that does not answer, sends a shard that does not merge, or is this machine under another name, is named unread and adds nothing" {
+  burn_home
+  assert_equal "$(peer_burn 'gone bad self' '[.window.transcripts, .by_kind.headless.sessions, .peers.read, (.peers.unread | keys)]')" \
+    '[3,1,[],["bad","gone","self"]]'
+  assert_equal "$(peer_burn 'gone bad self' '.peers.unread | [(.gone | startswith("rc 255: ssh: connect")), (.self | test("^shares 2 sessions")), .bad]')" \
+    '[true,true,"'"'"'model'"'"'"]'
+  assert_equal "$(peer_burn bad '.by_kind')" "$(peer_burn '' '.by_kind')"
 }
 
 # -- spend check: the one check behind claude-spend-hourly and claude-spend-daily --

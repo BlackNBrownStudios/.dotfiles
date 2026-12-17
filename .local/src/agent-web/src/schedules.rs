@@ -88,7 +88,7 @@ mod tests {
         let row = |kind: &str, name: &str, state| {
             let mut r = blank.clone();
             r.kind = kind.into();
-            r.name = name.into();
+            r.id = name.into();
             r.state = state;
             r
         };

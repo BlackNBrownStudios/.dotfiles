@@ -151,7 +151,11 @@ fn needs(home: &Home, now: i64) -> Vec<Row> {
         .filter_map(|n| n.since.map(|s| (s, n)))
         .min_by_key(|(s, _)| *s)
     {
-        let line = format!("oldest {}: {}", age(now - since), cap(&n.text, ASK_MAX));
+        let line = format!(
+            "oldest {}: {}",
+            age(now - since),
+            cap(n.text.full(), ASK_MAX)
+        );
         out.push(row(Level::Ok, "needs", line));
     }
     out
@@ -394,11 +398,11 @@ fn project(c: &Card) -> String {
         s
     };
     let mut tail = rest("running", "waiting");
-    if c.name.chars().count() + tail.chars().count() > LINE_MAX {
+    if c.project.chars().count() + tail.chars().count() > LINE_MAX {
         tail = rest("run", "wait");
     }
     let room = LINE_MAX.saturating_sub(tail.chars().count());
-    format!("{}{tail}", cap(&c.name, room))
+    format!("{}{tail}", cap(&c.project, room))
 }
 
 /// "Projects: 4 in flight of 25", then the first `CARDS` in flight, one line each, in the

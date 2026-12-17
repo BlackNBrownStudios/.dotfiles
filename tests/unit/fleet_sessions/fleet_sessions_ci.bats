@@ -1288,7 +1288,7 @@ GH
   [ "$(jq -r .reason <<<"$output")" = 'PR #2913 waiting on slot holder #2918' ]
   [ "$(jq -r .ci <<<"$output")" = PENDING ]
   # the rows it keeps waiting see where it stands (ar-3761)
-  [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2901 #high"],"place":"behind the slot holder #2918"}' ]
+  [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2901 #high"],"place":"behind the slot holder #2918","item_priority":"high"}' ]
   # a gate running on its head is CI running, whatever the refusal said
   ledger feat/x "[$(gate 'Tests (affected)' in_progress - "$oid" 5)]"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -1347,13 +1347,20 @@ GH
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .reason <<<"$output")" = 'PR #2149 waiting on the landing queue' ]
-  [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2712 #high","ucp-2713 #urgent"],"place":"about 2 of 3 in the landing queue"}' ]
+  [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2712 #high","ucp-2713 #urgent"],"place":"about 2 of 3 in the landing queue","item_priority":"high"}' ]
+  # the bump's item already urgent reads so, and the shepherd offers no bump (ar-10113)
+  sed -i 's/^priority: high$/priority: urgent/' "$HOME/.agent/queue/running/20261119-025157-ucp-2709-p1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .critical.item_priority <<<"$output")" = urgent ]
+  sed -i 's/^priority: urgent$/priority: high/' "$HOME/.agent/queue/running/20261119-025157-ucp-2709-p1.md"
   # the PR body's `Item:` slug is the one gate-line.py seats it by, and it can differ from the session's own item
   # (2026-12-10: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, ar-8844); the first line wins even when a later slug sorts before it
   store landing-queue landing-queue landing-queue ucp-9999,ucp-4607
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .critical.item <<<"$output")" = ucp-9999 ]
   [ "$(jq -r .item.slug <<<"$output")" = ucp-2709-p1 ]
+  # the priority is the PR's item's, and the queue has no ucp-9999: none, so the line keeps the bump
+  [ "$(jq -r '.critical.item_priority // "none"' <<<"$output")" = none ]
   store landing-queue
   # an urgent waiter seats first, and the slot holder says so
   store landing-queue landing-queue 'landing-queue,landing-urgent'

@@ -940,7 +940,7 @@ fn infra_strip_counts_red_ci_lines_on_runners_and_red_pipelines() {
         strip(&a)
     );
     if let Some(i) = a.infra.as_mut() {
-        i.ci.red = vec!["queued job needs gpu".into()];
+        i.ci.red = hub_core::display::Shown::notes(["queued job needs gpu"]);
     }
     assert!(
         strip(&a).starts_with("[Machines] Runners 1  Runs"),
@@ -1058,7 +1058,7 @@ fn a_refresh_keeps_the_selected_schedule_and_a_query_takes_every_key() {
         schedule("ci", "a", ""),
         schedule("ci", "b", ""),
     ]));
-    assert_eq!(a.selected_schedule().map(|r| r.name.as_str()), Some("b"));
+    assert_eq!(a.selected_schedule().map(|r| r.id.as_str()), Some("b"));
     a.handle(key('/'));
     a.handle(key('q'));
     a.handle(key('2'));

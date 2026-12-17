@@ -443,9 +443,24 @@ start_hand_host_check() {
 # carried back over ssh, is every slot of the repo there taken: a hold for a slot to free, not a failed launch, so rc 8
 # (start_item_done). 331 such starts counted as failures 2026-12-11..13 (ar-9531). Any other exit is rc 1.
 start_wt_failed() {
-  local repo=${2##*/}
-  [ "$4" -eq "$EX_TEMPFAIL" ] || { say "wt new failed for queue item $1${3:+ on $3}; it stays queued${3:+ (a wt new past DISPATCH_START_SSH_S, ${DISPATCH_START_SSH_S}s, is a wedged worker)}"; return 1; }
+  local repo=${2##*/} why=''
+  if [ -n "$3" ]; then why=" (a wt new past DISPATCH_START_SSH_S, ${DISPATCH_START_SSH_S}s, is a wedged worker)"
+  elif [ "$4" -eq 124 ] || [ "$4" -eq 137 ]; then why=" (did not finish in ${DISPATCH_START_WT_S}s, DISPATCH_START_WT_S)"; fi
+  [ "$4" -eq "$EX_TEMPFAIL" ] || { say "wt new failed for queue item $1${3:+ on $3}; it stays queued$why"; return 1; }
   say "start: $1 stays queued: no free ${repo#.} slot on ${3:-${FLEET_HOST:-this machine}}"; return 8
+}
+
+# start_wt_new -- start_fresh's wt new, run in a subshell (its cd and pipefail stay there); prints the session wt
+# printed, which start_fresh takes past a failed or killed run only when that session is live. It runs under its
+# measured deadline: on a worker, DISPATCH_START_SSH_S set by env past no_inherit's unset
+# (a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE); here,
+# DISPATCH_START_WT_S under timeout (its own process group, so git children die with it while a tmux server's setsid
+# outlives it; ar-9900). Reads start_fresh's host, cwd, cmd, base and server.
+start_wt_new() {
+  local -a lim=(timeout --kill-after=5 "$DISPATCH_START_WT_S")
+  [ -z "$host" ] || lim=(env "FLEET_SSH_DEADLINE=$DISPATCH_START_SSH_S")
+  set -o pipefail
+  { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit "${lim[@]}" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1
 }
 
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
@@ -481,11 +496,9 @@ start_fresh() {
   # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
   [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
   [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
-  # A worker's wt new runs under the measured start deadline (DISPATCH_START_SSH_S), set by env past no_inherit's
-  # unset: a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE.
   local wrc=0
-  session=$(set -o pipefail; { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit ${host:+env "FLEET_SSH_DEADLINE=$DISPATCH_START_SSH_S"} wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1) || wrc=$?
-  [ -n "$session" ] || { exec 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
+  session=$(start_wt_new) || wrc=$?
+  [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
@@ -683,7 +696,7 @@ measure_item() {
 # reads as a missed one (no-pr), so an item whose work a merged PR already did is told to close landed_by_other
 # (ar-8838); a plan phase ticks its box with that PR instead (plan_item_rows).
 item_brief() {
-  local it="$1" harness="${2:-claude}" slug mode tags pr_only='' row key kind entry='' exit_='' nopr='' legal='' owner=''
+  local it="$1" harness="${2:-claude}" slug mode tags pr_only='' row key kind entry='' exit_='' nopr='' prr='' owner=''
   slug=$(jq -r .slug <<<"$it"); mode=$(jq -r .mode <<<"$it"); tags=" $(jq -r '.tags // ""' <<<"$it") "
   if is_canary "$it" || [[ "$tags" == *" trainee-review "* || "$tags" == *" validate "* ]]; then
     jq -r .task <<<"$it"
@@ -710,7 +723,7 @@ item_brief() {
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
   fi
-  [[ "$tags" != *" legal-pr "* ]] || { legal=1 pr_only=' --pr-only' owner=' pr_owner=human'; }
+  if [[ "$tags" =~ \ (legal|auth)-pr\  ]]; then prr=${BASH_REMATCH[1]} pr_only=' --pr-only' owner=' pr_owner=human'; fi
   load_kinds; kind=$(item_kind "$it")
   [ -z "$kind" ] || { entry=${KIND_ENTRY[$kind]:-}; exit_=${KIND_EXIT[$kind]:-}; }
   entry=${entry:-/one-shot}
@@ -750,7 +763,7 @@ item_brief() {
     proof_brief "$slug" "$kind" "$row" "$(jq -r .project <<<"$it")" "$harness"
     return
   fi
-  [ -z "$legal" ] || legal_pr_brief
+  [ -z "$prr" ] || "${prr}_pr_brief"   # legal_pr_brief, auth_pr_brief
   if [ -n "$row" ] && [ -n "$pr_only" ]; then
     echo "This is agent-queue item $slug, promoted from a board row that is already started. Open the PR and do not merge: the human's merge closes the row."
   elif [ -n "$pr_only" ]; then
@@ -776,6 +789,13 @@ item_brief() {
 # approves the text before it merges (ask VrW5JU, ar-7194).
 legal_pr_brief() {
   echo "This drafts privacy and terms pages: write them with the compliance-counsel agent, which checks each claim against what the site really collects and uses, and name in the PR body every fact only the human can confirm (legal entity, contact address, jurisdiction, vendors). Open the PR and do not merge: the human approves the text, and their merge closes the item."
+}
+
+# auth_pr_brief -- the extra brief of an `auth-pr` item (fill.sh promote tags it from the judge's auth-pr rule): login or
+# access-control work the human-merge list holds, so it stops at its PR whatever its tier, behind a security review,
+# and the PR is parked for the human, who merges it (hc-2205).
+auth_pr_brief() {
+  echo "This changes login or access-control code, which the human merges: have the security-engineer agent review the diff, then run /code-review high, fix or answer each finding of both in the PR, and put the line \"Review: security-engineer and /code-review high, <what they found and what you did>\" in the PR body. Never read, write or move key material, secrets or credentials, and change no live data. Open the PR and do not merge: the human's merge closes the item."
 }
 
 # plan_stage <slug> <tags> -- what a headless plan item does first: write the plan, post it as an

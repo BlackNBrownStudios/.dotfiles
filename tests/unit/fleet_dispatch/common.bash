@@ -109,9 +109,11 @@ setup() {
   export DISPATCH_GATES="$REPO_ROOT/.config/fleet-dispatch/gates.tsv"
   # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
   DISPATCH_T3_SKIP=$(jq -r .tier3.skip "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  DISPATCH_T3_SKIP_WORDS=$(jq -r '.tier3.skip_words // ""' "$REPO_ROOT/.config/fleet-dispatch/classes.json")
   DISPATCH_T3_OBSERVER=$(jq -r .tier3.observer "$REPO_ROOT/.config/fleet-dispatch/classes.json")
   DISPATCH_CLEANUP_NOT=$(jq -r .tier3.cleanup_not "$REPO_ROOT/.config/fleet-dispatch/classes.json")
-  export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
+  DISPATCH_T3_AUTHPR=$(jq -r .tier3.authpr "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  export DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT DISPATCH_T3_AUTHPR
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
   # This machine's memory as cmd_mem reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
@@ -144,6 +146,12 @@ setup() {
   stub agent-hold 'exit 0'
   stub store-sync 'exit 0'   # reap reads a peer host's items from origin (stores_fresh); this one is current
   stub store-sync-age 'exit 0'
+  # headless_land's transient unit (dispatch_land): land-unit.rc, when present, is its start's exit; with none the
+  # start fails, so a green PR goes to its lander unless a test is about the headless land, and no test starts a real
+  # unit or agent-land. Any other systemd-run (no_inherit's scope) runs its command.
+  stub systemd-run "$LAND_UNIT_STUB"'
+while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done
+exec "$@"'
   stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   stub fleet-presence 'echo "away 45 tmux"'
   # A fresh fleet state document with no session in it: the pace target counts none unless a test adds them.
@@ -182,8 +190,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   unset CLAUDE_AUTO_DROP_TOOLS
   # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
   LAUNCH_ENV=$(bash -c '. "$HOME/.config/shared-hooks/claude-telemetry.sh" && claude_launch_env' 2>/dev/null)
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/bin/fleet-dispatch"
+  source_untraced "$REPO_ROOT/.local/bin/fleet-dispatch"
 }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
@@ -201,6 +208,9 @@ class_floors() {
 
 # The rm first: $SANDBOX/bin/agent-queue is a link into its split folder (sandbox_split_tool), and a write through it
 # made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
+# The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
+LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
+'
 stub() { rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
 # AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
@@ -429,10 +439,10 @@ dispatch_started() {
     '{ts: $ts, stage: "dispatch", action: "started", from: "app", item: $i, to: "agents:s", why: "origin=\($o) opus on agents", by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
 }
 
-# queue_moved <date -d time> <item> <from> <to> -- a fleet-dispatch move of that queue item at that time in the same record.
+# queue_moved <date -d time> <item> <from> <to> -- reap's move of that queue item at that time in the same record (by REAP_BY, reap_move).
 queue_moved() {
   jq -nc --arg ts "$(date -d "$1" --iso-8601=seconds)" --arg i "$2" --arg w "$3 -> $4" --arg to "$4" \
-    '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: $i, to: $to, why: $w, by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
+    '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: $i, to: $to, why: $w, by: "fleet-dispatch-reap", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
 }
 
 # project <name> <stage> <repo-dir|-> : a project dir, a registry entry, and a projects line. The
@@ -480,9 +490,10 @@ decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
       echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
   done; exit 0 ;;
 cancel) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
-line) f="$d/$2.md"; echo "agent-ask $*" >> "$L"; shift 2
+line) echo "agent-ask $*" >> "$L"; o=''; [ "$2" != --options ] || { o=$3; shift 2; }; f="$d/$2.md"; shift 2
   grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
-  T="$*" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+  o=$(tr '|' '\n' <<<"$o" | sed 's/=.*//' | paste -sd'|')
+  T="$*" O="$o" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } /^options: / && ENVIRON["O"] != "" { $0 = $0 "|" ENVIRON["O"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
 post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
   shift; q='' ctx='' kind=question opts=''
   while [ $# -gt 0 ]; do
@@ -1218,7 +1229,7 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   # systemd-run.rc, when present, is the pull's exit. WORKER_HOME, when set, is the worker's home: a command
   # the ssh stub runs sees it as $HOME, so the worker's store clone is a directory apart from this one's.
   stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
+  stub systemd-run "$LAND_UNIT_STUB"'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
   # The worker's user journal (reap's oom_killed) is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
   # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
   stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=

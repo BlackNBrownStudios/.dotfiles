@@ -298,7 +298,8 @@ function when(t) {
 const pageRow = (label, html, warn) => `<div class="pgrow"><span class="pgk">${esc(label)}</span><span class="pgv${warn ? " capwarn" : ""}">${html}</span></div>`;
 function pagePart(p) {
   const out = p.link && !p.link.startsWith("#") ? ' target="_blank" rel="noopener"' : "";
-  return pageRow(p.label, p.link ? `<a href="${esc(p.link)}"${out}>${esc(p.text)}</a>` : esc(p.text), p.warn);
+  const text = esc(shownFull(p.text));
+  return pageRow(p.label, p.link ? `<a href="${esc(p.link)}"${out}>${text}</a>` : text, p.warn);
 }
 // A time (epoch seconds, or an ISO string) as epoch milliseconds, NaN when it is neither.
 const tms = (t) => new Date(typeof t === "number" ? t * 1e3 : t).getTime();
@@ -363,10 +364,13 @@ const tile = (l, v, c, sub, href) => {
 
 // A tile's colour by tone (hub_core Level's ok, warn, bad, neutral); a count with no verdict is blue.
 const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
-// A typed figure with no Kpi shape (the Space head's Stat, the Sessions header's Part): its name,
-// value and unit line as a tile, amber when `warn`, grey when unread, else the no-verdict blue; `more` is trusted HTML
-// beside the unit line (a part's action button).
-const statTile = (s, more = "") => tile(esc(s.name), esc(s.value), s.warn ? KPI_TONE.warn : s.value === NO_DATA || s.value === NOT_READ ? KPI_TONE.neutral : "var(--b-working)", esc(s.sub) + more);
+// A typed figure with no Kpi shape (the Space head's Stat, the Sessions header's Part): its name (a plain
+// label), value and unit line (each a Shown) as a tile, amber when `warn`, grey when unread, else the no-verdict
+// blue; `more` is trusted HTML beside the unit line (a part's action button).
+const statTile = (s, more = "") => {
+  const v = shownFull(s.value);
+  return tile(esc(s.name), esc(v), s.warn ? KPI_TONE.warn : v === NO_DATA || v === NOT_READ ? KPI_TONE.neutral : "var(--b-working)", esc(shownFull(s.sub)) + more);
+};
 // Card pieces for the tabs whose rows are cards (Queue, Waiting): a title row with chips, one
 // quiet line, then folds for what the human rarely needs. Every argument named html is already
 // escaped; text arguments are escaped here.

@@ -157,6 +157,32 @@ load 'common'
   [ "$(field "$(item queued d)" after)" = "c b" ]
 }
 
+# ar-10087: four validate items had after: cleared; each read free, was picked every pass, and start refused it.
+@test "set after= refuses to leave a validate item no author, and a validate item with none reads dead" {
+  "$AQ" add --project game --slug a --running "a" >/dev/null
+  "$AQ" add --project game --slug v --tags validate --after a "validate a" >/dev/null
+  run "$AQ" set v after=
+  assert_failure
+  assert_output --partial "v is a validate item: after= leaves it no author to review"
+  [ "$(field "$(item queued v)" after)" = a ]
+  # One written by hand reads dead, so no pass picks it.
+  sed -i 's/^after: .*/after: /' "$(item queued v)"
+  assert_equal "$("$AQ" show v --json | jq -r '.hold')" 'a validate item whose after: names no author item, so it validates nothing: dead (cancel it: agent-queue cancel v --why "<its author closed, or its PR landed>")'
+  # A tags= in the same call counts, and an add with no --after is refused the same way.
+  "$AQ" add --project game --slug q --after a "q" >/dev/null
+  run "$AQ" set q tags=validate after=
+  assert_failure
+  assert_output --partial "q is a validate item"
+  run "$AQ" add --project game --slug w --tags validate "validate nothing"
+  assert_failure
+  assert_output --partial "validates nothing"
+  # NEGATIVE CONTROL: a plain item may clear its after:.
+  "$AQ" add --project game --slug p --after a "p" >/dev/null
+  run "$AQ" set p after=
+  assert_success
+  [ -z "$(field "$(item queued p)" after)" ]
+}
+
 @test "a list after: holds until every slug closed ok and names the live ones and a dead one first" {
   "$AQ" add --project game --slug a --running "a" >/dev/null
   "$AQ" add --project game --slug b --running "b" >/dev/null
@@ -628,14 +654,21 @@ load 'common'
 # The board's "held until" label (notes-cli at_gate::held_until) reads the same fixture, so a row
 # the board shows held is one this gate holds, and the label clears when the gate does.
 @test "gate holds each #at/ row of the shared fixture exactly while the board would label it held" {
-  local tag now want state n=0
+  local tag now want state exp n=0
   while IFS=$'\t' read -r tag now want; do
     [[ -z "$tag" || "$tag" == \#* ]] && continue
     state=$(AGENT_QUEUE_NOW="$now" "$AQ" gate --json "$tag" | jq -r .state)
-    [ "$state" = "$([ "$want" = - ] && echo clear || echo pending)" ] || { echo "$tag at $now: $state, fixture says $want"; return 1; }
+    # A refused row never opens: the gate calls it dead, so dispatch holds the row (ar-10069: it read none and started).
+    case "$want" in -) exp=clear ;; refused) exp=dead ;; *) exp=pending ;; esac
+    [ "$state" = "$exp" ] || { echo "$tag at $now: $state, fixture says $want"; return 1; }
     n=$((n + 1))
   done < "$REPO_ROOT/tests/fixtures/at-gates.tsv"
   [ "$n" -ge 6 ]
+  # ar-10069: a date-only tag read none, so dispatch started its row a week early; dead holds it and names the hour.
+  run "$AQ" gate --json at/2026-12-31
+  assert_failure 3
+  [ "$(jq -r .state <<<"$output")" = dead ] || { echo "$output"; return 1; }
+  assert_output --partial "write #at/2026-12-31/HHMM"
 }
 
 @test "gate after/<row-id> reads each row by id wherever it sits, and --all answers every open row's gates" {
@@ -883,6 +916,46 @@ p6 "
   assert_equal "$(grep -c '^gh pr list' "$SANDBOX/gh.log")|$(grep -c '^gh pr view' "$SANDBOX/gh.log")" "1|6"
 }
 
+# 2026-12-16: a cold open-PR list was 7.9 s of a project page read (ar-9980). `list --cached` answers from the list it has and refreshes behind the read.
+@test "list --cached answers from a stale open-PR list without waiting on gh, and the detached refresh replaces it (negative control: a plain list waits)" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  mkfifo "$SANDBOX/go"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; if [ \"\$2\" = list ]; then read -r _ < \"$SANDBOX/go\"; echo 2; else echo MERGED; fi"
+  legacy held "tags: pr:Org/game#1" --project game "a"
+  mkdir -p "$AGENT_QUEUE_PR_CACHE"; echo 1 > "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  # the gh list blocks on the fifo: only a read that does not wait on it can return
+  run "$AQ" list --json --cached
+  assert_success
+  [[ "$output" == *"pr:Org/game#1 not merged"* ]] || fail "the stale list did not answer: $output"
+  # the refresh runs behind the read: release gh, then wait on the lock it holds
+  echo go > "$SANDBOX/go"
+  flock "$AGENT_QUEUE_PR_CACHE/_open_Org_game.lock" true
+  assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 2
+  # NEGATIVE CONTROL: with no cached list there is nothing to serve, so a --cached read waits for gh like any other
+  rm -rf "$AGENT_QUEUE_PR_CACHE"
+  ( echo go > "$SANDBOX/go" ) &
+  run "$AQ" list --json --cached
+  wait
+  assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 2
+}
+
+@test "a failed background refresh keeps the stale open-PR list and renews its date (negative control: a plain list caches unread)" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "echo \"gh \$*\" >> \"$SANDBOX/gh.log\"; [ \"\$2\" != list ] || exit 1; echo MERGED"
+  legacy held "tags: pr:Org/game#1" --project game "a"
+  mkdir -p "$AGENT_QUEUE_PR_CACHE"; echo 1 > "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  "$AQ" list --json --cached >/dev/null
+  flock "$AGENT_QUEUE_PR_CACHE/_open_Org_game.lock" true
+  assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" 1
+  [ $(( $(date +%s) - $(stat -c %Y "$AGENT_QUEUE_PR_CACHE/_open_Org_game") )) -lt 60 ] || fail "the date was not renewed"
+  # NEGATIVE CONTROL: a plain list reads in the foreground and caches the failure as unread
+  touch -d '-1 hour' "$AGENT_QUEUE_PR_CACHE/_open_Org_game"
+  "$AQ" list --json >/dev/null
+  assert_equal "$(cat "$AGENT_QUEUE_PR_CACHE/_open_Org_game")" unread
+}
+
 @test "a pr: tag on a PR closed unmerged holds and says it never releases" {
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
   gh_script "cat \"$SANDBOX/pr-\$3\""
@@ -1055,6 +1128,39 @@ nrun() {
   run env AGENT_QUEUE_ITEM=mine "$AQ" add --project level --priority low --after other --slug l5 "land PR 12"
   assert_failure 5
   assert_output --partial "held l5 -> level:lv-17 (#after/lv-16)"
+}
+
+# ar-9763: a landing held on a red whose fix was only an outbox line ("gate it #after on that row once triage
+# files it") had no gate an item can carry, so it started, its session stopped and it parked in review, where
+# pr-blocked tripped on its PR (.dotfiles#5866, ar-9657 pass 2).
+@test "a landing added --after outbox/<slug> waits as its row gated #outbox/<slug>, never as an item, until triage files the fix and the row waits on that row (ar-9763)" {
+  story_notes
+  "$AQ" add --project level --running --slug mine "the item" >/dev/null
+  "$AQ" set mine pr=Org/game#12 >/dev/null
+  unset AGENT_CALLER_FAKE
+  # No line from mine waits: no filing would ever gate the landing, so the add is refused.
+  printf '{"inbox":{"lines":[]},"rows":[]}' > "$NOTES_FIXTURE/board.json"
+  run env AGENT_QUEUE_ITEM=mine "$AQ" add --project level --priority low --after outbox/mine --slug l1 "land PR 12"
+  assert_failure 1
+  assert_output --partial "--after outbox/mine: no line from mine waits in the outbox or an inbox"
+  # Its red's fix waits in the outbox for triage: the landing is filed as its row, gated on that line.
+  printf '{"inbox":{"lines":[{"source":"outbox","profile":"","text":"x","raw":"- [ ] #agent #p:level #from/mine fix(x): the red #why/blocks-work"}]},"rows":[]}' > "$NOTES_FIXTURE/board.json"
+  run env AGENT_QUEUE_ITEM=mine "$AQ" add --project level --priority low --after outbox/mine --slug l1 "land PR 12"
+  assert_failure 5
+  assert_output --regexp "held l1 -> level:(lv-[0-9]+) \(#outbox/mine\)"
+  row=$(grep -o 'level:lv-[0-9]*' <<<"$output" | cut -d: -f2)
+  for st in queued running review; do [ -z "$(item "$st" l1)" ] || fail "l1 is an item in $st"; done
+  # Triage files the fix as lv-50: the landing's row now waits on lv-50 in place of the outbox line.
+  printf '{"inbox":{"lines":[]},"rows":[{"project":"level","lane":"agent","id":"%s","state":"open","profile":"","tags_cased":["outbox/mine"]}]}' "$row" > "$NOTES_FIXTURE/board.json"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" outbox-filed mine level:lv-50 blocker=yes
+  assert_success
+  assert_output "level:$row after/lv-50"
+  assert_called "ptask level --agent tag --add after/lv-50 --remove outbox/mine $row"
+  # Then the row reads as any #after/ wait: pending while lv-50 is open.
+  printf '{"rows":[{"project":"level","lane":"agent","id":"lv-50","state":"open","tags_cased":[]}]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate --json after/lv-50
+  assert_failure 3; assert_output --partial '"state":"pending"'
 }
 
 @test "a hand add --after an item running with an open PR waits in the queue until that item closed ok; a plan phase's or validate item's add stacks; a landing follow-up waits on it too (ar-4537)" {

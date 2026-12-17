@@ -4,6 +4,25 @@
 
 die() { echo "agent-queue: $*" >&2; exit 1; }
 
+# lazy_lib <file>... -> a stub for each function a file defines at column 0, which sources that file on its first
+# call and then runs the real function, so a run loads the libs it calls, not all of them (sourcing every lib
+# was about 40 ms of each start; ar-9957). A load inside a $(...) is lost with its subshell, so the next call
+# loads the file again. What a lazy lib must keep: tests/unit/agent_queue/lazy_libs.bats.
+lazy_lib() {
+  local stubs
+  stubs=$(awk -v q="'" '/^[A-Za-z_][A-Za-z0-9_]*\(\)/ { n = $0; sub(/\(\).*/, "", n)
+    printf "%s() { lazy_lib_load %s || return; %s \"$@\"; }\n", n, q FILENAME q, n }' "$@") || die "lazy_lib: cannot read $*"
+  eval "$stubs"
+}
+# lazy_lib_load <file>: sources it once a shell. A second call means the file left a stub of its own standing
+# (a guard returned before the definitions), which would call itself forever: it fails instead.
+lazy_lib_load() {
+  case ":${_LAZY_LOADED-}:" in *":$1:"*) die "lazy_lib: $1 is loaded and still did not define ${FUNCNAME[1]}" ;; esac
+  _LAZY_LOADED="${_LAZY_LOADED-}:$1"
+  # shellcheck source=/dev/null
+  . "$1"
+}
+
 # The store core is Rust: `agent-queue store <op>` (the fleet crate's src/queue/), which these wrappers
 # call with the queue's dir, lock wait, miss log and the pids a miss line names. A write's lock is the
 # binary's flock on this shell's fd 8: an flock belongs to the open file description, so it is held
@@ -209,21 +228,24 @@ item_row() {
 }
 
 # item_event <action> <file> [record flags...] -> the item's write on the chain log (stage queue),
-# naming the item, its project, its row's key (item_row), its PR and merge commit.
+# naming the item, its project, its row's key (item_row), its PR and merge commit, and its writer as AQ_BY when
+# the caller set one and the flags name none.
 item_event() {
-  local action=$1 f=$2 row title to="" i
+  local action=$1 f=$2 row title to="" i by=${AQ_BY:-}
   shift 2
   # One wake for the fleet-dispatch kick (dispatch_wake) on the two transitions an event should act on:
   # an item queued (an add) and an item closed (its slot is free). An item started, set or claimed
   # is no event, so a kick's own starts never wake the next kick.
   local -a rec=("$@")
-  for ((i = 0; i + 1 < ${#rec[@]}; i++)); do [ "${rec[i]}" = --to ] && to=${rec[i + 1]}; done
+  for ((i = 0; i + 1 < ${#rec[@]}; i++)); do
+    case ${rec[i]} in --to) to=${rec[i + 1]} ;; --by) by='' ;; esac
+  done
   case "$action:$to" in item-added:queued | *:done) dispatch_wake "$action $(fm_get "$f" slug)" ;; esac
   local rc=0
   row="$(item_row "$f")" title="$(fm_get "$f" title)"
   chain_event queue "$action" "$(fm_get "$f" project)" "${title:-$(fm_body "$f" | awk 'NR==1')}" \
     --item "$(fm_get "$f" slug)" --id "${row:+${row#*:}}" --pr "$(fm_get "$f" pr)" \
-    --sha "$(fm_get "$f" merged)" "$@" || rc=$?
+    --sha "$(fm_get "$f" merged)" ${by:+--by "$by"} "$@" || rc=$?
   # On a worker that wake reaches no kick; this one reaches the lease holder's, marked after the record line
   # so the holder's minute import of that line wakes nothing more (dispatch_wake_worker). An add waits for the
   # holder's store to pull it (store-sync's wake_on_pull), so only a close goes.

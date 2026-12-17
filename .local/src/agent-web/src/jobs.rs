@@ -65,7 +65,7 @@ fn collect(
     q: &JobsQuery,
 ) -> impl std::future::Future<Output = Result<Jobs, String>> + Send + 'static {
     let mut opts = Opts {
-        name: q.name.clone().filter(|n| !n.is_empty()),
+        job: q.name.clone().filter(|n| !n.is_empty()),
         ..Opts::default()
     };
     if let Some(w) = q.window {

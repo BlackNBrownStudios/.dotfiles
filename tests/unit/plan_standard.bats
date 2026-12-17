@@ -143,6 +143,58 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
   assert_output ''
 }
 
+edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
+  jq -nc --arg f "$1" --arg o "$2" --arg n "$3" \
+    '{hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: {file_path: $f, old_string: $o, new_string: $n}}' \
+    | bash "$HOOK"
+}
+
+@test "an edit that defers a phase another waits on with (after N) is denied at edit time (ar-9988)" {
+  plan="$HOME/.agent/plans/_live/p.md"
+  mkdir -p "${plan%/*}"
+  printf '# p\n\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (after 1; needs the parser from P1)\n' > "$plan"
+  # NEGATIVE CONTROL (ar-9742): P1 deferred while P2 still waits on it.
+  run edit "$plan" '- [ ] P1 one' '- [-] P1 one'
+  assert_success
+  assert_output --partial '"permissionDecision":"deny"'
+  assert_output --partial 'phase 2: (after 1) waits on a deferred phase'
+  # The same deferral with the wait dropped in one MultiEdit passes.
+  run bash "$HOOK" < <(jq -nc --arg f "$plan" '{hook_event_name: "PreToolUse", tool_name: "MultiEdit", tool_input: {file_path: $f,
+    edits: [{old_string: "- [ ] P1 one", new_string: "- [-] P1 one"}, {old_string: " (after 1; needs the parser from P1)", new_string: " (independent)"}]}}')
+  assert_output ''
+  # POSITIVE CONTROL: ticking a phase passes.
+  run edit "$plan" '- [ ] P1 one' '- [x] P1 one (#1)'
+  assert_output ''
+  # A Write that leaves the marker unparseable is denied, under ~/.claude*/plans too.
+  mkdir -p "$HOME/.claude-max/plans"; cp "$plan" "$HOME/.claude-max/plans/q.md"
+  run bash "$HOOK" < <(jq -nc --arg f "$HOME/.claude-max/plans/q.md" '{hook_event_name: "PreToolUse", tool_name: "Write",
+    tool_input: {file_path: $f, content: "# q\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two (after 1)\n"}}')
+  assert_output --partial 'names no result it consumes'
+}
+
+@test "the edit-time check denies only a break: a failing plan, a new file, another path or report mode pass (ar-9988)" {
+  plan="$HOME/.agent/plans/p.md"
+  mkdir -p "${plan%/*}"
+  # A plan already failing can be fixed one edit at a time.
+  printf '# p\n\n## Phases\n\n- [-] P1 one\n- [ ] P2 two (after 1; needs it)\n- [ ] P3 three (after 1)\n' > "$plan"
+  run edit "$plan" '- [ ] P2 two (after 1; needs it)' '- [ ] P2 two (independent)'
+  assert_output ''
+  # A file not yet written is ExitPlanMode's to check; a non-plan path is never read.
+  run edit "$HOME/.agent/plans/new.md" 'a' 'b'
+  assert_output ''
+  printf '## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (after 1; needs it)\n' > "$HOME/notes.md"
+  run edit "$HOME/notes.md" '- [ ] P1' '- [-] P1'
+  assert_output ''
+  # An old_string the file lacks: the tool refuses the edit, the hook stays out of it.
+  printf '# p\n\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (after 1; needs it)\n' > "$plan"
+  run edit "$plan" 'not in the file' '- [-] P1 one'
+  assert_output ''
+  printf 'hook.plan-standard.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  run edit "$plan" '- [ ] P1 one' '- [-] P1 one'
+  assert_success; assert_output ''
+  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = plan-standard ]
+}
+
 @test "an open phase sized L or XL is denied, an all S or M plan passes (ar-7752)" {
   # NEGATIVE CONTROL: S, M, an unsized phase, a landed L phase and an L inside a fence all pass.
   run gate untyped "$(base; printf '\n## Phases\n\n- [x] P1 done #size/l (#1)\n- [ ] P2 two #size/s (independent)\n- [ ] P3 three #size/M (independent)\n- [ ] P4 four (independent)\n\n```\n- [ ] P9 example #size/l\n```\n')"

@@ -242,7 +242,7 @@ load 'common'
   run "$AQ" add --project game --slug land-d --pr o/app#7 "land app PR 7"
   assert_success
   # a validate item reviews its author's PR, so it neither owns nor is refused
-  run "$AQ" add --project game --slug val-a --tags validate --pr o/game#7 "review PR 7"
+  run "$AQ" add --project game --slug val-a --tags validate --after land-d --pr o/game#7 "review PR 7"
   assert_success
   # recording a PR by set is bookkeeping (agent-land, reap), never refused, even where another item lists it
   "$AQ" add --project game --slug other "other work" >/dev/null

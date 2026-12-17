@@ -18,6 +18,8 @@
 }
 
 _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=fan-out.sh
+declare -F fan_out >/dev/null || . "$_fh_lib/fan-out.sh"   # fan_out, the panel walk's reads at once
 : "${FLEET_HOST:=${HOSTNAME%%.*}}"   # this machine's short name
 : "${FLEET_HOSTS_GROUP:=fleet_workers}"
 : "${FLEET_SSH_TIMEOUT:=5}"   # seconds an ssh to a worker may take to connect, and may go silent
@@ -308,11 +310,16 @@ fleet_host_wedged() {
 # The roster lists this machine too: a call naming it ($FLEET_HOST) runs here (_fh_here), never over
 # ssh, which a machine may refuse to itself (razer-laptop has no key for its own login).
 fleet_host_run() {
-  local h dest port
-  [ "$1" != "$FLEET_HOST" ] || { shift; _fh_here "$@"; return; }
-  fleet_hosts >/dev/null
-  h=$(fleet_host "$1") || { echo "fleet-hosts: $1 is not in $FLEET_HOSTS_GROUP" >&2; return 255; }
+  local w=${1:-} h dest port
   shift
+  # Both paths run `env <args>`, which reads a leading NAME=VALUE word as an assignment: a single shell string
+  # holding = became one with no command, and env printed the worker's environment, secrets included (ar-9969).
+  # A lone bare NAME=VALUE word stays as it is, so the guard below refuses it rather than bash running nothing.
+  [ $# -ne 1 ] || [[ $1 != *=* ]] || [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]\;\&\|]*$ ]] || set -- bash -c "$1"
+  _fh_has_cmd "$@" || { echo "fleet-hosts: fleet_host_run <worker> <command> [args...]: no command after the NAME=VALUE words" >&2; return 2; }
+  [ "$w" != "$FLEET_HOST" ] || { _fh_here "$@"; return; }
+  fleet_hosts >/dev/null
+  h=$(fleet_host "$w") || { echo "fleet-hosts: $w is not in $FLEET_HOSTS_GROUP" >&2; return 255; }
   IFS=$'\t' read -r dest port < <(jq -r '[.dest, .port] | @tsv' <<<"$h")
   _fh_ssh "$dest" -p "$port" -- "$@"
 }
@@ -386,21 +393,11 @@ fleet_panel_snapshot() {
 # workers (fleet_host_panel), in the order given, asking them all at once so the wait is the slowest
 # one's, not the sum. A worker that does not answer adds no row.
 _fh_panel_walk() {
-  local sid="$1" row name dir pids=()
+  local sid="$1"
   shift
   [ $# -gt 0 ] || return 0
   fleet_hosts >/dev/null
-  dir=$(mktemp -d) || return 0
-  for name in "$@"; do
-    fleet_host_panel "$name" >"$dir/$name" 2>/dev/null &
-    pids+=("$!")
-  done
-  wait "${pids[@]}"
-  for name in "$@"; do
-    row=$(jq -cn --arg s "$sid" 'first(inputs | select(.session_id == $s))' <"$dir/$name" 2>/dev/null)
-    [ -z "$row" ] || { printf '%s\n' "$row"; break; }
-  done
-  rm -rf "$dir"
+  fan_out 0 fleet_host_panel -- "$@" 2>/dev/null | jq -cn --arg s "$sid" 'first(inputs | select(.session_id == $s))' 2>/dev/null
 }
 
 # fleet_panel_row <claude session id> -> the first worker row of that session in roster order, nothing
@@ -498,6 +495,20 @@ _fh_here() {
   else
     env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@" </dev/null
   fi
+}
+
+# _fh_has_cmd <args...> -- rc 0 when the words name a command after any leading NAME=VALUE ones; rc 1 for
+# none (env alone prints the environment), or an empty word or a - flag where the command should be.
+_fh_has_cmd() {
+  local a
+  for a in "$@"; do
+    case "$a" in
+      *=*) continue ;;
+      ''|-*) return 1 ;;
+      *) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 # _fh_identity <command> -> the caller's queue identity as quoted env assignments, for an agent-queue

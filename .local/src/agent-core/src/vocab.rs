@@ -6,7 +6,6 @@
 //! agent-panel, which hub-core depends on, so the chooser's Stage sort and every hub surface read
 //! it through one type.
 
-use std::fs;
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -36,11 +35,9 @@ pub fn fleet_state_file() -> PathBuf {
 impl Vocab {
     /// The vocabulary of the state document on disk; empty when it is missing or unreadable.
     pub fn read() -> Vocab {
-        let doc: Value = fs::read_to_string(fleet_state_file())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        Vocab::from_state(&doc)
+        crate::fleet_state::FleetState::read(&fleet_state_file())
+            .unwrap_or_default()
+            .vocab()
     }
 
     /// The vocabulary of the whole state document.

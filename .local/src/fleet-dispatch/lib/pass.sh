@@ -239,11 +239,10 @@ pass_reset() {
 # own, 6 or 7 queue reads of about 0.85 s and an ssh per worker session per count, 10 to 19 s of every kick round
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
 pass_room() {
-  local ACTIVE_SNAP runs q key rc remote; local -A SESSION_SNAP=()
-  if q=$(agent-queue list --json --state active 2>/dev/null); then
-    ACTIVE_SNAP=$q
-    while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q")
-  fi
+  local ACTIVE_SNAP runs key rc remote; local -A SESSION_SNAP=()
+  if ACTIVE_SNAP=$(active_items); then
+    while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$ACTIVE_SNAP")
+  else unset ACTIVE_SNAP; fi
   runs=$(live_runs)
   live=$(units_on '' <<<"$runs")
   probe_hosts
@@ -594,6 +593,43 @@ run_args() {
   done
 }
 
+# pass_lock_busy -- settle a pass that found the pass lock taken. A holder older than DISPATCH_LOCK_STALE_S is
+# wedged: the pass fails naming it, and the first pass to find that oldest holder emits dispatch-blind ($DIR/.blind
+# keeps it; its children come and go), which wakes every coordinator (coord-watch FLEET_WIDE). A green NOOP here hid
+# a wedged holder for hours (ar-10011). Otherwise a NOOP that never read the gates leaves a standing hold as it is
+# (PROOF_HELD_KEEP, agent-proof.sh).
+pass_lock_busy() {
+  local stale oldest held
+  exec 9>&-   # file_holders must not name this pass
+  if stale=$(lock_stale "$DIR/.lock"); then
+    oldest=${stale%%$'\t'*} held=${stale#*$'\t'}
+    settle FAILED "pass lock held $held"
+    if [ "$DRY" != 1 ] && [ "$(cat "$DIR/.blind" 2>/dev/null)" != "$oldest" ]; then
+      printf '%s\n' "$oldest" > "$DIR/.blind"
+      dispatch_event dispatch-blind - "pass lock held $held"
+    fi
+    return 1
+  fi
+  PROOF_HELD_KEEP=1 settle NOOP "another pass is running"
+}
+
+# lock_stale <path> -> "<pid> <comm>" of the oldest process holding <path> open, a tab, "<age>s by <holders>", and rc 0
+# when that process has run past DISPATCH_LOCK_STALE_S, rc 1 otherwise. A process's age bounds its hold from above:
+# a pass takes the lock as it starts.
+lock_stale() {
+  local holders h a age=0 oldest=
+  holders=$(file_holders "$1")
+  [ -n "$holders" ] || return 1
+  while IFS= read -r h; do
+    a=$(ps -o etimes= -p "${h%% *}" 2>/dev/null) || continue
+    a=${a//[[:space:]]/}
+    [ "${a:-0}" -ge "$age" ] || continue
+    age=$a oldest=${h%% (parent *}
+  done <<< "${holders//; /$'\n'}"
+  [ "$age" -gt "$DISPATCH_LOCK_STALE_S" ] || return 1
+  printf '%s\t%ss by %s' "$oldest" "$age" "$holders"
+}
+
 cmd_run() {
   local why live room gap
   run_args "$@"; why=$?
@@ -601,9 +637,8 @@ cmd_run() {
   fleet_hosts >/dev/null   # once, so each subshell of the pass inherits the roster
   mkdir -p "$DIR"
   exec 9>"$DIR/.lock"
-  # A NOOP that never read the gates leaves a standing hold as it is (PROOF_HELD_KEEP, agent-proof.sh).
-  # A kick holds it for seconds: the pass waits out KICK_WAIT_S for it, never for another pass.
-  flock -n 9 || { [ -e "$DIR/.kick" ] && pass_wait 9; } || { PROOF_HELD_KEEP=1 settle NOOP "another pass is running"; return 0; }
+  # The pass waits out KICK_WAIT_S for a kick, never for another pass; a holder it does not wait on settles it (pass_lock_busy).
+  flock -n 9 || { [ -e "$DIR/.kick" ] && pass_wait 9; } || { pass_lock_busy; return; }
   # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open), one that
   # started beside the last pass included: only its starts wait on that kick (beside_shut). A pass that stood down
   # on it here reaped nothing while its exits still wrote the row state, so the rows of items cancelled meanwhile

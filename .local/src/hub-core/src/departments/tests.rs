@@ -120,7 +120,7 @@ fn req(dept: &str, stage: &str, applies: &[&str], text: &str) -> Requirement {
         dept: dept.into(),
         stage: stage.into(),
         applies: applies.iter().map(|a| a.to_string()).collect(),
-        requirement: text.into(),
+        requirement: crate::display::Shown::note(text),
         ..Default::default()
     }
 }
@@ -268,15 +268,15 @@ fn a_reworded_requirement_keeps_its_department_and_a_wrong_dept_does_not_count()
     let mut r = reqs();
     r.requirements
         .iter_mut()
-        .find(|r| r.requirement.starts_with("A privacy and compliance"))
+        .find(|r| r.requirement.full().starts_with("A privacy and compliance"))
         .unwrap()
-        .requirement = "Rewritten from scratch".into();
+        .requirement = crate::display::Shown::note("Rewritten from scratch");
     assert_eq!(due(&build_with(r), "legal").as_deref(), Some("beta"));
     // NEGATIVE CONTROL: the same row under another Dept makes that one due, not Legal.
     let mut r = reqs();
     r.requirements
         .iter_mut()
-        .find(|r| r.requirement.starts_with("A privacy and compliance"))
+        .find(|r| r.requirement.full().starts_with("A privacy and compliance"))
         .unwrap()
         .dept = "support".into();
     let cov = build_with(r);

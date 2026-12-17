@@ -106,7 +106,9 @@ fn stopped(s: &Step) -> bool {
 
 /// Why a stopped step does not move: its hold's words, else `stopped`.
 fn stop_text(s: &Step) -> String {
-    s.held.clone().unwrap_or_else(|| "stopped".to_string())
+    s.held
+        .as_ref()
+        .map_or_else(|| "stopped".to_string(), |h| h.full().to_string())
 }
 
 /// How old the snapshot may be before the line says so: three missed 10-minute ticks.
@@ -150,22 +152,28 @@ impl From<&Problem> for Trouble {
         } else {
             String::new()
         };
+        // p.why was cleaned when it was read: re-cleaning it could take a leading slash word.
         let why = if p.why.is_empty() {
-            "no cause recorded"
+            Shown::note("no cause recorded")
         } else {
-            &p.why
+            p.why.clone()
         };
         Trouble {
             at: time.to_string(),
-            subject: Shown::name(&p.subject),
+            subject: Shown::name(&p.target),
             kind: p.kind.clone(),
             n: p.n,
-            why: Shown::note(why),
-            text: Shown::note(&format!("{time}  {}  {}{times}  {why}", p.subject, p.kind)),
+            text: Shown::note(&format!(
+                "{time}  {}  {}{times}  {}",
+                p.target,
+                p.kind,
+                why.full()
+            )),
+            why,
             // A land failure before its item was known names the PR, which no Queue row can open.
             queue_item: (matches!(p.kind.as_str(), "failed" | "reaped" | "land failed")
-                && !p.subject.contains('#'))
-            .then(|| p.subject.clone()),
+                && !p.target.contains('#'))
+            .then(|| p.target.clone()),
         }
     }
 }
@@ -457,8 +465,8 @@ fn why_line(key: &str, s: &Step) -> Option<Fact> {
         .why
         .iter()
         .map(|r| match r.n {
-            0 => r.reason.clone(),
-            n => format!("{n} {}", r.reason),
+            0 => r.reason.full().to_string(),
+            n => format!("{n} {}", r.reason.full()),
         })
         .collect();
     (!parts.is_empty()).then(|| fact(why_head(key), parts.join(", ")))
@@ -481,7 +489,7 @@ fn held_line(s: &Step) -> Option<Fact> {
         .why
         .iter()
         .filter(|r| r.reason != "runnable" && r.n > 0)
-        .map(|r| match r.reason.as_str() {
+        .map(|r| match r.reason.full() {
             "after" => format!("{} after another item", r.n),
             "ask" => format!("{} on an ask", r.n),
             other => format!("{} {other}", r.n),
@@ -498,7 +506,8 @@ fn failed_line(s: &Step) -> Option<Fact> {
         .iter()
         .filter(|r| r.n > 0)
         .map(|r| {
-            let why = r.reason.strip_prefix("land failed, ").unwrap_or(&r.reason);
+            let why = r.reason.full();
+            let why = why.strip_prefix("land failed, ").unwrap_or(why);
             (why.to_string(), r.n)
         })
         .collect();
@@ -558,7 +567,7 @@ fn moves_note(p: Option<&Pipeline>, has_moves: bool) -> Option<Shown> {
 fn stages_error(stages: &Stages, unseated: Option<String>) -> Option<Shown> {
     let no_chip = (!stages.states.is_empty() && stages.states.iter().all(|s| s.chip.is_empty()))
         .then(|| "no state in flow.json has a chip".to_string());
-    (stages.error.clone().or(no_chip).or(unseated)).map(|e| Shown::note(&e))
+    (stages.error.clone()).or_else(|| no_chip.or(unseated).map(|e| Shown::note(&e)))
 }
 
 /// A state's count and the views it opens, by its registry id: (count, click, table).
@@ -678,7 +687,7 @@ fn state_facts(
 
 /// What clears a stop, `Clears` / `when a session ends`, from the snapshot's sentence.
 fn clears(s: &Step) -> Option<Fact> {
-    let c = s.clears.as_deref()?;
+    let c = s.clears.as_ref()?.full();
     Some(fact("Clears", c.strip_prefix("Clears ").unwrap_or(c)))
 }
 
@@ -780,7 +789,7 @@ fn promote_lines(s: &Step) -> Vec<Fact> {
             format!("{} ago", agent_core::fmt::age_min(m)),
         ));
     }
-    if let Some(h) = &p.holder {
+    if let Some(h) = &p.lease_holder {
         facts.push(fact("Runs on the lease holder", h.as_str()));
     }
     if !p.by_board.is_empty() {
@@ -803,11 +812,11 @@ fn promote_lines(s: &Step) -> Vec<Fact> {
         },
     ));
     facts.extend(p.why_top.iter().map(|w| {
-        let mut a = w.action.clone();
+        let mut a = w.state.clone();
         if let Some(c) = a.get_mut(0..1) {
             c.make_ascii_uppercase();
         }
-        fact(format!("{a} {}", w.n), w.why.as_str())
+        fact(format!("{a} {}", w.n), w.why.full())
     }));
     facts
 }
@@ -846,10 +855,12 @@ fn head(text: String, tone: Level, key: &str) -> Head {
 /// `lib/chain.sh`): dispatch's hold, else its first reason, `dropped (32)`. A runnable item is not
 /// held, so it is no reason.
 fn first_reason(key: &str, s: &Step) -> Option<String> {
-    let held = s.held.clone().filter(|_| key == "dispatch");
+    let held = (s.held.as_ref())
+        .filter(|_| key == "dispatch")
+        .map(|h| h.full().to_string());
     held.or_else(|| {
         let r = s.why.iter().find(|r| r.reason != "runnable")?;
-        Some(format!("{} ({})", r.reason, r.n))
+        Some(format!("{} ({})", r.reason.full(), r.n))
     })
 }
 
@@ -1243,7 +1254,7 @@ impl Ctx<'_> {
             false => r.from.clone(),
         };
         let switch = match (&self.stages.error, &r.held, state) {
-            _ if r.hold.is_empty() => Toggle::None,
+            _ if r.resource.is_empty() => Toggle::None,
             (Some(_), _, _) => Toggle::None,
             (None, Some(h), _) if h.can_release => Toggle::Release,
             (None, Some(_), _) => Toggle::Locked,
@@ -1258,15 +1269,15 @@ impl Ctx<'_> {
             to: self.at(&r.to).unwrap_or_else(|| r.to.clone()),
             path: r.path.clone(),
             owner: r.owner.clone(),
-            passes: r.passes.as_deref().map(Shown::note),
+            passes: r.passes.clone(),
             count: s.and_then(|s| s.moves_24h),
             state,
-            resource: r.hold.clone(),
+            resource: r.resource.clone(),
             switch,
             stop: hold.or(paused).map(|s| Shown::note(&s)),
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
-            question: r.question.as_deref().map(Shown::note),
+            question: r.question.clone(),
             facts: link_facts(&r.stage, s, self.step("review")),
             problems_n,
             problems,
@@ -1278,20 +1289,19 @@ impl Ctx<'_> {
     /// paused link's stop already, so it is not said twice. Returns the lines that name neither.
     fn seat_said(&self, nodes: &mut [Node], links: &mut [Link], gate: Option<&str>) -> Vec<Said> {
         let mut unplaced = vec![];
+        let gate = gate.map(|g| Shown::note(&format!("Paused: {g}")));
         let (Some(q), Some(v)) = (self.queue, self.queue.and_then(|q| q.verdict.as_ref())) else {
             return unplaced;
         };
         for l in v.lines(|| crate::bar::ready(q, self.now)) {
             let said = Said {
-                line: Shown::note(&l.said()),
+                line: Shown::note_kept(&l.said()),
                 tone: Level::from(l.level),
                 to: l.to,
                 run: l.run,
             };
             if let Some(k) = links.iter_mut().find(|k| k.key == l.node) {
-                let gate_line = gate.is_some_and(|g| {
-                    k.state == LinkState::Paused && l.text == format!("Paused: {g}")
-                });
+                let gate_line = k.state == LinkState::Paused && gate.as_ref() == Some(&l.text);
                 if !gate_line {
                     k.said.push(said);
                 }
@@ -1379,7 +1389,7 @@ impl Rail {
         let unseated = cx.seat_moves(&mut nodes);
         let gate = queue
             .and_then(|q| q.verdict.as_ref())
-            .and_then(|v| v.paused.clone());
+            .and_then(|v| v.paused.as_ref().map(|p| p.full().to_string()));
         let mut links: Vec<Link> = stages
             .rows
             .iter()

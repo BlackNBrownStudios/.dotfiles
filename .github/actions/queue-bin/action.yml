@@ -1,6 +1,6 @@
 name: fleet fronts
 description: >-
-  Put the queue-bin job's binaries (agent-queue, claude-acct, agent-ask, fleet-bench, and fleet-forge, the Forgejo client the bash libs call) where the tracked .local/bin links
+  Put the queue-bin job's binaries (agent-queue, claude-acct, agent-ask, fleet-bench, fleet-sessions, and fleet-forge, the Forgejo client the bash libs call) where the tracked .local/bin links
   point (.local/src/fleet/target/release), so a bats file that runs one of those paths reaches the
   bash entry through the front, as a node does. Every job that runs bats uses this after the
   checkout, and its job needs queue-bin. fail-before takes the merge base's build instead
@@ -23,4 +23,4 @@ runs:
     - shell: bash
       env:
         DIR: ${{ inputs.path }}
-      run: chmod +x "$DIR/agent-queue" "$DIR/claude-acct" "$DIR/agent-ask" "$DIR/fleet-bench" "$DIR/fleet-forge"
+      run: chmod +x "$DIR/agent-queue" "$DIR/claude-acct" "$DIR/agent-ask" "$DIR/fleet-bench" "$DIR/fleet-sessions" "$DIR/fleet-forge"

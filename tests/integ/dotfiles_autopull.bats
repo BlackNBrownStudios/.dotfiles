@@ -125,6 +125,82 @@ head_of() { git -C "$1" rev-parse HEAD; }
   assert_not_called 'systemctl --user daemon-reload'
 }
 
+@test "a pass reloads systemd --user when a loaded unit changed on disk, naming it, whichever checkout moved" {
+  printf '#!/bin/sh\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  printf 'Id=agent-web.service\nNeedDaemonReload=no\n\nNeedDaemonReload=yes\nId=agentctl@fleet-dispatch.service\n\nId=agentctl@triage.service\nNeedDaemonReload=yes\n' \
+    >"$NOTES_FIXTURE/systemctl.show-all"
+  merge priv v2
+  run "$PULL" --now "$PRIV"
+  assert_success
+  assert_line '~: a loaded user unit changed on disk (agentctl@fleet-dispatch.service agentctl@triage.service), reloaded systemd --user'
+  assert_called 'systemctl --user daemon-reload'
+  : >"$NOTES_FIXTURE/calls.log"
+  printf 'Id=agent-web.service\nNeedDaemonReload=no\n' >"$NOTES_FIXTURE/systemctl.show-all"
+  run "$PULL" --now "$PRIV"
+  assert_success
+  refute_line --partial 'reloaded systemd --user'
+  assert_not_called 'systemctl --user daemon-reload'
+}
+
+@test "a host with no dotfiles-deploy still reloads a stale unit, and a long stale list names three and counts the rest" {
+  export DOTFILES_DEPLOY="$SANDBOX/no-such-deploy"
+  : >"$NOTES_FIXTURE/systemctl.show-all"
+  for u in a b c d e; do printf 'Id=agentctl@%s.service\nNeedDaemonReload=yes\n\n' "$u" >>"$NOTES_FIXTURE/systemctl.show-all"; done
+  run "$PULL" --now "$PRIV"
+  assert_success
+  assert_line '~: a loaded user unit changed on disk (agentctl@a.service agentctl@b.service agentctl@c.service and 2 more), reloaded systemd --user'
+  assert_called 'systemctl --user daemon-reload'
+}
+
+# wanted <timer> <ActiveState> <InactiveExitTimestampMonotonic> -> a link in timers.target.wants that
+# the systemctl stub serves as a loaded timer in that state
+wanted() {
+  mkdir -p "$HOME/.config/systemd/user/timers.target.wants"
+  : >"$HOME/.config/systemd/user/timers.target.wants/$1"
+  printf 'loaded\n' >"$NOTES_FIXTURE/systemctl.show.$1.LoadState"
+  printf '%s\n' "$2" >"$NOTES_FIXTURE/systemctl.show.$1.ActiveState"
+  printf '%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.InactiveExitTimestampMonotonic"
+  printf '%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.ConditionTimestampMonotonic"
+}
+
+@test "a pass starts a wanted timer the user manager never started, and leaves a stopped or running one alone (ar-10035)" {
+  printf '#!/bin/sh\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  wanted fleet-node-publish.timer inactive 0
+  wanted fleet-pulse.timer inactive 0
+  wanted day-log.timer inactive 5632982
+  wanted store-sync.timer active 5632982
+  # Before timers.target is up (the boot is still starting it) the pass starts nothing.
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_not_called 'systemctl --user start'
+  : >"$NOTES_FIXTURE/systemctl.active.timers.target"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: started fleet-node-publish.timer fleet-pulse.timer, linked into timers.target.wants after this user manager started'
+  assert_called 'systemctl --user start -- fleet-node-publish.timer fleet-pulse.timer'
+  # Once started, the next pass has nothing to start and says nothing.
+  wanted fleet-node-publish.timer active 7000000
+  wanted fleet-pulse.timer active 7000000
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_line --partial 'timers.target.wants'
+  assert_not_called 'systemctl --user start'
+}
+
+@test "a wanted timer that will not start is named with the command to run" {
+  printf '#!/bin/sh\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  wanted fleet-node-publish.timer inactive 0
+  : >"$NOTES_FIXTURE/systemctl.active.timers.target"
+  : >"$NOTES_FIXTURE/systemctl.fail.start"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: fleet-node-publish.timer linked into timers.target.wants never started, and starting them failed: systemctl --user start fleet-node-publish.timer'
+}
+
 @test "a failed attach after a fast-forward is named on the line, and the pull still succeeds" {
   printf '#!/bin/sh\necho refused: stub\nexit 2\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
   export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"

@@ -214,7 +214,7 @@ setup() {
       echo "$n popup(s) use an unsanctioned geometry, ratchet allows $max:"
       printf '  %s\n' "${offenders[@]}"
       echo
-      echo "The vocabulary is FULL 100%x100% / WIDE 90%x85% / SMALL 80%x60%."
+      echo "The vocabulary is FULL 100%x100% / WIDE 90%x85% / SMALL 80%x60% / SIDE 40%x100%."
       echo "A NEW panel must use one of them -- the ratchet only covers known legacy."
     } >&2
     return 1

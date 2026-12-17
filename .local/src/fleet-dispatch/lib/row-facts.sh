@@ -47,7 +47,8 @@ kind_off() { kind_off_set "$1"; [ -z "$KIND_OFF" ] || echo "$KIND_OFF"; }
 # tag, else its sheet), which a worker's `lane` names. A row with no tier tag counts as the highest tier
 # an untagged worker takes, and the judge must read it no higher.
 row_worker() {
-  local owner="$2" text="$3" tag row_t t rank name max only wlane untagged
+  local owner="$2" text="$3" tag row_t t rank name max only wlane untagged skip
+  t3_skip_into skip "$text" tags; [ -z "$skip" ] || return 1   # #needs/human-merge: the human merges it, at any tier
   tag_of "$text" worker; tag=$TAG
   row_tier_set "$text"; row_t=$TIER
   while IFS=$'\t' read -r rank name max only wlane untagged; do
@@ -90,22 +91,54 @@ untagged_reads() {
   return 1
 }
 
+# t3_skip_into <var> <row text> [tags] -> <var> (the caller's local): what puts the row on the human-merge
+# list, empty when nothing does.
+# DISPATCH_T3_SKIP is matched against its kind (`kind/<kind>`) and each of its tags (`#needs/human-merge`) one by
+# one, never its words: title words held about 60 rows that named auth, prod, secret or sudo in passing (plan
+# show-me-all-347-keen-karp P5). Without `tags`, DISPATCH_T3_SKIP_WORDS (empty is off) still matches the title,
+# until ask RZ6TvB is answered. The kind is parsed only when the list names one (row_kind_set may fork).
+t3_skip_into() {
+  local -n t3_o=$1
+  local body="${2%%<!--*}" t3_w t3_t t3_re='^[([]?(#[A-Za-z0-9_-]+/[A-Za-z0-9_./-]*[A-Za-z0-9_-])'
+  local -a t3_ws
+  t3_o=''
+  if [[ $DISPATCH_T3_SKIP == *kind/* ]]; then
+    row_kind_set "$2"
+    if [ -n "$KIND" ] && re_icase "kind/$KIND" "$DISPATCH_T3_SKIP"; then t3_o=kind/$KIND; return 0; fi
+  fi
+  read -ra t3_ws <<<"${body//$'\n'/ }"
+  for t3_w in "${t3_ws[@]}"; do   # a tag as tag_of reads it: `(#x/y)` and `#x/y.` are #x/y
+    [[ $t3_w =~ $t3_re ]] || continue
+    t3_t=${BASH_REMATCH[1]}   # re_icase's own =~ overwrites BASH_REMATCH
+    if re_icase "$t3_t" "$DISPATCH_T3_SKIP"; then t3_o=$t3_t; return 0; fi
+  done
+  if [ "${3:-}" != tags ] && [ -n "${DISPATCH_T3_SKIP_WORDS:-}" ] && re_icase "$body" "$DISPATCH_T3_SKIP_WORDS"; then
+    t3_o=${BASH_REMATCH[0]}
+  fi
+  return 0
+}
+
 # nobody_why <workers> <owner> <row text> -> why no worker takes a row row_worker turned
-# down, the first of: it is tier 3, or untiered where no untagged worker reads its lane, so the
-# tier-3 gate takes it (t3_rows) unless a DISPATCH_T3_SKIP word keeps it with the human; no untagged
+# down, the first of: its kind or a tag puts it on the human-merge list (t3_skip_into); it is tier 3, or
+# untiered where no untagged worker reads its lane, so the tier-3 gate takes it (t3_rows) unless a
+# DISPATCH_T3_SKIP_WORDS word keeps it with the human; no untagged
 # worker reads its lane; its tier is past the unattended ceiling (a human-owned row); or its tags and
 # tier fit none. A project off_project names never gets here: candidates gives that reason instead.
-# nobody_why_set sets NOBODY.
+# An auth row (authpr_row) the judge dispatched under auth-pr is the gate's, so status leaves it off the human sheet.
+# nobody_why_set <workers> <lane> <text> [project] [key] sets NOBODY.
 nobody_why_set() {
-  local lane="$2" text="$3" covers=0 t m   # lane: the row's owner (row_worker)
+  local lane="$2" text="$3" covers=0 t skip via=''   # lane: the row's owner (row_worker)
   ! untagged_reads "$1" "$lane" || covers=1
   row_tier_set "$text"; t=$TIER
-  if [ "$lane" = agent ] && { [ "$t" = 3 ] || { [ -z "$t" ] && [ "$covers" = 0 ]; }; }; then
-    m=$(grep -oiE -m1 -- "$DISPATCH_T3_SKIP" <<<"${text%%<!--*}" | awk 'NR==1')
-    if [ -n "$m" ]; then NOBODY="tier3 skip: $m"
-    elif [ "$t" = 3 ]; then NOBODY="tier3 only: the tier-3 gate takes it"
-    else NOBODY="tier3 only: no day worker reads the $lane lane"; fi
-    return 0
+  if [ "$lane" = agent ]; then
+    t3_skip_into skip "$text" tags
+    if [ -z "$skip" ] && { [ "$t" = 3 ] || { [ -z "$t" ] && [ "$covers" = 0 ]; }; }; then
+      t3_skip_into skip "$text"
+      [ -z "$skip" ] || [ -z "${5:-}" ] || ! authpr_row "${4:-}" "$5" "${text%%<!--*}" || { skip='' via=' under auth-pr, as a PR the human merges'; }
+    fi
+    if [ -n "$skip" ]; then NOBODY="tier3 skip: $skip"; return 0; fi
+    if [ "$t" = 3 ] || [ -n "$via" ]; then NOBODY="tier3 only: the tier-3 gate takes it$via"; return 0; fi
+    if [ -z "$t" ] && [ "$covers" = 0 ]; then NOBODY="tier3 only: no day worker reads the $lane lane"; return 0; fi
   fi
   if [ "$covers" = 0 ]; then NOBODY="no untagged worker reads the $lane lane"; return 0; fi
   if [ -n "$t" ] && [ "$t" -gt "$UNATTENDED_TIER_CEILING" ]; then NOBODY="tier $t: past the unattended ceiling"; return 0; fi
@@ -545,6 +578,10 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # merge (partial_waits_on's list, by its PARTIAL_REST_JQ, is empty), its marker again newer than started:. Why: ucp-4319 held
 # unity-core-playground/tests from 2026-12-07 with both PRs merged, and four rows waited on it (ar-9022).
 # Nor does one that sat past DISPATCH_ORPHAN_HOURS and waits on the ask reap_stuck posted (waiting, its marker gone; ar-9811).
+# Either one whose rest the PR store reads closed unmerged (schedules-sync prs all --state closed) holds none either:
+# nothing of it is in flight, and its ask decides retry or close. A store that cannot be read keeps the hold. Why:
+# ar-9068's .dotfiles#5672 closed on 2026-12-15 after reap last read it, and it held agent-runtime/model against
+# ar-9725, the revert of its landed half (ar-9835).
 # A validate item (the validate tag) works no area either, queued or active: AREA_JQ works_area.
 #
 # AREA_JQ is which queue item works an area, once: area_holders reads who holds one and runnable who waits on one.
@@ -557,22 +594,32 @@ AREA_JQ='def words: [(. // "" | tostring) | splits("\\s+") | select(. != "")];
     def in_flight: any(.branch, .pr, .open_pr; words | length > 0);
     def works_area: (.area // "" | IN("", "-") | not) and (.tags | words | index("validate")) == null;'
 area_holders() {
-  local f k gone=() q
+  local f k gone=() q m rest out closed='[]'
   for f in "$DIR"/stuck/*; do
     [ -e "$f" ] || continue
     if watch_wait "${f##*/}"; then k=watch; elif land_wait "${f##*/}"; then k=land; else continue; fi
     gone+=("${f##*/}" "$k" "$(stat -c %Y "$f")")
   done
-  q=$(agent-queue list --json --state active 2>/dev/null) || return 1
-  jq -r "$PARTIAL_REST_JQ$AREA_JQ"'
-    def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
-    def all_landed: any(.pr, .open_pr; words | length > 0) and (partial_rest | length) == 0;
-    def marked($m; $k): $m[.slug] as $t | $t != null and $t.k == $k and $t.at >= (.started // "" | tostring | try fromdateiso8601 catch 0);
+  q=$(active_items) || return 1
+  m='def marked($k): ($ARGS.positional | [range(0; length; 3) as $i | {key: .[$i], value: {k: .[$i + 1], at: (.[$i + 2] | tonumber)}}]
+      | from_entries)[.slug] as $t | $t != null and $t.k == $k and $t.at >= (.started // "" | tostring | try fromdateiso8601 catch 0);
     def partial: (.partial // "" | tostring) == "yes";
-    ($ARGS.positional | [range(0; length; 3) as $i | {key: .[$i], value: {k: .[$i + 1], at: (.[$i + 2] | tonumber)}}] | from_entries) as $m
-    | select(works_area and (.state != "queued" or in_flight))
-    | select((.state == "review" and (if partial then all_landed and marked($m; "land") else landed and marked($m; "watch") end)
-      or (.state == "waiting" and partial and all_landed)) | not)
+    def parked_partial: partial and ((.state == "review" and marked("land")) or .state == "waiting");'
+  # The PR store is read only while a parked partial still waits on a PR: one read a call then, about 0.2 s beside
+  # agent-queue list's 0.5 s (measured 2026-12-16), and none otherwise.
+  rest=$(jq -r "$PARTIAL_REST_JQ$m"'select(parked_partial) | partial_rest[]' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null) || return 1
+  if [ -n "$rest" ]; then
+    # Exit 1 is a repo synced over 30 minutes ago, the rest still printed: a PR it reads closed stays closed.
+    # Any other failure reads nothing closed, so every rest keeps its hold.
+    out=$(schedules-sync prs all --state closed 2>/dev/null)
+    case $? in 0 | 1) closed=$(jq -c 'map("\(.repo)#\(.number)" | ascii_downcase)' <<<"$out" 2>/dev/null) || closed='[]' ;; esac
+    [ -n "$closed" ] || closed='[]'
+  fi
+  jq -r --slurpfile closed <(printf '%s\n' "$closed") "$PARTIAL_REST_JQ$AREA_JQ$m"'
+    def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
+    def rest_settled: any(.pr, .open_pr; words | length > 0) and (partial_rest | map(ascii_downcase | IN($closed[0][]) | not) | any | not);
+    select(works_area and (.state != "queued" or in_flight))
+    | select((parked_partial and rest_settled) or (.state == "review" and (partial | not) and landed and marked("watch")) | not)
     | "\(.slug)\t\(.project)/\(.area)"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
 }
 queue_areas() { area_holders | cut -f2; return 0; }
@@ -691,7 +738,7 @@ cmd_candidates() {
             # suggest shows the agent rows no worker takes too, after the ones one does.
             [ "${SUGGEST:-0}" = 1 ] && [ "$own" = agent ] || continue
             rank=99 worker=''; row_tier_set "$text"; tier=${TIER:-null}
-            if [ -n "$poff" ]; then nobody=$poff; else nobody_why_set "$table" "$own" "$text"; nobody=$NOBODY; fi
+            if [ -n "$poff" ]; then nobody=$poff; else nobody_why_set "$table" "$own" "$text" "$name" "$key"; nobody=$NOBODY; fi
           else
             rank=$W_RANK worker=$W_NAME tier=$W_TIER
           fi

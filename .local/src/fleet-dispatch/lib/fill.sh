@@ -78,7 +78,7 @@ fill_held_record() {
 # row both list goes to the judge as its tier-3 copy (tier 3, the highest the gate allows it), so the
 # judge may `dispatch` it at any tier: picks takes a tier 1 or 2 dispatch, t3_ready a tier 3 one.
 # A gated row (cmd_candidates) is never judged: its gates cleared, so it is committed work.
-unjudged_rows() { { t3_rows "$(judged_keys)"; cmd_candidates; } | jq -sc 'map(select(.gated | not)) | unique_by([.project, .lane, .key])[]'; }
+unjudged_rows() { { t3_rows "$(judged_keys)" judging; cmd_candidates; } | jq -sc 'map(select(.gated | not)) | unique_by([.project, .lane, .key])[]'; }
 
 # fill_now <room> -- `fill` by hand: up to <room> day picks (fill_day).
 fill_now() { fill_day "$1"; }
@@ -98,8 +98,10 @@ judge_once() {
 
 # day_picks <room> -> the rows a session may take: picks over every open row, judged ones
 # included (a row judged on an earlier pass can be picked now), and the tier-3 rows (t3_picks, which
-# merge behind the red-fix gate), in RANK_JQ order, one row an area, up to <room>.
+# merge behind the red-fix gate), in RANK_JQ order, one row an area, up to <room>. Both read the held areas
+# from one queue read (ACTIVE_SNAP, active_items): picking moves no item.
 day_picks() {
+  local ACTIVE_SNAP; ACTIVE_SNAP=$(active_items) || unset ACTIVE_SNAP
   { picks "$(all_open)" 999; t3_picks "$(t3_rows '')"; } |
     jq -sc --slurpfile room <(printf '%s\n' "$1") "$RANK_JQ"'rank | unique_by([.project, area_key]) | rank | .[:$room[0]] | .[]'
 }
@@ -230,11 +232,14 @@ project_gaps() {
 # and why that project's open rows could not fill it (ar-6532: trader sat at 0 of min_live 2 for days, and no pass
 # said why). The reasons are counted from the last pass's candidates snapshot ($CANDIDATES, `suggest`'s `blocked`;
 # a read of it costs nothing, a live suggest costs seconds a pass), each open row once under its first reason.
-# FLOOR_SHORT carries the lines to the pass's settle line. Reporting only: no gate, hold or judge rule reads it.
+# FLOOR_SHORT carries the lines to the pass's settle line, and each line is a dispatch `floor-short` chain event from
+# its project when its count changed (floor_short_event), so the record shows the shortfall now log.md is gone (#4915
+# review). Reporting only: no gate, hold or judge rule reads it.
 floor_shortfall() {
-  local pgaps; pgaps=$(project_gaps); [ -n "$pgaps" ] || return 0
-  local gap ps p have short why line log_tail
+  local pgaps; pgaps=$(project_gaps)
+  local gap ps p have short why line shorts=''
   while read -r gap ps; do
+    [ -n "$gap" ] || continue
     have=$(for p in $ps; do tr ' ' '\n' <<<"${1:-}" | grep -cxF -- "$p" || true; done | awk '{ n += $1 } END { print n + 0 }')
     short=$gap; [ "$DRY" != 1 ] || short=$(( gap - have ))   # a real pass queued what it promoted, so project_gaps is already net of it
     [ "$short" -gt 0 ] || continue
@@ -252,8 +257,31 @@ floor_shortfall() {
       line="$p still $short under its min_live, this fill promoted $have for its class: $why"
       FLOOR_SHORT+="${FLOOR_SHORT:+; }$line"
       say "$line"
+      shorts+=" $p"; floor_short_event "$p" "$short" "$line"
     done
   done <<<"$pgaps"
+  floor_shorts_keep "$shorts"
+}
+
+# floor_short_event <project> <short> <line> -- one dispatch `floor-short` event with <line> when <project>'s FLOOR_SHORTS
+# stamp names another short count, or none, or is a day old, so a shortfall that lasts writes once a day while it does
+# (a day-window reader still sees it), never once a pass (the timer's 15 min, and the backfill and top-up fills call
+# floor_shortfall again in the same pass), as skipped events go by change of gate. A dry run writes nothing.
+floor_short_event() {
+  [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
+  local now tmp=$FLOOR_SHORTS.$BASHPID; now=$(date +%s)   # tmp set here: a simple command's redirect expands $BASHPID in its child
+  # mechanism: 86400, the day a day-window reader of the record (record_day, notes log --days 1) looks back
+  awk -F'\t' -v p="$1" -v n="$2" -v cut="$(( now - 86400 ))" '$1 == p && $2 == n && $3 >= cut { f = 1 } END { exit !f }' "$FLOOR_SHORTS" 2>/dev/null && return 0
+  dispatch_event floor-short "$1" "$3"
+  mkdir -p "${FLOOR_SHORTS%/*}" || return 0
+  { awk -F'\t' -v p="$1" '$1 != p' "$FLOOR_SHORTS" 2>/dev/null; printf '%s\t%s\t%s\n' "$1" "$2" "$now"; } > "$tmp" && mv -f "$tmp" "$FLOOR_SHORTS"
+}
+# floor_shorts_keep <projects> -- drop the FLOOR_SHORTS stamps of every project not in <projects> (the ones still short
+# this fill), so a floor that filled and falls short again writes a new event. A dry run keeps them.
+floor_shorts_keep() {
+  [ "${DRY:-0}" != 1 ] && [ -s "$FLOOR_SHORTS" ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
+  local tmp=$FLOOR_SHORTS.$BASHPID
+  awk -F'\t' -v keep=" $1 " 'index(keep, " " $1 " ")' "$FLOOR_SHORTS" > "$tmp" && mv -f "$tmp" "$FLOOR_SHORTS"
 }
 
 # class_gap <class> <tag> -> how many runnable items carrying <tag> the class lacks under its classes.json
@@ -623,7 +651,7 @@ promote() {
     task="${task%%$'\n'*}"$'\n'"$brief$rest"
   fi
   tags=$(row_item_tags "$tags" "$line" "$task")
-  ! legal_pr_verdict "$project" "$lane" "$key" || [[ " $tags " == *" legal-pr "* ]] || tags="${tags:+$tags }legal-pr"
+  tags=$(pr_rule_tags "$project" "$lane" "$key" "$tags")
   # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order reads the tag.
   sprint_rows_ready
   [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"
@@ -816,12 +844,12 @@ pull_closed_after() {
 # kept), whatever the queue's room, and picks starts it there as the committed work a cleared gate makes it. A
 # bare #ask/<id> clears on any answer, so it approves nothing. A current skip naming a capabilities.md key
 # (physical, pay, ...) keeps it on the sheet: an answer settles a decision, not an act only the human can do. So
-# does a row naming a DISPATCH_T3_SKIP word, whose merge is the human's (human-merge), and a row of a project
+# does a row on the human-merge list (t3_skip_into), whose merge is the human's, and a row of a project
 # before dev or off (exits_eligible), as its agent rows would. On 2026-12-03 nine rows of one app the human
 # answered take-all on 12-01 still sat on their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
 take_approved_rows() {
   [ -z "$GATES_FAILED" ] && ! stage_held promote >/dev/null || return 0
-  local board elig id tags c g gs ok rows v keys d raw pj prof sh why
+  local board elig id tags c g gs ok rows v keys d raw pj prof sh why skip
   board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
   elig=$(exits_eligible)
   # bounded: a number, flag or timestamp
@@ -835,7 +863,7 @@ take_approved_rows() {
   keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(length > 0))')
   while IFS=$'\t' read -r -u 3 id tags c; do
     raw=$(jq -r .raw <<<"$c"); pj=$(jq -r .project <<<"$c"); prof=$(jq -r .profile <<<"$c"); sh=$(jq -r .lane <<<"$c")
-    ! re_icase "${raw%%<!--*}" "$DISPATCH_T3_SKIP" || continue
+    t3_skip_into skip "$raw"; [ -z "$skip" ] || continue
     gs='' ok=''
     for g in $tags; do
       [ -n "${GATE_ST[$g]+x}" ] || continue
@@ -881,15 +909,24 @@ cmd_fill() {
   [ -z "$unj" ] || jq -r '"unjudged  \(.project) (\(.stage)) \(.lane): \(.key)"' <<<"$unj"
 }
 
-# t3_rows <judged> -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft_scope)
-# that a worker may not take because of tier alone: no tier tag below 3 and none of DISPATCH_T3_SKIP
-# (the human-merge list). `order` is the
+# t3_held <project> <key> <row body> [judging] -> rc 0 when the tier-3 gate leaves the row with the human: a tag or
+# kind on the human-merge list (t3_skip_into), a skip_words match the auth-pr rule does not take (authpr_row), or the
+# human owns it.
+t3_held() {
+  local skip
+  t3_skip_into skip "$3" tags; [ -z "$skip" ] || return 0
+  { t3_skip_into skip "$3"; [ -n "$skip" ] && ! authpr_row "$1" "$2" "${3%%<!--*}" "${4:-}"; } || row_human_owned "$3"
+}
+
+# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft_scope)
+# that a worker may not take because of tier alone: no tier tag below 3 and not on the human-merge list
+# (t3_held), save an auth row authpr_row lets through (judging: unjudged_rows, so the judge sees it). `order` is the
 # row's place on its board, newest first; `rank` puts what the human asked for, then observer rows,
 # first (cleanup rows rank by kinds.json like any other, in t3_picks).
 # A row with a gate not yet clear is left out, as a #plan row is, and one whose gates all cleared is
 # `gated` (cmd_candidates); none when the gates could not be read (GATES_FAILED). ONLY_PROJECT: that project alone.
 t3_rows() {
-  local judged="$1" prof name sheet _v stage draft scope repo key text body t line n x planned dj dsig board gates pidle recs
+  local judged="$1" judging="${2:-}" prof name sheet _v stage draft scope repo key text body t line n x planned dj dsig board gates pidle recs
   local prio priority cleanup sprint uncommitted rsize
   held_load "$judged"
   if ! declare -p DET >/dev/null 2>&1; then
@@ -923,7 +960,7 @@ t3_rows() {
         row_tier_set "$text"; t=$TIER
         [ -z "$t" ] || [ "$t" = 3 ] || continue
         body=${text#- \[ \] }
-        { re_icase "${body%%<!--*}" "$DISPATCH_T3_SKIP" || row_human_owned "$body"; } && continue   # human-merge, or the human's
+        t3_held "$name" "$key" "$body" "$judging" && continue   # human-merge (save an auth-pr row), or the human's
         [ -z "${PLN["$name"$'\t'agent$'\t'"$key"]:-}" ] || continue
         row_off_set "$name" "$key" "$text"; [ -z "$OFF" ] || continue
         gates=${GAT["$name"$'\t'agent$'\t'"$key"]:-}

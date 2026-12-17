@@ -82,6 +82,14 @@ holder_takes() {
   [ "$2" -le "$free" ]
 }
 
+# live_counts -> LIVE_JQ's counts over the fleet state document ({live, needs, working, dispatch, stalled}), or nothing
+# when it is missing, unreadable or older than state_stale_secs: pace_target's read, and stalled_full's.
+live_counts() {
+  # bounded: an epoch second or a count
+  jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
+    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" "$FLEET_STATE_FILE" 2>/dev/null
+}
+
 # pace_target -- TARGET is the live Claude sessions the fleet fills to now: the live count plus what the
 # Claude accounts' spend has spare at their weekly pace (claude-acct's fleet.spare, from ACCT_ROWS when
 # the caller already read it: the working Opus sessions more that keeps holds on top of the measured
@@ -110,10 +118,7 @@ holder_takes() {
 pace_target() {
   local spare live
   spare=$(jq -r '.fleet.spare // empty' <<<"$(acct_rows)" 2>/dev/null)
-  # bounded: an epoch second or a count
-  live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
-    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" \
-    "$FLEET_STATE_FILE" 2>/dev/null)
+  live=$(live_counts)
   # A profile file that fails its check reads every run as unwatched: no live run to count, so no pace (cmd_run holds).
   TOTAL_LIVE=$(run_types_ok && jq -r '.live // empty' <<<"$live" 2>/dev/null)
   NEEDS_LIVE=$(jq -r '.needs // empty' <<<"$live" 2>/dev/null)
@@ -215,6 +220,28 @@ held_return() {
   return 0
 }
 
+# held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: area (another
+# item holds its area, or an earlier queued one of that area goes first) or live (a run of its own is live). item_skip
+# writes one an item a gate, so an item held pass after pass writes one. Run after the pass.
+# Why: those items never reached a pick, so nothing named them: validate-ar-9120-19fe819e sat queued 3h behind the
+# area rule on 2026-12-15 with no line saying why (ar-9880).
+held_mark() {
+  local it by project
+  while IFS= read -r it; do
+    [ -n "$it" ] || continue
+    # A client's project hidden here gets pick's hidden event, by slug: its headline and area stay off the chain log.
+    project=$(jq -r '.project // ""' <<<"$it")
+    [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
+    if [ -n "$project" ] && ! project_visible "$project"; then item_skip "$it" hidden "$(jq -r .slug <<<"$it")"; continue; fi
+    by=$(jq -r '.held.by // ""' <<<"$it")
+    case $(jq -r '.held.gate // ""' <<<"$it") in
+      area) item_skip "$it" area "$(item_headline "$it") (area $(jq -r '.held.area // ""' <<<"$it") is held by $by)" ;;
+      live) item_skip "$it" live "$(item_headline "$it") (session $by is still live)" ;;
+    esac
+  done < <(runnable_held 2>/dev/null)
+  return 0
+}
+
 # outside_mark -- records on each queued item what holds it from outside dispatch's own wait, as agent-queue's
 # `outside_hold`: another open red ("cluster <fleet-shepherd infra>" for cluster work), or the human's core-only
 # policy for its row (core_gate's reason, the words start_item_prep refuses it with). It clears the mark with an
@@ -255,7 +282,8 @@ outside_mark() {
 }
 
 # active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`), or
-# pass_room's one read of them (ACTIVE_SNAP) while it counts. item_sessions and live_where read through it.
+# the one read of them a step that moves no item took into its local ACTIVE_SNAP (each agent-queue start is about
+# 50 ms, ar-9956), unset again when that read failed. item_sessions, live_where and area_holders read through it.
 active_items() {
   if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"
   else agent-queue list --json --state active 2>/dev/null; fi
@@ -507,7 +535,8 @@ acct_rows() { printf '%s\n' "${ACCT_ROWS:-${PICK_ACCT_ROWS:-$(claude-acct room -
 # round replays them, a failed read too (a route's refusal is its nonzero rc); with no round open, it runs now.
 # Its callers read in $(...), which can fill no variable of the round's, so the answer is kept in a file. Only a read no pick of the round changes goes through it:
 # nothing launches until the round's picks end (start_round_run). Why: a 13-start queue step spent about 45 s
-# reading the same github budget, started events, ladder rows and routes once a pick (ar-9334, ar-9444).
+# reading the same github budget, started events, ladder rows and routes once a pick (ar-9334, ar-9444); the started
+# events are the command's one record read now (record_read).
 shared_read() {
   local f
   [ -n "${PICK_SHARE:-}" ] || { "${@:2}"; return; }
@@ -622,13 +651,37 @@ short_floor_start() {
   return "$rc"
 }
 
+# record_read -> `notes log --days 2 --json`, the chain record the start window (started_epochs), the reap moves
+# (hour_events) and the last run start (last_run_start) read, with notes' rc: nonzero when it cannot be read, so a
+# reader fails closed rather than reading an empty record as no starts and no moves. One command keeps one read
+# (RECORD_SHARE, which the script's entry opens and its EXIT trap removes) while the record file (NOTES_INGEST) is
+# unchanged: any line written since, by this command's own starts or any other writer, keys a fresh read. A failed
+# read is not kept, so the next reader tries again. With no share open, or a record file it cannot stat (so no change
+# it could see), it reads now. Why: every gate of a pass, once a candidate, read the whole record again (ar-10092).
+record_read() {
+  local f key t rc
+  # Keyed before the read: a line that lands during it leaves this copy under a key the file no longer has.
+  [ -n "${RECORD_SHARE:-}" ] && [ -d "$RECORD_SHARE" ] && key=$(stat -c '%i.%s.%.9Y' "$NOTES_INGEST" 2>/dev/null) ||
+    { notes log --days 2 --json 2>/dev/null; return; }
+  f=$RECORD_SHARE/log.$key
+  [ ! -e "$f" ] || { cat "$f"; return 0; }
+  t=$f.$BASHPID   # named here: in the command's own redirect, $BASHPID would expand in its forked child
+  notes log --days 2 --json >"$t" 2>/dev/null; rc=$?
+  if [ "$rc" = 0 ]; then mv -f "$t" "$f" && cat "$f"; else rm -f "$t"; return "$rc"; fi
+}
+
+# record_unread -> the words for a record record_read could not read, which a reader that fails closed says.
+record_unread() { echo "the chain record (notes log --days 2 --json) could not be read"; }
+
 # started_epochs <now> -> the epoch second of each dispatch `started` event in the WAKE_SETTLE_MIN minutes before
-# <now>, one a line; an event whose time cannot be parsed reads as <now>. pending_load's read, shared by a round.
+# <now>, one a line; an event whose time cannot be parsed reads as <now>. pending_load's read; rc 1 when the
+# record cannot be read (record_read).
 started_epochs() {
-  notes log --days 2 --json 2>/dev/null |
-    # bounded: two epoch seconds
-    jq -r --argjson now "$1" --argjson c "$(( $1 - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
-      select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' 2>/dev/null
+  local log
+  log=$(record_read) || return 1
+  # bounded: two epoch seconds
+  jq -r --argjson now "$1" --argjson c "$(( $1 - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
+    select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' <<<"$log" 2>/dev/null
 }
 
 # pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
@@ -644,18 +697,19 @@ started_epochs() {
 # old is in it for age/span of its load, and counts the rest (1 - age/span), nothing once older than
 # the span. Counted whole for the window on top of the busy reading it was counted twice, and the
 # double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228). A start whose time cannot be
-# parsed counts whole.
+# parsed counts whole. A record it cannot read (started_epochs) prints nothing, says so on stderr and returns 1: the
+# starts are unknown, never 0, so the load gate holds (load_why).
 pending_load() {
   local cores=${1:-$(pace_cores)} now eps busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
   now=$(date +%s)
-  eps=$(shared_read started-epochs started_epochs "$now")
+  eps=$(started_epochs "$now") || { echo "pending_load: $(record_unread), so the starts of the last ${WAKE_SETTLE_MIN} min are unknown" >&2; return 1; }
   read -r busy span < <(cpu_busy "$cores") || true
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
   if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
-  # The epochs may be a round's shared read (shared_read), taken before now: the window is cut again here.
+  # The epochs may be the command's shared read (record_read), taken before now: the window is cut again here.
   LC_ALL=C awk -v now="$now" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v win="$(( WAKE_SETTLE_MIN * 60 ))" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" '
     NF { age = now - $1; if (age < 0) age = 0
          if (age > win) next
@@ -665,7 +719,8 @@ pending_load() {
 }
 
 # load_why -> why this machine's load holds a start, or nothing. Every start reads it: no floor goes past it
-# (plan floors-obey-load P1, the human 2026-12-08: only load and the weekly pace cap a start).
+# (plan floors-obey-load P1, the human 2026-12-08: only load and the weekly pace cap a start). Recent starts it
+# cannot count (pending_load fails) hold too, as "load unknown: ...".
 # over_pace <load> <cores> [pending] -- that load, plus what recent starts will add, is over the
 # MAX_LOAD pace per core. This machine's gate (its load from pace_load) and each fleet worker's
 # (its probe's 1-min load, host_why) read it the same way.
@@ -737,7 +792,8 @@ load_why() {
   local load load1 busy cores starts pend
   cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
-  read -r starts pend < <(pending_load "$cores")
+  # Unknown starts hold the start (fail closed): read as none, a pass started into a load its starts had not shown yet.
+  read -r starts pend < <(pending_load "$cores" 2>/dev/null) || { echo "load unknown: $(record_unread), so the starts of the last ${WAKE_SETTLE_MIN} min cannot be counted against the ${MAX_LOAD} pace"; return 0; }
   over_pace "$load" "$cores" "$pend" &&
     echo "load ${load}$([ "$busy" = - ] || echo " (1-min load $load1, $busy cores busy; the pace reads the lower)")$([ "$starts" = 0 ] || echo " plus $pend for $starts started in the last ${WAKE_SETTLE_MIN} min") on ${cores} cores is over the ${MAX_LOAD} pace"
   return 0

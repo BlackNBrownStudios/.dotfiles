@@ -50,12 +50,12 @@ function dueRow(d, i = 0, all = []) {
 // The pass card: hub-core shepherd::Card words `fleet-shepherd stats`, the numbers the Queue chip and Home Assistant show.
 function passHtml(c, err) {
   if (!c) return `<div class="empty">fleet-shepherd stats gave nothing${err ? `: ${esc(err)}` : ""}.</div>`;
-  const pills = c.flags.map((f) => `<span class="pill ask">${esc(f)}</span>`).join("");
-  const attach = c.attach ? ` <code>${esc(c.attach)}</code>` : "";
+  const pills = c.flags.map((f) => `<span class="pill ask">${esc(shownFull(f))}</span>`).join("");
+  const attach = c.attach ? ` <code>${esc(c.attach)}</code>` : "", why = shownFull(c.why);
   return `<div class="kb-card">` +
-    (pills ? `<div class="pills">${pills}</div>` : "") + (c.why ? `<div class="rd-body">${esc(c.why)}</div>` : "") +
-    `<div class="rd-body">${esc(c.now)}${attach}</div><div class="rd-body">${esc(c.last)}</div>` +
-    `<div class="rd-body muted">${esc(c.totals)}</div></div>`;
+    (pills ? `<div class="pills">${pills}</div>` : "") + (why ? `<div class="rd-body">${esc(why)}</div>` : "") +
+    `<div class="rd-body">${esc(shownFull(c.now))}${attach}</div><div class="rd-body">${esc(shownFull(c.last))}</div>` +
+    `<div class="rd-body muted">${esc(shownFull(c.totals))}</div></div>`;
 }
 
 function dueHtml(l) {

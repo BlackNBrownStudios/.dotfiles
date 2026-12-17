@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# mercury-auth-probe - can an app's api pod authenticate to Mercury, and if not, whose fault?
+#
+#   mercury-auth-probe --context <kubectl context> --namespace <ns> --deploy <deployment> [--control-url <url>]
+#
+# The probe behind the pmp-mercury-prod-auth and pmp-mercury-preview-auth Sentinel watches. Mercury
+# keys its token whitelist on the caller's IP, so the read-only GET /accounts runs inside the api pod
+# (kubectl exec deploy/<deployment>), with the pod's own MERCURY_* env. One line out:
+#
+#   mercury 200 account ok                                  exit 0
+#   mercury <status> account missing, egress ip <ip>        exit 1 (a 401 from the wrong IP reads like a dead token)
+#   mercury fetch error <why>; provider: ... | egress: ...  exit 1
+#   unreadable: ...                                         exit 2 (kubectl could not exec into the pod)
+#
+# On a fetch error (a timeout, a reset) the same pod then fetches --control-url (default
+# https://ifconfig.me/ip, a non-Mercury host that also names the egress IP). If that answers, the line
+# says `provider`: our egress works and Mercury did not answer. If it fails too, it says `egress`: the
+# pod's way out is down (prod: the pmp-egress droplet and Route prod-static-egress). Three timeout
+# trips on 2026-12-11 took kubectl and Flux log reads to tell the two apart (ar-9137, ar-9358).
+#
+# lease: tools - kubectl exec needs the tools holder's admin kubeconfig (sentinel-manifest, ar-7612)
+set -uo pipefail
+
+ctx='' ns='' deploy='' control='https://ifconfig.me/ip'
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --context|--namespace|--deploy|--control-url)
+      [ $# -ge 2 ] || { echo "mercury-auth-probe: $1 needs a value" >&2; exit 2; }
+      case "$1" in --context) ctx=$2 ;; --namespace) ns=$2 ;; --deploy) deploy=$2 ;; *) control=$2 ;; esac
+      shift 2 ;;
+    *) echo "mercury-auth-probe: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$ctx" ] && [ -n "$ns" ] && [ -n "$deploy" ] || { echo "mercury-auth-probe: --context, --namespace and --deploy are required" >&2; exit 2; }
+
+# Runs in the pod; process.argv[1] is the control URL.
+read -r -d '' js <<'JS'
+const base = process.env.MERCURY_API_BASE_URL || "https://api.mercury.com/api/v1";
+const control = process.argv[1];
+const host = new URL(control).host;
+const egress = () => fetch(control, { signal: AbortSignal.timeout(10000) })
+  .then(async r => r.ok ? { ok: true, ip: (await r.text()).trim() } : { ok: false, why: "HTTP " + r.status })
+  .catch(e => ({ ok: false, why: e.message }));
+fetch(base + "/accounts", { headers: { Authorization: "Bearer " + process.env.MERCURY_API_TOKEN, Accept: "application/json" }, signal: AbortSignal.timeout(20000) })
+  .then(async r => {
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 200 && (j.accounts || []).some(a => a.id === process.env.MERCURY_ACCOUNT_ID)) { console.log("mercury", r.status, "account ok"); process.exit(0); }
+    const e = await egress();
+    console.log("mercury", r.status, "account missing, egress ip", e.ok ? e.ip : "unknown (" + e.why + ")");
+    process.exit(1);
+  })
+  .catch(async err => {
+    const e = await egress();
+    console.log("mercury fetch error " + err.message + "; " + (e.ok
+      ? "provider: egress reached " + host + " as " + e.ip + ", so Mercury did not answer"
+      : "egress: " + host + " failed too (" + e.why + "), so the pod's way out is down"));
+    process.exit(1);
+  });
+JS
+
+out=$(kubectl --context "$ctx" -n "$ns" exec "deploy/$deploy" -- node -e "$js" "$control" 2>&1); rc=$?
+printf '%s\n' "$out"
+case "$out" in *"mercury "*) exit "$rc" ;; esac
+echo "unreadable: the $deploy pod in $ctx/$ns (kubectl exec)"
+exit 2

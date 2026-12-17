@@ -35,7 +35,7 @@ function jobRow(j, n) {
   return `<tr class="jr${k === jst.sel ? " sel" : ""}${j.log ? " haslog" : ""}" data-key="${esc(k)}">` +
     `<td>${statePill(j.state === "queued" ? "waiting" : j.state)}</td><td class="muted">${esc(j.source)}</td><td class="wrap">${tblLink(L.name, j.name)}${link}</td>` +
     `<td class="n">${runs}</td><td class="n">${when(j.started)}</td><td class="n">${dur}</td>${resultCell(j)}` +
-    `<td class="muted">${tblLink(L.host, j.host)}</td><td class="wrap muted">${esc(j.detail || "")}</td></tr>`;
+    `<td class="muted">${tblLink(L.host, j.host)}</td><td class="wrap muted">${esc(shownFull(j.detail))}</td></tr>`;
 }
 
 const JOB_COLS = { state: ["state"], source: ["source"], name: ["name"], runs: ["runs", "n"], started: ["started", "n"], took: ["took", "n"], result: ["result"], host: ["host"], detail: ["detail"] };

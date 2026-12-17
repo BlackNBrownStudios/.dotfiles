@@ -473,7 +473,7 @@ pub fn build(infra: &Infra) -> (Vec<Machine>, Vec<Pool>) {
         .pods
         .iter()
         .filter(|p| p.running && !p.reserved && !p.node.is_empty())
-        .filter(|p| busy.contains(p.name.as_str()))
+        .filter(|p| busy.contains(p.pod.as_str()))
     {
         at(&mut by, p.node.clone()).busy += 1;
     }
@@ -606,10 +606,10 @@ pub fn running_by_kind(infra: &Infra) -> BTreeMap<String, BTreeMap<String, u32>>
         .pods
         .iter()
         .filter(|p| p.running && !p.reserved && !p.node.is_empty())
-        .filter(|p| busy.contains(p.name.as_str()))
+        .filter(|p| busy.contains(p.pod.as_str()))
     {
         add(
-            kinds.get(p.name.as_str()).map_or(OTHER_POOL, |k| k),
+            kinds.get(p.pod.as_str()).map_or(OTHER_POOL, |k| k),
             &p.node,
             1,
         );
@@ -1079,15 +1079,15 @@ pub(crate) mod tests {
         let (ms, _) = build(&f);
         let (rows, s) = View::new::<Machine>("", "", "", "").summary(&ms);
         assert_eq!(rows.len(), 4);
-        let chip = |n: &str| s.states.iter().find(|c| c.name == n).map(|c| c.n);
+        let chip = |n: &str| s.states.iter().find(|c| c.state == n).map(|c| c.n);
         assert_eq!(chip("busy"), Some(1));
         assert_eq!(chip("idle"), Some(1));
         assert_eq!(chip(NO_DATA), Some(2));
         assert_eq!(chip("cloud"), Some(1));
-        assert!(s.states.iter().all(|c| c.name != "governed"));
+        assert!(s.states.iter().all(|c| c.state != "governed"));
         let facet = |k: &str| -> Vec<String> {
             let f = s.facets.iter().find(|f| f.key == k).unwrap();
-            f.values.iter().map(|v| v.value.clone()).collect()
+            f.values.iter().map(|v| v.facet_value.clone()).collect()
         };
         assert_eq!(facet("state"), [NO_DATA, "up"]);
         assert!(s
@@ -1282,7 +1282,7 @@ pub(crate) mod tests {
             ],
         );
         let pod = |name: &str, node: &str, running: bool, reserved: bool| crate::jobpods::JobPod {
-            name: name.into(),
+            pod: name.into(),
             kind: "arc-org-light".into(),
             node: node.into(),
             running,

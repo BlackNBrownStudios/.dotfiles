@@ -41,6 +41,10 @@ table.rec td a { color: var(--accent); text-decoration: none; } table.rec td a:h
 .kb-phead > .sec { margin: 0; }
 .kb-pact { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 
+/* A field: the page's face, never the browser's; at phone width (the second block) 16px text in a 44px box (ui.md rule 14).
+   A site's own field rule sets its box, never its font, so the phone size holds (kit.test.mjs). */
+input:not([type=checkbox], [type=radio], [type=range], [type=hidden]), select, textarea { font: inherit; }
+
 /* A dialog (dialog): one markup, two layouts. At desktop width a centred panel at most 560px wide;
    at phone width (the second block) a bottom sheet the full width of the screen. Flat: a hairline
    and a tinted backdrop, no shadow (ui.md rule 2). The body scrolls; the head and foot stay. */
@@ -72,7 +76,14 @@ dialog.kb-dlg[open] { display: flex; flex-direction: column; }
   .kb-phead:not(:has(.kb-pact, .n, [id])) { display: none; }
   dialog.kb-dlg { width: 100vw; max-height: 90dvh; margin: auto 0 0; border-width: 1px 0 0; border-radius: var(--radius) var(--radius) 0 0; }
   .kb-dlg-row { grid-template-columns: 1fr; }
-  /* 16px text, or iOS zooms the page on focus; 44px is the tap target. */
+  /* 16px text, or iOS zooms the page on focus; 44px is the tap target. Every field and page-head control, the dialog's
+     again at its own weight. :is() lifts the field rule to one class, so a site's field box (.tqbar select) does not undercut it. */
+  :is(input:not([type=checkbox], [type=radio], [type=range], [type=hidden]), select, textarea) { min-height: 44px; font-size: var(--fs-lg); }
+  .kb-pact :is(.btn, button, select) { min-height: 44px; font-size: var(--fs-md); }
+  /* Every button in the page body is a 44px tap too: row buttons, filter chips, tile buttons. Two classes, so a
+     site's one-class button box (a 30px .older, an unset .tfclear) does not undercut it; the shell bar is outside .kb-main. */
+  .kb-main :is(button, .btn) { min-height: 44px; }
+  .kb-main a.btn { display: inline-flex; align-items: center; }
   .kb-dlg-b input:not([type=checkbox]), .kb-dlg-b select, .kb-dlg-b textarea { min-height: 44px; font-size: var(--fs-lg); }
   .kb-dlg-b .kb-dlg-checks label { min-height: 44px; font-size: var(--fs-lg); }
   .kb-dlg-foot { flex-wrap: wrap; padding-bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); }

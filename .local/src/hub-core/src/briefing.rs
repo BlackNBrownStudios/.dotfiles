@@ -232,7 +232,7 @@ fn id_tail(n: &Need) -> String {
 /// One Needs you line for a row.
 fn need_line(n: &Need, now: i64) -> String {
     let waited = n.since.map(|s| age(now - s));
-    let text = n.text.trim_end_matches('.');
+    let text = n.text.full().trim_end_matches('.');
     match n.kind {
         Kind::Ask => {
             let mut meta: Vec<String> = vec![];
@@ -241,7 +241,7 @@ fn need_line(n: &Need, now: i64) -> String {
             meta.extend(
                 n.recommend
                     .as_ref()
-                    .map(|r| format!("recommend {}", cap(r, 12))),
+                    .map(|r| format!("recommend {}", cap(r.full(), 12))),
             );
             meta.push(format!("ask {}", n.id));
             next_line(
@@ -330,12 +330,12 @@ fn pick(n: &Need) -> Option<String> {
     n.recommend
         .as_ref()
         .filter(|r| !r.is_empty())
-        .map(|r| cap(r, 40))
+        .map(|r| cap(r.full(), 40))
 }
 
 /// One Decisions line: the pick first, then the question and where it is answered.
 fn decision_line(n: &Need, now: i64) -> String {
-    let text = n.text.trim_end_matches('.');
+    let text = n.text.full().trim_end_matches('.');
     if n.kind == Kind::Session {
         let tail = format!(" (session {})", cap(home::tmux_name(&n.id), 30));
         return next_line(&format!("Approve the plan: {text}"), &tail);
@@ -433,15 +433,15 @@ fn infra(i: &Inputs) -> Area {
                     let at = w
                         .since
                         .map_or_else(String::new, |s| format!(" at {}", clock(s)));
-                    format!("{} {what}{at}", w.name)
+                    format!("{} {what}{at}", w.watch)
                 }));
             }
             if !stale.is_empty() {
                 let named: Vec<String> = stale
                     .iter()
                     .map(|w| match w.since {
-                        Some(s) => format!("{} {}", w.name, age(i.now - s)),
-                        None => w.name.clone(),
+                        Some(s) => format!("{} {}", w.watch, age(i.now - s)),
+                        None => w.watch.clone(),
                     })
                     .collect();
                 parts.push(format!(
@@ -465,7 +465,7 @@ fn infra(i: &Inputs) -> Area {
                 home::Level::Warn => "warn",
                 _ => crate::reading::NO_DATA,
             };
-            format!("{} {word}", c.name)
+            format!("{} {word}", c.domain)
         })
         .collect();
     if !chips.is_empty() {
@@ -567,8 +567,8 @@ fn sessions(i: &Inputs) -> Area {
 /// Each runner's newest run in the window, by name.
 fn newest(runs: &[Job]) -> BTreeMap<&str, &Job> {
     let mut m: BTreeMap<&str, &Job> = BTreeMap::new();
-    for j in runs.iter().filter(|j| j.name != SELF) {
-        let e = m.entry(j.name.as_str()).or_insert(j);
+    for j in runs.iter().filter(|j| j.job != SELF) {
+        let e = m.entry(j.job.as_str()).or_insert(j);
         if j.finished > e.finished {
             *e = j;
         }
@@ -607,8 +607,8 @@ fn workers(i: &Inputs) -> Area {
     // A run that ended BLOCKED (a gate or a budget) did not do its work: not ok, not failed.
     let blocked: Vec<String> = last
         .values()
-        .filter(|j| j.ok.is_none() && !stops.contains(&j.name))
-        .map(|j| j.name.clone())
+        .filter(|j| j.ok.is_none() && !stops.contains(&j.job))
+        .map(|j| j.job.clone())
         .collect();
     let not_ok = last.values().filter(|j| j.ok != Some(true)).count();
     let mut line = if last.is_empty() {
@@ -625,7 +625,7 @@ fn workers(i: &Inputs) -> Area {
         level = Level::Bad;
         let named: Vec<String> = failed
             .iter()
-            .map(|j| format!("{} {}", j.name, j.finished.map(clock).unwrap_or_default()))
+            .map(|j| format!("{} {}", j.job, j.finished.map(clock).unwrap_or_default()))
             .collect();
         line += &format!(". Failed: {}", names(&named, 3));
     }
@@ -644,7 +644,7 @@ fn workers(i: &Inputs) -> Area {
         details: notes(failed.iter().map(|j| {
             format!(
                 "{} ended {} at {}",
-                j.name,
+                j.job,
                 j.result,
                 j.finished.map(clock).unwrap_or_default()
             )
@@ -846,14 +846,14 @@ fn costs(i: &Inputs) -> Area {
                 let (Some(s), Some(b)) = (a.usd_used, a.usd_budget) else {
                     // a gateway key or pool claude-acct could not read says so, never drops out
                     if a.kind.starts_with("litellm") {
-                        parts.push(format!("{} unknown", a.name));
+                        parts.push(format!("{} unknown", a.account));
                     }
                     continue;
                 };
                 if b > 0.0 && s >= b * SPEND_WARN {
                     level = level.max(Level::Warn);
                 }
-                parts.push(format!("{} {} of {}", a.name, usd(s), usd(b)));
+                parts.push(format!("{} {} of {}", a.account, usd(s), usd(b)));
             }
         }
         None => parts.push("sources unknown".into()),
@@ -1134,7 +1134,7 @@ pub fn night(i: &Inputs) -> Night {
         i.queue.as_ref().and_then(|q| {
             q.items
                 .iter()
-                .find(|it| it.state != queue::State::Done && it.task.starts_with(&head))
+                .find(|it| it.state != queue::State::Done && it.item_text.starts_with(&head))
                 .map(|it| it.slug.clone())
         })
     };

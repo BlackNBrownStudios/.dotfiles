@@ -12,10 +12,13 @@ _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"
 declare -F so_forgejo_hosts >/dev/null || . "$_FORGE_PR_LIB/origin-repo.sh" || return 1
 # shellcheck source=fmt.sh
 [ -n "${JQ_EPOCH:-}" ] || . "$_FORGE_PR_LIB/fmt.sh" || return 1   # JQ_EPOCH, for so_branch_prs
+# shellcheck source=fan-out.sh
+declare -F fan_out >/dev/null || . "$_FORGE_PR_LIB/fan-out.sh" || return 1   # fan_out, for so_forgejo_pages
 
 # The Forgejo client is fleet-forge (fleet_forge, origin-repo.sh), agent-core's forge module; the
-# so_forgejo_* functions here are one-line calls of it, but for so_forgejo_pages and so_branch_prs, which page
-# in bash over so_forgejo_get (in parallel, and bounded by since) until P16 moves paging. SO_FORGEJO_ERR says why so_forgejo_auth failed:
+# so_forgejo_* functions here are one-line calls of it (so_forgejo_statuses pages in fleet-forge too), but for
+# so_forgejo_pages and so_branch_prs, which page in bash over so_forgejo_get (in parallel on fan_out, and
+# bounded by since) until P16 moves paging. SO_FORGEJO_ERR says why so_forgejo_auth failed:
 # rc 1 = no token or the read failed (worth a retry), rc 2 = the host is not listed (never called).
 # Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES.
 # agent-land's forge.sh still pages pulls/N/files and the issue search itself, so it keeps the page size
@@ -113,21 +116,17 @@ so_map_forgejo() {
 # line; fails when a page cannot be read. Page 1 first, and when it is full the rest at once: one at a time,
 # home-config's ten pages of pulls took 27 s of each reap that looked for a review item's PR (ar-9642). After so_forgejo_auth.
 so_forgejo_pages() {
-  local d p got rc=0 u="$2&limit=$SO_FORGEJO_PAGE&page="
-  local -a pids=()
+  local got rest p u="$2&limit=$SO_FORGEJO_PAGE&page="
+  local -a urls=()
   got=$(so_forgejo_get "$1" "${u}1" 2>/dev/null) || return 1
   printf '%s\n' "$got"
   [ "$3" -gt 1 ] && [ "$(jq length <<<"$got" 2>/dev/null || echo 0)" -ge "$SO_FORGEJO_PAGE" ] || return 0
-  d=$(mktemp -d "${TMPDIR:-/tmp}/forge-pages.XXXXXX") || return 1
-  for ((p = 2; p <= $3; p++)); do
-    so_forgejo_get "$1" "$u$p" >"$d/$p" 2>/dev/null &
-    pids[p]=$!
-  done
-  for p in "${!pids[@]}"; do wait "${pids[p]}" || rc=1; done
-  [ "$rc" -ne 0 ] || for p in "${!pids[@]}"; do cat "$d/$p"; echo; done
-  rm -rf "$d"
-  return "$rc"
+  for ((p = 2; p <= $3; p++)); do urls+=("$u$p"); done
+  rest=$(fan_out 0 _so_forgejo_page "$1" -- "${urls[@]}" 2>/dev/null) || return 1
+  printf '%s\n' "$rest"
 }
+# _so_forgejo_page <repo> <path?query> -> that page, its own line: one so_forgejo_pages job.
+_so_forgejo_page() { so_forgejo_get "$1" "$2" && echo; }
 
 # so_branch_prs <checkout> <branch> [sha] [since] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
 # state, oldest first) whose head is <branch>, read as so_pr_view reads: a checkout that lands on Forgejo

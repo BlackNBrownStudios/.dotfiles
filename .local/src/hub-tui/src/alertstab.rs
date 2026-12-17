@@ -254,14 +254,14 @@ fn watch_lines(a: &Alerts, ok: bool, p: Palette, now: i64, w: usize) -> Vec<Line
         .map(|x| {
             let style = p.hue(x.level);
             vec![
-                x.name.clone().into(),
+                x.watch.clone().into(),
                 cell(x.state.clone(), style),
                 cell(x.severity.clone(), p.dim()),
                 cell(dash(&x.project), p.dim()),
                 cell(dash(&x.system), p.dim()),
                 at(x.since).into(),
                 at(x.lastrun).into(),
-                cell(x.place.clone(), p.dim()),
+                cell(x.place.full().to_string(), p.dim()),
             ]
         })
         .collect();
@@ -416,7 +416,7 @@ fn health_line(chips: &[Chip], p: Palette, w: usize) -> Line<'static> {
     } else {
         for c in &bad {
             let (style, word) = p.status(status(c.level));
-            strip.push(Span::styled(format!(" {} {word} ", c.name), style));
+            strip.push(Span::styled(format!(" {} {word} ", c.domain), style));
             strip.push(Span::raw(" "));
         }
         strip.push(Span::styled(
@@ -472,10 +472,10 @@ pub fn fixes(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         });
         out.push(clip_line(
             Line::from(vec![
-                Span::styled(format!("  {:<11}", f.outcome.to_uppercase()), style),
+                Span::styled(format!("  {:<11}", f.result.to_uppercase()), style),
                 Span::raw(format!(
                     "  {}{}  {}{pr}  ",
-                    f.red,
+                    f.red_key,
                     if f.project.is_empty() {
                         String::new()
                     } else {
@@ -483,7 +483,7 @@ pub fn fixes(a: &Alerts, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
                     },
                     // The ticket, the board row the fix works as, then the queue item `i` opens
                     // when its slug differs; the slug alone when it names no row.
-                    match f.row.as_deref().filter(|r| *r != f.slug) {
+                    match f.row_id.as_deref().filter(|r| *r != f.slug) {
                         Some(row) => format!("{row} ({})", f.slug),
                         None => f.slug.clone(),
                     }
@@ -564,14 +564,14 @@ pub(crate) mod tests {
 
     fn watch(name: &str, state: &str) -> Watch {
         Watch {
-            name: name.into(),
+            watch: name.into(),
             state: state.into(),
             severity: "high".into(),
             since: Some(NOW - 3 * 3600),
-            place: "GitHub, unity".into(),
+            place: Shown::sub("GitHub, unity"),
             what: Shown::note("the nightly on main"),
-            action: "read the run".into(),
-            evidence: if state == "TRIP" {
+            action: Shown::next("read the run"),
+            probe_output: if state == "TRIP" {
                 "PlayMode 2 failed".into()
             } else {
                 String::new()

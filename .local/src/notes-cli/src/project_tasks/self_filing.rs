@@ -3,6 +3,7 @@
 //! writer whose row would wait there files it on its board under triage's own checks.
 
 use super::*;
+use crate::admission;
 
 /// A keyed filer triage files for proposes its key once, on the outbox path and while it files
 /// its own row: an open outbox line under the key, or a triage drop of the same incident within
@@ -22,6 +23,57 @@ pub(super) fn keyed_earlier(
     println!("inboxed earlier: {text}");
     Ok(Some(EXIT_INBOXED))
 }
+
+/// The approved-plan ledger in the plans store: one `{plan, session}` line per plan the human
+/// approved, written by `.claude/hooks/plan-approved.sh` (never for a headless run).
+pub(crate) const APPROVED_LEDGER: &str = "approved.jsonl";
+
+/// Whether `text` is an epic tagged `#plan/<slug>` whose plan `ledger` records as approved in
+/// `session`, and whose `epic: new` line is `text` without that tag (the line plan-phases.sh
+/// `plan_epic_propose` adds). An unreadable ledger or plan is no approval.
+pub(super) fn approved_in(ledger: &std::path::Path, session: &str, text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let Some(slug) = words
+        .iter()
+        .find_map(|w| w.strip_prefix("#plan/"))
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    let title: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !w.starts_with("#plan/"))
+        .collect();
+    if !title.first().is_some_and(|w| w.starts_with("epic(")) {
+        return false;
+    }
+    let plan_file = format!("{slug}.md");
+    let Ok(lines) = fs::read_to_string(ledger) else {
+        return false;
+    };
+    lines
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v["session"].as_str() == Some(session))
+        .filter_map(|v| v["plan"].as_str().map(std::path::PathBuf::from))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy() == plan_file)
+        })
+        .any(|p| {
+            fs::read_to_string(&p).is_ok_and(|plan| {
+                plan.lines().any(|l| {
+                    l.trim()
+                        .strip_prefix("epic: new ")
+                        .is_some_and(|t| t.split_whitespace().eq(title.iter().copied()))
+                })
+            })
+        })
+}
+
+/// The slug prefix of the item `agent-web-shot --walk` makes (`.local/lib/agent_web_walk.py`).
+pub(crate) const WALK_ITEM: &str = "aw-walk-";
 
 /// The origin an outbox line's row records when the line names no writer (`#agent` alone).
 pub(crate) const OUTBOX_ORIGIN: &str = "outbox";
@@ -69,6 +121,8 @@ impl Writer {
             from: from.map(str::to_string),
             person: false,
             session: false,
+            attended: None,
+            approvals: None,
             triage: Triage::Off,
             queue: None,
             pr: None,
@@ -84,8 +138,9 @@ impl Writer {
     }
 
     /// An automated writer, any claude session the human's own included, that is no intake runner:
-    /// its row is triage's to file. Which way it goes is the one switch,
-    /// whether inbox-triage reads the outbox ([`Writer::inboxes`] or [`Writer::self_files`]).
+    /// its row is triage's to file, bar the admission rows [`Writer::inboxes_row`] reads. Which way
+    /// it goes is the one switch, whether inbox-triage reads the outbox ([`Writer::inboxes`] or
+    /// [`Writer::self_files`]).
     pub(super) fn triages(&self) -> bool {
         self.automated && !self.ingest
     }
@@ -93,6 +148,62 @@ impl Writer {
     /// A row triage files ([`Writer::triages`]) while inbox-triage reads the outbox: it goes there.
     pub(crate) fn inboxes(&self) -> bool {
         self.triages() && self.triage.on()
+    }
+
+    /// Whether this writer's row with `details` goes to the outbox ([`Writer::inboxes`]). One row
+    /// files at once instead: agent-queue's story row of an `agent-web-shot --walk` item (its
+    /// `item:` detail starts [`WALK_ITEM`]), while `notes-admit-walk` is on. The walk tags that row
+    /// and drops it before it ends, which it cannot do to an outbox line (ask HyR3Vo, ar-9999).
+    /// The `epic: new` of a plan the human approved in this session files at once too
+    /// ([`Writer::approved_plan_epic`]).
+    pub(super) fn inboxes_row(&self, text: &str, details: &[String]) -> bool {
+        self.inboxes() && !self.walk_story(details) && !self.approved_plan_epic(text)
+    }
+
+    /// A session the human opened filing the `epic: new` of a plan the human approved in it, while
+    /// `notes-plan-approved-epic` is on: the approval is the human's go-ahead, so the plan's chain
+    /// is not held behind inbox-triage (planning.md, Epic:). A dispatched, headless or runner
+    /// writer has no `attended` session, so its epic still waits in the outbox.
+    pub(super) fn approved_plan_epic(&self, text: &str) -> bool {
+        let (Some(session), Some(ledger)) = (self.attended.as_deref(), self.approvals.as_deref())
+        else {
+            return false;
+        };
+        admission::exempt(admission::PLAN_APPROVED_EPIC) && approved_in(ledger, session, text)
+    }
+
+    /// The refusals a row that skips the outbox meets before anything is written: an epic on the
+    /// agent board ([`refuse_epic_on_board`]), and for an approved plan's epic
+    /// ([`Writer::approved_plan_epic`]) the system and standing-epic checks a session's own epic
+    /// meets with triage off. `board` is the board's name and project dir.
+    pub(super) fn refuse_direct(
+        &self,
+        inbox: bool,
+        lane: Lane,
+        text: &str,
+        board: (&str, &Path),
+        systems: Option<&str>,
+    ) -> Result<()> {
+        if inbox {
+            return Ok(());
+        }
+        refuse_epic_on_board(lane, &[text])?;
+        if self.approved_plan_epic(text) {
+            let (name, dir) = board;
+            let canon = dir.file_name().map_or(name.into(), |n| n.to_string_lossy());
+            refuse_unknown_system(text, &canon, systems)?;
+            session_grammar(&format!("- [ ] {text}"))?;
+        }
+        Ok(())
+    }
+
+    fn walk_story(&self, details: &[String]) -> bool {
+        self.name.as_deref() == Some(crate::ingest::ORIGIN_STORY)
+            && details.iter().any(|d| {
+                d.strip_prefix("item: ")
+                    .is_some_and(|slug| slug.starts_with(WALK_ITEM))
+            })
+            && admission::exempt(admission::ADMIT_WALK)
     }
 
     /// A row triage would file while inbox-triage is off: nothing reads the outbox, so the writer

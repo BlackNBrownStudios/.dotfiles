@@ -7,6 +7,7 @@
 use agent_core::board_feed;
 use serde::{Deserialize, Serialize};
 
+use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::projects::Card;
 use crate::session_actions::Runner;
@@ -150,7 +151,7 @@ pub struct LastScore {
     pub project: String,
     pub version: String,
     /// The `## Score` line.
-    pub line: String,
+    pub line: Shown,
 }
 
 /// Projects' Last score table: one row per project with a scored window, its version linking to
@@ -166,7 +167,7 @@ impl Row for LastScore {
         match col {
             "project" => Val::word(&self.project),
             "version" => Val::word(&self.version),
-            "line" => Val::word(&self.line),
+            "line" => Val::word(self.line.full()),
             _ => Val::None,
         }
     }
@@ -204,7 +205,7 @@ pub fn last_scores(cards: &[Card]) -> Vec<LastScore> {
             let w = c.last_window.as_ref()?;
             Some(LastScore {
                 profile: c.profile.clone(),
-                project: c.name.clone(),
+                project: c.project.clone(),
                 version: w.version.clone(),
                 line: w.line.clone(),
             })
@@ -309,7 +310,7 @@ mod tests {
             profile: "bnb".into(),
             project: project.into(),
             version: "v0.5.6".into(),
-            line: "score".into(),
+            line: Shown::note("score"),
         };
         let rows = [row("game"), row("tool")];
         let (kept, table) = View::new::<LastScore>("project:tool", "", "", "").summary(&rows);
@@ -327,15 +328,15 @@ mod tests {
     fn only_a_card_with_a_score_has_one() {
         let scored = Card {
             profile: "bnb".into(),
-            name: "game".into(),
+            project: "game".into(),
             last_window: Some(LastWindow {
                 version: "v0.5.6".into(),
-                line: "score".into(),
+                line: Shown::note("score"),
             }),
             ..Default::default()
         };
         let bare = Card {
-            name: "tool".into(),
+            project: "tool".into(),
             ..Default::default()
         };
         let got = last_scores(&[bare, scored]);

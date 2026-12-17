@@ -343,6 +343,55 @@ review_verdict() {
   exit 1
 }
 
+# merge_failed <err>: the merge step failed (pr_merge, or the PR does not read MERGED after it). On a validate
+# pass (--verdict pass) whose author item sits in waiting/ (on an unrelated ask), fleet-dispatch reap leaves
+# waiting/ items alone, so nobody would re-land the PR (#5930 / ar-9054 idled 24h into a conflict, ar-10109):
+# first queue a high-priority land-step item (land-<item>-<head8>, admitted by caller_land and land-step,
+# recognized by land-step.jq and fleet-bench prs) to re-land it, without touching the author's wait. A closed
+# PR or an author not in waiting/ (review/ gets own_parked_pr once the validate item closes) queues nothing.
+merge_failed() {
+  validate_merge_handoff "$1"
+  fail merge "$1"
+}
+
+validate_merge_handoff() {
+  [ "$verdict" = pass ] || return 0
+  [[ "$1" != *"was closed while in"* ]] || return 0
+  local cur st proj lslug title body out rc=0 repo_opt='' plan_opt='' part_opt='' co sq="'" q="'\\''"
+  cur=$(aq_retry show "$item" --json 2>/dev/null) || {
+    echo "validate: could not read $item's state after merge failed, so no re-land item was queued" >&2
+    return 0
+  }
+  IFS=$'\t' read -r st proj < <(jq -r '[.state // "", .project // ""] | @tsv' <<<"$cur")
+  [ "$st" = waiting ] || return 0
+  [ -n "$proj" ] || { echo "validate: $item is waiting with no project, so no re-land item was queued" >&2; return 0; }
+  lslug="land-$item-${head:0:8}"
+  title="Land $pr_ref: re-land after merge failure ($item)"
+  # --repo only redirects gh (fail): a Forgejo PR is re-landed from a checkout of its repo.
+  [ -n "$fj" ] || [[ "$pr_ref" != */*#* ]] || repo_opt=" --repo ${pr_ref%#*}"
+  [ -z "$plan" ] || plan_opt=" --plan $plan${phase:+ --phase '${phase//$sq/$q}'}"
+  [ "$partial" -eq 0 ] || part_opt=' --partial'
+  if [ -n "$fj" ]; then co="from a checkout of ${repo:-${fj#*/}}: git fetch $remote pull/$pr/head && git checkout --detach FETCH_HEAD"
+  else co="gh pr checkout $pr${repo_opt:+ -R ${pr_ref%#*}}"; fi
+  body=$(cat <<EOF
+PR $pr_ref passed validation (${AGENT_QUEUE_ITEM:-validate} at ${head:0:8}), but its merge failed: $1
+Its author item $item sits in waiting/ on an unrelated ask, so this item owns re-landing $pr_ref.
+
+1. Work on PR $pr_ref's own branch ($co; when another worktree has the branch, work in that one).
+2. If the merge_group failure was a flake or pod kill (no code fault on the PR), re-run \`agent-land $pr$repo_opt --item $item$plan_opt$part_opt\` (no --verdict: the validate pass status is already on ${head:0:8}). If it is a real red or conflict, fix it on the PR's branch, push, and run \`agent-land $pr$repo_opt --item $item$plan_opt$part_opt\`.
+3. Once $pr_ref is merged (or a new validate item is queued for a new head), run \`agent-queue move $lslug done --status ok --why "re-landed $pr_ref for $item"\` and wind down.
+EOF
+)
+  out=$(AGENT_QUEUE_START=0 aq_retry add --project "$proj" --priority high --from "auto:validate" --slug "$lslug" \
+    --title "$title" -- "$body" 2>&1) || rc=$?
+  case "$rc" in
+    0) echo "validate: $item is waiting, so queued $lslug to re-land $pr_ref" ;;
+    5) echo "validate: $item is waiting; $lslug filed on the $proj board to re-land $pr_ref" ;;
+    *) if [[ "$out" == *"already in the queue"* ]]; then echo "validate: $lslug already exists, so no second re-land item was queued for $pr_ref"
+       else echo "validate: $item is waiting, and could not queue $lslug to re-land $pr_ref ($(lastline "$out"))" >&2; fi ;;
+  esac
+}
+
 # covers <sha>: the head that would merge is <sha>, or adds to it nothing but merges of <base>
 # (catch_up's clean merges), so a verdict on <sha> still reads its diff.
 covers() {
@@ -532,6 +581,7 @@ watch_gate() {
   local w out verb route
   w=$(json_watch "$1")
   watch_gate_taken "$1" "$w"
+  watch_gate_adopt "$1" "$w"
   [ -n "$w" ] || return 0
   if route=$(watch_route_owned "$w"); then
     # Only the refusal is the owner's: the merge is still the fix watermark, so a windowed probe counts from it.
@@ -566,6 +616,17 @@ watch_gate_taken() {
     [[ "$pr_ref" != */* ]] || verb=(resolve "$w" --pr "$pr_ref")
     if out=$(watch_probe "${verb[@]}"); then echo "$out (a red this item took over)"; else echo "agent-land: $out (a red this item took over, left to triage)" >&2; fi
   done <<<"$hashes"
+}
+
+# watch_gate_adopt <item json> <its own watch>: an item adopt-prs filed for a stranded PR (tag adopt) rechecks ADOPT_WATCH once its PR
+# merges, so the watch drops that PR now. Why: #5885 merged at 20:45Z on its adopt item, pr-stranded kept the TRIP of
+# its 20:13Z probe, and triage at 20:48Z reopened ar-9842 for a PR already landed. A recheck, not a resolve: this merge
+# is no fix of the watch, so it sets no watermark. Skipped when ADOPT_WATCH is the item's own watch, which watch_gate
+# probes. Never refuses: a watch still tripping on another PR, or a lock busy past the recheck's own wait, is triage's.
+watch_gate_adopt() {
+  local out
+  [ "$2" != "$ADOPT_WATCH" ] && [[ " $(jq -r '.tags // ""' <<<"$1") " == *" adopt "* ]] || return 0
+  if out=$(watch_probe recheck "$ADOPT_WATCH"); then echo "$out (this adopted PR's watch)"; else echo "agent-land: $out (this adopted PR's watch, left to triage)" >&2; fi
 }
 
 # ledger_cause <store key> -> the fix(ledger) row's cause, ledger:<key>:unlisted, each byte notes' cause

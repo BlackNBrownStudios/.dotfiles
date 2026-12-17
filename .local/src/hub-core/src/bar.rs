@@ -113,11 +113,11 @@ impl From<SessionRow> for BarSession {
         BarSession {
             bucket: r.bucket,
             project: r.project,
-            task: Shown::name(&r.task),
-            reason: Shown::note(&r.reason),
-            activity: Shown::note(&r.activity),
+            task: r.task,
+            reason: r.reason,
+            activity: r.activity,
             target: r.target,
-            queue_item: r.item,
+            queue_item: r.slug,
             pr: r.pr,
             pr_state: r.pr_state,
             ci: r.ci,
@@ -632,7 +632,7 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
             .take(READY_SENT)
             .map(|i| {
                 // An item added with no `type` header still has its `type(area):` in the task.
-                let said = crate::text::clean(&i.task);
+                let said = crate::text::clean(&i.item_text);
                 BarItem {
                     slug: i.slug.clone(),
                     project: i.project.clone(),

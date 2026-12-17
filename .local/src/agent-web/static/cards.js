@@ -12,14 +12,14 @@ function cardHtml(c) {
   const to = esc(c.link);
   const total = c.bar.reduce((n, s) => n + s.n, 0);
   const bar = total ? c.bar.map((s) => `<i class="${toneClass(s.tone)}" style="flex:${s.n}"></i>`).join("") : "<i></i>";
-  const parts = c.parts.map((p) => `<a class="kp" href="${p.link ? esc(p.link) : to}"><span>${esc(p.label)}</span><b class="${toneClass(p.tone)}">${esc(p.value)}</b></a>`).join("");
-  const row = (f) => `<a class="kf" href="${esc(f.link || c.link)}"><span><b>${esc(f.text)}</b>${f.sub ? `<small>${esc(f.sub)}</small>` : ""}</span>${f.tone !== "ok" ? `<em class="${toneClass(f.tone)}">${TONE_SAYS[f.tone]}</em>` : ""}</a>`;
-  const lists = c.lists.filter((l) => l.rows.length).map((l) => `<div class="kl"><div class="kfh">${esc(l.head)}</div>${l.rows.map(row).join("")}</div>`).join("");
+  const parts = c.parts.map((p) => `<a class="kp" href="${p.link ? esc(p.link) : to}"><span>${esc(shownFull(p.label))}</span><b class="${toneClass(p.tone)}">${esc(shownFull(p.value))}</b></a>`).join("");
+  const row = (f) => `<a class="kf" href="${esc(f.link || c.link)}"><span><b>${esc(shownFull(f.text))}</b>${shownFull(f.sub) ? `<small>${esc(shownFull(f.sub))}</small>` : ""}</span>${f.tone !== "ok" ? `<em class="${toneClass(f.tone)}">${TONE_SAYS[f.tone]}</em>` : ""}</a>`;
+  const lists = c.lists.filter((l) => l.rows.length).map((l) => `<div class="kl"><div class="kfh">${esc(shownFull(l.head))}</div>${l.rows.map(row).join("")}</div>`).join("");
   return `<section class="kcard" data-card="${esc(c.tab)}">` +
-    `<a class="kt" href="${to}" title="${esc(c.counted)}">${esc(c.title)}<span aria-hidden="true">-&gt;</span></a>` +
-    `<div class="kbig ${toneClass(c.tone)}">${esc(c.big)}<span class="ku">${esc(c.unit)}</span></div>` +
+    `<a class="kt" href="${to}" title="${esc(shownFull(c.counted))}">${esc(c.title)}<span aria-hidden="true">-&gt;</span></a>` +
+    `<div class="kbig ${toneClass(c.tone)}">${esc(shownFull(c.big))}<span class="ku">${esc(c.unit)}</span></div>` +
     `<div class="kbar" title="${esc(TONE_SAYS[c.tone])}">${bar}</div>` +
     (parts ? `<div class="kparts">${parts}</div>` : "") +
-    (c.error ? `<div class="cline warn">${esc(c.error)}</div>` : "") +
+    (c.error ? `<div class="cline warn">${esc(shownFull(c.error))}</div>` : "") +
     lists + (c.more ? `<a class="kmore" href="${to}">+${c.more} more -&gt;</a>` : "") + "</section>";
 }

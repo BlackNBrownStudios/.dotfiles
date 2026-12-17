@@ -372,8 +372,9 @@ fn history_reads_days_in_order_and_skips_bad_files() {
 struct Fixed(Result<String, String>);
 impl Runner for Fixed {
     fn run(&self, argv: &[String]) -> Result<String, String> {
-        if argv[0] == "notes" {
-            return Ok("/nonexistent".into());
+        // The janitor's topic: quiet, so these tests read asks alone.
+        if argv[0] == "curl" {
+            return Ok(String::new());
         }
         match argv.join(" ").as_str() {
             "agent-ask list --all --open" => self.0.clone(),
@@ -421,6 +422,7 @@ fn state_reads_asks_live_and_names_a_failed_read() {
         confs: dir.clone(),
         agentctl: dir.clone(),
         holds: dir.join("holds"),
+        janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let state = |f: &Path, r: &Fixed| state_with(f, r, &signals, 0, (vec![], vec![]));
     let s = state(&f, &Fixed(Ok(tsv.into())));
@@ -465,6 +467,7 @@ fn state_splits_one_open_read_into_pending_and_parked() {
         confs: dir.clone(),
         agentctl: dir.clone(),
         holds: dir.join("holds"),
+        janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let ruled = "R1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\thuman\tjudge\t\t\t\ttaste\tonly you know\tin session: b\t\t";
     // R2 is parked, R1 is not (parked_until is empty on an ask that is not parked).

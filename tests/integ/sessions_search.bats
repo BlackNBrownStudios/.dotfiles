@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# `sessions search`, the table behind prefix R: a title prints whole, a project gets 20
+# `sessions search`, the session search table: a title prints whole, a project gets 20
 # columns, a row with no title falls back to its first prompt capped at one row's worth,
 # and only sessions a human started are listed unless --all.
 # `claude-recall` is a stub reporting nothing new, so the fixture index is what is read.

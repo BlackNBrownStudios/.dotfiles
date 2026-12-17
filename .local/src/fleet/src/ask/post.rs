@@ -8,7 +8,7 @@ use super::due::Out;
 use super::reply::oneline;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
-use super::{check, delay, judge, route, set, EX_BAD_CALL, EX_MISSING};
+use super::{check, delay, judge, options, route, scope, set, EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::{self, Ask, Scope};
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -52,6 +52,8 @@ struct Post {
     check: String,
     sets: String,
     blocker: String,
+    /// The blocker came from human-actions.conf's wording match, not --blocker.
+    blocker_derived: bool,
     previews: String,
     wait: bool,
     question: String,
@@ -229,20 +231,13 @@ fn resume_form(resume: &str, bin: &str) -> Res<()> {
 /// `option_notes`. Every option carries its meaning: a bare label is what the judge defers on
 /// and what the human cannot weigh from a board.
 fn split_options(raw: &str) -> Res<(String, String)> {
-    let (mut slugs, mut notes, mut bare) = (Vec::new(), Vec::new(), Vec::new());
-    for o in raw.split('|') {
-        let (slug, note) = o.split_once('=').unwrap_or((o, ""));
-        let (slug, note) = (oneline(slug), oneline(note));
-        if note.is_empty() {
-            bare.push(slug.clone());
+    match options::option_pairs(raw) {
+        Ok(pairs) => {
+            let (slugs, notes): (Vec<String>, Vec<String>) = pairs.into_iter().unzip();
+            Ok((slugs.join("|"), notes.join("|")))
         }
-        slugs.push(slug);
-        notes.push(note);
+        Err(bare) => no(&format!("agent-ask post: every option needs its meaning, --options 'slug=what it does|slug=what it does' (no meaning: {bare})."), EX_BAD_CALL),
     }
-    if !bare.is_empty() {
-        return no(&format!("agent-ask post: every option needs its meaning, --options 'slug=what it does|slug=what it does' (no meaning: {}).", bare.join(", ")), EX_BAD_CALL);
-    }
-    Ok((slugs.join("|"), notes.join("|")))
 }
 
 /// A line with each `"..."` pair taken out.
@@ -1013,7 +1008,9 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
         "{} {} {} {} {} {}",
         p.task, p.question, p.context, p.options, p.option_notes, p.why
     );
+    let given = !p.blocker.is_empty();
     p.blocker = derive_blocker(env, &p, &format!("{} {notes}", p.question), &all);
+    p.blocker_derived = !given && !p.blocker.is_empty();
     warn_undefined(&p);
     if p.project.is_empty() {
         let cwd = std::env::current_dir()
@@ -1041,6 +1038,9 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     check_recommend(&p.options, &p.recommend, &p.why)?;
     post_check(env, &mut p)?;
     sets_check(&mut p)?;
+    if scope_question(&p) {
+        scope::requeue(env, &p.blocker)?;
+    }
     Ok(p)
 }
 
@@ -1048,6 +1048,22 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
 /// positional against its options, so only the same pair joins.
 fn set_would_drop(p: &Post, set: &str, options: &str) -> bool {
     !p.sets.is_empty() && (set != p.sets || options != oneline(&p.options))
+}
+
+/// A question on the gh workflow-scope blocker from an unattended session, which `scope::requeue`
+/// may route to a worker instead of the human: the blocker given, or derived from words that name
+/// the gh scope (`scope::WORDS`). An attended session's live item is never requeued under it.
+fn scope_question(p: &Post) -> bool {
+    p.blocker.ends_with(scope::CAUSE)
+        && p.resume.is_empty()
+        && p.kind == "question"
+        && !attended()
+        && (!p.blocker_derived
+            || grep_e(
+                scope::WORDS,
+                &format!("{} {}", p.question, p.option_notes),
+                true,
+            ))
 }
 
 pub fn post(env: &Env, words: &[String]) -> Out {

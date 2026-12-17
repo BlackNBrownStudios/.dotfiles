@@ -44,13 +44,14 @@ const ctx = vm.createContext({
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "board.js", "jobs.js", "watch.js", "shepherd.js", "sessions.js", "fleet.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
+const shown = (role, text) => ({ role, text });
 const call = (id, o = {}) => ({ id, at: 1793942659, ms: 3222, ok: true, model: "claude-sonnet-5-5", cost: 0.0871, tokens: 30457, link: `https://lf/project/P/sessions/${id}`, ...o });
 const worker = (name, registry) => ({
-  name, lane: "observe", description: "", schedule: "", enabled: true, state: "idle", running_since: null, usual_s: null, overdue: false, last: null,
+  name, lane: "observe", description: shown("note", ""), schedule: "", enabled: true, state: "idle", running_since: null, usual_s: null, overdue: false, last: null,
   runs_24h: 0, failed_24h: 0, why: null, next: null, score: null, detail: "",
   registry: {
-    kind: "call", trigger: "called by its caller", role: "distill", role_desc: "reads and returns data",
-    caps: "write no, task no, bash no, mcp none", model: "claude-sonnet-5-5", effect: "acts",
+    kind: "call", trigger: shown("sub", "called by its caller"), role: "distill", role_desc: shown("note", "reads and returns data"),
+    caps: shown("note", "write no, task no, bash no, mcp none"), model: "claude-sonnet-5-5", effect: "acts",
     prompt: "/home/k/.config/agent-ask/policy.md",
     calls: { n_24h: 14, errors_24h: 1, cost_24h: 0.12, tokens_24h: 864905, p95_ms: 7100, prompt_sha: "3fa1c2d", recent: [call("s1"), call("s2", { ok: false, link: "" })] },
     eval: null,
@@ -60,12 +61,12 @@ const worker = (name, registry) => ({
 const judge = { agree: 0, disagree: 0, deferred: 0, pending: 0, unscored: 0, precision: null, kappa: null, prompt: "3fa1c2d",
   week: { live_pct: 25, coverage: 40, precision: 91 },
   verdicts: [
-    { id: "a", project: "ucp", question: "land it?", type: "ship_deploy", rule: "ship_deploy", said: "answered", judge: "a", reason: "merged, not live", evidence: "merged", you: "kept", score: "right", at: 1793942659 },
-    { id: "b", project: "trader", question: "which login?", type: "human_fact", rule: "knowledge", said: "passed", judge: "", reason: "only you know", evidence: "your login", you: "pending", score: "pending", at: 1793942600 },
-    { id: "c", project: "ucp", question: "quarantine it?", type: "ci_capacity_ops", rule: "ci_capacity_ops", said: "would answer", judge: "a", reason: "rule says so", evidence: "", you: "b", score: "wrong", at: 1793942500 },
+    { id: "a", project: "ucp", question: shown("note", "land it?"), type: "ship_deploy", rule: "ship_deploy", said: "answered", judge: shown("note", "a"), reason: shown("note", "merged, not live"), evidence: shown("note", "merged"), you: shown("note", "kept"), score: "right", at: 1793942659 },
+    { id: "b", project: "trader", question: shown("note", "which login?"), type: "human_fact", rule: "knowledge", said: "passed", judge: shown("note", ""), reason: shown("note", "only you know"), evidence: shown("note", "your login"), you: shown("note", "pending"), score: "pending", at: 1793942600 },
+    { id: "c", project: "ucp", question: shown("note", "quarantine it?"), type: "ci_capacity_ops", rule: "ci_capacity_ops", said: "would answer", judge: shown("note", "a"), reason: shown("note", "rule says so"), evidence: shown("note", ""), you: shown("note", "b"), score: "wrong", at: 1793942500 },
   ],
   // hub_core::fleet::Judge::view's summary, counted over every verdict, not only the three sent.
-  table: { q: "", state: "", sort: "", dir: "desc", total: 120, shown: 120, facets: [], legend: "passed: it left the ask to you",
+  table: { q: "", state: "", sort: "", dir: "desc", total: 120, shown: 120, facets: [], legend: shown("note", "passed: it left the ask to you"),
     states: [{ name: "all", n: 120 }, { name: "answered", n: 40 }, { name: "would answer", n: 50 }, { name: "passed", n: 30 }, { name: "wrong", n: 7, tone: "bad" }],
     columns: ["when", "project", "type", "said", "question", "why", "you"].map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc", role: key === "question" ? "lead" : ["said", "why", "you"].includes(key) ? "glance" : "" })) },
   cells: [
@@ -89,7 +90,7 @@ const data = {
         ],
       },
     }),
-    worker("dream", { kind: "oneshot", trigger: "*-*-* 03:00:00", calls: { n_24h: 0, errors_24h: 0, cost_24h: null, tokens_24h: 0, p95_ms: null, prompt_sha: "", recent: [] } }),
+    worker("dream", { kind: "oneshot", trigger: shown("sub", "*-*-* 03:00:00"), calls: { n_24h: 0, errors_24h: 0, cost_24h: null, tokens_24h: 0, p95_ms: null, prompt_sha: "", recent: [] } }),
   ],
 };
 
@@ -137,8 +138,8 @@ test("Log's verdict lists draw the server's pages under their pagers, clamp long
   const s = vm.runInContext("st", ctx), vs = vm.runInContext("vst", ctx), per = 20;
   Object.assign(s, { tab: "log", arg: "judges" });
   s.views.log = "";
-  const verdicts = Array.from({ length: per }, (_, i) => ({ ...judge.verdicts[0], id: `v${i}`, question: `question-${i}?` }));
-  const recent = Array.from({ length: per }, (_, i) => ({ ts: 1793942659, project: "p", key: `row-${i}`, verdict: "skip", reason: "tier 3", tier: 3, clear: false }));
+  const verdicts = Array.from({ length: per }, (_, i) => ({ ...judge.verdicts[0], id: `v${i}`, question: shown("note", `question-${i}?`) }));
+  const recent = Array.from({ length: per }, (_, i) => ({ ts: 1793942659, project: "p", key: `row-${i}`, verdict: "skip", reason: shown("note", "tier 3"), tier: 3, clear: false }));
   vs.data = { ...data, judge: { ...judge, verdicts, table: { ...judge.table, shown: per + 4, pager: { page: 1, pages: 2, per } } },
     dispatch: { ...data.dispatch, recent, table: dispatchTable(per + 2, per + 2, { page: 1, pages: 2, per }) } };
   vs.render();
@@ -169,7 +170,7 @@ test("Log's verdict lists draw the server's pages under their pagers, clamp long
 const st = vm.runInContext("st", ctx);
 // The Runners inner tab shown, its table and no runner page.
 const onRunners = () => { st.tab = "sessions"; st.arg = "runners"; st.page = ""; st.sel = null; };
-const wrow = (o) => ({ tier: 2, kind: "observe", who: "ask-judge", state: "idle", since: 1793942000, for: "Answers asks it can", doing: "next 14:00", under: "called by dream", ...o });
+const wrow = (o) => ({ tier: 2, kind: "observe", who: "ask-judge", state: "idle", since: 1793942000, for: shown("note", "Answers asks it can"), doing: shown("note", "next 14:00"), under: shown("sub", "called by dream"), ...o });
 const COLS = ["kind", "who", "state", "cost", "since", "for", "doing", "under"];
 const table = (o = {}) => ({
   q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3,
@@ -179,9 +180,9 @@ const table = (o = {}) => ({
   ...o,
 });
 const people = [
-  wrow({ tier: 1, kind: "lead", who: "fleet-dispatch", for: "Starts a one-shot session per small agent row", under: "2 sessions" }),
-  wrow({ state: "failed", cost_24h: 4.5, doing: "no gateway route (2 failed 24h)" }),
-  wrow({ who: "inbox-triage", for: "files the inbox", under: "" }),
+  wrow({ tier: 1, kind: "lead", who: "fleet-dispatch", for: shown("note", "Starts a one-shot session per small agent row"), under: shown("sub", "2 sessions") }),
+  wrow({ state: "failed", cost_24h: 4.5, doing: shown("note", "no gateway route (2 failed 24h)") }),
+  wrow({ who: "inbox-triage", for: shown("note", "files the inbox"), under: shown("sub", "") }),
 ];
 // What hub_core::links sends beside those rows (`Who::link`); the page builds no `#...` itself.
 const links = [
@@ -189,7 +190,7 @@ const links = [
   { who: "#sessions/runners/ask-judge" },
   { who: "#sessions/runners/inbox-triage" },
 ];
-const fleetData = { ...data, who: people, legend: ["lead runs or watches the sessions", "observe reports"], table: table({ links }), hidden: 0 };
+const fleetData = { ...data, who: people, legend: [shown("note", "lead runs or watches the sessions"), shown("note", "observe reports")], table: table({ links }), hidden: 0 };
 
 test("a runner row opens its page on Sessions' Runners, and a lead counts the sessions it oversees", () => {
   onRunners();
@@ -226,7 +227,7 @@ test("the Runners table is drawn only while its inner tab shows", () => {
 
 test("a held runner reads red and the held chip counts it", () => {
   onRunners();
-  const held = wrow({ state: "held", doing: "budget: over its daily budget: $5.03 of $5" });
+  const held = wrow({ state: "held", doing: shown("note", "budget: over its daily budget: $5.03 of $5") });
   vm.runInContext("fst", ctx).data = { ...fleetData, who: [held], table: table({ states: [{ name: "all", n: 1 }, { name: "held", n: 1 }] }) };
   ctx.renderRunners();
   const h = box.innerHTML;
@@ -262,7 +263,7 @@ test("KIND and FOR say what each row is and why it is deployed, under the lanes.
   ctx.renderRunners();
   assert.match(box.innerHTML, /<div class="muted legend">-<\/div>/, "no lanes.tsv reads as -");
   assert.doesNotMatch(box.innerHTML, /cline warn/, "every session has a lead: no line");
-  vm.runInContext("fst", ctx).data = { ...fleetData, unled: "2 sessions no lead oversees" };
+  vm.runInContext("fst", ctx).data = { ...fleetData, unled: shown("note", "2 sessions no lead oversees") };
   ctx.renderRunners();
   assert.match(box.innerHTML, /<div class="cline warn"><a class="tl" href="#sessions\/sessions">2 sessions no lead oversees<\/a><\/div>/, "the sessions no lead takes, a line over the table");
 });
@@ -379,11 +380,11 @@ const served = (p) => {
   return { ...out, calls };
 };
 const rawRunner = (name, o = {}) => ({
-  at: 1793942659, name, errors: [], lane: "observe", description: "files the inbox", enabled: true, state: "idle", running_since: null,
-  next: 1793946000, registry: worker(name, { kind: "persistent", trigger: "always on" }).registry,
+  at: 1793942659, name, errors: [], lane: "observe", description: shown("note", "files the inbox"), enabled: true, state: "idle", running_since: null,
+  next: 1793946000, registry: worker(name, { kind: "persistent", trigger: shown("sub", "always on") }).registry,
   conf: [{ key: "KIND", value: "persistent" }, { key: "DETAIL", value: "ingest" }, { key: "API_TOKEN", value: "(set)" }],
   status: { state: "idle", detail: "3 filed; retry 14:20", next: "1793946000", updated: "1793942000" },
-  activity: [{ word: "WORKED", ok: true, at: 1793942000, text: "3 filed" }],
+  activity: [{ word: "WORKED", ok: true, at: 1793942000, text: shown("note", "3 filed") }],
   runs: [
     { source: "agentctl", name, state: "done", ok: false, result: "FAILED", started: 1793941000, finished: 1793941060, secs: 60, detail: "inv 1a2b3c4d", runs: 1,
       log: { kind: "runner", invocation: "1a2b3c4d", out: [0, 120], err: [0, 0] } },
@@ -487,7 +488,7 @@ test("a runner page draws its runs, status next, activity, 24h and 7d calls, ext
 
 test("a runner page's lists are tables paged by the server, each under its own keys; only the conf has a +N more", async () => {
   const base = rawRunner("inbox-triage");
-  const act = (i) => ({ word: "WORKED", ok: true, at: 1793942000 - i, text: `line ${i}` });
+  const act = (i) => ({ word: "WORKED", ok: true, at: 1793942000 - i, text: shown("note", `line ${i}`) });
   const page = runnerPage("inbox-triage", { shown: 1, activity: [0, 1, 2].map(act) });
   const h = await openPage("inbox-triage", { "inbox-triage": page });
   assert.match(h, /line 0/);
@@ -513,7 +514,7 @@ test("a runner page's lists are tables paged by the server, each under its own k
   const e = await openPage("ask-judge", { "ask-judge": evald });
   assert.match(e, /<summary>Per rule, under its current prompt<\/summary>.*<div data-tbl="ue">.*<td>ship_deploy<\/td>/s);
   assert.doesNotMatch(e, /<td>taste<\/td>/);
-  const v = (key) => ({ ts: 1793942000, project: "dotfiles", key, verdict: "skip", tier: 2, clear: true, reason: "r" });
+  const v = (key) => ({ ts: 1793942000, project: "dotfiles", key, verdict: "skip", tier: 2, clear: true, reason: shown("note", "r") });
   const disp = { counts_24h: {}, counts_7d: {}, log_24h: {}, partial: false, recent: [v("row one")], table: dispatchTable(2, 2) }; // the server cut the page to `shown`
   const d = await openPage("dispatch-judge", { "dispatch-judge": runnerPage("dispatch-judge", { shown: 1, extras: { kind: "dispatch-verdicts", dispatch: disp } }) });
   assert.match(d, /row one/);
@@ -560,8 +561,8 @@ test("an unknown runner shows the server's words, and a judge page carries the m
   const miss = await openPage("nope", {});
   assert.match(miss, /<div class="kb-card err">Could not read fleet \(HTTP 404\): no runner named nope/);
   const disp = { counts_24h: { dispatch: 2, skip: 5 }, counts_7d: { dispatch: 9, skip: 30 }, log_24h: { started: 2, reaped: 1, filled: 4 }, partial: false,
-    recent: [{ ts: 1793942000, project: "dotfiles", lane: "human", key: "fix the thing", verdict: "skip", tier: 2, clear: true, reason: "clear and small" },
-      { ts: 1793941000, project: "dotfiles", key: "an old record", verdict: "dispatch", tier: 2, clear: true, reason: "before lane" }], table: dispatchTable(2, 2) };
+    recent: [{ ts: 1793942000, project: "dotfiles", lane: "human", key: "fix the thing", verdict: "skip", tier: 2, clear: true, reason: shown("note", "clear and small") },
+      { ts: 1793941000, project: "dotfiles", key: "an old record", verdict: "dispatch", tier: 2, clear: true, reason: shown("note", "before lane") }], table: dispatchTable(2, 2) };
   const h = await openPage("dispatch-judge", { "dispatch-judge": runnerPage("dispatch-judge", { extras: { kind: "dispatch-verdicts", dispatch: disp } }) });
   assert.match(h, /<h2 class="sec">Dispatch judge<\/h2>/);
   assert.match(h, /<span class="tl">started<\/span><span class="tv">2<\/span>/);

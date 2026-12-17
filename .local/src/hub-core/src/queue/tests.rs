@@ -43,7 +43,7 @@ fn add_of(project: &str, mode: &str, priority: &str, tags: &str, task: &str) -> 
         mode: mode.into(),
         priority: priority.into(),
         tags: tags.into(),
-        task: task.into(),
+        item_text: task.into(),
         ..Add::default()
     }
 }
@@ -133,7 +133,7 @@ fn stuck_queue() -> Queue {
     let health = |bucket: &str| Health {
         bucket: bucket.into(),
         idle_min: Some(42),
-        reason: "PR #7 CI red".into(),
+        reason: crate::display::Shown::note("PR #7 CI red"),
         target: "lab/x-agent-3:1".into(),
         ci: Some("FAIL".into()),
     };

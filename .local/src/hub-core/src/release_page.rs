@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::builds::{Run, RunKey};
+use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::pipeline::dated;
 use crate::release_graph::{Reached, Shipment};
@@ -121,17 +122,17 @@ pub struct Action {
     /// `green`, `red`, `running`, `queued` or `other`: the runs table's state.
     pub state: String,
     pub level: Level,
-    pub started_text: String,
-    pub took_text: String,
+    pub started_text: Shown,
+    pub took_text: Shown,
     /// The run's page in the hub.
     pub href: String,
     /// The run on its forge.
     pub url: String,
     pub jobs: Vec<StageJob>,
     /// Its jobs' runner waits, longest first (`wait_line`); empty when none waited or none is archived.
-    pub wait_text: String,
+    pub wait_text: Shown,
     /// Why no job is listed: the archive has not reached it, or holds only some of them.
-    pub jobs_note: String,
+    pub jobs_note: Shown,
 }
 
 /// A channel the app declares, as the stage after the runs: reached by this cut or not.
@@ -141,12 +142,12 @@ pub struct Channel {
     pub channel: String,
     pub reached: bool,
     /// `deploy 11-19 14:02`, `pin`, `live`; else what the channel holds now (`live v0.5.0-x3`).
-    pub text: String,
+    pub text: Shown,
 }
 
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Stage {
-    pub label: String,
+    pub label: Shown,
     pub actions: Vec<Action>,
 }
 
@@ -156,14 +157,14 @@ pub struct Stage {
 pub struct Timing {
     /// How long the newest run took, seconds; none while it runs or when the cut did not run it.
     pub took: Option<i64>,
-    pub took_text: String,
+    pub took_text: Shown,
     /// Its jobs' runner wait (each job's created to started, summed), seconds.
     pub wait: Option<i64>,
-    pub wait_text: String,
+    pub wait_text: Shown,
     /// The attempt of its newest run: above 1 means it was re-run.
     pub attempts: u32,
     /// `took` minus the older cut's, `+2m10`, `-45s`, `same`; `-` when either has no time.
-    pub vs_text: String,
+    pub vs_text: Shown,
 }
 
 /// One cut of the version, a row of the history: its result per workflow.
@@ -174,24 +175,25 @@ pub struct Cut {
     pub tag: String,
     /// When it was tagged, what the table sorts `at` by.
     pub at: Option<i64>,
-    pub at_text: String,
+    pub at_text: Shown,
     /// The worst of its runs: `red`, `running`, `green`, or `no runs` when the ledger holds none.
     pub state: String,
     pub level: Level,
     /// The state of its newest run of each of the page's `workflows`, `-` for one it did not run.
-    pub results: Vec<String>,
-    /// Each of the page's `workflows` timed, in the same order as `results`.
+    #[serde(rename = "results")]
+    pub states: Vec<String>,
+    /// Each of the page's `workflows` timed, in the same order as `states`.
     pub times: Vec<Timing>,
     /// First start to last end over all its runs, seconds; none while any run is live or it has none.
     pub wall: Option<i64>,
-    pub wall_text: String,
+    pub wall_text: Shown,
     /// `wall` against the nearest older cut's that has runs, the previous version's after this one's.
-    pub wall_vs_text: String,
+    pub wall_vs_text: Shown,
     /// Runner wait summed over its runs' jobs, seconds; what the table sorts `wait` by.
     pub wait: Option<i64>,
-    pub wait_text: String,
-    pub reached_text: String,
-    pub prs_text: String,
+    pub wait_text: Shown,
+    pub reached_text: Shown,
+    pub prs_text: Shown,
     /// This cut drawn as the pipeline.
     pub href: String,
 }
@@ -203,14 +205,14 @@ pub struct Page {
     /// The cut drawn as the pipeline.
     pub tag: String,
     pub sha: String,
-    pub at_text: String,
+    pub at_text: Shown,
     /// The cut run that made the tag, drawn before it; none when the ledger has none.
     pub cut: Option<Stage>,
     /// The runs after the tag, by what started them; empty stages are left out.
     pub stages: Vec<Stage>,
     pub channels: Vec<Channel>,
     /// Why there is no channel stage: the app declares none.
-    pub channels_note: String,
+    pub channels_note: Shown,
     /// The history's columns, in stage order.
     pub workflows: Vec<String>,
     /// Every cut of the version, newest first.
@@ -218,8 +220,8 @@ pub struct Page {
     /// The version cut before this one (`0.5.3`), whose cuts time this version's first cut; empty
     /// when the app's history holds none or the ledger holds none of its runs.
     pub before_version: String,
-    pub prs_text: String,
-    pub rows_text: String,
+    pub prs_text: Shown,
+    pub rows_text: Shown,
     pub app_href: String,
     /// The version page of the project that owns the app (`version_page`): every app's cut of it
     /// and the rows aimed at it.
@@ -290,10 +292,10 @@ fn untagged(app: &App, runs: &[Run], want: &str) -> Option<Shipment> {
     Some(Shipment {
         tag,
         version: want.into(),
-        at_text: "not yet".into(),
-        reached_text: NONE.into(),
-        prs_text: NONE.into(),
-        rows_text: NONE.into(),
+        at_text: Shown::note("not yet"),
+        reached_text: Shown::note_kept(NONE),
+        prs_text: Shown::note_kept(NONE),
+        rows_text: Shown::note_kept(NONE),
         ..Default::default()
     })
 }
@@ -365,13 +367,13 @@ fn action(r: &Run, rec: Option<&Record>) -> Action {
         workflow: crate::builds::timed_as(&r.workflow, &r.path),
         state: r.state.clone(),
         level: r.level,
-        started_text: dated(r.started),
-        took_text: took_text(r.took),
+        started_text: Shown::note(&dated(r.started)),
+        took_text: Shown::note(&took_text(r.took)),
         href: Link::to(Kind::CiRun, format!("{}/{}", r.project(), r.id)).href(),
         url: r.url.clone(),
         jobs,
-        wait_text: rec.map(wait_line).unwrap_or_default(),
-        jobs_note,
+        wait_text: Shown::note(&rec.map(wait_line).unwrap_or_default()),
+        jobs_note: Shown::note(&jobs_note),
     }
 }
 
@@ -414,7 +416,7 @@ fn job_waits(rec: &Record) -> Vec<(&str, i64)> {
         .iter()
         .filter_map(|j| {
             let d = ts(&j.started_at)? - ts(&j.created_at)?;
-            (d >= 0).then_some((j.name.as_str(), d))
+            (d >= 0).then_some((j.job.as_str(), d))
         })
         .collect();
     w.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
@@ -509,11 +511,11 @@ fn timed(
             let before = older.iter().find_map(|o| newest_of(o, w)).and_then(took_of);
             Timing {
                 took,
-                took_text: took_text(took),
+                took_text: Shown::note(&took_text(took)),
                 wait,
-                wait_text: took_text(wait),
+                wait_text: Shown::note(&took_text(wait)),
                 attempts: r.map_or(0, |r| r.attempt),
-                vs_text: vs_text(took, before),
+                vs_text: Shown::note(&vs_text(took, before)),
             }
         })
         .collect()
@@ -542,7 +544,7 @@ fn cut_rows(
         .enumerate()
         .map(|(i, (s, rs))| {
             let (state, level) = worst(rs);
-            let results = workflows
+            let states = workflows
                 .iter()
                 .map(|w| newest_of(rs, w).map_or("-".into(), |r| r.state.clone()))
                 .collect();
@@ -560,13 +562,13 @@ fn cut_rows(
                 at_text: s.at_text.clone(),
                 state,
                 level,
-                results,
+                states,
                 times: timed(rs, workflows, &older, records),
                 wall,
-                wall_text: took_text(wall),
-                wall_vs_text: vs_text(wall, wall_before),
+                wall_text: Shown::note(&took_text(wall)),
+                wall_vs_text: Shown::note(&vs_text(wall, wall_before)),
                 wait,
-                wait_text: took_text(wait),
+                wait_text: Shown::note(&took_text(wait)),
                 reached_text: s.reached_text.clone(),
                 prs_text: s.prs_text.clone(),
                 href: link(project, &s.tag).href(),
@@ -577,8 +579,8 @@ fn cut_rows(
 
 fn reached_word(x: &Reached) -> String {
     match x.at {
-        Some(a) => format!("{} {}", x.how, dated(a)),
-        None => x.how.clone(),
+        Some(a) => format!("{} {}", x.kind, dated(a)),
+        None => x.kind.clone(),
     }
 }
 
@@ -587,7 +589,7 @@ fn stages_of(rs: &[&Run], records: &HashMap<RunKey, Record>) -> (Option<Stage>, 
     let mut stages: Vec<Stage> = STAGES
         .iter()
         .map(|l| Stage {
-            label: (*l).into(),
+            label: Shown::sub(l),
             actions: vec![],
         })
         .collect();
@@ -642,10 +644,10 @@ pub fn build(
                 id: c.id.clone(),
                 channel: c.channel.clone(),
                 reached: hit.is_some(),
-                text: hit.map_or_else(
-                    || format!("not reached, live {}", c.live_text),
+                text: Shown::note(&hit.map_or_else(
+                    || format!("not reached, live {}", c.live_text.full()),
                     reached_word,
-                ),
+                )),
             }
         })
         .collect();
@@ -659,9 +661,9 @@ pub fn build(
         cut,
         stages,
         channels_note: if declared.is_empty() {
-            "the app declares no channel".into()
+            Shown::note("the app declares no channel")
         } else {
-            String::new()
+            Shown::default()
         },
         channels,
         cuts: cut_rows(&app.project, &cuts, &by_cut, &before, &workflows, records),
@@ -680,21 +682,24 @@ pub fn build(
 fn action_lines(a: &Action) -> Vec<String> {
     let mut out = vec![format!(
         "    {}  {}  {}  {}",
-        a.workflow, a.state, a.started_text, a.took_text
+        a.workflow,
+        a.state,
+        a.started_text.full(),
+        a.took_text.full()
     )];
     if !a.wait_text.is_empty() {
-        out.push(format!("      {}", a.wait_text));
+        out.push(format!("      {}", a.wait_text.full()));
     }
     for j in a.jobs.iter().filter(|j| j.state != "green") {
-        let fail = if j.failing.is_empty() {
+        let fail = if j.step.is_empty() {
             String::new()
         } else {
-            format!(" at {}", j.failing)
+            format!(" at {}", j.step)
         };
-        out.push(format!("      {} {}{fail}", j.name, j.state));
+        out.push(format!("      {} {}{fail}", j.job, j.state));
     }
     if !a.jobs_note.is_empty() {
-        out.push(format!("      {}", a.jobs_note));
+        out.push(format!("      {}", a.jobs_note.full()));
     }
     out
 }
@@ -703,28 +708,35 @@ fn action_lines(a: &Action) -> Vec<String> {
 pub fn lines(p: &Page) -> Vec<String> {
     let mut out = vec![format!(
         "Release {} {}: {} tagged {}",
-        p.project, p.version, p.tag, p.at_text
+        p.project,
+        p.version,
+        p.tag,
+        p.at_text.full()
     )];
     for s in p.cut.iter().chain(&p.stages) {
-        out.push(format!("  {}", s.label));
+        out.push(format!("  {}", s.label.full()));
         out.extend(s.actions.iter().flat_map(action_lines));
     }
     out.push("  Channels".into());
     if !p.channels_note.is_empty() {
-        out.push(format!("    {}", p.channels_note));
+        out.push(format!("    {}", p.channels_note.full()));
     }
     for c in &p.channels {
-        out.push(format!("    {} {}", c.id, c.text));
+        out.push(format!("    {} {}", c.id, c.text.full()));
     }
-    out.push(format!("  PRs {}  rows {}", p.prs_text, p.rows_text));
+    out.push(format!(
+        "  PRs {}  rows {}",
+        p.prs_text.full(),
+        p.rows_text.full()
+    ));
     out.push(format!("  Cuts: {}", p.workflows.join(", ")));
     for c in &p.cuts {
         out.push(format!(
             "    {}  {}  {}  {}",
             c.tag,
-            c.at_text,
+            c.at_text.full(),
             c.state,
-            c.results.join(" ")
+            c.states.join(" ")
         ));
     }
     out.push(timings_head(p));
@@ -732,14 +744,14 @@ pub fn lines(p: &Page) -> Vec<String> {
         let per: Vec<String> = c
             .times
             .iter()
-            .map(|t| format!("{} {}", t.took_text, t.vs_text))
+            .map(|t| format!("{} {}", t.took_text.full(), t.vs_text.full()))
             .collect();
         out.push(format!(
             "    {}  wall {} {}  wait {}  {}",
             c.tag,
-            c.wall_text,
-            c.wall_vs_text,
-            c.wait_text,
+            c.wall_text.full(),
+            c.wall_vs_text.full(),
+            c.wait_text.full(),
             per.join("  ")
         ));
     }
@@ -787,9 +799,9 @@ mod tests {
         Shipment {
             tag: tag.into(),
             at: Some(at),
-            at_text: format!("t{at}"),
+            at_text: Shown::note(&format!("t{at}")),
             reached,
-            prs_text: "#1".into(),
+            prs_text: Shown::note_kept("#1"),
             ..Default::default()
         }
     }
@@ -807,7 +819,7 @@ mod tests {
                         id: "steam-beta".into(),
                         channel: "beta".into(),
                         at: Some(now - 15),
-                        how: "deploy".into(),
+                        kind: "deploy".into(),
                         run: None,
                     }],
                 ),
@@ -816,7 +828,7 @@ mod tests {
             channels: vec![Release {
                 id: "steam-beta".into(),
                 channel: "beta".into(),
-                live_text: "v0.5.0-game7".into(),
+                live_text: crate::display::Shown::sub("v0.5.0-game7"),
                 ..Default::default()
             }],
             ..Default::default()
@@ -865,11 +877,11 @@ mod tests {
                 complete: true,
                 jobs: vec![Job {
                     id: 7,
-                    name: "Build".into(),
-                    conclusion: Some("failure".into()),
+                    job: "Build".into(),
+                    result: Some("failure".into()),
                     steps: vec![Step {
-                        name: "Export".into(),
-                        conclusion: Some("failure".into()),
+                        step: "Export".into(),
+                        result: Some("failure".into()),
                         ..Default::default()
                     }],
                     ..Default::default()
@@ -894,7 +906,7 @@ mod tests {
         assert_eq!(p.stages[1].label, "Started by a run");
         let ios = &p.stages[0].actions[1];
         assert_eq!(
-            (ios.jobs[0].state.as_str(), ios.jobs[0].failing.as_str()),
+            (ios.jobs[0].state.as_str(), ios.jobs[0].step.as_str()),
             ("red", "Export")
         );
         assert_eq!(
@@ -908,7 +920,7 @@ mod tests {
         let rows: Vec<(&str, &str, Vec<String>)> = p
             .cuts
             .iter()
-            .map(|c| (c.tag.as_str(), c.state.as_str(), c.results.clone()))
+            .map(|c| (c.tag.as_str(), c.state.as_str(), c.states.clone()))
             .collect();
         assert_eq!(
             rows,
@@ -938,7 +950,7 @@ mod tests {
         assert_eq!(p.tag, "v0.5.3-game2");
         assert!(p.stages.is_empty());
         assert!(p.channels[0].reached);
-        assert!(p.channels[0].text.starts_with("deploy "));
+        assert!(p.channels[0].text.text().starts_with("deploy "));
         assert_eq!(p.cuts[0].state, "no runs");
         assert_eq!(p.cuts[1].href, "#releases/apps/game%2Fv0.5.3-game2");
         let text = lines(&p).join("\n");
@@ -1001,8 +1013,8 @@ mod tests {
         let jobs = jobs
             .iter()
             .map(|(name, wait)| Job {
-                name: (*name).into(),
-                conclusion: Some("success".into()),
+                job: (*name).into(),
+                result: Some("success".into()),
                 created_at: Some(iso(at)),
                 started_at: Some(iso(at + wait)),
                 completed_at: Some(iso(at + wait + 60)),
@@ -1020,7 +1032,7 @@ mod tests {
     /// A job of the archive created at `created` and started at `started`, both RFC 3339.
     fn job_at(name: &str, created: &str, started: &str) -> Job {
         Job {
-            name: name.into(),
+            job: name.into(),
             created_at: Some(created.into()),
             started_at: Some(started.into()),
             ..Default::default()
@@ -1072,7 +1084,7 @@ mod tests {
         let c = &p.cuts[0];
         assert_eq!(c.times[0].wait, Some(18533));
         assert_eq!(
-            (c.times[0].wait_text.as_str(), c.wait_text.as_str()),
+            (c.times[0].wait_text.text(), c.wait_text.text()),
             ("5h08", "5h08")
         );
         let a = &p.stages[0].actions[0];
@@ -1231,7 +1243,7 @@ mod tests {
         live.ended_at = None;
         let p = build(&app(), &[live], &HashMap::new(), "0.5.3").unwrap();
         let c = &p.cuts[0];
-        assert_eq!((c.wall, c.wall_text.as_str()), (None, "-"));
+        assert_eq!((c.wall, c.wall_text.text()), (None, "-"));
         assert_eq!(c.times[0].took, None);
         assert_eq!(c.times[0].vs_text, "-");
     }
@@ -1271,7 +1283,7 @@ mod tests {
             .chain(&p.stages)
             .map(|s| {
                 let states = s.actions.iter().map(|x| x.state.as_str()).collect();
-                (s.label.as_str(), states)
+                (s.label.text(), states)
             })
             .collect();
         assert_eq!(
@@ -1309,10 +1321,10 @@ mod tests {
         lost.level = Level::Bad;
         let failed = vec![lost];
         let p = build(&a, &failed, &HashMap::new(), "0.5.9").expect("a failed cut is a page");
-        assert_eq!((p.tag.as_str(), p.at_text.as_str()), ("v0.5.9", "not yet"));
+        assert_eq!((p.tag.as_str(), p.at_text.text()), ("v0.5.9", "not yet"));
         let stage = p.cut.as_ref().unwrap();
         assert_eq!(
-            (stage.label.as_str(), stage.actions[0].state.as_str()),
+            (stage.label.text(), stage.actions[0].state.as_str()),
             ("The cut", "red")
         );
         assert_eq!(p.cuts.len(), 1);

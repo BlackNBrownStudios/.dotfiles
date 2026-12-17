@@ -305,7 +305,7 @@ impl Controls {
             return;
         }
         let mut parts = self.capacity.iter().flat_map(|c| &c.parts);
-        match parts.find_map(|p| Some((p.action?.to_string(), p.confirm.clone()))) {
+        match parts.find_map(|p| Some((p.action?.to_string(), p.confirm.full().to_string()))) {
             Some(armed) => {
                 self.said = None;
                 self.starting = Some(armed);
@@ -526,7 +526,7 @@ impl Controls {
             },
             None => "".into(),
         };
-        let task = match x.task.as_str() {
+        let task = match x.task.text() {
             "" => dash(r.live.map_or("", |(a, _)| a.plan_slug.as_str())).into(),
             t => t.into(),
         };
@@ -554,7 +554,7 @@ impl Controls {
         };
         vec![
             stage,
-            dash(&x.activity).into(),
+            dash(x.activity.text()).into(),
             dash(&x.project).into(),
             task,
             dash(&x.by).into(),
@@ -565,7 +565,7 @@ impl Controls {
             dash(&x.account).into(),
             dash(&x.harness).into(),
             dash(&x.close).into(),
-            dash(&x.item).into(),
+            dash(&x.slug).into(),
             x.source.name().into(),
             session.into(),
             cell(dash(&x.runs_on), p.dim()),
@@ -643,7 +643,7 @@ impl Controls {
         if r.row.source != Source::Live {
             let card = page
                 .and_then(|(_, p)| p.as_ref())
-                .map(|p| p.outcome.as_str());
+                .map(|p| p.card_md.as_str());
             out.push(field("OUTCOME", ""));
             for l in card.unwrap_or_default().lines() {
                 out.push(clip_line(Line::raw(format!("  {l}")), w));
@@ -701,8 +701,8 @@ pub(crate) fn page_field(part: &PagePart, p: Palette, w: usize) -> Line<'static>
         _ => None,
     };
     let text = match url {
-        Some(u) => format!("{}  {u}", part.text),
-        None => part.text.clone(),
+        Some(u) => format!("{}  {u}", part.text.full()),
+        None => part.text.full().to_string(),
     };
     let style = if part.warn {
         p.warn()
@@ -763,7 +763,7 @@ pub mod tests {
             ..Default::default()
         };
         let mut s = Session::from(&a);
-        s.items = vec!["fix-the-thing".into()];
+        s.item_ids = vec!["fix-the-thing".into()];
         (a, s)
     }
 
@@ -870,19 +870,22 @@ pub mod tests {
         Capacity {
             parts: vec![
                 Part {
-                    text: "2 live: 2 hand".into(),
+                    text: hub_core::display::Shown::note("2 live: 2 hand"),
                     ..Part::default()
                 },
                 Part {
-                    text: if stopped {
+                    text: hub_core::display::Shown::note(if stopped {
                         "shepherd timer stopped"
                     } else {
                         "shepherd on"
-                    }
-                    .into(),
+                    }),
                     warn: stopped,
                     action: stopped.then_some("runners-reload"),
-                    confirm: if stopped { "Reload the runners?" } else { "" }.into(),
+                    confirm: hub_core::display::Shown::note(if stopped {
+                        "Reload the runners?"
+                    } else {
+                        ""
+                    }),
                     ..Part::default()
                 },
             ],
@@ -931,6 +934,26 @@ pub mod tests {
         assert_eq!(
             press(&mut c, KeyCode::Char('y')),
             Ask::Start("runners-reload".into())
+        );
+    }
+
+    // The confirm is asked in its whole words: a sentence past the note's cap keeps its last clause.
+    #[test]
+    fn a_long_confirm_is_asked_whole() {
+        let mut c = Controls::default();
+        let mut cap = capacity(true);
+        let long = format!(
+            "{} and drop its queue?",
+            "Reload every runner pool ".repeat(10)
+        );
+        cap.parts[1].confirm = hub_core::display::Shown::note(&long);
+        assert_ne!(cap.parts[1].confirm.text(), long.trim(), "the note cuts it");
+        c.capacity = Some(cap);
+        press(&mut c, KeyCode::Char('T'));
+        let asked = c.starting.as_ref().map(|(_, q)| q.as_str());
+        assert!(
+            asked.is_some_and(|q| q.ends_with("drop its queue?")),
+            "{asked:?}"
         );
     }
 
@@ -1027,8 +1050,9 @@ pub mod tests {
         let mut c = Controls::default();
         c.set(fixture());
         let mut cap = capacity(true);
-        cap.parts[0].text =
-            "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other".into();
+        cap.parts[0].text = hub_core::display::Shown::note(
+            "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other",
+        );
         c.capacity = Some(cap);
         let p = Palette { no_color: true };
         let lines: Vec<String> = c.lines(p, 0, 80).iter().map(crate::fit::plain).collect();

@@ -9,6 +9,8 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
+  # the board agent-ask batch reads for #ask/<id> gates: empty unless a test writes rows (a missing one reads unreadable)
+  printf '{"rows":[]}\n' > "$NOTES_FIXTURE/board.json"
   # the judge's precedents cap is the setting runner.ask-judge.PRECEDENTS; its default is this line
   agent_conf_set ask-judge PRECEDENTS 30
 }
@@ -23,8 +25,9 @@ post() { "$AGENT_ASK" post --project "${1:-demo}" "${2:-is this a question?}"; }
 days_ahead() { echo $(( ($(date -d "$1" +%s) - $(date +%s) + 43200) / 86400 )); }
 
 # queue_stub: AGENT_ASK_QUEUE_CMD as a logging agent-queue: no live item records a session (mine
-# fails, unless AQ_MINE names one), an add prints its slug running (AQ_REFUSE: it files nothing), and
-# any other call succeeds silent.
+# fails, unless AQ_MINE names one), an add prints its slug running (AQ_REFUSE: it files nothing), a show
+# prints state AQ_SHOW, tags AQ_TAGS and after AQ_AFTER (no AQ_SHOW: it fails), a move fails under
+# AQ_MOVE_FAIL, and any other call succeeds silent.
 queue_stub() {
   # agent-ask runs the command unquoted, so the stub lives outside the sandbox (its path has a space).
   cat >"$BATS_TEST_TMPDIR/aq-stub" <<'STUB'
@@ -35,7 +38,8 @@ case "$1" in
   add) [ -z "${AQ_REFUSE:-}" ] || exit 1
        while [ $# -gt 0 ]; do [ "$1" = --slug ] && { echo "running $2 -> running/$2.md"; exit 0; }; shift; done; exit 1 ;;
   list) echo '[]' ;;
-  show) [ -n "${AQ_SHOW:-}" ] || exit 1; printf '{"state":"%s"}\n' "$AQ_SHOW" ;;
+  show) [ -n "${AQ_SHOW:-}" ] || exit 1; printf '{"state":"%s","tags":"%s","after":"%s"}\n' "$AQ_SHOW" "${AQ_TAGS:-}" "${AQ_AFTER:-}" ;;
+  move) [ -z "${AQ_MOVE_FAIL:-}" ] || exit 3 ;;
 esac
 exit 0
 STUB
@@ -44,6 +48,13 @@ STUB
 }
 
 ask_file() { find "$HOME/.agent/asks" -name "$1.md"; }
+
+# An attended session relays the human's answer with proof: its own transcript (agent-panel human,
+# stubbed from a fixture by the tests, tested on real lines in agent-core), never the agent's say-so.
+relay_fixture() { # <kind> <text> <shown>
+  mkdir -p "$HOME/.claude/projects/p"; : > "$HOME/.claude/projects/p/sid-r.jsonl"
+  jq -nc --arg k "$1" --arg t "$2" --arg s "$3" '{at:"2026-11-24T10:00:00Z",kind:$k,text:$t,shown:$s}' > "$NOTES_FIXTURE/agent-panel.human"
+}
 
 # aged <id> <date offset>: the ask was posted that long ago.
 aged() { sed -i "s/^created: .*/created: $(date -d "$2" +%Y-%m-%dT%H:%M:%S%z)/" "$(ask_file "$1")"; }

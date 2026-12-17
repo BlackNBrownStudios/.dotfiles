@@ -407,7 +407,7 @@ cmd_list() {
 #
 # Columns: id project updated mtime cwd branch title titles_all
 #          first_prompt last_prompt files prs kind
-# kind is hand, runner (claude -p) or dispatched (/one-shot); search shows hand only.
+# kind is hand, runner (claude -p) or dispatched (/one-shot or a fleet brief, claude-recall session_kind); search shows hand only.
 
 INDEX="$SESS_ROOT/index.tsv"
 RECALL="${CLAUDE_RECALL:-claude-recall}"
@@ -491,6 +491,7 @@ plans_build() {
   local tmp; tmp="$(mktemp "$PLANS_DIR/.plans.XXXXXX")" || return 1
   # The scratch goes however plans_build_into ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
   # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+  # The `||` turns set -e off inside it; sessions runs without it (set -uo pipefail), so nothing changes.
   local rc=0
   plans_build_into || rc=$?
   rm -f "$tmp" "$tmp".*
@@ -842,7 +843,7 @@ cmd_jump() {
     return
   fi
   [ "${later:-0}" -gt 0 ] && tmux send-keys -t "$pane" -N "$later" -X search-again 2>/dev/null
-  # Close the prefix R popup this runs in; with no popup open it does nothing.
+  # Close the `sessions search --window` popup this runs in; with no popup open it does nothing.
   tmux display-popup -C 2>/dev/null
   return 0
 }
@@ -1029,7 +1030,7 @@ ctrl-g escalates the query to a full-text sweep. To carry on from an old
 prompt: resume, then Esc Esc to it.
 
 -w/--window opens the chosen session in a NEW tmux window rather than in place.
-That is what `prefix R` uses: exec'ing inside a display-popup would trap a live
+Use it from a popup: exec'ing inside a display-popup would trap a live
 Claude session in a transient popup, and closing it would kill the session.
 Picking a session that is ALREADY running never opens a second copy - it jumps
 to the window that has it.

@@ -483,7 +483,7 @@ load 'common'
   run --separate-stderr "$AGENT_ASK" post --project demo 're-run forgejo run 65?'
   assert_failure 2
   assert_output ''
-  [[ "$stderr" == *'no ask filed: an action ask with no capability: line'*'capabilities.md is yours'*'one of: sudo-workstation gate-label '*'security-click.'* ]]
+  [[ "$stderr" == *'no ask filed: an action ask with no capability: line'*'capabilities.md is yours'*'one of: sudo-workstation gate-label '*'security-click fleet-lease-pin.'* ]]
   run cat "$(the_ask)"
   assert_line 'status: cancelled'
   assert_line 'closed_reason: refused at post: an action ask with no capability: line'
@@ -496,6 +496,12 @@ load 'common'
     [[ "$stderr" == *"capability $key is no key of the human-only table"* ]]
     rm -rf "$HOME/.agent/asks/demo"
   done
+  # the fleet-lease pin, which fleet-lease refuses to an agent session, is a key: its ask routes to a row (ar-10100)
+  run --separate-stderr "$AGENT_ASK" post --project demo --context $'razer is down\ncapability: fleet-lease-pin' 'pin the fleet lease to the workstation?'
+  assert_failure 2
+  [[ "$stderr" == *'Filed sheet row'* ]]
+  assert_called 'run(demo): pin the fleet lease to the workstation?'
+  rm -rf "$HOME/.agent/asks/demo"
   # a credential ask is held to the same key
   fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
   run "$AGENT_ASK" post --project demo 'a Steam partner login?'

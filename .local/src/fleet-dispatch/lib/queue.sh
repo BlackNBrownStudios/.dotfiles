@@ -11,13 +11,18 @@ runs_now() {
 # pass_order <item json lines> -> the order a pass tries them in: every red (a tripped watch's first), then the
 # items the human placed (`agent-queue place`, a `pos:` number, in pos order, as agent-queue's own order puts them,
 # so a drag or a move up or down is what a pass's starts follow, ar-8544), then the human's urgent items and fresh asks that
-# are not red (runs_now; an open sprint's urgent rows among them), then the ready urgent or high chain successors
+# are not red (runs_now; an open sprint's urgent rows among them), then each item that holds a red's cause (a
+# `cause:` tag a red session handed it, fix-red section 6), then the ready urgent or high chain successors
 # (chain_high: a plan's next phase, a validate item), then the short items
 # (short_item), then the rest in agent-queue's order. Each start still reads the full gate (load, memory, weekly
 # pace, reserve, budget, holds): the red, chain, plan-load and sprint floors that started these past it are gone,
 # so the order is all they keep (plan floors-obey-load P1, the human 2026-12-08). A short item ahead of the rest
 # matters because reds and cleanup took a pass's start cap before a class under its min_live (ar-4890: 1 unity of
-# its 6 live). Input jq cannot read is named and passed on in queue order, so the pass says why it is unsorted.
+# its 6 live). A red's owner goes ahead of the tail because triage queues nothing for a cause it holds: in the
+# tail it waited while its red stayed (ar-9961: after-merge-928dc4d-2441, the home-config apply ar-9903 handed
+# ConvergenceDrift to, sat queued from 2026-12-15 while three more merges drifted the hosts). It goes behind
+# the human's own work, since its tag stays after its red clears. Order only: the share cap and every gate hold it.
+# Input jq cannot read is named and passed on in queue order, so the pass says why it is unsorted.
 pass_order() {
   [ -n "$1" ] || return 0
   # bounded: now and h are one number each
@@ -25,15 +30,18 @@ pass_order() {
     def has($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
     def first_of(f): [.[] | select(f)];
     def placed: ((.pos // "") | tostring | test("^[0-9]+$"));
+    def owns_red: (.tags // "") | tostring | test("(^|\\s)cause:\\S");
     ([.[] | select(has("red"))] | sort_by(has("watch") | not)) as $reds
     | [.[] | select(has("red") | not)] as $unred
     | ([$unred[] | select(placed)] | sort_by(.pos | tonumber)) as $placed
     | [$unred[] | select(placed | not)] as $rest
     | ($rest | first_of(runs_now($now; $h))) as $human
     | [$rest[] | select(runs_now($now; $h) | not)] as $rest
+    | ($rest | first_of(owns_red)) as $owners
+    | [$rest[] | select(owns_red | not)] as $rest
     | ($rest | first_of(chain_high)) as $chain
     | [$rest[] | select(chain_high | not)] as $rest
-    | ($reds + $placed + $human + $chain + [$rest[] | select(.short == true)] + [$rest[] | select(.short != true)])[]' <<<"$1" \
+    | ($reds + $placed + $human + $owners + $chain + [$rest[] | select(.short == true)] + [$rest[] | select(.short != true)])[]' <<<"$1" \
     || { say "pass_order: jq could not read the queue items, so they start in queue order"; printf '%s\n' "$1"; }
 }
 
@@ -219,7 +227,7 @@ start_units() {
 # gate, pick_item and start_item_prep: each read was its own, about 0.5 s on razer, and 34 of them filled 13 s of a
 # 9-pick round's 31 s (2026-12-14, ar-9668). The read is taken with the round's earlier picks pending, as theirs were.
 # The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read): the github budget,
-# the started events, the queue's ladder rows and each route's own room.
+# the queue's ladder rows and each route's own room; the started events are the command's one record read (record_read).
 start_round_pick() {
   local PICK_SHARE rc
   PICK_SHARE=$(mktemp -d -t fleet-dispatch-share.XXXXXX) || PICK_SHARE=''   # none made, each read runs live
@@ -485,25 +493,32 @@ round_wait() {
 # round_watch <fifo> -- start inotifywait on $DIR/.wake for round_wait and return once it listens (it says "Watches
 # established." on stderr, read here through <fifo>), 10 s at most; sets round_wait's w to its pid. It exits 0 on the
 # first write. This shell's end of the fifo is closed once it listens, so the launches a serve starts inherit no fd
-# of it. rc 1 when it did not start, died, or did not listen in time.
+# of it. rc 1 when it did not start, died, or did not listen in time. The ticks run in a reader this shell waits on:
+# a TERM in this shell's own `read -t` ran main's kick trap inside the read, whose timeout bash checks while the trap
+# runs, so past the tick it jumped back into the read and dropped the trap, and bash 5.2 aborted (134, ar-9931).
+# A TERM ends a wait, and the trap runs once the wait returns.
 round_watch() {
-  local fd line tick ticks=10   # 1 s ticks: the 10 s an arming watch gets
+  local fd rd rc ticks=10   # 1 s ticks: the 10 s an arming watch gets
   [ -p "$1" ] || mkfifo "$1" 2>/dev/null || return 1
-  # Not the kick's lock fds (9, beside_fd): a watch a killed kick orphans would hold the lock until the next wake.
+  # Not the kick's lock fds (9, beside_fd): a watch or reader a killed kick orphans would hold the lock until it ends.
   # No create event: a new .wake's write is a close_write, and the create before it would serve an empty file.
   ( [ -z "${beside_fd:-}" ] || exec {beside_fd}>&-
     exec inotifywait -e close_write -e moved_to --include '/\.wake$' "$DIR" ) >/dev/null 2>"$1" 9>&- &
   w=$!
   exec {fd}<>"$1"   # read-write: never blocks on the open, whether or not the watch got as far as its own
-  # Sampled: a fifo this shell holds read-write never reads EOF, so a watch that died (no inotify room) says
-  # nothing, and its pid is the only sign; each tick is a 1 s read of its stderr.
-  for ((tick = 0; tick < ticks; tick++)); do
-    if IFS= read -r -t 1 -u "$fd" line; then
-      [ "$line" != "Watches established." ] || { exec {fd}<&-; return 0; }
-    fi
-    kill -0 "$w" 2>/dev/null || break
-  done
+  # Sampled: a fifo held read-write never reads EOF, so a watch that died (no inotify room) says nothing, and its
+  # pid is the only sign; each tick is a 1 s read of its stderr.
+  ( [ -z "${beside_fd:-}" ] || exec {beside_fd}>&-
+    for ((tick = 0; tick < ticks; tick++)); do
+      if IFS= read -r -t 1 -u "$fd" line; then [ "$line" != "Watches established." ] || exit 0; fi
+      kill -0 "$w" 2>/dev/null || exit 1
+    done
+    exit 1 ) >/dev/null 2>&1 9>&- &
+  rd=$!
   exec {fd}<&-
+  # A trap that returns ends the wait too (rc above 128) and leaves the reader running; it exits only 0 or 1, so wait on.
+  while wait "$rd"; rc=$?; [ "$rc" -gt 128 ]; do :; done
+  [ "$rc" != 0 ] || return 0
   round_unwatch
   return 1
 }

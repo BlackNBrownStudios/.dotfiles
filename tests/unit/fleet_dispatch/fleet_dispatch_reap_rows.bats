@@ -409,7 +409,7 @@ rerun_item() {
   # the ask the routed post filed its row under: the record names it, and the gate follows it once the ask is on file
   printf 'id: Rt1x\nstatus: cancelled\nproject: game\nkind: question\nquestion: Can you be at the panel with a keyboard?\nrouted_row: Rt1x\nclosed_reason: routed at post: an action, not a decision: sheet row sh-5\n' > "$d/game/Rt1x.md"
   mkdir -p "$d/_unscoped"
-  printf 'id: loose1\nstatus: cancelled\nproject: _unscoped\nkind: question\noptions: queue|wait\noption_notes: queue it|wait\nquestion: Queue the measure?\nclosed_reason: moot\n' > "$d/_unscoped/loose1.md"
+  printf 'id: loose1\nstatus: cancelled\nproject: _unscoped\nkind: question\noptions: queue|wait\noption_notes: queue it|wait\nquestion: Queue the measure?\nclosed_reason: stale\n' > "$d/_unscoped/loose1.md"
   # post as agent-ask's own: _unscoped is no canonical project, and an action is routed to a sheet row, exit 2, no id
   mv "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-ask-sheet"
   stub agent-ask "$(cat <<'STUB'
@@ -487,6 +487,28 @@ STUB
   grep -q '^- \[ \] check(game): two gates .*#ask/live1.*#ask/sheet1/line <!-- id:gm-36 -->' <<<"$rows" || fail "$rows"
   # an agent's cancel in the same pass (gone1, "superseded by later") is still posed again
   grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-33 -->' <<<"$rows" || fail "$rows"
+}
+
+@test "reap: an ask cancelled as moot or its premise gone is not posed again; the gate comes off and the row goes on (ar-10072)" {
+  settle_fixture
+  local d="$HOME/.agent/asks/game"
+  printf 'id: moot1\nstatus: cancelled\nproject: game\nkind: question\nquestion: Drain the outbox?\nclosed_reason: moot: the outbox is empty, nothing to drain\n' > "$d/moot1.md"
+  printf 'id: moot2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Wait for the PR?\nclosed_reason: Premise gone: the PR merged\n' > "$d/moot2.md"
+  row game agent gm-41 "- [ ] feat(game): drain it $T #ask/moot1/a <!-- id:gm-41 -->"
+  row game agent gm-42 "- [ ] feat(game): after the PR $T #ask/moot2 #now <!-- id:gm-42 -->"
+  row game agent gm-43 "- [ ] feat(game): superseded $T #ask/gone1 <!-- id:gm-43 -->"
+  run settle_answered_gates
+  assert_success
+  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  # NEGATIVE CONTROL: before ar-10072 both were posed again (xFC9YE re-posed avKvrw's "moot: the outbox is empty")
+  grep -q '^- \[ \] feat(game): drain it .* <!-- id:gm-41 -->' <<<"$rows" || fail "$rows"
+  run grep -E '#ask/(moot1|moot2)|#ask/rep[0-9]+ <!-- id:gm-4[12]|#ask/sheet' <<<"$rows"
+  assert_failure
+  grep -q '^- \[ \] feat(game): after the PR .*#now <!-- id:gm-42 -->' <<<"$rows" || fail "$rows"
+  [ ! -e "$REPOSED/moot1" ] && [ ! -e "$REPOSED/moot2" ] || fail "a moot cancel was posed again"
+  grep -q 'took #ask/moot1/a off game row gm-41: ask moot1 was cancelled as moot (moot: the outbox is empty' "$FLEET_DISPATCH_JOURNAL"
+  # an agent's other cancel in the same pass is still posed again
+  grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-43 -->' <<<"$rows" || fail "$rows"
 }
 
 @test "reap: an ask routed to the human's sheet is never posed again; its row keeps its #ask gate whether the ask was routed to a hold or a sheet row and joins no hold, and a cancel after routing puts it on the decision sheet (ar-8410, ar-8574, ar-8874)" {
@@ -627,7 +649,7 @@ STUB
   assert_failure
 }
 
-@test "reap settles a project line of the decision sheet for each of its rows: inbox unfiles, start retags, a row's own word wins, and an undecided line goes back to route (plan mighty-dawn P14)" {
+@test "reap settles a project line of the decision sheet for each of its rows: inbox unfiles, start retags, recs takes the line's recommendation, a row's own word wins, and an undecided line goes back to route (plan mighty-dawn P14, show-me-all-347-keen-karp P6)" {
   settle_fixture
   local d="$HOME/.agent/asks/game" k
   # sheet_doc <id> <answer> <lines> -- an answered decision sheet
@@ -637,14 +659,16 @@ STUB
       "context: Decision sheet terms: pick one. Lines: $3" 'options: recs|start-all|sheet-all|leave-all' "answer: $2" > "$d/$1.md"
   }
   sheet_doc sheet7 'game inbox, gp-2 leave, gm-1 inbox, rest recs' \
-    '- game (project, start or inbox, no recommendation): rows gp-1 gp-2: no lab stage - gm-1 (leave): held'
-  sheet_doc sheet6 'game start' '- game (project, start or inbox, no recommendation): rows gq-1: no lab stage'
-  sheet_doc sheet4 'recs' '- game (project, start or inbox, no recommendation): rows gq-2: no lab stage'
-  sheet_doc sheet3 'game drop' '- game (project, start or inbox, no recommendation): rows gq-3: no lab stage'
+    '- game (project, leave): rows gp-1 gp-2: no lab stage - gm-1 (leave): held'
+  sheet_doc sheet6 'game start' '- game (project, inbox): rows gq-1: no lab stage'
+  sheet_doc sheet4 'recs' '- game (project, leave): rows gq-2: no lab stage'
+  sheet_doc sheet3 'game drop' '- game (project, leave): rows gq-3: no lab stage'
+  # a line posted before project lines carried a recommendation: recs has nothing to take
+  sheet_doc sheet5 'recs' '- game (project, start or inbox, no recommendation): rows gq-5: no lab stage'
   # a started project row (bare gate) on a sheet since cancelled: no line of its own, so it goes back to route
   printf '%s\n' 'id: sheet2' 'status: cancelled' 'kind: approval' 'closed_reason: stale' \
     'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' \
-    'context: Decision sheet terms: pick one. Lines: - game (project, start or inbox, no recommendation): rows gq-4: no lab stage' \
+    'context: Decision sheet terms: pick one. Lines: - game (project, leave): rows gq-4: no lab stage' \
     'options: recs|start-all|sheet-all|leave-all' > "$d/sheet2.md"
   row game agent gq-4 "- [ ] fix(game): started then cancelled $T #ask/sheet2 <!-- id:gq-4 -->"
   for k in 1 2; do row game agent "gp-$k" "- [ ] fix(game): project row $k $T #ask/sheet7/project <!-- id:gp-$k -->"; done
@@ -652,6 +676,7 @@ STUB
   row game agent gq-1 "- [ ] fix(game): started project $T #ask/sheet6/project <!-- id:gq-1 -->"
   row game agent gq-2 "- [ ] fix(game): recs only $T #ask/sheet4/project <!-- id:gq-2 -->"
   row game agent gq-3 "- [ ] fix(game): project drop $T #ask/sheet3/project <!-- id:gq-3 -->"
+  row game agent gq-5 "- [ ] fix(game): recs on an old line $T #ask/sheet5/project <!-- id:gq-5 -->"
   run settle_answered_gates
   assert_success
   local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
@@ -667,9 +692,11 @@ STUB
   grep -q '^- \[ \] fix(game): project row 2 .*#ask/sheet7/left <!-- id:gp-2 -->' <<<"$rows"
   # start: gated on the sheet itself, which its answer clears
   grep -q '^- \[ \] fix(game): started project .*#ask/sheet6 <!-- id:gq-1 -->' <<<"$rows"
-  # recs (a project line has no recommendation) and a project-wide drop (no option) decide nothing: the gate comes
-  # off, and the next route puts the row on its project's line again; neither row is dropped
-  grep -q '^- \[ \] fix(game): recs only #worker/fleet #tier/1 <!-- id:gq-2 -->' <<<"$rows" || fail "$rows"
+  # recs takes the project line's recommendation: leave, so gq-2 stays, left, as a leave leaves it
+  grep -q '^- \[ \] fix(game): recs only .*#ask/sheet4/left <!-- id:gq-2 -->' <<<"$rows" || fail "$rows"
+  # NEGATIVE CONTROL: recs on a line with no recommendation, and a project-wide drop (no option), decide nothing: the
+  # gate comes off, and the next route puts the row on its project's line again; neither row is dropped
+  grep -q '^- \[ \] fix(game): recs on an old line #worker/fleet #tier/1 <!-- id:gq-5 -->' <<<"$rows" || fail "$rows"
   grep -q '^- \[ \] fix(game): project drop #worker/fleet #tier/1 <!-- id:gq-3 -->' <<<"$rows" || fail "$rows"
   grep -q '^- \[ \] fix(game): started then cancelled #worker/fleet #tier/1 <!-- id:gq-4 -->' <<<"$rows" || fail "$rows"
   # NEGATIVE CONTROL: inbox is a project line's word alone, so gm-1's own line goes on the next sheet, rec kept, never unfiled
@@ -686,7 +713,7 @@ STUB
   settle_fixture
   printf '%s\n' 'id: sheet7' 'status: answered' 'kind: approval' 'answered_by: human' \
     'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' \
-    'context: Decision sheet terms: pick one. Lines: - game (project, start or inbox, no recommendation): rows gp-1: no lab stage' \
+    'context: Decision sheet terms: pick one. Lines: - game (project, leave): rows gp-1: no lab stage' \
     'options: recs|start-all|sheet-all|leave-all' 'answer: game inbox' > "$HOME/.agent/asks/game/sheet7.md"
   row game agent gp-1 "- [ ] fix(game): project row $T #ask/sheet7/project <!-- id:gp-1 -->"
   touch "$NOTES_FIXTURE/unfile.fail"
@@ -713,13 +740,19 @@ STUB
   run sheet_pick gm-1 'recs but gm-2 sheet-all' "$ctx"; assert_output ''       # two bulk options: no pick
   run sheet_pick gm-1 'drop them all' "$ctx";          assert_output ''        # drop is no bulk option
   run sheet_pick gm-9 'recs' "$ctx";                   assert_output ''        # recs with no line
-  # a project line: the row's word, then the project's (never drop), then a bulk option but recs, which it has none of
+  # a project line: the row's word, then the project's (never drop), then a bulk option; recs needs the project's line
   run sheet_pick gp-1 'game inbox' "$ctx" game;        assert_output inbox
   run sheet_pick gp-1 'gp-1 leave, game inbox' "$ctx" game; assert_output leave
   run sheet_pick gp-1 'gp-1 drop' "$ctx" game;         assert_output drop
   run sheet_pick gp-1 'game drop, rest recs' "$ctx" game; assert_output ''
   run sheet_pick gp-1 'start-all' "$ctx" game;         assert_output start
   run sheet_pick gp-1 'gamex inbox' "$ctx" game;       assert_output ''        # another project's word
+  local pctx='Lines: - game (project, inbox): rows gp-1: no lab stage - gamex (project, leave): rows gx-1: no lab stage - gm-1 (start): a'
+  run sheet_pick gp-1 'recs' "$pctx" game;             assert_output inbox     # the project line's recommendation
+  run sheet_pick gx-1 'rest recs' "$pctx" gamex;       assert_output leave
+  run sheet_pick gx-1 'recs' 'Lines: - gamex (project, start): rows gx-1: a' gamex; assert_output ''  # NEGATIVE CONTROL: recs never answers start
+  run sheet_pick gp-1 'gp-1 leave, rest recs' "$pctx" game; assert_output leave
+  run sheet_pick gp-1 'recs' "$pctx" ame;              assert_output ''        # NEGATIVE CONTROL: no line of its own
 }
 
 @test "reap moves an #after/ gate on a row sent to the human sheet to the sheet row, in either lane and across projects and profiles, and leaves every other gate (ar-3172, ar-4768)" {

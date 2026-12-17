@@ -119,11 +119,11 @@ impl Row for Version {
         match col {
             "version" => Val::word(&self.version),
             "status" => Val::word(&self.status),
-            "line" => Val::word(&self.line_text),
+            "line" => Val::word(self.line_text.full()),
             "rows" => (self.total > 0)
                 .then(|| self.done as f64 / self.total as f64)
                 .into(),
-            "cut" => Val::word(&self.cut_text),
+            "cut" => Val::word(self.cut_text.full()),
             _ => Val::None,
         }
     }
@@ -152,10 +152,10 @@ impl Row for AppLine {
     fn val(&self, col: &str) -> Val {
         match col {
             "app" => Val::word(&self.app),
-            "status" => Val::word(&self.status_text),
-            "deployed" => Val::word(&self.live_text),
-            "released" => Val::word(&self.released_text),
-            "line" => Val::word(&self.line_text),
+            "status" => Val::word(self.status_text.full()),
+            "deployed" => Val::word(self.live_text.full()),
+            "released" => Val::word(self.released_text.full()),
+            "line" => Val::word(self.line_text.full()),
             _ => Val::None,
         }
     }
@@ -178,7 +178,8 @@ pub struct DocRow {
     pub title: Option<Shown>,
     pub modified: String,
     /// Why a knowledge note names the project: `path`, `frontmatter` or `body`; empty for a file.
-    pub why: String,
+    #[serde(rename = "why")]
+    pub via: String,
 }
 
 impl From<&Doc> for DocRow {
@@ -187,7 +188,7 @@ impl From<&Doc> for DocRow {
             path: d.path.clone(),
             title: d.title.clone(),
             modified: d.modified.clone(),
-            why: String::new(),
+            via: String::new(),
         }
     }
 }
@@ -198,7 +199,7 @@ impl From<&Note> for DocRow {
             path: n.path.clone(),
             title: n.title.clone(),
             modified: String::new(),
-            why: n.why.clone(),
+            via: n.via.clone(),
         }
     }
 }
@@ -218,7 +219,7 @@ impl Row for DocRow {
                 .as_ref()
                 .map_or(Val::None, |t| Val::word(t.text())),
             "modified" => Val::word(&self.modified),
-            "why" => Val::word(&self.why),
+            "why" => Val::word(&self.via),
             _ => Val::None,
         }
     }
@@ -372,7 +373,7 @@ mod tests {
         let v = |version: &str, status: &str, line: &str| Version {
             version: version.into(),
             status: status.into(),
-            line_text: line.into(),
+            line_text: Shown::sub(line),
             ..Default::default()
         };
         let vs = vec![
@@ -386,7 +387,7 @@ mod tests {
         let app = |app: &str, level: Level| AppLine {
             app: app.into(),
             level,
-            status_text: "ok".into(),
+            status_text: Shown::chip("ok"),
             ..Default::default()
         };
         let apps = vec![app("web", Level::Ok), app("api", Level::Warn)];
@@ -400,7 +401,7 @@ mod tests {
             path: path.into(),
             title: (!title.is_empty()).then(|| Shown::name(title)),
             modified: "2026-12-01".into(),
-            why: why.into(),
+            via: why.into(),
         };
         let rows = vec![
             d("docs/a.md", "The arena", ""),
@@ -430,7 +431,7 @@ mod tests {
         assert_eq!(n(&items, "", "sent"), 2);
         assert_eq!(n(&items, "channel:reddit", ""), 1);
         let check = |item: &'static str, state: &'static str| Check {
-            item: crate::display::Shown::name(item),
+            item: Shown::name(item),
             state: state.into(),
             ..Default::default()
         };

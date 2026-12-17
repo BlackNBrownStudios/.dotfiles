@@ -76,32 +76,32 @@ const table = {
 };
 const NOW = () => Math.round(Date.now() / 1e3);
 const drift = {
-  project: "binks", channel: "prod", id: "binks-prod", label: "prod binks-prod", where: "home-k3s", tag: "v2", status: "drift", status_text: "drift", status_level: "bad", watch_level: "bad", level: "bad",
+  project: "binks", channel: "prod", id: "binks-prod", label: "prod binks-prod", where: "home-k3s", tag: "v2", status: "drift", status_text: { role: "chip", text: "drift" }, status_level: "bad", watch_level: "bad", level: "bad",
   pinned: { value: "v2", source: "manifest" }, live: { value: "v1", source: "k8s", image: "reg/binks:v1", error: null },
-  pinned_text: "v2", live_text: "v1", telemetry_text: "0/1", deps_text: "unity-core v0.5.0", deps: ["unity-core"],
+  pinned_text: { role: "sub", text: "v2" }, live_text: { role: "sub", text: "v1" }, telemetry_text: { role: "note", text: "0/1" }, deps_text: { role: "note", text: "unity-core v0.5.0" }, deps: ["unity-core"],
   telemetry: [{ watch: "binks-probe", state: "TRIP", level: "bad", since: 1793942659 }], drift_since: 1793942659, probed_at: 1793942700,
-  prev_text: "v0", last_deploy_text: "11-06 15:00 fail", deploy_level: "warn",
+  prev_text: { role: "sub", text: "v0" }, last_deploy_text: { role: "note", text: "11-06 15:00 fail" }, deploy_level: "warn",
   deploys: { source: "o/r", error: null, prev: "v0", last: { version: "v2", state: "fail", at: 1793942659 }, history: [
     { version: "v2", state: "fail", at: 1793942659, url: "https://github.test/run/9" },
     { version: "v1", state: "ok", at: 1793942000, url: "javascript:alert(1)" },
   ] },
 };
 const unread = {
-  ...drift, channel: "beta", id: "binks-steam-beta", label: "beta binks-steam-beta", where: "steam", status: "unknown", status_text: "not read", status_level: "warn", level: "warn",
-  pinned: { value: null, source: "tag" }, live: { value: null, source: "steam", image: null, error: "steam GetAppBetas failed" },
-  pinned_text: "-", live_text: "?", telemetry: [], drift_since: null, deploys: { source: "o/r", error: null, prev: null, last: null, history: [] },
+  ...drift, channel: "beta", id: "binks-steam-beta", label: "beta binks-steam-beta", where: "steam", status: "unknown", status_text: { role: "chip", text: "not read" }, status_level: "warn", level: "warn",
+  pinned: { value: null, source: "tag" }, live: { value: null, source: "steam", image: null, error: { role: "note", text: "steam GetAppBetas failed" } },
+  pinned_text: { role: "sub", text: "-" }, live_text: { role: "sub", text: "?" }, telemetry: [], drift_since: null, deploys: { source: "o/r", error: null, prev: null, last: null, history: [] },
 };
 const binks = {
-  project: "binks", live_text: "v1 prod", status: "drift", status_text: "drift", level: "bad", checks: { says: { role: "note", text: "Partial outage: chat" }, level: "bad" }, channels_text: "1 drift, 1 not read", unread: 1,
-  last_deploy_text: "11-06 15:00 fail", deploy_level: "warn", channels: [drift, unread], lead: 1, others_text: "beta 1 not read",
-  stage: "alpha", stage_text: "alpha: no alpha target deployed", stage_level: "warn", coverage_text: "prev 1/1, deployed 1/2 (1 none declared)",
+  project: "binks", live_text: { role: "sub", text: "v1 prod" }, status: "drift", status_text: { role: "chip", text: "drift" }, level: "bad", checks: { says: { role: "note", text: "Partial outage: chat" }, level: "bad" }, channels_text: { role: "note", text: "1 drift, 1 not read" }, unread: 1,
+  last_deploy_text: { role: "note", text: "11-06 15:00 fail" }, deploy_level: "warn", channels: [drift, unread], lead: 1, others_text: { role: "note", text: "beta 1 not read" },
+  stage: "alpha", stage_text: { role: "note", text: "alpha: no alpha target deployed" }, stage_level: "warn", coverage_text: { role: "note", text: "prev 1/1, deployed 1/2 (1 none declared)" },
   builds: [
-    { tag: "binks-v3", workflow: "Release builds", state_text: "in progress 12m", level: "ok", live: true, started_text: "11-11 16:20", ended_text: "-", url: "https://github.com/o/binks/actions/runs/30" },
-    { tag: "binks-v2", workflow: "Steam (binks)", state_text: "cancelled", level: "ok", live: false, started_text: "11-05 10:00", ended_text: "11-05 10:01", url: "javascript:alert(1)" },
+    { tag: "binks-v3", workflow: "Release builds", state_text: { role: "note", text: "in progress 12m" }, level: "ok", live: true, started_text: { role: "note", text: "11-11 16:20" }, ended_text: { role: "note", text: "-" }, url: "https://github.com/o/binks/actions/runs/30" },
+    { tag: "binks-v2", workflow: "Steam (binks)", state_text: { role: "note", text: "cancelled" }, level: "ok", live: false, started_text: { role: "note", text: "11-05 10:00" }, ended_text: { role: "note", text: "11-05 10:01" }, url: "javascript:alert(1)" },
   ],
-  line: "release", released_text: "v2 11-05", history: [
-    { tag: "binks-v2", href: "#releases/apps/binks%2Fbinks-v2", version: "2", at: 1793900000, at_text: "11-05", prev: "binks-v1", prev_text: "binks-v1", reached: [{ id: "binks-prod", channel: "prod", at: 1793942000, how: "deploy" }], reached_text: "binks-prod 11-06", prs: [12, 14], prs_text: "#12, #14", rows: ["agent-runtime:ar-7"], rows_text: "ar-7" },
-    { tag: "binks-v1", href: "#releases/apps/binks%2Fbinks-v1", version: "1", at: 1793000000, at_text: "10-26", prev: null, prev_text: "first tag", reached: [], reached_text: "not recorded", prs: [], prs_text: "none merged", rows: [], rows_text: "none merged" },
+  line: "release", released_text: { role: "note", text: "v2 11-05" }, history: [
+    { tag: "binks-v2", href: "#releases/apps/binks%2Fbinks-v2", version: "2", at: 1793900000, at_text: { role: "note", text: "11-05" }, prev: "binks-v1", prev_text: { role: "sub", text: "binks-v1" }, reached: [{ id: "binks-prod", channel: "prod", at: 1793942000, how: "deploy" }], reached_text: { role: "note", text: "binks-prod 11-06" }, prs: [12, 14], prs_text: { role: "note", text: "#12, #14" }, rows: ["agent-runtime:ar-7"], rows_text: { role: "note", text: "ar-7" } },
+    { tag: "binks-v1", href: "#releases/apps/binks%2Fbinks-v1", version: "1", at: 1793000000, at_text: { role: "note", text: "10-26" }, prev: null, prev_text: { role: "sub", text: "first tag" }, reached: [], reached_text: { role: "note", text: "not recorded" }, prs: [], prs_text: { role: "note", text: "none merged" }, rows: [], rows_text: { role: "note", text: "none merged" } },
   ],
 };
 // A list as the server serves it (hub_core::table::Summary over one Row): every row on one page,
@@ -119,7 +119,7 @@ const tablesOf = (a) => ({
 const appData = (a) => data({ app: a, tables: tablesOf(a) });
 const data = (o = {}) => ({
   at: NOW() - 120, reading: { state: "live" }, errors: [], table,
-  gaps: "1 channel not read: steam GetAppBetas failed (1)", coverage: "prev 2/2, deployed 1/2", rows: [binks],
+  gaps: { role: "note", text: "1 channel not read: steam GetAppBetas failed (1)" }, coverage: { role: "note", text: "prev 2/2, deployed 1/2" }, rows: [binks],
   blanks: ["none declared", "not recorded", "manual", "not read", "none merged", "no check"], ...o,
 });
 
@@ -154,7 +154,7 @@ const clickChannel = (id) => fire("click", { type: "click", target: target({}, n
 test("the head counts the apps, names what it could not read under it, and folds the coverage shut at the bottom", () => {
   show();
   const h = box.innerHTML;
-  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Releases <span class="n">\d+(?: of \d+)?<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">1 channel not read: steam GetAppBetas failed \(1\)<\/div>/);
+  assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Apps <span class="n">\d+(?: of \d+)?<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">1 channel not read: steam GetAppBetas failed \(1\)<\/div>/);
   assert.match(h, /<details class="cfold" data-k="rel-coverage"><summary>Coverage<\/summary><div class="cline">prev 2\/2, deployed 1\/2<\/div><\/details>/);
   assert.ok(h.indexOf("rel-coverage") > h.indexOf(`data-key="binks"`), "after the apps");
   // When the snapshot was taken is a quiet line at the apps table's foot, never a tile.
@@ -166,11 +166,11 @@ test("the head counts the apps, names what it could not read under it, and folds
 test("a snapshot older than the collector's cadence is amber, and a full read draws no gap line", () => {
   const old = { at: NOW() - 7200, reading: { state: "stale", detail: NOW() - 7200 } };
   show(data({ ...old, gaps: "" }));
-  assert.match(box.innerHTML, /<h2 class="sec warn" id="sec-releases">Releases /, "a stale snapshot hues the head");
+  assert.match(box.innerHTML, /<h2 class="sec warn" id="sec-releases">Apps /, "a stale snapshot hues the head");
   assert.doesNotMatch(box.innerHTML, /not read:/);
   assert.match(box.innerHTML, /<div class="cline warn">Snapshot taken 2h00m ago, older than the collector's cadence\.<\/div>/, "and says why while it holds");
   show(data({ gaps: "" }));
-  assert.match(box.innerHTML, /<h2 class="sec" id="sec-releases">Releases /, "fresh and fully read: a plain head");
+  assert.match(box.innerHTML, /<h2 class="sec" id="sec-releases">Apps /, "fresh and fully read: a plain head");
 });
 
 test("no snapshot names the error instead of drawing a stale table", () => {
@@ -191,7 +191,7 @@ test("an app is one row: its stage in its own column, what is deployed, its chan
   assert.match(b, /placeholder="search, or stage:alpha channel:prod status:drift"/);
   assert.equal(b.match(/<tr class="jr"/g).length, 1, "one row per app, not one per channel");
   assert.doesNotMatch(b, /binks-prod/, "channels wait for the app's page");
-  show(data({ rows: [{ ...binks, stage: "", stage_level: "ok", checks: { says: { role: "note", text: "no check" }, level: "ok" }, released_text: "none declared", last_deploy_text: "not recorded", deploy_level: "" }] }));
+  show(data({ rows: [{ ...binks, stage: "", stage_level: "ok", checks: { says: { role: "note", text: "no check" }, level: "ok" }, released_text: { role: "note", text: "none declared" }, last_deploy_text: { role: "note", text: "not recorded" }, deploy_level: "" }] }));
   assert.match(box.innerHTML, /<td class="muted">no check<\/td>/, "an app Gatus does not check is dimmed, never up");
   assert.match(box.innerHTML, /<td>binks<\/td><td class="muted" title="alpha: no alpha target deployed">-<\/td>/, "no stage, a dash; no link, plain text");
   assert.match(box.innerHTML, /<td class="muted">none declared<\/td><td class="muted">not recorded<\/td>/);
@@ -536,7 +536,7 @@ test("an app's page leads with its status from /api/releases/app: banner, watche
   const days = Array.from({ length: 90 }, (_, i) => (i < 80 ? day(i, 0, 0, "No data") : i === 85 ? day(i, 287, 1, "99.65%") : day(i, 288, 0, "100%")));
   status = {
     app: "binks", groups: ["binks", "binks-chat", "binks-beta"], unchecked: ["binks", "binks-beta"], banner: { role: "note", text: "Partial outage: chat" }, level: "bad", newest: at - 60,
-    context: [{ label: "Firing", text: "binks-chat-spend", link: "#alerts/binks-chat-spend", warn: true }],
+    context: [{ label: "Firing", text: { role: "note", text: "binks-chat-spend" }, link: "#alerts/binks-chat-spend", warn: true }],
     checks: [{ name: "chat", group: "binks-chat", state: "Down", level: "bad", uptime: [["24h", "50%"], ["7d", "99.9%"]], days, latency: [[at - 7200, 120.5], [at - 3600, 80]], latency_text: { role: "note", text: "p50 80ms, p95 120ms" } }],
     monitor: "https://status.example", errors: [], at,
     tables: { incidents: served([{ check: "chat", from: at - 600, to: null, fails: 3, text: { role: "note", text: "3 failed" } }], ["check", "from", "to", "fails"], "check", ["from", "to"]) },
@@ -565,15 +565,17 @@ test("an app's page leads with its status from /api/releases/app: banner, watche
   await settled();
 });
 
+// hub_core::lanes::Flow as served: its words are Shown (lane label a name, sub a sub, the rest notes).
+const note = (text) => ({ role: "note", text });
 test("Flow reads /api/releases/lanes only while it shows, draws CI and Release lanes whose segments open their records, and a pick re-reads", async () => {
   const T = 1_800_000_000;
   const seg = (a, key, link) => ({ a, b: a + 120, key, title: { role: "note", text: `${key} run` }, link, n: 1 });
   lanes = {
-    project: "unity-core-playground", window: "7d", clipped: "", keep_days: 30, t0: T - 604800, t1: T, projects: ["trader", "unity-core-playground"], windows: ["24h", "7d", "30d"],
+    project: "unity-core-playground", window: "7d", clipped: note(""), keep_days: 30, t0: T - 604800, t1: T, projects: ["trader", "unity-core-playground"], windows: ["24h", "7d", "30d"],
     keys: [["red", "failed"], ["green", "passed"], ["tag", "tagged"], ["reached", "reached the channel"]],
-    ci: [{ label: "Checks", sub: "2 runs, 1 red", segs: [seg(T - 3600, "green", "#infra/runs/unity-core-playground%2F1"), seg(T - 1800, "red", "#infra/runs/unity-core-playground%2F2")] }],
-    release: [{ label: "dodginballs-steam-development", sub: "alpha", segs: [{ a: T - 600, b: T - 600, key: "reached", title: { role: "note", text: "v0.5.0-dodginballs7 reached" }, link: "#releases/apps/dodginballs", n: 1 }] }],
-    ci_empty: "", release_empty: "", errors: [],
+    ci: [{ label: { role: "name", text: "Checks" }, sub: { role: "sub", text: "2 runs, 1 red" }, segs: [seg(T - 3600, "green", "#infra/runs/unity-core-playground%2F1"), seg(T - 1800, "red", "#infra/runs/unity-core-playground%2F2")] }],
+    release: [{ label: { role: "name", text: "dodginballs-steam-development" }, sub: { role: "sub", text: "alpha" }, segs: [{ a: T - 600, b: T - 600, key: "reached", title: { role: "note", text: "v0.5.0-dodginballs7 reached" }, link: "#releases/apps/dodginballs", n: 1 }] }],
+    ci_empty: note(""), release_empty: note(""), errors: [],
   };
   body = data();
   run("st.tab = 'releases'; st.arg = ''; st.page = ''");
@@ -586,6 +588,7 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   assert.ok(asked.includes("/api/releases/lanes?project=&window="), asked.join(" "));
   let h = box.innerHTML;
   assert.ok(shownIn(h, "flow") && !shownIn(h, "apps"));
+  assert.match(h, /<div class="kb-phead"><h2 class="sec">Flow<\/h2><\/div><div class="cline"><select class="rel-flow"/, "Flow's page head, then its pickers (ui.md rule 7)");
   assert.match(h, /<option selected>unity-core-playground<\/option>/);
   assert.match(h, /<button class="on" data-flow-win="7d">7d<\/button>/);
   assert.match(h, /<input type="date" class="tdate" data-flow-from value="" min="\d{4}-\d\d-\d\d" max=/, "no day pair is picked on a named window");
@@ -599,7 +602,7 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   await settled();
   assert.deepEqual(asked, ["/api/releases/lanes?project=unity-core-playground&window=24h"]);
   // A day pair picked reads that pair; the answer says what it clipped, and fills the pickers.
-  lanes = { ...lanes, window: "2026-10-01..2026-11-10", clipped: "the ledger keeps 30 days, drawn from 2026-10-22" };
+  lanes = { ...lanes, window: "2026-10-01..2026-11-10", clipped: note("the ledger keeps 30 days, drawn from 2026-10-22") };
   asked.length = 0;
   const day = (attr, value) => ({ target: { value, closest: (sel) => (sel === `[data-flow-${attr}]` ? { value } : null) } });
   fire("change", day("from", "2026-10-01"));
@@ -612,11 +615,11 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   assert.match(h, /data-flow-to value="2026-11-10"/);
   assert.ok(!/class="on" data-flow-win/.test(h), "no named window is on for a pair");
   // Back to a named window: the pickers empty.
-  lanes = { ...lanes, window: "24h", clipped: "" };
+  lanes = { ...lanes, window: "24h", clipped: note("") };
   fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-flow-win]" ? { dataset: { flowWin: "24h" } } : null) } });
   await settled();
   assert.match(box.innerHTML, /data-flow-from value="" min=/);
-  lanes = { ...lanes, project: "trader", ci: [], release: [], ci_empty: "no CI runs in 24h", release_empty: "no release joins" };
+  lanes = { ...lanes, project: "trader", ci: [], release: [], ci_empty: note("no CI runs in 24h"), release_empty: note("no release joins") };
   asked.length = 0;
   fire("change", { target: { closest: (sel) => (sel === "select.rel-flow" ? { value: "trader" } : null) } });
   await settled();
@@ -639,22 +642,22 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
 
 test("a release's page draws its cut as a pipeline, then every cut with each workflow's result", async () => {
   const job = (name, state, failing = "") => ({ id: 1, name, state, took_text: "1m", failing, log: "" });
-  const act = (workflow, state, jobs, href, wait_text = "") => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: "11-05 10:00", took_text: "4m", href, url: "https://github.com/o/binks/actions/runs/9", jobs, wait_text, jobs_note: "" });
+  const act = (workflow, state, jobs, href, wait_text = "") => ({ workflow, state, level: state === "red" ? "bad" : "ok", started_text: { role: "note", text: "11-05 10:00" }, took_text: { role: "note", text: "4m" }, href, url: "https://github.com/o/binks/actions/runs/9", jobs, wait_text: { role: "note", text: wait_text }, jobs_note: { role: "note", text: "" } });
   relpage = { asked: "2", errors: [], page: {
-    project: "binks", version: "2", tag: "binks-v2", sha: "abcdef0123456", at_text: "11-05", app_href: "#releases/apps/binks", version_href: "#releases/versions/binks%2F2",
-    cut: { label: "The cut", actions: [act("Cut", "green", [], "#infra/runs/binks%2F8")] },
+    project: "binks", version: "2", tag: "binks-v2", sha: "abcdef0123456", at_text: { role: "note", text: "11-05" }, app_href: "#releases/apps/binks", version_href: "#releases/versions/binks%2F2",
+    cut: { label: { role: "sub", text: "The cut" }, actions: [act("Cut", "green", [], "#infra/runs/binks%2F8")] },
     stages: [
-      { label: "Started by the tag", actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9", "jobs queued 2h06: Pool <linux> 2h04, Build 2m")] },
-      { label: "Started by a run", actions: [act("iOS release", "green", [job("Ship", "green")], "#infra/runs/binks%2F10")] },
+      { label: { role: "sub", text: "Started by the tag" }, actions: [act("Release builds", "red", [job("Steam / Upload", "red", "Upload"), job("Build", "green")], "#infra/runs/binks%2F9", "jobs queued 2h06: Pool <linux> 2h04, Build 2m")] },
+      { label: { role: "sub", text: "Started by a run" }, actions: [act("iOS release", "green", [job("Ship", "green")], "#infra/runs/binks%2F10")] },
     ],
-    channels: [{ id: "binks-prod", channel: "prod", reached: false, text: "not reached, live binks-v1" }], channels_note: "",
+    channels: [{ id: "binks-prod", channel: "prod", reached: false, text: { role: "note", text: "not reached, live binks-v1" } }], channels_note: { role: "note", text: "" },
     workflows: ["Release builds", "iOS release"],
     before_version: "1",
     cuts: [
-      { tag: "binks-v2", at_text: "11-05", state: "red", level: "bad", results: ["red", "green"], wall_text: "14m", wall_vs_text: "+2m", wait_text: "40s", times: [{ took_text: "12m", wait_text: "10s", attempts: 2, vs_text: "+2m" }, { took_text: "3m", wait_text: "10s", attempts: 1, vs_text: "-" }], reached_text: "not recorded", prs_text: "#12", href: "#releases/apps/binks%2Fbinks-v2" },
-      { tag: "binks-v2b", at_text: "11-04", state: "green", level: "ok", results: ["green", "-"], wall_text: "12m", wall_vs_text: "-", wait_text: "10s", times: [{ took_text: "10m", wait_text: "10s", attempts: 1, vs_text: "-" }, { took_text: "-", wait_text: "10s", attempts: 0, vs_text: "-" }], reached_text: "binks-prod 11-04", prs_text: "none merged", href: "#releases/apps/binks%2Fbinks-v2b" },
+      { tag: "binks-v2", at_text: { role: "note", text: "11-05" }, state: "red", level: "bad", results: ["red", "green"], wall_text: { role: "note", text: "14m" }, wall_vs_text: { role: "note", text: "+2m" }, wait_text: { role: "note", text: "40s" }, times: [{ took_text: { role: "note", text: "12m" }, wait_text: { role: "note", text: "10s" }, attempts: 2, vs_text: { role: "note", text: "+2m" } }, { took_text: { role: "note", text: "3m" }, wait_text: { role: "note", text: "10s" }, attempts: 1, vs_text: { role: "note", text: "-" } }], reached_text: { role: "note", text: "not recorded" }, prs_text: { role: "note", text: "#12" }, href: "#releases/apps/binks%2Fbinks-v2" },
+      { tag: "binks-v2b", at_text: { role: "note", text: "11-04" }, state: "green", level: "ok", results: ["green", "-"], wall_text: { role: "note", text: "12m" }, wall_vs_text: { role: "note", text: "-" }, wait_text: { role: "note", text: "10s" }, times: [{ took_text: { role: "note", text: "10m" }, wait_text: { role: "note", text: "10s" }, attempts: 1, vs_text: { role: "note", text: "-" } }, { took_text: { role: "note", text: "-" }, wait_text: { role: "note", text: "10s" }, attempts: 0, vs_text: { role: "note", text: "-" } }], reached_text: { role: "note", text: "binks-prod 11-04" }, prs_text: { role: "note", text: "none merged" }, href: "#releases/apps/binks%2Fbinks-v2b" },
     ],
-    prs_text: "#12", rows_text: "ar-7", note: { role: "note", text: "" },
+    prs_text: { role: "note", text: "#12" }, rows_text: { role: "note", text: "ar-7" }, note: { role: "note", text: "" },
   } };
   relpage.tables = { cuts: served(relpage.page.cuts.map((c) => ({ app: "binks", ...c })), ["app", "tag", "at", "state", "runs", "wall", "wait", "reached", "prs"], "tag", ["at", "state", "wall"]) };
   await page(data(PAGE), "binks/2");
@@ -680,7 +683,7 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
 });
 
 test("a release page whose first read failed says why, never that it shows the last read of another release", async () => {
-  relpage = { asked: "2", errors: [], page: { project: "binks", version: "2", tag: "binks-v2", sha: "", at_text: "11-05", app_href: "#releases/apps/binks", stages: [], channels: [], channels_note: "", workflows: [], cuts: [], prs_text: "", rows_text: "", note: { role: "note", text: "" } } };
+  relpage = { asked: "2", errors: [], page: { project: "binks", version: "2", tag: "binks-v2", sha: "", at_text: { role: "note", text: "11-05" }, app_href: "#releases/apps/binks", stages: [], channels: [], channels_note: { role: "note", text: "" }, workflows: [], cuts: [], prs_text: { role: "note", text: "" }, rows_text: { role: "note", text: "" }, note: { role: "note", text: "" } } };
   await page(data(PAGE), "binks/2");
   run("st.page = 'apps/binks/3'; rlst.page = st.page; rlst.err = 'Could not read releases (HTTP 502): gone'; relst.render()");
   const b = box.innerHTML;
@@ -694,20 +697,20 @@ test("a release page whose first read failed says why, never that it shows the l
 });
 
 test("a version's page draws its status, the rows bar and table, then each app's pipeline", async () => {
-  const pipe = { project: "dodginballs", version: "0.5.3", tag: "v0.5.3-dodginballs5", sha: "", at_text: "11-19", stages: [], channels: [], channels_note: "the app declares no channel",
-    workflows: [], cuts: [{ tag: "v0.5.3-dodginballs5", at_text: "11-19", state: "red", level: "bad", results: [], reached_text: "", prs_text: "", href: "#releases/apps/dodginballs%2Fv0.5.3-dodginballs5" }],
-    prs_text: "", rows_text: "", app_href: "#releases/apps/dodginballs", version_href: "#releases/versions/ucp%2F0.5.3", note: { role: "note", text: "" } };
+  const pipe = { project: "dodginballs", version: "0.5.3", tag: "v0.5.3-dodginballs5", sha: "", at_text: { role: "note", text: "11-19" }, stages: [], channels: [], channels_note: { role: "note", text: "the app declares no channel" },
+    workflows: [], cuts: [{ tag: "v0.5.3-dodginballs5", at_text: { role: "note", text: "11-19" }, state: "red", level: "bad", results: [], reached_text: { role: "note", text: "" }, prs_text: { role: "note", text: "" }, href: "#releases/apps/dodginballs%2Fv0.5.3-dodginballs5" }],
+    prs_text: { role: "note", text: "" }, rows_text: { role: "note", text: "" }, app_href: "#releases/apps/dodginballs", version_href: "#releases/versions/ucp%2F0.5.3", note: { role: "note", text: "" } };
   verpage = { errors: [], page: {
-    project: "ucp", version: "0.5.3", status: "cut", level: "bad", cut_text: "v0.5.3-dodginballs5 11-19", opened_text: "2026-11-18", due_text: "2026-11-19",
-    bar: { done: 1, doing: 1, open: 0, dropped: 0 }, rows_note: "", errors: ["notes: slow"], project_href: "#projects/ucp",
+    project: "ucp", version: "0.5.3", status: "cut", level: "bad", cut_text: { role: "sub", text: "v0.5.3-dodginballs5 11-19" }, opened_text: { role: "sub", text: "2026-11-18" }, due_text: { role: "sub", text: "2026-11-19" },
+    bar: { done: 1, doing: 1, open: 0, dropped: 0 }, rows_note: { role: "note", text: "" }, errors: ["notes: slow"], project_href: "#projects/ucp",
   } };
   const rows = [
       { id: "ucp-3", title: { role: "title", text: "wip" }, priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#flow/ar-10", prs: [], href: "#projects/all?q=id:=ucp-3" },
       { id: "ucp-1", title: { role: "title", text: "ship menu" }, priority: "high", state: "done", level: "ok", assignee: "", assignee_state: "", assignee_href: "", prs: [{ text: "#12", state: "merged", url: "https://github.com/o/ucp/pull/12" }], href: "#projects/all?q=id:=ucp-1" },
   ];
   verpage.page.apps = [
-      { app: "ucp", state: "no cut", level: "neutral", tag: "", reached_text: "", fixing: "", href: "", page: null },
-      { app: "dodginballs", state: "red", level: "bad", tag: "v0.5.3-dodginballs5", reached_text: "", fixing: "agent-31", href: "#releases/apps/dodginballs%2F0.5.3", page: pipe },
+      { app: "ucp", state: "no cut", level: "neutral", tag: "", reached_text: { role: "note", text: "" }, fixing: "", href: "", page: null },
+      { app: "dodginballs", state: "red", level: "bad", tag: "v0.5.3-dodginballs5", reached_text: { role: "note", text: "" }, fixing: "agent-31", href: "#releases/apps/dodginballs%2F0.5.3", page: pipe },
   ];
   // The lists the server serves beside the page: an app row without its page, every app's cuts.
   verpage.tables = {
@@ -824,7 +827,7 @@ const flip = (key, to) => fire("click", { type: "click", target: { dataset: {}, 
 
 test("Flags lists each app's flags with its rollout and commit, a switch per bool flag, and the PMP link", async () => {
   const h = await showFlags(flagData([flag(), flag({ name: "MODE", value: "fast", on: null })]));
-  assert.match(h, /id="sec-flags">Flags <span class="n">2<\/span>/, "the head counts the flags");
+  assert.match(h, /<div class="kb-phead"><h2 class="sec" id="sec-flags">Flags <span class="n">2<\/span><\/h2><\/div>/, "the page head counts the flags (ui.md rule 7)");
   assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
   assert.match(h, /<div data-tbl="rf">/, "the flags are a table with their own view keys");
   assert.match(h, /<tr><td>a<\/td><td>X_ENABLED<\/td><td><b>true<\/b> <button class="btn" data-flip="a\/X_ENABLED" data-to="false" data-pending="flip:a\/X_ENABLED" data-lock="flip">Turn off<\/button><\/td><td class="wrap">Tool calls in chat\.<\/td><\/tr>/, "each flag names its app, its switch sits by its value");
@@ -836,7 +839,7 @@ test("a Flags read that failed says so, and one not yet answered says it is read
   assert.match(await showFlags(flagData([], { error: shownText("no token: FORGEJO_TOKEN unset") })), /no token: FORGEJO_TOKEN unset/);
   Object.assign(run("flst"), { data: null, err: null });
   run("relst.render()");
-  assert.match(box.innerHTML, /Reading the app flags\.\.\./);
+  assert.match(box.innerHTML, /<div class="kb-phead"><h2 class="sec" id="sec-flags">Flags<\/h2><\/div>.*Reading the app flags\.\.\./s, "the head shows while the read is out");
 });
 
 test("Turn off commits the flip, and a guarded flag asks first: declined, nothing is posted", async () => {

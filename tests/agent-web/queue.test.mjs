@@ -670,11 +670,11 @@ test("a link to a finished item opens it alone over the table, and keeps the URL
 // (`order`, `start`, `why`, `blocked`), with its pager.
 // The backlog's row 1 by its address (queue.js qCandId), as its verbs name it; and as a pattern.
 const K2 = "home:agent:trader:- [ ] cand 2 #id/ar-2", K2RE = K2.replace(/[[\]]/g, "\\$&");
-const cand = (n, o = {}) => ({ key: `ar-${n}`, stage: "backlog", order: n, id: `ar-${n}`, title: { role: "title", text: `cand ${n}` }, project: "p", profile: "home", lane: "agent", raw: `- [ ] cand ${n} #id/ar-${n}`, why: "focus", start: "auto", held: false, priority: "normal", blocked: [], ...o });
+const cand = (n, o = {}) => ({ key: `ar-${n}`, stage: "backlog", order: n, id: `ar-${n}`, title: { role: "title", text: `cand ${n}` }, project: "p", profile: "home", lane: "agent", raw: `- [ ] cand ${n} #id/ar-${n}`, why: sh("note", "focus"), start: "auto", held: false, priority: "normal", blocked: [], ...o });
 const cands = (o = {}) => ({
   stage: "backlog",
-  rows: [cand(1), cand(2, { project: "trader", priority: "urgent", blocked: ["no worker covers trader", "judge: skip, too big"] })],
-  table: { q: "", state: "", sort: "", dir: "", total: 41, shown: 41, pager: { page: 1, pages: 2, per: 30 }, legend: "clear: a worker takes it",
+  rows: [cand(1), cand(2, { project: "trader", priority: "urgent", blocked: [sh("note", "no worker covers trader"), sh("note", "judge: skip, too big")] })],
+  table: { q: "", state: "", sort: "", dir: "", total: 41, shown: 41, pager: { page: 1, pages: 2, per: 30 }, legend: sh("note", "clear: a worker takes it"),
     states: [{ name: "all", n: 41 }, { name: "clear", n: 30 }, { name: "blocked", n: 11, tone: "warn" }],
     columns: QCOLS.map((k) => col(k)),
     facets: [{ key: "blocked", on: [], clear: "", values: [{ value: "judge: skip", n: 9, pct: 50, on: false, q: 'blocked:"judge: skip"' }] }],
@@ -715,7 +715,7 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);
     assert.match(h, new RegExp(`<button class="btn sm" data-cact="start" data-k="${K2RE}" data-pending="cand:start:home:agent:trader:[^"]*">Start</button> <button class="btn sm" data-cact="promote" data-k="${K2RE}" data-pending="[^"]*">Sooner</button> <button class="btn sm" data-cact="demote" data-k="${K2RE}" data-pending="[^"]*">Later</button> <select data-cprio="${K2RE}" title="priority" data-pending="[^"]*">`), "the backlog's verbs, in its registry order, name the row by its address");
     assert.match(h, /<span class="cchip bad">no worker covers trader<\/span>/, "an urgent row's blocks are bad");
-    assert.doesNotMatch(run(`qCandRow(${JSON.stringify(cand(4, { blocked: ["x"] }))}, {})`), /cchip bad/, "the control: a normal row's are warn");
+    assert.doesNotMatch(run(`qCandRow(${JSON.stringify(cand(4, { blocked: [sh("note", "x")] }))}, {})`), /cchip bad/, "the control: a normal row's are warn");
     assert.match(h, /<span class="muted" aria-live="polite">rows 1-30 of 41<\/span><\/nav>/, "the pager sits under the rows");
     assert.doesNotMatch(run(`qcd.data = ${JSON.stringify(cands({ urgent_blocked: 0 }))}; qCandFold()`), /urgent blocked/, "the control: no blocked urgent row, no line");
     assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="kb-card err">Candidates not read: boom<\/div>$/);
@@ -966,7 +966,7 @@ const toggle = (k, open) => { run(`qst.open[${JSON.stringify(k)}] = ${open}`); f
 test("an opened row's History fold starts shut, reads on opening, once, and drops what it read on shutting", async () => {
   load(answer([item("w1", { state: "review" })], "on a PR"), { sel: "w1" });
   asked = [];
-  const hist = { attempts: 3, steps: 54, lines: [{ at: "2026-11-12T07:04:21-08:00", text: "started on lab:ucp-agent-10, sol on codex" }, { at: "2026-11-12T07:16:54-08:00", text: "PR tries spent, escalated" }] };
+  const hist = { attempts: 3, steps: 54, lines: [{ at: "2026-11-12T07:04:21-08:00", text: { role: "note", text: "started on lab:ucp-agent-10, sol on codex" } }, { at: "2026-11-12T07:16:54-08:00", text: { role: "note", text: "PR tries spent, escalated" } }] };
   let land;
   reply = (url) => url.startsWith("/api/queue/history") ? new Promise((r) => { land = r; }) : data;
   assert.match(draw(), /<details class="cfold" data-k="hist:w1"><summary>History<\/summary><\/details>/);
@@ -1235,7 +1235,7 @@ test("negative control: an item with no PR and no report is flagged, and an unkn
 });
 
 test("a finished item a link opened says how it ended, and who cancelled it and why; a PR with no recorded merge says so", () => {
-  opened(item("c", { state: "done", status: "cancelled", cancelled_by: "9fd0d2fd", cancel_why: "dead chain" }));
+  opened(item("c", { state: "done", status: "cancelled", cancelled_by: "9fd0d2fd", cancel_why: sh("note", "dead chain") }));
   let h = draw();
   assert.match(h, /done, cancelled/);
   assert.match(h, /cancelled by<\/[^>]+>[^]*9fd0d2fd/);
@@ -1250,11 +1250,11 @@ test("a finished item a link opened says how it ended, and who cancelled it and 
 
 test("an opened item links its session, project, row, PR and the PR's CI runs; the project cell links too", () => {
   const links = [
-    { what: "session", text: "agent-3", href: "#sessions/sessions/w1" },
-    { what: "project", text: "dotfiles", href: "#projects/dotfiles" },
-    { what: "row", text: "ar-1726", href: "#projects/agent-runtime?row=ar-1726" },
-    { what: "pr", text: "o/r#7", href: "https://github.com/o/r/pull/7" },
-    { what: "ci", text: "CI runs of o/r#7", href: "#infra/runs?bq=pr:=o%2Fr%237" },
+    { what: "session", text: sh("sub", "agent-3"), href: "#sessions/sessions/w1" },
+    { what: "project", text: sh("sub", "dotfiles"), href: "#projects/dotfiles" },
+    { what: "row", text: sh("sub", "ar-1726"), href: "#projects/agent-runtime?row=ar-1726" },
+    { what: "pr", text: sh("sub", "o/r#7"), href: "https://github.com/o/r/pull/7" },
+    { what: "ci", text: sh("sub", "CI runs of o/r#7"), href: "#infra/runs?bq=pr:=o%2Fr%237" },
   ];
   load(answer([item("w1", { links })], "ready", { table: { links: [{ project: "#projects/dotfiles" }] } }));
   assert.match(draw(), /<td><a class="tl" href="#projects\/dotfiles">dotfiles<\/a><\/td>/, "the project cell is its page");

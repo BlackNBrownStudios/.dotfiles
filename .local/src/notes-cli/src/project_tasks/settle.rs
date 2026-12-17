@@ -117,7 +117,11 @@ pub(super) type Closer<'a> = (
 /// weighs what its children weigh, so closing it over them would report open work as done.
 /// `how` says what happens to them: [`Children::Close`] closes every open row under it with
 /// `closer`, [`Children::Onto`] moves each open child under that row. With no `how`, open
-/// children are refused, naming both. Every refusal comes before any write.
+/// children are refused, naming both. An open child in another project ([`open_elsewhere`]) of a
+/// row that closes is refused whatever `how` says; `row_closes` is false for a move, whose row
+/// stays open under its id, so only the rows `--children drop` closes count. Every refusal comes
+/// before any write.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn settle_children(
     p: &Profile,
     log: &Logger,
@@ -126,19 +130,18 @@ pub(super) fn settle_children(
     lane: Lane,
     how: Option<&Children>,
     closer: Closer,
+    row_closes: bool,
 ) -> Result<()> {
-    let Some((_, content)) = sheet_and_content(p, name, lane)? else {
-        return Ok(());
-    };
-    let Some(row) = find_open(&content, pick) else {
-        return Ok(());
-    };
-    let Some(id) = md::row_id(&row) else {
+    let Some((row, id)) = sheet_and_content(p, name, lane)?
+        .and_then(|(_, content)| find_open(&content, pick))
+        .and_then(|row| md::row_id(&row).map(|id| (row, id)))
+    else {
         return Ok(());
     };
     let dir = projects::project_dir(p, name)?;
     let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
     let open = ix.open_under(&id);
+    refuse_elsewhere(p, name, &ix, &id, &open, how, row_closes)?;
     if open.is_empty() {
         return Ok(());
     }
@@ -209,6 +212,44 @@ pub(super) fn settle_children(
     Ok(())
 }
 
+/// Refuse to close `id` (open children here: `open`) while a row in another project is open under
+/// it, or under a row `--children drop` closes with it: `how` writes only this project's sheets.
+/// A move (`row_closes` false) keeps `id` open, so only the rows it drops count.
+fn refuse_elsewhere(
+    p: &Profile,
+    name: &str,
+    ix: &crate::epics::Index,
+    id: &str,
+    open: &[String],
+    how: Option<&Children>,
+    row_closes: bool,
+) -> Result<()> {
+    let mut closing = HashSet::new();
+    if row_closes {
+        closing.insert(id.to_string());
+    }
+    if how == Some(&Children::Close) {
+        closing.extend(ix.descendants(id));
+    }
+    if closing.is_empty() {
+        return Ok(());
+    }
+    let elsewhere = open_elsewhere(p, name, &closing)?;
+    if elsewhere.is_empty() {
+        return Ok(());
+    }
+    // Keeps the " open child row(s) (" phrase agent-queue's row_parent_unstart matches.
+    let all: Vec<String> = open.iter().chain(&elsewhere).cloned().collect();
+    bail!(
+        "{id} has {} open child row(s) ({}), {} of them in another project, where --children does \
+         not reach: move each under another row there (notes ptask <project> tag <child> \
+         --remove of/<parent> --add of/<row>) or close it, then run this again",
+        all.len(),
+        all.join(", "),
+        elsewhere.len()
+    );
+}
+
 /// Why `--children drop` under `parent` leaves `row` open: a started row (`[/]`) is closed by
 /// whoever started it, its queue item (queued, or running with `run:`) or a person's `start`.
 fn started_refusal(row: &str, parent: &str) -> Option<String> {
@@ -229,8 +270,9 @@ fn started_refusal(row: &str, parent: &str) -> Option<String> {
 /// children carry its work is done when they are, so it is never the reason a finished or
 /// unneeded row stays open. Done (`children: <ids>`) when any child was done, dropped when every
 /// one was. An epic never closes this way ([`crate::epics::Index::spent`]), nor does a row a
-/// live queue item holds, queued or running (its session closes it), nor `dup` when the climb
-/// reaches it, the row a drop folded its work into. Why: `drop ar-9487 --dup ar-9066` closed its parent ar-9066 while an
+/// live queue item holds, queued or running (its session closes it), nor one with an open child
+/// in another project ([`open_elsewhere`]), nor `dup` when the climb reaches it, the row a drop
+/// folded its work into. Why: `drop ar-9487 --dup ar-9066` closed its parent ar-9066 while an
 /// item was queued on it (ar-9515).
 pub(super) fn close_spent_parents(
     p: &Profile,
@@ -250,16 +292,8 @@ pub(super) fn close_spent_parents(
         let Some(spent) = ix.spent(&id) else {
             break;
         };
-        // Fails closed: a parent left open costs a hand close, one closed under an item loses its work.
-        match held(&id, &queue_bin()) {
-            Ok(false) => {}
-            Ok(true) => break,
-            Err(e) => {
-                eprintln!(
-                    "{id} stays open: could not ask the queue whether a live item works it: {e}"
-                );
-                break;
-            }
+        if kept_open(p, name, &id) {
+            break;
         }
         let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str()) && !is_running(l);
         let rows = if spent.done == 0 {
@@ -286,6 +320,80 @@ pub(super) fn close_spent_parents(
         parent = rows.first().and_then(|l| crate::epics::parent_of(l));
     }
     Ok(())
+}
+
+/// Whether a spent parent stays open anyway: an open child in another project (its tree holds only
+/// this project's), or a live queue item working it. Fails closed: a parent left open costs a hand
+/// close, one closed under an item loses its work.
+fn kept_open(p: &Profile, name: &str, id: &str) -> bool {
+    match open_elsewhere(p, name, &HashSet::from([id.to_string()])) {
+        Ok(o) if o.is_empty() => {}
+        Ok(_) => return true,
+        Err(e) => {
+            eprintln!("{id} stays open: could not read the other projects for its children: {e}");
+            return true;
+        }
+    }
+    held(id, &queue_bin()).unwrap_or_else(|e| {
+        eprintln!("{id} stays open: could not ask the queue whether a live item works it: {e}");
+        true
+    })
+}
+
+/// The open rows of other projects whose `#of/` names one of `ids`, each as `<id> at <project>
+/// <lane> line N` (no parentheses: agent-queue's row_parent_unstart cuts the id list at the first
+/// `)`). A row may sit under another project's row ([`crate::epics::Parents`]), which the project's
+/// own tree ([`crate::epics::Index::open_under`]) never reads, so a close of its parent left it
+/// open under a closed row. Read from the live sheets of `p`'s projects, then every profile's (a
+/// row id is unique across them); a test reads only `p`'s.
+pub(super) fn open_elsewhere(
+    p: &Profile,
+    name: &str,
+    ids: &HashSet<String>,
+) -> Result<Vec<String>> {
+    let canon = |s: PathBuf| fs::canonicalize(&s).unwrap_or(s);
+    let mut seen: HashSet<PathBuf> = live_sheets(p, name)?
+        .into_iter()
+        .map(|(s, ..)| canon(s))
+        .collect();
+    let mut dirs: Vec<(String, PathBuf)> = crate::daily::discover_project_dirs(p)
+        .into_iter()
+        .filter_map(|(n, s)| Some((n, s.parent()?.to_path_buf())))
+        .collect();
+    if cfg!(not(test)) {
+        dirs.extend(crate::daily::all_project_dirs());
+    }
+    let mut out = Vec::new();
+    for (proj, d) in dirs {
+        for &lane in Lane::sheets(&d) {
+            let Some(path) = task_sheet(&lane.dir(&d)) else {
+                continue;
+            };
+            if !seen.insert(canon(path.clone())) {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if !ids.iter().any(|id| content.contains(&format!("#of/{id}"))) {
+                continue;
+            }
+            out.extend(
+                md::section_numbered(&content, sheet::TASKS)
+                    .into_iter()
+                    .filter(|(_, l)| {
+                        md::is_open_task(l)
+                            && !crate::epics::is_epic_check(l)
+                            && crate::epics::parent_of(l).is_some_and(|q| ids.contains(&q))
+                    })
+                    .map(|(n, l)| {
+                        let who = md::row_id(l).unwrap_or_else(|| md::task_text(l));
+                        format!("{who} at {proj} {} line {n}", lane.name())
+                    }),
+            );
+        }
+    }
+    Ok(out)
 }
 
 /// The live sheets a project's tree is read from ([`crate::epics::Index::of`]): its two lanes (one
@@ -422,13 +530,17 @@ pub(super) fn fit_title(text: &str) -> (String, Option<String>) {
 
 /// `notes ptask <name> edit <query> --brief <text>` - replace the first matching open row's
 /// brief ([`md::replace_brief`]): its detail lines become `brief`, its child rows stay. The row
-/// owns its task's brief, so a correction lands here and a queue item re-snapshots it.
+/// owns its task's brief, so a correction lands here and a queue item re-snapshots it. A brief
+/// that leaves an open agent row with no brief is refused and nothing is written
+/// ([`left_unbriefed`]), as `split` refuses a row that is not ready, unless `allow_unbriefed`
+/// (`--allow-unbriefed`): a writer copying text another record owns.
 pub fn rebrief(
     p: &Profile,
     log: &Logger,
     name: &str,
     pick: &Pick,
     brief: &str,
+    allow_unbriefed: bool,
     lane: Lane,
 ) -> Result<i32> {
     let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
@@ -439,6 +551,11 @@ pub fn rebrief(
         eprintln!("no open task matches '{pick}' in {name}");
         return Ok(1);
     };
+    if let Some((row, why)) =
+        left_unbriefed(&new, lane, |l| pick.hits(l)).filter(|_| !allow_unbriefed)
+    {
+        bail!("the new brief leaves {row} unbriefed: {why}, so nothing was written");
+    }
     write_sheet(&sheet, &new)?;
     log.info(
         "ptask",

@@ -84,7 +84,7 @@
 # `start` is that same launch for a session an agent starts by hand or restores after a reboot.
 # Tier 3 runs unattended through one gate in every project (policy.md "Tier"): a tier-3 row (t3_rows)
 # merges at any hour behind the red-fix gate, which agent-land checks on the item (item_tier). The
-# human-merge list (DISPATCH_T3_SKIP) never starts.
+# human-merge list (DISPATCH_T3_SKIP, a row's kind and tags: #needs/human-merge) never starts.
 # Tuning is the DISPATCH_* block, set in the agentctl conf.
 
 # >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
@@ -124,6 +124,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/reconcile.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/status.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/headroom.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/pass.sh"
 # <<< fleet-split
@@ -196,11 +198,11 @@ esac
 : "${DISPATCH_FORGE_BOT:=fleet-worker}"   # the Forgejo user whose token fleet workers push and merge with: a repo granting it less than write starts only on the tools lease holder (lease_item)
 : "${DISPATCH_CLUSTER_WORDS:=kubectl|home-k3s|port-forward|trader-db}"   # ERE, case-blind: an item whose title or task names one needs the cluster login with no needs:cluster tag (cluster_login_item)
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown duplicate}"   # policy rules whose skip reads shaping: route gives the row a shaping item (ROW_STATE_JQ skip_move)
-: "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet when the judge names the person's capability, else reads shaping (skip_move)
+: "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip puts an agent row on the decision sheet when the judge names a capabilities.md key, else reads shaping (skip_move)
 : "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
 : "${DISPATCH_CLOSE_ANSWERS:=close|drop|cancel}"   # ERE, case-blind: the answers of a cited ask that decide a close (adopt_close_decision)
 : "${DISPATCH_CLOSE_COMMENT_S:=300}"   # mechanism: how long before closedAt a PR comment may be made to be the close's own (gh pr close -c posts it a second before) (adopt_close_decision)
-: "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (capability_names): such a skip takes the sheet (row-state skip_move)
+: "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (capability_names): a choice, so such a skip takes a shaping item that posts it as one ask, never a sheet line (row-state skip_move)
 # The judge's policy is its agent conf's PROMPT (agentctl-run puts it ahead of the rows); read
 # here so a policy edit re-judges rows (policy_sig), and for the rule ids a verdict may name.
 : "${DISPATCH_POLICY:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")}"
@@ -241,6 +243,8 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "${FLEET_HOSTS_LIB:-$HERE/../lib/fleet-hosts.sh}"
 # shellcheck source=../lib/cpu-temp.sh
 . "$HERE/../lib/cpu-temp.sh"   # FLEET_CRIT_TCTL, the mark host_why skips a worker at
+# shellcheck source=../lib/fan-out.sh
+. "$HERE/../lib/fan-out.sh"   # fan_out, here too: a test's stub FLEET_HOSTS_LIB carries none
 # shellcheck source=../lib/agent-store.sh
 . "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
 # shellcheck source=../lib/pr-slug.sh
@@ -320,9 +324,10 @@ CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candid
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
 ROW_STATE_FAIL="${ROW_STATE%.json}.fail.json"   # {since, n, why}: the passes in a row whose row_state_write failed (row_state_failed), which starved pages on (row_state_failing); a written record removes it
-STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_low, starve_fill, starve_failing}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
+STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_low, starve_fill, starve_failing, starve_stalled}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
 FILL_HELD_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/fill-held"   # `<passes> <first epoch> <last epoch>`: how many real passes in a row held their fill on a board behind origin, since when, and when the last pass wrote it (fill_held_record), which starved reads (fill_held_streak); this machine's, as the passes are the lease holder's
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
+FLOOR_SHORTS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/floor-shorts.tsv"   # <project> TAB <short> TAB <epoch>: the shortfall each project under its class min_live last had a floor-short event for (floor_short_event); derived
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the newest probe's `hosts --json` as one array, a pass's or a kick's (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
 ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (host_alerts, the hosts snapshot)
 : "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
@@ -749,12 +754,16 @@ WORKER_PULL_SECS=60   # measured: a full sync 8 to 16 s on the busy fleet home (
 # not one of these calls: it carries DISPATCH_START_SSH_S.
 # measured: worker calls other than a start, a full sync 8 to 16 s, panel reads under 1 s (#5423), p99 16s
 SSH_DEADLINE=$((WORKER_PULL_SECS + 30))
-# A start's `wt new --host` runs under its own deadline, never SSH_DEADLINE: #5454 handed it the 90 s above, which
-# no one had measured against wt new, and on 2026-12-11..13 it failed 264 starts that took 81 to 90 s (ar-9172). Past
-# this deadline the worker is wedged (an OOM host that keeps its ssh link, ar-646), not slow: the host is skipped for
-# the rest of the run and the item stays queued.
+# A start's `wt new` runs under its own deadline, never SSH_DEADLINE: #5454 handed `--host` the 90 s above, which
+# no one had measured against wt new, and on 2026-12-11..13 it failed 264 starts that took 81 to 90 s (ar-9172), while
+# a local `wt new` had no bound and one wedged start held the kick and the pass lock for 4 h (2026-12-15, ar-9889,
+# ar-9900). Past `DISPATCH_START_SSH_S` the worker is wedged (an OOM host that keeps its ssh link, ar-646), skipped for
+# the rest of the run, and the item stays queued; past `DISPATCH_START_WT_S` a local `wt new` is killed and the item
+# stays queued.
 # measured: 452 starts' "wt" step, start steps lines in fleet-dispatch*.stderr.log on the workstation, razer-laptop and hp-victus, 2026-12-07..14: p50 5 s, p90 34 s, max 84 s (starts past 90 s were cut, so the tail is longer), p99 67s
 : "${DISPATCH_START_SSH_S:=300}"
+# measured: 558 local starts' "wt" step, start steps lines in fleet-dispatch*.stderr.log on the workstation through 2026-12-16: p50 5 s, max 316 s (a validate start that succeeded), p99 41s
+: "${DISPATCH_START_WT_S:=600}"
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------
 
@@ -784,9 +793,8 @@ PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
 PR_STATE_JQ="$CI_JQ"' [.state, (.mergeCommit.oid // "-"), (.headRefOid // "-"),
   (if infra then "INFRA" else ci end), (.mergeable // "-"), red_runs, red] | join(" ")'
 
-# The watch whose probe lists the stranded PRs (fleet-bench prs --check stranded), and where Sentinel
-# keeps its state: cmd_adopt_prs runs once for each probe while it reads TRIP (adopt_due).
-: "${ADOPT_WATCH:=pr-stranded}"
+# Where Sentinel keeps the state of ADOPT_WATCH (lib/watch-item.sh): cmd_adopt_prs runs once for each probe
+# while it reads TRIP (adopt_due).
 : "${ADOPT_WATCH_DIR:=$HOME/.local/state/watch-companion}"
 
 # FLOOR_SHUT: the rc a floor or side start (trainee, sprint, the other-source pass) returns when it is
@@ -849,7 +857,8 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # one, moves its rows' gate to that ask. Any other cancel
 # sets no hold, which only a person clears (ar-4646: ucp-463 sat held on work #2129 had merged): a
 # done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
-# the ask is posed again (repose_ask) and the row gated on the new one; a cancelled decision sheet's
+# the ask is posed again (repose_ask) and the row gated on the new one, unless the cancel says it is moot or its
+# premise gone: then the gate comes off and the row goes on (cancelled_moot, ar-10072); a cancelled decision sheet's
 # rows join the board's next sheet instead (sheet_rejoin). A cancel no settle path clears, the human's words that do not
 # close the row, a re-post cancelled again or a routed ask cancelled after routing, puts the row on the decision sheet,
 # recommended leave (sheet_leave), so no row sits hidden on a gate that never clears (ar-8874). An ask routed to the human's sheet as an action
@@ -907,6 +916,11 @@ REAP_WAIT_S=${REAP_WAIT_S:-300}
 # item in review, and the next pass's close is the recheck; once one close found it busy, the rest of
 # the reap's closes take it only if it is free.
 REAP_WATCH_WAIT_S=${REAP_WATCH_WAIT_S:-30}
+# The oldest a holder of the pass lock may be before a pass that finds it taken reads dispatch as wedged
+# (pass_lock_busy): it fails and emits dispatch-blind, where a NOOP read green while one wedged holder blinded
+# dispatch for hours (ar-10011). Over twice the p99 and above the longest kick seen, so a slow kick never reads wedged.
+# measured: kick lock hold, 1013 kicks on razer, 7 days to 2026-12-15, p50 43s max 2920s p99 1266s
+DISPATCH_LOCK_STALE_S=${DISPATCH_LOCK_STALE_S:-3000}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
 
@@ -917,5 +931,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # The unattended verbs and the hosts read end every worker call by a deadline (fleet_ssh_bound), so a wedged
   # worker reads as one that did not answer instead of holding the pass (ar-8767).
   case "${1:-}" in run | kick | hosts | record) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
+  # One read of the chain record a command (record_read); none made, each read runs live. Its removal runs ahead of
+  # the EXIT trap already set (fleet_ssh_bound's wedged dir), which it keeps: a second trap replaces the first.
+  if RECORD_SHARE=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-record.XXXXXX"); then
+    exit_was=$(trap -p EXIT); exit_was=${exit_was#"trap -- "}; exit_was=${exit_was%" EXIT"}
+    # shellcheck disable=SC2064 # the path and the kept trap are fixed now
+    trap "rm -rf '$RECORD_SHARE'; ${exit_was:+eval $exit_was}" EXIT
+  else RECORD_SHARE=''; fi
   main "$@"
 fi

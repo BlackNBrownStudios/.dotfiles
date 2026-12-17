@@ -214,6 +214,87 @@ FAKE
   for id in "$deploy" "$live" "$held" "$failed" "$later"; do grep -qx 'status: pending' "$(ask_file "$id")"; done
 }
 
+@test "expire cancels an ask whose task row was dropped, the drop's words its evidence; not an open, done, dup-closed or handed-off row, nor a gated, held or live ask (ar-10072)" {
+  # 2026-12-16: aL02rA waited on the human after they dropped its row hc-1609, and hPCc86 after hc-1893 was dropped.
+  row_map
+  mkdir -p "$HOME/.claude/sessions" "$SANDBOX/items" "$SANDBOX/rows"
+  printf '{"pid":%d,"sessionId":"sid-live"}\n' "$$" > "$HOME/.claude/sessions/$$.json"
+  : > "$SANDBOX/holds"
+  printf '{"rows":[]}\n' > "$SANDBOX/open.json"
+  # Stand-ins outside the sandbox path, which has a space: agent-ask splits each command into words.
+  cat > "$BATS_TEST_TMPDIR/aq" <<FAKE
+#!/usr/bin/env bash
+case "\$1" in
+  ask-holds) cat "$SANDBOX/holds" ;;
+  show) cat "$SANDBOX/items/\$2.json" 2>/dev/null || { echo "agent-queue: no item: \$2" >&2; exit 1; } ;;
+esac
+FAKE
+  # notes board --json --id <row>: the row as the feed has it, open, closed or dropped; notes board --json: the open rows.
+  cat > "$BATS_TEST_TMPDIR/notes" <<FAKE
+#!/usr/bin/env bash
+[ "\$1 \$2" = "board --json" ] || exit 2
+if [ "\$3" = --id ]; then cat "$SANDBOX/rows/\$4.json" 2>/dev/null || echo '{"rows":[]}'
+else [ ! -e "$SANDBOX/open-fails" ] || exit 1; cat "$SANDBOX/open.json"; fi
+FAKE
+  chmod +x "$BATS_TEST_TMPDIR/aq" "$BATS_TEST_TMPDIR/notes"
+  export AGENT_ASK_QUEUE_CMD="$BATS_TEST_TMPDIR/aq" AGENT_ASK_NOTES_CMD="$BATS_TEST_TMPDIR/notes"
+  # brow <id> <state> <dup json> <marker>
+  brow() { printf '{"rows":[{"id":"%s","state":"%s","dup":%s,"marker":"%s"}]}\n' "$@" > "$SANDBOX/rows/$1.json"; }
+  tpost() { local t=$1; shift; "$AGENT_ASK" post --project home-config --task "$t" "$@"; }
+  brow hc-1 done null 'id:hc-1 filed:2026-12-01 dropped: human 2026-12-07: drop the #wall tablet one'
+  brow hc-2 done null 'id:hc-2 dropped: superseded: plan P6 closed, nothing to build'
+  brow hc-3 done null 'id:hc-3 done:2026-12-10'
+  brow hc-4 done '"hc-9"' 'id:hc-4 dropped: dup'
+  brow hc-5 done null 'id:hc-5 dropped: split -> hc-10, hc-11'
+  brow hc-6 done null 'id:hc-6 dropped: moved: improvements.md'
+  brow hc-7 done null 'id:hc-7 dropped: folded into hc-12'
+  brow hc-8 open null 'id:hc-8 filed:2026-12-01'
+  # A reopened row beside its old drop is open: every copy must be a drop.
+  printf '{"rows":[{"id":"hc-13","state":"done","dup":null,"marker":"id:hc-13 dropped: not now"},{"id":"hc-13","state":"open","dup":null,"marker":"id:hc-13"}]}\n' > "$SANDBOX/rows/hc-13.json"
+  printf '{"row":"home-config:hc-2"}\n' > "$SANDBOX/items/wall-p2.json"
+  local gone item done dup split moved named open reopened gated held live parked checked id
+  gone="$(tpost hc-1 'Mount the tablet on the wall?')"
+  item="$(tpost wall-p2 'Pin the slot?')"
+  done="$(tpost hc-3 'Deploy it now?')"
+  dup="$(tpost hc-4 'Keep the old path?')"
+  split="$(tpost hc-5 'Which half first?')"
+  moved="$(tpost hc-6 'Write it up?')"
+  named="$(tpost hc-7 'Fold it?')"
+  open="$(tpost hc-8 'Start it?')"
+  reopened="$(tpost hc-13 'Pick it back up?')"
+  gated="$(tpost hc-1 'Gate it?')"
+  held="$(tpost hc-1 'Hold it?')"
+  printf 'x\t%s\t\n' "$held" > "$SANDBOX/holds"
+  live="$(CLAUDE_CODE_SESSION_ID=sid-live tpost hc-1 'Still wanted?')"
+  parked="$(tpost hc-1 'Retry the mount?')"
+  "$AGENT_ASK" park "$parked" --until '+2 days' 2>/dev/null
+  checked="$(tpost hc-1 --options 'a=go|b=wait' --recommend a --check false 'Run once the tablet is up?')"
+  # A closed row's leftover tag gates nothing: only an open row holds the ask.
+  printf '{"rows":[{"id":"hc-20","state":"open","tags":["ask/%s/a"]},{"id":"hc-1","state":"done","tags":["ask/%s"]}]}\n' "${gated,,}" "${gone,,}" > "$SANDBOX/open.json"
+  run "$AGENT_ASK" expire --dry-run
+  assert_success
+  assert_line "home-config	$gone	cancel	moot: row hc-1 was dropped (human 2026-12-07: drop the wall tablet one), so nothing waits on this answer"
+  assert_line "home-config	$item	cancel	moot: row hc-2 was dropped (superseded: plan P6 closed, nothing to build), so nothing waits on this answer"
+  # Back from no park and passing no check, either would wait forever on work no one will do.
+  assert_line --regexp "^home-config	$parked	cancel	moot: row hc-1 was dropped "
+  assert_line --regexp "^home-config	$checked	cancel	moot: row hc-1 was dropped "
+  for id in "$done" "$dup" "$split" "$moved" "$named" "$open" "$reopened" "$gated" "$held" "$live"; do refute_output --partial "$id"; done
+  # A board that cannot be read closes nothing: not the row, and not the open rows that may gate the ask.
+  run env AGENT_ASK_NOTES_CMD=false "$AGENT_ASK" expire --dry-run
+  assert_success
+  refute_output --partial "$gone"
+  touch "$SANDBOX/open-fails"
+  run "$AGENT_ASK" expire --dry-run
+  refute_output --partial "$gone"
+  rm "$SANDBOX/open-fails"
+  run "$AGENT_ASK" expire
+  assert_success
+  run "$AGENT_ASK" show "$gone"
+  assert_line 'status: cancelled'
+  assert_line 'closed_reason: moot: row hc-1 was dropped (human 2026-12-07: drop the wall tablet one), so nothing waits on this answer'
+  for id in "$done" "$dup" "$split" "$moved" "$named" "$open" "$reopened" "$gated" "$held" "$live"; do grep -qx 'status: pending' "$(ask_file "$id")"; done
+}
+
 @test "expire cancels a today or tonight ask once its day is over and DATED_HOURS have passed; an undated or held one stays" {
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   mkdir -p "$HOME/.claude/sessions"
@@ -609,4 +690,94 @@ SH
   ! grep -q 'gm-3' "$(ask_file "$id")" || fail "an answered ask took a line"
   run "$AGENT_ASK" line nope99 'gm-4 (leave): d'
   assert_failure 1
+}
+
+@test "line --options adds the answers a line offers, each with its meaning, once; an option with no meaning is refused, rc 2 (ar-10079)" {
+  local id; id="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|leave-all=leave' --context 'Lines: - gm-1 (start): a' 'Decision sheet: start or leave?')"
+  run "$AGENT_ASK" line --options 'demo start=start it|demo inbox=to the Inbox' "$id" 'demo (project): rows dm-1'
+  assert_success
+  assert_equal "$(sed -n 's/^options: //p' "$(ask_file "$id")")" 'recs|leave-all|demo start|demo inbox'
+  assert_equal "$(sed -n 's/^option_notes: //p' "$(ask_file "$id")")" 'each line|leave|start it|to the Inbox'
+  # a second project line names the same answers: nothing is added twice, and its line still joins
+  run "$AGENT_ASK" line --options 'DEMO START=start it|demo inbox=to the Inbox' "$id" 'demo (project): rows dm-2'
+  assert_success
+  assert_equal "$(sed -n 's/^options: //p' "$(ask_file "$id")")" 'recs|leave-all|demo start|demo inbox'
+  grep -q 'rows dm-1 - demo (project): rows dm-2$' "$(ask_file "$id")"
+  # NEGATIVE CONTROL: an option with no meaning adds nothing, not even the line
+  run "$AGENT_ASK" line --options 'demo drop' "$id" 'demo (project): rows dm-3'
+  assert_failure 2
+  ! grep -q 'dm-3' "$(ask_file "$id")" || fail "a refused line joined"
+  run "$AGENT_ASK" line --options
+  assert_failure 2
+}
+
+@test "a decision sheet's project line offers only answers agent-ask answer takes, and each one settles its row (ar-10079)" {
+  local v="$REPO_ROOT/.local/src/fleet-dispatch/lib" choice id pick ctx
+  # the sheet and its project line as fleet-dispatch's sheet_put writes them
+  # shellcheck source=/dev/null
+  source "$v/verdicts.sh"
+  # shellcheck source=/dev/null
+  source "$v/reconcile.sh"
+  local line='demo (project, start or inbox, no recommendation): rows dm-1: dispatch does not list project demo'
+  ctx="$SHEET_CTX - $line"
+  for choice in 'demo start' 'demo inbox'; do
+    id="$("$AGENT_ASK" post --kind approval --project demo --options "$SHEET_OPTS" --recommend recs --why 'the decision sheet' \
+      --context "$SHEET_CTX - - dm-9 (leave): held" -- "$SHEET_Q start, move to your sheet, or leave each demo agent row below?")"
+    [ -n "$id" ] || fail "no sheet posted"
+    # NEGATIVE CONTROL: before the line offers its answers, the human's word for it names no option and is refused
+    relay_fixture answer "$choice" "Ask $id: $SHEET_Q ... $line"
+    run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$choice" "$id" "$choice"
+    assert_failure 1; assert_output --partial 'names none (or more than one)'
+    run "$AGENT_ASK" line --options "$(sheet_line_opts project demo)" "$id" "$line"
+    assert_success
+    # the relay of the human's word now takes it, and so does sheet_pick, which settles the row's #ask/<id>/project gate
+    run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$choice" "$id" "$choice"
+    assert_success
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: answered'; assert_line "answer: $choice"
+    pick=$(sheet_pick dm-1 "$choice" "$(sed -n 's/^context: //p' "$(ask_file "$id")")" demo)
+    assert_equal "$pick" "${choice#demo }"
+  done
+}
+
+@test "a relayed decision-sheet answer takes one option per line, each one the human said (ar-10104)" {
+  local v="$REPO_ROOT/.local/src/fleet-dispatch/lib" id plain ctx said='demo inbox, rest leave-all'
+  # shellcheck source=/dev/null
+  source "$v/verdicts.sh"
+  # shellcheck source=/dev/null
+  source "$v/reconcile.sh"
+  local line='demo (project, inbox): rows dm-1: dispatch does not list project demo'
+  id="$("$AGENT_ASK" post --kind approval --project demo --options "$SHEET_OPTS|$(sheet_line_opts project demo)" --recommend recs \
+    --why 'the decision sheet' --context "$SHEET_CTX - dm-9 (start): ready - $line" -- "$SHEET_Q start, move to your sheet, or leave each demo agent row below?")"
+  [ -n "$id" ] || fail "no sheet posted"
+  # NEGATIVE CONTROL: the human said only the project word, so the rest's leave-all is not theirs
+  relay_fixture answer 'demo inbox' "Ask $id: $SHEET_Q ..."
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'demo inbox' "$id" "$said"
+  assert_failure 1; assert_output --partial "does not pick 'leave-all, demo inbox'"
+  # NEGATIVE CONTROL: two options for one line, and two for the rest, are no answer of the sheet
+  relay_fixture answer 'demo start, demo inbox' "Ask $id: $SHEET_Q ..."
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'demo start, demo inbox' "$id" 'demo start, demo inbox'
+  assert_failure 1; assert_output --partial 'names none (or more than one)'
+  relay_fixture answer 'recs, rest leave-all' "Ask $id: $SHEET_Q ..."
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'recs, rest leave-all' "$id" 'recs, rest leave-all'
+  assert_failure 1; assert_output --partial 'names none (or more than one)'
+  # NEGATIVE CONTROL: the human's whole message names a third option, so the quote of two does not stand
+  relay_fixture answer "$said, or start-all" "Ask $id: $SHEET_Q ..."
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$said" "$id" "$said"
+  assert_failure 1; assert_output --partial 'whole message does not pick'
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_output --partial 'relayed'
+  # NEGATIVE CONTROL: an ask that is no decision sheet still takes one option
+  plain="$("$AGENT_ASK" post --project demo --options "$SHEET_OPTS|$(sheet_line_opts project demo)" 'start each demo row?')"
+  relay_fixture answer "$said" "Ask $plain: start each demo row?"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$said" "$plain" "$said"
+  assert_failure 1; assert_output --partial 'names none (or more than one)'
+  # the human said both: the relay records it, and sheet_pick settles each line by its own option
+  relay_fixture answer "$said" "Ask $id: $SHEET_Q ..."
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$said" "$id" "$said"
+  assert_success
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'; assert_line "answer: $said"; assert_line 'answered_by: human'
+  ctx=$(sed -n 's/^context: //p' "$(ask_file "$id")")
+  assert_equal "$(sheet_pick dm-1 "$said" "$ctx" demo)" inbox
+  assert_equal "$(sheet_pick dm-9 "$said" "$ctx")" leave
 }

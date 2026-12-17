@@ -551,6 +551,14 @@ STUB
   assert_failure 2
   run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" sizes
   assert_failure 1
+  # the scorecard section names an unreadable queue only for that; another failure shows its own error
+  source "$SUBJECT_SRC"
+  BENCH_DONE_ITEMS_CMD=false run sizes_section "$T0"
+  assert_line '- sizes: ? (the done queue items are unreadable)'
+  echo '"not an object"' >> "$ITEMS"
+  run sizes_section "$T0"
+  assert_line '- sizes: ? (fleet-bench store sizes failed, exit 1)'
+  assert_line --partial 'a done item that is not an object'
 }
 
 @test "sizes --check: median work by #pts band over BENCH_BANDS_DAYS of closes, exit 1 when l is not slower than m or m not slower than s" {
@@ -906,11 +914,14 @@ close_fixture() {
   kpi_setup
   printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
   close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
-  printf '#!/usr/bin/env bash\ncase $1 in held) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
-  export FLEET_LEASE=lease-off
+  printf '#!/usr/bin/env bash\ncase $1 in held|tenure) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
+  # ar-10106 hops a plain kpi --json to the holder (fleet_bench_kept.bats); this test is this machine's own read, the one
+  # --check and a kept refresh take, so no verb hops here (an empty value would take the := default)
+  export FLEET_LEASE=lease-off BENCH_HOP_VERBS=none
   # The local room log is this machine's last tenure's: it is never counted here (ar-9136). stderr apart: prio_default's
-  # hop to the stub holder fails there (fleet-hosts names it), and only stdout is the JSON.
-  run --separate-stderr "$SUBJECT" kpi --json
+  # hop to the stub holder fails there (fleet-hosts names it), and only stdout is the JSON. A plain or --json read off
+  # the holder is the holder's kept answer over ssh (kept_hop, ar-10106); BENCH_HOLDER_HOP=1 reads this machine's own.
+  BENCH_HOLDER_HOP=1 run --separate-stderr "$SUBJECT" kpi --json
   assert_success
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
   assert_output '[null,null]'
@@ -921,6 +932,27 @@ close_fixture() {
   # NEGATIVE CONTROL: a scope without it is untouched off the holder.
   run "$SUBJECT" kpi --check '^startup_'
   refute_output --partial unreadable
+}
+
+@test "kpi: after a lease handoff close_to_start_p90_s counts no close from the log's last tenure, whose tail still owes a start (ar-9899)" {
+  kpi_setup
+  # This machine held the lease, handed it off, and took it back at -3000. Its last tenure's tail: a closed at -5000
+  # and the line at -4990 owes a start, then nothing (the next holder's lines are on its machine). No start follows -5000
+  # here, so a would run to now (5000 s). This tenure: c closed at -1000 with work at -990 and no start since, 1000 s.
+  close_fixture '{"slug":"a","s":-6000,"f":-5000} {"slug":"c","s":-6000,"f":-1000}' \
+    '{"ts":-4990,"r":1,"l":4,"g":5} {"ts":-990,"r":1,"l":4,"g":5}'
+  printf '#!/usr/bin/env bash\ncase $1 in tenure) echo %s ;; *) exit 0 ;; esac\n' "$(( T0 - 3000 ))" > "$SANDBOX/bin/lease-tenure"
+  chmod +x "$SANDBOX/bin/lease-tenure"
+  export FLEET_LEASE=lease-tenure
+  run "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
+  assert_output '[1000,1000,1]'
+  # NEGATIVE CONTROL: with no tenure read (a holder that never wrote since-fleet) both closes count, a's to now.
+  export FLEET_LEASE=true
+  run "$SUBJECT" kpi --json
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
+  assert_output '[5000,2]'
 }
 
 @test "kpi: startup_ready_ms_p50 is the median start over 7d and 28d against its threshold" {

@@ -619,9 +619,9 @@ impl App {
             let cards = self.cards().cards;
             if let Some(c) = cards
                 .iter()
-                .find(|c| c.profile == *profile && c.name == *name)
+                .find(|c| c.profile == *profile && c.project == *name)
             {
-                let pg = self.proj_page.as_ref().filter(|pg| pg.project == c.name);
+                let pg = self.proj_page.as_ref().filter(|pg| pg.project == c.project);
                 let (page, at) = projtab::open_lines(
                     c,
                     pg,
@@ -701,7 +701,7 @@ impl App {
                 ),
                 vec![],
             ),
-            // Every dollar, cut eight ways (coststab.rs, the same board agent-web draws).
+            // Every dollar, cut nine ways (coststab.rs, the same board agent-web draws).
             (Tab::Costs, ..) => match &self.costs {
                 None => self.reading("the costs"),
                 Some(c) => self.cv.lines(c, self.p, now, w),

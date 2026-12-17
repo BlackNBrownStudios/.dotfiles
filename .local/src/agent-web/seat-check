@@ -11,7 +11,9 @@
 #             either way (cache.rs), so the time is the seat's and the hourly run rereads no cache
 #   commands  the operator audit log (hub_core::audit, actions.jsonl in the audit store): entries made
 #             from the web (`via: web`) in the last SEAT_HOURS with an outcome other than ok, which
-#             counts a write refused for its origin (`write.refused`) too
+#             counts a write refused for its origin (`write.refused`) too, from no earlier than the
+#             watch's fix watermark (SENTINEL_SINCE, set by `watch-companion-loop resolve`), so a
+#             resolved fix clears the red at once (~/.config/agentctl/SENTINEL.md, Fix watermark)
 # Exit 0 both clean; 1 a tab over budget or a failed command, with a `reason:` line naming them;
 # 2 a reading could not be taken, with an `unreadable:` line (Sentinel reads it UNKNOWN, not a trip).
 #
@@ -58,7 +60,10 @@ else
 fi
 
 if [ -r "$LOG" ]; then
-  since=$(( $(date +%s) - SEAT_HOURS * 3600 ))
+  since=$(( $(date +%s) - SEAT_HOURS * 3600 )) window="in ${SEAT_HOURS}h"
+  if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]] && [ "$SENTINEL_SINCE" -gt "$since" ]; then
+    since=$SENTINEL_SINCE window="since the fix at $(date -d "@$since" '+%m-%d %H:%M')"
+  fi
   # bounded: one epoch number
   failed=$(jq -r --argjson since "$since" \
     'select(.via == "web" and (.at // 0) >= $since and .outcome != "ok")
@@ -67,8 +72,8 @@ if [ -r "$LOG" ]; then
     unread+=("$LOG is not one JSON entry a line")
   else
     nf=$(printf '%s' "$failed" | grep -c .)
-    echo "commands: $nf web commands failed or refused in ${SEAT_HOURS}h"
-    [ "$nf" -eq 0 ] || { printf '  %s\n' "$failed" | cut -c1-200; reasons+=("$nf web commands failed in ${SEAT_HOURS}h, newest: $(printf '%s\n' "$failed" | tail -n 1 | cut -c1-120)"); }
+    echo "commands: $nf web commands failed or refused $window"
+    [ "$nf" -eq 0 ] || { printf '  %s\n' "$failed" | cut -c1-200; reasons+=("$nf web commands failed $window, newest: $(printf '%s\n' "$failed" | tail -n 1 | cut -c1-120)"); }
   fi
 else
   unread+=("no audit log at $LOG")

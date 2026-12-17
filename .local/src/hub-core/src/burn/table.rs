@@ -1,6 +1,7 @@
 //! The web's Burn table: the top-level sources as a shared-table `Row` under their own view.
 
 use super::{Account, Back, Burn};
+use crate::display::Shown;
 use crate::table::{Keys, Row, Val};
 
 impl Burn {
@@ -45,17 +46,24 @@ impl Row for Account {
 
     fn val(&self, col: &str) -> Val {
         let at = |t: Option<i64>| t.map_or(Val::None, |t| Val::Num(t as f64));
-        let back = |b: &Back| b.word.as_deref().map_or_else(|| at(b.at), Val::word);
+        let back = |b: &Back| {
+            b.word
+                .as_ref()
+                .map_or_else(|| at(b.at), |w| Val::word(w.full()))
+        };
         let paced = |v: Option<f64>| if self.unpaced { Val::None } else { v.into() };
         match col {
-            "source" => Val::word(&self.name),
+            "source" => Val::word(&self.account),
             "kind" => Val::word(&self.kind),
             "live" => Val::Num(self.live as f64),
             // The bar is the share used, its tick the week gone: it sorts as `used` does.
             "bar" | "used" => self.used.into(),
             "gone" => self.gone.into(),
             "reserve" => self.reserve.into(),
-            "room" => self.room.as_ref().map_or(Val::None, |r| Val::word(&r.text)),
+            "room" => self
+                .room
+                .as_ref()
+                .map_or(Val::None, |r| Val::word(r.text.full())),
             "burn" => paced(Some(self.burn)),
             "keeps" => paced(self.sustain),
             "at_burn" => back(&self.burn_back),
@@ -77,7 +85,7 @@ impl Row for Account {
     }
     /// A back-on-pace cell sorts by its time, `on pace` first; `after reset` sorts last.
     fn rank(&self, col: &str) -> Val {
-        let back = |b: &Back| match (b.word.as_deref(), b.at) {
+        let back = |b: &Back| match (b.word.as_ref().map(Shown::text), b.at) {
             (Some("on pace"), _) => Val::Num(0.0),
             (_, Some(t)) => Val::Num(t as f64),
             _ => Val::None,
@@ -97,7 +105,7 @@ mod tests {
     #[test]
     fn the_burn_table_lists_top_level_rows_by_facet_state_and_word() {
         let acct = |name: &str, kind: &str, state: &'static str, nested: bool| Account {
-            name: name.into(),
+            account: name.into(),
             kind: kind.into(),
             state: state.into(),
             nested,
@@ -124,7 +132,10 @@ mod tests {
             );
             crate::assert_reads_back(&b);
             assert_eq!(b.table.as_ref().unwrap().total, 4, "a nested row is no row");
-            b.accounts.into_iter().map(|a| a.name).collect::<Vec<_>>()
+            b.accounts
+                .into_iter()
+                .map(|a| a.account)
+                .collect::<Vec<_>>()
         };
         assert_eq!(names("", ""), ["main", "alt", "codex", "pool"]);
         assert_eq!(names("kind:claude", ""), ["main", "alt"]);

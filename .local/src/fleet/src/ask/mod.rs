@@ -7,6 +7,7 @@
 //! until the verbs that call them are ported (cli).
 
 pub mod answer;
+pub mod board;
 pub mod check;
 pub mod cli;
 pub mod delay;
@@ -17,11 +18,13 @@ pub mod judge;
 pub mod learn;
 pub mod list;
 pub mod ops;
+pub mod options;
 pub mod post;
 pub mod relay;
 pub mod reopen;
 pub mod reply;
 pub mod route;
+pub mod scope;
 pub mod set;
 pub mod settle;
 pub mod state;

@@ -38,7 +38,7 @@ fn a_failed_board_feed_leaves_the_queue_counted_and_the_snapshot_states_on_it() 
     let today = "2026-12-07";
     // The board feed failed: only the queue's own rows are listed.
     let (mut rows, items) = listed_tasks(today);
-    rows.retain(|r| r.item.is_some());
+    rows.retain(|r| r.queue_item.is_some());
     let counts = tasks::stage_counts(&rows, today);
     let q = Queue {
         items,

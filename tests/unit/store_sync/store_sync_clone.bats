@@ -7,6 +7,13 @@ load 'common'
 
 tip() { git -C "$1" rev-parse master; }
 
+# snap <remote>: the tree of backup's snapshot branch; on_snap <remote> <path> prints a file of it.
+snap() { git -C "$1" rev-parse -q --verify 'snapshot^{tree}'; }
+on_snap() { git -C "$1" show "snapshot:$2"; }
+
+# master_tree <remote>: the tree of its master, which a snapshot of the same HEAD matches.
+master_tree() { git -C "$1" rev-parse 'master^{tree}'; }
+
 # wrap_up <name> <line>: a session on that machine appends its wrap-up block with wind-down.sh,
 # as the wind-down skill does; prints the note's path inside the store.
 wrap_up() {
@@ -53,7 +60,7 @@ SH
   chmod +x "$SANDBOX/shim/git"
 }
 
-@test "a clean clone at origin's tip joins in place and its write lands on origin and backup" {
+@test "a clean clone at origin's tip joins in place and its write lands on origin and backup's snapshot" {
   git clone -q "$ORIGIN" "$SANDBOX/a"
   run on a join
   assert_success
@@ -64,7 +71,7 @@ SH
   assert_success
   assert_output --partial "COMPLETE: origin at"
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
-  assert_equal "$(tip "$BACKUP")" "$(tip "$ORIGIN")"
+  assert_equal "$(snap "$BACKUP")" "$(master_tree "$ORIGIN")"
 }
 
 @test "a clone with commits origin lacks is replaced by a fresh clone that merges them, and the old one is kept" {
@@ -165,6 +172,8 @@ SH
   assert_output ""
   assert_equal "$(tip "$ORIGIN")" "$before"
   assert_equal "$(tip "$BACKUP")" "$before"
+  run git -C "$BACKUP" rev-parse -q --verify snapshot
+  assert_failure
 }
 
 @test "two machines writing in the same minute both land, merged rather than rebased" {
@@ -181,7 +190,9 @@ SH
   # b merged a's commit: a merge commit, and a's commit is unchanged on origin.
   git -C "$ORIGIN" merge-base --is-ancestor "$(git -C "$SANDBOX/a" rev-parse HEAD)" master
   assert_equal "$(git -C "$ORIGIN" rev-list --merges --count master)" 1
-  assert_equal "$(tip "$BACKUP")" "$(tip "$ORIGIN")"
+  # b built its snapshot on a's, so backup's snapshot branch only ever fast-forwards.
+  assert_equal "$(snap "$BACKUP")" "$(master_tree "$ORIGIN")"
+  assert_equal "$(git -C "$BACKUP" rev-list --count snapshot)" 3
 }
 
 @test "two machines appending the same jsonl both keep their lines" {
@@ -525,16 +536,18 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/other.md)" "state: new"
 }
 
-@test "with origin down the write lands on backup, and any peer carries it to origin later" {
-  peer a; peer b
+@test "with origin down the write lands on backup's snapshot, and the next sync carries it to origin" {
+  peer a
+  local master; master=$(tip "$BACKUP")
   mv "$ORIGIN" "$R/origin.down"
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
   run on a --now
   assert_success
   assert_output --partial "BACKUP: origin unreachable"
-  assert_equal "$(show "$BACKUP" queue/item.md)" "state: done"
+  assert_equal "$(on_snap "$BACKUP" queue/item.md)" "state: done"
+  assert_equal "$(tip "$BACKUP")" "$master"
   mv "$R/origin.down" "$ORIGIN"
-  run on b
+  run on a
   assert_success
   assert_output --partial "COMPLETE"
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
@@ -954,6 +967,31 @@ EOF
   assert_line --regexp "^ControlPath=$XDG_RUNTIME_DIR/store-ssh-"
 }
 
+# A master answers with the key that opened it, and a Forgejo deploy key opens one repo: the notes store's fetch
+# through the agent key's master was refused, and every dispatch fill held from 2026-12-15 20:40. So each key gets
+# its own shared connection, and the same key keeps sharing one.
+@test "two deploy keys never share one ssh connection; one key keeps its own" {
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexit 255\n' "$SANDBOX/ssh.args" > "$SANDBOX/bin/ssh"
+  chmod +x "$SANDBOX/bin/ssh"
+  peer a
+  touch "$SANDBOX/id_agent" "$SANDBOX/id_notes"
+  conf "ssh://git@forge.invalid:2222/x/store.git"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  local p1 p2 p3
+  STORE_SYNC_SSH_KEY="$SANDBOX/id_agent" PATH="$SANDBOX/bin:$PATH" on a --now >/dev/null 2>&1 || true
+  p1=$(grep '^ControlPath=' "$SANDBOX/ssh.args")
+  echo 'state: notes' > "$SANDBOX/a/queue/item.md"
+  STORE_SYNC_SSH_KEY="$SANDBOX/id_notes" PATH="$SANDBOX/bin:$PATH" on a --now >/dev/null 2>&1 || true
+  p2=$(grep '^ControlPath=' "$SANDBOX/ssh.args")
+  echo 'state: agent' > "$SANDBOX/a/queue/item.md"
+  STORE_SYNC_SSH_KEY="$SANDBOX/id_agent" PATH="$SANDBOX/bin:$PATH" on a --now >/dev/null 2>&1 || true
+  p3=$(grep '^ControlPath=' "$SANDBOX/ssh.args")
+  [ -n "$p1" ] && [ -n "$p2" ]
+  [ "$p1" != "$p2" ]
+  assert_equal "$p3" "$p1"
+}
+
 # A shared connection's socket needs a dir only this user writes: with no XDG_RUNTIME_DIR, /tmp would be the
 # only place, so each call connects on its own (ar-9667).
 @test "with no runtime dir, a store call keeps its ssh connection to itself" {
@@ -979,41 +1017,12 @@ EOF
   assert_failure
   assert_output --partial "ERROR: origin did not take"
   assert_output --partial "backup at"
-  assert_equal "$(show "$BACKUP" queue/item.md)" "state: done"
+  assert_equal "$(on_snap "$BACKUP" queue/item.md)" "state: done"
 }
 
-@test "a conflict with backup skips backup but still lands the write on origin" {
-  peer a; peer b
-  mv "$ORIGIN" "$R/origin.down"
-  echo 'state: a' > "$SANDBOX/a/queue/item.md"
-  on a --now
-  mv "$R/origin.down" "$ORIGIN"
-  echo 'state: b' > "$SANDBOX/b/queue/item.md"
-  run on b --now
-  assert_failure
-  assert_output --partial "COMPLETE: origin at"
-  assert_output --partial "merging backup conflicts in queue/item.md"
-  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: b"
-  assert_equal "$(show "$BACKUP" queue/item.md)" "state: a"
-}
-
-@test "a machine with no store joins from backup while origin is unreachable, then pushes to origin" {
-  mv "$ORIGIN" "$R/origin.down"
-  run on new join
-  assert_success
-  assert_output --partial "cloned backup"
-  assert_equal "$(git -C "$SANDBOX/new" remote get-url origin)" "$ORIGIN"
-  mv "$R/origin.down" "$ORIGIN"
-  echo 'state: done' > "$SANDBOX/new/queue/item.md"
-  run on new --now
-  assert_success
-  assert_output --partial "COMPLETE"
-}
-
-@test "join reports the origin clone's real error, not 'origin unreachable', when origin answered and only its clone failed" {
-  # Origin answers (a real clone of it would work), but cloning it fails with an
-  # invalid pack, so join falls back to backup and must report the clone's real
-  # stderr line instead of saying origin is unreachable.
+@test "a join whose origin clone fails reports the clone's real error and leaves no partial store" {
+  # Origin answers (a real clone of it would work), but cloning it fails with an invalid pack. backup is
+  # never cloned, as its snapshot lineage is not origin's history (ar-10056).
   local real; real=$(command -v git)
   mkdir -p "$SANDBOX/bin"
   cat > "$SANDBOX/bin/git" <<SH
@@ -1029,11 +1038,10 @@ exec "$real" "\$@"
 SH
   chmod +x "$SANDBOX/bin/git"
   PATH="$SANDBOX/bin:$PATH" run on new join
-  assert_success
+  assert_failure
   assert_output --partial "fatal: invalid index-pack output"
   refute_output --partial "origin unreachable"
-  [ -d "$SANDBOX/new/.git" ]
-  assert_equal "$(git -C "$SANDBOX/new" remote get-url origin)" "$ORIGIN"
+  [ ! -e "$SANDBOX/new" ]
 }
 
 @test "the notes store syncs with no join and logs where notes doctor reads it" {
@@ -1043,7 +1051,7 @@ SH
   assert_success
   assert_output --partial "COMPLETE: origin at"
   assert_equal "$(show "$ORIGIN" today.md)" "a note"
-  assert_equal "$(tip "$BACKUP")" "$(tip "$ORIGIN")"
+  assert_equal "$(snap "$BACKUP")" "$(master_tree "$ORIGIN")"
   grep -q COMPLETE "$SANDBOX/home-n/.local/state/notes-sync/sync.log"
   [ ! -e "$SANDBOX/n/.sync" ]
   run notes_on n join
@@ -1132,32 +1140,79 @@ SH
   [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
 }
 
-@test "a backup that cannot take a file in history it lacks is not pushed, and origin still syncs" {
+@test "a history holding a file over backup's limit pushes a snapshot that leaves it out, and backup's master stays put (ar-10056)" {
   notes_clone n
+  local master; master=$(tip "$BACKUP")
   printf '#!/bin/sh\necho try >> "%s"\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
   chmod +x "$BACKUP/hooks/pre-receive"
-  echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
-  assert_equal "$(wc -l < "$R/backup-tries")" 1
   head -c 2048 /dev/zero > "$SANDBOX/n/big file.bin"
+  echo 1 > "$SANDBOX/n/today.md"
+  git -C "$SANDBOX/n" add -A && git -C "$SANDBOX/n" commit -q -m big
+  # Gone from HEAD, still in history: only the tree the snapshot is built from counts.
+  git -C "$SANDBOX/n" rm -q "big file.bin" && git -C "$SANDBOX/n" commit -q -m drop
+  head -c 2048 /dev/zero > "$SANDBOX/n/kept big.bin"
   run env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes
+  assert_success
   assert_output --partial "COMPLETE: origin at"
-  assert_output --partial "backup failed: 1 file(s) in history it lacks are over its"
-  assert_output --partial "first big file.bin (0 MB); not pushed"
-  assert_equal "$(show "$ORIGIN" today.md)" "1"
-  git -C "$ORIGIN" cat-file -e "master:big file.bin"
+  assert_output --partial "backup at"
+  assert_output --partial "leaves out 1 file(s) over its 0 MB file limit: kept big.bin (0 MB)"
+  git -C "$ORIGIN" cat-file -e "master:kept big.bin"
+  assert_equal "$(on_snap "$BACKUP" today.md)" "1"
+  run git -C "$BACKUP" cat-file -e "snapshot:kept big.bin"
+  assert_failure
+  # The snapshot's only parent is backup's master, so none of origin's history, the big file included, went up.
+  assert_equal "$(git -C "$BACKUP" rev-parse snapshot^)" "$master"
+  run git -C "$BACKUP" rev-parse -q --verify "snapshot^2"
+  assert_failure
+  assert_equal "$(tip "$BACKUP")" "$master"
   assert_equal "$(wc -l < "$R/backup-tries")" 1
+  [ ! -e "$SANDBOX/home-n/.local/state/notes-sync/backup-failures" ]
+  # A second sync with no change pushes nothing and logs the left-out file no more.
+  run env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes
+  assert_success
+  assert_output --partial "backup at"
+  refute_output --partial "leaves out"
+  assert_equal "$(wc -l < "$R/backup-tries")" 1
+  assert_equal "$(tip "$BACKUP")" "$master"
 }
 
-@test "a clone that never fetched backup checks what backup lacks before its first push there" {
+@test "a new write lands on backup as the next snapshot on the last one, still leaving the big file out (ar-10056)" {
   notes_clone n
-  printf '#!/bin/sh\necho try >> "%s"\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
-  chmod +x "$BACKUP/hooks/pre-receive"
-  ! git -C "$SANDBOX/n" rev-parse -q --verify refs/remotes/backup/master
   head -c 2048 /dev/zero > "$SANDBOX/n/big.bin"
+  echo 1 > "$SANDBOX/n/today.md"
+  env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes >/dev/null
+  local first; first=$(git -C "$BACKUP" rev-parse snapshot)
+  echo 2 > "$SANDBOX/n/today.md"
   run env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes
-  assert_output --partial "COMPLETE: origin at"
-  assert_output --partial "first big.bin (0 MB); not pushed"
-  [ ! -e "$R/backup-tries" ]
+  assert_success
+  assert_output --partial "backup at"
+  assert_equal "$(git -C "$BACKUP" rev-parse snapshot^)" "$first"
+  assert_equal "$(on_snap "$BACKUP" today.md)" "2"
+  run git -C "$BACKUP" cat-file -e "snapshot:big.bin"
+  assert_failure
+}
+
+@test "a machine behind a peer's snapshot pushes nothing over it, and takes it on once origin brings the peer's write (ar-10056)" {
+  peer a; peer b
+  echo a > "$SANDBOX/a/queue/a.md"
+  run on a --now
+  assert_success
+  local first; first=$(git -C "$BACKUP" rev-parse snapshot)
+  # b cannot reach origin, so it has not merged a's write: its tree would drop queue/a.md from backup.
+  mv "$ORIGIN" "$R/origin.down"
+  echo b > "$SANDBOX/b/queue/b.md"
+  run on b --now
+  assert_failure
+  assert_output --partial "which this clone has not merged yet"
+  assert_equal "$(git -C "$BACKUP" rev-parse snapshot)" "$first"
+  assert_equal "$(on_snap "$BACKUP" queue/a.md)" a
+  mv "$R/origin.down" "$ORIGIN"
+  run on b
+  assert_success
+  assert_output --partial "COMPLETE"
+  assert_equal "$(git -C "$BACKUP" rev-parse snapshot^)" "$first"
+  assert_equal "$(on_snap "$BACKUP" queue/a.md)" a
+  assert_equal "$(on_snap "$BACKUP" queue/b.md)" b
 }
 
 @test "a --now sync with a backup retry due leaves it to the timer's bulk pass, so the write is not held behind it (hc-2065)" {
@@ -1185,25 +1240,6 @@ SH
   echo 'state: done' > "$SANDBOX/a/queue/one.md"
   on a >/dev/null
   [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
-}
-
-@test "a backup conflict pages once while origin keeps syncing" {
-  notes_clone a; notes_clone b
-  mv "$ORIGIN" "$R/origin.down"
-  echo 'from a' > "$SANDBOX/a/today.md"
-  notes_on a >/dev/null
-  mv "$R/origin.down" "$ORIGIN"
-  echo 'from b' > "$SANDBOX/b/today.md"
-  run notes_on b
-  assert_failure
-  assert_output --partial "COMPLETE: origin at"
-  assert_output --partial "merging backup conflicts in today.md"
-  echo 'more from b' > "$SANDBOX/b/other.md"
-  run notes_on b
-  assert_output --partial "COMPLETE: origin at"
-  assert_equal "$(show "$ORIGIN" other.md)" "more from b"
-  assert_equal "$(pages)" 1
-  grep -q 'agent-notify.*stopped syncing with backup' "$NOTES_FIXTURE/calls.log"
 }
 
 @test "a clone on another branch syncs nothing" {

@@ -34,6 +34,8 @@ pub(crate) fn file(
     let lane = writer.epic_lane(typed, lane);
     refuse_carried_origin(typed)?;
     refuse_carried_cause(typed)?;
+    // First, before a row is routed to the outbox, whose sweep would refuse it after the writer left.
+    crate::at_gate::refuse_unread("", typed)?;
     let (text, row_details) = row_line(typed, details)?;
     if decision::routes_to_ask(lane, writer, text) {
         bail!("a choice is an ask, never a row (~/.local/src/docs/capabilities.md): `notes ptask add` posts a human-lane `decide(` row with `agent-ask post` before it takes the ptask lock, and this path holds it, so the row is left, not filed");
@@ -47,10 +49,8 @@ pub(crate) fn file(
     }
     // Who writes decides first: a row from an inboxing writer, on either lane and an epic too,
     // is a proposal for inbox-triage, and only a direct agent-lane write is refused an epic.
-    let inbox = writer.inboxes();
-    if !inbox {
-        refuse_epic_on_board(lane, &[text])?;
-    }
+    let inbox = writer.inboxes_row(text, &row_details);
+    writer.refuse_direct(inbox, lane, text, (name, &proj_dir), systems)?;
     if lane == Lane::Agent && !projects::is_typed(text) {
         bail!("'{text}' is not `type(area): title` (README \"The task row\"); the agent board takes typed rows only, so nothing was added");
     }

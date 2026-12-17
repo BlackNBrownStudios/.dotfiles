@@ -70,6 +70,7 @@ DEPLOY="${DOTFILES_DEPLOY:-${REPOS[0]}/.local/bin/dotfiles-deploy}"
 SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
 DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
+MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
 # One deadline for every build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
 BUILD_DEADLINE=''
@@ -119,7 +120,8 @@ log_report() {
 # changed a binary (attach_all). A failure's report goes to the log.
 attach_missing() {
   local out rc n m what
-  [ -x "$DEPLOY" ] || return 0
+  # The manager check needs no deploy, so a host without one still reloads a stale unit.
+  [ -x "$DEPLOY" ] || { attach_manager ''; return 0; }
   out=$(capped "$DEPLOY_SECS" "$DEPLOY" --apply --missing 2>&1)
   rc=$?
   n=$(printf '%s\n' "$out" | grep -c '^  linked ')
@@ -136,17 +138,70 @@ attach_missing() {
   attach_manager "$out"
 }
 
-# attach_manager <deploy report> -> one line when it reloaded systemd --user or failed to. The merge
-# hook reloads on a pulled unit or environment.d edit, but a file the pull added is linked only by
-# attach_missing, after that reload, so a new unit or PATH conf stayed unread until the next boot
-# (ar-5878). Reload once more when this pass linked one.
+# attach_manager <deploy report> -> one line when it reloaded systemd --user or failed to. Runs every
+# pass, moved or not. It reloads when this pass linked a user unit or environment.d file: a file the
+# pull added is linked only by attach_missing, after the merge hook's reload, so it stayed unread until
+# the next boot (ar-5878). It also reloads when a loaded unit's file changed since systemd read it: the
+# merge hook is the public checkout's alone, so a pulled edit to a private unit was never loaded
+# (agentctl@.service's OOMScoreAdjust=500 read NeedDaemonReload=yes on razer-laptop hours after the
+# pull, ar-10034), and this heals a stale load whatever pulled it.
 attach_manager() {
-  printf '%s\n' "$1" | grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/' || return 0
+  local why stale
   command -v systemctl >/dev/null 2>&1 || return 0
-  if systemctl --user daemon-reload 2>/dev/null; then
-    announce "~: linked a user unit or environment.d file, reloaded systemd --user"
+  if printf '%s\n' "$1" | grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/'; then
+    why="linked a user unit or environment.d file"
   else
-    announce "~: linked a user unit or environment.d file, and systemctl --user daemon-reload failed; run it by hand"
+    stale=$(stale_units)
+    [ -n "$stale" ] || return 0
+    why="a loaded user unit changed on disk ($stale)"
+  fi
+  if capped "$MANAGER_SECS" systemctl --user daemon-reload 2>/dev/null; then
+    announce "~: $why, reloaded systemd --user"
+  else
+    announce "~: $why, and systemctl --user daemon-reload failed; run it by hand"
+  fi
+}
+
+# stale_units -> the loaded user units whose file or drop-in changed since systemd read it: the first
+# three, space separated, then "and N more" (a template edit marks every instance); nothing when none
+# did or there is no user manager. One `show` call over every loaded unit, read per blank-line block
+# so the order systemctl prints the two properties in does not matter.
+stale_units() {
+  capped "$MANAGER_SECS" systemctl --user show '*' -p Id -p NeedDaemonReload 2>/dev/null | awk -F= '
+    function end_unit() { if (s && id != "") { n++; if (n <= 3) out = out (out == "" ? "" : " ") id } id = ""; s = 0 }
+    /^$/ { end_unit(); next }
+    $1 == "Id" { id = $2 }
+    $1 == "NeedDaemonReload" && $2 == "yes" { s = 1 }
+    END { end_unit(); if (n > 3) out = out " and " n - 3 " more"; printf "%s", out }'
+}
+
+# attach_wanted_timers -> one line when it started a timer or failed to. The stow enables a timer by a
+# link in timers.target.wants, but systemd starts a wanted timer only when timers.target starts, at
+# boot: a timer linked after that stays inactive until the next boot. ctl-hel1 was stowed 80 minutes
+# after it booted and its fleet-node-publish.timer never ran, so fleet-homes-ready read it as a home
+# that never published (ar-10035). It starts only a wanted timer this user manager never tried to start
+# (no inactive-exit and no condition check since it came up), so a timer stopped on purpose stays
+# stopped until the next boot, as it would without this.
+attach_wanted_timers() {
+  local dir="$HOME/.config/systemd/user/timers.target.wants" units todo
+  command -v systemctl >/dev/null 2>&1 || return 0
+  [ -d "$dir" ] || return 0
+  capped "$MANAGER_SECS" systemctl --user is-active --quiet timers.target 2>/dev/null || return 0
+  mapfile -t units < <(find "$dir" -maxdepth 1 -name '*.timer' -printf '%f\n' | sort)
+  [ "${#units[@]}" -gt 0 ] || return 0
+  todo=$(capped "$MANAGER_SECS" systemctl --user show -p Id -p LoadState -p ActiveState \
+    -p InactiveExitTimestampMonotonic -p ConditionTimestampMonotonic -- "${units[@]}" 2>/dev/null | awk -F= '
+    function end_unit() { if (id != "" && p["LoadState"] == "loaded" && p["ActiveState"] == "inactive" && p["InactiveExitTimestampMonotonic"] == "0" && p["ConditionTimestampMonotonic"] == "0") print id; id = ""; split("", p) }
+    /^$/ { end_unit(); next }
+    $1 == "Id" { id = $2; next }
+    { p[$1] = $2 }
+    END { end_unit() }' | paste -sd ' ' -)
+  [ -n "$todo" ] || return 0
+  # shellcheck disable=SC2086 # unit names carry no spaces; one start for all of them
+  if capped "$MANAGER_SECS" systemctl --user start -- $todo 2>/dev/null; then
+    announce "~: started $todo, linked into timers.target.wants after this user manager started"
+  else
+    announce "~: $todo linked into timers.target.wants never started, and starting them failed: systemctl --user start $todo"
   fi
 }
 
@@ -452,6 +507,7 @@ attach_all() {
   attach_missing
   attach_rust
   [ -z "$REBUILT" ] || attach_missing
+  attach_wanted_timers
   attach_skills
   attach_runners
   attach_timers

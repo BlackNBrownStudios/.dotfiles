@@ -158,18 +158,18 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         vec![
             v.version.clone().into(),
             cell(v.status.clone(), crate::releases::alert(v.level, p)),
-            cell(v.line_text.clone(), p.dim()),
-            v.progress_text.clone().into(),
-            cell(v.cut_text.clone(), p.dim()),
+            cell(v.line_text.full(), p.dim()),
+            v.progress_text.full().to_string().into(),
+            cell(v.cut_text.full(), p.dim()),
         ]
     };
     let app = |a: &AppLine| -> Vec<Cell> {
         vec![
             a.app.clone().into(),
-            cell(a.status_text.clone(), crate::releases::alert(a.level, p)),
-            a.live_text.clone().into(),
-            cell(a.released_text.clone(), p.dim()),
-            cell(a.line_text.clone(), p.dim()),
+            cell(a.status_text.full(), crate::releases::alert(a.level, p)),
+            a.live_text.full().to_string().into(),
+            cell(a.released_text.full(), p.dim()),
+            cell(a.line_text.full(), p.dim()),
         ]
     };
     let vers = |vs: &[Version]| {
@@ -202,9 +202,9 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
     for e in &t.errors {
         out.extend(wrapped("  ", e.full(), p.bad(), p, w));
     }
-    out.extend(wrapped("  ", &t.line_text, p.dim(), p, w));
+    out.extend(wrapped("  ", t.line_text.full(), p.dim(), p, w));
     for e in &t.elsewhere {
-        out.extend(wrapped("  ", &e.text, Default::default(), p, w));
+        out.extend(wrapped("  ", e.text.full(), Default::default(), p, w));
     }
     if !t.versions.is_empty() {
         out.extend(vers(&t.versions));
@@ -226,7 +226,7 @@ pub(super) fn releases(pg: &Page, pv: &ProjView, p: Palette, w: usize) -> Vec<Li
         "  F lists them"
     };
     out.push(Line::raw(""));
-    out.push(sec_head("LEGACY", &t.legacy_says, keys, p, w));
+    out.push(sec_head("LEGACY", t.legacy_says.full(), keys, p, w));
     if pv.legacy {
         if !t.legacy_versions.is_empty() {
             out.extend(vers(&t.legacy_versions));
@@ -248,11 +248,14 @@ pub(super) fn activity(c: &Card, pg: &Page, p: Palette, w: usize) -> Vec<Line<'s
         out.push(Line::raw(""));
         out.push(sec_head("TIMELINE", t.says.text(), "", p, w));
         for n in &t.notes {
-            out.extend(wrapped("  ", n, p.dim(), p, w));
+            out.extend(wrapped("  ", n.full(), p.dim(), p, w));
         }
         for l in &t.lines {
             out.push(clip_line(
-                Line::styled(format!("  {}", l.line), crate::releases::alert(l.level, p)),
+                Line::styled(
+                    format!("  {}", l.line.full()),
+                    crate::releases::alert(l.level, p),
+                ),
                 w,
             ));
         }
@@ -404,7 +407,7 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
             Line::styled(
                 format!(
                     "  {:<11} {}  {}",
-                    n.why,
+                    n.via,
                     n.path,
                     n.title.as_ref().map_or("", Shown::full)
                 ),

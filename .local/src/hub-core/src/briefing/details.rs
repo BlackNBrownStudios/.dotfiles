@@ -36,8 +36,8 @@ impl Details {
             return;
         }
         let mut count: BTreeMap<&str, usize> = BTreeMap::new();
-        for j in runs.iter().filter(|j| j.name != SELF) {
-            *count.entry(j.name.as_str()).or_default() += 1;
+        for j in runs.iter().filter(|j| j.job != SELF) {
+            *count.entry(j.job.as_str()).or_default() += 1;
         }
         let mut cost: BTreeMap<&str, f64> = BTreeMap::new();
         for c in i.calls.iter().flatten() {
@@ -77,7 +77,7 @@ pub(super) fn build(i: &Inputs, areas: &[Area]) -> (Vec<Shown>, Document) {
         let back: Vec<String> = ws
             .iter()
             .filter(|w| w.state == "OK" && w.since.is_some_and(|s| s >= i.since))
-            .map(|w| w.name.clone())
+            .map(|w| w.watch.clone())
             .collect();
         if !back.is_empty() {
             also.push(format!(

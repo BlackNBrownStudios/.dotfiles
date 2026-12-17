@@ -312,9 +312,9 @@ mod tests {
     #[test]
     fn an_opened_runs_jobs_are_cut_to_the_j_keys_with_the_table_that_drew_them() {
         let job = |name: &str, class: &str| hub_core::run_detail::JobRow {
-            name: name.into(),
+            job: name.into(),
             class: class.into(),
-            conclusion: "success".into(),
+            result: "success".into(),
             ..Default::default()
         };
         let d = hub_core::run_detail::RunDetail {

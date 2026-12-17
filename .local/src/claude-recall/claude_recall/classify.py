@@ -129,7 +129,11 @@ def session_kind(path, entrypoint, prompt):
     m = re.match(r"\s*<command-message>([\w:-]+)", prompt or "")
     if entrypoint == "sdk-cli" or (m and m.group(1) in RUNNER_COMMANDS):
         return "runner"
-    return "dispatched" if m and m.group(1) == "one-shot" else "hand"
+    # A session the fleet opened on a typed task is dispatched: /one-shot, or a brief with a task line
+    # of typed-prefixes.conf (fleet-dispatch's rescue, resume and verify briefs, a canary's eval).
+    if (m and m.group(1) == "one-shot") or fleet_typed(prompt or "", ("task",)):
+        return "dispatched"
+    return "hand"
 
 
 @functools.cache

@@ -8,7 +8,10 @@ use super::*;
 pub(super) fn burn(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
     if b.accounts.is_empty() {
         return vec![clip_line(
-            Line::from(vec![burn_dim("BURN  ", p), Span::raw(b.no_data.clone())]),
+            Line::from(vec![
+                burn_dim("BURN  ", p),
+                Span::raw(b.no_data.text().to_string()),
+            ]),
             w,
         )];
     }
@@ -43,7 +46,10 @@ fn burn_head(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
         _ => p.good(),
     };
     let time = |t: i64| crate::fmt::clock(t, b.at);
-    let mut drip = vec![burn_dim("DRIP  ", p), Span::raw(b.drip_line.clone())];
+    let mut drip = vec![
+        burn_dim("DRIP  ", p),
+        Span::raw(b.drip_line.text().to_string()),
+    ];
     if b.drip.held.is_some() {
         drip.push(Span::styled(
             format!("   dispatch held -> {}", burn::hold_badge()),
@@ -51,7 +57,7 @@ fn burn_head(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
         ));
     }
     // The headline wraps between its clauses, never inside one, so a narrow pane keeps all of it.
-    let parts: Vec<&str> = b.head.split(", ").collect();
+    let parts: Vec<&str> = b.head.full().split(", ").collect();
     let mut out: Vec<Line<'static>> = crate::fit::wrap(&parts, ", ", w.saturating_sub(6))
         .into_iter()
         .enumerate()
@@ -85,7 +91,7 @@ fn burn_note(a: &Account, p: Palette, w: usize) -> Option<Line<'static>> {
     let (text, style) = (a.note.full().to_string(), p.hue(a.note_level));
     Some(clip_line(
         Line::from(vec![
-            Span::styled(a.name.clone(), p.head()),
+            Span::styled(a.account.clone(), p.head()),
             Span::raw("  "),
             Span::styled(text.to_string(), style),
         ]),
@@ -104,18 +110,21 @@ fn burn_row(a: &Account, at: i64, p: Palette) -> Vec<Cell> {
         Cell::from(format!("[{on}{off}]"))
     };
     let room = || match &a.room {
-        Some(r) => cell(r.text.clone(), if r.ok { p.good() } else { p.bad() }),
+        Some(r) => cell(
+            r.text.text().to_string(),
+            if r.ok { p.good() } else { p.bad() },
+        ),
         None => cell("-", p.dim()),
     };
     let rate = |v: Option<f64>| v.map_or("-".into(), |v| format!("{v:.2}"));
     // A dollar budget has no pace line, so its pace cells say nothing.
     let paced = |s: String| if a.unpaced { "-".into() } else { s };
     vec![
-        cell(a.name.clone(), p.head()),
+        cell(a.account.clone(), p.head()),
         a.kind.clone().into(),
         a.live.to_string().into(),
         usage(),
-        a.used_text.clone().into(),
+        a.used_text.text().to_string().into(),
         pc(a.gone).into(),
         pc(a.reserve).into(),
         room(),
@@ -199,7 +208,7 @@ fn burn_foot(b: &Burn, p: Palette, w: usize) -> Vec<Line<'static>> {
         out.push(clip_line(
             Line::from(vec![
                 burn_dim("KEYS  ", p),
-                Span::styled(k.head.clone(), head),
+                Span::styled(k.head.text().to_string(), head),
                 burn_dim("   rows in Consumers (K)", p),
             ]),
             w,
@@ -325,7 +334,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
     let mut out = vec![clip_line(
         Line::from(vec![
             Span::styled(format!("{mark} SECTIONS  "), p.head()),
-            Span::raw(b.head.clone()),
+            Span::raw(b.head.full().to_string()),
             Span::styled(if open { "" } else { "   e opens" }, p.dim()),
         ]),
         w,
@@ -338,7 +347,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
     let row = |cells: &Vec<String>, style: Style| -> Vec<Cell> {
         cells.iter().map(|c| cell(c.clone(), style)).collect()
     };
-    let mut rows = vec![row(&b.all, p.head())];
+    let mut rows = vec![row(&b.all_cells, p.head())];
     rows.extend(b.rows[..shown].iter().map(|r| row(r, Style::new())));
     let at = |k: &str| b.columns.iter().position(|c| *c == k);
     // The section and the gate minutes never drop; the claimed-session figures go first.
@@ -388,7 +397,7 @@ pub(super) fn sections(b: &Block, open: bool, p: Palette, w: usize) -> Vec<Line<
         out.push(more);
     }
     for n in &b.notes {
-        out.push(clip_line(Line::styled(n.clone(), p.dim()), w));
+        out.push(clip_line(Line::styled(n.full().to_string(), p.dim()), w));
     }
     out.push(Line::raw(""));
     out
@@ -402,7 +411,7 @@ pub(super) fn history(h: &History, open: bool, p: Palette, w: usize) -> Vec<Line
     if let Some(why) = &h.why {
         return vec![
             clip_line(
-                Line::from(vec![title, Span::styled(why.clone(), p.dim())]),
+                Line::from(vec![title, Span::styled(why.full().to_string(), p.dim())]),
                 w,
             ),
             Line::raw(""),
@@ -425,6 +434,36 @@ pub(super) fn history(h: &History, open: bool, p: Palette, w: usize) -> Vec<Line
     out
 }
 
+/// The period table's header, in `period_cells`' order.
+const PERIOD_HEAD: [&str; 10] = [
+    "period",
+    "total",
+    "days",
+    "$/day",
+    "$/session",
+    "vs prev",
+    "est.",
+    "landed",
+    "$/PR",
+    "fleet",
+];
+
+/// One period row's cells, under `PERIOD_HEAD`.
+fn period_cells(r: &hub_core::spend_history::Period) -> [String; 10] {
+    [
+        r.when.clone(),
+        r.total.clone(),
+        r.days.to_string(),
+        r.per_day.text().into(),
+        r.per_session.text().into(),
+        r.vs_prev.text().into(),
+        r.est.text().into(),
+        r.landed.text().into(),
+        r.per_pr.text().into(),
+        r.fleet.text().into(),
+    ]
+}
+
 /// The year, month and day rows under the chart (`y` opens them), and the section's notes.
 pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
@@ -435,34 +474,18 @@ pub(super) fn history_rows(h: &History, open: bool, p: Palette, w: usize) -> Vec
         .rows
         .iter()
         .map(|r| {
-            [
-                &r.period,
-                &r.total,
-                &r.days.to_string(),
-                &r.per_day,
-                &r.per_session,
-                &r.vs_prev,
-                &r.est,
-            ]
-            .iter()
-            .map(|c| cell(c.to_string(), Style::new()))
-            .collect()
+            period_cells(r)
+                .into_iter()
+                .map(|c| cell(c, Style::new()))
+                .collect()
         })
         .collect();
     out.extend(
         Table {
-            header: vec![
-                "period",
-                "total",
-                "days",
-                "$/day",
-                "$/session",
-                "vs prev",
-                "est.",
-            ],
+            header: PERIOD_HEAD.to_vec(),
             rows,
-            keep: vec![0, 1, 3, 4, 5, 6, 2],
-            right: (1..7).collect(),
+            keep: vec![0, 1, 3, 7, 8, 9, 4, 5, 6, 2],
+            right: (1..PERIOD_HEAD.len()).collect(),
             ..Default::default()
         }
         .fit(w, p.head()),

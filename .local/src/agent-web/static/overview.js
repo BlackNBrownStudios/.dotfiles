@@ -43,8 +43,8 @@ const DIR_COLS = { system: ["system"], section: ["section"], host: ["host"] };
 function dirHead() {
   const d = dirT.data;
   const err = dirT.err ? errPanel(dirT.err + (d ? ", showing the last read" : "")) : "";
-  const left = d && d.skipped.length ? `<div class="cline warn">Left out, no URL to open: ${esc(d.skipped.join(", "))}</div>` : "";
-  const unlisted = d && d.unlisted.length ? `<div class="cline warn">No host in the site list, ${NOT_READ}: ${esc(d.unlisted.join(", "))}</div>` : "";
+  const left = d && d.skipped.length ? `<div class="cline warn">Left out, no URL to open: ${esc(d.skipped.map(shownFull).join(", "))}</div>` : "";
+  const unlisted = d && d.unlisted.length ? `<div class="cline warn">No host in the site list, ${NOT_READ}: ${esc(d.unlisted.map(shownFull).join(", "))}</div>` : "";
   return secHead("directory", "Directory", d ? d.table.total : null, left || unlisted ? "warn" : "") + err + left + unlisted;
 }
 
@@ -53,7 +53,7 @@ function dirBody() {
   const d = dirT.data, t = d.table;
   if (!d.rows.length) return t.total ? tblEmpty(t, NO_DATA) : `<div class="empty">${esc(NO_DATA)}</div>`;
   return tblPanel(tblHead(t, DIR_COLS), d.rows.map((h, i) =>
-    `<tr><td>${tblLink(tblLinks(t, i).system, h.name)}</td><td class="muted">${esc(h.section)}</td><td class="muted">${esc(h.host)}</td></tr>`));
+    `<tr><td>${tblLink(tblLinks(t, i).system, shownFull(h.name))}</td><td class="muted">${esc(shownFull(h.section))}</td><td class="muted">${esc(h.host)}</td></tr>`));
 }
 
 // The Directory's view and its repaint around a search or a dropdown in use.
@@ -79,17 +79,17 @@ function vitalsLine() {
   const v = d.vitals;
   if (!v) return `<div class="cline warn" id="sec-vitals">vitals: Prometheus answered, but no vitals could be read from it.</div>`;
   const graph = d.grafana ? ` <a class="glink" href="${esc(d.grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
-  if (v.all_ok) return `<div class="cline" id="sec-vitals">vitals: ${esc(v.head)}${graph}</div>`;
+  if (v.all_ok) return `<div class="cline" id="sec-vitals">vitals: ${esc(shownFull(v.head))}${graph}</div>`;
   const rows = v.rows.map((r) => { const c = levelClass(r.tone);
-    return `<div class="cline vital${c ? ` ${c}` : ""}"><b>${esc(r.question)}</b> ${esc(r.parts.join("; "))}</div>`; }).join("");
-  const sum = `<span class="warn">vitals: ${esc(v.head)}</span>`;
+    return `<div class="cline vital${c ? ` ${c}` : ""}"><b>${esc(shownFull(r.question))}</b> ${esc(r.parts.map(shownFull).join("; "))}</div>`; }).join("");
+  const sum = `<span class="warn">vitals: ${esc(shownFull(v.head))}</span>`;
   return fold("cfold", sum, rows, { k: "vitals", id: "sec-vitals", open: secOpen(ovst.open, "vitals") }) + (graph ? `<div class="cline">${graph}</div>` : "");
 }
 
 // The vitals as one line linking to the Agents root, where they are drawn whole.
 function vitalsLink() {
   const d = ovst.data, v = d && d.vitals;
-  const said = !d ? (ovst.err ? esc(ovst.err) : "reading...") : v ? esc(v.head) : NOT_READ;
+  const said = !d ? (ovst.err ? esc(ovst.err) : "reading...") : v ? esc(shownFull(v.head)) : NOT_READ;
   const warn = !v || !v.all_ok;
   const to = SITE && SITE.origins && SITE.origins.agents;
   const href = (to && to !== location.origin ? to + "/" : "") + hrefTo("section", "agents/vitals");

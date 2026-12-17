@@ -12,12 +12,13 @@ fix_commit() { git -C "$FIX" -c user.name=t -c user.email=t@t commit -qam "$1"; 
 # The fixture: five tests, two that run `fleet-dispatch run` (only run_land.bats reaches land_brief),
 # one that runs `status`, one that reads the libs as text (doc.bats, as dispatch_doc.bats greps them for
 # verbs), one that runs nothing and names start.sh only in a comment; and its traced run, as
-# tests/run-bats.sh FN_TRACE sets it up.
+# tests/run-bats.sh FN_TRACE sets it up. With FIX_BIG set, a helper beside the fleet_dispatch tests names
+# start.sh on its first line of 120 KB.
 fix_init() {
   local t
   FIX="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/repo" TRACE="$BATS_TEST_TMPDIR/trace"
   mkdir -p "$FIX/tests/unit/fleet_dispatch" "$FIX/tests/helpers/fn-trace" "$FIX/.local/lib" "$FIX/.local/src/fleet-dispatch/lib" "$TRACE"
-  cp "$SUBJECT" "$BATS_TEST_DIRNAME/../fn-trace.sh" "$FIX/tests/"
+  cp "$SUBJECT" "$BATS_TEST_DIRNAME/../fn-trace.sh" "$BATS_TEST_DIRNAME/../pick-trace.sh" "$FIX/tests/"
   cp "$BATS_TEST_DIRNAME/../helpers/fn-trace/hook.bash" "$FIX/tests/helpers/fn-trace/"
   cp "$BATS_TEST_DIRNAME/../../.local/lib/test-pick.sh" "$BATS_TEST_DIRNAME/../../.local/lib/uncomment.sh" "$FIX/.local/lib/"
   : >"$FIX/tests/broad.txt"
@@ -42,6 +43,7 @@ EOF
   printf '@test "s" {\n  run fleet-dispatch status\n}\n' >"$FIX/tests/unit/fleet_dispatch/status.bats"
   printf '@test "d" {\n  grep -h "^  run)" "$BATS_TEST_DIRNAME"/../../../.local/src/fleet-dispatch/lib/*.sh\n}\n' >"$FIX/tests/unit/fleet_dispatch/doc.bats"
   printf '# start.sh is not read here\n@test "o" {\n  run true\n}\n' >"$FIX/tests/unit/other.bats"
+  [ -z "${FIX_BIG-}" ] || { echo 'lib=start.sh'; printf ': pad\n%.0s' {1..20000}; } >"$FIX/tests/unit/fleet_dispatch/big.bash"
   git -C "$FIX" init -q -b main
   git -C "$FIX" add -A
   git -C "$FIX" -c user.name=t -c user.email=t@t commit -qm base
@@ -68,9 +70,79 @@ EOF
   assert_equal "${#lines[@]}" 5
 }
 
+@test "the hook records a function a test calls straight from bash -c, where the stack has no main frame" {
+  fix_init
+  BATS_TEST_FILENAME="$FIX/tests/unit/direct.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" bash -c '. "$0"; land_brief' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  run cat "$TRACE/unit%direct.bats.trace"
+  assert_line ".local/src/fleet-dispatch/lib/start.sh"$'\t'"land_brief"
+}
+
+@test "the hook records a function a process exits inside under the script's own EXIT trap, which still runs and reads the status" {
+  fix_init
+  mkdir -p "$FIX/.local/src/agent-queue"
+  printf '#!/usr/bin/env bash\nset -e\ntrap '"'"'echo "saw $?" >"$OUT"'"'"' EXIT\nrefuse() {\n  exit 3\n}\nrefuse\n' >"$FIX/.local/src/agent-queue/aq"
+  OUT="$BATS_TEST_TMPDIR/out" BATS_TEST_FILENAME="$FIX/tests/unit/aq.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" run bash "$FIX/.local/src/agent-queue/aq"
+  assert_failure 3
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/out")" "saw 3"
+  run cat "$TRACE/unit%aq.bats.trace"
+  assert_line ".local/src/agent-queue/aq"$'\t'"refuse"
+}
+
+@test "the hook records a function that exits inside a subshell, which has no EXIT trap, and keeps its status" {
+  fix_init
+  mkdir -p "$FIX/.local/src/agent-queue"
+  printf '#!/usr/bin/env bash\ndie() {\n  exit 4\n}\nquit() {\n  false\n  exit\n}\nv=$(die)\necho "$?" >"$OUT"\n( quit )\necho "$?" >>"$OUT"\n' >"$FIX/.local/src/agent-queue/aq"
+  OUT="$BATS_TEST_TMPDIR/out" BATS_TEST_FILENAME="$FIX/tests/unit/aq.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" run bash "$FIX/.local/src/agent-queue/aq"
+  assert_success
+  assert_equal "$(paste -sd' ' "$BATS_TEST_TMPDIR/out")" "4 1"
+  run cat "$TRACE/unit%aq.bats.trace"
+  assert_line ".local/src/agent-queue/aq"$'\t'"die"
+  assert_line ".local/src/agent-queue/aq"$'\t'"quit"
+}
+
+@test "the hook lets a set -e process go on when a function's file is gone by the time it returns" {
+  fix_init
+  local sb="$BATS_TEST_TMPDIR/sb"
+  mkdir -p "$sb" "$FIX/.local/src/agent-queue"
+  printf 'f() {\n  rm -rf "$SB"\n}\n' >"$sb/lib.sh"
+  printf '#!/usr/bin/env bash\nset -e\n. "$SB/lib.sh"\nf\necho after\n' >"$FIX/.local/src/agent-queue/aq"
+  SB=$sb BATS_TEST_FILENAME="$FIX/tests/unit/aq.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" run bash "$FIX/.local/src/agent-queue/aq"
+  assert_success
+  assert_output after
+}
+
+@test "the hook records a frame of a sandbox_split_tool copy as the repo file it copies; an unmapped copy records nothing" {
+  fix_init
+  mkdir -p "$FIX/.local/src/agent-queue"
+  printf 'aq() {\n  :\n}\n' >"$FIX/.local/src/agent-queue/core.sh"
+  # As a traced test's setup runs it (fleet_dispatch/common.bash copies agent-queue so), in a subshell so this
+  # file's own run, when traced, keeps its environment. Two tools, so the hook walks past a line that is not its copy.
+  (
+    . "$BATS_TEST_DIRNAME/../helpers/sandbox.bash"
+    REPO_ROOT=$FIX SANDBOX="$BATS_TEST_TMPDIR/sb space"
+    export PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE PICK_TRACE_COPIES= BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash"
+    sandbox_split_tool agent-queue
+    sandbox_split_tool fleet-dispatch
+    sandbox_split_tool fleet-dispatch
+    [ "$(printf '%s' "$PICK_TRACE_COPIES" | wc -l)" -eq 2 ]
+    BATS_TEST_FILENAME="$FIX/tests/unit/copy.bats" "$SANDBOX/bin/fleet-dispatch" run --land
+    PICK_TRACE_COPIES= BATS_TEST_FILENAME="$FIX/tests/unit/nocopy.bats" "$SANDBOX/bin/fleet-dispatch" run --land
+  )
+  run cat "$TRACE/unit%copy.bats.trace"
+  assert_line ".local/src/fleet-dispatch/lib/start.sh"$'\t'"land_brief"
+  assert_line ".local/src/fleet-dispatch/fleet-dispatch"$'\t'"cmd_run"
+  [ -f "$TRACE/unit%nocopy.bats.trace" ] && [ ! -s "$TRACE/unit%nocopy.bats.trace" ]
+}
+
 @test "the map has each traced test's calls, each scope function's sum, and marks a test it cannot see into" {
   fix_init
   printf '@test "e" {\n  env -i fleet-dispatch status\n}\n' >"$FIX/tests/unit/fleet_dispatch/blind.bats"
+  # An empty scope file sorted before start.sh must not shift start.sh's functions onto its name.
+  : >"$FIX/.local/src/fleet-dispatch/lib/a.sh"
   git -C "$FIX" add -A && fix_commit blind
   : >"$TRACE/unit%fleet_dispatch%blind.bats.trace"
   run --separate-stderr "$FIX/tests/fn-trace.sh" "$TRACE"
@@ -129,6 +201,113 @@ EOF
   assert_success
   assert_line unit/fleet_dispatch/run_plain.bats
   [[ "$stderr" == *"cannot speak for this change (land_more in .local/src/fleet-dispatch/lib/start.sh is not in the map)"* ]]
+}
+
+@test "a script outside the scope that changed since the map to call into it has its tests judged by the read" {
+  fix_init
+  mkdir -p "$FIX/.local/bin"
+  printf '#!/usr/bin/env bash\necho wrap\n' >"$FIX/.local/bin/wrap"
+  chmod +x "$FIX/.local/bin/wrap"
+  printf '@test "w" {\n  run "$BATS_TEST_DIRNAME/../../.local/bin/wrap"\n}\n' >"$FIX/tests/unit/wrap.bats"
+  git -C "$FIX" add -A && fix_commit wrap
+  BATS_TEST_FILENAME="$FIX/tests/unit/wrap.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" "$FIX/.local/bin/wrap" >/dev/null
+  "$FIX/tests/fn-trace.sh" "$TRACE" >"$BATS_TEST_TMPDIR/map"
+  # The negative control: wrap changed since the map, but names nothing the change reaches.
+  sed -i 's/echo wrap/echo wrapped/' "$FIX/.local/bin/wrap"
+  fix_commit after-trace
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  refute_line unit/wrap.bats
+  # On the base, after the trace: wrap now sources start.sh and calls land_brief, which the trace never
+  # saw it do; the read picks a test that runs a sourcer calling a touched function.
+  git -C "$FIX" reset -q --hard HEAD~1
+  printf '. "$(dirname "$0")/../src/fleet-dispatch/lib/start.sh"\nland_brief\n' >>"$FIX/.local/bin/wrap"
+  fix_commit wrap-lands
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_line unit/wrap.bats
+  assert_line unit/fleet_dispatch/run_land.bats
+  refute_line unit/fleet_dispatch/run_plain.bats
+  [[ "$stderr" == *"changed since the function trace map and naming what the change reaches: .local/bin/wrap;"* ]]
+  [[ "$stderr" == *"1 run a file changed since it, judged by the read too"* ]]
+  # A test the trace saw run the changed function keeps that hit when it also runs such a file, even
+  # where the read does not tie the file to the change (wrap runs the tool by name, which the read
+  # does not follow): the map, given a call line for wrap.bats, picks it with wrap so changed.
+  git -C "$FIX" reset -q --hard HEAD~2
+  printf 'fleet-dispatch run --land\n' >>"$FIX/.local/bin/wrap"
+  fix_commit wrap-runs
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  refute_line unit/wrap.bats
+  printf 'C\tunit/wrap.bats\t.local/src/fleet-dispatch/lib/start.sh\tland_brief\n' >>"$BATS_TEST_TMPDIR/map"
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_line unit/wrap.bats
+}
+
+@test "a function or a script changed since the map to call an unchanged function that calls a changed one has its tests picked" {
+  fix_init
+  # outer calls land_brief and is in the map; wrap sources start.sh, and its test is traced, calling nothing.
+  printf 'outer() {\n  land_brief\n}\n' >>"$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  mkdir -p "$FIX/.local/bin"
+  printf '#!/usr/bin/env bash\n. "$(dirname "$0")/../src/fleet-dispatch/lib/start.sh"\n' >"$FIX/.local/bin/wrap"
+  chmod +x "$FIX/.local/bin/wrap"
+  printf '@test "w" {\n  run "$BATS_TEST_DIRNAME/../../.local/bin/wrap"\n}\n' >"$FIX/tests/unit/wrap.bats"
+  git -C "$FIX" add -A && fix_commit outer
+  BATS_TEST_FILENAME="$FIX/tests/unit/wrap.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" "$FIX/.local/bin/wrap"
+  "$FIX/tests/fn-trace.sh" "$TRACE" >"$BATS_TEST_TMPDIR/map"
+  # On the base, after the trace: wrap and cmd_status each call outer, which did not change.
+  printf 'outer\n' >>"$FIX/.local/bin/wrap"
+  sed -i 's/^  status_line$/  status_line; outer/' "$FIX/.local/src/fleet-dispatch/fleet-dispatch"
+  fix_commit after-trace
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_line unit/wrap.bats
+  assert_line unit/fleet_dispatch/status.bats
+  assert_line unit/fleet_dispatch/run_land.bats
+  refute_line unit/fleet_dispatch/run_plain.bats
+  [[ "$stderr" == *"naming what the change reaches: .local/bin/wrap;"* ]]
+}
+
+@test "a map more than three days older than the base, or whose commit the checkout lacks, leaves the change to the read" {
+  fix_init
+  "$FIX/tests/fn-trace.sh" "$TRACE" >"$BATS_TEST_TMPDIR/map"
+  GIT_COMMITTER_DATE="$(date -d '+4 days' -R)" git -C "$FIX" -c user.name=t -c user.email=t@t commit -q --allow-empty -m later
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_line unit/fleet_dispatch/run_plain.bats
+  [[ "$stderr" == *"cannot speak for this change (the map is 4 days older than the base, over the 3-day limit)"* ]]
+  sed -i "1s/.*/# fn-trace $(printf '0%.0s' {1..40})/" "$BATS_TEST_TMPDIR/map"
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" PICK_FN_MAP_DAYS=9 run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_line unit/fleet_dispatch/run_plain.bats
+  [[ "$stderr" == *"cannot speak for this change (the map's commit 0000000000000000000000000000000000000000 is not in this checkout)"* ]]
+}
+
+@test "a helper bigger than a pipe buffer that names the changed file early still picks its directory's tests" {
+  # grep -q on a pipe stops reading at line 1, and under pipefail the writer's SIGPIPE read as no match
+  # (code-review on ar-9956).
+  FIX_BIG=1 fix_init
+  "$FIX/tests/fn-trace.sh" "$TRACE" >"$BATS_TEST_TMPDIR/map"
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_line unit/fleet_dispatch/run_plain.bats
+  assert_line unit/fleet_dispatch/status.bats
+  refute_line unit/other.bats
 }
 
 @test "a top-level statement changed since the map is read only when it names a function the change reaches" {

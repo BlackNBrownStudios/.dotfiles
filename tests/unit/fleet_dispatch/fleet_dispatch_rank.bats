@@ -162,7 +162,10 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   started_item vlive '' '' validate '' running agent-runtime
   started_item v1 '' '' validate '' queued agent-runtime
   started_item v2 '' '' validate '' queued agent-runtime
-  sed -i '/^---$/i tags: validate\nreview_pr: o/x#3' "$AGENT_QUEUE_DIR"/running/*-vlive.md "$AGENT_QUEUE_DIR"/queued/*-v[12].md
+  # Each validate item names its author, closed ok: one with no after: is dead (ar-10087).
+  started_item author '' '' '' '' done/2026-11-03 agent-runtime
+  sed -i '/^---$/i status: ok' "$AGENT_QUEUE_DIR"/done/2026-11-03/*-author.md
+  sed -i '/^---$/i tags: validate\nreview_pr: o/x#3\nafter: author' "$AGENT_QUEUE_DIR"/running/*-vlive.md "$AGENT_QUEUE_DIR"/queued/*-v[12].md
   # An item that changes code in that area is neither held by the validate items nor holds them.
   started_item fix '' '' validate '' queued agent-runtime
   run area_holders
@@ -272,6 +275,42 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/fx","game/hud","game/net","game/perf","game/ui","game/vfx"]'
 }
 
+@test "busy_areas: a parked partial whose rest the PR store reads closed unmerged holds no area; a rest still open, or a store that cannot be read, holds (ar-9835)" {
+  # parked <slug> <area> <pr> <open_pr> <landed_by> [state] -- review ones carry reap's land marker, as in the ar-9022 case
+  parked() {
+    started_item "$1" "lab:game-$1" run "$2" '' "${6:-review}"
+    sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i open_pr: $4" -e "/^---\$/i landed_by: $5" -e "/^---\$/i partial: yes" \
+      "$AGENT_QUEUE_DIR/${6:-review}"/*-"$1".md
+    [ "${6:-review}" != review ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"
+      printf '1 0\n%s\n' 'chore(land): o/core#3 merged as a partial and two runs ended without the final landing; land the rest or close it' \
+        > "$FLEET_DISPATCH_DIR/stuck/$1"; }
+  }
+  # ar-9068's shape: the private half landed, the public half (open_pr:) closed unmerged; refs in another case.
+  parked closed-rest model 'o/core#3' 'O/Game#12' 's1=o/core#3'
+  parked half-closed combat 'o/core#4 o/game#13 o/game#14' '' 's1=o/core#4'
+  parked asked-closed hud 'o/core#5 o/game#15' '' 's1=o/core#5' waiting
+  ss_answer prs.all.out '[{"repo": "o/game", "number": 12, "state": "CLOSED"}, {"repo": "o/game", "number": 13, "state": "CLOSED"},
+    {"repo": "o/game", "number": 15, "state": "CLOSED"}]'
+  run busy_areas
+  assert_success
+  assert_equal "$(jq -c sort <<<"$output")" '["game/combat"]'
+  assert_called 'schedules-sync prs all --state closed'
+  # The store cannot say: every one holds, as before.
+  ss_answer prs.all.rc 3
+  run busy_areas
+  assert_success
+  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/hud","game/model"]'
+}
+
+@test "busy_areas: with no parked partial waiting on a PR the PR store is not read (ar-9835)" {
+  started_item busy-one lab:game-1 run combat
+  ss_answer prs.all.out '[]'
+  run busy_areas
+  assert_success
+  assert_equal "$output" '["game/combat"]'
+  assert_not_called 'schedules-sync prs'
+}
+
 @test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict and held area; it never judges" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_OFF_PROJECTS=app
@@ -343,6 +382,39 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   assert_output 'tier3 only: no day worker reads the agent lane'
   run nobody_why "$(workers)" agent '- [ ] chore(box): tidy the docs #tier/1'
   assert_output 'no untagged worker reads the agent lane'
+}
+
+# The human-merge list reads a row's kind and tags, never its words: title words held about 60 rows of agent work
+# that named auth, prod or sudo in passing (plan show-me-all-347-keen-karp P5, ar-10077).
+@test "t3 skip: #needs/human-merge keeps a row from every worker at any tier; a title word holds only through skip_words, and not with it off; a kind the list names holds" {
+  echo '{"board": {"max_tier": 2, "lane": "agent", "untagged": true}}' > "$DISPATCH_WORKERS"
+  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token #needs/human-merge'
+  assert_failure; assert_output ''   # refused, not crashed
+  # NEGATIVE CONTROL: the same row without the tag goes to the untagged worker
+  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token'
+  assert_success
+  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token #NEEDS/Human-Merge <!-- id:x-1 -->'
+  assert_output 'tier3 skip: #NEEDS/Human-Merge'
+  # read as tag_of reads a tag: one closing a sentence or in parentheses is still the tag
+  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token, see #needs/human-merge.'
+  assert_output 'tier3 skip: #needs/human-merge'
+  run row_worker "$(workers)" agent '- [ ] fix(box): rotate the token (#needs/human-merge)'
+  assert_failure; assert_output ''   # refused, not crashed
+  run nobody_why "$(workers)" agent '- [ ] fix(box): rotate the token #tier/3 #needs/human-merge'
+  assert_output 'tier3 skip: #needs/human-merge'
+  # a title word, held on the tier-3 path while skip_words is on and not with it off; a word in the id comment never
+  run nobody_why "$(workers)" agent '- [ ] chore(box): run it with sudo #tier/3'
+  assert_output 'tier3 skip: sudo'
+  DISPATCH_T3_SKIP_WORDS='' run nobody_why "$(workers)" agent '- [ ] chore(box): run it with sudo #tier/3'
+  assert_output 'tier3 only: the tier-3 gate takes it'
+  run nobody_why "$(workers)" agent '- [ ] chore(box): tidy it #tier/3 <!-- id:x-2 sudo #needs/human-merge -->'
+  assert_output 'tier3 only: the tier-3 gate takes it'
+  # a tag-shaped word that is not the tag does not match: the list anchors each tag whole
+  run nobody_why "$(workers)" agent '- [ ] chore(box): tidy it #tier/3 #needs/human-mergeish'
+  assert_output 'tier3 only: the tier-3 gate takes it'
+  # a kind the list names, as kind/<kind>
+  DISPATCH_T3_SKIP='^#needs/human-merge$|^kind/release$' run nobody_why "$(workers)" agent '- [ ] release(box): ship v1 #tier/3'
+  assert_output 'tier3 skip: kind/release'
 }
 
 @test "rank: a cleanup kind (kinds.json) of an AI system outranks the rest of its bucket; a feature, docs or an adding refactor there, or a fix elsewhere, does not" {

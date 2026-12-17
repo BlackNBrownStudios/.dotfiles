@@ -223,7 +223,9 @@ pub(crate) async fn kept_verdict() -> Arc<hub_core::queue_verdict::Verdict> {
     match VERDICT.get_if((), read, |v| v.error.is_none()).await {
         Ok(v) => v,
         Err(e) => Arc::new(hub_core::queue_verdict::Verdict {
-            error: Some(format!("the verdict read died: {e}")),
+            error: Some(hub_core::display::Shown::note(&format!(
+                "the verdict read died: {e}"
+            ))),
             ..Default::default()
         }),
     }

@@ -582,8 +582,27 @@ finding() {
   assert_line --partial 'landing: unity-core-playground longest wait t-s1 PR o/ucp#2900 200m, 1 waiting their landing turn'
   assert_line --partial 'landing: dotfiles longest wait t-s2 PR #89 150m, 1 waiting their landing turn'
   refute_output --partial 'landing: dotfiles longest wait t-s1'
-  # the window repo's queue depth is not the gate repo's: the ucp line carries none
-  refute_output --partial 'landing: unity-core-playground longest wait t-s1 PR o/ucp#2900 200m, 1 waiting their landing turn, 4'
+}
+
+@test "a landing line names the repo a unity-core session's gate lands in, with that repo's slot holder and queue (ar-10111)" {
+  # 2026-12-16 22:50 PST: unity-core sessions landing unity-core-playground PRs from their own worktrees read
+  # 'unity-core, 0 PRs in the landing queue' while playground had #3978 in the slot and 2 queued.
+  phase s1 shell 40 500
+  phase s2 shell 40 500
+  phase s3 shell 40 500
+  phases_doc
+  jq '.sessions |= map(if .session_id == "s1" then . + {open_job:"queue", project:"unity-core", pr:"1301", wait_min:131, landing_queue:2, landing_slot:["3978"], wait_repo:"O/unity-core-playground", wait_pr:"3979", wait_project:"unity-core-playground"}
+      elif .session_id == "s2" then . + {open_job:"queue", project:"unity-core", pr:"1302", wait_min:90, landing_queue:2, landing_slot:["3978"], wait_repo:"O/unity-core-playground", wait_pr:"3981", wait_project:"unity-core-playground"}
+      elif .session_id == "s3" then . + {open_job:"queue", project:"unity-core", pr:"1303", wait_min:150, landing_queue:0} else . end)' \
+    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+  verdicts
+  run "$SH" due
+  assert_success
+  assert_line 'landing: unity-core-playground longest wait t-s1 PR O/unity-core-playground#3979 131m, 2 waiting their landing turn, #3978 in the landing slot, 2 PRs in the landing queue; then: read what holds the landing slot and its session; when it is moving, fleet-shepherd skip this line naming it'
+  # negative controls: a unity-core session gating its own repo stays a unity-core wait with unity-core's counts
+  assert_line --partial 'landing: unity-core longest wait t-s3 PR #1303 150m, 1 waiting their landing turn, 0 PRs in the landing queue;'
+  refute_output --partial 'landing: unity-core longest wait t-s1'
+  refute_output --partial 'unity-core longest wait t-s3 PR #1303 150m, 1 waiting their landing turn, #3978'
 }
 
 @test "a held PR that #high rows wait on is an urgent critical line past an hour, with the bump to run (ar-3761)" {
@@ -597,13 +616,17 @@ finding() {
     {target:\"lab/ucp-5:2\", session_id:\"s5\", bucket:\"PARKED\", labels:[], pr:\"2943\", wait_min:300, critical:$q},
     {target:\"lab/ucp-6:2\", session_id:\"s6\", bucket:\"WORKING\", labels:[], pr:\"2944\", wait_min:300, critical:null},
     {target:\"lab/ucp-7:2\", session_id:\"s7\", bucket:\"WORKING\", labels:[], pr:\"2913\", idle_min:90, critical:{rows:[\"ucp-2901 #high\"], place:\"behind the slot holder #2918\"}},
-    {target:\"lab/ucp-8:2\", session_id:\"s8\", bucket:\"WORKING\", labels:[], pr:\"3799\", wait_min:300, item:{slug:\"ucp-3998\"}, critical:($q + {item:\"ucp-4607\"})}]")"
+    {target:\"lab/ucp-8:2\", session_id:\"s8\", bucket:\"WORKING\", labels:[], pr:\"3799\", wait_min:300, item:{slug:\"ucp-3998\"}, critical:($q + {item:\"ucp-4607\"})},
+    {target:\"lab/ucp-9:2\", session_id:\"s9\", bucket:\"WORKING\", labels:[], pr:\"3800\", wait_min:300, item:{slug:\"ucp-4700\"}, critical:($q + {item_priority:\"urgent\"})}]")"
   run "$SH" due
   assert_success
   assert_line 'critical: lab/ucp-1:2 [%12] PR #2935 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: agent-queue bump ucp-2709-p1 urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree'
   # the bump names the PR body's Item: slug (critical.item), not the session's own item, and the line says they differ (ar-8844, ar-8845)
   assert_line "critical: lab/ucp-8:2 PR #3799 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: agent-queue bump ucp-4607 urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree (the PR body's Item: line names ucp-4607, not this session's item ucp-3998, so the bump targets the PR's)"
   refute_output --partial 'bump ucp-3998'
+  # an item already urgent gets the takeover or a skip, not the no-op bump (ar-10113: two passes ran the bump and left the line)
+  assert_line 'critical: lab/ucp-9:2 PR #3800 about 3 of 4 in the landing queue, waited 300m; ucp-2712 #high wait on it; then: ucp-4700 is already urgent, so a bump moves nothing: read what holds the landing slot; if it is not moving, take its landing over from its worktree, and when it is moving, fleet-shepherd skip this line naming it'
+  refute_output --partial 'bump ucp-4700'
   assert_line 'critical: lab/ucp-2:2 PR #2940 holds the landing slot, idle 75m; ucp-2720 #urgent wait on it; then: read what holds the slot; if it is not moving, take its landing over from its worktree'
   # a PR the slot refused points at the holder, not its own landing (ar-3596)
   assert_line 'critical: lab/ucp-7:2 PR #2913 behind the slot holder #2918, idle 90m; ucp-2901 #high wait on it; then: read #2918, the PR whose landing slot refused this one: if it is not moving, take its landing over from its worktree; the refused PR runs its Checks again once it lets go'
@@ -612,7 +635,7 @@ finding() {
   refute_output --partial 'critical: lab/ucp-4:'
   refute_output --partial 'critical: lab/ucp-5:'
   refute_output --partial 'critical: lab/ucp-6:'
-  [ "$(grep -c '^critical: ' <<<"$output")" = 4 ]
+  [ "$(grep -c '^critical: ' <<<"$output")" = 5 ]
   # the line routes to the shepherd
   run "$SH" route 'critical: lab/ucp-1:2 [%12] PR #2935 about 3 of 4 in the landing queue, waited 300m'
   assert_output --partial shepherd

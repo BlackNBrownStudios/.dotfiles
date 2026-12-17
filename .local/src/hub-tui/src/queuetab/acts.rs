@@ -47,7 +47,7 @@ pub fn session_of(s: &Snapshot, slug: &str) -> Result<String, String> {
     s.agents
         .iter()
         .map(|(_, s)| s)
-        .find(|s| !s.parked && s.items.iter().any(|i| i == slug))
+        .find(|s| !s.parked && s.item_ids.iter().any(|i| i == slug))
         .map(|s| s.target.clone())
         .ok_or_else(|| format!("no live session holds {slug}"))
 }
@@ -133,7 +133,7 @@ fn plain(label: &str, describe: &str, run: Run) -> Entry {
 /// A backlog candidate's menu: the board row's Start (`fleet-dispatch promote`), one release
 /// Sooner or Later, its Priority and Drop, the writes agent-web's backlog row makes.
 pub fn candidate(c: &Candidate) -> Menu {
-    let raw = || c.text.clone();
+    let raw = || c.raw_line.clone();
     let mut start = plain(
         "Start",
         "queue the row now: fleet-dispatch promotes it and adds its item",
@@ -199,7 +199,7 @@ pub fn unkept(l: &Line) -> Option<String> {
     if l.off {
         return Some(format!(
             "{}: no sweep reads it",
-            l.held.as_deref().unwrap_or("inbox off")
+            l.held.as_ref().map_or("inbox off", |h| h.full())
         ));
     }
     l.hash
@@ -263,7 +263,7 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
         })
     };
     let rows = Field {
-        value: l.text.clone(),
+        value: l.written().to_string(),
         ..Field::new("rows", "rows to file", true)
     };
     let mut out: Vec<Entry> = [
@@ -284,24 +284,26 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
     .flatten()
     .collect();
     if outbox(l) {
-        out.extend(row("outbox-move", &[("target", &l.raw)]).map(|mut e| {
+        out.extend(row("outbox-move", &[("target", &l.raw_line)]).map(|mut e| {
             e.fields = vec![Field::new(
                 "project",
                 format!("project ({})", r.projects.join(" ")),
                 true,
             )];
             if l.off {
-                e = e.off(l.held.clone().unwrap_or_else(|| "inbox off".into()));
+                e = e.off(l.held.as_ref().map_or("inbox off", |h| h.full()));
             }
             e
         }));
-        out.extend(row("outbox-drop", &[("target", &l.raw)]));
+        out.extend(row("outbox-drop", &[("target", &l.raw_line)]));
     } else {
         let lane = l.lane.as_deref().unwrap_or_default();
-        out.extend(row(
-            "inbox-drop",
-            &[("target", &l.raw), ("project", &l.from), ("lane", lane)],
-        ));
+        let at = [
+            ("target", l.raw_line.as_str()),
+            ("project", &l.from),
+            ("lane", lane),
+        ];
+        out.extend(row("inbox-drop", &at));
     }
     out
 }
@@ -461,7 +463,7 @@ mod tests {
         let c = Candidate {
             project: "lab".into(),
             key: "lab-3".into(),
-            text: "- [ ] x".into(),
+            raw_line: "- [ ] x".into(),
             held: true,
             area: "web".into(),
             ..Candidate::default()
@@ -477,8 +479,8 @@ mod tests {
         Line {
             from: from.into(),
             lane: lane.map(Into::into),
-            raw: "- raw".into(),
-            text: "a want".into(),
+            raw_line: "- a want".into(),
+            text: hub_core::display::Shown::note("a want"),
             source: "human".into(),
             since: None,
             held: None,

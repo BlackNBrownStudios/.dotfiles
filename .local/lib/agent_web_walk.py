@@ -12,10 +12,11 @@ agent-web's Return closes anything of the caller's (settle.sh cancel_close). Any
 refused, writing nothing. On every exit path (an error, Ctrl-C, SIGTERM or SIGHUP) the item is
 cancelled if still active and its row, when it has one, dropped.
 
-A session's add files its story row through notes' one intake path (ar-7422, notes-cli intake.rs):
-the line waits in the outbox for inbox-triage, so the item has no row while the walk runs. The tag
-control then prints `skip`, and the other four run on the item alone. The walk cannot take that line
-back: inbox-triage reads it after the item closed and drops it (ask EGQ53u: file it at once instead).
+Either caller's add files its story row on the board at once. A session's row would wait in the
+outbox for inbox-triage (ar-7422), where the walk could neither tag it nor take it back, so notes'
+intake admits agent-queue's story row of an item whose slug starts `aw-walk-` past the outbox
+(admission.json row notes-admit-walk, ask HyR3Vo; notes-cli self_filing.rs inboxes_row). An item with
+no row is refused at setup.
 
 Park and unpark exit and resume a live claude (claude-acct park|unpark), so they run only on a claude
 the walk starts itself. agent-web plans a session action against the sessions of its own host
@@ -30,18 +31,22 @@ The controls, in the order they run (return with a why closes the item, so it ru
   unpark         Unpark session on it once its page offers Unpark: ok on "done."
   return-no-why  arm Return to board with no why: ok when Yes stays disabled and the input reads (required)
   bump           change the item's priority select: ok when the select keeps the new priority
-  tag            the row's Tags... dialog on the Board, adding WALK_TAG: ok on "Tags saved."
+  tag            the row's Tags... dialog on the Board (its `id:=` link, once the row reads the priority
+                 bump left), adding WALK_TAG: ok on "Tags saved."
   action-load    /api/action refused in this browser only, then restored: ok when the item's bar
                  says "Actions not read" with a Retry, and the Retry after the restore draws its buttons
   return-why     Return to board with a why: ok on the bar's "done."
 Each prints one line, `<word> <control>[: <reason>]`, a tab, and its screenshot path. The word is
-`ok`, `refused` (the page refused and said why), `skip` (not driven: no row to drive it on, no
-screenshot) or `fail` (it showed neither, or showed the wrong thing); any fail exits 1. An ok whose
+`ok`, `refused` (the page refused and said why), `skip` (not driven: the control it needs did not
+run, no screenshot) or `fail` (it showed neither, or showed the wrong thing); any fail exits 1. An ok whose
 write has no line naming the item or row in actions.jsonl of agent-web's audit store (store_dir audit, read on its host) is a fail too.
 
 /api/action is read once a page, at load, and kept in localStorage (actbar.js abRead, query.js
 keptWrite), so a fetch wrapped after the load can never show its not-read line: the walk refuses that
 path at the network layer of its own Firefox, from Marionette's chrome context, before the load.
+The kept rows are cleared from a page on the walk's base, since localStorage is per host: the
+step before may end on another site's host (tag ends on the Board, the work site's), and a clear
+there leaves the base's rows to draw the bar's buttons (ar-10021).
 """
 import json
 import os
@@ -147,9 +152,8 @@ class Record:
 
     def make(self):
         """Add the item and read its row (`<board>:<id>`). Exits, having written nothing, when the caller
-        is neither the human nor a session in tmux; exits after undoing the add when the human's item has no
-        row (a session's has none yet: its row goes through intake, and the tag control skips). A session's
-        running record is moved back to queued, held, as the human's is added."""
+        is neither the human nor a session in tmux; exits after undoing the add when the item has no row. A
+        session's running record is moved back to queued, held, as the human's is added."""
         rc, out, _ = self.run(["agent-panel", "caller", "--json"])
         try:
             kind = json.loads(out).get("kind") if rc == 0 else None
@@ -188,9 +192,10 @@ class Record:
             sys.exit(f"agent-web-shot: --walk: refused setup: {e}")
         if not i:
             sys.exit(f"agent-web-shot: --walk: refused setup: agent-queue add wrote no active item {self.slug}")
-        if not i.get("row") and kind == "human":
-            sys.exit(f"agent-web-shot: --walk: refused setup: item {self.slug} has no story row (it went to the outbox)")
-        self.row = i.get("row") or None
+        if not i.get("row"):
+            sys.exit(f"agent-web-shot: --walk: refused setup: item {self.slug} has no story row (it went to the outbox:"
+                     " is admission row notes-admit-walk on?)")
+        self.row = i["row"]
 
     def undo(self):
         """Cancel the item if still active and drop its row; each step that fails is said on stderr
@@ -374,15 +379,23 @@ const armReturn = async () => {
 };
 """
 
-# The item's bar holding its rows' buttons (read) or the failed read's line (not read): true once there.
+# The item's bar once agent-web shows the item queued, holding that state's own Return to board
+# (flow.json gives item-return to queued alone), or the failed read's line (not read): true once there.
+# A session's item is added running and moved queued, and agent-web may still draw the running bar
+# (Comment, Stop and cancel) after the move (measured: over a minute in 2 of 3 live walks, 2026-12-16,
+# ar-10021), so any button is not enough (ar-10029).
 SEEN_ITEM = PRELUDE + r"""
-until(() => bar() && (bar().querySelector("[data-abn]") || /Actions not read/.test(words(bar())))).then((b) => done(!!b));
+until(() => bar() && (bar().querySelector('[data-abn="item-return"]') || /Actions not read/.test(words(bar())))).then((b) => done(!!b));
 """
 
-# The row's line on the Board (its id in a <code> cell): true once there.
+# The row's line on the Board (its id in a <code> cell), and with a priority given, its priority cell
+# (board.js bLine, .qprio) reading it: true once there. agent-web answers the first read after a write
+# from its kept copy and redraws on `ready` (cache.rs ReadCache::clear), so a row the bump retagged
+# (agent-queue contract.md, bump) first draws with its old line, which Save tags' --exact write refuses.
 SEEN_ROW = PRELUDE + r"""
-const rid = arguments[2];
-until(() => [...document.querySelectorAll("tr.jr code")].some((c) => c.textContent.trim() === rid)).then((b) => done(!!b));
+const [, , rid, prio] = arguments;
+const line = () => [...document.querySelectorAll("tr.jr code")].find((c) => c.textContent.trim() === rid)?.closest("tr");
+until(() => line() && (!prio || line().querySelector(".qprio")?.textContent.trim() === prio)).then((b) => done(!!b));
 """
 
 RETURN_NO_WHY = PRELUDE + r"""
@@ -448,7 +461,8 @@ const [, , rid, tag] = arguments;
 """
 
 # The kept reads go (query.js keeps /api/action's rows in localStorage), so the next load reads
-# /api/action, and that read is the one refused. The profile is a scratch one: nothing else is lost.
+# /api/action, and that read is the one refused. It runs on a page of the walk's base, whose
+# origin holds the rows. The profile is a scratch one: nothing else is lost.
 DROP_KEPT = "localStorage.clear();"
 
 # Chrome context: every request this browser makes for /api/action is refused, until UNBREAK.
@@ -531,6 +545,8 @@ class Walk:
 
     def __init__(self, m, rec, ready, shoot):
         self.m, self.rec, self.ready, self.shoot = m, rec, ready, shoot
+        # The priority the item's row carries now, as bump left it; None once a bump's outcome is unknown.
+        self.prio = WALK_FROM
 
     def js(self, script, *args, wait_ms=WAIT_MS):
         try:
@@ -582,19 +598,27 @@ class Walk:
 
     def bump(self):
         r = self.js(BUMP, WALK_TO)
+        got = r if isinstance(r, dict) else {}
+        self.prio = WALK_TO if "ok" in got else WALK_FROM if "refused" in got else None
         return r, self.shoot("bump")
 
     def tag(self):
         rid = self.rec.row.partition(":")[2]
-        if not self.seen(f"projects/all?q={rid}", SEEN_ROW, rid):
-            return {"fail": f"row {rid} never showed on the Board"}, self.shoot("tag")
+        # The row link's pinned term (hub-core links::Kind::Row): Board opens on `mine`, the human's
+        # rows, and lists an agent's row there only when an exact `id:=` names it (table.rs on_chip).
+        if not self.seen(f"projects/all?q=id:={rid}", SEEN_ROW, rid, self.prio):
+            at = f" at priority {self.prio}" if self.prio else ""
+            return {"fail": f"row {rid} never showed on the Board{at}"}, self.shoot("tag")
         r = self.js(TAG, rid, WALK_TAG)
         return r, self.shoot("tag")
 
     def action_load(self):
-        self.m.cmd("WebDriver:ExecuteScript", script=DROP_KEPT, args=[])
+        # Refused first, so no read of /api/action can keep its rows again after the clear; the
+        # item loads on the base before the clear, so the clear empties the base's own storage.
         self.chrome(BREAK)
         try:
+            self.load(f"flow/{self.rec.slug}")
+            self.m.cmd("WebDriver:ExecuteScript", script=DROP_KEPT, args=[])
             self.load(f"flow/{self.rec.slug}")
             seen = self.js(NOT_READ)
             png = self.shoot("action-load")
@@ -657,6 +681,8 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
     """Make the record, park and unpark the walk's own claude, drive each item control, print each
     line, check the audit, undo the claude and the record. Returns the exit code: 1 when any
     control failed or the claude could not be removed."""
+    # notes' intake files the story row of an `aw-walk-` item at once (notes-cli self_filing.rs WALK_ITEM,
+    # whose test pins this line)
     slug = slug or "aw-walk-" + time.strftime("%y%m%d-%H%M%S")
     rec, claude = Record(slug, run), Claude(slug, host_run)
     for sig in (signal.SIGTERM, signal.SIGHUP):
@@ -673,14 +699,11 @@ def run_walk(m, base, ready, shoot, host_run, slug=None, run=run_here):
             shown = False
             print(f"agent-web-shot: --walk: {e}", file=sys.stderr)
         if not shown:
-            print(walk_line("fail", "open", f"agent-web never showed item {slug} at {base}/#flow/{slug}", shoot("open")), flush=True)
+            print(walk_line("fail", "open", f"agent-web never showed item {slug} queued (its Return to board) at {base}/#flow/{slug}", shoot("open")), flush=True)
             return 1
-        rid = (rec.row or "").partition(":")[2]
+        rid = rec.row.partition(":")[2]
         for control, audit in CONTROLS:
-            if control == "tag" and not rec.row:
-                r, png = {"skip": "the item has no story row: a session's add files it through intake (ar-7422)"}, ""
-            else:
-                r, png = drive(walk, control.replace("-", "_"))
+            r, png = drive(walk, control.replace("-", "_"))
             word, reason = judge(r, audit, item_target(slug, rid), f"{slug} or {rid}", host_run, since)
             fails += word == "fail"
             print(walk_line(word, control, reason, png), flush=True)

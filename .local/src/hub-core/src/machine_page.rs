@@ -501,11 +501,11 @@ fn space(m: &Machine, h: &HostSpace) -> Option<Part> {
 fn slots(infra: &Infra, m: &Machine) -> (Vec<SlotUse>, Shown) {
     let mut out: Vec<SlotUse> = crate::ci::runners_now(infra)
         .into_iter()
-        .filter(|r| r.host == m.host && infra.pod(&r.name).is_none())
+        .filter(|r| r.host == m.host && infra.pod(&r.runner).is_none())
         .map(|r| SlotUse {
             state: r.state,
             job: r.job,
-            slot: r.name,
+            slot: r.runner,
             ..SlotUse::default()
         })
         .collect();
@@ -635,9 +635,9 @@ fn ran_on(text: &str, runners: &HashSet<String>, names: &[String]) -> Vec<Recent
                 id: j.id,
                 run_id,
                 repo,
-                job: j.name,
+                job: j.job,
                 runner: j.runner_name.unwrap_or_default(),
-                result: j.conclusion.unwrap_or_default(),
+                result: j.result.unwrap_or_default(),
                 started,
                 took: run_detail::span(started, run_detail::ts(&j.completed_at)),
                 url: j.url,
@@ -756,8 +756,8 @@ mod tests {
         let p = page(&infra(), "workstation", "", &[]);
         assert_eq!(p.head, "workstation, local, up");
         let now = &p.parts[0];
-        assert!(now.text.starts_with("cpu 62%, "), "{}", now.text);
-        assert!(now.text.contains("71C"));
+        assert!(now.text.full().starts_with("cpu 62%, "), "{}", now.text);
+        assert!(now.text.full().contains("71C"));
         assert!(p
             .parts
             .iter()
@@ -780,7 +780,7 @@ mod tests {
         let i = infra();
         let m = find(&i, "workstation").unwrap();
         let h = HostHistory {
-            down_unread: Some("Loki answer 503".into()),
+            down_unread: Some(Shown::note("Loki answer 503")),
             ..HostHistory::default()
         };
         let p = build(
@@ -796,7 +796,10 @@ mod tests {
         );
         assert_eq!(p.errors, ["down: Loki answer 503", "now: prometheus down"]);
         let h = p.history.unwrap();
-        assert_eq!(h.down_unread.as_deref(), Some("Loki answer 503"));
+        assert_eq!(
+            h.down_unread.as_ref().map(Shown::full),
+            Some("Loki answer 503")
+        );
     }
 
     const G: f64 = GIB;
@@ -808,7 +811,7 @@ mod tests {
         let mut i = infra();
         let pod = |name: &str, kind: &str, node: &str, running: bool, reserved: bool, cpu: f64| {
             crate::jobpods::JobPod {
-                name: name.into(),
+                pod: name.into(),
                 kind: kind.into(),
                 node: node.into(),
                 running,
@@ -906,7 +909,11 @@ mod tests {
             sp.text,
             "cores 14.9 of 24 busy (ci 6.0, apps 1.0, agents 0.8, other 7.1), mem 39 of 64G, disk 190 of 500G free"
         );
-        assert!(!p.parts[0].text.contains("mem"), "{}", p.parts[0].text);
+        assert!(
+            !p.parts[0].text.full().contains("mem"),
+            "{}",
+            p.parts[0].text
+        );
         let p = page(&i, "raspberrypi", "", &[]);
         let sp = p.parts.iter().find(|x| x.label == "Space").unwrap();
         assert_eq!(sp.text, "cores 0.2 of 4 busy, mem no data, disk no data");
@@ -1030,12 +1037,12 @@ mod tests {
         let part = rebooted_part(&p).unwrap();
         assert!(part.warn);
         assert!(
-            part.text.starts_with("rebooted 5m ago, at "),
+            part.text.full().starts_with("rebooted 5m ago, at "),
             "{}",
             part.text
         );
         let cut = "; it cut rust (o/r run 1 on arc-runner-a), rust (o/r run 3 on ws-unity-2)";
-        assert!(part.text.ends_with(cut), "{}", part.text);
+        assert!(part.text.full().ends_with(cut), "{}", part.text);
         assert_eq!(part.link, Some(Link::Url("https://gh/j/1".into())));
     }
 
@@ -1046,7 +1053,9 @@ mod tests {
         let p = reboot_page(&i, &text, Err("503".into()));
         let part = rebooted_part(&p).unwrap();
         assert!(
-            part.text.ends_with("; the jobs it cut were not read"),
+            part.text
+                .full()
+                .ends_with("; the jobs it cut were not read"),
             "{}",
             part.text
         );

@@ -189,8 +189,9 @@ overdue_due() {
 # line (ar-2525). A kept session is the human's, as in overdue_due. The line is keyed by its project
 # alone (due_key): a skip holds while the queue stays slow, not until the head waiter changes. A session
 # belongs to the project of the worktree its gate runs in (wait_project), not of its window: a unity-core-playground
-# PR gated from a dotfiles window is a unity-core-playground wait (ar-9013). The queue depth (landing_queue) is the
-# depth of the session's own window repo, so only a session whose gate is in its own project contributes it.
+# PR gated from a dotfiles window is a unity-core-playground wait (ar-9013), as is one a unity-core session lands by
+# `agent-land --repo` from its own worktree (ar-10111). The queue depth (landing_queue) and the slot holders
+# (landing_slot) are those of the repo the gate lands in, so the line names who holds that repo's slot.
 landing_due() {
   # bounded: a numeric setting
   jq -r --argjson min "$FLEET_SHEPHERD_LANDING_WAIT_MIN" "$KEPT_JQ$PANE_TAG_JQ"'
@@ -199,12 +200,14 @@ landing_due() {
     | group_by(.wait_project // .project // "-")[]
     | max_by(.wait_min) as $l
     | select($l.wait_min >= $min)
-    | ([.[] | select(.wait_project == null) | .landing_queue | numbers] | max) as $d
+    | ([.[] | .landing_queue | numbers] | max) as $d
+    | (first(.[] | .landing_slot | arrays | select(length > 0)) // null) as $s
     | "landing: \($l.wait_project // $l.project // "-") longest wait \($l.target)\($l | ptag)"
       + (if $l.wait_repo != null then (if $l.wait_pr != null then " PR \($l.wait_repo)#\($l.wait_pr)" else " gate in \($l.wait_repo)" end)
          elif $l.wait_pr != null then " PR #\($l.wait_pr)"
          elif ($l.pr // "-") != "-" then " PR #\($l.pr)" else "" end) + " \($l.wait_min)m"
       + ", \(length) waiting their landing turn"
+      + (if $s != null then ", \($s | map("#" + .) | join(", ")) in the landing slot" else "" end)
       + (if $d != null then ", \($d) PRs in the landing queue" else "" end)
       + "; then: read what holds the landing slot and its session; when it is moving, fleet-shepherd skip this line naming it"' \
     "$STATE_FILE" 2>/dev/null || true
@@ -217,7 +220,8 @@ landing_due() {
 # "waiting on the landing queue"), so without this the rows behind it are named by no line (ar-3761: on 2026-11-19
 # P1 #2935 read WORKING while ucp-2712 waited 5h). The bump names the PR body's `Item:` slug (`critical.item`, the one gate-line.py
 # seats the PR by), else the session's item. A PR the slot refused (`behind the slot holder #H`, ar-3596) points
-# at #H, since its own landing cannot move until #H lets go. A kept session is the human's. Keyed by target and PR (due_key),
+# at #H, since its own landing cannot move until #H lets go. An item already urgent (`critical.item_priority`) gets no bump, a no-op
+# two passes ran as the answer and left the line standing (ar-10113, 2026-12-17): the takeover, or a skip once it moves. A kept session is the human's. Keyed by target and PR (due_key),
 # so the line holds while its place moves.
 critical_due() {
   # bounded: a numeric setting
@@ -226,7 +230,9 @@ critical_due() {
     | (.wait_min // .idle_min // 0) as $w | select($w >= $min)
     | .critical.place as $p
     | "critical: \(.target)\(ptag) PR #\(.pr) \($p), \(if .wait_min != null then "waited" else "idle" end) \($w)m; \(.critical.rows | join(", ")) wait on it; then: "
-      + (if ($p | test("^(about|waiting)")) then
+      + (if ($p | test("^(about|waiting)")) and .critical.item_priority == "urgent" then
+           "\(.critical.item // .item.slug // "its item") is already urgent, so a bump moves nothing: read what holds the landing slot; if it is not moving, take its landing over from its worktree, and when it is moving, fleet-shepherd skip this line naming it"
+         elif ($p | test("^(about|waiting)")) then
            "agent-queue bump \(.critical.item // .item.slug // "<its item>") urgent (gate-line.py seats an urgent item first from its next poll; read the place next pass), or take its landing over from its worktree"
            + (if (.critical.item // null) != null and (.item.slug // null) != null and .critical.item != .item.slug
               then " (the PR body'"'"'s Item: line names \(.critical.item), not this session'"'"'s item \(.item.slug), so the bump targets the PR'"'"'s)" else "" end)

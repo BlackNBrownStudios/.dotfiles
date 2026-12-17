@@ -27,10 +27,7 @@ fn key(v: &Value) -> Result<String, String> {
 /// (ci_moved: lowercase old slug -> the slug GitHub answers), so a PR recorded under two slugs of
 /// a moved repo is one key, as kpi.sh's `canon` joins it (ar-9451).
 fn canon_key(v: &Value, moved: &Value) -> Result<String, String> {
-    key(v)?;
-    let repo = v.at("repo").text().to_lowercase();
-    let repo = moved.at(&repo).as_str().map_or(repo, str::to_lowercase);
-    Ok(format!("{repo}#{}", v.at("number").text()))
+    Ok(super::items::canon(&key(v)?, moved))
 }
 
 /// JQ_LIB `claimed`: `(.session_id // "") != ""`.
@@ -570,8 +567,8 @@ pub fn pr_repos(prs: &[Value]) -> Result<Vec<String>, String> {
 }
 
 /// What prs_json reads: the open PRs, the live queue items, the pushed branches no PR owns, the
-/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`), the repos of projects off and
-/// the Forgejo repos as `host/owner/repo`.
+/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`), the repos of projects off or
+/// hidden on this machine (a client's), and the Forgejo repos as `host/owner/repo`.
 pub struct PrsIn {
     pub prs: Vec<Value>,
     pub items: Vec<Value>,
@@ -601,8 +598,33 @@ fn canon_ref(r: &str, forgejo: &[String]) -> String {
         .map_or_else(|| r.to_owned(), |f| format!("{f}#{n}"))
 }
 
-/// The queue item that owns each PR ref (its `pr:` or `open_pr:`, or the PRs it lands as a land
-/// step, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches refs in any case), the one furthest along: running, queued, waiting, then any other; the
+/// The PR refs an item names: its `pr:` and `open_pr:`, a validate item's `review_pr:` while it is running,
+/// queued or waiting, and the PRs it lands as a land step. A validate item lands the PR it reviews on a pass
+/// (agent-land --verdict), so a live one owns the PR its author's agent-land handed over by exit 5 (ar-9842); in
+/// any other state its `review_pr:` owns nothing, since nobody will run it.
+fn item_refs(i: &Value) -> Vec<String> {
+    let live = matches!(
+        i.at("state").as_str(),
+        Some("running" | "queued" | "waiting")
+    );
+    let fields: &[&str] = if live {
+        &["pr", "open_pr", "review_pr"]
+    } else {
+        &["pr", "open_pr"]
+    };
+    let mut refs: Vec<String> = fields
+        .iter()
+        .flat_map(|f| str_at(i, f).split([' ', ',']))
+        .filter(|r| !r.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let head = headline(i);
+    refs.extend(land_step_refs(&head, &head, ""));
+    refs
+}
+
+/// The queue item that owns each PR ref (`item_refs`, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches
+/// refs in any case), the one furthest along: running, queued, waiting, then any other; the
 /// first of equals. A review item stacked on a live one (`stacked_on`) says so in `stacked`. An item
 /// with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
 fn owners(
@@ -612,18 +634,7 @@ fn owners(
 ) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
     for i in items {
-        let mut refs: Vec<String> = ["pr", "open_pr"]
-            .iter()
-            .flat_map(|f| {
-                str_at(i, f)
-                    .split([' ', ','])
-                    .filter(|r| !r.is_empty())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        let head = headline(i);
-        refs.extend(land_step_refs(&head, &head, ""));
+        let refs = item_refs(i);
         if refs.is_empty() {
             continue;
         }
@@ -640,12 +651,12 @@ fn owners(
             ("slug", i.at("slug").clone()),
             ("state", i.at("state").clone()),
         ]);
-        // the human merges it: stamped pr_owner human, or a legal-pr item whatever its pr_owner, as
+        // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
         if str_at(i, "pr_owner") == "human"
             || str_at(i, "tags")
                 .split_whitespace()
-                .any(|t| t == "legal-pr")
+                .any(|t| t == "legal-pr" || t == "auth-pr")
         {
             who.put("human_merges", Value::Bool(true));
         }
@@ -1129,6 +1140,14 @@ mod tests {
             ),
             Value::Str("none".into())
         );
+        // so does an auth-pr item's (hc-2205)
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","tags":"agent auth-pr"}"#,
+                1_796_688_000
+            ),
+            Value::Str("none".into())
+        );
     }
 
     #[test]
@@ -1240,6 +1259,42 @@ mod tests {
                 "o/a#9 null stranded",
             ]
         );
+    }
+
+    #[test]
+    fn a_queued_validate_item_owns_the_pr_it_reviews() {
+        // green, idle 48h, its author in review after agent-land exit 5 (ar-9842: Kblack0610/freelance#1)
+        let pr = r#"{"ref":"o/a#1","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let author = r#"{"slug":"a","state":"review","pr":"o/a#1"}"#;
+        let class = |items: String| {
+            let r = PrsIn {
+                prs: vals(pr),
+                items: vals(&items),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+            };
+            let p = prs(1_796_688_000, &r).unwrap().at("prs").items()[0].clone();
+            format!("{} {}", p.at("owner").to_json(), p.at("class").text())
+        };
+        let got = |validate: &str| class(format!("{author}\n{validate}"));
+        let got_first = |validate: &str| class(format!("{validate}\n{author}"));
+        assert_eq!(
+            got(r#"{"slug":"v","state":"queued","review_pr":"O/a#1","after":"a"}"#),
+            r#"{"slug":"v","state":"queued"} none"#
+        );
+        // NEGATIVE CONTROLS: a validate item of another PR, or one parked in review or done, owns nothing,
+        // listed before its author too (first of equals) and stacked on it by after:
+        assert_eq!(
+            got(r#"{"slug":"v","state":"queued","review_pr":"o/a#2","after":"a"}"#),
+            r#"{"slug":"a","state":"review"} stranded"#
+        );
+        for st in ["review", "done"] {
+            let v = format!(r#"{{"slug":"v","state":"{st}","review_pr":"o/a#1","after":"a"}}"#);
+            assert_eq!(got(&v), r#"{"slug":"a","state":"review"} stranded"#);
+            assert_eq!(got_first(&v), r#"{"slug":"a","state":"review"} stranded"#);
+        }
     }
 
     #[test]

@@ -139,3 +139,104 @@ export DISPATCH_CPUS_ALLOWED=0-3
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.starting, .load_pending] | @tsv' <<<"$output")" $'2\t8.0'
 }
+
+# ar-10092: a chain record notes could not read counted as no starts and no reap moves, so the load gate let starts
+# through on a load its recent starts had not shown yet, and the feed read 0 moves.
+@test "an unreadable chain record fails closed: pending_load errs, the load gate holds, stats reports it" {
+  two_items
+  export DISPATCH_START_LOAD=4
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  dispatch_started now a
+  queue_moved '-5 min' b running waiting
+  # another step of a fleet-dispatch runner moved this one: not a reap move (#4915 review)
+  jq -nc --arg ts "$(date -d '-4 min' --iso-8601=seconds)" '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: "c", to: "waiting", why: "running -> waiting", by: "fleet-dispatch", text: "c"}' >> "$NOTES_FIXTURE/log.jsonl"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  touch "$NOTES_FIXTURE/log.fail"
+  run pending_load 4
+  assert_failure
+  assert_output --partial "pending_load: the chain record (notes log --days 2 --json) could not be read"
+  refute_output --partial "0 0.0"
+  run load_why
+  assert_output --partial "load unknown: the chain record (notes log --days 2 --json) could not be read"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_success
+  jq -e '.could_start == 0 and (.held | startswith("load unknown: ")) and .held_kind == "load" and .starting == null and .load_room == null' <<<"$output" >/dev/null ||
+    fail "headroom did not hold on the unread record: $output"
+  run dispatch_stats
+  assert_success
+  jq -e '.record_unreadable == 1 and (has("reaped_1h") | not) and (has("flapping_items") | not) and (has("flapping") | not)' <<<"$output" >/dev/null ||
+    fail "stats did not report the unread record: $output"
+  # negative control: the record reads, so the start counts and the reap move is one
+  rm "$NOTES_FIXTURE/log.fail"
+  run pending_load 4
+  assert_success
+  assert_output "1 4.0"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.record_unreadable, .reaped_1h]' <<<"$output")" '[0,1]'
+}
+
+# ar-10092: every gate of a pass read `notes log --days 2 --json` again, once a candidate; one command reads it once
+# while the record file is unchanged.
+@test "one command reads the chain record once for all its gates and stats reads, and again once the record changes" {
+  two_items
+  export DISPATCH_START_LOAD=4
+  # the record file the share keys on is the one the notes stub's log prints
+  export DISPATCH_NOTES_INGEST="$NOTES_FIXTURE/log.jsonl"; NOTES_INGEST=$DISPATCH_NOTES_INGEST
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  dispatch_started now a
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  reads() { grep -c -- '^notes log --days 2 --json' "$NOTES_FIXTURE/calls.log" || true; }
+  : > "$NOTES_FIXTURE/calls.log"
+  # headroom reads pending_load itself and again through the gate's load_why
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_success
+  assert_equal "$(jq -r .starting <<<"$output")" 1
+  assert_equal "$(reads)" 1
+  : > "$NOTES_FIXTURE/calls.log"
+  # stats reads the hour's moves and the last run start
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stats
+  assert_success
+  assert_equal "$(reads)" 1
+  # In one command's share: a start it writes changes the record, so its next gate reads it afresh and counts it.
+  : > "$NOTES_FIXTURE/calls.log"
+  RECORD_SHARE=$(mktemp -d "$BATS_TEST_TMPDIR/record.XXXXXX")
+  run pending_load 4
+  assert_output "1 4.0"
+  run pending_load 4
+  assert_equal "$(reads)" 1
+  dispatch_event started game b --item b
+  run pending_load 4
+  assert_output "2 8.0"
+  assert_equal "$(reads)" 2
+  # A start another writer adds (a hand start, a worker's import) is read the same way.
+  dispatch_started now c
+  run pending_load 4
+  assert_output "3 12.0"
+  assert_equal "$(reads)" 3
+  # A failed read is not kept: the next reader tries again and counts the starts once it reads.
+  dispatch_started now d
+  touch "$NOTES_FIXTURE/log.fail"
+  run pending_load 4
+  assert_failure
+  rm "$NOTES_FIXTURE/log.fail"
+  run pending_load 4
+  assert_output "4 16.0"
+  assert_equal "$(reads)" 5
+  # A record file it cannot stat shows no change, so each reader reads it live rather than keep a copy.
+  NOTES_INGEST=$NOTES_FIXTURE/no-such-record
+  run pending_load 4
+  run pending_load 4
+  assert_output "4 16.0"
+  assert_equal "$(reads)" 7
+}
+
+# #4915 review (ar-10092): stats counted any item-moved event whose writer began "fleet-dispatch" as reap's; reap now
+# stamps its own writer, and agent-queue reads it once, so a plain move (or anything that move starts) names its own.
+@test "reap's moves name REAP_BY as their writer, and a plain move does not" {
+  two_items
+  reap_move fix-game running >/dev/null
+  agent-queue move fix-app running >/dev/null
+  # the notes stub keeps only the flags it is given: a plain move passes no --by
+  assert_equal "$(jq -rs '[.[] | select(.action == "item-moved") | "\(.item) \(.by // "-")"] | join(",")' "$NOTES_FIXTURE/log.jsonl")" \
+    "fix-game fleet-dispatch-reap,fix-app -"
+}

@@ -17,7 +17,7 @@ const stepMark = (r) => (!r ? "" : r.error ? '<span class="stx bad" title="faile
 function stepRow(e) {
   const id = e.id || "";
   const r = id && cv.results.get(id);
-  const line = e.text.split("\n")[0].slice(0, STEP_LINE);
+  const line = shownFull(e.text).split("\n")[0].slice(0, STEP_LINE);
   return `<div class="st${r && r.error ? " err" : ""}" data-sid="${esc(id)}" data-n="${esc(e.name || "tool")}">` +
     `<button class="stl" data-step>${stepMark(r)}<b>${esc(e.name || "tool")}</b> <span class="sta">${esc(line)}</span></button></div>`;
 }
@@ -25,8 +25,8 @@ function stepRow(e) {
 // A result with no id (a transcript from before ids) is a step of its own, so nothing is dropped.
 function orphanRow(e) {
   const key = "r" + cv.results.size;
-  cv.results.set(key, { text: e.text, error: e.error });
-  return `<div class="st${e.error ? " err" : ""}" data-sid="${key}" data-n="result"><button class="stl" data-step>${stepMark(e)}<b>result</b> <span class="sta">${esc(e.text.split("\n")[0].slice(0, STEP_LINE))}</span></button></div>`;
+  cv.results.set(key, { text: shownFull(e.text), error: e.error });
+  return `<div class="st${e.error ? " err" : ""}" data-sid="${key}" data-n="result"><button class="stl" data-step>${stepMark(e)}<b>result</b> <span class="sta">${esc(shownFull(e.text).split("\n")[0].slice(0, STEP_LINE))}</span></button></div>`;
 }
 
 // "6 steps: Read x3, Bash x2, Edit", counted from the rows the group holds.
@@ -45,16 +45,16 @@ function textHtml(e) {
   const ts = e.ts ? esc(e.ts.replace("T", " ").slice(0, 19)) : "";
   // What the human typed is shown as typed; what an agent wrote is markdown.
   return e.role === "user"
-    ? `<div class="ev user">${ts ? `<div class="ts">${ts}</div>` : ""}${esc(e.text)}</div>`
-    : `<div class="ev md" title="${ts}">${md(e.text)}</div>`;
+    ? `<div class="ev user">${ts ? `<div class="ts">${ts}</div>` : ""}${esc(shownFull(e.text))}</div>`
+    : `<div class="ev md" title="${ts}">${md(shownFull(e.text))}</div>`;
 }
 
 // One page of events as HTML. Results are remembered before any row draws, so a call and its
 // result on the same page draw paired. A result whose call is already on screen marks that row.
 function convoHtml(events) {
   for (const e of events) {
-    if (e.kind === "tool_use" && e.id) cv.inputs.set(e.id, e.text);
-    if (e.kind === "tool_result" && e.id) cv.results.set(e.id, { text: e.text, error: !!e.error });
+    if (e.kind === "tool_use" && e.id) cv.inputs.set(e.id, shownFull(e.text));
+    if (e.kind === "tool_result" && e.id) cv.results.set(e.id, { text: shownFull(e.text), error: !!e.error });
   }
   const out = [];
   let rows = [], names = [], err = false;
@@ -70,7 +70,7 @@ function convoHtml(events) {
       // A paired result draws on its call's row, which may be on an older page not read yet.
       if (e.id) continue;
       rows.push(orphanRow(e)); names.push("result"); err ||= !!e.error;
-    } else if (e.text.trim()) { flush(); out.push(textHtml(e)); }
+    } else if (shownFull(e.text).trim()) { flush(); out.push(textHtml(e)); }
   }
   flush();
   return out.join("");

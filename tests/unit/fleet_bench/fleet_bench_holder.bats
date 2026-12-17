@@ -150,7 +150,7 @@ churn_holder_fixture() {
 
 @test "holder: the churn rows of kpi and churn read the holder's record (kpi-live, churn, ar-9017)" {
   churn_holder_fixture
-  filed() { "$SUBJECT" kpi --json | jq -c '.churn_filed_per_closed["7d"]'; }
+  filed() { BENCH_HOLDER_HOP=1 "$SUBJECT" kpi --json | jq -c '.churn_filed_per_closed["7d"]'; }
   # NEGATIVE CONTROL: this machine holds the lease, so its own empty record has no day to count
   this_holds_lease
   run filed
@@ -188,7 +188,7 @@ churn_holder_fixture() {
   assert_output --partial 'the chain event log cannot be read'
 }
 
-@test "holder: landed scores an item's row source from the holder's record (landed_events, ar-9017)" {
+@test "holder: landed scores an item's row source from the holder's record (ar-9017)" {
   log_triage_setup
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
   export BENCH_DONE_ITEMS_CMD=items-stub

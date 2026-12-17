@@ -504,6 +504,12 @@ pipeline_flow_fixture() {
   run "$SUBJECT" pipeline --check chain-lag
   assert_success
   assert_output ''
+  # no watermark reads --fix-since 0; a watch's fix watermark goes to agent-queue stats, which counts h24 from it (ar-9864)
+  assert_equal "$(cut -d' ' -f3- "$QSTATS.args")" '--fix-since 0'
+  export SENTINEL_SINCE=$((T0 - 600))
+  run "$SUBJECT" pipeline --check chain-lag
+  assert_equal "$(cut -d' ' -f3- "$QSTATS.args")" "--fix-since $((T0 - 600))"
+  unset SENTINEL_SINCE
   jq -c '.chain.h24.urgent.p90 = 61' "$QSTATS" > "$QSTATS.new" && mv "$QSTATS.new" "$QSTATS"
   run "$SUBJECT" pipeline --check chain-lag
   assert_failure 1

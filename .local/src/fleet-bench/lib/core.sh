@@ -65,7 +65,7 @@ bench_read() {
 # one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440).
 queue_view() {
   local share=${BENCH_QUEUE_SINCE:-} state=active since="" states out args=("$@")
-  [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json "$@"; return; }
+  [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json --cached "$@"; return; }
   while [ $# -gt 0 ]; do
     case "$1" in
       --state) state=${2:-}; shift 2 || break ;;
@@ -81,9 +81,9 @@ queue_view() {
     *) states="" ;;
   esac
   if [ $# -gt 0 ] || [ -z "$states" ] || { [ -n "$since" ] && { [[ ! "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || [[ "$since" < "$share" ]]; }; }; then
-    agent-queue list --json "${args[@]}"; return
+    agent-queue list --json --cached "${args[@]}"; return
   fi
-  out=$(bench_read agent-queue list --json --state all --since "$share") || return
+  out=$(bench_read agent-queue list --json --cached --state all --since "$share") || return
   # a done item with no file says the listing changed shape: fail the read rather than count it in no window
   jq -c --arg st " $states " --arg since "${since:-$(date +%F)}" '
     .state as $s | select(if $s == "done" then ($st | contains(" done ")) and ((.file // error("queue_view: a done item with no file") | split("/"))[-2] >= $since)

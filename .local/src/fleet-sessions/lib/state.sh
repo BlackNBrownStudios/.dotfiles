@@ -400,7 +400,7 @@ end_pass() {
 # costs ~12s of gh and git. It logs what moved since the last tick to watch.log (the state file
 # is shared and locked, so two ticks log each change once), keeps watch.state for the next
 # compare, and writes the state document with each session's eta. It then closes the agent's idle
-# and surplus Playwright browsers (agent_browsers_reap; ar-6856). With FLEET_SESSIONS_PROFILE set
+# and surplus Playwright browsers (store browsers-reap; ar-6856). With FLEET_SESSIONS_PROFILE set
 # (fleet-state.service sets it), it ends on one stderr line, the journal's, with the tick's wall and CPU
 # time and each step's (prof_summary): which stage grew is read there, not guessed (ar-8456).
 tick() {
@@ -435,7 +435,8 @@ tick() {
   [ "$rc" != 3 ] || { tick_summary took; return 0; }
   prof release release_left "$rows"
   prof write_state write_state "$t0" "$rows" > /dev/null
-  prof browsers agent_browsers_reap || brc=$?
+  prof browsers sess_store browsers-reap --proc "$AGENT_BROWSER_PROC" --root "$AGENT_BROWSER_ROOT" \
+    --idle-min "$AGENT_BROWSER_IDLE_MIN" --cap "$AGENT_BROWSER_CAP" --grace-min "$AGENT_BROWSER_CAP_GRACE_MIN" || brc=$?
   tick_summary took
   return "$brc"
 }
@@ -627,6 +628,7 @@ held_pr_now() {
   CACHE="$(mktemp -d)"
   # The scratch goes however held_pr_now_read ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
   # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+  # The `||` turns set -e off inside it; fleet-sessions runs without it (set -uo pipefail), so nothing changes.
   local rc=0
   held_pr_now_read || rc=$?
   rm -rf "$CACHE"
@@ -800,11 +802,11 @@ json_rows() {
       context_window: ((.[55] // "0") | tonumber | if . > 0 then . else null end),
       open_job: (if (.[56] // "-") == "-" then null else .[56] end),
       wait_min: (if (.[57] // "-") == "-" then null else .[57] | tonumber end),
-      landing_queue: (if (.[58] // "-") == "-" then null else .[58] | tonumber end),
+      landing_queue: (if (.[58] // "-") == "-" then null else .[58] | tonumber end), landing_slot: (if (.[76] // "-") == "-" then null else .[76] | split(",") end),
       phase_runner: (if (.[59] // "-") == "-" then null else .[59] end),
       phase_queued: ((.[60] // "-") == "1"),
       wake: (if (.[61] // "-") == "-" then null else .[61] end),
-      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} + (if (.[73] // "-") == "-" then {} else {item: .[73]} end) end),
+      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} + (if (.[73] // "-") == "-" then {} else {item: .[73]} end) + (if (.[75] // "-") == "-" then {} else {item_priority: .[75]} end) end),
       # The human is looking at it (attached in agent-panel: the active window of an attached tmux
       # session). Not a close step (no presence keeps, fleet-states.md): close_sample never closes a
       # window on screen, so session-close-overdue skips a row with it.
