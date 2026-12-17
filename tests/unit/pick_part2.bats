@@ -2,7 +2,6 @@
 # The second part of pick.bats (see its header): the picks a change to a lib makes,
 # split off so neither file nears a pool shard's 10 min guard, where a pick.bats shard ran out (PR #4972).
 # The tool-folder picks are in pick_part4.bats and pick_part5.bats, split off to keep each file under 175 s (ar-9431).
-# shard-seconds: 50 (main run 50171901202: pick_part2.bats took 151 s for six picks; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # A part of pick.bats (see its header): the tool-folder lib and the Python package picks,
 # split off so no part of pick.bats nears 175 s, which a pick of every test file (about 20-50 s each) adds up to (ar-9431)
-# shard-seconds: 60 (main run 50171901202's pick_part2.bats, 151 s for six picks; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 75 (three picks of about 25 s each, from main run 50171901202 where pick_part2.bats took 151 s for six; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 
