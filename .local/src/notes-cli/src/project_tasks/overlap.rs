@@ -190,9 +190,12 @@ mod tests {
         assert!(hits.iter().all(|h| h.1 != "ar-7410"), "{hits:?}");
         // An ordinal is a twin's name (ar-9798) but no phase marker here: the next pass still overlaps.
         let rows = ["- [/] chore(usage): usage-cleanup pass 9: run the usage-cleanup skill on the baseline <!-- id:ar-8266 -->"];
-        let text = "chore(usage): usage-cleanup pass 10: run the usage-cleanup skill on the baseline";
+        let text =
+            "chore(usage): usage-cleanup pass 10: run the usage-cleanup skill on the baseline";
         assert_eq!(
-            candidates(&board(&rows), text).first().map(|h| h.1.as_str()),
+            candidates(&board(&rows), text)
+                .first()
+                .map(|h| h.1.as_str()),
             Some("ar-8266")
         );
     }

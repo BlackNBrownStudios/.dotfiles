@@ -433,7 +433,10 @@ pub(super) fn sibling(lines: &[&str], i: usize, from: &str) -> bool {
 pub(super) fn names(line: &str) -> Words {
     let title = projects::row_title(line).to_lowercase();
     let raw: Vec<&str> = title.split_whitespace().collect();
-    let trim = |w: &str| w.trim_matches(|c: char| ",;:.()[]\"'`".contains(c)).to_string();
+    let trim = |w: &str| {
+        w.trim_matches(|c: char| ",;:.()[]\"'`".contains(c))
+            .to_string()
+    };
     let ordinals = raw.windows(2).filter_map(|p| {
         let n = trim(p[1]);
         (SERIES.contains(&p[0]) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))

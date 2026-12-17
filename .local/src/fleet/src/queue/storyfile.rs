@@ -903,7 +903,11 @@ mod tests {
             },
         );
         assert_eq!(s.out, ["taken"]);
-        assert!(s.err.iter().any(|e| e.contains("started row ar-5")), "{:?}", s.err);
+        assert!(
+            s.err.iter().any(|e| e.contains("started row ar-5")),
+            "{:?}",
+            s.err
+        );
         assert!(n.gated.borrow().is_empty() && !n.saw("--agent start"));
         let n = Fake::new(&[("propose", 0, "Fix the thing"), ("--agent add", 3, twin)]);
         let s = file_story(
@@ -916,7 +920,11 @@ mod tests {
                 ..filing()
             },
         );
-        assert_eq!(s.out, ["ar\thome\tar-5"], "NEGATIVE CONTROL: a held add still gates an un-started twin");
+        assert_eq!(
+            s.out,
+            ["ar\thome\tar-5"],
+            "NEGATIVE CONTROL: a held add still gates an un-started twin"
+        );
         assert_eq!(n.gated.borrow().as_slice(), ["ar:ar-5 home agent hold/x"]);
 
         let mut n = Fake::new(&[("propose", 0, "Fix the thing"), ("--agent add", 3, twin)]);
