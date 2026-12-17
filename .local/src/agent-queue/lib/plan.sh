@@ -389,7 +389,8 @@ add_plan_landed() {
 # A phase waits on the one before it by item after: and sits held in queued/ until that lands (hold_for): a plan's
 # phases are the queue's to pull (pull_ok), so a chain needs no board row. Only a wait on a row id (a phase kept on
 # its row, or --after <row>) files the phase as its board row, gated #after/<row> (writers.rs board_gates), and each phase after
-# it waits on that row id in turn (key). Such a row the outbox takes (`inboxed`) has no id yet to chain on.
+# it waits on that row id in turn (key). Such a row the outbox takes (`inboxed`) has no id yet to chain on; once
+# triage gives the phases' rows ids, fleet-dispatch reap returns each held phase to its row gated #after/ (reap_after_rows).
 add_plan_queue() {
   n=0 skipped=0 added=() held=0 pend=()
   # landed_as: a phase another item landed stands for that item in a later phase's after: (an ok after:

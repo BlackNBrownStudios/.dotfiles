@@ -195,11 +195,40 @@ unstart_orphans() {
 reap_reconcile() {
   reap_replays; pass_mark "reap replays"
   unstart_orphans; pass_mark "reap orphans"
+  cancel_shaped_away; pass_mark "reap shaped rows"
   ask_failed_rows; pass_mark "reap held rows"
   settle_answered_gates; pass_mark "reap answered gates"
   follow_moved_gates; pass_mark "reap moved gates"
   reconcile_plans; pass_mark "reap plans"
   reconcile_epics; pass_mark "reap epics"
+  return 0
+}
+
+# cancel_shaped_away -- a queued shaping item (route_rows `shape`) whose row reads closed by id (done, or dropped: a
+# split by hand, the human's drop) is cancelled as moot, its why the row's marker: its brief is to rewrite or split
+# a row no board shows open any more, so a start would only find that out, and left queued it reads as live work.
+# Only a queued one: a started item's session is the one shaping, and closes its own item. A row the id read does not
+# return, a read that fails, or a row with no id changes nothing. Why: on 2026-12-17 a plan session split ar-8625 into
+# ar-10136 and ar-10137 while its shaping item sat queued, and it stayed queued until a session cancelled it by hand (ar-10153).
+cancel_shaped_away() {
+  local items closed slug id why out
+  local -a ids=()
+  ! settle_held || return 0
+  items=$(agent-queue list --json --state queued 2>/dev/null | jq -c 'select(((" " + (.tags // "") + " ") | contains(" shaping "))
+    and ((.row // "") | test(":[a-z]{2,4}-[0-9]+$"))) | {slug, id: (.row | split(":")[-1])}') || return 0
+  [ -n "$items" ] || return 0
+  while IFS= read -r id; do ids+=(--id "$id"); done < <(jq -r .id <<<"$items" | sort -u)
+  closed=$(notes board --json "${ids[@]}" 2>/dev/null | jq -c '[.rows[]? | select(.id != null)] | group_by(.id)
+    | map(select(all(.state == "done")) | {key: .[0].id, value: ((.[0].marker // "") | (capture("(?<d>dropped: .*)$").d // "done"))}) | from_entries') || return 0
+  while IFS=$'\x1f' read -r slug id why; do
+    [ -n "$slug" ] || continue
+    if ! out=$(agent-queue cancel "$slug" --as moot --why "row $id closed before its shaping started${why:+ ($why)}" </dev/null 2>&1); then
+      say "cancel_shaped_away: could not cancel shaping item $slug of closed row $id: $(tail -n 1 <<<"$out")"
+      continue
+    fi
+    logline "cancelled shaping item $slug: its row $id closed${why:+ ($why)}"
+    echo "cancelled shaping item $slug (row $id closed${why:+: $why})"
+  done < <(jq -r --slurpfile c <(printf '%s\n' "$closed") 'select($c[0][.id] != null) | [.slug, .id, $c[0][.id]] | join("\u001f")' <<<"$items")
   return 0
 }
 
@@ -404,8 +433,6 @@ settle_answered_gates() {
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
   while IFS=$'\x1f' read -r prof p id t; do
-    # shellcheck disable=SC2086  # $t is a space-separated tag list
-    regate_human_holds "$prof" "$p" "$id" $t
     for g in $t; do
       [[ $g == ask/?* && $g != ask/*/left ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
       aid=${g#ask/}; aid=${aid%%/*}
@@ -642,17 +669,16 @@ drop_cancelled_row() {
 
 # settle_routed_gate <profile> <project> <row id> <gate> <ask id> <ask> <closed reason> <row tags> <board json> -- a
 # row gated on an ask agent-ask routed to the human's sheet (route_physical: a sheet row, the ask closed with
-# `routed_row:`; an ask routed before the row replaced the hold has `routed_hold:`). That ask is never posed again: a
+# `routed_row:`). That ask is never posed again: a
 # post files a second row for the same act (18 orphan holds from hc-1712 and hc-1713, 2026-12-08, ar-8410). Cancelled
 # after it was routed (agent-ask marks `routed_cancelled:`, or a later cancel's reason replaced "routed at ..."), the
-# act is off whatever its row or hold says, own or joined: the row is dropped when the human's dated words say close
+# act is off whatever its row says, own or joined: the row is dropped when the human's dated words say close
 # (cancel_closes_row), else it goes on the decision sheet (sheet_leave), never kept on the dead gate (ar-8874). Otherwise the ask stands for the act and the row keeps its
 # #ask gate, and the wait shows as the ask, never as a hold the human could release (ar-8574). The ask is answered `done`
-# when the sheet row closes (agent-ask's settle_released); a legacy `routed_hold:` ask is no longer read by agent-ask
-# (ar-8575): it stays cancelled, and ar-8800 drops this branch with the last of them; the answered gate then comes off as any does. Returns 1, doing nothing, for an ask never routed, which the caller settles as any cancel.
+# when the sheet row closes (agent-ask's settle_released); the answered gate then comes off as any does. Returns 1, doing nothing, for an ask never routed, which the caller settles as any cancel.
 settle_routed_gate() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 rsn=$7 t=$8 board=$9
-  [ -n "$(sed -n '/^routed_\(hold\|row\): */{s///p;q;}' <<<"$ask")" ] || return 1
+  [ -n "$(sed -n '/^routed_row: */{s///p;q;}' <<<"$ask")" ] || return 1
   if [ -n "$(sed -n '/^routed_cancelled: */{s///p;q;}' <<<"$ask")" ] ||
     [[ $(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask") != "routed at "* ]]; then
     if cancelled_by_human "$rsn" && cancel_closes_row "$rsn" "$t" "$g"; then
@@ -662,26 +688,6 @@ settle_routed_gate() {
     fi
   fi
   return 0
-}
-
-# regate_human_holds <profile> <project> <row id> <tag>... -- a row an earlier pass moved onto `#hold/human-<id>`
-# (the hold agent-ask set for an action ask, before ar-8573) goes back to `#ask/<id>`, the ask that stands for the
-# act, once: the wait reads as the ask, not a hold the human could release. Only a hold the ask itself set (its
-# `routed_hold:`) moves; a hold named for no such ask is left.
-regate_human_holds() {
-  local prof=$1 p=$2 id=$3 g aid ask; shift 3
-  for g in "$@"; do
-    [[ $g == hold/human-?* ]] || continue
-    aid=${g#hold/human-}
-    ask=$(ask_show "$aid") || continue
-    # Only the ask that set this hold: an unrelated ask sharing the suffix, or a hold the human set by hand, stays.
-    grep -qxF "routed_hold: human-$aid" <<<"$ask" && ! grep -q '^routed_cancelled:' <<<"$ask" || continue
-    if np "$prof" ptask "$p" --agent tag --add "ask/$aid" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
-      logline "moved $p row $id from #$g back to #ask/$aid: the ask stands for the act, no hold is joined"
-    else
-      say "settle_answered_gates: could not retag $p row $id from #$g to #ask/$aid"
-    fi
-  done
 }
 
 repose_ask() {
@@ -806,7 +812,7 @@ plan_filed_mark() {
 }
 
 # plan_file_loose <plan> <project> <loose rows, one {row, project, title} JSON a line> -- append one unchecked
-# `P<n> close out <row>: <title> (takes <row>)` phase to the plan's checklist for each loose row, then file them:
+# `P<n> close out <row>: <title> (takes <row>) (independent)` phase (plan_loose_phase_text) to the plan's checklist for each loose row, then file them:
 # agent-queue add --plan files a new phase on a chain in flight, and the whole chain of a plan whose phases all
 # landed, each at the higher priority of the plan and the row it takes (plan_takes_rank). The lines are written
 # before the add, so a failed add leaves an open phase the next pass files (reconcile_plans, plan_carried).

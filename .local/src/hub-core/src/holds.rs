@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn a_resource_hold_stands_after_a_day_one_the_human_set_until_released_after_a_week() {
+    fn a_resource_hold_is_standing_after_a_day_one_the_human_set_until_released_after_a_week() {
         assert!(hold("resource", "fleet-dispatch", 2 * 86400).standing(NOW));
         assert!(!hold("resource", "fleet-dispatch", 86399).standing(NOW));
         // By: human with no until is set until released (ar-7723): its reminder is the week.
@@ -217,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_ask_hold_stands_like_any_resource_hold() {
+    fn an_agent_ask_hold_is_standing_like_any_resource_hold() {
         // No sheet row is read against a hold (ar-8574): an old chore hold ages to red as a resource hold does.
         assert!(hold("resource", "agent-ask", 4 * 86400).standing(NOW));
         assert!(!hold("resource", "agent-ask", 3600).standing(NOW));

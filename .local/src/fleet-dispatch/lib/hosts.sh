@@ -130,7 +130,7 @@ cg_kb() {
 }
 
 # cmd_mem -- this machine's memory as a start reads it (mem_room): one line "mem <MemTotal kB> <MemAvailable kB>
-# <pods kB|-> <slice max kB|-> <slice kB|-> <reserve kB>", then "s <kB> <age s>" for each dispatched session. Every
+# <pods kB|-> <slice max kB|-> <slice kB|-> <reserve kB> <slice shmem kB|->", then "s <kB> <age s>" for each dispatched session. Every
 # kB is a cgroup's non-reclaimable memory (cg_kb). The slice alone keeps its active file working set while a session is
 # live (mem_room subtracts it from the limit, so what it leaves is the room; the per-session figures stay marginal,
 # the memory a session adds, which is what the room is divided by). pods is the k3s pods' (kubepods.slice, or kubepods under the
@@ -140,9 +140,11 @@ cg_kb() {
 # under the user manager's app.slice (launch), aged by its cgroup's mtime, which is its start. reserve is what the
 # fleet lease's singleton units (fleet-lease units) hold on the machine holding that lease, room kept for each to
 # double: sessions filled razer-laptop and agent-web was OOM-killed 20 times on 2026-12-07 (ar-7433); 0 elsewhere.
+# shmem is the slice's shared memory (tmpfs files, mostly /tmp), already counted in its kB; - when the slice is unread.
+# With no swap it never pages out: razer's leaked /tmp held 11 of its 20 GiB slice while every pass read 0 room (ar-10135).
 # DISPATCH_CGROUP and DISPATCH_MEMINFO point it at another tree (tests).
 cmd_mem() {
-  local cg=${DISPATCH_CGROUP:-/sys/fs/cgroup} u slice app pods=- smax=- sused=- res=0 now unit path kb
+  local cg=${DISPATCH_CGROUP:-/sys/fs/cgroup} u slice app pods=- smax=- sused=- shm=- res=0 now unit path kb
   u=$(id -u); slice=$cg/user.slice/user-$u.slice; app=$slice/user@$u.service/app.slice
   for path in "$cg/kubepods.slice" "$cg/kubepods"; do pods=$(cg_kb "$path") && break; pods=-; done
   # A fleet-agent container has no user.slice: its cgroup namespace root is its own cgroup, so its memory.max is the
@@ -154,6 +156,7 @@ cmd_mem() {
   sused=$(cg_kb "$slice" $ws) || { slice=$cg; sused=$(cg_kb "$slice" $ws); }
   if [ -n "$sused" ]; then
     smax=$(cat "$slice/memory.max" 2>/dev/null); [[ "$smax" =~ ^[0-9]+$ ]] && smax=$(( smax / 1024 )) || smax=-
+    shm=$(awk '$1 == "shmem" { k = int($2 / 1024) } END { print k + 0 }' "$slice/memory.stat" 2>/dev/null) || shm=0
   else sused=-; fi
   if fleet-lease held >/dev/null 2>&1; then
     while IFS= read -r unit; do
@@ -161,7 +164,7 @@ cmd_mem() {
       [ -n "$path" ] && kb=$(cg_kb "$cg$path") && res=$(( res + kb ))
     done < <(fleet-lease units 2>/dev/null)
   fi
-  awk -v p="$pods" -v m="$smax" -v s="$sused" -v r="$res" '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { if (t) print "mem", t, a, p, m, s, r }' "${DISPATCH_MEMINFO:-/proc/meminfo}"
+  awk -v p="$pods" -v m="$smax" -v s="$sused" -v r="$res" -v h="$shm" '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { if (t) print "mem", t, a, p, m, s, r, h }' "${DISPATCH_MEMINFO:-/proc/meminfo}"
   now=$(date +%s)
   for path in "$app"/agent-*.scope; do
     [ -d "$path" ] && kb=$(cg_kb "$path") || continue
@@ -280,11 +283,13 @@ session_kb() {
 # slots is that room over the figure, young how many sessions are young, share the room over its bound's capacity
 # above the floor (room_share), why the arithmetic. Why: a booking taken whole off a MemAvailable that already counts
 # what the pods use read hp-victus's 52% free as under the floor (2026-12-08), and a hand-set fleet_max_live held
-# razer-laptop at 15 sessions with 18 GB free.
+# razer-laptop at 15 sessions with 18 GB free. When the slice bounds it and its shmem is over a quarter of what it
+# holds, the why names that tmpfs, so a starved pass says what holds the room (ar-10135); a worker on an older
+# fleet-dispatch sends no shmem field and reads as before.
 mem_room() {
   awk -v f="$(session_kb "$1" "${3:-}")" -v b="${2:-0}" -v fl="$DISPATCH_HOST_MEM_MIN_PCT" -v settle="$(( WAKE_SETTLE_MIN * 60 ))" '
     function g(k) { return sprintf("%.1f", k / 1048576) }
-    $1 == "mem" { t = $2; a = $3; p = $4; m = $5; s = $6; r = $7 }
+    $1 == "mem" { t = $2; a = $3; p = $4; m = $5; s = $6; r = $7; h = $8 }
     $1 == "s" && $3 < settle { n++; if (f > $2) y += f - $2 }
     END {
       if (!t) { print "0 0 0 reported no memory (fleet-dispatch mem; an older fleet-dispatch there: pull its ~/.dotfiles)"; exit }
@@ -293,7 +298,8 @@ mem_room() {
       why = g(a) " GiB available less the " fl "% floor (" g(t * fl / 100) ")"
       if (u > 0) why = why ", the " g(u) " its k3s pods book but do not use"
       if (m != "-") { sc = m * (100 - fl) / 100; sr = sc - s - y - r
-        if (sr < room) { room = sr; cap = sc; why = "its slice MemoryMax " g(m) " GiB less the " fl "% floor and the " g(s) " it holds" } }
+        if (sr < room) { room = sr; cap = sc; why = "its slice MemoryMax " g(m) " GiB less the " fl "% floor and the " g(s) " it holds"
+          if (h ~ /^[0-9]+$/ && h * 4 > s) why = why ", " g(h) " of it tmpfs (/tmp, /dev/shm)" } }
       if (y > 0) why = why ", " g(y) " charged to " n " young session" (n == 1 ? "" : "s")
       if (r > 0) why = why ", " g(r) " kept for the lease singletons"
       k = room > 0 ? int(room / f) : 0

@@ -258,7 +258,7 @@ pub struct Admit<'a> {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Admitted {
     pub from: String,
-    /// The item slugs the add waits on (AFTER_ITEMS once gated, else `after` as given).
+    /// The item slugs the add waits on (the item slugs add_gates kept, else `after` as given).
     pub after: String,
     /// The add is a queue item's landing of its open PR (land_step): work under way.
     pub under_way: bool,

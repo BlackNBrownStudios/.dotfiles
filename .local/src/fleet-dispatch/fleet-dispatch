@@ -53,7 +53,7 @@
 #   fleet-dispatch hosts [--json] [--live]  each fleet worker from the newest probe's snapshot (HOSTS_SNAP, a pass's or a kick's) while it is under DISPATCH_KEPT_MIN old: placed or not, run units, load, and why it takes no session; --live reads now, with who holds the fleet lease, stuck starts, and (text only) each project with queued items no worker can take, and why; off the fleet lease holder it runs on the holder
 #   fleet-dispatch harness-ready H...  each headless harness this machine runs as a fleet worker, else "H: why" (probe_hosts asks it on each worker)
 #   fleet-dispatch profiles [--json]  the run-type profiles (run-types.json): one line per run type; rc 1 naming each fault when the file is wrong
-#   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, then each dispatched session's memory and age (probe_hosts asks it on each worker, holder_room here)
+#   fleet-dispatch mem                 this machine's memory as a start reads it: MemTotal, MemAvailable, its k3s pods', its user slice's limit and use, the lease singletons' reserve, the slice's tmpfs, then each dispatched session's memory and age (probe_hosts asks it on each worker, holder_room here)
 #   fleet-dispatch kit                 the launchers this machine runs a fleet session on (claude, codex, opencode, agy) and srt when it can hold a run (probe_hosts and start --host ask it on each worker)
 #   fleet-dispatch lane-sandbox CWD    a claude session's lane sandbox env, then its --settings flags, built here under DISPATCH_SANDBOX_PROFILE (start --host asks it on the worker)
 #   fleet-dispatch harness-prep H SID CWD  make a sandboxed run's config_dir, run dir and srt settings here; prints "config<TAB>run dir<TAB>config_dir" (start --host asks it on the worker)
@@ -87,7 +87,7 @@
 # human-merge list (DISPATCH_T3_SKIP, a row's kind and tags: #needs/human-merge) never starts.
 # Tuning is the DISPATCH_* block, set in the agentctl conf.
 
-# >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
+# >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
@@ -98,6 +98,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/launch.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/settle.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/after-rows.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/asks.sh"
 # shellcheck source=/dev/null
@@ -128,7 +130,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/headroom.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/pass.sh"
-# <<< fleet-split
+# <<< tool libs
 
 set -uo pipefail
 
@@ -208,7 +210,7 @@ esac
 : "${DISPATCH_POLICY:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")}"
 # Its reply shape is the conf's SCHEMA; each call holds it to exactly the rows it sends (judge).
 : "${DISPATCH_SCHEMA:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${SCHEMA:-}")}"
-# .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
+# .local/bin: where the sibling tools and ../lib are. A tool folder gets it from SPLIT_BIN (the tool libs block).
 HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/row-tags.sh
 . "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
@@ -862,7 +864,7 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # rows join the board's next sheet instead (sheet_rejoin). A cancel no settle path clears, the human's words that do not
 # close the row, a re-post cancelled again or a routed ask cancelled after routing, puts the row on the decision sheet,
 # recommended leave (sheet_leave), so no row sits hidden on a gate that never clears (ar-8874). An ask routed to the human's sheet as an action
-# (`routed_row:`, or `routed_hold:` before the row replaced the hold) is never posed again: its row keeps its #ask gate until the sheet row closes, and a row an earlier pass put on #hold/human-<id> goes back to #ask/<id> (settle_routed_gate, regate_human_holds, ar-8410, ar-8574).
+# (`routed_row:`) is never posed again: its row keeps its #ask gate until the sheet row closes (settle_routed_gate, ar-8410, ar-8574).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
 # repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled

@@ -496,30 +496,35 @@ STUB
   printf 'id: moot2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Wait for the PR?\nclosed_reason: Premise gone: the PR merged\n' > "$d/moot2.md"
   row game agent gm-41 "- [ ] feat(game): drain it $T #ask/moot1/a <!-- id:gm-41 -->"
   row game agent gm-42 "- [ ] feat(game): after the PR $T #ask/moot2 #now <!-- id:gm-42 -->"
+  # agent-hold release's cancel of a grant ask it could not answer (ar-10142: hSxXoj on ar-8625)
+  printf 'id: moot3\nstatus: cancelled\nproject: game\nkind: approval\nquestion: Grant gm-44 on the landings hold?\noptions: grant|hold\nclosed_reason: moot: hold landings released, so there is no hold left to grant under\n' > "$d/moot3.md"
   row game agent gm-43 "- [ ] feat(game): superseded $T #ask/gone1 <!-- id:gm-43 -->"
+  row game agent gm-44 "- [ ] feat(game): land under the hold $T #ask/moot3/grant <!-- id:gm-44 -->"
   run settle_answered_gates
   assert_success
   local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   # NEGATIVE CONTROL: before ar-10072 both were posed again (xFC9YE re-posed avKvrw's "moot: the outbox is empty")
   grep -q '^- \[ \] feat(game): drain it .* <!-- id:gm-41 -->' <<<"$rows" || fail "$rows"
-  run grep -E '#ask/(moot1|moot2)|#ask/rep[0-9]+ <!-- id:gm-4[12]|#ask/sheet' <<<"$rows"
+  run grep -E '#ask/(moot1|moot2|moot3)|#ask/rep[0-9]+ <!-- id:gm-4[124]|#ask/sheet' <<<"$rows"
   assert_failure
   grep -q '^- \[ \] feat(game): after the PR .*#now <!-- id:gm-42 -->' <<<"$rows" || fail "$rows"
-  [ ! -e "$REPOSED/moot1" ] && [ ! -e "$REPOSED/moot2" ] || fail "a moot cancel was posed again"
+  grep -q '^- \[ \] feat(game): land under the hold .* <!-- id:gm-44 -->' <<<"$rows" || fail "$rows"
+  [ ! -e "$REPOSED/moot1" ] && [ ! -e "$REPOSED/moot2" ] && [ ! -e "$REPOSED/moot3" ] || fail "a moot cancel was posed again"
   grep -q 'took #ask/moot1/a off game row gm-41: ask moot1 was cancelled as moot (moot: the outbox is empty' "$FLEET_DISPATCH_JOURNAL"
   # an agent's other cancel in the same pass is still posed again
   grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-43 -->' <<<"$rows" || fail "$rows"
 }
 
-@test "reap: an ask routed to the human's sheet is never posed again; its row keeps its #ask gate whether the ask was routed to a hold or a sheet row and joins no hold, and a cancel after routing puts it on the decision sheet (ar-8410, ar-8574, ar-8874)" {
+@test "reap: an ask routed to the human's sheet is never posed again; its row keeps its #ask gate and joins no hold, and a cancel after routing puts it on the decision sheet (ar-8410, ar-8574, ar-8874)" {
   settle_fixture
   local d="$HOME/.agent/asks/game"
-  routed() { printf 'id: %s\nstatus: cancelled\nproject: game\nkind: question\nquestion: Plug in the drive?\nrouted_hold: %s\nclosed_reason: %s\n' "$@" > "$d/$1.md"; }
+  routed() { printf 'id: %s\nstatus: cancelled\nproject: game\nkind: question\nquestion: Plug in the drive?\nrouted_row: %s\nclosed_reason: %s\n' "$@" > "$d/$1.md"; }
   routed rt1 human-Held 'routed at sweep: an action, not a decision: sheet row sh-1, hold human-Held'
   routed rt2 human-rt2 'routed at post: an action, not a decision: sheet row sh-2, hold human-rt2'
   routed rt3 human-rt3 'human 2026-12-08: close it, a duplicate of sh-1'
   printf 'routed_cancelled: 2026-12-08T20:00:00-0800\n' >> "$d/rt3.md"
   routed rt4 human-rt4 'dropped by the human'
+  printf 'routed_cancelled: 2026-12-08T20:00:00-0800\n' >> "$d/rt4.md"
   routed rt5 human-Held 'human 2026-12-08: close it, not needed now'
   printf 'routed_cancelled: 2026-12-08T20:00:00-0800\n' >> "$d/rt5.md"
   # routed to a sheet row (ar-8573): no hold to follow, the row stands for the act whatever agent-hold says
@@ -565,33 +570,6 @@ STUB
   run settle_answered_gates
   assert_success
   run grep -E 'agent-ask post|ptask game --agent (drop|tag)' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-}
-
-@test "reap: a row an earlier pass put on #hold/human-<id> goes back to #ask/<id>, once; a hold naming no ask on file, and any other hold, stay (ar-8574)" {
-  settle_fixture
-  local d="$HOME/.agent/asks/game"
-  printf 'id: rt1\nstatus: cancelled\nproject: game\nkind: question\nquestion: Plug in the drive?\nrouted_hold: human-rt1\nclosed_reason: routed at post: an action, not a decision: sheet row sh-1, hold human-rt1\n' > "$d/rt1.md"
-  row game agent gm-51 "- [ ] feat(game): on the hold agent-ask set $T #hold/human-rt1 <!-- id:gm-51 -->"
-  row game agent gm-52 "- [ ] feat(game): on a hold of no ask $T #hold/human-nope <!-- id:gm-52 -->"
-  row game agent gm-53 "- [ ] feat(game): on a resource hold $T #hold/release-cut <!-- id:gm-53 -->"
-  # an ask of that id that never set the hold (pending, no routed_hold) leaves a hand-set human-<id> hold alone
-  printf 'id: pend1\nstatus: pending\nproject: game\nkind: question\nquestion: q?\n' > "$d/pend1.md"
-  row game agent gm-54 "- [ ] feat(game): on a hand-set hold $T #hold/human-pend1 <!-- id:gm-54 -->"
-  run settle_answered_gates
-  assert_success
-  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
-  grep -q '^- \[ \] feat(game): on the hold agent-ask set .*#ask/rt1 <!-- id:gm-51 -->' <<<"$rows" || fail "$rows"
-  ! grep -q 'on the hold agent-ask set .*#hold/' <<<"$rows" || fail "$rows"
-  grep -q '#hold/human-nope <!-- id:gm-52 -->' <<<"$rows" || fail "$rows"
-  grep -q '#hold/release-cut <!-- id:gm-53 -->' <<<"$rows" || fail "$rows"
-  grep -q '#hold/human-pend1 <!-- id:gm-54 -->' <<<"$rows" || fail "$rows"
-  grep -q 'moved game row gm-51 from #hold/human-rt1 back to #ask/rt1' "$FLEET_DISPATCH_JOURNAL" || fail "$(cat "$FLEET_DISPATCH_JOURNAL")"
-  # once: the next pass retags nothing
-  : > "$NOTES_FIXTURE/calls.log"
-  run settle_answered_gates
-  assert_success
-  run grep -E 'ptask game --agent tag' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
@@ -1108,4 +1086,47 @@ ended_on_row() {
   assert_success
   grep -q '#ask/rep1/a <!-- id:gm-4 -->' "$NOTES_FIXTURE/rows.game.agent"
   assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
+}
+
+# shaping_item <slug> <row id> <state> [tags] -- an agent-lane item promoted from game row <row id>, tagged shaping unless <tags> says otherwise.
+shaping_item() {
+  started_item "$1" lab:game-agent-5 '' '' "board:game:$2" "$3"
+  sed -i -e 's/^lane: human$/lane: agent/' -e "/^from: /a tags: ${4-shaping}" "$AGENT_QUEUE_DIR/$3"/*-"$1".md
+}
+
+@test "reap: a queued shaping item whose row closed by a split is cancelled as moot; an open row's, a started one and a plain item stay (ar-10153)" {
+  # NEGATIVE CONTROL: before ar-10153 nothing read a queued item's row once it closed, so shape-split stayed
+  # queued, as ar-8625's did on 2026-12-17 after a plan session split its row into ar-10136 and ar-10137.
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-3 '- [x] shape me <!-- id:gm-3 dropped: split -> gm-4, gm-5 -->'
+  row game agent gm-6 '- [/] shape me too <!-- id:gm-6 -->'
+  shaping_item shape-split gm-3 queued
+  shaping_item shape-open gm-6 queued
+  shaping_item shape-live gm-3 running
+  shaping_item plain-split gm-3 queued fix
+  printf 'game-agent-5\n' > "$NOTES_FIXTURE/tmux.sessions.lab"   # the running item's session is up, so reap leaves it
+  run cmd_reap
+  assert_success
+  assert_output --partial 'cancelled shaping item shape-split (row gm-3 closed: dropped: split -> gm-4, gm-5)'
+  assert_equal "$(agent-queue show shape-split --json | jq -r '[.state, .status, .cancel_as, .cancel_why] | join("|")')" \
+    'done|cancelled|moot|row gm-3 closed before its shaping started (dropped: split -> gm-4, gm-5)'
+  assert_equal "$(agent-queue show shape-open --json | jq -r .state)" queued
+  assert_equal "$(agent-queue show shape-live --json | jq -r .state)" running
+  assert_equal "$(agent-queue show plain-split --json | jq -r .state)" queued
+  grep -qF -- '- [/] shape me too' "$NOTES_FIXTURE/rows.game.agent" || fail "the open row was touched"
+}
+
+@test "reap: a shaping item whose row the id read cannot return, or whose read fails, stays queued (ar-10153)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-3 '- [x] shape me <!-- id:gm-3 dropped: split -> gm-4 -->'
+  shaping_item shape-gone gm-9 queued
+  run cancel_shaped_away
+  assert_success
+  assert_output ''
+  shaping_item shape-split gm-3 queued
+  echo 'notes: board locked' > "$NOTES_FIXTURE/board.id.fail"
+  run cancel_shaped_away
+  assert_success
+  assert_output ''
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | xargs)" 'shape-gone shape-split'
 }

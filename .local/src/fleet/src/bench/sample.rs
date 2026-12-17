@@ -414,22 +414,6 @@ fn eta_shown(r: &Value) -> String {
     }
 }
 
-/// One @tsv field before escaping: null is empty, anything else its text.
-fn cell(v: &Value) -> String {
-    match v {
-        Value::Null => String::new(),
-        v => v.text(),
-    }
-}
-
-/// jq's `@tsv` on one field: a backslash, tab, newline and return escaped.
-fn tsv(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('\t', "\\t")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-}
-
 /// `fleet-bench eta` (`bucket` false) and the live table of `report` (`bucket` true): one line a
 /// live row, the columns padded as `awk printf "%-42s %-6s [%-8s] %-10s %s"` pads them (by
 /// codepoint, gawk in a UTF-8 locale), each cell escaped as @tsv escapes it.
@@ -445,15 +429,15 @@ pub fn eta_line(r: &Value, bucket: bool) -> String {
         b => b.text(),
     };
     let (target, phase, eta, basis) = (
-        tsv(&cell(r.at("target"))),
-        tsv(&phase),
-        tsv(&eta_shown(r)),
-        tsv(&basis),
+        json::tsv_escape(&json::join_cell(r.at("target"))),
+        json::tsv_escape(&phase),
+        json::tsv_escape(&eta_shown(r)),
+        json::tsv_escape(&basis),
     );
     match bucket {
         true => format!(
             "{target:<42} {phase:<6} {:<8} {eta:<10} {basis}",
-            tsv(&cell(r.at("bucket")))
+            json::tsv_escape(&json::join_cell(r.at("bucket")))
         ),
         false => format!("{target:<42} {phase:<6} {eta:<10} {basis}"),
     }

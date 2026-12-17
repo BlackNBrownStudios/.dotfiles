@@ -164,7 +164,8 @@
 # the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 # A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 # clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
-# exits AQ_EX_HELD (cmd_add, writers.rs board_gates). An item that closes ok pulls the rows
+# exits AQ_EX_HELD (cmd_add, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
+# both have rows (fleet-dispatch reap_after_rows). An item that closes ok pulls the rows
 # gated #after/<its row> at once (pull_after, fleet-dispatch pull-after). A low one, or a machine
 # filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 # Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of.
@@ -178,21 +179,21 @@
 # A queued item whose body's last Blocked heading has no Unblocked one after it holds too (ITEM_JQ).
 #
 # One file per item under $AGENT_QUEUE_DIR/<state>/. Design: ~/.config/agentctl/QUEUE.md.
-# >>> fleet-split: sources this tool's libs (fleet-split regenerates the block; docs/architecture.md "Fleet code")
+# >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
 lazy_lib "$SPLIT_DIR"/lib/{holds,glue,add,plan,list,move,settle,set,flow,row-parent}.sh
-# <<< fleet-split
+# <<< tool libs
 
 set -uo pipefail
 
 # shellcheck source=../lib/agent-store.sh
 . "$SPLIT_BIN/../lib/agent-store.sh"
 AQ_DIR="${AGENT_QUEUE_DIR:-$(store_dir queue --write)}" || exit 2
-# This script's own directory (a split tool folder gets .local/bin from SPLIT_BIN, fleet-split), resolved once: every call paid two forks per lib and sibling it
+# This script's own directory (a tool folder gets .local/bin from SPLIT_BIN, the tool libs block), resolved once: every call paid two forks per lib and sibling it
 # found from here, about 12 of its 80 ms startup, and fleet-dispatch's tests call it ~70 times
 # each (ar-3036).
 AQ_BIN="${SPLIT_BIN:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")}"
@@ -206,6 +207,8 @@ PROJECT_MAP_FILE="$AQ_MAP"
 . "$AQ_BIN/../lib/exit-codes.sh"
 # shellcheck source=../lib/priority.sh
 . "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
+# shellcheck source=../lib/scratch.sh
+. "$AQ_BIN/../lib/scratch.sh"   # scratch_open, scratch_mktemp: every verb opens its scratch dir, so this one is not lazy
 # Shared libs that set nothing read at load also load on first call (lazy_lib, core.sh). _SETTINGS_LAZY stays
 # set so a later settings.sh load skips the registry read until a setting is asked for.
 _SETTINGS_LAZY=1
@@ -693,6 +696,11 @@ AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss drop-evide
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
+# Every temp a verb makes goes under one scratch dir its EXIT trap removes, so a timeout, a systemd stop or a
+# SIGPIPE cannot leak it into tmpfs /tmp (4,600 listing dumps, 8.3 GiB, ar-10121). After store_hook: its plain
+# trap would replace this one, and exit_trap_add (scratch.sh) keeps it. With no dir it warns and goes on: most verbs
+# make no temp, and one that does fails at its own mktemp in the same TMPDIR.
+scratch_open agent-queue || echo "agent-queue: no scratch dir under ${TMPDIR:-/tmp}; a verb that makes a temp will fail" >&2
 trap 'exit 1' "$AQ_TWIN_SIG"
 # A transition reads origin's copy of its item first (fresh_item). Decided on a clone a sync interval
 # behind, a start, claim or close of an item another host had already moved went to lost/ and tripped
@@ -722,6 +730,6 @@ case "${1:-}" in
   phases-resolve) shift; cmd_phases_resolve "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; cmd_backfill_outcome "$@" ;;
-  -h | --help | '') sed -n '2,/^# >>> fleet-split/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
+  -h | --help | '') sed -n '2,/^# >>> tool libs/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) die "unknown verb: $1 (try --help)" ;;
 esac
