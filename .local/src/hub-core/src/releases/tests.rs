@@ -162,7 +162,7 @@ fn a_legacy_drift_is_grey_and_calm_and_one_off_the_flow_is_at_least_amber() {
     assert_eq!(
         card.parts
             .iter()
-            .map(|p| (p.label.as_str(), p.value.as_str()))
+            .map(|p| (p.label.full(), p.value.full()))
             .collect::<Vec<_>>(),
         [
             ("Drift", "3"),

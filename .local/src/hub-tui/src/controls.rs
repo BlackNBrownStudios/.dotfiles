@@ -305,7 +305,7 @@ impl Controls {
             return;
         }
         let mut parts = self.capacity.iter().flat_map(|c| &c.parts);
-        match parts.find_map(|p| Some((p.action?.to_string(), p.confirm.clone()))) {
+        match parts.find_map(|p| Some((p.action?.to_string(), p.confirm.text().to_string()))) {
             Some(armed) => {
                 self.said = None;
                 self.starting = Some(armed);
@@ -870,19 +870,22 @@ pub mod tests {
         Capacity {
             parts: vec![
                 Part {
-                    text: "2 live: 2 hand".into(),
+                    text: hub_core::display::Shown::note("2 live: 2 hand"),
                     ..Part::default()
                 },
                 Part {
-                    text: if stopped {
+                    text: hub_core::display::Shown::note(if stopped {
                         "shepherd timer stopped"
                     } else {
                         "shepherd on"
-                    }
-                    .into(),
+                    }),
                     warn: stopped,
                     action: stopped.then_some("runners-reload"),
-                    confirm: if stopped { "Reload the runners?" } else { "" }.into(),
+                    confirm: hub_core::display::Shown::note(if stopped {
+                        "Reload the runners?"
+                    } else {
+                        ""
+                    }),
                     ..Part::default()
                 },
             ],
@@ -1027,8 +1030,9 @@ pub mod tests {
         let mut c = Controls::default();
         c.set(fixture());
         let mut cap = capacity(true);
-        cap.parts[0].text =
-            "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other".into();
+        cap.parts[0].text = hub_core::display::Shown::note(
+            "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other",
+        );
         c.capacity = Some(cap);
         let p = Palette { no_color: true };
         let lines: Vec<String> = c.lines(p, 0, 80).iter().map(crate::fit::plain).collect();

@@ -71,7 +71,7 @@ fn sessions_count_live_buckets_and_look_first_at_need_you_then_stalled() {
         c.lists[0]
             .rows
             .iter()
-            .map(|f| f.text.as_str())
+            .map(|f| f.text.full())
             .collect::<Vec<_>>(),
         ["c", "b"]
     );
@@ -108,7 +108,7 @@ fn ready_to_close_counts_live_finished_rows_and_the_fleets_own_sit_outside() {
         c.parts
             .iter()
             .find(|p| p.label == l)
-            .map(|p| p.value.clone())
+            .map(|p| p.value.full().to_string())
     };
     assert_eq!(part("Ready to close").as_deref(), Some("1"));
     assert_eq!(c.big, "2");
@@ -139,7 +139,7 @@ fn the_sessions_parts_sum_to_the_big_number_chat_and_unnamed_buckets_included_pa
     let parts: i64 = c
         .parts
         .iter()
-        .map(|p| p.value.parse::<i64>().unwrap())
+        .map(|p| p.value.full().parse::<i64>().unwrap())
         .sum();
     // the parked row is not at work, so it is in no part and not in the total
     assert_eq!(c.big, "8");
@@ -181,16 +181,20 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
     });
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
-    assert_eq!((g[6].tab, g[6].big.as_str()), ("done", "0"));
+    assert_eq!((g[6].tab, g[6].big.full()), ("done", "0"));
     assert_eq!(g[6].level, Level::Warn);
     assert_eq!(
-        g[6].parts.last().map(|p| p.value.as_str()),
+        g[6].parts.last().map(|p| p.value.full()),
         Some(crate::reading::NOT_READ)
     );
-    assert_eq!((g[0].big.as_str(), g[0].unit.as_str()), ("-", "reading"));
+    assert_eq!((g[0].big.full(), g[0].unit.as_str()), ("-", "reading"));
     assert_eq!(g[0].level, Level::Nodata);
     assert_eq!(
-        (g[8].tab, g[8].big.as_str(), g[8].error.as_deref()),
+        (
+            g[8].tab,
+            g[8].big.full(),
+            g[8].error.as_ref().map(Shown::full)
+        ),
         ("costs", "NO DATA", Some("prometheus: timeout"))
     );
     // Every card opens its tab: Done the Queue, Health the Infra tab.
@@ -245,7 +249,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     f.rows[2].requested = true;
     f.rows[3].due = Some("2026-11-17".into());
     let c = board(&f);
-    assert_eq!((c.big.as_str(), c.unit.as_str()), ("5", "open"));
+    assert_eq!((c.big.full(), c.unit.as_str()), ("5", "open"));
     // Negative control: a feed with no totals (an older notes) is a failed card, never a 0.
     let none = board(&Feed {
         totals: None,
@@ -254,13 +258,13 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     assert_eq!(none.big, NO_DATA.to_uppercase());
     assert!(none
         .error
-        .as_deref()
-        .is_some_and(|e| e.contains("no totals")));
+        .as_ref()
+        .is_some_and(|e| e.full().contains("no totals")));
     assert_eq!(c.level, Level::Red);
     let parts: Vec<_> = c
         .parts
         .iter()
-        .map(|p| (p.label.as_str(), p.value.as_str()))
+        .map(|p| (p.label.full(), p.value.full()))
         .collect();
     assert_eq!(parts, [("Doing", "1"), ("Requested", "1"), ("Late", "1")]);
     // A recorded release window adds the tiers line's Sprint after the other parts, 0 open
@@ -271,7 +275,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
         board(&w)
             .parts
             .into_iter()
-            .map(|p| (p.label, p.value))
+            .map(|p| (p.label.full().to_string(), p.value.full().to_string()))
             .collect::<Vec<_>>()
     };
     let counts = parts.iter().map(|(l, v)| (l.to_string(), v.to_string()));
@@ -284,7 +288,11 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     assert_eq!(with_sprint(0, 4), and("0/4"));
     assert_eq!(with_sprint(2, 0), counts.clone().collect::<Vec<_>>());
     // The windows by project ride in the card's (i), one line each, none with none recorded.
-    assert!(!c.counted.contains("Sprint by project"), "{}", c.counted);
+    assert!(
+        !c.counted.full().contains("Sprint by project"),
+        "{}",
+        c.counted
+    );
     let mut w = f.clone();
     w.sprints = vec![crate::tasks::SprintLine {
         line: "db v0.3.0 1/2 cut Thu 14:00 build held".into(),
@@ -293,6 +301,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     assert!(
         board(&w)
             .counted
+            .full()
             .ends_with("Sprint by project:\ndb v0.3.0 1/2 cut Thu 14:00 build held"),
         "{}",
         board(&w).counted
@@ -301,7 +310,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     let first: Vec<_> = c.lists[0]
         .rows
         .iter()
-        .map(|f| (f.text.as_str(), f.level))
+        .map(|f| (f.text.full(), f.level))
         .collect();
     assert_eq!(first, [("row db-4", Level::Red), ("row db-3", Level::Warn)]);
     assert_eq!(c.lists[0].head, "Where to look first");
@@ -318,7 +327,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     f.rows[2].requested = false;
     f.rows[3].due = None;
     let c = board(&f);
-    assert_eq!((c.lists[0].head.as_str(), c.level), ("Up next", Level::Ok));
+    assert_eq!((c.lists[0].head.full(), c.level), ("Up next", Level::Ok));
     assert_eq!(c.lists[0].rows[0].text, "row db-2");
 }
 
@@ -351,13 +360,13 @@ fn board_leaves_a_held_row_out_of_the_places_to_look() {
     f.rows[1].due = None;
     f.rows[1].held_until = Some("2026-12-08T12:15".into());
     let c = board(&f);
-    let texts: Vec<_> = c.lists[0].rows.iter().map(|x| x.text.as_str()).collect();
+    let texts: Vec<_> = c.lists[0].rows.iter().map(|x| x.text.full()).collect();
     assert_eq!(texts, ["row db-1"], "the held row is not listed");
     let part = |c: &Card, l: &str| {
         c.parts
             .iter()
             .find(|p| p.label == l)
-            .map(|p| p.value.clone())
+            .map(|p| p.value.full().to_string())
     };
     assert_eq!(part(&c, "Late").as_deref(), Some("1"));
     assert_eq!(part(&c, "Requested").as_deref(), Some("0"));
@@ -374,7 +383,7 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
     use crate::flow::tests::{pipe, queue as q};
     // No stats read: the big number is the running count, with no Held or On deck part.
     let c = queue(&q(), Some(&Ok(Some(pipe(2.25)))), 0);
-    assert_eq!((c.big.as_str(), c.unit.as_str()), ("1", "running"));
+    assert_eq!((c.big.full(), c.unit.as_str()), ("1", "running"));
     assert!(c
         .parts
         .iter()
@@ -388,11 +397,11 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
         ..Default::default()
     });
     let c = queue(&held, Some(&Ok(Some(pipe(2.25)))), 0);
-    assert_eq!((c.big.as_str(), c.unit.as_str()), ("1", "running"));
+    assert_eq!((c.big.full(), c.unit.as_str()), ("1", "running"));
     let parts: Vec<_> = c
         .parts
         .iter()
-        .map(|p| (p.label.as_str(), p.value.as_str()))
+        .map(|p| (p.label.full(), p.value.full()))
         .take(2)
         .collect();
     // Running and On a PR are the Home head's counts, so the card does not say them twice.
@@ -403,13 +412,16 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
     // With no verdict read the bottleneck is the only row, after where the flow lines go.
     assert_eq!(c.lists.last().unwrap().head, "Flow");
     assert_eq!(
-        (flow(&c)[0].text.as_str(), flow(&c)[0].sub.as_str()),
+        (flow(&c)[0].text.full(), flow(&c)[0].sub.full()),
         ("Bottleneck: waiting, age p90 9h00m (225% of 4h00m).", "")
     );
     // A snapshot that could not be read is said on the card, never as no bottleneck.
     let c = queue(&held, Some(&Err("state.json: bad json".into())), 0);
     assert!(flow(&c).is_empty());
-    assert_eq!(c.error.as_deref(), Some("pipeline: state.json: bad json"));
+    assert_eq!(
+        c.error.as_ref().map(Shown::full),
+        Some("pipeline: state.json: bad json")
+    );
     // No snapshot read: no rows, and the item that waits on the human (q() has one) is no
     // segment or row of this card, since Needs you counts it as Blocked.
     let c = queue(&q(), None, 0);
@@ -438,7 +450,7 @@ fn queue_lists_the_running_the_parked_and_the_next_with_an_empty_state_for_each(
     full.items[0].started = Some("1970-01-01T00:00:00Z".into());
     full.items[4].pr = Some("owner/repo#7".into());
     let c = queue(&full, None, 3600);
-    let heads: Vec<_> = c.lists.iter().map(|l| l.head.as_str()).collect();
+    let heads: Vec<_> = c.lists.iter().map(|l| l.head.full()).collect();
     assert_eq!(
         heads,
         [
@@ -452,10 +464,10 @@ fn queue_lists_the_running_the_parked_and_the_next_with_an_empty_state_for_each(
         c.lists[n]
             .rows
             .iter()
-            .map(|r| (r.text.as_str(), r.sub.as_str()))
+            .map(|r| (r.text.full(), r.sub.full()))
             .collect()
     };
-    assert_eq!((c.big.as_str(), c.unit.as_str()), ("1", "running"));
+    assert_eq!((c.big.full(), c.unit.as_str()), ("1", "running"));
     assert_eq!(list(0), [("work a", "dotfiles - 1h00m")]);
     assert_eq!(list(1), [("work e", "repo#7")]);
     assert_eq!(
@@ -522,10 +534,7 @@ fn the_card_wears_the_verdict_worst_and_its_flow_rows_are_the_headline_then_the_
     assert_eq!(c.level, Level::Red, "a hold that starved the queue is red");
     // The lines are drawn under their nodes on the Flow tab, so the card says the snapshot's
     // headline and how many exceptions there are, never a second copy of each line.
-    let rows: Vec<_> = flow(&c)
-        .iter()
-        .map(|r| (r.level, r.text.as_str()))
-        .collect();
+    let rows: Vec<_> = flow(&c).iter().map(|r| (r.level, r.text.full())).collect();
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0].0, Level::Warn);
     assert!(rows[0].1.starts_with("Bottleneck: waiting, "), "{rows:?}");
@@ -536,17 +545,14 @@ fn the_card_wears_the_verdict_worst_and_its_flow_rows_are_the_headline_then_the_
     );
     // With no headline there is only the count.
     let c2 = queue(&held, None, 1000);
-    let rows: Vec<_> = flow(&c2)
-        .iter()
-        .map(|r| (r.level, r.text.as_str()))
-        .collect();
+    let rows: Vec<_> = flow(&c2).iter().map(|r| (r.level, r.text.full())).collect();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].0, Level::Red);
     let part = |l: &str| {
         c.parts
             .iter()
             .find(|p| p.label == l)
-            .map(|p| (p.value.as_str(), p.level))
+            .map(|p| (p.value.full(), p.level))
     };
     assert_eq!(part("Sessions"), Some(("20 of 40", Level::Ok)));
     assert_eq!(part("Load"), Some(("30 of 25", Level::Red)));
@@ -565,7 +571,7 @@ fn the_same_queue_flowing_is_one_green_row_and_an_ok_card() {
     let c = queue(&held, None, 1000);
     assert_eq!(c.level, Level::Ok);
     assert_eq!(
-        flow(&c).iter().map(|r| r.text.as_str()).collect::<Vec<_>>(),
+        flow(&c).iter().map(|r| r.text.full()).collect::<Vec<_>>(),
         ["Flowing"]
     );
     assert!(c.parts.iter().all(|p| p.label != "Sessions"));
@@ -587,7 +593,7 @@ fn the_load_is_judged_on_its_fractions_and_a_pass_with_no_load_has_no_load_part(
         let load = c.parts.iter().find(|p| p.label == "Load");
         (
             c.parts.iter().any(|p| p.label == "Sessions"),
-            load.map(|p| (p.value.clone(), p.level)),
+            load.map(|p| (p.value.full().to_string(), p.level)),
         )
     };
     assert_eq!(
@@ -610,9 +616,9 @@ fn an_unread_machine_is_named_on_the_sessions_card_and_its_count_is_never_green(
     let silent = crate::session_table::silent(&serde_json::json!({
         "silent": [{"host": "razer-laptop", "why": "did not answer"}]}));
     let c = with_unread(by_needs(&[live("WORKING", "a")]), &silent);
-    assert_eq!((c.big.as_str(), c.level), ("1", Level::Warn));
+    assert_eq!((c.big.full(), c.level), ("1", Level::Warn));
     assert_eq!(c.lists[0].head, "Missing machines");
-    assert!(c.lists[0].rows[0].text.contains("razer-laptop"));
+    assert!(c.lists[0].rows[0].text.full().contains("razer-laptop"));
     // The machines that did answer still publish their count.
     let figs = crate::widget_doc::figures(std::slice::from_ref(&c));
     assert_eq!(figs.get("sessions_working"), Some(&1));
@@ -635,7 +641,7 @@ fn no_live_row_with_a_machine_unread_is_a_dash_through_the_grid_never_0() {
         ..Default::default()
     });
     let c = g.iter().find(|c| c.tab == "sessions").unwrap();
-    assert_eq!((c.big.as_str(), c.level), ("-", Level::Warn));
+    assert_eq!((c.big.full(), c.level), ("-", Level::Warn));
     assert!(c.parts.is_empty(), "no part counts a 0 either");
     assert_eq!(c.lists[0].rows[0].text, silent[0]);
     assert!(crate::widget_doc::figures(std::slice::from_ref(c)).is_empty());
@@ -664,7 +670,7 @@ fn health_that_did_not_answer_is_no_data_with_why() {
     };
     let c = health(&i);
     assert_eq!(
-        (c.big.as_str(), c.level, c.error.as_deref()),
+        (c.big.full(), c.level, c.error.as_ref().map(Shown::full)),
         ("NO DATA", Level::Nodata, Some("timeout"))
     );
 }
@@ -687,7 +693,7 @@ fn health_publishes_the_machines_up_and_total_its_big_shows() {
     let f = crate::widget_doc::figures(std::slice::from_ref(&c));
     assert_eq!(
         (
-            c.big.as_str(),
+            c.big.full(),
             f["health_machines_up"],
             f["health_machines_total"]
         ),
@@ -712,7 +718,7 @@ fn alerts_wear_the_tab_level_and_a_read_error_shows() {
         c.bar.is_empty(),
         "nothing firing but a source unread is no green bar"
     );
-    assert_eq!(c.error.as_deref(), Some("reds: no answer"));
+    assert_eq!(c.error.as_ref().map(Shown::full), Some("reds: no answer"));
     // Prometheus or the watches unread: their counts read not read, never 0 (rule 6).
     let says = |a: &crate::alerts::Alerts, label: &str| {
         let c = alerts(a);
@@ -766,9 +772,17 @@ fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
     a.counts.unfixed = 1;
     a.counts.being_fixed = 1;
     let c = alerts(&a);
-    assert_eq!((c.level, c.big.as_str()), (Level::Red, "1"));
+    assert_eq!((c.level, c.big.full()), (Level::Red, "1"));
     assert_eq!(c.unit, "unfixed");
-    let part = |l: &str| c.parts.iter().find(|p| p.label == l).unwrap().value.clone();
+    let part = |l: &str| {
+        c.parts
+            .iter()
+            .find(|p| p.label == l)
+            .unwrap()
+            .value
+            .full()
+            .to_string()
+    };
     assert_eq!(
         (part("Being fixed"), part("Firing")),
         ("1".into(), "2".into())
@@ -776,7 +790,7 @@ fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
     let first: Vec<(&str, &str, Level)> = c.lists[0]
         .rows
         .iter()
-        .map(|f| (f.text.as_str(), f.sub.as_str(), f.level))
+        .map(|f| (f.text.full(), f.sub.full(), f.level))
         .collect();
     assert_eq!(
         first,
@@ -794,7 +808,7 @@ fn an_owned_red_on_time_is_being_fixed_and_only_the_rest_turn_the_card_red() {
     a.counts.firing = 1;
     a.counts.unfixed = 0;
     let c = alerts(&a);
-    assert_eq!((c.level, c.big.as_str()), (Level::Ok, "0"));
+    assert_eq!((c.level, c.big.full()), (Level::Ok, "0"));
     assert_eq!(
         c.bar,
         vec![Seg {
@@ -867,11 +881,14 @@ fn schedules_say_an_unread_fleet_bench_red_as_a_count_that_opens_alerts() {
         .find(|p| p.label == "Reds not read")
         .expect("the reds part");
     assert_eq!(
-        (p.value.as_str(), p.link.clone()),
+        (p.value.full(), p.link.clone()),
         ("1", Some(Link::tab("alerts")))
     );
     // Negative control: the card's own source stays its error line; Alerts' red is not copied.
-    assert_eq!(c.error.as_deref(), Some("k8s: prometheus down"));
+    assert_eq!(
+        c.error.as_ref().map(Shown::full),
+        Some("k8s: prometheus down")
+    );
     let c = schedules(&crate::schedules::Schedules::default());
     assert!(c.parts.iter().all(|p| p.label != "Reds not read"));
     assert_eq!(c.error, None);
@@ -905,7 +922,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     let rows: Vec<_> = c.lists[0]
         .rows
         .iter()
-        .map(|f| (f.text.as_str(), f.sub.as_str()))
+        .map(|f| (f.text.full(), f.sub.full()))
         .collect();
     // In flight is the one definition the phone and the Projects tab share; the sub says what
     // ran, so a project that only waits reads "none running", never a blank.
@@ -930,21 +947,21 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
         ..Default::default()
     });
     let growing = read.parts.iter().find(|p| p.label == "Growing").unwrap();
-    assert_eq!((growing.value.as_str(), growing.level), ("2", Level::Warn));
+    assert_eq!((growing.value.full(), growing.level), ("2", Level::Warn));
     // Nothing grew: the part reads 0 and is green (Home's grid then leaves it out).
     let calm = projects(&crate::projects::Projects {
         cards: vec![grew(-5), grew(0)],
         ..Default::default()
     });
     let growing = calm.parts.iter().find(|p| p.label == "Growing").unwrap();
-    assert_eq!((growing.value.as_str(), growing.level), ("0", Level::Ok));
+    assert_eq!((growing.value.full(), growing.level), ("0", Level::Ok));
     // A read that failed is said, and a green card never hides it.
     let c = projects(&crate::projects::Projects {
         errors: vec![crate::display::Shown::note("notes projects: exit 1")],
         ..ps
     });
     assert_eq!(
-        (c.level, c.error.as_deref()),
+        (c.level, c.error.as_ref().map(Shown::full)),
         (Level::Warn, Some("notes projects: exit 1"))
     );
 }
@@ -980,14 +997,14 @@ fn ci_stuck_is_alerts_stuck_runs_one_per_repo() {
         .iter()
         .filter(|l| l.starts_with("stuck run"))
         .count();
-    assert_eq!((pill.value.as_str(), rows), ("1", 1));
+    assert_eq!((pill.value.full(), rows), ("1", 1));
     assert_eq!(c.level, Level::Red);
     // The stuck runs are CI's, not Health's: Health stays machines, domains and vitals.
     let h = health(&i);
     assert!(h.parts.iter().all(|p| p.label != "Stuck"));
     assert_ne!(h.level, Level::Red);
     // A job no runner takes is a pill and the first row, so the red level is never unexplained.
-    i.ci.red = vec!["Checks main".into()];
+    i.ci.red = Shown::notes(["Checks main"]);
     let c = ci(&i);
     let red = c.parts.iter().find(|p| p.label == "No runner").unwrap();
     assert_eq!(red.value, "1");
@@ -1013,10 +1030,18 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
     }];
     let c = ci(&i);
     assert_eq!(
-        (c.tab, c.big.as_str(), c.unit.as_str(), c.link.href()),
+        (c.tab, c.big.full(), c.unit.as_str(), c.link.href()),
         ("ci", "4", "CI running", "#ci".into())
     );
-    let part = |l: &str| c.parts.iter().find(|p| p.label == l).unwrap().value.clone();
+    let part = |l: &str| {
+        c.parts
+            .iter()
+            .find(|p| p.label == l)
+            .unwrap()
+            .value
+            .full()
+            .to_string()
+    };
     assert_eq!(
         (part("Queued"), part("Runners up")),
         ("23".into(), "5/5".into())
@@ -1025,7 +1050,7 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
     assert_eq!(c.level, Level::Ok);
     assert_eq!(c.lists[0].rows[0].text, "app build");
     // A job no runner takes turns CI red and leaves Health green.
-    i.ci.red = vec!["Checks main".into()];
+    i.ci.red = Shown::notes(["Checks main"]);
     assert_eq!(ci(&i).level, Level::Red);
     assert_ne!(health(&i).level, Level::Red);
     // A reader that did not answer is no data with why, never a green zero.
@@ -1033,7 +1058,7 @@ fn the_ci_card_reads_the_glance_and_is_red_only_for_a_fault_never_queue_depth() 
     i.error = Some(Shown::note("timeout"));
     let c = ci(&i);
     assert_eq!(
-        (c.big.as_str(), c.level, c.error.as_deref()),
+        (c.big.full(), c.level, c.error.as_ref().map(Shown::full)),
         ("NO DATA", Level::Nodata, Some("timeout"))
     );
 }
@@ -1064,14 +1089,14 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     k.fleet_cost.usd = Shown::chip("$573");
     k.budget.needs = vec![crate::display::Shown::next("projected over cap")];
     let c = costs(&k);
-    assert_eq!((c.big.as_str(), c.level), ("$573", Level::Warn));
+    assert_eq!((c.big.full(), c.level), ("$573", Level::Warn));
     // The big is the figure alone, so the 4x2 tile shows it whole; the unit says estimate.
     assert_eq!(c.unit, "estimated, 24h");
     // Negative control: a cost that could not be read must not paint green, and a partial
     // read never reads as all clear.
     k.fleet_cost.why = Some(Shown::note("file missing"));
     let c = costs(&k);
-    assert_eq!((c.big.as_str(), c.level), ("-", Level::Nodata));
+    assert_eq!((c.big.full(), c.level), ("-", Level::Nodata));
     // One segment would only repeat the level, so the card has no bar.
     assert!(c.bar.is_empty());
     k.fleet_cost.why = None;
@@ -1079,7 +1104,10 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     k.card_errors = vec![Shown::note("Prometheus: timed out")];
     let c = costs(&k);
     assert_eq!(c.level, Level::Warn);
-    assert_eq!(c.error.as_deref(), Some("Prometheus: timed out"));
+    assert_eq!(
+        c.error.as_ref().map(Shown::full),
+        Some("Prometheus: timed out")
+    );
     // Negative control: an error of a source only the tab draws neither ambers nor names the card.
     k.card_errors.clear();
     k.errors = Shown::notes(["fleet-bench models: invalid type: null, expected f64"]);
@@ -1119,14 +1147,14 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
         ..Home::default()
     };
     let c = needs(&home);
-    assert_eq!((c.big.as_str(), c.level), ("4", Level::Warn));
+    assert_eq!((c.big.full(), c.level), ("4", Level::Warn));
     assert_eq!(c.big, home.waiting().count.to_string());
     // A bar of one segment would only repeat the big number.
     assert!(c.bar.is_empty());
     let parts: Vec<_> = c
         .parts
         .iter()
-        .map(|p| (p.label.as_str(), p.value.as_str()))
+        .map(|p| (p.label.full(), p.value.full()))
         .collect();
     // Sessions counts the sessions the rows stand for: these rows name none.
     assert_eq!(
@@ -1180,7 +1208,7 @@ fn main_red_names_the_red_repos() {
         ..Home::default()
     };
     let c = main_red(&home);
-    assert_eq!((c.big.as_str(), c.level), ("1", Level::Red));
+    assert_eq!((c.big.full(), c.level), ("1", Level::Red));
     assert!(c.bar.is_empty());
     assert_eq!(c.lists[0].rows[0].text, "dotfiles");
     assert_eq!(main_red(&Home::default()).level, Level::Ok);
@@ -1220,7 +1248,7 @@ fn costs_names_the_top_session_of_the_live_24h() {
         c.lists
     );
     // A budget need outranks it: with three rows to show, the need stays and the session goes.
-    k.burn.head = "burning 2x".into();
+    k.burn.head = crate::display::Shown::note("burning 2x");
     k.budget.needs = vec![
         crate::display::Shown::next("over cap"),
         crate::display::Shown::next("projected over"),
@@ -1239,7 +1267,7 @@ fn costs_names_the_top_session_of_the_live_24h() {
     assert!(costs(&k).lists[0]
         .rows
         .iter()
-        .all(|f| !f.text.starts_with('$')));
+        .all(|f| !f.text.full().starts_with('$')));
 }
 
 #[test]
@@ -1262,9 +1290,9 @@ fn a_drawn_card_leaves_out_a_counted_zero_but_never_an_unread_part() {
         .part("Shipped", crate::reading::NOT_READ, Level::Nodata)
         .part("Checks", 0, Level::Nodata);
     let mut c = c;
-    c.big = "0".into();
+    c.big = Shown::note("0");
     let d = c.drawn();
-    let labels: Vec<&str> = d.parts.iter().map(|p| p.label.as_str()).collect();
+    let labels: Vec<&str> = d.parts.iter().map(|p| p.label.full()).collect();
     assert_eq!(labels, ["Ready", "Shipped", "Checks"]);
     assert_eq!(d.big, "0", "the headline stays at zero");
     assert_eq!(d.parts[1].value, crate::reading::NOT_READ);
@@ -1279,13 +1307,13 @@ fn a_card_sends_a_tone_on_the_card_its_bar_parts_and_rows() {
         n: 1,
     }];
     c.parts = vec![Part {
-        label: "Firing".into(),
-        value: "1".into(),
+        label: Shown::name("Firing"),
+        value: Shown::note("1"),
         level: Level::Warn,
         link: None,
     }];
     c.lists = vec![Rows {
-        head: FIRST_HEAD.into(),
+        head: Shown::name(FIRST_HEAD),
         rows: vec![row("k3s", "", Level::Ok, None)],
     }];
     let v = serde_json::to_value(&c).unwrap();
@@ -1304,10 +1332,7 @@ fn a_pause_with_no_other_exception_is_still_an_exception_never_flowing() {
         ..Default::default()
     });
     let c = queue(&q, None, 1000);
-    let rows: Vec<_> = flow(&c)
-        .iter()
-        .map(|r| (r.level, r.text.as_str()))
-        .collect();
+    let rows: Vec<_> = flow(&c).iter().map(|r| (r.level, r.text.full())).collect();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].0, Level::Warn);
     assert!(rows[0].1.starts_with("1 exception(s)"), "{rows:?}");
@@ -1322,13 +1347,13 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
     let c = done(d.as_ref(), Some(Ok(by)));
     // 9 PRs merged are detail: nothing shipped, so the headline is 0.
     assert_eq!(
-        (c.big.as_str(), c.unit.as_str(), c.level),
+        (c.big.full(), c.unit.as_str(), c.level),
         ("0", "shipped", Level::Ok)
     );
     let parts: Vec<_> = c
         .parts
         .iter()
-        .map(|p| (p.label.as_str(), p.value.as_str()))
+        .map(|p| (p.label.full(), p.value.full()))
         .collect();
     assert_eq!(
         parts,
@@ -1342,13 +1367,13 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
     let rows: Vec<_> = c.lists[1]
         .rows
         .iter()
-        .map(|r| (r.text.as_str(), r.sub.as_str()))
+        .map(|r| (r.text.full(), r.sub.full()))
         .collect();
     assert_eq!(rows, [("app", "2 deploys"), ("web", "1 deploy")]);
     // Releases unread: the part is a dash, never a 0, and the card keeps its figures.
     let c = done(d.as_ref(), Some(Err("release-state: boom")));
     assert_eq!(
-        c.parts.last().map(|p| p.value.as_str()),
+        c.parts.last().map(|p| p.value.full()),
         Some(crate::reading::NOT_READ)
     );
     assert!(c.error.is_none());
@@ -1486,7 +1511,7 @@ fn the_board_card_ranks_only_the_rows_open_counts() {
     let parts: Vec<_> = board(&f)
         .parts
         .into_iter()
-        .map(|p| (p.label, p.value))
+        .map(|p| (p.label.full().to_string(), p.value.full().to_string()))
         .collect();
     assert_eq!(
         parts,

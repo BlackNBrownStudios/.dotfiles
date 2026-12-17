@@ -242,7 +242,7 @@ fn card_lines(c: &Card, p: Palette, cw: usize) -> [Line<'static>; 4] {
         Span::styled(c.title.to_uppercase(), p.head()),
         Span::raw("  "),
         Span::styled(
-            c.big.clone(),
+            c.big.text().to_string(),
             level_style(c.level, p).add_modifier(ratatui::style::Modifier::BOLD),
         ),
         Span::raw(" "),
@@ -290,7 +290,7 @@ fn card_lines(c: &Card, p: Palette, cw: usize) -> [Line<'static>; 4] {
         } else {
             level_style(x.level, p)
         };
-        parts.push(Span::styled(x.value.clone(), style));
+        parts.push(Span::styled(x.value.text().to_string(), style));
     }
     // The worst row of any list, else the last list's first (the verdict list, as the web's compact card): the heads are the web's, 38 columns keep the row.
     let rows = || c.lists.iter().flat_map(|l| l.rows.iter());
@@ -298,10 +298,10 @@ fn card_lines(c: &Card, p: Palette, cw: usize) -> [Line<'static>; 4] {
         .find(|f| f.level != Level::Ok)
         .or_else(|| c.lists.last().and_then(|l| l.rows.first()));
     let last = match (&c.error, look) {
-        (Some(e), _) => Line::styled(e.clone(), p.warn()),
+        (Some(e), _) => Line::styled(e.text().to_string(), p.warn()),
         (None, Some(f)) => Line::from(vec![
             Span::styled("> ", p.dim()),
-            Span::styled(f.text.clone(), level_style(f.level, p)),
+            Span::styled(f.text.text().to_string(), level_style(f.level, p)),
             Span::styled(
                 if f.sub.is_empty() {
                     String::new()
@@ -353,7 +353,7 @@ pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>
         return vec![head(vec![Span::styled("reading", p.dim())])];
     };
     if let Some(e) = &c.error {
-        return vec![head(vec![Span::styled(e.clone(), p.warn())])];
+        return vec![head(vec![Span::styled(e.text().to_string(), p.warn())])];
     }
     let mut spans = vec![];
     for (i, n) in c.nodes.iter().enumerate() {
@@ -631,8 +631,8 @@ mod tests {
     ) -> hub_core::chain::ChainNode {
         hub_core::chain::ChainNode {
             key: key.into(),
-            chip: chip.into(),
-            label: label.into(),
+            chip: hub_core::display::Shown::chip(chip),
+            label: hub_core::display::Shown::name(label),
             count: count.map(str::to_string),
             sub: None,
             tone,
@@ -651,8 +651,11 @@ mod tests {
     fn the_chain_head_is_one_line_of_counts_and_the_worst_nodes_words() {
         use hub_core::vocab::Level as L;
         let mut stuck = node("running", "\u{f06a9}", "running", Some("5"), L::Warn);
-        (stuck.sub, stuck.why) = (Some("2 stuck".into()), Some("2 past the bound".into()));
-        stuck.rows = vec!["ar-1 stalled 41m".into()];
+        (stuck.sub, stuck.why) = (
+            Some(hub_core::display::Shown::sub("2 stuck")),
+            Some(hub_core::display::Shown::note_kept("2 past the bound")),
+        );
+        stuck.rows = vec![hub_core::display::Shown::note_kept("ar-1 stalled 41m")];
         let c = hub_core::chain::Chain {
             nodes: vec![
                 node("backlog", "In", "inbox", Some("1448"), L::Ok),
@@ -707,7 +710,7 @@ mod tests {
 
     fn card(tab: &'static str, level: Level, bar: &[(Level, usize)]) -> Card {
         let mut c = hub_core::cards::Card::reading(tab, "Alerts");
-        (c.big, c.unit, c.level) = ("3".into(), "firing".into(), level);
+        (c.big, c.unit, c.level) = (hub_core::display::Shown::note("3"), "firing".into(), level);
         c.bar = bar
             .iter()
             .map(|&(level, n)| hub_core::cards::Seg { level, n })
@@ -774,8 +777,8 @@ mod tests {
     fn a_card_draws_no_chip_for_a_count_of_none_and_no_filler_under_it() {
         let mut c = card("alerts", Level::Ok, &[(Level::Ok, 4)]);
         let part = |label: &str, value: &str| hub_core::cards::Part {
-            label: label.into(),
-            value: value.into(),
+            label: hub_core::display::Shown::name(label),
+            value: hub_core::display::Shown::note(value),
             level: Level::Ok,
             link: None,
         };

@@ -58,10 +58,12 @@ const acct = (name, o) => {
   // What hub-core serves with the row (burn::Account): the note a figureless row says, and the two "back" cells.
   const NOTES = { unreadable: ["usage unreadable", "bad"], stale: ["stale, claude-acct's textfile is not fresh (timer claude-acct-usage)", "bad"], idle: ["no usage read yet", "neutral"] };
   const [note, note_level] = NOTES[a.state] || ["", "ok"];
-  const back = (at) => (a.unpaced ? { word: null, at: null } : at == null ? { word: "after reset", at: null } : { word: null, at });
-  return { used_text: a.used == null ? "-" : `${Math.floor(a.used)}%`, note: sh(note), note_level, is_over: !a.unpaced && a.sustain != null && a.burn > a.sustain, burn_back: back(a.burn_at), idle_back: back(a.idle_at), ...a };
+  const back = (at) => (a.unpaced ? { word: null, at: null } : at == null ? { word: sh("after reset"), at: null } : { word: null, at });
+  return { note: sh(note), note_level, is_over: !a.unpaced && a.sustain != null && a.burn > a.sustain, burn_back: back(a.burn_at), idle_back: back(a.idle_at), ...a,
+    used_text: sh(a.used_text ?? (a.used == null ? "-" : `${Math.floor(a.used)}%`)), room: a.room && { ...a.room, text: sh(a.room.text) } };
 };
-const burn = (o = {}) => ({
+// burn::Burn as serialized: its words fields are each a Shown, whatever words `o` gives.
+const burn = (o = {}) => shownBurn({
   no_data: "no data from claude-acct", at: 1794000000, level: "bad", head: "4.5 pts/h vs 1.4 sustainable, 3.3x OVER, 39 live, carries ~11", drip_line: "15 started in 1h, 349 in 24h",
   accounts: [acct("alt", { live: 9, used: 55, gone: 25, burn: 1.04, sustain: 0.36 }), acct("bnb", { live: 17, used: 7, gone: 1, burn: 1.97, sustain: 0.56 }), acct("main", { live: 13, used: 33, gone: 12, burn: 1.51, sustain: 0.45, burn_at: 1794000600 })],
   fleet: { live: 39, burn: 4.52, sustain: 1.37, over: 3.3, rate: 0.116, carries: 11 },
@@ -69,6 +71,8 @@ const burn = (o = {}) => ({
   pace: { on_pace: false, at_burn: [["main", 1794000600]], idle_all_by: 1794003600, idle_rest_after_reset: false },
   legend: [["pts/h", "points of a weekly limit an hour"], ["GONE", "the share of the week gone"]], ...o,
 });
+const shownBurn = (b) => ({ ...b, no_data: sh(b.no_data), head: sh(b.head), drip_line: sh(b.drip_line), stale: b.stale == null ? null : sh(b.stale),
+  drip: { ...b.drip, held: b.drip.held == null ? null : sh(b.drip.held) }, keys: b.keys && { ...b.keys, head: sh(b.keys.head) } });
 // hub_core::settings::View as serialized: the allowance at 400% from a window ending Tue 22:00. The
 // schedule and every other pace key are Settings' (settings_page), not Costs'.
 const pace = (o = {}) => ({

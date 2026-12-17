@@ -31,13 +31,13 @@ fn sessions_need_you_is_the_sessions_home_lists_not_the_needs_bucket() {
     let parts: usize = c
         .parts
         .iter()
-        .map(|p| p.value.parse::<usize>().unwrap())
+        .map(|p| p.value.full().parse::<usize>().unwrap())
         .sum();
     assert_eq!(parts, 4, "every live session is in exactly one part");
     let first: Vec<_> = c.lists[0]
         .rows
         .iter()
-        .map(|f| (f.text.as_str(), f.level))
+        .map(|f| (f.text.full(), f.level))
         .collect();
     assert_eq!(first, [("a", Level::Red), ("c", Level::Red)]);
     assert_eq!(c.lists[0].rows[1].sub, "p - need you");
@@ -49,12 +49,12 @@ fn an_unread_home_leaves_need_you_unknown_never_the_bucket_count() {
     let c = sessions(&rows, Err("fleet-sessions: timed out"));
     let part = c.parts.iter().find(|p| p.label == "Need you").unwrap();
     assert_eq!(
-        (part.value.as_str(), part.level),
+        (part.value.full(), part.level),
         (crate::reading::NOT_READ, Level::Nodata)
     );
     let said = |c: &Card| c.lists[0].rows[0].text.clone();
     assert_eq!(said(&c), "Need you not read: fleet-sessions: timed out");
-    assert_eq!((c.big.as_str(), c.level), ("2", Level::Warn));
+    assert_eq!((c.big.full(), c.level), ("2", Level::Warn));
     let figs = crate::widget_doc::figures(std::slice::from_ref(&c));
     assert_eq!(figs.get("sessions_need_you"), None, "no made-up count");
     // The parts that are known still publish (the shepherd reads sessions_working).
@@ -97,7 +97,7 @@ fn the_needs_you_card_and_the_sessions_card_read_one_number_from_one_home() {
         c.parts
             .iter()
             .find(|p| p.label == l)
-            .map(|p| p.value.clone())
+            .map(|p| p.value.full().to_string())
     };
     let s = sessions(&rows, Ok(&waits));
     assert_eq!(part(&needs(&home), "Sessions").as_deref(), Some("2"));

@@ -295,6 +295,12 @@ impl PartialEq<&str> for Shown {
     }
 }
 
+impl PartialEq<String> for Shown {
+    fn eq(&self, other: &String) -> bool {
+        self.text == *other
+    }
+}
+
 /// A [`Shown`] sent as its whole text, a plain string (`#[serde(serialize_with =
 /// "display::as_text")]`), for a reader outside the hub whose schema holds a string and that has
 /// no second field to open: the Tilecast widget document, the bar the waybar and Home Assistant
