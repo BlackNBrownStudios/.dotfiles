@@ -945,8 +945,6 @@ mod tests {
 
     #[test]
     fn an_item_with_no_tag_of_its_own_takes_the_ask_behind_it() {
-        let s = Scratch::new("bench-landed-ask");
-        let o = Outcomes::load(&s.0).unwrap();
         // (slug, its fields, the target it takes)
         let cases = [
             ("c", r#""row":"p:p-12""#, "why/fault"),
@@ -965,10 +963,33 @@ mod tests {
             ("s", r#""plan":"/q.md","row":"p:p-19""#, "requested"),
             ("t", r#""row":"p:p-20","from":"item:m""#, "requested"),
             ("u", r#""row":"p:p-21","from":"board:p:p-17""#, "requested"),
-            // w filed p-22 but works no row, so the climb from p-22 skips it, as jq's rowkey does
+        ];
+        let ev = vals(&[
+            r##"{"action":"added","from":"p","id":"p-12","ts":"2026-11-20T10:11:00","by":"x","text":"#why/fault a fix"}"##,
+            r##"{"action":"added","from":"p","id":"p-13","ts":"2026-11-20T10:12:00","by":"human","text":"a phase #requested"}"##,
+            r##"{"action":"added","from":"p","id":"p-19","ts":"2026-11-20T10:13:00","by":"human","text":"a phase #requested"}"##,
+        ]);
+        assert_targets(&cases, &ev);
+    }
+
+    #[test]
+    fn a_board_filer_with_no_row_of_its_own_is_never_the_ask_behind_the_line() {
+        // w filed p-22 but works no row, so the climb from p-22 skips it, as jq's empty rowkey does
+        let cases = [
             ("v", r#""from":"board:p:p-22""#, "none"),
             ("w", r#""from":"human""#, "requested"),
         ];
+        let ev = vals(&[
+            r##"{"action":"added","from":"p","id":"p-22","ts":"2026-11-20T10:14:00","by":"w","text":"a line"}"##,
+        ]);
+        assert_targets(&cases, &ev);
+    }
+
+    /// Each case (slug, its fields, the target it takes) as a landed item of project p, reported
+    /// over the events `ev`.
+    fn assert_targets(cases: &[(&str, &str, &str)], ev: &[Value]) {
+        let s = Scratch::new("bench-landed-ask");
+        let o = Outcomes::load(&s.0).unwrap();
         let items: Vec<Value> = cases
             .iter()
             .map(|(slug, extra, _)| {
@@ -976,18 +997,12 @@ mod tests {
                 json::parse(&format!(r#"{{"slug":"{slug}",{done},{extra}}}"#)).unwrap()
             })
             .collect();
-        let ev = vals(&[
-            r##"{"action":"added","from":"p","id":"p-12","ts":"2026-11-20T10:11:00","by":"x","text":"#why/fault a fix"}"##,
-            r##"{"action":"added","from":"p","id":"p-13","ts":"2026-11-20T10:12:00","by":"human","text":"a phase #requested"}"##,
-            r##"{"action":"added","from":"p","id":"p-19","ts":"2026-11-20T10:13:00","by":"human","text":"a phase #requested"}"##,
-            r##"{"action":"added","from":"p","id":"p-22","ts":"2026-11-20T10:14:00","by":"w","text":"a line"}"##,
-        ]);
         let i = Inputs {
             project: "p",
             days: 14,
             now: 1_796_741_527,
             items: &items,
-            events: &ev,
+            events: ev,
             outcomes: &o,
             effect: &[],
             reds: HashMap::new(),

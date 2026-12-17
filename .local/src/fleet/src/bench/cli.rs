@@ -330,11 +330,8 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "board-tree" => {
             flags_only(c, &["--feed", "--items", "--now"])?;
             let t = whole::<i64>(c, "--now")?;
-            print(&board::tree(
-                &first_at(c, "--feed")?,
-                &first_at(c, "--items")?,
-                t,
-            ))?;
+            let (feed, items) = (first_at(c, "--feed")?, first_at(c, "--items")?);
+            print(&board::tree(&feed, &items, t))?;
         }
         "finding-limits" => op_limits(c)?,
         "finding-facts" => op_facts(c)?,
@@ -344,11 +341,8 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
         "health-rows" => op_health(c)?,
-        _ if sample_op(c)?
-            || eta::op(c)?
-            || prom_op(c)?
-            || super::reds_ops::op(c)?
-            || report::op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? => {}
+        _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
