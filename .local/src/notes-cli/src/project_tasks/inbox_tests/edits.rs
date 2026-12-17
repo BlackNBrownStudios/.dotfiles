@@ -1078,3 +1078,72 @@ fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
         "{s}"
     );
 }
+
+// ar-10069: a date-only `#at/2026-12-23` read as no gate, so dispatch started the row a week early.
+// Every write path refuses an `#at/` in neither gate form, naming the hour form, and writes nothing.
+#[test]
+fn add_tag_and_edit_refuse_an_at_gate_no_reader_holds_on() {
+    let v = vault(
+        "at-gate",
+        "",
+        "- [ ] fix(a): clean row #low <!-- id:sc-1 -->\n",
+    );
+    let w = Writer::human();
+    let one = Pick::Id("sc-1".into());
+    let before = v.read();
+    let named = |e: anyhow::Error| {
+        let e = e.to_string();
+        assert!(e.contains("#at/2026-12-31/HHMM"), "{e}");
+        assert!(e.contains("#at/YYYY-MM-DD/HHMM"), "{e}");
+    };
+    named(
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            "fix(a): wait a week #at/2026-12-31",
+            &[],
+            None,
+            None,
+            Lane::Human,
+            &w,
+            None,
+        )
+        .expect_err("add refused"),
+    );
+    let tag_as = |t: &str| {
+        tag(
+            &v.p,
+            &v.log,
+            "scratch",
+            &one,
+            &[t.to_string()],
+            &[],
+            Lane::Human,
+            &w,
+        )
+    };
+    named(tag_as("at/2026-12-31").expect_err("tag refused"));
+    let edit = |text: Option<&str>, append: Option<&str>| {
+        retext(
+            &v.p,
+            &v.log,
+            "scratch",
+            &one,
+            text,
+            append,
+            &[],
+            false,
+            None,
+            Lane::Human,
+            &w,
+        )
+    };
+    named(edit(Some("fix(a): clean row #at/2026-12-31"), None).expect_err("edit refused"));
+    named(edit(None, Some("#at/2026-12-31")).expect_err("append refused"));
+    assert_eq!(v.read(), before, "a refused write wrote nothing");
+    // NEGATIVE CONTROL: both gate forms are written.
+    assert_eq!(tag_as("at/2026-12-31/0900").unwrap(), 0);
+    assert_eq!(edit(None, Some("#at/0900")).unwrap(), 0);
+    assert!(v.read().contains("#at/2026-12-31/0900"), "{}", v.read());
+}
