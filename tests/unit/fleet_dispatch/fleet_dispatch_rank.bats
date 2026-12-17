@@ -176,6 +176,22 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'fix,v1,v2'
 }
 
+@test "runnable: an After deploy: check works no area, so one parked in review holds none and queued ones never wait on each other (ar-10179)" {
+  started_item after-deploy-5810-b7bc36a-dotfiles '' '' deploy '' review agent-runtime
+  sed -i '/^---$/i pr: o/x#5866' "$AGENT_QUEUE_DIR"/review/*-after-deploy-5810-*.md
+  started_item after-deploy-5520-929257a-dotfiles '' '' deploy '' queued agent-runtime
+  started_item after-deploy-2431-36100b9-home-config '' '' deploy '' queued agent-runtime
+  # An item that changes code in the deploy area still holds it, one at a time.
+  started_item fix1 '' '' deploy '' queued agent-runtime
+  started_item fix2 '' '' deploy '' queued agent-runtime
+  run area_holders
+  assert_success
+  assert_output ''
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'after-deploy-2431-36100b9-home-config,after-deploy-5520-929257a-dotfiles,fix1'
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
