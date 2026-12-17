@@ -882,6 +882,7 @@ impl<'a> Add<'a> {
 /// `add-run`: the add, its steps in order; the record `<file>\x1f<slug>\x1f<priority>\x1f<from>\x1f<overlap>\x1e`
 /// on `--record-fd` once it is written.
 fn add_run(c: &Call, n: &dyn story::Notes) -> Step<()> {
+    let out = record_fd(c)?;
     let dir = Path::new(c.need("--dir")?);
     let mut w = hold_world(c)?;
     let mut a = Add::new(c, dir, n)?;
@@ -899,23 +900,36 @@ fn add_run(c: &Call, n: &dyn story::Notes) -> Step<()> {
     };
     a.admit(&w, &land_pull)?;
     let path = a.steps(&land_pull)?;
-    record(c, &[&path, &a.r.slug, &a.priority, &a.from, &a.overlap])?;
+    record(out, &[&path, &a.r.slug, &a.priority, &a.from, &a.overlap])?;
     Ok(())
 }
 
-/// The record on the descriptor `--record-fd` names, for the bash that starts the item.
-fn record(c: &Call, fields: &[&str]) -> Result<(), String> {
+/// The descriptor `--record-fd` names, for the record the bash that starts the item reads; taken
+/// first, as a close-on-exec dup with the inherited one closed, so no child (notes, a wake, a
+/// background sync they start) holds the bash's `$(...)` open past this op.
+fn record_fd(c: &Call) -> Result<Option<File>, String> {
     let fd: i32 = match v(c, "--record-fd") {
-        "" => return Ok(()),
+        "" => return Ok(None),
         n => n
             .parse()
             .map_err(|_| "--record-fd is a descriptor number")?,
     };
     // SAFETY: the bash wrapper opened fd N for this call (`N>&1` into its `$(...)`), and only this
-    // writes it; closing this process's copy leaves the bash's.
-    let mut out = unsafe { File::from_raw_fd(fd) };
-    out.write_all(format!("{}\x1e", fields.join("\x1f")).as_bytes())
+    // takes it; closing this process's copy leaves the bash's.
+    let inherited = unsafe { File::from_raw_fd(fd) };
+    inherited
+        .try_clone()
+        .map(Some)
         .map_err(|e| format!("add-run: the record on fd {fd}: {e}"))
+}
+
+/// The record `<file>\x1f<slug>\x1f<priority>\x1f<from>\x1f<overlap>\x1e`.
+fn record(out: Option<File>, fields: &[&str]) -> Result<(), String> {
+    let Some(mut out) = out else {
+        return Ok(());
+    };
+    out.write_all(format!("{}\x1e", fields.join("\x1f")).as_bytes())
+        .map_err(|e| format!("add-run: the record: {e}"))
 }
 
 /// The op: it reads the hold world besides its own flags.
