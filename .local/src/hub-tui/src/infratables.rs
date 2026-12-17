@@ -213,7 +213,7 @@ impl InfraTables {
                         .glance
                         .pending_line
                         .as_ref()
-                        .map(|l| Line::styled(l.clone(), p.warn())),
+                        .map(|l| Line::styled(l.text().to_string(), p.warn())),
                 );
                 out
             }

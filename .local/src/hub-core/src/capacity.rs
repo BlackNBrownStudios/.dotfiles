@@ -32,23 +32,23 @@ const RELOAD: &str = "runners-reload";
 /// part's button runs, and `confirm` is what its confirm says.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Part {
-    pub name: String,
-    pub value: String,
-    pub sub: String,
-    pub text: String,
+    pub name: Shown,
+    pub value: Shown,
+    pub sub: Shown,
+    pub text: Shown,
     pub warn: bool,
     pub action: Option<&'static str>,
-    pub confirm: String,
+    pub confirm: Shown,
 }
 
 impl Part {
     /// The live sessions: their count, and who started them as the tile's line.
     fn live(count: usize, sub: String) -> Part {
         Part {
-            name: "LIVE".into(),
-            value: count.to_string(),
-            text: format!("{count} live: {sub}"),
-            sub,
+            name: Shown::chip("LIVE"),
+            value: Shown::chip(&count.to_string()),
+            text: Shown::note(&format!("{count} live: {sub}")),
+            sub: Shown::sub(&sub),
             ..Part::default()
         }
     }
@@ -56,12 +56,12 @@ impl Part {
     /// A timer: `on`, `stopped` or `not read`, then its details (last pass, next start).
     fn timer(name: &str, value: &str, details: Vec<String>) -> Part {
         let mut p = Part {
-            name: name.to_uppercase(),
-            value: value.into(),
-            text: match value {
+            name: Shown::chip(&name.to_uppercase()),
+            value: Shown::chip(value),
+            text: Shown::note(&match value {
                 "on" => format!("{name} on"),
                 v => format!("{name} timer {v}"),
-            },
+            }),
             ..Part::default()
         };
         for d in details {
@@ -72,12 +72,12 @@ impl Part {
 
     /// One more detail on the tile's line and the text's end.
     fn detail(&mut self, d: &str) {
-        if !self.sub.is_empty() {
-            self.sub.push_str(", ");
-        }
-        self.sub.push_str(d);
-        self.text.push_str(", ");
-        self.text.push_str(d);
+        let sub = match self.sub.full() {
+            "" => d.to_string(),
+            s => format!("{s}, {d}"),
+        };
+        self.sub = Shown::sub(&sub);
+        self.text = Shown::note(&format!("{}, {d}", self.text.full()));
     }
 }
 
@@ -157,9 +157,9 @@ fn timer_part(
         None => Part {
             warn: true,
             action: Some(RELOAD),
-            confirm: format!(
+            confirm: Shown::note(&format!(
                 "Reload the runners? agentctl reload re-arms the {name} timer, so its passes run on schedule again; if {name} is switched off in Settings it stays off."
-            ),
+            )),
             ..Part::timer(name, "stopped", last)
         },
     }
@@ -343,19 +343,31 @@ mod tests {
                 ..Sources::default()
             },
         );
-        let tile = |p: &Part| (p.name.clone(), p.value.clone(), p.sub.clone());
+        let tile = |p: &Part| {
+            (
+                p.name.full().to_string(),
+                p.value.full().to_string(),
+                p.sub.full().to_string(),
+            )
+        };
         assert_eq!(
             tile(&c.parts[0]),
             (
-                "LIVE".into(),
-                "4".into(),
-                "2 hand, 1 dispatched (2/40 run units), 1 other".into()
+                "LIVE".to_string(),
+                "4".to_string(),
+                "2 hand, 1 dispatched (2/40 run units), 1 other".to_string()
             )
         );
         assert_eq!(c.parts[1].name, "DISPATCH");
         assert_eq!(c.parts[1].value, "on");
-        assert!(c.parts[1].sub.starts_with("next ") && c.parts[1].sub.ends_with(", held: HOLD"));
-        assert_eq!(c.parts[1].text, format!("dispatch on, {}", c.parts[1].sub));
+        assert!(
+            c.parts[1].sub.full().starts_with("next ")
+                && c.parts[1].sub.full().ends_with(", held: HOLD")
+        );
+        assert_eq!(
+            c.parts[1].text.full(),
+            format!("dispatch on, {}", c.parts[1].sub.full())
+        );
         let mut timers = on();
         timers.insert("agentctl@shepherd.service".into(), 0);
         let c = build(
@@ -367,7 +379,7 @@ mod tests {
         );
         assert_eq!(
             tile(&c.parts[2]),
-            ("SHEPHERD".into(), "stopped".into(), String::new())
+            ("SHEPHERD".to_string(), "stopped".to_string(), String::new())
         );
         assert_eq!(c.parts[2].text, "shepherd timer stopped");
     }
@@ -383,7 +395,7 @@ mod tests {
                 ..Sources::default()
             },
         );
-        assert!(c.parts[1].text.starts_with("dispatch on, next "));
+        assert!(c.parts[1].text.full().starts_with("dispatch on, next "));
         assert_eq!(c.parts[1].action, None);
         assert_eq!(c.parts[2].text, "shepherd timer stopped");
         assert!(c.parts[2].warn);
@@ -452,7 +464,7 @@ mod tests {
             },
         );
         assert!(c.parts[2].warn);
-        assert!(c.parts[2].text.ends_with(", stuck"));
+        assert!(c.parts[2].text.full().ends_with(", stuck"));
         assert_eq!(c.parts[2].action, None);
     }
 
@@ -468,7 +480,10 @@ mod tests {
                 ..Sources::default()
             },
         );
-        assert!(c.parts[1].text.ends_with(", held: fleet-assess says HOLD"));
+        assert!(c.parts[1]
+            .text
+            .full()
+            .ends_with(", held: fleet-assess says HOLD"));
     }
 
     #[test]
@@ -479,7 +494,7 @@ mod tests {
         std::fs::write(&h, r#"{"live_runs":2,"max_live":40,"held":null}"#).unwrap();
         let f = Fake::default();
         let c = read(&f, &sessions(), &h);
-        assert!(c.parts[0].text.contains("2/40 run units"));
+        assert!(c.parts[0].text.full().contains("2/40 run units"));
         assert!(
             f.calls.borrow().iter().all(|a| a[0] != "fleet-dispatch"),
             "the slow headroom walk is never run"
@@ -496,6 +511,7 @@ mod tests {
         assert!(stale.starts_with("stale, last pass 4"), "{stale}");
         assert!(read(&f, &sessions(), &h).parts[0]
             .text
+            .full()
             .contains("run units unknown"));
         let c = read(
             &Fake {
@@ -506,7 +522,7 @@ mod tests {
             &d.join("none.json"),
         );
         std::fs::remove_dir_all(&d).unwrap();
-        assert!(c.parts[0].text.contains("run units unknown"));
+        assert!(c.parts[0].text.full().contains("run units unknown"));
         assert!(c
             .errors
             .iter()

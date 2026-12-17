@@ -37,8 +37,8 @@ function snapLine() {
 // words. Its bar is keyed by the part's place, since its text moves with the timer's last run.
 // The part is a typed tile (hub_core::capacity::Part: name, value, unit line), its button under the line.
 function capPart(p, i) {
-  const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: p.confirm }) : "";
-  return statTile(p, act);
+  const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: shownFull(p.confirm) }) : "";
+  return statTile({ ...p, name: shownFull(p.name) }, act);
 }
 
 function sessionsHead() {

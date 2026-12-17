@@ -1353,7 +1353,7 @@ fn a_day_log_record_carrying_points_puts_growing_on_the_home_projects_card() {
         card.parts
             .iter()
             .find(|p| p.label == "Growing")
-            .map(|p| p.value.clone())
+            .map(|p| p.value.full().to_string())
     };
     // A day-log record of today where demo filed more points than it closed, read through the
     // same `projects::board_flow` `projtab::load` calls on the App's `files.daylog`.

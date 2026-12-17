@@ -199,7 +199,7 @@ mod tests {
     #[test]
     fn a_section_table_s_prefixed_query_sends_only_its_matching_rows_and_a_summary() {
         let acct = |name: &str, kind: &str| hub_core::burn::Account {
-            name: name.into(),
+            account: name.into(),
             kind: kind.into(),
             ..Default::default()
         };
@@ -228,7 +228,7 @@ mod tests {
             ("bq".to_string(), "group:infra".to_string()),
         ]);
         let b = board(&c, &CostsQuery::default(), &all);
-        let names: Vec<&str> = b.burn.accounts.iter().map(|a| a.name.as_str()).collect();
+        let names: Vec<&str> = b.burn.accounts.iter().map(|a| a.account.as_str()).collect();
         assert_eq!(names, ["codex"]);
         let t = b.burn.table.as_ref().unwrap();
         assert_eq!((t.total, t.shown), (2, 1));

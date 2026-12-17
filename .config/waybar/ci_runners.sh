@@ -53,6 +53,8 @@ jq -e '.glance' <<< "$raw" >/dev/null 2>&1 || prom_down "hub ci: no glance in it
 # bounded: a numeric setting
 jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM" --arg lc "$(label_colour)" --argjson hot "$HOT_RATIO" '
   def esc: tostring | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+  # A hub_core display::Shown as its uncut words; a plain string (an older hub) as it is.
+  def words: if type == "object" then (.full // .text) else . end;
   def paint($c): "<span color='"'"'\($c)'"'"'>\(.)</span>";
   def pad($n): tostring | . + (" " * ([$n - length, 0] | max));
   def lpad($n): tostring | (" " * ([$n - length, 0] | max)) + .;
@@ -126,7 +128,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
      + (if $g.queued > 0 and $g.oldest != null then " (oldest \($g.oldest | dur))" else "" end)
      + (if $g.drain == null then ""
         elif $g.drain.secs != null then ", drains in ~\($g.drain.secs | dur) at \($g.drain.per_hour) jobs/h" + (if ($g.drain.pool // "") == "" then "" else " (\($g.drain.pool | esc) last)" end)
-        else ", drain - (\($g.drain.why // "no pace"))" end)
+        else ", drain - (\($g.drain.why | words // "no pace"))" end)
      + (if $g.cpu == null then "" else ", CPU used \($g.cpu.used | round)/\($g.cpu.cores | round) cores (\($g.cpu.used / $g.cpu.cores * 100 | round)%)" end)
      + (if $g.units == null then "" else ", \($g.units.brief)" end)
      + (if $g.done_1h == null then "" else ", \($g.done_1h) done 1h" + ($g.pass_1h | wpass) end)
@@ -136,7 +138,7 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
         else "" end)) as $head
   | ((if ($g.parts | length) == 0 then ["no data"]
       else $g.parts | map(.level as $l | "\(.name | esc) " + ($l | word | paint($colour[$l | lvl]))) end)
-     + (if $g.feed then [$g.feed | esc | paint($red)] else [] end)) as $parts
+     + (if $g.feed then [$g.feed | words | esc | paint($red)] else [] end)) as $parts
   | ([$g.kinds[].kind | length] + [4] | max) as $kw
   # RUNNING is the jobs of the kind running, USUAL how long one of them usually runs (hub_core::machines::Pool).
   | ([$g.kinds[] | ((.kind | pad($kw) | esc) + " " + (.running | num | lpad(7))
@@ -192,14 +194,14 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
     ) as $body
   | ([$ms[] | bbar | select(. != "")] | join(" ")) as $cells
   | {
-      text: (if $g.unread then ("CI: " | paint($lc)) + ($g.unread | esc | paint($yel))
+      text: (if $g.unread then ("CI: " | paint($lc)) + ($g.unread | words | esc | paint($yel))
              else (("CI r:" | paint($lc)) + "\($g.busy) " + ("q:" | paint($lc))
              + "\($g.queued)") end),
       tooltip: ("<b>CI runners</b>" + (if $cells == "" then "" else "  " + $cells end) + "\n\($head)\nci: \($parts | join(", "))\n"
-        + ([$nobody[] | esc | paint($red) | . + "\n"] | join(""))
+        + ([$nobody[] | words | esc | paint($red) | . + "\n"] | join(""))
         + (if ($g.idle // 0) == 0 then ""
            else "Forgejo \($g.idle) idle, waiting for a job\n" end)
-        + (if $g.unity == null then "" else ($g.unity.line | esc) + "\n" end)
+        + (if $g.unity == null then "" else ($g.unity.line | words | esc) + "\n" end)
         + (if ($g.hosted // []) == [] then ""
            else "github-hosted running: " + ($g.hosted | map("\(.repo) \(.n)") | join(", ") | esc) + "\n" end)
         + "<tt>\($body | join("\n"))</tt>"),

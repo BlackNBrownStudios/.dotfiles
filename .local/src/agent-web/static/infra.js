@@ -37,8 +37,8 @@ const grafanaBase = () => (ist.data && ist.data.grafana) || "";
 const gLink = (uid, text) => grafanaBase() ? `<a class="glink" href="${esc(grafanaBase())}/d/${uid}" target="_blank" rel="noopener">${esc(text)}</a>` : "";
 
 
-// The head and the waiting line are hub_core::ci::Glance's (`head`, `pending_line`), served as words.
-const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc(g.pending_line)}</div>` : "");
+// The head and the waiting line are hub_core::ci::Glance's (`head`, `pending_line`), each a Shown.
+const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc(shownFull(g.pending_line))}</div>` : "");
 
 // The tiles are hub_core::infra::Infra::kpis: the value, the lines and the hue, judged once for the
 // hub too. A tile's colour is its tone; a count with no verdict (SESSIONS) has none and is blue, and
@@ -57,7 +57,7 @@ function spaceSection(sp) {
   const done = sp.done > 0 ? `<div class="muted">done ${tblLink(sp.done_link, `24h ${sp.done}`)}</div>` : "";
   const line = (t) => (shownFull(t) ? `<div class="muted">${esc(shownFull(t))}</div>` : "");
   // The head is hub_core::workload::Space::stats: other's share is amber at OTHER_HIGH (its `warn`).
-  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="kb-tiles roomy stats">${sp.stats.map((s) => statTile({ ...s, value: shownFull(s.value), sub: shownFull(s.sub) })).join("")}</div>${done}` +
+  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="kb-tiles roomy stats">${sp.stats.map((s) => statTile(s)).join("")}</div>${done}` +
     INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note) + line(sp.no_owner_note);
 }
 
@@ -261,11 +261,11 @@ function failed24h() {
 }
 function runnersSection(ci) {
   // The head the TUI and the waybar hover read too (hub_core::ci::Glance): each slot once.
-  const g = ci.glance, head = g ? `<div class="cline">${esc(g.head)}</div>` : "";
+  const g = ci.glance, head = g ? `<div class="cline">${esc(shownFull(g.head))}</div>` : "";
   let html = secHead("ci", "Runners", infraN("runners"), ci.red.length ? "bad" : bld.data?.counts?.recent_red ? "warn" : "") + head + poolSection(g && g.units) + failed24h();
   // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces. It
   // is a live fault, a red row, never the look of a failed read.
-  if (ci.red.length) html += `<div class="panel">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">${TONE_WORD.bad}</span><span class="pt">${esc(r)}</span></div>`).join("")}</div>`;
+  if (ci.red.length) html += `<div class="panel">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">${TONE_WORD.bad}</span><span class="pt">${esc(shownFull(r))}</span></div>`).join("")}</div>`;
   return html + INFRA_T.runners.html();
 }
 // A queue row is a group of jobs (one workflow of a repo and kind, hub_core::ci::Queued), its `n` the

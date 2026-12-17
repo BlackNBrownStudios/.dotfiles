@@ -3,6 +3,7 @@
 
 use super::Card;
 use crate::ci::Glance;
+use crate::display::Shown;
 use crate::home::Level;
 use crate::reading::NOT_READ;
 
@@ -10,17 +11,17 @@ use crate::reading::NOT_READ;
 /// as its unit; the Queued part says NOT READ too.
 pub(super) fn headline(mut c: Card, g: &Glance) -> Card {
     let Some(why) = &g.unread else {
-        c.big = g.busy.to_string();
+        c.big = Shown::note(&g.busy.to_string());
         c.unit = "CI running".into();
         return c;
     };
-    c.big = NOT_READ.to_uppercase();
-    c.unit = why.clone();
+    c.big = Shown::note(&NOT_READ.to_uppercase());
+    c.unit = why.full().to_string();
     if c.level != Level::Red {
         c.level = Level::Warn;
     }
     for p in c.parts.iter_mut().filter(|p| p.label == "Queued") {
-        p.value = NOT_READ.into();
+        p.value = Shown::note(NOT_READ);
         p.level = Level::Nodata;
     }
     c

@@ -119,7 +119,8 @@ pub struct Row {
     pub clean: usize,
     pub kind: Kind,
     /// One glyph per night of the lane, oldest first: `.` `k` `F` `-`.
-    pub strip: String,
+    #[serde(rename = "strip")]
+    pub glyphs: String,
     /// The same nights as `Mark::name`, oldest first.
     pub history: Vec<&'static str>,
 }
@@ -228,7 +229,7 @@ pub fn fold(workflow: &str, nights: Vec<(Night, Vec<Suite>)>) -> LaneHistory {
                 rate,
                 clean,
                 kind,
-                strip: marks.iter().map(|m| m.glyph()).collect(),
+                glyphs: marks.iter().map(|m| m.glyph()).collect(),
                 history: marks.iter().map(|m| m.name()).collect(),
             }
         })
@@ -392,7 +393,7 @@ impl Report {
                     format!("{:?}", r.kind).to_lowercase(),
                     r.tier,
                     r.class,
-                    r.strip
+                    r.glyphs
                 );
             }
         }
