@@ -362,7 +362,6 @@ epic_projects() {
       say "epics: no roadmap for $name"
     fi
   done < <(jq -r '.[] | [.name, .profile // "", .dir // ""] | @tsv' <<<"$stats")
-  rm -f -- "$rmf"
 }
 
 # epic_scores -> every epic score, oldest first (each project's outcomes/<p>/epics/scores.jsonl)

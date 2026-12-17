@@ -88,7 +88,6 @@ What the watch says now: $(triage_watch_now "$2")" \
         "$q a step only you can take ($5): do it, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     fi
     [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || id=$(sed -nE '/[Aa]sk [A-Za-z0-9]+ stands for it/{s/.*[Aa]sk ([A-Za-z0-9]+) stands for it.*/\1/p;q;}' "$err")
-    rm -f "$err"
     [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || { say "triage: could not ask about the spent red $2"; id=''; }
   fi
   printf '%s' "$id"
