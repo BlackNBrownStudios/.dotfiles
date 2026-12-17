@@ -567,10 +567,10 @@ fn classifies_watched_paths() {
         one(Path::new("/h/.notes/outbox.md")).as_deref(),
         Some(OUTBOX_EVENT)
     );
-    // The chain record refreshes Daily's outbox, Runners (a fleet event) and Costs' Burn.
+    // The chain record refreshes Daily's outbox and Runners (both on `outbox`) and Costs' Burn.
     assert_eq!(
         classify(Path::new("/h/.local/state/notes/ingest.jsonl")),
-        [OUTBOX_EVENT, FLEET_EVENT, COSTS_EVENT]
+        [OUTBOX_EVENT, COSTS_EVENT]
     );
     assert_eq!(
         classify(Path::new("/h/.local/state/notes/ingest.jsonl.tmp")),

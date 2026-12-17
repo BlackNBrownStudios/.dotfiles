@@ -409,7 +409,8 @@ $("scroll").addEventListener("click", (e) => {
 const verdQ = tblReads([vst, dspT], { shown: () => logShows("verdicts"), kinds: ["fleet", "asks", "sessions"] });
 LOG_PARTS.push({ sec: "verdicts", show: verdQ.show, onEvent: verdQ.onEvent });
 
-// Runners reads the table, or the runner page open, while it shows: again on their events, and on
+// Runners reads the table, or the runner page open, while it shows: again on their events (the chain
+// record, which dispatch's day and the ingest page read, pushes as `outbox`), and on
 // Infra's cadence so the ages and a runner page's status move with no event (the tick lives only
 // while Runners shows). A failed re-read keeps the last page under why.
 const fleetQ = tblReads(fst, {
@@ -423,7 +424,7 @@ const fleetQ = tblReads(fst, {
     rst.err = p.errPath === want ? p.err : null;
   },
   draw: renderRunners,
-  kinds: ["fleet", "asks", "sessions"],
+  kinds: ["fleet", "asks", "sessions", "outbox"],
   ms: INFRA_REFRESH_MS,
 });
 // TABS.sessions (sessions.js) calls these for the Runners inner tab.
@@ -432,7 +433,6 @@ function runnersShow() {
   if (rst.name !== name) Object.assign(rst, { name, data: null, err: null, log: null, sel: "", open: new Set(), folds: {} });
   return fleetQ.show();
 }
-// The chain record pushes a fleet event too, so the ingest runner page re-reads on it.
 function runnersEvent(ev) {
   fleetQ.onEvent(ev);
 }

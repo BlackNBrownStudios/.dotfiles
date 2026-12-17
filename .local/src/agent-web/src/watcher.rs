@@ -407,7 +407,7 @@ pub(super) const QUEUE_EVENT: &str = r#"{"kind":"queue"}"#;
 /// The outbox or notes' ingest log moved, which `notes` appends each row write to: the board
 /// feed and its stats read afresh.
 pub(super) const OUTBOX_EVENT: &str = r#"{"kind":"outbox"}"#;
-/// A runner ledger or the chain record moved: Runners, a runner's page and Log's Judges read afresh.
+/// A runner ledger moved: Runners, a runner's page, Log's Judges and the judge-eval cache read afresh.
 pub(super) const FLEET_EVENT: &str = r#"{"kind":"fleet"}"#;
 /// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
 pub(super) const SETTINGS_EVENT: &str = r#"{"kind":"settings"}"#;
@@ -440,15 +440,13 @@ pub(super) const CANDIDATES_EVENT: &str = r#"{"kind":"candidates"}"#;
 /// A Sentinel watch changed state: the Alerts tab reads afresh.
 pub(super) const ALERTS_EVENT: &str = r#"{"kind":"alerts"}"#;
 
-/// The events a changed path stands for, each a view that reads it. Most paths are one view's; the
-/// chain record (notes' `ingest.jsonl`) is read by Daily's outbox and the board feed, by Runners
-/// (dispatch's day, the ingest runner's steps) and by Costs' Burn (dispatch's drip), so a dispatch or
-/// land line refreshes all three.
+/// The events a changed path stands for. Most paths are one view's. The chain record (notes'
+/// `ingest.jsonl`) is `outbox`, which Daily's outbox, the board feed and Runners (dispatch's day, the
+/// ingest runner's steps) refresh on, and `costs` for Burn's dispatch drip. Not `fleet`: that
+/// outdates judge-eval (35 s), which does not read the record and which its many lines would rerun.
 pub(super) fn classify(p: &Path) -> Vec<String> {
     if is_chain_record(p) {
-        return [OUTBOX_EVENT, FLEET_EVENT, COSTS_EVENT]
-            .map(String::from)
-            .into();
+        return [OUTBOX_EVENT, COSTS_EVENT].map(String::from).into();
     }
     kind(p).into_iter().collect()
 }
