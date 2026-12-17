@@ -341,3 +341,29 @@ watch() {
   assert_line 'Runners'
   refute_output --partial 'unreadable:'
 }
+
+@test "health --coverage: a failed coverage store call says unreadable and exits 1, never an empty OK" {
+  watch life-watch OK '[Lifecycle]'
+  source_untraced "$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
+  run cmd_health --coverage
+  assert_success
+  assert_output ''
+  # An older build with no health-coverage op, or any failed call (ar-10182 review).
+  eval "real_$(declare -f bench_store)"
+  bench_store() { [ "$1" = health-coverage ] && return 64; real_bench_store "$@"; }
+  run cmd_health --coverage
+  assert_failure
+  assert_output 'unreadable: fleet-bench store health-coverage failed'
+}
+
+@test "health: one unread watch past its window beside a pending one leaves the part UNCOVERED" {
+  date -d '-1 minute' +%s > "$TRIAGE_WATCH_STATE/queue-watch.since"
+  rm "$TRIAGE_WATCH_STATE/runner-watch.state"
+  printf 'name: fast-watch\nprobe: command\nexpect_cmd: "true"\ninterval: 10s\nflows: [Runners]\n' > "$TRIAGE_WATCHES/fast-watch.yaml"
+  run "$SUBJECT" health
+  assert_line --regexp '^Runners +UNCOVERED +'
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_line 'Runners'
+  refute_output --partial 'unreadable: Runners'
+}

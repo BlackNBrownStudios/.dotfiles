@@ -52,7 +52,7 @@ cmd_health() {
   done
   rows=$(health_rows) || return 1
   if [ "$cov" = 1 ]; then
-    rows=$(bench_store health-coverage --rows <(printf '%s\n' "$rows"))
+    rows=$(bench_store health-coverage --rows <(printf '%s\n' "$rows")) || { echo "unreadable: fleet-bench store health-coverage failed"; return 1; }
     [ -z "$rows" ] || { echo "$rows"; return 1; }
     return 0
   fi

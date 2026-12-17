@@ -921,10 +921,11 @@ fn episode(g: &[&Value], rs: Option<&Vec<&Value>>, t: f64, l: &Limits) -> Value 
 /// state` lines, the state already read STALE, UNKNOWN, TRIP/Q or PENDING by the bash) as `part TAB
 /// verdict TAB watch=STATE, ...` per part in its order, the worst reading deciding (a STALE or UNKNOWN
 /// reading counts as ERROR; a watch with no reading yet shows beside its part but does not cover it,
-/// and one Sentinel has not had time to read, PENDING, makes it PENDING, not UNCOVERED), then `! TAB
+/// and one Sentinel has not had time to read, PENDING, makes it PENDING only when every watch of the
+/// part is: an unread watch past its window outranks it, so it never hides a real gap), then `! TAB
 /// watch TAB name` for a `flows:` name that is no part.
 pub fn health_rows(parts: &str, tags: &str) -> String {
-    const NAMES: [&str; 6] = ["UNCOVERED", "PENDING", "OK", "TRIP/Q", "TRIP", "ERROR"];
+    const NAMES: [&str; 6] = ["PENDING", "UNCOVERED", "OK", "TRIP/Q", "TRIP", "ERROR"];
     let order: Vec<&str> = parts.split_terminator('\n').collect();
     let mut list: HashMap<&str, String> = HashMap::new();
     let mut worst: HashMap<&str, usize> = HashMap::new();
@@ -947,15 +948,15 @@ pub fn health_rows(parts: &str, tags: &str) -> String {
             "TRIP" => 4,
             "TRIP/Q" => 3,
             "OK" => 2,
-            "PENDING" => 1,
-            _ => 0,
+            "PENDING" => 0,
+            _ => 1,
         };
         let m = worst.entry(p).or_default();
         *m = (*m).max(r);
     }
     let mut out = String::new();
     for p in order.iter().filter(|p| !p.is_empty()) {
-        let name = NAMES[worst.get(p).copied().unwrap_or(0)];
+        let name = NAMES[worst.get(p).copied().unwrap_or(1)];
         out += &format!("{p}\t{name}\t{}\n", list.get(p).map_or("-", String::as_str));
     }
     stale.iter().for_each(|s| out += &format!("{s}\n"));
@@ -1324,10 +1325,11 @@ mod tests {
         );
         assert_eq!(health_rows("A\n", ""), "A\tUNCOVERED\t-\n");
         // A watch Sentinel has not had time to read leaves its part PENDING, below any reading it has.
-        let tags = "w1\tA\tPENDING\nw2\tB\tPENDING\nw3\tB\tOK\nw4\tC\tPENDING\nw5\tC\tTRIP\nw6\tD\tnew\nw7\tD\tPENDING\n";
+        // One unread watch past its window beside a pending one is a real gap: D reads UNCOVERED, either order.
+        let tags = "w1\tA\tPENDING\nw2\tB\tPENDING\nw3\tB\tOK\nw4\tC\tPENDING\nw5\tC\tTRIP\nw6\tD\tnew\nw7\tD\tPENDING\nw8\tE\tPENDING\nw9\tE\tnew\n";
         assert_eq!(
-            health_rows("A\nB\nC\nD\n", tags),
-            "A\tPENDING\tw1=PENDING\nB\tOK\tw2=PENDING, w3=OK\nC\tTRIP\tw4=PENDING, w5=TRIP\nD\tPENDING\tw6=new, w7=PENDING\n"
+            health_rows("A\nB\nC\nD\nE\nF\n", tags),
+            "A\tPENDING\tw1=PENDING\nB\tOK\tw2=PENDING, w3=OK\nC\tTRIP\tw4=PENDING, w5=TRIP\nD\tUNCOVERED\tw6=new, w7=PENDING\nE\tUNCOVERED\tw8=PENDING, w9=new\nF\tUNCOVERED\t-\n"
         );
         let rows = "A\tPENDING\tw1=PENDING\nB\tOK\tw3=OK\n";
         assert_eq!(
@@ -1341,5 +1343,34 @@ mod tests {
             "C\nstale flows name: w9 names Ghost\n"
         );
         assert_eq!(health_coverage("A\tOK\tw1=OK\n"), "");
+    }
+
+    #[test]
+    fn pending_tags_reads_an_unread_watch_pending_only_inside_its_window_on_a_young_state() {
+        use crate::test_util::{write, Scratch};
+        let d = Scratch::new("pending-tags");
+        let (w, st) = (d.0.join("watches"), d.0.join("state"));
+        let (ws, ss) = (w.to_str().unwrap(), st.to_str().unwrap());
+        write(&w.join("hourly.yaml"), "interval: 1h\n");
+        write(&w.join("fast.yaml"), "interval: 5m\n");
+        let now = 1_000_000;
+        let tags = "hourly\tA\tnew\nfast\tB\tnew\nread\tC\tOK\n";
+        // No .since at all: no start, so every `new` stands.
+        assert_eq!(pending_tags(tags, ws, ss, now), tags);
+        // The state began 20 minutes ago: inside the hourly watch's 3h window, past the 5m one's 15m.
+        write(&st.join("read.since"), &(now - 1200).to_string());
+        assert_eq!(
+            pending_tags(tags, ws, ss, now),
+            "hourly\tA\tPENDING\nfast\tB\tnew\nread\tC\tOK\n"
+        );
+        // A leftover .since of a watch no line names does not pin the start old.
+        write(&st.join("retired.since"), &(now - 86_400 * 30).to_string());
+        assert_eq!(
+            pending_tags(tags, ws, ss, now),
+            "hourly\tA\tPENDING\nfast\tB\tnew\nread\tC\tOK\n"
+        );
+        // A state a day old: nothing is pending.
+        write(&st.join("fast.since"), &(now - 86_400).to_string());
+        assert_eq!(pending_tags(tags, ws, ss, now), tags);
     }
 }
