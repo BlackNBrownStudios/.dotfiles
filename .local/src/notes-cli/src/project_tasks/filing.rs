@@ -127,7 +127,8 @@ const INBOX_PLAN: &str = "inbox-plan";
 ///   nothing would file that line, so the writer files its row itself ([`Writer::self_files`])
 ///   under the checks triage gives a follow-up: the twin refusal, the evidence gate and the daily
 ///   cap (the human's ask, 2026-12-02, ar-7321). That switch is the one branch: no writer skips
-///   intake (ar-7422).
+///   intake (ar-7422), bar the admission rows [`Writer::inboxes_row`] reads (a walk's story row,
+///   the `epic: new` of a plan the human approved in their own session).
 ///
 /// A name is the process's, never the caller's word: `--origin <name>` counts only when it is
 /// the runner's own `AGENTCTL_NAME` (with no session in the environment) or the parent process
@@ -164,6 +165,12 @@ pub struct Writer {
     /// A claude session writes (the derived caller has a claude ancestor): its own row, filed while
     /// triage is off, is held to triage's grammar ([`Writer::held_to_grammar`]).
     pub(super) session: bool,
+    /// The session id of a claude session the human opened: a session with no queue item and no
+    /// runner. Only its approved plan's epic skips the outbox ([`Writer::approved_plan_epic`]).
+    pub(super) attended: Option<String>,
+    /// The approved-plan ledger [`Writer::approved_plan_epic`] reads: the plans store's in
+    /// [`Writer::from_env`], none elsewhere, so a test's writer reads only the ledger it is given.
+    pub(super) approvals: Option<std::path::PathBuf>,
     /// Whether inbox-triage reads the outbox, so a row may wait there.
     pub(super) triage: Triage,
     /// The agent-queue asked which live item holds a row like this one ([`overlap`]), or owns its
@@ -188,11 +195,15 @@ impl Writer {
         } else {
             Vec::new()
         };
+        let base = Writer::of(item, session, runner, origin, &parent, plan);
         Writer {
             ingest: Self::ingest_unit(&caller),
             triage: Triage::Probe,
             queue: Some(QUEUE_BIN.to_string()),
-            ..Writer::of(item, session, runner, origin, &parent, plan)
+            // A headless claude (`claude -p`) has no human to approve its plan.
+            attended: base.attended.clone().filter(|_| !caller.headless),
+            approvals: Some(agent_core::store::path("plans").join(APPROVED_LEDGER)),
+            ..base
         }
     }
 
@@ -269,6 +280,8 @@ impl Writer {
             cause: None,
             person: !automated && origin.is_none(),
             session: session.is_some(),
+            attended: session.filter(|_| !unattended),
+            approvals: None,
             triage: Triage::On,
             queue: None,
             pr: None,
@@ -313,6 +326,8 @@ impl Writer {
             cause: None,
             person: false,
             session: false,
+            attended: None,
+            approvals: None,
             triage: Triage::On,
             name: None,
             refused: None,

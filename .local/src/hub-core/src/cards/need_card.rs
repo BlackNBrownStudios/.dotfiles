@@ -13,7 +13,7 @@ pub fn needs(home: &crate::home::Home) -> Card {
         "Needs you",
         "Home's Needs you: what only the human can do; agent work is routed, not listed",
     );
-    c.big = count.to_string();
+    c.big = Shown::note(&count.to_string());
     c.unit = "waiting on you".into();
     for (label, n) in home.parts() {
         c = if label == crate::home::ONLY_YOU || label == crate::home::SESSIONS {
@@ -44,7 +44,7 @@ pub fn needs(home: &crate::home::Home) -> Card {
     // Nothing waiting is a green zero, never no data: Home answered.
     c.level = lvl(count, Level::Warn);
     if !home.errors.is_empty() {
-        c.error = Some(Shown::joined(&home.errors, "; "));
+        c.error = Some(Shown::note(&Shown::joined(&home.errors, "; ")));
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }

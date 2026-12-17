@@ -7,7 +7,7 @@ use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{answer, check, delay, judge, learn, list, relay, route, set};
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// What an op printed on stdout, and its exit.
@@ -1233,8 +1233,11 @@ fn batch_take(env: &Env, file: &str) {
 }
 
 /// Park each ask the last batch left open, once: back from its batch park, an ask stays in each
-/// day's batch until answered.
+/// day's batch until answered. A decision sheet, or an ask an open board row is gated on
+/// (`#ask/<id>`), is never parked: the park would hide the rows that wait on it (ar-10075). A
+/// board that cannot be read parks nothing, so no gating ask is parked unseen.
 fn batch_park_left(env: &Env, file: &str) {
+    let mut gates: Option<Option<HashSet<String>>> = None;
     for id in batch_ids(file) {
         let Some(f) = env.find(&id) else { continue };
         let a = env.ask(&f);
@@ -1242,8 +1245,18 @@ fn batch_park_left(env: &Env, file: &str) {
         if a.get("status") != "pending"
             || a.get("parked_until") > now_utc.as_str()
             || !a.get("batch_parked").is_empty()
+            || a.get("question").starts_with(SHEET_Q)
         {
             continue;
+        }
+        // The board is read once, and only when some ask is left to park.
+        match gates.get_or_insert_with(board_gates) {
+            None => {
+                eprintln!("agent-ask batch: the board could not be read; parked nothing, so no ask a row waits on is hidden");
+                return;
+            }
+            Some(g) if g.contains(&id) => continue,
+            Some(_) => {}
         }
         // The stamp goes first, so a run cut off between the two writes leaves it listed, never
         // parked twice.
@@ -1258,6 +1271,37 @@ fn batch_park_left(env: &Env, file: &str) {
             eprintln!("agent-ask batch: could not park {id}; it stays in the batch");
         }
     }
+}
+
+/// How a decision sheet's question opens: fleet-dispatch's `SHEET_Q` (lib/verdicts.sh) writes it.
+/// The batch's bats case posts its sheet with the question verdicts.sh sets, so it fails when the two drift.
+const SHEET_Q: &str = "Decision sheet:";
+
+/// The asks an open board row is gated on: `notes board --json --later` (both lanes, every
+/// profile, a later release's rows too). None when the board cannot be read.
+fn board_gates() -> Option<HashSet<String>> {
+    let r = sys::run(&["notes", "board", "--json", "--later"], &Opt::quiet());
+    if !r.ok() {
+        return None;
+    }
+    gates_of(&r.out)
+}
+
+/// The ask id of each `#ask/<id>[/<option>...]` gate on a row of the feed's `rows` and `later`;
+/// None when the text is no feed (no `rows` array).
+fn gates_of(feed: &str) -> Option<HashSet<String>> {
+    let v = json::parse(feed)?;
+    if !matches!(v.at("rows"), json::Value::Arr(_)) {
+        return None;
+    }
+    let rows = v.at("rows").items().iter().chain(v.at("later").items());
+    Some(
+        rows.flat_map(|r| r.at("tags_cased").items())
+            .filter_map(|t| t.as_str()?.strip_prefix("ask/"))
+            .map(|rest| rest.split('/').next().unwrap_or(rest).to_string())
+            .filter(|id| !id.is_empty())
+            .collect(),
+    )
 }
 
 /// Today's batch rows, `<day> TAB id TAB project TAB recommend TAB question`: each pending ask the
@@ -1360,6 +1404,19 @@ mod tests {
                 "status: pending\njudge: human\njudge_rule: t\njudge_level: repo\nrecommend: a\n"
             )
         ));
+    }
+
+    #[test]
+    fn a_rows_ask_gate_names_its_ask_whatever_option_follows() {
+        let feed = r#"{"rows":[{"tags_cased":["of/al-14","ask/vu0t9L/project"]},{"tags_cased":["ask/Ab1"]},{"tags_cased":["askew/x","after/ask-1"]}],"later":[{"tags_cased":["ask/LaT3r/a/b"]}]}"#;
+        let g = gates_of(feed).unwrap();
+        let mut ids: Vec<&str> = g.iter().map(String::as_str).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["Ab1", "LaT3r", "vu0t9L"]);
+        assert_eq!(gates_of(r#"{"rows":[]}"#).map(|g| g.len()), Some(0));
+        // No feed is no proof that no row waits: the caller parks nothing.
+        assert!(gates_of("").is_none());
+        assert!(gates_of(r#"{"today":"x"}"#).is_none());
     }
 
     #[test]

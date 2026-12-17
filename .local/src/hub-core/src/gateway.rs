@@ -304,7 +304,7 @@ impl<'a> Ctx<'a> {
         self.snap?.sources.iter().find(|s| s.source == name)
     }
     fn account(&self, name: &str) -> Option<&'a Account> {
-        self.burn.accounts.iter().find(|a| a.name == name)
+        self.burn.accounts.iter().find(|a| a.account == name)
     }
     /// The gateway's edges out of `model`, through its alias: `none` with no edge, `?` when the
     /// config was not read.
@@ -686,7 +686,7 @@ fn pools(c: &Ctx) -> Vec<String> {
     out.extend(s.sources.iter().filter(|x| x.kind == "codex").map(|x| {
         let used = c
             .account(&x.source)
-            .map_or("-".into(), |a| a.used_text.clone());
+            .map_or("-".to_string(), |a| a.used_text.full().to_string());
         format!(
             "source {} {} Codex plan, {}, week used {used}",
             x.priority.as_deref().unwrap_or("-"),

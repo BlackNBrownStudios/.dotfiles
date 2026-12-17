@@ -289,7 +289,7 @@ fn disagree(
             _ => None,
         });
         // An empty big (Costs with nothing read) is no metric at all.
-        if metric != Some(c.big.as_str()).filter(|b| !b.is_empty()) {
+        if metric != Some(c.big.full()).filter(|b| !b.is_empty()) {
             bad.push(format!("{}: card {} but document {metric:?}", c.tab, c.big));
         }
         let pills: Vec<(&str, &str)> = sec
@@ -303,7 +303,7 @@ fn disagree(
         let parts: Vec<(&str, &str)> = c
             .parts
             .iter()
-            .map(|x| (x.label.as_str(), x.value.as_str()))
+            .map(|x| (x.label.full(), x.value.full()))
             .collect();
         if pills != parts {
             bad.push(format!(
@@ -311,7 +311,7 @@ fn disagree(
                 c.tab
             ));
         }
-        if let Some(n) = crate::widget_doc::figure_value(&c.big) {
+        if let Some(n) = crate::widget_doc::figure_value(c.big.full()) {
             want.insert(format!("{}_headline", c.tab), n);
         }
         for (l, v) in parts {
@@ -327,7 +327,7 @@ fn disagree(
     let part = |tab: &str, label: &str| {
         card(tab)
             .and_then(|c| c.parts.iter().find(|x| x.label == label))
-            .map_or("?", |x| x.value.as_str())
+            .map_or("?", |x| x.value.full())
     };
     let head = |h: &str| texts(p, h).first().cloned().unwrap_or_default();
     // The chain line is the Home head's, not the Queue card's: its Done count is the Done card's.
@@ -764,7 +764,7 @@ fn ci_sums_the_sites_and_names_only_what_is_down() {
     );
     // Every runner up and a job nobody can take: red, and the row says so.
     let mut inf = inf;
-    inf.ci.red = vec!["Build desktop needs [unity-build]".into()];
+    inf.ci.red = crate::display::Shown::notes(["Build desktop needs [unity-build]"]);
     inf.ci.glance.alert = Level::Red;
     let p = phone(&state(), None, Some(&inf));
     assert_eq!(
@@ -787,7 +787,9 @@ fn the_ci_row_says_github_is_unread_never_zero_running() {
     let mut inf = infra(vec![]);
     inf.ci.glance.busy = 0;
     inf.ci.glance.queued = 0;
-    inf.ci.glance.unread = Some("GitHub rate-limited until 16:35".into());
+    inf.ci.glance.unread = Some(crate::display::Shown::note(
+        "GitHub rate-limited until 16:35",
+    ));
     let p = phone(&state(), None, Some(&inf));
     let row = p.rows.iter().find(|r| r.head == "ci").unwrap();
     assert_eq!(
@@ -1065,13 +1067,13 @@ fn the_done_card_and_the_done_section_are_one_count() {
         .find(|c| c.tab == "done")
         .expect("the Done today card");
     assert_eq!(
-        (c.tab, c.big.as_str(), c.unit.as_str(), c.level),
+        (c.tab, c.big.full(), c.unit.as_str(), c.level),
         ("done", "2", "shipped", Level::Ok)
     );
     let parts: Vec<_> = c
         .parts
         .iter()
-        .map(|p| (p.label.as_str(), p.value.as_str()))
+        .map(|p| (p.label.full(), p.value.full()))
         .collect();
     assert_eq!(
         parts,
@@ -1080,7 +1082,7 @@ fn the_done_card_and_the_done_section_are_one_count() {
     let rows: Vec<_> = c.lists[0]
         .rows
         .iter()
-        .map(|f| (f.text.as_str(), f.sub.as_str()))
+        .map(|f| (f.text.full(), f.sub.full()))
         .collect();
     assert_eq!(
         rows,
@@ -1101,8 +1103,16 @@ fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
     let m = merged(3);
     let c = crate::cards::done(Done::read(Some(&q), Some(&m), NOW).as_ref(), None);
     // The headline is the items shipped, which were not read: the PRs merged are detail.
-    assert_eq!((c.big.as_str(), c.level), ("-", Level::Nodata));
-    let said = |l: &str| c.parts.iter().find(|p| p.label == l).unwrap().value.clone();
+    assert_eq!((c.big.full(), c.level), ("-", Level::Nodata));
+    let said = |l: &str| {
+        c.parts
+            .iter()
+            .find(|p| p.label == l)
+            .unwrap()
+            .value
+            .full()
+            .to_string()
+    };
     assert_eq!(
         (said("Shipped"), said("Checks"), said("PRs merged")),
         (
@@ -1113,13 +1123,13 @@ fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
     );
     assert!(c
         .error
-        .as_deref()
-        .is_some_and(|e| e.contains("agent-queue")));
+        .as_ref()
+        .is_some_and(|e| e.full().contains("agent-queue")));
     // No figure either, so waybar's D: reads -, never a zero (rule 6).
     assert!(!crate::widget_doc::figures(&[c]).contains_key("done_shipped"));
     let c = crate::cards::done(Done::read(Some(&done_queue()), None, NOW).as_ref(), None);
     // The queue answered and the day-log did not: the headline stands, the PRs are a dash.
-    assert_eq!((c.big.as_str(), c.level), ("2", Level::Warn));
+    assert_eq!((c.big.full(), c.level), ("2", Level::Warn));
     assert_eq!(
         c.parts
             .iter()
@@ -1128,7 +1138,10 @@ fn a_done_source_not_read_is_a_dash_and_its_reason_never_a_zero() {
             .value,
         crate::reading::NOT_READ
     );
-    assert!(c.error.as_deref().is_some_and(|e| e.contains("day-log")));
+    assert!(c
+        .error
+        .as_ref()
+        .is_some_and(|e| e.full().contains("day-log")));
     let c = crate::cards::done(Done::read(None, None, NOW).as_ref(), None);
     assert_eq!(c.big, crate::reading::NO_DATA.to_uppercase());
 }

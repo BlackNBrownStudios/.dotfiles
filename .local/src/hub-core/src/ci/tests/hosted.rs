@@ -38,7 +38,11 @@ fn a_github_hosted_job_waits_but_is_never_stuck() {
         ["Soak", "own"],
         "an unheld label on our own pool still reads stuck"
     );
-    assert!(ci.red.iter().all(|l| !l.contains("gate")), "{:?}", ci.red);
+    assert!(
+        ci.red.iter().all(|l| !l.full().contains("gate")),
+        "{:?}",
+        ci.red
+    );
 }
 
 /// A hosted job asking for a label GitHub's runners do not hold (the quotes of `"ubuntu-24.04"`
@@ -73,7 +77,11 @@ fn a_hosted_job_with_a_label_github_does_not_hold_reads_stuck() {
     }
     let stuck: Vec<&str> = ci.problems().iter().map(|q| q.job.as_str()).collect();
     assert_eq!(stuck, ["quoted"]);
-    assert!(ci.red.iter().any(|l| l.contains("quoted")), "{:?}", ci.red);
+    assert!(
+        ci.red.iter().any(|l| l.full().contains("quoted")),
+        "{:?}",
+        ci.red
+    );
 }
 
 /// An unread `hosted` query leaves every kind's running unread, never a guessed count that
@@ -123,7 +131,7 @@ fn hosted_jobs_running_count_in_their_kind_on_the_github_hosted_seat() {
     let kinds: u32 = g.kinds.iter().filter_map(|k| k.running).sum::<f64>() as u32;
     assert_eq!(g.busy, kinds);
     assert_eq!(g.busy, 41);
-    assert!(g.head.starts_with("41 running"), "{}", g.head);
+    assert!(g.head.full().starts_with("41 running"), "{}", g.head);
     let personal = i.pools.iter().find(|p| p.pool == "personal").unwrap();
     let seats: Vec<(&str, u32)> = personal
         .machines

@@ -120,7 +120,7 @@ test("Local Unity is a count linking to the Jobs view of its failures, and an un
 
 const slot = (o) => ({ host: "razer", slot: "1", state: "busy", pool: "unity", job: "PlayMode", repo: "unity", pr: "412", branch: "feat", ran: 7000, usual: 600, late: true, note: "", ...o });
 const queued = (o) => ({ job: "HD tests", pool: "unity", repo: "unity", pr: "", branch: "main", n: 1, wait: 900, needs: ["unity-full", "hd-library"], can: [], missing: ["hd-library"], stuck: true, ...o });
-const ci = { hosts: 2, slots: 3, busy: 1, queued: 1, oldest: 900, local: LOCAL_OK, rows: [slot({}), slot({ slot: "2", job: "Tests", late: false, ran: 60 }), slot({ host: "mini", late: false, ran: 30, usual: null })], queue: [queued({})], red: ["HD tests (unity) needs [unity-full, hd-library]: no online runner holds hd-library"], day: { runs: 12, pass: 0.75, failed_main: 1, failed_branch: 2, cancelled: 1, cancelled_share: 1 / 12, local: 4, local_pass: 0.5, read: true } };
+const ci = { hosts: 2, slots: 3, busy: 1, queued: 1, oldest: 900, local: LOCAL_OK, rows: [slot({}), slot({ slot: "2", job: "Tests", late: false, ran: 60 }), slot({ host: "mini", late: false, ran: 30, usual: null })], queue: [queued({})], red: [sh("HD tests (unity) needs [unity-full, hd-library]: no online runner holds hd-library")], day: { runs: 12, pass: 0.75, failed_main: 1, failed_branch: 2, cancelled: 1, cancelled_share: 1 / 12, local: 4, local_pass: 0.5, read: true } };
 
 test("CI runners: a job nobody can take is a red line naming the missing label, and a late run is marked", () => {
   Object.assign(ist, { open: {} });
@@ -540,8 +540,8 @@ const glance = { busy: 5, queued: 23, oldest: 1260, done: 759, pass: 0.91,
   units: { total: 64, taken: 4.38, free: 59.62, real: 9.6, brief: { role: "note", text: "taken 4.4/64 units (7%)" }, head: { role: "sub", text: "CI POOL 64 units (1 unit = 1 CI core)" },
     line: { role: "note", text: "taken 4.4 of 64 (7%), free 59.6, real use 9.6 (15%)" }, columns: ["TAKEN BY", "PODS", "EACH", "UNITS", "SHARE"],
     rows: [["arc-org-light", "2", "1.69", "3.4", "5%"], ["other", "-", "-", "1.0", "2%"], ["free", "", "", "59.6", "93%"]] }, pending: [{ kind: "arc-org-light", n: 3, cpu: 1.69, mem: 1.3e9 }], alert: "ok", up: 12, expected: 12,
-  head: "5 running, 23 queued (oldest 21m), taken 4.4/64 units (7%), 12/12 runners up, 759 done 24h, 91% passed",
-  pending_line: "waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)" };
+  head: { role: "note", text: "5 running, 23 queued (oldest 21m), taken 4.4/64 units (7%), 12/12 runners up, 759 done 24h, 91% passed" },
+  pending_line: { role: "note", text: "waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)" } };
 
 // hub_core::infra::Kpi as /api/infra sends it under kpis (its tone; none for a count with no verdict): the tile's value, lines and hue are
 // judged in Rust (Infra::kpis, tested there against the rollup's rows), so the page only draws.
@@ -598,7 +598,7 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
   assert.match(s, /<tr><td>arc-org-light<\/td><td class="n">2<\/td><td class="n">1\.69<\/td><td class="n">3\.4<\/td><td class="n">5%<\/td><\/tr><tr><td>other<\/td>/);
   assert.match(s, /<td>free<\/td><td class="n"><\/td><td class="n"><\/td><td class="n">59\.6<\/td><td class="n">93%<\/td>/);
   // No CI node read draws no pool.
-  const bare = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance: { ...glance, units: null, head: "5 running, 23 queued (oldest 21m), -/- runners up, 759 done 24h" } });
+  const bare = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance: { ...glance, units: null, head: { role: "note", text: "5 running, 23 queued (oldest 21m), -/- runners up, 759 done 24h" } } });
   assert.match(bare, /5 running, 23 queued \(oldest 21m\), -\/- runners up, 759 done/);
   assert.doesNotMatch(bare, /CI POOL/);
   // Pods no CI node has room for: one line under the machines, as Rust says it; none when none wait.

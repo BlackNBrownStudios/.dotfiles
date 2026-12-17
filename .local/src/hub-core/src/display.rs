@@ -180,6 +180,11 @@ impl Shown {
         Shown::fit(Role::Note, &one_line(raw), raw)
     }
 
+    /// This note with a headed block of lines under it, kept line by line (a card's `counted`).
+    pub fn with_lines(&self, head: &str, lines: &[&str]) -> Shown {
+        Shown::note_lines(&format!("{}\n{head}\n{}", self.full(), lines.join("\n")))
+    }
+
     /// [`Shown::note`] ending in `tail` (a count it must keep): the words before it are cut to
     /// leave the tail room under the caps, so a long text never cuts the count off.
     pub fn note_ending(raw: &str, tail: &str) -> Shown {
@@ -291,6 +296,12 @@ impl PartialEq<str> for Shown {
 
 impl PartialEq<&str> for Shown {
     fn eq(&self, other: &&str) -> bool {
+        self.text == *other
+    }
+}
+
+impl PartialEq<String> for Shown {
+    fn eq(&self, other: &String) -> bool {
         self.text == *other
     }
 }

@@ -223,7 +223,7 @@ fn a_pool_with_no_pod_holds_its_labels_for_its_forge_and_scope() {
     assert_eq!(can("Integration"), (true, vec![]));
     assert_eq!(can("compose"), (true, vec![]));
     assert_eq!(can("private"), (true, vec![]));
-    let red = ci.red.join("\n");
+    let red = Shown::joined(&ci.red, "\n");
     assert!(!red.contains("holds light"), "{red}");
     assert!(
         red.contains("Integration (platform) needs [heavy]: no online runner holds heavy"),
@@ -674,11 +674,16 @@ fn the_glance_serves_its_head_and_waiting_lines_as_strings() {
     let g = &i.ci.glance;
     assert_eq!(g.head, g.head(|s| agent_core::fmt::dur_secs(s as f64)));
     assert!(
-        g.head.starts_with("1 running, 2 queued (oldest 15m)"),
+        g.head
+            .full()
+            .starts_with("1 running, 2 queued (oldest 15m)"),
         "{}",
         g.head
     );
-    assert_eq!(g.pending_line, g.pending_line());
+    assert_eq!(
+        g.pending_line.as_ref().map(Shown::full),
+        g.pending_line().as_deref()
+    );
     let json = serde_json::to_value(g).unwrap();
-    assert_eq!(json["head"], g.head.as_str());
+    assert_eq!(json["head"]["text"], g.head.text());
 }
