@@ -88,7 +88,7 @@ pub fn cells(
     out
 }
 
-/// The cells the judge answers now, read from the entry's settings; each refusal on stderr.
+/// The cells the judge answers now, read from agent-ask's settings; each refusal on stderr.
 pub fn live(env: &Env) -> Vec<Cell> {
     let words = |k: &str| {
         env.ctx
