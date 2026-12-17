@@ -177,7 +177,7 @@ pending_gates() {
   gate_store pending-gates "$1" "$2" "$3" "$4" "$5" --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}"
 }
 
-# add_gates <slug> <after> <tags> -> sets AFTER_ITEMS to the item slugs of <after>, AFTER_ROWS to each
+# add_gates <slug> <after> <tags> -> sets AFTER_ROWS to each
 # <after> word that is an open row's id and no item's slug and whose gate is still pending, or an
 # outbox/<slug> whose line still waits for triage (ar-9763), and ADD_HOLD to
 # what the item's own after: and tags hold it on now, empty when it can start. An add the queue
@@ -187,7 +187,7 @@ pending_gates() {
 add_gates() {
   local out
   out="$(gate_store add-gates "$1" "$2" "$3" --rows-filed "${AQ_ROWS_FILED-}")" || exit 1
-  IFS=$'\x1f' read -r -d $'\x1e' AFTER_ITEMS AFTER_ROWS ADD_HOLD <<<"$out"
+  IFS=$'\x1f' read -r -d $'\x1e' _ AFTER_ROWS ADD_HOLD <<<"$out"
 }
 
 # check_after <slugs> [<own slug>] -- die on an `after:` slug no item has, or one naming the item

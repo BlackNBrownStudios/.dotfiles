@@ -116,7 +116,6 @@ agent-queue	plan_flags_ok	.local/src/agent-queue/lib/add.sh
 agent-queue	add_owners	.local/src/agent-queue/lib/add.sh
 agent-queue	link_row	.local/src/agent-queue/lib/add.sh
 agent-queue	brief_to_row	.local/src/agent-queue/lib/add.sh
-agent-queue	named_row	.local/src/agent-queue/lib/add.sh
 agent-queue	prior_story	.local/src/agent-queue/lib/add.sh
 agent-queue	board_row_priority	.local/src/agent-queue/lib/add.sh
 agent-queue	add_row_prio	.local/src/agent-queue/lib/add.sh

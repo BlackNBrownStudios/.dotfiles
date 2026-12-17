@@ -79,7 +79,7 @@ row_brief() { aq_store row-brief --words "$1" --body "$2" || store_rc $?; }
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
 # row names agent-queue (file_story) and notes takes it as work already on the board: a --running record, agent-land's
 # merge-owed steps (kind land: deploy, after-merge), dispatch's validate or adopt of a PR
-# already open, a queue item's landing of an open PR (under_way, land_step). Nothing else:
+# already open, a queue item's landing of an open PR (under_way, admit.rs land_step). Nothing else:
 # new work meets the gate like any row (an add the board holds, a release promotion or a shepherd red, files a kept row, which names no origin either way).
 story_owed() {
   [ -n "$1" ] || [ -n "${under_way:-}" ] || caller_land || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
@@ -238,18 +238,6 @@ brief_to_row() {
   aq_story brief-to-row --project "$1" --profile "$2" --row "$3" --task "$4" || store_rc $?
 }
 
-# named_row <title> -> the one row id (`ucp-134`) the title names as its subject, else nothing and
-# rc 1: none, or two that differ. A subject is the first word (`ucp-134: ...`) or one id in brackets
-# that ends the title (`... (ucp-134)`, `... [ucp-134].`); an id in the sentence (`after ar-40 lands`,
-# `beside (ar-40) and more`) only mentions a row (ar-5461), and a first word followed by a phase (`ucp-2145 P3: ...`)
-# names one phase of that row's plan, not the row (ar-6522). fleet-bench board_links `subject` is the same rule, and
-# its orphan count also skips an epic subject, which closes on its leaves (src/queue/addcheck.rs named_row).
-# An item added for a row already filed then works that row (link_row, when it is open and no live
-# item has it) instead of filing a second one beside it, so the row the human reads closes when
-# the work lands (ucp-134 stayed open after its epic shipped, 2026-11-04). cmd_add_one skips it for a plan
-# phase (AQ_ITEM_PLAN): its title leads with the phase name, so an id the name starts with is no row it works.
-named_row() { aq_store named-row --title "$1" || store_rc $?; }
-
 # prior_story <slug> <project> -> "<board><TAB><profile><TAB><id>" of the row this slug's last item recorded,
 # when that row is still open on this project's board (started now if it was not), else nothing. A re-queue
 # keeps its row by its id, not by its words: on 2026-11-06 two re-queued trader phases got second rows
@@ -376,7 +364,7 @@ add_resolve() {
 
 # add_row_type: the add's `type(area): title` on the first line or --title, parsed by the grammar's one home
 # before the lock (ar-5606), into cmd_add's ctype, carea, line and ctitle. Its title (the line itself when it is
-# untyped) is what land_step reads, and its type whether it stacks (add_stacks: a check phase does not, ar-8044).
+# untyped) is what admit.rs land_step reads, and its type whether it stacks (add_stacks: a check phase does not, ar-8044).
 add_row_type() {
   line="$(head -1 <<<"${title:-$text}")"
   ctype='' carea='' ok='' ctitle="$line"
@@ -394,7 +382,7 @@ add_row_type() {
 # that row's gates clear the moment before), waits on its own after: items and hold tags in queued/, and a wait
 # on a board row or an outbox line (ar-9763), or an add no pull_ok signal lets in, is filed as its row gated
 # (add_board_hold), its board gates probed here, before the lock (ar-5606). A queue item's landing of its open PR
-# is work under way (under_way, land_step), and its session adding without --from is from the item. The caller
+# is work under way (under_way, admit.rs land_step), and its session adding without --from is from the item. The caller
 # (pull_ok, caller_pull, caller_item) is bash (lib/caller.sh), read here and passed in.
 add_admit() {
   local out pulled=''
@@ -647,10 +635,12 @@ cmd_start() {
 }
 
 # weight_of <project> <mode> <phases> -> sets WEIGHT, heavy or light, for a listed item with no weight line
-# (src/queue/addsteps.rs weight_of, which add_resolve's op asks too), asked once per value in a listing (memo).
+# (src/queue/addsteps.rs weight_of, which add_resolve's op asks too). The memo key holds only what the op
+# reads (two phases or more, not which), so a listing asks once per project and mode.
 weight_of() {
-  local MEMO_V
-  memo "weight:$1:$2:$3" aq_store add-weight --map "$AQ_MAP" --project "$1" --mode "$2" --phases "$3"
+  local MEMO_V words
+  read -ra words <<<"$3"
+  memo "weight:$1:$2:$((${#words[@]} >= 2))" aq_store add-weight --map "$AQ_MAP" --project "$1" --mode "$2" --phases "$3"
   WEIGHT="$MEMO_V"
 }
 

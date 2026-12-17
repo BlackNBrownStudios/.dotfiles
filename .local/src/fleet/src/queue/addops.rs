@@ -14,7 +14,7 @@ use super::{hold, owners};
 use crate::call::Call;
 use crate::clock;
 use project_map::Registry;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The add check ops and their own flags.
 const OPS: [(&str, &[&str]); 10] = [
@@ -95,12 +95,25 @@ const ITEM: [&str; 31] = [
     "--account",
 ];
 
-/// The project map `--map` names (the entry's AQ_MAP), else the one every reader finds.
-pub(super) fn map(c: &Call) -> Option<Registry> {
+/// The map file `--map` names (the entry's AQ_MAP), else the one every reader finds.
+pub(super) fn map_file(c: &Call) -> PathBuf {
     match v(c, "--map") {
-        "" => Registry::from_path(&project_map::map_path()),
-        m => Registry::from_path(Path::new(m)),
+        "" => project_map::map_path(),
+        m => m.into(),
     }
+}
+
+/// The project map at [`map_file`].
+pub(super) fn map(c: &Call) -> Option<Registry> {
+    Registry::from_path(&map_file(c))
+}
+
+/// An op's task text, read whole from stdin (argv caps it at 128 KiB).
+pub(super) fn stdin_text(op: &str) -> Result<String, String> {
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+        .map_err(|e| format!("{op}: the task text on stdin: {e}"))?;
+    Ok(text)
 }
 
 /// A program's exit and its trimmed stdout, stdin and stderr shut.
@@ -178,10 +191,7 @@ fn op_add_why(c: &Call) -> i32 {
 /// `<dir>/<state>` and print its path. The caller holds the queue lock. An item with a session id names its account here, from
 /// CLAUDE_CONFIG_DIR (claude_account), unless `--account` gives one.
 fn op_add_item(c: &Call) -> Result<i32, String> {
-    let mut text = String::new();
-    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
-        .map_err(|e| format!("add-item: the task text on stdin: {e}"))?;
-    add_item(c, &text)
+    add_item(c, &stdin_text("add-item")?)
 }
 
 /// `add-item` with its task text in hand.

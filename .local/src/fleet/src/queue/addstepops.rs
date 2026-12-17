@@ -7,7 +7,7 @@
 //! nothing resolves); 64 a call, or a refusal printed as `agent-queue: <why>`, which store_rc ends
 //! the add on as die did.
 
-use super::addops::{map, sh};
+use super::addops::{map, map_file, sh, stdin_text};
 use super::addsteps::{self, Admit, Resolve};
 use super::admitops::v;
 use super::cli::{hold_world, EX_NO};
@@ -15,8 +15,7 @@ use super::{additem, admission};
 use crate::call::Call;
 use agent_core::admission::Table;
 use project_map::Registry;
-use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::io::Write;
 
 /// The ops, each with whether it reads the hold world, and its own flags.
 const OPS: [(&str, bool, &[&str]); 4] = [
@@ -67,22 +66,6 @@ const OPS: [(&str, bool, &[&str]); 4] = [
         &["--map", "--project", "--mode", "--phases"],
     ),
 ];
-
-/// The map file `--map` names (the entry's AQ_MAP), else the one every reader finds.
-fn map_file(c: &Call) -> PathBuf {
-    match v(c, "--map") {
-        "" => project_map::map_path(),
-        m => m.into(),
-    }
-}
-
-fn stdin_text(op: &str) -> Result<String, String> {
-    let mut text = String::new();
-    std::io::stdin()
-        .read_to_string(&mut text)
-        .map_err(|e| format!("{op}: the task text on stdin: {e}"))?;
-    Ok(text)
-}
 
 /// One record: the fields joined by `\x1f`, ended by `\x1e` (a field may hold a newline).
 fn record(fields: &[&str]) {
