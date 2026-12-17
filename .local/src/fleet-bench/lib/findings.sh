@@ -19,13 +19,16 @@ health_rows() {
   [ -n "$parts" ] || { rm -f "$err"; say "health: the parts list is empty"; return 1; }
   tags=$($HEALTH_MANIFEST_CMD tags "$TRIAGE_WATCHES" 2>"$err") || { say "health: cannot read the watch tags: $(cat "$err")"; rm -f "$err"; return 1; }
   rm -f "$err"
-  # When Sentinel's state began: its oldest <watch>.since, which watch-companion-loop writes only on a
-  # state change, so on a dir weeks old it is weeks old. A lease holder that starts with an empty dir
+  # When Sentinel's state began: the oldest <watch>.since of a watch with a live manifest (a deleted
+  # watch's leftover file would pin it old), which watch-companion-loop writes only on a state change,
+  # so on a dir weeks old it is weeks old. A lease holder that starts with an empty dir
   # reads every watch once in name order, and a watch it has not reached yet has no state. Until that
   # watch's stale window has passed since the state began (watch_is_stale, the same rule as a reading),
   # it is PENDING, not new: fleet-health-coverage ran 10 minutes into such a sweep and named 16 parts
   # with live watches as unprobed (2026-12-17, ar-10182). No .since at all is no start, so "new" stands.
-  began=$(awk 'FNR == 1 && $1 ~ /^[0-9]+$/ { print $1 }' "$TRIAGE_WATCH_STATE"/*.since 2>/dev/null | sort -n | head -n1)
+  began=$(while IFS=$'\t' read -r w p; do
+    [ -n "$w" ] && [ -r "$TRIAGE_WATCH_STATE/$w.since" ] && head -n1 "$TRIAGE_WATCH_STATE/$w.since" && echo
+  done <<<"$tags" | grep -E '^[0-9]+$' | sort -n | head -n1)
   # A dead Sentinel leaves every .state frozen, so a reading older than the watch's poll window
   # (sentinel-watch.sh, the rule every reader of a watch shares) is STALE, and counts as ERROR; so does an UNKNOWN one (below).
   tags=$(while IFS=$'\t' read -r w p; do

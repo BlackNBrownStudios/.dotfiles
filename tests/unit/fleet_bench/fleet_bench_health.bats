@@ -325,6 +325,10 @@ watch() {
   run "$SUBJECT" health --coverage
   assert_failure
   assert_output "unreadable: Runners: no reading yet from runner-watch=PENDING since Sentinel's state began"
+  # A deleted watch's leftover .since does not make the fresh state read old.
+  date -d '-30 days' +%s > "$TRIAGE_WATCH_STATE/retired-watch.since"
+  run "$SUBJECT" health
+  assert_line --regexp '^Runners +PENDING +runner-watch=PENDING$'
 }
 
 @test "health negative control: a watch with no reading on a state older than its stale window stays UNCOVERED" {
