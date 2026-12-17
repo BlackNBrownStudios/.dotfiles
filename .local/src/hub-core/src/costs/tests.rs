@@ -1155,10 +1155,9 @@ fn the_work_cut_classes_each_session_by_its_item_and_sums_to_the_total() {
     );
 }
 
-/// The History day rows: each landed item on the day it finished, the day's $ over them, and the
-/// `fleet ...` classes' share of the day; `-` on a month row and on a day the queue read missed.
-#[test]
-fn the_day_rows_count_landed_items_and_the_fleet_share_of_the_day() {
+/// Three nightly days: one outside the 30d the queue read covers, product work whose item landed
+/// the next day, and a fleet fix that landed that day beside the human's own session.
+fn work_days() -> Costs {
     let on = |s: Sess, item: &str| Sess {
         queue_item: Some(item.into()),
         ..s
@@ -1170,7 +1169,7 @@ fn the_day_rows_count_landed_items_and_the_fleet_share_of_the_day() {
         landed_on: Some(day.into()),
         ..Facts::default()
     };
-    let mut c = Costs {
+    Costs {
         at: NOW,
         spend_days: vec![
             // outside the 30d the queue read covers
@@ -1211,7 +1210,14 @@ fn the_day_rows_count_landed_items_and_the_fleet_share_of_the_day() {
         .into_iter()
         .collect(),
         ..Costs::default()
-    };
+    }
+}
+
+/// The History day rows: each landed item on the day it finished, the day's $ over them, and the
+/// `fleet ...` classes' share of the day; `-` on a month row and on a day the queue read missed.
+#[test]
+fn the_day_rows_count_landed_items_and_the_fleet_share_of_the_day() {
+    let mut c = work_days();
     c.history = crate::spend_history::build(&c.spend_days, "2027-01-14");
     day_work(&mut c);
     crate::assert_reads_back(&c.history);
