@@ -714,70 +714,55 @@ fn a_dup_moves_its_open_children_onto_the_kept_row_and_refuses_a_loop() {
     );
 }
 
-// ar-5747: a dropped row never closes done, so a row gated #after/ on it waits for good. A
-// --why drop names each waiter with its own lane's command, and leaves every row as it was.
+// ar-10531: a dropped row never closes done, so a row gated #after/ on it waited for good, and
+// naming the waiter alone (ar-5747) left db-1019, db-1033 and mkt-51 starved. A --why drop takes
+// the gate off each open waiter, in any case and either lane, and leaves every other row as it was;
+// a dup drop regates nothing, since agent-queue gate follows a dup.
 #[test]
-fn a_why_drop_names_each_waiter_with_its_lanes_command() {
-    let rows = |r: &[(&str, Lane)]| -> Vec<(String, Lane)> {
-        r.iter().map(|(l, lane)| (l.to_string(), *lane)).collect()
-    };
-    let notes = waiter_notes(
-        "scratch",
-        "sc-1",
-        &rows(&[
-            (
-                "- [ ] feat(ui): the menu #after/sc-9 <!-- id:sc-1 -->",
-                Lane::Agent,
-            ),
-            (
-                "- [ ] fix(ui): flicker #high #after/SC-1 <!-- id:sc-2 -->",
-                Lane::Agent,
-            ),
-            (
-                "- [ ] fix(ui): sound #after/sc-1 <!-- id:sc-3 -->",
-                Lane::Human,
-            ),
-            (
-                "- [ ] fix(ui): other #after/sc-10 <!-- id:sc-4 -->",
-                Lane::Agent,
-            ),
-        ]),
-    );
-    assert_eq!(notes.len(), 2, "{notes:?}");
-    assert!(
-        notes[0].starts_with("sc-2 waits on sc-1")
-            && notes[0].contains("notes ptask scratch --owner agent tag --remove after/sc-1 sc-2"),
-        "{}",
-        notes[0]
-    );
-    assert!(
-        notes[1].contains("notes ptask scratch tag --remove after/sc-1 sc-3"),
-        "{}",
-        notes[1]
-    );
-
+fn a_why_drop_takes_its_after_gate_off_each_waiter() {
     let v = vault(
         "why-waiters",
         "",
         "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
-             - [ ] fix(ui): menu sound #high #after/sc-1 <!-- id:sc-5 -->\n",
+             - [ ] fix(ui): flicker #high #after/SC-1 #owner/agent <!-- id:sc-2 -->\n\
+             - [ ] fix(ui): sound #high #after/sc-1 #after/sc-9 <!-- id:sc-3 -->\n\
+             - [ ] fix(ui): other #high #after/sc-10 <!-- id:sc-4 -->\n\
+             - [ ] feat(ui): the menu again #high <!-- id:sc-6 -->\n\
+             - [ ] fix(ui): again sound #high #after/sc-6 <!-- id:sc-7 -->\n",
     );
-    let pick = Pick::Id("sc-1".into());
-    let go = drop(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
-        Some("stale"),
-        None,
-        Lane::Human,
-        None,
-    );
-    assert_eq!(go.unwrap(), 0);
+    let go = |id: &str, why: Option<&str>, dup: Option<&str>| {
+        drop(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::Id(id.into()),
+            why,
+            dup,
+            Lane::Human,
+            None,
+        )
+    };
+    assert_eq!(go("sc-1", Some("stale"), None).unwrap(), 0);
     assert!(row_of(&v, "sc-1").contains("dropped: stale"));
+    let two = row_of(&v, "sc-2");
     assert!(
-        row_of(&v, "sc-5").contains("#after/sc-1"),
-        "no row is retagged"
+        two.starts_with("- [ ]") && !two.to_lowercase().contains("#after/sc-1"),
+        "{two}"
+    );
+    let three = row_of(&v, "sc-3");
+    assert!(
+        !three.contains("#after/sc-1 ") && three.contains("#after/sc-9"),
+        "{three}"
+    );
+    assert!(
+        row_of(&v, "sc-4").contains("#after/sc-10"),
+        "a near id stays"
+    );
+
+    assert_eq!(go("sc-6", None, Some("sc-4")).unwrap(), 0);
+    assert!(
+        row_of(&v, "sc-7").contains("#after/sc-6"),
+        "a dup drop regates nothing"
     );
 }
 

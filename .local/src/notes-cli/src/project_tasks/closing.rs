@@ -1063,7 +1063,8 @@ pub(crate) fn proof_stamp(proof: Option<&str>, unverified: Option<&str>) -> Resu
 /// `notes ptask <name> drop --why "<why>" | --dup <id> <query>` - close the first matching open
 /// task undelivered. The row stays, ticked, with `dropped: <why>` or `dup:<id>` in its
 /// marker, so its id is never reused, its detail lines stay under it, and the sweep and roll
-/// treat it as any closed row. There is no delete.
+/// treat it as any closed row. There is no delete. A `--why` drop takes `#after/<id>` off each
+/// open row waiting on it ([`free_waiters`]).
 #[allow(clippy::too_many_arguments)]
 pub fn drop(
     p: &Profile,
@@ -1076,16 +1077,6 @@ pub fn drop(
     children: Option<&Children>,
 ) -> Result<i32> {
     let stamp = crate::board::id_rows::drop_stamp(p, why, dup)?;
-    // Read before any write, so the report cannot fail once the row is closed.
-    let waiters = match (dup, sheet_and_content(p, name)?) {
-        (None, Some((_, content))) => {
-            match find_open(&content, pick).and_then(|r| md::row_id(&r)) {
-                Some(id) => waiter_notes(name, &id, &live_rows_with_lane(p, name)?),
-                None => Vec::new(),
-            }
-        }
-        _ => Vec::new(),
-    };
     // A dup's children carry on under the row it duplicates, unless --children says otherwise.
     let onto_id = dup.map(|d| d.trim().to_lowercase());
     let onto = onto_id.clone().map(Children::Onto);
@@ -1104,8 +1095,13 @@ pub fn drop(
     let (code, matched) = edit(p, log, name, pick, "dropped", Some(&stamp), lane, |l| {
         Some(close(l))
     })?;
-    if matched.is_some() {
-        for w in &waiters {
+    // A dup needs no regate: `agent-queue gate` follows a dup-closed row to its target.
+    if let Some(id) = matched
+        .as_deref()
+        .filter(|_| dup.is_none())
+        .and_then(md::row_id)
+    {
+        for w in free_waiters(p, log, name, &id, &[])? {
             eprintln!("{w}");
         }
     }
