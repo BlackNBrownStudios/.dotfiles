@@ -24,7 +24,22 @@ setup() {
 jq -n --rawfile t "$SANDBOX/task" '{task: $t}'
 EOF
   chmod +x "$SANDBOX/bin/agent-queue"
+  # dotfiles-autopull --now <dir>: logs its call and fast-forwards <dir> to $SANDBOX/pull.to when that is set.
+  cat > "$SANDBOX/bin/dotfiles-autopull" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$SANDBOX/pulls"
+[ ! -e "$SANDBOX/pull.to" ] || git -C "$2" merge -q --ff-only "$(cat "$SANDBOX/pull.to")"
+EOF
+  chmod +x "$SANDBOX/bin/dotfiles-autopull"
   export SANDBOX
+}
+
+# side_commit: a commit on a side branch of the checkout, which stays on its first branch; prints its sha.
+side_commit() {
+  git -C "$CHECKOUT" checkout -q -b side
+  git -C "$CHECKOUT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+  git -C "$CHECKOUT" rev-parse HEAD
+  git -C "$CHECKOUT" checkout -q -
 }
 
 # task <step> [sha]: the item agent-land files for a step of o/r#42 merged at <sha> (default the checkout's HEAD).
@@ -50,15 +65,28 @@ task() { printf 'Run the step.\no/r#42 (merge %s) left this step for once its ch
 }
 
 @test "a checkout that does not hold the merge runs nothing and is FAILED as not live" {
-  git -C "$CHECKOUT" checkout -q -b side
-  git -C "$CHECKOUT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
-  ahead=$(git -C "$CHECKOUT" rev-parse HEAD)
-  git -C "$CHECKOUT" checkout -q -
-  task 'touch ran.txt' "$ahead"
+  task 'touch ran.txt' "$(side_commit)"
   run "$STEP_BIN" after-deploy-42-x
   assert_failure 1
   assert_output --partial 'FAILED: the change is not live on state'
   assert [ ! -e "$CHECKOUT/ran.txt" ]
+  # it pulled once before giving up
+  assert_equal "$(cat "$SANDBOX/pulls")" "--now $CHECKOUT"
+}
+
+@test "a checkout behind the merge is pulled once, then the step runs" {
+  ahead=$(side_commit)
+  echo "$ahead" > "$SANDBOX/pull.to"
+  task 'touch ran.txt' "$ahead"
+  run "$STEP_BIN" after-deploy-42-x
+  assert_success
+  assert [ -e "$CHECKOUT/ran.txt" ]
+  assert_equal "$(cat "$SANDBOX/pulls")" "--now $CHECKOUT"
+  # NEGATIVE CONTROL: a checkout already holding the merge is not pulled
+  rm "$SANDBOX/pulls" "$CHECKOUT/ran.txt"
+  run "$STEP_BIN" after-deploy-42-x
+  assert_success
+  assert [ ! -e "$SANDBOX/pulls" ]
 }
 
 @test "no slug, no item, no step line or no tools lease holder is FAILED before anything runs" {

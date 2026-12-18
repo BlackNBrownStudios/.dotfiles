@@ -382,7 +382,9 @@ record_closed_row() {
 # A step that is a command (deploy_step_is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
 # deploy-step runner runs it on the tools host with no Claude session, and reap_jobs files one session with
 # its output only when it fails (QUEUE.md "Job items"). A step in prose stays one session: run as shell it
-# would do something nobody wrote. Why: each step was a full session, about half of them one command (ar-10195).
+# would do something nobody wrote. Only the two stowed repos: there the checkout moving is the deploy, so the
+# runner can see it is live; a service's step waits on a rollout no checkout shows, so it stays a session.
+# Why: each step was a full session, about half of them one command (ar-10195).
 deploy_steps() {
   local text step slug project tags at run steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
@@ -401,10 +403,9 @@ deploy_steps() {
     if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
-    # the repo last: agent-queue cuts a slug at 40 characters; the hash is of the step alone, so moving its at: adds none twice
-    slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
+    slug=$(deploy_item_slug "$pr" "$step" "$repo")
     run=''
-    ! deploy_step_is_cmd "$step" || run="deploy-step $slug"
+    case "${repo##*/}" in .dotfiles | .dotfiles-private) ! deploy_step_is_cmd "$step" || run="deploy-step $slug" ;; esac
     merge_step_add deploy "$slug" "$tags" "$step" '' \
       "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." "$run"
   done

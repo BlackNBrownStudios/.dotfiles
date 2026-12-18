@@ -7,8 +7,8 @@
 # The step is the item's task line "<owner/repo>#<N> (merge <sha>) left this step for once its change is live:
 # <step>" (agent-land deploy_steps; only a step deploy_step_is_cmd reads as one command line is filed so). It runs
 # on the tools host (fleet_tools_host: rbw, the cluster login and the checkouts are there, ar-7584), in the repo's
-# checkout (project_repo_path), once that checkout holds the merge: a dotfiles or dotfiles-private checkout is
-# pulled first (dotfiles-autopull --now), any other is only read, since a human's checkout is never moved here.
+# checkout (project_repo_path), once that checkout holds the merge after one dotfiles-autopull --now (agent-land
+# files a job only for the two stowed repos, where the checkout moving is the deploy).
 # Its output goes to stdout, which the agentctl run ledger keeps, and to $INBOX/<slug>.log.
 # WORKED when the step exits 0; FAILED when it exits non-zero, the checkout lacks the merge, or the item, its
 # step or the tools host cannot be read. reap_jobs closes the item on that word, and a FAILED one files one
@@ -49,7 +49,7 @@ host=$(fleet_tools_host) || step_fail "no tools lease holder is known, so there 
 host=${host:-$FLEET_HOST}
 dir=$(project_repo_path "$(project_canonical "${repo##*/}")")
 [ -n "$dir" ] || step_fail "${repo##*/} has no checkout in project-map.json"
-case "${repo##*/}" in .dotfiles | .dotfiles-private) pull="dotfiles-autopull --now $(printf '%q' "$dir") >/dev/null" ;; *) pull='false' ;; esac
+pull="dotfiles-autopull --now $(printf '%q' "$dir") >/dev/null"
 
 mkdir -p "$INBOX" || step_fail "cannot create $INBOX"
 log="$INBOX/$slug.log"
