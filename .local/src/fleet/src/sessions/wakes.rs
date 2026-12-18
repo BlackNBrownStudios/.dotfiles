@@ -23,9 +23,9 @@ const MARKS: [&str; 8] = [
     "\"name\":\"ScheduleWakeup\",\"input\"",
 ];
 /// A start time older than any job: with no known start, no session-only job counts.
-const NO_START: f64 = 9_999_999_999.0;
+const NO_START: f64 = 9_999_999_999.0; // mechanism: a sentinel past any real start time
 /// How long a recurring cron, a persistent Monitor or a timeless one-shot lives: 7 days.
-const WEEK: f64 = 604_800.0;
+const WEEK: f64 = 604_800.0; // mechanism: Claude Code expires its scheduled jobs after 7 days
 
 /// One wake: its kind (cron, once, wakeup, monitor), when it was made, when a cron last fired,
 /// whether it outlives the process, and when it is due (a Monitor: when it expires).

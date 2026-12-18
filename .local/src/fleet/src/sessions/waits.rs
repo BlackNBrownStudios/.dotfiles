@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn wait_procs_drops_claude_and_shell_texts() {
         let procs =
-            "1\tclaude --x\n2\t/home/u/.local/bin/claude -p hi\n3\tbash -c 'gate-and-land.sh 1'\n\
+            "1\tclaude --x\n2\t/home/u/.local/bin/claude --resume hi\n3\tbash -c 'gate-and-land.sh 1'\n\
                      4\tgit -c a=b clone x\n5\tbats tests\n6\t\n";
         let got = wait_procs(procs, "");
         let pids: Vec<&str> = got.iter().map(|(p, _)| p.as_str()).collect();
