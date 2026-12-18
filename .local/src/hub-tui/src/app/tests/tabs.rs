@@ -1308,3 +1308,32 @@ fn tab_reaches_the_off_bar_site_roots() {
     assert_eq!(a.tab, Tab::Ops);
     assert!(a.boards_shown(), "a root draws cards over the boards read");
 }
+
+/// The tab bar's clock reads the App's pinned instant, not the wall clock: a test pins it, so
+/// two renders of one screen match even when a minute turns between them (ar-10381).
+#[test]
+fn renders_read_the_pinned_clock() {
+    let mut a = app(Tab::Home);
+    let at = |h: i64| 1_797_000_000 + h * 3600;
+    a.seams.now = Some(at(0));
+    let first = screen(&mut a, 200, 10);
+    assert!(
+        first
+            .lines()
+            .next()
+            .unwrap()
+            .contains(&crate::fmt::clock(at(0), at(0))),
+        "{first}"
+    );
+    assert_eq!(
+        screen(&mut a, 200, 10),
+        first,
+        "the same instant draws the same screen"
+    );
+    // NEGATIVE CONTROL: another pinned instant draws another clock.
+    a.seams.now = Some(at(5));
+    let later = screen(&mut a, 200, 10);
+    let bar = later.lines().next().unwrap();
+    assert!(bar.contains(&crate::fmt::clock(at(5), at(5))), "{later}");
+    assert!(!bar.contains(&crate::fmt::clock(at(0), at(0))), "{later}");
+}
