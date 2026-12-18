@@ -246,8 +246,7 @@ ledger_local() {
   # bounded: a number, flag or timestamp; a numeric setting
   jq -nrR --argjson t "$t" --argjson h "$WORKTREE_GC_STALE_H" '
     [inputs | try fromjson catch null | objects | select((.epoch | type) == "number" and .epoch > $t - $h * 3600 and .epoch <= $t + 3600)]
-    | group_by(.host // "") | map(max_by(.epoch)) as $r
-    | ("held", "held_over_7d") as $k
+    | group_by(.host // "") | map(max_by(.epoch)) as $r | ("held", "held_over_7d") as $k
     | "worktrees_\($k)=\(if $r != [] and all($r[]; (.[$k] | type) == "number") then $r | map(.[$k]) | max else "?" end)"
   ' < <(cat "$WORKTREE_GC_LOG" 2>/dev/null)
 }
