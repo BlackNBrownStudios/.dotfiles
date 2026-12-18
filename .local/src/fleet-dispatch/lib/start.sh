@@ -466,10 +466,7 @@ start_wt_new() {
 # start_srt_drop [wt exit] -- remove the srt settings gateway_launch wrote (srt_out) for a start that opens no pane, here or on
 # its host: only the pane's trap removes them otherwise, so each failed sandboxed start left one (ar-10061). A wt new cut off
 # (124 or 137 here, 255 a worker past its ssh deadline) may still open the pane, so its settings stay for that pane's trap.
-start_srt_drop() {
-  case "${1:-0}:$srt_out" in 124:* | 137:* | 255:* | *:) return 0 ;; esac
-  if [ -n "$host" ]; then fleet_host_run "$host" rm -f -- "$srt_out" >/dev/null 2>&1 || say "start: could not remove $srt_out on $host"; else rm -f -- "$srt_out"; fi
-}
+start_srt_drop() { case "${1:-0}:$srt_out" in 124:* | 137:* | 255:* | *:) ;; *) ${host:+fleet_host_run "$host"} rm -f -- "$srt_out" >/dev/null 2>&1 || say "start: could not remove $srt_out${host:+ on $host}" ;; esac; }
 
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
