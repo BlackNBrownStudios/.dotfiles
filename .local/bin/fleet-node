@@ -229,7 +229,7 @@ kube_needs() {
   local kcfg need args who out err rc reason
   kcfg=$(fleet_kubeconfig)
   [ -r "${kcfg%%:*}" ] || { echo "no kubeconfig for home-k3s at $kcfg: the home-config fleet-worker play writes the scoped one"; return 0; }
-  err=$(scratch_mktemp)
+  err=$(scratch_mktemp) || { echo "no scratch dir for the can-i probe's stderr, so the cluster rights went unchecked"; return 0; }
   for need in "${KUBE_NEEDS[@]}"; do
     args=${need%%|*} who=${need#*|}
     # can-i answers yes or no on stdout; a warning (a cluster-scoped kind under a namespaced context,
@@ -357,7 +357,7 @@ deadman_needs() {
 # exits 3 when the watches directory does not exist.
 watch_needs() {
   local out tool watches rc=0 err
-  err=$(scratch_mktemp)
+  err=$(scratch_mktemp) || { echo "no scratch dir for sentinel-manifest's stderr, so the Sentinel watches went unchecked"; return 0; }
   # Bounded like forgejo-token in file_needs: a wedged parse must not hold publish.
   out=$(timeout 30 "$here/sentinel-manifest" runs-here 2>"$err") || rc=$?
   case "$rc" in
@@ -863,7 +863,7 @@ peers_homes() {
   return "$bad"
 }
 
-# A scratch dir it cannot make warns and goes on: scratch_mktemp then falls back to TMPDIR, as agent-queue does (#6111).
+# A scratch dir it cannot make warns and goes on, as agent-queue does (#6111): a verb that needs a temp then fails at scratch_mktemp.
 scratch_open fleet-node || echo "fleet-node: no scratch dir under ${TMPDIR:-/tmp}" >&2
 case "${1:-}" in
   publish) publish ;;

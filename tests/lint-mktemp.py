@@ -8,7 +8,8 @@ open it with `exec` and `rm` it, so it has no name for the rest of the run (anon
 trailing `rm` alone is not enough: a run that a timeout, a systemd stop or oomd ends skips it, and where
 /tmp is tmpfs every leaked file holds RAM for good. razer-laptop's user slice took 21 OOM kills from
 2026-12-11 to 12-17 while 5,518 leaked tmp.* files held 8 to 10.6 GiB of it (ar-10135). The house fix
-for a fleet tool: scratch_mktemp, under the process's SCRATCH dir (.local/lib/scratch.sh).
+for a fleet tool: scratch_mktemp, under the process's SCRATCH dir (.local/lib/scratch.sh); with no
+SCRATCH it fails rather than make a bare temp, so this lint passes it unread.
 
 The check is per file, not per function: a variable is clean when any trap line in the file names it,
 or names a function whose body names it, or when an `mv` takes it as its source. That keeps the match

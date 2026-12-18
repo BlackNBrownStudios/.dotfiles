@@ -307,7 +307,8 @@ ran+=("untraced-source")
 
 # RULE 10: a temp file has an owner that removes it however the run ends: a trap that names it, a move into place, an
 # exec that opens it before an rm unlinks it,
-# or a dir the script owns; in a fleet tool, its SCRATCH (scratch_mktemp, .local/lib/scratch.sh). A trailing rm is
+# or a dir the script owns; in a fleet tool, its SCRATCH (scratch_mktemp, .local/lib/scratch.sh, which fails with no
+# SCRATCH rather than make a bare temp, so the lint can pass it without tracing scratch_open). A trailing rm is
 # no owner: a timeout, a systemd stop or oomd's TERM skips it, and on a tmpfs /tmp each leaked file is RAM the user
 # slice never gets back (razer: 11 GiB of /tmp, 21 OOM kills, ar-10135). Rule 8's caller cleanup is that same
 # trailing rm, so it frees a temp on a normal return only. Checked: every shell file under .local/src/fleet-* and
