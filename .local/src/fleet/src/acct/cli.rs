@@ -296,7 +296,7 @@ fn usage_op(c: &Call) -> Result<i32, String> {
     let probe = c.probe()?;
     let r = reader_of(c, &probe)?;
     let on = |s: &str| c.flag(s).is_some();
-    let line = |s: String| emit(format!("{s}\n").as_bytes());
+    let line = |s: String| emit(s);
     if c.op == "fetch-source" {
         return fetch_source_op(c, &r);
     }
