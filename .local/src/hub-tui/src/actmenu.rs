@@ -499,7 +499,7 @@ mod tests {
         let w = Write {
             profile: "home".into(),
             project: "lab".into(),
-            lane: "agent".into(),
+            owner: "agent".into(),
             verb: Verb::Tag {
                 raw: "- [ ] x".into(),
                 add: vec![],

@@ -230,6 +230,17 @@ load 'common'
   [ "$(field "$(item queued rf)" review_fix)" = "small" ]
 }
 
+@test "set owner= takes agent or human, the board row's owner that replaced lane (ar-7683), and refuses lane= and prose" {
+  "$AQ" add --project game --slug ow "An owned row" >/dev/null
+  "$AQ" set ow owner=human >/dev/null
+  [ "$(field "$(item queued ow)" owner)" = "human" ]
+  run "$AQ" set ow owner="ucp-4318 (Melee quarantine)"
+  assert_failure; assert_output --partial "owner is agent or human"
+  run "$AQ" set ow lane=agent
+  assert_failure; assert_output --partial "not a settable field: lane"
+  [ "$(field "$(item queued ow)" owner)" = "human" ]
+}
+
 @test "add files a repo with an owner under its owner, and set refuses the repo name" {
   run "$AQ" add --project tools --slug tool "x"
   assert_success

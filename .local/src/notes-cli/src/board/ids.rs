@@ -5,18 +5,18 @@ use super::*;
 /// A sheet row as [`row_of`] takes it: its 1-based line, text and details.
 pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
 
-/// One sheet row (1-based line, text, details) as a feed row of `sheet`, its lane the row's
-/// owner with `o.2` the default ([`Origin::owned`]).
+/// One sheet row (1-based line, text, details) as a feed row of `sheet`, its owner the row's
+/// `#owner/` tag with `o.2` the default ([`Origin::owned`]).
 pub(super) fn row_of(
     o: (&str, &str, Lane, &str, &std::path::Path),
     (n, line, details): Row,
     today: chrono::NaiveDate,
 ) -> FeedRow {
-    let (profile, project, lane, version, sheet) = o;
+    let (profile, project, owner, version, sheet) = o;
     let o = Origin {
         profile,
         project: Some(project),
-        lane: lane.name(),
+        owner: Some(owner),
         version: Some(version),
         sheet,
         sheet_row: true,
@@ -154,7 +154,7 @@ pub fn print_epics() -> Result<i32> {
     Ok(0)
 }
 
-/// A profile's open Focus rows from today's daily note, lane `focus`, no project. Read-only
+/// A profile's open Focus rows from today's daily note, no owner and no project. Read-only
 /// here: `notes focus` stays their one writer.
 pub(super) fn focus_rows(
     profile: &str,
@@ -167,7 +167,7 @@ pub(super) fn focus_rows(
     let o = Origin {
         profile,
         project: None,
-        lane: "focus",
+        owner: None,
         version: None,
         sheet: note,
         sheet_row: false,

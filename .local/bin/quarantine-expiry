@@ -93,7 +93,7 @@ if [ "$dropped" != '[]' ]; then
     echo "unreadable: notes board --json: ${board:0:200}"
     exit 2
   fi
-  moved="$(jq -c --slurpfile d <(printf '%s\n' "$dropped") '[.rows[] | select(.lane == "human" and .state == "open" and .id != null) as $r
+  moved="$(jq -c --slurpfile d <(printf '%s\n' "$dropped") '[.rows[] | select(.owner == "human" and .state == "open" and .id != null) as $r
       | $d[0][] | .id as $i | select($i != $r.id and .project == $r.project and (($r.raw // "") | contains("(agent row \($i))")))
       | {key: .id, value: $r}] | unique_by(.key) | from_entries' <<<"$board")"
   found="$(jq -c --slurpfile m <(printf '%s\n' "$moved") '. + [$m[0][]]' <<<"$found")"
@@ -223,7 +223,7 @@ for i in "${!lines[@]}"; do
     continue
   fi
   owner=()
-  [ "$(field lane)" != agent ] || owner=(--owner agent)
+  [ "$(field owner)" != agent ] || owner=(--owner agent)
   if err="$(notes --profile "$(field profile)" ptask "$(field project)" "${owner[@]}" --exact edit --detail "$note" -- "$(field raw)" 2>&1 >/dev/null </dev/null)"; then
     noted=$((noted + 1)) outcome[$key]="noted on the row now"
     echo "$what$owned; noted on the row now"

@@ -274,8 +274,8 @@ check_fixture() {
   agent_feed open doing open
   # a human-lane row, one in a project with automation off and one in another profile are not the agent
   # board's. Their weight stays off board_days, and so do closes with no PR, in another profile or with automation off.
-  jq -c '.rows += [{profile: "personal", project: "game", lane: "human", state: "open", weight: 50}, {profile: "personal", project: "off", lane: "agent", state: "open", automation: false, weight: 50}, {profile: "work", project: "other", lane: "agent", state: "open", weight: 50}]
-    | .done += [{profile: "personal", project: "game", lane: "agent", prs: [], weight: 70}, {profile: "work", project: "other", lane: "agent", prs: ["o/r#2"], weight: 70}, {profile: "personal", project: "off", lane: "agent", automation: false, prs: ["o/r#3"], weight: 70}, {profile: "personal", project: "game", lane: "human", prs: ["o/r#4"], weight: 70}]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+  jq -c '.rows += [{profile: "personal", project: "game", owner: "human", state: "open", weight: 50}, {profile: "personal", project: "off", owner: "agent", state: "open", automation: false, weight: 50}, {profile: "work", project: "other", owner: "agent", state: "open", weight: 50}]
+    | .done += [{profile: "personal", project: "game", owner: "agent", prs: [], weight: 70}, {profile: "work", project: "other", owner: "agent", prs: ["o/r#2"], weight: 70}, {profile: "personal", project: "off", owner: "agent", automation: false, prs: ["o/r#3"], weight: 70}, {profile: "personal", project: "game", owner: "human", prs: ["o/r#4"], weight: 70}]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   echo board_days_max=2 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" room
   assert_failure

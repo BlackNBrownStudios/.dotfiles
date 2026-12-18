@@ -52,7 +52,7 @@ item_pr_gate() {
 set_row() {
   row=$(jq -r 'select((.row // "") != "") | (.row | split(":")) as $r
     | (if (.profile // "") != "" then ["--profile", .profile] else [] end) + ["ptask", $r[0]]
-      + (if (.lane // "agent") == "agent" then ["--owner", "agent"] else [] end)
+      + (if (.owner // "agent") == "agent" then ["--owner", "agent"] else [] end)
       + ["done", ($r[1:] | join(":")), "--proof"] | .[]' <<<"$it")
 }
 
@@ -284,12 +284,12 @@ link_task_row() {
   task_id=$(tr -d '\r' <<<"$body" | sed -n '/^[[:space:]]*Task:/{s/^[[:space:]]*Task:[[:space:]]*\([^[:space:]]*\).*/\1/p;q;}')
   [ -n "$task_id" ] || return 0
   feed=$(notes board --json 2>/dev/null) || { echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
-  hit=$(jq -r --arg id "$task_id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
+  hit=$(jq -r --arg id "$task_id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
   [ -n "$hit" ] || { record_closed_row "$task_id"; return 0; }
   IFS=$'\x1f' read -r prof proj lane <<<"$hit"
   # link, not set row=: it marks the row taken now, so a landing that stops short (a conflict) leaves no open row
   # for a promote to queue a second item on (ar-6521).
-  out=$(aq_retry link "$item" "$proj:$task_id" ${lane:+"lane=$lane"} ${prof:+"profile=$prof"} 2>&1) || fail item "linking row $proj:$task_id: $(lastline "$out")"
+  out=$(aq_retry link "$item" "$proj:$task_id" ${lane:+"owner=$lane"} ${prof:+"profile=$prof"} 2>&1) || fail item "linking row $proj:$task_id: $(lastline "$out")"
   it=$(land_item_json) || exit 1
   set_row
   echo "item-row: linked $proj:$task_id from the body's Task: line"
@@ -301,10 +301,10 @@ link_task_row() {
 record_closed_row() {
   local feed hit prof proj lane out
   feed=$(notes board --json --id "$1" 2>&1) || { echo "item-row: notes board --json --id $1 failed ($(lastline "$feed")), so Task: $1 is not linked"; return 0; }
-  hit=$(jq -r '[.rows[]? | select(.state != "open" and (.dup // "") == "")] | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
+  hit=$(jq -r '[.rows[]? | select(.state != "open" and (.dup // "") == "")] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
   [ -n "$hit" ] || { echo "item-row: Task: $1 is not one open row, nor one done or dropped row, on any board, left unlinked"; return 0; }
   IFS=$'\x1f' read -r prof proj lane <<<"$hit"
-  out=$(aq_retry set "$item" "row=$proj:$1" ${lane:+"lane=$lane"} ${prof:+"profile=$prof"} 2>&1) ||
+  out=$(aq_retry set "$item" "row=$proj:$1" ${lane:+"owner=$lane"} ${prof:+"profile=$prof"} 2>&1) ||
     { echo "item-row: Task: $1 is a closed row, not recorded ($(lastline "$out")): agent-queue set $item row=$proj:$1"; return 0; }
   it=$(land_item_json) || exit 1
   set_row
@@ -536,12 +536,12 @@ board_cmd() { [ -z "$row" ] || printf '%s\n' "$row" "pr:${pr_ref:-$pr}${merged:+
 # nothing when no row or two carry it, or the feed is not JSON.
 row_at() {
   jq -r --arg id "$1" '[.rows[]? | select(.id == $id and (.state == "open" or .state == "doing"))]
-    | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' <<<"$2" 2>/dev/null
+    | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$2" 2>/dev/null
 }
 
 locate_row() {
   local rec hit p b l w
-  rec=$(jq -r '[.row // "", .profile // "", .lane // "agent"] | join("\u001f")' <<<"$it")
+  rec=$(jq -r '[.row // "", .profile // "", .owner // "agent"] | join("\u001f")' <<<"$it")
   IFS=$'\x1f' read -r row_key row_prof row_lane <<<"$rec"
   [ -n "$row_key" ] || return 0
   row_board=${row_key%%:*} row_key=${row_key#*:}
@@ -592,7 +592,7 @@ close_rows() {
   feed=$(notes board --json 2>/dev/null) || { echo "rows: notes board --json failed; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
   read_open || { echo "rows: agent-queue list failed, so no row is known free of another open item; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
   while IFS= read -r id; do
-    hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) ||
+    hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) ||
       { echo "rows: notes board --json was not JSON; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
     if [ -z "$hit" ]; then echo "rows: $id is not one open row on any board, left as is"; continue; fi
     IFS=$'\x1f' read -r prof proj lane <<<"$hit"

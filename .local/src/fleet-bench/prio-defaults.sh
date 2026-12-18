@@ -59,7 +59,7 @@ prio_defaults() {
   # bounded: a numeric setting
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce --slurpfile o <(printf '%s' "$origins") --argjson k "$PRIO_SAMPLE" --arg tz "$(date +%z)" "$JQ_EPOCH"'
     $o[0] as $o | ($o.pass // null) as $pass
-    | select(.rows | arrays) | [.rows[] | select(.lane | IN("agent", "human")) | select(.state | IN("open", "doing"))
+    | select(.rows | arrays) | [.rows[] | select(.owner != null) | select(.state | IN("open", "doing"))
         | select(.automation != false and .type != "epic" and (.untriaged == true or .prio_why == null))
         | (($o.ids // {})[.id // ""]) as $f
         | select($pass == null or (([$f.t, $f.r] | max) // (.since // "" | . + "T23:59:59" + $tz | epoch)) < $pass)

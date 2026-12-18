@@ -811,7 +811,7 @@ fn item_row(i: &Item) -> Option<&str> {
 }
 
 /// The board rows (`<project>:<id>`) every live item works: its own row and each row it `takes`,
-/// whatever the row's checkbox says and whether the item is itself a need (a `lane=agent` item can
+/// whatever the row's checkbox says and whether the item is itself a need (an `owner=agent` item can
 /// work a human-sheet row that `mark_row` never started).
 fn worked_rows(items: &[&Item]) -> HashSet<String> {
     items
@@ -844,7 +844,7 @@ fn pr_item_failed(i: &Item) -> bool {
 
 /// A human-sheet row that needs the human: open, `#urgent` or `#high`, of a [`human_only`] type.
 fn needs_the_human(r: &Row) -> bool {
-    r.lane == "human"
+    r.who() == "human"
         && r.state == "open"
         && SHEET_PRIORITIES.contains(&r.priority.as_str())
         && r.r#type.as_deref().is_some_and(human_only)

@@ -72,8 +72,8 @@ const plist = (cols, rows, o = {}) => ({
 });
 const P_SYS_COLS = ["system", "done", "features", "standard", "open", "behind", "criteria", "wave"];
 const rows = [
-  { profile: "bnb", project: "demo", lane: "agent", owner: "agent", state: "open", priority: "high", section: "next", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "drop"], label: "NEXT UP (1)", when: "", text: "fix(ui): fix the menu, so back returns", title: { role: "title", text: "fix the menu" }, summary: { role: "sub", text: "so back returns" }, type: "fix", area: "ui", points: 3, epic: "ui to standard", raw: "- [ ] fix(ui): fix the menu, so back returns", sheet: "a.md", tags: [] },
-  { profile: "personal", project: "garden", lane: "human", owner: "human", state: "open", priority: "low", section: "backlog", label: "BACKLOG (1)", when: "queued  ~11-12", text: "water the beds", title: { role: "title", text: "water the beds" }, summary: { role: "sub", text: "" }, raw: "- [ ] water the beds", sheet: "b.md", tags: [] },
+  { profile: "bnb", project: "demo", owner: "agent", state: "open", priority: "high", section: "next", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "drop"], label: "NEXT UP (1)", when: "", text: "fix(ui): fix the menu, so back returns", title: { role: "title", text: "fix the menu" }, summary: { role: "sub", text: "so back returns" }, type: "fix", area: "ui", points: 3, epic: "ui to standard", raw: "- [ ] fix(ui): fix the menu, so back returns", sheet: "a.md", tags: [] },
+  { profile: "personal", project: "garden", owner: "human", state: "open", priority: "low", section: "backlog", label: "BACKLOG (1)", when: "queued  ~11-12", text: "water the beds", title: { role: "title", text: "water the beds" }, summary: { role: "sub", text: "" }, raw: "- [ ] water the beds", sheet: "b.md", tags: [] },
 ];
 // The Summary hub_core::table sends beside the rows, for these rows.
 const tableOf = (q, total, kept) => ({
@@ -417,7 +417,7 @@ test("a closed row with an id reopens by its id and why, and nothing else", asyn
   ctx.sent = [];
   submit("b-reopen", { in: "the PR was reverted" });
   await settle(); await settle();
-  assert.deepEqual(lastWrite(), { verb: "reopen", profile: "bnb", project: "demo", lane: "agent", raw: "- [x] fix(ui): fix the menu", id: "dm-7", why: "the PR was reverted" });
+  assert.deepEqual(lastWrite(), { verb: "reopen", profile: "bnb", project: "demo", owner: "agent", raw: "- [x] fix(ui): fix the menu", id: "dm-7", why: "the PR was reverted" });
   ctx.input = { closed: { ...ctx.input.closed, actions: [] } };
   vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.closed] }; bst.sel = null; bst.form = null; bst.render();`, ctx);
   click("b-root", {}, "0");
@@ -427,15 +427,15 @@ test("a closed row with an id reopens by its id and why, and nothing else", asyn
 // nc-160: an open human row goes to the AI lane by its id, not started; the row reads agent at once.
 test("a human row with an id goes to the AI lane by its id, and an agent row has no such button", async () => {
   await drawn(list(), "bnb/demo");
-  ctx.input = { human: { ...rows[0], lane: "human", owner: "human", id: "dm-4", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "lane", "drop"] } };
+  ctx.input = { human: { ...rows[0], owner: "human", id: "dm-4", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "lane", "drop"] } };
   vm.runInContext(`bst.feed = { ...bst.feed, rows: [input.human] }; bst.sel = null; bst.form = null; bst.msg = ""; bst.render();`, ctx);
   click("b-root", {}, "0");
   assert.match(read().rows, /data-lane="0" title="onto the agent board, not started"[^>]*>To AI lane<\/button>/);
   ctx.sent = [];
   click("b-root", { lane: "0" });
   await settle(); await settle();
-  assert.deepEqual(lastWrite(), { verb: "lane", id: "dm-4", profile: "bnb", project: "demo", lane: "human", raw: rows[0].raw });
-  assert.equal(vm.runInContext("bst.feed.rows[0].lane", ctx), "agent", "the patched row reads the agent lane");
+  assert.deepEqual(lastWrite(), { verb: "lane", id: "dm-4", profile: "bnb", project: "demo", owner: "human", raw: rows[0].raw });
+  assert.equal(vm.runInContext("bst.feed.rows[0].owner", ctx), "agent", "the patched row reads the agent owner");
   assert.match(vm.runInContext("bst.msg", ctx), /dm-4 is on the AI lane, not started/);
   vm.runInContext(`bst.feed = { ...bst.feed, rows: [${JSON.stringify(rows[0])}] }; bst.sel = null; bst.render();`, ctx);
   click("b-root", {}, "0");
@@ -451,7 +451,7 @@ test("an edit sends new text or words to add, and a detail line alone when the t
   ctx.sent = [];
   submit("b-edit", { how: "append", in: "today", detail: "see pr:4" });
   await settle(); await settle();
-  const target = { profile: "bnb", project: "demo", lane: "agent", raw: rows[0].raw };
+  const target = { profile: "bnb", project: "demo", owner: "agent", raw: rows[0].raw };
   assert.deepEqual(lastWrite(), { verb: "edit", append: "today", detail: "see pr:4", ...target });
   vm.runInContext(`bst.sel = null; bst.form = null; bst.render();`, ctx);
   click("b-root", {}, "0");
@@ -683,7 +683,7 @@ test("the board draws the page the server sends with its pager, a write names th
 
 test("the epics chip lists epics with their open and done rows as a link to those rows, and the task rows keep their epic cell", async () => {
   await onBoard("s=epics");
-  const epic = { ...rows[0], lane: "human", owner: "human", priority: "high", section: "epics", label: "EPICS (1)", type: "epic", area: "menu", id: "demo-1", raw: "- [ ] epic(menu): the menu", text: "epic(menu): the menu", title: { role: "title", text: "the menu" }, summary: { role: "sub", text: "" }, children: { open: 12, done: 4 } };
+  const epic = { ...rows[0], owner: "human", priority: "high", section: "epics", label: "EPICS (1)", type: "epic", area: "menu", id: "demo-1", raw: "- [ ] epic(menu): the menu", text: "epic(menu): the menu", title: { role: "title", text: "the menu" }, summary: { role: "sub", text: "" }, children: { open: 12, done: 4 } };
   const cols = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows"];
   ctx.input = { rows: [epic], table: { ...tableOf("", 1, [epic]), state: "epics", columns: cols.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })), links: [{ rows: "#projects/all?q=tag:=of/demo-1" }] } };
   vm.runInContext(`bst.feed = { ...bst.feed, rows: input.rows, table: input.table }; bst.render();`, ctx);
@@ -1255,7 +1255,7 @@ test("compose a version wave with two new tasks, then dispatch exactly those tas
   };
   try {
     for (const text of ["feat(ui): menu", "test(ui): menu check"]) {
-      for (const [id, value] of Object.entries({ "b-text": text, "b-proj": "bnb/demo", "b-lane": "human", "b-prio": "normal", "b-to": "v0.2.0" })) box(id).value = value;
+      for (const [id, value] of Object.entries({ "b-text": text, "b-proj": "bnb/demo", "b-owner": "human", "b-prio": "normal", "b-to": "v0.2.0" })) box(id).value = value;
       await vm.runInContext("bAdd()", ctx);
     }
     ctx.waveTasks = tasks;
@@ -1264,8 +1264,8 @@ test("compose a version wave with two new tasks, then dispatch exactly those tas
     assert.match(read().rows, /data-wave="0"[^>]* checked/);
     await vm.runInContext("bWaveDispatch()", ctx);
     assert.deepEqual(posts.map((p) => p.verb), ["add", "add", "start", "start"]);
-    assert.deepEqual(posts.slice(0, 2).map((p) => [p.lane, p.to]), [["human", "v0.2.0"], ["human", "v0.2.0"]]);
-    assert.deepEqual(posts.slice(2).map((p) => [p.profile, p.project, p.lane, p.raw]), tasks.map((r) => ["bnb", "demo", "human", r.raw]));
+    assert.deepEqual(posts.slice(0, 2).map((p) => [p.owner, p.to]), [["human", "v0.2.0"], ["human", "v0.2.0"]]);
+    assert.deepEqual(posts.slice(2).map((p) => [p.profile, p.project, p.owner, p.raw]), tasks.map((r) => ["bnb", "demo", "human", r.raw]));
     assert.equal(vm.runInContext("bWave.rows.size", ctx), 0);
     assert.match(read().rows, /Queued 2 tasks for AI in v0.2.0/);
   } finally { ctx.fetch = was; }

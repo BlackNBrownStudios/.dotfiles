@@ -495,7 +495,7 @@ mod tests {
             rows: vec![
                 Row {
                     project: Some("dotfiles".into()),
-                    lane: "agent".into(),
+                    owner: Some("agent".into()),
                     state: "open".into(),
                     id: Some("ar-1".into()),
                     row_text: "fix(x): one".into(),
@@ -504,7 +504,7 @@ mod tests {
                 },
                 Row {
                     project: Some("dotfiles".into()),
-                    lane: "human".into(),
+                    owner: Some("human".into()),
                     state: "open".into(),
                     id: Some("ar-2".into()),
                     row_text: "fix(x): two".into(),
@@ -524,7 +524,7 @@ mod tests {
         }];
         let inbox = [Line {
             from: "outbox".into(),
-            lane: None,
+            owner: None,
             raw_line: "a thought".into(),
             text: hub_core::display::Shown::note("a thought"),
             source: "capture".into(),
@@ -623,7 +623,7 @@ mod tests {
     fn thought() -> Line {
         Line {
             from: "outbox".into(),
-            lane: None,
+            owner: None,
             raw_line: "- a thought".into(),
             text: hub_core::display::Shown::note("a thought"),
             source: "capture".into(),
@@ -644,9 +644,9 @@ mod tests {
     /// [`staged_answer`] over the queue `queue`.
     fn staged_over(queue: &str, asked: &str, query: &[(&str, &str)]) -> Value {
         let now = at("2026-12-07T12:00:00Z");
-        let row = |id: &str, lane: &str| Row {
+        let row = |id: &str, owner: &str| Row {
             project: Some("dotfiles".into()),
-            lane: lane.into(),
+            owner: Some(owner.into()),
             state: "open".into(),
             id: Some(id.into()),
             row_text: format!("fix(x): {id}"),
@@ -833,7 +833,7 @@ mod tests {
     #[test]
     fn the_backlog_and_inbox_read_their_own_keys_and_rows() {
         let b = staged_answer("backlog", &[("cq", "ar-2")]);
-        assert_eq!(b["preset"], "stage:backlog lane:agent state:open");
+        assert_eq!(b["preset"], "stage:backlog owner:agent state:open");
         assert!(
             b["rows"].as_array().unwrap().is_empty(),
             "the human row is not the agent backlog"

@@ -15,7 +15,7 @@ core_row() {
   [[ "${t%%<!--*}" =~ '#of/'([A-Za-z0-9_.-]+) ]] && par=${BASH_REMATCH[1]} || par=''
   jq -cn --arg p "$1" --arg i "$2" --arg t "$t" --arg ty "$ty" --arg par "$par" \
     --argjson tags "$(grep -oE '(^|[[:space:]])#[A-Za-z0-9_./-]+' <<<"${t%%<!--*}" | sed -E 's/^[[:space:]]*#//' | jq -Rsc 'split("\n") | map(select(. != ""))')" \
-    '{profile: "bnb", project: $p, lane: "agent", id: $i, state: "open", tags: $tags, details: [], raw: $t, text: $t, rank: null,
+    '{profile: "bnb", project: $p, owner: "agent", id: $i, state: "open", tags: $tags, details: [], raw: $t, text: $t, rank: null,
       type: (if $ty == "" then null else $ty end), parent: (if $par == "" then null else $par end)}' >> "$NOTES_FIXTURE/board.rows"
 }
 

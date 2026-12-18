@@ -57,8 +57,6 @@
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/bucket.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/state.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/facts.sh"
@@ -82,7 +80,7 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # sess_store <op> [flag value | word]... -> `fleet-sessions store <op>`, the Rust core (the fleet crate's src/sessions/):
 # the git and forge helpers (repo_slug, forge_of, default_base, fetch_once), the PR-queue reads (train_of, queued_in,
 # landing_of, queue_place, merge_queued, pr_item, refused_wait), the PR store files (prs_store_fill), PR proof (landed_named, phases_name, validate_hold), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/facts.sh: the asks, heavy,
-# restored and parked panes, store_tops) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
+# restored and parked panes, store_tops), the bucket classifier (lib/facts.sh session_bucket), the gate, wait, wake and handoff reads (lib/facts.sh live_wait and the wrappers below it) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
 # skew; its failure is the caller's (the unbuilt front: cargo build --release --locked --manifest-path
 # .local/src/fleet/Cargo.toml). The pass cache dirs and the settings are shell variables, so each call carries them as flags.
 sess_store() { "$SESSIONS_BIN/fleet-sessions" store "$@"; }
@@ -174,7 +172,7 @@ for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP AGENT_BROWSER_ID
   [[ "${!_t}" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $_t is not a whole number (the session.$_t setting, else the $_t env)" >&2; exit 1; }
 done
 : "${FLEET_API_ERROR_IDLE_MIN:=2}" # an idle session this many minutes past its own stop line (an API Error, a resume that killed its gate) is stopped, not working
-: "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (gate_text, live_wait)
+: "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (the store's open-outputs, resume-killed-gate and live-wait)
 : "${FLEET_SHELL_STALE_MIN:=120}" # a background shell this long past the last entry is not work:
                                   # a real gate wait is under an hour, a forgotten ugrep is not
 # FLEET_GATE_LOGS, the files a running gate writes to under its worktree, is set in fleet-worker-panel.sh, which a worker reads too.
@@ -292,11 +290,6 @@ LABELS="$LEDGER/labels"
 BUCKET_ORDER="NEEDS STALLED DONE LANDED CHAT WORKING PARKED"
 BUCKET_FINISHED="DONE LANDED"
 BUCKET_IN_PROGRESS="WORKING NEEDS STALLED"
-
-# git_checkout <command line>: a live Git checkout, clone, submodule update or LFS transfer, which can
-# run past FLEET_IDLE_MIN on a large repo and is work, not a sleep (ar-1065: sessions read STALLED and
-# were nudged mid-checkout). `git -C <dir>` and `git -c <key=value>` prefixes are allowed.
-GIT_CMD_RE='^([^ ]*/)?git ((-C|-c) [^ ]+ )*'
 
 # mark <sid> <fact>: the claim on a nudge, taken before the message goes out. Exit 1 when the fact
 # is already nudged, whichever pass nudged it, and the ledger is left as it is (a second mark would

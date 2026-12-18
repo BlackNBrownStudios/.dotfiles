@@ -27,7 +27,7 @@ pub struct Row {
     pub brief: String,
     pub ty: String,
     pub project: String,
-    pub lane: String,
+    pub owner: String,
     pub profile: String,
 }
 
@@ -91,7 +91,7 @@ fn row(v: &Value) -> Row {
         brief,
         ty: text(v, "type"),
         project: text(v, "project"),
-        lane: text(v, "lane"),
+        owner: text(v, "owner"),
         profile: text(v, "profile"),
     }
 }

@@ -68,7 +68,7 @@ test("Home: a proposal's Accept spins and locks Reject; a hold's Release, a shee
   await midWrite({ id: "need:hold:hold:dispatch", start: `runNeedAction("hold:hold:dispatch", "hold", "dispatch")`, draw: `needAction({ kind: "hold", id: "hold:dispatch", need: "blocked" })` });
   await midWrite({
     id: "close:t-1", setup: `hst.close["t-1"] = { how: "drop:why", why: "stale" }`, start: `closeSheetRow("t-1", "p")`, draw: `sheetClose({ id: "t-1" })`,
-    reads: { "/api/board": { rows: [{ id: "t-1", project: "p", profile: "personal", lane: "human", state: "open", raw: "- [ ] x" }] } },
+    reads: { "/api/board": { rows: [{ id: "t-1", project: "p", profile: "personal", owner: "human", state: "open", raw: "- [ ] x" }] } },
   });
   await midWrite({ id: "fix:W", setup: NIGHT, start: `queueFix("W")`, draw: `nightRow(hst.night.rows[0])` });
 });
@@ -175,7 +175,7 @@ async function dialogWrite(c) {
 
 test("Board, Queue, Projects' focus and Releases' build: a dialog's submit is busy through its write", async () => {
   await dialogWrite({
-    id: "b-new", setup: `for (const [k, v] of Object.entries({ text: "a row", proj: "personal/p", lane: "human", prio: "", to: "" })) $("b-" + k).value = v`, start: `bAdd()`,
+    id: "b-new", setup: `for (const [k, v] of Object.entries({ text: "a row", proj: "personal/p", owner: "human", prio: "", to: "" })) $("b-" + k).value = v`, start: `bAdd()`,
   });
   await dialogWrite({
     id: "q-new", setup: `for (const [k, v] of Object.entries({ project: "p", task: "t", mode: "", priority: "normal", tags: "", after: "" })) $("q-" + k).value = v`, start: `qAdd()`,

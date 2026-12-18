@@ -679,10 +679,10 @@ mod tests {
     }
 
     fn tools() -> Fake {
-        let board = json!({"rows": [{"profile": "p", "project": "agent-runtime", "lane": "agent",
+        let board = json!({"rows": [{"profile": "p", "project": "agent-runtime", "owner": "agent",
             "state": "doing", "priority": "", "id": "ar-455", "text": "notice and close", "parent": "ar-400",
             "tags": [], "sheet": "s", "line": 1, "raw": "x", "requested": false}],
-            "done": [{"profile": "p", "project": "agent-runtime", "lane": "agent",
+            "done": [{"profile": "p", "project": "agent-runtime", "owner": "agent",
             "state": "done", "priority": "", "id": "ar-400", "text": "the epic",
             "tags": [], "sheet": "s", "line": 2, "raw": "y", "requested": false}]});
         let asks = tsv("Aa", "pending", "ship it?", SID)

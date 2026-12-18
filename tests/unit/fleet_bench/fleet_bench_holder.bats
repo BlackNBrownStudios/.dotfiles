@@ -39,7 +39,7 @@ holder_unreachable() { printf '#!/usr/bin/env bash\necho "$*" >> "%s/ssh.log"\ne
   printf '%s\n' prio_default_max=0 >> "$KPI_THRESHOLDS"
   off_holder
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
-    ("d-2", "d-3" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, since: "2026-11-30", tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+    ("d-2", "d-3" | {project: "game", id: ., owner: "agent", state: "open", untriaged: true, since: "2026-11-30", tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   # This machine's own record lacks every worker's lines: no filing event and no pass, so both rows count. The
   # holder's took them in: both were added after the last priority pass started, so neither is one it missed.
   {
@@ -104,7 +104,7 @@ holder_unreachable() { printf '#!/usr/bin/env bash\necho "$*" >> "%s/ssh.log"\ne
   chain_fixture
   printf '%s\n' merged_open_rows_max=0 >> "$KPI_THRESHOLDS"
   off_holder
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE" > "$DONE.new" && mv "$DONE.new" "$DONE"
   printf '{"ts":"2026-10-27T05:00:00.25-08:00","action":"reopened","from":"game","lane":"agent","id":"g-2"}\n' > "$HOLDER_RECORD"
   this_holds_lease
@@ -173,7 +173,7 @@ churn_holder_fixture() {
 @test "holder: inflow attributes a row from the holder's record, and says so when it cannot read it (ar-9017)" {
   chain_fixture
   off_holder
-  jq -cn --arg d "$(date -d "@$((T0 - 86400))" +%F)" '{rows: [{profile: "personal", project: "game", lane: "agent", state: "open", id: "g-5001", since: $d, tags: []}]}' > "$BJSON"
+  jq -cn --arg d "$(date -d "@$((T0 - 86400))" +%F)" '{rows: [{profile: "personal", project: "game", owner: "agent", state: "open", id: "g-5001", since: $d, tags: []}]}' > "$BJSON"
   jq -cn --arg d "$(date -d "@$((T0 - 86400))" +%F)" '{action: "added", id: "g-5001", from: "game", lane: "agent", ts: "\($d)T10:00:00-08:00", by: "s1", origin: "plan"}' > "$HOLDER_RECORD"
   sources() { "$SUBJECT" inflow --project game --json | jq -cS '[.sources[] | select(.open > 0) | {(.source): .open}] | add'; }
   this_holds_lease
