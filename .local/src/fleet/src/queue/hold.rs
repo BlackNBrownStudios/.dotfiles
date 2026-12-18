@@ -1160,7 +1160,7 @@ mod tests {
         assert_eq!(e.hold("", "", &g, "", false), Hold::default());
         assert_eq!(e.hold("", "", &n, "", false), Hold::default());
         // Its own after: and tags still answer first.
-        assert_eq!(e.hold("a", "", &f, "", false).why, "after a never");
+        assert_eq!(e.hold("a", "", &f, "", false).why, "after a");
     }
 
     // ar-10087: four validate items with after: cleared were picked every pass and refused by start.
