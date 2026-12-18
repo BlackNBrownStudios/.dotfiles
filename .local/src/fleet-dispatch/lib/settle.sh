@@ -348,7 +348,7 @@ host_lost() {
         logline "reap: fleet worker $h did not answer; a reap ${DISPATCH_HOST_DEAD}s or more from now re-queues its items if it still has not"
       else
         touch "$f"
-        [ $(( now - first )) -lt "$DISPATCH_HOST_DEAD" ] || REAP_HOST[$h]=1
+        [ $(( now - first )) -lt "$DISPATCH_HOST_DEAD" ] || ! peer_lost "$h" || REAP_HOST[$h]=1
       fi
     fi
   fi
