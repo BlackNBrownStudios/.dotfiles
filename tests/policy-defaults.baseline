@@ -403,7 +403,6 @@
 .local/src/hub-core/src/actions.rs DIGEST_TEXT
 .local/src/hub-core/src/actions.rs MAX_ACTIONS
 .local/src/hub-core/src/alerts.rs DAYS
-.local/src/hub-core/src/alerts/tests.rs NOW
 .local/src/hub-core/src/app_status.rs BADGE_SECS
 .local/src/hub-core/src/app_status.rs DAYS
 .local/src/hub-core/src/app_status.rs DOWN_AFTER
@@ -422,7 +421,6 @@
 .local/src/hub-core/src/boards.rs HISTORY_MAX_DAYS
 .local/src/hub-core/src/boards.rs LANE_HOURS
 .local/src/hub-core/src/boards.rs WATCH_LOG_LINES
-.local/src/hub-core/src/boards/tests.rs NOON
 .local/src/hub-core/src/briefing.rs AREA_MAX
 .local/src/hub-core/src/briefing.rs AVG_DAYS
 .local/src/hub-core/src/briefing.rs BAD_RATIO
@@ -440,15 +438,12 @@
 .local/src/hub-core/src/briefing.rs STALL_MIN
 .local/src/hub-core/src/briefing.rs WARN_RATIO
 .local/src/hub-core/src/briefing/shipped.rs CANCEL_WHY_MAX
-.local/src/hub-core/src/briefing/tests.rs NOW
-.local/src/hub-core/src/briefing/tests.rs SINCE
 .local/src/hub-core/src/budget.rs SCHEMA
 .local/src/hub-core/src/builds.rs KEEP_DAYS
 .local/src/hub-core/src/builds.rs LIST_ROWS
 .local/src/hub-core/src/builds.rs RECENT_SECS
 .local/src/hub-core/src/builds.rs STALE_SECS
 .local/src/hub-core/src/builds.rs USUAL_MIN
-.local/src/hub-core/src/builds/tests.rs NOW
 .local/src/hub-core/src/burn.rs LAG_PCT
 .local/src/hub-core/src/burn.rs STALE_AFTER_SECS
 .local/src/hub-core/src/capacity.rs HEADROOM_FRESH_SECS
@@ -468,7 +463,6 @@
 .local/src/hub-core/src/class_history.rs DEFAULT_NIGHTS
 .local/src/hub-core/src/costs.rs DAY
 .local/src/hub-core/src/costs.rs STALE_SECS
-.local/src/hub-core/src/costs/tests.rs NOW
 .local/src/hub-core/src/deliverables.rs NAMED
 .local/src/hub-core/src/flake.rs BROKEN_STREAK
 .local/src/hub-core/src/flake.rs DEFAULT_FALSE_RED_BUDGET
@@ -494,7 +488,6 @@
 .local/src/hub-core/src/fleet/runner.rs PAGE_RUNS
 .local/src/hub-core/src/fleet/runner.rs REASON_CHARS
 .local/src/hub-core/src/fleet/runner.rs RUN_DAYS
-.local/src/hub-core/src/fleet/tests.rs T
 .local/src/hub-core/src/fleet_cost.rs CENT
 .local/src/hub-core/src/fleet_cost.rs STALE_SECS
 .local/src/hub-core/src/flow.rs STALE_SECS
@@ -504,7 +497,6 @@
 .local/src/hub-core/src/home.rs NIGHT_WINDOW_SECS
 .local/src/hub-core/src/home.rs SHOWN
 .local/src/hub-core/src/home.rs TEXT_MAX
-.local/src/hub-core/src/home/tests.rs NOW
 .local/src/hub-core/src/host_history.rs BUCKET
 .local/src/hub-core/src/host_history.rs DAYS
 .local/src/hub-core/src/host_history.rs RECORD_LIMIT
@@ -549,7 +541,6 @@
 .local/src/hub-core/src/phone.rs DONE_PROJECTS
 .local/src/hub-core/src/phone.rs LINE_MAX
 .local/src/hub-core/src/phone.rs PROJECTS
-.local/src/hub-core/src/phone/tests.rs NOW
 .local/src/hub-core/src/pipelines.rs DETAIL_RUNS
 .local/src/hub-core/src/pipelines.rs LATE_SECS
 .local/src/hub-core/src/plans.rs HEAD_LINES
@@ -580,13 +571,10 @@
 .local/src/hub-core/src/schedules.rs CI_CRON_LATE_S
 .local/src/hub-core/src/schedules.rs NEXT_MINUTES
 .local/src/hub-core/src/schedules.rs WEEK
-.local/src/hub-core/src/schedules/tests.rs AT
-.local/src/hub-core/src/schedules/tests.rs PST
 .local/src/hub-core/src/session_actions.rs STOP_WAIT_SECS
 .local/src/hub-core/src/session_page.rs COUNTED
 .local/src/hub-core/src/session_table.rs ENDED_DAYS
 .local/src/hub-core/src/settings_live.rs REASON_MAX
-.local/src/hub-core/src/settings_live/tests.rs NOW
 .local/src/hub-core/src/spend_history.rs CHART_DAYS
 .local/src/hub-core/src/spend_history.rs DAY_ROWS
 .local/src/hub-core/src/spend_history.rs MEDIAN_DAYS
@@ -628,7 +616,6 @@
 .local/src/hub-tui/src/day.rs OPEN_DAYS
 .local/src/hub-tui/src/fit.rs GAP
 .local/src/hub-tui/src/fleet.rs NAME_MAX
-.local/src/hub-tui/src/fleettab/tests.rs NOW
 .local/src/hub-tui/src/flowline.rs LABEL_COLS
 .local/src/hub-tui/src/flowline.rs SHOWN_PROBLEMS
 .local/src/hub-tui/src/forecast.rs CHART_H
@@ -655,7 +642,6 @@
 .local/src/hub-tui/src/releases.rs RELEASED_CAP
 .local/src/hub-tui/src/releases.rs STAGE_CAP
 .local/src/hub-tui/src/releases.rs STATUS_CAP
-.local/src/hub-tui/src/releases/tests.rs AT
 .local/src/hub-tui/src/schedules.rs LABEL
 .local/src/hub-tui/src/stacktab.rs LABEL
 .local/src/installation_scripts/base_functions.sh HARNESS_NPM_BACKOFF_S
