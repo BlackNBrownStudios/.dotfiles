@@ -35,7 +35,8 @@ park_ask() {
 # queue_stub: AGENT_ASK_QUEUE_CMD as a logging agent-queue: no live item records a session (mine
 # fails, unless AQ_MINE names one), an add prints its slug running (AQ_REFUSE: it files nothing), a show
 # prints state AQ_SHOW, tags AQ_TAGS and after AQ_AFTER (no AQ_SHOW: it fails), a move fails under
-# AQ_MOVE_FAIL, and any other call succeeds silent.
+# AQ_MOVE_FAIL, ask-holds prints AQ_HOLDS (slug TAB ask id TAB options lines), and any other call
+# succeeds silent.
 queue_stub() {
   # agent-ask runs the command unquoted, so the stub lives outside the sandbox (its path has a space).
   cat >"$BATS_TEST_TMPDIR/aq-stub" <<'STUB'
@@ -48,11 +49,18 @@ case "$1" in
   list) echo '[]' ;;
   show) [ -n "${AQ_SHOW:-}" ] || exit 1; printf '{"state":"%s","tags":"%s","after":"%s"}\n' "$AQ_SHOW" "${AQ_TAGS:-}" "${AQ_AFTER:-}" ;;
   move) [ -z "${AQ_MOVE_FAIL:-}" ] || exit 3 ;;
+  ask-holds) printf '%s' "${AQ_HOLDS:-}" ;;
 esac
 exit 0
 STUB
   chmod +x "$BATS_TEST_TMPDIR/aq-stub"
   export AGENT_ASK_QUEUE_CMD="$BATS_TEST_TMPDIR/aq-stub"
+}
+
+# row_map: a registry whose trackers give the row-id codes ar and hc.
+row_map() {
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  printf '%s\n' '{"trackers":{"agent-runtime":{"code":"ar"},"home-config":{"code":"hc"},"demo":{}}}' > "$PROJECT_MAP_FILE"
 }
 
 ask_file() { find "$HOME/.agent/asks" -name "$1.md"; }

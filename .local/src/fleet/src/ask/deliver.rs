@@ -5,6 +5,7 @@
 //! the `agent-panel`, `notes`, `ask-resume` and queue commands.
 
 use super::answer::first;
+use super::named;
 use super::reply::oneline;
 use super::route::board_of;
 pub(crate) use super::session::{live_row, Live};
@@ -340,6 +341,21 @@ impl Run<'_> {
 }
 
 impl Run<'_> {
+    /// An answer that reopened other rows runs no resume: the resume carries on the asker's work,
+    /// which now waits on those rows. It is marked spent, so the `resumable` queue never runs it.
+    fn spend_resume(&mut self, file: &Path, resume: &str, rows: &[String]) {
+        if resume.is_empty() {
+            return;
+        }
+        if self.ask.get("resumed_at").is_empty() {
+            sys::fm_set(file, &[("resumed_at", &self.env.now_iso())]);
+        }
+        self.went.push(format!(
+            "not its resume: the answer reopened {}",
+            rows.join(", ")
+        ));
+    }
+
     /// The queue items the answer released, and the dispatch kick that starts them.
     fn released(&mut self, held: &[String]) {
         if !held.is_empty() {
@@ -362,7 +378,8 @@ pub enum Delivery {
 }
 
 /// Claim the ask's delivery in `file` and run it: typed into its live sessions, else a board row
-/// when no resume or queue item takes it, then its resume and the held items' start. Nothing, doing
+/// when no resume or queue item takes it, then its resume and the held items' start, or, for an
+/// answer that names other rows to reopen, those rows' reopening in their place (named.rs). Nothing, doing
 /// nothing, when there is no delivery to claim (a queued one, or a claim older than
 /// AGENT_ASK_DELIVERY_STALE, a dead run's).
 pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
@@ -402,10 +419,28 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
     } else {
         runs
     };
-    let nothing_takes = takes.is_empty() && held.is_empty();
+    // An answer that names another row to reopen is that row's start, not the asker's (named.rs):
+    // the rows reopen, the asking row waits on them, and neither its resume nor its held items start.
+    let (named_rows, codes) = named::rows_to_reopen(&run.ask, &run.answer);
+    let nothing_takes = takes.is_empty() && held.is_empty() && named_rows.is_empty();
     run.rows_or_row(&rows, unsent, nothing_takes);
-    run.resume(&resume, runs, took);
-    run.released(&held);
+    if named_rows.is_empty() {
+        run.resume(&resume, runs, took);
+        run.released(&held);
+    } else {
+        let r = named::reopen_rows(
+            env,
+            &run.ask,
+            &run.answer,
+            &run.by,
+            &named_rows,
+            &codes,
+            &held,
+        );
+        run.went.extend(r.went);
+        run.note.extend(r.note);
+        run.spend_resume(file, &resume, &named_rows);
+    }
     finish(file, &stamp, &run);
     Delivery::Ran
 }

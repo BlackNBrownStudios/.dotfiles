@@ -348,6 +348,55 @@ load 'common'
   [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the release wrote no dispatch wake"
 }
 
+# ar-10562: ask stgtVE's option "reopen" meant "reopen ucp-4641 so an agent does P1"; the answer cleared
+# the asking row ucp-4642's ask gate, dispatch started ucp-4642 again, and ucp-4641 stayed dropped.
+@test "answer: reopen <row> in the picked option reopens that row and holds the asker on it, starting neither its resume nor its held item" {
+  queue_stub; row_map
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  local id
+  id="$("$AGENT_ASK" post --project agent-runtime --task ar-2 --resume 'carry on with P2' \
+    --options 'reopen=reopen ar-1 so an agent does P1 first|skip=go on without P1' 'P1 is not done; what now?')"
+  export AQ_HOLDS="ar-2-run	$id	reopen"
+  "$AGENT_ASK" answer "$id" reopen 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "notes ptask agent-runtime --owner agent reopen --why ask $id answered \"reopen\" ar-1"
+  assert_called 'notes ptask agent-runtime --owner agent tag --add after/ar-1 ar-2'
+  assert_called "agent-queue return ar-2-run --why ask $id answered \"reopen\", which reopened another row --gate after/ar-1"
+  assert_not_called 'reopen --why ask '"$id"' answered "reopen" ar-2'
+  assert_not_called 'chore(ask)'
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "the answer woke dispatch to start the asker's held item"
+  run "$AGENT_ASK" show "$id"
+  assert_output --partial 'reopened ar-1'
+  assert_output --partial 'not its resume: the answer reopened ar-1'
+  refute_output --partial 'queue item(s) held on it'
+  grep -q '^resumed_at: .' "$(ask_file "$id")" || fail "the asker's resume was left for the resumable queue"
+  # Negative control: "skip" names no row, so it releases the held item and wakes dispatch as before.
+  : > "$NOTES_FIXTURE/calls.log"
+  id="$("$AGENT_ASK" post --project agent-runtime --task ar-2 \
+    --options 'reopen=reopen ar-1 so an agent does P1 first|skip=go on without P1' 'P1 again?')"
+  export AQ_HOLDS="ar-2-run	$id	skip"
+  "$AGENT_ASK" answer "$id" skip 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_not_called 'reopen --why'
+  assert_not_called 'agent-queue return'
+  [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "skip did not wake dispatch for the held item"
+}
+
+@test "answer: reopen <row> that cannot be reopened files a row saying so, and the asker still waits on it" {
+  queue_stub; row_map
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  printf 'no closed task with id ar-1 on agent-runtime\n' > "$NOTES_FIXTURE/ptask.reopen.err"
+  echo 1 > "$NOTES_FIXTURE/ptask.reopen.rc"
+  local id
+  id="$("$AGENT_ASK" post --project agent-runtime --task ar-2 --options 'reopen=reopen the row P1 sits on|skip=go on without P1' 'P1 is not done; what now?')"
+  export AQ_HOLDS="ar-2-run	$id	"
+  "$AGENT_ASK" answer "$id" 'reopen ar-1, it holds P1' 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called 'reopen --why'
+  assert_called 'could not reopen ar-1: no closed task with id ar-1 on agent-runtime'
+  assert_called 'notes ptask agent-runtime --owner agent tag --add after/ar-1 ar-2'
+  assert_called "agent-queue return ar-2-run --why ask $id answered"
+  assert_not_called '--gate after/ar-1'
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "the answer woke dispatch to start the asker's held item"
+}
+
 @test "decision: the human's answer with its meaning, and nothing before that or from the judge" {
   local id
   id="$("$AGENT_ASK" post --project demo --options 'a=take it|b=leave it' 'which one?')"
