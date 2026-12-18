@@ -525,8 +525,58 @@ EOF
   printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"forgejo":"o/r"}}}\n' >"$PROJECT_MAP_FILE"
   run "$LAND" 42 --repo o/r --item ship
   assert_failure 2
-  assert_output --partial 'o/r lands on Forgejo, which agent-land does not clone'
+  assert_output --partial 'o/r lands on Forgejo, and the project map names no clone of it here, so nothing was read'
   run grep -c '^git clone' "$LOG"
+  assert_output 0
+}
+
+# other_checkout: the cwd is a checkout of o/dot, a GitHub repo, so --repo o/r names another repo (ar-10329)
+other_checkout() {
+  mkdir -p "$SANDBOX/dot" "$SANDBOX/r"
+  cd "$SANDBOX/dot" || return 1
+  echo git@github.com:o/dot.git >"$NOTES_FIXTURE/origin.url.of.dot"
+  export PROJECT_MAP_FILE="$SANDBOX/map.json"
+}
+
+@test "--repo naming a Forgejo repo from another repo's checkout lands from the clone the project map names, never through gh (ar-10329)" {
+  forgejo
+  other_checkout
+  echo https://forgejo.example/o/r.git >"$NOTES_FIXTURE/origin.url.of.r"
+  echo "$SANDBOX/r" >"$NOTES_FIXTURE/toplevel.of.r"
+  jq -n --arg r "$SANDBOX/r" '{forges: {forgejo: "forgejo.example"}, trackers: {r: {forgejo: "o/r"}}, paths: {($r): "r"}}' >"$PROJECT_MAP_FILE"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_success
+  assert_line "home: this is no checkout of o/r; working from its clone $SANDBOX/r (the project map)"
+  assert_line 'landed #42'
+  run grep -c '^gh pr ' "$LOG"
+  assert_output 0
+  run grep -c '^curl POST pulls/42/merge ' "$LOG"
+  assert_output 1
+}
+
+@test "--repo from another repo's checkout enters the mapped clone, then the worktree on the PR's branch (ar-10329)" {
+  other_checkout
+  echo 5eed5eed5eed5eed >"$NOTES_FIXTURE/head.of.r"
+  printf 'worktree %s\nHEAD 5eed5eed5eed5eed\nbranch refs/heads/main\n\nworktree %s\nHEAD 0123456789abcdef\nbranch refs/heads/pr-42\n' "$SANDBOX/r" "$SANDBOX/r-pr" >"$NOTES_FIXTURE/worktree.list"
+  mkdir -p "$SANDBOX/r-pr"
+  jq -n --arg r "$SANDBOX/r" '{paths: {($r): "r"}}' >"$PROJECT_MAP_FILE"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_success
+  assert_line "home: this is no checkout of o/r; working from its clone $SANDBOX/r (the project map)"
+  assert_line "home: entered $SANDBOX/r-pr, the worktree on pr-42"
+  assert_line 'landed #42'
+  run grep -c '^gh pr merge 42 -R o/r --squash --match-head-commit 0123456789abcdef' "$LOG"
+  assert_output 1
+}
+
+@test "--repo naming a Forgejo repo the map gives no clone of refuses from another repo's checkout before any forge read (ar-10329)" {
+  forgejo
+  other_checkout
+  printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"forgejo":"o/r"}}}\n' >"$PROJECT_MAP_FILE"
+  run "$LAND" 42 --repo o/r --item ship
+  assert_failure 2
+  assert_output --partial "$SANDBOX/dot is not a checkout of o/r; and o/r lands on Forgejo, and the project map names no clone of it here, so nothing was read"
+  run grep -c '^gh \|^curl ' "$LOG"
   assert_output 0
 }
 

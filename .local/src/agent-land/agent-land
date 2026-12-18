@@ -3,7 +3,7 @@
 #
 #   agent-land <pr> [--repo <owner>/<repo>] [--item <slug>] [--supersedes <n>] [--plan <file> --phase "<text>"] [--partial] [--merge-commit] [--admin] [--outage] [--ran-checks] [--verdict pass|fail --note "<text>"] [--dry-run]
 #
-# Repo: --repo, else the item's own pr:<owner>/<repo>#<pr>, else gh's default for this checkout. The PR must be in this checkout's origin repo (git, the merge proof and autopull read it); outside any checkout, with the repo known, agent-land clones it (GitHub only: land_clone, blobless and sparse to the AGENT_LAND_CONE dirs, one per PR under AGENT_LAND_CLONES, default ~/.cache/agent-land/clones; removed once landed, and any older than 7 days swept; the pin gate fills a submodule there on demand, since a fetch reads the superproject only) and enters the PR's branch; a MERGED PR, which skips head, must be the item's: "Item: <slug>" in its body, its head commit in this HEAD, or recorded on the item.
+# Repo: --repo, else the item's own pr:<owner>/<repo>#<pr>, else gh's default for this checkout. The PR must be in this checkout's origin repo (git, the merge proof and autopull read it); with the repo known and this cwd no checkout of it, agent-land works from the clone the project map names (land_home) and the worktree on the PR's branch (land_head_wt); outside any checkout with no clone named, it clones the repo (GitHub only, a Forgejo repo is refused: land_clone, blobless and sparse to the AGENT_LAND_CONE dirs, one per PR under AGENT_LAND_CLONES, default ~/.cache/agent-land/clones; removed once landed, and any older than 7 days swept; the pin gate fills a submodule there on demand, since a fetch reads the superproject only) and enters the PR's branch; a MERGED PR, which skips head, must be the item's: "Item: <slug>" in its body, its head commit in this HEAD, or recorded on the item.
 # --supersedes <n>: #<n>, same repo, is the item's own PR, closed unmerged because the merged <pr> another session made replaced it (supersedes_mine); the item drops #<n> and records <pr>.
 # Item: --item, else $AGENT_QUEUE_ITEM, else the one this session added or claimed (`agent-queue mine`). No item, no landing: `agent-queue add --running` first. A session-taken item takes only a PR in its project's repo that it records or names on an "Item: <slug>" line (own_item).
 # --dry-run prints the commands and runs none. No reap: wind-down releases the worktree.
@@ -228,6 +228,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 [[ "$pr" =~ ^[0-9]+$ ]] || die "a PR number is required (try --help)"
+# A relative --plan names a file from this cwd, which land_home, land_head_wt and land_clone leave: made absolute
+# here, in LAND_ARGV too, so the handoff's re-run (handoff_note) finds it from the PR's checkout.
+if [ -n "$plan" ]; then
+  for ai in "${!LAND_ARGV[@]}"; do [ "${LAND_ARGV[ai]}" != --plan ] || LAND_ARGV[ai + 1]=$(realpath -m -- "${LAND_ARGV[ai + 1]}"); done
+  plan=$(realpath -m -- "$plan")
+fi
 [ -z "$sup" ] || { [[ "$sup" =~ ^[0-9]+$ ]] && [ "$sup" != "$pr" ]; } || die "--supersedes takes the number of the closed PR #$pr replaced, in its repo, not $sup"
 [ -z "$repo" ] || [[ "$repo" =~ ^[^/[:space:]]+/[^/#[:space:]]+$ ]] || die "--repo takes <owner>/<repo>, not $repo"
 [ "$partial" -eq 0 ] || [ -z "$plan$phase" ] || die "--partial cannot finish a plan phase; pass --plan and --phase on the final landing"
@@ -312,18 +318,19 @@ if [ "${#admin[@]}" -gt 0 ]; then
   { caller_is human && admin_origin_ok "$aorigin"; } ||
     die "$aflag is the human's: queue item $item${aorigin:+ is origin $aorigin}, caller kind $(caller_kind); only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop"
 fi
-# Every real step reads this checkout (head, forge remote, merge proof); --repo only redirects gh, so a real step outside a checkout fails at proof.
-# Outside one, with the repo known, land_clone makes the checkout (a worker with no clone of the PR's repo); with none known it refuses.
-# A dry run reads no PR and stays the way to preview from anywhere.
-clone_dir=''
+# Every real step reads this checkout (head, forge remote, merge proof). With the repo known and this cwd no checkout
+# of it, land_home enters the clone the project map names, and land_head_wt (once the PR is read) the worktree on its
+# branch; outside any checkout with no clone named, land_clone makes one (GitHub; a Forgejo repo is refused); with
+# no repo known outside a checkout it refuses. A dry run reads no PR and stays the way to preview from anywhere.
+clone_dir='' home_dir=''
 if [ "$dry" -eq 0 ]; then
-  git_err=$(git rev-parse --show-toplevel 2>&1 >/dev/null) || {
+  if git_err=$(git rev-parse --show-toplevel 2>&1 >/dev/null); then
+    [ -z "$repo" ] || land_home "$repo" "$pr" || true
+  else
     why="$PWD is not a usable git checkout ($(lastline "$git_err")): agent-land reads the checkout for the head, the forge remote and the merge proof"
     [ -n "$repo" ] || die "$why, and --repo only picks the repo gh reads. Run it from a checkout of the PR repo"
-    # A relative --plan is read from here: make it absolute before land_clone enters its clone.
-    [ -z "$plan" ] || plan=$(realpath -m -- "$plan")
-    land_clone "$repo" "$pr" "$why"
-  }
+    land_home "$repo" "$pr" "$why" || land_clone "$repo" "$pr" "$why"
+  fi
 fi
 [ "$returned" -eq 0 ] || reopen_returned
 
@@ -469,6 +476,7 @@ fi
 info=$(pr_view state,baseRefName,url,headRefOid,isCrossRepository,headRefName '.state + " " + .baseRefName + " " + .url + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .headRefName' 2>&1) ||
   fail fetch "$api pr view $pr: $(lastline "$info")"
 read -r state base url head_oid cross head_ref <<<"$info"
+land_head_wt
 # The item's PR names its repo: a bare number is ambiguous across the repos one project spans.
 pr_ref=$(sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pulls?/([0-9]+).*#\1\#\2#' <<<"$url")
 [[ "$pr_ref" =~ ^[^/]+/[^/#]+#[0-9]+$ ]] || pr_ref="$pr"
