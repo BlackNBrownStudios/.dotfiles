@@ -50,13 +50,7 @@ MSG = (
 )
 
 FORGE = None  # set by walker-guards.py, else loaded on first use
-STATE = {}
-
-
-def roots():
-    if "roots" not in STATE:
-        STATE["roots"] = hooklib.load("scratch-rm-guard").roots()
-    return STATE["roots"]
+SCRATCH = []  # scratch-rm-guard, loaded on first need: its roots() is what `/*` expands to
 
 
 def lookup(name, scope):
@@ -135,13 +129,13 @@ def expand(word, scope):
     return EXPANSION.sub(one, word), empty
 
 
-def literal(value, scope):
+def assigned_value(value, scope):
     """An assignment's value, or None when it holds anything the hook cannot see."""
     out, empty = expand(value, scope)
     return None if empty or "$" in out or "`" in value else out
 
 
-def operands(head, argv):
+def read_paths(head, argv):
     """The operands that are paths read from: every rm operand, every cp or rsync one but the last
     (the destination), or every one when cp names its target with -t."""
     args, target, opts, skip = [], False, True, False
@@ -170,16 +164,19 @@ def root_reached(text):
     """The root dir text names, or None. A glob is what bash would expand it to."""
     if not text.startswith("/"):
         return None
+    if not SCRATCH:
+        SCRATCH.append(hooklib.load("scratch-rm-guard"))
+    roots = SCRATCH[0].roots()
     if glob.has_magic(text):
-        return next((p for p in glob.glob(text) if p in roots()), None)
+        return next((p for p in glob.glob(text) if p in roots), None)
     p = "/" + os.path.normpath(text).lstrip("/")
-    return p if p in roots() else None
+    return p if p in roots else None
 
 
-def check(head, argv, scope):
+def refusal(head, argv, scope):
     if head not in HEADS:
         return None
-    for word in operands(head, argv):
+    for word in read_paths(head, argv):
         if "$" not in word:
             continue
         text, empty = expand(word, scope)
@@ -192,12 +189,12 @@ def check(head, argv, scope):
     return None
 
 
-def walk(cmd, scope):
+def first_refusal(cmd, scope):
     """The first refusal in cmd, its assignments tracked in order and scoped to subshells."""
     stack = []
     cmd, inner = flatten(FORGE._strip_heredocs()(cmd))
     for sub in inner:
-        r = walk(sub, dict(scope))
+        r = first_refusal(sub, dict(scope))
         if r:
             return r
     for seg in FORGE.segments(cmd):
@@ -212,7 +209,7 @@ def walk(cmd, scope):
         argv, env = FORGE.unwrap(seg)
         if not argv:
             for k, v in env.items():
-                scope[k] = literal(v, scope)
+                scope[k] = assigned_value(v, scope)
             continue
         head = os.path.basename(argv[0])
         r = None
@@ -223,16 +220,16 @@ def walk(cmd, scope):
             for a in argv[1:]:
                 k, eq, v = a.partition("=")
                 if eq and k.isidentifier():
-                    scope[k] = literal(v, scope)
+                    scope[k] = assigned_value(v, scope)
         elif head in FORGE.SHELLS:
             c = next((j for j, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
             if c is not None and c + 1 < len(argv):
-                child = dict(scope, **{k: literal(v, scope) for k, v in env.items()})
-                r = walk(argv[c + 1], child)
+                child = dict(scope, **{k: assigned_value(v, scope) for k, v in env.items()})
+                r = first_refusal(argv[c + 1], child)
         elif head == "eval":
-            r = walk(" ".join(argv[1:]), scope)
+            r = first_refusal(" ".join(argv[1:]), scope)
         else:
-            r = check(head, argv, scope)
+            r = refusal(head, argv, scope)
         if r:
             return r
     return None
@@ -246,7 +243,7 @@ def decide(data):
         return None
     global FORGE
     FORGE = FORGE or hooklib.load("forge-guard")
-    return walk(cmd, {})
+    return first_refusal(cmd, {})
 
 
 if __name__ == "__main__":
