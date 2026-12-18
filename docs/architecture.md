@@ -127,7 +127,7 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 | `fleet-dispatch` | `status.sh` | Rust, `src/dispatch/` | ar-8106 (P32) | dispatch |
 | `fleet-sessions` | `collect.sh`, `facts.sh`, `prs.sh`, `state.sh` | Rust, `src/sessions/` | ar-8093 (P19) the ledger and labels, ar-10159 (P92) the facts leaves, ar-10160 (P93) the state views, ar-8094 (P20) the rest | sessions |
 | `fleet-sessions` | `bucket.sh`, `core.sh` | Rust, `src/sessions/` | ar-8094 (P20) | sessions |
-| `fleet-shepherd` | `check.sh`, `pass.sh` | Rust, `src/shepherd/`; the two call each other, so the pass launch and the entry follow the check (the read verbs moved in ar-8096, P22) | P101 check.sh, P102 pass.sh and the entry | sessions |
+| `fleet-shepherd` | `check.sh`, `pass.sh` | Rust, `src/shepherd/`; the two call each other, so the pass launch and the entry follow the check (the read verbs moved in ar-8096, P22; the due lines, infra, ghost runs and sweep-cancel in ar-10306, P101) | P103 the rest of check.sh, P102 pass.sh and the entry | sessions |
 | `inbox-triage` | `ask.sh`, `backlog.sh`, `intake.sh`, `priority.sh` | Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | outbox: inbox-triage asks and backlog passes in Rust | notes |
 | `inbox-triage` | `route.sh`, `rowref.sh`, `seen.sh`, `sizelink.sh`, `self-reload.sh` | Rust, notes-cli | outbox: inbox-triage routing in Rust | notes |
 | `agent-run` | `agent.sh`, `budget.sh`, `calls.sh`, `harness.sh`, `role.sh`, `route.sh`, `sandbox.sh`, `scrub.sh` | Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and sandbox and harness are glue | stays | dispatch |

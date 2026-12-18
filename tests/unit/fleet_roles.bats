@@ -17,6 +17,7 @@ setup() {
   TABLE="$REPO_ROOT/.config/fleet-lead/functions.tsv"
   BIN="$REPO_ROOT/.local/bin/fleet-shepherd"   # run it
   SH="$(tool_file fleet-shepherd)"             # grep its whole text
+  SHEP_RS="$REPO_ROOT/.local/src/fleet/src/shepherd"   # and the Rust store that emits the due lines (ar-10306)
   export FLEET_SHEPHERD_SERVER=hub   # else the script asks tmux-world, which a unit test does not have
   # fleet-shepherd reads session.FLEET_IDLE_CLOSE_MIN at start, and the test HOME has no registry
   export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
@@ -115,7 +116,7 @@ check_emitted() { # <table>: with the default row removed, so a line must match 
   local skill line head bad=0
   while IFS=$'\t' read -r skill line; do
     head="${line%% *}"
-    grep -qF -- "$head" "$SH" || { echo "fleet-shepherd no longer emits '$head'"; bad=1; }
+    grep -rqF -- "$head" "$SH" "$SHEP_RS" || { echo "fleet-shepherd no longer emits '$head'"; bad=1; }
   done <<< "$EMITTED"
   [ "$bad" = 0 ]
 }
