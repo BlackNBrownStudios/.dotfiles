@@ -1001,8 +1001,8 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
   mkdir -p "$c/src"
   cp -r "$REPO_ROOT/.local/src/fleet-shepherd" "$c/src/fleet-shepherd"
   ln -s "$REPO_ROOT/.local/bin" "$c/bin"
-  sed -i 's/^cmd_due() {$/cmd_due() { echo "cmd_due called" >\&2; return 9;/' "$c/src/fleet-shepherd/lib/check.sh"
-  grep -q 'cmd_due called' "$c/src/fleet-shepherd/lib/check.sh"   # the sed matched
+  sed -i 's/^cmd_due() { shep_store due; }$/cmd_due() { echo "cmd_due called" >\&2; return 9; }/' "$c/src/fleet-shepherd/fleet-shepherd"
+  grep -q 'cmd_due called' "$c/src/fleet-shepherd/fleet-shepherd"   # the sed matched
   FLEET_LEAD_FUNCTIONS="$REPO_ROOT/.config/fleet-lead/functions.tsv" \
     run "$c/src/fleet-shepherd/fleet-shepherd" skip 'nudge STALLED: a f-a' 'why'
   assert_success

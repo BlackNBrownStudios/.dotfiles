@@ -74,7 +74,7 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 const BOARD: &str = "\
-# demo - agent board
+# demo
 Version: v0.0.1
 
 ## Tasks
@@ -86,18 +86,16 @@ Version: v0.0.1
 - [x] second shipped row
 ";
 
-/// A project dir with a human sheet at `version` and an agent board; `root` is wiped first.
-fn board_project(tag: &str, version: &str) -> (PathBuf, PathBuf) {
+/// A project dir for a sheet the test hands [`tidy`] itself; `root` is wiped first.
+fn sheet_project(tag: &str) -> (PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("ptask-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let dir = root.join("demo");
-    fs::create_dir_all(dir.join("agent")).unwrap();
-    fs::write(
-        dir.join("README.md"),
-        format!("# demo\nVersion: {version} #beta\n\n## Tasks\n- [ ] human row\n"),
-    )
-    .unwrap();
+    fs::create_dir_all(&dir).unwrap();
     (root, dir)
 }
 
-const OLD_DONE_BOARD: &str = "# demo - agent board\n\n## Tasks\n- [ ] open row\n- [x] shipped long ago <!-- id:d-1 done:2020-01-01 pr:x/y#1 -->\n";
+/// A sheet at `version` with one agent row closed long ago, past any Done window.
+fn old_done_sheet(version: &str) -> String {
+    format!("# demo\nVersion: {version} #beta\n\n## Tasks\n- [ ] open row\n- [x] shipped long ago #owner/agent <!-- id:d-1 done:2020-01-01 pr:x/y#1 -->\n")
+}

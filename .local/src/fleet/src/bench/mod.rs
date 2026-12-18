@@ -23,6 +23,7 @@ pub mod orphans;
 pub mod outcomes;
 pub mod pipeline;
 pub mod prom;
+pub mod prs;
 pub mod queue;
 pub mod reds;
 pub mod reds_ops;

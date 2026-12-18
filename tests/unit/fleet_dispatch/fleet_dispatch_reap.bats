@@ -43,12 +43,12 @@ real_epic_board() {
   # A hand start: dispatch's pull is admitted, and the real notes files the rows as the person's (a runner's go to the outbox).
   export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}'
   local dir="$HOME/.notes/lab/projects/current/game"
-  board="$dir/agent/README.md"
-  mkdir -p "$dir/agent" "$HOME/.config/notes"
+  board="$dir/README.md"
+  mkdir -p "$dir" "$HOME/.config/notes"
   : >"$dir/summary.md"
   printf 'vault = "~/.notes"\n[profile.personal]\nroot = "~/.notes/lab"\n' >"$HOME/.config/notes/config.toml"
-  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' '- [ ] epic(menu): live menus #size/xl <!-- id:gm-1 -->' >"$dir/README.md"
-  printf '%s\n' '# game' '' '## Tasks' '' '- [x] feat(menu): the title screen #size/s #of/gm-1 <!-- id:gm-2 done:2026-11-12 pr:7 -->' >"$board"
+  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' '- [ ] epic(menu): live menus #size/xl <!-- id:gm-1 -->' \
+    '- [x] feat(menu): the title screen #size/s #of/gm-1 #owner/agent <!-- id:gm-2 done:2026-11-12 pr:7 -->' >"$board"
   export PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
   unset NOTES_PROFILE
   project game beta "$SANDBOX/repos/game"
@@ -751,8 +751,8 @@ died() {
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-6-2-t2,verify-gm-7-4-t2,verify-gm-8-1-t2'
 }
 
-@test "epic_gaps_live finds a gap early in a large outbox with SIGPIPE ignored, as the unit runs it, and logs nothing (ar-9637)" {
-  # systemd starts the runner with SIGPIPE ignored: a writer piped into grep -q got EPIPE once grep left on its
+@test "epic_gaps_live finds a gap early in a large outbox with SIGPIPE ignored and logs nothing (ar-9637)" {
+  # With SIGPIPE ignored (the agentctl unit did so until ar-10085) a writer piped into grep -q got EPIPE once grep left on its
   # match, logged "Broken pipe", and pipefail read the live gap as none.
   local -A seen=([inboxes]='' [inbox]='' [asks]='')
   seen["outbox "]=$'7\tfix(ui): lobby join button #p:game #of/gm-6\n'"$(seq -f 'filler line %06g' 1 20000)"

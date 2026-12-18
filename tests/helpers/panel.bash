@@ -21,9 +21,9 @@ PANEL_MANIFEST="${PANEL_MANIFEST:-$TESTS_DIR/panels.manifest}"
 TMUX_CONF="${TMUX_CONF:-$REPO_ROOT/.tmux.conf}"
 export PANEL_MANIFEST TMUX_CONF
 
-# The sanctioned geometry vocabulary. Four names, because a size should state the surface's
-# SHAPE -- owns-the-screen / table-with-preview / one-column-list / docked-beside-the-pane.
-# Six sizes encoded no distinction a reader could name, which is precisely why they drifted apart.
+# The sanctioned geometry vocabulary. Three names, because a size should state the surface's
+# SHAPE -- owns-the-screen / table-with-preview / one-column-list. Six sizes encoded no
+# distinction a reader could name, which is precisely why they drifted apart.
 #
 # Verified in the container on tmux 3.7b: `%hidden PW_WIDE=90%` expands in flag-argument
 # position, so these live as real named constants in .tmux.conf rather than as literals
@@ -35,7 +35,6 @@ panel_geometry_class() {
   '100% 100%') echo FULL ;;
   '90% 85%') echo WIDE ;;
   '80% 60%') echo SMALL ;;
-  '40% 100%') echo SIDE ;;
   *) return 1 ;;
   esac
 }

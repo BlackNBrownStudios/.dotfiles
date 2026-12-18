@@ -69,8 +69,11 @@ STUB
   chmod +x "$SANDBOX/bin/project-stage-check"
 }
 
-# sheet <inbox lines> <task lines>: scratch's sheet.
-sheet() { printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "$1" "$2" >"$SHEET"; }
+# sheet <inbox lines> <task lines>: scratch's sheet, the agent's rows (agent_board) after its tasks.
+sheet() {
+  printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "$1" "$2" >"$SHEET"
+  [ -z "${AGENT_BOARD:-}" ] || printf '%s\n' "$AGENT_BOARD" >>"$SHEET"
+}
 
 # answer <json line>...: what the model replies, each file answer briefed.
 answer() { { echo INBOX-TRIAGE-START; printf '%s\n' "$@" | briefed; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out"; }
@@ -88,8 +91,19 @@ inbox() { sed -n '/^## Inbox/,/^## Tasks/p' "$SHEET"; }
 
 tasks() { sed -n '/^## Tasks/,$p' "$SHEET"; }
 
-# agent_board <task lines>: scratch's agent board.
-agent_board() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\n## Inbox\n\n## Tasks\n%b' "$1" >"$PROJ/scratch/agent/README.md"; }
+# agent_board <task lines>: the agent's rows on scratch's sheet, each `#owner/agent` ahead of its marker; a later
+# `sheet` keeps them.
+agent_board() {
+  AGENT_BOARD=$(printf '%b' "$1" | sed -E '/^- \[.\] /{ /#owner\//!{ / <!--/s/ <!--/ #owner\/agent <!--/; / <!--/!s/$/ #owner\/agent/; }; }')
+  if [ -f "$SHEET" ]; then printf '%s\n' "$AGENT_BOARD" >>"$SHEET"; else sheet '' ''; fi
+}
+
+# agent_rows: the rows of scratch's sheet the agent owns (#owner/agent), each with its detail lines, written to
+# a file whose path it prints.
+agent_rows() {
+  awk '/^- \[.\] / { f = index($0, "#owner/agent") > 0 } /^[^ \t]/ && !/^- \[.\] / { f = 0 } f' "$SHEET" >"$NOTES_FIXTURE/agent.md"
+  echo "$NOTES_FIXTURE/agent.md"
+}
 
 # ask_setup: the real agent-ask against the sandbox's ask store, its judge and resume off, so a
 # test reads the posted ask and answers it by hand.

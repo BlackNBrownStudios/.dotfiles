@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # One writer for the sheets (ar-3684): no script, hook, lib, skill or tool in either dotfiles repo
-# writes a lab task sheet (`<project>/README.md`, `agent/README.md`) or the outbox (`outbox.md`)
+# writes a lab task sheet (`<project>/README.md`) or the outbox (`outbox.md`)
 # except through `notes`, whose writer gate decides what a session may file. A redirect, tee, mv or
 # cp onto one, an in-place edit, or a python open for writing is a second writer that skips it.
 # notes-cli itself and test fixtures are out of scope; the private repo is scanned when checked out.
@@ -57,15 +57,15 @@ roots() {
   cat >"$d/writer" <<'EOF'
 printf '# x\n' > "$proj_dir/README.md"
 echo "- [ ] x" >> "$vault/outbox.md"
-sed -i 's/a/b/' "$lab/agent/README.md"
-echo x | tee -a "$dir/agent/README.md"
+sed -i 's/a/b/' "$lab/README.md"
+echo x | tee -a "$dir/README.md"
 mv "$tmp" "$proj/README.md"
 open(os.path.join(lab, "README.md"), "w")
 printf '%s\n' "$row" >> "$sheet"
 EOF
   cat >"$d/reader" <<'EOF'
 grep -c '^- \[ \]' "$proj_dir/README.md"
-[ -f "$lab/agent/README.md" ] && cat "$vault/outbox.md" > /dev/null
+[ -f "$lab/README.md" ] && cat "$vault/outbox.md" > /dev/null
 open(os.path.join(lab, "README.md")).read()
 EOF
   run sheet_writes "$d"

@@ -25,7 +25,7 @@ pub(crate) struct Migrated {
 pub(crate) fn migrate_sprints(dir: &Path) -> Result<Migrated> {
     let project = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let mut m = Migrated::default();
-    let agent = projects::agent_dir(dir).join("versions");
+    let agent = projects::agent_versions_dir(dir);
     for (v, path) in projects::version_notes(&agent) {
         let note = fs::read_to_string(&path)?;
         let lines: Vec<&str> = note.lines().collect();
@@ -106,7 +106,7 @@ pub(crate) fn unmigrated(dir: &Path) -> usize {
     let scored = |v: V| {
         fs::read_to_string(sprint_path(dir, v)).is_ok_and(|t| md::section_text(&t, SCORE).is_some())
     };
-    let agent = projects::agent_dir(dir).join("versions");
+    let agent = projects::agent_versions_dir(dir);
     let committed = projects::version_notes(&agent)
         .into_iter()
         .filter(|(v, p)| read(dir, *v).is_none() && has(p.clone(), COMMITTED));

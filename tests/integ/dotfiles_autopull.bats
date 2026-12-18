@@ -327,6 +327,23 @@ wanted() {
   assert_output --partial '    CONFLICT  in-the-way'
 }
 
+@test "a pass warms claude-recall's stats cache quietly, and a failed warm-up is named and logged (ar-10316)" {
+  printf '#!/bin/sh\necho "$*" >>"$SANDBOX/recall.calls"\n' >"$SANDBOX/recall-stub" && chmod +x "$SANDBOX/recall-stub"
+  export SANDBOX DOTFILES_RECALL="$SANDBOX/recall-stub"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_output --regexp '^~/\.dotfiles: fast-forwarded main [0-9a-f]{8}\.\.[0-9a-f]{8}$'
+  assert_equal "$(cat "$SANDBOX/recall.calls")" 'stats --warm'
+  printf '#!/bin/sh\necho scan broke\nexit 3\n' >"$SANDBOX/recall-stub"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_output --partial 'claude-recall stats --warm failed (exit 3)'
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial 'claude-recall stats --warm exited 3, its report:'
+  assert_output --partial '    scan broke'
+}
+
 @test "the shell pass links the skills both checkouts added in one skill-deploy run" {
   printf '#!/bin/sh\necho ran >>"$SANDBOX/skill-deploy.calls"\nexec "$REAL_SKILL_DEPLOY" "$@"\n' >"$SANDBOX/skill-stub" && chmod +x "$SANDBOX/skill-stub"
   export SANDBOX REAL_SKILL_DEPLOY="$REPO_ROOT/.local/bin/skill-deploy" DOTFILES_SKILL_DEPLOY="$SANDBOX/skill-stub"
@@ -667,6 +684,48 @@ unit() {
   assert_output "$(printf '%s\n' 'jobs=2 nice=19' 'jobs=1 nice=19' 'jobs=3 nice=19')"
 }
 
+@test "an autopull build runs in its own scope with a MemoryMax of half of MemTotal, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
+  rust_tool fleet agent-queue 500
+  printf '#!/bin/sh\nprintf "jobs=%%s\\n" "$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
+  printf '#!/bin/sh\nprintf "choom %%s\\n" "$*" >>"%s/scope.log"\nshift 3\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/choom"
+  printf '#!/bin/sh\nprintf "systemd-run %%s\\n" "$*" >>"%s/scope.log"\ncase "$1" in true) exit 0;; esac\nwhile :; do case "$1" in -p) shift 2;; --*) shift;; *) break;; esac; done\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/systemd-run"
+  chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc" "$SANDBOX/bin/choom" "$SANDBOX/bin/systemd-run"
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
+  # 8 CPUs would give 4 jobs; 6000 MiB of budget holds 2 jobs of 2800.
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=2
+  run grep -c 'systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
+  assert_output 1
+  run grep -c 'choom -n 1000 -- ' "$SANDBOX/scope.log"
+  assert_output --regexp '^[1-9]'
+  # A budget under one job still builds, with one job.
+  rm "$SANDBOX/cargo.env"
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=1000 run "$PULL" --now "$PUB"
+  assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=1
+}
+
+@test "a detached --now pass finding another one already waiting for the lock merges into it and pulls nothing (hc-2246)" {
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  merge pub v2
+  # The waiting place is held, as the one waiting pass holds it until it takes the pass lock.
+  exec 7>>"$c/waiting-$(basename "$PUB").lock"
+  flock -n 7
+  DOTFILES_AUTOPULL_BG=1 run "$PULL" --now "$PUB"
+  assert_success
+  assert_output ''
+  assert_equal "$(cat "$PUB/f")" v1
+  run grep -c 'background): merged into the pass already waiting' "$c/autopull.log"
+  assert_output 1
+  # With the place free the same pass runs, and it is the pass that pulls.
+  exec 7>&-
+  DOTFILES_AUTOPULL_BG=1 run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
 # deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run
 # and prints the line, then exits <exit>.
 deploy_check() {
@@ -930,89 +989,57 @@ STUB
   assert_not_called 'cargo build'
 }
 
-# notes_install <live> <built> -> notes as notes-bootstrap installs it: a built binary in the public
-# checkout's notes-cli, a published COPY under ~/.local/lib/notes, ~/.local/bin/notes linking that copy
-# (no link into target/release). `cargo` writes "new" over the built binary when $SANDBOX/cargo.builds
-# exists, else touches nothing; a notes-bootstrap stub publishes as the real one does (cp when the
-# bits differ) unless $SANDBOX/publish.fails exists, and logs the DOTFILES it ran with.
+# notes_install <live> -> notes as notes-bootstrap installs it: a tracked notes-cli crate (rust_tool, so
+# the same cargo stub builds it), and ~/.local/bin/notes linking a published COPY under
+# ~/.local/lib/notes that holds <live>, not a link into target/release.
 notes_install() {
-  local crate="$PUB/.local/src/notes-cli"
-  mkdir -p "$crate/target/release" "$HOME/.local/lib/notes" "$HOME/.local/bin"
-  : >"$crate/Cargo.toml"
-  printf '%s\n' "$2" >"$crate/target/release/notes"
+  rust_tool notes-cli notes 500
+  mkdir -p "$HOME/.local/lib/notes"
   printf '%s\n' "$1" >"$HOME/.local/lib/notes/notes"
-  touch -d @500 "$HOME/.local/lib/notes/notes"
   ln -sfn "$HOME/.local/lib/notes/notes" "$HOME/.local/bin/notes"
-  cat >"$SANDBOX/bin/cargo" <<'STUB'
-#!/bin/sh
-printf 'cargo %s in %s\n' "$*" "$PWD" >>"$NOTES_FIXTURE/calls.log"
-[ -e "$SANDBOX/cargo.fail" ] && { echo 'error[E0425]: stub'; exit 101; }
-[ -e "$SANDBOX/cargo.builds" ] && printf 'new\n' >target/release/notes
-exit 0
-STUB
-  cat >"$HOME/.local/bin/notes-bootstrap" <<'STUB'
-#!/bin/sh
-printf 'notes-bootstrap %s root=%s\n' "$*" "$DOTFILES" >>"$NOTES_FIXTURE/calls.log"
-[ -e "$SANDBOX/publish.fails" ] && { echo 'WARN: could not publish'; exit 0; }
-cmp -s "$DOTFILES/.local/src/notes-cli/target/release/notes" "$HOME/.local/lib/notes/notes" ||
-  cp "$DOTFILES/.local/src/notes-cli/target/release/notes" "$HOME/.local/lib/notes/notes"
-STUB
-  chmod +x "$SANDBOX/bin/cargo" "$HOME/.local/bin/notes-bootstrap"
-  export SANDBOX
 }
 
-@test "a pass that rebuilds notes publishes it through notes-bootstrap, the one that owns the copy" {
-  notes_install old old
+@test "a moving pass builds notes at the incoming head before the fast-forward and puts it over its published copy right after, so the new bash never calls an old notes (ar-10323)" {
+  notes_install old
   touch "$SANDBOX/cargo.builds"
+  merge pub v2
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line '~: rebuilt notes (cargo build --release, notes-bootstrap --build-only)'
-  assert_called "cargo build --release --quiet in $PUB/.local/src/notes-cli"
-  assert_called "notes-bootstrap --build-only root=$PUB"
-  assert_equal "$(cat "$HOME/.local/lib/notes/notes")" new
-}
-
-@test "a current notes is built, not republished, and says nothing" {
-  notes_install same same
+  assert_line --index 0 '~: rebuilt notes (cargo build --release)'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  # Built in the build tree while the checkout still sat on v1, from v2's sources.
+  assert_called "cargo build --release --quiet in $(build_dir)/src/.local/src/notes-cli"
+  assert_called 'built notes-cli with the checkout at f=v1'
+  run cat "$HOME/.local/lib/notes/notes"
+  assert_output --partial 'built from f=v2 '
+  # Still a link to the published copy, never into the checkout's target/release.
+  assert_equal "$(readlink "$HOME/.local/bin/notes")" "$HOME/.local/lib/notes/notes"
+  # Negative control: with the build tree current, the next pass publishes nothing new.
+  rm "$SANDBOX/cargo.builds"
   run "$PULL" --now "$PUB"
   assert_success
-  refute_line --partial 'notes was built'
-  refute_line --partial 'rebuilt notes'
-  assert_not_called 'notes-bootstrap'
-  assert_called "cargo build --release --quiet in $PUB/.local/src/notes-cli"
-  assert_equal "$(cat "$HOME/.local/lib/notes/notes")" same
+  refute_output --partial 'rebuilt'
 }
 
-@test "a failed notes build is named and logged, nothing is published, and the pull still succeeds" {
-  notes_install old old
+@test "a failed notes build is named and logged, the published copy stays, and the pull still succeeds" {
+  notes_install old
   touch "$SANDBOX/cargo.fail"
+  merge pub v2
   run "$PULL" --now "$PUB"
   assert_success
   assert_line --partial '~: cargo build of notes failed (exit 101), the binary on disk stays; report in'
-  assert_not_called 'notes-bootstrap'
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
   assert_equal "$(cat "$HOME/.local/lib/notes/notes")" old
 }
 
-@test "a notes build that does not reach the live copy is named" {
-  notes_install old old
-  touch "$SANDBOX/cargo.builds" "$SANDBOX/publish.fails"
-  run "$PULL" --now "$PUB"
-  assert_success
-  assert_line --partial '~: notes was built but not published (notes-bootstrap --build-only exit 0), the binary on disk stays; report in'
-  assert_equal "$(cat "$HOME/.local/lib/notes/notes")" old
-}
-
-@test "negative control: no notes-bootstrap or no ~/.local/bin/notes link means no notes build" {
-  notes_install old old
-  rm "$HOME/.local/bin/notes-bootstrap"
-  run "$PULL" --now "$PUB"
-  assert_success
-  assert_not_called 'cargo build'
-  notes_install old old
+@test "negative control: no ~/.local/bin/notes link means no notes build" {
+  notes_install old
   rm "$HOME/.local/bin/notes"
+  touch "$SANDBOX/cargo.builds"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_not_called 'cargo build'
+  assert_not_called 'cargo build --release --quiet in '"$(build_dir)"'/src/.local/src/notes-cli'
+  assert_equal "$(cat "$HOME/.local/lib/notes/notes")" old
 }
 
 # hold_lock -> this test shell holds the pass lock on fd $held until `exec {held}>&-` (or the test's

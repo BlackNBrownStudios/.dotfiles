@@ -19,6 +19,10 @@
 #   fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
 #   fleet-lease units [--lease L]  the systemd user units its holder runs as the lease's singletons, one a line
 #                                (fleet-dispatch mem keeps memory for them on the holder)
+#   fleet-lease singletons [--lease L]  every systemd user unit its holder runs as the lease's singletons,
+#                                one a line: `units`, each oneshot singleton agentctl lane, and each unit in
+#                                UNIT_DIR whose ExecCondition or ExecStart asks `fleet-lease <lane>` of a lane on
+#                                this lease (fleet-node size sums their CPU time on the holder)
 #   fleet-lease homes            HOMES_FILE's machines, the hosts the human pins `fleet` to, the usual pin
 #                                first (fleet-node ready checks it can log in to each; peers --homes that
 #                                each is ready to be pinned)
@@ -369,6 +373,26 @@ lanes() {
   return 0
 }
 
+# The user units a gated unit is read from: the stowed copies, the ones systemd runs.
+UNIT_DIR="${FLEET_LEASE_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
+
+# singletons -> every user unit the current lease's holder runs as its singletons: units, each oneshot
+# singleton lane's agentctl@<lane>.service, and each unit in UNIT_DIR that gates itself on `fleet-lease <lane>`
+# (an ExecCondition, or schedules-sync's ExecStart) for a singleton lane of this lease.
+singletons() {
+  local f lane
+  {
+    units
+    while IFS= read -r lane; do echo "agentctl@$lane.service"; done < <(lanes oneshot)
+    for f in "$UNIT_DIR"/*.service; do
+      [ -f "$f" ] || continue
+      lane=$(sed -n '/^Exec\(Condition\|Start\)=.*fleet-lease /{s/^Exec\(Condition\|Start\)=.*fleet-lease \([A-Za-z0-9@._-]*\).*/\2/p;q;}' "$f")
+      case "$lane" in '' | renew | held | tenure | holder | status | check | pin | units | singletons | homes) continue ;; esac
+      if [ "$(scope "$lane")" = singleton ] && [ "$(lease_of "$lane")" = "$NAME" ]; then echo "${f##*/}"; fi
+    done
+  } | awk '!seen[$0]++'   # agent-web is in UNITS and gates its own start too
+}
+
 # follow <0|1>: start the enabled persistent singleton units on the holder (1), stop them elsewhere.
 # A stop leaves its reason in the unit's stop-reason file first, for the unit's stop hook (agent-web-exit).
 follow() {
@@ -624,8 +648,9 @@ case "${1:-}" in
   check) shift; pick_lease "$@"; cmd_check ;;
   pin) shift; pick_lease "$@"; cmd_pin "${ARGS[@]}" ;;
   units) shift; pick_lease "$@"; [ "${#ARGS[@]}" = 0 ] || die "usage: fleet-lease units [--lease L]"; units ;;
+  singletons) shift; pick_lease "$@"; [ "${#ARGS[@]}" = 0 ] || die "usage: fleet-lease singletons [--lease L]"; singletons ;;
   homes) homes ;;
   -h | --help) awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0" ;;
-  "") die "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | units | homes | pin <host> (held, tenure, holder, status, check, units and pin take --lease <${LEASES// /|}>)" ;;
+  "") die "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | units | singletons | homes | pin <host> (held, tenure, holder, status, check, units, singletons and pin take --lease <${LEASES// /|}>)" ;;
   *) cmd_gate "$1" ;;
 esac

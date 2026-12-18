@@ -280,7 +280,7 @@ answer() { { echo ASK-SWEEP-START; printf '%s\n' "$@"; echo ASK-SWEEP-END; } > "
 @test "a board whose open rows pass 128 KiB still reaches the model: the prompt goes on stdin" {
   # 2026-11-12: agent-runtime's 780 open rows made one argument too long (E2BIG, exit 126).
   message 'two words' two
-  for i in $(seq 1 3000); do printf 'p\t%s\tk\t- [ ] row %s %s\n' "$i" "$i" "$(printf 'x%.0s' $(seq 1 90))"; done > "$NOTES_FIXTURE/ptask.two.list"
+  awk -v pad="$(printf 'x%.0s' {1..90})" 'BEGIN { for (i = 1; i <= 3000; i++) printf "p\t%d\tk\t- [ ] row %d %s\n", i, i, pad }' > "$NOTES_FIXTURE/ptask.two.list"
   stub notes 'printf "notes %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ "$1 $2" = "ptask two" ] && [ "$3 $4" = "--owner agent" ] && cat "$NOTES_FIXTURE/ptask.two.list"; exit 0'
   answer
   run "$SWEEP" run

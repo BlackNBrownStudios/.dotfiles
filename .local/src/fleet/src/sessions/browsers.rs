@@ -173,10 +173,11 @@ pub fn reap(proc: &Path, root: &str, rule: Rule, now: i64) {
             "fleet-sessions: closed agent browser pid {} ({name}): {}",
             c.pid, c.why
         );
-        let _ = std::process::Command::new("kill")
-            .args(["-TERM", &c.pid])
-            .stderr(std::process::Stdio::null())
-            .status();
+        let _ = crate::status(
+            std::process::Command::new("kill")
+                .args(["-TERM", &c.pid])
+                .stderr(std::process::Stdio::null()),
+        );
     }
 }
 
