@@ -37,9 +37,9 @@ ask() {
 ask_hidden() {
     printf '%s' "$2" >&2
     if [ -r /dev/tty ]; then
-        stty -echo < /dev/tty 2>/dev/null || true
+        stty -echo 2>/dev/null < /dev/tty || true
         read -r "$1" < /dev/tty || true
-        stty echo < /dev/tty 2>/dev/null || true
+        stty echo 2>/dev/null < /dev/tty || true
     else
         read -r "$1" || true
     fi
