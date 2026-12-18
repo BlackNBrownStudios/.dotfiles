@@ -205,7 +205,10 @@ mod tests {
     fn behind_is_the_work_after_the_asks_own_rows() {
         let b = board();
         assert_eq!(b.behind("pnwnaj"), ["ar-2", "ar-3", "p4"]);
-        assert!(b.behind("other").is_empty(), "a sheet line no work waits behind");
+        assert!(
+            b.behind("other").is_empty(),
+            "a sheet line no work waits behind"
+        );
     }
 
     #[test]
