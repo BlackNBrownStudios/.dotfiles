@@ -345,7 +345,7 @@ trainee_drop_landed() {
       say "trainee floor: $slug still waits for review: $err"; logline "trainee floor: $slug still waits for review: $err"; continue
     fi
     run=$(jq -r '.lane_run // empty' <<<"$it")
-    [ -z "$run" ] || model-lane outcome "$run" unrated --why "$why" --cause already-fixed >/dev/null 2>&1 ||
+    [ -z "$run" ] || trainee_run_outcome "$run" "$it" unrated --why "$why" --cause already-fixed ||
       logline "model-lane outcome $run unrated failed; $slug's drop reason is on its item only"
     rm -f "$TRAINEE_DIR/$slug.patch" "$TRAINEE_DIR/$slug.base"
     say "trainee floor: dropped $slug: $why"; logline "trainee floor: dropped $slug: $why"
@@ -428,6 +428,24 @@ You run headless: no slash commands and no human at the pane. Where a row says t
 EOF
 }
 
+# trainee_run_outcome <run> <item json> <outcome> [model-lane outcome args] -- file the outcome on the trainee's model-lane
+# run. The item can name a run (lane_run) that model-lane's log lacks: 8 items of 12-16..12-18 do (ar-10328:
+# ar-10305's 5fed2195, in no host's runs.jsonl and no commit of its git history), and every `model-lane outcome` on
+# one, this and the requeue's own in agent-queue move, fails "no run". The item is the evidence the run happened
+# (its `trainee:` pair, its lane_run), so a run model-lane answers "no run" for is logged again under its id (lane
+# trainee, class kind/size) and the outcome filed on that; the log line names the lost id. Any other failure fails.
+trainee_run_outcome() {
+  local run=$1 it=$2 err slug h m cls
+  shift 2
+  err=$(model-lane outcome "$run" "$@" 2>&1 >/dev/null) && return 0
+  [[ $err == *"no run $run"* ]] || return 1
+  IFS=$'\t' read -r slug h m cls < <(jq -r '[.slug, (.trainee // ":" | split(":")[0]), (.trainee // ":" | sub("^[^:]*:"; "")), "\(.type // "untyped")/\(.size // "-")"] | @tsv' <<<"$it")
+  [ -n "$h" ] && [ -n "$m" ] || return 1
+  logline "model-lane has no run $run for $slug; logging it again as trainee $h:$m, then filing the outcome"
+  model-lane log --id "$run" --item "$slug" --task "$(item_headline "$it")" --lane trainee --by rule --picked "$m" --ran "$m" --harness "$h" --class "$cls" >/dev/null 2>&1 &&
+    model-lane outcome "$run" "$@" >/dev/null 2>&1
+}
+
 # cmd_trainee_reject <slug> [--cause <c>] --why <text> -- the row goes back to the normal queue on claude
 # (its outcome a redo on the trainee's run, ladder_back), with the reason as its note; its `trainee:`
 # stays, so no trainee takes it again (trainee_why). --cause is the requeue's cause (MOVE_CAUSES, reject
@@ -463,7 +481,7 @@ cmd_trainee_reject() {
   # The why goes on the trainee's run, the reject reason `model-lane score` prints per pair; the requeue
   # below files the same redo again, which model-lane checks no bar for twice.
   run=$(jq -r '.lane_run // empty' <<<"$it")
-  [ -z "$run" ] || model-lane outcome "$run" "$o" --why "$why" --cause "$cause" >/dev/null 2>&1 || logline "model-lane outcome $run $o failed; $slug's reject reason is in its note only"
+  [ -z "$run" ] || trainee_run_outcome "$run" "$it" "$o" --why "$why" --cause "$cause" || logline "model-lane outcome $run $o failed; $slug's reject reason is in its note only"
   ladder_back "$slug" "trainee $trn rejected: $why" "$back" "$end" || { say "trainee-reject: could not send $slug back to the queue"; return 1; }
   rm -f "$TRAINEE_DIR/$slug.patch" "$TRAINEE_DIR/$slug.base"
   say "trainee-reject: $slug is back in the queue, on claude: $why"
