@@ -385,6 +385,28 @@ else
 fi
 ran+=("redirect-order")
 
+# RULE 13: a bats fixture loop of 1000 passes or more starts no process per pass: no $(...) in a one-line
+# `for i in $(seq N); do ...; done` body. Each pass forks, so the fixture's time grows with the runner's load,
+# not its work: inbox_plan.bats's 3000-row board ran 10 s on a quiet runner and 239 s on a loaded one, which
+# cut its job at the 10m guard (ar-10327). Compute the value once before the loop, or write the rows with
+# one awk. $((...)) arithmetic forks nothing and passes. The planted lines are the controls.
+fl_re='for [A-Za-z_][A-Za-z_0-9]* in (\$\(seq( +[0-9]+)* +[0-9]{4,} *\)|\{[0-9]+\.\.[0-9]{4,}\}) *; *do .*\$\([^(]'
+if ! grep -qE "$fl_re" <<<'  rows="$(for i in $(seq 1 3000); do printf "%s %s\n" "$i" "$(printf x)"; done)"'; then
+  echo "house-rules: FAILED - the fork-loop match missed its planted line (tests/lint.sh rule 13 is broken)" >&2
+  rc=1
+elif grep -E "$fl_re" <<<$'  for i in $(seq 3000); do printf "%s\\n" "$((i + 1))"; done\n  for i in $(seq 200); do x="$(date)"; done\n  for i in {1..999}; do y=$(date); done'; then
+  echo "house-rules: FAILED - the fork-loop match took a planted good line (tests/lint.sh rule 13 is broken)" >&2
+  rc=1
+elif fl_hits=$(git grep -nE "$fl_re" -- 'tests/*.bats' ':!tests/vendor'); then
+  echo "house-rules: FAILED - a bats fixture loop starts a process on each of its 1000+ passes, so it slows with runner load:" >&2
+  printf '%s\n' "$fl_hits" | sed 's/^/  /' >&2
+  echo "  Compute the value once before the loop, or write the rows with one awk. See tests/lint.sh rule 13." >&2
+  rc=1
+else
+  echo "house-rules: no bats fixture loop forks on each of 1000+ passes"
+fi
+ran+=("fork-loop")
+
 # lint_stopped <files done>: the shellcheck pass ran into LINT_DEADLINE. It says how far it got and what CPU this
 # container had: cpu.weight 37 is the job pod's 950m share, 1 a request of 0 (a resize that never applied), and
 # cpu.stat's usage_usec against the wall says whether the pass was starved or busy. The pass needs about 250 CPU-s.
