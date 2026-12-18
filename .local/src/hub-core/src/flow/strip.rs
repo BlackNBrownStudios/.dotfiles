@@ -1,6 +1,7 @@
 //! A state's strip on the rail: what came in and left in 24h, how long its items have waited,
-//! the work it held and its share of the in-flight work, and why work stops there. All of it is
-//! the snapshot's step (fleet-bench `pipeline_json`); a number it lacks is left out, never a 0.
+//! the work it held and its share of the in-flight work, and why work stops there (on a PR says
+//! why in its sublines instead). All of it is the snapshot's step (fleet-bench `pipeline_json`);
+//! a number it lacks is left out, never a 0.
 
 use crate::pipeline::{Pipeline, Step};
 
@@ -10,6 +11,10 @@ pub(super) const IN_FLIGHT: [&str; 4] = ["queued", "running", "review", "waiting
 
 /// How many reasons a strip names.
 const REASONS: usize = 2; // mechanism: a display limit, what fits under a state
+
+/// The steps whose reasons are their node's sublines, whole, so the strip leaves them out: on a
+/// PR's land failures (`land_failed_subs`).
+const REASONS_AS_SUBS: [&str; 1] = ["review"];
 
 /// A reason past this many characters is cut, so a column stays narrow.
 const REASON_CHARS: usize = 44; // mechanism: a display limit, the column's width
@@ -75,6 +80,9 @@ pub(super) fn strip(p: Option<&Pipeline>, step: &str) -> Vec<String> {
     }
     if let Some((m, pct)) = p.and_then(|p| node_work(p, step)).filter(|w| w.0 > 0.0) {
         out.push(work_words(m, pct));
+    }
+    if REASONS_AS_SUBS.contains(&step) {
+        return out;
     }
     let reasons = s.why.iter().filter(|r| r.reason != "runnable" && r.n > 0);
     out.extend(reasons.take(REASONS).map(|r| {
