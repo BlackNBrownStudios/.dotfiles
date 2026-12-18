@@ -535,7 +535,7 @@ install_built() {
   done < <(rust_targets "$1")
 }
 
-# attach_rust -> what build_at, install_built and settle say for the staged crates at the checkout's
+# attach_rust -> what build_at, install_built and restart_built say for the staged crates at the checkout's
 # HEAD. After a fast-forward pull already built and installed that head, so this is a no-op; it does
 # the work for a checkout another tool or a hand pull moved, and so runs every pass, moved or not.
 # dotfiles-deploy takes a tracked link that dangles for no deploy path: it keeps a home link into one
@@ -546,15 +546,15 @@ attach_rust() {
   BUILD_DEADLINE=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
   build_at HEAD staged
   install_built HEAD
-  settle < <(rust_targets HEAD staged)
+  restart_built < <(rust_targets HEAD staged)
 }
 
-# settle -> one line per unit it restarted and per tmux pane it respawned, for the binary paths on
+# restart_built -> one line per unit it restarted and per tmux pane it respawned, for the binary paths on
 # stdin. A failed build leaves the binary on disk in place; a unit older than that binary is restarted
 # either way (restart_stale), and a restarted unit's crate deploy-check runs at once, so its cold pass
 # is cold (deploy_check); in a pass the check's time is added back to the deadline, so it never comes
 # out of the build budget. Then each pane running a replaced binary is respawned (restart_panes).
-settle() {
+restart_built() {
   local target crate bin at targets=()
   while IFS= read -r target; do
     targets+=("$target")
@@ -570,7 +570,7 @@ settle() {
   restart_panes ${targets[@]+"${targets[@]}"}
 }
 
-# after_round -> what build_at, install_built and settle say for the after crates (of_class) at the
+# after_round -> what build_at, install_built and restart_built say for the after crates (of_class) at the
 # public checkout's HEAD, in a build tree of their own ($BUILD_DIR/after): after_build runs it once a
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
 # the build a fleet change needs instead of cutting it at the pass's budget and starting it over.
@@ -580,7 +580,7 @@ after_round() {
   rm -f "$BUILD_TREE/failed"
   build_at "$rev" after
   install_built "$rev"
-  settle < <(rust_targets "$rev" after)
+  restart_built < <(rust_targets "$rev" after)
 }
 
 # after_build -> what after_round says, run as a child under after.lock once the pass let the pass lock
