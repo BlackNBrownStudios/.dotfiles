@@ -404,7 +404,7 @@ pr_snap_live() {
 # A red one gets no fix-ci try then either while its every red check is red on its base too (stack_held, ar-10115).
 # The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 kind=gate owner verb color cause tries human howners esc open pr project note where why='' clear=()
+  local slug=$1 it=$3 head=$4 kind=gate owner verb color cause tries human howners esc open pr project note where held why='' clear=()
   # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
   # the runners' red, where fix-ci finds nothing to fix (2026-11-25: #3516, #3538 and #3576 spent two
   # tries each, every job cancelled at ~617s). Its failed jobs are rerun once per head (infra_rerun); a
@@ -429,9 +429,7 @@ own_parked_pr() {
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
   [ -n "$head" ] && [ "$2" != unrecorded ] && { { [ "$cause" != land ] && [ "$cause" != fix-ci ]; } || ! stack_held "$slug" "$it" "$color" "$cause"; } || return 0
   case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
-  IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
-  tries=${tries%% *}
-  [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
+  IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[(.[$f] // "" | split(" ")[0] // "" | if test("^[0-9]+$") then . else "0" end), .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while its ask is open (or unread), or recorded none (a row's stamp); one answered whose retry left this head asks again, as an approval.
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
@@ -447,9 +445,7 @@ own_parked_pr() {
     [ "$color" != green ] || ! headless_land "$slug" "$it" "$pr" "$head" || return 0
     # A tier-3 lander runs on claude: agent-land's Review line comes from /code-review high, which a headless harness cannot run.
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || clear+=(agent=claude); stamp_workflow_scope "$it" "$pr" clear
-    # A conflict's lander waits queued on a live after: item (the queue's hold); the note and event say which.
-    local held=''
-    [ "$cause" != conflict ] || ! held=$(live_after "$it") || held="; it starts once $held closes ok"
+    held=$(live_after "$it") && held="; it starts once $held closes ok"
     agent-queue set "$slug" "${owner}_tries=$((tries + 1)) $head$why" "pr_owner=$owner" mode=oneshot "${clear[@]}" \
       "note=PR $pr $color at ${head:0:12}; $verb try $((tries + 1)) of $DISPATCH_FIX_TRIES$held" >/dev/null || return 0
     agent-queue move "$slug" queued --cause "$cause" --if review >/dev/null || return 0

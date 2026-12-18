@@ -122,8 +122,8 @@ loose_gate() {
 # PR (fleet-dispatch cmd_start, a stacked phase) and does not merge before it: this PR carries the
 # dependency's commits, so merging first would land them unreviewed. Exit 4 with the blocker named.
 # While the blocker is live, the session winds down: reap parks the item on its PR, and own_parked_pr
-# (stack_held) starts its lander once the blocker closed ok (a session that waited in place stalled,
-# ar-5878). That lander catches up on <base> (catch_up) and lands. The dependency was squash-merged, so
+# gives it a lander that starts once the blocker closed ok (a session that waited in place stalled,
+# ar-5878): a green PR waits in review (stack_held), a conflicting one queued on the queue's after: hold (ar-9876). That lander catches up on <base> (catch_up) and lands. The dependency was squash-merged, so
 # where the phase touched lines its commits touched, that catch-up conflicts (exit 3): resolve it as any
 # exit 3. A dependency that closed any other way never releases, and the refusal says so. Its own
 # `open_pr:` is set first, so a phase stacked on this item can start while these checks run; the one it

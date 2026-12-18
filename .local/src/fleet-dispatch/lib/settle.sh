@@ -944,15 +944,11 @@ settle_item() {
     # to go back to fails as below.
     [ "$why" != limit ] || { requeue_blocked "$1" "$2" "the plan's usage limit"; return 0; }
     if [ "$why" = provider ] && settle_provider "$1" "$2"; then return 0; fi
-    for after in $(jq -r '.after // ""' <<<"$it"); do
-      case "$(item_state "$after")" in queued | running | review)
-        if agent-queue return "$1" --why "session $2 ended before $after, which it waits after, closed: its row waits on it" >/dev/null 2>&1; then
-          logline "reaped $2: session gone, queue item $1 returned to its board row: it waits after $after"
-          echo "returned queue item $1 ($2 ended; it waits after $after)"
-          return 0
-        fi
-        break ;; esac
-    done
+    if after=$(live_after "$it") && agent-queue return "$1" --why "session $2 ended before $after, which it waits after, closed: its row waits on it" >/dev/null 2>&1; then
+      logline "reaped $2: session gone, queue item $1 returned to its board row: it waits after $after"
+      echo "returned queue item $1 ($2 ended; it waits after $after)"
+      return 0
+    fi
     takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
     why=$(failed_end "$why"); reap_move "$1" "done" --status failed --end "$why" --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2$REAP_DIED_NOTE (end_reason: $why)"
