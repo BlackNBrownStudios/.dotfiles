@@ -1162,6 +1162,8 @@ cmd_pick() {
   command -v fzf >/dev/null 2>&1 || die "fzf not installed"
   local dir q choice srv sess win
   dir="$(mktemp -d)" || die "no temp dir"
+  # The trailing rm below is the normal path; this covers a kill while fzf is open (lint rule 10).
+  trap 'rm -rf "$dir"' EXIT
   _all_rows > "$dir/rows"
   [ -s "$dir/rows" ] || { rm -rf "$dir"; die "no tmux servers are running"; }
   : > "$dir/open"
