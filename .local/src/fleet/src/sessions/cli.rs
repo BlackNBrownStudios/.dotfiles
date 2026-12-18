@@ -471,9 +471,10 @@ const RUNS_FLAGS: &[&str] = &[
     "--ci-lib",
 ];
 
-fn runs_op(c: &Call) -> Result<i32, String> {
+/// The pass a run ledger op reads, from its flags.
+fn pass_of(c: &Call) -> Result<Pass<'_>, String> {
     only(c, RUNS_FLAGS)?;
-    let p = Pass {
+    Ok(Pass {
         cache: need(c, "--cache")?,
         main_cache: need(c, "--main-cache")?,
         shard: need(c, "--shard")?,
@@ -483,7 +484,11 @@ fn runs_op(c: &Call) -> Result<i32, String> {
         slot_label: need(c, "--slot-label")?,
         queue_label: need(c, "--queue-label")?,
         ci_lib: need(c, "--ci-lib")?,
-    };
+    })
+}
+
+fn runs_op(c: &Call) -> Result<i32, String> {
+    let p = pass_of(c)?;
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     let between = |lo: usize, hi: usize| {
         if (lo..=hi).contains(&c.words.len()) {
