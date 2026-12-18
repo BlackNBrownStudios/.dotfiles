@@ -23,7 +23,7 @@ pub const OPS: [(&str, &[&str]); 5] = [
     ("chain-of", &["--slug", "--file"]),
 ];
 
-fn stdin() -> String {
+pub(super) fn stdin() -> String {
     let mut s = String::new();
     // An unreadable stdin reads as empty, as `jq -R` over a closed one did.
     let _ = std::io::stdin().read_to_string(&mut s);

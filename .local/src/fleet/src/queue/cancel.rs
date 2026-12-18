@@ -8,9 +8,9 @@
 //! Exit: 0 yes; 1 no; 64 a bad call. The text ops read stdin, so a quote that opens with `-` is no flag.
 
 use super::cli::{options_of, EX_NO};
+use super::setops::stdin;
 use crate::call::Call;
 use crate::ere::Ere;
-use std::io::Read;
 use std::path::PathBuf;
 
 pub(crate) const OPS: [(&str, &[&str]); 5] = [
@@ -76,13 +76,6 @@ pub(crate) fn names(text: &str, slug: &str) -> bool {
         "(^|[^A-Za-z0-9_.-]){sl}([^A-Za-z0-9_.-]|$|\\.([^A-Za-z0-9_-]|$))"
     ));
     text.split('\n').any(|l| re.is_match(l))
-}
-
-fn stdin() -> String {
-    let mut s = String::new();
-    // An unreadable stdin reads as empty: nothing said, nothing cancelled.
-    let _ = std::io::stdin().read_to_string(&mut s);
-    s
 }
 
 fn exit(yes: bool) -> Result<i32, String> {
