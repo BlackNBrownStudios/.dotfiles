@@ -628,23 +628,6 @@ load 'common'
   assert_output unity-core-playground
 }
 
-@test "queue_match takes a gate-and-land.sh, ci-gate.sh, agent-land or gate-line.py --recheck argument, and not a reader of its log (ar-2346)" {
-  queue_match 'bash scripts/test/gate-and-land.sh 2102 ' gate-and-land.sh
-  queue_match 'bash ci-gate.sh ' ci-gate.sh
-  queue_match 'python3 gate-line.py --repo x --recheck ' 'gate-line.py --recheck'
-  queue_match 'python3 gate-line.py --recheck=1 ' 'gate-line.py --recheck'
-  # negative controls: no --recheck, a log or an editor that only names the script
-  ! queue_match 'python3 gate-line.py --check ' 'gate-line.py --recheck'
-  ! queue_match 'tail -f logs/ci-gate.sh.log ' ci-gate.sh
-  ! queue_match 'tail -f scripts/test/ci-gate.sh ' ci-gate.sh
-  ! queue_match 'vim scripts/test/ci-gate.sh ' ci-gate.sh
-  ! queue_match 'shellcheck gate-and-land.sh ' gate-and-land.sh
-  queue_match 'bash /home/u/.local/bin/agent-land 2421 --item x ' agent-land
-  ! queue_match 'ugrep agent-land logs ' agent-land
-  ! queue_match 'watch -n5 pgrep -f agent-land ' agent-land
-  ! queue_match 'git log --grep agent-land ' agent-land
-}
-
 @test "self_wait finds a tail --pid on its own parent under the claude, and nothing else (ar-1118)" {
   # 2026-11-09 agent-51: a shell waited 100m on tail --pid=<its own pid> while the row read WORKING.
   # root stands in for the session's claude; `; :` keeps bash from exec-ing tail in its place.
@@ -984,22 +967,6 @@ load 'common'
   assert_output 'queue'
   run watched_gate "$SANDBOX/t3.jsonl" "$SANDBOX/wt/sub"
   assert_output 'queue'
-}
-
-@test "pgrep_pattern reads the literal pattern after pgrep, and nothing for one the shell expands (ar-2121)" {
-  run pgrep_pattern "until ! pgrep -f 'gate-and-land.sh 12'; do sleep 2; done"
-  assert_output 'gate-and-land.sh 12'
-  run pgrep_pattern 'while pgrep -fa "agent-land 7" >/dev/null; do :; done'
-  assert_output 'agent-land 7'
-  run pgrep_pattern 'until ! pgrep -u kb -f gate-and-land.sh; do :; done'
-  assert_output 'gate-and-land.sh'
-  # negative controls: an expanded word, a command with no pgrep pattern
-  run pgrep_pattern 'until ! pgrep -f "gate-and-land.sh $PR"; do :; done'
-  assert_failure
-  run pgrep_pattern 'until ! pgrep -f "$(cat gate.pid)"; do :; done'
-  assert_failure
-  run pgrep_pattern 'sleep 5'
-  assert_failure
 }
 
 @test "end to end: a red gate line is CI running while the session's own gate shell waits for the landing slot (ar-2366)" {

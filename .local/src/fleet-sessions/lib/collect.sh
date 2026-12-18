@@ -791,3 +791,187 @@ shared_rows() {
     printf 'SHARED\t%s\t%s\t-\t-\t-\t0\t0\t-\t%s\t%s\t-\t%s\t%s\t-\t-\t-\t-\t0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\t%s\t-\t[]\t-\t0\t0\t0\t0\t0\t-\t-\t-\t0\t0\n' "$test" "$sid" "$nu" "$reason" "$e" "$owners" "$fact"
   done
 }
+
+# gate_log_idle <host|-> <status, or detached for an idle session whose gate runs detached> <open job> <cwd> <idle min>
+# [<transcript>] [<worker wait>] -> the idle minutes the bucket reads. For a session whose shell (or detached process) is a gate or test, the
+# minutes since the newest write to a FLEET_GATE_LOGS file under the worktree or to an open background task's output file
+# (open_outputs), gate_log_min, when under <idle min>; otherwise <idle min>. A worker's row reads its <worker wait>'s
+# log_min, read there (wp_wait), and no output file: its transcript is on the worker. A local
+# suite.sh gate prints into Logs/gate.txt while the transcript sees nothing (2026-11-04 agent-23 read "background
+# shell idle over 120m" with ~80 classes done), and a gate in the landing-slot wait prints a line a minute
+# (2026-11-10 agent-92's gate-and-land.sh, 2h behind #2103, read STALLED CI red, ar-1334). The mtime is the event; a
+# gate that ended leaves a log whose age only grows. A local shell that is no gate or test (job jobs or none) counts the
+# write to any open task's output file the same way (open_tasks, ar-9004); a worker's row has no output file to read.
+# idle_min and the wake and close reads keep the transcript's own idle.
+gate_log_idle() {
+  local idle="$5" age root logs="$FLEET_GATE_LOGS"
+  local -a outs=()
+  if [ "$1" = - ] && [ "$2" = shell ] && { [ "$3" = jobs ] || [ "$3" = none ]; }; then
+    # No gate or test: only an open task's own output file counts (not the worktree's gate logs), and only a row already idle
+    # past FLEET_IDLE_MIN is worth the transcript scan. The file's mtime is trusted, as a gate's is (ar-9004, 2026-12-11
+    # hp-victus dotfiles-agent-30: a paced purge printing as it went read STALLED).
+    [ -n "${6:-}" ] && [ "$idle" -ge "$FLEET_IDLE_MIN" ] || { echo "$idle"; return; }
+    mapfile -t outs < <(open_tasks "$6" | cut -f2)
+    logs=""
+  else
+    { [ "$1" = - ] || [ -n "${7:-}" ]; } && { [ "$2" = shell ] || [ "$2" = detached ]; } && { [ "$3" = gate ] || [ "$3" = test ]; } || { echo "$idle"; return; }
+    [ "$1" != - ] || [ -z "${6:-}" ] || mapfile -t outs < <(open_outputs "$6")
+  fi
+  if [ "$1" = - ]; then
+    # The worktree root, so a session started in a subdirectory finds the same log; no glob expands.
+    root="$(git -C "$4" rev-parse --show-toplevel 2>/dev/null)" || root="$4"
+    age="$(FLEET_GATE_LOGS="$logs" gate_log_min "$root" "${outs[@]}")"
+  else
+    age="$(jq -r '.log_min // empty' <<<"$7" 2>/dev/null)"
+  fi
+  [[ "$age" =~ ^[0-9]+$ ]] && [ "$age" -lt "$idle" ] && idle="$age"
+  echo "$idle"
+}
+
+# detached_gate <host|-> <status> <idle min> <open job> <cwd> <claude pid> <target> <panel rows> [<worker wait>] -> gate,
+# test or queue (live_wait) when an idle session past FLEET_IDLE_MIN runs one detached, else nothing. A gate started with &
+# outlives the Bash call that started it: the call returns, Claude reads idle, and ci-gate.sh still runs in the worktree,
+# so the shell probes never ran and the row read STALLED (unity-core-playground-agent-3, run 42525454189, ar-1085). The
+# detached process is reparented away from the claude, so only its cwd ties it to the session: a checkout that another
+# live row (<panel rows>, by cwd) shares, or $HOME, names nobody's gate (checkout_alone). A worker's row reads both from
+# its <worker wait> (wp_wait), which its worker read against its own rows; with none it reads nothing.
+detached_gate() {
+  local kind
+  [ "$2" = idle ] && [ "$3" -ge "$FLEET_IDLE_MIN" ] && [ "$4" != agent ] && [ "$4" != human ] || return 0
+  if [ "$1" = - ]; then checkout_alone "$5" "$7" "$8" || return 0
+  else [ "$(jq -r '.alone // false' <<<"${9:-}" 2>/dev/null)" = true ] || return 0; fi
+  kind="$(live_wait "$5" "$6" "${9:-}")"
+  case "$kind" in gate | test | queue) echo "$kind" ;; esac
+}
+
+# queue_gate_of <cwd> [<claude pid>] [<worker wait>] -> "<minutes>\t<repo>\t<pr>\t<dir>" of the oldest FLEET_QUEUE_GATES process live_wait
+# would find, or nothing. <minutes> is how long the session has waited its landing turn (ar-2525: 2026-11-15
+# unity-core-playground-agent-3's gate-and-land.sh sat 3.5h behind #2733 with #2726 green); one `ps` of the matched
+# pids, and a pid gone since the snapshot reads nothing. collect asks for a session whose open job is queue and for
+# one whose PR is held by the landing queue or a train, since a gate-and-land behind another PR's re-check can read
+# as another open job (ar-3486: agent-27 #2900 behind #2539 read overdue). <repo> is the owner/repo that gate lands in
+# (agent-land's own order: --repo, the item's recorded pr:, its cwd's origin) and <pr> the number `agent-land <N>`
+# names, each "-" when the command line or checkout does not say. <dir> is the oldest gate's own working directory (the
+# worktree it runs in, which names the project the wait is in); "-" for a worker's process, which gives its age from
+# <worker wait> and no checkout here.
+# Why: a lander the session runs from another repo's worktree (2026-11-21 lab/dotfiles-agent-24: a gate-line.py --land
+# on unity-core-playground #2492) waits on that repo's PR, and the landing line read the session's own, `dotfiles PR
+# #2492` (ar-4303).
+queue_gate_of() {
+  local pid cmd pids="" age top="" old="" repo="" pr=- dir=
+  local -A cmds=()
+  while IFS=$'\t' read -r pid cmd; do
+    [ -z "$pid" ] || { pids+="${pids:+,}$pid"; cmds[$pid]="$cmd"; }
+  done < <(sess_store queue-procs --gates "$FLEET_QUEUE_GATES" --wait "${3:-}" <<<"$(proc_lines "$@")")
+  [ -n "$pids" ] || return 0
+  while read -r age pid; do
+    [[ "$age" =~ ^[0-9]+$ ]] || continue
+    if [ -z "$top" ] || [ "$age" -gt "$top" ]; then top="$age" old="$pid"; fi
+  done < <(if [ -n "${3:-}" ]; then
+              jq -r --arg p ",$pids," '.procs[]? | (.[0] | tostring) as $id | select($p | contains("," + $id + ",")) | "\(.[1]) \(.[0])"' <<<"$3" 2>/dev/null
+            else ps -o etimes=,pid= -p "$pids" 2>/dev/null; fi)
+  [ -n "$top" ] || return 0
+  cmd="${cmds[$old]:-}"
+  # A worker's pid names another machine's process: its cwd is not this one's.
+  [ -n "${3:-}" ] || dir="$(readlink "/proc/$old/cwd" 2>/dev/null)" || dir=
+  # agent-land <pr>'s number: its first bare integer before --plan and --phase (their text holds numbers), past any --flag value.
+  if [[ "$cmd" =~ agent-land[[:space:]](.*) ]]; then
+    local -a w; read -ra w <<<"${BASH_REMATCH[1]}"
+    local i=0
+    while [ "$i" -lt "${#w[@]}" ]; do
+      case "${w[$i]}" in
+        --plan | --phase) break ;;
+        --repo | --item) i=$((i + 2)) ;;
+        --*) i=$((i + 1)) ;;
+        *) [[ "${w[$i]}" =~ ^[0-9]+$ ]] && pr="${w[$i]}"; break ;;
+      esac
+    done
+  fi
+  # The repo agent-land lands in: --repo, else the repo of the item's own pr:<owner>/<repo>#<pr>, else its checkout's origin.
+  if [[ "$cmd" =~ (^|[[:space:]])--repo[[:space:]]([^[:space:]]+) ]]; then repo="${BASH_REMATCH[2]}"
+  else
+    if [ "$pr" != - ] && [[ "$cmd" =~ (^|[[:space:]])--item[[:space:]]([^[:space:]]+) ]]; then
+      repo="$(jq -r --arg s "${BASH_REMATCH[2]}" --arg n "$pr" 'first(select(.slug == $s) | (.pr // "" | tostring | split(" ")[]) | select(endswith("#" + $n)) | sub("#.*"; ""))' \
+        < <(q_items "${BASH_REMATCH[2]}") 2>/dev/null)"
+    fi
+    if [ -z "$repo" ]; then
+      repo=-
+      if [ -n "$dir" ]; then repo="$(origin_repo "$dir" 2>/dev/null)" || repo=-; fi
+    fi
+  fi
+  [ -n "$repo" ] || repo=-
+  printf '%s\t%s\t%s\t%s\n' $(( top / 60 )) "$repo" "$pr" "${dir:--}"
+}
+
+# queue_wait_of <cwd> <claude pid> <git dir or -> [<worker wait>] -> "<minutes>\t<repo>\t<pr>\t<dir>" of queue_gate_of, each "-" when unknown, the repo
+# "-" too when it is the row's own (<git dir>'s origin, compared case-insensitively): only a lander run from another
+# repo's worktree names its repo (ar-4303). <dir> is the gate's working directory, always given: collect names its project.
+queue_wait_of() {
+  local w r p d own=-
+  IFS=$'\t' read -r w r p d < <(queue_gate_of "$1" "$2" "${4:-}")
+  [ "$3" = - ] || own="$(origin_repo "$3" 2>/dev/null)" || own=-
+  [ "${r,,}" != "${own,,}" ] || r=-
+  printf '%s\t%s\t%s\t%s\n' "${w:--}" "${r:--}" "${p:--}" "${d:--}"
+}
+
+# api_error_stop <transcript> [<end line>]: "<code>\t<timestamp to the minute>" when the transcript's last message
+# is Claude Code's own `API Error: <code>` line (claude_end: a provider end; a limit notice
+# with no code is the limit watch's), else nothing. The
+# CLI retries first, so that line means the turn is over and only a message restarts it. 2026-11-13
+# 01:46-01:51 PST a transient Cloudflare 403 stopped 10 sessions at an idle prompt; each read WORKING
+# until it tripped overdue, and three never moved without a nudge. Only the tail is read (a first
+# line cut by tail is skipped): a later message, a nudge or the human's, makes the error not last. A worker's row
+# gives claude_end's line as <end line>, read where its transcript is; that line is then the only source.
+api_error_stop() {
+  local why code at
+  if [ -n "${2:-}" ]; then IFS=$'\t' read -r why code at <<<"$2" || true
+  else IFS=$'\t' read -r why code at < <(claude_end "${1:-}") || true; fi
+  [ "${why:-}" != provider ] || printf '%s\t%s\n' "$code" "$at"
+}
+
+# stopped_bucket <transcript|-> <bucket> <main red|-> [<worker end line>] -> "<bucket>\t<stop minute>" when an idle session's transcript ends on
+# its own stop line, else nothing: nothing in such a session wakes without a message. An API Error (api_error_stop) replaces
+# a WORKING row (idle under FLEET_IDLE_MIN, a pending CI run) and a STALLED, LANDED or UNCLEAR one that reads "clean, nothing
+# on the branch": a stop with no work to show is the stop's own fact (ar-8599). A resume that killed a background gate or test
+# (resume_killed_gate) replaces a WORKING or STALLED one, since rerunning it is the next step whatever the tree reads, but
+# not a nightly-red suspect, a PR conflict or a red CI run, whose own nudge comes first (ar-1902 review).
+stopped_bucket() {
+  local s k at
+  case "$2" in
+    WORKING* | STALLED*"clean, nothing on the branch"* | LANDED*"clean, nothing on the branch"* | UNCLEAR*"clean, nothing on the branch"*)
+      s="$(api_error_stop "$1" "${4:-}")"
+      [ -z "$s" ] || { printf 'STALLED turn ended on API Error %s\n' "$s"; return 0; } ;;
+  esac
+  case "$2" in
+    WORKING*) ;;
+    "STALLED PR #"*" conflicts with the default branch" | "STALLED PR #"*" CI red") return 0 ;;
+    STALLED*) [ "$3" = - ] || return 0 ;;
+    *) return 0 ;;
+  esac
+  [ "$1" != - ] || return 0 # a worker's row carries only the API Error stop; its transcript is not here
+  IFS=$'\t' read -r k at < <(resume_killed_gate "$1")
+  [ -z "${k:-}" ] || printf 'STALLED resume killed its background %s (%s) before it finished\t%s\n' "${k%% *}" "${k#* }" "$at"
+}
+
+# plan_keys_read -> "<phase key> TAB <plan file>" for each plan a queue item of this pass names, for plan_copy_of.
+plan_keys_read() {
+  local f
+  jq -r '.plan // empty' "$CACHE/qall" 2>/dev/null | sort -u | while IFS= read -r f; do
+    printf '%s\t%s\n' "$(plan_phase_key "$f" | tr '\n' '\037')" "$f"   # a keyless plan still names its file for the check below
+  done
+}
+
+# plan_copy_of <plan file> -> the one plan a queue item of this pass names ($CACHE/qall) that this plan is a
+# copy of under another file name, its phase names the same (plan_phase_key), or nothing. Plan mode
+# names a plan at random, and a planner chat that queues its phases often writes them to a named plan
+# first, so the items name that one: 2026-11-14 hub/dotfiles:9, :10 and :13 read LANDED with a next
+# phase while every phase was a queue item of the named plan, and were told to queue them again. A plan
+# an item names itself (by file name), or one whose phases match two named plans, is its own.
+plan_copy_of() {
+  local keys="$CACHE/plan_keys" own b="${1##*/}"
+  pass_fill "$keys" plan_keys_read
+  awk -F'\t' -v b="$b" '{ n = split($2, p, "/"); if (p[n] == b) { found = 1; exit } } END { exit !found }' "$keys" && return 0
+  own="$(plan_phase_key "$1" | tr '\n' '\037')"
+  [ -n "$own" ] || return 0
+  K="$own" awk -F'\t' '$1 == ENVIRON["K"] { n++; f = $2 } END { if (n == 1) print f }' "$keys"   # ENVIRON: -v would read a backslash in a name
+}
