@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/add.sh: The add (new) and start verbs: building the item text, landing-after, weight and start-at-add, plus filing, linking and prioritising its story row on the board (file_story, owners, brief). The guards the entry runs before an add, the priority, and the item text and its write are Rust (`agent-queue store add-guard`, `add-priority`, `add-item`: fleet src/queue/additem.rs).
+# agent-queue lib/add.sh: The add (new) and start verbs: building the item text, landing-after, weight and start-at-add, the caller's identity and the start after it. The guards the entry runs before an add and the priority are Rust (`agent-queue store add-guard`, `add-priority`); the add's steps, from resolve through its story row to the item's write, are one store op (`add-run`: fleet src/queue/addrun.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # finished_ok <slug> [<text>] [<from>] -> why an add is refused as work that already finished ok, or nothing:
@@ -46,52 +46,6 @@ row_prio_write() {
 # row is the task's one record (QUEUE.md); notes stores a brief line shaped like a task escaped, so
 # a checklist in it is never a child row.
 row_brief() { aq_store row-brief --words "$1" --body "$2" || store_rc $?; }
-
-# file_story <project> <title> <priority> <epic> <want> <body> [<keep>] [<gates>] [<tags>] [<item>] -> "<board><TAB><profile><TAB><id>" of the story row
-# the item closes on merge, or nothing, or `gated` when the board's intake (notes exit 6, QUEUE.md "Admission")
-# refused the row: a refused row is not written, and its caller files no item either. An item not promoted from the board is still a story on its
-# project's agent board, so a task shows under its feature the moment it is added: one `[/]` row
-# through `notes ptask` (the rows' one writer), `#of/<epic>` when the item names an epic (--epic, or
-# its plan's `epic:` line, on this board's sheet, epic_tag), else the standing epic of its area's system, which
-# `notes ptask` links, at the item's priority, on the board aq_project_board names, with no size: the
-# machine load the item runs at was no estimate. The row is started, so dispatch never promotes it a second time. An open
-# row with the same text is linked instead of written twice, and a --repeat add brings its brief,
-# priority and tags up to date. A project with no lab sheet or no row
-# code files nothing, and a failed write never stops the add. The row is the task: the item's
-# <body> is its brief (row_brief), and the item keeps a snapshot of it beside the run.
-# A plan phase runs on the rows it takes (AQ_ITEM_TAKES) and files no stand-in for them (ar-6672).
-# <want> is the channel of a human's want, or empty: the notes writer then stamps #requested.
-# An empty <priority> files the row untagged: a machine filer's, judged by the priority rubric.
-# <keep> non-empty files the row un-started (an add the queue does not take, see overflow_row). <gates>, board gate
-# tags with no #, go on the row it files, and onto an open twin it links (gate_row). <tags>, the item's,
-# add `interrupt` to those when they hold it (interrupt_tag), so an open twin joins too.
-# Who files it, for `notes ptask add --origin`: a plan's phases (AQ_ITEM_PLAN) and the row of work already
-# on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which notes reads as
-# work already on the board, never new work. Any other row names no origin, and the gate meets it like
-# any agent row. Either
-# way notes files it at once only from the human or an intake runner (its unit): every other writer, a
-# session the human opened included, takes notes' one intake path (ar-7422), so its row goes to the outbox
-# (exit 4) while inbox-triage reads it and the item is queued with no row, and is filed gated and capped
-# while triage is off. Such a row prints `intake` instead of a row: the item records `intake:` (add_story), as
-# intake now decides its row (filed and linked, a dup, an improvement or dropped). A kept row that goes to the outbox prints `inbox` instead. `--origin agent-queue` is notes-cli's
-# ORIGIN_STORY (ingest.rs): the chain event log marks the row a story, which `notes log --steps` leaves
-# out of backlog intake; a want or a plan phase is intake, so its row keeps its own origin.
-# story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
-# row names agent-queue (file_story) and notes takes it as work already on the board: a --running record, agent-land's
-# merge-owed steps (kind land: deploy, after-merge), dispatch's validate or adopt of a PR
-# already open, a queue item's landing of an open PR (under_way, admit.rs land_step). Nothing else:
-# new work meets the gate like any row (an add the board holds, a release promotion or a shepherd red, files a kept row, which names no origin either way).
-story_owed() {
-  [ -n "$1" ] || [ -n "${under_way:-}" ] || caller_land || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
-  echo 1
-}
-file_story() {
-  aq_story file-story --project "$1" --title "$2" --priority "$3" --epic "$4" --want "$5" --body "$6" \
-    --keep "${7:-}" --gates "${8:-}" --tags "${9:-}" --item "${10:-}" --plan "${AQ_ITEM_PLAN:-}" \
-    --takes "${AQ_ITEM_TAKES:-}" --why "${AQ_STORY_WHY:-}" --owed "${AQ_STORY_OWED:-}" --repeat "${AQ_ADD_REPEAT-}" \
-    --overlap-out "${AQ_OVERLAP_OUT:-}" --in-session "$(caller_in_session && echo 1)" --map "$AQ_MAP" ${AQ_HELD:+--held} ||
-    store_rc $?
-}
 
 # live_owner <kind> <value> [<self slug>] -> the active items that own <value>, one `<slug><TAB><state><TAB><session>`
 # a line (none when it is free), <self slug> not counted. The one reader of the queue for "who has this
@@ -195,12 +149,6 @@ plan_phase_owner() {
   owner_check --self "$s" --plan "$file" --phases "$*"
 }
 
-# story_owner <slug> <board> <row id> -- the story row an add links is refused, exit AQ_EX_OWNED, when another
-# live item works or takes it: an open twin notes hands back (exit 3) or a --row checked before the lock is
-# still one row (ar-8037). A --running add is refused too (two items on one row lose a close), and told to
-# claim the owner, as --row is.
-story_owner() { [ -n "$3" ] || return 0; owner_check --self "$1" --story-board "$2" --story-row "$3" --running "${running:-}"; }
-
 # plan_flags_ok <task words> <want> <row> <pr> <mode> <running>: the flags `add --plan` refuses, each one naming a
 # single item's work or a human's channel, which a plan's agent-made phases carry on their own.
 plan_flags_ok() {
@@ -209,57 +157,6 @@ plan_flags_ok() {
   [ -z "$3" ] || die "--row links one item; a plan's phases each file a story under its epic: line"
   [ -z "$4" ] || die "--pr names the PR one item works; a plan's phases each record their own"
   [ "$5" = oneshot ] && [ -z "$6" ] || die "--plan items are queued oneshot items: no --mode plan or --running"
-}
-
-# add_owners <slug> <tags> <pr> <text> <from> [owner-check flags]: the owner checks of an add, under the lock: a
-# red's cause, the board row a promote names (`--from board:<board>:<id>`, exit AQ_EX_OWNED), the PR it names (--pr:
-# two sessions on one PR checked it five times while a third fixed it, #2539), the plan phase its first line names,
-# and what the extra flags add (the story row) in the same queue read. A --plan phase (AQ_ITEM_PLAN) was checked as
-# a whole by add_plan; a validate item reviews its author's PR and owns none.
-add_owners() {
-  owner_check --self "$1" --tags "$2" --from "${5-}" --pr "$3" --line "$(head -1 <<<"$4")" "${@:6}"
-}
-
-# link_row <id> <project> -> "<board><TAB><profile><TAB><id>" of an open row on the project's agent board, started
-# now, for an item that works a row already filed. Refused when the project has no board, the row is
-# not open there, or a live item already names it (two items cannot both close one row). `from:` stays
-# the item's origin: a board origin also means dispatch's presence gate and the judge's picks.
-link_row() {
-  # An exit 1 is the op's refusal, said as `die` said it: it ends this command, or this $(...) as die did.
-  aq_story link-row --row "$1" --project "$2" --own-plan "${AQ_ITEM_PLAN:-}" --map "$AQ_MAP" ${AQ_HELD:+--held} ||
-    { local rc=$?; [ "$rc" != 1 ] || exit 1; store_rc "$rc"; }
-}
-
-# brief_to_row <project> <profile> <id> <task> -- an item linked to a row already filed (link_row) carries
-# its task onto that row: each line of its brief (row_brief) the row's details lack goes on as a detail
-# line, after the row's own. Why: the row is the task's record, and a plain return un-starts it with
-# nothing else kept, so an item's longer task was lost (ar-3159). A failed read or write warns; the add goes on.
-brief_to_row() {
-  aq_story brief-to-row --project "$1" --profile "$2" --row "$3" --task "$4" || store_rc $?
-}
-
-# prior_story <slug> <project> -> "<board><TAB><profile><TAB><id>" of the row this slug's last item recorded,
-# when that row is still open on this project's board (started now if it was not), else nothing. A re-queue
-# keeps its row by its id, not by its words: on 2026-11-06 two re-queued trader phases got second rows
-# (tr-76, tr-77) because the first ones were written before rows were typed, so no text matched.
-prior_story() {
-  aq_story prior-story --slug "$1" --project "$2" --map "$AQ_MAP" || store_rc $?
-}
-
-# --- verbs ---
-# board_row_priority <project> <id> <default> -> the open row's priority as the feed reads it (an untagged
-# row is normal, fleet-dispatch row_priority), or <default> when notes cannot say.
-board_row_priority() {
-  aq_story board-row-priority --project "$1" --row "$2" --default "$3" || store_rc $?
-}
-
-# add_row_prio <file> <priority> -- a row filed before this add (--running --row, its title's row, a re-queue's
-# row) takes the --priority the human's own add named, since the order reads the row (row_prios); a
-# story row was filed at it already. A session's add leaves a linked row as it is: every session names
-# a priority (ar-2943), and its "low" would demote the human's #urgent row. It retags with bump.
-add_row_prio() {
-  ! caller_in_session || return 0
-  row_prio_write "$1" "$2"
 }
 
 # add_parse_args <args>: cmd_add's options and task words, into its locals.
@@ -280,7 +177,7 @@ add_parse_args() {
       --epic) epic="${2:?}"; shift 2 ;;
       --want) want="${2:?}"; ! caller_headless || die "--want names a human's channel; a headless Claude run has no human at hand, so its add carries none"; shift 2 ;;
       --row) row="${2:?}"; shift 2 ;;
-      --why) story_why="${2:?}"; shift 2 ;;   # file_story reads it, on every route that files a row (add_story, add_board_hold, overflow_row)
+      --why) story_why="${2:?}"; shift 2 ;;   # add-run files it with every row it files (addrun.rs story, board_hold)
       --takes) takes="$takes ${2:?}"; shift 2 ;;
       --pr) pr="$(pr_list "${2:?}")"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N> or its PR URL, not $2"; check_pr_known "$pr"; shift 2 ;;
       --running) running=1; shift ;;
@@ -347,204 +244,46 @@ add_check_args() {
   check_tags "$tags"
 }
 
-# add_resolve: the session, project, epic, weight and slug of an add, into cmd_add's locals. The session is
-# a tmux and host probe and the epic a plan read, both bash; the rest is one store op (src/queue/addsteps.rs
-# resolve: the cwd's project, project_resolve, the credit, the row a title names, weight_of, the slug).
-add_resolve() {
-  # A hand-started session records itself and its window, in a worktree session on any world, and host: on a worker with or without one.
-  local out
+# add_session: a hand-started session records itself and its window, in a worktree session on any world, and host:
+# on a worker with or without one; and the epic a plan names. Both are bash (a tmux and host probe, a plan read).
+add_session() {
   window='' host=''
   [ -z "$running" ] || [ -n "$session" ] || { IFS=$'\t' read -r session window < <(hand_start); host="$(hand_host)"; }
   session="$(qualified "$session")" || exit 1
   [ -n "$epic" ] || epic="$(plan_epic "${AQ_ITEM_PLAN:-}")"
-  out="$(printf '%s' "$text" | aq_store add-resolve --map "$AQ_MAP" --project "$project" --from "$from" --row "$row" \
-    --epic "$epic" --want "$want" --plan "${AQ_ITEM_PLAN:-}" --title "$title" --slug "$slug" --weight "$weight" \
-    --mode "$mode" --phases "${AQ_ITEM_PHASES:-}")" || exit 1
-  IFS=$'\x1f' read -r -d $'\x1e' project resolved named named_project weight slug slug_from_text <<<"$out"
 }
 
-# add_row_type: the add's `type(area): title` on the first line or --title, parsed by the grammar's one home
-# before the lock (ar-5606), into cmd_add's ctype, carea, line and ctitle. Its title (the line itself when it is
-# untyped) is what admit.rs land_step reads, and its type whether it stacks (add_stacks: a check phase does not, ar-8044).
-add_row_type() {
-  line="$(head -1 <<<"${title:-$text}")"
-  ctype='' carea='' ok='' ctitle="$line"
-  if parsed="$(notes row parse <<<"$line" 2>/dev/null)" && [ -n "$parsed" ]; then
-    IFS=$'\t' read -r ctype carea ctitle ok <<<"$parsed"
-  else
-    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
-  fi
-  [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
-}
-
-# add_admit: whether an add may be filed at all: its gates and who it is from. One store op decides
-# (src/queue/addsteps.rs admit): a --running record is already started, so an --after it names must have
-# closed ok or the add is refused (ar-3260); any other add, but dispatch's pull of a board row (promote judged
-# that row's gates clear the moment before), waits on its own after: items and hold tags in queued/, and a wait
-# on a board row or an outbox line (ar-9763), or an add no pull_ok signal lets in, is filed as its row gated
-# (add_board_hold), its board gates probed here, before the lock (ar-5606). A queue item's landing of its open PR
-# is work under way (under_way, admit.rs land_step), and its session adding without --from is from the item. The caller
-# (pull_ok, caller_pull, caller_item) is bash (lib/caller.sh), read here and passed in.
-add_admit() {
-  local out pulled=''
-  under_way=''
-  [ -z "$running" ] || [ -n "$after" ] || return 0   # a plain --running record: nothing to decide
-  if [ -z "$running" ] && { ! caller_pull || [[ "$from" != board:* ]]; }; then
-    ! pull_ok "$running" "$from" "$from_given" || pulled=1
-  fi
-  out="$(printf '%s' "$text" | hold_run add-admit --slug "$slug" --running "$running" --after "$after" --tags "$tags" \
-    --mode "$mode" --from "$from" --from-given "$from_given" --title "$ctitle" --line "$line" --pr "$pr" \
-    --caller-item "$(caller_item)" --pull "$(caller_pull && echo 1)" --pulled "$pulled" \
-    --rows-filed "${AQ_ROWS_FILED-}" --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}")" || exit 1
-  IFS=$'\x1f' read -r -d $'\x1e' from after under_way AFTER_ROWS ADD_HOLD GATES <<<"$out"
-}
-
-# add_hold: under the lock, the add checked again for a twin, held at a gate, and the item's state and session.
-add_hold() {
-  lock
-  [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug"
-  add_owners "$slug" "$tags" "$pr" "$text" "$from"
-  # Checked before slug is reused below: an explicit --slug is the same work by name.
-  [ -n "$repeat" ] || why="$(finished_ok "$slug" "${slug_from_text:+$text}" "$from")"
-  [ -z "${why:-}" ] || { echo "agent-queue: $why" >&2; exit "$AQ_EX_FINISHED"; }
-  hold_title="${title:-$(head -1 <<<"$text")}"
-  if [ -n "$AFTER_ROWS" ] || ! pull_ok "$running" "$from" "$from_given"; then add_board_hold; fi
-  check_after "$after" "$slug"
-  state=queued sid=''; now="$(now_utc)"
-  [ -n "$running" ] && state=running
-  [ -z "$running" ] || area_held "$project" "$carea"
-  # Only a session taking the item works it. One queueing it for later did not, and outcomes
-  # would charge that session's cost and revert count to this item.
-  [ -z "$running" ] || sid="$(claude_sid)" || sid=
-  # notes writes the story row (link_row, prior_story, file_story, brief_to_row) and can be slow, so
-  # the lock is let go while it runs and taken again to write the item: held, a slow notes stalled
-  # every queue reader (ar-5606). Back under the lock, the slug and a cause: owner are checked
-  # again, since another add may have come in meanwhile; a row this add filed stays for dispatch to promote.
+# add_run: the add's steps in one store op (fleet src/queue/addrun.rs): resolve, the row type, admit, the hold under the
+# lock (a twin, the owners, finished work, a board hold), takes, the story row with the lock let go, shape_sig, the write
+# under the lock with its item_event, and mark_row. The caller is bash (lib/caller.sh) and goes in as flags: pull_ok's
+# signals but land-step (the op adds that one for an add under way), the pull, the caller's item, landing and session.
+# The op prints what the add says and hands its record back on fd 3: the item file, its slug and priority, and the
+# from and overlap the steps settled, which overlap_settle and the start read. An exit the queue's callers read (held,
+# gated, owned, finished, a busy lock) ends the add with it; any other ends it as die did. The lock is the op's: this
+# process lets its own go first, as add_hold's lock replaced it.
+add_run() {
+  local rec rc=0 pok=''
+  ! pull_ok "$running" "$from" "$from_given" || pok=1
   unlock
-}
-
-# add_takes: `takes` (add --takes, and a plan phase's AQ_ITEM_TAKES) resolved to the open rows it names, as
-# `<board>:<id>` (takes_resolve), with the lock let go while notes reads the board. An explicit row another live
-# item works is refused, as --row is (live_owner); a plan phase's taken row that a landing closed, someone
-# started or another item works adds nothing, as file_story leaves it (ar-6672). Rust: fleet src/queue/takes.rs.
-add_takes() {
-  takes="$(aq_story add-takes --takes "$takes" --item-takes "${AQ_ITEM_TAKES:-}" --own-plan "${AQ_ITEM_PLAN:-}" \
-    ${AQ_HELD:+--held})" || store_rc $? || exit 1
-}
-
-# takes_warn: an add that names an open board row in its title or task, and links it neither as its row nor in
-# `takes:`, says so on stderr: its landing would not close that row, and Needs you would keep listing it while
-# an agent works it (ar-6921). Only an add by a human or a session, not a machine filer or a plan's phase.
-takes_warn() {
-  aq_story takes-warn --plan "${AQ_ITEM_PLAN:-}" --from "${from:-}" --title "${title:-}" --text "${text:-}" \
-    --story-row "${srow:-}" --row "${row:-}" --epic "${epic:-}" --takes "${takes:-}" || store_rc $?
-}
-
-# add_story: the board row an add works, linked or filed, with the lock let go while notes writes it.
-add_story() {
-  story='' sboard='' sprof='' srow='' linked_row=''
-  # No story row for work with its own record: a canary, a trainee review (the trainee's row), an ask's resume (ask-resume sets its row),
-  # a job item (its command is its record: a row would let a failed job un-start it and dispatch promote it as a model session task).
-  case "$mode:$from" in
-    job:* | *:board:* | *:canary | *:trainee | *:ask:*) ;;
-    *) if [ -n "$row" ]; then
-         # A row moved to another sheet keeps its id, so its code can name the sheet it left; the
-         # sheet the caller named is the other one it can be open on (apo-108 on dodginballs,
-         # 2026-11-10). Neither: the code sheet's refusal, as before.
-         if linked="$(link_row "$row" "$project" 2>&1)"; then
-           story="$linked"
-         elif [ "$project" != "$resolved" ] && story="$(link_row "$row" "$resolved" 2>/dev/null)"; then
-           project="$resolved"
-         else
-           printf '%s\n' "$linked" >&2; exit 1
-         fi
-         linked_row=1
-       else
-         story="$(prior_story "$slug" "$project")"
-         if [ -z "$story" ] && [ -n "$named" ] && story="$(link_row "$named" "$named_project" 2>/dev/null)"; then
-           project="$named_project" linked_row=1
-           echo "agent-queue: $slug works row $named, which its title names; it closes that row when it lands" >&2
-         fi
-         [ -n "$story" ] || { story="$(AQ_OVERLAP_OUT=1 AQ_STORY_OWED="$(story_owed "$running" "$from")" file_story "$project" "${title:-$(head -1 <<<"$text")}" "$priority" "$epic" "$want" "$text" "" "" "$tags" "$slug")"; priority_given=''; }
-       fi ;;
+  {
+    rec="$(printf '%s' "$text" | hold_run add-run --project "$project" --mode "$mode" --priority "$priority" \
+      --priority-given "$priority_given" --tags "$tags" --after "$after" --from "$from" --from-given "$from_given" \
+      --agent "$agent" --slug "$slug" --running "$running" --session "$session" --window "$window" --host "$host" \
+      --title "$title" --epic "$epic" --want "$want" --row "$row" --takes "$takes" --pr "$pr" --run "$job_run" \
+      --weight "$weight" --repeat "$repeat" --in-session "$(caller_in_session && echo 1)" --land "$(caller_land && echo 1)" \
+      --pull "$(caller_pull && echo 1)" --pull-ok "$pok" --caller-item "$(caller_item)" --me "${AGENT_QUEUE_ITEM:-}" \
+      --plan "${AQ_ITEM_PLAN:-}" --phases "${AQ_ITEM_PHASES-}" --phase-keys "${AQ_ITEM_PHASE_KEYS-}" \
+      --item-takes "${AQ_ITEM_TAKES:-}" --why "$story_why" --rows-filed "${AQ_ROWS_FILED-}" --keep-after "${AQ_KEEP_AFTER-}" \
+      --own-pr-set "${OWN_PR_SET-}" --held-days "$(held_days_setting)" --admission-log "$AQ_ADMISSION_LOG" \
+      --sid "$(claude_sid)" --aq-by "${AQ_BY:-}" --wake-lib "$AQ_BIN/../lib/dispatch-wake.sh" \
+      --record-fd 3 3>&1 >&4 4>&-)" || rc=$?
+  } 4>&1
+  case "$rc" in
+    0) ;;
+    "$AQ_EX_FINISHED" | "$AQ_EX_HELD" | "$AQ_EX_GATED" | "$AQ_EX_OWNED" | "$LOCK_BUSY") exit "$rc" ;;
+    *) exit 1 ;;
   esac
-  local l kept_lines=''
-  while IFS= read -r l; do
-    case "$l" in
-      overlaps$'\t'*) overlap="${l#*$'\t'}" ;;
-      intake) intake=1 ;; # file_story: the row went to the outbox, so intake decides it
-      *) kept_lines+="${kept_lines:+$'\n'}$l" ;;
-    esac
-  done <<<"$story"
-  story="$kept_lines"
-  story_refused "$story" "$slug" "$project"; [ -z "$story" ] || IFS=$'\t' read -r sboard sprof srow <<<"$story"
-  # A row another live item works is refused before its brief takes this add's lines; add_write checks again under the lock.
-  [ -z "$linked_row" ] || { story_owner "$slug" "$sboard" "$srow"; brief_to_row "$sboard" "$sprof" "$srow" "$text"; }
-  # A --running add that named no priority records its row's (ar-4374: a default high made 167 of 641
-  # high done items, 11-19..21, session records of normal rows).
-  if [ -n "$running" ] && [ -n "$linked_row" ] && [ -z "$priority_given" ]; then
-    priority="$(board_row_priority "$sboard" "$srow" "$priority")"
-  fi
-}
-
-# add_shape_sig: a shaping item (tag `shaping`, fleet-dispatch route_rows) of a board row records how its row reads
-# now (shape_row_sig) as shape_sig:, so its return can tell a row it rewrote from one it left as it was (cmd_return, ar-8042).
-# Run with the lock let go, as add_story is: it reads notes. A failed read records none, and the return then needs a gate.
-add_shape_sig() {
-  [[ " $tags " == *" shaping "* ]] && [[ "$from" == board:*:* ]] || return 0
-  local k="${from##*:}" p="${from#board:}"; p="${p%:*}"
-  shape_sig="$(shape_row_sig "$p" "$k")" || shape_sig=''
-}
-
-# self_door <project> <title> <row> <slug> -- a --running --row record is the board's one other door to the queue besides
-# promote (row_door): the promote stage's step on the chain log, with why door=self, so the ledger counts every row that
-# reached the queue, not only dispatch's (ar-7277). Written once the item has its row:, as item-added is, and best effort
-# like every chain_event: a failed write is a stderr line, never a failed add. A title that names a row is no --row.
-self_door() {
-  chain_event promote promoted "$1" "$2" --id "$3" --item "$4" --to running --why "door=self"
-}
-
-# add_write: back under the lock, the item written, its row marked and, for a running add, the session started.
-add_write() {
-  lock
-  [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug (added while its row was written${story:+; row $srow on $sboard stays open})"
-  add_owners "$slug" "$tags" "$pr" "$text" "$from" --story-board "$sboard" --story-row "$srow" --running "${running:-}"
-  local f
-  # The task text goes on stdin: an argument is capped at 128 KiB, a pasted log is not.
-  f="$(printf '%s' "$text" | aq_store add-item --state "$state" --slug "$slug" --project "$project" --mode "$mode" --priority "$priority" \
-    --weight "$weight" --run "$job_run" --title "$title" --type "$ctype" --area "$carea" --tags "$tags" --after "$after" \
-    --overlaps "${overlap-}" --intake "${intake-}" --pr "$pr" --plan "${AQ_ITEM_PLAN:-}" --phases "${AQ_ITEM_PHASES-}" \
-    --phase-keys "${AQ_ITEM_PHASE_KEYS-}" --from "$from" --agent "$agent" --now "$now" --running "$running" \
-    --session "$session" --window "$window" --host "$host" --sid "$sid" --row "${story:+$sboard:$srow}" \
-    --profile "$sprof" --takes "$takes" --shape-sig "$shape_sig")" || exit 1
-  item_event item-added "$f" --to "$state"
-  [ -z "$under_way" ] || admission_log "$from" "$project" "$slug" "$hold_title" under-way
-  # Under the lock, like item_event: every chain event log line is written by the lock's holder (agent_queue_lock.bats, ar-5532).
-  [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
-  unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
-  echo "$state $slug -> $f"
-  [ -z "$story" ] || echo "story $srow on the $sboard agent board${epic:+, under $epic}"
-  if [ -n "$running" ]; then mark_row "$f" run; elif [ -n "$takes" ] && [ -z "${AQ_ITEM_TAKES-}" ]; then mark_takes "$f" start; fi
-  [ -z "$story" ] || [ -z "$priority_given" ] || add_row_prio "$f" "$priority"
-  [ -z "$running" ] && [ "${AGENT_QUEUE_START:-1}" = 1 ] || return 0
-  # A --plan phase starts from add_plan, once its whole chain is written.
-  [ -z "${AQ_ITEM_PLAN:-}" ] || return 0
-  [ "$mode" = plan ] || { caller_at_hand "$from" && { [ "$priority" = urgent ] || [ -n "$want" ] || caller_human_session; }; } || return 0
-  start_at_add "$f" "$slug" "$priority"
-}
-
-# add_overlap -- the add's row is like one a live item holds (file_story's `overlaps <slug>`, ar-7421). The item records
-# `overlaps: <slug>`, a fact and never a hold: fleet-dispatch skips a queued one while that item is running, waiting or in review
-# (overlap_why), so no close of that item, cancelled or failed, takes this one with it as an after: would (dead_root).
-# A --running add is the session's own work, never stopped: the session is told here, and overlap_settle marks or
-# tells the other once the item is written.
-add_overlap() {
-  [ -n "$overlap" ] || return 0
-  if [ -n "$running" ]; then
-    echo "agent-queue: $slug overlaps $overlap, which already works a row like this one: agent-queue show $overlap; check its work before you build the same thing" >&2
-  else
-    echo "agent-queue: $slug overlaps $overlap, which already works a row like this one; dispatch skips it while $overlap is running, waiting or in review, unless it is urgent or red; agent-queue set $slug overlaps= clears it" >&2
-  fi
+  IFS=$'\x1f' read -r -d $'\x1e' f slug priority from overlap <<<"$rec"
 }
 
 # overlap_settle -- a --running add that overlaps a live item (add_overlap): a queued one records `overlaps:` this item,
@@ -570,17 +309,16 @@ overlap_settle() {
     echo "agent-queue: could not tell $overlap's session about the overlap" >&2
 }
 
-# cmd_add: one add, in the steps below. An add the board holds that already has its row (a board pull from
-# promote) leaves that row where it is; only one with no row gets an overflow row (add_board_hold).
+# cmd_add: one add: its call parsed and checked here, its steps in add_run, then the start. An add the board holds
+# that already has its row (a board pull from promote) leaves that row where it is; only one with no row gets an
+# overflow row (addrun.rs board_hold).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
   local running="" session="" task=() tag planf="" picked="" keep="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
-  local text resolved window host named named_project slug_from_text GATES AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
-  local why hold_title state now sid story sboard sprof srow linked_row linked overlap='' intake='' shape_sig=''
+  local text window host f overlap=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
-  local -x AQ_STORY_WHY="$story_why"   # add --why, read by file_story on every route that files a row (add_story, add_board_hold, overflow_row)
   after="$(word_list "$after")"
   priority="$(aq_store add-priority --priority "$priority" --named "$priority_given$running$want$dry" --plan "$planf" \
     --tags "$tags" --from "$from" --in-session "$(caller_in_session && echo 1)")" || exit 1
@@ -593,19 +331,14 @@ cmd_add() {
   if [ -n "$planf" ]; then add_plan_cmd; return; fi
   [ -z "$keep" ] || die "--keep goes with --plan"
   add_check_args
-  add_resolve
-  add_row_type
-  # The gates and the add under way (add_admit, add_gates and gates_stack read them).
-  GATES='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags" "$ctype")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
-  add_admit
-  add_hold
-  add_takes
-  add_story
-  add_shape_sig
-  add_overlap
-  takes_warn
-  add_write
+  add_session
+  add_run
   overlap_settle
+  [ -z "$running" ] && [ "${AGENT_QUEUE_START:-1}" = 1 ] || return 0
+  # A --plan phase starts from add_plan, once its whole chain is written.
+  [ -z "${AQ_ITEM_PLAN:-}" ] || return 0
+  [ "$mode" = plan ] || { caller_at_hand "$from" && { [ "$priority" = urgent ] || [ -n "$want" ] || caller_human_session; }; } || return 0
+  start_at_add "$f" "$slug" "$priority"
 }
 
 # start_at_add <file> <slug> <priority> -- start a just-queued item now: a plan session, the human's
