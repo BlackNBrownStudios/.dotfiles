@@ -1290,23 +1290,23 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
     assert!(!screen(&mut a, 60, 20).contains("stale"));
 }
 
-/// Tab and Shift-Tab step every tab in layout order, so the off-bar roots are a key away: from
-/// Projects, Tab opens Agents; from Alerts, Tab opens Ops.
+/// Tab and Shift-Tab step every tab in layout order: from Projects, Tab opens Flow (the Agents
+/// root is gone); Alerts leads Ops, so Tab from Settings opens Alerts, then Infra. The retired
+/// `agents` and `ops` names open the Overview, where their cards are now.
 #[test]
-fn tab_reaches_the_off_bar_site_roots() {
+fn tab_steps_the_layout_and_the_retired_roots_open_the_overview() {
     let mut a = app(Tab::Projects);
     a.handle(arrow(KeyCode::Tab));
-    assert_eq!(a.tab, Tab::Agents);
-    a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Flow);
-    let mut a = app(Tab::Alerts);
-    a.handle(arrow(KeyCode::BackTab));
-    assert_eq!(a.tab, Tab::Infra);
+    let mut a = app(Tab::Settings);
     a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Alerts);
     a.handle(arrow(KeyCode::Tab));
-    assert_eq!(a.tab, Tab::Ops);
-    assert!(a.boards_shown(), "a root draws cards over the boards read");
+    assert_eq!(a.tab, Tab::Infra);
+    a.handle(arrow(KeyCode::BackTab));
+    assert_eq!(a.tab, Tab::Alerts);
+    assert_eq!(Tab::parse("agents"), Some(Tab::Overview));
+    assert_eq!(Tab::parse("Ops"), Some(Tab::Overview));
 }
 
 /// The tab bar's clock reads the App's pinned instant, not the wall clock: a test pins it, so

@@ -197,17 +197,12 @@ impl App {
         }
     }
 
-    /// Home's keys: a query being typed, the proposals' record open, or the page's own.
-    /// The root pages' keys; `o` opens Grafana on the Overview and Agents, which draw vitals.
+    /// The Overview's keys; `o` opens Grafana on the vitals it draws.
     fn root_hint(&self, tabs: &str) -> String {
-        let grafana = if self.tab == Tab::Ops {
-            ""
-        } else {
-            "o Grafana  "
-        };
-        format!("j/k scroll  r refresh  {grafana}{tabs} tabs  q quit")
+        format!("j/k scroll  r refresh  o Grafana  {tabs} tabs  q quit")
     }
 
+    /// Home's keys: a query being typed, the proposals' record open, or the page's own.
     fn home_hint(&self, tabs: &str) -> String {
         if self.hv.typing() || self.prv.table.typing.is_some() {
             return QUERY_HINT.into();
@@ -369,7 +364,7 @@ impl App {
                 "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  H stage hold  / f s S x table  a actions  c cancel  +/- priority  C candidates  p promote  I inbox  m approve  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Projects | Tab::Tasks => self.projects_hint(),
-            Tab::Overview | Tab::Agents | Tab::Ops => self.root_hint(tabs),
+            Tab::Overview => self.root_hint(tabs),
             Tab::Home => self.home_hint(tabs),
         }
     }
@@ -472,7 +467,10 @@ impl App {
         let now = self.now();
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
-            (Tab::Overview | Tab::Agents | Tab::Ops, _, i) => self.root_page(i.as_ref(), w),
+            (Tab::Overview, _, i) => (
+                crate::overviewtab::page(i.as_ref(), self.widget_cards(), self.p, w),
+                vec![],
+            ),
             (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
             (Tab::Projects, ..) if !self.pv.open => self.projects_page(w),
             // One project's card stays on top of its rows; Board has the tab's strip. Only
@@ -533,20 +531,6 @@ impl App {
     }
 
     /// Home: the cards, the night shift and the open proposals on one page.
-    /// The Overview, or the Agents or Ops root: that site's cards (`overviewtab::site_page`).
-    fn root_page(
-        &self,
-        i: Option<&Infra>,
-        w: usize,
-    ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let cards = self.widget_cards();
-        match self.tab {
-            Tab::Agents => crate::overviewtab::site_page("agents", i, cards, self.p, w),
-            Tab::Ops => crate::overviewtab::site_page("ops", i, cards, self.p, w),
-            _ => (crate::overviewtab::page(i, cards, self.p, w), vec![]),
-        }
-    }
-
     fn home_page(
         &self,
         i: Option<&Infra>,

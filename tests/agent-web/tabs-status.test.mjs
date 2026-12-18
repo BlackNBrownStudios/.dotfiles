@@ -1,5 +1,5 @@
 // The status tabs on static/query.js (tabkit.mjs), run by `node --test` from
-// tests/unit/agent_web_queue.bats: Overview and its Agents and Ops pages, Reports, Settings,
+// tests/unit/agent_web_queue.bats: Overview, Reports, Settings,
 // Sessions' inner tabs and Log's Changes, Rundowns and Verdicts each draw what this browser kept at
 // once, read each of their paths once on a show, and read nothing on a show again within the stale
 // time.
@@ -37,8 +37,6 @@ const shep = (word) => ({
 
 const CASES = [
   { tab: "kblab", shows: "kblab", key: "/api/overview", kept: secs, reads: ["/api/vitals", "/api/overview", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
-  { tab: "agents", shows: "agents", key: "/api/overview", kept: secs, reads: ["/api/overview", "/api/vitals"], fresh: { "/api/vitals": vitals } },
-  { tab: "ops", shows: "ops", key: "/api/overview", kept: secs, reads: ["/api/overview"] },
   { tab: "settings", arg: "fleet", shows: "settings", key: "/api/settings", kept: settingsPage, reads: ["/api/settings"] },
   { tab: "settings", arg: "switches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
   { tab: "settings", arg: "watches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
