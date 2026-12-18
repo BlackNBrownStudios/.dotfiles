@@ -668,7 +668,7 @@ lead_fixture() {
 }
 
 # merged_open_rows and a #requested parent whose children took its close. The landing's close of a row with open children
-# goes to them (agent-queue row_parent_unstart), and notes keeps a #requested parent open past them on its own work
+# goes to them (agent-queue store row-parent-unstart), and notes keeps a #requested parent open past them on its own work
 # (has_own_work), so a child done on or after the item finished means no lost close (ar-6521: ucp-1446 landed #3189
 # under open children, ucp-2405 closed five days later).
 # kid_closed <parent of the child> <day it closed> [requested] [dup]: g-2's item merged and finished on
