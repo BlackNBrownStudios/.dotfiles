@@ -227,36 +227,11 @@ prs_search() {
       checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE")}'
 }
 
-# prs_mergeable <owner/repo#N> -> MERGEABLE, CONFLICTING or UNKNOWN: one REST read of the PR, which
-# makes GitHub compute the verdict the search only reports (the search never starts it: 21 dotfiles PRs
-# read UNKNOWN for hours on 2026-12-18 while this read answered at once). null is still computing.
-prs_mergeable() {
-  local v
-  v=$(timeout 20 gh api "repos/${1%#*}/pulls/${1##*#}" --jq '.mergeable') || return 1
-  case $v in true) echo MERGEABLE ;; false) echo CONFLICTING ;; *) echo UNKNOWN ;; esac
-}
-
-# prs_resolve <prs file> <ref>... -- rewrites each named PR's mergeable in the file with its own read
-# ($BENCH_MERGEABLE_CMD). The first read starts GitHub's compute; one still UNKNOWN is read again after
-# each wait in BENCH_MERGEABLE_WAITS (seconds): GitHub sends no event when the compute finishes, and
-# one still UNKNOWN after the last stays unread, so --check blocked says unreadable, never clear.
-prs_resolve() {
-  local f=$1 r v w m='{}' left=()
-  shift
-  for w in 0 $BENCH_MERGEABLE_WAITS; do
-    [ "$w" = 0 ] || sleep "$w"
-    left=()
-    for r in "$@"; do
-      v=$($BENCH_MERGEABLE_CMD "$r") || return 1
-      m=$(jq -c --arg r "$r" --arg v "$v" '.[$r] = $v' <<<"$m")
-      [ "$v" != UNKNOWN ] || left+=("$r")
-    done
-    [ "${#left[@]}" -gt 0 ] || break
-    set -- "${left[@]}"
-  done
-  # bounded: one ref and verdict per unread PR, a handful a probe
-  jq -c --argjson m "$m" '.mergeable = ($m[.ref] // .mergeable)' "$f" > "$f.new" && mv "$f.new" "$f"
-}
+# prs_mergeable <owner/repo#N> -> true, false or null: one REST read of the PR's mergeable, which makes
+# GitHub compute the verdict the search only reports (the search never starts it: 21 dotfiles PRs read
+# UNKNOWN for hours on 2026-12-18 while this read answered at once). null is still computing; the next
+# probe reads it computed. review-prs --mergeable classes the PR by it (review.rs reread).
+prs_mergeable() { timeout 20 gh api "repos/${1%#*}/pulls/${1##*#}" --jq .mergeable; }
 
 # prs_forgejo -> prs_search's shape for every open PR of each Forgejo repo in the repo list, read from
 # the PR store (`schedules-sync prs`, the one reader of it). The store holds no commit date and no
@@ -338,7 +313,7 @@ prs_branches() {
 # pr_idle_h_max, each one to land, open a PR for or delete.
 prs_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads prs_json "$@"; return; }
-  local d names=() off mapped repo p lim='{}' out unread=()
+  local d names=() off mapped repo p lim='{}' a=()
   d=$(mktemp -d "$BENCH_READ_CACHE/review.XXXXXX") || return 1
   $BENCH_PRS_CMD > "$d/prs" || return 1
   : > "$d/off"
@@ -356,14 +331,11 @@ prs_json() {
   $BENCH_FORGEJO_CMD > "$d/forgejo" || return 1
   bench_read $BENCH_ITEMS_CMD > "$d/items" 2>/dev/null || return 1
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
-  out=$(bench_store review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo") || return 1
-  # A PR the search read UNKNOWN that would be blocked on a conflict: read it on its own and class again.
-  mapfile -t unread < <(jq -r '.unread[]?' <<<"$out")
-  [ "${#unread[@]}" -eq 0 ] || {
-    prs_resolve "$d/prs" "${unread[@]}" || return 1
-    out=$(bench_store review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo") || return 1
-  }
-  printf '%s\n' "$out"
+  a=(review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo")
+  # Each PR the search read UNKNOWN that would be blocked on a conflict is read on its own, then all are classed
+  # again with those reads. A failed read leaves it unread, so --check blocked says unreadable, never clear.
+  for p in $(bench_store "${a[@]}" | jq -r '.unread[]?'); do echo "$p $($BENCH_MERGEABLE_CMD "$p")"; done > "$d/mergeable"
+  bench_store "${a[@]}" --mergeable "$d/mergeable"
 }
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
@@ -377,11 +349,7 @@ prs_json() {
 # be blocked on a conflict conflicts (mergeable still UNKNOWN after prs_json read it on its own: review.rs unread_conflict) and no PR is RED; with a RED it names them.
 cmd_prs() {
   local json out usage="usage: fleet-bench prs [--json | --check stranded|blocked|aged|branches]"
-  case "${1:-}" in
-    ""|--json) ;;
-    --check) case "${2:-}" in stranded|blocked|aged|branches) ;; *) say "$usage"; return 2 ;; esac ;;
-    *) say "$usage"; return 2 ;;
-  esac
+  [[ "${1:-}" =~ ^(--json)?$ || "${1:-} ${2:-}" =~ ^--check\ (stranded|blocked|aged|branches)$ ]] || { say "$usage"; return 2; }
   json=$(prs_json "$(now)") || { echo "unreadable: the open PRs (gh, the Forgejo PR store), the branches or the queue items"; return 2; }
   case "${1:-}" in
     --json) printf '%s\n' "$json" ;;
@@ -389,7 +357,7 @@ cmd_prs() {
         (if $c == "branches" then .branches | sort_by(-.idle_h)
            | if length == 0 then empty else "\(length) unowned branch\(if length > 1 then "es" else "" end)", (.[] | "RED \(branch_line)") end
          else [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
-           | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | "RED \(line)") end end), (.unread | select(length > 0 and $c == "blocked") | "GitHub has not computed whether \(join(", ")) conflict with the base yet (it recomputes after each push to the base)")' <<<"$json") \
+           | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | "RED \(line)") end end), (.unread | select(length > 0 and $c == "blocked") | "GitHub has not computed whether \(join(", ")) conflict with the base yet (each was read on its own, which starts the compute: the next probe reads it)")' <<<"$json") \
         || { echo "unreadable: fleet-bench prs could not class the PRs"; return 2; }
       [ -z "$out" ] || { [[ "$out" == *"RED "* ]] || { echo "unreadable: $out"; return 2; }; printf '%s\n' "$out"; return 1; } ;;
     *) jq -r "$PRS_LINE"'"open PRs: \(.prs | length), stranded after \(.bounds.idle_h)h with no live item, blocked after \(.bounds.blocked_h)h idle, aged past \(.bounds.window_d)d or a draft, off when its project is off (#dispatch/off) or a client project hidden here, mirror when it is a GitHub mirror PR of a Forgejo repo; idle counts from the last commit",

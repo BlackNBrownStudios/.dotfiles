@@ -42,8 +42,9 @@
 //! - `review-sections --dir DIR --ci FILE --now EPOCH --days N`: the sections report; on stdin,
 //!   `review-sections-table --top N` renders it.
 //! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
-//!   --items FILE --branches FILE --lim JSON --off FILE --forgejo FILE` classes them and the idle
-//!   branches (`--forgejo`: the Forgejo repos as host/owner/repo, one a line).
+//!   --items FILE --branches FILE --lim JSON --off FILE --forgejo FILE [--mergeable FILE]` classes
+//!   them and the idle branches (`--forgejo`: the Forgejo repos as host/owner/repo, one a line;
+//!   `--mergeable`: `ref verdict` lines, each unread PR's own REST read of mergeable).
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
@@ -664,6 +665,7 @@ fn review_prs(c: &Call) -> Result<String, Fail> {
             "--lim",
             "--off",
             "--forgejo",
+            "--mergeable",
         ],
     )?;
     let t = whole::<i64>(c, "--now")?;
@@ -682,6 +684,10 @@ fn review_prs(c: &Call) -> Result<String, Fail> {
         lim: json_flag(c, "--lim")?,
         off: lines(&off),
         forgejo: lines(&forgejo),
+        mergeable: match c.flag("--mergeable") {
+            Some(f) => lines(&text_of(Some(f))?),
+            None => Vec::new(),
+        },
     };
     Ok(review::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
 }

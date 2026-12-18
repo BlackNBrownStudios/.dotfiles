@@ -253,7 +253,7 @@
 # BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB, BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
 # BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
-# BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_WAITS.
+# BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -811,7 +811,7 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 # The open PRs the fleet authored, one GraphQL search (paginated, 100 a page) per call: the last
 # commit's check rollup and GitHub's mergeable verdict ride along, so a check costs one request,
 # not one per PR. The search never makes GitHub compute mergeable, so it reads UNKNOWN for hours;
-# prs_json reads each UNKNOWN PR that would be blocked on a conflict on its own (prs_resolve).
+# prs_json reads each UNKNOWN PR that would be blocked on a conflict on its own (prs_mergeable).
 # Scope: GitHub PRs authored by the login gh runs as (every fleet session's), plus every open PR of
 # the Forgejo repos `schedules-sync repos` lists (gh sees none of them: home-config's 20 open PRs, 11 of
 # them Renovate's, sat unread, ar-4470).
@@ -819,8 +819,7 @@ KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open
 : "${BENCH_PRS_CMD:=prs_all}"   # prints one JSON object per open PR (prs_search's shape)
 : "${BENCH_BRANCHES_CMD:=prs_branches}"   # prints one JSON object per pushed branch (prs_branches' shape)
 : "${BENCH_FORGEJO_CMD:=forgejo_repos}"   # prints host/owner/repo, one a line, per repo whose canonical forge is Forgejo
-: "${BENCH_MERGEABLE_CMD:=prs_mergeable}"   # prints MERGEABLE, CONFLICTING or UNKNOWN for one owner/repo#N
-: "${BENCH_MERGEABLE_WAITS=2 4}"   # seconds before each re-read of a PR still UNKNOWN (prs_resolve); empty reads once
+: "${BENCH_MERGEABLE_CMD:=prs_mergeable}"   # prints true, false or null: GitHub's mergeable for one owner/repo#N
 PRS_GRAPHQL='query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }

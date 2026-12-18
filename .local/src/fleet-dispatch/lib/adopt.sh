@@ -494,11 +494,7 @@ dispatch_land() {
 # adopted PR (watch_gate_adopt) counts as a probe: a pass then adopts only PRs no item names yet.
 adopt_due() {
   local w
-  for w in $ADOPT_WATCHES; do
-    w="$ADOPT_WATCH_DIR/$w"
-    [ "$(cat "$w.state" 2>/dev/null)" = TRIP ] && [ "$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0
-  done
-  return 1
+  for w in $ADOPT_WATCHES; do [ "$(cat "$ADOPT_WATCH_DIR/$w.state" 2>/dev/null)" = TRIP ] && [ "$ADOPT_WATCH_DIR/$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0; done; return 1
 }
 
 # adopt_task <ref> <title> -> the task of an item cmd_adopt_prs files: what land_brief and fix_ci_brief

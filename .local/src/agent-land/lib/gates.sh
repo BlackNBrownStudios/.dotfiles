@@ -625,10 +625,7 @@ watch_gate_taken() {
 watch_gate_adopt() {
   local out w
   [[ " $(jq -r '.tags // ""' <<<"$1") " == *" adopt "* ]] || return 0
-  for w in $ADOPT_WATCHES; do
-    [ "$w" != "$2" ] || continue
-    if out=$(watch_probe recheck "$w"); then echo "$out (this adopted PR's watch)"; else echo "agent-land: $out (this adopted PR's watch, left to triage)" >&2; fi
-  done
+  for w in $ADOPT_WATCHES; do [ "$w" = "$2" ] || if out=$(watch_probe recheck "$w"); then echo "$out (this adopted PR's watch)"; else echo "agent-land: $out (this adopted PR's watch, left to triage)" >&2; fi; done
 }
 
 # ledger_cause <store key> -> the fix(ledger) row's cause, ledger:<key>:unlisted, each byte notes' cause

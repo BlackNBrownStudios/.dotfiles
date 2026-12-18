@@ -552,7 +552,9 @@ pub fn pr_repos(prs: &[Value]) -> Result<Vec<String>, String> {
 
 /// What prs_json reads: the open PRs, the live queue items, the pushed branches no PR owns, the
 /// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`), the repos of projects off or
-/// hidden on this machine (a client's), and the Forgejo repos as `host/owner/repo`.
+/// hidden on this machine (a client's), the Forgejo repos as `host/owner/repo`, and `ref verdict`
+/// lines: each unread PR's own REST read of `mergeable` (true, false or null), which the search never
+/// starts GitHub computing (ar-9893).
 pub struct PrsIn {
     pub prs: Vec<Value>,
     pub items: Vec<Value>,
@@ -560,6 +562,27 @@ pub struct PrsIn {
     pub lim: Value,
     pub off: Vec<String>,
     pub forgejo: Vec<String>,
+    pub mergeable: Vec<String>,
+}
+
+/// The PR with the verdict its own REST read gave, when `reads` holds one: true is MERGEABLE, false
+/// CONFLICTING, and null (GitHub still computing) or a failed read stays UNKNOWN.
+fn reread(p: &Value, reads: &[String]) -> Value {
+    let mut x = p.clone();
+    let r = p.at("ref").as_str().unwrap_or("");
+    if let Some((_, v)) = reads
+        .iter()
+        .filter_map(|l| l.split_once(' '))
+        .find(|(k, _)| *k == r)
+    {
+        let v = match v.trim() {
+            "true" => "MERGEABLE",
+            "false" => "CONFLICTING",
+            _ => "UNKNOWN",
+        };
+        x.put("mergeable", Value::Str(v.into()));
+    }
+    x
 }
 
 /// The ref an item's PR ref names among the open PRs: a Forgejo PR's ref keeps its host
@@ -805,7 +828,7 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
     let prs = r
         .prs
         .iter()
-        .map(|p| class_pr(p, t, &b, &own, r))
+        .map(|p| class_pr(&reread(p, &r.mergeable), t, &b, &own, r))
         .collect::<Result<Vec<_>, _>>()?;
     let mut branches = Vec::new();
     for br in &r.branches {
@@ -1118,6 +1141,7 @@ mod tests {
                 lim: one("{}"),
                 off: Vec::new(),
                 forgejo: Vec::new(),
+                mergeable: Vec::new(),
             };
             prs(at, &r).unwrap().at("prs").items()[0]
                 .at("class")
@@ -1176,6 +1200,7 @@ mod tests {
                 lim: one("{}"),
                 off: Vec::new(),
                 forgejo: Vec::new(),
+                mergeable: Vec::new(),
             };
             let out = prs(at, &r).unwrap();
             assert_eq!(
@@ -1215,6 +1240,7 @@ mod tests {
                 lim: one("{}"),
                 off: Vec::new(),
                 forgejo: Vec::new(),
+                mergeable: Vec::new(),
             };
             let out = prs(at, &r).unwrap();
             let c = out.at("prs").items()[0]
@@ -1235,6 +1261,47 @@ mod tests {
     }
 
     #[test]
+    fn an_unread_prs_own_read_replaces_the_searchs_unknown_ar9893() {
+        // (mergeable, class, unread) of an ownerless PR the search read UNKNOWN, idle 5h, after `read`
+        let class = |read: &str| {
+            let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"UNKNOWN","checks":"SUCCESS"}"#;
+            let r = PrsIn {
+                prs: vals(pr),
+                items: Vec::new(),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: vec!["o/b#1 false".into(), read.into()],
+            };
+            let out = prs(1_796_688_000, &r).unwrap();
+            let p = &out.at("prs").items()[0];
+            let s = |k: &str| p.at(k).as_str().unwrap().to_string();
+            (
+                s("mergeable"),
+                s("class"),
+                !out.at("unread").items().is_empty(),
+            )
+        };
+        assert_eq!(
+            class("o/a#1 false"),
+            ("CONFLICTING".into(), "blocked".into(), false)
+        );
+        assert_eq!(
+            class("o/a#1 true"),
+            ("MERGEABLE".into(), "none".into(), false)
+        );
+        // still computing, or a read that failed: stays unread, so --check blocked says unreadable
+        assert_eq!(class("o/a#1 null"), ("UNKNOWN".into(), "none".into(), true));
+        assert_eq!(class("o/a#1 "), ("UNKNOWN".into(), "none".into(), true));
+        // NEGATIVE CONTROL: a read of another PR leaves this one as the search read it
+        assert_eq!(
+            class("o/a#12 false"),
+            ("UNKNOWN".into(), "none".into(), true)
+        );
+    }
+
+    #[test]
     fn prs_class_each_open_pr_and_keep_the_idle_branches() {
         let r = PrsIn {
             prs: vals(PRS),
@@ -1243,6 +1310,7 @@ mod tests {
             lim: one("{}"),
             off: vec!["off".into()],
             forgejo: Vec::new(),
+            mergeable: Vec::new(),
         };
         assert_eq!(
             prs(1_796_688_000, &r).unwrap().to_json(),
@@ -1267,6 +1335,7 @@ mod tests {
             lim: one(r#"{"pr_window_d":"x"}"#),
             off: Vec::new(),
             forgejo: Vec::new(),
+            mergeable: Vec::new(),
         };
         let j = prs(1_796_688_000, &draft).unwrap();
         let Value::Arr(ps) = j.at("prs") else {
@@ -1309,6 +1378,7 @@ mod tests {
             lim: one("{}"),
             off: Vec::new(),
             forgejo: Vec::new(),
+            mergeable: Vec::new(),
         };
         let j = prs(1_796_688_000, &r).unwrap();
         let Value::Arr(ps) = j.at("prs") else {
@@ -1358,6 +1428,7 @@ mod tests {
                 lim: one("{}"),
                 off: Vec::new(),
                 forgejo: Vec::new(),
+                mergeable: Vec::new(),
             };
             let p = prs(1_796_688_000, &r).unwrap().at("prs").items()[0].clone();
             format!("{} {}", p.at("owner").to_json(), p.at("class").text())
@@ -1397,6 +1468,7 @@ mod tests {
             lim: one("{}"),
             off: Vec::new(),
             forgejo: vec!["h/o/a".into()],
+            mergeable: Vec::new(),
         };
         let classes = |j: &Value| -> Vec<String> {
             let Value::Arr(ps) = j.at("prs") else {
@@ -1417,6 +1489,7 @@ mod tests {
         // NEGATIVE CONTROL: with o/a not a Forgejo repo, the bare ref owns the GitHub PR again
         let r = PrsIn {
             forgejo: Vec::new(),
+            mergeable: Vec::new(),
             ..r
         };
         let j = prs(1_796_688_000, &r).unwrap();

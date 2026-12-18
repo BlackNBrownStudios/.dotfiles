@@ -645,19 +645,16 @@ prs_fixture() {
     '{"slug":"c","state":"queued","pr":"o/r#5"}' '{"slug":"d","state":"running","pr":"o/r#6"}' '{"slug":"e","state":"queued"}' \
     '{"slug":"f","state":"running","pr":"o/p#1","open_pr":"o/r#10"}' '{"slug":"g","state":"running","pr":"o/r#11"}' \
     '{"slug":"h","state":"review","pr":"o/r#11"}' '{"slug":"i","state":"running","pr":"o/r#12"}'
-  # mergeable-stub <ref>: the REST read of one PR, logged; answers the first line of $SANDBOX/mergeable/<N>
-  # and drops it while more remain, so a file "UNKNOWN\nCONFLICTING" is a compute that ends on the re-read
+  # mergeable-stub <ref>: the REST read of one PR, logged; answers $SANDBOX/mergeable/<N> (true, false or
+  # null, as gh api --jq .mergeable prints), and fails with no file
   mkdir -p "$SANDBOX/mergeable"
   cat > "$SANDBOX/bin/mergeable-stub" <<STUB
 #!/usr/bin/env bash
 echo "\$1" >> "$SANDBOX/mergeable.log"
-f="$SANDBOX/mergeable/\${1##*#}"
-[ -s "\$f" ] || exit 1
-head -n 1 "\$f"
-[ "\$(wc -l < "\$f")" -le 1 ] || sed -i 1d "\$f"
+cat "$SANDBOX/mergeable/\${1##*#}"
 STUB
   chmod +x "$SANDBOX/bin/mergeable-stub"
-  export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=mergeable-stub BENCH_MERGEABLE_WAITS="0 0"
+  export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=mergeable-stub
 }
 
 @test "prs --check: a PR no live item owns is stranded after a day idle, one that cannot land and nobody works, or green that its running item never lands, is blocked after 4h" {
@@ -701,7 +698,7 @@ STUB
   assert_output --partial 'unreadable:'
 }
 
-@test "prs --check blocked: a GitHub PR nobody works whose search mergeable reads UNKNOWN is read on its own: a conflict is RED, one GitHub never computes is unreadable, never clear (ar-9893)" {
+@test "prs --check blocked: a GitHub PR nobody works whose search mergeable reads UNKNOWN is read on its own: a conflict is RED, one GitHub is still computing is unreadable, never clear (ar-9893)" {
   prs_fixture
   iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
   jq -cn --arg c "$(iso 10)" --arg u "$(iso 5)" \
@@ -709,8 +706,8 @@ STUB
   # in GitHub's merge queue: worked, never read on its own, never unread
   jq -cn --arg c "$(iso 10)" --arg u "$(iso 5)" \
     '{ref: "o/r#14", title: "t o/r#14", draft: false, created: $c, updated: $u, mergeable: "UNKNOWN", merge_queue: true, checks: "SUCCESS"}' >> "$SANDBOX/prs.jsonl"
-  # the search's UNKNOWN that reads CONFLICTING on its own is blocked like any conflict
-  echo CONFLICTING > "$SANDBOX/mergeable/13"
+  # the search's UNKNOWN that reads false (a conflict) on its own is blocked like any conflict
+  echo false > "$SANDBOX/mergeable/13"
   run "$SUBJECT" prs --check blocked
   assert_failure 1
   assert_line 'RED o/r#4 idle 5h, no item, conflicts: t o/r#4'
@@ -718,28 +715,19 @@ STUB
   refute_output --partial 'o/r#14'
   refute_output --partial 'GitHub has not computed'
   [ "$(cat "$SANDBOX/mergeable.log")" = 'o/r#13' ]
-  # one still computing on the first read is read again after each wait
-  printf 'UNKNOWN\nCONFLICTING\n' > "$SANDBOX/mergeable/13"
-  : > "$SANDBOX/mergeable.log"
-  run "$SUBJECT" prs --check blocked
-  assert_failure 1
-  assert_line 'RED o/r#13 idle 5h, no item, conflicts: t o/r#13'
-  [ "$(cat "$SANDBOX/mergeable.log")" = $'o/r#13\no/r#13' ]
-  # with no RED line, one GitHub never computes makes the pass unreadable, never clear
+  # with no RED line, one GitHub is still computing (null) makes the pass unreadable, never clear
   grep -F -e '"o/r#13"' -e '"o/r#14"' "$SANDBOX/prs.jsonl" > "$SANDBOX/only13" && mv "$SANDBOX/only13" "$SANDBOX/prs.jsonl"
-  echo UNKNOWN > "$SANDBOX/mergeable/13"
-  : > "$SANDBOX/mergeable.log"
+  echo null > "$SANDBOX/mergeable/13"
   run "$SUBJECT" prs --check blocked
   assert_failure 2
   assert_line --partial 'unreadable: GitHub has not computed whether o/r#13 conflict'
-  [ "$(wc -l < "$SANDBOX/mergeable.log")" -eq 3 ]
   # a read that fails is unreadable too
   rm "$SANDBOX/mergeable/13"
   run "$SUBJECT" prs --check blocked
   assert_failure 2
   assert_output --partial 'unreadable:'
-  # NEGATIVE CONTROL: read MERGEABLE on its own, the check is clear
-  echo MERGEABLE > "$SANDBOX/mergeable/13"
+  # NEGATIVE CONTROL: read mergeable (true) on its own, the check is clear
+  echo true > "$SANDBOX/mergeable/13"
   run "$SUBJECT" prs --check blocked
   assert_success
   assert_output ''
