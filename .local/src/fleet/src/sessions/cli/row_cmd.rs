@@ -45,12 +45,9 @@ fn waits_line(c: &Call) -> Result<Vec<String>, String> {
             "--logs",
         ],
     )?;
-    let [plan, status, doing, host, sid, ojob, tx, cwd, cpid, idle, target] = words::<11>(c)?;
+    let wd = words::<11>(c)?;
+    let [plan, status, doing, host, sid, ojob, tx, cwd, cpid, _, _] = wd;
     let (gates, conf, wait) = (need(c, "--gates")?, need(c, "--conf")?, need(c, "--wait")?);
-    let num = |what: &str, v: &str| {
-        v.parse::<i64>()
-            .map_err(|_| format!("row-waits: {what} {v:?} is not a number"))
-    };
     let local = host == "-";
     let r = WaitRow {
         plan: plan == "1",
@@ -80,31 +77,46 @@ fn waits_line(c: &Call) -> Result<Vec<String>, String> {
         || waits::watched_gate(tx, gates, Some(cwd).filter(|d| !d.is_empty())),
         || waits::self_wait(if cpid.is_empty() { "0" } else { cpid }),
     );
+    let [ojob, detached, bidle] = gate_cells(c, &wd, &w.ojob, live)?;
+    Ok(vec![bit(w.plan), bit(w.inplan), ojob, detached, bidle])
+}
+
+/// The open job past a detached gate, that gate's kind (empty for none) and the idle minutes
+/// the bucket reads, from the row's words and the open job row_waits found.
+fn gate_cells(
+    c: &Call,
+    wd: &[&str; 11],
+    ojob: &str,
+    live: impl FnOnce() -> Option<&'static str>,
+) -> Result<[String; 3], String> {
+    let [_, status, _, host, _, _, tx, cwd, _, idle, target] = *wd;
+    let num = |what: &str, v: &str| {
+        v.parse::<i64>()
+            .map_err(|_| format!("row-waits: {what} {v:?} is not a number"))
+    };
     let home = std::env::var("HOME").unwrap_or_default();
     let k = probes::Knobs {
         idle_min: num("--idle-min", need(c, "--idle-min")?)?,
         logs: need(c, "--logs")?,
-        conf,
+        conf: need(c, "--conf")?,
         panel: need(c, "--panel")?,
         home: &home,
         now: now(),
     };
     let p = probes::Row {
-        local,
+        local: host == "-",
         status,
-        ojob: &w.ojob,
+        ojob,
         cwd,
         target,
         idle: num("IDLE", idle)?,
         tx,
-        wait,
+        wait: need(c, "--wait")?,
     };
     let detached = probes::detached_gate(&p, &k, live);
-    let ojob = detached.unwrap_or(&w.ojob);
+    let ojob = detached.unwrap_or(ojob);
     let bidle = probes::gate_log_idle(&p, detached.map_or(status, |_| "detached"), ojob, &k);
-    Ok(vec![
-        bit(w.plan),
-        bit(w.inplan),
+    Ok([
         ojob.to_string(),
         detached.unwrap_or("").to_string(),
         bidle.to_string(),
