@@ -222,18 +222,18 @@ canary_lane_queue() {
 # in its slug), rep 1 of every condition first: rep r
 # of a task under full, domain or minimal is due while it has fewer than r graded runs there, the runs `fleet-bench canary
 # ablate` scores, so a cell faulted or retired in its week is queued again the next and a scored one never. Nothing with no
-# set; says what is wrong and returns 1 with a malformed one. The full arm runs the same brief as the two others (it ends the
+# set; says what is wrong and returns 1 with a malformed set (exit 5 from jq) or unreadable scores. The full arm runs the same brief as the two others (it ends the
 # session, no wind-down) and pools into the baseline lane: a full-context run is the baseline condition.
 canary_ablation_due() {
   [ -r "$BENCH_CANARY_ABLATION" ] || return 0
-  jq -e '(.tasks | type == "array" and length > 0 and all(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]*$")))
-    and (.reps | type == "number" and . >= 1 and . == floor)' "$BENCH_CANARY_ABLATION" >/dev/null 2>&1 ||
-    { echo "the ablation set $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)"; return 1; }
-  jq -nr --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" "$JQ_LIB"'
-    $a[0] as $cfg | [$k | canary_graded | .[] | select((.harness // "claude") == "claude" and canary_ran)] as $ran
+  jq -nr --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" "$JQ_LIB"'$a[0] as $cfg
+    | if ($cfg.tasks | type == "array" and length > 0 and all(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]*$")))
+        and ($cfg.reps | type == "number" and . >= 1 and . == floor) then . else "" | halt_error(5) end
+    | [$k | canary_graded | .[] | select((.harness // "claude") == "claude" and canary_ran)] as $ran
     | range(1; $cfg.reps + 1) as $r | ("full", "domain", "minimal") as $c
     | [$cfg.tasks[] as $t | select([$ran[] | select(.id == $t and .context == $c)] | length < $r) | $t]
-    | select(length > 0) | "claude|||\($c)|\(if $r == 1 then "" else $r end)\t\(join(","))"' || { echo "the canary scores are unreadable"; return 1; }
+    | select(length > 0) | "claude|||\($c)|\(if $r == 1 then "" else $r end)\t\(join(","))"' 2>/dev/null ||
+    { [ $? = 5 ] && echo "the ablation set $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)" || echo "the canary scores are unreadable"; return 1; }
 }
 
 # canary_ablation_take -> queues the first due ablation cell that has a task left and leaves the count in got (cells, due,
@@ -272,10 +272,8 @@ canary_queue_top_up() {
   # bounded: one line a condition and rep of the registered ablation (3 x reps)
   if ! cell=$(canary_ablation_due); then say "canary: $cell, so no ablation cell is queued"
   elif [ -n "$cell" ] && ! why=$($BENCH_ROOM_CMD 2>&1); then say "canary: the ablation not queued, no Claude account has room${why:+: $why}"
-  elif [ -n "$cell" ]; then
-    while IFS=$'\t' read -r entry ids; do due[$entry]=$ids; cells+=("$entry"); done <<<"$cell"
-    active+=(ablation)
-  fi
+  elif [ -n "$cell" ]; then active+=(ablation)
+    while IFS=$'\t' read -r entry ids; do due[$entry]=$ids; cells+=("$entry"); done <<<"$cell"; fi
   if [ -r "$BENCH_CANARY_LANES" ]; then
     CANARY_HOLDS=$($BENCH_HOLDS_CMD 2>/dev/null | jq -ce 'objects' 2>/dev/null) || CANARY_HOLDS=null   # the provider holds canary_source_why reads, once a top-up
     while read -r h m e _ <&3 || [ -n "$h" ]; do
