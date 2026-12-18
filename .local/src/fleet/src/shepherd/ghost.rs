@@ -92,11 +92,11 @@ fn ghost_last(ctx: &Ctx, url: &str) -> Option<(i64, String)> {
 /// verdict in a dry run, any but would-cancel and cancel-failed once cancels are on (undeletable
 /// stands, so a run GitHub will not delete is held), so the first live run ends what the dry runs
 /// found. A run is asked about at most once a GHOST_AGE_H.
-fn ghost_judged(ctx: &Ctx, url: &str, live: bool) -> bool {
-    let Some((t, v)) = ghost_last(ctx, url) else {
+fn ghost_judged(ctx: &Ctx, last: Option<&(i64, String)>, live: bool) -> bool {
+    let Some((t, v)) = last else {
         return false;
     };
-    t >= sys::now() - ctx.ghost_age_h * 3600
+    *t >= sys::now() - ctx.ghost_age_h * 3600
         && !(live && matches!(v.as_str(), "would-cancel" | "cancel-failed"))
 }
 
@@ -214,7 +214,8 @@ pub fn ghost_runs(ctx: &Ctx) -> i32 {
     let mut unread = String::new();
     for (slug, id) in cand {
         let url = format!("https://github.com/{slug}/actions/runs/{id}");
-        if ghost_judged(ctx, &url, live) {
+        let last = ghost_last(ctx, &url);
+        if ghost_judged(ctx, last.as_ref(), live) {
             continue;
         }
         let (mut why, rc) = ghost_check(ctx, &slug, &id);
@@ -233,7 +234,8 @@ pub fn ghost_runs(ctx: &Ctx) -> i32 {
                 continue;
             }
         };
-        ghost_record(ctx, &url, verdict, &why, &out);
+        let last = last.map(|(_, v)| v).unwrap_or_default();
+        ghost_record(ctx, &url, verdict, &why, &out, &last);
     }
     if !unread.is_empty() {
         println!("ghost-runs: GitHub did not answer, asked again next run:{unread}");
@@ -262,14 +264,13 @@ fn ghost_switch(ctx: &Ctx) -> bool {
 
 /// A judged run's verdict: the log line when it is news, the ledger's ghost-runs.tsv row and the
 /// stdout line, each carrying GitHub's refusal when it refused.
-fn ghost_record(ctx: &Ctx, url: &str, verdict: &str, why: &str, out: &str) {
+fn ghost_record(ctx: &Ctx, url: &str, verdict: &str, why: &str, out: &str, last: &str) {
     let refused = if matches!(verdict, "cancel-failed" | "undeletable") {
         refusal(out)
     } else {
         String::new()
     };
-    let last = ghost_last(ctx, url).map(|(_, v)| v).unwrap_or_default();
-    if let Some(line) = ghost_log(ctx, url, verdict, why, &refused, &last) {
+    if let Some(line) = ghost_log(ctx, url, verdict, why, &refused, last) {
         ledger::note(ctx, &line);
     }
     let note = if refused.is_empty() {

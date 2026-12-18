@@ -1,15 +1,15 @@
 //! The due lines a check of its own raises: findings, the KPI to improve, an overdue phase, a
 //! slow landing queue, a held critical path, an account out of usage, a process stuck on I/O.
 
-use super::due::{epoch_of, or};
-use super::rows::{ask_wait, kept, move_cmd, or_empty, ptag, s, say_ref, tostring, tsv, Doc};
+use super::due::epoch_of;
+use super::rows::{ask_wait, kept, move_cmd, or, or_empty, ptag, s, say_ref, tostring, tsv, Doc};
 use super::shared::values;
 use super::{sys, Ctx};
 use crate::json::{cmp, group_by, Value};
 use std::cmp::Ordering;
 
 /// The `<field>: ` lines of the ledger's file for `id`, joined as `sed -n 's/^<field>: //p'` prints them.
-pub fn mark(ctx: &Ctx, id: &str, field: &str) -> String {
+fn mark(ctx: &Ctx, id: &str, field: &str) -> String {
     let pre = format!("{field}: ");
     let body = sys::slurp(&ctx.ledger.join(id));
     body.lines()
@@ -433,6 +433,8 @@ fn limit_panes(ctx: &Ctx, doc: &Doc, capped: &[String], pick: &str) -> Vec<Strin
         Value::Str(t) => t.trim().parse::<f64>().unwrap_or(0.0),
         v => v.as_f64().unwrap_or(0.0),
     };
+    let plain = crate::ere::Ere::icase(LIMIT_RE);
+    let gate = crate::ere::Ere::icase(&format!("{LIMIT_RE}|{GATEWAY_LIMIT_RE}"));
     let mut out = Vec::new();
     for r in doc.sessions() {
         let (target, pane, account) = (
@@ -457,12 +459,7 @@ fn limit_panes(ctx: &Ctx, doc: &Doc, capped: &[String], pick: &str) -> Vec<Strin
             continue;
         };
         let tail: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
-        let re = if account == "gateway" {
-            format!("{LIMIT_RE}|{GATEWAY_LIMIT_RE}")
-        } else {
-            LIMIT_RE.to_string()
-        };
-        let re = crate::ere::Ere::icase(&re);
+        let re = if account == "gateway" { &gate } else { &plain };
         if !tail[tail.len().saturating_sub(6)..]
             .iter()
             .any(|l| re.is_match(l))

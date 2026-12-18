@@ -13,7 +13,7 @@
 //! A STALLED row whose nudge survived, or a headless run no nudge reaches, is taken over; a shared
 //! test red is owned by the item or quarantine row shared_sample found or filed. PARKED is fleet-pace's.
 
-use super::rows::{ask_wait, gateway_run, kept, n, or_empty, ptag, s, say_tail, tostring, Doc};
+use super::rows::{ask_wait, gateway_run, kept, n, or, or_empty, ptag, s, say_tail, tostring, Doc};
 use super::{checks, infra, ledger, sys, Ctx};
 use crate::json::Value;
 use std::collections::HashSet;
@@ -23,20 +23,12 @@ pub fn epoch_of(t: &str) -> Option<i64> {
     crate::clock::stamp_epoch(t).or_else(|| crate::clock::iso_epoch(t))
 }
 
-/// `(.x // d) | tostring`.
-pub fn or(v: &Value, d: &str) -> String {
-    match v {
-        Value::Null | Value::Bool(false) => d.to_string(),
-        v => tostring(v),
-    }
-}
-
 /// `.owners | join(",")`, null members as "".
 fn owners(r: &Value) -> String {
     r.at("owners")
         .items()
         .iter()
-        .map(|o| or(o, ""))
+        .map(or_empty)
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -221,9 +213,10 @@ fn held_off(ctx: &Ctx, doc: &Doc) -> HashSet<String> {
         if !could || held.contains(&sid) {
             continue;
         }
-        let typed = last_human_epoch(&sid, 1).is_some_and(|at| now - at < ctx.lease_min * 60);
         let at = nudged_at(&nudges, &sid);
-        if typed || (at > 0 && now - at < ctx.nudge_gap_min * 60) {
+        if (at > 0 && now - at < ctx.nudge_gap_min * 60)
+            || last_human_epoch(&sid, 1).is_some_and(|at| now - at < ctx.lease_min * 60)
+        {
             held.insert(sid);
         }
     }

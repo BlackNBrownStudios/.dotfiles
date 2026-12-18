@@ -135,8 +135,13 @@ pub fn ask_wait(r: &Value) -> bool {
 
 /// `.x // ""` printed: empty for a missing, null or false value, else jq's `tostring`.
 pub fn or_empty(v: &Value) -> String {
+    or(v, "")
+}
+
+/// `(v // d) | tostring`.
+pub fn or(v: &Value, d: &str) -> String {
     match v {
-        Value::Null | Value::Bool(false) => String::new(),
+        Value::Null | Value::Bool(false) => d.to_string(),
         v => tostring(v),
     }
 }

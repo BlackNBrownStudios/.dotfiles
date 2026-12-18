@@ -15,7 +15,7 @@ use std::collections::HashSet;
 /// turned the domain red and held cluster work while every node answered (ar-1608). A k3s watch
 /// trip is owned by its red item (fix-red); a high or urgent one reaches the shepherd as its own
 /// `watch:` line (infra_sample).
-pub fn infra_now() -> Option<String> {
+fn infra_now() -> Option<String> {
     let json = match sys::prom_q(r#"cc:component_status{domain="k3s"}"#) {
         Ok(j) => j,
         Err("lib") => return Some("infra: no Prometheus reader".into()),
@@ -74,14 +74,21 @@ pub fn infra_op() -> i32 {
 /// dispatch pass starts a held item. A watch with an unexpired quarantine is owned by the ask or row
 /// it names until the quarantine ends (ar-4585); that call is bounded, as it asks Alertmanager too.
 pub fn infra_sample(ctx: &Ctx) -> i32 {
-    let owned = owned_watches();
     let mut lines: Vec<String> = infra_now().into_iter().collect();
     let tripped = sys::run(sys::cmd(&["watch-companion-loop", "tripped"]));
-    for row in tripped.out.lines() {
-        let f: Vec<&str> = row.split('\t').collect();
-        let at = |i: usize| f.get(i).copied().unwrap_or("");
-        if at(2) != "ERROR" && matches!(at(1), "high" | "urgent") && !owned.contains(at(0)) {
-            lines.push(format!("watch: {} tripped ({})", at(0), at(1)));
+    let heard: Vec<(&str, &str)> = tripped
+        .out
+        .lines()
+        .filter_map(|row| {
+            let f: Vec<&str> = row.split('\t').collect();
+            let at = |i: usize| f.get(i).copied().unwrap_or("");
+            (at(2) != "ERROR" && matches!(at(1), "high" | "urgent")).then(|| (at(0), at(1)))
+        })
+        .collect();
+    if !heard.is_empty() {
+        let owned = owned_watches();
+        for (watch, sev) in heard.into_iter().filter(|(w, _)| !owned.contains(*w)) {
+            lines.push(format!("watch: {watch} tripped ({sev})"));
         }
     }
     let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
@@ -139,7 +146,7 @@ pub fn blocked_sample(ctx: &Ctx) -> i32 {
     }
     let out = sys::run(sys::cmd(&["fleet-assess", "--blocked"])).out;
     let body = if out.is_empty() { out } else { out + "\n" };
-    if let Err(e) = std::fs::write(&now, body) {
+    if let Err(e) = sys::replace(&now, &body) {
         eprintln!("fleet-shepherd: cannot write {}: {e}", now.display());
     }
     0
