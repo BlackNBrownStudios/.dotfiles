@@ -96,7 +96,10 @@ mod tests {
             .collect();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(lines.len(), 2);
-        assert_eq!((lines[0]["tab"].as_str(), lines[0]["inner"].as_str()), (Some("costs"), Some("")));
+        assert_eq!(
+            (lines[0]["tab"].as_str(), lines[0]["inner"].as_str()),
+            (Some("costs"), Some(""))
+        );
         assert_eq!(lines[1]["inner"], "archive");
         assert!(lines[1]["at"].as_u64().is_some_and(|at| at > 0));
     }
