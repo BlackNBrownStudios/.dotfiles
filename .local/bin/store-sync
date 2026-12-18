@@ -186,7 +186,7 @@ apply_remotes() {
 
 # lease_attrs: the agent store's attribute lines for fleet-home singleton state, merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover makes
 # two holders in a row, and both copies met in a text merge (razer-laptop, 2026-11-19 10:15). bench/chain.* are caches
-# any host writes, so the holder's copy serves (ar-7590, ar-7663). pager/ is the NEEDS YOU pager's paged ids, which only the holder writes (ar-7982). A Sentinel quarantine (ar-7628): the holder's pass ends
+# any host writes, so the holder's copy serves (ar-7590, ar-7663); chain.<name>.tsv are the first-sighting files (orphans, ready). pager/ is the NEEDS YOU pager's paged ids, which only the holder writes (ar-7982). A Sentinel quarantine (ar-7628): the holder's pass ends
 # it by emptying it. dispatch/host-miss/ and reap-miss/ are the holder's reap marks (fleet-dispatch lib/settle.sh), which a
 # handover left on two hosts (ar-10158). A delete against an edit on any of these settles the same way (settle_lease). prs/sync.json (ar-5591): the holder's pass rewrites every
 # entry, a worker's `sync-prs` one, which that pass redoes; its rows, prs/*.jsonl, stay union. This file outranks the
@@ -194,7 +194,7 @@ apply_remotes() {
 lease_attrs() {
   printf '%s\n' 'shepherd/* merge=lease' 'shepherd/.* merge=lease' \
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease' \
-    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'pager/* merge=lease' \
+    'bench/chain.*.counts merge=lease' 'bench/chain.*.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'pager/* merge=lease' \
     'dispatch/host-miss/* merge=lease' 'dispatch/reap-miss/* merge=lease' \
     'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge'
 }
@@ -1123,9 +1123,9 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-# settings/overrides.*, bench/chain.orphans.??????, holds/.*.?????? and unit-exits/.*.?????? are a writer's lock or the temp file it renames (lib/settings.sh, chain.sh, agent-hold, fm_set and agent-web-exit).
+# settings/overrides.*, bench/chain.*.lock and .tmp, holds/.*.?????? and unit-exits/.*.?????? are a writer's lock or the temp file it renames (lib/settings.sh, fleet bench/orphans.rs, agent-hold, fm_set and agent-web-exit).
 LOCAL_ONLY=(dispatch/.wake dispatch/.wake-read dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
-  'settings/overrides.*' 'bench/chain.orphans.??????' 'holds/.*.??????' 'unit-exits/.*.??????')
+  'settings/overrides.*' 'bench/chain.*.lock' 'bench/chain.*.tmp' 'holds/.*.??????' 'unit-exits/.*.??????')
 apply_local_excludes() {
   local ex a
   [ "$STORE_NAME" = agent ] || return 0
