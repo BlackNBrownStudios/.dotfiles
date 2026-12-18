@@ -44,7 +44,7 @@ hold_gate() {
     fail hold "land is held: ${out#held: }. Nothing merged: $(
       case $out in
         *'by human.in_loop:'*) echo "human.in_loop is on, so nothing lands until the human sets it off" ;;
-        *) echo "wait for agent-hold release land, or ask its setter for agent-hold grant land ${item:-<item>}" ;;
+        *) hold_way_out land ;;
       esac)"
   fi
   scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
@@ -58,7 +58,20 @@ hold_gate() {
   # shellcheck disable=SC2086 # a word list: one --for name each
   out=$("$HOLD_BIN" covers "$name" ${names:+--for $names} <<<"$files" 2>&1) && return 0
   hold_park "$out" "$names"
-  fail hold "$(paste -sd';' <<<"$out" | sed 's/;/; /g'). Nothing merged: wait for the hold to end, or ask its setter to grant ${item:-<item>} (agent-hold grant <resource> ${item:-<item>})"
+  fail hold "$(paste -sd';' <<<"$out" | sed 's/;/; /g'). Nothing merged: $(hold_way_out "$(awk '/^held: / { print $2; exit }' <<<"$out")")"
+}
+
+# hold_way_out RES: the way out hold_gate names when it refuses and no requeue ran (hold_park: a hand session, a dry
+# run). The item waits behind the hold and its release starts it again, so the refusal names no grant ask: sessions
+# asked the human for a grant per PR under ar-8003-landings (hSxXoj, 12-09) and finished work waited on those asks
+# for a week (plan pasted-content-id-d0ae-no-rustling-anchor P4).
+hold_way_out() {
+  local res=${1:-<resource>}
+  if [ -n "${item:-}" ]; then
+    echo "put $item behind it (agent-queue requeue $item --hold $res) and end the session: the hold's release starts it again, so post no grant ask"
+  else
+    echo "wait for agent-hold release $res"
+  fi
 }
 
 # hold_park OUT NAMES: hold_gate refused on OUT, its `held: <resource> since ...` lines, for the item's grant NAMES. No re-run in this session passes

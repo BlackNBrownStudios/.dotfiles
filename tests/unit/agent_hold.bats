@@ -304,6 +304,9 @@ STUB
   run "$HOLD" grant critical hc-1
   assert_failure 1
   assert_output --partial 'only the human grants'
+  # A stopped session is told to requeue behind the hold, never to post a grant ask (plan P4).
+  assert_output --partial 'agent-queue requeue <item> --hold critical'
+  refute_output --partial 'agent-ask post'
   # Negative controls: answered hold, answered by an agent, about another hold, a name it does not
   # say, answered before since, a name only inside a longer id, a dot read as any character, no ask.
   ask a1 "May hc-1 run under the critical hold?" hold human
@@ -1109,70 +1112,21 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   grep -q 'agent-hold release dispatch' "$FLEET_DISPATCH_DIR/.wake"
 }
 
-@test "release answers grant each open ask that asked only for a grant under that hold, as the human only from their own terminal (ar-6045)" {
-  unset AGENT_ASK CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM
-  d="$HOME/.agent/asks/demo"; mkdir -p "$d"
-  ask() { printf 'id: %s\nproject: demo\nkind: question\nstatus: %s\ncreated: 2026-11-25T09:00:00-0800\nquestion: %s\noptions: %s\ncontext: %s\n' "$1" "$2" "$3" "$4" "${5:-}" > "$d/$1.md"; }
-  ask g1 pending "May hc-1 run under the critical hold?" "grant|hold"
-  ask g2 pending "May hc-2 merge now?" "Grant | keep" "the critical hold bars cluster work"
-  # Negative controls: a third way, bare letters, another hold's name, a hold still set, answered.
-  ask n1 pending "May hc-3 run under the critical hold?" "grant|hold|rewrite"
-  ask n2 pending "May hc-4 run under the critical hold?" "a|b"
-  ask n3 pending "May hc-5 run under the critical-dns hold?" "grant|hold"
-  ask n4 pending "May hc-6 run under the critical and chores holds?" "grant|hold"
-  ask n5 answered "May hc-7 run under the critical hold?" "grant|hold"
-  printf 'answer: hold\nanswered_by: human\n' >> "$d/n5.md"
-  "$HOLD" set critical --kind resource --by human --until '+12 hours' "lockdown"
-  "$HOLD" set chores --kind resource --by coordinator "parked"
-  # The human's own terminal: their answer.
-  script -qec "$HOLD release critical --by human" /dev/null > "$SANDBOX/release.out"
-  grep -q 'released: critical' "$SANDBOX/release.out"
-  grep -Eq 'answered grant \(human\): (g1 g2|g2 g1)' "$SANDBOX/release.out"
-  for id in g1 g2; do
-    grep -qx 'status: answered' "$d/$id.md"
-    grep -qx 'answer: grant' "$d/$id.md"
-    grep -qx 'answered_by: human' "$d/$id.md"
-  done
-  for id in n1 n2 n3 n4; do grep -qx 'status: pending' "$d/$id.md"; done
-  grep -qx 'answer: hold' "$d/n5.md"
-  # No terminal (a timer, fleet-dispatch) or an agent session: the agent's answer, and an ask only
-  # the human answers is cancelled, since its hold is gone.
-  ask g3 pending "May hc-8 run under the unity-tests hold?" "grant|hold"
-  ask g4 pending "May hc-9 run under the unity-tests hold?" "grant|hold"
-  echo 'judge_human_only: true' >> "$d/g4.md"
-  "$HOLD" set unity-tests --by coordinator "hot"
-  run "$HOLD" release unity-tests < /dev/null
+# A session a hold stops requeues its item behind it (agent-land hold_park) and posts no grant ask, so release has none
+# to settle: settle_grant_asks went with plan pasted-content-id-d0ae-no-rustling-anchor P4. Before it, release answered
+# or cancelled every grant-shaped ask naming the hold (ar-6045, ar-10142).
+@test "release calls no agent-ask: a hold's end answers and cancels no ask" {
+  unset CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s/ask.calls"\n' "$SANDBOX" > "$SANDBOX/bin/agent-ask"
+  chmod +x "$SANDBOX/bin/agent-ask"
+  export AGENT_ASK="$SANDBOX/bin/agent-ask"
+  "$HOLD" set critical --kind resource --by coordinator "lockdown"
+  rm -f "$SANDBOX/ask.calls"
+  run "$HOLD" release critical < /dev/null
   assert_success
-  assert_line 'answered grant (agent): g3'
-  assert_line 'cancelled (no hold left to grant under): g4'
-  grep -qx 'answered_by: agent' "$d/g3.md"
-  grep -qx 'status: cancelled' "$d/g4.md"
-  # NEGATIVE CONTROL: before ar-10142 the reason had no `moot:`, so fleet-dispatch posed g4 again and
-  # its row stayed gated (hSxXoj -> pNWnAJ); the reap side is the moot case in fleet_dispatch_reap_rows.bats.
-  grep -qx 'closed_reason: moot: hold unity-tests released, so there is no hold left to grant under' "$d/g4.md" || fail "$(cat "$d/g4.md")"
-  # NEGATIVE CONTROL: an answer that failed for another reason (the floor could not be read: exit 1,
-  # not the refusal's 4) is no refusal, so the ask stays pending and its row keeps its gate.
-  real="$(command -v agent-ask)"
-  printf '#!/usr/bin/env bash\n[ "$1" = answer ] && { echo "agent-ask: g7 needs the human (it could not be checked against the human floor (exit 126))" >&2; exit 1; }\nexec %q "$@"\n' "$real" > "$SANDBOX/ask-no-floor"
-  chmod +x "$SANDBOX/ask-no-floor"
-  ask g7 pending "May hc-12 run under the nightly-qa hold?" "grant|hold"
-  "$HOLD" set nightly-qa --by coordinator "hot"
-  run env AGENT_ASK="$SANDBOX/ask-no-floor" "$HOLD" release nightly-qa < /dev/null
-  assert_success
-  assert_line --partial 'grant ask g7 stays pending: agent-ask: g7 needs the human (it could not be checked'
-  refute_line --partial 'cancelled (no hold left to grant under)'
-  grep -qx 'status: pending' "$d/g7.md" || fail "$(cat "$d/g7.md")"
-  ask g5 pending "May hc-10 run under the chores hold?" "grant|hold"
-  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" release chores
-  # n4 named critical and chores; with both gone it is settled too.
-  assert_line --regexp '^answered grant \(agent\): (g5 n4|n4 g5)$'
-  # The claim path releases an expired hold and takes it at once: nothing is settled.
-  ask g6 pending "May hc-11 use the mac-desktop hold?" "grant|hold"
-  "$HOLD" set mac-desktop --kind resource --by coordinator --until '+1 hour' "busy"
-  sed -i "s/^until: .*/until: $(date -d '-1 minute' +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/mac-desktop"
-  run "$HOLD" claim mac-desktop --by agent-6 "drive it"
-  assert_success
-  grep -qx 'status: pending' "$d/g6.md"
+  assert_line 'released: critical'
+  refute_output --partial 'answered grant'
+  [ ! -e "$SANDBOX/ask.calls" ] || fail "release called agent-ask: $(cat "$SANDBOX/ask.calls")"
 }
 
 @test "set --scope keeps repos and paths; scopes lists them; covers fails on a scoped path unless granted, and refuses a bad scope (ar-4187)" {

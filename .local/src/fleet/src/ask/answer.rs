@@ -158,8 +158,8 @@ fn record_to(env: &Env, file: &Path, by: &str, answer: &str, extra: &[Pair], say
 
 /// Why an agent may not answer this ask, said whole, with the exit it gives, or None when it may:
 /// only a pending ask, and only one `agent_refused` lets through. A refusal exits EX_REFUSED, so a
-/// caller can tell it from a floor that could not be read (EX_MISSING): agent-hold cancels a
-/// refused grant ask as moot, and must never cancel one only because the check broke (ar-10142).
+/// caller can tell it from a floor that could not be read (EX_MISSING): a refusal is final for an
+/// agent, a broken check is not (ar-10142).
 fn agent_may_not(env: &Env, ask: &Ask, f: &Path, id: &str, said: &str) -> Option<(i32, String)> {
     let st = ask.get("status");
     if st != "pending" {
