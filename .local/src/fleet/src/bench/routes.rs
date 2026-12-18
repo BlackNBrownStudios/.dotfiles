@@ -1098,6 +1098,50 @@ mod tests {
         );
     }
 
+    // Negative control (ar-10498): a watch whose RED lines list what one ask decides (an alert
+    // route's chain-epic_idle_h) declares a fault with a fixed group, so a first line that moves
+    // keeps its cause and the standing ask owns the trip. Without it the human's answer to an ask
+    // moved the first line and triage queued a new item for the new cause.
+    #[test]
+    fn a_fixed_fault_group_keeps_one_cause_as_red_lines_move() {
+        let s = Scratch::new("routes-fixed-fault");
+        routes(&s, &["^check.watch.: idle tripped\talert\t-\tpages"]);
+        let mut c = ctx(&s);
+        let cause = |c: &mut Ctx| {
+            c.triage_route("check(watch): idle tripped since d\tcheck(watch): idle tripped\t-")
+                .split('\t')
+                .nth(4)
+                .unwrap_or("")
+                .to_string()
+        };
+        let red = |line: &str| {
+            write(
+                &s.0.join("state/idle.out"),
+                &format!("TRIP exit 1\n{line}\n"),
+            )
+        };
+        red("RED epic a/a-1: head a-2, blocked by ask Ab12Cd");
+        let undeclared = cause(&mut c);
+        red("RED epic a/a-1: head a-2, blocked by no owner");
+        assert_ne!(
+            cause(&mut c),
+            undeclared,
+            "undeclared, the first RED line keys the cause"
+        );
+        write(
+            &s.0.join("watches/idle.yaml"),
+            "name: idle\nfault: '^RED (epic) '\n",
+        );
+        let fixed = cause(&mut c);
+        assert_eq!(fixed, short_sha("^check.watch.: idle tripped fault:epic"));
+        red("RED epic b/b-9: head b-3, blocked by queued b-3");
+        assert_eq!(
+            cause(&mut c),
+            fixed,
+            "a moved RED line is the same decision"
+        );
+    }
+
     // Negative control (P3): a gc unit failure and a gc runner failure are one fault. The unit's
     // row names the runner's key as its fault, so both route to one cause; at HEAD they were two.
     #[test]
