@@ -710,20 +710,7 @@ impl App {
                 outboxtab::lines(self.outbox.as_ref(), self.outbox_said.as_ref(), self.p, w),
                 vec![],
             ),
-            // Rundowns lists the board files' read; Today and Archive the reports'.
-            (Tab::Reports, b, _) if self.on.reports == "rundowns" => (
-                reportstab::rundowns(
-                    self.reports.as_ref(),
-                    b.as_ref().map(|b| (&b.rundowns[..], b.rundowns_total)),
-                    self.p,
-                    w,
-                ),
-                vec![],
-            ),
-            (Tab::Reports, ..) => (
-                reportstab::lines(self.reports.as_ref(), self.on.reports, self.p, w),
-                vec![],
-            ),
+            (Tab::Reports, b, _) => (self.reports_page(b.as_ref(), w), vec![]),
             // The daily note's Focus lanes, read-only (focustab.rs).
             (Tab::Daily, ..) => match &self.focus {
                 None => self.reading("the daily note"),
@@ -751,6 +738,16 @@ impl App {
             (_, _, None) => self.infra_reading(w),
             (_, _, Some(i)) => self.infra_body(i, now, w),
         }
+    }
+
+    /// Reports' inner tab shown: Rundowns lists the board files' read, Today and Archive the
+    /// reports'.
+    fn reports_page(&self, b: Option<&Boards>, w: usize) -> Vec<Line<'static>> {
+        if self.on.reports == "rundowns" {
+            let kept = b.map(|b| (&b.rundowns[..], b.rundowns_total));
+            return reportstab::rundowns(self.reports.as_ref(), kept, self.p, w);
+        }
+        reportstab::lines(self.reports.as_ref(), self.on.reports, self.p, w)
     }
 
     /// Infra with a machine's or a pool's page open: the strip, then that page.
