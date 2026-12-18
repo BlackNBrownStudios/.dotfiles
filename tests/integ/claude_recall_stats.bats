@@ -275,6 +275,7 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   touch -d '2 hours ago' "$cache"
   stamp=$(stat -c %Y "$cache")
   chmod 000 "$P"/*.jsonl
+  if [ -r "$P/s1.jsonl" ]; then chmod 644 "$P"/*.jsonl; skip "chmod 000 does not stop this user (root) reading"; fi
   run bash -c "'$RECALL' stats --since 2026-10-01 --json --by project | jq -r '[.rows[].bucket] | unique | join(\",\")'"
   chmod 644 "$P"/*.jsonl
   assert_success

@@ -141,17 +141,16 @@ class EventCache:
             self.dirty = True
 
     def project(self, path, label_of):
-        """The project label of a transcript, read from the file once by label_of(path) and kept,
-        so a read after a warm run opens none (a cold open is milliseconds, thousands of them)."""
+        """The project label of a transcript: label_of(path), kept once it has one (None until
+        then, so a read retries), so a read after a warm run opens no transcript."""
         ent = self.files.get(str(path))
-        if ent is None:
-            return label_of(path)
-        if len(ent) < 6 or ent[5] is None:
-            label = label_of(path)
+        if ent is None or (len(ent) > 5 and ent[5] is not None):
+            return ent[5] if ent is not None else label_of(path)
+        label = label_of(path)
+        if label is not None:
             ent[5:] = [label]
             self.dirty = True
-            return label
-        return ent[5]
+        return label
 
     def events(self, path):
         return self.files.get(str(path), (0, 0, None, []))[3]

@@ -174,15 +174,21 @@ def _flatten(s, limit=None):
     return s[:limit] if limit else s
 
 
-def session_meta_project(path):
-    """The project label of a transcript from its first record that carries a cwd."""
+def cwd_project(path):
+    """The project label of a transcript from its first record that carries a cwd, or None
+    while it has none."""
     with path.open(errors="replace") as fh:
         for line in fh:
             if '"cwd":"' in line:
                 rec = parse_line(line)
                 if rec and rec.get("cwd"):
                     return project_of(rec, path)
-    return path.parent.name.lstrip("-").split("-")[-1]
+    return None
+
+
+def session_meta_project(path):
+    """cwd_project, or the last dash-part of the transcript's dir while it has no cwd."""
+    return cwd_project(path) or path.parent.name.lstrip("-").split("-")[-1]
 
 
 def window_bound(s):
