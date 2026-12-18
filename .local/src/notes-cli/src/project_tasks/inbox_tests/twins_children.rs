@@ -1404,17 +1404,10 @@ fn a_parent_closes_when_its_last_child_in_another_project_closes() {
     // sc-1's only child is ot-1 in other: closing it closes sc-1, and the climb goes on in
     // scratch to sc-0, whose last child sc-1 was.
     assert_eq!(close("other", "ot-1"), 0);
-    let sc1 = row_of(&v, "sc-1");
-    assert!(
-        sc1.starts_with("- [x]") && sc1.contains("children: ot-1"),
-        "{}",
-        v.read()
-    );
-    let sc0 = row_of(&v, "sc-0");
-    assert!(
-        sc0.starts_with("- [x]") && sc0.contains("children: sc-1"),
-        "{sc0}"
-    );
+    for (row, kids) in [("sc-1", "children: ot-1"), ("sc-0", "children: sc-1")] {
+        let r = row_of(&v, row);
+        assert!(r.starts_with("- [x]") && r.contains(kids), "{}", v.read());
+    }
 
     // NEGATIVE CONTROL: ot-5 in other is still open under sc-4.
     assert_eq!(close("other", "ot-2"), 0);

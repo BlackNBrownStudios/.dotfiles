@@ -291,28 +291,10 @@ pub(super) fn close_spent_parents(
         if !seen.insert(id.clone()) || dup == Some(id.as_str()) {
             break;
         }
-        let mut ix = crate::epics::Index::naming(
-            &dir,
-            projects::open_version(&dir),
-            std::slice::from_ref(&id),
-        );
-        if !ix.holds(&id) {
-            let Some(found) = crate::epics::holder(p, &dir, &id) else {
-                break;
-            };
-            (name, dir, ix) = found;
-        }
-        // Fails closed: a parent left open costs a hand close, one closed over an open child
-        // reports open work as done.
-        match rows_elsewhere(p, &name, &HashSet::from([id.clone()])) {
-            Ok(rows) => ix.adopt(rows),
-            Err(e) => {
-                eprintln!(
-                    "{id} stays open: could not read the other projects for its children: {e}"
-                );
-                break;
-            }
-        }
+        let Some((n, d, ix)) = tree_holding(p, &name, &dir, &id) else {
+            break;
+        };
+        (name, dir) = (n, d);
         let Some(spent) = ix.spent(&id) else {
             break;
         };
@@ -347,6 +329,33 @@ pub(super) fn close_spent_parents(
         parent = rows.first().and_then(|l| crate::epics::parent_of(l));
     }
     Ok(())
+}
+
+/// The project holding `id` from `name` on (`dir` first, then [`crate::epics::holder`]), with
+/// its tree, the other projects' rows under `id` added; None when no project holds it or the
+/// other projects cannot be read. Fails closed: a parent left open costs a hand close, one closed
+/// over an open child reports open work as done.
+fn tree_holding(
+    p: &Profile,
+    name: &str,
+    dir: &Path,
+    id: &str,
+) -> Option<(String, PathBuf, crate::epics::Index)> {
+    let want = [id.to_string()];
+    let ix = crate::epics::Index::naming(dir, projects::open_version(dir), &want);
+    let (name, dir, mut ix) = if ix.holds(id) {
+        (name.to_string(), dir.to_path_buf(), ix)
+    } else {
+        crate::epics::holder(p, dir, id)?
+    };
+    match rows_elsewhere(p, &name, &HashSet::from(want)) {
+        Ok(rows) => ix.adopt(rows),
+        Err(e) => {
+            eprintln!("{id} stays open: could not read the other projects for its children: {e}");
+            return None;
+        }
+    }
+    Some((name, dir, ix))
 }
 
 /// The open rows of other projects whose `#of/` names one of `ids`, each as `<id> at <project>
