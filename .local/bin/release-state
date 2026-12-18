@@ -402,12 +402,17 @@ pin_at() {
 pin_value() {
   local blob="$1" image="$2" key="$3" v
   if [ -n "$image" ]; then
-    # A kustomize `images:` override (`- name: <image>` then `newTag:`) wins over the
-    # `image: <image>:<tag>` it rewrites, as it does when kustomize builds the manifest.
+    # A kustomize `images:` override (`- name: <image>` then `newTag:` or `digest:`) wins over
+    # the `image: <image>:<tag>` it rewrites, as it does when kustomize builds the manifest. A
+    # digest wins over a tag beside it (the pod runs <tag>@<digest>) and is cut to `sha256:` plus
+    # 12 hex, the form `live` gives a digest image, so pin and live compare.
     v="$(awk -v img="$image" '
-      /^[[:space:]]*-[[:space:]]*name:/ { n = $0; sub(/^[[:space:]]*-[[:space:]]*name:[[:space:]]*/, "", n); gsub(/"/, "", n); on = (n == img); next }
-      on && /^[[:space:]]*newTag:/ { t = $0; sub(/^[[:space:]]*newTag:[[:space:]]*/, "", t); gsub(/"/, "", t); sub(/[[:space:]].*/, "", t); print t; exit }
-      /^[^[:space:]-]/ { on = 0 }' <<<"$blob")"
+      function val(s, k) { sub("^[[:space:]]*" k ":[[:space:]]*", "", s); gsub(/"/, "", s); sub(/[[:space:]].*/, "", s); return s }
+      /^[[:space:]]*-[[:space:]]*name:/ { if (on) exit; n = $0; sub(/^[[:space:]]*-[[:space:]]*name:[[:space:]]*/, "", n); gsub(/"/, "", n); on = (n == img); next }
+      on && /^[[:space:]]*newTag:/ { t = val($0, "newTag") }
+      on && /^[[:space:]]*digest:/ { d = val($0, "digest") }
+      /^[^[:space:]-]/ { if (on) exit }
+      END { if (d != "") print substr(d, 1, 19); else if (t != "") print t }' <<<"$blob")"
     [ -n "$v" ] || v="$(grep -m1 -Eo "image:[[:space:]]*\"?${image//./\\.}:[^\"[:space:]]+" <<<"$blob" | awk 'NR==1' | sed -E 's/.*:([^:]+)$/\1/')"
   else
     v="$(grep -m1 -E "^[[:space:]-]*${key}:[[:space:]]*" <<<"$blob" \

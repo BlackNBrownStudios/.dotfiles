@@ -200,6 +200,19 @@ EOF2
   [ "$(field web-preview .status)" = ok ]
 }
 
+@test "a kustomize digest pin reads as the short digest the live probe reports, over a tag beside it" {
+  local dg=sha256:6d2f5998ffb86869bd594f37b8f20bf7036ccfb5f9750e3ea5a49b3ce48d3cd2
+  printf 'images:\n  - name: reg/web\n    newTag: pre-abc\n    digest: "%s"  # sha-abc\n  - name: reg/other\n    digest: sha256:0000000000000000\nresources: []\n' "$dg" \
+    > "$CLONE/apps/web/kustomization.yaml"
+  git -C "$CLONE" commit -qam digest; git -C "$CLONE" push -q origin main 2>/dev/null
+  export KUBE_IMAGE="reg/web@$dg"
+  "$RS" refresh >/dev/null
+  [ "$(field web-preview .pinned.value)" = sha256:6d2f5998ffb8 ]
+  [ "$(field web-preview .live.value)" = sha256:6d2f5998ffb8 ]
+  [ "$(field web-preview .status)" = ok ]
+  [ "$(field web-preview .pinned.prev)" = pre-abc ]
+}
+
 @test "a latest image on prod is floating, and check fails on it" {
   export KUBE_IMAGE=reg/web:latest
   push_pin latest
