@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-sessions lib/bucket.sh: Decides each session's bucket from its facts: gate and wait detection, wakes, handoffs, work blockers and plan progress (session_bucket, bucket_facts, work_blockers).
+# fleet-sessions lib/bucket.sh: The facts a bucket reads that need the host (gate and wait detection, wakes, handoffs, plan keys); the classifier itself is src/sessions/bucket.rs (session_bucket and the other wrappers below).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # session_bucket <status> <plan: 1 when status is waiting on an ExitPlanMode approval, else 0> <asks> <heavy 0|1> <idle_min> <git 0|1> \
@@ -37,92 +37,22 @@
 # only rides along in the reason of its other bucket: resolving it before the PR is ready
 # invites the next conflict and a fresh gate. On 2026-11-02 main's submodule pin moved
 # several times and ~30 open PRs drew 55 conflict nudges in 6h, most of them not ready.
-session_bucket() {
-  local st="$1" note="" cn=""
-  # Parked on purpose: its claude is gone, so a message would wake nothing, and nothing in it
-  # moves until it is unparked.
-  [ "$st" = parked ] && { echo "PARKED claude exited to save usage; claude-acct unpark resumes it"; return; }
-  # A headless run's replay (agent-core status done): the run ended and its pane shows the transcript.
-  # Its item, not this tree, carries the work, and the close flow keeps it for fleet-dispatch reap.
-  [ "$st" = done ] && { echo "DONE headless run ended; its window shows the transcript until fleet-dispatch reap closes it"; return; }
-  if [ "$st" = waiting ]; then
-    [ "$2" = 1 ] && echo "NEEDS plan awaiting approval" || echo "NEEDS waiting on a prompt or permission"
-    return
-  fi
-  # A session with an open question carries on with what does not depend on the answer. The
-  # bucket stays NEEDS (the human still owes the answer), but one whose activity alone would read
-  # WORKING busy or shell says so, and keeps WORKING's overdue check. Asking the rules below with no
-  # ask keeps one definition of working.
-  if [ "$3" -gt 0 ]; then
-    case "$(session_bucket "$1" "$2" 0 "${@:4}")" in
-      "WORKING busy"* | "WORKING shell"* | "WORKING subagent"* | "WORKING "*" running detached"*) echo "NEEDS $3 pending ask(s), carrying on" ;;
-      *) echo "NEEDS $3 pending ask(s)" ;;
-    esac
-    return
-  fi
-  if [ "${10}" = OPEN ] && [ "${16:--}" = yes ]; then
-    case "${11}" in
-      PASS) echo "STALLED PR #$9 conflicts with the default branch"; return ;;
-      FAIL|NOSTART|PENDING) ;;
-      *) [ "$st" = idle ] && [ "$5" -ge "$FLEET_IDLE_MIN" ] \
-           && { echo "STALLED PR #$9 conflicts with the default branch"; return; } ;;
-    esac
-    cn=", conflicts with the default branch"
-  fi
-  # A background subagent's work lands in its own worktree, so this tree's facts (clean, merged,
-  # all phases ticked) say nothing about it until it ends: 2026-11-03 agent-10 read DONE and
-  # agent-56 LANDED mid-phase. A gate or test left running past a finished plan is not its work.
-  local job="${17:--}"
-  case "$st" in
-    busy) echo "WORKING busy$cn"; return ;;
-    idle)
-      # Claude writes shell only for a background Bash; a background subagent leaves it idle.
-      if [ "$job" = agent ] && [ "$5" -ge "$FLEET_IDLE_MIN" ]; then
-        [ "$5" -lt "$FLEET_SHELL_STALE_MIN" ] && { echo "WORKING subagent running$cn"; return; }
-        note=", subagent running over ${FLEET_SHELL_STALE_MIN}m"
-      fi
-      # A gate started with & runs on after its Bash call returned, so Claude reads idle (ar-1085). It waits as a gate
-      # shell does, and the reason says what wakes the session when the gate ends: nothing, unless it scheduled a wake-up.
-      if [ "${25:--}" != - ] && [ "$job" != agent ]; then
-        local what=gate wakes="nothing wakes the session when it ends"
-        [ "$job" != test ] || what=test
-        [ "${25}" = none ] || wakes="its next wake-up is ${25}"
-        if [ "$5" -ge "$FLEET_IDLE_MIN" ] && session_finished "$@"; then note=", detached $what still running"
-        elif [ "$5" -lt "$FLEET_SHELL_STALE_MIN" ] || [ "$job" = queue ]; then
-          # A wait the facts name (CI running, a train, the landing queue) says more than the process does.
-          case "$(bucket_facts "$@")" in
-            "WORKING idle "*) ;;
-            WORKING*) echo "$(bucket_facts "$@")$cn"; return ;;
-          esac
-          echo "WORKING $what running detached, $wakes$cn"; return
-        else note=", detached $what idle over ${FLEET_SHELL_STALE_MIN}m"; fi
-      fi ;;
-    shell)
-      # A finished plan is not waiting on its shell: DONE tells it to stop the shell first.
-      if [ "$5" -ge "$FLEET_IDLE_MIN" ] && [ "$job" != agent ] && session_finished "$@"; then
-        note=", background shell still running"
-      elif [ "$5" -ge "$FLEET_IDLE_MIN" ] && [ "$job" = hung ]; then
-        # 2026-11-09 agent-51 read WORKING for 100m on a shell waiting for its own parent to exit.
-        note=", $HUNG_REASON"
-      elif [ "$5" -ge "$FLEET_IDLE_MIN" ] && [ "$job" = ended ]; then
-        # 2026-11-24 unity-core-playground-agent-22 sat 2h in `while pgrep -f gate-and-land` after its gate exited red; the
-        # generic note below did not tell it why, and it dismissed the nudge (ar-5157).
-        note=", $ENDED_REASON"
-      elif [ "$5" -ge "$FLEET_IDLE_MIN" ] && { [ "$job" = jobs ] || [ "$job" = none ]; }; then
-        # Only a gate, a test, a build, a checkout, a subagent or an event wait is work worth waiting 120m on. Anything else is a sleep
-        # loop, a watch on a file or a job the transcript no longer shows; on 2026-11-03 13 of 24
-        # "WORKING shell" sessions were one of those, idle up to 107m, and nothing looked at them.
-        note=", background shell is not a gate or test"
-      elif [ "$5" -lt "$FLEET_SHELL_STALE_MIN" ] || [ "$job" = queue ]; then
-        # queue: a live landing-queue gate outlasts the threshold by design and ends itself (ar-2346).
-        echo "WORKING shell$cn"; return
-      else
-        # The threshold, not the minutes: a reason that changed every pass would re-nudge every pass.
-        note=", background shell idle over ${FLEET_SHELL_STALE_MIN}m"
-      fi ;;
-  esac
-  echo "$(bucket_facts "$@")$cn$note"
+session_bucket() { bucket_store bucket "$@"; }
+
+# The classifier is fleet-sessions' `store` bucket ops (src/sessions/bucket.rs), over session_bucket's arguments:
+# session_finished <session_bucket's arguments> -> exit 0 when the work half of DONE holds; work_blockers <open ask ids,
+# comma-separated> <session_bucket's arguments> -> every reason it does not, "; "-separated; handed_off <item> <pr>
+# <dirty> <in_pr> [<job>] -> exit 0 when the open PR is another item's and nothing here is outside it; canary_open
+# <item> -> the slug of a canary item still running for this session, else nothing.
+bucket_store() {
+  local op="$1"; shift
+  sess_store "$op" --idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" --hung "$HUNG_REASON" \
+    --ended "$ENDED_REASON" --canary "${CANARY_SLUG_RE:-}" -- "$@"
 }
+session_finished() { bucket_store finished "$@"; }
+work_blockers() { bucket_store blockers "$@"; }
+handed_off() { bucket_store handed-off "$@"; }
+canary_open() { bucket_store canary-open "$1"; }
 
 # queue_match <cmdline> <gate>: true when every word of <gate> is a whole argument of <cmdline> (a path
 # ending in it counts, `--recheck=1` for `--recheck`), so `gate-line.py --repo x --recheck` matches
@@ -643,132 +573,6 @@ wake_phrase() {
   if [ "$n" -gt 1 ]; then echo "$first, +$((n - 1)) more"; else echo "$first"; fi
 }
 
-# bucket_facts: session_bucket past the session status, from the same arguments.
-bucket_facts() {
-  local plan="$2" asks="$3" heavy="$4" idle="$5" git="$6" dirty="$7" ahead="$8" \
-        pr="$9" state="${10}" ci="${11}" inpr="${12}" red="${13:--}" phases="${14:--}" next="${15:--}" nm="" \
-        landed="${19:--}" item="${20:--}" wait_on="${21:--}" cron="${22:--}" carried="${24:--}"
-  [ "${18:--}" = - ] || nm=" (${18})"
-  [ "$heavy" = 1 ] && { echo "WORKING heavy child process"; return; }
-  [ "$asks" -gt 0 ] && { echo "NEEDS $asks pending ask(s)"; return; }
-  [ "$idle" -lt "$FLEET_IDLE_MIN" ] && { echo "WORKING idle ${idle}m"; return; }
-  # wt done reaps a worktree once its work landed; nothing is left here to land or lose.
-  [ "$git" = gone ] && { echo "DONE its worktree was removed"; return; }
-  [ "$git" = 1 ] || { echo "CHAT not in a git repo"; return; }
-  case "$state" in
-    MERGED)
-      # A merge that may have turned a nightly red is not landed, whatever the tree says.
-      if [ "$red" != - ]; then echo "STALLED nightly red after PR #$pr: $red"
-      elif [ "$dirty" -gt 0 ]; then echo "STALLED PR #$pr merged, $dirty dirty file(s) left$nm"
-      elif [ "$inpr" != 1 ]; then echo "STALLED commits after merged PR #$pr"
-      else plan_bucket "PR #$pr merged, tree clean" "$phases" "$next" 1 "$item" "$cron" "$carried"; fi ;;
-    OPEN)
-      if handed_off "$item" "$pr" "$dirty" "$inpr" "${17:--}"; then
-        local slug="${item#*:}"; slug="${slug%% *}"; local why="PR #$pr parked for review, its item $slug owns it"
-        case "$item" in handed:row:*) why="PR #$pr handed back to board row ${slug#row:}, which owns it" ;; handed:*) why="PR #$pr handed to item $slug, which owns it" ;; esac
-        case "$phases" in
-          -|none) echo "DONE $why" ;;
-          missing) echo "STALLED $why, its plan file is missing" ;;
-          *) if [ "${phases%/*}" -ge "${phases#*/}" ] || [[ "$next" == queued:* ]]; then echo "DONE $why"
-             else echo "LANDED $why, next phase: $next"; fi ;;
-        esac
-        return
-      fi
-      case "$wait_on" in
-        -) ;;
-        "lapsed "*) echo "STALLED PR #$pr rides ${wait_on#lapsed } with nobody landing it: run its gate again"; return ;;
-        "failed "*) validate_failed_bucket "$pr" "${wait_on#failed }" "$item" "$dirty" "$inpr"; return ;;
-        *) echo "WORKING PR #$pr waiting on $wait_on"; return ;;
-      esac
-      if pr_left "$item" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then
-        local s="${item#moved:}"; echo "DONE PR #$pr stays with its item ${s%% *}, which ${s#* }"; return
-      fi
-      case "$ci" in
-        FAIL)    echo "STALLED PR #$pr CI red" ;;
-        NOSTART) echo "WORKING PR #$pr CI never started (its jobs ran no steps), waiting on billing" ;;
-        PENDING) echo "WORKING PR #$pr CI running" ;;
-        -)       echo "STALLED PR #$pr open, CI unknown, not merged" ;;
-        *)       echo "STALLED PR #$pr green, not merged" ;;
-      esac ;;
-    CLOSED)
-      # Closed beside a merged PR of its own was replaced; alone it is the session's to explain.
-      if [ "$landed" != - ]; then plan_bucket "PR #$pr closed, its PRs $landed merged" "$phases" "$next" 1 "$item" "$cron" "$carried"
-      else echo "STALLED PR #$pr closed without merging"; fi ;;
-    *)
-      local cs; cs="$(canary_open "$item")"
-      if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, $(canary_step "$cs")"
-      elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, $(canary_step "$cs")"
-      elif [ "$dirty" -gt 0 ]; then echo "STALLED $dirty dirty file(s)$nm, no PR"
-      elif [ "$ahead" -gt 0 ]; then echo "STALLED $ahead file(s) not on the default branch, no PR"
-      else clean_bucket "$landed" "$phases" "$next" "$item" "$cron" "$carried" "${26:--}" "${17:--}"; fi ;;
-  esac
-}
-
-# canary_open <item> -> the slug of a canary item still running for this session (own:, or moved: while it runs
-# under another name, as a worker's does), else nothing. Every lane outside a sandbox runs the same four-step
-# brief here (canary-queue.sh canary_brief), the claude lane with a model too: hp-victus agent-1 on
-# canary-telemetry-r-1975-2026w50-haiku-ma read "2 dirty files, no PR" for 7h (ar-5878). A canary's dirty tree is its run's
-# diff: the score lays its oracle on it and puts it aside, and nothing ever lands it. "no PR" sent the shepherd's
-# open-the-PR nudge, which the canary brief forbids, so lab agent-9 and razer agent-8 refused it and sat STALLED
-# 9h (ar-5878).
-canary_open() {
-  local s
-  case "$1" in
-    own:*) s="${1#own:}" ;;
-    moved:*"(running in "*) s="${1#moved:}" ;;
-    *) return 0 ;;
-  esac
-  [ -n "${CANARY_SLUG_RE:-}" ] || return 0   # an empty pattern matches every slug
-  local -a slugs; IFS=, read -ra slugs <<<"${s%% *}"
-  for s in "${slugs[@]}"; do [[ "$s" =~ $CANARY_SLUG_RE ]] && { echo "$s"; break; }; done
-  return 0
-}
-
-# canary_step <slug> -> what an open canary does next, as its brief words it (canary-queue.sh canary_brief). A score
-# that recorded no row is not the brief's one score: lab agent-9 read its rowless pre-#4184 run as final and
-# refused this step's re-score 5h (ar-5878 trip 9).
-canary_step() { echo "canary $1 still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close $1; a canary opens no PR"; }
-
-# validate_failed_bucket <pr> <validate slug> <item> <dirty> <in_pr> -> the bucket of an open PR whose head a second
-# agent failed (validate_hold): agent-land sent its item back to the queue with the findings, so nothing here is
-# landable. Once the item moved on and nothing here is outside the PR, the item's next run owns the fix (one-shot
-# step 6, "validate failed") and the session is DONE; while the item still runs here, the fix is this session's.
-validate_failed_bucket() {
-  if validate_failed_done "$3" "$4" "$5"; then echo "DONE PR #$1 failed validation ($2), its item went back to the queue with the findings"
-  elif [[ "$3" == moved:* ]]; then echo "STALLED PR #$1 failed validation ($2), its item went back to the queue, and work here is outside the PR"
-  else local s="${3#*:}"; s="${s%% *}"; echo "STALLED PR #$1 failed validation ($2): fix its findings (agent-queue show ${s%%,*}) and push"; fi
-}
-
-# validate_failed_done <item> <dirty> <in_pr>: validate_failed_bucket reads DONE.
-validate_failed_done() { [[ "$1" == moved:* ]] && [ "$2" = 0 ] && [ "$3" = 1 ]; }
-
-# pr_left <item> <pr> <ci> <dirty> <in_pr> [<job>]: the session's open PR stays with an item that closed without landing
-# it (cancelled or failed, item_of's where), nothing here is outside the PR, and no gate or queue waiter still runs.
-# The item's close note and its board row own the PR and any phase the close dropped, as with handed_off and
-# validate_failed_done, so the session is DONE. Not one: a PR other than the one the item recorded (when it recorded
-# one), a red PR (nobody else will see it), an item that landed (an open PR beside it is unlanded), or one requeued or
-# running elsewhere (it may still take this session's commits, validate_failed_bucket). Why: db-527 closed cancelled
-# with unity-core #1271 open and green for a later run (judge split, ask qFFOuS), and agent-20 read STALLED green, not
-# merged, 9.6h (ar-5878, 2026-12-03).
-pr_left() {
-  local w="${1##* moved on (}"; w="${w%)}"
-  [[ "$1" == moved:*" moved on ("*")" ]] && [[ "${w%% *}" == cancelled || "${w%% *}" == failed ]] || return 1
-  [[ "$w" != *" pr "* ]] || [ "${w##* pr }" = "${2##*#}" ] || return 1
-  [ "$3" != FAIL ] && [ "$4" = 0 ] && [ "$5" = 1 ] && [ "${6:--}" != gate ] && [ "${6:--}" != queue ]
-}
-
-# handed_off <item> <pr> <dirty> <in_pr> [<job>] -> exit 0 when this session's open PR is another item's and
-# nothing here is outside it: no dirty file, HEAD inside the PR, and no live waiter (gate or queue) still
-# running in the background. The PR is its parked item's (item_of's "review:<slug> pr <n>", the item's own pr:),
-# which fleet-dispatch's reap owns once the session ends (own_parked_pr gives a red one a fix-ci session and a
-# green one a lander), or an open item's that names it in its pr: (pr_owner, collect's "handed:<slug> pr <n>"),
-# such as a re-gate item it was handed to, or the gated board row its item was returned to (handed_item's row:<id>). Either way it is no longer the session's to finish: agent-60 handed
-# red #3320 to ucp-3413 and read STALLED CI red, close --self keep, so it could never wind down (ar-5184).
-handed_off() {
-  [[ "$1" == review:*" pr "* || "$1" == handed:*" pr "* ]] && [ "${1##* pr }" = "${2##*#}" ] && [ "$3" = 0 ] && [ "$4" = 1 ] \
-    && [ "${5:--}" != gate ] && [ "${5:--}" != queue ]
-}
-
 # handed_item <item_of's answer> <its relation> <pr state> <queue lines: q_row> <clone|-> <sibling repo|-> <pr> <dirty>
 # <in_pr> <job> <session id> <server:tmux session> [<the item's board row, project:id|->] -> the item the bucket reads:
 # handed:<slug> pr <n> when the PR is open, pr_owner names an open item that owns it, and handed_off passes on it, so the
@@ -865,85 +669,6 @@ handed_on() {
   fi
 }
 
-# session_finished: session_bucket's arguments -> exit 0 when the work half of DONE holds
-# (phases all ticked, no ask, nothing unlanded, not a red-main suspect). It skips status,
-# plan mode, a heavy child and the idle threshold, so a session can check its own row mid-turn, when that row always reads WORKING busy.
-session_finished() {
-  case "$(bucket_facts - 0 "$3" 0 "$FLEET_IDLE_MIN" "${@:6}")" in DONE*) return 0 ;; esac
-  return 1
-}
-
-# work_blockers <open ask ids, comma-separated> <session_bucket's arguments...> -> every reason
-# session_finished is false, "; "-separated, empty when it is true. The ids lead so a new
-# session_bucket argument never moves them.
-# bucket_facts names only the first reason; a session told it is unfinished needs all of them.
-work_blockers() {
-  local ids="$1"; shift
-  local asks="$3" git="$6" dirty="$7" ahead="$8" pr="$9" state="${10}" ci="${11}" inpr="${12}" \
-        red="${13:--}" phases="${14:--}" next="${15:--}" item="${20:--}" b=() id merged=0 left=0 out="" nm="" mwhy="nothing merged" cs=""
-  [ "${18:--}" = - ] || nm=" (${18})"
-  # A PR of the session's own merged while another is open or unread: landed stays - (nothing is landed
-  # until every PR settles), but "nothing merged" would deny the PR the transcript and `prs` name (ar-165).
-  [ "${23:--}" = - ] || mwhy="only ${23} merged"
-  { [ "$state" = - ] || [ "$state" = CLOSED ]; } && [ "${19:--}" != - ] && merged=1
-  if [ -n "$ids" ]; then
-    for id in ${ids//,/ }; do b+=("open ask $id"); done
-  elif [ "$asks" -gt 0 ]; then b+=("$asks open ask(s)"); fi
-  if [ "$git" = gone ]; then :
-  elif [ "$git" != 1 ]; then b+=("not in a git repo")
-  else
-  case "$state" in
-    MERGED)
-      merged=1
-      [ "$red" != - ] && b+=("nightly red after PR #$pr: $red")
-      [ "$dirty" -gt 0 ] && b+=("$dirty dirty file(s)$nm")
-      [ "$inpr" != 1 ] && b+=("commits after merged PR #$pr") ;;
-    OPEN) if handed_off "${20:--}" "$pr" "$dirty" "$inpr" "${17:--}"; then merged=1
-          elif [[ "${21:--}" == "failed "* ]]; then
-            if validate_failed_done "${20:--}" "$dirty" "$inpr"; then merged=1 left=1
-            else b+=("PR #$pr failed validation (${21#failed })"); fi
-          elif [[ "${21:--}" == "lapsed "* ]]; then b+=("PR #$pr open, ${21#lapsed } has nobody landing it")
-          elif [ "${21:--}" != - ]; then b+=("PR #$pr open, waiting on ${21}")
-          elif pr_left "${20:--}" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then merged=1 left=1; else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
-    CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
-    *)
-      cs="$(canary_open "${20:--}")"; [ $((dirty + ahead)) -gt 0 ] || item="$(lander_rest "$item" "${26:--}" "${17:--}")"
-      if [ -n "$cs" ] && [ "$dirty" -gt 0 ]; then b+=("$dirty dirty file(s)$nm, $(canary_step "$cs")")
-      elif [ -n "$cs" ] && [ "$ahead" -gt 0 ]; then b+=("$ahead file(s) not on the default branch, $(canary_step "$cs")")
-      else
-        [ "$dirty" -gt 0 ] && b+=("$dirty dirty file(s)$nm, no PR")
-        [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR")
-      fi ;;
-  esac
-  # A failed validation (validate_failed_bucket), an item that moved on with the PR (pr_left) or a lander that ended its turn (lander_rest) took its phases along.
-  [ "$left" = 1 ] || [[ "${20:--}" == own:* && "$item" = - ]] ||
-  case "$phases" in
-    # An item that moved on took the work with it: nothing here is left to finish.
-    -) [ "$merged" = 1 ] || [[ "${20:--}" == moved:* ]] || b+=("no plan file and $mwhy") ;;
-    none) [ "$merged" = 1 ] || b+=("plan has no ## Phases checklist and $mwhy") ;;
-    missing) [[ "${20:--}" == moved:* ]] || b+=("its plan file is missing") ;;
-    *) if [ "${phases%/*}" -ge "${phases#*/}" ] || [[ "$next" == queued:* ]]; then :
-       else b+=("next phase: $next"); fi ;;
-  esac
-  if [[ "$item" == own:* ]]; then
-    # Every phase ticked or held by another item leaves only the item to close (the requeued
-    # case, ucp-agent-82 2026-11-11: apo-120 stayed open after its partial landing while its
-    # phases ran as items elsewhere). Its close verdict is then after, not keep.
-    local own="${item#own:}" held=0
-    case "$phases" in -|none|missing) ;; *) { [ "${phases%/*}" -ge "${phases#*/}" ] || [[ "$next" == queued:* ]]; } && held=1 ;; esac
-    for id in ${own//,/ }; do
-      if [ "$held" = 1 ]; then b+=("its item $id is still open with every phase done or queued")
-      else b+=("its item $id is running here"); fi
-    done
-  fi
-  fi
-  for id in "${b[@]}"; do out="${out:+$out; }$id"; done
-  # A finished session is told to stop its shell; any other one is held up by it.
-  [ -n "$out" ] && [ "$1" = shell ] && [ "${17:--}" = hung ] && [ "$5" -ge "$FLEET_IDLE_MIN" ] \
-    && out="$out; $HUNG_REASON"
-  printf '%s' "$out"
-}
-
 # carried_by <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> -> for an own:<slugs> answer, the
 # comma list of running items (or a held `-close` item) in another session (not this session id, not this tmux session) filed from one of those
 # slugs. A waiting or review item is blocked on someone, not working, so it carries nothing (`from: item:<slug>`, which
@@ -1014,28 +739,6 @@ item_landers() {
   printf '%s' "${out:--}"
 }
 
-# clean_bucket <landed> <phases> <next> <item> <cron> <carried> <landers> <job> -> bucket_facts' answer for a clean tree with
-# nothing on the branch and no PR: DONE once every own item is a lander that ended its turn (lander_rest), else the plan's.
-clean_bucket() {
-  local rest; rest="$(lander_rest "$4" "$7" "$8")"
-  if [[ "$4" == own:* && "$rest" = - ]]; then
-    echo "DONE clean, nothing on the branch, its lander item ${4#own:} ended its turn: reap hands it back to own_parked_pr"
-  elif [ "$1" != - ]; then plan_bucket "clean, nothing on the branch, its PRs $1 merged" "$2" "$3" 1 "$rest" "$5" "$6"
-  else plan_bucket "clean, nothing on the branch" "$2" "$3" 0 "$rest" "$5" "$6"; fi
-}
-
-# lander_rest <item_of's answer> <landers: item_landers' answer> <job> -> an own:<slugs> answer without its lander slugs, -
-# when none is left, any other answer as given. A live gate or queue waiter (agent-land) is the lander still landing: as
-# pr_left and handed_off, the answer is then left whole, and the session_bucket gate and shell branches read it WORKING. bucket_facts and work_blockers read it only for a clean tree with nothing
-# on the branch and no PR: a lander there neither names the row nor holds it.
-lander_rest() {
-  [[ "$1" == own:* && "${2:--}" != - && "${3:--}" != gate && "${3:--}" != queue ]] || { printf '%s' "$1"; return; }
-  local s out=""
-  local IFS=,
-  for s in ${1#own:}; do [[ ",$2," == *",$s,"* ]] || out="${out:+$out,}$s"; done
-  printf '%s' "${out:+own:$out}"; [ -n "$out" ] || printf -- -
-}
-
 # session_carried <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> <own item slugs> -> what carries
 # the session's own running items: the live items filed from them (carried_by) and the open PRs they record
 # (item_open_prs), one comma list, or -.
@@ -1047,50 +750,6 @@ session_carried() {
     [ "$prs" = - ] || out="${out:+$out,}$prs"
   fi
   printf '%s' "${out:--}"
-}
-
-# plan_bucket <reason so far> <phases> <next> <merged 0|1> [<item>] [<cron>] [<carried>]: nothing is unlanded, so the
-# plan decides. All phases ticked is DONE, and so is one whose unchecked phases are queue items
-# (next is queued:<slugs>); one left is LANDED naming it. A plan with no checklist,
-# or no plan file, is one phase of work: DONE once its PR merged. Without a merged PR, no
-# checklist is LANDED asking for one. No plan file goes by the queue item: one that moved on
-# (done, requeued, or running in another session) is DONE, one still running here with nothing
-# on the branch is STALLED, and with no item it is CHAT, the human's own conversation, which
-# closes on the same quiet timer as any session (FLEET_IDLE_CLOSE_MIN). 2026-11-05: agent-26
-# sat 22.5h and agent-21 a day after their items were requeued, escalated once and never wound down.
-# A queue item still running here is unfinished work whatever merged: a merged PR may be a side
-# item's, so it is STALLED naming the item, never DONE. 2026-11-06: unity-core-playground-agent-6
-# merged #1922 for steam-untested-reason, read DONE and was told to wind down while its own
-# steam-beta-cut-1106 was running with three release.yml runs in flight.
-# A next phase a live cron of the session runs is the session's own, in place: WORKING, never LANDED
-# (2026-11-16 the coordinator hub/dotfiles:1 read LANDED "P3 land today" and drew a wind-down nudge
-# while its hourly cron was landing P3).
-plan_bucket() {
-  local why="$1" phases="$2" next="$3" merged="${4:-0}" item="${5:--}" cron="${6:--}" carried="${7:--}" own=-
-  # The first running item names the row, so a side item starting or ending is not a new fact.
-  [[ "$item" == own:* ]] && { own="${item#own:}"; own="${own%%,*}"; }
-  case "$phases" in
-    -)    if [ "$merged" = 1 ]; then plan_done "$why" "$own" ", no plan file, its PR landed" "" "$carried"
-          else case "$item" in
-            moved:*) echo "DONE $why, no plan file, its item ${item#moved:}" ;;
-            own:*)   if [ "$carried" = - ]; then echo "STALLED $why, no plan file, its item $own is running here"
-                     else echo "WORKING $why, no plan file, its item $own is carried by live items: $carried"; fi ;;
-            *)       echo "CHAT $why, no plan file, no queue item: the human's conversation" ;;
-          esac; fi ;;
-    none) if [ "$merged" = 1 ]; then plan_done "$why" "$own" ", single-phase plan, its PR landed" "" "$carried"
-          else echo "LANDED $why, plan has no ## Phases checklist"; fi ;;
-    # A recorded plan that is nowhere has phases no one can read: never finished, whatever merged,
-    # unless its item moved on and took the work (ar-2368).
-    missing) case "$item" in
-            moved:*) echo "DONE $why, its plan file is missing, its item ${item#moved:}" ;;
-            *)       echo "STALLED $why, its plan file is missing" ;;
-          esac ;;
-    *)
-      if [ "${phases%/*}" -ge "${phases#*/}" ]; then plan_done "$why" "$own" ", all ${phases#*/} phases done" held "$carried"
-      elif [[ "$next" == queued:* ]]; then plan_done "$why" "$own" ", its next phases are queue items: ${next#queued:}" held "$carried"
-      elif [ "$cron" = yes ]; then echo "WORKING $why, a live cron runs its next phase: $next"
-      else echo "LANDED $why, next phase: $next"; fi ;;
-  esac
 }
 
 # plan_keys_read -> "<phase key> TAB <plan file>" for each plan a queue item of this pass names, for plan_copy_of.
@@ -1114,15 +773,4 @@ plan_copy_of() {
   own="$(plan_phase_key "$1" | tr '\n' '\037')"
   [ -n "$own" ] || return 0
   K="$own" awk -F'\t' '$1 == ENVIRON["K"] { n++; f = $2 } END { if (n == 1) print f }' "$keys"   # ENVIRON: -v would read a backslash in a name
-}
-
-# plan_done <why> <first running item here|-> <DONE's reason after why> [held] [<carried>] -> DONE, or STALLED
-# naming the item when one still runs here (WORKING when live items it filed carry it, carried_by); held
-# (every checklist phase done or queued) says the item is all that is left open (work_blockers' wording,
-# which the close verdict reads).
-plan_done() {
-  if [ "$2" = - ]; then echo "DONE $1$3"
-  elif [ "${5:--}" != - ]; then echo "WORKING $1, its item $2 is carried by live items: $5"
-  elif [ "${4:-}" = held ]; then echo "STALLED $1, its item $2 is still open with every phase done or queued"
-  else echo "STALLED $1, its item $2 is running here"; fi
 }
