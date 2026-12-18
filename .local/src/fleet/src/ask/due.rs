@@ -632,22 +632,6 @@ fn unpark_file(env: &Env, f: &Path) {
     env.changed();
 }
 
-/// Whether the system parked the ask, not the human: expire's idle park (`parked_by`), or the batch's,
-/// whose park began with its `batch_parked` stamp. A hand park later on the same ask starts later.
-fn system_park(ask: &Ask) -> bool {
-    if !ask.get("parked_by").is_empty() {
-        return true;
-    }
-    match (
-        sys::epoch_of(ask.get("batch_parked")),
-        sys::epoch_of(ask.get("parked_at")),
-    ) {
-        // The batch writes the stamp, then parks: the two reads of the clock are a moment apart.
-        (Some(stamp), Some(at)) => (at - stamp).abs() <= 60,
-        _ => false,
-    }
-}
-
 /// The one board row `text` names, `<code>-<n>` with a tracker code, as a whole word. None for no
 /// row, or for two different ones.
 pub(super) fn row_named(codes: &[String], text: &str) -> Option<String> {
@@ -817,7 +801,8 @@ fn dated_word(question: &str) -> Option<String> {
 ///   - An audit unreviewed after AUDIT_HOURS is cancelled: it ends as silence.
 ///   - An ask past IDLE_DAYS that no live session, no queue item and no open board row waits on is
 ///     parked, marked `parked_by: idle`; back from that park and still idle, it is cancelled.
-///   - An ask the system parked (idle or batch) that an open board row is now gated on is unparked.
+///   - An ask the system parked (`parked_by: idle` or `batch`) that an open board row is now gated on
+///     is unparked; a hand park, which drops the mark, is left.
 ///
 /// A parked ask is otherwise left until it is back and an ask with a check is left to check_settle, unless its
 /// task row was dropped; one with a resume command of its own is never idle: the answer starts work.
@@ -839,7 +824,8 @@ pub fn expire(env: &Env, dry: bool) -> Out {
         let id = ask.get("id").to_string();
         // A row gated on the ask after the system parked it waits on an answer the park hides
         // (vsxdd9, batch-parked to 12-20 under a gated row, ar-10221). A hand park is the human's.
-        if parked && system_park(&ask) && rules.gated(env, &ask) == Some(true) {
+        // A system park carries `parked_by` (idle or batch); a hand park drops it.
+        if parked && !ask.get("parked_by").is_empty() && rules.gated(env, &ask) == Some(true) {
             out += &format!(
                 "{}\t{id}\tunpark\tan open board row is gated on it, so the park would hide that row's blocker\n",
                 ask.get("project")
@@ -1360,7 +1346,10 @@ fn batch_park_left(env: &Env, file: &str) {
         if !parked {
             fm_drop(&f, &["batch_parked"]);
             eprintln!("agent-ask batch: could not park {id}; it stays in the batch");
+            continue;
         }
+        // The park drops `parked_by` as a hand park's would; the mark says the system parked it.
+        fm_set(&f, &[("parked_by", "batch")]);
     }
 }
 

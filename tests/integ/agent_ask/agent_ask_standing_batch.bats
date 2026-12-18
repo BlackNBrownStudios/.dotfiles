@@ -220,10 +220,13 @@ batch_ask() {
   "$AGENT_ASK" batch >/dev/null 2>&1
   local stamp; stamp="$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p')"
   [ -n "$stamp" ]
+  # the batch marks its park, so expire can unpark it once a row is gated on it (ar-10221)
+  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^parked_by: //p')" batch
   # an unpark and a park by hand leave the stamp: the batch's one park is spent
   "$AGENT_ASK" unpark "$back" 2>/dev/null
   "$AGENT_ASK" park "$back" 2>/dev/null
   assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p')" "$stamp"
+  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^parked_by: //p')" ''
   # its park runs out, and a later batch still lists it from yesterday
   sed -i 's/^parked_until: .*/parked_until: 2000-01-02T00:00:00Z/' "$(ask_file "$back")"
   # negative control: an ask parked by hand, now back, has its one batch park still to come

@@ -97,7 +97,7 @@ load 'common'
 @test "expire unparks an ask the system parked once a board row is gated on it, never parks or closes a gated one, and leaves a hand park (ar-10221)" {
   # 2026-12-17: vsxdd9 sat batch-parked to 12-20 under a row gated on it, so the row's blocker was hidden.
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  local idle batch hand rehand fresh stamp id
+  local idle batch hand rehand fresh id
   idle="$(CLAUDE_CODE_SESSION_ID=sid-gone post demo 'flash it?')"
   batch="$(post demo 'ship it?')"
   hand="$(post demo 'swap it?')"
@@ -108,10 +108,10 @@ load 'common'
   grep -qx 'parked_by: idle' "$(ask_file "$idle")"
   aged "$fresh" '-4 days'
   for id in "$batch" "$hand" "$rehand"; do "$AGENT_ASK" park "$id" 2>/dev/null; done
-  # The batch stamps, then parks; a hand park on a batch-parked ask starts later than its stamp.
-  stamp="$(sed -n 's/^parked_at: //p' "$(ask_file "$batch")")"
-  printf 'batch_parked: %s\n' "$stamp" >> "$(ask_file "$batch")"
-  printf 'batch_parked: %s\n' "$(date -d '-1 day' +%Y-%m-%dT%H:%M:%S%z)" >> "$(ask_file "$rehand")"
+  # The batch marks its park; a hand park on a batch-parked ask drops the mark.
+  printf 'parked_by: batch\n' | tee -a "$(ask_file "$batch")" >> "$(ask_file "$rehand")"
+  "$AGENT_ASK" park "$rehand" 2>/dev/null
+  refute grep -q '^parked_by:' "$(ask_file "$rehand")"
   jq -cn --arg a "${idle,,}" --arg b "${batch,,}" --arg c "${hand,,}" --arg d "${rehand,,}" --arg e "${fresh,,}" \
     '{rows: [{id: "demo-1", state: "open", tags: ["ask/\($a)/go", "ask/\($b)"]}, {id: "demo-2", state: "doing", tags: ["ask/\($c)", "ask/\($d)"]}], later: [{id: "demo-3", tags: ["ask/\($e)"]}]}' > "$NOTES_FIXTURE/board.json"
   run "$AGENT_ASK" expire --dry-run
