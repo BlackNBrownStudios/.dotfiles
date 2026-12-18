@@ -998,6 +998,29 @@ EOF
   assert_output 0
 }
 
+# 2026-12-15: `drop ar-9372 --done-by` killed dotfiles-agent-69, the batch review session, because the trainee row's
+# session: still named it (ar-9820).
+@test "drop of a trainee row in review leaves the session its session: names running; a running trainee row still closes it" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo MERGED > "$SANDBOX/pr-8"
+  "$AQ" add --project game --running --session lab:game-agent-6 --slug tr "trainee row"
+  "$AQ" set tr origin=run trainee=agy:hydrogen
+  "$AQ" move tr review
+  run "$AQ" drop tr --done-by Org/game#8 --why "landed another way"
+  assert_success
+  assert_output --partial "left lab:game-agent-6 open"
+  run grep -c kill-session "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # negative control: the same row still running owns its session
+  "$AQ" add --project game --running --session lab:game-agent-7 --slug tr2 "trainee row"
+  "$AQ" set tr2 origin=run trainee=agy:hydrogen
+  run "$AQ" drop tr2 --done-by Org/game#8 --why "landed another way"
+  assert_success
+  run grep -- "-L lab kill-session -t =game-agent-7" "$NOTES_FIXTURE/calls.log"
+  assert_success
+}
+
 @test "cancel never kills a world session, even one an item says dispatch made" {
   export TMUX_SERVERS_DIR="$REPO_ROOT/.config/tmux-servers"
   "$AQ" add --project game --running --session hub:dotfiles --slug wrong "a bad record"
