@@ -1413,8 +1413,7 @@ Usage:
   agentctl logs <name> [-f]      Tail merged stdout+stderr+inbox (use -f to follow)
   agentctl reload [--if-stale]   Rescan agents/, regenerate timers, daemon-reload; --if-stale only when a timer lags its conf
 
-The front door is kblab: `kblab runner <verb>`, `kblab runners <verb>` and `kblab budget <verb>`
-run these, and `kblab help` lists the action table's rows the hub and agent-web run.
+The front door is kblab: `kblab help` lists its nouns, these verbs and the action table's rows.
 
 Configs live at ~/.config/agentctl/agents/<name>.conf.
 See ~/.config/agentctl/README.md for the schema.

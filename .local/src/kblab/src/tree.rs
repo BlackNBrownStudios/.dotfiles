@@ -18,9 +18,16 @@ pub struct Backend {
     pub describe: &'static str,
 }
 
+/// The words kblab answers itself, ahead of the tree; no noun may take one.
+pub const BUILTINS: &[(&str, &str)] = &[
+    ("help", "list the nouns and their verbs"),
+    ("completion", "print the zsh completion"),
+];
+
 /// agentctl's runner verbs a person runs. Its start, stop, restart, reload and budget raise are
 /// action rows (confirmed and audited), so they are not here; `report`, `enabled` and
-/// `stage-free` are a runner's and its unit's own calls, so they stay agentctl-only.
+/// `stage-free` are a runner's and its unit's own calls, so they stay agentctl-only. Each entry
+/// is transitional: it goes when its verb becomes an action row.
 pub const BACKENDS: &[Backend] = &[
     Backend {
         noun: "runner",
@@ -279,12 +286,12 @@ pub fn verb_help(n: &Noun, v: &Verb) -> String {
                 d.on.name()
             ));
             if d.confirm != Confirm::No {
-                let n = if d.confirm == Confirm::Twice {
+                let times = if d.confirm == Confirm::Twice {
                     "twice"
                 } else {
                     "once"
                 };
-                out.push(format!("asks for a confirm ({n}); --yes gives it"));
+                out.push(format!("asks for a confirm ({times}); --yes gives it"));
             }
             if !d.cli.is_empty() {
                 out.push(format!("stands for: {}", d.cli.join(", ")));
@@ -310,7 +317,10 @@ pub fn zsh(t: &Tree) -> String {
     for n in &t.nouns {
         s += &format!("      {}\n", spec(&n.word, &n.words().join(" ")));
     }
-    s += "      'completion:print the zsh completion'\n    )\n    _describe noun items\n    return\n  fi\n  case $words[2] in\n";
+    for (w, d) in BUILTINS {
+        s += &format!("      {}\n", spec(w, d));
+    }
+    s += "    )\n    _describe noun items\n    return\n  fi\n  case $words[2] in\n";
     for n in &t.nouns {
         s += &format!(
             "  {})\n    if (( CURRENT == 3 )); then\n      items=(\n",
@@ -355,7 +365,7 @@ mod tests {
     fn unresolved(t: &Tree) -> Vec<String> {
         let mut bad = t.duplicates();
         for n in &t.nouns {
-            if ["help", "completion"].contains(&n.word.as_str()) {
+            if BUILTINS.iter().any(|(w, _)| *w == n.word) {
                 bad.push(format!("noun {} hides kblab's own", n.word));
             }
             for v in &n.verbs {

@@ -1,15 +1,7 @@
 //! `kblab`: the one front door. `kblab <noun> <verb> [target] [key=value ...]` runs an action
-//! table row (`hub_core::action_table`, the controls the hub TUI and agent-web run too) or a verb
-//! another tool still owns, from one tree (`tree.rs`) that help and zsh completion are generated
-//! from. The grammar: `~/.local/src/docs/cli.md`.
-//!
-//! A row that asks for a confirm prompts on a terminal (a `Twice` row twice) unless `--yes` is
-//! given; with no terminal and no `--yes` it is refused. Each `do` row run that was confirmed is
-//! one line on the operator audit log (`hub_core::audit`, `via: cli`); one declined or refused for
-//! want of a confirm ran nothing and writes none.
-//!
-//! Exit 0 on success, 1 when the row refused or its command failed (the reason on stderr), 2 on a
-//! word the tree does not have or a malformed argument. A backend verb exits as its tool does.
+//! table row (`hub_core::action_table`) or a verb another tool still owns, from one tree
+//! (`tree.rs`) that help and zsh completion are generated from. The grammar, exits, confirm and
+//! audit rules: `~/.local/src/docs/cli.md`.
 
 mod tree;
 
@@ -30,7 +22,6 @@ struct Call {
     yes: bool,
     json: bool,
     dry_run: bool,
-    help: bool,
 }
 
 /// A row's words: flags, `key=value`, and one bare word as `target` when the row takes one.
@@ -42,7 +33,6 @@ fn parse(def: &Def, words: &[String]) -> Result<Call, String> {
             "--yes" | "-y" => c.yes = true,
             "--json" => c.json = true,
             "--dry-run" => c.dry_run = true,
-            "--help" | "-h" => c.help = true,
             _ => {
                 let (k, v) = match a.split_once('=').filter(|(k, _)| !k.is_empty()) {
                     Some(kv) => kv,
@@ -99,47 +89,38 @@ fn audit(def: &Def, args: &Args, r: &Result<String, String>) {
 
 /// `--json`: the row, whether it ran, and its output or error, one object.
 fn as_json(def: &Def, r: &Result<String, String>) -> String {
-    let mut o = serde_json::Map::new();
-    o.insert("action".into(), def.name.into());
-    o.insert("ok".into(), r.is_ok().into());
     match r {
-        Ok(out) => o.insert("output".into(), out.as_str().into()),
-        Err(e) => o.insert("error".into(), e.as_str().into()),
-    };
-    serde_json::Value::Object(o).to_string()
+        Ok(out) => serde_json::json!({"action": def.name, "ok": true, "output": out}),
+        Err(e) => serde_json::json!({"action": def.name, "ok": false, "error": e}),
+    }
+    .to_string()
 }
 
-/// Print `r` (stdout on success, stderr on failure) and exit 0 or `fail`.
-fn report(r: Result<String, String>, fail: u8) -> ExitCode {
-    match r {
-        Ok(out) => {
-            if !out.is_empty() {
-                println!("{out}");
-            }
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("kblab: {e}");
-            ExitCode::from(fail)
-        }
+/// Print `out` on stdout and exit 0.
+fn say(out: &str) -> ExitCode {
+    if !out.is_empty() {
+        println!("{out}");
     }
+    ExitCode::SUCCESS
+}
+
+/// Print `e` on stderr and exit `code`.
+fn die(e: &str, code: u8) -> ExitCode {
+    eprintln!("kblab: {e}");
+    ExitCode::from(code)
 }
 
 fn run_row(def: &Def, words: &[String], at: &str) -> ExitCode {
     let c = match parse(def, words) {
         Ok(c) => c,
-        Err(e) => return report(Err(format!("{at}: {e}")), 2),
+        Err(e) => return die(&format!("{at}: {e}"), 2),
     };
     if c.dry_run {
-        let args: Vec<String> = c.args.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        return report(
-            Ok(
-                format!("would run action row {} {}", def.name, args.join(" "))
-                    .trim_end()
-                    .to_string(),
-            ),
-            1,
-        );
+        let line: Vec<String> = ["would run action row".into(), def.name.into()]
+            .into_iter()
+            .chain(c.args.iter().map(|(k, v)| format!("{k}={v}")))
+            .collect();
+        return say(&line.join(" "));
     }
     let confirmed = def.confirm == Confirm::No
         || c.yes
@@ -149,15 +130,13 @@ fn run_row(def: &Def, words: &[String], at: &str) -> ExitCode {
         audit(def, &c.args, &r);
     }
     if c.json {
-        let ok = r.is_ok();
         println!("{}", as_json(def, &r));
-        return if ok {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::from(1)
-        };
+        return ExitCode::from(u8::from(r.is_err()));
     }
-    report(r, 1)
+    match r {
+        Ok(out) => say(&out),
+        Err(e) => die(&e, 1),
+    }
 }
 
 fn run_backend(b: &tree::Backend, words: &[String]) -> ExitCode {
@@ -168,10 +147,10 @@ fn run_backend(b: &tree::Backend, words: &[String]) -> ExitCode {
             .filter(|w| *w != "--dry-run")
             .collect();
         let argv = [&[b.bin][..], b.argv, &rest].concat();
-        return report(Ok(format!("would run {}", argv.join(" "))), 1);
+        return say(&format!("would run {}", argv.join(" ")));
     }
     let e = Command::new(b.bin).args(b.argv).args(words).exec();
-    report(Err(format!("{}: {e}", b.bin)), 1)
+    die(&format!("{}: {e}", b.bin), 1)
 }
 
 fn main() -> ExitCode {
@@ -179,44 +158,37 @@ fn main() -> ExitCode {
     let t = Tree::build();
     let first = argv.first().map(String::as_str).unwrap_or("help");
     match first {
-        "help" | "--help" | "-h" => return report(Ok(tree::help(&t)), 1),
-        "--version" | "-V" => return report(Ok(format!("kblab {}", env!("CARGO_PKG_VERSION"))), 1),
+        "help" | "--help" | "-h" => return say(&tree::help(&t)),
+        "--version" | "-V" => return say(&format!("kblab {}", env!("CARGO_PKG_VERSION"))),
         "completion" => {
             return match argv.get(1).map(String::as_str) {
                 Some("zsh") if argv.len() == 2 => {
                     print!("{}", tree::zsh(&t));
                     ExitCode::SUCCESS
                 }
-                _ => report(Err("usage: kblab completion zsh".into()), 2),
+                _ => die("usage: kblab completion zsh", 2),
             }
         }
         _ => {}
     }
     let Some(noun) = t.noun(first) else {
-        return report(
-            Err(format!(
-                "no noun {first}; the nouns are: {}",
-                t.words().join(" ")
-            )),
-            2,
-        );
+        let nouns = t.words().join(" ");
+        return die(&format!("no noun {first}; the nouns are: {nouns}"), 2);
     };
     let word = argv.get(1).map(String::as_str).unwrap_or("help");
     if matches!(word, "help" | "--help" | "-h") {
-        return report(Ok(tree::noun_help(noun)), 1);
+        return say(&tree::noun_help(noun));
     }
     let Some(verb) = noun.verb(word) else {
-        return report(
-            Err(format!(
-                "{first} has no verb {word}; its verbs are: {}",
-                noun.words().join(" ")
-            )),
+        let verbs = noun.words().join(" ");
+        return die(
+            &format!("{first} has no verb {word}; its verbs are: {verbs}"),
             2,
         );
     };
     let rest = &argv[2..];
     if rest.iter().any(|w| w == "--help" || w == "-h") {
-        return report(Ok(tree::verb_help(noun, verb)), 1);
+        return say(&tree::verb_help(noun, verb));
     }
     match &verb.leaf {
         Leaf::Row(def) => run_row(def, rest, &format!("{first} {word}")),

@@ -10,24 +10,19 @@ setup() {
   sandbox_init basic
 }
 
-@test "a word agentctl does not own is an unknown subcommand that names kblab" {
-  run "$AGENTCTL_BIN" intake
-  assert_failure
-  assert_output --partial 'unknown subcommand: intake'
-  assert_output --partial 'kblab <noun> <verb>'
-}
-
-@test "a row word with a kblab on PATH still does not fall through" {
+@test "a word agentctl does not own is an unknown subcommand, even with a kblab on PATH" {
   printf '#!/usr/bin/env bash\necho ran-kblab\n' > "$SANDBOX/bin/kblab"
   chmod +x "$SANDBOX/bin/kblab"
   run "$AGENTCTL_BIN" park 'target=lab/x:1' --yes
   assert_failure
+  assert_output --partial 'unknown subcommand: park'
+  assert_output --partial 'kblab <noun> <verb>'
   refute_output --partial 'ran-kblab'
 }
 
 @test "help succeeds, points at kblab and lists no action rows" {
   run "$AGENTCTL_BIN" help
   assert_success
-  assert_output --partial 'kblab runner <verb>'
+  assert_output --partial 'kblab help'
   refute_output --partial 'agentctl <action>'
 }
