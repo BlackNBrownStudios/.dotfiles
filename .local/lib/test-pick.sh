@@ -535,8 +535,8 @@ _TEST_PICK_CODE_AWK='
     # that holds a blank (an open one to the end of the line), which is data (an assignment, an echo,
     # a jq program), or a `"` (JSON: {"a":"b"} in a single quote, \"a\" in a double one); a name a declaration or read lists; an
     # argument of a command whose name holds a `-`, as no function here does, so it is another process
-    # (`agent-queue gate`); and the rest of a line from a word led by `{` or `[` with no blank after it,
-    # which no shell brace group or test is (a JSON or jq object, js). A quote of one word stays, as a
+    # (`agent-queue gate`); and the rest of a line from a word led by `{"`, `[{` or `["`, which no shell
+    # brace group, test, glob arm (`[nN]*)`) or subscript (`[k]=f`) is (a JSON line, js). A quote of one word stays, as a
     # callback name or a built one ("cmd_$verb") is; a `$(`, `<(` or `>(` starts a command of its own,
     # in a quote too. A line with a backtick, trap, eval or -c is left whole.
     function code(s,   n, i, c, o, q, qd, cp, md, iv, sp, Q, QB, M, P, J, pd, r, j, w, a, js) {
@@ -573,7 +573,7 @@ _TEST_PICK_CODE_AWK='
         if (q == "") {
           if (c ~ /[[:space:]]/) iv = 0
           else if (js && c ~ /[{}]/) ;
-          else if (cp && !iv && (c == "{" || c == "[") && substr(s, i + 1, 1) ~ /[^[:space:]]/ && substr(s, i, 2) != "[[") { js = 1; cp = 0; md = 2 }
+          else if (cp && !iv && substr(s, i, 2) ~ /^(\{"|\[[{"])/) { js = 1; cp = 0; md = 2 }
           else if (c ~ /[;&|{}]/) { cp = 1; md = 0; iv = 0; js = 0 }
           else if (c == "(") { pd++; cp = 1; md = 0; iv = 0 }
           else if (c == ")") {

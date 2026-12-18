@@ -653,8 +653,8 @@ _file_change() {
 
 # The test text is read through code() too (ar-10059): a touched name a test only carries as data (a
 # JSON object in a single quote with no blank, escaped quotes, a heredoc line led by `{"`, a
-# multi-word string) calls nothing; the same name run, in a `$(` inside JSON, or as a one-word quote
-# is still a call. delta-tool sources l.sh and calls nothing, so only the test's own call picks it.
+# multi-word string) calls nothing; the same name run, in a `$(` inside JSON, as a one-word quote or
+# after a glob case arm (`[nN]*)`, no JSON lead) is still a call. delta-tool sources l.sh and calls nothing, so only the test's own call picks it.
 @test "picker: a touched name in a test's JSON or string is no call; the same name as code is (ar-10059)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   _lib_repo
@@ -667,7 +667,7 @@ _file_change() {
     run test_picked .local/lib/l.sh tests/x.bats <<<"run delta-tool"$'\n'"$t"
     assert_failure
   done
-  for t in 'l_two' 'x=$(l_two)' '"l_two"' 'echo "{\"k\":\"$(l_two)\"}"'; do
+  for t in 'l_two' 'x=$(l_two)' '"l_two"' 'echo "{\"k\":\"$(l_two)\"}"' '  [nN]*) l_two ;;'; do
     echo "code: $t"
     run test_picked .local/lib/l.sh tests/x.bats <<<"run delta-tool"$'\n'"$t"
     assert_success
