@@ -139,20 +139,12 @@ impl Parents {
 }
 
 /// The texts of the project tree at `dir`, as (text, the note's version or None for a live
-/// sheet, label): the human sheet and the agent board, the live sheets of the projects it
-/// versions, then their `versions/` notes newest first.
+/// sheet, label): its sheet, the live sheets of the projects it versions, then its `versions/`
+/// and agent notes newest first.
 fn tree_texts(dir: &Path) -> Vec<(String, Option<V>, String)> {
-    let agent = projects::agent_dir(dir);
-    let lanes = [
-        (dir, "sheet", "versions"),
-        (agent.as_path(), "agent board", "agent/versions"),
-    ];
+    let sheet = |d: &Path| project_tasks::task_sheet(d).and_then(|p| fs::read_to_string(p).ok());
     let mut texts: Vec<(String, Option<V>, String)> = Vec::new();
-    for (lane, label, _) in lanes {
-        if let Some(t) = project_tasks::task_sheet(lane).and_then(|p| fs::read_to_string(p).ok()) {
-            texts.push((t, None, label.to_string()));
-        }
-    }
+    texts.extend(sheet(dir).map(|t| (t, None, "sheet".to_string())));
     // The live sheets of the projects it versions (a game the playground numbers), whose
     // rows its window reads. Their `versions/` notes number the game's legacy line, not this
     // project's, so they stay out.
@@ -160,23 +152,18 @@ fn tree_texts(dir: &Path) -> Vec<(String, Option<V>, String)> {
         let name = child
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        for (lane, label) in [
-            (child.clone(), "sheet"),
-            (projects::agent_dir(&child), "agent board"),
-        ] {
-            if let Some(t) =
-                project_tasks::task_sheet(&lane).and_then(|p| fs::read_to_string(p).ok())
-            {
-                texts.push((t, None, format!("{name} {label}")));
-            }
-        }
+        texts.extend(sheet(&child).map(|t| (t, None, format!("{name} sheet"))));
     }
-    for (lane, _, notes) in lanes {
-        let mut found = projects::version_notes(&lane.join("versions"));
+    let notes = [
+        (dir.join("versions"), "versions"),
+        (projects::agent_versions_dir(dir), "agent/versions"),
+    ];
+    for (vdir, label) in notes {
+        let mut found = projects::version_notes(&vdir);
         found.sort_by_key(|a| std::cmp::Reverse(a.0));
         texts.extend(found.into_iter().filter_map(|(v, path)| {
             let t = fs::read_to_string(&path).ok()?;
-            Some((t, Some(v), format!("{notes}/{}.md", fmt_version(v))))
+            Some((t, Some(v), format!("{label}/{}.md", fmt_version(v))))
         }));
     }
     texts
@@ -270,7 +257,7 @@ pub(crate) fn in_some_version(line: &str) -> bool {
 /// The open feature epics of the human sheet at `dir` as (aimed, backlog): aimed carries a
 /// release tag, backlog does not ([`in_some_version`]). A standing epic (`<system> to standard`)
 /// is upkeep, not a feature, so neither counts it, the rule Deliverables uses (hub-core
-/// `page::is_standing`); an epic on the agent sheet is not read. What the board strip shows as
+/// `page::is_standing`). What the board strip shows as
 /// `Release epics E | Epic backlog B`.
 pub(crate) fn strip_counts(dir: &Path) -> (usize, usize) {
     let Some(content) = project_tasks::task_sheet(dir).and_then(|p| fs::read_to_string(p).ok())
@@ -362,8 +349,6 @@ pub(crate) struct BacklogEpic {
     pub add_weight: u32,
     /// Human-sheet ids to aim at the target, the epic first, then each leaf counted past it.
     pub moves: Vec<String>,
-    /// Agent-board ids counted past the target, aimed with `ptask --owner agent move`.
-    pub agent_moves: Vec<String>,
 }
 
 /// A parent none of whose children is open ([`Index::spent`]).
@@ -384,9 +369,9 @@ pub(crate) struct Index {
 }
 
 impl Index {
-    /// Read the tree of the project at `dir`, whose open version is `cur`: the human sheet and
-    /// the agent board first, then their `versions/` notes newest first, so the live copy of a
-    /// row (one carried, or listed in a note) is the one kept.
+    /// Read the tree of the project at `dir`, whose open version is `cur`: the task sheet first,
+    /// then its `versions/` and `agent/versions/` notes newest first, so the live copy of a row
+    /// (one carried, or listed in a note) is the one kept.
     ///
     /// Only the rows the tree needs are parsed: a row naming a parent, an epic, and a row some
     /// `#of/` names. A project with neither costs one substring scan per note.
@@ -749,9 +734,6 @@ impl Index {
                     // adds nothing: add_weight is exactly what the moves carry.
                     match (&n.id, j == i) {
                         (_, true) => {}
-                        (Some(id), false) if n.at.starts_with("agent board") => {
-                            b.agent_moves.push(id.clone());
-                        }
                         (Some(id), false) => b.moves.push(id.clone()),
                         (None, false) => continue,
                     }
@@ -903,14 +885,21 @@ mod tests {
     const V14: Option<V> = Some((1, 4, 0));
     const V15: Option<V> = Some((1, 5, 0));
 
-    /// A project dir under the temp dir holding `files` (path relative to it, content).
+    /// The [`project`] entry whose rows go on the sheet as the agent's (`#owner/agent`).
+    const AGENT: &str = "agent rows";
+
+    /// A project dir under the temp dir holding `files` (path relative to it, content), then the
+    /// [`AGENT`] entries' rows added to its sheet.
     fn project(tag: &str, files: &[(&str, &str)]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("notes-epics-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        for (rel, body) in files {
+        for (rel, body) in files.iter().filter(|(rel, _)| *rel != AGENT) {
             let path = dir.join(rel);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, body).unwrap();
+        }
+        for (_, rows) in files.iter().filter(|(rel, _)| *rel == AGENT) {
+            crate::agent_sheet::fixture::add_agent_rows(&dir, rows);
         }
         dir
     }
@@ -937,7 +926,7 @@ Version: v1.4.0 #alpha
             &[
                 ("README.md", HUMAN),
                 (
-                    "agent/README.md",
+                    AGENT,
                     "# demo\n\n## Tasks\n\
                      - [ ] feat(rollup): first #size/m #of/dm-2 <!-- id:dm-3 -->\n\
                      - [x] feat(rollup): second #size/s #of/dm-2 <!-- id:dm-4 done:2026-11-05 pr:7 -->\n",
@@ -961,7 +950,7 @@ Version: v1.4.0 #alpha
                 ..EpicProgress::default()
             }]
         );
-        assert_eq!(ix.open_under("dm-2"), vec!["dm-3 (agent board line 4)"]);
+        assert_eq!(ix.open_under("dm-2"), vec!["dm-3 (sheet line 7)"]);
         assert!(ix.open_under("dm-3").is_empty(), "a leaf closes freely");
     }
 
@@ -985,10 +974,9 @@ Version: v1.4.0 #alpha
                      - [ ] epic(notes): notes to standard <!-- id:dm-8 -->\n",
                 ),
                 (
-                    "agent/README.md",
+                    AGENT,
                     "# demo\n\n## Tasks\n\
-                     - [ ] feat(feat): c #size/s #v1.6.0 #of/dm-2 <!-- id:dm-5 -->\n\
-                     - [ ] epic(feat): agent lane epic <!-- id:dm-9 -->\n",
+                     - [ ] feat(feat): c #size/s #v1.6.0 #of/dm-2 <!-- id:dm-5 -->\n",
                 ),
             ],
         );
@@ -1004,27 +992,25 @@ Version: v1.4.0 #alpha
             ["dm-8"],
             "only `<system> to standard` stands (fleet-bench landed_unverified)"
         );
-        let planned = |add_weight, moves: &[&str], agent_moves: &[&str]| BacklogEpic {
+        let planned = |add_weight, moves: &[&str]| BacklogEpic {
             id: "dm-2".into(),
             title: "planned".into(),
             add_weight,
             moves: moves.iter().map(|s| s.to_string()).collect(),
-            agent_moves: agent_moves.iter().map(|s| s.to_string()).collect(),
         };
         let childless = BacklogEpic {
             id: "dm-7".into(),
             title: "no story yet".into(),
             add_weight: 21,
             moves: vec!["dm-7".into()],
-            agent_moves: vec![],
         };
         assert_eq!(
             ix.backlog_for(V15.unwrap()),
-            vec![planned(9, &["dm-2", "dm-4"], &["dm-5"]), childless]
+            vec![planned(9, &["dm-2", "dm-4", "dm-5"]), childless]
         );
         assert_eq!(
             ix.backlog_for((1, 6, 0))[0],
-            planned(0, &["dm-2"], &[]),
+            planned(0, &["dm-2"]),
             "rows already due by the target add nothing; only the epic needs aiming"
         );
         let _ = fs::remove_dir_all(&dir);
@@ -1043,7 +1029,7 @@ Version: v1.4.0 #alpha
                      - [x] feat(rollup): the story #size/l <!-- id:dm-2 done:2026-11-05 pr:9 -->\n",
                 ),
                 (
-                    "agent/README.md",
+                    AGENT,
                     "# demo\n\n## Tasks\n\
                      - [x] feat(rollup): first #size/m #of/dm-2 <!-- id:dm-3 done:2026-11-04 pr:7 -->\n",
                 ),
@@ -1071,7 +1057,7 @@ Version: v1.4.0 #alpha
             &[
                 ("README.md", HUMAN),
                 (
-                    "agent/README.md",
+                    AGENT,
                     "# demo\n\n## Tasks\n\
                      - [ ] feat(rollup): now #size/s #of/dm-2 <!-- id:dm-3 -->\n\
                      - [ ] feat(rollup): later #v1.5.0 #size/m #of/dm-2 <!-- id:dm-4 -->\n\
@@ -1107,10 +1093,7 @@ Version: v1.4.0 #alpha
         };
         let verify =
             "- [/] check(epics): verify dm-1 one estimate #size/s #high #of/dm-1 <!-- id:dm-3 -->";
-        let dir = project(
-            "verify",
-            &[("README.md", sheet), ("agent/README.md", &board(verify))],
-        );
+        let dir = project("verify", &[("README.md", sheet), (AGENT, &board(verify))]);
         let ix = Index::of(&dir, V14);
         assert_eq!(
             parent_of(verify).as_deref(),
@@ -1130,13 +1113,10 @@ Version: v1.4.0 #alpha
         // NEGATIVE CONTROL: the same row typed as a gap under the epic is one of its open leaves.
         let gap =
             "- [ ] fix(epics): verify dm-1 one estimate #size/s #high #of/dm-1 <!-- id:dm-3 -->";
-        let dir = project(
-            "verify-gap",
-            &[("README.md", sheet), ("agent/README.md", &board(gap))],
-        );
+        let dir = project("verify-gap", &[("README.md", sheet), (AGENT, &board(gap))]);
         let ix = Index::of(&dir, V14);
         assert_eq!((ix.epics()[0].open, ix.epics()[0].done), (1, 1));
-        assert_eq!(ix.open_under("dm-1"), vec!["dm-3 (agent board line 5)"]);
+        assert_eq!(ix.open_under("dm-1"), vec!["dm-3 (sheet line 7)"]);
     }
 
     #[test]
@@ -1248,7 +1228,7 @@ Version: v1.4.0 #alpha
     }
 
     #[test]
-    fn doctor_names_the_open_rows_on_either_sheet_that_reach_no_epic() {
+    fn doctor_names_the_open_rows_of_either_owner_that_reach_no_epic() {
         let board = "## Tasks\n\
                      - [/] feat(a): filed by an item #of/dm-1 <!-- id:dm-2 -->\n\
                      - [/] feat(a): filed with no epic <!-- id:dm-3 -->\n\
@@ -1264,22 +1244,25 @@ Version: v1.4.0 #alpha
                     "README.md",
                     "# demo\nVersion: v1.4.0\n\n## Tasks\n- [ ] epic(a): menus <!-- id:dm-1 -->\n- [ ] fix(a): the human's own <!-- id:dm-8 -->\n",
                 ),
-                ("agent/README.md", board),
+                (AGENT, board),
             ],
         );
         let ix = Index::of(&dir, V14);
         let sheet = fs::read_to_string(dir.join("README.md")).unwrap();
-        let mut got = ix.rootless("agent board", board);
-        got.extend(ix.rootless("sheet", &sheet));
         // dm-7's chain breaks at a row that is not here, which `findings` names, so it is not
         // counted twice; an epic is the root itself.
-        assert_eq!(got, vec!["dm-3", "agent board line 4", "dm-5", "dm-8"]);
+        assert_eq!(
+            ix.rootless("sheet", &sheet),
+            vec!["dm-8", "dm-3", "sheet line 9", "dm-5"]
+        );
         // NEGATIVE CONTROL: with no open epic in the project there is none to file a row
         // under, so nothing is listed.
-        let none = project("rootless-none", &[("agent/README.md", board)]);
-        assert!(Index::of(&none, V14)
-            .rootless("agent board", board)
-            .is_empty());
+        let none = project(
+            "rootless-none",
+            &[("README.md", "# demo\n\n## Tasks\n"), (AGENT, board)],
+        );
+        let sheet = fs::read_to_string(none.join("README.md")).unwrap();
+        assert!(Index::of(&none, V14).rootless("sheet", &sheet).is_empty());
     }
 
     #[test]
@@ -1289,16 +1272,14 @@ Version: v1.4.0 #alpha
                      - [ ] feat(a): huge #size/xl <!-- id:dm-2 -->\n\
                      - [ ] epic(a): sized right #size/xl <!-- id:dm-3 -->\n";
         let f = projects::row_findings(board, true);
-        assert!(
-            f.contains(&"line 2: an epic belongs on the human sheet, not the agent board".into())
-        );
+        assert!(f.contains(&"line 2: an epic is the human's, not an agent row".into()));
         assert!(
             f.contains(&"line 3: #size/xl is an epic's size; split the row or size it l".into())
         );
         assert!(!f.iter().any(|l| l.starts_with("line 4: #size/xl")));
         assert!(!projects::row_findings(board, false)
             .iter()
-            .any(|l| l.contains("agent board")));
+            .any(|l| l.contains("agent row")));
     }
 
     #[test]

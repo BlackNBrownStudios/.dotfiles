@@ -662,7 +662,7 @@ fi
 # --- 7b. a shipping app or game's sheet is ahead of its newest release tag --------------
 # The sheet's `Version:` is the next open version and the git tag is the version shipped,
 # so a sheet at or below its newest tag is working on a release that already went out.
-# `agentctl-wave-roll` rolls the sheet (and its agent board) once a tag reaches it, every
+# `agentctl-wave-roll` rolls the sheet once a tag reaches it, every
 # 30 minutes: equal is that window (WARN), below means the roll is not happening (FAIL).
 # A tag with no lab version note is `hub releases check` (docs/operations/release-state.md).
 if [ -n "$profiles" ] && declare -F project_release_version >/dev/null 2>&1 && project_release_lib; then

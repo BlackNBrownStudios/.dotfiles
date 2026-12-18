@@ -219,16 +219,16 @@ exits_eligible() {
   jq -Rsc 'split("\n") | map(select(length > 0))' <<<"$elig"
 }
 
-# sheet_row <profile> <project> <row id> <row body> [detail line]... -- move the agent row to the human lane, its id
-# kept (so a row gated #after/ on it still is), with each detail line (the capability that says why it is the
-# human's) and its #worker/ tags off, so no worker takes it there. The move files no copy and retags an #owner/ tag
-# to human (notes lift_lane), so the row's owner and sheet agree (ar-7683). rc 1 when notes would not move it.
+# sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human: `ptask owner`
+# retags it #owner/human in place, its id kept (so a row gated #after/ on it still is), with each detail line (the
+# capability that says why it is the human's) added to its brief, then its #worker/ tags come off, so no worker takes
+# it (ar-7683). rc 1 when notes would not retag it.
 sheet_row() {
   local prof=$1 p=$2 id=$3 body=$4 g
   local -a dargs=()
   shift 4
   for g in "$@"; do dargs+=(--detail "$g"); done
-  np "$prof" ptask "$p" lane human "${dargs[@]}" "$id" >/dev/null 2>&1 || return 1
+  np "$prof" ptask "$p" owner "$id" human "${dargs[@]}" >/dev/null 2>&1 || return 1
   for g in $(grep -oE '(^|[[:space:]])#worker/[^[:space:]]+' <<<"$body" | tr -d ' #'); do
     np "$prof" ptask "$p" tag --remove "$g" "$id" >/dev/null 2>&1 || true
   done

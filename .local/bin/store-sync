@@ -88,6 +88,8 @@ BRANCH=master
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/dispatch-wake.sh"
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
+# shellcheck source=../lib/scratch.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"
 # shellcheck source=../lib/chain-event.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins turn; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
@@ -238,7 +240,7 @@ apply_merge_drivers() {
   # to ar-6823 inside one sync window (razer-laptop and the fleet home, 2026-11-30), the text merge
   # stopped razer's sync for 72 minutes, and a clean one would have left two rows with one id.
   [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/*/*/README.md merge=board'
-    'lab/projects/*/*/agent/README.md merge=board' 'outbox.md merge=board' 'lab/projects/*/*/.ids merge=ids')
+    'outbox.md merge=board' 'lab/projects/*/*/.ids merge=ids')
   # The rest of what two hosts write in the notes store (ar-6890): razer-laptop's sync stopped on the same
   # files for 1,143 runs in ten days, and the fleet home's for 02:09-06:48 on 2026-11-30, each time on one
   # of these. A profile's tree (`lab/bnb/projects/...`) holds sheets and `.ids` as the personal one does;
@@ -250,8 +252,7 @@ apply_merge_drivers() {
   [ "$STORE_NAME" = notes ] && for root in 'lab' 'lab/*' 'employment/jobs/*'; do
     agent_attrs+=("$root/projects/index.md merge=derived" "$root/projects/*/*/summary.md merge=derived"
       "$root/projects/*/*/versions/*.md merge=board" "$root/projects/*/*/agent/versions/*.md merge=board" "$root/projects/*/*/improvements.md merge=lesson")
-    [ "$root" = lab ] || agent_attrs+=("$root/projects/*/*/README.md merge=board"
-      "$root/projects/*/*/agent/README.md merge=board" "$root/projects/*/*/.ids merge=ids")
+    [ "$root" = lab ] || agent_attrs+=("$root/projects/*/*/README.md merge=board" "$root/projects/*/*/.ids merge=ids")
   done
   [ "$STORE_NAME" = notes ] && agent_attrs+=('lab/projects/board.md merge=derived' 'lab/projects/agent-board.md merge=derived' 'status/*.md merge=derived'
     'journal/refs/*/_index.md merge=derived' 'journal/summaries/continuous/*.md merge=note'
@@ -309,7 +310,7 @@ apply_merge_drivers() {
 cmd_merge_item() {
   [ $# -eq 4 ] || die "merge-item needs <base> <ours> <theirs> <path>"
   local tmp f ro rt so st sb mk=
-  tmp=$(mktemp -d) || return 1
+  tmp=$(scratch_mktemp -d) || return 1
   if git merge-file -q -p "$2" "$1" "$3" > "$tmp/out"; then
     cat "$tmp/out" > "$2"; rm -rf "$tmp"; return 0
   fi
@@ -397,7 +398,7 @@ cmd_merge_derived() {
     awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^generated: true[ \t\r]*$/ { g = 1; exit }
       END { exit !g }' "$f" && return 0
   done
-  tmp=$(mktemp -d) || return 1
+  tmp=$(scratch_mktemp -d) || return 1
   # Each block collapses to one fixed line of its kind, so blocks that differ merge as unchanged text.
   for f in base:"$1" ours:"$2" theirs:"$3"; do
     awk 'match($0, /^<!-- (AUTO|STATUS):START/) { print "<!-- " substr($0, 6, RLENGTH - 11) ":BLOCK -->"; skip = 1; next }
@@ -471,7 +472,7 @@ cmd_merge_note() {
   [ $# -eq 4 ] || die "merge-note needs <base> <ours> <theirs> <path>"
   local tmp hdr='^# Session wrap-up'
   case "$4" in journal/summaries/continuous/*) hdr='^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' ;; esac
-  tmp=$(mktemp) || return 1
+  tmp=$(scratch_mktemp) || return 1
   if ! git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
     local lead='\n'
     [ -n "$(tail -n1 -- "$2" | tr -d '[:space:]')" ] || lead=''
@@ -509,7 +510,7 @@ cmd_merge_note() {
 cmd_merge_lesson() {
   [ $# -eq 4 ] || die "merge-lesson needs <base> <ours> <theirs> <path>"
   local tmp
-  tmp=$(mktemp) || return 1
+  tmp=$(scratch_mktemp) || return 1
   if ! git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
     { awk 'function live(l) { return l ~ /[^[:space:]]/ }
            f == 1 { if (live($0)) cb[$0]++; next }
@@ -545,7 +546,7 @@ cmd_merge_lesson() {
 cmd_merge_plan() {
   [ $# -eq 4 ] || die "merge-plan needs <base> <ours> <theirs> <path>"
   local tmp rc
-  tmp=$(mktemp) || return 1
+  tmp=$(scratch_mktemp) || return 1
   settle_merge "$1" "$2" "$3" "$tmp" && cat "$tmp" > "$2"
   rc=$?
   rm -f "$tmp"
@@ -572,7 +573,7 @@ settle_merge() {
 cmd_merge_ids() {
   [ $# -eq 4 ] || die "merge-ids needs <base> <ours> <theirs> <path>"
   local tmp
-  tmp=$(mktemp) || return 1
+  tmp=$(scratch_mktemp) || return 1
   cat -- "$2" "$3" | awk '
     /^id:.+-[0-9]+[[:space:]]*$/ {
       s = $0; sub(/^id:/, "", s); sub(/[[:space:]]+$/, "", s)
@@ -611,8 +612,8 @@ proj_hi() {
   echo "${hi:-0}"
 }
 
-# cmd_merge_board <base> <ours> <theirs> <path>: the driver for a project's sheets (`lab/projects/*/*/README.md`,
-# `agent/README.md`, in a profile's `lab/*/projects` tree too), its version sheets (`versions/*.md`, which skip
+# cmd_merge_board <base> <ours> <theirs> <path>: the driver for a project's sheet (`lab/projects/*/*/README.md`,
+# in a profile's `lab/*/projects` tree too), its version sheets (`versions/*.md`, which skip
 # step 1: a row there was moved from a sheet, so an id both sides added is one row) and `outbox.md`, leaving
 # the result in <ours>. A row is its first line, which ends in
 # `<!-- id:<code>-<n> ... -->`, and the indented lines after it. Three steps (ar-6829):
@@ -620,8 +621,7 @@ proj_hi() {
 #     no one writer for ids, and two hosts minting inside one sync window take the same numbers. This
 #     side's row, the local one, takes the next id past every id of its code in either file and in the
 #     project at HEAD and each remote tip (the other host's row is already published), and every other
-#     mention of the old id on a line this side added (`#after/`, `#of/`, `#from/`) follows it. A clash across
-#     two files of a project is cross_renumber's: git runs this driver only on a file both sides changed.
+#     mention of the old id on a line this side added (`#after/`, `#of/`, `#from/`) follows it.
 #  2. The text merge, each conflicted hunk settled by merge-plan.awk's `board` rule (settle_merge). The union it
 #     replaced put back outbox lines one host consumed beside the other's append: filed twice (ar-8531).
 #  3. An id that then stands twice (both sides edited one row) keeps the copy that differs from the base's;
@@ -634,7 +634,7 @@ proj_hi() {
 cmd_merge_board() {
   [ $# -eq 4 ] || die "merge-board needs <base> <ours> <theirs> <path>"
   local tmp rowid='<!-- id:[a-z][a-z0-9]*-[0-9]+' x y code hi base_hi mb proj
-  tmp=$(mktemp -d) || return 1
+  tmp=$(scratch_mktemp -d) || return 1
   local f
   for f in 1 2 3; do
     awk -v re="$rowid" 'match($0, re) { print substr($0, RSTART + 8, RLENGTH - 8) "\t" $0 }' "${!f}" > "$tmp/ids.$f"
@@ -715,78 +715,19 @@ cmd_merge_board() {
   return "$rc"
 }
 
-# cross_renumber <ref>: after HEAD merged <ref>, and before it is pushed, give this side's row a new id when
-# the other side took that id for a row in another file of the project. Ids are one space across a project's
-# sheets, and the board driver sees one file, and only one both sides changed (ar-6521: one host gave hc-1536 to
-# a human-sheet row, the other to an agent-sheet row, and both stood). A clash is an id on a sheet this side
-# changed since the merge base, in neither the merge base's project nor the other side's copy of that sheet,
-# that the other side holds in another file of the project. The row takes the next id past the project's
-# highest at HEAD and every remote tip, as in the driver, and the lines this side added to any sheet of the
-# project follow it. The merge is rebuilt with the renamed sheets and HEAD moves to it with `reset --keep`,
-# which refuses when a sheet was written since the merge: nothing half-written goes into it, and the duplicate
-# then stands as before. follow_merges moves the row's queue item (renumbered_rows reads the other side's whole
-# project). rc 1 when a clash was found and could not be renumbered.
-cross_renumber() {
-  local ref="$1" mb f pdir x y code n=0 tmp idx t blob re='<!-- id:[a-z][a-z0-9]*-[0-9]+' sheets=() tips=() rc=0
-  # Only the merge sync_one just made: <ref> is its second parent.
-  [ "$(g rev-parse -q --verify HEAD^2)" = "$(g rev-parse -q --verify "$ref")" ] || return 0
-  mb=$(g merge-base HEAD^1 HEAD^2 2>/dev/null) || return 0
-  mapfile -t sheets < <(g diff --no-renames --name-only "$mb" HEAD^1 -- lab employment |
-    grep -E '^(lab|lab/[^/]+|employment/jobs/[^/]+)/projects/[^/]+/[^/]+/(agent/)?README\.md$')
-  [ "${#sheets[@]}" -gt 0 ] || return 0
-  mapfile -t tips < <(g for-each-ref --format='%(refname)' "refs/remotes/*/$BRANCH")
-  tmp=$(mktemp -d) || return 1
-  : > "$tmp/pairs"
-  for f in "${sheets[@]}"; do
-    pdir=$(sed -E 's#/(agent/)?README\.md$##' <<<"$f")
-    while IFS= read -r x; do
-      code=${x%-*}
-      y="$code-$(( $(proj_hi "$code" "$pdir" HEAD "${tips[@]}") + 1 + n ))"; n=$((n + 1))
-      printf '%s\t%s\t%s\n' "$pdir" "$x" "$y" >> "$tmp/pairs"
-      QUIET=1 log "merge-board: $f: $x was taken on both hosts, the other's in another file of the project; this side's row is now $y (its queue item follows once the merge lands)"
-    done < <(awk -v f="$f" -v re="$re" -F'\t' '
-      FILENAME == ARGV[1] { old[$0] = 1; next }
-      FILENAME == ARGV[2] { if ($1 == f) same[$2] = 1; else other[$2] = 1; next }
-      match($0, re) { x = substr($0, RSTART + 8, RLENGTH - 8)
-        if (!(x in old) && !(x in same) && (x in other) && !(x in out)) { out[x] = 1; print x } }' \
-      <(g grep -h -o -E "$re" "$mb" -- "$pdir" 2>/dev/null | sed 's/^<!-- id://') \
-      <(g grep -o -E "$re" HEAD^2 -- "$pdir" 2>/dev/null | sed -E 's#^[^:]*:##; s#:<!-- id:#\t#') \
-      <(g show "HEAD^1:$f" 2>/dev/null))
-  done
-  [ -s "$tmp/pairs" ] || { rm -rf "$tmp"; return 0; }
-  # A name only: read-tree writes the index, and an empty file is not one.
-  idx="$tmp/index"
-  GIT_INDEX_FILE=$idx g read-tree HEAD || rc=1
-  for f in "${sheets[@]}"; do
-    [ "$rc" = 0 ] || break
-    pdir=$(sed -E 's#/(agent/)?README\.md$##' <<<"$f")
-    awk -F'\t' -v d="$pdir" '$1 == d { print $2 "\t" $3 }' "$tmp/pairs" > "$tmp/p"
-    [ -s "$tmp/p" ] || continue
-    { g show "$mb:$f" 2>/dev/null; g show "HEAD^2:$f" 2>/dev/null; } > "$tmp/kept"
-    g show "HEAD:$f" > "$tmp/cur" && rename_ids "$tmp/p" "$tmp/kept" "$tmp/cur" > "$tmp/new" &&
-      blob=$(g hash-object -w -- "$tmp/new") &&
-      printf '100644 %s\t%s\n' "$blob" "$f" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
-  done
-  [ "$rc" = 0 ] && t=$(GIT_INDEX_FILE=$idx g write-tree) &&
-    t=$(g commit-tree "$t" -p HEAD^1 -p HEAD^2 -m "$(g log -1 --format=%B HEAD)") &&
-    g reset -q --keep "$t" || rc=1
-  rm -rf "$tmp"
-  return "$rc"
-}
-
 # renumbered_rows <merge>: each row the merge's board driver gave a new id (cmd_merge_board step 1), as
 # `<project>\t<old>\t<new>\t<this side's words>\t<the other host's words>`: a row of the first parent that
 # stands in the merge under an id neither parent has, where the second parent took the old id too, in any file
-# of the project (cross_renumber). Ids anywhere on the line are masked when the lines are compared, since the
+# of the project. Ids anywhere on the line are masked when the lines are compared, since the
 # driver moves `#after/` refs too.
 renumbered_rows() {
   local m="$1" f
   g rev-parse -q --verify "$m^2" >/dev/null || return 0
   # Every tree whose sheets renumber (apply_merge_drivers): the personal one, a profile's, a job's.
   g diff --no-renames --name-only "$m^1" "$m" -- lab employment |
-    grep -E '^(lab|lab/[^/]+|employment/jobs/[^/]+)/projects/[^/]+/[^/]+/(agent/)?README\.md$' |
+    grep -E '^(lab|lab/[^/]+|employment/jobs/[^/]+)/projects/[^/]+/[^/]+/README\.md$' |
     while IFS= read -r f; do
-      awk -v proj="$(sed -E 's#/(agent/)?README\.md$##; s#.*/##' <<<"$f")" -v re='<!-- id:[a-z][a-z0-9]*-[0-9]+' '
+      awk -v proj="$(sed -E 's#/README\.md$##; s#.*/##' <<<"$f")" -v re='<!-- id:[a-z][a-z0-9]*-[0-9]+' '
         function mask(s) { gsub(/[a-z][a-z0-9]*-[0-9]+/, "#", s); return s }
         function words(s) { sub(/^[ \t]*- \[.\] /, "", s); sub(/<!--.*/, "", s); gsub(/#[^ ]+/, "", s); return s }
         match($0, re) {
@@ -795,7 +736,7 @@ renumbered_rows() {
           else if (FILENAME == ARGV[2]) two[id] = $0
           else if (!(id in one) && !(id in two) && n[k = mask($0)] == 1 && (at[k] in two))
             printf "%s\t%s\t%s\t%s\t%s\n", proj, at[k], id, words(one[at[k]]), words(two[at[k]])
-        }' <(g show "$m^1:$f" 2>/dev/null) <(g grep -h -F '<!-- id:' "$m^2" -- "$(sed -E 's#/(agent/)?README\.md$##' <<<"$f")" 2>/dev/null) \
+        }' <(g show "$m^1:$f" 2>/dev/null) <(g grep -h -F '<!-- id:' "$m^2" -- "${f%/README.md}" 2>/dev/null) \
         <(g show "$m:$f" 2>/dev/null)
     done
 }
@@ -892,7 +833,7 @@ settle_lease() {
     done
   done
   win=HEAD; lease_theirs && win=$ref
-  idx=$(mktemp) && rm -f "$idx" || return 1
+  idx=$(scratch_mktemp) && rm -f "$idx" || return 1
   GIT_INDEX_FILE=$idx g read-tree "$tree" && GIT_INDEX_FILE=$idx g update-index --force-remove -- "${lease[@]}" || rc=1
   [ "$rc" = 0 ] && { g ls-tree "$win" -- "${lease[@]}" | GIT_INDEX_FILE=$idx g update-index --index-info; } || rc=1
   [ "$rc" = 0 ] && t=$(GIT_INDEX_FILE=$idx g write-tree) || rc=1
@@ -948,7 +889,7 @@ settle_closes() {
     move_from[$base]=$(move_winner "$ref" "$mb" "$base" "${paths[@]}") || return 1
   done
   # A name only: read-tree writes the index, and an empty file is not one.
-  idx=$(mktemp) && rm -f "$idx" || return 1
+  idx=$(scratch_mktemp) && rm -f "$idx" || return 1
   # Every copy of the item goes, then the closed or merged-moved one comes back.
   GIT_INDEX_FILE=$idx g read-tree "$tree" &&
     GIT_INDEX_FILE=$idx g update-index --force-remove -- "${paths[@]}" || rc=1
@@ -969,7 +910,7 @@ settle_closes() {
       g ls-tree "$side" -- "$win" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
       continue
     fi
-    tmp=$(mktemp -d) || { rc=1; break; }
+    tmp=$(scratch_mktemp -d) || { rc=1; break; }
     g cat-file -p "$mb:$bp" > "$tmp/base" 2>/dev/null || : > "$tmp/base"
     g cat-file -p "$side:$win" > "$tmp/ours" 2>/dev/null || rc=1
     g cat-file -p "$other:$lose" > "$tmp/theirs" 2>/dev/null || rc=1
@@ -1046,7 +987,7 @@ record_kept_closes() {
   local p n st f slug
   local -A closes=() seen=()
   while IFS= read -r p; do closes[${p##*/}]=$p; done < <(g ls-tree -r --name-only HEAD -- queue/done | sort)
-  f=$(mktemp) || return 0
+  f=$(scratch_mktemp) || return 0
   while IFS= read -r p; do
     [[ "$p" =~ ^queue/(queued|running|waiting|review)/([^/]+\.md)$ ]] || continue
     st=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
@@ -1318,7 +1259,6 @@ sync_one() {
         4) log "ERROR: store-sync's own merge of $r could not be aborted (a write landed on a file it brought in); in $STORE: git merge --abort, or finish the merge, then store-sync"
           exit 1 ;;
       esac
-      [ "$STORE_NAME" != notes ] || cross_renumber "$ref" || log "merge-board: renumbering a clash across a project's files after merging $r failed (a sheet written since the merge, or git); the duplicate id stands"
     fi
   fi
   rm -f "$CONFLICT"
@@ -1420,7 +1360,7 @@ cmd_sync() {
     || { log "ERROR: could not commit ${paths[*]}"; exit "$EXIT_NO_COMMIT"; }
   bulk_done
   SYNC_BASE=$(g rev-parse HEAD 2>/dev/null)
-  trap 'wake_on_pull; feed_pulled; follow_merges; reload_on_pull' EXIT
+  exit_trap_add 'wake_on_pull; feed_pulled; follow_merges; reload_on_pull'
 
   local round=0 again r rc rs=()
   declare -A down=() why=()
@@ -1463,6 +1403,8 @@ cmd_sync() {
   fi
 }
 
+# Each verb's temps live in this run's SCRATCH, removed however the run ends (tests/lint.sh rule 10).
+scratch_open store-sync || exit 1
 case "${1:-}" in
   join | fresh | merge-hold | merge-ask) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
   merge-derived) shift; cmd_merge_derived "$@" ;;

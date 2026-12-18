@@ -147,7 +147,7 @@ load 'common'
   run inbox
   assert_output --partial 'fix(ui): the lobby list is slow'
   refute_output --partial 'old cache'
-  [ -z "$(grep 'lobby list' "$PROJ/scratch/agent/README.md")" ] || fail "an unbriefed row reached the agent board"
+  [ -z "$(grep 'lobby list' "$(agent_rows)")" ] || fail "an unbriefed row reached the agent board"
   run jq -r 'select(.action == "left") | [.from, .why] | join(" | ")' "$HOME/.local/state/notes/ingest.jsonl"
   assert_line --regexp '^scratch \| plan: lane agent; the door: .*no brief.*; typed$'
 }
@@ -342,7 +342,7 @@ load 'common'
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 2 ] || fail "the paused lines were not asked again once the board reopened"
   run inbox
   refute_output --partial 'empty state'
-  grep -q 'fix(ui): the empty state crashes the lobby' "$PROJ/scratch/agent/README.md" || fail "the line was not filed once the board reopened"
+  grep -q 'fix(ui): the empty state crashes the lobby' "$(agent_rows)" || fail "the line was not filed once the board reopened"
 }
 
 # The human, 2026-12-08: a non-critical follow-up goes to improvements, never waits in the inbox, so
@@ -380,7 +380,7 @@ load 'common'
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID AGENTCTL_NAME=inbox-triage "$TRIAGE"
   assert_success
   assert_output --partial 'improvements 1'
-  run cat "$PROJ/scratch/agent/README.md"
+  run cat "$(agent_rows)"
   assert_output --partial 'survives a transient 5xx'
   refute_output --partial 'empty state'
   grep -q 'a nicer empty state' "$PROJ/scratch/improvements.md" || fail "the polish line was not kept as an improvement"
@@ -399,7 +399,7 @@ load 'common'
   assert_output --partial 'filed 1'
   assert_output --partial 'improvements 1'
   assert_output --partial 'left 0'
-  run cat "$PROJ/scratch/agent/README.md"
+  run cat "$(agent_rows)"
   assert_output --partial 'survives a transient 5xx'
   refute_output --partial 'lobby filter'
   grep -q 'a nicer empty state and a lobby filter' "$PROJ/scratch/improvements.md" || fail "the polish line was not kept as an improvement"
@@ -421,7 +421,7 @@ load 'common'
   assert_line 'filed | inbox-triage | model: no why'
   assert_line --regexp '^sweep \| inbox-triage \| moved 0 from the outbox, filed 2, left 0, refused 0'
   grep -q 'why: a few words on a file or a dup too' "$NOTES_FIXTURE/prompt.txt" || fail "the prompt asks for no why on a filing"
-  grep -qE 'fix\(audio\): the gun sound plays late .*#requested' "$PROJ/scratch/agent/README.md" || fail "$(cat "$PROJ/scratch/agent/README.md")"
+  grep -qE 'fix\(audio\): the gun sound plays late .*#requested' "$(agent_rows)" || fail "$(cat "$(agent_rows)")"
   run tasks
   refute_output --partial '#requested'
   [ "$(grep -c '"want":"human"' "$HOME/.local/state/notes/ingest.jsonl")" = 2 ] || fail "$(cat "$HOME/.local/state/notes/ingest.jsonl")"
@@ -454,12 +454,11 @@ load 'common'
 
 @test "a duplicate of an agent-board row joins it there" {
   sheet '- which lane should a game take\n' ''
-  mkdir -p "$PROJ/scratch/agent"
-  printf '# scratch agent\n\n## Tasks\n- [ ] decide(lanes): which lane a game takes <!-- id:sc-7 -->\n' >"$PROJ/scratch/agent/README.md"
+  agent_board '- [ ] decide(lanes): which lane a game takes <!-- id:sc-7 -->\n'
   answer '{"n": 1, "action": "dup", "id": "sc-7"}'
   run "$TRIAGE"
   assert_success
-  grep -qx '  was: which lane should a game take' "$PROJ/scratch/agent/README.md" || fail "$(cat "$PROJ/scratch/agent/README.md")"
+  grep -qx '  was: which lane should a game take' "$(agent_rows)" || fail "$(cat "$(agent_rows)")"
   run inbox
   refute_output --partial 'which lane'
 }
@@ -498,7 +497,7 @@ load 'common'
   run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 2, left 0, refused 0'
-  run cat "$SHEET" "$PROJ/scratch/agent/README.md"
+  run cat "$SHEET"
   assert_output --regexp 'feat\(ui\): show the stage cells on /book .*#of/sc-3'
   assert_output --regexp 'feat\(ui\): show the Kelly cell on /book .*#of/sc-3'
   refute_line --regexp 'show the Kelly cell on /book .*#of/sc-9'
@@ -515,7 +514,7 @@ load 'common'
   assert_output --partial 'names sc-3 as its own parent'
   assert_output --partial 'left in the inbox for the planner: feat(ui): the stage cells on /book'
   assert_output --partial 'filed 0, left 1, refused 0'
-  run cat "$SHEET" "$PROJ/scratch/agent/README.md"
+  run cat "$SHEET"
   assert_line --regexp '^- \[ \] feat\(ui\): the stage cells on /book .*#of/sc-3'
   assert_output --regexp 'odds per stage on /book .*id:sc-3'
 }
@@ -527,7 +526,7 @@ load 'common'
   run "$TRIAGE"
   refute_output --partial 'names sc-3 as its own parent'
   # The line stays in the inbox (a closed row takes no dup); it is never filed as a row of its own.
-  run cat "$SHEET" "$PROJ/scratch/agent/README.md"
+  run cat "$SHEET"
   refute_line --regexp '^- \[ \] feat\(ui\): the stage cells on /book .*id:'
 }
 
@@ -538,7 +537,7 @@ load 'common'
     '{"n": 2, "action": "file", "rows": [""], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
-  run cat "$SHEET" "$PROJ/scratch/agent/README.md"
+  run cat "$SHEET"
   assert_output --regexp 'feat\(ui\): show the stage cells on /book .*#of/sc-3'
   refute_output --partial 'a book page people can read'
   refute_line --regexp '^- \[ \] +#of/sc-3'
@@ -553,7 +552,7 @@ load 'common'
     '{"n": 2, "action": "file", "rows": ["fix(ui): the menu flickers #low #size/s"]}'
   run "$TRIAGE"
   assert_success
-  run cat "$SHEET" "$PROJ/scratch/agent/README.md"
+  run cat "$SHEET"
   assert_output --regexp 'fix\(audio\): the gun sound is off .*#of/sc-9'
   refute_line --regexp '^- \[ \] fix\(audio\): the gun sound is off .*#of/sc-4'
   refute_line --regexp '^- \[ \] fix\(ui\): the menu flickers .*#of/sc-404'

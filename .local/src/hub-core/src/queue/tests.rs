@@ -172,7 +172,7 @@ impl Rig {
         ] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
-        std::fs::create_dir_all(root.join("boards/game/agent")).unwrap();
+        std::fs::create_dir_all(root.join("boards/game")).unwrap();
         let memo = Memo::new(
             root.join("queue"),
             vec![root.join("boards")],

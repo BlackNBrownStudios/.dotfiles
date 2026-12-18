@@ -30,16 +30,10 @@ pub(crate) const TASKS: &str = "Tasks";
 /// The heading TEXT of the section above it.
 pub(crate) const INBOX: &str = "Inbox";
 
-/// The sections a sheet ends in: the ONE place their shape is written. The human sheet's
-/// `## Tasks` opens on the empty `- [ ] ` slot to type a row on; the agent board's has none
-/// ([`board_skeleton`]), the shape its sweep keeps (`project_sweep::sections`).
+/// The sections a sheet ends in: the ONE place their shape is written. `## Tasks` opens on the
+/// empty `- [ ] ` slot to type a row on, the shape its sweep keeps (`project_sweep::sections`).
 pub(crate) fn skeleton() -> String {
-    format!("{}- [ ] \n", board_skeleton())
-}
-
-/// [`skeleton`] without the slot: only tools write the agent board (hc-1841).
-pub(crate) fn board_skeleton() -> String {
-    format!("## {INBOX}\n\n## {TASKS}\n")
+    format!("## {INBOX}\n\n## {TASKS}\n- [ ] \n")
 }
 
 /// Does this sheet carry the task section?

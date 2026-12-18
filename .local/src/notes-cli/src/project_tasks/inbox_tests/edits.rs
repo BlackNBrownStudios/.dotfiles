@@ -154,10 +154,9 @@ fn two_closes_with_the_same_bytes_both_reach_the_note() {
 }
 
 #[test]
-fn only_a_sheet_or_board_path_is_swept() {
+fn only_a_sheet_path_is_swept() {
     for (path, sheet) in [
         ("lab/projects/current/demo/README.md", true),
-        ("lab/projects/current/demo/agent/README.md", true),
         ("lab/projects/current/demo/tasks.md", true),
         ("lab/projects/current/demo/versions/v1.0.0.md", false),
         ("lab/projects/current/demo/versions/README.md", false),
@@ -260,16 +259,7 @@ fn done_takes_the_close_day_and_redate_moves_a_closed_rows_day() {
     assert!(text.contains("id:sc-1 done:2026-10-03 pr:7"), "{text}");
     assert!(text.contains(&format!("id:sc-2 {today} pr:8")), "{text}");
     assert_eq!(
-        redate(
-            &v.p,
-            &v.log,
-            "scratch",
-            "sc-2",
-            "2026-10-05",
-            false,
-            Lane::Human
-        )
-        .unwrap(),
+        redate(&v.p, &v.log, "scratch", "sc-2", "2026-10-05", false,).unwrap(),
         0
     );
     let text = read();
@@ -277,28 +267,10 @@ fn done_takes_the_close_day_and_redate_moves_a_closed_rows_day() {
     assert!(text.contains("two, not done:2026-10-05 yet"), "{text}");
     assert!(text.contains("id:sc-1 done:2026-10-03 pr:7"), "{text}");
     assert_eq!(
-        redate(
-            &v.p,
-            &v.log,
-            "scratch",
-            "sc-9",
-            "2026-10-05",
-            false,
-            Lane::Human
-        )
-        .unwrap(),
+        redate(&v.p, &v.log, "scratch", "sc-9", "2026-10-05", false,).unwrap(),
         1
     );
-    assert!(redate(
-        &v.p,
-        &v.log,
-        "scratch",
-        "sc-2",
-        "2999-01-01",
-        false,
-        Lane::Human
-    )
-    .is_err());
+    assert!(redate(&v.p, &v.log, "scratch", "sc-2", "2999-01-01", false,).is_err());
 }
 
 /// nc-1: a row aimed at a later release sits in `## Tasks` like any other, so `edit` and

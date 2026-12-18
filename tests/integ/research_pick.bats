@@ -296,7 +296,7 @@ repo() {
     notes --profile personal ptask hot --owner agent add "${brief[@]}" -- "fix(core): the committed row #high #size/s" >/dev/null
     notes --profile personal projects --commit hot --hours 24 ) || fail "the sprint did not lock"
   # row <id>: the board line of row <id>, as the sheet holds it.
-  row() { grep -E "id:$1( |-->)" "$dir/agent/README.md"; }
+  row() { grep -E "id:$1( |-->)" "$dir/README.md"; }
 
   AGENTCTL_NAME=dream AGENT_CALLER_FAKE='{"kind":"machine"}' run "$PICK" run
   assert_success
@@ -310,7 +310,7 @@ repo() {
   assert_success
   id="$(sed -n 's/.*<!-- id:\(ht-[0-9]*\).*/\1/p' <<<"$output" | head -n 1)"
   r="$(row "$id")"
-  [[ "$r" == *'research(hot)'* ]] || fail "no research row $id on the board: $(cat "$dir/agent/README.md")"
+  [[ "$r" == *'research(hot)'* ]] || fail "no research row $id on the board: $(cat "$dir/README.md")"
   [[ "$r" == *'#interrupt'* && "$r" != *'#v1.0.1'* ]] || fail "the research row did not join the sprint: $r"
 
   # negative control: the old add, #low and untagged

@@ -106,20 +106,19 @@ fn an_untagged_epic_does_not_hold_up_or_ride_a_release() {
 }
 
 #[test]
-fn the_roadmap_counts_both_lanes_and_keeps_its_leading_columns() {
+fn the_roadmap_counts_both_owners_and_keeps_its_leading_columns() {
     let dir = std::env::temp_dir().join(format!("notes-roadmap-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("agent")).unwrap();
+    fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("README.md"),
         "# demo\nVersion: v1.4.0\n\n## Tasks\n- [ ] feat(a): human #size/m\n",
     )
     .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "# demo\n\n## Tasks\n- [ ] feat(a): board #size/s\n- [ ] feat(b): next #v1.5.0\n",
-    )
-    .unwrap();
+    crate::agent_sheet::fixture::add_agent_rows(
+        &dir,
+        "- [ ] feat(a): board #size/s\n- [ ] feat(b): next #v1.5.0\n",
+    );
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
     let r = roadmap(&dir, today);
     let cols: Vec<(&str, &str, usize, u32)> = r
@@ -134,11 +133,10 @@ fn the_roadmap_counts_both_lanes_and_keeps_its_leading_columns() {
         })
         .collect();
     // `agentctl-wave-roll` reads the first two columns and opens the first `planned`
-    // version next: only the human plans one, so a release only the board names is
-    // listed as `board`.
+    // version next: a release only an agent-owned row names is on the sheet, so `planned`.
     assert_eq!(
         cols,
-        vec![("v1.4.0", "current", 2, 4), ("v1.5.0", "board", 1, 1)]
+        vec![("v1.4.0", "current", 2, 4), ("v1.5.0", "planned", 1, 1)]
     );
     assert_eq!(r[1].progress.unsized_open, 1);
 }
@@ -158,14 +156,12 @@ fn journey_project(tag: &str) -> PathBuf {
              - [x] epic(ui): abandoned <!-- id:ar-4 dropped: not wanted -->\n",
     )
     .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "# demo\n\n## Tasks\n\
-             - [/] feat(ui): the card #size/m #of/ar-1 <!-- id:ar-5 -->\n\
+    crate::agent_sheet::fixture::add_agent_rows(
+        &dir,
+        "- [/] feat(ui): the card #size/m #of/ar-1 <!-- id:ar-5 -->\n\
              - [x] fix(ui): a bug #of/ar-1 <!-- id:ar-6 done:2026-11-03 pr:9 -->\n\
              - [x] fix(ui): not wanted #of/ar-1 <!-- id:ar-7 dropped: stale -->\n",
-    )
-    .unwrap();
+    );
     fs::write(
         dir.join("versions/v1.3.0.md"),
         "# demo\nVersion: v1.3.0\nGoal: it boots\n\n## Tasks\n\
@@ -545,7 +541,7 @@ fn a_release_keeps_the_pitch_above_the_tasks() {
     let sheet = "\
 # demo
 Version: v1.6.0 #prod
-Agents: [[lab/p/demo/agent/README|agent board]] - [[lab/projects/agent-board|all projects]]
+Docs: [[lab/p/demo/docs/README|docs]]
 
 A pitch line.
 Another pitch line.
@@ -570,19 +566,6 @@ Another pitch line.
         assert!(!frozen.contains("pitch"), "{frozen}");
     }
 }
-
-const BOARD: &str = "\
-# demo - agent board
-Version: v1.15.0
-Human sheet: [[lab/p/demo/README|demo]]
-
-## Tasks
-- [x] feat(a): shipped #high <!-- pr:7 -->
-  - its note
-- [ ] fix(b): still open #high
-- [ ] chore(c): planned row #low #v1.30.0
-Some prose left on the board.
-";
 
 fn board_scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("proj-{tag}-{}", std::process::id()));
@@ -704,7 +687,7 @@ fn a_tag_names_the_note_it_freezes_and_a_skipped_tag_gets_an_empty_one() {
     .is_err());
 }
 
-/// With the tag family (`--family`, `--checkout`), each closed row of both lanes freezes
+/// With the tag family (`--family`, `--checkout`), each closed row of either owner freezes
 /// under the first tag containing its `commit:`: a late close of an earlier tag's work goes
 /// to that tag's version, and a merge no tag holds yet waits on the sheet for its own.
 #[test]
@@ -718,7 +701,6 @@ fn a_tag_freezes_each_row_under_the_first_tag_containing_its_commit() {
     let projects = root.join("lab/projects/current");
     let dir = projects.join("demo");
     fs::create_dir_all(dir.join("versions")).unwrap();
-    fs::create_dir_all(dir.join("agent")).unwrap();
     let index = root.join("lab/projects/index.md");
     fs::write(
         &index,
@@ -738,15 +720,13 @@ fn a_tag_freezes_each_row_under_the_first_tag_containing_its_commit() {
         ),
     )
     .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        format!(
-            "# demo agent board\n\n## Tasks\n\
-                 - [x] fix(e): board, closed late <!-- id:dm-5 commit:{one} -->\n\
+    crate::agent_sheet::fixture::add_agent_rows(
+        &dir,
+        &format!(
+            "- [x] fix(e): board, closed late <!-- id:dm-5 commit:{one} -->\n\
                  - [x] fix(f): board, this tag <!-- id:dm-6 commit:{two} -->\n"
         ),
-    )
-    .unwrap();
+    );
     p.projects = Some(projects);
     p.project_index = Some(index);
     let log = Logger::new(root.join(".state/log"), false);
@@ -776,10 +756,9 @@ fn a_tag_freezes_each_row_under_the_first_tag_containing_its_commit() {
     let earlier = fs::read_to_string(dir.join("agent/versions/v1.0.0.md")).unwrap();
     assert!(earlier.contains("feat(b): closed late"), "{earlier}");
     assert!(earlier.contains("fix(e): board, closed late"), "{earlier}");
-    let this = fs::read_to_string(dir.join("agent/versions/v1.1.0.md")).unwrap();
     assert!(
-        this.contains("fix(f)") && !this.contains("fix(e)"),
-        "{this}"
+        frozen.contains("fix(f)") && !frozen.contains("fix(e)"),
+        "{frozen}"
     );
     let sheet = fs::read_to_string(dir.join("README.md")).unwrap();
     assert!(sheet.contains("Version: v1.1.1"), "{sheet}");
@@ -826,11 +805,6 @@ fn a_tag_sorts_the_rows_already_in_the_versions_agent_note() {
     fs::write(
         dir.join("README.md"),
         "# demo\nVersion: v1.1.0 #beta\n\n## Tasks\n- [ ] feat(z): open <!-- id:dm-9 -->\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "# demo agent board\n\n## Tasks\n",
     )
     .unwrap();
     fs::write(
@@ -896,12 +870,12 @@ fn a_tag_sorts_the_rows_already_in_the_versions_agent_note() {
 }
 
 #[test]
-fn a_release_note_lists_the_prs_of_both_lanes_closed_rows() {
+fn a_release_note_lists_the_prs_of_both_owners_closed_rows() {
     let root = board_scratch("release-prs");
     let mut p = crate::config::test_profile(&root.to_string_lossy());
     let projects = root.join("lab/projects/current");
     let dir = projects.join("demo");
-    fs::create_dir_all(dir.join("agent")).unwrap();
+    fs::create_dir_all(&dir).unwrap();
     let index = root.join("lab/projects/index.md");
     fs::write(
         &index,
@@ -917,13 +891,11 @@ fn a_release_note_lists_the_prs_of_both_lanes_closed_rows() {
              - [x] feat(c): early #v1.14.0 <!-- pr:12 -->\n",
     )
     .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "# demo - agent board\n\n## Tasks\n\
-             - [x] fix(d): agent shipped <!-- pr:home-config#5 pr:11 -->\n\
+    crate::agent_sheet::fixture::add_agent_rows(
+        &dir,
+        "- [x] fix(d): agent shipped <!-- pr:home-config#5 pr:11 -->\n\
              - [x] fix(e): agent early #v1.14.0 <!-- pr:13 -->\n",
-    )
-    .unwrap();
+    );
     p.projects = Some(projects);
     p.project_index = Some(index);
     let log = Logger::new(root.join(".state/log"), false);
@@ -945,14 +917,14 @@ fn a_release_note_lists_the_prs_of_both_lanes_closed_rows() {
     let note = fs::read_to_string(dir.join("versions/v1.13.0.md")).unwrap();
     assert!(
         note.contains("\n## PRs\n- pr:11\n- pr:home-config#5\n\n<!-- rolled: "),
-        "both lanes' PRs, once each, before the stamp:\n{note}"
+        "both owners' PRs, once each, before the stamp:\n{note}"
     );
     // NEGATIVE CONTROLS: a dropped row shipped nothing, and a row aimed at a later release
-    // is in that release's note, not this one, on either lane.
+    // is in that release's note, not this one, whoever owns it.
     let prs = &note[note.find("## PRs").unwrap()..];
     assert!(!prs.contains("pr:99"), "{note}");
     assert!(!note.contains("pr:12") && !note.contains("pr:13"), "{note}");
-    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let board = fs::read_to_string(dir.join("README.md")).unwrap();
     assert!(board.contains("fix(e): agent early"), "{board}");
     assert!(!board.contains("fix(d)"), "{board}");
     let sheet = fs::read_to_string(dir.join("README.md")).unwrap();
@@ -960,15 +932,15 @@ fn a_release_note_lists_the_prs_of_both_lanes_closed_rows() {
     let _ = fs::remove_dir_all(&root);
 }
 
-// ar-5321: a carry release aimed the sheet's open rows forward but left the board's on the
+// ar-5321: a carry release aimed the sheet's open rows forward but left the agent's on the
 // closed version, so no later window committed them. A row an earlier cut stranded goes too.
 #[test]
-fn a_carry_release_carries_the_boards_tagged_open_rows() {
+fn a_carry_release_carries_the_agents_tagged_open_rows() {
     let root = board_scratch("release-carry-board");
     let mut p = crate::config::test_profile(&root.to_string_lossy());
     let projects = root.join("lab/projects/current");
     let dir = projects.join("demo");
-    fs::create_dir_all(dir.join("agent")).unwrap();
+    fs::create_dir_all(&dir).unwrap();
     let index = root.join("lab/projects/index.md");
     fs::write(
         &index,
@@ -981,16 +953,14 @@ fn a_carry_release_carries_the_boards_tagged_open_rows() {
         "# demo\nVersion: v1.13.0\n\n## Tasks\n- [ ] feat(a): sheet open\n",
     )
     .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "# demo - agent board\n\n## Tasks\n\
-             - [ ] fix(b): board open #v1.13.0 <!-- id:d-1 -->\n\
+    crate::agent_sheet::fixture::add_agent_rows(
+        &dir,
+        "- [ ] fix(b): board open #v1.13.0 <!-- id:d-1 -->\n\
              - [/] fix(c): stranded earlier #v1.12.0 <!-- id:d-2 carried:2 -->\n\
              - [ ] fix(d): untagged follows\n\
              - [ ] fix(e): aimed later #v1.15.0\n\
              - [x] fix(f): closed #v1.13.0 <!-- pr:4 -->\n",
-    )
-    .unwrap();
+    );
     p.projects = Some(projects);
     p.project_index = Some(index);
     let log = Logger::new(root.join(".state/log"), false);
@@ -1009,26 +979,24 @@ fn a_carry_release_carries_the_boards_tagged_open_rows() {
     )
     .unwrap();
 
-    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let board = fs::read_to_string(dir.join("README.md")).unwrap();
     assert!(
-        board.contains("- [ ] fix(b): board open #v1.14.0 <!-- id:d-1 carried:1 -->"),
+        board.contains("- [ ] fix(b): board open #owner/agent #v1.14.0 <!-- id:d-1 carried:1 -->"),
         "{board}"
     );
     assert!(
-        board.contains("- [/] fix(c): stranded earlier #v1.14.0 <!-- id:d-2 carried:3 -->"),
+        board.contains(
+            "- [/] fix(c): stranded earlier #owner/agent #v1.14.0 <!-- id:d-2 carried:3 -->"
+        ),
         "{board}"
     );
     assert!(
         !board.contains("#v1.13.0") && !board.contains("#v1.12.0"),
         "{board}"
     );
-    // NEGATIVE CONTROLS: an untagged row follows the sheet and a later one waits, uncarried.
+    // NEGATIVE CONTROL: a row aimed at a later release waits, uncarried.
     assert!(
-        board.contains("- [ ] fix(d): untagged follows\n"),
-        "{board}"
-    );
-    assert!(
-        board.contains("- [ ] fix(e): aimed later #v1.15.0\n"),
+        board.contains("- [ ] fix(e): aimed later #v1.15.0 #owner/agent\n"),
         "{board}"
     );
     let note = fs::read_to_string(dir.join("versions/v1.13.0.md")).unwrap();
@@ -1037,13 +1005,11 @@ fn a_carry_release_carries_the_boards_tagged_open_rows() {
         "feat(a): sheet open",
         "fix(b): board open",
         "fix(c): stranded earlier",
+        "fix(d): untagged follows",
     ] {
         assert!(carried.contains(t), "{t}:\n{note}");
     }
-    assert!(
-        !carried.contains("fix(d)") && !carried.contains("fix(e)"),
-        "{note}"
-    );
+    assert!(!carried.contains("fix(e)"), "{note}");
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -1118,81 +1084,19 @@ fn a_release_with_no_prs_writes_no_prs_section() {
 }
 
 #[test]
-fn a_release_takes_the_done_rows_off_the_agent_board() {
-    let dir = board_scratch("agent-roll");
-    fs::create_dir_all(dir.join("agent")).unwrap();
-    let board = crate::agent_sheet::sheet_path(&dir);
-    fs::write(&board, BOARD.replace("v1.15.0", "v1.19.1")).unwrap();
-
-    let got = release_agent_board(&dir, "demo", (1, 19, 1)).unwrap();
-    assert_eq!(got, Some(1));
-    let b = fs::read_to_string(&board).unwrap();
-    assert!(!b.contains("Version:"), "{b}");
-    assert!(
-        b.starts_with("# demo - agent board\nHuman sheet: [[lab/p/demo/README|demo]]\n\n## "),
-        "the head is the same shape after a release:\n{b}"
-    );
-    assert!(b.contains("## Tasks"), "{b}");
-    assert!(
-        b.contains("fix(b): still open #high\n"),
-        "open rows stay:\n{b}"
-    );
-    assert!(
-        !b.contains("carried:"),
-        "a board row follows, it is not carried:\n{b}"
-    );
-    assert!(!b.contains("shipped"), "done rows leave the board:\n{b}");
-    assert!(b.contains("chore(c): planned row"), "{b}");
-    assert!(b.contains("Some prose left on the board."), "{b}");
-
-    let note = fs::read_to_string(agent_note_path(&dir, "v1.19.1")).unwrap();
-    assert!(note.contains("## Done rows"), "{note}");
-    assert!(
-        note.contains("feat(a): shipped #high <!-- pr:7 -->\n  - its note"),
-        "{note}"
-    );
-    // NEGATIVE CONTROL: no board, nothing to close and nothing written.
-    let bare = board_scratch("agent-roll-none");
-    assert_eq!(release_agent_board(&bare, "demo", (1, 0, 0)).unwrap(), None);
-    assert!(!bare.join("agent").exists());
-    let _ = fs::remove_dir_all(&dir);
-    let _ = fs::remove_dir_all(&bare);
-}
-
-#[test]
-fn migrate_drops_a_boards_version_line_and_nothing_else() {
-    let dir = board_scratch("agent-align");
-    fs::create_dir_all(dir.join("agent")).unwrap();
-    let board = crate::agent_sheet::sheet_path(&dir);
-    fs::write(&board, BOARD).unwrap();
-
-    let did = align_agent_board(&dir).unwrap().unwrap();
-    assert!(did.contains("dropped its Version line"), "{did}");
-    let b = fs::read_to_string(&board).unwrap();
-    assert_eq!(b, BOARD.replace("Version: v1.15.0\n", ""));
-    // Idempotent: an aligned board is left alone.
-    assert_eq!(align_agent_board(&dir).unwrap(), None);
-    assert_eq!(fs::read_to_string(&board).unwrap(), b);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn a_release_keeps_the_agents_link_in_the_head() {
+fn a_release_keeps_the_docs_link_in_the_head() {
     let sheet = "\
 # demo
 Version: v1.13.0
-Agents: [[lab/p/demo/agent/README|agent board]] - [[lab/projects/agent-board|all projects]]
+Docs: [[lab/p/demo/docs/README|docs]]
 
 ## Tasks
 - [x] shipped
 - [ ] next thing #v1.14.0
 ";
     let (frozen, rolled) = rebuild_sheet(sheet, (1, 13, 0), (1, 14, 0));
-    assert_eq!(rolled.matches("Agents: ").count(), 1, "{rolled}");
-    assert!(
-        rolled.find("Agents: ") < rolled.find("## Tasks"),
-        "{rolled}"
-    );
+    assert_eq!(rolled.matches("Docs: ").count(), 1, "{rolled}");
+    assert!(rolled.find("Docs: ") < rolled.find("## Tasks"), "{rolled}");
     assert!(rolled.contains("Version: v1.14.0"), "{rolled}");
     assert!(rolled.contains("## Tasks"), "{rolled}");
     assert!(
@@ -1200,7 +1104,7 @@ Agents: [[lab/p/demo/agent/README|agent board]] - [[lab/projects/agent-board|all
         "the row aimed at it survives:\n{rolled}"
     );
     assert_eq!(
-        frozen.matches("Agents: ").count(),
+        frozen.matches("Docs: ").count(),
         0,
         "nor does it land in the release record:\n{frozen}"
     );
@@ -1429,7 +1333,7 @@ fn no_org_holds_it_says_so() {
 fn unfrozen_rows_names_sheet_rows_the_frozen_sheet_lacks() {
     let dir = board_scratch("unfrozen-rows");
     fs::create_dir_all(dir.join("versions")).unwrap();
-    fs::create_dir_all(agent_dir(&dir).join("versions")).unwrap();
+    fs::create_dir_all(agent_versions_dir(&dir)).unwrap();
     fs::write(
         dir.join("versions/v0.1.0.md"),
         "# demo\nVersion: v0.1.0\n\n## Tasks\n\

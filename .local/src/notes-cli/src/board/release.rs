@@ -1,7 +1,6 @@
 //! release views and version rows
 
 use super::*;
-use std::collections::HashSet;
 
 /// The rows of one sheet that belong to the release `want`, open and closed, when the sheet's
 /// open version is `cur`. The same rule `notes projects --release` gates on and freezes by: a
@@ -47,39 +46,27 @@ pub(super) fn note_rows(note: &std::path::Path, keep: impl Fn(bool) -> bool) -> 
 /// Rows with the lane each came from.
 pub(super) type LaneRows = Vec<(Lane, String)>;
 
-/// One project's release `want` across both lanes: the live sheets' rows aimed at it, plus the
-/// rows already frozen into `versions/<want>.md` (or the tag note it froze under, `frozen_note`)
-/// or archived into `agent/versions/<want>.md`.
-/// Each row carries its lane. Empty when nothing on this project is aimed at `want`.
+/// One project's release `want`: the live sheet's rows aimed at it, plus the rows already
+/// frozen into `versions/<want>.md` (or the tag note it froze under, `frozen_note`) or archived
+/// into `agent/versions/<want>.md`.
+/// Each row carries its lane: its `#owner/` tag, else the place it sits in (an agent board's
+/// `## Done rows` in a note is the agents'). Empty when nothing on this project is aimed at `want`.
 pub(super) fn release_view(dir: &std::path::Path, want: V) -> (LaneRows, LaneRows) {
     let ver = crate::projects::fmt_version(want);
     let (mut open, mut closed) = (Vec::new(), Vec::new());
-    // On one sheet a row's lane is its owner ([`crate::agent_sheet::row_lane`]).
-    let one = crate::agent_sheet::one_sheet(dir);
-    let tag = |lane: Lane| move |l: String| (crate::agent_sheet::row_lane(&l, lane, one), l);
-    for lane in [Lane::Human, Lane::Agent] {
-        let ldir = lane.dir(dir);
-        let live = lane == Lane::Human || !one;
-        if let Some(c) = project_tasks::task_sheet(&ldir)
-            .filter(|_| live)
-            .and_then(|s| fs::read_to_string(s).ok())
-        {
-            let (o, d) = release_rows(&c, project_tasks::open_version_for(&ldir), want);
-            open.extend(o.into_iter().map(tag(lane)));
-            closed.extend(d.into_iter().map(tag(lane)));
-        }
-        // The agent note holds both lanes' rolled-off rows, each under its own section.
-        let agent_note = crate::projects::agent_note_path(dir, &ver);
-        let rows = match lane {
-            Lane::Human => {
-                let mut r = frozen_rows(&crate::projects::frozen_note(dir, &ver));
-                r.extend(note_rows(&agent_note, |sheet| sheet));
-                r
-            }
-            Lane::Agent => note_rows(&agent_note, |sheet| !sheet),
-        };
-        closed.extend(rows.into_iter().map(tag(lane)));
+    let tag = |lane: Lane| move |l: String| (crate::agent_sheet::owner_of(&l).unwrap_or(lane), l);
+    if let Some(c) = project_tasks::task_sheet(dir).and_then(|s| fs::read_to_string(s).ok()) {
+        let (o, d) = release_rows(&c, project_tasks::open_version_for(dir), want);
+        open.extend(o.into_iter().map(tag(Lane::Human)));
+        closed.extend(d.into_iter().map(tag(Lane::Human)));
     }
+    // The agent note holds the sheet's rolled-off rows under its own section.
+    let agent_note = crate::projects::agent_note_path(dir, &ver);
+    let mut human = frozen_rows(&crate::projects::frozen_note(dir, &ver));
+    human.extend(note_rows(&agent_note, |sheet| sheet));
+    closed.extend(human.into_iter().map(tag(Lane::Human)));
+    let agent = note_rows(&agent_note, |sheet| !sheet);
+    closed.extend(agent.into_iter().map(tag(Lane::Agent)));
     (open, closed)
 }
 
@@ -196,34 +183,12 @@ fn place(entry: &str) -> Option<(&str, Lane, &str)> {
     Some((dir, file, &entry[at + 1..]))
 }
 
-/// The project dirs of `input` (lines as [`weigh`] takes them) on one sheet, as
-/// [`crate::agent_sheet::one_sheet`] reads a project: its sheet carries the
-/// [`crate::agent_sheet::ONE_SHEET`] line (the grep must match it too) and no agent sheet row is
-/// in the input.
-pub fn one_sheet_dirs(input: &str) -> HashSet<&str> {
-    let (mut marked, mut two) = (HashSet::new(), HashSet::new());
-    for (dir, file, rest) in input.lines().filter_map(place) {
-        match (file, rest.strip_prefix("README.md:")) {
-            (Lane::Human, Some(l)) if l.trim() == crate::agent_sheet::ONE_SHEET => {
-                marked.insert(dir);
-            }
-            (Lane::Agent, Some(_)) => {
-                two.insert(dir);
-            }
-            _ => {}
-        }
-    }
-    marked.retain(|d| !two.contains(d));
-    marked
-}
-
-/// One line as [`place`] reads it, as a [`Weighed`] when the row is the agent's by the lane rule
-/// `notes board --json` reads ([`crate::agent_sheet::row_lane`]): the file's lane, or on a
-/// project in `one` (from [`one_sheet_dirs`]) its `#owner/`, so a row the one-sheet move carried
-/// into `README.md` stays on the agent board. None for a line that is not a row with an id, or the
-/// human's. A version note's rows carry no checkbox and are all closed, so a row done and rolled
-/// off in one day still reads done.
-pub fn weigh(entry: &str, one: &HashSet<&str>) -> Option<Weighed> {
+/// One line as [`place`] reads it, as a [`Weighed`] when the row is the agent's: its `#owner/`
+/// tag, else the file it sits in (a commit from before the one sheet still holds an
+/// `agent/README.md`). None for a line that is not a row with an id, or the human's. A version
+/// note's rows carry no checkbox and are all closed, so a row done and rolled off in one day
+/// still reads done.
+pub fn weigh(entry: &str) -> Option<Weighed> {
     let (dir, file, rest) = place(entry)?;
     let (closed, line) = if let Some(line) = rest.strip_prefix("README.md:") {
         if !md::is_task(line) {
@@ -237,7 +202,7 @@ pub fn weigh(entry: &str, one: &HashSet<&str>) -> Option<Weighed> {
         }
         (true, line)
     };
-    if crate::agent_sheet::row_lane(line, file, one.contains(dir)) != Lane::Agent {
+    if crate::agent_sheet::owner_of(line).unwrap_or(file) != Lane::Agent {
         return None;
     }
     let project = dir.rsplit(['/', ':']).next()?.to_string();
@@ -257,8 +222,7 @@ pub fn weigh(entry: &str, one: &HashSet<&str>) -> Option<Weighed> {
 /// `notes board --weigh`: `git grep` lines of project sheets on stdin (any commit, so a reader of
 /// the notes history weighs rows as notes does), one [`Weighed`] JSON object per agent row on stdout.
 pub fn print_weigh(input: &str) -> Result<()> {
-    let one = one_sheet_dirs(input);
-    for w in input.lines().filter_map(|l| weigh(l, &one)) {
+    for w in input.lines().filter_map(weigh) {
         println!("{}", serde_json::to_string(&w)?);
     }
     Ok(())

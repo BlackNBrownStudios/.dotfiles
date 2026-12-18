@@ -22,7 +22,10 @@ fn the_default_scope_is_the_whole_vault() {
             "knowledge/home/router.md",
             "# Router\nopenwrt on the edge box\n",
         ),
-        ("lab/demo/agent/README.md", "- [ ] kt gift board row\n"),
+        (
+            "lab/demo/agent/versions/v0.1.0.md",
+            "- [x] kt gift agent row\n",
+        ),
     ] {
         let p = vault.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -77,6 +80,6 @@ fn the_default_scope_is_the_whole_vault() {
             "self/life/Kt gifts_250406.md",
             "journal/daily/2026-11-17.md"
         ],
-        "the gifts note leads, the daily note follows, the agent board stays out"
+        "the gifts note leads, the daily note follows, the agent notes stay out"
     );
 }

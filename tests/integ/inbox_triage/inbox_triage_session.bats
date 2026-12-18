@@ -185,7 +185,7 @@ propose() {
   run "$TRIAGE"
   assert_success
   assert_output --partial 'filed 2'
-  agent="$PROJ/scratch/agent/README.md"
+  agent="$(agent_rows)"
   grep -E 'pause menu flickers' "$agent" | grep -vq '#requested' || fail "a session row was stamped: $(cat "$agent")"
   grep -qE 'gun sound plays late .*#requested' "$agent" || fail "the human row lost its stamp: $(cat "$agent")"
   [ "$(jq -r 'select(.action == "filed" and (.text | test("#from/"))) | .want // "none"' "$HOME/.local/state/notes/ingest.jsonl")" = none ] || fail "a session filing named a channel"
@@ -305,7 +305,7 @@ propose() {
   assert_output --partial 'filed 1'
   assert_output --partial 'improvements 0'
   [ ! -e "$PROJ/scratch/improvements.md" ] || fail "improvements.md was written"
-  grep -q 'empty state' "$PROJ/scratch/agent/README.md" || fail "no row"
+  grep -q 'empty state' "$(agent_rows)" || fail "no row"
 }
 
 @test "session line: on a gated board a file verdict with no evidenced fault is kept as an improvement; a runtime-fault row and the person's line file" {
@@ -319,7 +319,7 @@ propose() {
   assert_output --partial 'filed 2'
   assert_output --partial 'improvements 1'
   assert_output --partial 'refused 0'
-  agent="$PROJ/scratch/agent/README.md"
+  agent="$(agent_rows)"
   grep -q 'empty state' "$agent" && fail "the gate let polish onto the board: $(cat "$agent")"
   grep -q 'drops input on resume' "$agent" || fail "the evidenced fault was not filed: $(cat "$agent")"
   grep -q 'gun sound plays late' "$agent" || fail "the person's line was gated: $(cat "$agent")"
@@ -345,7 +345,7 @@ propose() {
   assert_output --partial 'filed 1'
   assert_output --partial 'improvements 0'
   [ ! -e "$PROJ/scratch/improvements.md" ] || fail "the blocker was kept: $(cat "$PROJ/scratch/improvements.md")"
-  agent="$PROJ/scratch/agent/README.md"
+  agent="$(agent_rows)"
   row="$(grep 'restart the proof chain' "$agent" | grep -v '^ ')" || fail "no row: $(cat "$agent")"
   [[ "$row" == *'#why/blocks-work'* && "$row" == *'#high'* ]] || fail "the row is not a blocker: $row"
   id="$(sed -n 's/.*<!-- id:\(sc-[0-9]*\).*/\1/p' <<<"$row")"
@@ -372,7 +372,7 @@ propose() {
     '{"n": 2, "action": "skip", "why": "minor"}'
   run "$TRIAGE"
   assert_success
-  agent="$PROJ/scratch/agent/README.md"
+  agent="$(agent_rows)"
   run grep 'id:sc-5' "$agent"
   assert_output --partial '#after/sc-6'
   refute_output --partial '#outbox/ar-1'
@@ -407,7 +407,7 @@ blocker_and_nice() {
   fi
   run "$TRIAGE"
   assert_success
-  agent="$PROJ/scratch/agent/README.md"
+  agent="$(agent_rows)"
   b="$(sed -n 's/.*restart the proof chain.*<!-- id:\(sc-[0-9]*\).*/\1/p' "$agent")"
   [ -n "$b" ] || fail "the blocker was not filed: $(cat "$agent")"
   ! grep -q 'tidy the proof chain log' "$agent" || fail "the nice-to-have was filed: $(cat "$agent")"
@@ -448,7 +448,7 @@ blocker_and_nice() {
   run "$TRIAGE"
   assert_success
   assert_output --partial 'improvements 2'
-  agent="$PROJ/scratch/agent/README.md"
+  agent="$(agent_rows)"
   grep -q 'focus pass over the 65 CI rows' "$agent" || fail "the CI pass was folded into the notes pass: $(cat "$agent")"
   grep -q 'focus pass over the 43 views rows' "$agent" || fail "the rest pass was gated: $(cat "$agent")"
   [ "$(grep -c 'focus pass over the 32 notes rows' "$agent")" = 1 ] || fail "$(cat "$agent")"
@@ -481,7 +481,7 @@ blocker_and_nice() {
   assert_success
   assert_output --partial 'line 1 and sc-5 are two lines of sc-9: filed as its own row, not as a dup'
   assert_output --partial 'line 2 and line 1 are two lines of sc-9: filed as its own row, not as a dup'
-  agent="$PROJ/scratch/agent/README.md"
+  agent="$(agent_rows)"
   # A dup answer carries no brief, so the board's door leaves each line for the planner, unjoined.
   [ "$(grep -c '<!-- id:' "$agent")" = 1 ] || fail "a line the door refuses was filed: $(cat "$agent")"
   ! grep -q 'was: fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9' "$agent" || fail "the CI line was joined: $(cat "$agent")"

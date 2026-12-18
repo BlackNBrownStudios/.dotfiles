@@ -2,16 +2,16 @@
 
 use super::*;
 
-/// Every open row on the project's live sheets ([`live_sheets`]), with the lane of its sheet.
+/// Every open row on the project's live sheets ([`live_sheets`]), with its owner.
 pub(super) fn live_rows_with_lane(p: &Profile, name: &str) -> Result<Vec<(String, Lane)>> {
     let mut out = Vec::new();
-    for (path, _, lane) in live_sheets(p, name)? {
+    for (path, _) in live_sheets(p, name)? {
         let content = fs::read_to_string(&path)?;
         out.extend(
             md::section_numbered(&content, sheet::TASKS)
                 .into_iter()
                 .filter(|(_, l)| md::is_open_task(l))
-                .map(|(_, l)| (l.to_string(), lane)),
+                .map(|(_, l)| (l.to_string(), crate::agent_sheet::owner(l))),
         );
     }
     Ok(out)
@@ -39,11 +39,11 @@ pub(super) fn waiter_notes(name: &str, id: &str, rows: &[(String, Lane)]) -> Vec
         .collect()
 }
 
-/// Refuse an epic written to the agent board: the human owns epics, and dispatch would start
-/// one as a session. `add` and `file` both write rows, so both ask here.
+/// Refuse an epic the agent would own: the human owns epics, and dispatch would start one as a
+/// session. `add` and `file` both write rows, so both ask here.
 pub(super) fn refuse_epic_on_board(lane: Lane, texts: &[&str]) -> Result<()> {
     if lane == Lane::Agent && texts.iter().any(|t| crate::epics::is_epic(t)) {
-        bail!("an epic belongs on the human sheet: file it on the human lane, not the agent board");
+        bail!("an epic belongs to the human: file it with no `--owner agent`, not as an agent row");
     }
     Ok(())
 }
@@ -56,10 +56,9 @@ pub(super) fn refuse_landed_as_proof(
     p: &Profile,
     name: &str,
     pick: &Pick,
-    lane: Lane,
     stamp: &str,
 ) -> Result<()> {
-    let Some((_, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((_, content)) = sheet_and_content(p, name)? else {
         return Ok(());
     };
     match find_open(&content, pick) {
@@ -127,12 +126,11 @@ pub(super) fn settle_children(
     log: &Logger,
     name: &str,
     pick: &Pick,
-    lane: Lane,
     how: Option<&Children>,
     closer: Closer,
     row_closes: bool,
 ) -> Result<()> {
-    let Some((row, id)) = sheet_and_content(p, name, lane)?
+    let Some((row, id)) = sheet_and_content(p, name)?
         .and_then(|(_, content)| find_open(&content, pick))
         .and_then(|row| md::row_id(&row).map(|id| (row, id)))
     else {
@@ -365,41 +363,39 @@ pub(super) fn open_elsewhere(
     }
     let mut out = Vec::new();
     for (proj, d) in dirs {
-        for &lane in Lane::sheets(&d) {
-            let Some(path) = task_sheet(&lane.dir(&d)) else {
-                continue;
-            };
-            if !seen.insert(canon(path.clone())) {
-                continue;
-            }
-            let Ok(content) = fs::read_to_string(&path) else {
-                continue;
-            };
-            if !ids.iter().any(|id| content.contains(&format!("#of/{id}"))) {
-                continue;
-            }
-            out.extend(
-                md::section_numbered(&content, sheet::TASKS)
-                    .into_iter()
-                    .filter(|(_, l)| {
-                        md::is_open_task(l)
-                            && !crate::epics::is_epic_check(l)
-                            && crate::epics::parent_of(l).is_some_and(|q| ids.contains(&q))
-                    })
-                    .map(|(n, l)| {
-                        let who = md::row_id(l).unwrap_or_else(|| md::task_text(l));
-                        format!("{who} at {proj} {} line {n}", lane.name())
-                    }),
-            );
+        let Some(path) = task_sheet(&d) else {
+            continue;
+        };
+        if !seen.insert(canon(path.clone())) {
+            continue;
         }
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if !ids.iter().any(|id| content.contains(&format!("#of/{id}"))) {
+            continue;
+        }
+        out.extend(
+            md::section_numbered(&content, sheet::TASKS)
+                .into_iter()
+                .filter(|(_, l)| {
+                    md::is_open_task(l)
+                        && !crate::epics::is_epic_check(l)
+                        && crate::epics::parent_of(l).is_some_and(|q| ids.contains(&q))
+                })
+                .map(|(n, l)| {
+                    let who = md::row_id(l).unwrap_or_else(|| md::task_text(l));
+                    let lane = crate::agent_sheet::owner(l).name();
+                    format!("{who} at {proj} {lane} line {n}")
+                }),
+        );
     }
     Ok(out)
 }
 
-/// The live sheets a project's tree is read from ([`crate::epics::Index::of`]): its two lanes (one
-/// on one sheet, [`Lane::sheets`]), then those of the projects it versions, each as (sheet,
-/// project, lane).
-pub(super) fn live_sheets(p: &Profile, name: &str) -> Result<Vec<(PathBuf, String, Lane)>> {
+/// The live sheets a project's tree is read from ([`crate::epics::Index::of`]): its own, then
+/// those of the projects it versions, each as (sheet, project).
+pub(super) fn live_sheets(p: &Profile, name: &str) -> Result<Vec<(PathBuf, String)>> {
     let dir = projects::project_dir(p, name)?;
     let mut dirs = vec![(dir.clone(), name.to_string())];
     dirs.extend(projects::version_child_dirs(&dir).into_iter().map(|c| {
@@ -410,10 +406,8 @@ pub(super) fn live_sheets(p: &Profile, name: &str) -> Result<Vec<(PathBuf, Strin
     }));
     let mut out = Vec::new();
     for (d, n) in dirs {
-        for &lane in Lane::sheets(&d) {
-            if let Some(sheet) = task_sheet(&lane.dir(&d)) {
-                out.push((sheet, n.clone(), lane));
-            }
+        if let Some(sheet) = task_sheet(&d) {
+            out.push((sheet, n));
         }
     }
     Ok(out)
@@ -454,7 +448,7 @@ pub(super) fn rewrite_rows(
     f: impl Fn(&str) -> String,
 ) -> Result<Vec<String>> {
     let mut out = Vec::new();
-    for (path, proj, lane) in live_sheets(p, name)? {
+    for (path, proj) in live_sheets(p, name)? {
         let content = fs::read_to_string(&path)?;
         let rows: Vec<usize> = md::section_numbered(&content, sheet::TASKS)
             .into_iter()
@@ -477,7 +471,8 @@ pub(super) fn rewrite_rows(
         write_sheet(&path, &joined)?;
         log.info("ptask", &format!("{verb} in {} ({proj})", path.display()));
         for (old, new) in changed {
-            let mut ev = crate::ingest::Event::row(verb, &proj, "", lane.name(), &old);
+            let lane = crate::agent_sheet::owner(&old).name();
+            let mut ev = crate::ingest::Event::row(verb, &proj, "", lane, &old);
             if verb == "done" {
                 ev = ev.proof(why);
             }
@@ -543,7 +538,7 @@ pub fn rebrief(
     allow_unbriefed: bool,
     lane: Lane,
 ) -> Result<i32> {
-    let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet");
     };
     let details = [brief.to_string()];
@@ -551,9 +546,7 @@ pub fn rebrief(
         eprintln!("no open task matches '{pick}' in {name}");
         return Ok(1);
     };
-    if let Some((row, why)) =
-        left_unbriefed(&new, lane, |l| pick.hits(l)).filter(|_| !allow_unbriefed)
-    {
+    if let Some((row, why)) = left_unbriefed(&new, |l| pick.hits(l)).filter(|_| !allow_unbriefed) {
         bail!("the new brief leaves {row} unbriefed: {why}, so nothing was written");
     }
     write_sheet(&sheet, &new)?;
@@ -626,7 +619,7 @@ pub fn retext(
         }
         let (t, full) = fit_title(t);
         let t = t.as_str();
-        let Some((_, content)) = sheet_and_content(p, name, lane)? else {
+        let Some((_, content)) = sheet_and_content(p, name)? else {
             bail!("'{name}' has no task sheet yet");
         };
         let Some((_, line)) =
@@ -659,7 +652,7 @@ pub fn retext(
         (Some(t), Some(bin)) if !t.is_empty() => {
             // The row is found first: filing a standing epic for an edit that then matches
             // nothing would leave the epic behind with no row under it.
-            let found = sheet_and_content(p, name, lane)?.and_then(|(_, content)| {
+            let found = sheet_and_content(p, name)?.and_then(|(_, content)| {
                 md::edit_first_in_section(
                     &content,
                     sheet::TASKS,
@@ -700,12 +693,12 @@ pub fn retext(
         bail!("edit needs the new words: --text \"<new text>\", --append \"<more>\" or --detail \"<line>\"");
     }
     if let Some(t) = text {
-        let row = sheet_and_content(p, name, lane)?.and_then(|(_, c)| find_open(&c, pick));
+        let row = sheet_and_content(p, name)?.and_then(|(_, c)| find_open(&c, pick));
         refuse_reparent(row.as_deref(), name, t)?;
     }
     if let Some(t) = text.filter(|t| crate::epics::is_epic(t)) {
         refuse_epic_on_board(lane, &[t])?;
-        let was_epic = sheet_and_content(p, name, lane)?
+        let was_epic = sheet_and_content(p, name)?
             .and_then(|(_, c)| find_open(&c, pick))
             .is_some_and(|row| crate::epics::is_epic(&row));
         if !was_epic {
@@ -733,9 +726,7 @@ pub fn retext(
         };
         Some(md::retext_task(l, &new))
     };
-    refuse_rewrite(p, name, pick, lane, writer, |l| {
-        new_row(l).unwrap_or_default()
-    })?;
+    refuse_rewrite(p, name, pick, writer, |l| new_row(l).unwrap_or_default())?;
     Ok(edit(p, log, name, pick, "edited", None, lane, new_row)?.0)
 }
 
@@ -762,7 +753,7 @@ pub(super) fn write_details(
     details: &[String],
     only_details: bool,
 ) -> Result<Option<i32>> {
-    let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet");
     };
     let Some(new) = md::append_details(&content, sheet::TASKS, |l| pick.hits(l), details) else {

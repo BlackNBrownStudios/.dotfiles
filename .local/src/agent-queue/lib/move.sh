@@ -465,8 +465,8 @@ close_row_on_item() {
     echo "$slug: board row $key left open, $other still works it"
     return 0
   fi
-  # A row handed back to the human lane since the item started (ptask lane human) is the human's now: `done` by id
-  # finds it on either sheet, so closing it would tick the human's row on an agent item's say-so (ar-8755). A feed
+  # A row handed back to the human since the item started (ptask owner <id> human) is the human's now: `done` by id
+  # finds it whoever owns it, so closing it would tick the human's row on an agent item's say-so (ar-8755). A feed
   # that does not read leaves the row open too: the lane is unknown, and the hint below closes it by hand.
   if [ "${flag[*]-}" = "--owner agent" ]; then
     case "$(row_live_lane "${row%%:*}" "$key" "$prof")" in

@@ -171,7 +171,7 @@ fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_
         .unwrap()
     };
     let board =
-        || fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap_or_default();
+        || fs::read_to_string(v.root.join("projects/scratch/README.md")).unwrap_or_default();
     let story = Some(crate::ingest::ORIGIN_STORY);
     assert_eq!(
         add(

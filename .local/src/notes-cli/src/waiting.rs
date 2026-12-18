@@ -34,9 +34,9 @@ pub(crate) fn outbox(p: &crate::config::Profile) -> Vec<InboxLine> {
         .unwrap_or_default()
 }
 
-/// The lines in the `## Inbox` of the project dir's sheet on `lane`.
-pub(crate) fn sheet_lines(dir: &Path, lane: Lane) -> Vec<InboxLine> {
-    crate::project_tasks::task_sheet(&lane.dir(dir))
+/// The lines in the `## Inbox` of the project dir's sheet.
+pub(crate) fn sheet_lines(dir: &Path) -> Vec<InboxLine> {
+    crate::project_tasks::task_sheet(dir)
         .and_then(|s| std::fs::read_to_string(s).ok())
         .map(|c| sheet::inbox_lines(&c))
         .unwrap_or_default()

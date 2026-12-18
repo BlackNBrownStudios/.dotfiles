@@ -22,8 +22,8 @@ pub fn show_version(p: &Profile, name: &str, cut: bool) -> Result<()> {
 #[derive(Debug, serde::Serialize)]
 pub(super) struct Release {
     pub(super) version: String,
-    /// `current` for the open version, `planned` for one the human aims a row at, `board` for
-    /// one only the agent board names, `shipped` for one frozen in a version note.
+    /// `current` for the open version, `planned` for one a row is aimed at, `shipped` for one
+    /// frozen in a version note.
     pub(super) state: &'static str,
     /// The `Goal:` line of the sheet, or of a shipped version's note; empty for a later one.
     pub(super) goal: String,
@@ -58,25 +58,20 @@ impl Release {
     }
 }
 
-/// Every version above `cur` an open row on either lane is aimed at, earliest first, each with
-/// its source: "planned" when the human sheet names it, else "board".
-pub(super) fn later_versions(human: &str, board: &str, cur: Option<V>) -> Vec<(V, &'static str)> {
-    let planned = sheet::later_versions(human, cur);
-    let mut later: Vec<(V, &'static str)> = planned.iter().map(|&v| (v, "planned")).collect();
-    for v in sheet::later_versions(board, cur) {
-        if !planned.contains(&v) {
-            later.push((v, "board"));
-        }
-    }
-    later.sort_unstable();
-    later
+/// Every version above `cur` an open row of the sheet `content` is aimed at, earliest first,
+/// each as "planned".
+pub(super) fn later_versions(content: &str, cur: Option<V>) -> Vec<(V, &'static str)> {
+    sheet::later_versions(content, cur)
+        .into_iter()
+        .map(|v| (v, "planned"))
+        .collect()
 }
 
 /// The versions before `cur` with a frozen note on either lane, newest first.
 pub(super) fn shipped_versions(dir: &Path, cur: V) -> Vec<V> {
     let mut shipped: Vec<V> = version_notes(&dir.join("versions"))
         .into_iter()
-        .chain(version_notes(&agent_dir(dir).join("versions")))
+        .chain(version_notes(&agent_versions_dir(dir)))
         .map(|(v, _)| v)
         .filter(|&v| v < cur)
         .collect();
@@ -90,7 +85,7 @@ pub(super) fn shipped_notes(dir: &Path, v: V) -> [String; 2] {
     let name = format!("{}.md", fmt_version(v));
     [
         read_or_empty(Some(dir.join("versions").join(&name))),
-        read_or_empty(Some(agent_dir(dir).join("versions").join(&name))),
+        read_or_empty(Some(agent_versions_dir(dir).join(&name))),
     ]
 }
 
@@ -98,13 +93,12 @@ pub(super) fn shipped_notes(dir: &Path, v: V) -> [String; 2] {
 /// aimed at, then the shipped ones, newest first.
 pub(super) fn roadmap(dir: &Path, today: chrono::NaiveDate) -> Vec<Release> {
     let human = read_or_empty(sheet_path(dir));
-    let board = read_or_empty(project_tasks::task_sheet(&agent_dir(dir)));
     let cur = sheet_version(&human);
     let Some(c) = cur else {
         return Vec::new();
     };
     let ix = crate::epics::Index::of(dir, cur);
-    let later = later_versions(&human, &board, cur);
+    let later = later_versions(&human, cur);
     std::iter::once((c, "current"))
         .chain(later)
         .map(|(v, state)| {
@@ -474,8 +468,8 @@ pub(super) fn split_status_date(line: &str) -> (String, String) {
     }
 }
 
-/// One version of a project as counted rows: the human sheet's and the agent board's open
-/// rows, their closed rows (the board's archived ones in `agent/versions/<v>.md` too), and how
+/// One version of a project as counted rows: the sheet's open rows, their closed rows (the
+/// rolled-off ones in `agent/versions/<v>.md` too), and how
 /// many closed in the last 7 and 28 days. A dropped or duplicate row is out of scope, so it is
 /// in neither. Weights are a row's size ([`crate::epics::WEIGHTS`]), unsized 1.
 ///
@@ -557,8 +551,7 @@ impl TargetWork {
             w.filed_weight_28d =
                 w.filed_weight_28d.saturating_sub(own.filed_weight_28d) + grown.filed_weight_28d;
         }
-        let board = read_or_empty(project_tasks::task_sheet(&agent_dir(dir)));
-        for (v, _) in later_versions(human, &board, cur)
+        for (v, _) in later_versions(human, cur)
             .into_iter()
             .filter(|&(v, _)| v <= to)
         {
@@ -877,7 +870,7 @@ impl Progress {
 }
 
 /// [`Progress`] of version `ver` for one project dir whose open version is `cur`, read from
-/// its sheet, agent board and that version's agent note.
+/// its sheet and that version's agent note.
 pub(crate) fn progress_of(
     dir: &Path,
     cur: Option<V>,
@@ -888,13 +881,6 @@ pub(crate) fn progress_of(
     let mut pr = Progress::default();
     pr.sheet(
         &read_or_empty(project_tasks::task_sheet(dir)),
-        cur,
-        ver,
-        ix,
-        today,
-    );
-    pr.sheet(
-        &read_or_empty(project_tasks::task_sheet(&agent_dir(dir))),
         cur,
         ver,
         ix,
@@ -1011,11 +997,13 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
         normal: c.normal,
         low: c.low,
         planned: c.planned,
-        agent: sheet_counts(
-            &read_or_empty(project_tasks::task_sheet(&agent_dir(dir))),
-            cur,
-        )
-        .open,
+        agent: sheet::open_rows(&content)
+            .into_iter()
+            .filter(|(_, l)| {
+                crate::agent_sheet::owner(l) == crate::agent_sheet::Lane::Agent
+                    && !sheet::is_later(l, cur)
+            })
+            .count(),
         goal: goal_line(&content),
         target_version: target.map(|(v, _)| fmt_version(v)),
         target_on: target.map(|(_, on)| on.to_string()),
