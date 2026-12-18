@@ -827,11 +827,6 @@ jobs:
           timeout 30 git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$HEAD_REF" >/dev/null || rc=$?
           [ "$rc" != 2 ] || { echo "::error::$HEAD_REF is gone (the queue dropped or merged this group), so this run tests nothing it will merge"; exit 1; }
           [ "$rc" = 0 ] || echo "::warning::git ls-remote exited $rc reading $HEAD_REF; running the job"
-      # The shard's clock: the shard step's deadline counts from this step, the first once the pod's
-      # container is up, so the container start never counts against it (ar-10263). It runs before the
-      # shard step starts its own 10-minute guard, so a deadline from here always lands inside that guard.
-      - name: Start the shard's clock
-        run: echo "SHARD_START_S=$(date +%s)" >>"$GITHUB_ENV"
       # Text only, as the weights job: a shard's start waits on its node's disk (see the note
       # above the weights job), and the fonts and wallpapers were about 150 MB of each pod's
       # writes that no fast file reads.
@@ -883,6 +878,12 @@ jobs:
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # The shard's clock: the shard step's deadline counts from here, the step right before it, so the
+      # pod's start, the checkout and the image pull never spend its tests' time (ar-10263). It runs before
+      # the shard step's own 10-minute guard starts, so a deadline from here lands inside that guard
+      # however long the runner takes to start the shard step's script.
+      - name: Start the shard's clock
+        run: echo "SHARD_START_S=$(date +%s)" >>"$GITHUB_ENV"
       # On main (the runs whose JUnit the gate lays over the weights table) and in the merge queue the
       # shard stops bats SHARD_STOP_MARGIN seconds before the step's 10-minute guard, counted from the shard's
       # clock step (a time outside the guard falls back to now), so a

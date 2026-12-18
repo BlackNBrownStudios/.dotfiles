@@ -825,15 +825,15 @@ PY
   assert_output "True True True"
 }
 
-# The deadline counts from the clock step, before the shard step's guard starts; the event file's mtime read
-# the shard step's own start (ar-9045).
-@test "the fast job starts its clock right after the queue check, before the checkout and image steps" {
+# The deadline counts from the clock step, right before the shard step's own guard starts, so setup spends
+# none of it (ar-10263); the event file's mtime read the shard step's own start (ar-9045).
+@test "the fast job starts its clock in the step right before the shard step" {
   run python3 -I - "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" <<'PY'
 import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]["steps"]
 names = [s.get("name") or s.get("uses") for s in steps]
 clock = names.index("Start the shard's clock")
-print(clock, "SHARD_START_S=" in steps[clock]["run"], "if" in steps[clock], "SHARD_START_S" in steps[names.index("Fast tier shard")]["run"])
+print(names.index("Fast tier shard") - clock, "SHARD_START_S=" in steps[clock]["run"], "if" in steps[clock], "SHARD_START_S" in steps[names.index("Fast tier shard")]["run"])
 PY
   assert_success
   assert_output "1 True False True"
