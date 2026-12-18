@@ -62,7 +62,7 @@ load 'run'
   assert_called 'The PR body carries the line "Item: gm-1" and the line "Task: gm-1".'
   run grep -c 'ptask game done' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # A question blocks one step, and reap, not the session, moves the item to waiting.
+  # A question blocks one step, and reap, not the session, holds the item on the ask.
   assert_called 'only that step is blocked, not the task'
   assert_called 'once the ask is all that is left, run /wind-down auto'
   assert_called 'If wind-down will not close, end your turn on the question and leave this window open'

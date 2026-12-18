@@ -120,4 +120,8 @@ prompt() { # SID PROMPT
   [[ "$ctx" == *"- Agent-runtime board ledger, then cut it to reds ("*"phases 0/1"*"pasted-content-id-d99b-delightful-leaf.md"* ]] || fail "plan: $ctx"
   run prompt s8 "set up the kubernetes ingress"
   assert_output ""
+  # A dispatched session's first prompt is its brief, which names its own plan: no plans section.
+  AGENT_QUEUE_ITEM=x-p2 run prompt s9 "did we finish the agent-runtime board ledger cut"
+  assert_success
+  assert_output ""
 }

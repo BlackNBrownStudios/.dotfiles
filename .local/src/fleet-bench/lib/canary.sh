@@ -643,7 +643,7 @@ canary_shepherd() {
 
 # canary ablate [--json]: the context ablation's score (plan pasted-content-id-454e-post-lauren-memoized-sky P4), by the prune rule
 # registered in BENCH_CANARY_ABLATION before any run: the first `reps` graded runs of each task under each condition (full,
-# domain, minimal: the rows `fleet-triage canary ablate` queued, which carry a context), a pass rate a condition, and the verdict
+# domain, minimal: the rows dispatch's canary top-up queued from the set, which carry a context), a pass rate a condition, and the verdict
 # by walking up from minimal: a larger condition replaces the smaller one kept so far only when its pass rate is at least
 # `min_gain_pts` points higher; a tie goes to less text. A run not run or an instrument fault is no run. The verdict is `pending`
 # until every condition has all its runs. `opened` is each condition's leak audit: the paths its runs read, with the runs that did.

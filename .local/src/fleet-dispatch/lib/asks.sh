@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/asks.sh: The asks dispatch posts headless, and the one ask that parks an item reap cannot settle on its own (ask_post, item_cause, ask_stuck, park_on_ask, ask_answered_requeue).
+# fleet-dispatch lib/asks.sh: The asks dispatch posts headless, and the one ask that parks an item reap cannot settle on its own (ask_post, item_cause, ask_stuck, park_on_ask, ask_answered_requeue, queue_on_ask).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # ask_post <agent-ask post args>... -> the id of the ask one headless `agent-ask post` took: no session owns a
@@ -33,8 +33,8 @@ item_cause() {
 # ask_stuck <slug> <item json> <cause> <question> <context> [kind] -> "ask <id>" once the human is asked: one ask_post, in the project project_board names (dotfiles-private -> agent-runtime),
 # with blocker fleet-dispatch/<project>:<cause>, so a second item on that cause joins the open ask and adds its
 # context, and `--task <slug>`; the item records `ask: <id>` (a joining item too, which the ask's task: does not
-# name), where item_ask finds it and park_on_ask parks the item on it, and agent-ask requeue_waiting sends it back
-# with the answer (one the judge gave inside the post, ask_answered_requeue). Replaces the agent row dispatch filed about its own items (file_row, ar-9811): such a row was a
+# name), where item_ask finds it and park_on_ask holds the item on it, and the answer releases it (one the judge gave
+# inside the post, ask_answered_requeue). Replaces the agent row dispatch filed about its own items (file_row, ar-9811): such a row was a
 # second record of the item, worked by a session that was not its own. [kind] (default gate) is approval for an ask the
 # judge must not answer: an approval goes to the human (judge.rs first_call). Fails, saying why on stderr, when no ask took it or the item did not record it.
 ask_stuck() {
@@ -53,8 +53,8 @@ ask_stuck() {
 }
 
 # park_on_ask <slug> <why> [states] -> what ask_home did, once the item, read live and in one of <states> (default:
-# running, review, queued), is parked on its ask (item_ask): its board row, else waiting/. agent-ask requeues only a
-# waiting item the ask names, so an item left where it was would never hear the answer. Fails when the item is in
+# running, review, queued), is parked on its ask (item_ask): its board row, else queued/ held on the ask (ask_home). An
+# item left running or in review would never hear the answer, since only a hold releases on it. Fails when the item is in
 # no such state, has no ask, or the move was refused; settle_item parks it on a later pass. An ask already answered
 # when it parks goes to ask_answered_requeue instead.
 park_on_ask() {
@@ -70,11 +70,11 @@ park_on_ask() {
 # queued, a delivery included, and a session may rewrite its tags), sends it back to the queue as agent-ask requeue_one does: tagged
 # `ask:<id>=<every option>`, which its next brief reads the decision from, and moved to queued --if <state>. The
 # judge answers inside `agent-ask post` (answer_live), where the answer goes to the asker on stderr and no delivery
-# runs, so the item was never in waiting/ for requeue_waiting: ar-8863 sat in review and was asked "retry or close?"
+# runs, so the item was never held on it for the answer to release: ar-8863 sat in review and was asked "retry or close?"
 # every pass, each answered retry within seconds and none delivered (ar-9893). Fails, moving nothing, on an ask
 # still pending, unread, or already delivered, or when the move was refused (its tag then comes off again).
 ask_answered_requeue() {
-  local id tags rq ask at opts ans tag
+  local id tags rq ask at opts ans
   IFS=$'\x1f' read -r id tags rq < <(jq -r '[.ask // "", .tags // "", .requeued // ""] | join("\u001f")' <<<"$2")
   [ -n "$id" ] && ask=$(ask_show "$id") && grep -qx 'status: answered' <<<"$ask" &&
     at=$(date -d "$(sed -n '/^answered_at: /{s///p;q;}' <<<"$ask")" +%s 2>/dev/null) &&
@@ -82,11 +82,22 @@ ask_answered_requeue() {
   # the options as item_ask tag()s them: each one's first word, joined by +
   opts=$(awk '/^options: /{sub(/^options: /, ""); n = split($0, o, "|"); t = ""
     for (i = 1; i <= n; i++) { sub(/ .*/, "", o[i]); if (o[i] != "") t = t (t == "" ? "" : "+") o[i] }; print t; exit}' <<<"$ask")
-  ans=$(sed -n '/^answer: /{s///p;q;}' <<<"$ask" | cut -c1-80); tag="ask:$id${opts:+=$opts}"
-  agent-queue set "$1" "tags=${tags:+$tags }$tag" >/dev/null 2>&1 || return 1
-  if ! agent-queue move "$1" queued --if "$3" >/dev/null 2>&1; then
-    agent-queue set "$1" "tags=$tags" >/dev/null 2>&1 || say "ask_answered_requeue: queue item $1 keeps a stray $tag tag"
-    return 1
-  fi
+  ans=$(sed -n '/^answer: /{s///p;q;}' <<<"$ask" | cut -c1-80)
+  queue_on_ask "$1" "$tags" "$id${opts:+=$opts}" "$3" || return 1
   echo "requeued with ask $id's answer ($ans)"
+}
+
+# queue_on_ask <slug> <tags> <ask tag> <state> -- the one writer of a wait on an ask in the queue: the item takes
+# `ask:<id>[=<option>[+<option>]]` (item_ask's tag, unless <tags>, its tags as read, already hold that ask) and moves
+# to queued/ --if <state> (a queued one stays), keeping pr:, open_pr:, branch: and salvage:. The tag is the hold (agent-queue hold_for): dispatch starts
+# nothing held on a pending ask, and the answer releases it, its decision in the next brief (ask_decisions). Fails, the tag
+# taken off again, when the move was refused (the item left <state> meanwhile). Its cause is blocked, so the run
+# files unrated: a wait on the human is no model's redo (lib/end-reasons.sh).
+queue_on_ask() {
+  local tag="ask:$3" had=''
+  case " $2 " in *" ask:${3%%=*} "* | *" ask:${3%%=*}="*) had=1 ;; esac
+  [ -n "$had" ] || agent-queue set "$1" "tags=${2:+$2 }$tag" >/dev/null 2>&1 || return 1
+  agent-queue move "$1" queued --cause blocked --if "$4" >/dev/null 2>&1 && return 0
+  [ -n "$had" ] || agent-queue set "$1" "tags=$2" >/dev/null 2>&1 || say "queue_on_ask: queue item $1 keeps a stray $tag tag"
+  return 1
 }
