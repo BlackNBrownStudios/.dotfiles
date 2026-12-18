@@ -1688,8 +1688,8 @@ jobs:
   # reuses the picks job's answer.
   # A changed file that reads NOTES_BIN skips without a built notes, which reads as skipped on the
   # base and turns a real fix red (ar-7956). The picks job flags such a pull request
-  # (fail-before-notes); the job then loads the rust stage, restores or builds notes as the notes job
-  # does (the notes-bin action) and passes NOTES_BIN as its path in the container, /work being the
+  # (fail-before-notes); the job then loads the rust stage, restores or builds notes through the notes-bin
+  # action, as the notes-bin job does, and passes NOTES_BIN as its path in the container, /work being the
   # checkout. That notes is built from the pull request's merge commit, not the base: a bug fixed in
   # notes-cli's own source reads as passed on the base, so such a fix needs a case that drives it
   # without NOTES_BIN. A rust-stage load is the price, paid only by a flagged pull request. The
