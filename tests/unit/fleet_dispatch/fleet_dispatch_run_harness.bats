@@ -2,7 +2,7 @@
 # fleet-dispatch, a `run` pass routed past the claude accounts: free harnesses, workers, trainees and the fleet lease.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
-# One of seven files (fleet_dispatch_run_harness.bats, then _part2 to _part7), split so CI shards can spread them: as one file it was
+# One of ten files (fleet_dispatch_run_harness.bats, then _part2 to _part10), split so CI shards can spread them: as one file it was
 # a shard by itself (ar-5740, ar-8486). The setup and fixtures all use are in fleet_dispatch_run_harness.bash beside it.
 
 load 'fleet_dispatch_run_harness'

@@ -24,7 +24,7 @@ fake_curl() {
   chmod +x "$SO_CURL"
 }
 
-# ar-9824: fleet_dispatch_run_harness_part3's stub curl never read stdin. Under fleet-dispatch's
+# ar-9824: fleet_dispatch_run_harness_part9's stub curl never read stdin. Under fleet-dispatch's
 # pipefail, a header printf that lost the race to the stub's exit died of SIGPIPE, the pipeline read
 # 141, and the forge bot's read grant was recorded as unread, so a hand start was let through.
 @test "so_forgejo_get: under pipefail, a reader that exits without reading stdin still gives its own rc and body" {
