@@ -70,7 +70,7 @@ def ratchet_git(root, *args):
     return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
 
 
-def tracked(root, rev=None):
+def files_at(root, rev=None):
     if rev:
         return ratchet_git(root, "ls-tree", "-r", "--name-only", rev).splitlines()
     return ratchet_git(root, "ls-files").splitlines()
@@ -233,7 +233,7 @@ def main():
     root = os.path.abspath(a.root)
     bl_path = a.baseline or os.path.join(root, "tests/port-ratchet.baseline")
     try:
-        files = tracked(root)
+        files = files_at(root)
         with open(bl_path, encoding="utf-8") as f:
             bl_text = f.read()
     except (OSError, subprocess.CalledProcessError) as e:
@@ -271,7 +271,7 @@ def main():
                 elif want > base_rows[key][0]:
                     out.append(f"{key[0]} {key[1]}: row raised from {base_rows[key][0]} to {want}; the baseline only shrinks")
     if a.base and a.title is not None:
-        now, then = tool_lines(root, files), tool_lines(root, tracked(root, a.base), a.base)
+        now, then = tool_lines(root, files), tool_lines(root, files_at(root, a.base), a.base)
         fix = FIX_TITLE.match(a.title) is not None
         for t in TOOLS:
             if now[t] > then[t]:
