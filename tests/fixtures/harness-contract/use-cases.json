@@ -93,7 +93,7 @@
     "interactive": [
      {
       "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
-      "test": "reap moves an item to waiting while its session waits on the human or stopped on a pending ask, and back after",
+      "test": "reap leaves a live session's item running while it waits on the human or stopped on a pending ask, and moves a leftover waiting one back",
       "launchers": [
        "claude",
        "claude-lazer"
