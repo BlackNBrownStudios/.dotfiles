@@ -464,7 +464,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" -coordinator
   assert_success; assert_output stay
   run "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" -stay
-  assert_success; assert_output -
+  assert_success; [ "$output" = - ]
   [ ! -e "$FLEET_SHEPHERD_DIR/labels/$gone" ]
   # the coordinator-gone watch's half in the label store: no file holds coordinator
   ! grep -rlxF coordinator "$FLEET_SHEPHERD_DIR/labels"
