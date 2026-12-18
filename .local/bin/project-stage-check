@@ -615,8 +615,10 @@ file_rollup() {
 # is the repo key's `forgejo` slug on project-map's `forges.forgejo` host, else its `github` slug on
 # github.com; the branch its `branch`, else the remote's HEAD. One mirror per repo key, named for the
 # checkout so `basename "$ROOT"` reads the same, under STAGE_CHECK_MIRRORS. The fetch goes over this
-# host's credentials (host_creds) with LFS smudge off. rc 1, said on stderr, with no slug or a failed
-# fetch: a stale mirror is never judged as today's tree.
+# host's credentials (host_creds) with LFS smudge off, under a lock per mirror, so overlapping runs
+# (project-map-doctor, a --file run and its --json child) wait their turn instead of failing on git's
+# ref or shallow lock. rc 1, said on stderr, with no slug or a failed fetch: a stale mirror is never
+# judged as today's tree.
 MIRROR_REF=refs/stage-check/tip
 mirror_repo() {
   local key url branch m
@@ -627,9 +629,13 @@ mirror_repo() {
   [ -n "$url" ] || { echo "project-stage-check: $1 is not checked out here, and project-map gives \"$key\" no forgejo or github slug to fetch it from" >&2; return 1; }
   branch="$(project_field "$key" branch)"
   m="${STAGE_CHECK_MIRRORS:-${XDG_CACHE_HOME:-$HOME/.cache}/project-stage-check}/$key/$(basename "$1")"
-  [ -d "$m" ] || { mkdir -p "$m" && git init -q --bare "$m"; } || return 1
-  # mechanism: a hang guard on one fetch (a depth-1 fetch of these repos takes seconds), no operator choice.
-  GIT_LFS_SKIP_SMUDGE=1 host_creds timeout 300 git -C "$m" fetch -q --depth 1 --no-tags "$url" "+${branch:-HEAD}:$MIRROR_REF" >&2 \
+  mkdir -p "$m" || return 1
+  # mechanism: a hang guard on the lock wait and on one fetch; measured: a whole run, its fetch
+  # included, took 1 to 10 s for each of the five uncloned repos, cold and warm (2026-12-18).
+  ( flock -w 120 9 || exit 1
+    [ -f "$m/HEAD" ] || git init -q --bare "$m" || exit 1
+    GIT_LFS_SKIP_SMUDGE=1 host_creds timeout 120 git -C "$m" fetch -q --depth 1 --no-tags "$url" "+${branch:-HEAD}:$MIRROR_REF"
+  ) 9>"$m.lock" >&2 \
     || { echo "project-stage-check: $1 is not checked out here, and the fetch of $url into $m failed" >&2; return 1; }
   printf '%s\n' "$m"
 }
