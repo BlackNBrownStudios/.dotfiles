@@ -1389,18 +1389,23 @@ fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
              - [ ] feat(a): next #normal #after/dm-1 #c1209 <!-- id:dm-2 -->\n\
              - [ ] feat(a): third #high #after/dm-2 #c1209 <!-- id:dm-3 -->\n\
              - [ ] feat(b): plain #normal #c1209 <!-- id:dm-4 -->\n\
-             - [x] feat(c): closed #urgent #after/dm-4 <!-- id:dm-5 -->\n",
+             - [x] feat(c): closed #urgent #after/dm-4 <!-- id:dm-5 -->\n\
+             - [ ] feat(d): later #urgent #v0.9.0 #after/dm-4 #c1209 <!-- id:dm-6 -->\n",
     );
     let today = Local::now().date_naive();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let of = |rows: &[FeedRow], id: &str| {
         rows.iter()
             .find(|r| r.id.as_deref() == Some(id))
-            .map(|r| (r.priority, r.lifted_by.clone(), r.rank))
+            .map(|r| (r.priority, r.lifted.clone().map(|l| (l.prio, l.by)), r.rank))
             .unwrap()
     };
-    let (p, by, head) = of(&rows, "dm-1");
-    assert_eq!((p, by.as_deref()), ("high", Some("dm-2")));
+    let (own, lift, head) = of(&rows, "dm-1");
+    assert_eq!(lift, Some(("high", "dm-2".to_string())));
+    assert_eq!(
+        own, "normal",
+        "priority stays the row's own tag, which triage reads"
+    );
     let (_, _, third) = of(&rows, "dm-3");
     assert_eq!(
         head / 1_000_000,
@@ -1414,11 +1419,12 @@ fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
         of(&rows, "dm-1"),
         "the id lookup agrees"
     );
-    // NEGATIVE CONTROLS: a row nothing open waits on keeps its own tag (a closed row waiting on
-    // it holds nothing), and the row's own line is never rewritten.
+    // NEGATIVE CONTROLS: a row nothing open in the open version waits on keeps its own rank (a
+    // closed row, or one aimed at a later release, holds nothing), in the feed and the id lookup
+    // alike, and the row's own line is never rewritten.
     assert_eq!(of(&rows, "dm-4").0, "normal");
     assert_eq!(of(&rows, "dm-4").1, None);
-    assert_eq!(of(&by_id, "dm-4").0, "normal");
+    assert_eq!(of(&by_id, "dm-4"), of(&rows, "dm-4"));
     let sheet_text = std::fs::read_to_string(dir.join("README.md")).unwrap();
     assert!(sheet_text.contains("head #size/m #normal"), "{sheet_text}");
     let _ = std::fs::remove_dir_all(&dir);

@@ -504,8 +504,7 @@ struct FeedRow {
     version: Option<String>,
     state: &'static str,
     /// The row's tag as its word; an epic's is its most urgent open row's, or `empty` with none
-    /// ([`epic_ranked`]); an open row a more urgent open row waits on through `#after/` takes
-    /// that row's ([`lifted`], `lifted_by`).
+    /// ([`epic_ranked`]).
     priority: &'static str,
     /// `#tier/N`: how hard the row is, which `fleet-dispatch` matches against a worker's max.
     tier: Option<u8>,
@@ -570,9 +569,11 @@ struct FeedRow {
     /// The slug of the row's `#why/<slug>`: why it has its priority, one of
     /// `priority-reasons.tsv`. None for a row with no reason.
     prio_why: Option<String>,
-    /// The id of the open row whose priority `priority` and `rank` carry, as it waits on this one
-    /// through `#after/` ([`crate::rank::Lifts`]); `None` when the row ranks by its own tag.
-    lifted_by: Option<String>,
+    /// `{prio, by}`: the priority `rank` carries in place of the row's own, from `by`, the most
+    /// urgent open row of the open version waiting on it through `#after/` ([`lifted`]). The queue
+    /// orders by `prio`; `priority` stays the row's tag, which triage and the counts read. `None`
+    /// when the row ranks by its own tag.
+    lifted: Option<LiftOut>,
     /// The sheet section the sweep lays the row out in: `epics`, `now`, `next`, `board` (an
     /// agent-board row inside the budget), `backlog`, or `done` for a closed row
     /// ([`project_sweep::section_of`]). `None` on a Focus row, which no sheet section
@@ -1050,7 +1051,7 @@ fn feed_row(
         automation: true,
         untriaged: md::task_priority(line).is_none(),
         prio_why: crate::reasons::slug_of(line),
-        lifted_by: None,
+        lifted: None,
         section: o.sheet_row.then(|| sheet_section(line)),
         rank: rank.key(),
         fault: rank.fault == 0,
@@ -1091,9 +1092,16 @@ fn epic_ranked(
     row
 }
 
+/// A row's [`crate::rank::Lift`] as the feed prints it (`lifted`).
+#[derive(Clone, Debug, serde::Serialize, PartialEq)]
+struct LiftOut {
+    prio: &'static str,
+    by: String,
+}
+
 /// `row` ranked at its [`crate::rank::Lift`] when a more urgent open row of its sheet waits on it
-/// (`lifts`), as [`epic_ranked`] ranks an epic: its priority and rank only, never its tag. A
-/// closed row has no lift, so it passes through as it came.
+/// (`lifts`): its `rank` and `lifted`, never its `priority` or tag. A closed row has no lift, so
+/// it passes through as it came.
 fn lifted(
     mut row: FeedRow,
     lifts: &crate::rank::Lifts,
@@ -1104,8 +1112,11 @@ fn lifted(
         return row;
     };
     let mut rank = crate::rank::aimed(&row.raw, today, aim);
-    row.priority = md::PRIORITIES[usize::from(l.prio)].0;
-    row.lifted_by = Some(l.by.clone());
+    let prio = md::PRIORITIES[usize::from(l.prio)].0;
+    row.lifted = Some(LiftOut {
+        prio,
+        by: l.by.clone(),
+    });
     rank.prio = l.prio;
     row.rank = rank.key();
     row

@@ -34,7 +34,7 @@ fn closed_block(lines: &[&str], r: &std::ops::Range<usize>) -> Vec<String> {
 }
 
 /// The rows of the live sheet whose id `wanted` picks, open then closed, an open one ranked at its
-/// lift over every open row of the sheet ([`lifted`]): what waits on a wanted row is rarely wanted.
+/// lift over the open version's rows ([`lifted`]): what waits on a wanted row is rarely wanted.
 fn sheet_rows_by_id(
     (profile, project): (&str, &str),
     dir: &std::path::Path,
@@ -45,9 +45,10 @@ fn sheet_rows_by_id(
         return Vec::new();
     };
     let lines: Vec<&str> = content.lines().collect();
-    let all_open = crate::sheet::open_rows(&content);
-    let lifts = crate::rank::Lifts::of(all_open.iter().map(|(_, l)| *l));
-    let open = all_open
+    // Over the open version's rows, as the open feed lifts them (`open_rows_for_dir`).
+    let current = crate::sheet::current_rows(&content, cur);
+    let lifts = crate::rank::Lifts::of(current.into_iter().map(|(_, l)| l));
+    let open = crate::sheet::open_rows(&content)
         .into_iter()
         .filter(|(_, l)| wanted(l))
         .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)));
