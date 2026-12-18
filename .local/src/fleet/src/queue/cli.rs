@@ -29,7 +29,7 @@ pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
 pub(crate) const SWITCHES: [&str; 5] = ["--shared", "--held", "--board-gate", "--json", "--all"];
 /// The flags every wrapper passes, whatever the op reads of them.
-pub(crate) const COMMON: [&str; 6] = [
+const COMMON: [&str; 6] = [
     "--dir",
     "--wait",
     "--miss-log",

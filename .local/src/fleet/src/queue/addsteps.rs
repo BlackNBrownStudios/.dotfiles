@@ -248,10 +248,8 @@ pub struct Admit<'a> {
     pub pull: bool,
     /// pull_ok on the caller's signals, the land step aside (it is decided here).
     pub pulled: bool,
-    /// AQ_ROWS_FILED, AQ_KEEP_AFTER and OWN_PR_SET, as add_gates and board_gates read them.
+    /// AQ_ROWS_FILED, as add_gates reads it.
     pub rows_filed: &'a str,
-    pub keep_after: &'a str,
-    pub own_pr_set: &'a str,
 }
 
 /// The add admitted: what cmd_add's locals become.
@@ -312,8 +310,8 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
                 tags: a.tags,
                 chain: "",
                 verb: "hold",
-                keep_after: a.keep_after,
-                own_pr_set: a.own_pr_set,
+                keep_after: "",
+                own_pr_set: "",
             };
             out.gates = writers::board_gates(w, &p, !g.hold.is_empty(), &g.rows)?;
         }
@@ -545,8 +543,6 @@ mod tests {
             pull: false,
             pulled: true,
             rows_filed: "",
-            keep_after: "",
-            own_pr_set: "",
         }
     }
 

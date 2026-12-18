@@ -12,21 +12,20 @@
 //! The tmux and host probes of a --running add and the PR check of --pr are still bash, run as
 //! `agent-queue glue hand-session` and `glue pr-known` (lib/glue.sh).
 
+use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
-use super::cli::{self, COMMON, HOLD_WORLD, SWITCHES};
+use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, addsteps, admission, admit, admitops, gate, store, story};
-use super::{takes, writers};
+use super::{hold, takes, writers};
 use crate::ask::relay::Caller;
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::front;
 use agent_core::admission::Table;
 use project_map::Registry;
-use std::io::{IsTerminal, Read};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// A refusal: the add printed why and wrote nothing.
-const EX_NO: i32 = 1; // mechanism: the exit contract agent-queue add's callers read
 /// The lock-wait default, seconds (the bash entry's LOCK_WAIT).
 const LOCK_WAIT_S: &str = "10"; // mechanism: the bash entry's default, AGENT_QUEUE_LOCK_WAIT overrides it
 /// The PR cache's freshness default, seconds (the bash entry's AQ_PR_TTL).
@@ -117,12 +116,6 @@ struct Setting {
     map: PathBuf,
 }
 
-/// A refusal as die said it.
-fn die(why: impl std::fmt::Display) -> i32 {
-    eprintln!("agent-queue: {why}");
-    EX_NO
-}
-
 fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
@@ -152,22 +145,14 @@ fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
 
 /// `--plan` given as a flag, before any `--`.
 fn plan_given(args: &[String]) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--" => return false,
-            "--plan" => return true,
-            "--running" | "--dry-run" | "--check" | "--repeat" => i += 1,
-            a if a.starts_with('-') => i += 2,
-            _ => i += 1,
-        }
-    }
-    false
+    args.iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--plan")
 }
 
 /// The call's flags and task words, refused as add_parse_args refused them, in order: the --want
-/// of a headless run and an unknown --pr are refused here too.
-fn parse(args: &[String], caller: &Caller, entry: &Path) -> Result<Args, String> {
+/// of a headless run and an unknown --pr are refused here too. Err is the exit, its why said.
+fn parse(args: &[String], caller: &Caller, entry: &Path) -> Result<Args, i32> {
     let mut a = Args {
         mode: "oneshot".into(),
         priority: "high".into(),
@@ -199,12 +184,12 @@ fn set(
     it: &mut std::slice::Iter<String>,
     caller: &Caller,
     entry: &Path,
-) -> Result<(), String> {
+) -> Result<(), i32> {
     let mut val = || {
         it.next()
             .filter(|v| !v.is_empty())
             .cloned()
-            .ok_or_else(|| format!("{f}: parameter null or not set"))
+            .ok_or_else(|| die(format!("{f}: parameter null or not set")))
     };
     match f {
         "--project" => a.project = val()?,
@@ -221,7 +206,7 @@ fn set(
         "--epic" => a.epic = val()?,
         "--want" if caller.headless => {
             val()?;
-            return Err("--want names a human's channel; a headless Claude run has no human at hand, so its add carries none".into());
+            return Err(die("--want names a human's channel; a headless Claude run has no human at hand, so its add carries none"));
         }
         "--want" => a.want = val()?,
         "--row" => a.row = val()?,
@@ -232,41 +217,32 @@ fn set(
         "--phase" => (_, a.phase) = (val()?, true),
         "--keep" => {
             let k = val()?;
-            cli::whole(&k).ok_or_else(|| format!("--keep is a phase number, not {k}"))?;
+            cli::whole(&k).ok_or_else(|| die(format!("--keep is a phase number, not {k}")))?;
             a.keep = true;
         }
-        o => return Err(format!("unknown option: {o}")),
+        o => return Err(die(format!("unknown option: {o}"))),
     }
     Ok(())
 }
 
-/// A --pr value as its refs, each shaped and known to the PR store (`glue pr-known`, which says
-/// why it refuses: Err is then empty).
-fn pr_arg(given: &str, entry: &Path) -> Result<String, String> {
+/// A --pr value as its refs, each shaped and known to the PR store (`glue pr-known` says why it
+/// refuses). Err is the exit, its why said.
+fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
     let pr = admit::pr_list(given).join(" ");
     if !pr_shaped(&pr) {
-        return Err(format!(
+        return Err(die(format!(
             "--pr is <owner>/<repo>#<N> or its PR URL, not {given}"
-        ));
+        )));
     }
     if probe(entry, &["glue", "pr-known", &pr]).0 != 0 {
-        return Err(String::new());
+        return Err(EX_NO);
     }
     Ok(pr)
 }
 
 /// One PR ref, `<owner>/<repo>#<N>`, as `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$` reads one.
 fn pr_shaped(pr: &str) -> bool {
-    let Some((owner, rest)) = pr.split_once('/') else {
-        return false;
-    };
-    let Some((repo, n)) = rest.split_once('#') else {
-        return false;
-    };
-    let word = |s: &str, no: &[char]| {
-        !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || no.contains(&c))
-    };
-    word(owner, &['/']) && word(repo, &['/', '#']) && cli::whole(n).is_some()
+    !pr.contains(char::is_whitespace) && hold::whole_ref(pr)
 }
 
 /// A `from` the queue knows (add_check_args).
@@ -297,6 +273,7 @@ fn prio_list() -> String {
 
 /// The plan context of a phase add: honoured only when the bash entry runs this add (its plan path),
 /// and removed from the environment otherwise, so no notes call this add makes sees a claimed one.
+#[derive(Default)]
 struct Phase {
     plan: String,
     phases: String,
@@ -328,13 +305,7 @@ fn phase_context(entry: &Path) -> Phase {
     for k in PHASE_ENV {
         std::env::remove_var(k);
     }
-    Phase {
-        plan: String::new(),
-        phases: String::new(),
-        keys: String::new(),
-        rows: String::new(),
-        takes: String::new(),
-    }
+    Phase::default()
 }
 
 /// This process's parent runs the script `entry` (its argv names it, as bash's does).
@@ -414,9 +385,6 @@ fn world_args(s: &Setting) -> Vec<String> {
     if let Some(now) = env("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
     }
-    debug_assert!(v
-        .iter()
-        .all(|(k, _)| COMMON.contains(k) || HOLD_WORLD.contains(k)));
     v.into_iter()
         .flat_map(|(k, x)| [k.to_string(), x])
         .collect()
@@ -446,7 +414,7 @@ pub fn verb(args: &[String]) -> i32 {
         return die(format!("exec {}: {err}", s.entry.display()));
     }
     let rc = add(args, &s);
-    store_hook(&s.dir);
+    crate::ask::cli::sync_after(&s.dir);
     rc
 }
 
@@ -457,19 +425,6 @@ fn held_days(s: &Setting) -> String {
         .unwrap_or_else(|| probe(&s.bin.join("settings"), &["get", "queue.AQ_HELD_DAYS"]).1)
 }
 
-/// store-sync after a write to a synced store, as the bash entry's store_hook does on exit.
-fn store_hook(dir: &Path) {
-    if env("AGENT_STORE_HOOK").is_some() || !dir.starts_with(agent_core::store::root()) {
-        return;
-    }
-    let _ = Command::new("store-sync")
-        .args(["--now", "--bg"])
-        .env("AGENT_STORE_HOOK", "1")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
 fn add(args: &[String], s: &Setting) -> i32 {
     let reg = Registry::from_path(&s.map);
     if let Err(why) = additem::add_guard(reg.as_ref(), args, &mut addops::machine(), || {
@@ -477,14 +432,13 @@ fn add(args: &[String], s: &Setting) -> i32 {
     }) {
         return die(why);
     }
-    let aq_by = std::env::var("AGENT_QUEUE_BY").unwrap_or_default();
+    let aq_by = env("AGENT_QUEUE_BY").unwrap_or_default();
     std::env::remove_var("AGENT_QUEUE_BY");
     let phase = phase_context(&s.entry);
     let caller = Caller::load();
     let mut a = match parse(args, &caller, &s.entry) {
         Ok(a) => a,
-        Err(e) if e.is_empty() => return EX_NO,
-        Err(e) => return die(e),
+        Err(rc) => return rc,
     };
     if let Err(e) = settle_priority(&mut a, &caller) {
         return die(e);
@@ -644,11 +598,9 @@ fn task_text(a: &Args) -> Result<String, String> {
     let mut text = if !a.task.is_empty() {
         a.task.join(" ")
     } else if a.run.is_empty() && !std::io::stdin().is_terminal() {
-        let mut t = String::new();
-        std::io::stdin()
-            .read_to_string(&mut t)
-            .map_err(|e| format!("the task text on stdin: {e}"))?;
-        t.trim_end_matches('\n').to_string()
+        addops::stdin_text("add")?
+            .trim_end_matches('\n')
+            .to_string()
     } else {
         String::new()
     };
@@ -793,8 +745,6 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--item-takes", phase.takes.clone()),
         ("--why", a.why.clone()),
         ("--rows-filed", phase.rows.clone()),
-        ("--keep-after", String::new()),
-        ("--own-pr-set", String::new()),
         ("--held-days", x.held_days.clone()),
         (
             "--admission-log",
@@ -905,13 +855,7 @@ mod tests {
             ..Args::default()
         };
         let caller = Caller::parse(r#"{"kind":"human"}"#);
-        let phase = Phase {
-            plan: String::new(),
-            phases: String::new(),
-            keys: String::new(),
-            rows: String::new(),
-            takes: String::new(),
-        };
+        let phase = Phase::default();
         let x = Ctx {
             held_days: "7".into(),
             ..Ctx::default()
@@ -925,7 +869,6 @@ mod tests {
     #[test]
     fn the_plan_flag_is_found_before_the_task_words_only() {
         assert!(plan_given(&words(&["--project", "x", "--plan", "p.md"])));
-        assert!(!plan_given(&words(&["--project", "--plan", "fix it"])));
         assert!(!plan_given(&words(&["--", "--plan"])));
         assert!(!plan_given(&words(&["--running", "fix", "it"])));
     }

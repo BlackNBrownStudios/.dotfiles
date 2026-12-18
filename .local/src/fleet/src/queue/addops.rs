@@ -127,14 +127,14 @@ pub(super) fn machine() -> Machine<'static> {
 }
 
 /// A refusal as die said it: on stderr, exit 1.
+pub(super) fn die(why: impl std::fmt::Display) -> i32 {
+    eprintln!("agent-queue: {why}");
+    EX_NO
+}
+
+/// A result as its exit: 0, or the refusal said by die.
 pub(super) fn refuse(r: Result<(), String>) -> i32 {
-    r.map_or_else(
-        |why| {
-            eprintln!("agent-queue: {why}");
-            EX_NO
-        },
-        |()| 0,
-    )
+    r.map_or_else(die, |()| 0)
 }
 
 /// `add-priority`: the priority to file at on stdout, a cap's warning on stderr; a session that
