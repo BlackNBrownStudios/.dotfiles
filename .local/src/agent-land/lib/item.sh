@@ -278,20 +278,23 @@ stamp_item() {
 # dropped rows with no row, and `hub releases check` named each (ar-5591). An id that is no row
 # (mistyped, a text key) links nothing and says so. An item already done (done_as more or again)
 # links nothing: its board step leaves the row to its closing PR.
-# An open row whose last item was returned unfinished is never linked, by an item with a row of its own
-# too: the PR the stranded-PR sweep (adopt-prs) lands for it is part of that goal, so the row goes back
-# to open with the PR noted once it merges (part_row, reopen_part_row), not closed nor left started (ar-10399).
+# The stranded-PR sweep's item (adopt-prs, from: auto:adopt, with an outbox row of its own or none) never
+# links an open row whose last item was returned unfinished: the PR it lands is only part of that goal, so the
+# row goes back to open with the PR noted once it merges (part_row, reopen_part_row), not closed nor left
+# started (ar-10399). Any other item lands its Task: row as above: its session chose to finish that goal.
 link_task_row() {
-  local task_id feed hit prof proj lane noted back out
+  local task_id feed hit prof proj lane noted back='' out sweep=''
   [ -z "$done_as" ] || return 0
+  [ "$(jq -r '.from // ""' <<<"$it")" != auto:adopt ] || sweep=1
+  [ -z "$row" ] || [ -n "$sweep" ] || return 0
   task_id=$(tr -d '\r' <<<"$body" | sed -n '/^[[:space:]]*Task:/{s/^[[:space:]]*Task:[[:space:]]*\([^[:space:]]*\).*/\1/p;q;}')
   [ -n "$task_id" ] || return 0
   [ "$task_id" != "$(jq -r '.row // "" | sub("^[^:]*:"; "")' <<<"$it")" ] || return 0
-  feed=$(notes board --json 2>/dev/null) || { echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
+  feed=$(notes board --json 2>/dev/null) || { [ -n "$row" ] || echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
   hit=$(jq -r --arg id "$task_id" --arg n "$(part_note)" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // "", (if any(.details[]?; . == $n) then "1" else "" end)] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
   if [ -z "$hit" ]; then [ -n "$row" ] || record_closed_row "$task_id"; return 0; fi
   IFS=$'\x1f' read -r prof proj lane noted <<<"$hit"
-  back=$(returned_last "$proj:$task_id")
+  [ -z "$sweep" ] || back=$(returned_last "$proj:$task_id")
   if [ -n "$back" ]; then
     part_row=$(printf '%s\x1f' "$prof" "$proj" "$lane" "$task_id" "$back" "$noted")
     echo "item-row: Task: $task_id is the row of $back, returned unfinished, so it is not linked: once #$pr merges it goes back to open with \"$(part_note)\""

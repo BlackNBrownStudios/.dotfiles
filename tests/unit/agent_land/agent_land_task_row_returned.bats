@@ -17,6 +17,13 @@ returned_phase() {
   : >"$LOG"
 }
 
+# adopt_item <slug> [<row id>]: the stranded-PR sweep's item (adopt-prs: from: auto:adopt), with the outbox row
+# its add filed, or none.
+adopt_item() {
+  item "$1" auto:adopt agent personal
+  [ -z "${2:-}" ] || sed -i "/^from:/a row: dotfiles:$2" "$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
+}
+
 board_rows() {
   jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "doing"},
     {profile: "personal", project: "dotfiles", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
@@ -24,7 +31,7 @@ board_rows() {
 
 @test "the sweep's item lands a returned phase's PR: its Task: row goes back to open with the PR noted, its own row closes" {
   returned_phase p83 ar-1
-  item pr-o-r-42 'board:dotfiles:ar-9' agent personal
+  adopt_item pr-o-r-42 ar-9
   board_rows
   printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item pr-o-r-42
@@ -41,9 +48,9 @@ board_rows() {
   refute_output --partial 'run ar-1'
 }
 
-@test "an item with no row does not link a returned phase's Task: row, and a row that already notes the PR is noted once" {
+@test "a sweep item with no row does not link a returned phase's Task: row, and a row that already notes the PR is noted once" {
   returned_phase p83 ar-1
-  item pr-o-r-42
+  adopt_item pr-o-r-42
   jq -n --arg n "$NOTE" '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open", details: [$n]}]}' >"$NOTES_FIXTURE/board.json"
   printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item pr-o-r-42
@@ -61,7 +68,7 @@ board_rows() {
 @test "a returned row another open item works now is noted and left as it is" {
   returned_phase p83 ar-1
   item p83-again 'board:dotfiles:ar-1' agent personal
-  item pr-o-r-42 'board:dotfiles:ar-9' agent personal
+  adopt_item pr-o-r-42 ar-9
   board_rows
   printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item pr-o-r-42
@@ -73,9 +80,23 @@ board_rows() {
   refute_output --partial 'done ar-1'
 }
 
-@test "a Task: row whose last item was closed, not returned, links and closes as before" {
+@test "a sweep item links a Task: row whose last item was closed, not returned, and closes it as before" {
   item p83 'board:dotfiles:ar-1' agent personal
   agent-queue move p83 done --status cancelled --why "dropped by hand" >/dev/null
+  adopt_item tidy-loader
+  board_rows
+  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item tidy-loader
+  assert_success
+  refute_line --partial 'returned unfinished'
+  assert_line 'board: closed "ar-1" with pr:o/r#42 commit:fedcba987654'
+  run board_calls
+  refute_output --partial 'unstart ar-1'
+  refute_output --partial ' edit '
+}
+
+@test "an item the sweep did not file links and closes a returned phase's Task: row: its session finished that goal" {
+  returned_phase p83 ar-1
   item tidy-loader
   board_rows
   printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
@@ -86,4 +107,17 @@ board_rows() {
   run board_calls
   refute_output --partial 'unstart ar-1'
   refute_output --partial ' edit '
+}
+
+@test "an item with a row of its own that the sweep did not file leaves another Task: row alone, read or not" {
+  returned_phase p83 ar-1
+  item ph9 'board:dotfiles:ar-9' agent personal
+  board_rows
+  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ph9
+  assert_success
+  refute_line --partial 'item-row:'
+  assert_line 'board: closed "ar-9" with pr:o/r#42 commit:fedcba987654'
+  run board_calls
+  refute_output --partial 'ar-1'
 }
