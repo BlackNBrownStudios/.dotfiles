@@ -97,26 +97,26 @@ function costsSwitch(name, all, on, key, label = (x) => x) {
     `<button class="${x === on ? "on" : ""}" data-cv="${key}" data-cval="${esc(x)}">${esc(label(x))}</button>`).join("") + `</div>`;
 }
 
-// Direct Lazer use, the TUI's `direct` line, with what it cannot see beside it, so a low figure
-// never reads as all of it. The pool and its keys are Burn rows.
-function directTile(dr) {
-  const unpriced = dr.unpriced ? `<span class="warn">+${dr.unpriced} unpriced</span>, ` : "";
-  return tile(TILE_WORD.lazer_direct, usd(dr.usd), "var(--c3)", unpriced + esc(dr.note || NOT_READ));
-}
-
 // The Spend tile row on the shared tile(): the whole fleet's 24h (hub_core::fleet_cost, the TUI's
-// `fleet_head`), then the 7d and 30d nightly days and direct Lazer use, each sub saying what it counts.
+// `fleet_head`), then the 7d and 30d nightly days and direct Lazer use (the pool and its keys are
+// Burn rows). A tile is its figure; a sub line is drawn only for a warning (stale, no nightly day,
+// unpriced calls). What each window counts is reference text in the README, not a caption here.
 function costsTiles(d) {
   return `<div class="kb-tiles roomy" id="sec-totals">` + fleetTile(d.fleet_cost || { why: { text: "nothing read" } }) + (d.totals || []).map((t) =>
     tile(`${TILE_WORD.spend} ${t.window}`, t.days ? usd(t.usd) : "-", t.window === d.window ? "var(--c1)" : "var(--c-other)",
-      t.days ? `${t.days} nightly days to ${esc(t.through.slice(5))}, ${t.sessions} sessions` : `<span class="warn">no nightly day in ${esc(t.window)}</span>`)).join("") +
-    directTile(d.direct || {}) + `</div>` + (d.totals_note ? `<div class="muted fold">${esc(d.totals_note)}</div>` : "");
+      t.days ? "" : `<span class="warn">no nightly day in ${esc(t.window)}</span>`)).join("") +
+    directTile(d.direct || {}) + `</div>`;
+}
+
+// Direct Lazer use with nothing read says so, so a missing figure never reads as $0.
+function directTile(dr) {
+  const sub = dr.unpriced ? `<span class="warn">+${dr.unpriced} unpriced</span>` : dr.note ? "" : NOT_READ;
+  return tile(TILE_WORD.lazer_direct, usd(dr.usd), "var(--c3)", sub);
 }
 
 function fleetTile(f) {
   if (f.why) return tile(TILE_WORD.fleet_24h, "-", "var(--c2)", `<span class="warn">${esc(shownFull(f.why))}</span>`);
-  const age = f.stale ? `<span class="warn">stale, as of ${when(f.as_of)}</span>` : `as of ${when(f.as_of)}`;
-  return tile(TILE_WORD.fleet_24h, "about " + esc(shownFull(f.usd)), "var(--c2)", `whole fleet, API cash ${esc(shownFull(f.cash))}, subscription burn ${esc(shownFull(f.burn))}, ${age}`);
+  return tile(TILE_WORD.fleet_24h, "about " + esc(shownFull(f.usd)), "var(--c2)", f.stale ? `<span class="warn">stale, as of ${when(f.as_of)}</span>` : "");
 }
 
 // The Budget inner tab (hub_core::budget, the TUI's coststab.rs `budget`): this month's cash, what
@@ -210,10 +210,9 @@ function dayRows(dv) {
 
 // The day's groups under their own view (gr): the total row on top, then the groups it keeps.
 function groupRows(dv) {
-  const t = dv.group_table, outside = shownFull(dv.outside) ? `<div class="muted">${esc(shownFull(dv.outside))}</div>` : "";
-  const total = totRow(dv.total, null, "allrow");
+  const t = dv.group_table, total = totRow(dv.total, null, "allrow");
   const none = dv.groups.length ? "" : tblEmpty(t, "no group", "muted");
-  return tblPanel(tblHead(t, GRP_COLS), total + dv.groups.map((g) => totRow(g, g.name)).join(""), "", { id: "spend-groups", tail: none + outside });
+  return tblPanel(tblHead(t, GRP_COLS), total + dv.groups.map((g) => totRow(g, g.name)).join(""), "", { id: "spend-groups", tail: none });
 }
 
 // The table under the switches: the groups (total row on top, a click opens one, their own search
@@ -224,9 +223,8 @@ function dayTable(dv) {
   if (dv.why) return `<div class="panel muted">${esc(shownFull(dv.why))}</div>`;
   if (!dv.group_table) return `<div class="panel muted">no session on this day</div>`;
   if (!dv.table) return tblBlock("gr", "costs-grp", dv.group_table, "search, or a name", () => groupRows(dv));
-  const outside = shownFull(dv.outside) ? `<div class="muted">${esc(shownFull(dv.outside))}</div>` : "";
   const rows = totRow(dv.total, dv.in_group ? "" : null, "allrow") + (dv.in_group ? totRow(dv.open, null, "sel") : "");
-  const head = tblPanel(tblHead(dv.group_table, GRP_COLS, true), rows, "", { id: "spend-groups", tail: outside });
+  const head = tblPanel(tblHead(dv.group_table, GRP_COLS, true), rows, "", { id: "spend-groups" });
   return head + `<div data-tbl="d"><div id="costs-day-body">${tblBodyFirst(dv.table, () => dayRows(dv))}</div></div>`;
 }
 
