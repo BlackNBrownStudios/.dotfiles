@@ -268,10 +268,10 @@ fleet_lease_here() {
 }
 
 # fleet_ssh_why <host> <stderr> -> one line naming why a fleet_host_run to <host> that exited 255 failed, read
-# from what it wrote on stderr (a caller passes only an rc-255 call's); rc 0 for a login fault this machine's owner must fix (no ssh-agent, a refused key, an unknown host key), rc 1
-# for a host down, slow, not on the roster, or a failure with no ssh line (the command it ran may have exited 255
-# itself). The one reader of ssh's failure text: fleet-node home_logins names
-# only the rc-0 kind, fleet-dispatch holder_hop names any.
+# from what it wrote on stderr (a caller passes only an rc-255 call's); rc 0 for a fault on this machine's side
+# (no ssh-agent, a refused key, an unknown host key, a roster address this machine does not resolve), rc 1 for a host down,
+# slow, not on the roster, or a failure with no ssh line (the command it ran may have exited 255 itself). The one
+# reader of ssh's failure text: fleet-node peer_reach names only the rc-0 kind, fleet-dispatch holder_hop names any.
 fleet_ssh_why() {
   case "$2" in
     # With no agent (ssh-add -l rc 2) or an empty one (rc 1) a passphrase-protected key the host already accepts
@@ -289,6 +289,9 @@ fleet_ssh_why() {
         echo "$1 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
       fi ;;
     *"Host key verification failed"*) echo "$1's ssh host key is not the one this machine knows (home-config docs/host-access.md)" ;;
+    # A house-only name (pc-home-cachy-main.lan) does not resolve on a lease home off the house (ctl-hel1, 2026-12-17).
+    # Only a name the resolver answered for: "Temporary failure in name resolution" is a resolver blip, left to rc 1.
+    *"Could not resolve hostname"*": Name or service not known"* | *"Could not resolve hostname"*": No address associated with hostname"* | *"Could not resolve hostname"*": nodename nor servname"*) echo "$1's roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)" ;;
     *"fleet-hosts: "*" did not finish in "* | *"fleet-hosts: "*"a call to it ran past "*) echo "$1 did not finish within the ssh deadline (FLEET_SSH_DEADLINE)"; return 1 ;;
     *"is not in $FLEET_HOSTS_GROUP"*) echo "$1 is not on the fleet roster ($FLEET_HOSTS_GROUP)"; return 1 ;;
     *"Connection timed out"* | *"Connection refused"* | *"No route to host"* | *"Could not resolve"*) echo "$1 did not answer ssh"; return 1 ;;
