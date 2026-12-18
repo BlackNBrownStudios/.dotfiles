@@ -515,7 +515,7 @@ EOF
   # negative control: a holder that does not answer is a refusal naming it, never 0 calls
   FLEET_LEASE_STUB_HOLDER=gone-box run "$JUDGE_EVAL" dispatch-judge --json
   assert_failure 1
-  assert_output --partial 'the calls of dispatch-judge are on gone-box, which holds the fleet lease, and could not be read there (ssh: connect to host gone-box: No route to host): run judge-eval on gone-box'
+  assert_output --partial 'the calls of dispatch-judge are on gone-box, which holds the fleet lease, and could not be read there (gone-box did not answer ssh): run judge-eval on gone-box'
   # no holder known: this machine's own calls, and a line saying so
   FLEET_LEASE_STUB_RC=2 FLEET_LEASE_STUB_HOLDER= run --separate-stderr "$JUDGE_EVAL" dispatch-judge --json
   assert_success
