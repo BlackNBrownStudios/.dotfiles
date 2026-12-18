@@ -23,6 +23,8 @@ setup() {
 
 ask() { "$AGENT_ASK" post --project "$1" --session "$2" --options "$3" "$4"; }
 ask_file() { find "$HOME/.agent/asks" -name "$1.md"; }
+# park_ask <id> <date offset>: parked until then, as agent-web's Park button leaves it (no agent-ask verb).
+park_ask() { printf 'parked_until: %s\n' "$(date -u -d "$2" +%Y-%m-%dT%H:%M:%SZ)" >> "$(ask_file "$1")"; }
 created() { sed -i "s/^created: .*/created: $2/" "$(ask_file "$1")"; }
 status_of() { sed -n 's/^status: //p' "$(ask_file "$1")"; }
 # rows [VAR=value...]: the panel's rows, one per line with ~ for the break between a row's two
@@ -693,7 +695,7 @@ transcript() {
   live="$(ask demo agent-1 'a=the first|b=the second' 'live?')"
   parked="$(ask demo agent-2 'a=the first|b=the second' 'wear the headset?')"
   created "$parked" 2026-11-01T10:00:00-0800
-  "$AGENT_ASK" park "$parked" --until '+3 days +5 minutes' 2>/dev/null
+  park_ask "$parked" '+3 days +5 minutes'
   run rows
   assert_success
   assert_equal "$(cut -f1 <<<"$output" | tr '\n' ' ')" "$live $parked "
@@ -715,7 +717,7 @@ transcript() {
   local live parked
   live="$(ask demo agent-1 'a=the first|b=the second' 'live?')"
   parked="$(ask demo agent-2 'a=the first|b=the second' 'wear the headset?')"
-  "$AGENT_ASK" park "$parked" --until '+3 days' 2>/dev/null
+  park_ask "$parked" '+3 days'
   export QUESTIONS_PARKED="$BATS_TEST_TMPDIR/parked"
   : >"$QUESTIONS_PARKED"
   run rows
@@ -745,24 +747,20 @@ transcript() {
   assert_output 'put(P)'
 }
 
-@test "p then enter parks the question until its revisit date; p on a parked one then enter puts it back" {
+@test "p on a parked one then enter puts it back; p on an unparked one parks nothing and says where to park" {
   local id; id="$(ask demo agent-1 'go=run it now|later=run it later' 'fly the drone?')"
   run "$Q" key p "$id"
-  assert_output --partial "park $id until its revisit date"
-  "$Q" key esc "$id" >/dev/null
+  assert_output --partial "$id is not parked . park it with the Park button"
+  run "$Q" key enter "$id"
   run grep -c '^parked_until:' "$(ask_file "$id")"
   assert_output 0
-  "$Q" key p "$id" >/dev/null
-  run "$Q" key enter "$id"
-  assert_success
-  assert_equal "$(status_of "$id")" pending
-  run grep -c '^parked_until:' "$(ask_file "$id")"
-  assert_output 1
+  park_ask "$id" '+3 days'
   run "$Q" key p "$id"
   assert_output --partial "put $id back on the list now?"
   "$Q" key enter "$id" >/dev/null
   run grep -c '^parked_until:' "$(ask_file "$id")"
   assert_output 0
+  assert_equal "$(status_of "$id")" pending
 }
 
 @test "a ~ in what the footer shows never reaches fzf as a delimiter" {
