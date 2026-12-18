@@ -1160,3 +1160,22 @@ m.bounded = broke'
   run ls -A "$SANDBOX/scratch"
   assert_output ''
 }
+
+@test "a run removes the scratch of a run KILLed mid-read, and keeps a live run's (ar-10035: KILLed runs filled tmpfs)" {
+  mkdir -p "$SANDBOX/scratch"
+  mkfifo "$SANDBOX/held" "$SANDBOX/go"
+  printf '#!/usr/bin/env bash\necho held > "%s"\nread -r _ < "%s"\n' "$SANDBOX/held" "$SANDBOX/go" > "$SANDBOX/bin/queue-stub"
+  TMPDIR="$SANDBOX/scratch" setsid "$JUDGE_EVAL" --json >/dev/null 2>&1 &
+  local pid=$!
+  read -r _ < "$SANDBOX/held"
+  kill -KILL -- "-$pid"
+  wait "$pid" || true
+  # A live run's dir, named as judge-eval names its own: this shell's pid is running.
+  mkdir "$SANDBOX/scratch/judge-eval.$$.live"
+  run ls -A "$SANDBOX/scratch"
+  assert_line --regexp "^judge-eval\.$pid\."
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$QUEUE" > "$SANDBOX/bin/queue-stub"
+  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" --json
+  run ls -A "$SANDBOX/scratch"
+  assert_output "judge-eval.$$.live"
+}
