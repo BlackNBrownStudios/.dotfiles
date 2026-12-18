@@ -10,8 +10,10 @@
 # to its last whole line, converts, and re-reads any lines appended meanwhile before the swap.
 set -euo pipefail
 
-queue="${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"
-verdicts="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/verdicts.jsonl"
+# shellcheck source=../../../lib/agent-store.sh
+. "$(dirname "$(readlink -f "$0")")/../../../lib/agent-store.sh"   # store_dir: each store by its registry name
+queue="${AGENT_QUEUE_DIR:-$(store_dir queue)}"
+verdicts="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/verdicts.jsonl"
 while [ $# -gt 0 ]; do
   case "$1" in
     --queue) queue="${2:?--queue needs a dir}"; shift 2 ;;
