@@ -266,7 +266,7 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(pass_gate "$why")" 'cluster'
   # More than three projects are cut to three and a count.
   local c; c=$(printf 'cluster\tinfra red\ta\ncluster\tinfra red\tb\ncluster\tinfra red\tc\ncluster\tinfra red\td\ncluster\tinfra red\te\n')
-  [[ "$(held_pass_why 0 5 0 0 0 "$c" 'x')" == "cluster for a, b, c, 2 more: x" ]] || fail "the lead read: $(held_pass_why 0 5 0 0 0 "$c" x)"
+  [[ "$(held_pass_why 0 5 0 "$c" 'x')" == "cluster for a, b, c, 2 more: x" ]] || fail "the lead read: $(held_pass_why 0 5 0 "$c" x)"
   assert_equal "$(held_waits 'every queue item waits' "$c")" 'no item waits on run units or machine pace'
   assert_equal "$(held_waits 'every queue item waits' "$(printf 'units\trun units\tx\n')")" 'every queue item waits'
   assert_equal "$(pass_gate 'cluster for game, app: fix-game (x), every queue item waits')" 'cluster'
