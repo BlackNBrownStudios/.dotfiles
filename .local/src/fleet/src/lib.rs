@@ -146,6 +146,20 @@ pub mod front {
         std::process::exit(code)
     }
 
+    /// The `main` of a tool with no bash behind it: `--version` prints the version line (`bash
+    /// none`), and every other call is `run`'s, with the arguments as text.
+    pub fn main_native(tool: &str, run: fn(&[String]) -> i32) -> ! {
+        let args: Vec<String> = std::env::args_os()
+            .skip(1)
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        if args.len() == 1 && args[0] == "--version" {
+            println!("{}", version_line(tool));
+            std::process::exit(0);
+        }
+        std::process::exit(run(&args))
+    }
+
     /// A native verb: its arguments after the verb's name, and its exit code.
     pub type Verb = fn(&[String]) -> i32;
 

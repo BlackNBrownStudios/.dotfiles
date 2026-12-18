@@ -3,7 +3,7 @@
 //! render that report, `tree` lists every open row of both lanes as epic trees. Each prints what
 //! the jq it replaced printed, byte for byte.
 
-use super::vals::cnt;
+use super::vals::{cnt, str_at};
 use crate::acct::park::text::cut;
 use crate::clock;
 use crate::json::{self, Value};
@@ -93,11 +93,6 @@ pub fn uncomment(s: &str) -> String {
         from = p + 1;
     }
     s.to_string()
-}
-
-/// A text value of a key: the string, else the empty string (`.text // ""`).
-fn str_at<'a>(row: &'a Value, key: &str) -> &'a str {
-    row.at(key).as_str().unwrap_or("")
 }
 
 /// `.profile + "/" + .project`: the board a row sits on.

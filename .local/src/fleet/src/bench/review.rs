@@ -6,7 +6,7 @@
 //! `keep_newest` keeps each line as written where `jq -c` re-wrote it: the same bytes for a line
 //! `jq -c` or this crate wrote, the only kind pr-ci.jsonl holds.
 
-use super::vals::{each, n};
+use super::vals::{each, n, str_at};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
@@ -655,11 +655,6 @@ fn owners(
         }
     }
     Ok(own)
-}
-
-/// An item's field when it is a string, else "" (null, absent).
-fn str_at<'a>(i: &'a Value, k: &str) -> &'a str {
-    i.at(k).as_str().unwrap_or("")
 }
 
 /// An item's headline as fleet-dispatch item_headline reads it: its title, else the first

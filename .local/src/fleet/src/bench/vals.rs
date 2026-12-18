@@ -45,6 +45,11 @@ pub(crate) fn s(t: &str) -> Value {
     Value::Str(t.into())
 }
 
+/// A string field of a row or item, else "" (`.k // ""` on null or absent).
+pub(crate) fn str_at<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.at(k).as_str().unwrap_or("")
+}
+
 /// A number, or null for none.
 pub(crate) fn opt(x: Option<f64>) -> Value {
     x.map_or(Value::Null, Value::Num)
