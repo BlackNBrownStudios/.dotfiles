@@ -605,6 +605,7 @@ attach_all() {
   attach_runners
   attach_timers
   attach_bench
+  backstop
 }
 
 # attach_work -> what work-deploy --apply --quiet printed: nothing unless it changed a link, met a
@@ -689,6 +690,17 @@ give_way() {
 
 # gave_way -> succeeds when this pass gave way.
 gave_way() { [ "$(cat "$GAVE_WAY" 2>/dev/null)" = "$$" ]; }
+
+# backstop -> in a pass that gave way, a detached request of its own for the public checkout, as agent-land
+# files one. The waiter it gave way to can die before it pulls (razer-laptop 2026-12-18, ar-10344); the
+# request then runs the pass itself, and once the waiter pulled it runs none (pulled_since). It leaves this
+# pass's lock marker and waiting place behind, so it queues as any other request does (code review, hc-2234).
+backstop() {
+  gave_way || return 0
+  env -u DOTFILES_AUTOPULL_LOCKED -u DOTFILES_AUTOPULL_BG -u DOTFILES_AUTOPULL_ASKED \
+    bash "${BASH_SOURCE[0]}" --now "${REPOS[0]}" --bg >/dev/null 2>&1 8>&- ||
+    log "~: gave way, and the backstop request did not start; the next landing or shell pass moves the checkout"
+}
 
 # restore_no_work <checkout> <name> <refused merge output> -> succeeds when it restored every file
 # in the way, one line each. A tracked file with nothing staged holds no local work when:

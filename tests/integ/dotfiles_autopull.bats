@@ -759,6 +759,7 @@ unit() {
 }
 
 @test "a pass whose pre-merge build finds another pass waiting gives way, and the next pass never does: it builds and moves (hc-2234)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
   rust_tool fleet agent-queue 500
   touch "$SANDBOX/cargo.builds"
   merge pub v2
@@ -777,13 +778,36 @@ unit() {
   assert_line --index 0 '~: rebuilt agent-queue (cargo build --release)'
   assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
   assert_equal "$(cat "$PUB/f")" v2
-  # Negative control: with no pass waiting, a moving pass builds and moves as it always did.
+  # The first pass's backstop request queued behind the place; that pass pulled after it asked, so it runs none.
   exec 7>&-
+  timeout 60 flock -x "$c/bg.lock" true
+  run grep -F "(background): done; pulled by the pass before it, which fetched after this request" "$c/autopull.log"
+  assert_success
+  # Negative control: with no pass waiting, a moving pass builds and moves as it always did.
   merge pub v3
   run "$PULL" --now "$PUB"
   assert_success
   assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
   assert_equal "$(cat "$PUB/f")" v3
+}
+
+@test "a pass that gave way to a waiter that dies before it pulls still gets its checkout moved, by its own backstop request (hc-2234, ar-10344)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  rust_tool fleet agent-queue 500
+  touch "$SANDBOX/cargo.builds"
+  merge pub v2
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
+  run "$PULL" --now "$PUB"
+  assert_line --index 0 --partial 'a newer pass is waiting'
+  assert_equal "$(cat "$PUB/f")" v1
+  # The waiter dies without taking the lock; the backstop request takes its place and runs the pass.
+  exec 7>&-
+  timeout 60 flock -x "$c/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v2
+  run grep -E '\] --now .+ \(background\): done; ~/\.dotfiles: fast-forwarded main' "$c/autopull.log"
+  assert_success
 }
 
 @test "an autopull build runs in its own scope with a MemoryMax of half of MemTotal, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
