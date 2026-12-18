@@ -827,19 +827,20 @@ YAML
 }
 
 @test "fleet_ssh_why names a refused login or an unknown host key with rc 0, and a host down, slow or off the roster with rc 1" {
-  # A refused login with no ssh-agent answering (ssh-add -l rc 2) names the agent, which a passphrase-protected key
-  # needs (ar-10105); with one answering, with or without keys, it says to authorize the key.
+  # A refused login with no ssh-agent (ssh-add -l rc 2) or an empty one (rc 1) names the agent first, which a
+  # passphrase-protected key needs (ar-10105); with a key in the agent (rc 0) it says to authorize the key.
   stub ssh-add 'exit 2'
   run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
-  assert_output "hp-victus refuses this machine's ssh login, and this shell reaches no ssh-agent to sign with its key (SSH_AUTH_SOCK; ~/.zshenv points every zsh at the systemd ssh-agent.socket)"
-  local rc
-  for rc in 0 1; do
-    stub ssh-add "exit $rc"
-    run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
-    assert_success
-    assert_output "hp-victus refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
-  done
+  assert_output "hp-victus refuses this machine's ssh login, and this shell reaches no ssh-agent (SSH_AUTH_SOCK), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
+  stub ssh-add 'exit 1'
+  run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
+  assert_success
+  assert_output "hp-victus refuses this machine's ssh login, and this shell's ssh-agent holds no key (ssh-add), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
+  stub ssh-add 'exit 0'
+  run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
+  assert_success
+  assert_output "hp-victus refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
   run fleet_ssh_why hp-victus 'Host key verification failed.'
   assert_success
   assert_output "hp-victus's ssh host key is not the one this machine knows (home-config docs/host-access.md)"

@@ -274,11 +274,17 @@ fleet_lease_here() {
 # only the rc-0 kind, fleet-dispatch holder_hop names any.
 fleet_ssh_why() {
   case "$2" in
-    # ssh-add -l exits 2 when no agent answers: a passphrase-protected key the host already accepts cannot sign
-    # (ar-10105), so the agent is named before any key is authorized.
+    # With no agent (ssh-add -l rc 2) or an empty one (rc 1) a passphrase-protected key the host already accepts
+    # cannot sign (ar-10105), so that is named first; an unprotected key still needs authorizing there.
     *"Permission denied ("*)
-      if ssh-add -l >/dev/null 2>&1; [ "$?" = 2 ]; then
-        echo "$1 refuses this machine's ssh login, and this shell reaches no ssh-agent to sign with its key (SSH_AUTH_SOCK; ~/.zshenv points every zsh at the systemd ssh-agent.socket)"
+      local agent=''
+      ssh-add -l >/dev/null 2>&1
+      case $? in
+        2) agent='this shell reaches no ssh-agent (SSH_AUTH_SOCK)' ;;
+        1) agent="this shell's ssh-agent holds no key (ssh-add)" ;;
+      esac
+      if [ -n "$agent" ]; then
+        echo "$1 refuses this machine's ssh login, and $agent, so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
       else
         echo "$1 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
       fi ;;

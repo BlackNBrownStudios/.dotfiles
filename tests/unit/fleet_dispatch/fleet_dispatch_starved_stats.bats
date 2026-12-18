@@ -842,7 +842,7 @@ bats_require_minimum_version 1.5.0
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats
   assert_failure 2
   assert_line --index 0 'kb@razer-laptop: Permission denied (publickey).'
-  assert_line --index 1 "unreadable: stats answers on the fleet lease holder, and razer-laptop refuses this machine's ssh login, and this shell reaches no ssh-agent to sign with its key (SSH_AUTH_SOCK; ~/.zshenv points every zsh at the systemd ssh-agent.socket) (rc 255)"
+  assert_line --index 1 "unreadable: stats answers on the fleet lease holder, and razer-laptop refuses this machine's ssh login, and this shell reaches no ssh-agent (SSH_AUTH_SOCK), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra (rc 255)"
   sandbox_fleet razer-laptop 1
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
   assert_failure 1

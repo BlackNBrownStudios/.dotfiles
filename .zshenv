@@ -17,9 +17,11 @@ fi
 # One ssh-agent for every zsh and the systemd user services: the socket-activated ssh-agent.socket
 # (~/.config/environment.d/ssh-agent.conf). It is here, not in .zshrc, because `ssh <node> <command>`
 # reads only this file: without it that shell cannot sign with a passphrase-protected key, and each
-# refused try trips the far sshd's per-source penalty (ar-10105). A live forwarded agent still wins.
+# refused try trips the far sshd's per-source penalty (ar-10105). Any zsh with no live agent gets it; a live
+# one is replaced only in a local interactive shell (a desktop keyring's), so a forwarded agent or one a
+# script's caller set (`ssh-agent zsh script`) still wins.
 _sys_agent="${XDG_RUNTIME_DIR:-/nonexistent}/ssh-agent.socket"
-if [[ -S "$_sys_agent" ]] && [[ -z "${SSH_CONNECTION:-}" || ! -S "${SSH_AUTH_SOCK:-}" ]]; then
+if [[ -S "$_sys_agent" ]] && [[ ! -S "${SSH_AUTH_SOCK:-}" || ( -o interactive && -z "${SSH_CONNECTION:-}" ) ]]; then
   export SSH_AUTH_SOCK="$_sys_agent"
   unset SSH_AGENT_PID
 fi
