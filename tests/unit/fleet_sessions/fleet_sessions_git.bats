@@ -1178,7 +1178,8 @@ SS
   run ahead_files "$sm" origin/master; assert_output 1                               # the old read: off master
   gh_script 'exit 1'; MAIN_CACHE="$SANDBOX/main"; touch "$LEDGER_DIR/prs.tsv"
   unlanded() { git_facts "$1" | cut -d' ' -f3; }
-  run submodule_pin "$sm" pass_base; assert_output "$(git -C "$sm" rev-parse HEAD)"
+  reader() { fetch_once "$1"; default_base "$1"; }
+  run submodule_pin "$sm" reader; assert_output "$(git -C "$sm" rev-parse HEAD)"
   [ "$(unlanded "$sm")" = 0 ]
   # close --self from the superproject, in the reported shape (ar-2518, ucp agent-14 at 50758455: pin-merge pushed):
   # no unlanded blocker. The pin clears it, not the push, which leaves the read unchanged.
@@ -1190,10 +1191,10 @@ SS
   run edited_work_blockers "$SANDBOX/wt" "$sm/g"; assert_output "STALLED unlanded work in $sm: 1 file(s) not on the default branch, no PR"
   # merged to the submodule's master but not yet pinned: landed, not unlanded
   "${g[@]}" -C "$sm" push -q origin HEAD:master 2>/dev/null; "${g[@]}" -C "$sm" fetch -q origin
-  run ahead_files "$sm" "$(submodule_pin "$sm" pass_base)"; assert_output 1
+  run ahead_files "$sm" "$(submodule_pin "$sm" reader)"; assert_output 1
   [ "$(unlanded "$sm")" = 0 ]
   # outside a submodule there is no pin and the base is the base
-  run submodule_pin "$SANDBOX/wt" pass_base; assert_output ''
+  run submodule_pin "$SANDBOX/wt" reader; assert_output ''
 }
 
 @test "pr_holding_head: one walk names the oldest open PR whose head holds HEAD; a head the clone lacks, a side branch and a closed PR hold nothing (ar-8333)" {

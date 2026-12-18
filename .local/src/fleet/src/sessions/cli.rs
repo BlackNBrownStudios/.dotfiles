@@ -72,7 +72,14 @@
 //!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines
 //!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
 //!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` and `handed-on -- HOST SLUG CWD CLONE ROW`
-//!     (each exit 1 for no).
+//!     (each exit 1 for no);
+//!   - the git facts of a row (gitfacts): `git-facts -- DIR EDITED SHELL CHAIN FOREIGN TOPS NAMES`
+//!     and, with the worker's row on stdin, `worker-git-facts -- CLONE SHELL CHAIN NAMES` (each the
+//!     line git_facts printed), `pr-of-head -- DIR BRANCH [HEAD UP]`, `pr-for-head -- DIR BRANCH
+//!     AHEAD [HEAD UP]` and `pr-holding-head -- DIR [HEAD]` (a PR-store row, nothing for none), and
+//!     `off-default-checkouts -- PUB PRIV` (one path a line);
+//! - and the git facts that read no pass (gitfacts): `dirty-names -- K PATHS`, `merged-inpr --
+//!   STATE AHEAD BASED` (1 or 0), `sync-facts -- DIR BASE` and `worker-clone -- DIR URL`.
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
@@ -82,7 +89,7 @@ use super::ledger::{Ledger, Live, Refused};
 use super::pass::Pass;
 use super::runs::{self, OpenCi};
 use super::views::{self, Shown};
-use super::{browsers, facts, fills, git, handed, handoffs, items, own_prs, proof, prs};
+use super::{browsers, facts, fills, git, gitfacts, handed, handoffs, items, own_prs, proof, prs};
 use super::{prs_store, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
 use std::io::Write;
@@ -157,8 +164,125 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs"
         | "session-carried" => own_prs_op(c),
         "gated-row-owner" | "handed-item" | "superseded-here" | "handed-on" => handed_op(c),
+        "dirty-names"
+        | "merged-inpr"
+        | "sync-facts"
+        | "worker-clone"
+        | "pr-of-head"
+        | "pr-for-head"
+        | "pr-holding-head"
+        | "git-facts"
+        | "worker-git-facts"
+        | "off-default-checkouts" => gitfacts_op(c),
         op => Err(format!("no op {op}")),
     }
+}
+
+/// The git facts a row reads (gitfacts); the ops over a pass take the pass flags, the rest none.
+fn gitfacts_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let between = |lo: usize, hi: usize| {
+        if (lo..=hi).contains(&c.words.len()) {
+            Ok(())
+        } else {
+            Err(format!(
+                "{} takes {lo} to {hi} words, got {}",
+                c.op,
+                c.words.len()
+            ))
+        }
+    };
+    let names = |i: usize| {
+        w(i).parse::<usize>()
+            .map_err(|_| format!("{}: {:?} is not a whole number", c.op, w(i)))
+    };
+    let row = |r: Option<String>| {
+        if let Some(r) = r {
+            emit(r);
+        }
+    };
+    match c.op.as_str() {
+        "dirty-names" => {
+            only(c, &[])?;
+            exactly(c, 2)?;
+            emit(gitfacts::dirty_names(w(1), names(0)?));
+        }
+        "merged-inpr" => {
+            only(c, &[])?;
+            exactly(c, 3)?;
+            emit(if gitfacts::merged_inpr(w(0), w(1), w(2)) {
+                "1"
+            } else {
+                "0"
+            });
+        }
+        "sync-facts" => {
+            only(c, &[])?;
+            exactly(c, 2)?;
+            emit(gitfacts::sync_facts(w(0), w(1)));
+        }
+        "worker-clone" => {
+            only(c, &[])?;
+            exactly(c, 2)?;
+            if let Some(d) = gitfacts::worker_clone(w(0), w(1)) {
+                emit(d);
+            }
+        }
+        "pr-of-head" => {
+            let p = pass_of(c)?;
+            between(2, 4)?;
+            row(gitfacts::pr_of_head(&p, w(0), w(1), w(2), w(3)));
+        }
+        "pr-for-head" => {
+            let p = pass_of(c)?;
+            between(3, 5)?;
+            row(gitfacts::pr_for_head(&p, w(0), w(1), w(2), w(3), w(4)));
+        }
+        "pr-holding-head" => {
+            let p = pass_of(c)?;
+            between(1, 2)?;
+            let head = if w(1).is_empty() { "HEAD" } else { w(1) };
+            row(gitfacts::pr_holding_head(&p, w(0), head));
+        }
+        "git-facts" => {
+            let p = pass_of(c)?;
+            exactly(c, 7)?;
+            emit(gitfacts::git_facts(
+                &p,
+                &gitfacts::Checkout {
+                    dir: w(0),
+                    edited: w(1),
+                    shell: w(2),
+                    chain: w(3),
+                    foreign: w(4),
+                    tops: w(5),
+                    names: names(6)?,
+                },
+            ));
+        }
+        "worker-git-facts" => {
+            let p = pass_of(c)?;
+            exactly(c, 4)?;
+            let text = stdin_text(c)?;
+            emit(gitfacts::worker_git_facts(
+                &p,
+                text.trim_end_matches('\n'),
+                w(0),
+                w(1),
+                w(2),
+                names(3)?,
+            ));
+        }
+        "off-default-checkouts" => {
+            let p = pass_of(c)?;
+            exactly(c, 2)?;
+            for d in gitfacts::off_default_checkouts(&p, &[w(0), w(1)]) {
+                emit(d);
+            }
+        }
+        _ => return Err(format!("no op {}", c.op)),
+    }
+    Ok(0)
 }
 
 fn browsers_op(c: &Call) -> Result<i32, String> {

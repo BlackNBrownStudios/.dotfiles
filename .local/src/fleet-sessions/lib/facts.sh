@@ -216,47 +216,14 @@ edited_work_blockers() {
   [ -z "$out" ] || printf '%s unlanded work in %s' "$kind" "$out"
 }
 
-# dirty_names <paths, one per line>: the first FLEET_DIRTY_NAMES of them for a reason, "+N more"
-# past that; - when there are none. "1 dirty file(s)" alone sent agent-18 (2026-11-04) and the
-# human guessing: the one file was a submodule Unity had re-imported.
-dirty_names() {
-  awk -v k="$FLEET_DIRTY_NAMES" 'NF { n++; if (n <= k) s = s (n > 1 ? ", " : "") $0 }
-    END { if (n > k) s = s ", +" (n - k) " more"; print (n ? s : "-") }' <<<"$1"
-}
+# dirty_names <paths, one per line>: the first FLEET_DIRTY_NAMES for a reason, "+N more" past that, - for none (gitfacts.rs dirty_names).
+dirty_names() { sess_store dirty-names -- "$FLEET_DIRTY_NAMES" "$1"; }
 
-# pass_base <dir>: default_base after this pass's fetch of <dir>; the base reader a pass hands unlanded_files.
-pass_base() { fetch_once "$1"; default_base "$1"; }
+# sync_facts <dir> <base> -> "behind conflicts fork" (gitfacts.rs sync_facts).
+sync_facts() { sess_store sync-facts -- "$1" "$2"; }
 
-# sync_facts <dir> <base> -> "behind conflicts fork": commits on the base this branch lacks,
-# whether merging the base in would conflict (yes|no), and on a conflict the merge base (else
-# -). merge-tree touches no checkout. The merge base moves only when the branch takes the base
-# in, so it names one conflict across pushes and the base moving on.
-sync_facts() {
-  local d="$1" base="$2" behind conflicts=no fork=-
-  behind="$(git -C "$d" rev-list --count "HEAD..$base" 2>/dev/null)" || { echo "- - -"; return; }
-  if [ "$behind" -gt 0 ]; then
-    git -C "$d" merge-tree --write-tree --no-messages "$base" HEAD >/dev/null 2>&1
-    case $? in 0) ;; 1) conflicts=yes ;; *) conflicts=- ;; esac
-  fi
-  [ "$conflicts" = yes ] && fork="$(git -C "$d" merge-base "$base" HEAD 2>/dev/null)"
-  echo "$behind $conflicts ${fork:--}"
-}
-
-# off_default_checkouts -> each checkout stow deploys (the two dotfiles-drift reads) that is not on
-# its default branch, one per line. Worktrees are never in it: a branch is what they are for.
-# The local answer (merge_proof_branch) settles the usual case, so a clean pass costs no gh call. Each is its real path,
-# which is how a session's cwd reads.
-off_default_checkouts() {
-  local d cur base rem
-  for d in "$PUB" "$PRIV"; do
-    [ -e "$d/.git" ] || continue
-    cur="$(git -C "$d" symbolic-ref -q --short HEAD)"
-    rem="$(canonical_remote "$d")"
-    [ -n "$cur" ] && [ "$cur" = "$(MERGE_PROOF_REMOTE="$rem" merge_proof_branch "$d")" ] && continue
-    base="$(default_base "$d")"
-    [ "$cur" = "${base#*/}" ] || realpath "$d"
-  done
-}
+# off_default_checkouts -> each checkout stow deploys that is not on its default branch, one per line (gitfacts.rs off_default_checkouts).
+off_default_checkouts() { pass_store off-default-checkouts "$PUB" "$PRIV"; }
 
 # in_checkout <dir> <checkouts, one per line>: <dir> is one of them or inside one.
 in_checkout() {
@@ -268,178 +235,27 @@ in_checkout() {
   return 1
 }
 
-# pr_of_head <dir> <branch> -> prs_for's row for the PR that holds this clone's HEAD, or nothing.
-# A PR whose head commit is HEAD wins whatever its head branch is: a slot branch is reused and its
-# work can go out on another branch (2026-11-07: agent-20 landed as #1500 via all-sources-p5-scoring,
-# and the older closed #1490 of the same name was named the blocker). Else an open PR of the local or
-# upstream branch name whose head holds HEAD, else the newest of them, except a closed one that does not hold
-# HEAD: that is an old PR. Open first: slot branch `agent-69` with upstream refactor/ar-88-delete-batch-rerun read the
-# bare name's old merged #2125, not the open #2014 its upstream heads, and its row "no PR" (ar-1582).
-# A worker's checkout passes its <head> and <upstream branch> (worker_git_facts); <dir> is then this
-# machine's clone of its repo, which may not have that head.
-pr_of_head() {
-  local d="$1" branch="$2" head="${3:-}" up="${4:-}" row s o hit key named
-  if [ -z "$head" ]; then
-    head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
-    up="$(git -C "$d" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)"; up="${up#*/}"
-  fi
-  # The PR store lists every PR of the repo (thousands of rows): awk picks the few rows a bash
-  # read loop would have walked one by one (849K of a pass's 1M trace lines, 2026-11-16), from the
-  # pass file, not a copy through $(...) and here-strings (half of the lookup's 70 ms, ar-8333).
-  key="$(prs_key "$d")" || return 0
-  prs_fill "$d" "$key"
-  [ -s "$key" ] || return 0
-  hit="$(awk -F'\t' -v h="$head" '$5 == h { print; exit }' "$key")"
-  [ -z "$hit" ] || { printf '%s\n' "$hit"; return; }
-  # A branch cut from the default branch tracks it: that name is no PR of its own.
-  if [ -n "$up" ]; then hit="$(default_base "$d")"; [ "$up" != "${hit#*/}" ] || up=""; fi
-  # Names go in by ENVIRON, not -v, which would read a backslash in a branch name as an escape.
-  named="$(PR_BRANCH="$branch" PR_UP="$up" awk -F'\t' 'BEGIN { b = ENVIRON["PR_BRANCH"]; u = ENVIRON["PR_UP"] } $1 == b || (u != "" && $1 == u)' "$key")"
-  [ -n "$named" ] || return 0
-  while IFS= read -r row; do
-    IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-    [ "$s" = OPEN ] && is_ancestor "$d" "$head" "$o" && { printf '%s\n' "$row"; return; }
-  done <<<"$named"
-  while IFS= read -r row; do
-    IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-    if [ "$s" = CLOSED ] && ! is_ancestor "$d" "$head" "$o"; then continue; fi
-    printf '%s\n' "$row"; return
-  done <<<"$named"
-}
+# pr_of_head <dir> <branch> [<head> <upstream branch>] -> prs_for's row for the PR that holds this clone's HEAD, or nothing (gitfacts.rs pr_of_head: the order and its why).
+pr_of_head() { pass_store pr-of-head "$1" "$2" "${3:-}" "${4:-}"; }
 
-# pr_for_head <dir> <branch> <ahead> [<head> <upstream branch>] -> the PR row git_facts reads: pr_of_head's,
-# unless HEAD has files the base lacks and that PR is missing, or finished without holding HEAD; then the
-# open PR whose head holds HEAD (pr_holding_head) when there is one. Work that went out on another head
-# branch is found by HEAD, not by the slot name's old PR (ar-1582). A finished PR whose head this clone
-# lacks stays: nothing says it does not hold HEAD. A HEAD this clone lacks (a worker's unpushed one)
-# is held by no PR here, so it scans none. A worker's checkout passes <head> and <upstream>.
-pr_for_head() {
-  local d="$1" branch="$2" ahead="$3" head="${4:-HEAD}" up="${5:-}" row s o held
-  row="$(pr_of_head "$d" "$branch" "${4:-}" "$up")"
-  IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
-  [ "$ahead" -gt 0 ] && has_commit "$d" "$head" || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
-  if [ -z "$row" ] || { [ "$s" != OPEN ] && has_commit "$d" "$o" \
-       && ! is_ancestor "$d" "$head" "$o"; }; then
-    held="$(pr_holding_head "$d" "$head")"
-    [ -z "$held" ] || row="$held"
-  fi
-  [ -z "$row" ] || printf '%s\n' "$row"
-}
+# pr_for_head <dir> <branch> <ahead> [<head> <upstream branch>] -> the PR row git_facts reads (gitfacts.rs pr_for_head).
+pr_for_head() { pass_store pr-for-head "$1" "$2" "$3" "${4:-}" "${5:-}"; }
 
-# pr_holding_head <dir> -> prs_for's row for the oldest OPEN PR whose head holds this clone's HEAD
-# (the nearest of a stack, which lands it first), or nothing. A stacked branch has no PR of its own when its commits went out inside the PR of the
-# branch built on it (ar-82: agent-51 feat/tourney-daily-cap inside #1674). pr_for_head asks only
-# when HEAD has files the base lacks, so a HEAD still on the base, held by every PR, never asks.
-# A worker's checkout passes its <head>, as pr_of_head.
-# One walk answers for every open PR: the heads this clone has (cat-file), then those that descend from HEAD
-# (rev-list --ancestry-path lists a tip only when HEAD is its ancestor), where a merge-base call per PR cost
-# 230 ms on dotfiles' 57 open PRs (ar-8333).
-pr_holding_head() {
-  local d="$1" head key heads desc
-  head="$(GIT_NO_LAZY_FETCH=1 git -C "$d" rev-parse -q --verify "${2:-HEAD}^{commit}" 2>/dev/null)" || return 0
-  key="$(prs_key "$d")" || return 0
-  prs_fill "$d" "$key"
-  heads="$(awk -F'\t' '$3 == "OPEN" { print $5 }' "$key" \
-    | GIT_NO_LAZY_FETCH=1 git -C "$d" cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | awk '$2 == "commit" { print $1 }')"
-  [ -n "$heads" ] || return 0
-  # shellcheck disable=SC2086  # one sha a word
-  desc="$(GIT_NO_LAZY_FETCH=1 git -C "$d" rev-list --ancestry-path "^$head" $heads 2>/dev/null)" || return 0
-  # Rows are newest first, so the last hit is the oldest.
-  printf '%s\n%s\n' "$head" "$desc" | awk -F'\t' 'NR == FNR { if ($1 != "") held[$1]; next } $3 == "OPEN" && $5 in held { hit = $0 } END { if (hit != "") print hit }' - "$key"
-}
+# pr_holding_head <dir> [<head>] -> prs_for's row for the oldest OPEN PR whose head holds HEAD, or nothing (gitfacts.rs pr_holding_head).
+pr_holding_head() { pass_store pr-holding-head "$1" "${2:-}"; }
 
-# merged_inpr <state> <ahead> <based> -> 1 when a HEAD past its PR head is still nothing new: the PR is
-# MERGED and the commits after it hold no file the base lacks (ahead 0: a merge of the default branch, or
-# the squashed commits a deleted PR branch no longer holds), else 0. ar-5151: dotfiles-agent-4 on
-# razer-laptop merged origin/main after #2798 and read STALLED "commits after merged PR" for four days, so
-# its wind-down never closed the window. Only a measured 0 counts: ahead_files reads 0 when HEAD has no
-# merge base with the base, so <based> (1: HEAD shares history with the base) must hold too.
-merged_inpr() {
-  [ "$1" = MERGED ] && [ "$2" = 0 ] && [ "$3" = 1 ] && echo 1 || echo 0
-}
+# merged_inpr <state> <ahead> <based> -> 1 when a HEAD past its PR head is still nothing new, else 0 (gitfacts.rs merged_inpr).
+merged_inpr() { sess_store merged-inpr -- "$1" "$2" "$3"; }
 
-# One session's facts as the session_bucket arguments after status/plan/asks/heavy/idle,
-# plus branch, sync, the PR head and the dirty names (last: they may hold spaces):
-# "git dirty ahead pr state ci in_pr branch behind conflicts fork oid names". <shell job> is the
-# open job of the session's background shell, for gate_ci (- when it has none); <chain> is chain_hold's answer;
-# <foreign> (1) marks a repo the session edited that is not its cwd (dirty_paths).
-git_facts() {
-  local d="$1" edited="${2:-}" shell="${3:--}" chain="${4:-}" foreign="${5:-}" branch dirty=0 paths ahead base prb pr state ci oid red inpr=1 head
-  [ -d "$d" ] || { echo "gone 0 0 - - - 1 - - - - - -"; return; }
-  git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || { echo "0 0 0 - - - 1 - - - - - -"; return; }
-  branch="$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)"
-  # A session working in a store reads other writers' files and store-sync's unpushed commit there (ar-3883).
-  store_landed "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" && { echo "1 0 0 - - - 1 ${branch:--} 0 no - - -"; return; }
-  fetch_once "$d"
-  paths="$(dirty_paths "$d" "$edited" "$foreign")"
-  [ -n "$paths" ] && dirty="$(wc -l <<<"$paths")"
-  base="$(default_base "$d")"
-  ahead="$(unlanded_files "$d" "$base" pass_base)"
-  IFS=$'\t' read -r prb pr state ci oid red < <(pr_for_head "$d" "$branch" "$ahead")
-  [ "${state:-}" = OPEN ] && ci="$(open_pr_ci "$d" "$prb" "$pr" "$oid" "$ci" "$red" "$shell" "$chain")"
-  if [ -n "${oid:-}" ]; then
-    head="$(git -C "$d" rev-parse HEAD)"
-    # HEAD is in the PR when it is the PR head or behind it; an unknown oid means the
-    # remote holds commits this clone lacks, which is also "nothing new here". HEAD already
-    # in the base is landed too: a reused slot branch keeps its name, so its newest PR by
-    # name is an old one whose head this HEAD has moved past.
-    if [ "$head" != "$oid" ] && has_commit "$d" "$oid" \
-       && ! is_ancestor "$d" HEAD "$oid" \
-       && ! is_ancestor "$d" HEAD "$base"; then inpr=0; fi
-  fi
-  [ "$inpr" = 0 ] && inpr="$(merged_inpr "${state:-}" "$ahead" "$(git -C "$d" merge-base HEAD "$base" >/dev/null 2>&1 && echo 1)")"
-  echo "1 $dirty $ahead ${pr:--} ${state:--} ${ci:--} $inpr ${branch:--} $(sync_facts "$d" "$base") ${oid:--} $(dirty_names "$paths")"
-}
+# git_facts <dir> [<edited> <shell job> <chain> <foreign>] -> one session's facts as the session_bucket arguments after
+# status/plan/asks/heavy/idle: "git dirty ahead pr state ci in_pr branch behind conflicts fork oid names" (gitfacts.rs git_facts).
+git_facts() { store_tops; pass_store git-facts "$1" "${2:-}" "${3:--}" "${4:-}" "${5:-}" "$STORE_TOPS" "$FLEET_DIRTY_NAMES"; }
 
-# worker_clone <main checkout> <origin url> -> this machine's clone of the repo a worker's checkout is in,
-# or nothing: the path of the worker's main checkout (a worker clones each repo where this machine has
-# it, the roster's fleet_repos) when it is here with the same origin repo (url_repo, so an https and an
-# ssh spelling match). Repo-wide reads (the PR store, main health, the run ledger) go through it; nothing
-# reads its tree as the worker's.
-worker_clone() {
-  local d="$1" url="$2" here
-  [ -n "$d" ] && [ -n "$url" ] || return 0
-  here="$(git -C "$d" remote get-url origin 2>/dev/null)" || return 0
-  { [ "$here" = "$url" ] || [ "$(url_repo "$here")" = "$(url_repo "$url")" ]; } && printf '%s\n' "$d"
-  return 0
-}
+# worker_clone <main checkout> <origin url> -> this machine's clone of the repo a worker's checkout is in, or nothing (gitfacts.rs worker_clone).
+worker_clone() { sess_store worker-clone -- "$1" "$2"; }
 
-# worker_git_facts <worker row> <clone here|-> <shell job> [<chain>] -> git_facts' line for a session on a fleet worker,
-# from the `git` the worker read (fleet-worker-panel.sh), its PR looked up in <clone>'s PR store by its head
-# and branch as pr_of_head does; a checkout with no commit has no PR. HEAD is in the PR as git_facts reads
-# it when this clone has HEAD (it was pushed); a HEAD only the worker has is in it unless it carries
-# commits no remote holds. behind, conflicts and fork are not read on a worker (-). A row with no `git`,
-# or a repo with no clone here, is a read with a gap: named unreadable and blind_row, so tick keeps the
-# row's last cells.
-worker_git_facts() {
-  local d="$2" shell="${3:--}" chain="${4:-}" f g branch head up unpushed ahead based paths dirty prb pr state ci oid red inpr=1
-  # One jq: host, in, origin, branch, head, upstream, unpushed, ahead, based, then each dirty path on its own line.
-  mapfile -t f < <(jq -r '.host // "a worker", (.git // {} | (.in // "-"), .origin // "-", .branch // "-", .head // "",
-    .upstream // "", .unpushed // 0, .ahead // 0, (if .based == true then 1 else 0 end), (.dirty // [])[])' <<<"$1" 2>/dev/null)
-  g="${f[1]:--}"
-  case "$g" in
-    gone|0|1) ;;
-    *) unreadable "git facts on ${f[0]:-a worker}"; blind_row; g=0 ;;
-  esac
-  [ "$g" = 1 ] || { echo "$g 0 0 - - - 1 - - - - - -"; return; }
-  branch="${f[3]:--}" head="${f[4]:-}" up="${f[5]:-}" unpushed="${f[6]:-0}" ahead="${f[7]:-0}" based="${f[8]:-0}"
-  paths="$(printf '%s\n' "${f[@]:9}")"; dirty=$(( ${#f[@]} - 9 ))
-  if [ "$d" = - ]; then
-    unreadable "PR store for ${f[2]} (no clone here)"; blind_row
-  elif [ -n "$head" ]; then
-    IFS=$'\t' read -r prb pr state ci oid red < <(pr_for_head "$d" "$branch" "$ahead" "$head" "$up")
-    [ "${state:-}" = OPEN ] && ci="$(open_pr_ci "$d" "$prb" "$pr" "$oid" "$ci" "$red" "$shell" "$chain")"
-  fi
-  if [ "${oid:--}" != - ] && [ "$head" != "$oid" ]; then
-    if has_commit "$d" "$head"; then
-      has_commit "$d" "$oid" \
-        && ! is_ancestor "$d" "$head" "$oid" \
-        && ! is_ancestor "$d" "$head" "$(default_base "$d")" && inpr=0
-    elif [ "$unpushed" -gt 0 ]; then inpr=0; fi
-  fi
-  [ "$inpr" = 0 ] && inpr="$(merged_inpr "${state:-}" "$ahead" "$based")"
-  echo "1 $dirty $ahead ${pr:--} ${state:--} ${ci:--} $inpr $branch - - - ${oid:--} $(dirty_names "$paths")"
-}
+# worker_git_facts <worker row> <clone here|-> <shell job> [<chain>] -> git_facts' line for a session on a fleet worker (gitfacts.rs worker_git_facts).
+worker_git_facts() { pass_store worker-git-facts "$2" "${3:--}" "${4:-}" "$FLEET_DIRTY_NAMES" <<<"$1"; }
 
 # activity_line <status> <open job> <doing> <dir|-> <branch> <head sha|-> <now epoch> -> what the
 # session is doing now, for the ACTIVITY column on Sessions (nc-41), first match wins:

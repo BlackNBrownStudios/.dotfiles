@@ -237,7 +237,7 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path, lib: &str) -> String {
 /// `merge_proof_branch` of the shared bash lib `lib` for `dir` on remote `rem`: the HEAD symref of
 /// the remote, else its develop, main or master. A bridge until that lib is ported; the rule stays
 /// in the one place every bash tool reads it from.
-fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
+pub(super) fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
     crate::output(
         Command::new("bash")
             .args([
@@ -271,8 +271,11 @@ pub fn origin_on_github(dir: &str) -> bool {
 /// One fetch of `dir`'s canonical remote per pass (`fetched_<slug>` marks it), so behind and
 /// conflicts are measured against the remote tip, not the last manual fetch. Worktrees of one
 /// repo share its refs, so one fetch covers them all. Nothing is fetched for a directory with no
-/// origin, or with no pass dir to mark it in.
+/// origin, or with no pass dir to mark it in, or unless `FLEET_FETCH=1` (tick sets it).
 pub fn fetch_once(dir: &str, cache: &str) {
+    if std::env::var("FLEET_FETCH").as_deref() != Ok("1") {
+        return;
+    }
     let Some(slug) = repo_slug(dir, cache) else {
         return;
     };

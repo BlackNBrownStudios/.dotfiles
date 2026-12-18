@@ -37,6 +37,7 @@ pub fn train_of(key: &str, dir: &str, pr: &str, oid: &str) -> Option<String> {
 pub(super) fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
     crate::status(
         Command::new("git")
+            .env("GIT_NO_LAZY_FETCH", "1")
             .arg("-C")
             .arg(Path::new(dir))
             .args(["merge-base", "--is-ancestor", oid, head])
