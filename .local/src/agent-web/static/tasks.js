@@ -41,8 +41,8 @@ function tasksOpen(r) {
   ].filter(Boolean).join(", ");
   const tags = [r.version, r.tier && "tier " + r.tier, r.size && "size " + r.size, ...(r.tags || []).map((t) => `#${t}`)]
     .filter(Boolean).map((t) => `<span class="qtag">${esc(t)}</span>`).join("");
-  const blocked = (r.blocked || []).map((b) => `<span class="cchip warn">${esc(b)}</span>`).join(" ");
-  const why = [r.why && `<div class="cline muted">${esc(r.why)}</div>`, r.verdict && `<div class="cline muted">verdict: ${esc(r.verdict)}</div>`, blocked && `<div class="cline">${blocked}</div>`].filter(Boolean).join("");
+  const blocked = (r.blocked || []).map((b) => `<span class="cchip warn">${esc(shownFull(b))}</span>`).join(" ");
+  const why = [r.why && `<div class="cline muted">${esc(shownFull(r.why))}</div>`, r.verdict && `<div class="cline muted">verdict: ${esc(r.verdict)}</div>`, blocked && `<div class="cline">${blocked}</div>`].filter(Boolean).join("");
   const names = (r.actions || []).filter((n) => n !== "item-reopen");
   const bar = r.item && names.length ? `<div class="opts">${actBar(`task:${r.key}`, names, { target: r.item }, tkt.refresh, { on: "item" })}</div>` : "";
   return `<div class="kb-card qitem brow"><div class="meta">${meta} ${tags}</div><div class="q">${esc(r.text)}</div>${why}${bar}</div>`;

@@ -15,6 +15,20 @@ export REPO_ROOT TESTS_DIR
 # scripts makes sourcing them about 12x cheaper, and a failure still reports at the calling test line.
 bats_add_debug_exclude_path "$REPO_ROOT/.local/"
 
+# source_untraced <file>: source a repo script with that trap off, then put it back. The exclude still
+# costs a call and a path loop per command, so a script that runs much at source time (fleet-dispatch
+# loads every setting) took about 1.2 s under bats against 0.2 s in plain bash, in every test's setup.
+# A failure while sourcing still fails the test, reported at the caller's line.
+source_untraced() {
+  local _su_file=$1 _su_trap
+  shift
+  _su_trap=$(trap -p DEBUG)
+  trap - DEBUG
+  # shellcheck source=/dev/null
+  source "$_su_file"
+  eval "$_su_trap"
+}
+
 FLEET="$REPO_ROOT/.local/src/tmux/fleet.sh"
 STATUS_SH="$REPO_ROOT/.local/src/tmux/claude-status.sh"
 EDITOR_SH="$REPO_ROOT/.local/src/tmux/editor.sh"
@@ -163,6 +177,10 @@ sandbox_home() {
   # recycle fixture's submodule update failed there and the test passed by accident.
   export GIT_CONFIG_NOSYSTEM=1
   export TMPDIR="$SANDBOX/tmp"
+  # A lib a test sources in-process runs with no entry point's scratch_open, and scratch_mktemp fails with no SCRATCH
+  # (.local/lib/scratch.sh). Not exported: a tool a test runs as a process opens its own, as it does live.
+  SCRATCH="$SANDBOX/scratch"
+  mkdir -p "$SCRATCH"
   export XDG_CONFIG_HOME="$HOME/.config"
   export XDG_CACHE_HOME="$HOME/.cache"
   export XDG_DATA_HOME="$HOME/.local/share"
@@ -192,7 +210,20 @@ sandbox_split_tool() {
   local front="fleet/target/release/$1"
   mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
   rm -rf "${SANDBOX:?}/src/$1"
-  cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
+  # A tool that is Rust whole (agent-ask, ar-10168) has no folder: only its front is laid out.
+  if [ -d "$REPO_ROOT/.local/src/$1" ]; then
+    cp -r "$REPO_ROOT/.local/src/$1" "$SANDBOX/src/$1"
+    # A traced run (tests/run-bats.sh FN_TRACE) records a frame of the copy as the repo file it copies
+    # (PICK_TRACE_COPIES, tests/helpers/fn-trace/hook.bash): without it a test that runs the copy reached no function in the map.
+    if [ -n "${PICK_TRACE_DIR-}" ]; then
+      local copy repo
+      copy="$(cd "$SANDBOX/src/$1" && pwd -P)/" repo="$(cd "$REPO_ROOT/.local/src/$1" && pwd -P)/"
+      case $'\n'"${PICK_TRACE_COPIES-}" in
+        *$'\n'"$copy"$'\t'*) ;;
+        *) export PICK_TRACE_COPIES="${PICK_TRACE_COPIES-}$copy"$'\t'"$repo"$'\n' ;;
+      esac
+    fi
+  fi
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
     if [ "${2:-}" = shared ] && [ ! -x "$REPO_ROOT/.local/src/$front" ]; then
@@ -255,7 +286,7 @@ sandbox_detach_env() {
   # The suite runs from inside a Claude session, whose id, attended flag and dispatched queue
   # item would otherwise be read as the test's own: an attended post renders into the pane,
   # and agent-land lands on the item. With none of them (and no AGENT_CALLER_FAKE), the agent-panel stub reports the human at a terminal, so an agent-queue add is a hand start.
-  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
+  unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED AGENT_QUEUE_ITEM AGENT_QUEUE_SID CLAUDE_CODE_ENTRYPOINT AGENT_CALLER_FAKE AGENT_QUEUE_PULL
 
   # A suite run from a dispatched session (agentctl-run) also inherits AGENTCTL_MODEL, which
   # outranks the conf MODEL and the route's model. It is not a transport name, so the scrub.list
@@ -346,7 +377,7 @@ sandbox_stubs() {
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
   done
-  # agent-ask is a split tool behind a Rust front: the folder and the built front, as the repo has them.
+  # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
@@ -473,7 +504,8 @@ sandbox_init() {
   # No suite reaches the real fleet lease: fleet-dispatch's guard (lease_guard) reads this stub,
   # which says this machine holds it. A test of the guard sets FLEET_LEASE_STUB_RC and _OUT;
   # FLEET_LEASE_TOOLS_HOLDER names another holder of the tools lease ("none": no holder known), and
-  # FLEET_LEASE_STUB_HOLDER the one `holder` prints for any other lease;
+  # FLEET_LEASE_STUB_HOLDER the one `holder` prints for any other lease, and FLEET_LEASE_STUB_HOMES the
+  # names `homes` prints, one a line;
   # tests/unit/fleet_lease.bats runs the real one by path.
   cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
 #!/usr/bin/env bash
@@ -483,6 +515,7 @@ if [ -n "${FLEET_LEASE_TOOLS_HOLDER:-}" ] && [[ " $* " == *" --lease tools "* ]]
   echo "$FLEET_LEASE_TOOLS_HOLDER"; exit 0
 fi
 [ "$1" != holder ] || [ -z "${FLEET_LEASE_STUB_HOLDER:-}" ] || { echo "$FLEET_LEASE_STUB_HOLDER"; exit 0; }
+[ "$1" != homes ] || { [ -z "${FLEET_LEASE_STUB_HOMES:-}" ] || printf '%s\n' $FLEET_LEASE_STUB_HOMES; exit 0; }
 [ -z "${FLEET_LEASE_STUB_OUT:-}" ] || echo "$FLEET_LEASE_STUB_OUT" >&2
 # tenure: held's answer plus, on the holder, the since-<lease> a test wrote, as the real one prints it
 [ "$1" != tenure ] || [ "${FLEET_LEASE_STUB_RC:-0}" != 0 ] || cat "$HOME/.agent/.sync/since-$([ "${2:-}" = --lease ] && echo "$3" || echo fleet)" 2>/dev/null

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # fleet-bench lib/review.sh: CI history of merged PRs and open PRs: the review, sections and prs subcommands (failed runs before merge, per-section gate reds, the PR and branch store readers).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-# What these reads gather is counted in Rust: `fleet-bench store review-*` (src/fleet/src/bench/review.rs).
+# What these reads gather is counted in Rust: `fleet-bench store review-*` (src/fleet/src/bench/review.rs; the open PRs, src/fleet/src/bench/prs.rs).
 
 # section_cfg -> the `sections` block of every tracker that has one, keyed by repo: {repo, gate,
 # roots}. Roots decide a path's section, gate names the workflow that first-try means.
@@ -10,7 +10,7 @@ section_cfg() {
   jq -c '[.trackers[] | objects | .sections // empty] | INDEX(.repo)' "$BENCH_PROJECT_MAP"
 }
 
-# merged_new <since> <cfg> -> repo, number, merge epoch and session_id (tab-separated, the one that may be empty last, since read folds two tabs into one) for every PR to count:
+# merged_new <since> <cfg> <moved> -> repo, number, merge epoch and session_id (tab-separated, the one that may be empty last, since read folds two tabs into one) for every PR to count:
 # what session-outcomes says merged since then, plus on a repo with sections whatever merged
 # there, since about a third of those no session claims. A PR is counted once, except that a row
 # from before its repo had sections or from before a session claimed it counts again, and
@@ -29,16 +29,35 @@ merged_new() {
     stores+=("$repo" "$d/store.${#stores[@]}")
     pr_store "$repo" --state merged --since "$(date -u -d "@$1" +%FT%TZ)" > "${stores[-1]}" || return 1
   done
-  bench_store review-merged --since "$1" --cfg "$2" --ci "$CI" --dir "$BENCH_OUTCOMES_DIR" "${stores[@]}"
+  bench_store review-merged --since "$1" --cfg "$2" --ci "$CI" --moved "$3" --dir "$BENCH_OUTCOMES_DIR" "${stores[@]}"
 }
 
-# ci_keep_newest -> the newest line per PR stays, so a recount replaces its row
-ci_keep_newest() { bench_store review-keep-newest --ci "$CI"; }
+# ci_moved -> moved_map (reds.sh) over the slugs of the pr-ci store and of the newest outcomes' PRs:
+# every join on a PR's pr-ci row keys it under the slug its repo moved to, so a PR claimed under two
+# slugs of a moved repo is one PR (BlackNBrownStudios/.dotfiles#4974 under Kblack0610/.dotfiles too,
+# ar-9451). The outcomes are read too because once ci_keep_newest leaves one row, an outcome may be
+# the only record of the old slug. Rows keep the slug they were written with.
+ci_moved() {
+  { [ ! -s "$CI" ] || jq -r 'select(.repo and .number) | .repo' "$CI" 2>/dev/null
+    bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" 2>/dev/null | jq -r '.prs[]?.repo | strings' 2>/dev/null
+  } | moved_map
+}
 
-# pr_ci <repo> <number> <session> <cfg> -> its size and the CI runs on its branch from its first
+# ci_keep_newest <moved> -> the newest line per PR (under its canonical slug by the ci_moved map
+# <moved>) stays, so a recount replaces its row
+ci_keep_newest() { bench_store review-keep-newest --ci "$CI" --moved "$1"; }
+
+# review_guard <moved> -> on exit, however the review loop ends, ci_keep_newest <moved> runs, ahead of the trap that
+# removes SCRATCH (scratch.sh), where pr_ci holds the ledger's stderr per PR until it decides to print it. <moved> is
+# expanded into the trap now, since the trap runs after cmd_review's locals are gone.
+review_guard() {
+  exit_trap_add "ci_keep_newest $(printf %q "$1")"
+}
+
+# pr_ci <repo> <number> <session> <cfg> <scratch dir> -> its size and the CI runs on its branch from its first
 # commit to merge (earlier runs are a reused branch name), read from the run ledger (schedules-sync
-# runs). Exit 3: the ledger does not sync the repo. Exit 4: it has not synced past the merge yet.
-# Exit 5: its Forgejo says the PR does not exist (so_forgejo_pr). Exit 1: unreadable or stale.
+# runs; a moved GitHub repo under the slug it moved to). Exit 3: the ledger does not sync the repo.
+# Exit 4: it has not synced past the merge yet. Exit 5: its Forgejo says the PR does not exist (so_forgejo_pr). Exit 1: unreadable or stale.
 # Red is failure, timed_out or startup_failure, and cancelled is superseded, not red; nor is a run the ledger stamps pending_only, red only on a step that waits for another run (run-classes.toml [pending], ci_pending on the row, ar-8879). A Forgejo PR (repo host/owner/repo,
 # session-outcomes.sh SO_PR_JQ) is read through that host's API, since gh speaks only to GitHub, and
 # keeps its outcomes name on the row; the ledger names it forgejo:owner/repo. A repo with sections
@@ -53,9 +72,26 @@ pr_ci() {
   else
     pr=$(so_pr_view "$1#$2" "$(so_pr_dir "$1#$2")" headRefName,createdAt,mergedAt,additions,deletions,commits,mergeCommit .) || return 1
   fi
+  local rc=0 mrc=1 branch merged moved err="$5/runs.err"
+  branch=$(jq -r .headRefName <<<"$pr") merged=$(jq -r .mergedAt <<<"$pr")
+  runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$branch" --until "$merged" 2>"$err") || rc=$?
+  # A GitHub repo that moved is in the ledger under the slug GitHub answers now (repo_moved), while
+  # its merges keep the slug they were recorded under: the 2026-12-07 merges of Kblack0610/.dotfiles
+  # read "not in the run ledger" and were left out for good (ar-9067). The row keeps the recorded slug.
+  # GitHub unreadable (repo_moved exit 2) cannot count it now, so it holds the cursor. The first
+  # read's "not in the run ledger" is said only when no move answers, so a moved repo's PR it counts
+  # prints nothing (a 6-day review printed it for 180 counted PRs).
+  if [ "$rc" -eq 3 ] && [[ "$1" != */*/* ]]; then
+    mrc=0; moved=$(repo_moved "$1") || mrc=$?
+  fi
+  [ "$mrc" -eq 0 ] || cat "$err" >&2
+  [ "$mrc" -ne 2 ] || return 1
+  if [ "$mrc" -eq 0 ]; then
+    rc=0; runs=$("$SCHEDULES_SYNC" runs "$moved" --branch "$branch" --until "$merged") || rc=$?
+  fi
   # exit 5, the ledger down for every repo (a rate limit), cannot count it now: 5 here is a gone PR
-  runs=$("$SCHEDULES_SYNC" runs "$ledger" --branch "$(jq -r .headRefName <<<"$pr")" --until "$(jq -r .mergedAt <<<"$pr")") \
-    || { local rc=$?; [ "$rc" -ne 5 ] || return 1; return "$rc"; }
+  [ "$rc" -ne 5 ] || return 1
+  [ "$rc" -eq 0 ] || return "$rc"
   if jq -e --arg r "$1" 'has($r)' <<<"$4" >/dev/null; then
     paths=$(commit_paths "$1" "$(jq -r .mergeCommit.oid <<<"$pr")") || return 1
   fi
@@ -89,7 +125,7 @@ review_start() {
 # not sync, or one its forge says does not exist, is left out and holds nothing, so the nightly window
 # passes it; a --days window that reaches it probes it again. A --days window moves it only when it reached the start.
 cmd_review() {
-  local t since start cfg new repo num sid merged row rc n=0 red=0 failed=0 unsynced=0 later=0 gone=0 msg days='' off=' ' hold
+  local t since start cfg moved new repo num sid merged row rc scratch n=0 red=0 failed=0 unsynced=0 later=0 gone=0 msg days='' off=' ' hold
   case "${1:-}" in
     '') ;;
     --days) days=${2:-}; [[ "$days" =~ ^[1-9][0-9]*$ ]] || { say "usage: fleet-bench review [--days N]"; return 2; } ;;
@@ -100,19 +136,20 @@ cmd_review() {
   start=$(review_start "$t"); since=$start hold=$t
   [ -z "$days" ] || since=$(( t - days * 86400 ))
   cfg=$(section_cfg) || { report_outcome FAILED "project map unreadable"; return 1; }
-  new=$(merged_new "$since" "$cfg") || { report_outcome FAILED "merged PRs unreadable"; return 1; }
+  moved=$(ci_moved) || moved='{}'
+  new=$(merged_new "$since" "$cfg" "$moved") || { report_outcome FAILED "merged PRs unreadable"; return 1; }
   # pr_ci reads each PR through so_pr_view, in a subshell that inherits the lib
   # shellcheck source=/dev/null
   [ -z "$new" ] || declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
-  # a recount leaves two lines for a PR until this runs, so it runs however the loop ends
-  [ -z "$new" ] || { trap ci_keep_newest EXIT; trap 'exit 143' TERM INT HUP; }
+  # a recount leaves two lines for a PR until this runs, so it runs however the loop ends (review_guard)
+  [ -z "$new" ] || { scratch=$(scratch_mktemp -d) && review_guard "$moved"; } || { report_outcome FAILED "no scratch dir for the review"; return 1; }
   while IFS=$'\t' read -r repo num merged sid; do
     [ -n "$repo" ] || continue
     # a repo the ledger does not sync is learnt once per review, not paid a gh call per PR
     case "$off" in *" $repo "*) unsynced=$((unsynced + 1)); continue ;; esac
     rc=0
     if [[ "$repo" == */*/* ]] && ! forgejo_ready "$repo"; then rc=1
-    else row=$(pr_ci "$repo" "$num" "$sid" "$cfg") || rc=$?; fi
+    else row=$(pr_ci "$repo" "$num" "$sid" "$cfg" "$scratch") || rc=$?; fi
     case $rc in
       0) ;;
       3) unsynced=$((unsynced + 1)); off+="$repo "; continue ;;
@@ -186,27 +223,38 @@ cmd_sections() {
 prs_search() {
   timeout 60 gh api graphql --paginate -F q="$BENCH_PRS_QUERY" -f query="$PRS_GRAPHQL" \
     --jq '.data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, title, draft: .isDraft,
-      created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, url,
+      created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, url,
       checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE")}'
 }
+
+# prs_mergeable <owner/repo#N> -> true, false or null: one REST read of the PR's mergeable, which makes
+# GitHub compute the verdict the search only reports (the search never starts it: 21 dotfiles PRs read
+# UNKNOWN for hours on 2026-12-18 while this read answered at once). null is still computing; the next
+# probe reads it computed. review-prs --mergeable classes the PR by it (prs.rs reread).
+prs_mergeable() { timeout 20 gh api "repos/${1%#*}/pulls/${1##*#}" --jq .mergeable; }
 
 # prs_forgejo -> prs_search's shape for every open PR of each Forgejo repo in the repo list, read from
 # the PR store (`schedules-sync prs`, the one reader of it). The store holds no commit date and no
 # mergeable verdict: commit is the PR's last update, so on Forgejo a comment or label does reset idle,
 # and mergeable is UNKNOWN, which never trips. Only the PRs the repo owner's login authored count, as
-# author:@me limits the GitHub side: a bot's (Renovate) are not the fleet's to land. ref drops the host, so
-# kblack0610/.dotfiles-private#44 here is a different PR from the GitHub mirror's #44: the url rides along and
-# the --check lines print it for a PR that is not on github.com (ar-8983). A repo whose store cannot be read fails the whole read: nothing is left silently out.
+# author:@me limits the GitHub side: a bot's (Renovate) are not the fleet's to land. ref keeps the host
+# (host/owner/repo#44), so the GitHub mirror's own #44 is a different PR; an item's
+# bare owner/repo#N names the Forgejo one (owners in prs.rs, ar-9023). A repo whose store cannot be read fails the whole read: nothing is left silently out.
 prs_forgejo() {
   local repos r
-  repos=$("$SCHEDULES_SYNC" repos 2>/dev/null | jq -r '.[] | select(.forge == "forgejo") | "\(.host)/\(.repo)"') || return 1
+  repos=$(forgejo_repos) || return 1
   while IFS= read -r r; do
     [ -n "$r" ] || continue
-    pr_store "$r" --state open --checks | jq -c --arg r "${r#*/}" '($r | split("/")[0]) as $o | .[] | select(.author == $o) | {ref: "\($r)#\(.number)", branch, title, draft,
+    pr_store "$r" --state open --checks | jq -c --arg r "$r" '($r | split("/")[1]) as $o | .[] | select(.author == $o) | {ref: "\($r)#\(.number)", branch, title, draft,
       created: .created_at, updated: .updated_at, commit: .updated_at, mergeable: "UNKNOWN", url,
       checks: ({NONE: "NONE", PENDING: "PENDING", FAIL: "FAILURE", PASS: "SUCCESS"}[.ci // "NONE"] // "NONE")}' || return 1
   done <<<"$repos"
 }
+
+# forgejo_repos -> host/owner/repo, one a line, for each repo the PR store reads from Forgejo: its canonical forge,
+# so a GitHub repo of the same owner/repo is that repo's mirror. The repo list is one cached read (bench_read)
+# for this, prs_forgejo, prs_json and prs_branches.
+forgejo_repos() { bench_read "$SCHEDULES_SYNC" repos 2>/dev/null | jq -r '.[] | select(.forge == "forgejo") | "\(.host)/\(.repo)"'; }
 
 # prs_all -> every open PR, GitHub's then Forgejo's
 prs_all() { prs_search && prs_forgejo; }
@@ -219,7 +267,7 @@ prs_all() { prs_search && prs_forgejo; }
 # its PRs every branch would read unowned.
 prs_branches() {
   local dir repo key base seen=' ' prs repos
-  repos=$("$SCHEDULES_SYNC" repos 2>/dev/null) || return 1
+  repos=$(bench_read "$SCHEDULES_SYNC" repos 2>/dev/null) || return 1
   while IFS= read -r dir; do
     [ -e "$dir/.git" ] || continue
     repo=$(origin_repo "$dir") || continue
@@ -246,63 +294,74 @@ prs_branches() {
 
 # prs_json <now> -> {as_of, bounds, prs, branches}: each open PR with idle_h (since its last commit,
 # else its last update: a comment, a label or CI churn never resets it), its owner (the live queue item
-# naming it in pr: or open_pr:, where agent-land records a PR until it merges; of several, the one
-# furthest along: running, queued, waiting), and its class, at most one each: stranded (no running,
-# waiting or queued item owns it, so nobody will land it; a review item's session has ended, so review
+# naming it in pr: or open_pr:, where agent-land records a PR until it merges, or a validate item's review_pr:, which lands it on a pass, a bare owner/repo#N of a
+# Forgejo repo naming its Forgejo PR and never the GitHub mirror's; of several, the one
+# furthest along: running, queued), and its class, at most one each: stranded (no running
+# or queued item owns it, so nobody will land it; a review item's session has ended, so review
 # counts as no owner) once idle past pr_idle_h_max; else blocked once idle past pr_blocked_h_max: checks
-# still pending (CI that never started or hung, whoever owns it), or red checks or a conflict with no
-# running or queued item on it (a running one's stall is the shepherd's, a queued one is the fix waiting
-# its turn); else aged: a draft, or a PR opened before the last pr_window_d days, that no running or
+# still pending (CI that never started or hung, whoever owns it), green with a running item that has not
+# landed it (a live item is no proof of progress: 30 such PRs sat 1 to 6 days after the 2026-12-13 forge
+# outage, every watch reading their item as at work; one the human merges, pr_owner human or a legal-pr or auth-pr item, waits on the human), or red checks
+# or a conflict with no running or queued item on it (a queued one is the fix waiting its turn); else
+# aged: a draft, or a PR opened before the last pr_window_d days, that no running or
 # queued item works (a backlog the human decides on, not a fresh stall, but never unlisted); else none.
 # A PR whose repo is a project the human turned off is class off whatever its state, so pr-stranded and
-# pr-blocked never name it (ar-7109).
+# pr-blocked never name it (ar-7109); so is one of a client's project this machine hides (project_visible): the
+# human's own work PRs share the fleet's gh login, and client work is never the personal fleet's to land (ar-9893). A GitHub PR of a repo whose canonical forge is Forgejo is class mirror:
+# no item can own it (a bare ref names the Forgejo PR) and the fleet never lands one (ar-9023).
 # branches: pushed branches no open PR names and no merged PR landed (prs_branches), idle past
 # pr_idle_h_max, each one to land, open a PR for or delete.
 prs_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads prs_json "$@"; return; }
-  local d names=() off mapped repo p lim='{}'
+  local d names=() off mapped repo p lim a=() end
   d=$(mktemp -d "$BENCH_READ_CACHE/review.XXXXXX") || return 1
   $BENCH_PRS_CMD > "$d/prs" || return 1
   : > "$d/off"
   off=$(dispatch_off_list) || { warn "prs: the off projects (#dispatch/off) cannot be read, so none is classed off"; off=; }
-  if [ -n "$off" ]; then
-    mapfile -t names < <(bench_store review-pr-repos < "$d/prs")
+  mapfile -t names < <(bench_store review-pr-repos < "$d/prs")
+  if [ "${#names[@]}" -gt 0 ]; then
     mapped=$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_of_repos_json "${names[@]}") ||
       { warn "prs: the PRs' repos cannot be mapped to projects ($BENCH_PROJECT_MAP)"; return 1; }
     jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$mapped" |
-      while IFS=$'\t' read -r repo p; do dispatch_off_project "$off" "$p" && printf '%s\n' "$repo"; done > "$d/off"
+      while IFS=$'\t' read -r repo p; do
+        if dispatch_off_project "$off" "$p" || ! PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_visible "$p"; then printf '%s\n' "$repo"; fi
+      done > "$d/off"
   fi
   $BENCH_BRANCHES_CMD > "$d/branches" || return 1
+  $BENCH_FORGEJO_CMD > "$d/forgejo" || return 1
   bench_read $BENCH_ITEMS_CMD > "$d/items" 2>/dev/null || return 1
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
-  bench_store review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off"
+  lim=$(kpi_limits)
+  a=(review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo")
+  # Each PR the search read UNKNOWN that would be blocked on a conflict is read on its own, starting none past BENCH_MERGEABLE_BUDGET_S (30s; measured: one read's p99 0.7s, 15 reads 2026-12-18), then all are classed
+  # again with those reads. A failed or unstarted read leaves it unread, so --check blocked says unreadable, never clear.
+  end=$((SECONDS + BENCH_MERGEABLE_BUDGET_S)); for p in $(bench_store "${a[@]}" | jq -r '.unread[]?'); do (( SECONDS < end )) || break; echo "$p $($BENCH_MERGEABLE_CMD "$p")"; done > "$d/mergeable"
+  bench_store "${a[@]}" --mergeable "$d/mergeable"
 }
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
-# stranded (nobody owns it), blocked (cannot land and nobody pushed), aged (a draft or a PR past the window
-# that no live item works), off (its project is turned off), and the pushed branches no PR owns (salvage/* included): land, open a PR or
-# delete. --check prints one line per PR or branch in that class and exits 1 when any is (stranded and
+# stranded (no running or queued item names it in pr:/open_pr:/review_pr: or lands it as a land step, and no review item
+# is stacked on a live one: prs.rs owners), blocked (cannot land and nobody pushed, or green and its running item has not landed it), aged (a draft or a PR past the window
+# that no live item works), off (its project is turned off, or a client's this machine hides), mirror (a GitHub mirror PR of a Forgejo repo), and the pushed branches no PR owns (salvage/* included): land, open a PR or
+# delete. --check prints one `RED <line>` per PR or branch in that class, so a Sentinel quarantine covers
+# each one, not only the last line (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any is (stranded and
 # blocked are Sentinel watches, pr-stranded and pr-blocked, so one that stays red masks no other); 2 when
-# GitHub, Forgejo or the queue cannot be read.
+# GitHub, Forgejo or the queue cannot be read, or (blocked) GitHub has not yet computed whether a PR that would
+# be blocked on a conflict conflicts (mergeable still UNKNOWN after prs_json read it on its own: prs.rs unread_conflict) and no PR is RED; with a RED it names them.
 cmd_prs() {
   local json out usage="usage: fleet-bench prs [--json | --check stranded|blocked|aged|branches]"
-  case "${1:-}" in
-    ""|--json) ;;
-    --check) case "${2:-}" in stranded|blocked|aged|branches) ;; *) say "$usage"; return 2 ;; esac ;;
-    *) say "$usage"; return 2 ;;
-  esac
+  [[ "${1:-}" =~ ^(--json)?$ || "${1:-} ${2:-}" =~ ^--check\ (stranded|blocked|aged|branches)$ ]] || { say "$usage"; return 2; }
   json=$(prs_json "$(now)") || { echo "unreadable: the open PRs (gh, the Forgejo PR store), the branches or the queue items"; return 2; }
   case "${1:-}" in
     --json) printf '%s\n' "$json" ;;
     --check) out=$(jq -r --arg c "$2" "$PRS_LINE"'
         (if $c == "branches" then .branches | sort_by(-.idle_h)
-           | if length == 0 then empty else "\(length) unowned branch\(if length > 1 then "es" else "" end)", (.[] | branch_line) end
+           | if length == 0 then empty else "\(length) unowned branch\(if length > 1 then "es" else "" end)", (.[] | "RED \(branch_line)") end
          else [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
-           | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | line) end end)' <<<"$json") \
+           | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | "RED \(line)") end end), (.unread | select(length > 0 and $c == "blocked") | "GitHub has not computed whether \(join(", ")) conflict with the base yet (each was read on its own, which starts the compute: the next probe reads it)")' <<<"$json") \
         || { echo "unreadable: fleet-bench prs could not class the PRs"; return 2; }
-      [ -z "$out" ] || { printf '%s\n' "$out"; return 1; } ;;
-    *) jq -r "$PRS_LINE"'"open PRs: \(.prs | length), stranded after \(.bounds.idle_h)h with no live item, blocked after \(.bounds.blocked_h)h idle, aged past \(.bounds.window_d)d or a draft, off when its project is off (#dispatch/off); idle counts from the last commit",
-        (["stranded", "blocked", "aged", "off"][] as $c | [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
+      [ -z "$out" ] || { [[ "$out" == *"RED "* ]] || { echo "unreadable: $out"; return 2; }; printf '%s\n' "$out"; return 1; } ;;
+    *) jq -r "$PRS_LINE"'"open PRs: \(.prs | length), stranded after \(.bounds.idle_h)h with no live item, blocked after \(.bounds.blocked_h)h idle, aged past \(.bounds.window_d)d or a draft, off when its project is off (#dispatch/off) or a client project hidden here, mirror when it is a GitHub mirror PR of a Forgejo repo; idle counts from the last commit",
+        (["stranded", "blocked", "aged", "off", "mirror"][] as $c | [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
           | "", "\($c): \(length)", (.[] | "  " + line)),
         "", "unowned branches (land, open a PR or delete): \(.branches | length)", (.branches | sort_by(-.idle_h) | (.[:20][] | "  " + branch_line), if length > 20 then "  and \(length - 20) more: fleet-bench prs --check branches" else empty end)' <<<"$json" ;;
   esac

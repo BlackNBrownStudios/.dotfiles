@@ -6,6 +6,11 @@
 use super::asks;
 use super::glob::matches as glob;
 
+/// requested: the tags of a row the human asked for (#requested).
+pub fn requested(tags: &str) -> bool {
+    super::hold::has_word(tags, "requested") || super::hold::has_word(tags, "#requested")
+}
+
 /// What a tag check reads of the asks: the why of `ask_pending` for a spec, and an ask's options.
 pub struct Asks<'a> {
     pub pending: &'a dyn Fn(&str) -> String,
@@ -23,7 +28,9 @@ fn after<'a>(t: &'a str, prefix: &str) -> &'a str {
 
 /// The queue tags a board gate tag means, space-separated; None when it is no gate. `after/` and
 /// `outbox/` have none: the gate verb reads the board for them. An `ask/<id>` naming no option, on
-/// an ask that offers some, names them all: any answer releases it.
+/// an ask that offers some, names them all but its wait options: any other answer releases it. An
+/// `ask/<id>/<option>/...` names only the options that release the row: a wait option (`hold`,
+/// `asks::releasing`) is left out.
 pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Option<String> {
     let t = board_tag.strip_prefix('#').unwrap_or(board_tag);
     if glob("at/[0-9][0-9][0-9][0-9]", t) {
@@ -41,7 +48,8 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
     if glob("ask/?*/?*", t) {
         let rest = after(t, "ask/");
         let (id, opt) = rest.split_once('/')?;
-        return Some(format!("ask:{id}={}", opt.replace('/', "+")));
+        let words: Vec<&str> = opt.split('/').collect();
+        return Some(format!("ask:{id}={}", asks::releasing(&words).join("+")));
     }
     if glob("ask/?*", t) {
         let id = after(t, "ask/");
@@ -50,10 +58,11 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
             .filter(|o| !o.is_empty())
             .map(|o| word(o).to_string())
             .collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
         return Some(if words.is_empty() {
             format!("ask:{id}")
         } else {
-            format!("ask:{id}={}", words.join("+"))
+            format!("ask:{id}={}", asks::releasing(&words).join("+"))
         });
     }
     if glob("pr/?*/?*/[0-9]*", t) {
@@ -75,7 +84,8 @@ pub fn queue_tag(board_tag: &str, options: &dyn Fn(&str) -> Vec<String>) -> Opti
 
 /// The board gate tag (no `#`) of a queue hold tag, a `nightly:` one dated `day` (the item's `at:`
 /// date) when given; None when it has none: no hold tag, or a value a hashtag cannot carry
-/// (letters, digits and `_ . / -`, not ending in `/`, `-` or `.`).
+/// (letters, digits and `_ . / -`, not ending in `/`, `-` or `.`). An `ask:<id>=<options>` goes to
+/// the row as its releasing options only (`asks::releasing`), so a wait option is never written.
 pub fn board_tag(t: &str, day: Option<&str>) -> Option<String> {
     let gb = if glob("at:[0-9][0-9]:[0-9][0-9]", t) {
         format!("at/{}{}", &t[3..5], &t[6..8])
@@ -88,7 +98,8 @@ pub fn board_tag(t: &str, day: Option<&str>) -> Option<String> {
         format!("rbw/{}", after(t, "rbw:"))
     } else if glob("ask:?*=?*", t) {
         let (id, opts) = after(t, "ask:").split_once('=')?;
-        format!("ask/{id}/{opts}").replace('+', "/")
+        let words: Vec<&str> = opts.split('+').collect();
+        format!("ask/{id}/{}", asks::releasing(&words).join("/"))
     } else if glob("ask:?*", t) {
         format!("ask/{}", after(t, "ask:"))
     } else if glob("pr:?*#?*", t) {
@@ -240,8 +251,8 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
         check_desk(tag, ctx)
     } else if tag.starts_with("needs:") {
         refuse(
-            tag == "needs:cluster" || tag == "needs:workflow-scope",
-            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation) or needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope), not {tag}",
+            tag == "needs:cluster" || tag == "needs:workflow-scope" || tag == "needs:lease",
+            "a needs tag is needs:cluster (an item that needs the cluster login stays on the workstation), needs:workflow-scope (an item whose PR changes .github/workflows stays on a host whose gh token holds the workflow scope) or needs:lease (an item whose proof reads the fleet lease holder's dispatch state starts only there), not {tag}",
         )
     } else if tag.starts_with("rbw:") {
         refuse(
@@ -260,6 +271,26 @@ fn check_one(tag: &str, ctx: &Ctx, asks: &Asks) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+/// Why board tag `t` (bare, as `at/...`) is an `#at/` gate in neither form [`queue_tag`] reads, so it
+/// never opens: the gate verb calls it dead, and dispatch does not start the row. None for any other
+/// tag. notes refuses the same tag where a row is written (notes-cli `at_gate::refusal`);
+/// `tests/fixtures/at-gates.tsv` holds both to it (ar-10069: a date-only `#at/2026-12-23` read as
+/// no gate, and the row started a week early).
+pub fn unread_at(t: &str) -> Option<String> {
+    let rest = t.strip_prefix("at/")?;
+    if queue_tag(t, &|_| Vec::new()).is_some() {
+        return None;
+    }
+    let form = "a gate is #at/YYYY-MM-DD/HHMM or #at/HHMM, local time";
+    Some(
+        if glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]", rest) {
+            format!("#{t} names no hour, so it never opens: write #{t}/HHMM ({form})")
+        } else {
+            format!("#{t} is in neither gate form, so it never opens: {form}")
+        },
+    )
 }
 
 /// The prefixes of a board row's gate tags, which an item's tags never carry.
@@ -375,6 +406,19 @@ mod tests {
     }
 
     #[test]
+    fn an_at_tag_in_neither_form_is_dead_and_names_its_hour() {
+        let why = unread_at("at/2026-12-31").expect("dead");
+        assert!(why.contains("write #at/2026-12-31/HHMM"), "{why}");
+        assert!(unread_at("at/9am")
+            .expect("dead")
+            .contains("neither gate form"));
+        // NEGATIVE CONTROL: both forms read, and a tag that is no at/ gate is not judged here.
+        for t in ["at/0900", "at/2026-12-31/0900", "size/s", "after/ar-1"] {
+            assert_eq!(unread_at(t), None, "{t}");
+        }
+    }
+
+    #[test]
     fn a_board_gate_becomes_its_queue_hold() {
         for (board, queue) in [
             ("at/0900", "at:09:00"),
@@ -444,6 +488,34 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_option_is_no_part_of_a_rows_ask_gate_either_way() {
+        // read: a row written #ask/<id>/hold/now waits on now alone (ar-9073)
+        assert_eq!(q("ask/A1/hold/now").as_deref(), Some("ask:A1=now"));
+        assert_eq!(q("ask/A1/go/stop").as_deref(), Some("ask:A1=go+stop"));
+        assert_eq!(q("ask/A1/hold").as_deref(), Some("ask:A1=hold"));
+        // a bare gate on an ask offering go|stop is unchanged; one offering approve|hold waits on approve
+        assert_eq!(q("ask/A1").as_deref(), Some("ask:A1=go+stop"));
+        let opts = |_: &str| vec!["approve".to_string(), "hold".to_string()];
+        assert_eq!(
+            queue_tag("ask/Y3", &opts).as_deref(),
+            Some("ask:Y3=approve")
+        );
+        // write: an item's every-option tag goes to its row as the releasing options
+        assert_eq!(
+            board_tag("ask:A1=hold+now", None).as_deref(),
+            Some("ask/A1/now")
+        );
+        assert_eq!(
+            board_tag("ask:A1=go+stop", None).as_deref(),
+            Some("ask/A1/go/stop")
+        );
+        assert_eq!(
+            board_tag("ask:A1=hold+wait", None).as_deref(),
+            Some("ask/A1/hold/wait")
+        );
+    }
+
+    #[test]
     fn a_gate_that_has_a_queue_form_round_trips_to_itself() {
         for board in [
             "at/0900",
@@ -496,7 +568,7 @@ mod tests {
             ..Ctx::default()
         };
         check_with(
-            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
+            "at:09:00 at:2026-12-05T23:59 pr:o/r#7 nightly:ci hold:mac-desk desk:auth needs:cluster needs:workflow-scope needs:lease rbw:/key rbw:dev/a/b ask:Zz ask:A1=go+stop size/s validate",
             &ctx,
         )
         .unwrap();

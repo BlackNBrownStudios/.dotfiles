@@ -21,9 +21,9 @@ EOF
 
 @test "the plan's rows: close with the PR's proof on its last phase only, each on its own board and lane" {
   printf '%s\n' '# plan' 'epic: ar-1' 'rows: ucp-134, AR-9 zz-77' '' '## Phases' '' '- [ ] 1. first' '- [ ] 2. last' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", lane: "human", id: "ucp-134", state: "open"},
-    {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-9", state: "doing"},
-    {profile: "personal", project: "dotfiles", lane: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"},
+    {profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"},
+    {profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   item one 'board:dotfiles:first' agent
   run "$LAND" 42 --item one --plan "$PLAN" --phase "1. first"
   assert_success
@@ -41,14 +41,14 @@ EOF
   assert_line --index -1 'landed #42'
   run grep -E 'done (ucp-134|ar-9|ar-1)' "$LOG"
   assert_output - <<'EOF2'
-notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
+notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
 notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba987654
 EOF2
 }
 
 @test "an item's takes: closes with its own PR, not the plan's last phase; dry-run names them (ar-6921)" {
   printf '%s\n' '# plan' '' '## Phases' '' '- [ ] 1. first (independent), takes board row ucp-134' '- [ ] 2. last' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", lane: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   item one 'board:dotfiles:first' agent '' 'game:ucp-134'
   run "$LAND" 42 --item one --plan "$PLAN" --phase "1. first" --dry-run
   assert_line 'rows: close ucp-134 with pr:42, the rows the item takes (takes:)'
@@ -117,7 +117,7 @@ EOF2
   item twin 'board:dotfiles:ship it' agent
   run "$LAND" 42 --item ship
   assert_success
-  assert_line 'board: left "ship it" open, twin still works it (its landing closes it; if it is dropped: notes ptask dotfiles --agent done ship it --proof pr:o/r#42 commit:fedcba987654)'
+  assert_line 'board: left "ship it" open, twin still works it (its landing closes it; if it is dropped: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654)'
   assert_line --index -1 'landed #42'
   run board_calls
   assert_output ''
@@ -127,31 +127,31 @@ EOF2
   assert_success
   assert_line 'board: closed "ship it" with pr:o/r#42 commit:fedcba987654'
   run board_calls
-  assert_output 'notes ptask dotfiles --agent done ship it --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "a plan or phase row another open item still works stays open; the rest close (ar-1793)" {
   printf '%s\n' '# plan' 'rows: ucp-134 ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", lane: "human", id: "ucp-134", state: "open"},
-    {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"},
+    {profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
   item fixer 'board:game:UCP-134' human bnb
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   assert_success
   assert_line 'rows: ucp-134 left open, fixer still works it (if it is dropped: notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42)'
   assert_line 'rows: closed ar-9 on agent-runtime'
   run grep -E 'done (ucp-134|ar-9)' "$LOG"
-  assert_output 'notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
-  jq -n '{rows: [{profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != list ] || exit 1' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   assert_success
-  assert_line 'board: agent-queue list failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --agent done ship it --proof pr:o/r#42 commit:fedcba987654'
+  assert_line 'board: agent-queue list failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
   assert_line 'plan: ticked "1. only"'
   assert_line 'rows: agent-queue list failed, so no row is known free of another open item; close by hand: ar-9'
   assert_line --index -1 'landed #42'
@@ -161,7 +161,7 @@ EOF2
 
 @test "the plan's rows: a deferred phase leaves them open; --dry-run names them only on the last phase" {
   printf '%s\n' 'rows: ucp-134' '## Phases' '- [ ] 1. first' '- [ ] 2. last' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", lane: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. first" --dry-run
   refute_output --partial 'rows:'
   sed -i 's/^- \[ \] 1. first/- [x] 1. first (#41)/' "$PLAN"
@@ -177,7 +177,7 @@ EOF2
 
 @test "the plan's rows: a superseded plan's last phase does not close them, its other phases are another plan's (ar-3466)" {
   printf '%s\n' '# Plan' '' 'Superseded by #7' 'rows: ucp-134' '## Phases' '- [ ] 1. first' '- [ ] 2. last' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", lane: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last" --dry-run
   refute_output --partial 'rows: close ucp-134'
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last"
@@ -187,7 +187,7 @@ EOF2
 
 @test "the plan's rows: a board step that fails is a line with the command, and the landing still finishes" {
   printf '%s\n' 'rows: ucp-134' '## Phases' '- [ ] 6. agent-land' >"$PLAN"
-  jq -n '{rows: [{profile: "bnb", project: "game", lane: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "bnb", project: "game", owner: "human", id: "ucp-134", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   cat >"$SANDBOX/bin/notes" <<EOF2
 #!/usr/bin/env bash
 case "\$*" in *'done ucp-134'*) echo 'no open row ucp-134' >&2; exit 1 ;; esac
@@ -216,21 +216,24 @@ EOF2
   assert_line --index 2 --partial 'review: fleet-dispatch item-tier ship'
   assert_line --index 3 --partial 'workflow: gh api repos/<owner>/<repo>/pulls/42/files  (a PR that changes .github/workflows waits on a second agent'
   assert_line --index 4 --partial 'pin: git diff --raw origin/<base>...HEAD'
-  assert_line --index 5 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
-  assert_line --index 6 --partial 'checks: gh pr checks 42, every 60s while one is pending'
-  assert_line --index 7 --partial 'fetch: git fetch origin'
-  assert_line --index 8 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
-  assert_line --index 9 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
-  assert_line --index 10 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
-  assert_line --index 11 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
-  assert_line --index 12 --partial 'proof: gh pr view 42 --json mergeCommit'
-  assert_line --index 13 --partial 'live: dotfiles-autopull --now .'
-  assert_line --index 14 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
-  assert_line --index 15 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
-  assert_line --index 16 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
-  assert_line --index 17 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
-  assert_line --index 18 'board: notes ptask dotfiles --agent done ship it --proof pr:42'
-  assert_line --index 19 --partial 'plan: tick'
+  assert_line --index 5 --partial 'quarantine: python3 scripts/test/quarantine.py report --json'
+  assert_line --index 6 --partial 'shape: shape-grow --body - $(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it'
+  assert_line --index 7 --partial 'dups: skill-drift --dups --json --file <each doc the PR adds a line to>, on a .dotfiles .dotfiles-private PR'
+  assert_line --index 8 --partial 'checks: gh pr checks 42, every 60s while one is pending'
+  assert_line --index 9 --partial 'fetch: git fetch origin'
+  assert_line --index 10 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
+  assert_line --index 11 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
+  assert_line --index 12 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, pr_files | hub-cases red-main'
+  assert_line --index 13 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
+  assert_line --index 14 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
+  assert_line --index 15 --partial 'proof: gh pr view 42 --json mergeCommit'
+  assert_line --index 16 --partial 'live: dotfiles-autopull --now .'
+  assert_line --index 17 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
+  assert_line --index 18 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
+  assert_line --index 19 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
+  assert_line --index 20 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
+  assert_line --index 21 'board: notes ptask dotfiles --owner agent done ship it --proof pr:42'
+  assert_line --index 22 --partial 'plan: tick'
   run ran
   assert_output ''
   run grep -c '^- \[x\] 6' "$PLAN"
@@ -261,30 +264,47 @@ EOF2
 @test "an item with no row links the row its PR body's Task: line names and closes it on landing" {
   item tidy-loader
   printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
-  jq -n '{rows: [{profile: "personal", project: "dotfiles", lane: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item tidy-loader
   assert_success
   assert_line 'board: closed "ar-1" with pr:o/r#42 commit:fedcba987654'
   assert_line 'landed #42'
   run board_calls
-  assert_output --partial 'notes --profile personal ptask dotfiles --agent done ar-1 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output --partial 'notes --profile personal ptask dotfiles --owner agent done ar-1 --proof pr:o/r#42 commit:fedcba987654'
   # The link marks the row run first (agent-queue link), so a landing that stops short leaves it taken, not open
   # for a promote to queue a second item on (ar-6521).
-  assert_output --partial 'notes --profile personal ptask dotfiles --agent run ar-1'
+  assert_output --partial 'notes --profile personal ptask dotfiles --owner agent run ar-1'
   run jq -r .row <<<"$(agent-queue show tidy-loader --json)"
   assert_output 'dotfiles:ar-1'
+}
+
+@test "a row linked to the item while it lands closes at the board step (ar-9890)" {
+  item shape-grow
+  # inbox-triage links the outbox row of an `add --running` item whenever its line lands: here during the merge.
+  mkdir -p "$BATS_TEST_TMPDIR/pre"
+  cat >"$BATS_TEST_TMPDIR/pre/gh" <<'EOF'
+#!/bin/bash
+[ "$1 $2" != "pr merge" ] || agent-queue link shape-grow agent-runtime:ar-9867 owner=agent >/dev/null
+PATH=${PATH#*:}; exec gh "$@"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/pre/gh"
+  PATH="$BATS_TEST_TMPDIR/pre:$PATH" run "$LAND" 42 --item shape-grow
+  assert_success
+  assert_line 'board: closed "ar-9867" with pr:o/r#42 commit:fedcba987654'
+  run board_calls
+  assert_output --partial 'notes ptask agent-runtime --owner agent done ar-9867 --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "an item with no row links the row on another project named by Task: in its PR body" {
   item foamy-nyg-p16
   printf 'The change.\nTask: ar-4306\n' >"$NOTES_FIXTURE/body"
-  jq -n '{rows: [{profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-4306", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-4306", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item foamy-nyg-p16
   assert_success
   assert_line 'board: closed "ar-4306" with pr:o/r#42 commit:fedcba987654'
   assert_line 'landed #42'
   run board_calls
-  assert_output --partial 'notes --profile personal ptask agent-runtime --agent done ar-4306 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output --partial 'notes --profile personal ptask agent-runtime --owner agent done ar-4306 --proof pr:o/r#42 commit:fedcba987654'
   run jq -r .row <<<"$(agent-queue show foamy-nyg-p16 --json)"
   assert_output 'agent-runtime:ar-4306'
 }
@@ -292,7 +312,7 @@ EOF2
 @test "an item with no row whose Task: names no row on any board lands with nothing linked (ar-4231)" {
   item tidy-loader
   printf 'The change.\nTask: ar-77\n' >"$NOTES_FIXTURE/body"
-  jq -n '{rows: [{profile: "personal", project: "dotfiles", lane: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item tidy-loader
   assert_success
   assert_line 'item-row: Task: ar-77 is not one open row, nor one done or dropped row, on any board, left unlinked'
@@ -306,12 +326,12 @@ EOF2
 @test "an item with no row whose Task: names a row closed before it landed records that row and leaves it closed (ar-5591)" {
   item pr-o-r-42
   printf 'The change.\nTask: ucp-1925\n' >"$NOTES_FIXTURE/body"
-  jq -n '{rows: [], done: [{profile: "bnb", project: "unity-core-playground", lane: "agent", id: "ucp-1925", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [], done: [{profile: "bnb", project: "unity-core-playground", owner: "agent", id: "ucp-1925", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item pr-o-r-42
   assert_success
   assert_line 'item-row: recorded unity-core-playground:ucp-1925 from the body'"'"'s Task: line, a row already closed'
   assert_line 'landed #42'
-  run jq -r '"\(.row) \(.lane) \(.profile)"' <<<"$(agent-queue show pr-o-r-42 --json)"
+  run jq -r '"\(.row) \(.owner) \(.profile)"' <<<"$(agent-queue show pr-o-r-42 --json)"
   assert_output 'unity-core-playground:ucp-1925 agent bnb'
   # set, never link: the closed row is not marked run, nor reopened
   run board_calls
@@ -324,7 +344,7 @@ EOF2
   run "$LAND" 42 --item tidy-loader
   assert_success
   printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
-  jq -n '{rows: [{profile: "personal", project: "dotfiles", lane: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   : >"$LOG"
   echo https://github.com/o/p/pull/552 >"$NOTES_FIXTURE/url"
   echo https://github.com/o/p.git >"$NOTES_FIXTURE/origin.url"
@@ -338,7 +358,7 @@ EOF2
 
 @test "an item that already has a row does not link a different row from Task: in the body" {
   printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
-  jq -n '{rows: [{profile: "personal", project: "dotfiles", lane: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'board: closed "ship it" with pr:o/r#42 commit:fedcba987654'
@@ -364,16 +384,16 @@ EOF2
   assert_success
   assert_line --index 9 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
   run board_calls
-  assert_output 'notes --profile bnb ptask db --agent done db-12 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes --profile bnb ptask db --owner agent done db-12 --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "a row moved to another project's board closes where it sits by id, and the item follows it (ar-2751)" {
   # NEGATIVE CONTROL: agent-land closed on the recorded board only, so ucp-1594, moved to shape-city
   # after its promotion, failed the landing with "no open task matches" (#2836).
   # A closed copy of the id on the old board and a longer id beside it do not count.
-  jq -n '{rows: [{profile: "personal", project: "shape-city", lane: "agent", id: "ucp-1594", state: "doing"},
-    {profile: "personal", project: "unity-core-playground", lane: "agent", id: "ucp-1594", state: "done"},
-    {profile: "personal", project: "unity-core-playground", lane: "agent", id: "ucp-15940", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "personal", project: "shape-city", owner: "agent", id: "ucp-1594", state: "doing"},
+    {profile: "personal", project: "unity-core-playground", owner: "agent", id: "ucp-1594", state: "done"},
+    {profile: "personal", project: "unity-core-playground", owner: "agent", id: "ucp-15940", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   item cyl 'board:unity-core-playground:ucp-1594'
   run "$LAND" 42 --item cyl
   assert_success
@@ -381,13 +401,13 @@ EOF2
   assert_line 'item: cyl row: shape-city:ucp-1594'
   assert_line --index -1 'landed #42'
   run board_calls
-  assert_output 'notes --profile personal ptask shape-city --agent done ucp-1594 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes --profile personal ptask shape-city --owner agent done ucp-1594 --proof pr:o/r#42 commit:fedcba987654'
   run agent-queue show cyl --json
-  assert_equal "$(jq -r '"\(.state) \(.row) \(.lane) \(.profile)"' <<<"$output")" 'done shape-city:ucp-1594 agent personal'
+  assert_equal "$(jq -r '"\(.state) \(.row) \(.owner) \(.profile)"' <<<"$output")" 'done shape-city:ucp-1594 agent personal'
 }
 
 @test "a row on its recorded board, or on none, closes as recorded and leaves the item's row alone (ar-2751)" {
-  jq -n '{rows: [{profile: "bnb", project: "db", lane: "agent", id: "db-12", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "bnb", project: "db", owner: "agent", id: "db-12", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   item menus human agent bnb
   agent-queue set menus row=db:db-12
   run "$LAND" 42 --item menus
@@ -395,7 +415,7 @@ EOF2
   assert_line 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
   refute_output --partial 'row:'
   # No one open row carries the id (two boards do): the recorded board answers, as before.
-  jq -n '{rows: [{profile: "bnb", project: "a", lane: "agent", id: "db-13", state: "open"}, {profile: "bnb", project: "b", lane: "agent", id: "db-13", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "bnb", project: "a", owner: "agent", id: "db-13", state: "open"}, {profile: "bnb", project: "b", owner: "agent", id: "db-13", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   item soup human agent bnb
   agent-queue set soup row=db:db-13
   : >"$LOG"
@@ -403,9 +423,9 @@ EOF2
   assert_success
   refute_output --partial 'row:'
   run board_calls
-  assert_output 'notes --profile bnb ptask db --agent done db-13 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes --profile bnb ptask db --owner agent done db-13 --proof pr:o/r#42 commit:fedcba987654'
   # A row on a lane with no ptask flag of its own (focus) is not followed: the recorded board answers.
-  jq -n '{rows: [{profile: "bnb", project: "db", lane: "focus", id: "db-15", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "bnb", project: "db", owner: null, id: "db-15", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   item stock human agent bnb
   agent-queue set stock row=db:db-15
   : >"$LOG"
@@ -413,11 +433,11 @@ EOF2
   assert_success
   refute_output --partial 'row:'
   run board_calls
-  assert_output 'notes --profile bnb ptask db --agent done db-15 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes --profile bnb ptask db --owner agent done db-15 --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "a row moved to the human lane of its own board closes there, and the item takes the lane (ar-2751)" {
-  jq -n '{rows: [{profile: "bnb", project: "db", lane: "human", id: "db-14", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "bnb", project: "db", owner: "human", id: "db-14", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   item stew human agent bnb
   agent-queue set stew row=db:db-14
   run "$LAND" 42 --item stew
@@ -426,7 +446,7 @@ EOF2
   run board_calls
   assert_output 'notes --profile bnb ptask db done db-14 --proof pr:o/r#42 commit:fedcba987654'
   run agent-queue show stew --json
-  assert_equal "$(jq -r '"\(.row) \(.lane)"' <<<"$output")" 'db:db-14 human'
+  assert_equal "$(jq -r '"\(.row) \(.owner)"' <<<"$output")" 'db:db-14 human'
 }
 
 @test "a hand-started session's own item is the record: no --item needed" {
@@ -499,31 +519,31 @@ EOF2
   run agent-queue add --running --project game --epic gm-1 --slug title "feat(menu): the title screen"
   assert_success
   assert_line 'story gm-2 on the game agent board, under gm-1'
-  grep -qE -- '^- \[/\] feat\(menu\): the title screen #of/gm-1 .*id:gm-2' "$dir/agent/README.md" ||
-    fail "no started story: $(cat "$dir/agent/README.md")"
+  grep -qE -- '^- \[/\] feat\(menu\): the title screen #of/gm-1 .*id:gm-2' "$dir/README.md" ||
+    fail "no started story: $(cat "$dir/README.md")"
 
   run "$LAND" 42 --item title
   assert_success
   assert_output --partial 'board: closed "gm-2" with pr:o/r#42'
-  grep -qE -- '^- \[x\] feat\(menu\): the title screen .*gm-2' "$dir/agent/README.md" ||
-    fail "the story did not close: $(cat "$dir/agent/README.md")"
+  grep -qE -- '^- \[x\] feat\(menu\): the title screen .*gm-2' "$dir/README.md" ||
+    fail "the story did not close: $(cat "$dir/README.md")"
 }
 
 @test "end to end: --row links a filed row, files no second one, and agent-land closes it" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
-  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
+  notes --profile personal ptask game --owner agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   run agent-queue add --running --project game --row gm-2 --slug back "work the filed row"
   assert_success
-  grep -qE -- '^- \[/\] fix\(menu\): the back button .*id:gm-2' "$dir/agent/README.md" ||
-    fail "the row was not started: $(cat "$dir/agent/README.md")"
+  grep -qE -- '^- \[/\] fix\(menu\): the back button .*id:gm-2' "$dir/README.md" ||
+    fail "the row was not started: $(cat "$dir/README.md")"
   # the item's task is on the row as a detail line, so a plain return would keep it (ar-3159)
-  grep -qF 'work the filed row' "$dir/agent/README.md" || fail "the task is not on the row: $(cat "$dir/agent/README.md")"
+  grep -qF 'work the filed row' "$dir/README.md" || fail "the task is not on the row: $(cat "$dir/README.md")"
   run "$LAND" 42 --item back
   assert_success
   assert_output --partial 'board: closed "gm-2" with pr:o/r#42'
-  grep -qE -- '^- \[x\] fix\(menu\): the back button .*gm-2' "$dir/agent/README.md" ||
-    fail "the linked row did not close: $(cat "$dir/agent/README.md")"
-  [ "$(grep -c 'back button' "$dir/agent/README.md")" = 1 ] || fail "a second row was filed"
+  grep -qE -- '^- \[x\] fix\(menu\): the back button .*gm-2' "$dir/README.md" ||
+    fail "the linked row did not close: $(cat "$dir/README.md")"
+  [ "$(grep -c 'back button' "$dir/README.md")" = 1 ] || fail "a second row was filed"
 
   # NEGATIVE CONTROL: the row is closed now, so the real notes refuses it and nothing is written.
   run agent-queue add --running --project game --row gm-2 --slug again "work it twice"
@@ -535,14 +555,14 @@ EOF2
 
 @test "end to end: a title naming a filed row works it, and the plan's rows: close with the last phase" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
-  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
+  notes --profile personal ptask game --owner agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   printf '%s\n' '- [ ] feat(menu): a settings page the human asked for #size/s <!-- id:gm-9 -->' >>"$dir/README.md"
   run agent-queue add --running --project game --slug back "gm-2: fix the back button"
   assert_success
   assert_output --partial 'back works row gm-2, which its title names'
   # rows only: the item's task goes on the row as a detail line (brief_to_row, ar-3159), and it names the button too
-  [ "$(grep -c '^- \[.\] .*back button' "$dir/agent/README.md")" = 1 ] || fail "a second row was filed: $(cat "$dir/agent/README.md")"
-  grep -qxF '  gm-2: fix the back button' "$dir/agent/README.md" || fail "the task is not on the row: $(cat "$dir/agent/README.md")"
+  [ "$(grep -c '^- \[.\] .*back button' "$dir/README.md")" = 1 ] || fail "a second row was filed: $(cat "$dir/README.md")"
+  grep -qxF '  gm-2: fix the back button' "$dir/README.md" || fail "the task is not on the row: $(cat "$dir/README.md")"
   printf '%s\n' '# plan' 'rows: gm-9' '' '## Phases' '' '- [ ] 1. the back button' >"$PLAN"
   run "$LAND" 42 --item back --plan "$PLAN" --phase "1. the back button"
   assert_success
@@ -756,7 +776,7 @@ EOF2
 
 @test "board step on a row already ticked still lands and ticks --plan (ar-4189)" {
   item fix 'board:game:gm-1' human
-  jq -n '{rows: [], done: [{project: "game", lane: "human", id: "gm-1", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [], done: [{project: "game", owner: "human", id: "gm-1", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
   mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
   printf '#!/usr/bin/env bash\ncase " $* " in *" done "*) echo "no open task matches '\''gm-1'\'' in game" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$SANDBOX/notes.ok" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
@@ -770,8 +790,8 @@ EOF2
 
 @test "board step on a row no board lists as done on its project, or one dropped, lands as a line and still ticks --plan (ar-4189)" {
   item fix 'board:game:gm-1' human
-  jq -n '{rows: [], done: [{project: "other", lane: "human", id: "gm-1", state: "done", marker: "id:gm-1 done:2026-11-01"},
-    {project: "game", lane: "human", id: "gm-1", state: "done", marker: "id:gm-1 dropped:2026-11-02"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [], done: [{project: "other", owner: "human", id: "gm-1", state: "done", marker: "id:gm-1 done:2026-11-01"},
+    {project: "game", owner: "human", id: "gm-1", state: "done", marker: "id:gm-1 dropped:2026-11-02"}]}' >"$NOTES_FIXTURE/board.json"
   mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
   printf '#!/usr/bin/env bash\ncase " $* " in *" done "*) echo "no open task matches '\''gm-1'\'' in game" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$SANDBOX/notes.ok" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
@@ -864,7 +884,7 @@ hand_plan_fixture() {
 
 @test "a plan or taken row notes refuses for open children is un-started, not left started or failed (ar-8343)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
-  jq -n '{rows: [{profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
   mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
   printf '#!/usr/bin/env bash\ncase "$*" in *" done ar-9 "*) printf "notes %%s\\n" "$*" >>"$NOTES_FIXTURE/calls.log"; echo "ar-9 has 2 open child row(s) (ar-10 ar-11); a parent is not closed over open children" >&2; exit 1 ;; esac\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
@@ -876,21 +896,21 @@ hand_plan_fixture() {
   assert_line --index -1 'landed #42'
   run grep -E ' (done|unstart) ar-9' "$LOG"
   assert_output - <<'EOF2'
-notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
-notes --profile personal ptask agent-runtime --agent unstart ar-9
+notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
+notes --profile personal ptask agent-runtime --owner agent unstart ar-9
 EOF2
 }
 
 @test "a close notes refuses for another reason is still a line with the command, never an un-start (ar-8343)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
-  jq -n '{rows: [{profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
   mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
   printf '#!/usr/bin/env bash\ncase "$*" in *" done ar-9 "*) echo "board locked" >&2; exit 1 ;; esac\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
   assert_success
-  assert_line 'rows: ar-9 not closed (board locked): notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42'
+  assert_line 'rows: ar-9 not closed (board locked): notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42'
   run grep -c ' unstart ' "$LOG"
   assert_output 0
 }

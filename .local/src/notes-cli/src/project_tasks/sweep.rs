@@ -92,7 +92,7 @@ pub(super) fn started(line: &str, id: Option<&str>) -> String {
 /// for `(focus|ptask):` to decide a turn made progress; a verb logged under anything else is
 /// invisible to it and the session gets blocked for work it did.
 pub fn sweep(p: &Profile, log: &Logger, name: &str, dry_run: bool, lane: Lane) -> Result<i32> {
-    let dir = lane_dir(p, name, lane)?;
+    let dir = projects::project_dir(p, name)?;
     let Some(sheet) = task_sheet(&dir) else {
         bail!("{name} has no task sheet with a `## Tasks` section");
     };
@@ -142,8 +142,8 @@ pub fn sheet_sweep(path: &Path, stdin: bool, layout_only: bool, dry_run: bool) -
         return Ok(0);
     }
     if layout_only {
-        let (lane, dir) = sheet_home(path);
-        let ctx = sweep_ctx(&dir, lane, &content, false);
+        let dir = sheet_home(path);
+        let ctx = sweep_ctx(&dir, &content, false);
         let swept = project_sweep::sweep_sheet(&content, &ctx).map(|(c, _)| c);
         print!("{}", swept.as_deref().unwrap_or(&content));
         return Ok(0);
@@ -169,7 +169,7 @@ pub fn sheet_sweep(path: &Path, stdin: bool, layout_only: bool, dry_run: bool) -
     Ok(0)
 }
 
-/// `notes projects --sweep` - sweep every project sheet and agent board in every profile:
+/// `notes projects --sweep` - sweep every project sheet in every profile:
 /// what ages the Done window and the due buckets on a night nothing else wrote a sheet.
 pub fn sweep_all(log: &Logger, dry_run: bool) -> Result<i32> {
     let (mut changed, mut archived, mut failed) = (0, 0, 0);
@@ -181,8 +181,7 @@ pub fn sweep_all(log: &Logger, dry_run: bool) -> Result<i32> {
             let Some(dir) = summary.parent() else {
                 continue;
             };
-            let sheets = [task_sheet(dir), task_sheet(&dir.join("agent"))];
-            for sheet in sheets.into_iter().flatten() {
+            if let Some(sheet) = task_sheet(dir) {
                 match sweep_one(&sheet, dry_run) {
                     Ok(None) => {}
                     Ok(Some(t)) => {
@@ -227,7 +226,7 @@ pub(super) fn sweep_one(sheet: &Path, dry_run: bool) -> Result<Option<Tidied>> {
     Ok(t)
 }
 
-/// A path a project sheet or agent board lives at: `README.md` or `tasks.md`, never inside a
+/// A path a project sheet lives at: `README.md` or `tasks.md`, never inside a
 /// `versions/` or `docs/` folder. A frozen version or a docs page can carry `## Tasks` too,
 /// and sweeping one would strip a record that is meant to stay as written.
 pub(super) fn is_sheet_path(path: &Path) -> bool {
@@ -253,14 +252,9 @@ pub(crate) struct Tidied {
     pub archived: usize,
 }
 
-/// The lane and project dir a sheet path belongs to: `<dir>/agent/README.md` is the agent
-/// board, anything else the project's own sheet.
-pub(super) fn sheet_home(sheet: &Path) -> (Lane, PathBuf) {
-    let parent = sheet.parent().unwrap_or(Path::new("."));
-    match (parent.file_name(), parent.parent()) {
-        (Some(n), Some(dir)) if n == "agent" => (Lane::Agent, dir.to_path_buf()),
-        _ => (Lane::Human, parent.to_path_buf()),
-    }
+/// The project dir a sheet path belongs to: the one it sits in.
+pub(super) fn sheet_home(sheet: &Path) -> PathBuf {
+    sheet.parent().unwrap_or(Path::new(".")).to_path_buf()
 }
 
 /// The section of `agent/versions/<v>.md` a lane's rolled-off closed rows go under. Two, so a
@@ -308,41 +302,28 @@ pub(crate) fn sweep_file(
     if !crate::config::managed_path(sheet) {
         return Ok(None);
     }
-    let (lane, dir) = sheet_home(sheet);
+    let dir = sheet_home(sheet);
     let name = dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let ctx = sweep_ctx(&dir, lane, content, pass != Pass::Write);
+    let ctx = sweep_ctx(&dir, content, pass != Pass::Write);
     // The editor dates a box ticked in this edit, so a row already closed and undated in the
     // saved file (an old close from before `done:`) is no new tick.
     let saved = (pass == Pass::Editor).then(|| fs::read_to_string(sheet).unwrap_or_default());
-    let t = tidy(&dir, &name, lane, content, &ctx, saved.as_deref(), dry_run)?;
+    let t = tidy(&dir, &name, content, &ctx, saved.as_deref(), dry_run)?;
     Ok((t.content != content).then_some(t))
 }
 
 /// What a sweep of `content`, a sheet under `dir`, is measured against: today, the `[sheet]`
-/// shape (on the agent lane, its tier) and the open version, read from `content` itself so an editor buffer's unsaved
-/// `Version:` bump counts (an agent board's comes from the human sheet).
-pub(crate) fn sweep_ctx(
-    dir: &Path,
-    lane: Lane,
-    content: &str,
-    rewrite: bool,
-) -> project_sweep::Ctx {
-    let shape = crate::config::sheet_shape();
-    // An agent board carries no `Version:` line; its version is the human sheet's, the one the
-    // window is read against, so the rows it rolls off land in the note the sprint count reads.
-    let open = match lane {
-        Lane::Agent => open_version_for(dir),
-        Lane::Human => version_in(dir, content),
-    };
+/// shape and the open version, read from `content` itself so an editor buffer's unsaved
+/// `Version:` bump counts.
+pub(crate) fn sweep_ctx(dir: &Path, content: &str, rewrite: bool) -> project_sweep::Ctx {
     project_sweep::Ctx {
         today: chrono::Local::now().date_naive(),
-        shape,
-        tiered: lane == Lane::Agent,
-        aim: crate::rank::Aim::of_swept(dir, lane == Lane::Agent, content),
-        open,
+        shape: crate::config::sheet_shape(),
+        aim: crate::rank::Aim::of_sheet(content),
+        open: version_in(dir, content),
         rewrite,
         systems: epic_systems(dir, content, crate::standing::SYSTEMS_BIN),
     }
@@ -396,7 +377,6 @@ pub(crate) enum Pass {
 pub(crate) fn tidy(
     dir: &Path,
     name: &str,
-    lane: Lane,
     content: &str,
     ctx: &project_sweep::Ctx,
     saved: Option<&str>,
@@ -416,12 +396,12 @@ pub(crate) fn tidy(
             "{} closed row(s) -> {} ## {}",
             old.len(),
             projects::agent_note_path(dir, &ver).display(),
-            archive_section(lane)
+            SHEET_DONE_ROWS
         ));
         let kept = if dry_run {
             cut_rows(&stamped, &old)
         } else {
-            archive_rows(dir, name, ctx.open, &stamped, &old, archive_section(lane))?
+            archive_rows(dir, name, ctx.open, &stamped, &old, SHEET_DONE_ROWS)?
         };
         (kept, old.len())
     };
@@ -499,169 +479,6 @@ pub(super) fn append_done_rows(content: &str, section: &str, rows: &[String]) ->
         }
     }
     format!("{}\n", out.join("\n"))
-}
-
-/// `notes ptask <name> --agent archive [--dry-run]` - move the agent board's done rows into
-/// `agent/versions/<vX.Y.Z>.md` (the human sheet's open version), under `## Done rows`, verbatim
-/// and in board order, each with the proof stamp `done` put on it.
-///
-/// Every sheet write already rolls done rows off past the `[sheet]` window (see [`tidy`]);
-/// this verb is the explicit, whole-board form for the agent lane.
-pub fn archive(p: &Profile, log: &Logger, name: &str, dry_run: bool, lane: Lane) -> Result<i32> {
-    let dir = projects::project_dir(p, name)?;
-    if lane == Lane::Human || crate::agent_sheet::one_sheet(&dir) {
-        bail!(
-            "archive moves an agent board's done rows (--agent); a sheet's done rows, a one-sheet project's agent rows too, roll off on each write and freeze with `notes projects --release`"
-        );
-    }
-    let board = crate::agent_sheet::sheet_path(&dir);
-    let Ok(content) = fs::read_to_string(&board) else {
-        bail!("{name} has no agent board ({})", board.display());
-    };
-    let cur = open_version_for(&dir);
-    let ranges = done_rows_of(&content, cur);
-    if ranges.is_empty() {
-        println!("{name}: no done rows on the agent board");
-        return Ok(0);
-    }
-    let ver = projects::version_or_default(cur);
-    let note = projects::agent_note_path(&dir, &ver);
-    if dry_run {
-        println!(
-            "--dry-run: {} done rows would move from {} to {}",
-            ranges.len(),
-            board.display(),
-            note.display()
-        );
-        return Ok(0);
-    }
-
-    // The note first: a failure between the two writes leaves rows in both, never neither.
-    let (kept, n) = archive_done_rows(&dir, name, cur, &content)?;
-    write_sheet(&board, &kept)?;
-    log.info(
-        "ptask",
-        &format!("archived {n} done rows ({name}) -> {}", note.display()),
-    );
-    let mut ev = crate::ingest::Event::new("archived", name, "", &format!("{n} done rows"));
-    ev.stage = Some("backlog".into());
-    ev.lane = lane.name().into();
-    crate::ingest::record(p, &ev);
-    println!("moved {n} done rows -> {}", note.display());
-    Ok(0)
-}
-
-/// `notes ptask <name> --agent archive [--rehome] [--dry-run]`: [`archive`], or with `rehome`
-/// [`rehome`] (`misfiled`).
-pub fn archive_verb(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    dry_run: bool,
-    misfiled: bool,
-    lane: Lane,
-) -> Result<i32> {
-    if misfiled {
-        rehome(p, log, name, dry_run, lane)
-    } else {
-        archive(p, log, name, dry_run, lane)
-    }
-}
-
-/// `notes ptask <name> --agent archive --rehome [--dry-run]` - move the agent done rows closed since the
-/// open window opened out of `versions/v0.0.1.md`, where a roll-off filed them before
-/// [`sweep_ctx`] read the human sheet's version, into the open version's note, which is where
-/// the sprint count reads them.
-pub fn rehome(p: &Profile, log: &Logger, name: &str, dry_run: bool, lane: Lane) -> Result<i32> {
-    if lane == Lane::Human {
-        bail!("rehome moves the agent board's archived done rows (--agent)");
-    }
-    let dir = projects::project_dir(p, name)?;
-    let n = rehome_rows(&dir, name, dry_run)?;
-    if n > 0 && !dry_run {
-        log.info("ptask", &format!("re-homed {n} done rows ({name})"));
-        let mut ev = crate::ingest::Event::new("archived", name, "", &format!("{n} done rows"));
-        ev.stage = Some("backlog".into());
-        ev.lane = lane.name().into();
-        crate::ingest::record(p, &ev);
-    }
-    println!(
-        "{name}: {n} done rows {} the open version's note",
-        if dry_run { "would move to" } else { "moved to" }
-    );
-    Ok(0)
-}
-
-/// Move the done rows of `versions/v0.0.1.md` dated on or after the open window's `opened` into
-/// the open version's note; how many. Nothing moves for a project whose open version is
-/// `v0.0.1` (the note is right there), with no recorded window, or for a row with no `done:` day.
-pub(super) fn rehome_rows(dir: &Path, name: &str, dry_run: bool) -> Result<usize> {
-    let Some(cur) = open_version_for(dir).filter(|c| *c != (0, 0, 1)) else {
-        return Ok(0);
-    };
-    let Some(opened) = crate::window::read(&crate::window::home(dir), cur).map(|s| s.opened) else {
-        return Ok(0);
-    };
-    let from = projects::agent_note_path(dir, &projects::version_or_default(None));
-    let Ok(note) = fs::read_to_string(&from) else {
-        return Ok(0);
-    };
-    let lines: Vec<&str> = note.lines().collect();
-    let Some(span) = md::section_span(&lines, archive_section(Lane::Agent)) else {
-        return Ok(0);
-    };
-    let body = lines[span.clone()].join("\n");
-    let moved: Vec<std::ops::Range<usize>> = done_rows(&body)
-        .into_iter()
-        .filter(|r| done_on(lines[span.start + r.start]).is_some_and(|d| d >= opened))
-        .collect();
-    if moved.is_empty() || dry_run {
-        return Ok(moved.len());
-    }
-    let blocks: Vec<Vec<String>> = moved
-        .iter()
-        .map(|r| {
-            lines[span.start + r.start..span.start + r.end]
-                .iter()
-                .map(|l| (*l).to_string())
-                .collect()
-        })
-        .collect();
-    // The target first: a failure between the two writes leaves rows in both, never neither.
-    archive_blocks(dir, name, Some(cur), archive_section(Lane::Agent), &blocks)?;
-    let at: Vec<std::ops::Range<usize>> = moved
-        .iter()
-        .map(|r| span.start + r.start..span.start + r.end)
-        .collect();
-    md::write_atomic(&from, &cut_rows(&note, &at))?;
-    Ok(moved.len())
-}
-
-/// Append a board's done rows to `agent/versions/<ver>.md` under `## Done rows` and return
-/// the board without them, plus how many moved. Writes the note only; the caller writes the
-/// board after, so a failure between the two leaves rows in both, never neither.
-///
-/// Shared by `ptask --agent archive` and `notes projects --release`, which closes a version's
-/// agent board with it.
-pub(crate) fn archive_done_rows(
-    dir: &Path,
-    name: &str,
-    cur: Option<V>,
-    content: &str,
-) -> Result<(String, usize)> {
-    let ranges = done_rows_of(content, cur);
-    if ranges.is_empty() {
-        return Ok((content.to_string(), 0));
-    }
-    let kept = archive_rows(
-        dir,
-        name,
-        cur,
-        content,
-        &ranges,
-        archive_section(Lane::Agent),
-    )?;
-    Ok((kept, ranges.len()))
 }
 
 /// Append the rows at `ranges` of `content` to the open version's agent note under
@@ -756,7 +573,7 @@ pub(super) fn edit<F>(
 where
     F: Fn(&str) -> Option<String>,
 {
-    let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet — add one with `notes ptask {name} add \"…\"`");
     };
     let after = std::cell::RefCell::new(None);
@@ -812,10 +629,11 @@ pub(super) fn written(old: &str, new: String) -> String {
 }
 
 /// What every row edit refuses: a priority word no reader knows (`tag --add p1`, `edit --text
-/// "... #p1"`), a priority on an epic, a reason that is not one.
+/// "... #p1"`), a priority on an epic, a reason that is not one, an `#at/` gate no reader holds on.
 pub(super) fn refuse_row_edit(old: &str, new: &str) -> Result<()> {
     projects::refuse_retired_priority(old, new)?;
     projects::refuse_epic_priority(new)?;
+    crate::at_gate::refuse_unread(old, new)?;
     crate::reasons::refuse_bad(old, new)
 }
 
@@ -826,11 +644,10 @@ pub(super) fn refuse_rewrite(
     p: &Profile,
     name: &str,
     pick: &Pick,
-    lane: Lane,
     writer: &Writer,
     rewrite: impl Fn(&str) -> String,
 ) -> Result<()> {
-    let Some((_, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((_, content)) = sheet_and_content(p, name)? else {
         return Ok(());
     };
     let keep = |l: &str| Some(l.to_string());
@@ -844,7 +661,7 @@ pub(super) fn refuse_rewrite(
         return Ok(());
     }
     let proj = projects::project_dir(p, name)?;
-    let cur = version_in(&lane.dir(&proj), &content);
+    let cur = version_in(&proj, &content);
     let what = "changing the priority or version of";
     crate::window::refuse_held(&proj, cur, &line, writer, what)?;
     if moved {

@@ -3,10 +3,9 @@
 //! coverage words; the file's session rows are the live day of `spend_history`, the one builder of
 //! every per-session cut, so the hub TUI and agent-web only draw them (dashboards rule 8).
 
-use crate::display::Count;
+use crate::display::{read, Count, Shown};
 use agent_core::fmt::usd_est;
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -99,19 +98,26 @@ pub fn load(path: &Path) -> Result<File, String> {
 /// The block both surfaces draw. `why` is set when there is nothing to show.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FleetCost {
-    pub why: Option<String>,
+    #[serde(default, deserialize_with = "read::note_opt")]
+    pub why: Option<Shown>,
     /// The total as a figure alone (`$1,533`): a list-price estimate, so each surface says so in
     /// its label or unit, never in the figure, which a small tile shows whole.
-    pub usd: String,
+    #[serde(deserialize_with = "read::chip")]
+    pub usd: Shown,
     /// The two parts by who bills them, `-` when the file has no split.
-    pub cash: String,
-    pub burn: String,
+    #[serde(deserialize_with = "read::chip")]
+    pub cash: Shown,
+    #[serde(deserialize_with = "read::chip")]
+    pub burn: Shown,
     pub as_of: Option<i64>,
     pub stale: bool,
-    pub coverage: String,
+    #[serde(deserialize_with = "read::note")]
+    pub coverage: Shown,
     /// Models with no fitted rate, whose tokens are not in the total.
-    pub unpriced: Vec<String>,
-    pub foot: Cow<'static, str>,
+    #[serde(deserialize_with = "read::notes")]
+    pub unpriced: Vec<Shown>,
+    #[serde(deserialize_with = "read::note")]
+    pub foot: Shown,
 }
 
 /// The block from the file.
@@ -120,12 +126,12 @@ pub fn build(f: &File, now: i64) -> FleetCost {
     let c = &f.coverage;
     FleetCost {
         why: None,
-        usd: usd_est(t.usd),
-        cash: t.cash.map_or_else(|| "-".into(), usd_est),
-        burn: t.burn.map_or_else(|| "-".into(), usd_est),
+        usd: Shown::chip(&usd_est(t.usd)),
+        cash: Shown::chip(&t.cash.map_or_else(|| "-".into(), usd_est)),
+        burn: Shown::chip(&t.burn.map_or_else(|| "-".into(), usd_est)),
         as_of: Some(f.as_of_epoch),
         stale: f.stale(now),
-        coverage: c.estimated_token_share.map_or_else(
+        coverage: Shown::note(&c.estimated_token_share.map_or_else(
             || "no tokens in the window".to_string(),
             |share| {
                 format!(
@@ -135,28 +141,20 @@ pub fn build(f: &File, now: i64) -> FleetCost {
                     Count::of(c.sessions, "session").shown(),
                 )
             },
-        ),
+        )),
         unpriced: f
             .unpriced
             .iter()
             .map(|(m, u)| {
-                format!(
-                    "{m}: {} tokens in {} not in the total, {}",
+                Shown::note(&format!(
+                    "{} tokens of {m} in {} not in the total, {}",
                     agent_core::fmt::tokens(Some(u.tokens)),
                     Count::of(u.sessions, "session").shown(),
                     u.why
-                )
+                ))
             })
             .collect(),
-        foot: FOOT.into(),
-    }
-}
-
-/// The block when there is no file to read.
-pub fn missing(why: String) -> FleetCost {
-    FleetCost {
-        why: Some(format!("nothing read: {why}")),
-        ..FleetCost::default()
+        foot: Shown::note(FOOT),
     }
 }
 
@@ -184,7 +182,7 @@ mod tests {
         let b = build(&f, NOW);
         crate::assert_reads_back(&b);
         assert_eq!(
-            (b.usd.as_str(), b.cash.as_str(), b.burn.as_str()),
+            (b.usd.text(), b.cash.text(), b.burn.text()),
             ("$200", "$30", "$170")
         );
         assert_eq!(f.figure(), (200.0, 110.0));
@@ -204,7 +202,7 @@ mod tests {
             "coverage": {"estimated_token_share": null, "sessions": 0, "sessions_estimated": 0},
         }))
         .unwrap();
-        assert_eq!(build(&f, NOW).coverage, "no tokens in the window");
+        assert_eq!(build(&f, NOW).coverage.full(), "no tokens in the window");
     }
 
     #[test]
@@ -213,13 +211,24 @@ mod tests {
         assert!(!b.stale);
         assert!(build(&file(), NOW + 2 * 3600).stale);
         assert_eq!(
-            b.coverage,
+            b.coverage.full(),
             "70% of tokens estimated: 200 of 300 sessions have no cost telemetry"
         );
         assert_eq!(
-            b.unpriced,
-            ["claude-sonnet-4-6: 32M tokens in 3 sessions not in the total, no billed sessions"]
+            b.unpriced.iter().map(Shown::full).collect::<Vec<_>>(),
+            ["32M tokens of claude-sonnet-4-6 in 3 sessions not in the total, no billed sessions"]
         );
+    }
+
+    #[test]
+    fn an_unpriced_model_keeps_its_name_when_it_reads_as_an_id() {
+        let mut f = file();
+        f.unpriced = serde_json::from_value(serde_json::json!(
+            {"gpt-5-mini": {"tokens": 2000000.0, "sessions": 1, "why": "no rate"}}
+        ))
+        .unwrap();
+        let line = build(&f, NOW).unpriced[0].full().to_string();
+        assert!(line.contains("gpt-5-mini"), "{line}");
     }
 
     #[test]
@@ -233,6 +242,5 @@ mod tests {
         std::fs::write(&p, r#"{"as_of_epoch": 5}"#).unwrap();
         assert_eq!(load(&p).unwrap().as_of_epoch, 5);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(missing("x".into()).why.as_deref(), Some("nothing read: x"));
     }
 }

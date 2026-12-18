@@ -10,16 +10,23 @@ intake_paused() {
   notes projects --switches 2>/dev/null | awk -F'\t' '$2 == "intake" && $3 == "paused" { print $1 }' | sort -u
 }
 
-# reason_priority <slug>: the priority the reason gives in REASONS_TSV (the sourcing script sets
-# it), or nothing for a slug the list does not have.
-reason_priority() { awk -F'\t' -v s="$1" '$1 == s && $1 !~ /^#/ { print $2; exit }' "$REASONS_TSV"; }
+# dispatch_core_off: the projects whose dispatch switch reads core or off (Settings -> Projects), one
+# `<project>\t<word>` line each: an unfiled `(was <id>)` line of one waits in its Inbox (rowref.sh).
+# A failed read stops the pass, never an empty list, which would file every such line again.
+dispatch_core_off() {
+  local out
+  out="$(notes projects --switches 2>&1)" || { say "notes projects --switches failed: $out"; proof_why "notes projects --switches failed: $out"; return 1; }
+  awk -F'\t' '$2 == "dispatch" && ($3 == "core" || $3 == "off") { print $1 "\t" $3 }' <<<"$out" | sort -u
+}
 
 # record_seen <script>...: the chain event log read for pass, {seen, near}. seen: the lines left or
 # refused, by where they waited and their words. A line the model left before any <script> last changed
-# is asked once more, so a better router reaches what an older one passed over; a refusal is the
-# CLI's, so it holds until the words change. A line a paused board refused (`paused: <board>:`,
+# is asked once more, so a better router reaches what an older one passed over, and so is a refused one:
+# the CLI refuses the row the scripts built, so a script fix can file it (ar-10096: line_words gave a
+# #normal row a #high reason, refusing every #why/red-main session line for good). A line a paused board refused (`paused: <board>:`,
 # route.sh) waits while that board is paused (PAUSED, intake_paused's list) and is asked again once it
-# reopens. A line the board refused in other words (`the board refused it:`) waits out the day it was
+# reopens. An unfiled line left while its project's dispatch is core or off (`unfiled: <project>:`,
+# rowref.sh) waits while HELD still lists that project. A line the board refused in other words (`the board refused it:`) waits out the day it was
 # refused (TODAY, the local date), since the scripts cannot tell when that board takes it. A line left for the planner (`plan: `, leave_for_plan) is the planner's until it plans the
 # line (a later `planned` record of the same words), so no sweep asks it again; the same words typed
 # again after that are new. near: for an outbox line asked again, the projects the lines written
@@ -31,12 +38,13 @@ record_seen() {
   [ -s "$RECORD" ] || { echo "$none"; return 0; }
   # shellcheck disable=SC2016 # jq source, not shell
   # bounded: since is one epoch number; paused and today are --arg, a few board names and a date
-  jq -cn --argjson since "$since" --arg paused "${PAUSED:-}" --arg today "${TODAY:-$(date +%F)}" "$JQ_EPOCH"'
+  jq -cn --argjson since "$since" --arg paused "${PAUSED:-}" --arg held "${HELD:-}" --arg today "${TODAY:-$(date +%F)}" "$JQ_EPOCH"'
     ($paused | split("\n") | map(select(. != ""))) as $paused
-    | def waits: (.why // "" | capture("^paused: (?<p>[^:]+):")?) as $h | $h != null and ($paused | index($h.p)) != null;
+    | ($held | split("\n") | map(select(. != "") | split("\t")[0])) as $held
+    | def waits($pre; $list): (.why // "" | capture("^" + $pre + ": (?<p>[^:]+):")?) as $h | $h != null and ($list | index($h.p)) != null;
     [inputs | select((.action == "refused" or .action == "left" or .action == "planned") and (.text | type) == "string")] as $r
     | {seen: ([$r[] | if .action == "planned" then {key: ((.from // "") + "\t" + .text), value: false}
-               else select(.action == "refused" or (if (.why // "" | startswith("paused: ")) then waits elif (.why // "" | startswith("plan: ")) then true elif (.why // "" | startswith("the board refused it: ")) then (.ts // "" | .[0:10]) == $today else ((.ts | epoch) // 0) >= $since end))
+               else select(if (.why // "" | startswith("paused: ")) then waits("paused"; $paused) elif (.why // "" | startswith("unfiled: ")) then waits("unfiled"; $held) elif (.why // "" | startswith("plan: ")) then true elif (.why // "" | startswith("the board refused it: ")) then (.ts // "" | .[0:10]) == $today else ((.ts | epoch) // 0) >= $since end)
                | {key: ((.from // "") + "\t" + .text), value: true} end] | from_entries | with_entries(select(.value))),
        near: ([$r[] | select(.action == "left" and .from == "outbox" and (.near | type) == "string" and .near != "")
                | {key: .text, value: (.near | split(",") | map(select(. != "")))}] | from_entries)}' "$RECORD" \

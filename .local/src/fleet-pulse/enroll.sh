@@ -149,18 +149,17 @@ if [ ! -e "$CFG_DIR/env" ]; then
 elif grep -q "GATUS_BASE:=${GATUS}}" "$CFG_DIR/env" 2>/dev/null; then
     ok "env already points at $GATUS - left untouched"
 else
-    tmp="$(mktemp "${TMPDIR:-/tmp}/fleet-env.XXXXXX")"
+    # Read whole before the write: no temp file to leak if the run is killed between them.
     if grep -q 'GATUS_BASE' "$CFG_DIR/env"; then
-        sed "s|GATUS_BASE:=[^}]*|GATUS_BASE:=${GATUS}|" "$CFG_DIR/env" > "$tmp"
+        env_new=$(sed "s|GATUS_BASE:=[^}]*|GATUS_BASE:=${GATUS}|" "$CFG_DIR/env")
     else
-        { cat "$CFG_DIR/env"; printf '\n: "${GATUS_BASE:=%s}"\n' "$GATUS"; } > "$tmp"
+        env_new=$(cat "$CFG_DIR/env"; printf '\n: "${GATUS_BASE:=%s}"\n' "$GATUS")
     fi
-    cat "$tmp" > "$CFG_DIR/env"   # cat, not mv: preserve the stow symlink
-    rm -f "$tmp"
+    printf '%s\n' "$env_new" > "$CFG_DIR/env"   # written in place, not moved: preserve the stow symlink
     ok "updated GATUS_BASE=$GATUS (other settings preserved)"
 fi
 
-if [ ! -e "$CFG_DIR/token" ] || [ "$(tr -d '[:space:]' < "$CFG_DIR/token" 2>/dev/null)" != "$TOKEN" ]; then
+if [ ! -e "$CFG_DIR/token" ] || [ "$(tr -d '[:space:]' 2>/dev/null < "$CFG_DIR/token")" != "$TOKEN" ]; then
     printf '%s' "$TOKEN" > "$CFG_DIR/token"
     chmod 600 "$CFG_DIR/token"
     ok "token written (mode 600)"
@@ -199,7 +198,7 @@ BOOT_EOF
     # the phone shows last-seen on the board and is kept off the roster.
     CRON_LINE="*/15 * * * * FLEET_NAME=$NAME FLEET_GROUP=$GROUP $SRC_DIR/push.sh >/dev/null 2>&1"
     existing="$(crontab -l 2>/dev/null || true)"
-    if printf '%s\n' "$existing" | grep -Fq "$SRC_DIR/push.sh"; then
+    if grep -Fq "$SRC_DIR/push.sh" <<<"$existing"; then
         ok "crontab already runs push.sh - left untouched"
     else
         { printf '%s\n' "$existing" | sed '/^$/d'; printf '%s\n' "$CRON_LINE"; } | crontab -

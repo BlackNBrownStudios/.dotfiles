@@ -5,10 +5,10 @@
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
 //!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions the JSON
 //!   values in FILE name.
-//! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over the files board_reads wrote
-//!   in DIR, as `jq` prints it.
+//! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over board_reads' files in DIR.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
-//! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both owners as epic trees.
+//! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
 //! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
 //!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
@@ -22,25 +22,29 @@
 //! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
 //! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
 //! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
-//! - `health-rows --parts FILE --tags FILE`: each part joined to the watches that probe it.
-//! - sample.sh's readers, each over the progress, estimates and scores files (a missing estimates
-//!   or scores file reads as empty, a missing progress one fails), one JSON line a value: `new-estimates --now EPOCH --default-min M --basis-min N
-//!   --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F --scores F`, `new-scores
-//!   --progress F --estimates F --scores F`, `window-stats --since EPOCH --cap SECS --progress F`
-//!   and `live --progress F --estimates F [--phases]` (latest_live with `--phases`, else live_now).
+//! - `health-rows` and `health-coverage`: fleet-bench health's join, reds_ops.rs.
+//! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
+//!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
+//!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
+//!   --scores F`, `new-scores` (those three files), `window-stats --since EPOCH --cap SECS
+//!   --progress F` and `live --progress F --estimates F [--phases]` (latest_live, else live_now).
 //! - The ETA readers `eta` and `accuracy`, and `forecast` and `forecast-text`: cli/eta.rs.
 //! - The textfile lines: `bench-prom --window-h H --vitals SPEC --pipeline F --kpis F --windows F
 //!   --requested F --prio F`, `projects-prom` (hub's projects JSON on stdin) and `after-merge-prom
 //!   --since EPOCH` (queue items on stdin); `vitals --spec SPEC` prints BENCH_VITALS as JSON.
-//! - `review-merged --since EPOCH --cfg JSON --ci FILE --dir DIR [REPO FILE]...`: the merged PRs a
-//!   review counts (TSV), from the outcomes in DIR and each sections REPO's PR store in its FILE.
-//! - `review-keep-newest --ci FILE`: one line per PR left in FILE, the newest.
+//! - `review-merged --since EPOCH --cfg JSON --ci FILE [--moved JSON] --dir DIR [REPO FILE]...`: the
+//!   merged PRs a review counts (TSV), from the outcomes in DIR and each sections REPO's PR store
+//!   in its FILE. `--moved` (ci_moved: old slug -> the slug it moved to) makes a PR one PR under
+//!   either slug of a moved repo.
+//! - `review-keep-newest --ci FILE [--moved JSON]`: one line per PR left in FILE, the newest.
 //! - `review-row --repo R --number N --session S --cfg JSON --pr FILE --runs FILE --paths FILE`: a
 //!   merged PR's pr-ci.jsonl row from its gh view, its run ledger rows and its changed paths.
 //! - `review-sections --dir DIR --ci FILE --now EPOCH --days N`: the sections report; on stdin,
 //!   `review-sections-table --top N` renders it.
 //! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
-//!   --items FILE --branches FILE --lim JSON --off FILE` classes them and the idle branches.
+//!   --items FILE --branches FILE --lim JSON --off FILE --forgejo FILE [--mergeable FILE]` classes
+//!   them and the idle branches (`--forgejo`: the Forgejo repos as host/owner/repo, one a line;
+//!   `--mergeable`: `ref verdict` lines, each unread PR's own REST read of mergeable).
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
@@ -68,12 +72,15 @@
 //!   lines, starts the SessionStart log, calls calls.jsonl, pool the 7d then the 28d
 //!   VictoriaMetrics answer (nothing with no pool knob).
 //! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
-//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
+//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`: cli/finished_cmd.rs.
+//! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `trainee-pairs`,
+//!   `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
 //!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
 //!   a `rows` array).
+//! - `source-attr`, `sources-brief`, `sources-table`, `sizes`: in `cli/sources_cmd.rs`.
 //!
 //! The queue ops read `agent-queue stats` on stdin.
 //!
@@ -106,8 +113,8 @@
 mod eta;
 
 use super::{
-    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests,
-    review, routes, sample, startup,
+    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue,
+    requests, review, routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -116,7 +123,11 @@ use std::path::Path;
 
 mod chain;
 mod events_cmd;
+mod finished_cmd;
 mod leadops;
+mod models_cmd;
+mod report;
+mod sources_cmd;
 
 pub use crate::call::EX_USAGE;
 
@@ -192,6 +203,14 @@ pub(super) fn first_at(c: &Call, flag: &str) -> Result<json::Value, Fail> {
 /// A flag's value parsed as JSON (`--argjson`).
 fn json_flag(c: &Call, flag: &str) -> Result<json::Value, Fail> {
     json::parse(need(c, flag)?).ok_or_else(|| Fail::Usage(format!("{}: {flag} is no JSON", c.op)))
+}
+
+/// `--moved`, ci_moved's old slug -> new slug map; none given, no repo moved.
+fn moved(c: &Call) -> Result<json::Value, Fail> {
+    match c.flag("--moved") {
+        Some(_) => json_flag(c, "--moved"),
+        None => Ok(json::Value::Null),
+    }
 }
 
 /// The rows of `--ci`; a missing file holds none, as pr-ci.jsonl before its first row.
@@ -318,11 +337,8 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "board-tree" => {
             flags_only(c, &["--feed", "--items", "--now"])?;
             let t = whole::<i64>(c, "--now")?;
-            print(&board::tree(
-                &first_at(c, "--feed")?,
-                &first_at(c, "--items")?,
-                t,
-            ))?;
+            let (feed, items) = (first_at(c, "--feed")?, first_at(c, "--items")?);
+            print(&board::tree(&feed, &items, t))?;
         }
         "finding-limits" => op_limits(c)?,
         "finding-facts" => op_facts(c)?,
@@ -331,13 +347,14 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "finding-blind" => op_blind(c)?,
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
-        "health-rows" => op_health(c)?,
-        _ if sample_op(c)? || eta::op(c)? => {}
-        _ if prom_op(c)? || super::reds_ops::op(c)? => {}
+        _ if sample_op(c)? || eta::op(c)? || prom_op(c)? => {}
+        _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
+        "finished" => return finished_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
+        "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
@@ -483,13 +500,6 @@ fn op_loop(c: &Call) -> Result<(), Fail> {
     print_lines(&eps)
 }
 
-fn op_health(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--parts", "--tags"])?;
-    let (parts, tags) = (need(c, "--parts")?, need(c, "--tags")?);
-    let (parts, tags) = (text_of(Some(parts))?, text_of(Some(tags))?);
-    print(&findings::health_rows(&parts, &tags))
-}
-
 /// sample.sh's readers; false for an op that is not one.
 fn sample_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
@@ -532,6 +542,12 @@ fn sample_op(c: &Call) -> Result<bool, Fail> {
             print_lines(
                 &sample::window(since, cap, &values_of(c, "--progress")?).map_err(Fail::Read)?,
             )?;
+        }
+        "run-carry" => {
+            flags_only(c, &["--since", "--cap", "--prev", "--rows"])?;
+            let (since, cap) = (real(c, "--since")?, real(c, "--cap")?);
+            let (prev, rows) = (values_of(c, "--prev")?, values_of(c, "--rows")?);
+            print_lines(&sample::carry(since, cap, &prev, &rows))?;
         }
         "live" => {
             flags_only(c, &["--progress", "--estimates", "--phases"])?;
@@ -602,7 +618,7 @@ fn stores(c: &Call) -> Result<Vec<(String, json::Value)>, Fail> {
     if c.words.len() % 2 == 1 {
         return Err(Fail::Usage(format!("{}: a REPO with no FILE", c.op)));
     }
-    known_flags(c, &["--since", "--cfg", "--ci", "--dir"])?;
+    known_flags(c, &["--since", "--cfg", "--ci", "--moved", "--dir"])?;
     c.words
         .chunks(2)
         .map(|p| {
@@ -643,22 +659,39 @@ fn review_row(c: &Call) -> Result<String, Fail> {
 fn review_prs(c: &Call) -> Result<String, Fail> {
     flags_only(
         c,
-        &["--now", "--prs", "--items", "--branches", "--lim", "--off"],
+        &[
+            "--now",
+            "--prs",
+            "--items",
+            "--branches",
+            "--lim",
+            "--off",
+            "--forgejo",
+            "--mergeable",
+        ],
     )?;
     let t = whole::<i64>(c, "--now")?;
     let off = text_of(Some(need(c, "--off")?))?;
-    let r = review::PrsIn {
+    let lines = |t: &str| -> Vec<String> {
+        t.lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let forgejo = text_of(Some(need(c, "--forgejo")?))?;
+    let r = prs::PrsIn {
         prs: values_of(c, "--prs")?,
         items: values_of(c, "--items")?,
         branches: values_of(c, "--branches")?,
         lim: json_flag(c, "--lim")?,
-        off: off
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_owned)
-            .collect(),
+        off: lines(&off),
+        forgejo: lines(&forgejo),
+        mergeable: match c.flag("--mergeable") {
+            Some(f) => lines(&text_of(Some(f))?),
+            None => Vec::new(),
+        },
     };
-    Ok(review::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
+    Ok(prs::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
 }
 
 /// The review ops: lib/review.sh's jq, its gh, Forgejo and ledger reads left to it.
@@ -668,11 +701,11 @@ fn review_op(c: &Call) -> Result<(), Fail> {
             let s = stores(c)?;
             let (since, cfg) = (whole::<i64>(c, "--since")?, json_flag(c, "--cfg")?);
             let (outs, ci) = (newest_outcomes(c)?, ci_rows(c)?);
-            review::merged(since, &cfg, &s, &outs, &ci).map_err(Fail::Read)?
+            review::merged(since, &cfg, &s, &outs, &ci, &moved(c)?).map_err(Fail::Read)?
         }
         "review-keep-newest" => {
-            flags_only(c, &["--ci"])?;
-            review::keep_newest(Path::new(need(c, "--ci")?)).map_err(Fail::Read)?;
+            flags_only(c, &["--ci", "--moved"])?;
+            review::keep_newest(Path::new(need(c, "--ci")?), &moved(c)?).map_err(Fail::Read)?;
             String::new()
         }
         "review-row" => review_row(c)?,
@@ -692,7 +725,7 @@ fn review_op(c: &Call) -> Result<(), Fail> {
         }
         "review-pr-repos" => {
             flags_only(c, &[])?;
-            let names = review::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
+            let names = prs::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
             names.iter().map(|n| format!("{n}\n")).collect()
         }
         "review-prs" => review_prs(c)?,
@@ -1054,7 +1087,7 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
     print(&(pipeline::json(&src).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-const SWITCHES: [&str; 11] = [
+const SWITCHES: [&str; 13] = [
     "--no-items",
     "--cells",
     "--report",
@@ -1066,12 +1099,14 @@ const SWITCHES: [&str; 11] = [
     "--no-asks",
     "--no-merges",
     "--count",
+    "--keep",
+    "--no-reds",
 ];
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &SWITCHES)
+    match Call::parse(args, &[&SWITCHES[..], &sources_cmd::NO_READS].concat())
         .map_err(Fail::Usage)
-        .and_then(|c| dispatch(&c))
+        .and_then(|c| models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)))
     {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {

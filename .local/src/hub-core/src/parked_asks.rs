@@ -19,7 +19,7 @@ impl Row for Ask {
             "project" => Val::word(&self.project),
             "back" => Val::word(&self.parked_until),
             "question" => Val::word(if self.title.is_empty() {
-                &self.question
+                self.question.full()
             } else {
                 self.title.full()
             }),
@@ -45,7 +45,7 @@ mod tests {
             project: project.into(),
             parked_until: until.into(),
             title: Shown::title(title),
-            question: format!("{title}? the long form"),
+            question: Shown::note(&format!("{title}? the long form")),
             ..Ask::default()
         }
     }

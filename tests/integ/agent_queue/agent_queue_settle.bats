@@ -145,7 +145,7 @@ load 'common'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-h2.md)" cancel_why)" = "not needed" ]
 }
 
-@test "move --status cancelled takes the same --why, and --why on any other close is refused" {
+@test "move --status cancelled takes the same --why, and --why on a failed close is refused" {
   "$AQ" add --project game --from shepherd --slug m1 "m1"
   "$AQ" add --project game --from shepherd --slug m2 "m2"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m1 done --status cancelled
@@ -155,11 +155,13 @@ load 'common'
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-m1.md)"
   [ "$(field "$f" cancelled_by)" = sess-9 ]
   [ "$(field "$f" cancel_why)" = gone ]
-  run "$AQ" move m2 done --status failed --why "x"
-  assert_failure; assert_output --partial "--why, --as and --ask record a cancel"
-  # a failed close from a session still needs no reason
+  run "$AQ" move m2 done --status failed --as moot
+  assert_failure; assert_output --partial "--as and --ask record a cancel"
+  # a failed close from a session needs no --why: it records what the close observed (ar-9031)
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m2 done --status failed
   assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-m2.md)"
+  [[ "$(field "$f" note)" == "closed failed with no reason given"*"(sess-9)" ]] || fail "note: $(field "$f" note)"
 }
 
 # 2026-11-12 (ar-2299): a bulk return by `cancel` left every item after: it dead, and a cleanup then
@@ -189,8 +191,8 @@ load 'common'
   # nothing is left queued behind a closed item, and the unrelated item is untouched
   run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
   assert_output "rz "
-  assert_called "ptask game --agent unstart gm-1"
-  assert_called "ptask game --agent unstart gm-2"
+  assert_called "ptask game --owner agent unstart gm-1"
+  assert_called "ptask game --owner agent unstart gm-2"
   assert_called "--action item-cancelled"
   assert_called "--by sess-9 --why returned: out of focus"
 }
@@ -202,7 +204,7 @@ load 'common'
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" return ua --why "back"
   assert_failure
-  assert_output --partial "ua is returned, but its board row gm-5 on game was not un-started: notes ptask game --agent unstart gm-5"
+  assert_output --partial "ua is returned, but its board row gm-5 on game was not un-started: notes ptask game --owner agent unstart gm-5"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-ua.md)" end_reason)" = returned ]
 }
 
@@ -245,7 +247,7 @@ load 'common'
   assert_success
   [ -z "$(item queued ga)" ] && [ -z "$(item queued gb)" ]
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gb.md)" end_reason)" = returned ]
-  assert_called "ptask game --agent unstart gm-7"
+  assert_called "ptask game --owner agent unstart gm-7"
 }
 
 @test "a session drops the human's work only on an answered ask that names the whole chain, and closes nothing otherwise" {
@@ -266,7 +268,7 @@ load 'common'
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --why "out of focus" --ask h2 --drop
   assert_success
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gb.md)" cancel_why)" = "out of focus (ask h2)" ]
-  assert_called "ptask game --agent drop gm-8"
+  assert_called "ptask game --owner agent drop gm-8"
 }
 
 @test "return follows only the items that wait on it, and an item that waits on two returns with either" {
@@ -310,14 +312,140 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
     [ "$(field "$f" cancel_cause)" = "returned with fa, which closed failed (end timeout)" ]
   done
   # Each row waits again on the row before it, the failed one included, and goes back un-started.
-  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --agent tag --add after/gm-2 gm-3"
-  assert_called "ptask game --agent unstart gm-2"
-  assert_called "ptask game --agent unstart gm-3"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --owner agent tag --add after/gm-2 gm-3"
+  assert_called "ptask game --owner agent unstart gm-2"
+  assert_called "ptask game --owner agent unstart gm-3"
   assert_called "--by reaper --why returned: fa failed"
   [ -z "$(asks)" ]
   run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
   assert_output "fz "
+}
+
+# ar-9661: land-pr-...-5827 sat behind failed ar-8489 for good while ar-9635 landed ar-8489's PR #5830.
+@test "a failed blocker whose PR a live item took over re-gates the items after it onto that item, with no return and no ask (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  legacy fc "after: fb" --project game --from shepherd "c"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
+  "$AQ" add --project game --running --slug ft "takes over the PR"
+  "$AQ" set ft pr=o/game#7
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ "$(field "$(item queued fc)" after)" = fb ]
+  [ -z "$(field "$(item queued fb)" dead_ask)" ]
+  assert_called "--stage queue --action item-set --from game --item fb"
+  assert_called "after=ft: fa failed, ft took over its PR"
+  [ -z "$(asks)" ]
+  run grep -c "ptask game --owner agent unstart" "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # It is held on ft now, and the hold clears when ft lands.
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"fb\") | .hold // \"\"'"
+  assert_output "after ft"
+  "$AQ" set ft merged=aaa111
+  run "$AQ" move ft done --status ok
+  assert_success
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"fb\") | .hold // \"\"'"
+  assert_output ""
+  # A later tick finds nothing to settle.
+  run "$AQ" settle-after --all
+  assert_success
+  [ -n "$(item queued fb)" ]
+}
+
+@test "a live item that names #of/<failed> in its brief and lists a PR takes over too (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2
+  "$AQ" add --project game --running --slug ft "redo the work #of/fa"
+  "$AQ" set ft pr=o/game#9
+  "$AQ" move fa running >/dev/null
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ -z "$(asks)" ]
+}
+
+# Negative controls: the same failure, each with a taker the search must not take.
+@test "a failed blocker with no taker, an unrelated live item, or a taker with no PR still returns or asks (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2
+  # Unrelated live item with its own PR, one in another project on the same PR, and an #of/ taker with no PR.
+  "$AQ" add --project game --running --slug fu "unrelated"
+  "$AQ" set fu pr=o/game#3
+  "$AQ" add --project app --running --slug fo "other project"
+  "$AQ" set fo pr=o/game#7
+  "$AQ" add --project game --running --slug fn "redo the work #of/fa"
+  # A phase sibling on a PR that lists partial: yes shares it by design.
+  "$AQ" add --project game --running --slug fp "phase of a shared PR"
+  "$AQ" set fp pr=o/game#7
+  sed -i '0,/^pr: /s//partial: yes\npr: /' "$(item running fp)"
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  run "$AQ" move fa done --status failed
+  assert_success
+  refute_output --partial "re-gated"
+  # The old path ran: fb went back to its row.
+  [ "$(field "$(done_item fb)" end_reason)" = returned ]
+  [ -z "$(item queued fb 2>/dev/null)" ]
+}
+
+# ar-10204: settle-after --all held the exclusive lock past LOCK_WAIT while the taker search forked awk per active
+# item (~290 items, 187 lock misses on 2026-12-17). The awk calls made under the lock must not grow with the queue.
+@test "a failed blocker's settle runs as many awk calls under the queue lock with 20 more live items as without (ar-10204)" {
+  settle_fd 2
+  local real; real="$(command -v awk)"
+  printf '#!/usr/bin/env bash\nflock -n -x -E 75 "$AGENT_QUEUE_DIR/.lock" true 2>/dev/null; [ $? != 75 ] || echo awk >> "$NOTES_FIXTURE/awk-locked.log"\nexec %s "$@"\n' "$real" > "$SANDBOX/bin/awk"
+  chmod +x "$SANDBOX/bin/awk"
+  # settle <a> <b>: <b> waits on <a>, which closes failed; prints the awk calls made under the lock meanwhile.
+  settle() {
+    "$AQ" add --project game --from shepherd --slug "$1" "a" >/dev/null
+    legacy "$2" "after: $1" --project game --from shepherd "b" >/dev/null
+    "$AQ" set "$1" row=game:gm-1 >/dev/null; "$AQ" set "$2" row=game:gm-2 >/dev/null
+    "$AQ" move "$1" running >/dev/null
+    "$AQ" set "$1" pr=o/game#7 >/dev/null
+    : > "$NOTES_FIXTURE/awk-locked.log"
+    "$AQ" move "$1" done --status failed >/dev/null 2>&1
+    grep -c . "$NOTES_FIXTURE/awk-locked.log" || true
+  }
+  few="$(settle fa fb)"
+  for i in $(seq 1 20); do "$AQ" add --project game --running --slug "live$i" "live $i #of/x"; "$AQ" set "live$i" pr="o/game#$((100 + i))"; done
+  many="$(settle ga gb)"
+  [ "$(field "$(done_item gb)" end_reason)" = returned ]
+  [ "$few" -gt 0 ]
+  [ "$many" = "$few" ] || { echo "awk calls under the lock: $few with 0 more live items, $many with 20 more"; false; }
+}
+
+@test "re-gating a plan phase marks its after: by hand, and every item in the chain loses its dead_ask (ar-9661)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug fa "a"
+  legacy fb "after: fa" --project game --from shepherd "b"
+  legacy fc "after: fb" --project game --from shepherd "c"
+  "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
+  sed -i '0,/^after: /s//phase_keys: ["two"]\ndead_ask: old1\nafter: /' "$(item queued fb)"
+  sed -i '0,/^after: /s//dead_ask: old2\nafter: /' "$(item queued fc)"
+  "$AQ" add --project game --running --slug ft "takes over the PR"
+  "$AQ" set ft pr=o/game#7
+  "$AQ" move fa running >/dev/null
+  "$AQ" set fa pr=o/game#7
+  run "$AQ" move fa done --status failed
+  assert_success
+  assert_output --partial "re-gated fb onto ft"
+  [ "$(field "$(item queued fb)" after)" = ft ]
+  [ "$(field "$(item queued fb)" after_by_hand)" = yes ]
+  [ -z "$(field "$(item queued fb)" dead_ask)" ]
+  [ -z "$(field "$(item queued fc)" dead_ask)" ]
+  [ -z "$(field "$(item queued fc)" after_by_hand)" ]
 }
 
 @test "a failed phase asks once when an item after it is the human's work, and acts on the answer (ar-6144)" {
@@ -354,8 +482,8 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   assert_success
   [ "$(field "$(done_item hb)" end_reason)" = returned ]
   [ "$(field "$(done_item hb)" cancel_why)" = "ha failed (ask $id)" ]
-  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --agent unstart gm-2"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --owner agent unstart gm-2"
 }
 
 @test "a failed phase whose row has no tries left, or that has no row, asks instead of returning (ar-6144)" {
@@ -367,7 +495,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ -n "$(item queued tb)" ]
   grep -q "its row gm-1 has no tries left" "$(asks)"
   grep -q "^recommend: return" "$(asks)"
-  # No row to run again: the items keep or drop, nothing is returned.
+  # No row to run again: the items go back or drop, nothing is returned yet.
   "$AQ" add --project game --from shepherd --slug na "a"
   legacy nb "after: na" --project game --from shepherd "b"
   "$AQ" set nb row=game:gm-3
@@ -376,6 +504,109 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ "$(asks | wc -l)" = 2 ]
   # The sandbox path has a space: grep the directory, never an unquoted list of files.
   grep -rlq "na has no board row to run again" "$HOME/.agent/asks"
+}
+
+# 2026-12-07..18: validate-land-train-3788 and three more, and a port phase, waited for good on items that closed failed.
+# Their chains had no rows, so the ask recommended keep ("they start only if X is queued again"), the judge answered
+# keep in 13 s, and nobody queued X again (ar-10081). Retry, which queues X again itself, replaces keep, and a validate
+# chain on a failed item closes with no ask.
+@test "a rowless chain after a failed item asks retry or drop, a retry queues it again, and a legacy keep asks again (ar-10081)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug ra "a"
+  legacy rb "after: ra" --project game --from shepherd "b"
+  "$AQ" set ra row=game:gm-1
+  "$AQ" move ra running >/dev/null
+  "$AQ" move ra done --status failed >/dev/null
+  a="$(asks)"; id="$(basename "$a" .md)"
+  grep -q "^recommend: retry" "$a"
+  grep -qx "options: retry|drop" "$a"
+  run grep -c "keep" "$a"
+  assert_output 0
+  [ "$(field "$(item queued rb)" dead_ask)" = "$id" ]
+  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" retry >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after ra "$id"
+  assert_success
+  assert_output --partial "ra: done -> queued"
+  f="$(item queued ra)"
+  [ -n "$f" ]
+  [ "$(field "$f" settle_retry)" = "$id" ]
+  [ -z "$(field "$f" started)" ]
+  [ -n "$(field "$f" first_started)" ]
+  [ -z "$(field "$f" status)" ]
+  assert_called "ptask game --owner agent start gm-1"
+  [ "$(field "$(item queued rb)" after)" = ra ]
+  [ -z "$(field "$(item queued rb)" dead_ask)" ]
+  # It failed again after the retry: the next ask recommends drop and says so.
+  "$AQ" move ra done --status failed >/dev/null
+  a2="$(grep -rl "failed again after the retry ask $id" "$HOME/.agent/asks" | head -n1)"
+  [ -n "$a2" ]
+  grep -q "^recommend: drop" "$a2"
+  [ "$(field "$(item queued rb)" dead_ask)" = "$(basename "$a2" .md)" ]
+  # NEGATIVE CONTROL: a row with no tries left gets drop recommended, retry still offered.
+  settle_fd 0
+  "$AQ" add --project game --from shepherd --slug za "a"
+  legacy zb "after: za" --project game --from shepherd "b"
+  "$AQ" set za row=game:gm-5
+  "$AQ" move za done --status failed >/dev/null
+  z="$(grep -rl "za (a) closed failed" "$HOME/.agent/asks" | head -n1)"
+  grep -q "^recommend: drop" "$z"
+  grep -qx "options: retry|drop" "$z"
+  # An ask filed before ar-10081 and answered keep leaves the waits and takes the stamp off, so the next settle asks again.
+  "$AQ" add --project game --from shepherd --slug ka "a"
+  "$AQ" add --project game --from shepherd --slug ko "other"
+  legacy kb "after: ka ko" --project game --from shepherd "b"
+  "$AQ" move ka done --status failed >/dev/null
+  k="$(grep -rl "ka failed" "$HOME/.agent/asks" | head -n1)"; kid="$(basename "$k" .md)"
+  sed -i 's/^status: .*/status: answered/; s/^answer: .*/answer: keep/' "$k"
+  grep -q "^answer: keep" "$k" || printf 'answer: keep\n' >> "$k"
+  run "$AQ" settle-after ka "$kid"
+  assert_success
+  [ "$(field "$(item queued kb)" after)" = "ka ko" ]
+  [ -z "$(field "$(item queued kb)" dead_ask)" ]
+  n="$(asks | wc -l)"
+  run "$AQ" settle-after ka
+  assert_success
+  [ "$(asks | wc -l)" = $((n + 1)) ]
+  [ -n "$(field "$(item queued kb)" dead_ask)" ]
+  # NEGATIVE CONTROL: an answer that picks no option leaves the item waiting.
+  "$AQ" add --project game --from shepherd --slug xa "a"
+  legacy xb "after: xa" --project game --from shepherd "b"
+  "$AQ" move xa done --status failed >/dev/null
+  x="$(grep -rl "xa failed" "$HOME/.agent/asks" | head -n1)"; xid="$(basename "$x" .md)"
+  sed -i 's/^status: .*/status: answered/; s/^answer: .*/answer: maybe/' "$x"
+  grep -q "^answer: maybe" "$x" || printf 'answer: maybe\n' >> "$x"
+  run "$AQ" settle-after xa "$xid"
+  [ "$(field "$(item queued xb)" after)" = xa ]
+}
+
+@test "a validate chain after a failed item closes with no ask: nothing is left to review (ar-10081)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug va "a"
+  legacy vb "after: va
+tags: validate" --project game --from shepherd "validate a"
+  run "$AQ" move va done --status failed
+  assert_success
+  [ -z "$(asks)" ]
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-vb.md 2>/dev/null)" ]
+  [ -n "$(done_item vb)" ]
+  grep -q "nothing left to validate" "$(done_item vb)"
+  # A failed item that left an open PR closes its validate chain too: a later landing files its own (land-train-3788).
+  "$AQ" add --project game --from shepherd --slug pa "a"
+  legacy pb "after: pa
+tags: validate" --project game --from shepherd "validate a"
+  "$AQ" set pa pr=o/game#8
+  "$AQ" move pa done --status failed >/dev/null
+  [ -z "$(asks)" ]
+  [ "$(field "$(done_item pb)" status)" = cancelled ]
+  # NEGATIVE CONTROL: a chain with one item that is no validate item still asks.
+  "$AQ" add --project game --from shepherd --slug wa "a"
+  legacy wb "after: wa
+tags: validate" --project game --from shepherd "validate a"
+  legacy wc "after: wb" --project game --from shepherd "c"
+  "$AQ" move wa done --status failed >/dev/null
+  [ "$(asks | wc -l)" = 1 ]
+  [ -n "$(item queued wb)" ]
 }
 
 @test "the reap guard settles an item already in a dead hold in one pass, and a second pass changes nothing (ar-6144)" {
@@ -395,7 +626,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   run "$AQ" settle-after --all
   assert_success
   [ "$(field "$(done_item db)" end_reason)" = returned ]
-  assert_called "ptask game --agent unstart gm-2"
+  assert_called "ptask game --owner agent unstart gm-2"
   # NEGATIVE CONTROL: the item after an ok close is released and left alone.
   [ -n "$(item queued ob)" ]
   [ -z "$("$AQ" show ob --json | jq -r '.hold // ""')" ]
@@ -446,12 +677,12 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   for s in dc dd dm dj; do [ "$(field "$(done_item $s)" end_reason)" = returned ]; done
   [ "$(field "$(done_item dd)" cancel_cause)" = "returned with dc" ]
   # Each row takes the closed ask's gate, for the board to settle, and the row after it waits on it.
-  assert_called "ptask game --agent tag --add ask/c1/go gm-1"
-  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --agent tag --add ask/o1/go gm-4"
+  assert_called "ptask game --owner agent tag --add ask/c1/go gm-1"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --owner agent tag --add ask/o1/go gm-4"
   # A gate on an ask that does not exist goes nowhere: the row goes back with no gate.
   assert_not_called "ask/m1"
-  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --agent unstart $r"; done
+  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --owner agent unstart $r"; done
   assert_called "--why returned: its ask:c1=go hold never releases"
   [ -n "$(item queued dp)" ]
   assert_not_called "gm-5"
@@ -794,9 +1025,9 @@ already"
   "$AQ" set hd row=game:gm-4
   : > "$NOTES_FIXTURE/calls.log"
   for s in ha hb gm-3 hd; do "$AQ" return "$s" --why "back" >/dev/null; done
-  run grep -cE ' ptask game --agent (edit|tag) ' "$NOTES_FIXTURE/calls.log"
+  run grep -cE ' ptask game --owner agent (edit|tag) ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --agent unstart $r"; done
+  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --owner agent unstart $r"; done
 }
 
 @test "a partial merge cannot close ok or release after items" {

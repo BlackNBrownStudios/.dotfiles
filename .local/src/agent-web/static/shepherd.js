@@ -37,8 +37,8 @@ function rundownCard(r) {
 const shepAge = (t) => (t ? dur((Date.now() / 1e3 - t) / 60) : "-");
 
 // Skip asks why; the shepherd keeps the line out of its passes while it stays due. Its bar is keyed
-// by the line's key (fleet-shepherd due_key), since the line's minutes move with every check, plus
-// its place among the lines sharing that key (due_key folds the minutes, so two lines can share it).
+// by the line's key (the fleet crate's shepherd/receipts.rs Keyer), since the line's minutes move with every check, plus
+// its place among the lines sharing that key (the key folds the minutes, so two lines can share it).
 function dueRow(d, i = 0, all = []) {
   const n = all.slice(0, i).filter((x) => x.key === d.key).length, key = `due:${d.key}${n ? `#${n + 1}` : ""}`;
   const flag = d.unhandled ? `<span class="pill ask">unhandled</span>` : "";
@@ -50,12 +50,12 @@ function dueRow(d, i = 0, all = []) {
 // The pass card: hub-core shepherd::Card words `fleet-shepherd stats`, the numbers the Queue chip and Home Assistant show.
 function passHtml(c, err) {
   if (!c) return `<div class="empty">fleet-shepherd stats gave nothing${err ? `: ${esc(err)}` : ""}.</div>`;
-  const pills = c.flags.map((f) => `<span class="pill ask">${esc(f)}</span>`).join("");
-  const attach = c.attach ? ` <code>${esc(c.attach)}</code>` : "";
+  const pills = c.flags.map((f) => `<span class="pill ask">${esc(shownFull(f))}</span>`).join("");
+  const attach = c.attach ? ` <code>${esc(c.attach)}</code>` : "", why = shownFull(c.why);
   return `<div class="kb-card">` +
-    (pills ? `<div class="pills">${pills}</div>` : "") + (c.why ? `<div class="rd-body">${esc(c.why)}</div>` : "") +
-    `<div class="rd-body">${esc(c.now)}${attach}</div><div class="rd-body">${esc(c.last)}</div>` +
-    `<div class="rd-body muted">${esc(c.totals)}</div></div>`;
+    (pills ? `<div class="pills">${pills}</div>` : "") + (why ? `<div class="rd-body">${esc(why)}</div>` : "") +
+    `<div class="rd-body">${esc(shownFull(c.now))}${attach}</div><div class="rd-body">${esc(shownFull(c.last))}</div>` +
+    `<div class="rd-body muted">${esc(shownFull(c.totals))}</div></div>`;
 }
 
 function dueHtml(l) {
@@ -82,11 +82,11 @@ function renderShepherd() {
 // (hub_core::layout::page_rows("rundowns") a page) under its pager.
 function renderLogRundowns() {
   const d = shst.data;
-  const el = $("log-rundowns");
-  paint(el, shst.err ? errPanel(shst.err, { card: true }) : !d ? '<div class="empty">Loading.</div>'
-    : d.rundowns.length ? `<div class="muted">${d.rundowns_table.shown} newest</div><div data-tbl="${RUNDOWNS_PRE}">` +
+  const el = $("log-rundowns"), head = pageHead("", "Rundowns", d?.rundowns.length ? `${d.rundowns_table.shown} newest` : null);
+  paint(el, head + (shst.err ? errPanel(shst.err, { card: true }) : !d ? '<div class="empty">Loading.</div>'
+    : d.rundowns.length ? `<div data-tbl="${RUNDOWNS_PRE}">` +
       d.rundowns.map(rundownCard).join("") + tblPager(d.rundowns_table) + `</div>`
-    : '<div class="empty">No rundowns kept yet. The shepherd writes one with <code>fleet-shepherd log --rundown</code> each time it sums up the fleet or answers you in its session.</div>');
+    : '<div class="empty">No rundowns kept yet. The shepherd writes one with <code>fleet-shepherd log --rundown</code> each time it sums up the fleet or answers you in its session.</div>'));
 }
 // Each place reads only while it shows (rule 10), again on the shepherd's event; a link or Back
 // that moved the Rundowns page since the last read reads it again.

@@ -51,6 +51,7 @@ EOF
 land() {
   cd "$T/pub"
   T=$T bash -c 'set -eo pipefail
+    . "$0/../../../lib/scratch.sh"
     . "$0/core.sh"
     . "$0/gates.sh"
     . "$0/overlay.sh"
@@ -157,4 +158,47 @@ private_pr() {
   run land Kblack0610/other#42
   assert_success
   assert_output ''
+}
+
+# forge_down: the private checkout's origin cannot be reached, as the private forge's 403 from 2026-12-12 to 12-14 (ar-9726).
+forge_down() { git -C "$T/priv" remote set-url origin "$T/unreachable.git"; }
+
+@test "the private forge unreachable, the gate reads the cached origin/main, not the local main, and the head lands" {
+  printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
+  cached=$(git -C "$T/priv" rev-parse origin/main)
+  git -C "$T/priv" reset -q --hard HEAD~1
+  forge_down
+  run land
+  assert_success
+  assert_output --partial "fetching private main failed ("
+  assert_output --partial "so the gate reads the cached origin/main ${cached:0:8}, committed 20"
+  assert_output --partial "the queue doc suites pass with #42 against private main ${cached:0:8}"
+}
+
+@test "the private forge unreachable, a head red against the cached main is still refused" {
+  forge_down
+  run land
+  assert_failure 2
+  assert_output --partial 'so the gate reads the cached origin/main'
+  assert_output --partial 'tests/unit/ids.bats: every id the code names is a private row'
+}
+
+@test "the private forge unreachable and no cached origin/main refuses, nothing touched" {
+  forge_down
+  git -C "$T/priv" update-ref -d refs/remotes/origin/main
+  run land
+  assert_failure 2
+  assert_output --partial "has no cached origin/main, nothing touched"
+  [ ! -e "$T/cache/agent-land" ] || [ -z "$(ls -A "$T/cache/agent-land")" ]
+}
+
+@test "a private fetch that hangs is cut at the fetch guard and falls back to the cached main" {
+  printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
+  git -C "$T/priv" config remote.origin.uploadpack 'sleep 5; git-upload-pack'
+  export AGENT_LAND_OVERLAY_FETCH_TIMEOUT=1
+  run land
+  assert_success
+  assert_output --partial 'fetching private main failed (timed out after 1s)'
 }

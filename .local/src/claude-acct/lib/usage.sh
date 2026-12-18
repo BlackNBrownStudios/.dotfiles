@@ -25,7 +25,7 @@ sources() {
         if [[ ! "$name" =~ ^[A-Za-z0-9_-]+$ || -z "$kind" || -z "$ref" ]]; then
             echo "claude-acct: $SRC_CONF: skipped '$name $kind $ref': want name kind ref" >&2; continue
         fi
-        if accounts | cut -d$'\037' -f1 | grep -qxF -- "$name"; then
+        if grep -qxF -- "$name" <<<"$(accounts | cut -d$'\037' -f1)"; then
             echo "claude-acct: $SRC_CONF: $name is also an account; skipped" >&2; continue
         fi
         if [[ " $seen " == *" $name "* ]]; then

@@ -24,21 +24,25 @@ const flow = Object.assign(el(), { addEventListener: (ev, f) => { (on[ev] ??= []
 const doc = { getElementById: (id) => (id === "q-inbox" ? panel : id === "flow" ? flow : el()), addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [], activeElement: null };
 const NOW = Math.floor(Date.now() / 1000);
 
+// hub_core::intake_review::Line as served: `text` and `held` are Shown notes, `written` the raw
+// line less its bullet (what File as starts from).
+const note = (text) => (text == null ? null : { role: "note", text });
+const line = (l) => ({ ...l, words: l.text, text: note(l.text), held: note(l.held), written: l.raw.replace(/^[-* ]+/, "").replace(/^\[ \] /, "") });
 const LINES = [
   { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", source: "human", since: NOW - 3 * 3600, held: null, hash: "0123456789", says: { role: "note", text: "file on dotfiles: fix(waybar): x" }, off: false },
   { from: "outbox", raw: "- new idea", text: "new idea", source: "capture", since: null, held: null, hash: null, says: null, off: false },
-  { from: "agent-runtime", lane: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: { role: "note", text: "skip" }, off: false },
-  { from: "game", lane: "human", raw: "- jump", text: "jump", source: "red", since: null, held: "inbox off", hash: null, says: null, off: true },
-  { from: "agent-runtime", lane: "agent", raw: "- an agent note", text: "an agent note", source: "human", since: null, held: "agent sheet", hash: null, says: null, off: true },
-];
+  { from: "agent-runtime", owner: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: { role: "note", text: "skip" }, off: false },
+  { from: "game", owner: "human", raw: "- jump", text: "jump", source: "red", since: null, held: "inbox off", hash: null, says: null, off: true },
+  { from: "agent-runtime", owner: "agent", raw: "- an agent note", text: "an agent note", source: "human", since: null, held: "agent sheet", hash: null, says: null, off: true },
+].map(line);
 // hub_core::table's summary as agent-web sends it beside the page of rows: the columns are
-// hub_core::tasks::Row's, in its order (the ones this table labels, and lane for its facet).
+// hub_core::tasks::Row's, in its order (the ones this table labels, and owner for its facet).
 const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "title" ? "lead" : "" });
 const TABLE = {
   q: "", state: "", sort: "", dir: "", total: 5, shown: 5,
   states: [{ name: "all", n: 5 }, { name: "waiting", n: 1 }, { name: "proposed", n: 1 }, { name: "held", n: 1, tone: "warn" }, { name: "off", n: 2 }],
-  columns: ["title", "project", "lane", "since", "source", "hold", "answer"].map(col),
-  facets: [{ key: "lane", on: [], clear: "", values: [{ value: "human", n: 2, pct: 67, on: false, q: "lane:human" }] }],
+  columns: ["title", "project", "owner", "since", "source", "hold", "answer"].map(col),
+  facets: [{ key: "owner", on: [], clear: "", values: [{ value: "human", n: 2, pct: 67, on: false, q: "owner:human" }] }],
 };
 const REVIEW = {
   runner_on: true,
@@ -50,7 +54,7 @@ const REVIEW = {
   ],
   // /api/tasks/inbox: a tasks row per line, the line itself its `detail`.
   stage: "inbox",
-  rows: LINES.map((l, i) => ({ key: `l${i}`, stage: "inbox", title: { role: "title", text: l.text }, project: l.lane == null ? null : l.from, lane: l.lane ?? null, source: l.source, detail: l })),
+  rows: LINES.map((l, i) => ({ key: `l${i}`, stage: "inbox", title: { role: "title", text: l.words }, project: l.owner == null ? null : l.from, owner: l.owner ?? null, source: l.source, detail: l })),
   table: TABLE,
   live: ["0123456789", "abcdefabcd"],
 };
@@ -93,7 +97,7 @@ test("the inbox is the shared table: its bar, sortable headers, state tiles, and
   assert.match(h, /id="qi-q" data-tsearch placeholder="search, or project:dotfiles/, "a search box that takes key:value filters");
   assert.match(h, /data-ts="held"[^>]*><span class="tl">held<\/span><span class="tv">1<\/span>/, "a state tile per chip");
   for (const label of ["line", "project", "age", "source", "why held", "kept answer"]) assert.match(h, new RegExp(`title="sort by ${label}">${label}<`));
-  assert.match(h, /data-fkey="lane"/, "the undrawn lane column's facet is in the bar");
+  assert.match(h, /data-fkey="owner"/, "the undrawn owner column's facet is in the bar");
   assert.doesNotMatch(h, /<table>|class="rec"/, "no bare table");
   assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>: on/);
   assert.match(h, /data-t="apply" data-pending="tri:apply" data-lock="tri" data-off disabled>Apply 0 approved</);
@@ -212,15 +216,15 @@ test("Move and Drop route an outbox line by its raw words through notes outbox",
   assert.equal(sel.value, "", "the picker resets for the next move");
 });
 
-test("Drop takes a project's line out through inbox-drop, with its project and the sheet's lane", async () => {
+test("Drop takes a project's line out through inbox-drop, with its project and the sheet's owner", async () => {
   await shown();
   ctx.answer = "row ar-1 done";
   await click("drop", 2);
   ctx.answer = "";
   await click("drop", 4);
   assert.deepEqual(posts, [
-    ["/api/action/inbox-drop", { target: "- [ ] P6 review", project: "agent-runtime", lane: "human", why: "row ar-1 done", confirm: true }],
-    ["/api/action/inbox-drop", { target: "- an agent note", project: "agent-runtime", lane: "agent", why: "", confirm: true }],
+    ["/api/action/inbox-drop", { target: "- [ ] P6 review", project: "agent-runtime", owner: "human", why: "row ar-1 done", confirm: true }],
+    ["/api/action/inbox-drop", { target: "- an agent note", project: "agent-runtime", owner: "agent", why: "", confirm: true }],
   ]);
   assert.match(prompts[0], /from agent-runtime's inbox\?/);
 });

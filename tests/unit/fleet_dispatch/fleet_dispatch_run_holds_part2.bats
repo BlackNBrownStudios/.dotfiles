@@ -69,6 +69,40 @@ load 'fleet_dispatch_run_holds'
   [ -n "$(qitem running fix-menu)" ] && [ -n "$(qitem running fix-sound)" ] || fail "both items are not running"
 }
 
+# ar-9010: a round's logged lines covered 3 of its 10 minutes, and no line named the host of its slowest launch.
+@test "a 2-start round says each phase's seconds and the item and host of its slowest launch, and stats --kick reads them (ar-9010)" {
+  export ACCT_FLEET_CAP=2
+  game_ready
+  worker '2.0 16 1 50'
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  agent-queue add --project game --slug fix-sound --priority high "Fix the sound" >/dev/null
+  # fix-sound's wt new is the slow one (command -p: the sandbox stubs sleep).
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; case "$WT_NEW_CMD" in *AGENT_QUEUE_ITEM=fix-sound*) command -p sleep 2 ;; esac; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --regexp 'start steps for fix-menu on razer-laptop: lock '
+  assert_output --regexp 'round steps: 2 starts, pick [0-9]+s, push before [0-9]+s, launches [0-9]+s \(slowest fix-sound on razer-laptop\), finish [0-9]+s, push after [0-9]+s, pull [0-9]+s \(slowest razer-laptop\); [0-9]+s in all; by host: (launch razer-laptop [0-9]+s, pull razer-laptop [0-9]+s|pull razer-laptop [0-9]+s, launch razer-laptop [0-9]+s)'
+  local line phases=0 n launches all queue
+  line=$(grep -o 'round steps: .*' <<<"$output")
+  launches=$(sed -E 's/.*launches ([0-9]+)s.*/\1/' <<<"$line")
+  all=$(sed -E 's/.*; ([0-9]+)s in all.*/\1/' <<<"$line")
+  [ "$launches" -ge 2 ] || fail "the slow launch took 2 s, so the launches phase cannot be $launches s: $line"
+  for n in $(sed -E 's/^round steps: 2 starts, //; s/ \(slowest [^)]*\)//g; s/; [0-9]+s in all.*//' <<<"$line" | grep -oE '[0-9]+s' | tr -d s); do phases=$(( phases + n )); done
+  [ "$(( all - phases ))" -le 2 ] && [ "$(( phases - all ))" -le 2 ] || fail "the phases add up to $phases s, not the round's $all s: $line"
+  # The pass's own queue step holds the round and little else, so the line covers it within 2 s.
+  queue=$(grep -oE 'queue \(2 started\) [0-9]+s' <<<"$output" | grep -oE '[0-9]+s$' | tr -d s)
+  [ -n "$queue" ] && [ "$(( queue - all ))" -le 2 ] && [ "$(( all - queue ))" -le 2 ] || fail "the round's $all s is not within 2 s of the pass's queue step ($queue s)"
+  # stats --kick reads the round from its record.
+  mkdir -p "$AGENTCTL_STATE_DIR/fleet-dispatch-kick"; : > "$AGENTCTL_STATE_DIR/fleet-dispatch-kick/activity.log"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --kick 1
+  assert_success
+  assert_equal "$(jq -r '.round_steps.rounds' <<<"$output")" 1
+  assert_equal "$(jq -r '.round_steps.hosts["razer-laptop"].launch.n' <<<"$output")" 1
+  [ "$(jq -r '.round_steps.hosts["razer-laptop"].launch.p50_s' <<<"$output")" -ge 2 ] || fail "stats --kick lost the slow launch: $output"
+  assert_equal "$(jq -r '.round_steps.phases | keys | join(",")' <<<"$output")" 'finish,launches,pick,pull,push_after,push_before'
+}
+
 # 2026-11-18: a 96 C workstation (fleet-assess HOLD) held every start for hours while razer-laptop sat
 # at load 1.3 with 3 free slots. fleet-assess reads only this machine, so it holds only a start here.
 @test "a fleet-assess HOLD here places a light item on an open worker; with no worker open it holds the pass" {

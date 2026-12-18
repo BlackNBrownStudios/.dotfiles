@@ -11,10 +11,10 @@ use crate::fmt::Palette;
 fn state(r: &QueueRow, p: Palette) -> Cell {
     let i = r.item;
     match i.state {
-        State::Waiting => cell("needs you", p.warn()),
         State::Running | State::Review if r.stuck() => cell(r.state_word(), p.warn()),
         State::Running => cell("running", p.good()),
         State::Review => r.state_word().into(),
+        State::Queued if r.needs() => cell("needs you", p.warn()),
         State::Queued => "ready".into(),
         State::Done => {
             let st = i.status.clone().unwrap_or_else(|| "done".into());
@@ -75,7 +75,7 @@ pub(super) fn row(r: &QueueRow, p: Palette) -> Vec<Cell> {
         i.points.map_or("-".into(), |n| n.to_string()).into(),
         or_dash(i.account.as_deref()).into(),
         or_dash(Some(&i.mode)).into(),
-        or_dash(i.plan_label.as_deref()).into(),
+        or_dash(i.plan_label.as_ref().map(|l| l.text())).into(),
         or_dash(r.val("session").shown().as_deref()).into(),
         match ci_tone {
             Some(l) => cell(or_dash(ci.as_deref()), crate::laddertab::tone(l, p)),

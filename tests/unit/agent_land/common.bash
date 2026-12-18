@@ -114,8 +114,6 @@ case "$1 $2" in
   case "$*" in
   # checks.live: head_checks_live's answer before the gate, live, stale or none (none when absent)
   *'"live"'*) cat "$NOTES_FIXTURE/checks.live" 2>/dev/null || echo none ;;
-  # checks.red: head_checks_red's answer before the gate, true or false (false when absent)
-  *'"cancel" or .bucket == "fail")'*) cat "$NOTES_FIXTURE/checks.red" 2>/dev/null || echo false ;;
   # checks.failed: the failed or cancelled names after a failed watch
   *'"fail" or'*) cat "$NOTES_FIXTURE/checks.failed" ;;
   # checks.stale: the failed checks as JSON after a failed watch, and head_run_replaces' cancelled and failed ones ([] when absent)
@@ -162,9 +160,14 @@ land_stub_tools() {
 printf 'git %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 dir=''
 [ "$1" != -C ] || { dir=$2; shift 2; }
+# key: the checkout a call reads, by basename (-C <dir>, else the cwd); a fixture <name>.of.<key> answers for
+# that checkout alone (toplevel, remotes, <remote>.url, head), so a landing that leaves its cwd sees another repo
+key=$(basename "$(if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else echo "$PWD"; fi)")
 case "$1" in
 rev-list)
   # merges: the head's first-parent merges off the base (rev-list --first-parent --merges; none when absent)
+  # merges.parents: "<merge> <parent1> <parent2>" a line, the head's merges past a reviewed head (rev-list --merges --parents)
+  case "$*" in *' --parents '*) cat "$NOTES_FIXTURE/merges.parents" 2>/dev/null; exit 0 ;; esac
   case "$*" in *' --merges '*) cat "$NOTES_FIXTURE/merges" 2>/dev/null; exit 0 ;; esac
   # behind.seq: one count per call, popped as read; then behind
   q="$NOTES_FIXTURE/behind.seq"
@@ -173,8 +176,9 @@ rev-list)
 # toplevel: this checkout's root (/nowhere when absent); a -C <dir> other than . names a checkout root
 # (so_pr_dir's project checkout), which is its own toplevel, as real git answers
 # (agent-land's own clone, under a clones/ dir, is a checkout)
-rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || [[ $PWD == */clones/* ]] || { echo 'fatal: not a git repository' >&2; exit 128; }
-  if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
+rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || [[ $PWD == */clones/* ]] || [ -f "$NOTES_FIXTURE/toplevel.of.$key" ] || { echo 'fatal: not a git repository' >&2; exit 128; }
+  if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel.of.$key" 2>/dev/null || cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
+  HEAD) cat "$NOTES_FIXTURE/head.of.$key" 2>/dev/null || echo 0123456789abcdef ;;
   # head.single: the head is no merge commit (rev-parse -q --verify HEAD^2 fails)
   -q) [ ! -f "$NOTES_FIXTURE/head.single" ] || exit 1; echo 0123456789abcdef ;; *) echo 0123456789abcdef ;; esac ;;
 # origin.of.<dir's basename>: `git -C <dir> config --get remote.origin.url` (nothing when absent)
@@ -184,8 +188,8 @@ clone) [ ! -f "$NOTES_FIXTURE/clone.fail" ] || { echo 'fatal: repository not fou
 # remotes: what `git remote` lists (origin by default); <name>.url: that remote's URL, and
 # origin.url this checkout's origin (o/r over ssh by default)
 remote) case "$2" in
-  '') cat "$NOTES_FIXTURE/remotes" 2>/dev/null || echo origin ;;
-  *) cat "$NOTES_FIXTURE/${*: -1}.url" 2>/dev/null || cat "$NOTES_FIXTURE/origin.url" 2>/dev/null || echo git@github.com:o/r.git ;;
+  '') cat "$NOTES_FIXTURE/remotes.of.$key" 2>/dev/null || cat "$NOTES_FIXTURE/remotes" 2>/dev/null || echo origin ;;
+  *) cat "$NOTES_FIXTURE/${*: -1}.url.of.$key" 2>/dev/null || cat "$NOTES_FIXTURE/${*: -1}.url" 2>/dev/null || cat "$NOTES_FIXTURE/origin.url" 2>/dev/null || echo git@github.com:o/r.git ;;
   esac ;;
 # remote.tip: origin's tip of the asked branch, as `git ls-remote` prints it (nothing when absent)
 # remote.fail: the call fails (no network); a decoy ref that only tail-matches comes first
@@ -207,7 +211,10 @@ merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo
 # push.fail: git push is refused, printing the file's text on stderr as a pre-push hook and git would
 push) [ ! -f "$NOTES_FIXTURE/push.fail" ] || { cat "$NOTES_FIXTURE/push.fail" >&2; exit 1; } ;;
 # tree.conflicts: a trial merge of the base (merge-tree) conflicts, and the real merge does too from then on
-merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; } ;;
+# merge.tree: the tree git's own merge of two parents makes (merge-tree --write-tree), when it differs from the
+# merge commit's (rev-parse <m>^{tree}, 0123456789abcdef): a merge carrying a resolution or an edit
+merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; }
+  [ "$2" != --write-tree ] || cat "$NOTES_FIXTURE/merge.tree" 2>/dev/null || echo 0123456789abcdef ;;
 # after-merge: the base's .agent-land/after-merge (none when absent); any other show prints nothing
 # role-targets: the merged commit's .agent-land/role-targets (none when absent)
 show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2>/dev/null || exit 128 ;;
@@ -289,20 +296,21 @@ EOF
   export SHAPE_GROW="$SANDBOX/bin/shape-grow"
 }
 
-# board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id) and the chain's `notes ingest record` lines
-board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json\( \|$\)' || true; }
+# board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id), the chain's `notes ingest record` lines
+# and the prs step's retire of agent-land's own fix(ledger) row (listed_repo), which every landing runs
+board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json\( \|$\)' -e '^notes ptask [^ ]* --owner agent retire --origin agent-land --within ledger:' || true; }
 # ran -> the call log without the read that picks the forge (fj_detect), which runs before any step
 ran() { grep -v -x -E 'git( -C [^ ]+)? rev-parse --show-toplevel' "$LOG" || true; }
 # not_recorded -> the call log without the chain's record lines, which a stopped landing writes too
 not_recorded() { grep -v '^notes ingest record ' "$LOG" || true; }
 
-# item <slug> [from] [lane] [profile] -> a running queue item, on project $ITEM_PROJECT (dotfiles)
+# item <slug> [from] [owner] [profile] -> a running queue item, on project $ITEM_PROJECT (dotfiles)
 item() {
   mkdir -p "$AGENT_QUEUE_DIR/running"
   {
     printf 'slug: %s\nproject: %s\nmode: oneshot\npriority: high\nfrom: %s\nagent: claude\n' "$1" "${ITEM_PROJECT:-dotfiles}" "${2:-human}"
     printf 'queued: 2026-11-03T10:00:00Z\nstarted: 2026-11-03T10:00:00Z\n'
-    [ -z "${3:-}" ] || printf 'lane: %s\n' "$3"
+    [ -z "${3:-}" ] || printf 'owner: %s\n' "$3"
     [ -z "${4:-}" ] || printf 'profile: %s\n' "$4"
     [ -z "${5:-}" ] || printf 'takes: %s\n' "$5"
     printf -- '---\n%s\n' "$1"
@@ -406,12 +414,12 @@ loose_fixture() {
     {action: "added", id: "ar-81", lane: "agent", by: "ship", to: "agent-runtime", text: "closed already"},
     {action: "added", id: "ar-82", lane: "human", by: "ship", to: "agent-runtime", text: "the human'"'"'s"},
     {action: "added", lane: "agent", by: "ship", text: "an outbox add has no id"}' >"$NOTES_FIXTURE/log.jsonl"
-  jq -n '{rows: [{project: "agent-runtime", lane: "agent", id: "ar-77", state: "open"},
-    {project: "agent-runtime", lane: "agent", id: "ar-78", state: "open"},
-    {project: "agent-runtime", lane: "agent", id: "ar-79", state: "open"},
-    {project: "agent-runtime", lane: "agent", id: "ar-80", state: "open", details: ["Phase 3 of the plan /x/other.md: three."]},
-    {project: "agent-runtime", lane: "human", id: "ar-82", state: "open"}],
-    done: [{project: "agent-runtime", lane: "agent", id: "ar-81", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-77", state: "open"},
+    {project: "agent-runtime", owner: "agent", id: "ar-78", state: "open"},
+    {project: "agent-runtime", owner: "agent", id: "ar-79", state: "open"},
+    {project: "agent-runtime", owner: "agent", id: "ar-80", state: "open", details: ["Phase 3 of the plan /x/other.md: three."]},
+    {project: "agent-runtime", owner: "human", id: "ar-82", state: "open"}],
+    done: [{project: "agent-runtime", owner: "agent", id: "ar-81", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
 }
 
 # repo_map -> a registry where o/r's checkout is the project `tools` and `level` is a game inside repo `game`
@@ -511,8 +519,12 @@ case "$method $path" in
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;
 # fj.search.json: the owner's open PRs (page 1; later pages none); fj.search.fail: the search fails;
-# fj.search.bad400: a 400
-'GET issues/search'*) [ ! -f "$F/fj.search.fail" ] || { echo '{"message":"search unavailable"}'; echo 'curl: (22) The requested URL returned error: 500' >&2; exit 22; }
+# fj.search.bad400: a 400; fj.search.timeout: a search whose query holds the field it names (page=1 when empty; owner=me, page=2)
+# gets no answer in time, curl's --max-time exit 28 with no body
+'GET issues/search'*) if [ -f "$F/fj.search.timeout" ] && [[ "$path&" == *"$(grep . "$F/fj.search.timeout" || echo page=1)&"* ]]; then
+    echo 'curl: (28) Operation timed out after 30002 milliseconds with 0 bytes received' >&2; exit 28
+  fi
+  [ ! -f "$F/fj.search.fail" ] || { echo '{"message":"search unavailable"}'; echo 'curl: (22) The requested URL returned error: 500' >&2; exit 22; }
   [ ! -f "$F/fj.search.bad400" ] || { echo '{"message":"invalid limit"}'; echo 'curl: (22) The requested URL returned error: 400' >&2; exit 22; }
   [ "${path##*page=}" = 1 ] || { echo '[]'; exit 0; }
   cat "$F/fj.search.json" 2>/dev/null || echo '[]' ;;

@@ -140,7 +140,8 @@ pub struct Session {
     pub session_id: String,
     /// The slugs of the agent-queue items in this pane, in queue order: those that record its
     /// window, and those that record only its tmux session, which can share it with others.
-    pub items: Vec<String>,
+    #[serde(rename = "items")]
+    pub item_ids: Vec<String>,
     /// The digit that accepts the plan, while its pane shows the plan dialog.
     pub approve_key: Option<char>,
     /// Claude's raw status (`busy`, `idle`, `waiting`, `shell`); `waiting` is a dialog or prompt open.
@@ -160,7 +161,7 @@ impl From<&agent::Agent> for Session {
             attached: a.attached,
             account: a.account.clone(),
             session_id: a.session_id.clone(),
-            items: Vec::new(),
+            item_ids: Vec::new(),
             approve_key: None,
             status: a.status.clone(),
         }
@@ -187,7 +188,7 @@ pub fn available(s: &Session) -> Vec<Action> {
     if s.approve_key.is_some() {
         v.insert(0, Action::ApprovePlan);
     }
-    if !s.items.is_empty() {
+    if !s.item_ids.is_empty() {
         v.push(Action::Cancel);
     }
     v
@@ -330,7 +331,7 @@ pub fn plan(
             v
         }
         Action::Cancel => {
-            let slug = s.items.last().map_or("", String::as_str);
+            let slug = s.item_ids.last().map_or("", String::as_str);
             if !is_word(slug) {
                 return Err(format!("{target} has a queue slug this will not pass on"));
             }
@@ -435,7 +436,7 @@ pub enum Fail {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub kind: Fail,
-    pub words: String,
+    words: String,
 }
 
 impl Failure {
@@ -444,6 +445,11 @@ impl Failure {
             kind,
             words: words.into(),
         }
+    }
+
+    /// What it said, whole: an error body, never a page field.
+    pub fn words(&self) -> &str {
+        &self.words
     }
 }
 
@@ -510,6 +516,12 @@ pub trait Runner {
     /// Where `queue::list` and `queue::stats` keep what `agent-queue` printed, until the store
     /// moves. None for a runner that reads no real store (a test's fake), so it runs every time.
     fn memo(&self) -> Option<&crate::queue::Memo> {
+        None
+    }
+
+    /// The asks store a board reads in process (`boards::ask_list`). None for a runner that reads
+    /// no real store (a test's fake), so it reads no asks.
+    fn asks(&self) -> Option<std::path::PathBuf> {
         None
     }
 
@@ -601,6 +613,10 @@ fn exec_capped(
 impl Runner for System {
     fn memo(&self) -> Option<&crate::queue::Memo> {
         Some(crate::queue::Memo::system())
+    }
+
+    fn asks(&self) -> Option<std::path::PathBuf> {
+        Some(crate::boards::asks_dir())
     }
 
     fn shared(&self) -> Option<&(dyn Runner + Sync)> {
@@ -706,6 +722,10 @@ impl Runner for Watched<'_> {
     fn memo(&self) -> Option<&crate::queue::Memo> {
         self.runner.memo()
     }
+
+    fn asks(&self) -> Option<std::path::PathBuf> {
+        self.runner.asks()
+    }
 }
 
 /// Run the steps in order; the output of the ones that printed, or the first checked failure.
@@ -747,7 +767,7 @@ pub fn with_items(sessions: &mut [Session], items: &[queue::Item]) {
                 s.server == srv && s.tmux_session == sess && window.is_none_or(|w| w == s.window_id)
             });
             if by_id || by_tmux {
-                s.items.push(i.slug.clone());
+                s.item_ids.push(i.slug.clone());
             }
         }
     }
@@ -768,7 +788,7 @@ pub fn gather(runner: &dyn Runner) -> Snapshot {
     let mut sessions = snap.sessions();
     with_items(&mut sessions, &items);
     for ((_, s), joined) in snap.agents.iter_mut().zip(sessions) {
-        s.items = joined.items;
+        s.item_ids = joined.item_ids;
     }
     snap
 }
@@ -972,7 +992,7 @@ mod tests {
     #[test]
     fn every_action_runs_the_command_that_owns_it() {
         let mut queued = live();
-        queued.items = vec!["fix-the-thing".into()];
+        queued.item_ids = vec!["fix-the-thing".into()];
         assert_eq!(
             run(Action::Interrupt, &live(), None),
             [
@@ -1064,7 +1084,7 @@ mod tests {
         let err = plan(Action::Cancel, &live().target, None, &[live()], &accounts()).unwrap_err();
         assert!(err.contains("not started by a queue item"), "{err}");
         let mut bad = live();
-        bad.items = vec!["--all".into()];
+        bad.item_ids = vec!["--all".into()];
         assert!(plan(
             Action::Cancel,
             &bad.target,
@@ -1098,12 +1118,12 @@ mod tests {
                  {\"slug\":\"e\",\"session\":\"dotfiles-agent-3\",\"state\":\"running\"}\n",
             ),
         );
-        assert_eq!(s[0].items, ["a"]);
+        assert_eq!(s[0].item_ids, ["a"]);
         assert!(
-            s[1].items.is_empty(),
+            s[1].item_ids.is_empty(),
             "a parked row is unparked, not cancelled"
         );
-        assert!(s[2].items.is_empty(), "same name on another server");
+        assert!(s[2].item_ids.is_empty(), "same name on another server");
 
         with_items(
             &mut s,
@@ -1111,8 +1131,8 @@ mod tests {
                 "{\"slug\":\"d\",\"session\":\"hub:dotfiles-agent-3\",\"state\":\"running\"}\n",
             ),
         );
-        assert_eq!(s[2].items, ["d"], "<server>:<session> names its server");
-        assert_eq!(s[0].items, ["a"]);
+        assert_eq!(s[2].item_ids, ["d"], "<server>:<session> names its server");
+        assert_eq!(s[0].item_ids, ["a"]);
     }
 
     #[test]
@@ -1121,12 +1141,12 @@ mod tests {
         with_items(
             &mut s,
             &queue::parse(
-                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"waiting\"}\n\
+                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"review\"}\n\
                  {\"slug\":\"b\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"running\"}\n",
             ),
         );
-        assert_eq!(s[0].items, ["a", "b"]);
-        assert_eq!(s[0].items.last().map(String::as_str), Some("b"));
+        assert_eq!(s[0].item_ids, ["a", "b"]);
+        assert_eq!(s[0].item_ids.last().map(String::as_str), Some("b"));
     }
 
     #[test]
@@ -1137,16 +1157,16 @@ mod tests {
         with_items(
             &mut s,
             &queue::parse(
-                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"window\":\"@8\",\"state\":\"waiting\"}\n\
-                 {\"slug\":\"b\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"waiting\"}\n",
+                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"window\":\"@8\",\"state\":\"review\"}\n\
+                 {\"slug\":\"b\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"review\"}\n",
             ),
         );
         assert_eq!(
-            s[0].items,
+            s[0].item_ids,
             ["b"],
             "no window recorded: every pane of the session"
         );
-        assert_eq!(s[1].items, ["a", "b"]);
+        assert_eq!(s[1].item_ids, ["a", "b"]);
     }
 
     #[test]
@@ -1164,9 +1184,9 @@ mod tests {
                  {\"slug\":\"q\",\"sessions\":\"sid-9\",\"state\":\"queued\"}\n",
             ),
         );
-        assert_eq!(s[0].items, ["h"], "its id among the item's sessions");
+        assert_eq!(s[0].item_ids, ["h"], "its id among the item's sessions");
         assert!(
-            s[1].items.is_empty(),
+            s[1].item_ids.is_empty(),
             "another Claude session in the same tmux session"
         );
     }

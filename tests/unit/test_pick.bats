@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # .local/lib/test-pick.sh: which fast-tier test files a change can affect. tests/pick.sh (the PR
 # gate) and fleet-bench's hold check both read it, so a miss here is a test that skips and a red
-# that reaches main.
+# that reaches main. The two tests that walk the most files are in test_pick_part2.bats and test_pick_part3.bats,
+# split off to keep each file under 175 s (ar-9431); the real agent-queue lazy_lib pick is in test_pick_part4.bats.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -43,57 +44,6 @@ setup() {
   done
   run test_picked README.md tests/x.bats <<<'ls "$R"/ ./'
   assert_failure
-}
-
-@test "picker: a name a test only stubs, mentions in prose, or uses as a directory does not pick it" {
-  . "$REPO_ROOT/.local/lib/test-pick.sh"
-  local t
-  for t in '  stub agentctl "exit 0"' '# the agentctl conf' '@test "agentctl says no" {' \
-    'mkdir -p "$HOME/.config/agentctl/"' 'systemctl --user start agentctl@inbox.service'; do
-    run test_picked .local/bin/agentctl tests/x.bats <<<"$t"
-    assert_failure
-  done
-  # A trailing comment and a path in another directory (ar-3036): fleet_dispatch/common.bash had
-  # both for fleet-bench, which picked all ten fleet_dispatch*.bats files for a fleet-bench change.
-  for t in '  export X=0   # so no pass asks agentctl' 'mkdir -p "$HOME/.config/agentctl"' \
-    'cat "$SANDBOX/state/agentctl" "x/agentctl"' 'run /opt/tool/agentctl'; do
-    run test_picked .local/bin/agentctl tests/x.bats <<<"$t"
-    assert_failure
-  done
-  # The same name run for real still picks it (negative controls): after a code `#` that starts
-  # no word, by a path in its own directory or through a variable, before a trailing comment, and
-  # after a ` #` inside quotes.
-  for t in '  stub fleet-bench "exit 0"; run agentctl list' '  [ $# -gt 0 ] && agentctl list' \
-    'run "$REPO_ROOT/.local/bin/agentctl" list' 'run "$BIN/agentctl"' 'run ${BIN}/agentctl' \
-    'run ./agentctl' '  agentctl list   # the real one' \
-    '  printf "%s\n" "issue #12" | agentctl add' "  echo 'a #1'; agentctl list"; do
-    run test_picked .local/bin/agentctl tests/x.bats <<<"$t"
-    assert_success
-  done
-  # A file changed at the repo root sits in no directory, so `<dir>/<name>` is another file.
-  run test_picked rootcmd tests/x.bats <<<'bash scripts/rootcmd'
-  assert_failure
-  run test_picked rootcmd tests/x.bats <<<'bash "$REPO_ROOT/rootcmd"'
-  assert_success
-  # The real file: a fleet-bench change leaves fleet_dispatch_reap_settle.bats out, which only loads
-  # common.bash and so names fleet-bench in a stub, a comment and a config directory.
-  run test_picked .local/bin/fleet-bench tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats"
-  assert_failure
-  # The real files: an agentctl change leaves the fleet_dispatch*.bats files out; a fleet-dispatch
-  # change, sourced only in the fleet_dispatch/common.bash they load, picks every one.
-  local f n=0
-  for f in "$REPO_ROOT"/tests/unit/fleet_dispatch/*.bats; do
-    n=$((n + 1))
-    run test_picked .local/bin/agentctl "tests/unit/fleet_dispatch/${f##*/}" <"$f"
-    assert_failure
-    run test_picked .local/bin/fleet-dispatch "tests/unit/fleet_dispatch/${f##*/}" <"$f"
-    assert_success
-    run test_picked tests/unit/fleet_dispatch/common.bash "tests/unit/fleet_dispatch/${f##*/}" <"$f"
-    assert_success
-    run test_picked tests/helpers/sandbox.bash "tests/unit/fleet_dispatch/${f##*/}" <"$f"
-    assert_success
-  done
-  [ "$n" -gt 1 ]
 }
 
 # ci-pr-shard-demand: #3988 changed fleet-dispatch and picked 58 unit files for 6,445 s. 10 of them
@@ -198,30 +148,6 @@ setup() {
   # The real file: fleet_dispatch_judge.bats only fakes store-sync (fleet_dispatch/common.bash).
   run test_picked .local/bin/store-sync tests/unit/fleet_dispatch/fleet_dispatch_judge.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_judge.bats"
   assert_failure
-}
-
-@test "picker: a fixture change picks the tests that name its entry, not the whole tier; basic is the harness (ar-3036)" {
-  . "$REPO_ROOT/.local/lib/test-pick.sh"
-  local ch=tests/fixtures/comms/lab-status/fail/new.txt t
-  for t in 'for f in "$REPO_ROOT"/tests/fixtures/comms/*/*/*; do' 'ls "$REPO_ROOT/tests/fixtures/comms"' \
-    'cp "$BATS_TEST_DIRNAME/../fixtures/comms/x" .' '  sandbox_init comms'; do
-    run test_picked "$ch" tests/x.bats <<<"$t"
-    assert_success
-  done
-  # Negative controls: a longer entry name and a test that names no fixture.
-  for t in 'ls "$REPO_ROOT/tests/fixtures/comms-old"' '  sandbox_init basic; run comms-lint'; do
-    run test_picked "$ch" tests/x.bats <<<"$t"
-    assert_failure
-  done
-  # sandbox_init seeds every sandbox from basic by default, so it still picks every file.
-  run test_picked tests/fixtures/basic/notes.md tests/x.bats <<<'run true'
-  assert_success
-  # The real files, through tests/pick.sh: comms_lint.bats in, fleet_dispatch_candidates.bats out, and no full run.
-  run env PICK_CHANGED="$ch" "$REPO_ROOT/tests/pick.sh" unit HEAD
-  assert_success
-  assert_line unit/comms_lint.bats
-  refute_line unit/fleet_dispatch/fleet_dispatch_candidates.bats
-  refute_output --partial 'full:'
 }
 
 @test "picker: a shared basename named as the tail of another tracked file's path does not pick it (ar-3036)" {
@@ -483,6 +409,21 @@ _lib_picks() {
   assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
 }
 
+# agent-queue loads its libs with lazy_lib, in `{a,b}.sh` groups and on `\`-continued lines (ar-10305).
+@test "picker: a lib that lazy_lib loads, in a {a,b} group or on a continued line, is sourced by its tool (ar-10305)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/bin/iota-tool 'lazy_lib "$D"/../lib/{m,l}.sh' 'l_two'
+  _lib_add .local/bin/kappa-tool 'lazy_lib "$D/../lib/m.sh" \' '  "$D/../lib/l.sh"' 'l_two'
+  _lib_add .local/bin/lambda-tool 'lazy_lib "$D"/../lib/{m,l}.sh' 'l_one'
+  # A `\` line that sources nothing does not make its next line a source line.
+  _lib_add .local/bin/mu-tool 'echo \' '  "$D/../lib/l.sh"' 'l_two'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks iota-tool kappa-tool lambda-tool mu-tool
+  assert_output $'iota-tool\nkappa-tool'
+}
+
 @test "picker: a '#' line inside a heredoc is data, so changing it touches its function (ar-7129)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   _lib_repo
@@ -676,6 +617,76 @@ _file_change() {
   _lib_change 's/echo two/echo TWO/'
   run _lib_picks nu-tool xi-tool omi-tool
   assert_output $'nu-tool\nxi-tool'
+}
+
+# A word a line only carries as data is no call (ar-9354): a jq program in a single quote, a
+# multi-word string, the names after local or read, the arguments of a hyphenated command, a case
+# label. Under the same words as code (a quote a shell runs, a `$(`, a one-word quote, the code
+# after the closing quote, an arm's body) a call is still a call. Each data word put an edge to
+# `gate` in fleet-dispatch's closure and picked most fleet_dispatch files.
+@test "picker: a touched name carried as data is not a call; the same name as code is (ar-9354)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  local q="'" f t data=() code=() i=0
+  # Each body is one function, called by one tool; @ splits its lines.
+  for f in "jq -r $q@  .a | l_two@$q f" "jq -c $q@  l_two@$q f" 'echo "then l_two runs"' 'local a l_two' 'read -r l_two' \
+    'git-thing l_two' 'case $1 in@  l_two) echo x ;;@esac'; do
+    i=$((i + 1)); t=d$i-tool; data+=("$t")
+    _lib_add .local/lib/d$i.sh '. "$D/l.sh"' "d$i() {" "${f//@/$'\n'}" '}'
+    _lib_add .local/bin/$t ". \"\$D/../lib/d$i.sh\"" "d$i"
+  done
+  for f in "bash -c $q@  l_two@$q" "flock -w 1 f -c $q@  l_two@$q" 'echo "got $(l_two)"' '"l_two"' 'git-thing "$(l_two)"' \
+    "jq -r $q@  .a@$q f; l_two" 'case $1 in@  go) l_two ;;@esac'; do
+    i=$((i + 1)); t=c$i-tool; code+=("$t")
+    _lib_add .local/lib/c$i.sh '. "$D/l.sh"' "c$i() {" "${f//@/$'\n'}" '}'
+    _lib_add .local/bin/$t ". \"\$D/../lib/c$i.sh\"" "c$i"
+  done
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks "${data[@]}" "${code[@]}"
+  assert_output "$(printf '%s\n' "${code[@]}")"
+}
+
+# The shapes the data rules must not swallow: a shell run on a line with a `$(`, a quote reopened as
+# shell code, a `-c` on a continuation line, a call that closes a subshell. Its own case: one more
+# sourcer would make l.sh hot (_TEST_PICK_HOT) and cut the depth the case above needs.
+@test "picker: a quote a shell runs, or a call that closes a subshell, stays a call (ar-9354)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  local q="'" f t code=() i=0
+  for f in "x=\$(date); bash -c ${q}l_two a$q" "jq -n $q@  .a@$q | bash -c $q@  l_two@$q" \
+    "flock -w 1 f \\@  -c $q@  l_two@$q" '(@  cd /tmp@  l_two)'; do
+    i=$((i + 1)); t=c$i-tool; code+=("$t")
+    _lib_add .local/lib/c$i.sh '. "$D/l.sh"' "c$i() {" "${f//@/$'\n'}" '}'
+    _lib_add .local/bin/$t ". \"\$D/../lib/c$i.sh\"" "c$i"
+  done
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks "${code[@]}"
+  assert_output "$(printf '%s\n' "${code[@]}")"
+}
+
+# The test text is read through code() too (ar-10059): a touched name a test only carries as data (a
+# JSON object in a single quote with no blank, escaped quotes, a heredoc line led by `{"`, a
+# multi-word string) calls nothing; the same name run, in a `$(` inside JSON, as a one-word quote or
+# after a glob case arm (`[nN]*)`, no JSON lead) is still a call. delta-tool sources l.sh and calls nothing, so only the test's own call picks it.
+@test "picker: a touched name in a test's JSON or string is no call; the same name as code is (ar-10059)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R TEST_PICK_BASE=$BASE
+  _lib_change 's/echo two/echo TWO/'
+  local t
+  for t in "assert_equal \"\$out\" '{\"l_two\":\"\",\"n\":1}'" 'echo "{\"k\":\"l_two\"}"' '  {"name":"l_two","n":1}]},' \
+    'echo "then l_two runs"'; do
+    echo "data: $t"
+    run test_picked .local/lib/l.sh tests/x.bats <<<"run delta-tool"$'\n'"$t"
+    assert_failure
+  done
+  for t in 'l_two' 'x=$(l_two)' '"l_two"' 'echo "{\"k\":\"$(l_two)\"}"' '  [nN]*) l_two ;;'; do
+    echo "code: $t"
+    run test_picked .local/lib/l.sh tests/x.bats <<<"run delta-tool"$'\n'"$t"
+    assert_success
+  done
 }
 
 # A lib in the change that few files source keeps the whole closure, even next to a hot one.
@@ -880,4 +891,26 @@ _disp_repo() {
   assert_failure
   run test_picked .local/src/dd/lib/verbs.sh tests/x.bats <<<'run dd record'
   assert_success
+}
+
+# ar-9359: the pick's file walk is forks, and the per-character awk of uncomment was 40% of it.
+@test "uncomment: a line with no # passes through, one with a trailing comment is cut, a quoted # stays" {
+  . "$REPO_ROOT/.local/lib/uncomment.sh"
+  run uncomment <<<$'# whole line\nrun a "b # c" d\nrun e # tail\nplain\\ text\n  # indented'
+  assert_success
+  assert_output $'run a "b # c" d\nrun e \nplain\\ text'
+}
+
+# The hop's reading of a script is kept for one change list; a new list reads the file again.
+@test "picker: the one-level hop keeps a script's text for one change list and reads it again for the next" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  local repo="$BATS_TEST_TMPDIR/repo" t='run "$REPO_ROOT/scripts/tool.sh"'
+  mkdir -p "$repo/scripts"
+  printf 'x .local/src/tmux/worktree.sh\n' >"$repo/scripts/tool.sh"
+  _TEST_PICK_REPO=$repo test_picked .local/src/tmux/worktree.sh tests/x.bats <<<"$t"
+  printf 'x .local/src/tmux/other.sh\n' >"$repo/scripts/tool.sh"
+  _TEST_PICK_REPO=$repo test_picked .local/src/tmux/other.sh tests/x.bats <<<"$t"
+  # The same list again reads the kept text, not the file: with the script gone it still picks.
+  rm "$repo/scripts/tool.sh"
+  _TEST_PICK_REPO=$repo test_picked .local/src/tmux/other.sh tests/x.bats <<<"$t"
 }

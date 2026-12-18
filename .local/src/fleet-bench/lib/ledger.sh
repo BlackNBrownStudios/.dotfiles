@@ -410,12 +410,15 @@ rules_measure() {
 }
 
 # rules_states -> each register row, one JSON object a line, with form, anchored, value, limited, err, holds, moved, dead, restates, state.
+# A source not on this machine is absent whatever its measure would print, so the measure is not run: it reads that same
+# missing checkout, and a count over it prints 0 (a failed git left to wc -l) or a syntax error, which moved the row or
+# left a dead probe on every machine without the checkout (ar-10318).
 rules_states() {
   [ -s "$RULES_REGISTER" ] || return 0
   local src anchor cmd enf value anchored limited err enforcer why rc text srcs shared_read=
   local -A RULES_SRC_REF=() texts=() shared=() heads=()
-  err=$(mktemp) || return 1
-  srcs=$(mktemp -d) || { rm -f "$err"; return 1; }
+  err=$(scratch_mktemp) || return 1
+  srcs=$(scratch_mktemp -d) || { rm -f "$err"; return 1; }
   while IFS=$'\x1f' read -r src anchor cmd enf; do
     src="${src/#\~/$HOME}"
     # Keyed with a leading @, so a row with no source is a key too.
@@ -429,11 +432,11 @@ rules_states() {
     else anchored=false
     fi
     value="" limited=false why=""
-    if [ -n "$cmd" ]; then
+    if [ -n "$cmd" ] && [ "$anchored" != null ]; then
       rules_measure "$cmd"; rc=$?
       # A counting measure prints 0 when GitHub did not answer, so its number goes too.
       if grep -qiE 'rate limit.*HTTP (403|429)' "$err" \
-        || grep -i 'github\.com' "$err" | grep -qiE "$RULES_UNANSWERED_RE"; then
+        || grep -qiE "$RULES_UNANSWERED_RE" <<<"$(grep -i 'github\.com' "$err")"; then
         limited=true value=
       fi
       if [ "$rc" = 124 ]; then why="timed out after ${RULES_MEASURE_TIMEOUT}s"
@@ -457,7 +460,7 @@ rules_states() {
       | .enforcer = (if .enforcer == "none" and .form == "mechanism" then "self" else .enforcer end)
       | .enforcer = (if .enforcer == "none" then "missing" else .enforcer end)
       | .limited = (.limited and .value == null)
-      | .dead = (.measure != null and .value == null and (.limited | not))
+      | .dead = (.measure != null and .value == null and .anchored != null and (.limited | not))
       | .err = (if .dead then .err else "" end)
       | ((.measure // "") | gsub("\\$\\{HOME\\}|\\$HOME"; "~") | gsub("~"; env.HOME)) as $reads
       | .restates = ($bounded and $raw != "" and .measure != null
@@ -657,7 +660,7 @@ rules_gates() {
   for f in "${files[@]}"; do
     while IFS=: read -r n line; do
       id=$(sed -nE "s/${GATE_MARKER_ERE}/\\1/p" <<<"$line" | awk 'NR==1')
-      [ "$n" -le 1 ] || ! sed -n "$((n - 1))p" "$root/$f" | grep -qE '\\$' ||
+      [ "$n" -le 1 ] || ! grep -qE '\\$' <<<"$(sed -n "$((n - 1))p" "$root/$f")" ||
         out+="misplaced gate: $f:$n: the marker sits inside a continued command, which it would swallow; put it above the command"$'\n'
       [ "$id" = none ] || grep -qxF -- "$id" <<<"$ids" || out+="unregistered gate: $f:$n: gate: $id has no row in the register"$'\n'
     done < <(grep -nE "$GATE_MARKER_ERE" "$root/$f")
@@ -671,7 +674,7 @@ rules_gates() {
     local d dfile=""
     while IFS=$'\t' read -r dfile n line; do
       [ -n "$dfile" ] || continue
-      sed -n "$(( n > GATE_NEAR ? n - GATE_NEAR : 1 )),${n}p" "$root/$dfile" | grep -qE "$GATE_MARKER_ERE" ||
+      grep -qE "$GATE_MARKER_ERE" <<<"$(sed -n "$(( n > GATE_NEAR ? n - GATE_NEAR : 1 )),${n}p" "$root/$dfile")" ||
         out+="unmarked refusal: $dfile:$n: an added refusal names no register row; add # gate: <id> (or # gate: none for a usage error) above it: ${line:0:90}"$'\n'
     done < <(git -C "$root" diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" -- "${files[@]}" "${legacy[@]}" | awk -v re="$GATE_REFUSE_ERE" -f "$BENCH_BIN/../src/fleet-bench/gate-refusals.awk")
   fi

@@ -114,3 +114,25 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item fix-menu'
 }
+
+# ar-10011: a kick hung 70 min on a git fetch holding the pass lock, and every timed pass beside it settled a green
+# NOOP "another pass is running", so nothing paged and no coordinator woke while dispatch started nothing.
+@test "a pass lock held past DISPATCH_LOCK_STALE_S fails each pass naming its holder and emits dispatch-blind once; a younger hold stays a NOOP" {
+  game_ready
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  # A bound of -1 puts every live holder past it, so the test needs no aged process. flock -o keeps the fd from the
+  # passes it runs, so flock alone holds the lock, as a wedged kick does, and both passes find the same holder.
+  DISPATCH_LOCK_STALE_S=-1 run flock -o "$FLEET_DISPATCH_DIR/.lock" bash -c '"$1" run; "$1" run' _ "$REPO_ROOT/.local/bin/fleet-dispatch"
+  assert_failure
+  assert_output --regexp 'pass lock held [0-9]+s by [0-9]+ flock \(parent [0-9]+ '
+  assert_equal "$(outcome)" FAILED
+  assert_equal "$(grep -c -- '--action dispatch-blind --from - --by fleet-dispatch -- pass lock held ' "$NOTES_FIXTURE/calls.log")" 1
+  assert_not_called 'wt new'
+  # NEGATIVE CONTROL: the same hold under the measured bound is a pass beside a running one: NOOP, no event.
+  rm -f "$NOTES_FIXTURE/calls.log"
+  run flock -o "$FLEET_DISPATCH_DIR/.lock" "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'another pass is running'
+  assert_equal "$(outcome)" NOOP
+  assert_not_called 'dispatch-blind'
+}

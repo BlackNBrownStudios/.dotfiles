@@ -40,18 +40,16 @@ fn a_sheet_with_no_section_counts_nothing() {
 fn a_row_carries_stage_version_counts_agent_and_sheet() {
     let dir = std::env::temp_dir().join(format!("proj-stats-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("agent")).unwrap();
+    fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("README.md"), SHEET).unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "# agent\n\n## Tasks\n- [ ] a\n- [ ] b\n- [x] c\n",
-    )
-    .unwrap();
+    crate::agent_sheet::fixture::add_agent_rows(&dir, "- [ ] a\n- [ ] b\n- [x] c\n");
     let row = stats_row(&project_stats("bnb", "demo", &dir));
     let cols: Vec<&str> = row.split('\t').collect();
+    // `open` counts every owner's open rows (the human's 4 and the agent's 2); `agent` the
+    // agent-owned ones among them.
     assert_eq!(
         &cols[..10],
-        &["bnb", "demo", "beta", "v0.3.2", "4", "1", "1", "1", "2", "2"],
+        &["bnb", "demo", "beta", "v0.3.2", "6", "1", "1", "1", "2", "2"],
         "{row}"
     );
     assert_eq!(cols[10], dir.join("README.md").display().to_string());
@@ -143,6 +141,11 @@ fn json_stats_carry_version_done_and_the_dated_status() {
     assert_eq!(v["open"], 4);
     assert_eq!(v["status"], "boss fight in review");
     assert_eq!(v["status_date"], "2026-10-01");
+    assert_eq!(
+        status_date_of(&dir),
+        "2026-10-01",
+        "--status-date reads the same date"
+    );
     assert_eq!(v["dir"], dir.display().to_string());
     assert_eq!(v["summary"], dir.join("summary.md").display().to_string());
     let _ = fs::remove_dir_all(&dir);
@@ -154,6 +157,7 @@ fn a_project_with_no_sheet_reports_zeros_and_its_front_page() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("summary.md"), "# demo #draft\n").unwrap();
+    assert_eq!(status_date_of(&dir), "", "no STATUS block, no date");
     let cols: Vec<String> = stats_row(&project_stats("personal", "demo", &dir))
         .split('\t')
         .map(String::from)
@@ -167,4 +171,18 @@ fn a_project_with_no_sheet_reports_zeros_and_its_front_page() {
     assert_eq!(&cols[4..10], &["0", "0", "0", "0", "0", "0"]);
     assert_eq!(cols[10], dir.join("summary.md").display().to_string());
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stats_with_a_name_reads_only_that_project() {
+    assert!(wanted(None, "agent-runtime"), "no name reads every project");
+    assert!(wanted(Some("agent-runtime"), "agent-runtime"));
+    assert!(
+        !wanted(Some("agent-runtime"), "home-config"),
+        "another project is not read"
+    );
+    assert!(
+        !wanted(Some("agent"), "agent-runtime"),
+        "the name is whole, not a prefix"
+    );
 }

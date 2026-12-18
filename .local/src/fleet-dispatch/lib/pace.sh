@@ -82,6 +82,14 @@ holder_takes() {
   [ "$2" -le "$free" ]
 }
 
+# live_counts -> LIVE_JQ's counts over the fleet state document ({live, needs, working, dispatch, stalled}), or nothing
+# when it is missing, unreadable or older than state_stale_secs: pace_target's read, and stalled_full's.
+live_counts() {
+  # bounded: an epoch second or a count
+  jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
+    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" "$FLEET_STATE_FILE" 2>/dev/null
+}
+
 # pace_target -- TARGET is the live Claude sessions the fleet fills to now: the live count plus what the
 # Claude accounts' spend has spare at their weekly pace (claude-acct's fleet.spare, from ACCT_ROWS when
 # the caller already read it: the working Opus sessions more that keeps holds on top of the measured
@@ -110,10 +118,7 @@ holder_takes() {
 pace_target() {
   local spare live
   spare=$(jq -r '.fleet.spare // empty' <<<"$(acct_rows)" 2>/dev/null)
-  # bounded: an epoch second or a count
-  live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
-    'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" \
-    "$FLEET_STATE_FILE" 2>/dev/null)
+  live=$(live_counts)
   # A profile file that fails its check reads every run as unwatched: no live run to count, so no pace (cmd_run holds).
   TOTAL_LIVE=$(run_types_ok && jq -r '.live // empty' <<<"$live" 2>/dev/null)
   NEEDS_LIVE=$(jq -r '.needs // empty' <<<"$live" 2>/dev/null)
@@ -215,16 +220,41 @@ held_return() {
   return 0
 }
 
-# outside_mark -- records on each queued item the other open red that holds it, as agent-queue's
-# `outside_hold` ("cluster <fleet-shepherd infra>" for cluster work), and clears
-# it with an `outside_cleared` stamp once that red no longer holds it, so `ready` and the queued age
-# count only the wait dispatch itself owns (ask eUUTE6, ar-4554). The item keeps no hold, so the pass
-# weighs it as before.
-# Why: seven fixes since 2026-11-24 each let one held class out of queued/, and the next trip came from
-# a class still held: on 2026-12-01 hc-1103 (k3s NotReady) and db-429, db-461 (the unity pool finding)
-# made the p90 436m against its 420m bound, while each outage had its own watch.
+# held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: files (another
+# item holds a file it names, or an earlier queued one naming it goes first) or live (a run of its own is live). item_skip
+# writes one an item a gate, so an item held pass after pass writes one. Run after the pass.
+# Why: those items never reached a pick, so nothing named them: validate-ar-9120-19fe819e sat queued 3h behind the
+# lock rule on 2026-12-15 with no line saying why (ar-9880).
+held_mark() {
+  local it by project
+  while IFS= read -r it; do
+    [ -n "$it" ] || continue
+    # A client's project hidden here gets pick's hidden event, by slug: its headline and area stay off the chain log.
+    project=$(jq -r '.project // ""' <<<"$it")
+    [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
+    if [ -n "$project" ] && ! project_visible "$project"; then item_skip "$it" hidden "$(jq -r .slug <<<"$it")"; continue; fi
+    by=$(jq -r '.held.by // ""' <<<"$it")
+    case $(jq -r '.held.gate // ""' <<<"$it") in
+      files) item_skip "$it" files "$(item_headline "$it") (lock $(jq -r '.held.lock // ""' <<<"$it") is held by $by)" ;;
+      live) item_skip "$it" live "$(item_headline "$it") (session $by is still live)" ;;
+    esac
+  done < <(runnable_held 2>/dev/null)
+  return 0
+}
+
+# outside_mark -- records on each queued item what holds it from outside dispatch's own wait, as agent-queue's
+# `outside_hold`: another open red ("cluster <fleet-shepherd infra>" for cluster work), or the human's core-only
+# policy for its row (core_gate's reason, the words start_item_prep refuses it with). It clears the mark with an
+# `outside_cleared` stamp once nothing holds it, so `ready` and the queued age count only the wait dispatch itself
+# owns (ask eUUTE6, ar-4554). The item keeps no hold, so the pass weighs it as before and starts it once it may.
+# A board that cannot be read leaves an item's mark as it was.
+# Why: each fix since 2026-11-24 let one held class out of the age, and the next trip came from a class still
+# counted: on 2026-12-01 hc-1103 (k3s NotReady) and db-429, db-461 (the unity pool finding) made the p90 436m against
+# its 420m bound while each outage had its own watch; on 2026-12-11 four unity-core-playground items core-only held
+# made it 790m with ten items ready.
 outside_mark() {
-  local it slug why was now cwords='' cread=0
+  local it slug why was now cwords='' cread=0 row feed
+  local CORE_ROW=$CORE_ROW
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
@@ -232,6 +262,12 @@ outside_mark() {
     if cluster_item "$it"; then
       [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
       [ -z "$cwords" ] || why="cluster $cwords"
+    fi
+    row=$(jq -r '.row // ""' <<<"$it")
+    if [ -z "$why" ] && [ -n "$row" ]; then
+      # The board's core verdicts, read once for the whole loop (core_gate runs in a subshell and keeps none).
+      [ -n "$CORE_ROW" ] || ! dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "${row%%:*}" || ! feed=$(promote_feed </dev/null) || CORE_ROW=$(core_row_ids "$feed")
+      why=$(core_gate "${row%%:*}" "${row#*:}" "$(jq -r '.task // "" | split("\n")[0]' <<<"$it")" </dev/null) || continue
     fi
     was=$(jq -r '.outside_hold // ""' <<<"$it")
     [ "$why" != "$was" ] || continue
@@ -246,7 +282,8 @@ outside_mark() {
 }
 
 # active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`), or
-# pass_room's one read of them (ACTIVE_SNAP) while it counts. item_sessions and live_where read through it.
+# the one read of them a step that moves no item took into its local ACTIVE_SNAP (each agent-queue start is about
+# 50 ms, ar-9956), unset again when that read failed. item_sessions, live_where and lock_holders read through it.
 active_items() {
   if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"
   else agent-queue list --json --state active 2>/dev/null; fi
@@ -489,12 +526,29 @@ human_floor_start() {
   return "$rc"
 }
 
-# acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else one asked now.
-acct_rows() { printf '%s\n' "${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}"; }
+# acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else the one the round's
+# pick read (PICK_ACCT_ROWS, start_round_pick), else one asked now.
+acct_rows() { printf '%s\n' "${ACCT_ROWS:-${PICK_ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}}"; }
+
+# shared_read <key> <command...> -> the command's stdout, stderr and rc, read once a round of picks: the first
+# call in the round (PICK_SHARE, start_round_pick) runs it and keeps all three under <key>, each later call of the
+# round replays them, a failed read too (a route's refusal is its nonzero rc); with no round open, it runs now.
+# Its callers read in $(...), which can fill no variable of the round's, so the answer is kept in a file. Only a read no pick of the round changes goes through it:
+# nothing launches until the round's picks end (start_round_run). Why: a 13-start queue step spent about 45 s
+# reading the same github budget, started events, ladder rows and routes once a pick (ar-9334, ar-9444); the started
+# events are the command's one record read now (record_read).
+shared_read() {
+  local f
+  [ -n "${PICK_SHARE:-}" ] || { "${@:2}"; return; }
+  f=$PICK_SHARE/${1//\//%}
+  [ -e "$f.rc" ] || { "${@:2}" >"$f.out" 2>"$f.err"; echo "$?" >"$f.rc"; }
+  cat "$f.out"; [ ! -s "$f.err" ] || cat "$f.err" >&2
+  return "$(<"$f.rc")"
+}
 
 # acct_room -- the account a run start may take, from claude-acct's published answer: one
 # `claude-acct room --json` a step (ACCT_ROWS holds it, local to the caller that shares it; each
-# start asks afresh, since a start moves the burn). Its pick, the best account with room; while a
+# pick of a round reads afresh, since a start moves the burn: acct_rows). Its pick, the best account with room; while a
 # floor is open and there is none, the best refused for its pace alone (room.reasons == ["pace"]):
 # the reserve, its 5h window and committed burn still refuse. Sets ACCT_DIR (empty for the main
 # account), ACCT_WHY (claude-acct's own refusal sentence, plus why an open floor lifted none) when none may, and ACCT_PAST_PACE=1 when
@@ -597,6 +651,47 @@ short_floor_start() {
   return "$rc"
 }
 
+# record_read -> `notes log --days 2 --json`, the chain record the start window (started_epochs), the reap moves
+# (hour_events) and the last run start (last_run_start) read, with notes' rc: nonzero when it cannot be read, so a
+# reader fails closed rather than reading an empty record as no starts and no moves. One command keeps one read
+# (in SCRATCH, the command's scratch dir, scratch.sh) while the record file (NOTES_INGEST) is
+# unchanged: any line written since, by this command's own starts or any other writer, keys a fresh read. A failed
+# read is not kept, so the next reader tries again. With no scratch dir, or a record file it cannot stat (so no change
+# it could see), it reads now. Why: every gate of a pass, once a candidate, read the whole record again (ar-10092).
+record_read() {
+  local f key t rc
+  # Keyed before the read: a line that lands during it leaves this copy under a key the file no longer has.
+  [ -n "${SCRATCH:-}" ] && [ -d "$SCRATCH" ] && key=$(stat -c '%i.%s.%.9Y' "$NOTES_INGEST" 2>/dev/null) ||
+    { notes log --days 2 --json 2>/dev/null; return; }
+  f=$SCRATCH/log.$key
+  # A copy another reader just replaced is gone before cat opens it: read afresh then.
+  [ ! -e "$f" ] || ! cat "$f" 2>/dev/null || return 0
+  t=$SCRATCH/part.$key.$BASHPID   # named here: in the command's own redirect, $BASHPID would expand in its forked child
+  notes log --days 2 --json >"$t" 2>/dev/null; rc=$?
+  [ "$rc" = 0 ] || { rm -f "$t"; return "$rc"; }
+  mv -f "$t" "$f" || return 1
+  # One copy a command: a copy under an older key is a record no reader keys again, so it goes now (a reader that
+  # opened it keeps reading). Why: a long kick kept one 6.8 MB copy per record change, 59 copies and 376 MiB of
+  # razer's tmpfs /tmp in 8 min (2026-12-17, ar-10135).
+  local old
+  for old in "$SCRATCH"/log.*; do [ "$old" = "$f" ] || rm -f "$old"; done
+  cat "$f"
+}
+
+# record_unread -> the words for a record record_read could not read, which a reader that fails closed says.
+record_unread() { echo "the chain record (notes log --days 2 --json) could not be read"; }
+
+# started_epochs <now> -> the epoch second of each dispatch `started` event in the WAKE_SETTLE_MIN minutes before
+# <now>, one a line; an event whose time cannot be parsed reads as <now>. pending_load's read; rc 1 when the
+# record cannot be read (record_read).
+started_epochs() {
+  local log
+  log=$(record_read) || return 1
+  # bounded: two epoch seconds
+  jq -r --argjson now "$1" --argjson c "$(( $1 - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
+    select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' <<<"$log" 2>/dev/null
+}
+
 # pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
 # (the `started` lines the log already holds) and the load they have
 # not yet put on the pace's reading. A start's load arrives minutes late on the 1-min average, so a loop of starts that
@@ -610,29 +705,30 @@ short_floor_start() {
 # old is in it for age/span of its load, and counts the rest (1 - age/span), nothing once older than
 # the span. Counted whole for the window on top of the busy reading it was counted twice, and the
 # double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228). A start whose time cannot be
-# parsed counts whole.
+# parsed counts whole. A record it cannot read (started_epochs) prints nothing, says so on stderr and returns 1: the
+# starts are unknown, never 0, so the load gate holds (load_why).
 pending_load() {
   local cores=${1:-$(pace_cores)} now eps busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
   now=$(date +%s)
-  eps=$(notes log --days 2 --json 2>/dev/null |
-    # bounded: two epoch seconds
-    jq -r --argjson now "$now" --argjson c "$(( now - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
-      select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' 2>/dev/null)
+  eps=$(started_epochs "$now") || { echo "pending_load: $(record_unread), so the starts of the last ${WAKE_SETTLE_MIN} min are unknown" >&2; return 1; }
   read -r busy span < <(cpu_busy "$cores") || true
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
   if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
-  LC_ALL=C awk -v now="$now" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" '
+  # The epochs may be the command's shared read (record_read), taken before now: the window is cut again here.
+  LC_ALL=C awk -v now="$now" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v win="$(( WAKE_SETTLE_MIN * 60 ))" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" '
     NF { age = now - $1; if (age < 0) age = 0
+         if (age > win) next
          w = (decay && span > 0) ? 1 - age / span : 1
          if (w > 0) { n++; s += w } }
     END { n += dry; s += dry; printf "%d %.1f\n", n, s * l }' <<<"$eps"
 }
 
 # load_why -> why this machine's load holds a start, or nothing. Every start reads it: no floor goes past it
-# (plan floors-obey-load P1, the human 2026-12-08: only load and the weekly pace cap a start).
+# (plan floors-obey-load P1, the human 2026-12-08: only load and the weekly pace cap a start). Recent starts it
+# cannot count (pending_load fails) hold too, as "load unknown: ...".
 # over_pace <load> <cores> [pending] -- that load, plus what recent starts will add, is over the
 # MAX_LOAD pace per core. This machine's gate (its load from pace_load) and each fleet worker's
 # (its probe's 1-min load, host_why) read it the same way.
@@ -704,7 +800,8 @@ load_why() {
   local load load1 busy cores starts pend
   cores=$(pace_cores)
   read -r load load1 busy < <(pace_load "$cores")
-  read -r starts pend < <(pending_load "$cores")
+  # Unknown starts hold the start (fail closed): read as none, a pass started into a load its starts had not shown yet.
+  read -r starts pend < <(pending_load "$cores" 2>/dev/null) || { echo "load unknown: $(record_unread), so the starts of the last ${WAKE_SETTLE_MIN} min cannot be counted against the ${MAX_LOAD} pace"; return 0; }
   over_pace "$load" "$cores" "$pend" &&
     echo "load ${load}$([ "$busy" = - ] || echo " (1-min load $load1, $busy cores busy; the pace reads the lower)")$([ "$starts" = 0 ] || echo " plus $pend for $starts started in the last ${WAKE_SETTLE_MIN} min") on ${cores} cores is over the ${MAX_LOAD} pace"
   return 0
@@ -775,8 +872,9 @@ cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""
 # host keys): one tagged needs:cluster (a session sets it on its own item,
 # `agent-queue set <slug> tags="<its tags> needs:cluster"`, which replaces the list; trader tr-109 failed four runs on razer-laptop, Forbidden on
 # freqtrade jobs, ar-5944), or a research row of a cluster_item project (hc-700 ran on a worker with no
-# kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl --context home-k3s, a trader-db
-# port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
+# kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl, home-k3s, a trader-db
+# port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830, and hc-1553, "Run kubectl
+# on the workstation", a hand-filed row with no #needs/cluster, did the same past a match on kubectl --context, ar-9392). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
 # live step needs rbw, the SOPS age key and the fleet ssh aliases, and three ran on razer-laptop, which
 # has none (asks lwG1vz and TFs3Mt, row hc-1300, 2026-11-28; hc-1337, ar-7354).
 # It starts only on the machine with the login, the tools lease holder (fleet_tools_host, fleet-hosts.sh).
@@ -855,14 +953,30 @@ bot_read_item() {
   case ${g##* } in none|read) echo "$g" ;; *) return 1 ;; esac
 }
 
-# lease_item <item json> -- rc 0 for an item only the tools lease holder (fleet_tools_host) starts: it needs the cluster
-# login (cluster_login_item) or lands on a repo whose grant refuses the forge bot (bot_read_item).
-lease_item() { cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+# dispatch_lease_item <item json> -- rc 0 for an item tagged needs:lease: its proof reads the fleet lease holder's live
+# dispatch state (fleet-dispatch headroom --live and stats, claude-acct room --json), which answers only there: a worker
+# holds no onward ssh key to the holder, so holder_hop ends in a refused ssh login (verify-ar-8419, ar-8906).
+dispatch_lease_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:lease "* ]]; }
+
+# lease_item <item json> -- rc 0 for an item only one lease's holder starts (lease_host): it reads the fleet lease
+# holder's dispatch state (dispatch_lease_item), needs the cluster login (cluster_login_item) or lands on a repo whose
+# grant refuses the forge bot (bot_read_item), the last two on the tools lease holder (fleet_tools_host).
+lease_item() { dispatch_lease_item "$1" || cluster_login_item "$1" || bot_read_item "$1" >/dev/null; }
+
+# lease_host <item json> -> the holder of the lease a lease_item needs (fleet_lease_host): the fleet lease for a
+# needs:lease item, the tools lease otherwise; nothing for this machine, rc 1 when no holder is known.
+lease_host() { if dispatch_lease_item "$1"; then fleet_lease_host fleet; else fleet_tools_host; fi; }
 
 # lease_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing when it can (it
-# is no lease_item, or the machine holds the tools lease).
+# is no lease_item, or the machine holds each lease the item needs).
 lease_why() {
   local login need tail g
+  if dispatch_lease_item "$1"; then
+    need="its proof reads the fleet lease holder's live dispatch state (needs:lease)" tail='which only %s, the fleet lease holder, answers locally'
+    login=$(fleet_lease_host fleet) || { echo "$need, and no machine is known to hold the fleet lease (fleet-lease status)"; return 0; }
+    # shellcheck disable=SC2059 # tail is the format above
+    [ "${2:-}" = "$login" ] || { printf "%s, $tail\n" "$need" "${login:-this machine}"; return 0; }
+  fi
   if cluster_login_item "$1"; then need='it needs the cluster login (needs:cluster)' tail='which only %s, the tools lease holder, has'
   elif g=$(bot_read_item "$1"); then need="it lands on ${g% *}, where the forge bot $DISPATCH_FORGE_BOT has $([ "${g##* }" = read ] && echo 'read access only' || echo 'no access')" tail='so only %s, the tools lease holder, may push there'
   else return 0
@@ -873,10 +987,11 @@ lease_why() {
   printf "%s, $tail\n" "$need" "${login:-this machine}"
 }
 
-# workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its PR changes .github/workflows, so
+# workflow_scope_item <item json> -- rc 0 for an item tagged needs:workflow-scope: its work may change .github/workflows, so
 # its session pushes to that PR's branch (a merge-up of the base, a fix), which GitHub refuses from a token with no
 # `workflow` scope (hp-victus took ar-8370's lander, PR 5194, and tr-606 hit the same, ask P0WIla, ar-8572).
-# own_parked_pr and adopt-prs stamp it on a requeue whose PR changes a workflow (stamp_workflow_scope).
+# promote stamps it on a row whose words or brief name .github/workflows; own_parked_pr and adopt-prs on a requeue
+# whose PR changes a workflow (stamp_workflow_scope).
 workflow_scope_item() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:workflow-scope "* ]]; }
 
 # workflow_scope_why <item json> <host, empty for here> -> why that machine cannot start this item, or nothing
@@ -890,7 +1005,7 @@ workflow_scope_why() {
     if [ -n "${HOST_KIT[$2]+set}" ]; then kit=${HOST_KIT[$2]}; else kit=$(fleet_host_run "$2" fleet-dispatch kit 2>/dev/null) || kit=''; fi
     host_has "$kit" ghwf && return 0
   fi
-  echo "its PR changes .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and ${2:-this machine} has none"
+  echo "its work may change .github/workflows (needs:workflow-scope), which only a host whose gh token holds the workflow scope can push to, and ${2:-this machine} has none"
 }
 
 # load_gateway_down -- GATEWAY_DOWN, read once a pass (cmd_run clears GATEWAY_READ): "<infra words>,
@@ -940,7 +1055,7 @@ gate() {
   fi
   # The cluster is no gate here: a red or unreadable cluster (`fleet-shepherd infra`) holds only cluster work (cluster_item, in pick_item)
   # and starts that spend the gateway (load_gateway_down, in route and floor_gate).
-  github=$(fleet-assess --github 2>/dev/null)
+  github=$(shared_read github fleet-assess --github 2>/dev/null)
   case "$github" in
     '' | *unreadable*) why+=("github budget unreadable") ;;
     *LOW*) why+=("$github") ;;

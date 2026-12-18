@@ -171,6 +171,12 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
   assert_failure 1
   assert_equal "$output" ''
   [[ "$stderr" == *'human.in_loop cannot be read'*'so it reads as off'* ]] || fail "no stderr line: $stderr"
+  # In process (ar-9956): with no STAGE_SETTINGS_BIN, settings_get is the read, so a value it cannot give is off too.
+  unset STAGE_SETTINGS_BIN
+  settings_get() { echo "fleet-dispatch: human.in_loop is not set to on or off" >&2; }
+  run --separate-stderr stage_held promote
+  assert_failure 1
+  [[ "$stderr" == *'human.in_loop cannot be read (fleet-dispatch: human.in_loop is not set'*'so it reads as off'* ]] || fail "no stderr line: $stderr"
 }
 
 @test "land held: reap closes the merged item but settles no row, and once released the same close takes it" {
@@ -179,7 +185,7 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
   run cmd_reap
   assert_success
   refute_output --partial 'closed game'
-  run grep -c 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # NEGATIVE CONTROL: released, the same item's row closes on its merge proof.
   stub agent-hold 'exit 0'
@@ -190,24 +196,69 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
 
 # 2026-12-07: exits_pass read stage_held's rc inverted (`stage_held promote || return 0`), so route ran only under a
 # promote hold and board_unowned_rows climbed from 0 to 171 in a day (ar-8441).
-@test "exits_pass: promote free, the pass routes its record and queues its Inbox plans; promote held, it does neither" {
+@test "exits_pass: promote free, the pass routes its record, queues its Inbox plans and records the KPI after route; promote held, it does neither and records before (ar-8999)" {
   local calls="$SANDBOX/exits.calls"
-  row_state_write() { :; }
+  row_state_write() { echo "row_state_write $*" >> "$calls"; }
   route_rows() { echo "route_rows $*" >> "$calls"; }
   inbox_plan_items() { echo inbox_plan_items >> "$calls"; }
+  routed_record() { echo routed_record >> "$calls"; }
   hold_stages
   : > "$calls"
   run exits_pass
   assert_success
-  assert_equal "$(cat "$calls")" "route_rows $ROW_STATE"$'\ninbox_plan_items'
-  # route's rc is the pass's
+  assert_equal "$(cat "$calls")" "row_state_write --no-record"$'\n'"route_rows $ROW_STATE"$'\ninbox_plan_items\nrouted_record'
+  # route's rc is the pass's, and the pass still records
   route_rows() { echo "route_rows $*" >> "$calls"; return 1; }
+  : > "$calls"
   run exits_pass
   assert_failure
-  # NEGATIVE CONTROL: under a promote hold nothing is routed or queued, and the pass is not failed for it.
+  assert_equal "$(tail -n 1 "$calls")" routed_record
+  # an unreadable row-state routes nothing and records nothing
+  row_state_write() { echo "row_state_write $*" >> "$calls"; return 1; }
+  : > "$calls"
+  run exits_pass
+  assert_success
+  assert_equal "$(cat "$calls")" "row_state_write --no-record"
+  # NEGATIVE CONTROL: under a promote hold nothing is routed or queued, and the pass is not failed for it; its record
+  # is the one row_state_write takes itself.
+  row_state_write() { echo "row_state_write $*" >> "$calls"; }
   hold_stages promote
   : > "$calls"
   run exits_pass
   assert_success
-  assert_equal "$(cat "$calls")" ''
+  assert_equal "$(cat "$calls")" 'row_state_write '
+}
+
+# recursive-fern P1 (ar-4935): promote runs on a board save (fleet-promote.path), not only in the 15-min pass.
+@test "fill --wake tops the queue up on a board save outside the pass lock and reports WORKED; a save mid-run gets one more round; promote held or another promote running queues nothing" {
+  setup_rows
+  export DISPATCH_LOW_WATER=1 DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/board.changed"
+  : > "$DISPATCH_PROMOTE_WAKE"
+  mkdir -p "$DIR"; exec 9>"$DIR/.lock"; flock -n 9   # a pass holds its lock: the wake does not wait on it
+  run cmd_fill --wake
+  exec 9>&-
+  assert_success
+  assert_output --partial 'fill --wake: promote: 1 row(s) queued on a board save'
+  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
+  assert_not_called 'wt new'
+  # A save during the round (the stub touches the flag in its first round) gets one more round, DISPATCH_PROMOTE_ROUNDS at most.
+  rm "$AGENT_QUEUE_DIR"/queued/*.md
+  export DISPATCH_LOW_WATER=2 DISPATCH_PROMOTE_ROUNDS=2
+  saved_mid_round() {   # in run's subshell, so the stub leaves the real top_up_fill to the rest of the test
+    top_up_fill() { echo round >> "$BATS_TEST_TMPDIR/rounds"; [ -e "$BATS_TEST_TMPDIR/saved" ] || { : > "$BATS_TEST_TMPDIR/saved"; touch -d '+1 min' "$DISPATCH_PROMOTE_WAKE"; }; }
+    cmd_fill --wake
+  }
+  run saved_mid_round
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/rounds")" 2
+  # NEGATIVE CONTROL: another promote holds .promote, so this one queues nothing.
+  exec 8>"$DIR/.promote"; flock -n 8
+  run cmd_fill --wake
+  exec 8>&-
+  assert_output --partial 'fill --wake: promote: another promote is running'
+  assert_equal "$(queued_slugs)" ''
+  # NEGATIVE CONTROL: promote held, a save queues nothing.
+  hold_stages promote
+  run cmd_fill --wake
+  assert_output --partial 'fill --wake: promote: promote is held'
+  assert_equal "$(queued_slugs)" ''
 }

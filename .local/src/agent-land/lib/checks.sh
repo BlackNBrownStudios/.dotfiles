@@ -249,7 +249,7 @@ land_waited() {
 # a refusal sets handoff_off, so it is asked once. An outage wait keeps waiting too: own_parked_pr starts a
 # lander only once checks finish, and a PR with no run coming would sit in review (outage_wait).
 wait_handoff() {
-  [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
+  [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && own_run || return 0
   [ -z "$outage_open" ] || return 0
   local waited
   waited="$(land_waited)" || exit 2
@@ -548,7 +548,7 @@ first_run_wait() {
 # head_has_workflows [<dir>...]: whether HEAD has any of these workflow dirs (default: every forge's).
 head_has_workflows() {
   [ $# -gt 0 ] || set -- .github/workflows .forgejo/workflows .gitea/workflows
-  git ls-tree -d --name-only HEAD "$@" 2>/dev/null | grep -q .
+  grep -q . <<<"$(git ls-tree -d --name-only HEAD "$@" 2>/dev/null)"
 }
 
 # fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are
@@ -621,8 +621,7 @@ own_head() {
     done
     fail head "HEAD ${here:0:8} is $remote's $head_ref, but the PR still reads $seen after $try polls: re-run once $forge catches up"
   fi
-  # awk reads to EOF: an early exit SIGPIPEs git and pipefail turns that into 141 with no line
-  wt=$(git worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$head_ref" '/^worktree /{p = substr($0, 10)} $0 == b && !f { print p; f = 1 }')
+  wt=$(branch_worktree "$head_ref")
   top=$(git rev-parse --show-toplevel 2>/dev/null || true)
   if [ -n "$wt" ] && [ "$wt" = "$top" ]; then
     fail head "HEAD ${here:0:8} is not the PR's head ${head_oid:0:8} though this checkout has $head_ref: push your commits, or pull the branch, then re-run"
@@ -644,16 +643,34 @@ strict_checks() { checks_policy && [ "$strict" = yes ]; }
 
 required_checks() { checks_policy && [ "$required" = yes ]; }
 
-# moved_misses_pick: what <base> gained since the head last had it (HEAD...<base>) can affect nothing
-# the head's own run ran, so a green run of the head stands for the merge. The predicate and its rules
-# are .local/lib/moved-misses-pick.sh, which tests/gated.sh applies to the squash this lands behind.
-moved_misses_pick() {
-  local top mb moved own
-  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
-  mb=$(git merge-base HEAD "$remote/$base" 2>/dev/null) || return 1
-  moved=$(git diff --name-only --no-renames "HEAD...$remote/$base" 2>/dev/null) || return 1
-  own=$(git diff --name-only --no-renames "$mb" HEAD 2>/dev/null) || return 1
-  moved_misses_pick_files "$top" "$mb" "$moved" "$own" "$remote/$base"
+# queue_base: the merge goes through <base>'s merge queue (pr_merge): a GitHub base whose ruleset has a
+# merge_queue rule, landed without --admin. The queue's merge_group run tests the head merged with the
+# base and the PRs ahead of it, so no merge-up is pushed before or after the checks (catch_up), and
+# landers take no turns (landing_turn): the queue orders them (~/.local/src/docs/ci.md, Gate correctness).
+queue_base() { [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$queue" = yes ]; }
+
+# queue_conflict: on a queue base, a head whose merge with <base> conflicts exits 3, nothing merged or
+# pushed: GitHub builds no pull_request run for it and the queue cannot take it. Called before the checks
+# and again after them, since the base can move into a conflict while they run. The session resolves
+# that merge (one-shot step 5), the one merge of the base a queue base asks for, so a queued PR leaves the
+# queue first (pr_dequeue, GH006). Only merge-tree's status 1 is a conflict; any other failure (an old git,
+# a missing merge base) fails the fetch step.
+queue_conflict() {
+  local out behind rc=0
+  out=$(git fetch -q "$remote" 2>&1) || fail fetch "$(lastline "$out")"
+  behind=$(git rev-list --count "HEAD..$remote/$base" 2>&1) || fail fetch "$(lastline "$behind")"
+  [ "$behind" -ne 0 ] || return 0
+  out=$(git merge-tree --write-tree --quiet HEAD "$remote/$base" 2>&1) || rc=$?
+  case $rc in
+  0) echo "fetch: $remote/$base moved on by $behind; $base's merge queue tests the head merged with it, so no merge-up"
+    return 0 ;;
+  1) ;;
+  *) fail fetch "git merge-tree HEAD $remote/$base: $(lastline "$out")" ;;
+  esac
+  pr_dequeue || true
+  printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
+  land_failed conflict "behind $remote/$base by $behind and merging it conflicts"
+  exit 3
 }
 
 # hunks_near <mb> <file>: a hunk of <file> in the base's move and one in the head's own changes lie
@@ -698,7 +715,7 @@ own_files() {
 }
 
 # landing_marked <rev>: <rev> is a merge-up catch_up pushed for a base that changed lines near the head's own (LANDING_TRAILER).
-landing_marked() { git log -1 --format=%B "$1" 2>/dev/null | grep -qxF "$LANDING_TRAILER"; }
+landing_marked() { grep -qxF "$LANDING_TRAILER" <<<"$(git log -1 --format=%B "$1" 2>/dev/null)"; }
 
 # landing_blocker <merge-up|land> <strict yes|no>: prints the landing in flight on <base> that this
 # step would make stale ("#<n>, <why>"), or fails when there is none. Strict: an open PR up to date
@@ -770,15 +787,6 @@ pr_await_mergeable() {
   done
 }
 
-# head_checks_red: the head has a failed or cancelled check (a gh read a network error lost counts as red,
-# the side that merges up as before).
-head_checks_red() {
-  local red
-  pr_checks_read red --json bucket -q 'any(.[]; .bucket == "cancel" or .bucket == "fail")' || true  # gh exits 8 while a check is pending
-  [ "$red" = false ] && return 1
-  return 0
-}
-
 # head_checks_live: the head is behind <base>, merges with it cleanly, and already has checks, each
 # pending, passed or skipped (a gh read that a network error lost counts as pending), or its run is
 # still to come: none listed but a run open on the head, or each failed or cancelled check replaced
@@ -832,6 +840,22 @@ head_run_replaces() {
   esac
 }
 
+# overlap_exit <behind> <waits> <shared>: catch_up's bounded exit 3 for a base that still changes the
+# head's files after <waits> checks runs; the lander merges and pushes, so a queued PR leaves the queue first.
+overlap_exit() {
+  pr_dequeue || true
+  printf 'agent-land: %s/%s moved on by %s after %s checks runs, and %s: merge it, push and re-run once it settles\n' "$remote" "$base" "$1" "$2" "$3" >&2
+  land_failed behind "behind $remote/$base by $1 after $2 checks runs, and $3"
+  exit 3
+}
+
+# push_ready: the head can take catch_up's merge-up push, or the lander's after a conflict: it is
+# not a fork head (that is the fork's branch), and it is out of any merge queue (pr_dequeue, GH006).
+push_ready() {
+  [ "$cross" != true ] || fail push "the PR head is on a fork: git push HEAD to that fork's $head_ref, then re-run"
+  pr_dequeue || fail push "#$pr is in $base's merge queue and the dequeue failed, so no merge-up can be pushed"
+}
+
 # catch_up before|after [<waits>]|workflow: merge <remote>/<base> into a head behind it and push, status 1 once pushed,
 # 0 when nothing was merged. before and after may land or wait behind a move that cannot touch the head;
 # workflow (stale_workflow_run) always merges, since the head's run cannot start without the base's fix.
@@ -849,8 +873,6 @@ catch_up() {
   if [ "${1:-}" = after ]; then
     if [ -z "$fj" ] && [ "${2:-0}" -ge "$CATCHUP_WAITS" ]; then
       why='during the checks on the merged-up head'
-    elif moved_misses_pick; then
-      why="and none of it can affect a test the head's own run picked"
     elif [ -z "$fj" ]; then
       why='during the checks'
     elif [ "${2:-0}" -ge "$FJ_CATCHUP_MAX" ]; then
@@ -859,34 +881,21 @@ catch_up() {
       land_failed fetch "$remote/$base moved on during $2 merged-up check runs"
       exit 3
     fi
-  elif [ "${1:-}" = before ] && [ -z "$fj" ] && ! strict_checks && ! base_touches_head >/dev/null && moved_misses_pick && ! { [ -n "$MISS_BROAD" ] && head_checks_red; }; then
-    # Before the checks: a GitHub base that asks no up-to-date head gets no catch-up push for a move that changes no file the head changes and can affect no test the head's run picks; each push is a full run at the back of the pool (ar-6492).
-    # A red head too, since such a move cannot carry its fix (ar-7175), unless it picks a broad test (MISS_BROAD), which every head runs: the red may be main's and the move its fix.
-    # The cheap file test goes first, the picker next, the gh read last.
-    why="and none of it can affect a test the head's own run picks"
   fi
   if [ -n "$why" ] && ! strict_checks &&
     git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1; then
     local shared
     if ! shared=$(base_touches_head); then
-      if [ "${1:-}" = before ]; then
-        echo "fetch: $remote/$base moved on by $behind $why; pushing no catch-up head (no strict checks on $base)"
-      else
-        echo "fetch: $remote/$base moved on by $behind $why; landing that green head behind it (no strict checks on $base)"
-      fi
+      echo "fetch: $remote/$base moved on by $behind $why; landing that green head behind it (no strict checks on $base)"
       return 0
     fi
-    if [ "${2:-0}" -ge "$CATCHUP_OVERLAP_WAITS" ]; then
-      printf 'agent-land: %s/%s moved on by %s after %s checks runs, and %s: merge it, push and re-run once it settles\n' "$remote" "$base" "$behind" "$2" "$shared" >&2
-      land_failed behind "behind $remote/$base by $behind after $2 checks runs, and $shared"
-      exit 3
-    fi
+    [ "${2:-0}" -lt "$CATCHUP_OVERLAP_WAITS" ] || overlap_exit "$behind" "$2" "$shared"
     echo "fetch: $remote/$base moved on by $behind $why, but $shared; merging it up and re-checking"
     mark=(-m "Merge $remote/$base into $head_ref" -m "$LANDING_TRAILER")
   fi
   ! landing_turn merge-up || { catch_up "$@"; return; }
   # Before the merge, so a refusal leaves the checkout as it was. A fork head is not origin's branch.
-  [ "$cross" != true ] || fail push "the PR head is on a fork: git push HEAD to that fork's $head_ref, then re-run"
+  push_ready
   local pre
   pre=$(git rev-parse HEAD)
   if ! out=$(git merge -q --no-edit ${mark[@]+"${mark[@]}"} "$remote/$base" 2>&1); then

@@ -27,7 +27,7 @@ MANIFEST_DIR="${TMUX_SERVERS_DIR:-$HOME/.config/tmux-servers}"
 # listed, refuses hop/root/goto and declares nothing here, so what it names opens where you are.
 world_hidden() {
   [ -r "$MANIFEST_DIR/hidden" ] || return 1
-  sed 's/#.*//; s/[[:space:]]//g' "$MANIFEST_DIR/hidden" | grep -qxF -- "$1"
+  grep -qxF -- "$1" <<<"$(sed 's/#.*//; s/[[:space:]]//g' "$MANIFEST_DIR/hidden")"
 }
 
 # world_files -- "<world> <manifest>" for each world this machine has not hidden.

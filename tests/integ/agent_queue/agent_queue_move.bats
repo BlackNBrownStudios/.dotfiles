@@ -19,8 +19,8 @@ load 'common'
   run "$AQ" return gt --why "back to the board"
   assert_success
   # The met at:11:00 stays behind; the live after: names its row; the follower waits on the returned row.
-  assert_called "ptask game --agent tag --add after/gm-9 --add rbw/infra/y --add at/1300 --add ask/a1/a gm-7"
-  assert_called "ptask game --agent tag --add after/gm-7 gm-8"
+  assert_called "ptask game --owner agent tag --add after/gm-9 --add rbw/infra/y --add at/1300 --add ask/a1/a gm-7"
+  assert_called "ptask game --owner agent tag --add after/gm-7 gm-8"
   # The gates go on while the row is still started.
   [ "$(grep -n 'tag --add after/gm-9' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" -lt "$(grep -n 'unstart gm-7' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" ]
   # An after: on an item with no row has no board form: the return is refused and nothing closes.
@@ -35,7 +35,7 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return norow --why "back"
   assert_success
-  assert_called "ptask game --agent unstart gm-6"
+  assert_called "ptask game --owner agent unstart gm-6"
   [ -z "$(grep "tag .*gm-6" "$NOTES_FIXTURE/calls.log")" ]
   # --drop closes the rows, so it writes no gate.
   : > "$NOTES_FIXTURE/calls.log"
@@ -75,7 +75,7 @@ load 'common'
   run "$AQ" return own --why "back"
   assert_success
   assert_output --partial "dropped pr:Org/game#5"
-  assert_called "ptask game --agent tag --add pr/Org/game/6 gm-3"
+  assert_called "ptask game --owner agent tag --add pr/Org/game/6 gm-3"
   refute grep -q 'pr/Org/game/5' "$NOTES_FIXTURE/calls.log"
 }
 
@@ -87,7 +87,7 @@ load 'common'
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" return gx --why "back"
   assert_failure
-  assert_output --partial "did not take its gates, so it stays started: notes ptask game --agent tag --add rbw/infra/y gm-4"
+  assert_output --partial "did not take its gates, so it stays started: notes ptask game --owner agent tag --add rbw/infra/y gm-4"
   refute grep -q 'unstart gm-4' "$NOTES_FIXTURE/calls.log"
 }
 
@@ -115,14 +115,14 @@ load 'common'
   refute grep -qE ' (tag|unstart) ' "$NOTES_FIXTURE/calls.log"
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: waits on p1" --gate '#ask/p1'
   assert_success
-  assert_called "ptask game --agent tag --add ask/p1 gm-7"
+  assert_called "ptask game --owner agent tag --add ask/p1 gm-7"
   [ "$(grep -n 'tag --add ask/p1' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" -lt "$(grep -n 'unstart gm-7' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" ]
   # NEGATIVE CONTROL: another caller's plain return (reap, the human) needs no gate.
   "$AQ" add --project game --running --from shepherd --slug other "other work" >/dev/null
   "$AQ" set other row=game:gm-8 >/dev/null
   AGENT_QUEUE_ITEM=blk run "$AQ" return other --why "back"
   assert_success
-  assert_called "ptask game --agent unstart gm-8"
+  assert_called "ptask game --owner agent unstart gm-8"
   # A gate needs a row to carry it, and --drop writes none.
   "$AQ" add --project game --running --from shepherd --slug norow "no row" >/dev/null
   run "$AQ" return norow --why "back" --gate ask/p1
@@ -138,7 +138,7 @@ load 'common'
   printf 'id: d1\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\n' > "$AGENT_ASK_ROOT/game/d1.md"
   "$AQ" add --project game --running --from shepherd --slug blk "blocked work" >/dev/null
   "$AQ" set blk row=game:gm-7 >/dev/null
-  waiting() { printf '{"inbox":{"lines":[{"source":"outbox","profile":"p","text":"x","raw":"- [ ] #agent #p:game #from/%s fix(game): the prerequisite #size/s"}]},"rows":[{"project":"game","lane":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' "$1" > "$NOTES_FIXTURE/board.json"; }
+  waiting() { printf '{"inbox":{"lines":[{"source":"outbox","profile":"p","text":"x","raw":"- [ ] #agent #p:game #from/%s fix(game): the prerequisite #size/s"}]},"rows":[{"project":"game","owner":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' "$1" > "$NOTES_FIXTURE/board.json"; }
   : > "$NOTES_FIXTURE/calls.log"
   # The answered ask is the bug's gate: it holds nothing. No line waits yet: nothing to wait for.
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: prerequisite untriaged" --ask d1 --gate ask/d1
@@ -155,8 +155,8 @@ load 'common'
   waiting BLK
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: waits on its follow-up" --gate outbox/blk
   assert_success
-  assert_called "ptask game --agent tag --add outbox/blk gm-7"
-  assert_called "ptask game --agent unstart gm-7"
+  assert_called "ptask game --owner agent tag --add outbox/blk gm-7"
+  assert_called "ptask game --owner agent unstart gm-7"
   run "$AQ" gate --json outbox/blk
   assert_failure 3; assert_output --partial '"state":"pending"'
   # Triage files one line as gm-9 while another from blk still waits: the row waits on gm-9 beside the gate.
@@ -164,14 +164,14 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" outbox-filed blk game:gm-9 profile=p
   assert_success; assert_output "game:gm-7 after/gm-9"
-  assert_called "--profile p ptask game --agent tag --add after/gm-9 gm-7"
+  assert_called "--profile p ptask game --owner agent tag --add after/gm-9 gm-7"
   refute grep -q 'remove outbox/blk' "$NOTES_FIXTURE/calls.log"
   # The last line filed: the gate is swapped. The row itself is never gated on itself.
-  printf '{"inbox":{"lines":[]},"rows":[{"project":"game","lane":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' > "$NOTES_FIXTURE/board.json"
+  printf '{"inbox":{"lines":[]},"rows":[{"project":"game","owner":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' > "$NOTES_FIXTURE/board.json"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" outbox-filed blk game:gm-9 profile=p
   assert_success; assert_output "game:gm-7 after/gm-9"
-  assert_called "--profile p ptask game --agent tag --add after/gm-9 --remove outbox/blk gm-7"
+  assert_called "--profile p ptask game --owner agent tag --add after/gm-9 --remove outbox/blk gm-7"
   run "$AQ" outbox-filed blk game:gm-7
   assert_success; assert_output ""
   # A #from tag that ends a sentence still names its writer.
@@ -185,7 +185,7 @@ load 'common'
 }
 
 # 2026-12-08: about 18 land-train closes carried no end_reason, so fleet-bench counted them uncaused (ar-8501).
-@test "a failed close of a merge train's item records end_reason stopped; another filer's, an ok close and an explicit --end are left as given" {
+@test "a failed close of a merge train's item records end_reason stopped; an ok close and an explicit --end are left as given" {
   "$AQ" add --running --project game --from auto:train --slug land-train-9 "land train #9: #1" >/dev/null
   run "$AQ" move land-train-9 done --status failed
   assert_success
@@ -199,10 +199,70 @@ load 'common'
   run "$AQ" move land-train-11 done --status failed --end provider
   assert_success
   assert_equal "$(field "$(done_item land-train-11)" end_reason)" provider
-  "$AQ" add --running --project game --from session --slug other "other" >/dev/null
-  run "$AQ" move other done --status failed
+}
+
+# 2026-12-15 (ar-9764): sessions, ask-resume and the canary close failed with no --end, so hc-2137 and 10 more since
+# 2026-12-08 said nothing about how their run ended. Every failed close with none records stopped.
+@test "a failed close with no --end records end_reason stopped from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
+  "$AQ" add --running --project game --from session --slug s1 "s1" >/dev/null
+  CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=s1 run "$AQ" move s1 done --status failed
   assert_success
-  assert_equal "$(field "$(done_item other)" end_reason)" ""
+  assert_equal "$(field "$(done_item s1)" end_reason)" stopped
+  [[ "$(field "$(done_item s1)" note)" == "closed failed with no reason given"* ]] || fail "note: $(field "$(done_item s1)" note)"
+  "$AQ" add --running --project game --slug s2 "s2" >/dev/null
+  run "$AQ" move s2 done --status failed --why "the gate stayed red"
+  assert_success
+  assert_equal "$(field "$(done_item s2)" end_reason) $(field "$(done_item s2)" note)" "stopped the gate stayed red"
+  # NEGATIVE CONTROLS: a given --end, an end the run already recorded, and a cancel keep what they had.
+  "$AQ" add --running --project game --slug s3 "s3" >/dev/null
+  run "$AQ" move s3 done --status failed --end timeout
+  assert_success
+  assert_equal "$(field "$(done_item s3)" end_reason)" timeout
+  "$AQ" add --running --project game --slug s4 "s4" >/dev/null
+  "$AQ" set s4 end_reason=limit >/dev/null
+  run "$AQ" move s4 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item s4)" end_reason)" limit
+  "$AQ" add --running --project game --slug s5 "s5" >/dev/null
+  run "$AQ" cancel s5
+  assert_success
+  assert_equal "$(field "$(done_item s5)" end_reason)" ""
+  "$AQ" add --running --project game --from canary --slug s6 "s6" >/dev/null   # its oracle's verdict is its cause
+  run "$AQ" move s6 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item s6)" end_reason)" ""
+}
+
+# 2026-12-11 (ar-9031): 29 of 30 failed items sampled had no reason line.
+@test "a failed close records why: --why as the note, an observed line when it has no reason, an existing end_reason or note left as it is" {
+  "$AQ" add --running --project game --from session --slug w1 "w1" >/dev/null
+  run "$AQ" move w1 done --status failed --why "the PR was abandoned"
+  assert_success
+  assert_equal "$(field "$(done_item w1)" note)" "the PR was abandoned"
+  "$AQ" add --running --project game --from session --slug w2 "w2" >/dev/null
+  CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=w2 run "$AQ" move w2 done --status failed
+  assert_success
+  [[ "$(field "$(done_item w2)" note)" == "closed failed with no reason given"*"(w2)" ]] || fail "note: $(field "$(done_item w2)" note)"
+  "$AQ" add --running --project game --from session --slug w3 "w3" >/dev/null
+  run "$AQ" move w3 done --status failed --end provider
+  assert_success
+  assert_equal "$(field "$(done_item w3)" note)" ""
+  "$AQ" add --running --project game --from session --slug w4 "w4" >/dev/null
+  "$AQ" set w4 "note=session x ended before it closed the item" >/dev/null
+  run "$AQ" move w4 done --status failed
+  assert_success
+  assert_equal "$(field "$(done_item w4)" note)" "session x ended before it closed the item"
+  "$AQ" add --running --project game --from session --slug w5 "w5" >/dev/null
+  run "$AQ" move w5 done --status failed --why $'two\nlines'
+  assert_failure; assert_output --partial "--why is one line"
+  "$AQ" add --running --project game --from session --slug w6 "w6" >/dev/null
+  run "$AQ" move w6 review --why "nope"
+  assert_failure; assert_output --partial "--as and --ask record a cancel"
+  # A move back to queued takes one line of why for its item-moved event (queue_on_ask's "on ask <id>"), never --ask.
+  run "$AQ" move w6 queued --cause blocked --why "on ask A1" --ask A1
+  assert_failure; assert_output --partial "--as and --ask record a cancel"
+  run "$AQ" move w6 queued --cause blocked --why "on ask A1"
+  assert_success
 }
 
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
@@ -230,7 +290,7 @@ load 'common'
   # No board gate, and the model is not charged a redo.
   assert_not_called "tag --add hold/"
   # Its row goes back to Next up: the move runs in a subshell, and its mark still reaches the row.
-  assert_called "ptask game --agent start gm-4"
+  assert_called "ptask game --owner agent start gm-4"
   run grep '^model-lane' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
@@ -247,7 +307,7 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" requeue hand --hold mac-desktop
   assert_success
-  assert_not_called "ptask level --agent add"
+  assert_not_called "ptask level --owner agent add"
   f="$(item queued hand)"
   [ -n "$f" ] || fail "hand is not queued"
   [ "$(field "$f" tags)" = hold:mac-desktop ]
@@ -343,7 +403,7 @@ load 'common'
   [ "$(field "$(item queued legal)" tags)" = "hold:mac-desktop desk:auth" ]
 }
 
-# ar-7309: a wait on the human is no queue hold; reap returns the item to its row behind the ask (ask_home).
+# ar-7309: a wait on the human is no requeue; reap holds the item on the ask (ask_home: its row, else queued/ on an ask: tag).
 @test "requeue --ask is gone: it prints usage and leaves the item running" {
   "$AQ" add --project game --running --slug codexrun "pick a palette" >/dev/null
   "$AQ" set codexrun row=game:gm-9 >/dev/null
@@ -357,7 +417,7 @@ load 'common'
   printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   "$AQ" add --project game --running --slug cut "cut the beta" >/dev/null
-  "$AQ" set cut "session=lab:game-agent-1" "row=game:gm-7" "profile=bnb" "lane=human" >/dev/null
+  "$AQ" set cut "session=lab:game-agent-1" "row=game:gm-7" "profile=bnb" "owner=human" >/dev/null
   "$AQ" claim cut --sid e4347d61 >/dev/null
   run "$AQ" reopen cut
   assert_failure; assert_output --partial "still active"
@@ -374,20 +434,19 @@ load 'common'
   [ "$(field "$f" session)" = "lab:game-agent-1" ] || fail "session: was lost"
   [ "$(field "$f" sessions)" = e4347d61 ] || fail "sessions: was lost"
   [ "$(field "$f" note)" = "reopened from done (failed: session lab:game-agent-1 ended before it closed the item): reap read live e4347d61 as gone" ] || fail "note: $(field "$f" note)"
-  # A human-lane row, so no --agent: started again on its own board, and marked running.
+  # A human-lane row, so no --owner agent: started again on its own board, and marked running.
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output "notes --profile bnb ptask game start gm-7
 notes --profile bnb ptask game run gm-7"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cut.md 2>/dev/null)" ] || fail "a done copy was left behind"
-  # --to waiting stamps waiting:; no lane is the agent lane, and no profile is notes' default.
+  # No lane is the agent lane, and no profile is notes' default.
   "$AQ" move cut done --status failed >/dev/null
-  sed -i '/^lane: /d; /^profile: /d' "$AGENT_QUEUE_DIR"/done/*/*-cut.md
+  sed -i '/^owner: /d; /^profile: /d' "$AGENT_QUEUE_DIR"/done/*/*-cut.md
   : > "$NOTES_FIXTURE/calls.log"
-  "$AQ" reopen cut --to waiting >/dev/null
-  [ -n "$(field "$(item waiting cut)" waiting)" ] || fail "--to waiting did not stamp waiting:"
+  "$AQ" reopen cut >/dev/null
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes ptask game --agent start gm-7
-notes ptask game --agent run gm-7"
+  assert_output "notes ptask game --owner agent start gm-7
+notes ptask game --owner agent run gm-7"
   # A row that will not start again fails the reopen, after the item is back.
   "$AQ" move cut done --status failed >/dev/null
   printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/notes"
@@ -454,8 +513,8 @@ STUB
   [ "$(field "$f" sessions)" = c7cdc5f5 ] || fail "sessions: was lost"
   [[ "$(field "$f" note)" == "reopened from done (returned"*"): agent-land #3361 lands it" ]] || fail "note: $(field "$f" note)"
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes ptask game --agent start gm-8
-notes ptask game --agent run gm-8"
+  assert_output "notes ptask game --owner agent start gm-8
+notes ptask game --owner agent run gm-8"
 }
 
 # ar-1031: agent-land closed shape-city-steam-console and its row on dotfiles-private#652, a side PR.
@@ -479,9 +538,9 @@ notes ptask game --agent run gm-8"
   [ -z "$(field "$f" closing_pr)" ] || fail "closing_pr: survived"
   [ "$(field "$f" note)" = "reopened from done (ok, unlanded O/Tools#652): a skill fix, not the store page" ] || fail "note: $(field "$f" note)"
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes --profile bnb ptask game --agent reopen gm-9 --why closed on O/Tools#652, not its work: a skill fix, not the store page
-notes --profile bnb ptask game --agent start gm-9
-notes --profile bnb ptask game --agent run gm-9"
+  assert_output "notes --profile bnb ptask game --owner agent reopen gm-9 --why closed on O/Tools#652, not its work: a skill fix, not the store page
+notes --profile bnb ptask game --owner agent start gm-9
+notes --profile bnb ptask game --owner agent run gm-9"
   # A failed close takes no --unland: nothing landed to take off.
   "$AQ" move store done --status failed >/dev/null
   run "$AQ" reopen store --unland o/game#5
@@ -531,14 +590,10 @@ notes --profile bnb ptask game --agent run gm-9"
   f="$(item running w)"
   [ -n "$(field "$f" started)" ]
   [ "$(field "$f" session)" = lab:game-agent-1 ]
-  "$AQ" move w waiting
-  [ -n "$(field "$(item waiting w)" waiting)" ]
   "$AQ" move w review
   [ -n "$(field "$(item review w)" review)" ]
   run "$AQ" list --state active
   assert_output --partial $'review\t'
-  run "$AQ" list --state waiting
-  assert_output 'queue: nothing waiting'
   run "$AQ" list --state review --json
   [ "$(jq -r .slug <<<"$output")" = w ]
   run "$AQ" move w done
@@ -681,6 +736,39 @@ notes --profile bnb ptask game --agent run gm-9"
   [ "$(field "$(item queued m)" handoffs)" = 1 ]
 }
 
+# 2026-12-17: a home-config worktree has only its `forgejo` remote, and agent-land's handoff past the cache
+# lifetime was refused there for want of an origin default branch (ar-10310).
+@test "handoff from a checkout whose only remote is its Forgejo one reads the trunk and the pushed branch there; refused naming forgejo while the branch is not pushed (ar-10310)" {
+  handoff_repo
+  # The forge: a bare repo on a host SO_FORGEJO_HOSTS lists, reached by ssh, which serves it from the sandbox.
+  git init -q --bare "$SANDBOX/forge/o/game.git"
+  printf '#!/usr/bin/env bash\ncd "%s/forge" && eval "git ${2#git-}"\n' "$SANDBOX" > "$SANDBOX/bin/ssh-forge"
+  chmod +x "$SANDBOX/bin/ssh-forge"
+  export GIT_SSH_COMMAND=ssh-forge GIT_SSH_VARIANT=simple SO_FORGEJO_HOSTS=git.example.test
+  git -C "$WT" remote remove origin
+  git -C "$WT" remote add forgejo git.example.test:o/game.git
+  # Forgejo-canonical, as home-config is: the trunk carries the mirror marker, the work is one commit past it.
+  git -C "$WT" checkout -q main
+  mkdir -p "$WT/.forgejo/workflows"
+  : > "$WT/.forgejo/workflows/mirror-to-github.yaml"
+  git -C "$WT" add .forgejo
+  git -C "$WT" -c user.email=t@t -c user.name=t commit -q -m marker
+  git -C "$WT" push -q forgejo main 2>/dev/null
+  git -C "$WT" checkout -q -B feat
+  git -C "$WT" -c user.email=t@t -c user.name=t commit -q --allow-empty -m work
+  "$AQ" add --project game --running --slug fj "fj" >/dev/null
+  # NEGATIVE CONTROL: the branch is not on the forge yet, and the refusal names the remote it must go to.
+  run "$AQ" handoff fj --note "$NOTE" --dir "$WT"
+  assert_failure
+  assert_output --partial "feat at $(git -C "$WT" rev-parse --short=12 HEAD) is not on forgejo: push it first (git push forgejo feat)"
+  [ -n "$(item running fj)" ]
+  git -C "$WT" push -q forgejo feat 2>/dev/null
+  run "$AQ" handoff fj --note "$NOTE" --dir "$WT"
+  assert_success
+  assert_output --partial "fj: handed off (1 of 2)"
+  assert_equal "$(jq -r '[.state, .salvage] | join("|")' <<<"$("$AQ" show fj --json)")" "queued|feat@$(git -C "$WT" rev-parse HEAD)"
+}
+
 @test "handoff --await parks the item in review on its own PR, no salvage, and a plain handoff clears it; AGENT_HANDOFF_MAX still refuses a third (ar-6496)" {
   handoff_repo
   git -C "$WT" push -q origin feat 2>/dev/null
@@ -696,10 +784,11 @@ notes --profile bnb ptask game --agent run gm-9"
   assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .pr, .handoffs, (.salvage // "")] | join("|")' <<<"$it")" "review|handoff|o/game#12|o/game#12|1|"
   # An item that already records PRs keeps them; the awaited one is added once.
   "$AQ" move a running >/dev/null
-  "$AQ" set a pr=o/game#7 >/dev/null
+  "$AQ" set a pr=o/game#7 merged=abcdef0123456789abcdef0123456789abcdef01 >/dev/null
   run "$AQ" handoff a --note "$NOTE" --dir "$WT" --await o/game#12
   assert_success
-  assert_equal "$(jq -r '.pr' <<<"$("$AQ" show a --json)")" "o/game#7 o/game#12"
+  # merged: goes with the open PR's add, so the lists never read two refs and one merge (ar-9229).
+  assert_equal "$(jq -r '[.pr, (.merged // "")] | join("|")' <<<"$("$AQ" show a --json)")" "o/game#7 o/game#12|"
   # NEGATIVE CONTROL: two handoffs spent, a third is refused, awaiting or not, and the item stays running.
   "$AQ" move a running >/dev/null
   run "$AQ" handoff a --note "$NOTE" --dir "$WT" --await o/game#12
@@ -709,10 +798,11 @@ notes --profile bnb ptask game --agent run gm-9"
   # A partial item hands off awaiting its PR too: reap parks it on that PR (settle_partial awaits_checks). It was
   # refused, and bar-231's session waited 14h on its final landing's checks (ar-7559).
   "$AQ" add --project game --running --slug pt "pt" >/dev/null
-  "$AQ" set pt partial=yes >/dev/null
+  # Its record is already out of step (two refs, one merge, as a handoff left ar-9096): the --await repairs it (ar-9229).
+  "$AQ" set pt partial=yes 'pr=o/game#7 o/game#13' merged=abcdef0123456789abcdef0123456789abcdef01 >/dev/null
   run "$AQ" handoff pt --note "$NOTE" --dir "$WT" --await o/game#13
   assert_success
-  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .partial] | join("|")' <<<"$("$AQ" show pt --json)")" "review|handoff|o/game#13|yes"
+  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .partial, .pr, (.merged // "")] | join("|")' <<<"$("$AQ" show pt --json)")" "review|handoff|o/game#13|yes|o/game#7 o/game#13|"
   # A plain handoff afterwards forgets the wait.
   AGENT_HANDOFF_MAX=9 run "$AQ" handoff a --note "$NOTE" --dir "$WT"
   assert_success
@@ -730,8 +820,8 @@ notes --profile bnb ptask game --agent run gm-9"
   [ -f "$(item running p)" ]
   [ -f "$(item queued next)" ]
   ! grep -q '^fleet-dispatch' "$NOTES_FIXTURE/calls.log" 2>/dev/null || fail "started next on an unmerged close"
-  # The ways out: waiting until it merges, or a close that is not ok.
-  "$AQ" move p waiting
+  # The ways out: review until it merges, or a close that is not ok.
+  "$AQ" move p review
   "$AQ" move p done --status failed
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-p.md)" status)" = failed ]
 }
@@ -782,6 +872,29 @@ notes --profile bnb ptask game --agent run gm-9"
   "$AQ" set r open_pr=o/game#9996 validate=validate-r-abc12345 >/dev/null
   run "$AQ" move r done --status ok
   assert_success
+}
+
+# ar-9063: 15 ok closes in 7 days read no-pr though their kind ends in an answer carried out, a merge or a hand task.
+@test "done ok with no PR reads unrated for an item from an ask, a merge train's runner or a session, no-pr for any other source (ar-9063)" {
+  for f in ask:vmz4th auto:train session; do
+    "$AQ" add --project game --running --slug "o-${f//:/-}" --from "$f" "o" >/dev/null
+    "$AQ" move "o-${f//:/-}" done --status ok >/dev/null
+    [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-"${f//:/-}".md)" outcome)" = unrated ] || fail "$f: no PR did not read unrated"
+  done
+  # A PR it landed still reads landed, and a failed close stays failed: the source only decides the no-PR close.
+  "$AQ" add --project game --running --slug o-landed --from session "o" >/dev/null
+  "$AQ" set o-landed pr=o/game#1 merged=abc123 >/dev/null
+  "$AQ" move o-landed done --status ok >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-landed.md)" outcome)" = landed ]
+  "$AQ" add --project game --running --slug o-failed --from auto:train "o" >/dev/null
+  "$AQ" move o-failed done --status failed >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-failed.md)" outcome)" = failed ]
+  # NEGATIVE CONTROL: another source closed clean with no PR is still a miss.
+  for f in human item:o-landed; do
+    "$AQ" add --project game --running --slug "o-${f//:/-}" --from "$f" "o" >/dev/null
+    "$AQ" move "o-${f//:/-}" done --status ok >/dev/null
+    [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-o-"${f//:/-}".md)" outcome)" = no-pr ] || fail "$f: no PR did not read no-pr"
+  done
 }
 
 @test "a new pr: drops the last PR's merged:, so done ok waits for the new merge" {
@@ -855,31 +968,39 @@ notes --profile bnb ptask game --agent run gm-9"
 @test "move --if moves only while the item is still in the state the caller read" {
   "$AQ" add --project game --slug cas "cas" >/dev/null
   "$AQ" move cas running >/dev/null
-  run "$AQ" move cas waiting --if queued
+  run "$AQ" move cas review --if queued
   [ "$status" -eq 3 ]
   assert_output --partial "cas is running, not queued: left as it is"
   [ -f "$(item running cas)" ]
   run "$AQ" move cas done --status failed --if queued
   [ "$status" -eq 3 ]
   [ -f "$(item running cas)" ]
-  run "$AQ" move cas waiting --if running
+  run "$AQ" move cas review --if running
   assert_success
-  [ -f "$(item waiting cas)" ]
+  [ -f "$(item review cas)" ]
 }
 
 @test "move back to queued drops where the item ran and keeps who worked it" {
   "$AQ" add --project game --running --session game-agent-1 --slug b "b"
   "$AQ" set b origin=run account=main
   "$AQ" claim b --sid s1 && "$AQ" claim b --sid s2
-  "$AQ" move b waiting
+  "$AQ" move b review
   run "$AQ" move b queued
   assert_success
   f="$(item queued b)"
-  for k in session window started waiting origin; do [ -z "$(field "$f" "$k")" ] || { echo "$k left"; return 1; }; done
+  for k in session window started review origin; do [ -z "$(field "$f" "$k")" ] || { echo "$k left"; return 1; }; done
   [ "$(field "$f" sessions)" = "s1 s2" ]
   [ "$(field "$f" account)" = main ]
   [ "$(field "$f" slug)" = b ]
   [ -n "$(sed -n '/^---$/,$p' "$f" | sed 1d)" ]
+}
+
+@test "move to waiting is refused: waiting is no state any more" {
+  "$AQ" add --project game --running --slug nw "nw" >/dev/null
+  run "$AQ" move nw waiting
+  assert_failure
+  assert_output --partial "state is queued, running, review or done, not waiting"
+  [ -f "$(item running nw)" ]
 }
 
 # plan dispatch-event-wake: the wake file is what fleet-dispatch-kick.path watches. One write in item_event
@@ -892,9 +1013,8 @@ notes --profile bnb ptask game --agent run gm-9"
   rm -f "$wake"
   "$AQ" set w1 session=game-agent-1 account=main
   "$AQ" move w1 running
-  "$AQ" move w1 waiting
   "$AQ" move w1 review
-  [ ! -e "$wake" ] || fail "a set or a move to running, waiting or review wrote a wake"
+  [ ! -e "$wake" ] || fail "a set or a move to running or review wrote a wake"
   "$AQ" move w1 done --status ok
   grep -q 'item-moved w1' "$wake" || fail "a close wrote no wake"
   rm -f "$wake"
@@ -1047,4 +1167,143 @@ EOS
   assert_failure 75
   [[ "$stderr" == *'could not take the lock (exit 75); re-run'* ]]
   [ -f "$(item running red-busy)" ]
+}
+
+# red_fixture <slug> <extra header lines>: a running red runner item with cause:c0ffee01, and a fleet-triage stub whose
+# `triage --causes` prints NOTES_FIXTURE/causes and exits NOTES_FIXTURE/causes.rc, logging each call in triage.log.
+red_fixture() {
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  printf 'slug: %s\nproject: game\npriority: urgent\nfrom: fleet-bench\ntags: red cause:c0ffee01\n%squeued: 2026-11-24T10:00:00Z\nstarted: 2026-11-24T10:00:00Z\n---\nfix(runner): gc is FAILED\n' \
+    "$1" "${2:-}" > "$AGENT_QUEUE_DIR/running/20261124-100000-$1.md"
+  cat > "$SANDBOX/bin/fleet-triage" <<'EOS'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$NOTES_FIXTURE/triage.log"
+[ "$1 $2" = "triage --causes" ] || exit 2
+cat "$NOTES_FIXTURE/causes" 2>/dev/null
+exit "$(cat "$NOTES_FIXTURE/causes.rc" 2>/dev/null || echo 0)"
+EOS
+  chmod +x "$SANDBOX/bin/fleet-triage"
+}
+
+# ar-9703 closed ok with no merge and no proves_at while its alert still fired; triage reopened its row 12 minutes later
+# and escalated the cause as a fix that did not hold (plan pasted-content-id-4d39-abstract-llama P7).
+@test "move done ok refuses a red item whose cause triage still lists until it has proves_at or a merge; a cleared cause, a failed close or an unreadable list closes (ar-9813)" {
+  bats_require_minimum_version 1.5.0
+  printf 'red alert cause:0000beef\tcheck(alert): other firing\nred cause:c0ffee01 retry:x\tfix(runner): gc is\n' > "$NOTES_FIXTURE/causes"
+  red_fixture red-gc
+  run "$AQ" move red-gc done --status ok
+  assert_failure 6
+  assert_output --partial 'red-gc is a red item whose cause c0ffee01 triage still lists'
+  assert_output --partial 'agent-queue set red-gc proves_at='
+  [ -f "$(item running red-gc)" ]
+  # With its proof time set, the same close goes through, and reads no list.
+  : > "$NOTES_FIXTURE/triage.log"
+  run "$AQ" set red-gc proves_at=2026-11-25T12:00:00Z
+  assert_success
+  run "$AQ" move red-gc done --status ok
+  assert_success
+  assert_equal "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-red-gc.md)" status)" ok
+  [ ! -s "$NOTES_FIXTURE/triage.log" ]
+  # A merged fix owns its cause past the close (triage cause_tries), so it closes while the cause is listed.
+  red_fixture red-merged $'pr: o/game#12\nmerged: abc123\n'
+  run "$AQ" move red-merged done --status ok
+  assert_success
+  # A failed close says nothing about the red.
+  red_fixture red-fail
+  run "$AQ" move red-fail done --status failed
+  assert_success
+  [ ! -s "$NOTES_FIXTURE/triage.log" ]
+  # A cause the list no longer holds (a longer cause that starts with it is another) closes.
+  printf 'red cause:c0ffee012\tfix(runner): gc2 is\n' > "$NOTES_FIXTURE/causes"
+  red_fixture red-cleared
+  run "$AQ" move red-cleared done --status ok
+  assert_success
+  # A list fleet-triage cannot read is said, and the close goes through.
+  printf '1\n' > "$NOTES_FIXTURE/causes.rc"
+  red_fixture red-unread
+  run --separate-stderr "$AQ" move red-unread done --status ok
+  assert_success
+  [[ "$stderr" == *"red-unread's cause c0ffee01 not checked (fleet-triage triage --causes could not be read)"* ]]
+}
+
+# ar-7347, hc-1589, ucp-4259 and ar-7851 closed ok with no PR and each kept its reason elsewhere (a body, a plan,
+# a transcript), so an audit of the no-pr closes read none from the item (ar-9097).
+@test "done ok that stamps no-pr from a session or script needs --why, kept as close_why and in the item-moved event; a pr, a report-exit kind and a terminal need none (ar-9097)" {
+  story_notes
+  export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  for s in np ok chk term; do "$AQ" add --project game --running --slug "$s" "$s" >/dev/null; done
+  "$AQ" set ok pr=o/game#7 merged=abc123 >/dev/null
+  "$AQ" set chk type=check >/dev/null
+  # A pr-exit item with no pr: is refused, naming the form, and stays running.
+  run env CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move np done --status ok
+  assert_failure
+  assert_output --partial 'done ok stamps it no-pr'
+  assert_output --partial 'agent-queue move np done --status ok --why "<what made a PR unneeded'
+  [ -f "$(item running np)" ]
+  # A script with an item (AGENT_QUEUE_ITEM) owes it too, and a multi-line reason is refused.
+  run env AGENT_QUEUE_ITEM=np "$AQ" move np done --status ok
+  assert_failure
+  run env CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move np done --status ok --why $'two\nlines'
+  assert_failure
+  assert_output --partial '--why is one line'
+  # With --why it closes, outcome no-pr, the reason on the item and in the event.
+  run env CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move np done --status ok --why "the test was fixed by playground #3596"
+  assert_success
+  assert_equal "$(field "$(done_item np)" outcome)" no-pr
+  assert_equal "$(field "$(done_item np)" close_why)" "the test was fixed by playground #3596"
+  run grep -c -- '--action item-moved .*--item np .*--to done --why running -> done (ok): the test was fixed by playground #3596' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # A pr: close and a report-exit kind (check) need none, and a --why on an ok close is kept either way.
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move ok done --status ok >/dev/null
+  assert_equal "$(field "$(done_item ok)" outcome)" landed
+  CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move chk done --status ok --why "clean" >/dev/null
+  assert_equal "$(field "$(done_item chk)" outcome)" unrated
+  assert_equal "$(field "$(done_item chk)" close_why)" clean
+  # The human at a terminal owes none, as with a cancel.
+  "$AQ" move term done --status ok >/dev/null
+  assert_equal "$(field "$(done_item term)" outcome)" no-pr
+  # An untyped phase its plan ticks "(no PR: ...)" is typed check at the close, so a session owes it no --why (ar-8838).
+  printf '# P\n\n## Phases\n\n- [ ] board pass\n' > "$SANDBOX/cw.md"
+  AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/cw.md" --project game >/dev/null || fail "add cw"
+  sed -i 's/- \[ \] board pass/- [x] board pass (no PR: 12 rows briefed)/' "$SANDBOX/cw.md"
+  run env CLAUDE_CODE_SESSION_ID=sess-1 "$AQ" move cw-p1 done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item cw-p1)" type)/$(field "$(done_item cw-p1)" outcome)" check/unrated
+}
+
+@test "a close ok whose work a merged PR did reads unrated as landed_by_other, and an untyped phase ticked (no PR: ...) closes as kind check (ar-8838)" {
+  export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo MERGED > "$SANDBOX/pr-8"
+  for s in lb nr; do "$AQ" add --project game --running --slug "$s" "fix(game): $s" >/dev/null; done
+  "$AQ" set lb note="its row" >/dev/null
+  # No PR named, a bare number, or an open PR: refused, the item stays running.
+  run "$AQ" move lb done --status ok --end landed_by_other
+  assert_failure; assert_output --partial "--why names the merged PR that landed it"
+  run "$AQ" move lb done --status ok --end landed_by_other --why "already done, see Org/game#8"
+  assert_failure; assert_output --partial 'landed by <owner>/<repo>#N'
+  run "$AQ" move lb done --status ok --end landed_by_other --why "landed by Org/game#7"
+  assert_failure; assert_output --partial "is OPEN here, not MERGED"
+  [ -f "$(item running lb)" ]
+  run "$AQ" move lb done --status ok --end landed_by_other --why "landed by https://github.com/Org/game/pull/8: its P2 did it"
+  assert_success
+  f="$(done_item lb)"
+  assert_equal "$(field "$f" outcome)" unrated
+  assert_equal "$(field "$f" end_reason)" landed_by_other
+  assert_equal "$(field "$f" note)" "landed by https://github.com/Org/game/pull/8: its P2 did it; was: its row"
+  assert_equal "$(field "$f" pr)" ''
+  # NEGATIVE CONTROL: the same fix closed ok with no PR and no end is still the miss.
+  "$AQ" move nr done --status ok >/dev/null
+  assert_equal "$(field "$(done_item nr)" outcome)" no-pr
+  # A phase ticked "(no PR: ...)" is a check; one ticked with its PR (its text naming "no PR" mid-line), or a typed one, keeps kind pr.
+  printf '# P\n\n## Phases\n\n- [ ] board pass\n' > "$SANDBOX/np.md"
+  printf '# P\n\n## Phases\n\n- [ ] the change\n' > "$SANDBOX/wp.md"
+  printf '# P\n\n## Phases\n\n- [ ] the fix\n' > "$SANDBOX/tp.md"
+  for p in np wp tp; do AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/$p.md" --project game >/dev/null || fail "add $p"; done
+  "$AQ" set tp-p1 type=fix >/dev/null
+  sed -i 's/- \[ \] board pass/- [x] board pass (no PR: 12 rows briefed)/' "$SANDBOX/np.md"
+  sed -i 's/- \[ \] the change/- [x] the change for items with no PR (Org\/game#8)/' "$SANDBOX/wp.md"
+  sed -i 's/- \[ \] the fix/- [x] the fix (no PR: done by hand)/' "$SANDBOX/tp.md"
+  for p in np wp tp; do "$AQ" move "$p-p1" done --status ok >/dev/null || fail "close $p-p1"; done
+  assert_equal "$(for p in np wp tp; do printf '%s/%s ' "$(field "$(done_item "$p-p1")" type)" "$(field "$(done_item "$p-p1")" outcome)"; done)" 'check/unrated /no-pr fix/no-pr '
 }

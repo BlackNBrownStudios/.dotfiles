@@ -1,4 +1,4 @@
-//! The checks an add runs against the queue before it writes (lib/add.sh's cause_owner,
+//! The checks an add runs against the queue before it writes (the bash cause_owner,
 //! board_row_owner, pr_twin, plan_phase_owner, story_owner, area_held, finished_ok, row_reopened and
 //! named_row): one live item per red, PR, plan phase and board row, and no second item for work that
 //! already finished ok. set and move ask some of them too. Each answer is the line the bash said,
@@ -395,6 +395,8 @@ fn phase_ref(rest: &str) -> bool {
 /// named_row: the one board row id a title names, lower case: a line that opens with it (`ar-12:`,
 /// `ar-12 fix`, `ar-12`), a phase line (`ar-12 p3: ...`) aside, or one it ends with in brackets
 /// (`... (ar-12).`). `None` for no id or two different ones.
+/// An id inside the sentence only mentions a row (ar-5461), and an add for a row already filed works
+/// that row instead of filing a second one (ucp-134 stayed open after its epic shipped).
 pub fn named_row(title: &str) -> Option<String> {
     let mut ids: Vec<String> = Vec::new();
     for line in title.split('\n') {

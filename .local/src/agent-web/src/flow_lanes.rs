@@ -87,7 +87,7 @@ mod tests {
     #[test]
     fn the_lanes_view_filters_by_project_and_an_unread_record_says_why() {
         let l = Lanes {
-            cols: vec!["up next".into()],
+            cols: vec![hub_core::display::Shown::chip("up next")],
             rows: vec![row("a", "agent-runtime", 90), row("b", "binks", 30)],
             ..Lanes::default()
         };

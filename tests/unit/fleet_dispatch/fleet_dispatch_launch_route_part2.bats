@@ -181,24 +181,80 @@ bats_require_minimum_version 1.5.0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_success
   assert_called 'timeout --foreground -k 5 90 ssh -n -T -o BatchMode=yes'
-  # The wedged dir is this run's alone: gone at exit.
+  # The wedged dir and the run's scratch (scratch_open, where record_read shares) are this run's alone: both gone at
+  # exit, each trap kept.
   assert_equal "$(compgen -G "${TMPDIR:-/tmp}/fleet-ssh-wedged.*" || :)" ''
+  assert_equal "$(compgen -G "${TMPDIR:-/tmp}/fleet-dispatch.*" || :)" ''
 }
 
 
-@test "a start's wt new on a worker keeps the ssh deadline, and one here, whose tmux server outlives the start, drops it" {
+@test "a start's wt new on a worker runs under the measured start deadline, never the pass's, and one here drops it" {
   two_items
   worker '2.0 16 1 50' true '[]' '[]'
   stub wt 'echo "wt $* deadline=${FLEET_SSH_DEADLINE:-none}" >> "$NOTES_FIXTURE/calls.log"; echo game-agent-1'
+  # The pass's own bound (fleet_ssh_bound, SSH_DEADLINE 90) set 7 here: the start's wt new does not take it.
   FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-game --host razer-laptop
   assert_success
-  assert_called 'deadline=7'
-  run grep -c 'wt new --host razer-laptop .* deadline=7$' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'wt new --host razer-laptop .* deadline=300$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
+  run grep -c 'deadline=7$' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
   # Negative control: the start here hands its wt new no deadline.
   FLEET_SSH_DEADLINE=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success
   assert_called 'deadline=none'
+}
+
+
+@test "a local wt new launch that hangs is killed at DISPATCH_START_WT_S and releases the dispatch lock (ar-9900)" {
+  mkdir -p "$SANDBOX/repos/game"
+  project game beta "$SANDBOX/repos/game"
+  queued_item mine high "$(date -u +%FT%TZ)"
+  mkfifo "$NOTES_FIXTURE/in.wt"
+  # A local wt new that prints a line that names no session, then spawns a child holding stdout (as ar-9889's
+  # git rev-list / git fetch did) and hangs: killed, its line is no start.
+  stub wt 'echo $$ > "$NOTES_FIXTURE/wt.pid"
+! flock -n "$FLEET_DISPATCH_DIR/.lock" true && echo held > "$NOTES_FIXTURE/lock.held"
+echo bogus-session
+sleep 60 &
+echo $! > "$NOTES_FIXTURE/wt-child.pid"
+echo in > "$NOTES_FIXTURE/in.wt"
+wait'
+  local kpid wt_pid child_pid srv_pid
+  # Its own session, so a kick that never returns (the base, unbounded) dies whole: an orphaned child of it
+  # (the wake inotifywait) holds bats's output open and the run hangs until its job guard.
+  INVOCATION_ID=kick1 DISPATCH_START_WT_S=1 setsid "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
+  kpid=$!
+  timeout 30 cat "$NOTES_FIXTURE/in.wt" >/dev/null || { kill -9 -- -"$kpid" 2>/dev/null || true; wait "$kpid" 2>/dev/null || true; fail "kick never reached wt new: $(cat "$SANDBOX/kick.out")"; }
+  wt_pid=$(cat "$NOTES_FIXTURE/wt.pid")
+  child_pid=$(cat "$NOTES_FIXTURE/wt-child.pid")
+  assert_equal "$(cat "$NOTES_FIXTURE/lock.held" 2>/dev/null)" held
+  if ! timeout 10 tail --pid="$kpid" -f /dev/null; then
+    kill -9 -- -"$kpid" "$wt_pid" "$child_pid" 2>/dev/null || true
+    wait "$kpid" 2>/dev/null || true
+    fail "wedged local wt new was not killed at DISPATCH_START_WT_S and held the dispatch lock: $(cat "$SANDBOX/kick.out")"
+  fi
+  wait "$kpid" || true
+  dead() { ! kill -0 "$1" 2>/dev/null || grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2>/dev/null; }
+  dead "$wt_pid" || { kill -9 "$wt_pid" 2>/dev/null || true; fail "wedged wt (pid $wt_pid) survived DISPATCH_START_WT_S"; }
+  dead "$child_pid" || { kill -9 "$child_pid" 2>/dev/null || true; fail "wedged wt child (pid $child_pid) survived DISPATCH_START_WT_S"; }
+  flock -n "$FLEET_DISPATCH_DIR/.lock" true || fail "dispatch pass lock is still held after kick ended"
+  flock -n "$FLEET_DISPATCH_DIR/.start/mine.lock" true || fail "item start lock is still held after kick ended"
+  [ ! -e "$FLEET_DISPATCH_DIR/.kick" ] || fail "kick left its .kick mark on the lock"
+  [ -n "$(qitem queued mine)" ] || fail "wedged start moved mine out of queued: $(cat "$SANDBOX/kick.out")"
+  run cat "$SANDBOX/kick.out"
+  assert_output --partial 'did not finish in 1s, DISPATCH_START_WT_S'
+  # Negative control: a local wt new that finishes within the bound and starts a setsid server (as tmux does)
+  # succeeds and leaves that server alive.
+  stub wt 'setsid sleep 60 </dev/null >/dev/null 2>&1 &
+echo $! > "$NOTES_FIXTURE/srv.pid"
+echo game-agent-1'
+  DISPATCH_START_WT_S=5 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  srv_pid=$(cat "$NOTES_FIXTURE/srv.pid" 2>/dev/null || true)
+  [ -n "$srv_pid" ] && kill -0 "$srv_pid" 2>/dev/null || { [ -z "$srv_pid" ] || kill "$srv_pid" 2>/dev/null || true; fail "setsid server started by wt new did not survive the start: $output"; }
+  kill "$srv_pid" 2>/dev/null || true
+  assert_success
+  [ -n "$(qitem running mine)" ] || fail "mine did not start within DISPATCH_START_WT_S: $output"
 }
 
 
@@ -239,6 +295,22 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'unplaceable: site'
 }
 
+
+@test "hosts names the workflow scope for a needs:workflow-scope item when no worker lists ghwf, not the harness (ar-9058)" {
+  mkdir -p "$SANDBOX/repos/game"
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  queued_item wf-item low "$(date -u +%FT%TZ)" needs:workflow-scope
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_success
+  assert_output --partial 'unplaceable: game, 1 queued item: held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes game'
+  refute_output --partial 'no worker runs'
+  # Negative control: a worker whose kit lists ghwf takes it, so nothing is unplaceable.
+  worker '2.0 16 1 50' true '[]' '[]' 'claude codex opencode srt ghwf'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
+  assert_success
+  refute_output --partial unplaceable
+}
 
 @test "a worker whose probe finds no checkout of a repo it lists takes no item of it, and hosts says so" {
   # 2026-11-24 (ar-5245): razer-laptop listed unity-core-playground but never cloned it, so every pass placed
@@ -346,10 +418,10 @@ bats_require_minimum_version 1.5.0
   row app human 'asked two' '- [ ] asked two #requested <!-- id:gm-9 -->'
   focus_on game
   for k in 7 8; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", lane: "human", key: $k}')" "" task
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "human", key: $k}')" "" task
     assert_success
   done
-  run promote "$(jq -cn '{profile: "bnb", project: "app", lane: "human", key: "gm-9"}')" requested task
+  run promote "$(jq -cn '{profile: "bnb", project: "app", owner: "human", key: "gm-9"}')" requested task
   assert_success
   assert_equal "$(qfield "$(qitem queued gm-7)" tags)" requested
   assert_equal "$(qfield "$(qitem queued gm-8)" tags)" ''
@@ -364,15 +436,57 @@ bats_require_minimum_version 1.5.0
   row app agent 'login one' '- [ ] login one #needs/cluster <!-- id:gm-7 -->'
   row app agent 'plain one' '- [ ] plain one <!-- id:gm-8 note:#needs/cluster -->'
   for k in 7 8; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", lane: "agent", key: $k}')" "" task
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
     assert_success
   done
   assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
   assert_equal "$(qfield "$(qitem queued gm-8)" tags)" ''
   row app agent 'tagged one' '- [ ] tagged one #needs/cluster <!-- id:gm-9 -->'
-  run promote "$(jq -cn '{profile: "bnb", project: "app", lane: "agent", key: "gm-9"}')" needs:cluster task
+  run promote "$(jq -cn '{profile: "bnb", project: "app", owner: "agent", key: "gm-9"}')" needs:cluster task
   assert_success
   assert_equal "$(qfield "$(qitem queued gm-9)" tags)" needs:cluster
+}
+
+
+# ar-9651: a session's `agent-queue add --tags needs:workflow-scope` goes to the outbox; the line triage files
+# carries #needs/workflow-scope (file_story), and the item promoted from that row must carry the tag again.
+@test "promote: an inboxed add's #needs/workflow-scope row gives its item needs:workflow-scope" {
+  project app beta "$SANDBOX/repos/app"
+  row app agent 'scoped one' '- [ ] scoped one #high #needs/workflow-scope <!-- id:gm-7 -->'
+  row app agent 'lease one' '- [ ] lease one #needs/lease <!-- id:gm-8 -->'
+  for k in 7 8; do
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
+    assert_success
+  done
+  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:workflow-scope
+  assert_equal "$(qfield "$(qitem queued gm-8)" tags)" needs:lease
+}
+
+# 2026-12-12: hc-1553, "Run kubectl on the workstation", was a hand-filed row with no #needs/cluster; promoted, it
+# started on hp-victus, which has no cluster login, as the word match needed kubectl --context (ar-9392).
+@test "promote: a #needs/cluster row and a row with a bare kubectl both need the cluster login, and neither may start on a worker" {
+  project app beta "$SANDBOX/repos/app"
+  row app agent 'login one' '- [ ] login one #needs/cluster <!-- id:gm-7 -->'
+  row app agent 'Run kubectl on the workstation' '- [ ] Run kubectl on the workstation <!-- id:gm-8 -->'
+  row app agent 'plain one' '- [ ] plain one <!-- id:gm-9 -->'
+  for k in 7 8 9; do
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
+    assert_success
+  done
+  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
+  local it
+  for k in 7 8; do
+    it=$(agent-queue list --json --state queued | jq -c --arg s "gm-$k" 'select(.slug == $s)')
+    [ -n "$it" ] || fail "gm-$k was not queued"
+    cluster_login_item "$it" || fail "gm-$k does not read as needing the cluster login: $it"
+    run lease_why "$it" hp-victus
+    assert_output 'it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
+  done
+  # Negative control: a plain row's item may start on the worker.
+  it=$(agent-queue list --json --state queued | jq -c 'select(.slug == "gm-9")')
+  ! cluster_login_item "$it" || fail "a plain row reads as needing the cluster login: $it"
+  run lease_why "$it" hp-victus
+  assert_output ''
 }
 
 

@@ -1,8 +1,7 @@
-//! fleet-bench review (lib/review.sh): the CI history of merged PRs and the classing of open ones,
-//! over what review.sh's reads gather (gh, Forgejo, the PR store, the run ledger, git). `merged`
-//! picks the PRs a review counts, `keep_newest` keeps one pr-ci.jsonl row per PR, `row` builds a
-//! PR's row, `sections` and `sections_table` cost the sections, `prs` classes the open PRs and
-//! idle branches. Each prints what the jq it replaced printed, byte for byte, except that
+//! fleet-bench review (lib/review.sh): the CI history of merged PRs, over what review.sh's reads
+//! gather (gh, Forgejo, the PR store, the run ledger, git); the open PRs are classed in prs.rs.
+//! `merged` picks the PRs a review counts, `keep_newest` keeps one pr-ci.jsonl row per PR, `row`
+//! builds a PR's row, `sections` and `sections_table` cost the sections. Each prints what the jq it replaced printed, byte for byte, except that
 //! `keep_newest` keeps each line as written where `jq -c` re-wrote it: the same bytes for a line
 //! `jq -c` or this crate wrote, the only kind pr-ci.jsonl holds.
 
@@ -22,13 +21,20 @@ fn key(v: &Value) -> Result<String, String> {
     }
 }
 
+/// A PR row's key under one canonical slug: `key` lowercased, its repo mapped by `moved`
+/// (ci_moved: lowercase old slug -> the slug GitHub answers), so a PR recorded under two slugs of
+/// a moved repo is one key, as kpi.sh's `canon` joins it (ar-9451).
+fn canon_key(v: &Value, moved: &Value) -> Result<String, String> {
+    Ok(super::items::canon(&key(v)?, moved))
+}
+
 /// JQ_LIB `claimed`: `(.session_id // "") != ""`.
 fn claimed(v: &Value) -> bool {
     let s = v.at("session_id");
     s.truthy() && s.as_str() != Some("")
 }
 
-fn number(v: &Value) -> Result<f64, String> {
+pub(super) fn number(v: &Value) -> Result<f64, String> {
     v.as_f64()
         .ok_or_else(|| format!("{} is no number", v.to_json()))
 }
@@ -41,7 +47,7 @@ fn date(v: &Value) -> Result<i64, String> {
 }
 
 /// prs_json's `epoch`: the first `\.[0-9]+` cut (a fraction of a second), then `fromdateiso8601`.
-fn epoch(v: &Value) -> Result<i64, String> {
+pub(super) fn epoch(v: &Value) -> Result<i64, String> {
     let s = v
         .as_str()
         .ok_or_else(|| format!("{} is no date", v.to_json()))?;
@@ -60,7 +66,7 @@ fn epoch(v: &Value) -> Result<i64, String> {
 }
 
 /// jq's `split("/")`: none for the empty string.
-fn split(s: &str, by: char) -> Vec<&str> {
+pub(super) fn split(s: &str, by: char) -> Vec<&str> {
     if s.is_empty() {
         Vec::new()
     } else {
@@ -73,22 +79,6 @@ fn unique_vals(mut v: Vec<Value>) -> Vec<Value> {
     v.sort_by(json::cmp);
     v.dedup_by(|a, b| json::cmp(a, b) == Ordering::Equal);
     v
-}
-
-/// One `@tsv` cell.
-pub(super) fn tsv(v: &Value) -> Result<String, String> {
-    Ok(match v {
-        Value::Null => String::new(),
-        Value::Str(s) => s
-            .replace('\\', "\\\\")
-            .replace('\t', "\\t")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r"),
-        Value::Arr(_) | Value::Obj(_) => {
-            return Err(format!("{} is not valid in a tsv row", v.to_json()))
-        }
-        v => v.to_json(),
-    })
 }
 
 fn merge_row(repo: Value, number: Value, sid: Value, merged: i64) -> Value {
@@ -140,17 +130,19 @@ fn merged_candidates(
 /// sections config by repo, `ci` the pr-ci.jsonl rows. A PR is counted once: a row from before
 /// its repo had sections, or one no session claimed that a session claims now, counts again (and
 /// keep_newest drops the old one); a recount keeps the session an older row had. So does a row
-/// with a red and no `ci_pending`, counted before its runs carried `pending_only` (ar-8879).
+/// with a red and no `ci_pending`, counted before its runs carried `pending_only` (ar-8879). PRs
+/// meet under `canon_key` by `moved`, so a moved repo's PR is one PR under either slug.
 pub fn merged(
     since: i64,
     cfg: &Value,
     stores: &[(String, Value)],
     outcomes: &[Value],
     ci: &[Value],
+    moved: &Value,
 ) -> Result<String, String> {
     let (mut old, mut have) = (HashMap::new(), HashMap::new());
     for row in ci {
-        let k = key(row)?;
+        let k = canon_key(row, moved)?;
         let repo = row.at("repo").as_str().ok_or("a pr-ci row with no repo")?;
         let no_red = row.at("ci_red").as_f64().unwrap_or(0.0) == 0.0;
         let pending_read = no_red || *row.at("ci_pending") != Value::Null;
@@ -161,7 +153,7 @@ pub fn merged(
     }
     let mut rows = merged_candidates(since, stores, outcomes)?
         .into_iter()
-        .map(|r| key(&r).map(|k| (k, r)))
+        .map(|r| canon_key(&r, moved).map(|k| (k, r)))
         .collect::<Result<Vec<_>, _>>()?;
     rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     rows.dedup_by(|a, b| a.0 == b.0);
@@ -175,16 +167,17 @@ pub fn merged(
         if have.get(&k).is_some_and(|row| claimed(row) || !claimed(&r)) {
             continue;
         }
-        let cells = ["repo", "number", "merged", "session_id"].map(|f| tsv(r.at(f)));
+        let cells = ["repo", "number", "merged", "session_id"].map(|f| json::tsv_cell(r.at(f)));
         out.push_str(&cells.into_iter().collect::<Result<Vec<_>, _>>()?.join("\t"));
         out.push('\n');
     }
     Ok(out)
 }
 
-/// ci_keep_newest: the newest line per PR stays (the last one written), ordered by merge epoch,
-/// each as it was written; the file is replaced by rename. An empty or missing file is left be.
-pub fn keep_newest(f: &Path) -> Result<(), String> {
+/// ci_keep_newest: the newest line per PR (by `canon_key` under `moved`) stays (the last one
+/// written), ordered by merge epoch, each as it was written; the file is replaced by rename. An
+/// empty or missing file is left be.
+pub fn keep_newest(f: &Path, moved: &Value) -> Result<(), String> {
     let text = match std::fs::read(f) {
         Ok(b) if b.is_empty() => return Ok(()),
         Ok(b) => String::from_utf8(b)
@@ -195,7 +188,7 @@ pub fn keep_newest(f: &Path) -> Result<(), String> {
     let mut rows = Vec::new();
     for r in json::stream(&text) {
         let (v, span) = r.map_err(|_| format!("{}: not JSON", f.display()))?;
-        rows.push((key(&v)?, v, span));
+        rows.push((canon_key(&v, moved)?, v, span));
     }
     rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     let mut kept: Vec<(String, Value, std::ops::Range<usize>)> = Vec::new();
@@ -535,149 +528,6 @@ pub fn sections_table(j: &Value, top: i64) -> String {
     out.iter().map(|l| format!("{l}\n")).collect()
 }
 
-/// A PR's repo name as adopt-prs resolves it: `.ref | split("#")[0] | split("/") | last`; none
-/// where jq's is null.
-fn repo_name(pr: &Value) -> Result<Option<&str>, String> {
-    let r = pr.at("ref").as_str().filter(|r| !r.is_empty());
-    let r = r.ok_or_else(|| format!("a PR with no ref: {}", pr.to_json()))?;
-    let head = r.split('#').next().unwrap_or("");
-    Ok(split(head, '/').last().copied())
-}
-
-/// The repo names of `prs`, each once, byte-sorted; jq's null as `null`.
-pub fn pr_repos(prs: &[Value]) -> Result<Vec<String>, String> {
-    let mut out = prs
-        .iter()
-        .map(|p| repo_name(p).map(|r| r.unwrap_or("null").to_owned()))
-        .collect::<Result<Vec<_>, _>>()?;
-    out.sort();
-    out.dedup();
-    Ok(out)
-}
-
-/// What prs_json reads: the open PRs, the live queue items, the pushed branches no PR owns, the
-/// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`) and the repos of projects off.
-pub struct PrsIn {
-    pub prs: Vec<Value>,
-    pub items: Vec<Value>,
-    pub branches: Vec<Value>,
-    pub lim: Value,
-    pub off: Vec<String>,
-}
-
-/// The queue item that owns each PR ref (its `pr:` or `open_pr:`), the one furthest along:
-/// running, queued, waiting, then any other; the first of equals. An item with a ref whose state
-/// is no string fails, as jq fails to index `{running: 0, ...}` with it.
-fn owners(items: &[Value]) -> Result<HashMap<String, (u8, Value)>, String> {
-    let mut own: HashMap<String, (u8, Value)> = HashMap::new();
-    let empty = Value::Str(String::new());
-    for i in items
-        .iter()
-        .filter(|i| i.at("pr").truthy() || i.at("open_pr").truthy())
-    {
-        let rank = match i.at("state") {
-            Value::Str(s) => Ok(match s.as_str() {
-                "running" => 0,
-                "queued" => 1,
-                "waiting" => 2,
-                _ => 3,
-            }),
-            v => Err(format!("an item's state is no string: {}", v.to_json())),
-        };
-        let who = Value::obj(vec![
-            ("slug", i.at("slug").clone()),
-            ("state", i.at("state").clone()),
-        ]);
-        for f in ["pr", "open_pr"] {
-            let refs = i.or(f, &empty).text();
-            for r in refs.split([' ', ',']).filter(|r| !r.is_empty()) {
-                let rank = rank.clone()?;
-                if own.get(r).is_none_or(|(k, _)| rank < *k) {
-                    own.insert(r.to_owned(), (rank, who.clone()));
-                }
-            }
-        }
-    }
-    Ok(own)
-}
-
-fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
-    Ok(n(((t - epoch(at)?) as f64 / 3600.0).floor()))
-}
-
-/// One open PR with its idle hours, owner and class: off, aged, stranded, blocked or none.
-fn class_pr(
-    pr: &Value,
-    t: i64,
-    b: &Value,
-    own: &HashMap<String, (u8, Value)>,
-    off: &[String],
-) -> Result<Value, String> {
-    let mut p = pr.clone();
-    p.put("idle_h", idle_h(t, pr.or("commit", pr.at("updated")))?);
-    let r = pr.at("ref").as_str().ok_or("a PR with no ref")?;
-    p.put("owner", own.get(r).map_or(Value::Null, |(_, w)| w.clone()));
-    let state = p.at("owner").at("state").as_str().unwrap_or("");
-    let orphan = *p.at("owner") == Value::Null || state == "review";
-    let worked = matches!(state, "running" | "queued");
-    let checks = p.at("checks").as_str();
-    let stuck = matches!(checks, Some("PENDING" | "EXPECTED"))
-        || !worked
-            && (matches!(checks, Some("FAILURE" | "ERROR"))
-                || p.at("mergeable").as_str() == Some("CONFLICTING"));
-    // `.draft or ...`: a draft reads neither its created time nor the window, as jq's `or` skips them
-    let old = p.at("draft").truthy()
-        || (t - epoch(p.at("created"))?) as f64 > number(b.at("window_d"))? * 86_400.0;
-    let past = |k: &str| json::cmp(p.at("idle_h"), b.at(k)) != Ordering::Less;
-    let class = if repo_name(pr)?.is_some_and(|r| off.iter().any(|o| o == r)) {
-        "off"
-    } else if old {
-        if worked {
-            "none"
-        } else {
-            "aged"
-        }
-    } else if orphan && past("idle_h") {
-        "stranded"
-    } else if stuck && past("blocked_h") {
-        "blocked"
-    } else {
-        "none"
-    };
-    p.put("class", Value::Str(class.into()));
-    Ok(p)
-}
-
-/// prs_json: `{as_of, bounds, prs, branches}`, each open PR classed and each pushed branch idle
-/// past `pr_idle_h_max` (the KPI limits, else 24h, 4h and 30 days).
-pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
-    let b = Value::obj(vec![
-        ("idle_h", r.lim.or("pr_idle_h_max", &n(24.0)).clone()),
-        ("blocked_h", r.lim.or("pr_blocked_h_max", &n(4.0)).clone()),
-        ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
-    ]);
-    let own = owners(&r.items)?;
-    let prs = r
-        .prs
-        .iter()
-        .map(|p| class_pr(p, t, &b, &own, &r.off))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut branches = Vec::new();
-    for br in &r.branches {
-        let mut x = br.clone();
-        x.put("idle_h", idle_h(t, br.at("commit"))?);
-        if json::cmp(x.at("idle_h"), b.at("idle_h")) != Ordering::Less {
-            branches.push(x);
-        }
-    }
-    Ok(Value::obj(vec![
-        ("as_of", n(t as f64)),
-        ("bounds", b),
-        ("prs", Value::Arr(prs)),
-        ("branches", Value::Arr(branches)),
-    ]))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -720,6 +570,7 @@ mod tests {
             &[("o/s".into(), store)],
             &vals(OUTCOMES),
             &vals(CI),
+            &Value::Null,
         );
         // #1: a row from before sections, its old session kept; #4: claimed now; #5 and #7: counted
         assert_eq!(
@@ -727,8 +578,16 @@ mod tests {
             "o/s\t1\t1796083200\told\no/s\t4\t1796169600\ts\\t2\no/x\t8\t1796428800\ts\\t2\n"
         );
         let bad = one(r#"[{"number":1,"merged_at":"2026-12-01"}]"#);
-        assert!(merged(0, &one(CFG), &[("o/s".into(), bad)], &[], &[]).is_err());
-        assert!(merged(0, &one(CFG), &[("o/s".into(), Value::Null)], &[], &[]).is_err());
+        assert!(merged(0, &one(CFG), &[("o/s".into(), bad)], &[], &[], &Value::Null).is_err());
+        assert!(merged(
+            0,
+            &one(CFG),
+            &[("o/s".into(), Value::Null)],
+            &[],
+            &[],
+            &Value::Null
+        )
+        .is_err());
     }
 
     #[test]
@@ -737,7 +596,7 @@ mod tests {
             r#"{"repo":"o/x","number":7,"session_id":"s1","merged_epoch":1764806400,"ci_red":2}
 {"repo":"o/x","number":8,"session_id":"s\t2","merged_epoch":1764892800,"ci_red":1,"ci_pending":0}"#,
         );
-        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci).unwrap();
+        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci, &Value::Null).unwrap();
         let x: Vec<&str> = out.lines().filter(|l| l.starts_with("o/x")).collect();
         assert_eq!(
             x,
@@ -747,7 +606,7 @@ mod tests {
         let ci = vals(
             r#"{"repo":"o/x","number":7,"session_id":"s1","merged_epoch":1764806400,"ci_red":0}"#,
         );
-        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci).unwrap();
+        let out = merged(0, &one(CFG), &[], &vals(OUTCOMES), &ci, &Value::Null).unwrap();
         assert!(
             !out.contains("o/x\t7"),
             "negative control: no red, nothing to recount: {out}"
@@ -758,25 +617,71 @@ mod tests {
     fn keep_newest_keeps_the_last_line_per_pr_by_merge_time() {
         let s = Scratch::new("review-keep");
         let f = s.0.join("pr-ci.jsonl");
-        keep_newest(&f).unwrap();
+        keep_newest(&f, &Value::Null).unwrap();
         assert!(!f.exists(), "a missing file stays missing");
         write(&f, "");
-        keep_newest(&f).unwrap();
+        keep_newest(&f, &Value::Null).unwrap();
         write(
             &f,
             "{\"repo\":\"o/s\",\"number\":2,\"merged_epoch\":9, \"v\":1}\n{\"repo\":\"o/s\",\"number\":1,\"merged_epoch\":5}\n{\"repo\":\"o/s\",\"number\":2,\"merged_epoch\":3,\"v\":2}\n",
         );
-        keep_newest(&f).unwrap();
+        keep_newest(&f, &Value::Null).unwrap();
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
             "{\"repo\":\"o/s\",\"number\":2,\"merged_epoch\":3,\"v\":2}\n{\"repo\":\"o/s\",\"number\":1,\"merged_epoch\":5}\n"
         );
         write(&f, "{\"repo\":\"o/s\"\n");
-        assert!(keep_newest(&f).is_err());
+        assert!(keep_newest(&f, &Value::Null).is_err());
         assert_eq!(
             std::fs::read_to_string(&f).unwrap(),
             "{\"repo\":\"o/s\"\n",
             "left as it was"
+        );
+    }
+
+    // BlackNBrownStudios/.dotfiles#4974 had a row under each slug of the moved repo (ar-9451)
+    const MOVED: &str = r#"{"kblack0610/.dotfiles":"BlackNBrownStudios/.dotfiles"}"#;
+
+    #[test]
+    fn keep_newest_keeps_one_line_per_pr_across_the_slugs_of_a_moved_repo() {
+        let s = Scratch::new("review-keep-moved");
+        let f = s.0.join("pr-ci.jsonl");
+        let both = "{\"repo\":\"BlackNBrownStudios/.dotfiles\",\"number\":4974,\"merged_epoch\":5,\"session_id\":\"a\"}\n{\"repo\":\"Kblack0610/.dotfiles\",\"number\":4974,\"merged_epoch\":5,\"session_id\":\"b\"}\n";
+        write(&f, both);
+        keep_newest(&f, &Value::Null).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            both,
+            "negative control: no move known, two PRs"
+        );
+        keep_newest(&f, &one(MOVED)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            "{\"repo\":\"Kblack0610/.dotfiles\",\"number\":4974,\"merged_epoch\":5,\"session_id\":\"b\"}\n",
+            "the last line written stays, under the slug it was written with"
+        );
+    }
+
+    #[test]
+    fn merged_counts_a_pr_once_across_the_slugs_of_a_moved_repo() {
+        let outcomes = vals(
+            r#"{"session_id":"b","prs":[{"repo":"Kblack0610/.dotfiles","number":4974,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"},{"repo":"BlackNBrownStudios/.dotfiles","number":4974,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"}]}"#,
+        );
+        let ci = vals(
+            r#"{"repo":"BlackNBrownStudios/.dotfiles","number":4974,"session_id":"a","merged_epoch":1764633600,"ci_red":4,"ci_pending":0}"#,
+        );
+        let out = merged(0, &Value::Null, &[], &outcomes, &ci, &one(MOVED)).unwrap();
+        assert_eq!(out, "", "counted under the slug it moved to");
+        let out = merged(0, &Value::Null, &[], &outcomes, &[], &one(MOVED)).unwrap();
+        assert_eq!(
+            out.lines().count(),
+            1,
+            "one candidate across both slugs: {out}"
+        );
+        let out = merged(0, &Value::Null, &[], &outcomes, &ci, &Value::Null).unwrap();
+        assert!(
+            out.starts_with("Kblack0610/.dotfiles\t4974\t"),
+            "negative control: no move known, the old slug counts again: {out}"
         );
     }
 
@@ -877,74 +782,6 @@ mod tests {
             7,
             "0: every section, no more line"
         );
-    }
-
-    const PRS: &str = r#"{"ref":"o/off#1","branch":"x","draft":false,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":null,"mergeable":"MERGEABLE","checks":"PENDING"}
-{"ref":"o/a#2","branch":"x","draft":true,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00.123Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}
-{"ref":"o/a#3","branch":"x","draft":false,"created":"2026-10-01T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}
-{"ref":"o/a#4","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T23:00:00.5Z","mergeable":"MERGEABLE","checks":"SUCCESS"}
-{"ref":"o/a#5","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS"}
-{"ref":"o/a#6","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"FAILURE"}
-{"ref":"o/a#7","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T23:00:00Z","mergeable":"MERGEABLE","checks":"PENDING"}
-{"ref":"o/a#8","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}
-{"ref":"o/a#9","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"FAILURE"}
-{"ref":"o/a#10","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"EXPECTED"}"#;
-    const ITEMS: &str = r#"{"slug":"i1","state":"waiting","pr":"o/a#4","open_pr":null}
-{"slug":"i2","state":"queued","pr":null,"open_pr":"o/a#4, o/a#3"}
-{"slug":"i3","state":"running","pr":"o/a#5"}
-{"slug":"i4","state":"review","open_pr":"o/a#6"}
-{"slug":"i5","state":"queued","pr":"o/a#6,,o/a#7"}
-{"slug":"i6","state":"done"}
-{"slug":"i7","state":"queued","pr":"o/a#7"}
-{"slug":"i8","state":"review","pr":"o/a#9"}
-{"slug":"i9","state":"running","pr":"o/a#10"}"#;
-    const BRANCHES: &str = r#"{"repo":"o/a","branch":"old","sha":"s","commit":"2026-12-06T00:00:00Z","kind":"pushed"}
-{"repo":"o/a","branch":"new","sha":"t","commit":"2026-12-07T23:00:00Z","kind":"salvage"}"#;
-
-    #[test]
-    fn prs_class_each_open_pr_and_keep_the_idle_branches() {
-        let r = PrsIn {
-            prs: vals(PRS),
-            items: vals(ITEMS),
-            branches: vals(BRANCHES),
-            lim: one("{}"),
-            off: vec!["off".into()],
-        };
-        assert_eq!(
-            prs(1_796_688_000, &r).unwrap().to_json(),
-            r#"{"as_of":1796688000,"bounds":{"idle_h":24,"blocked_h":4,"window_d":30},"prs":[{"ref":"o/off#1","branch":"x","draft":false,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":null,"mergeable":"MERGEABLE","checks":"PENDING","idle_h":24,"owner":null,"class":"off"},{"ref":"o/a#2","branch":"x","draft":true,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00.123Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":null,"class":"aged"},{"ref":"o/a#3","branch":"x","draft":false,"created":"2026-10-01T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#4","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T23:00:00.5Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":25,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#5","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS","idle_h":5,"owner":{"slug":"i3","state":"running"},"class":"none"},{"ref":"o/a#6","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"FAILURE","idle_h":5,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#7","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T23:00:00Z","mergeable":"MERGEABLE","checks":"PENDING","idle_h":1,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#8","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":48,"owner":null,"class":"stranded"},{"ref":"o/a#9","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"FAILURE","idle_h":5,"owner":{"slug":"i8","state":"review"},"class":"blocked"},{"ref":"o/a#10","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"EXPECTED","idle_h":5,"owner":{"slug":"i9","state":"running"},"class":"blocked"}],"branches":[{"repo":"o/a","branch":"old","sha":"s","commit":"2026-12-06T00:00:00Z","kind":"pushed","idle_h":48}]}"#
-        );
-        assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
-        assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);
-        // jq fails to index the ranks with a missing state, but only for an item with a ref
-        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#)).is_err());
-        assert!(owners(&vals(r#"{"slug":"i","pr":"","state":null}"#))
-            .unwrap()
-            .is_empty());
-        // a draft never reads the window, so a window that is no number still classes it aged
-        let draft = PrsIn {
-            prs: vals(
-                r#"{"ref":"o/a#2","draft":true,"created":"x","updated":"2026-12-07T00:00:00Z"}"#,
-            ),
-            items: Vec::new(),
-            branches: Vec::new(),
-            lim: one(r#"{"pr_window_d":"x"}"#),
-            off: Vec::new(),
-        };
-        let j = prs(1_796_688_000, &draft).unwrap();
-        let Value::Arr(ps) = j.at("prs") else {
-            panic!("prs is no array")
-        };
-        assert_eq!(ps[0].at("class").as_str(), Some("aged"));
-        assert!(pr_repos(&vals(r#"{"ref":""}"#)).is_err());
-        let lim = one(r#"{"pr_idle_h_max":72,"pr_window_d":null}"#);
-        let r = PrsIn { lim, ..r };
-        let j = prs(1_796_688_000, &r).unwrap();
-        assert_eq!(
-            j.at("bounds").to_json(),
-            r#"{"idle_h":72,"blocked_h":4,"window_d":30}"#
-        );
-        assert_eq!(j.at("branches").to_json(), "[]");
     }
 
     #[test]

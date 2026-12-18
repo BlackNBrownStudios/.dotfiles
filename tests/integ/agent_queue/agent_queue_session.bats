@@ -150,25 +150,22 @@ load 'common'
   assert_failure 1
 }
 
-@test "mine: a waiting item of the same tmux session is not this one's; only a running one is" {
+@test "mine: a review item of the same tmux session is not this one's; only a running one is" {
   printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.session"
   export TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
   "$AQ" add --project game --running --session lab:dotfiles --slug earlier "an earlier conversation"
-  "$AQ" move earlier waiting
+  "$AQ" move earlier review
   run "$AQ" mine
   assert_failure 1
 }
 
-@test "mine: the Claude session decides first, across tmux sessions and in waiting or review; none with a session id exits 1" {
+@test "mine: the Claude session decides first, across tmux sessions and in review; none with a session id exits 1" {
   printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.session"
   export TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
   "$AQ" add --project game --running --session lab:dotfiles --slug tmux-only "an item of the same tmux session"
   CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --running --slug ours "this conversation's item"
   CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" mine
   assert_success
-  assert_output ours
-  "$AQ" move ours waiting
-  CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" mine
   assert_output ours
   "$AQ" move ours review
   CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" mine
@@ -504,12 +501,13 @@ load 'common'
 
 @test "add --plan starts each urgent or high phase whose wait is met once the chain is written; a low plan, a machine filer's, a dry run and AGENT_QUEUE_START=0 only queue (ar-2944)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"; unset AGENT_CALLER_FAKE # the human at a terminal
-  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' '- [ ] P3 three (independent)' > "$SANDBOX/ch.md"
+  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (after 1; needs one)' '- [ ] P3 three' > "$SANDBOX/ch.md"
   run "$AQ" add --plan "$SANDBOX/ch.md" --project level --slug ch
   assert_success
   assert_called 'fleet-dispatch start --item ch-p1'
   assert_called 'fleet-dispatch start --item ch-p3'
-  # P2 waits on P1 by item after: in queued/, not on a board row (ar-3628 P3), so it does not start.
+  # P2 names P1, so it waits on it by item after: in queued/, not on a board row (ar-3628 P3), and does not start;
+  # P3 is unmarked, so it starts beside P1 (ar-10422).
   [ "$(field "$(item queued ch-p2)" after)" = ch-p1 ] || fail "ch-p2 is not queued after ch-p1"
   assert_not_called 'start --item ch-p2'
   printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/lo.md"

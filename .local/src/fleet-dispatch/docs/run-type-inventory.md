@@ -38,7 +38,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `cmd_kit` | branch | a worker's kit is claude, codex, opencode, agy and srt | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_prep` | branch | agy prepares its srt settings, the others a lane sandbox | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_ready_why` | branch | a worker runs a run type with a ready_probe (its tools, command, timeout and messages are the profile's: codex login, agy usage and its model list), or a sandboxed opencode harness with a config_dir (read from the map) | ready_probe | done |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `here_harness_why` | branch | claude spends an account, not a source, so only another harness's source pins it to the host its login is on (claude-acct source-host) | harnesses | keep |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `here_source_why` | branch | claude spends an account, not a source, so only another harness's source pins it to the host its login is on (claude-acct source-host); here_harness_why asks it at the pick, route at a start here | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS; any other on route's pick (route_unplaced) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_runs` | branch | a worker takes a launcher in its kit, and a non-claude harness by assignment | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_start_why` | branch | a worker runs an item only when its launcher is in the kit | host_tool | keep |
@@ -150,26 +150,26 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet-bench/lib/kpi.sh` | `kpi_trend` | name | passes the canary file to the trend jq | item_match | open |
 | `.local/src/fleet-bench/lib/ledger.sh` | `ledger_points` | branch | points count the claude sources only | default | open |
 | `.local/src/fleet-bench/lib/core.sh` | `main` | name | the canary verb | judged_by | keep |
-| `.local/src/fleet-bench/lib/kpi.sh` | `models_json` | branch | keys items and model-lane runs by model and `run_type`, and a canary item by `run_mode_is` | harnesses | done |
-| `.local/src/fleet-bench/lib/kpi.sh` | `models_section` | name | the models table's Run type column and the unrated ends of a canary | harnesses | done |
+| `.local/src/fleet/src/bench/models.rs` | `models_json` | branch | keys items and model-lane runs by model and `run_type`, and a canary item by `run_mode_is` | harnesses | done |
+| `.local/src/fleet/src/bench/models.rs` | `table` | name | the models table's Run type column and the unrated ends of a canary | harnesses | done |
 | `.local/src/fleet-bench/lib/core.sh` | `par_wait` | branch | the canary base: a claude run with no effort | default | open |
-| `.local/src/fleet-bench/lib/kpi.sh` | `parity_kpi` | branch | parity compares the default run type's models with the rest, one KPI per run type and model | default | done |
+| `.local/src/fleet/src/bench/models.rs` | `parity` | branch | parity compares the default run type's models with the rest, one KPI per run type and model | default | done |
 | `.local/src/fleet-bench/lib/ledger.sh` | `rules_changed` | name | the canary config repos | item_match | open |
-| `.local/src/fleet-bench/lib/kpi.sh` | `source_attr` | branch | attributes a run to a claude account by its config dir | default | open |
+| `.local/src/fleet/src/bench/sources.rs` | `dirkey` | branch | attributes a run to a claude account by its config dir | default | open |
 | `.local/src/fleet-bench/lib/kpi.sh` | `sources_section` | name | the text names the claude-acct sources | default | open |
-| `.local/src/fleet-bench/lib/kpi.sh` | `trainee_section` | owner | the trainee section of the scorecard, its pairs keyed by run type and model | judged_by | done |
+| `.local/src/fleet/src/bench/models.rs` | `trainee_pairs` | owner | the trainee section of the scorecard, its pairs keyed by run type and model | judged_by | done |
 | `.local/src/fleet/src/bench/live.rs` | `sandbox` | branch | the sandbox KPI covers claude and codex runs | default | open |
 | `.local/lib/fleet-live.sh` | `(top)` | branch | a live account that is codex or opencode is no claude session | holds_claude_room | open |
 | `.local/lib/harness-projects.sh` | `harness_run_dbs` | owner | the opencode.db of each lane-sandboxed harness | end_classifier | ar-3981 |
 | `.local/lib/session-outcomes.sh` | `so_agy_rows` | owner | the outcome rows of agy runs | end_classifier | ar-3981 |
 | `.local/lib/session-outcomes.sh` | `so_codex_rows` | owner | the outcome rows of Codex rollouts | end_classifier | ar-3981 |
 | `.local/lib/session-outcomes.sh` | `so_opencode_rows` | owner | the outcome rows of opencode sessions, read from session_v2 | end_classifier | ar-3981 |
-| `.local/src/agent-queue/lib/add.sh` | `add_admit` | branch | a trainee, canary or auto item is outside the daily intake cap | item_match | keep |
-| `.local/src/agent-queue/lib/add.sh` | `add_check_args` | name | --from names canary and trainee as origins | item_match | keep |
-| `.local/src/agent-queue/lib/add.sh` | `add_story` | name | a canary or trainee item needs no story | item_match | keep |
-| `.local/src/agent-queue/lib/add.sh` | `cmd_add` | default | an item's agent defaults to claude | default | keep |
-| `.local/src/agent-queue/lib/holds.sh` | `add_board_hold` | branch | a canary or trainee item waits on no gate (the branch is `src/queue/admit.rs` board_hold) | item_match | keep |
-| `.local/src/agent-queue/lib/holds.sh` | `row_guard` | branch | --row refuses a canary or trainee origin (the branch is `src/queue/admit.rs` row_guard) | item_match | keep |
+| `.local/src/fleet/src/queue/addsteps.rs` | `admit` | branch | a trainee, canary or auto item is outside the daily intake cap | item_match | keep |
+| `.local/src/fleet/src/queue/add.rs` | `from_known` | name | --from names canary and trainee as origins | item_match | keep |
+| `.local/src/fleet/src/queue/addrun.rs` | `story` | name | a canary or trainee item needs no story | item_match | keep |
+| `.local/src/fleet/src/queue/add.rs` | `parse` | default | an item's agent defaults to claude | default | keep |
+| `.local/src/fleet/src/queue/admit.rs` | `board_hold` | branch | a canary or trainee item waits on no gate | item_match | keep |
+| `.local/src/fleet/src/queue/admit.rs` | `row_guard` | branch | --row refuses a canary or trainee origin | item_match | keep |
 | `.local/src/agent-queue/lib/move.sh` | `cmd_claim` | branch | a claim by a claude item records its account, another harness's does not | default | keep |
 | `.local/src/agent-queue/lib/move.sh` | `lane_outcome` | branch | a failed canary with no end is unrated: canary-close gives its verdict | judged_by | ar-3981 |
 | `.local/src/agent-run/agentctl-run` | `(top)` | branch | a call context outside claude needs a role | - | keep |

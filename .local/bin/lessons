@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # lessons - hand a session the lessons that fit its work, and archive the ones nothing uses.
 #
-#   lessons pick [-n N] [--matched] FILE [TEXT...]
+#   lessons pick [-n N] [--matched] [--min-terms K] FILE [TEXT...]
 #       N lessons (default 5) from FILE: the ones sharing the most distinctive words with TEXT
 #       first, then the newest, each cut to 200 chars (at a sentence end when one falls past 100). --matched: no newest, nothing if none match.
+#       A match shares two of TEXT's distinct terms (one for a one-term TEXT; a term is a word of
+#       4+ chars, not a stopword); --min-terms K raises that to K for a TEXT of more than K terms.
 #       A lesson a supersedes marker names (see chains) is never handed out.
 #   lessons dup MEMORY_FILE FILE
 #       "<cosine> <line> <first line>" of the bullet or heading in FILE the memory file restates most
@@ -185,9 +187,11 @@ END {
     sc[r] = 0; norm = 1.2 * (0.25 + 0.75 * len[r] / avg)
     for (j = 1; j <= m; j++) if ((r, j) in hit) sc[r] += idf[j] * hit[r, j] * 2.2 / (hit[r, j] + norm)
   }
-  # A match shares two of the query words (one, for a one-word query) and scores at least
-  # half the best: one shared word is as often chance as topic.
-  for (r = 1; r <= n; r++) { nh = 0; for (j = 1; j <= m; j++) if ((r, j) in hit) nh++; if (nh < (m > 1 ? 2 : 1)) sc[r] = 0 }
+  # A match shares two of the query terms (one, for a one-term query; mint, for a query of more
+  # than mint terms) and scores at least half the best: one shared term is as often chance as
+  # topic, and so are two in a long prompt.
+  need = (m < 2 ? m : (m > mint ? mint : 2))
+  for (r = 1; r <= n; r++) { nh = 0; for (j = 1; j <= m; j++) if ((r, j) in hit) nh++; if (nh < need) sc[r] = 0 }
   best = 0; for (r = 1; r <= n; r++) if (sc[r] > best) best = sc[r]
   got = 0
   while (got < want) {
@@ -526,11 +530,14 @@ cmd_fat() {
 }
 
 cmd_pick() {
-  local want=5 only=0 file
+  local want=5 only=0 mint=2 file
   while [ $# -gt 0 ]; do
     case "$1" in
       -n) want="$2"; shift 2 ;;
       --matched) only=1; shift ;;
+      --min-terms)
+        case "${2:-}" in ''|*[!0-9]*|0*) echo "lessons pick: --min-terms takes a number above 0" >&2; return 2 ;; esac
+        mint="$2"; shift 2 ;;
       -h|--help) usage ;;
       *) break ;;
     esac
@@ -538,7 +545,7 @@ cmd_pick() {
   file="${1:-}"; [ -n "$file" ] || usage 2
   shift
   [ -r "$file" ] || return 0
-  LC_ALL=C awk -v want="$want" -v only="$only" -v query="$*" "$TOK$PARSE$PICK" "$file"
+  LC_ALL=C awk -v want="$want" -v only="$only" -v mint="$mint" -v query="$*" "$TOK$PARSE$PICK" "$file"
 }
 
 # Appends one delivery line; the month file is append-only, so concurrent preflights are safe.
@@ -592,8 +599,15 @@ cmd_archive() {
   fi
 
   local tmp; tmp=$(mktemp -d "${TMPDIR:-/tmp}/lessons-archive.XXXXXX")
+  # The scratch goes however archive_into ends, set -e still on inside it (a `||` would turn it off). Not a
+  # RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace
+  # one fires on every nested return (tests/lint.sh rule 8).
   # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" RETURN
+  (trap "rm -rf '$tmp'" EXIT; archive_into)
+}
+
+# archive_into -- cmd_archive's work past its scratch, in cmd_archive's locals.
+archive_into() {
   # Keys picked inside the window, and sigs that hit in a session updated inside it.
   { cat "$deliv"/20[0-9][0-9]-[01][0-9].tsv 2>/dev/null || true; } |
     awk -F'\t' -v c="$cutoff" '$1 >= c { n = split($3, k, ","); for (i = 1; i <= n; i++) print k[i] }' |
@@ -648,8 +662,15 @@ cmd_supersede() {
   done
   dir="${1:-$LESSONS_DIR_DEFAULT}"
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/lessons-supersede.XXXXXX")
+  # The scratch goes however supersede_into ends, set -e still on inside it (a `||` would turn it off). Not a
+  # RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace
+  # one fires on every nested return (tests/lint.sh rule 8).
   # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" RETURN
+  (trap "rm -rf '$tmp'" EXIT; supersede_into)
+}
+
+# supersede_into -- cmd_supersede's work past its scratch, in cmd_supersede's locals.
+supersede_into() {
   for f in "$dir"/*.md; do
     [ -f "$f" ] || continue
     proj=$(basename "$f" .md)
@@ -702,8 +723,15 @@ cmd_compact() {
   fi
   [ -d "$dir" ] || { echo "lessons compact: no dir $dir" >&2; return 2; }
   local tmp; tmp=$(mktemp -d "${TMPDIR:-/tmp}/lessons-compact.XXXXXX")
+  # The scratch goes however compact_into ends, set -e still on inside it (a `||` would turn it off). Not a
+  # RETURN trap: a traced test run (tests/run-bats.sh FN_TRACE) owns that trap, and under its functrace
+  # one fires on every nested return (tests/lint.sh rule 8).
   # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" RETURN
+  (trap "rm -rf '$tmp'" EXIT; compact_into)
+}
+
+# compact_into -- cmd_compact's work past its scratch, in cmd_compact's locals.
+compact_into() {
   cp -p "$f" "$tmp/snap"
   find "$dir" -maxdepth 1 -name '*.md' -printf '%f\n' | sed -n 's/^\([0-9a-f]\{8\}\)\.md$/\1/p' > "$tmp/keys"
   local out count refused before after

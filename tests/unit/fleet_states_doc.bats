@@ -23,7 +23,8 @@ setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   DOC="$REPO_ROOT/.local/src/docs/fleet-states.md"
   SESSIONS="$(tool_file fleet-sessions)"
-  SHEPHERD="$(tool_file fleet-shepherd)"
+  SESSIONS_RS="$(rust_text sessions/bucket.rs)"   # the classifier, ported to the fleet crate (ar-8094)
+  SHEPHERD="$REPO_ROOT/.local/src/fleet/src/shepherd"   # the due lines: due.rs and checks.rs
   SVG="$REPO_ROOT/.local/src/docs/fleet-close-flow.svg"
   GEN="$REPO_ROOT/.local/bin/close-flow-svg"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
@@ -38,15 +39,16 @@ rows() {
     t { for (i = 2; i <= 7; i++) gsub(/^ +| +$/, "", $i); print $2 "\037" $5 "\037" $6 "\037" $7 }' "$1"
 }
 
-# emitted <fleet-sessions> -> each bucket word it prints: `echo "WORD ...` in session_bucket and its
-# helpers, and `printf 'NIGHTLY\t...`, `printf 'CHECKOUT\t...` and `printf 'SHARED\t...` for the rows that are not sessions
-# (its other printf lines are caches)
+# emitted <fleet-sessions> <its Rust> -> each bucket word it prints: `printf 'NIGHTLY\t...`, `printf 'CHECKOUT\t...` and
+# `printf 'SHARED\t...` for the rows that are not sessions (its other printf lines are caches), any `echo "WORD ...` left
+# in the bash, and each Rust string that opens with a bucket word (`"WORKING busy"`, `format!("STALLED ...`): session_bucket
+# and its helpers
 emitted() {
-  grep -oE "echo \"[A-Z]{4,} |printf '(NIGHTLY|CHECKOUT|SHARED)" "$1" | grep -oE '[A-Z]{4,}' | sort -u
+  { grep -oE "echo \"[A-Z]{4,} |printf '(NIGHTLY|CHECKOUT|SHARED)" "$1"; grep -oE '"[A-Z]{4,} ' "$2"; } | grep -oE '[A-Z]{4,}' | sort -u
 }
 
-check_words() { # <doc> <fleet-sessions>
-  diff <(rows "$1" | cut -d$'\037' -f1 | sort -u) <(emitted "$2") || { echo "table (<) and fleet-sessions (>) differ"; return 1; }
+check_words() { # <doc> <fleet-sessions> <its Rust>
+  diff <(rows "$1" | cut -d$'\037' -f1 | sort -u) <(emitted "$2" "$3") || { echo "table (<) and fleet-sessions (>) differ"; return 1; }
 }
 
 check_cells() { # <doc>
@@ -82,11 +84,12 @@ pin_lines() { awk -F'\037' -v c="$1" '{ n = split($c, p, "`"); for (i = 2; i <= 
 
 check_pinned() { rows "$1" | pin_lines 4 | pins_missing; } # <doc>
 
-# A due function reads a bucket by its quoted name, or, for a finished one (fleet-sessions'
-# BUCKET_FINISHED, the state document's vocab.finished), through FIN_JQ's `finished`.
-check_shepherd() { # <doc> <fleet-shepherd> <fleet-sessions>
-  local b bad=0 body fin
-  body="$(awk '/^[a-z_]*due\(\) \{/,/^}/' "$2")"
+# The due lines (the Rust store's due.rs and checks.rs) read a bucket by its quoted name, or, for a
+# finished one (fleet-sessions' BUCKET_FINISHED, the state document's vocab.finished), through the
+# document's `finished`. Comments and the test module are not read.
+check_shepherd() { # <doc> <shepherd crate dir> <fleet-sessions>
+  local b bad=0 body fin f
+  body="$(for f in "$2/due.rs" "$2/checks.rs"; do awk '/^#\[cfg\(test\)\]/ {exit} {print}' "$f"; done | grep -v '^[[:space:]]*//')"
   fin=" $(sed -n 's/^BUCKET_FINISHED="\(.*\)"$/\1/p' "$3") "
   while IFS= read -r b; do
     grep -qF "\"$b\"" <<<"$body" && continue
@@ -140,7 +143,7 @@ check_owner_copies() { # <doc> <file>...
 }
 
 @test "the bucket table names exactly the buckets fleet-sessions emits" {
-  run check_words "$DOC" "$SESSIONS"
+  run check_words "$DOC" "$SESSIONS" "$SESSIONS_RS"
   assert_success
   assert_equal "$(rows "$DOC" | cut -d$'\037' -f1 | paste -sd' ')" "PARKED NEEDS STALLED WORKING LANDED DONE CHAT NIGHTLY SHARED CHECKOUT"
 }
@@ -160,11 +163,11 @@ check_owner_copies() { # <doc> <file>...
 @test "negative controls: a stray bucket word, a missing row, an empty cell, a dead test name, an unread bucket and an unread finished set all fail" {
   local t="$BATS_TEST_TMPDIR"
   { cat "$SESSIONS"; echo '  echo "UNCLEAR stray"'; } > "$t/sessions"
-  run check_words "$DOC" "$t/sessions"
+  run check_words "$DOC" "$t/sessions" "$SESSIONS_RS"
   assert_failure
   assert_output --partial '> UNCLEAR'
   grep -v '^| CHAT |' "$DOC" > "$t/no-chat.md"
-  run check_words "$t/no-chat.md" "$SESSIONS"
+  run check_words "$t/no-chat.md" "$SESSIONS" "$SESSIONS_RS"
   assert_failure
   assert_output --partial '> CHAT'
   sed '/^| LANDED |/ s/| The quiet timer, then fleet-dispatch reap |/| |/' "$DOC" > "$t/no-actor.md"
@@ -175,11 +178,12 @@ check_owner_copies() { # <doc> <file>...
   run check_pinned "$t/dead.md"
   assert_failure
   assert_output --partial 'CHAT: no @test "a CHAT row gets a pass line'
-  sed -E 's/"CHAT"/"CHATTY"/g' "$SHEPHERD" > "$t/shepherd"
+  mkdir "$t/shepherd" "$t/no-finished"
+  for f in due checks; do sed -E 's/"CHAT"/"CHATTY"/g' "$SHEPHERD/$f.rs" > "$t/shepherd/$f.rs"; done
   run check_shepherd "$DOC" "$t/shepherd" "$SESSIONS"
   assert_failure
   assert_output 'CHAT: its actor is the shepherd, but no due function reads it'
-  sed -E 's/\(finished or /(false or /' "$SHEPHERD" > "$t/no-finished"
+  for f in due checks; do sed -E 's/doc\.finished\(r\)/false/' "$SHEPHERD/$f.rs" > "$t/no-finished/$f.rs"; done
   run check_shepherd "$DOC" "$t/no-finished" "$SESSIONS"
   assert_failure
   assert_output --partial 'DONE: its actor is the shepherd, but no due function reads it'
@@ -309,10 +313,11 @@ check_owner_copies() { # <doc> <file>...
   run check_owner_cells "$t/skips.md"
   assert_failure
   assert_output --partial 'base_name does not take its lock take'
-  sed '/^| One shepherd pass/ s/`FLEET_SHEPHERD_RUN_LOCKED=`/`FLEET_SHEPHERD_RUN_LOCKED=(`/' "$DOC" > "$t/bad-re.md"
+  sed '/^| One shepherd pass/ s/cmd_run\\(ctx`/cmd_run(ctx`/' "$DOC" > "$t/bad-re.md"
   run check_owner_copies "$t/bad-re.md" "${files[@]}"
   assert_failure
-  assert_output --partial 'is not a valid regex: FLEET_SHEPHERD_RUN_LOCKED=('
+  assert_output --partial 'is not a valid regex: '
+  assert_output --partial 'cmd_run(ctx'
   sed '/^| One shepherd pass/ s/exits 75 having sampled nothing/exits 75/' "$DOC" > "$t/dead.md"
   run check_owner_pins "$t/dead.md"
   assert_failure
@@ -447,7 +452,7 @@ check_owner_copies() { # <doc> <file>...
   assert_success
 }
 
-@test "negative controls for the generated rules: a fresh vocabulary list, a jq read of status and pr, a Python read and an owned writer's own read are each found or left alone" {
+@test "negative controls for the generated rules: a fresh vocabulary list, a jq read of status and pr, a Python read, an owned writer's own read and a binary file are each found or left alone" {
   local t="$BATS_TEST_TMPDIR/tree" copies
   mkdir -p "$t/hub-core/src"
   # a bucket list spelled in a new Rust reader, the kind of copy that left LANDED out
@@ -467,7 +472,9 @@ check_owner_copies() { # <doc> <file>...
   printf '%s\n' "jq -r '.status, .pr' \"\$f\"" > "$t/no-compare"
   # a column roster that names a few kind words among many other names is not the kinds list
   printf '%s\n' '"section", "type", "title", "epic", "priority", "state", "when",' '"lane", "stage", "run", "hold", "pr", "ci", "stuck",' > "$t/hub-core/src/columns.rs"
-  run env DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" check --generated "$t/hub-core/src/cards.rs" "$t/fresh-shipped" "$t/fresh-shipped.py" "$t/hub-core/src/ok.rs" "$t/hub-core/src/note.rs" "$t/hub-core/src/subset.rs" "$t/hub-core/src/pair.rs" "$t/hub-core/src/branch.rs" "$t/no-compare" "$t/hub-core/src/columns.rs"
+  # a binary file (a NUL in its first 8000 bytes) is skipped as grep -I skips it, even with the list in it
+  printf '\0%s\n' '    let done = ["NEEDS", "STALLED", "DONE", "LANDED"];' > "$t/hub-core/src/blob.rs"
+  run env DOTFILES_PRIVATE="$PRIVATE" "$REPO_ROOT/.local/bin/fact-owners" check --generated "$t/hub-core/src/cards.rs" "$t/fresh-shipped" "$t/fresh-shipped.py" "$t/hub-core/src/ok.rs" "$t/hub-core/src/note.rs" "$t/hub-core/src/subset.rs" "$t/hub-core/src/pair.rs" "$t/hub-core/src/branch.rs" "$t/no-compare" "$t/hub-core/src/columns.rs" "$t/hub-core/src/blob.rs"
   assert_failure
   assert_output --partial "buckets: a copy outside its home"
   assert_output --partial "$t/hub-core/src/cards.rs:1: a list of 4 session-bucket words"
@@ -481,6 +488,7 @@ check_owner_copies() { # <doc> <file>...
   refute_output --partial "branch.rs"
   refute_output --partial "no-compare"
   refute_output --partial "columns.rs"
+  refute_output --partial "blob.rs"
 }
 
 @test "negative controls for debt: a copy not listed, a stale entry, a missing file, a count above the pin and one below it all fail" {
@@ -543,7 +551,7 @@ PY
 @test "negative controls for the row-id, item-active, size-tag and priority rows: a fresh copy of each is found" {
   local t="$BATS_TEST_TMPDIR"
   printf '%s\n' "  id=\"\$(grep -o 'id:[a-z0-9]*-[0-9]*' <<<\"\$out\")\"" > "$t/marker"
-  printf '%s\n' "  jq 'select(.state == \"running\" or .state == \"review\" or .state == \"waiting\")'" > "$t/active"
+  printf '%s\n' "  jq 'select(.state == \"queued\" or .state == \"running\" or .state == \"review\")'" > "$t/active"
   printf '%s\n' '  [[ "$text" == *"#size/"* ]] || text+=" #size/s"' > "$t/size"
   printf '%s\n' '  case "$p" in urgent) echo 0 ;; high) echo 1 ;; low) echo 3 ;; esac' > "$t/prio"
   run check_owner_copies "$DOC" "$t/marker" "$t/active" "$t/size" "$t/prio"

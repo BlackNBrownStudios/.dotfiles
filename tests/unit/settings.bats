@@ -38,7 +38,7 @@ seed_runner_confs() {
   done < <(jq -r '.settings[] | select(.conf == "kpi") | .key | split(".")[-1]' "$SETTINGS_REGISTRY")
   # the model conf, model-lane's lanes.yaml (private): the lines its rows name, at their stock values
   mkdir -p "$HOME/.claude/skills/model-lane"
-  printf 'mode: auto\nlanes:\n  opus: {trial_share: 3}\n  sonnet: {trial_share: 2}\nfill:\n  codex:sol: {source: codex, target: 90}\n' > "$HOME/.claude/skills/model-lane/lanes.yaml"
+  printf 'mode: auto\nlanes:\n  opus: {trial_share: 3, probation_share: 12}\n  sonnet: {trial_share: 2, probation_share: 8}\nfill:\n  codex:sol: {source: codex, target: 90}\n' > "$HOME/.claude/skills/model-lane/lanes.yaml"
 }
 
 H=3600
@@ -52,6 +52,13 @@ K=pace.BURN_OVER_PCT
   printf '%s|junk|0||test\n' "$K" >> "$SETTINGS_OVERRIDES"
   run settings_require $K
   assert_failure 1
+}
+
+@test "_settings_scan KEY prints that key's row alone, and nothing for a key with no override" {
+  printf '%s|100|0||test\n' "$K" >> "$SETTINGS_OVERRIDES"
+  printf 'pace.OTHER_KEY|5|0||test\n' >> "$SETTINGS_OVERRIDES"
+  assert_equal "$(_settings_scan $K)" "$K"$'\t100\toverride'
+  assert_equal "$(_settings_scan not.a_setting)" ''
 }
 
 @test "settings_get: a window in force beats the standing override, which beats the conf line; an ended window falls back by itself" {
@@ -1000,6 +1007,8 @@ ROWS
   assert_equal "$(settings_get session.FLEET_IDLE_MIN)" 20
   assert_equal "$(settings_get session.FLEET_IDLE_CLOSE_MIN)" 60
   assert_equal "$(settings_get session.AGENT_BROWSER_CAP)" 4
+  assert_equal "$(settings_get session.AGENT_BROWSER_IDLE_MIN)" 60
+  assert_equal "$(settings_get session.AGENT_BROWSER_CAP_GRACE_MIN)" 10
   assert_equal "$(settings_get land.REVIEW_SHARE)" 10
   assert_equal "$(settings_get queue.AQ_HELD_DAYS)" 7
   assert_equal "$(settings_get gh.BUDGET_RESERVE)" 1000

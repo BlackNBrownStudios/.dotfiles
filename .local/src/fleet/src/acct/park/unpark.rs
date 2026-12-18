@@ -128,7 +128,8 @@ fn session_gone(l: &Ledger, lock: &mut Lock) -> i32 {
 }
 
 /// A server restart: pane ids restart with it, and resuming into a stale id would reach a live
-/// window (ar-2679; fleet-sessions park_pane_gone is the same test). The refusal, or none.
+/// window (ar-2679, [`parked::made_after`]; fleet-sessions' parked_lines reads the same test). The
+/// refusal, or none.
 fn pane_gone(p: &Parked) -> Option<String> {
     let by_hand = format!("resume it by hand in {} with {}", p.cwd, p.resume);
     let created = sys::tmux_read(
@@ -141,8 +142,7 @@ fn pane_gone(p: &Parked) -> Option<String> {
             p.pane, p.tmux_session
         ));
     };
-    let made = created.parse::<u64>().ok();
-    (made.is_some_and(|m| p.parked != 0 && m > p.parked)).then(|| {
+    parked::made_after(&created, p.parked).then(|| {
         format!(
             "its tmux session was made after the park, so pane {} is not the parked one; {by_hand}",
             p.pane
@@ -201,12 +201,13 @@ fn rebill(sid: &str, name: &str) {
     if item.is_empty() {
         return;
     }
-    let set = Command::new("agent-queue")
-        .args(["set", &item, "agent=claude", &format!("account={name}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let set = crate::status(
+        Command::new("agent-queue")
+            .args(["set", &item, "agent=claude", &format!("account={name}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     if !set.is_ok_and(|s| s.success()) {
         eprintln!("claude-acct: {item} still reads as on the gateway: agent-queue set failed");
     }

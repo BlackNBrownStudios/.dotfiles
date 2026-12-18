@@ -37,6 +37,7 @@ itself concluded success, is listed in unserved and read again by the next pass:
 holds no red job, so every red count stays exact and only a green@sha lead from it can be missing.
 On any other gh error, an archive that cannot be read,
 or a ledger that is stale or does not sync the repo, the script stops fetching, reports what it has, says PARTIAL with the first read that failed (`partial_why` in --json) and exits 3.
+A ledger down for every repo (schedules-sync exit 5) prints that read on stderr as `unreadable: <why>`, so a Sentinel probe reads it as no reading.
 """
 import argparse
 import datetime
@@ -61,6 +62,9 @@ INFRA = [
     (r"\b50[234]\b.{0,20}(Bad Gateway|Service Unavailable|Gateway Time)|HTTP.{0,12}\b50[234]\b|Internal Server Error", "server 5xx"),
     (r"Could not resolve host|Temporary failure in name resolution", "dns"),
     (r"early EOF|RPC failed|unexpected disconnect|Connection reset by peer", "network dropped mid-transfer"),
+    # The container hook's exec into the job pod, a POST to the node's kubelet (port 10250), got no
+    # answer: dotfiles job 153041639363 died on it before its first step ran (ar-10238).
+    (r"error sending request: Post \"https?://[^\s\"/]+:10250/exec/", "kubelet exec failed (container hook)"),
 ]
 # Steps that are red until something else finishes, by design (unity-core-playground's Checks fails
 # "Merge gate line" until the PR body names a green gate for its tree): the [pending] steps of the run
@@ -90,6 +94,10 @@ ANSI = re.compile(r"(?:\x1b|\^\[)\[[0-9;]*m")
 WORKSPACE = re.compile(r"\S*?/(?:_work|work)/[^/\s]+/[^/\s]+/")
 # The one reader of the run ledger; a test points it at a stand-in.
 SCHEDULES_SYNC = os.environ.get("SCHEDULES_SYNC", "schedules-sync")
+# schedules-sync's exit when its ledger is down for every repo (the GitHub REST budget, the exporter
+# feed, no sync pass): it read nothing about this repo. playground-gate-spread tripped on it with no
+# failure spread (2026-12-11, ar-9126).
+LEDGER_DOWN = 5
 # An attempt's jobs per page read from gh: GitHub's default. A bigger page can be one GitHub never
 # serves: kblack0610-lab/.dotfiles run 47977256956 attempt 2 (65 jobs) answered 502 to every
 # per_page=65 or 100 read and served pages of 50 and 30 (ar-2940). schedules-sync's JOBS_PAGE is the
@@ -144,10 +152,12 @@ class Source:
         self.unserved = []  # each "gh <args>: <error>" of a green attempt's jobs list GitHub would not serve
         os.makedirs(cache, exist_ok=True)
 
-    def fail(self, why):
-        """Print a failed read and keep the first one as the partial reason, on one line."""
+    def fail(self, why, unreadable=False):
+        """Print a failed read and keep the first one as the partial reason, on one line. An
+        unreadable one is printed as `unreadable: <why>`, which a Sentinel probe's loop reads as no
+        reading (watch-companion-loop UNREADABLE_RE), never a trip."""
         why = " ".join(why.split())
-        print(why, file=sys.stderr)
+        print(f"unreadable: {why}" if unreadable else why, file=sys.stderr)
         self.partial = self.partial or why
 
     def gh(self, *args, skippable=None):
@@ -220,13 +230,15 @@ class Source:
 
     def sync(self, label, verb, *args):
         """`schedules-sync <verb> <repo> args` parsed, or None (PARTIAL) when it fails."""
+        down = False
         try:
             got = subprocess.run([SCHEDULES_SYNC, verb, self.repo, *args], capture_output=True, text=True)
-            why = "" if got.returncode == 0 else (got.stderr or got.stdout).strip()[:200]
+            why = "" if got.returncode == 0 else ((got.stderr or got.stdout).strip()[:200] or f"exit {got.returncode}")
+            down = got.returncode == LEDGER_DOWN
         except OSError as e:
             why = str(e)
         if why:
-            self.fail(f"{label}: {why}")
+            self.fail(f"{label}: {why}", unreadable=down)
             return None
         return json.loads(got.stdout)
 
@@ -313,6 +325,9 @@ def record(src, run, attempt, job):
     else:
         hit = next(((p, w) for p, w in INFRA if re.search(p, probe, re.I)), None)
         bucket, why = ("infra", hit[1]) if hit else (None, "")
+        # The annotation that names the cause is the signature, not a generic one GitHub lists first
+        # ("Executing the custom container implementation failed" leads every hook failure, ar-10238).
+        line = next((n for n in said if hit and re.search(hit[0], n, re.I)), line)
     step = failed[0] if failed else "(no failed step)"
     return {
         "run": run["databaseId"], "attempt": attempt, "url": job.get("html_url") or run.get("url"),

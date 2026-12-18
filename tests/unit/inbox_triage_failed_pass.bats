@@ -10,8 +10,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   agent_conf_seed
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
+  source_untraced "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   LOG="$BATS_TEST_TMPDIR"
   HERE="$BATS_TEST_TMPDIR/bin"; mkdir -p "$HERE"
   printf '#!/bin/sh\nexit 0\n' >"$HERE/agentctl-inbox-plan"; chmod +x "$HERE/agentctl-inbox-plan"
@@ -153,8 +152,8 @@ backlog_stubs() {
 @test "lane_batches fails, saying what did not read, for its projects and each project's rows and batch" {
   backlog_stubs
   batch_fn() { :; }
-  local rows='[{"project": "p", "lane": "agent", "line": 1}]' part
-  for part in 'group_by([.project, .lane])' 'sort_by(.line)' '.[$o[0]:$o[0] + $m[0]]'; do
+  local rows='[{"project": "p", "owner": "agent", "line": 1}]' part
+  for part in 'group_by([.project, .owner])' 'sort_by(.line)' '.[$o[0]:$o[0] + $m[0]]'; do
     jq_fails "$part"
     run lane_batches batch_fn "$rows"
     assert_failure
@@ -164,11 +163,11 @@ backlog_stubs() {
 
 @test "link_pass fails, saying what did not read, for its projects and the cached answers it replays" {
   backlog_stubs
-  read_board() { BOARD='{"projects": [], "rows": [{"project": "p", "lane": "agent", "id": "ar-1", "state": "open", "type": "fix", "tags": [], "raw": "- a row", "line": 1}]}'; }
+  read_board() { BOARD='{"projects": [], "rows": [{"project": "p", "owner": "agent", "id": "ar-1", "state": "open", "type": "fix", "tags": [], "raw": "- a row", "line": 1}]}'; }
   epics_open() { echo '[]'; }
   project-stage-check() { echo "sys"; }
   agentctl() { :; }
-  printf '%s\n' '{"lane": "agent", "raw": "- a row", "system": "s", "of": "o", "epic": "e"}' >"$(link_cache p)"
+  printf '%s\n' '{"owner": "agent", "raw": "- a row", "system": "s", "of": "o", "epic": "e"}' >"$(link_cache p)"
   jq_fails 'group_by(.project) | sort_by(-length)'
   run link_pass
   assert_failure
@@ -177,7 +176,7 @@ backlog_stubs() {
   run link_pass
   assert_failure
   assert_output --partial "p's cached link answers did not read"
-  jq_fails '[.lane, .raw, .system, .of, .epic]'
+  jq_fails '[.owner, .raw, .system, .of, .epic]'
   run link_pass
   assert_failure
   assert_output --partial "p's cached link answers did not read"
@@ -203,7 +202,7 @@ backlog_stubs() {
   backlog_stubs
   local waiting='[{"from": "outbox", "raw": "- a", "text": "a"}]' cache
   cache="$(intake_cache outbox)"
-  printf '%s\n' '{"lane": "inbox", "raw": "- a", "hash": "h", "answer": {"action": "skip"}}' >"$cache"
+  printf '%s\n' '{"raw": "- a", "hash": "h", "answer": {"action": "skip"}}' >"$cache"
   jq_fails '[.[].from] | unique[]'
   run intake_kept "$waiting"
   assert_failure

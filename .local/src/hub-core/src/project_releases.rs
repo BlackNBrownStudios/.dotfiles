@@ -33,13 +33,13 @@ pub struct Version {
     pub level: Level,
     /// Its place on the release line: `on the line`, `cut outside the release flow` (amber) or
     /// `before the line`.
-    pub line_text: String,
+    pub line_text: Shown,
     pub done: u64,
     pub total: u64,
     /// `26 of 26 rows done`, or `no rows` when none is aimed at it.
-    pub progress_text: String,
+    pub progress_text: Shown,
     /// The newest cut and its day, `v0.5.3-dodginballs5 11-19 14:02`, or `no cut`.
-    pub cut_text: String,
+    pub cut_text: Shown,
     /// Its version page.
     pub href: String,
 }
@@ -49,12 +49,12 @@ pub struct Version {
 pub struct AppLine {
     pub app: String,
     /// Its word on Releases > Apps.
-    pub status_text: String,
+    pub status_text: Shown,
     pub level: Level,
-    pub live_text: String,
-    pub released_text: String,
+    pub live_text: Shown,
+    pub released_text: Shown,
     /// `line from v0.5.3`, or `no line (no releaseFrom)`.
-    pub line_text: String,
+    pub line_text: Shown,
     /// Its app page.
     pub href: String,
 }
@@ -64,7 +64,7 @@ pub struct AppLine {
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Elsewhere {
     /// `dodginballs releases under unity-core-playground`.
-    pub text: String,
+    pub text: Shown,
     /// The owner's Releases tab.
     pub href: String,
 }
@@ -79,9 +79,9 @@ pub struct Tab {
     pub legacy_versions: Vec<Version>,
     pub legacy_apps: Vec<AppLine>,
     /// `line from v0.5.3`, or why every version is legacy.
-    pub line_text: String,
+    pub line_text: Shown,
     /// The Legacy fold's head: `8 versions, 2 apps from before the release line`.
-    pub legacy_says: String,
+    pub legacy_says: Shown,
     pub elsewhere: Vec<Elsewhere>,
     pub errors: Vec<Shown>,
 }
@@ -111,11 +111,11 @@ fn app_line(a: &App) -> AppLine {
         level: a.level,
         live_text: a.live_text.clone(),
         released_text: a.released_text.clone(),
-        line_text: if a.release_from.is_empty() {
+        line_text: Shown::sub(&if a.release_from.is_empty() {
             "no line (no releaseFrom)".into()
         } else {
             line_from(&a.release_from)
-        },
+        }),
         href: Link::to(Kind::App, a.project.clone()).href(),
     }
 }
@@ -166,22 +166,21 @@ pub fn build(project: &str, rel: &Releases, labs: &[String], roadmap: Option<&Va
             },
             status: verdict.status.into(),
             level: verdict.level,
-            line_text: if verdict.legacy {
+            line_text: Shown::sub(if verdict.legacy {
                 "before the line"
             } else if verdict.outside {
                 "cut outside the release flow"
             } else {
                 "on the line"
-            }
-            .into(),
+            }),
             done,
             total: done + open,
-            progress_text: if done + open == 0 {
+            progress_text: Shown::sub(&if done + open == 0 {
                 "no rows".into()
             } else {
                 format!("{done} of {} rows done", done + open)
-            },
-            cut_text: version_page::cut_text(&f.cuts),
+            }),
+            cut_text: Shown::sub(&version_page::cut_text(&f.cuts)),
             href: version_page::link(project, &v).href(),
         };
         if verdict.legacy {
@@ -197,21 +196,21 @@ pub fn build(project: &str, rel: &Releases, labs: &[String], roadmap: Option<&Va
         .iter()
         .filter(|a| a.project == project && a.owner() != project)
         .map(|a| Elsewhere {
-            text: format!("{} releases under {}", a.project, a.owner()),
+            text: Shown::note(&format!("{} releases under {}", a.project, a.owner())),
             href: format!("{}/releases", Link::to(Kind::Project, a.owner()).href()),
         })
         .collect();
     Tab {
-        line_text: match from {
+        line_text: Shown::note(&match from {
             Some(f) => line_from(f),
             None if apps.is_empty() => "no app releases under this project, so no line".into(),
             None => "no app declares releaseFrom, so every version is legacy".into(),
-        },
-        legacy_says: format!(
+        }),
+        legacy_says: Shown::note(&format!(
             "{}, {} from before the release line",
             plural(legacy_versions.len(), "version", "versions"),
             plural(unlined.len(), "app", "apps")
-        ),
+        )),
         versions,
         apps: lined.into_iter().map(app_line).collect(),
         legacy_versions,
@@ -222,7 +221,7 @@ pub fn build(project: &str, rel: &Releases, labs: &[String], roadmap: Option<&Va
             .iter()
             .cloned()
             .chain(labs.iter().filter_map(|l| {
-                let e = rel.versions.get(l)?.error.as_ref()?;
+                let e = rel.versions.get(l)?.error.as_ref()?.full();
                 Some(Shown::note(&format!("{l} lab versions: {e}")))
             }))
             .collect(),
@@ -238,7 +237,7 @@ mod tests {
         Shipment {
             tag: tag.into(),
             at: Some(at),
-            at_text: format!("11-{at:02}"),
+            at_text: Shown::note(&format!("11-{at:02}")),
             provenance: prov.into(),
             reached: if reached {
                 vec![Reached {
@@ -257,8 +256,8 @@ mod tests {
             project: name.into(),
             repo: "Org/game".into(),
             release_from: from.into(),
-            status_text: "ok".into(),
-            live_text: "v0.5.0-x3 prod".into(),
+            status_text: crate::display::Shown::chip("ok"),
+            live_text: crate::display::Shown::sub("v0.5.0-x3 prod"),
             history,
             ..Default::default()
         }
@@ -332,7 +331,7 @@ mod tests {
         let vs: Vec<(&str, &str, &str)> = t
             .versions
             .iter()
-            .map(|v| (v.version.as_str(), v.status.as_str(), v.line_text.as_str()))
+            .map(|v| (v.version.as_str(), v.status.as_str(), v.line_text.full()))
             .collect();
         assert_eq!(
             vs,
@@ -407,7 +406,7 @@ mod tests {
             "game-c".into(),
             Versions {
                 list: vec![],
-                error: Some("exit 1".into()),
+                error: Some(Shown::note("exit 1")),
             },
         );
         let r = rel(
@@ -435,7 +434,7 @@ mod tests {
         assert!(t.apps.is_empty() && t.versions.is_empty());
         assert_eq!(t.elsewhere.len(), 1);
         assert_eq!(
-            t.elsewhere[0].text,
+            t.elsewhere[0].text.full(),
             format!("game-dodge releases under {}", owner())
         );
         assert_eq!(

@@ -7,31 +7,37 @@
 # health: the fleet's parts joined to the watches that probe them. The parts list and each watch's
 # `flows:` names come from sentinel-manifest, a watch's reading from Sentinel's own <watch>.state
 # (the files triage reads), so this runs no probe and asks no model. A watch with no reading yet
-# (state "new") is not a live probe: it shows beside its part but does not make it covered.
-# Rows: "<part> TAB <OK|TRIP/Q|TRIP|ERROR|UNCOVERED> TAB <watch=STATE, ...>", then "! TAB <watch> TAB <name>"
+# (state "new") is not a live probe: it shows beside its part but does not make it covered, and is
+# PENDING while Sentinel's state is too young to have read it (findings.rs pending_tags).
+# Rows: "<part> TAB <OK|TRIP/Q|TRIP|ERROR|PENDING|UNCOVERED> TAB <watch=STATE, ...>", then "! TAB <watch> TAB <name>"
 # for a `flows:` name that is no part (a renamed Flows row, or a part left out of the list).
 health_rows() {
-  local parts tags w p s lastrun err
-  err=$(mktemp) || return 1
+  local parts tags w p s lastrun err rc
+  err=$(scratch_mktemp) || return 1
   # stderr stays out of the data and is shown only when the command fails
   parts=$($HEALTH_MANIFEST_CMD parts 2>"$err") || { say "health: cannot read the parts list: $(cat "$err")"; rm -f "$err"; return 1; }
   [ -n "$parts" ] || { rm -f "$err"; say "health: the parts list is empty"; return 1; }
   tags=$($HEALTH_MANIFEST_CMD tags "$TRIAGE_WATCHES" 2>"$err") || { say "health: cannot read the watch tags: $(cat "$err")"; rm -f "$err"; return 1; }
-  rm -f "$err"
   # A dead Sentinel leaves every .state frozen, so a reading older than the watch's poll window
-  # (sentinel-watch.sh, the rule every reader of a watch shares) is STALE, and counts as ERROR.
+  # (sentinel-watch.sh, the rule every reader of a watch shares) is STALE, and counts as ERROR; so does an UNKNOWN one (below).
   tags=$(while IFS=$'\t' read -r w p; do
     [ -n "$w" ] || continue
     s=new; [ -r "$TRIAGE_WATCH_STATE/$w.state" ] && read -r s <"$TRIAGE_WATCH_STATE/$w.state"
     lastrun=""; [ -r "$TRIAGE_WATCH_STATE/$w.lastrun" ] && read -r lastrun <"$TRIAGE_WATCH_STATE/$w.lastrun"
-    case "$s" in OK|TRIP|ERROR) watch_is_stale "$TRIAGE_WATCHES/$w.yaml" "$lastrun" "${BENCH_NOW:-}" && s=STALE ;; esac
+    # Status 2 from either test is "could not read" (sentinel-watch.sh), so the reading is UNKNOWN, an ERROR
+    # like STALE: never OK because the test failed, never TRIP because it could not look for a quarantine.
+    case "$s" in OK|TRIP|ERROR) watch_is_stale "$TRIAGE_WATCHES/$w.yaml" "$lastrun" "${BENCH_NOW:-}"; rc=$?
+      case "$rc" in 0) s=STALE ;; 1) ;; *) s=UNKNOWN ;; esac ;; esac
     # A quarantined red (sentinel-watch.sh) is a warning, TRIP/Q: above OK, below TRIP, and the verdict
-    # reads GAPS, not RED. A STALE reading still wins over it: a dead Sentinel is an ERROR.
-    [ "$s" != TRIP ] || ! watch_quarantined "$TRIAGE_WATCH_STATE" "$w" "${BENCH_NOW:-}" || s=TRIP/Q
+    # reads GAPS, not RED. A STALE or UNKNOWN reading still wins over it: a dead Sentinel is an ERROR.
+    if [ "$s" = TRIP ]; then
+      watch_quarantined "$TRIAGE_WATCH_STATE" "$w" "${BENCH_NOW:-}"; rc=$?
+      case "$rc" in 0) s=TRIP/Q ;; 1) ;; *) s=UNKNOWN ;; esac
+    fi
     printf '%s\t%s\t%s\n' "$w" "$p" "${s:-new}"
   done <<<"$tags")
   # The join and each part's worst reading: bench_store health-rows (src/bench/findings.rs).
-  bench_store health-rows --parts <(printf '%s\n' "$parts") --tags <(printf '%s' "$tags")
+  bench_store health-rows --parts <(printf '%s\n' "$parts") --tags <(printf '%s' "$tags") --watches "$TRIAGE_WATCHES" --state "$TRIAGE_WATCH_STATE" ${BENCH_NOW:+--now "$BENCH_NOW"}
 }
 
 cmd_health() {
@@ -43,9 +49,9 @@ cmd_health() {
     esac
     shift
   done
-  rows=$(health_rows) || return 1
+  rows=$(health_rows) || { [ "$cov" = 0 ] || echo "unreadable: fleet-bench health could not join the parts to their watches"; return 1; }
   if [ "$cov" = 1 ]; then
-    rows=$(awk -F'\t' '$1 == "!" { print "stale flows name: " $2 " names " $3; next } $2 == "UNCOVERED" { print $1 }' <<<"$rows")
+    rows=$(bench_store health-coverage --rows <(printf '%s\n' "$rows")) || { echo "unreadable: fleet-bench store health-coverage failed"; return 1; }
     [ -z "$rows" ] || { echo "$rows"; return 1; }
     return 0
   fi
@@ -54,9 +60,9 @@ cmd_health() {
     { n++; c[$2]++; if ($2 == "TRIP" || $2 == "ERROR") bad = bad (bad == "" ? "" : ", ") $1
       if ($2 == "TRIP/Q") q = q (q == "" ? "" : ", ") $1 }
     END {
-      v = (c["TRIP"] + c["ERROR"] > 0) ? "RED" : (c["UNCOVERED"] + c["TRIP/Q"] + stale > 0) ? "GAPS" : "GREEN"
+      v = (c["TRIP"] + c["ERROR"] > 0) ? "RED" : (c["UNCOVERED"] + c["TRIP/Q"] + c["PENDING"] + stale > 0) ? "GAPS" : "GREEN"
       printf "fleet health %s: %d parts, %d OK, %d TRIP, %d ERROR, %d UNCOVERED", v, n, c["OK"], c["TRIP"], c["ERROR"], c["UNCOVERED"]
-      if (c["TRIP/Q"] > 0) printf ", %d TRIP/Q", c["TRIP/Q"]
+      if (c["TRIP/Q"] > 0) printf ", %d TRIP/Q", c["TRIP/Q"]; if (c["PENDING"] > 0) printf ", %d PENDING", c["PENDING"]
       if (bad != "") printf " (down: %s)", bad
       if (q != "") printf " (quarantined: %s)", q
       if (stale > 0) printf ", %d stale flows names", stale

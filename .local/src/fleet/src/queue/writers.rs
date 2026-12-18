@@ -199,7 +199,8 @@ fn at_date(t: &str) -> bool {
 pub struct AddGates {
     /// The item slugs of `after`.
     pub items: String,
-    /// Each `after` word that is an open row's id, no item's slug, whose gate is still pending.
+    /// Each `after` word that is an open row's id, no item's slug, whose gate is still pending, and
+    /// each `outbox/<slug>` whose line still waits for triage.
     pub rows: String,
     /// What the item's own `after:` and tags hold it on now; empty when it can start.
     pub hold: String,
@@ -217,8 +218,13 @@ pub(crate) fn row_shaped(s: &str) -> bool {
 }
 
 /// An add the queue takes waits on `hold` in queued/; a wait on a board row has no form on an item, so
-/// that add is filed as its row gated `#after/<id>` (board_gates). Refuses a hold that never releases.
-/// `rows_filed`: the rows `add --plan` just filed, open with no board read to say so.
+/// that add is filed as its row gated `#after/<id>` (board_gates). A wait on a follow-up that is still
+/// only an outbox line (`--after outbox/<slug>`, the `#from/<slug>` of that line) is filed the same way,
+/// gated `#outbox/<slug>`, which triage's filing swaps for `#after/<its row>` (outbox_filed); a landing
+/// held on its red's fix waits there, never started into review (ar-9763). A row that missed the swap
+/// (triage filed the fix first, or between this check and the filing) reads its gate dead, which
+/// dispatch's route moves onto the open rows filed `#from/<slug>` (outbox_copy, ar-8441). Refuses a hold that never
+/// releases. `rows_filed`: the rows `add --plan` just filed, open with no board read to say so.
 pub fn add_gates(
     w: &World,
     slug: &str,
@@ -228,6 +234,16 @@ pub fn add_gates(
 ) -> Result<AddGates, String> {
     let (mut items, mut rows) = (Vec::new(), Vec::new());
     for s in after.split_whitespace() {
+        if let Some(from) = s.strip_prefix("outbox/") {
+            let l = Engine::new(w).line(s).ok_or("gate: no line")?;
+            if l.state != State::Pending {
+                return Err(format!(
+                    "--after {s}: no line from {from} waits in the outbox or an inbox, so no filing would gate this add: pass --after <its row> once triage has filed it, or file the follow-up with #from/{from} first"
+                ));
+            }
+            rows.push(s);
+            continue;
+        }
         let known = find_item(&w.dir, s)?.is_some()
             || store::done_status(&w.dir, s).is_some_and(|d| !d.is_empty());
         if !row_shaped(s) || known {
@@ -260,7 +276,7 @@ pub fn add_gates(
 }
 
 /// The board gate tags of an add filed as its board row: pending_gates for the hold it waits on, plus
-/// `after/<id>` for each row.
+/// `after/<id>` for each row and each `outbox/<slug>` as given.
 pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<String, String> {
     let mut gates = if held {
         pending_gates(w, p)?
@@ -271,7 +287,11 @@ pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<Str
         if !gates.is_empty() {
             gates.push(' ');
         }
-        gates.push_str(&format!("after/{s}"));
+        if s.starts_with("outbox/") {
+            gates.push_str(s);
+        } else {
+            gates.push_str(&format!("after/{s}"));
+        }
     }
     Ok(gates)
 }
@@ -351,7 +371,35 @@ pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
         .then(|| format!("agent-queue: dispatch is held ({why}), so {slugs} stays queued for the next dispatch pass"))
 }
 
-/// `notes [--profile P] ptask <project> [--agent] tag <args>... <id>`, its output dropped.
+/// Start a just-queued item now (`fleet-dispatch start --item`): a plan session, the human's urgent
+/// ask (it waited up to a dispatch pass, ar-2944), what the human adds from their own interactive
+/// session or with --want, and each queued phase of the human's urgent or high --plan. Not a normal
+/// or low one (waits_turn), not one a hold keeps (hold_reason: a free desk resource goes to its
+/// best-ranked waiter first), not under the dispatch hold. Every outcome but a start is said here;
+/// fleet-dispatch start records the start itself. The caller holds no queue lock: the starter writes
+/// the item back through agent-queue.
+pub fn start_at_add(w: &World, file: &str, slug: &str, priority: &str) {
+    if let Some(m) = waits_turn(slug, priority) {
+        println!("{m}");
+        return;
+    }
+    let h = hold_reason(w, file);
+    if !h.is_empty() {
+        println!("agent-queue: {slug} waits its turn ({h}), so a dispatch pass starts it");
+        return;
+    }
+    if let Some(m) = dispatch_held(w, slug) {
+        eprintln!("{m}");
+        return;
+    }
+    let started = crate::status(Command::new("fleet-dispatch").args(["start", "--item", slug]))
+        .is_ok_and(|s| s.success());
+    if !started {
+        eprintln!("agent-queue: {slug} could not start now, so it stays queued for the next dispatch pass");
+    }
+}
+
+/// `notes [--profile P] ptask <project> [--owner agent] tag <args>... <id>`, its output dropped.
 fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) -> bool {
     let mut c = Command::new(NOTES);
     if !prof.is_empty() {
@@ -359,7 +407,7 @@ fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) 
     }
     c.args(["ptask", project]);
     if agent {
-        c.arg("--agent");
+        c.args(["--owner", "agent"]);
     }
     c.arg("tag").args(args).arg(id);
     crate::status(
@@ -386,7 +434,7 @@ pub fn gate_row(row: &str, prof: &str, lane: &str, tags: &[String]) -> (String, 
         } else {
             format!("--profile {prof} ")
         },
-        if agent { "--agent" } else { "" },
+        if agent { "--owner agent" } else { "" },
         adds.join(" ")
     );
     let ok = on_path(NOTES) && ptask_tag(prof, project, agent, &adds, id);
@@ -400,22 +448,29 @@ pub struct Filed {
 }
 
 /// Triage filed the follow-up line `#from/<slug>` as row `<id>`: every open row gated `#outbox/<slug>` (a
-/// row its session returned on that line) takes `#after/<id>` in its place (beside it while another line
-/// from `<slug>` still waits), so it starts once the prerequisite's row closes. A row never waits on its
-/// own id.
-pub fn outbox_filed(slug: &str, reference: &str, prof: &str) -> Result<Filed, String> {
+/// row its session returned on that line) takes `#after/<id>` in its place (beside it while another
+/// blocker line from `<slug>` still waits), so it starts once the prerequisite's row closes. `blocker`
+/// says the line carried `board::BLOCKER_TAG`; an unmarked line while a marked one waits is a
+/// nice-to-have and moves nothing (`board::outbox_regate`). A row never waits on its own id.
+pub fn outbox_filed(
+    slug: &str,
+    reference: &str,
+    prof: &str,
+    blocker: bool,
+) -> Result<Filed, String> {
     if !on_path(NOTES) {
         return Err("outbox-filed: no notes on PATH".into());
     }
     let b = board::read(NOTES, prof, &[]).ok_or("outbox-filed: notes board --json failed")?;
     let rid = row_id(reference);
-    // A line from <slug> that still waits keeps the gate: the row waits on it too, and on every row triage files from them.
-    let last = !board::outbox_writers(&b).contains(&slug.to_ascii_lowercase());
-    let gate = format!("outbox/{}", slug.to_ascii_lowercase());
     let mut out = Filed {
         moved: Vec::new(),
         failed: Vec::new(),
     };
+    let Some(last) = board::outbox_regate(&b, slug, blocker) else {
+        return Ok(out);
+    };
+    let gate = format!("outbox/{}", slug.to_ascii_lowercase());
     for r in b.rows.iter().filter(|r: &&Row| r.open()) {
         let Some(id) = r.id.as_deref().filter(|i| !i.is_empty() && *i != rid) else {
             continue;
@@ -427,7 +482,7 @@ pub fn outbox_filed(slug: &str, reference: &str, prof: &str) -> Result<Filed, St
         if last {
             args.extend(["--remove".to_string(), format!("outbox/{slug}")]);
         }
-        let agent = r.lane == "agent";
+        let agent = r.owner == "agent";
         if ptask_tag(&r.profile, &r.project, agent, &args, id) {
             out.moved.push(format!("{}:{id} after/{rid}", r.project));
         } else {
@@ -436,7 +491,7 @@ pub fn outbox_filed(slug: &str, reference: &str, prof: &str) -> Result<Filed, St
                 r.project,
                 if r.profile.is_empty() { String::new() } else { format!("--profile {} ", r.profile) },
                 r.project,
-                if agent { "--agent" } else { "" },
+                if agent { "--owner agent" } else { "" },
                 if last { format!("--remove outbox/{slug} ") } else { String::new() },
             ));
         }
@@ -474,12 +529,11 @@ pub(crate) mod fixture {
                 .map(String::from)
                 .to_vec(),
             now: Some("2026-12-08T12:00".into()),
-            add_stacks: false,
-            add_project: String::new(),
             glue: script(
                 &d.join("bin/glue"),
                 "case $2 in pr-state) echo OPEN;; *) exit 0;; esac",
             ),
+            map: d.join("map.json"),
         }
     }
 
@@ -587,6 +641,11 @@ mod tests {
             "ask/KxL6vp",
             "a real ask goes back, answered or not"
         );
+        assert_eq!(
+            f("ask:KxL6vp=hold+now"),
+            "ask/KxL6vp/now",
+            "a wait option is not carried to the row (ar-9073)"
+        );
         assert_eq!(f("hold:busy desk:triage"), "hold/busy desk/triage");
         assert_eq!(f("hold:free desk:triage"), "", "no held hold, no desk rank");
         assert_eq!(f("desk:triage"), "");
@@ -645,6 +704,19 @@ mod tests {
     }
 
     #[test]
+    fn an_add_filed_as_its_row_waits_on_each_row_and_each_outbox_line_as_given() {
+        let s = Scratch::new("board-gates");
+        let w = world(&s);
+        let p = pending("x", "", "", "", "hold");
+        assert_eq!(
+            board_gates(&w, &p, false, "ar-9 outbox/blk").unwrap(),
+            "after/ar-9 outbox/blk",
+            "an outbox line keeps its gate until triage files it (ar-9763)"
+        );
+        assert_eq!(board_gates(&w, &p, false, "").unwrap(), "");
+    }
+
+    #[test]
     fn the_start_gate_and_the_waits_name_what_they_read() {
         let s = Scratch::new("start-gate");
         let w = world(&s);
@@ -678,7 +750,7 @@ mod tests {
         );
         assert_eq!(
             h,
-            "notes ptask ar --agent tag --add after/x --add at/0900 ar-3"
+            "notes ptask ar --owner agent tag --add after/x --add at/0900 ar-3"
         );
         let (h, _) = gate_row("ar:ar-3", "work", "human", &["a/b".into()]);
         assert_eq!(h, "notes --profile work ptask ar  tag --add a/b ar-3");

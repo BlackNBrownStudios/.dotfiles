@@ -31,6 +31,21 @@ load 'main'
   assert_equal "$(pass_order '')" ''
 }
 
+# 2026-12-17: ar-9903 handed ConvergenceDrift's cause to the home-config apply item after-merge-928dc4d-2441, which
+# then sat queued behind ~140 high items for 2.5 days while three more merges drifted the hosts (ar-9961).
+@test "pass order: an item holding a red's cause: tag goes behind the reds and the human's own work, ahead of chain, short and the rest (ar-9961)" {
+  local items
+  items=$(printf '%s\n' '{"slug":"z","priority":"high","tags":"needs:cluster"}' '{"slug":"s1","short":true}' \
+    '{"slug":"p1","priority":"high","after":"x","plan":"/p.md"}' '{"slug":"b1","pos":1}' '{"slug":"h1","priority":"urgent"}' \
+    '{"slug":"o1","priority":"high","tags":"needs:cluster cause:ff3d2046"}' '{"slug":"r1","tags":"red alert cause:a152de6a"}' \
+    '{"slug":"w1","tags":"red watch"}')
+  assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 o1 p1 s1 z '
+  # Negative controls: without its cause tag the owner is a plain item in the tail; a tag that only starts
+  # with "cause" (no colon) is no cause.
+  assert_equal "$(pass_order "$(jq -c 'if .slug == "o1" then .tags = "needs:cluster" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 p1 s1 z o1 '
+  assert_equal "$(pass_order "$(jq -c 'if .slug == "o1" then .tags = "caused-by-x" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'w1 r1 b1 h1 p1 s1 z o1 '
+}
+
 @test "pass order: an alert row promoted without the red tag is a red item and starts ahead of an earlier plain item (ar-8873)" {
   export ACCT_FLEET_CAP=3
   project game beta "$SANDBOX/repos/game"
@@ -47,13 +62,42 @@ load 'main'
   assert_equal "$(row_item_tags tier3 '- [ ] fix(x): see check(alert): Y firing <!-- id:gm-2 -->')" tier3
 }
 
+# 2026-12-11: ar-9120's brief named .github/workflows/tests.yml; it started on hp-victus, whose gh token has no workflow scope, and could not push (ar-9127).
+@test "promote: a row whose brief names .github/workflows is stamped needs:workflow-scope and is not started here without the scope (ar-9127)" {
+  export ACCT_FLEET_CAP=3 WORKFLOW_SCOPE_FILE="$SANDBOX/gh-workflow-scope"
+  echo "$EPOCHSECONDS no" > "$WORKFLOW_SCOPE_FILE"   # this machine's gh token, read: no workflow scope
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug p1 --priority high "fix the loader" >/dev/null
+  row game agent gm-1 '- [ ] docs(ci): name the merge queue rule #high <!-- id:gm-1 -->'
+  board_row game agent gm-1 '[]' '["where: .local/src/docs/ci.md; .github/workflows/tests.yml (comment only)"]'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent \
+    --raw '- [ ] docs(ci): name the merge queue rule #high <!-- id:gm-1 -->'
+  assert_success
+  assert_equal "$(agent-queue show gm-1 --json | jq -r .tags)" needs:workflow-scope
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_output --partial 'queue item gm-1 waits: its work may change .github/workflows (needs:workflow-scope)'
+  refute_output --partial 'would start queue item gm-1'
+  assert_output --partial 'would start queue item p1'
+  # Negative controls: with the scope here the same item would start; a row that names no workflows path gets no tag.
+  echo "$EPOCHSECONDS yes" > "$WORKFLOW_SCOPE_FILE"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_output --partial 'would start queue item gm-1'
+  row game agent gm-2 '- [ ] docs(ci): name the hosted cap #high <!-- id:gm-2 -->'
+  board_row game agent gm-2 '[]' '["where: .local/src/docs/ci.md"]'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent \
+    --raw '- [ ] docs(ci): name the hosted cap #high <!-- id:gm-2 -->'
+  assert_success
+  assert_equal "$(agent-queue show gm-2 --json | jq -r '.tags // ""')" ''
+}
+
 @test "row_task: a row's leading #tags are cut from its item title, so a hand-started #from/ alert row passes the check(alert) title checks (ar-9021)" {
   local c='{"text":"- [ ] #agent #from/fleet-bench check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->"}'
   run row_task "$c"
   assert_output 'check(alert): HomelabCronJobFailed k3s-server-backup firing #high <!-- id:gm-1 -->'
   # start.sh cause_line and spent-asks red_family test the title for this prefix; triage_kind reads it as an alert.
   [[ "$output" == 'check(alert): '* ]]
-  source "$REPO_ROOT/.local/bin/fleet-triage"
+  source_untraced "$REPO_ROOT/.local/bin/fleet-triage"
   run red_family "$(row_task "$c")" c1
   assert_output HomelabCronJobFailed
   run triage_kind "$(row_task "$c")"

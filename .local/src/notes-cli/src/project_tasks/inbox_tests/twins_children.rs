@@ -83,9 +83,9 @@ fn similar_ranks_open_rows_by_shared_title_words_and_skips_closed_and_unrelated_
 
 #[test]
 fn an_epic_shortlist_shows_an_open_epic_that_five_rows_outrank_and_the_plan_serving_it() {
-    let (lanes, plans) = crowded();
+    let (sheet, plans) = crowded();
     let text = "epic(ui): a lobby the player can open with friends";
-    let hits = shortlist(&lanes, &plans, text);
+    let hits = shortlist(&sheet, &plans, text);
     let got = kinds(&hits);
     // five rows fill the row slots, so lb-9 ranks below them and shows in its own slot
     assert_eq!(
@@ -112,18 +112,17 @@ fn an_epic_shortlist_shows_an_open_epic_that_five_rows_outrank_and_the_plan_serv
     );
     assert!(plan.lane == Lane::Human);
     // with no plans, the epic still shows
-    assert!(kinds(&shortlist(&lanes, &[], text)).contains(&("lb-9".into(), Kind::Epic)));
+    assert!(kinds(&shortlist(&sheet, &[], text)).contains(&("lb-9".into(), Kind::Epic)));
 }
 
 #[test]
 fn a_shortlist_for_a_row_that_is_no_epic_is_the_top_rows_of_both_lanes_as_before() {
-    let (lanes, plans) = crowded();
+    let (sheet, plans) = crowded();
     let text = "feat(ui): a lobby the player can open with friends";
-    let hits = shortlist(&lanes, &plans, text);
+    let hits = shortlist(&sheet, &plans, text);
     // what the shortlist listed before epics had slots: each lane's top rows, merged best first
-    let mut before: Vec<(usize, String)> = lanes
-        .iter()
-        .flat_map(|(_, c)| similar(c, text, SHORTLIST_TOP))
+    let mut before: Vec<(usize, String)> = similar(&sheet, text, SHORTLIST_TOP)
+        .into_iter()
         .map(|(pct, r)| (pct, md::row_id(r).unwrap()))
         .collect();
     before.sort_by_key(|h| std::cmp::Reverse(h.0));
@@ -145,18 +144,10 @@ fn an_untyped_filing_and_a_dup_of_no_row_write_nothing() {
     );
     let before = v.read();
     let pick = Pick::new("gun", false).unwrap();
-    assert!(file(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
-        &rows(&["gun sound"]),
-        Lane::Human
-    )
-    .is_err());
+    assert!(file(&v.p, &v.log, "scratch", &pick, &rows(&["gun sound"])).is_err());
     // a retired priority, and no --as on a line that is not typed yet
     for bad in [&["fix(audio): gun sound #medium"][..], &[]] {
-        assert!(file(&v.p, &v.log, "scratch", &pick, &rows(bad), Lane::Human).is_err());
+        assert!(file(&v.p, &v.log, "scratch", &pick, &rows(bad)).is_err());
     }
     let dup = |id: &str| Filing {
         project: None,
@@ -165,10 +156,10 @@ fn an_untyped_filing_and_a_dup_of_no_row_write_nothing() {
         why: None,
         how: How::Dup(id.into()),
     };
-    assert!(file(&v.p, &v.log, "scratch", &pick, &dup("sc-9"), Lane::Human).is_err());
+    assert!(file(&v.p, &v.log, "scratch", &pick, &dup("sc-9")).is_err());
     assert_eq!(v.read(), before);
 
-    file(&v.p, &v.log, "scratch", &pick, &dup("sc-4"), Lane::Human).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &dup("sc-4")).unwrap();
     let s = v.read();
     assert!(
         s.contains("- [ ] fix(ui): menu <!-- id:sc-4 -->\n  was: the gun sound is off\n"),
@@ -197,7 +188,6 @@ fn a_filed_row_that_twins_an_open_row_joins_it_and_files_nothing() {
         "scratch",
         &pick,
         &rows(&["fix(audio): gun sound plays late on the second shot #low"]),
-        Lane::Human,
     )
     .unwrap();
     assert_eq!(rc, 0);
@@ -226,7 +216,6 @@ fn a_filed_row_that_twins_an_open_row_joins_it_and_files_nothing() {
         "scratch",
         &pick,
         &rows(&["feat(ui): a pause menu with resume and quit #low"]),
-        Lane::Human,
     )
     .unwrap();
     assert_eq!(open_rows(&v.read()), 2, "{}", v.read());
@@ -235,14 +224,12 @@ fn a_filed_row_that_twins_an_open_row_joins_it_and_files_nothing() {
 #[test]
 fn a_want_that_joins_an_open_twin_marks_the_twin_requested() {
     let v = vault("wanttwin", "", "");
-    fs::create_dir_all(v.root.join("projects/scratch/agent")).unwrap();
     fs::write(
-        v.root.join("projects/scratch/agent/README.md"),
-        "# scratch\n\n## Tasks\n- [ ] fix(audio): the gun sound is off #size/s <!-- id:sc-1 -->\n",
+        v.sheet(),
+        "# scratch\n\n## Tasks\n- [ ] fix(audio): the gun sound is off #size/s #owner/agent <!-- id:sc-1 -->\n",
     )
     .unwrap();
-    let agent =
-        || fs::read_to_string(task_sheet(&v.root.join("projects/scratch/agent")).unwrap()).unwrap();
+    let agent = || v.read();
     let add_as = |text: &str, want: Option<&str>| {
         add(
             &v.p,
@@ -280,8 +267,7 @@ fn a_want_that_joins_an_open_twin_marks_the_twin_requested() {
 #[test]
 fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     let v = vault("want", "- the gun sound is off #agent\n", "");
-    let agent =
-        || fs::read_to_string(task_sheet(&v.root.join("projects/scratch/agent")).unwrap()).unwrap();
+    let agent = || v.read();
     let ingest = || fs::read_to_string(crate::ingest::path(&v.p)).unwrap_or_default();
     let add_as = |text: &str, want: Option<&str>| {
         add(
@@ -340,7 +326,7 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     let pick = Pick::new("gun sound", false).unwrap();
     let mut how = briefed_rows(&["fix(audio): d #size/s", "fix(audio): e #size/s"]);
     how.want = Some("outbox");
-    file(&v.p, &v.log, "scratch", &pick, &how, Lane::Human).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &how).unwrap();
     let s = agent();
     for w in ["audio): d", "audio): e"] {
         assert!(
@@ -353,32 +339,23 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
 }
 
 #[test]
-fn an_agent_tag_files_on_the_agent_board_owned_by_the_agent_without_the_tag() {
+fn an_agent_tag_files_a_row_owned_by_the_agent_without_the_tag() {
     let v = vault(
         "agenttag",
         "- [ ] chore(build): drop the old cache #agent #low\n- ci is slow on mac #agent\n",
         "",
     );
     let pick = Pick::new("old cache", false).unwrap();
-    file(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
-        &briefed_rows(&[]),
-        Lane::Human,
-    )
-    .unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &briefed_rows(&[])).unwrap();
     let pick = Pick::new("ci is slow", false).unwrap();
     let as_rows = briefed_rows(&["perf(ci): the mac runs are slow #agent #size/s"]);
-    file(&v.p, &v.log, "scratch", &pick, &as_rows, Lane::Human).unwrap();
-    let human = v.read();
+    file(&v.p, &v.log, "scratch", &pick, &as_rows).unwrap();
+    let agent = v.read();
+    let inbox = agent.split("## Tasks").next().unwrap();
     assert!(
-        !human.contains("old cache") && !human.contains("slow"),
-        "{human}"
+        !inbox.contains("old cache") && !inbox.contains("slow"),
+        "{agent}"
     );
-    let agent =
-        fs::read_to_string(task_sheet(&v.root.join("projects/scratch/agent")).unwrap()).unwrap();
     let row = |w: &str| agent.lines().find(|l| l.contains(w)).unwrap().to_string();
     assert!(
         row("old cache").starts_with("- [ ] chore(build): drop the old cache "),
@@ -409,7 +386,7 @@ fn a_typed_line_with_no_as_is_filed_as_written() {
         "",
     );
     let pick = Pick::new("old cache", false).unwrap();
-    file(&v.p, &v.log, "scratch", &pick, &rows(&[]), Lane::Human).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &rows(&[])).unwrap();
     let s = v.read();
     let (inbox, tasks) = s.split_once("## Tasks").unwrap();
     assert!(!inbox.contains("old cache"), "{s}");
@@ -769,7 +746,7 @@ fn a_why_drop_names_each_waiter_with_its_lanes_command() {
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(
         notes[0].starts_with("sc-2 waits on sc-1")
-            && notes[0].contains("notes ptask scratch --agent tag --remove after/sc-1 sc-2"),
+            && notes[0].contains("notes ptask scratch --owner agent tag --remove after/sc-1 sc-2"),
         "{}",
         notes[0]
     );
@@ -849,15 +826,7 @@ fn a_move_to_another_project_settles_the_children_it_leaves() {
     assert_eq!(v.read(), before, "a refusal writes nothing");
 
     let settle = |v: &Vault, kids: &Children| {
-        settle_left_children(
-            &v.p,
-            &v.log,
-            "scratch",
-            "other",
-            &two,
-            Lane::Human,
-            Some(kids),
-        )
+        settle_left_children(&v.p, &v.log, "scratch", "other", &two, Some(kids))
     };
     settle(&v, &onto).unwrap();
     let kid = row_of(&v, "sc-3");
@@ -1004,6 +973,60 @@ fn a_parent_closes_itself_when_its_last_open_child_closes() {
     );
 }
 
+// ar-10338: `done ar-9193` also closed its parent ar-9091, read as a text match on the parent's
+// `children: ar-9193` stamp. An id query picks only its row; the parent closed because that was
+// its last open child. A child close closes a parent only once it is spent, and no other row.
+#[test]
+fn a_child_closed_by_id_closes_only_its_spent_parent() {
+    let v = vault(
+        "spent-only",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n\
+             - [ ] fix(ui): menu sound #high #of/sc-1 <!-- id:sc-3 -->\n\
+             - [ ] chore(ui): recheck the menu, children: sc-2 #high <!-- id:sc-4 -->\n\
+             - [ ] feat(ui): the pause screen #high <!-- id:sc-5 -->\n\
+             - [ ] fix(ui): pause blinks #high #of/sc-5 <!-- id:sc-6 -->\n",
+    );
+    let close = |q: &str| {
+        let pick = Pick::new(q, false).unwrap();
+        assert_eq!(
+            pick,
+            Pick::Id(q.to_string()),
+            "an id-shaped query is an id pick"
+        );
+        done(
+            &v.p,
+            &v.log,
+            "scratch",
+            &pick,
+            Some("pr:7"),
+            None,
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap()
+    };
+    let open = |ids: &[&str]| {
+        for id in ids {
+            let row = row_of(&v, id);
+            assert!(row.starts_with("- [ ]"), "{id} closed: {row}");
+        }
+    };
+    close("sc-2");
+    assert!(row_of(&v, "sc-2").starts_with("- [x]"));
+    open(&["sc-1", "sc-3", "sc-4", "sc-5", "sc-6"]);
+    close("sc-3");
+    let parent = row_of(&v, "sc-1");
+    assert!(
+        parent.starts_with("- [x]")
+            && (parent.contains("children: sc-2 sc-3") || parent.contains("children: sc-3 sc-2")),
+        "{parent}"
+    );
+    open(&["sc-4", "sc-5", "sc-6"]);
+}
+
 // ar-5834: a parent with work of its own stays open when its last child closes: a human's
 // `#requested` row, and rows naming a plan's open phases in title or brief (a brief's
 // paragraph break included). Prose that merely says "plan" is no such row.
@@ -1087,6 +1110,33 @@ fn a_close_reaches_open_grandchildren_and_leaves_a_running_child_to_its_session(
     assert_eq!(v.read(), before, "a refusal writes nothing");
 }
 
+// ar-9526: a child whose queue item is only queued (`[/]`, no `run:`) is held as a running
+// one is: dropping its parent leaves it open for the item to close.
+#[test]
+fn a_close_leaves_a_child_a_queued_item_holds_to_its_session() {
+    let v = vault(
+        "queued-kid",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [/] fix(ui): menu sound #high #of/sc-1 <!-- id:sc-2 -->\n",
+    );
+    let before = v.read();
+    let err = drop(
+        &v.p,
+        &v.log,
+        "scratch",
+        &Pick::Id("sc-1".into()),
+        Some("moot"),
+        None,
+        Lane::Human,
+        Some(&Children::Close),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("sc-2 under sc-1 is started"), "{err}");
+    assert_eq!(v.read(), before, "the queued child stays open");
+}
+
 #[test]
 fn a_parent_of_an_unverified_child_closes_unverified() {
     let v = vault(
@@ -1114,4 +1164,331 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
         parent.contains("unverified: its children closed, sc-2"),
         "{parent}"
     );
+}
+
+// ar-9515: `drop ar-9487 --dup ar-9066` closed its parent ar-9066 "every child was dropped or
+// moved" while an item was queued on it. A parent a live item holds is that item's to close, and
+// a dup target took the dropped row's work, so neither closes with its last child.
+fn stub_queue(v: &Vault, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = v.root.join("agent-queue");
+    fs::write(&bin, script).unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    super::super::QUEUE.with(|q| *q.borrow_mut() = bin.to_string_lossy().into_owned());
+}
+
+fn cut(v: &Vault, id: &str, why: Option<&str>, dup: Option<&str>) {
+    drop(
+        &v.p,
+        &v.log,
+        "scratch",
+        &Pick::Id(id.to_string()),
+        why,
+        dup,
+        Lane::Human,
+        None,
+    )
+    .unwrap();
+    assert!(row_of(v, id).starts_with("- [x]"));
+}
+
+#[test]
+fn a_parent_a_queued_item_holds_or_a_drop_folds_into_stays_open() {
+    let v = vault(
+        "held-parent",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n\
+             - [ ] feat(ui): the pause screen #high <!-- id:sc-3 -->\n\
+             - [ ] fix(ui): pause blinks #high #of/sc-3 <!-- id:sc-4 -->\n\
+             - [ ] feat(ui): the sound #high <!-- id:sc-5 -->\n\
+             - [ ] fix(ui): menu sound #high #of/sc-5 <!-- id:sc-6 -->\n",
+    );
+    // A stand-in agent-queue: item ui-p1 is queued on sc-1 and on no other row.
+    stub_queue(
+        &v,
+        "#!/bin/sh\n[ \"$1\" = overlaps ] || exit 2; shift\n\
+         for a; do [ \"$a\" = sc-1 ] && printf 'sc-1\\tui-p1\\tqueued\\t\\n'; done; exit 0\n",
+    );
+
+    cut(&v, "sc-2", Some("moot"), None);
+    let held = row_of(&v, "sc-1");
+    assert!(held.starts_with("- [ ]"), "a queued item holds it: {held}");
+
+    cut(&v, "sc-4", None, Some("sc-3"));
+    let folded = row_of(&v, "sc-3");
+    assert!(folded.starts_with("- [ ]"), "it took sc-4's work: {folded}");
+
+    // NEGATIVE CONTROL: a parent no item holds still closes with its last child.
+    cut(&v, "sc-6", Some("moot"), None);
+    let spent = row_of(&v, "sc-5");
+    assert!(
+        spent.starts_with("- [x]") && md::is_dropped(&spent),
+        "{spent}"
+    );
+}
+
+// Closing a parent under an item would lose its work, so a queue that cannot answer leaves it open.
+#[test]
+fn a_parent_stays_open_when_the_queue_cannot_say_who_holds_it() {
+    let v = vault(
+        "held-parent-err",
+        "",
+        "- [ ] feat(ui): the credits #high <!-- id:sc-7 -->\n\
+             - [ ] fix(ui): credits scroll #high #of/sc-7 <!-- id:sc-8 -->\n",
+    );
+    stub_queue(&v, "#!/bin/sh\necho 'queue locked' >&2; exit 1\n");
+    cut(&v, "sc-8", Some("moot"), None);
+    let unknown = row_of(&v, "sc-7");
+    assert!(
+        unknown.starts_with("- [ ]"),
+        "the queue could not say: {unknown}"
+    );
+}
+
+// ar-10073: a row may sit under another project's row (`#of/` across projects, as ar-10068 under
+// home-config's ar-5278), which the parent's own tree never reads, so a drop, `--children drop`,
+// a spent close and unfile each left it open under a closed parent. Each now sees it.
+fn kid_elsewhere(tag: &str) -> (Vault, std::path::PathBuf) {
+    let v = vault(
+        tag,
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n\
+             - [ ] feat(ui): the pause #high <!-- id:sc-4 -->\n\
+             - [ ] fix(ui): pause blinks #high #of/sc-4 <!-- id:sc-5 -->\n\
+             - [ ] feat(ui): the sound #high <!-- id:sc-6 -->\n",
+    );
+    let other = v.root.join("projects/other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("summary.md"), "# other\n").unwrap();
+    fs::write(
+        other.join("README.md"),
+        "# other\nVersion: v0.1.0\n\n## Tasks\n\
+         - [ ] fix(net): the menu's server half #of/sc-1 <!-- id:ot-1 -->\n\
+         - [ ] fix(net): the blink's server half #of/sc-5 <!-- id:ot-2 -->\n\
+         - [x] fix(net): the sound's, closed #of/sc-6 <!-- id:ot-3 done:2026-12-01 pr:1 -->\n\
+         - [ ] check(epics): verify sc-6 #of/sc-6 <!-- id:ot-4 -->\n",
+    )
+    .unwrap();
+    (v, other)
+}
+
+fn drop_moot(v: &Vault, i: &str, kids: Option<&Children>) -> Result<i32> {
+    drop(
+        &v.p,
+        &v.log,
+        "scratch",
+        &Pick::Id(i.to_string()),
+        Some("moot"),
+        None,
+        Lane::Human,
+        kids,
+    )
+}
+
+#[test]
+fn a_child_in_another_project_holds_its_parent_open() {
+    let (v, _other) = kid_elsewhere("kid-elsewhere");
+    let id = |i: &str| Pick::Id(i.to_string());
+    // sc-1's last child here closes, and ot-1 keeps it open.
+    let code = done(
+        &v.p,
+        &v.log,
+        "scratch",
+        &id("sc-2"),
+        Some("pr:7"),
+        None,
+        None,
+        Lane::Human,
+        None,
+    );
+    assert_eq!(code.unwrap(), 0);
+    assert!(row_of(&v, "sc-1").starts_with("- [ ]"), "{}", v.read());
+
+    let before = v.read();
+    for kids in [
+        None,
+        Some(Children::Onto("sc-6".into())),
+        Some(Children::Close),
+    ] {
+        let err = drop_moot(&v, "sc-1", kids.as_ref())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("sc-1 has 1 open child row(s) (ot-1 at other human line 5), 1 of them in another project"),
+            "{kids:?}: {err}"
+        );
+    }
+    let err = unfile(
+        &v.p,
+        &v.log,
+        "scratch",
+        &id("sc-1"),
+        "shape it",
+        Lane::Human,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("ot-1 at other human line 5"), "{err}");
+    // ot-2 sits under sc-5, which `--children drop` would close with sc-4.
+    let err = drop_moot(&v, "sc-4", Some(&Children::Close))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("ot-2 at other human line 6"), "{err}");
+    assert_eq!(v.read(), before, "a refusal writes nothing");
+}
+
+// NEGATIVE CONTROLS for the test above.
+#[test]
+fn a_closed_or_moved_row_elsewhere_holds_nothing_open() {
+    let (v, other) = kid_elsewhere("kid-elsewhere-ok");
+    let id = |i: &str| Pick::Id(i.to_string());
+    // NEGATIVE CONTROLS: a closed row and an epic's verify elsewhere hold nothing open, moving
+    // sc-5 leaves ot-2 under an open row, and with ot-1 gone sc-1 drops with sc-2.
+    let sc6 = HashSet::from(["sc-6".to_string()]);
+    assert!(open_elsewhere(&v.p, "scratch", &sc6).unwrap().is_empty());
+    assert_eq!(
+        drop_moot(&v, "sc-4", Some(&Children::Onto("sc-6".into()))).unwrap(),
+        0
+    );
+    assert!(row_of(&v, "sc-4").contains("dropped: moot"));
+    assert!(row_of(&v, "sc-5").contains("#of/sc-6"));
+    fs::write(
+        other.join("README.md"),
+        "# other\nVersion: v0.1.0\n\n## Tasks\n\
+         - [ ] fix(net): the blink's server half #of/sc-5 <!-- id:ot-2 -->\n",
+    )
+    .unwrap();
+    assert_eq!(drop_moot(&v, "sc-1", Some(&Children::Close)).unwrap(), 0);
+    assert!(row_of(&v, "sc-1").contains("dropped: moot"));
+    assert!(row_of(&v, "sc-2").contains("dropped: moot"));
+    // A move keeps sc-5 open under its id, so ot-2 under it does not refuse the move.
+    let writer = Writer::of(None, None, None, None, &[], false);
+    let moved = move_to_project(
+        &v.p,
+        &v.log,
+        "scratch",
+        "other",
+        &id("sc-5"),
+        None,
+        Lane::Human,
+        &writer,
+        None,
+    );
+    assert_eq!(moved.unwrap(), 0, "{}", v.read());
+    assert!(fs::read_to_string(other.join("README.md"))
+        .unwrap()
+        .contains("<!-- id:sc-5"));
+}
+
+// ar-10233: the spent close climbed only the closing row's own tree, so a parent whose last open
+// child sat in another project stayed open when it closed, and `agent-queue store row-parent-unstart`
+// ("it closes with its open children") was false then.
+#[test]
+fn a_parent_closes_when_its_last_child_in_another_project_closes() {
+    let v = vault(
+        "spent-elsewhere",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-0 -->\n\
+             - [ ] feat(ui): the menu's net half #high #of/sc-0 <!-- id:sc-1 -->\n\
+             - [ ] feat(ui): the pause #high <!-- id:sc-4 -->\n\
+             - [ ] feat(ui): the sound #high <!-- id:sc-6 -->\n\
+             - [ ] fix(ui): sound pops #high #of/sc-6 <!-- id:sc-7 -->\n",
+    );
+    let other = v.root.join("projects/other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("summary.md"), "# other\n").unwrap();
+    fs::write(
+        other.join("README.md"),
+        "# other\nVersion: v0.1.0\n\n## Tasks\n\
+         - [ ] fix(net): the menu's server half #of/sc-1 <!-- id:ot-1 -->\n\
+         - [ ] fix(net): the pause's server half #of/sc-4 <!-- id:ot-2 -->\n\
+         - [ ] fix(net): the pause's client half #of/sc-4 <!-- id:ot-5 -->\n\
+         - [ ] fix(net): the sound's server half #of/sc-6 <!-- id:ot-3 -->\n",
+    )
+    .unwrap();
+    let id = |i: &str| Pick::Id(i.to_string());
+    let close = |proj: &str, i: &str| {
+        done(
+            &v.p,
+            &v.log,
+            proj,
+            &id(i),
+            Some("pr:7"),
+            None,
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap()
+    };
+
+    // sc-1's only child is ot-1 in other: closing it closes sc-1, and the climb goes on in
+    // scratch to sc-0, whose last child sc-1 was.
+    assert_eq!(close("other", "ot-1"), 0);
+    for (row, kids) in [("sc-1", "children: ot-1"), ("sc-0", "children: sc-1")] {
+        let r = row_of(&v, row);
+        assert!(r.starts_with("- [x]") && r.contains(kids), "{}", v.read());
+    }
+
+    // NEGATIVE CONTROL: ot-5 in other is still open under sc-4.
+    assert_eq!(close("other", "ot-2"), 0);
+    assert!(row_of(&v, "sc-4").starts_with("- [ ]"), "{}", v.read());
+
+    // A parent with children in both projects: neither close alone spends it, and its
+    // `children:` names both.
+    assert_eq!(close("other", "ot-3"), 0);
+    assert!(row_of(&v, "sc-6").starts_with("- [ ]"), "sc-7 is open");
+    assert_eq!(close("scratch", "sc-7"), 0);
+    let sc6 = row_of(&v, "sc-6");
+    assert!(sc6.contains("children: sc-7 ot-3"), "{sc6}");
+}
+
+// ar-10233: the cross-project climb's other verdicts. A parent whose only children, in another
+// project, were all dropped closes as dropped; a child whose parent no project holds closes with
+// no climb and no error.
+#[test]
+fn a_parent_drops_when_its_children_in_another_project_all_drop() {
+    let v = vault(
+        "dropped-elsewhere",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-0 -->\n",
+    );
+    let other = v.root.join("projects/other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("summary.md"), "# other\n").unwrap();
+    fs::write(
+        other.join("README.md"),
+        "# other\nVersion: v0.1.0\n\n## Tasks\n\
+         - [ ] fix(net): the menu's server half #of/sc-0 <!-- id:ot-1 -->\n\
+         - [ ] fix(net): the menu's client half #of/sc-0 <!-- id:ot-2 -->\n\
+         - [ ] fix(net): a lost half #of/zz-9 <!-- id:ot-3 -->\n",
+    )
+    .unwrap();
+    let go = |i: &str| {
+        let pick = Pick::Id(i.to_string());
+        drop(
+            &v.p,
+            &v.log,
+            "other",
+            &pick,
+            Some("not needed"),
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap()
+    };
+    go("ot-1");
+    assert!(row_of(&v, "sc-0").starts_with("- [ ]"), "ot-2 is open");
+    go("ot-2");
+    let sc0 = row_of(&v, "sc-0");
+    assert!(
+        sc0.contains("dropped: every child was dropped or moved"),
+        "{sc0}"
+    );
+    go("ot-3");
+    let sheet = fs::read_to_string(other.join("README.md")).unwrap();
+    assert!(!sheet.contains("a lost half"), "{sheet}");
 }

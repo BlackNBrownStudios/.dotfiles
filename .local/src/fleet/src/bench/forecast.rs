@@ -419,7 +419,7 @@ impl Ctx<'_> {
         let after_h = h.starts_with("after ");
         let all_active = pars.iter().all(|p| self.active.contains(p));
         let why = match x.at("state").as_str() {
-            Some("waiting") => Some("waiting on you".to_string()),
+            _ if on_ask(x) => Some("waiting on you".to_string()),
             Some("review") => Some("on a PR".to_string()),
             _ if after_h && !all_active => {
                 Some(format!("after {}, which did not finish ok", pars.join(" ")))
@@ -513,14 +513,25 @@ fn on_schedule(sch: &[Value]) -> Result<HashMap<&str, (Value, Value)>, String> {
     Ok(onsch)
 }
 
-/// The items' count, then how many are in each state.
+/// A queued item a pending ask holds (agent-queue's `ask:` hold): it waits on the human.
+fn on_ask(x: &Value) -> bool {
+    x.at("state").as_str() == Some("queued")
+        && x.at("hold").as_str().is_some_and(|h| h.starts_with("ask:"))
+}
+
+/// The items' count, then how many are in each state; `waiting` is the queued items an ask holds,
+/// which `queued` leaves out, so the four add up to the count.
 fn state_counts(it: &[Value]) -> Vec<(&'static str, Value)> {
     let count = |s: &str| {
-        let n = it.iter().filter(|x| x.at("state").as_str() == Some(s));
+        let n = it
+            .iter()
+            .filter(|x| x.at("state").as_str() == Some(s) && !on_ask(x));
         Value::Num(n.count() as f64)
     };
     let mut out = vec![("count", Value::Num(it.len() as f64))];
-    out.extend(["running", "queued", "review", "waiting"].map(|s| (s, count(s))));
+    out.extend(["running", "queued", "review"].map(|s| (s, count(s))));
+    let held = it.iter().filter(|x| on_ask(x)).count();
+    out.push(("waiting", Value::Num(held as f64)));
     out
 }
 
@@ -953,7 +964,7 @@ mod tests {
         let items = r#"{"slug":"a","project":"p","state":"queued","queued":"1970-01-01T00:00:00Z"}
 {"slug":"b","project":"p","state":"queued","hold":"after a"}
 {"slug":"c","project":"p","state":"queued"}
-{"slug":"w","project":"p","state":"waiting"}
+{"slug":"w","project":"p","state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)"}
 {"slug":"d","project":"p","state":"queued","hold":"after w closed ok"}
 {"slug":"e","project":"p","state":"queued","hold":"after gone"}
 "#;

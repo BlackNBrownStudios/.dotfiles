@@ -93,11 +93,25 @@ _test_pick_depth() {
 _TEST_PICK_LIB_RE='\.sh$'
 # A tool's entry point, `.local/src/<tool>/<tool>`: read function by function too when it is a bash script.
 _TEST_PICK_ENTRY_RE='^\.local/src/([^/]+)/\1$'
-_test_pick_bash_entry() { [ -f "$_TEST_PICK_REPO/$1" ] && head -n 1 "$_TEST_PICK_REPO/$1" | grep -qE '^#!.*(bash|[/ ]sh)([[:space:]]|$)'; }
+_test_pick_bash_entry() { [ -f "$_TEST_PICK_REPO/$1" ] && grep -qE '^#!.*(bash|[/ ]sh)([[:space:]]|$)' <<<"$(head -n 1 "$_TEST_PICK_REPO/$1")"; }
 # More files than this source a lib, and a change to it is followed one file out (see _test_pick_close).
 _TEST_PICK_HOT=${_TEST_PICK_HOT:-40} # mechanism: the fan-out past which a full call closure picks most of the tier, set by measuring it
-# A line that sources a file: `. <path>` or `source <path>`, after a command separator.
-_TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source)[[:space:]]'
+# A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (agent-queue's core.sh: it
+# sources each on first call), after a command separator. Why: #5967 made agent-queue load move.sh through
+# lazy_lib, and #6143's change to it picked no phase_close.bats (ar-10305).
+_TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source|lazy_lib)[[:space:]]'
+# _test_pick_srclines: stdin's lines as a source line is read, with each line ending in `\` joined to the next
+# and each `{a,b}` group expanded with the path and quoted-variable characters around it: `lazy_lib "$D"/lib/{add,move}.sh \`
+# names lib/add.sh and lib/move.sh, on one line with lazy_lib. With `-v only=1` it prints only the lines it changed.
+_test_pick_srclines() {
+  awk "$@" '{ if (sub(/\\$/, "")) { acc = acc $0 " "; next }; ch = acc != ""; $0 = acc $0; acc = ""
+    while (match($0, /[A-Za-z0-9_.\/"$-]*\{[A-Za-z0-9_.\/-]*(,[A-Za-z0-9_.\/-]*)+\}[A-Za-z0-9_.\/"$-]*/)) {
+      n = split(substr($0, RSTART, RLENGTH), p, /[{,}]/); o = ""
+      for (i = 2; i < n; i++) o = o (i > 2 ? " " : "") p[1] p[i] p[n]
+      $0 = substr($0, 1, RSTART - 1) o substr($0, RSTART + RLENGTH); ch = 1
+    }
+    if (ch || !only) print } END { if (acc != "") print acc }'
+}
 _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "${TEST_PICK_BASE-}:$1" ] && return 0
   _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1" _TEST_PICK_EXT="$1" _TEST_PICK_COND_WORDS="" _TEST_PICK_CALLS="" _TEST_PICK_OWN=""
@@ -119,6 +133,7 @@ _test_pick_expand() {
   # tests/ sources runs as a command, and a script that runs it by path runs all of it
   # (worktree-remove.sh runs .local/src/tmux/worktree.sh, ar-4309). Limit: a lib that one script
   # sources and another runs by path is judged as sourced.
+  _test_pick_joined
   _TEST_PICK_LIBS="$(while read -r l; do
     # Not grep -q: it would stop reading, and under pipefail the writer's SIGPIPE fails the pipe.
     [ -n "$l" ] && _test_pick_sourcers "$l" | grep -v '^tests/' >/dev/null && echo "$l"
@@ -227,6 +242,7 @@ _test_pick_verbs() {
 _test_pick_fanout() {
   local new seen="" libs out=""
   new="$(grep -v '^$' <<<"$1" | sort -u)" || true
+  _test_pick_joined
   while [ -n "$new" ]; do
     seen+="$new"$'\n'
     libs="$(_test_pick_sourcers "$new")"
@@ -299,7 +315,7 @@ _test_pick_edges() {
   local f
   while read -r f; do
     [ -f "$_TEST_PICK_REPO/$f" ] || continue
-    uncomment <"$_TEST_PICK_REPO/$f" | grep -E "$_TEST_PICK_SOURCE_RE" |
+    uncomment <"$_TEST_PICK_REPO/$f" | _test_pick_srclines | grep -E "$_TEST_PICK_SOURCE_RE" |
       PICK_F=$f awk "$_TEST_PICK_TAIL_AWK"'{
         u = " " $0 " "; off = 0
         while (match(substr(u, off + 1), /[A-Za-z0-9_.-]+\.sh/)) {
@@ -320,12 +336,13 @@ _test_pick_sourcers() {
   local f
   while read -r f; do [ -n "$f" ] && args+=(-e "${f##*/}"); done <<<"$1"
   [ "${#args[@]}" -gt 0 ] || return 0
+  _test_pick_joined
   {
     # `V <file>` for each file that sources the value of a variable, first, for the join below.
     git -C "$_TEST_PICK_REPO" grep -nIE '(\.|source)[[:space:]]+"?\$' 2>/dev/null | awk -F: '
       { t = substr($0, length($1) + length($2) + 3)
         if (t !~ /^[[:space:]]*#/ && t ~ /(^|[[:space:];&|({])(\.|source)[[:space:]]+"?\$\{?[A-Za-z_]/) print "V\t" $1 }'
-    git -C "$_TEST_PICK_REPO" grep -nIF "${args[@]}" 2>/dev/null |
+    { git -C "$_TEST_PICK_REPO" grep -nIF "${args[@]}" 2>/dev/null; [ -z "$_TEST_PICK_JOINED" ] || printf '%s\n' "$_TEST_PICK_JOINED"; } |
       PICK_SOURCE_RE=$_TEST_PICK_SOURCE_RE awk -F: -v names="$(sed 's#.*/##' <<<"$1" | sort -u | tr '\n' '|')" "$_TEST_PICK_TAIL_AWK"'
         BEGIN { n = split(names, nm, "|") }
         { f = $1; t = substr($0, length($1 ) + length($2) + 3); v = ""
@@ -348,14 +365,27 @@ _test_pick_sourcers() {
     _test_pick_resolve | awk -F'\t' 'NR == FNR { want[$0]; next } $2 in want { print $1 }' <(printf '%s\n' "$1") - | sort -u
 }
 
+# _test_pick_joined: sets _TEST_PICK_JOINED, once, to `<file>:0:<line>` for each source line (_test_pick_srclines)
+# of the tracked files that continue one with `\` or name a `{a,b}.sh` group, which a grep of a lib's basename cannot
+# find. A caller that runs _test_pick_sourcers in a loop of subshells calls it first, so the read runs once.
+_test_pick_joined() {
+  [ -z "${_TEST_PICK_JOINED+x}" ] || return 0
+  local f
+  _TEST_PICK_JOINED="$(git -C "$_TEST_PICK_REPO" grep -lIE \( -e '\\$' --and -e "$_TEST_PICK_SOURCE_RE" \) \
+    --or -e '\{[A-Za-z0-9_./-]*,[A-Za-z0-9_.,/-]*\}[A-Za-z0-9_./-]*\.sh' 2>/dev/null | while read -r f; do
+    uncomment <"$_TEST_PICK_REPO/$f" | _test_pick_srclines -v only=1 | { grep -E "$_TEST_PICK_SOURCE_RE" || true; } | sed "s#^#$f:0:#"
+  done)" || true
+}
+
 # The awk both readers below share: span(<file>, <line>, <text>) reads one line of a shell file into
 # its function spans. sid[file, line] is the span the line sits in, fname[span] the names defined
 # there (a nested definition's name joins its outer one's), and bad[file] marks a file it cannot
 # read that way: a column-0 definition inside an open one (a body closed by an indented brace), or
 # a definition, a heredoc or a quote left open at the end (finish()), two heredocs opened on one
 # line. lex() carries the open quotes across lines, so H[file, line] marks a line that starts in a
-# heredoc's body or inside a quote, where a `#` or blank line is data and no definition starts; a
-# `<<` inside `((` is a shift, not a heredoc.
+# heredoc's body or inside a quote, where a `#` or blank line is data and no definition starts, and
+# QL[file, line] one that starts inside any of them or a `$( )`, which goes on a statement; a `<<`
+# inside `((` is a shift, not a heredoc.
 # A definition starts at column 0; one indented outside a function (inside an `if`) is top-level code.
 _TEST_PICK_SPAN_AWK='
   function hdr(s,   m) {
@@ -368,10 +398,10 @@ _TEST_PICK_SPAN_AWK='
     return m
   }
   # lex(f, s): the quote stack qs[f] after the line, one character a level: the quote, "a" for an
-  # ANSI-C $-quote, "(" for $( ). A `#` after a blank in code ends the line; a `<<word` in code
-  # opens a heredoc.
+  # ANSI-C $-quote, "(" for $( ). A `#` after a blank in code ends the line (CC[f, line] its
+  # column); a `<<word` in code opens a heredoc.
   function lex(f, s,   q, i, n, c, t, w) {
-    q = qs[f]; n = length(s)
+    q = qs[f]; n = length(s); cc = 0
     for (i = 1; i <= n; i++) {
       c = substr(s, i, 1); t = substr(q, length(q))
       if (t == "\047") { if (c == "\047") q = substr(q, 1, length(q) - 1); continue }
@@ -383,7 +413,7 @@ _TEST_PICK_SPAN_AWK='
       else if (c == "\047") q = q (substr(s, i - 1, 1) == "$" ? "a" : c)
       else if (t == "(" && c == "(") q = q c
       else if (t == "(" && c == ")") q = substr(q, 1, length(q) - 1)
-      else if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];&|(]/)) break
+      else if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[[:space:];&|(]/)) { cc = i; break }
       else if (c == "<" && substr(s, i - 1, 1) != "<" && s !~ /\(\(/ &&
         match(substr(s, i), /^<<-?[[:space:]]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*["\047]?/)) {
         if (hw[f] != "") bad[f] = 1
@@ -397,13 +427,13 @@ _TEST_PICK_SPAN_AWK='
     if (hw[f] != "") {
       H[f, n] = 1; w = s; if (hs[f]) sub(/^\t+/, "", w)
       if (w == hw[f]) hw[f] = ""
-      if (cur[f]) sid[f, n] = cur[f]
+      QL[f, n] = 1; if (cur[f]) sid[f, n] = cur[f]
       return
     }
-    q = qs[f]; lex(f, s)
+    q = qs[f]; lex(f, s); if (cc) CC[f, n] = cc
     if (q != "") {
       if (substr(q, length(q)) != "(") H[f, n] = 1
-      if (cur[f]) sid[f, n] = cur[f]
+      QL[f, n] = 1; if (cur[f]) sid[f, n] = cur[f]
       return
     }
     h = hdr(s)
@@ -496,17 +526,21 @@ _TEST_PICK_TOK_AWK='
 '
 
 # _test_pick_calls: status 0 when the text on stdin calls a function of _TEST_PICK_CALLS (one a line).
+# A word the line only carries as data (code(): a JSON string, a multi-word quote, a hyphenated
+# command's arguments) calls nothing. Why: ar-10059, the test text was read raw, so a test that
+# asserts '{"gate":""}' called gate for a change to fleet-dispatch.
 _test_pick_calls() {
   [ -n "$_TEST_PICK_CALLS" ] || return 1
-  PICK_CALLS=$_TEST_PICK_CALLS awk "$_TEST_PICK_TOK_AWK"'
+  PICK_CALLS=$_TEST_PICK_CALLS awk "$_TEST_PICK_TOK_AWK$_TEST_PICK_CODE_AWK"'
     BEGIN { k = split(ENVIRON["PICK_CALLS"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") { T[a[i]]; prefixes(a[i], P) } }
-    { split("", c); split("", b); scan($0, c, b)
+    { split("", c); split("", b); scan(code(nocomment($0)), c, b)
       for (t in c) if (t in T) { hit = 1; exit }
       for (t in b) if (t in P) { hit = 1; exit } }
     END { exit !hit }'
 }
 
-_TEST_PICK_CLOSE_AWK='
+# The awk that reads a shell line as code, shared by the close and _test_pick_calls.
+_TEST_PICK_CODE_AWK='
     # nocomment(s): the line without a trailing comment: a `#` after a blank or separator outside
     # quotes. A word in one is prose (`. session-outcomes.sh   # forge_canonical, so_forgejo_*`).
     function nocomment(s,   i, n, c, q) {
@@ -520,8 +554,72 @@ _TEST_PICK_CLOSE_AWK='
       }
       return s
     }
+    # runs(s): whether a line can run the text of its quotes: a `$(`, a backtick, trap, eval or a `-c`.
+    function runs(s) { return s ~ /\$\(|`/ || execs(s) }
+    # execs(s): the line hands a string to a shell to run (trap, eval, `-c`), so its quotes are code.
+    # A `-c` counts after a shell, flock, su or script word only: `jq -c`, `stat -c` and `wc -c` run none;
+    # a line led by a `-c` that opens a quote continues a command it cannot see, so it counts too.
+    function execs(s) { return s ~ /(^|[[:space:];&|(])(trap|eval)[[:space:]]/ || s ~ /(^|[^A-Za-z0-9_.-])((ba|z|da|k)?sh|flock|su|script)[[:space:]][^|;&]*-[A-Za-z]*c([[:space:]]|$)/ || s ~ /^[[:space:]]*-[A-Za-z]*c[[:space:]]+["\047]/ }
+    # code(s): the line with the words that call nothing blanked (ar-9354). Those are: a word in a quote
+    # that holds a blank (an open one to the end of the line), which is data (an assignment, an echo,
+    # a jq program), or a `"` (JSON: {"a":"b"} in a single quote, \"a\" in a double one); a name a declaration or read lists; an
+    # argument of a command whose name holds a `-`, as no function here does, so it is another process
+    # (`agent-queue gate`); and the rest of a line from a word led by `{"`, `[{` or `["`, which no shell
+    # brace group, test, glob arm (`[nN]*)`) or subscript (`[k]=f`) is (a JSON line, js). A quote of one word stays, as a
+    # callback name or a built one ("cmd_$verb") is; a `$(`, `<(` or `>(` starts a command of its own,
+    # in a quote too. A line with a backtick, trap, eval or -c is left whole.
+    function code(s,   n, i, c, o, q, qd, cp, md, iv, sp, Q, QB, M, P, J, pd, r, j, w, a, js) {
+      if (s ~ /`/ || execs(s)) return s
+      n = length(s); o = ""; q = ""; cp = 1; md = 0; iv = 0; sp = 0; pd = 0; js = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (q == "\047") { if (c == q) q = ""; o = o ((qd || md == 2) && c != q && c ~ /[A-Za-z0-9_]/ ? " " : c); continue }
+        if (c == "\\") { o = o substr(s, i, 2); i++; continue }
+        if (q != "" && c == q) { q = ""; o = o c; continue }
+        if (q == "" && (c == "\"" || c == "\047")) {
+          r = substr(s, i + 1); for (j = 1; j <= length(r); j++) { a = substr(r, j, 1); if (a == "\\" && c == "\"") j++; else if (a == c || c == "\"" && substr(r, j, 2) == "$(") break }
+          q = c; qd = substr(r, 1, j - 1) ~ /[[:space:]"]/; if (cp && !iv) { cp = 0; md = 0 }; o = o c; continue
+        }
+        if ((c == "$" || q == "" && (c == "<" || c == ">")) && substr(s, i + 1, 1) == "(" && substr(s, i + 2, 1) != "(") {
+          sp++; Q[sp] = q; QB[sp] = qd; M[sp] = md; P[sp] = pd; J[sp] = js; q = ""; md = 0; cp = 1; iv = 0; pd = 0; js = 0; o = o c "("; i++; continue
+        }
+        if (c == "$" && match(substr(s, i + 1), /^(\{[^}]*\}|[A-Za-z0-9_@*#?!-]+)/)) {
+          w = substr(s, i, RLENGTH + 1); o = o (md == 2 || q != "" && qd ? "" : w); i += RLENGTH; if (cp && q == "" && !iv) { cp = 0; md = 0 }; continue
+        }
+        if (match(substr(s, i), /^[A-Za-z0-9_:.-]+/)) {
+          w = substr(s, i, RLENGTH); a = substr(s, i + RLENGTH, 1); i += RLENGTH - 1
+          if (q != "") { o = o (qd || md == 2 ? "" : w); continue }
+          if (iv) { o = o w; continue }
+          if (cp && (a == "=" || a == "+" && substr(s, i + 2, 1) == "=") && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) { o = o w; iv = 1; continue }
+          if (cp) {
+            o = o w
+            if (w ~ /^(if|then|do|else|elif|while|until|time)$/) continue
+            cp = 0; md = w ~ /^(local|declare|typeset|readonly|export|unset|read)$/ ? 1 : w ~ /^[A-Za-z][A-Za-z0-9_.]*-[A-Za-z0-9_.-]*$/ ? 2 : 0
+            continue
+          }
+          o = o (md == 2 || md == 1 && a != "=" && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/ ? "" : w); continue
+        }
+        if (q == "") {
+          if (c ~ /[[:space:]]/) iv = 0
+          else if (js && c ~ /[{}]/) ;
+          else if (cp && !iv && substr(s, i, 2) ~ /^(\{"|\[[{"])/) { js = 1; cp = 0; md = 2 }
+          else if (c ~ /[;&|{}]/) { cp = 1; md = 0; iv = 0; js = 0 }
+          else if (c == "(") { pd++; cp = 1; md = 0; iv = 0 }
+          else if (c == ")") {
+            if (pd) { pd--; md = 0 }
+            else if (sp) { q = Q[sp]; qd = QB[sp]; md = M[sp]; pd = P[sp]; js = J[sp]; sp--; iv = 0 }
+            cp = 0
+          }
+        }
+        o = o c
+      }
+      return o
+    }
+'
+
+_TEST_PICK_CLOSE_AWK='
     function index_line(k, s, data,   c, b, t) {
-      if (!data) s = nocomment(s)
+      if (!data) s = code(nocomment(s))
       split("", c); split("", b); scan(s, c, b)
       for (t in c) if (!((t, k) in seen)) { seen[t, k]; idx[t] = idx[t] SUBSEP k }
       for (t in b) if (!((t, "$", k) in seen)) { seen[t, "$", k]; pidx[t] = pidx[t] SUBSEP k }
@@ -572,8 +670,41 @@ _TEST_PICK_CLOSE_AWK='
     # whole function or file. Every plain label of a dispatcher is an A line. A body is cut at its
     # `;;` outside quotes and inner cases; one this cannot read to the end marks the file unreadable
     # (bad), which is the whole-file reach as before. ds[f]: 0 outside, 1 between arms, 2 in an arm.
+    # A data line led by `#` is a comment of the program it holds (jq, awk, a heredoc), so its words
+    # call nothing unless it runs a `$(` or backtick (ar-9354: jq comments in the fleet-dispatch
+    # entry naming gate and picks marked its top level and picked every fleet-dispatch test).
     function feed(f, key, s, data,   rest, rs, rl, lab, k, a, i, c, q, p, w, n, stop) {
-      if (data) { index_line(ds[f] == 2 ? dk[f] : key, s, 1); return }
+      if (data) {
+        if (s ~ /^[[:space:]]*#/ && s !~ /\$\(|`/) return
+        k = ds[f] == 2 ? dk[f] : key
+        # A line inside a single quote is data up to its closing quote (a jq or awk program), unless the
+        # line that opened the quote hands it to a shell; what follows is code again under a `$(`.
+        q = substr(pq[f], length(pq[f]))
+        if (ph[f] == "" && !ex[f] && (q == "\047" || q == "a")) {
+          n = length(s)
+          for (i = 1; i <= n; i++) { c = substr(s, i, 1); if (c == "\\" && q == "a") i++; else if (c == "\047") break }
+          if (i > n) return
+          rest = substr(pq[f], 1, length(pq[f]) - 1); rest = substr(rest, length(rest))
+          w = substr(s, i + 1); tl[f] = !runs(w); ex[f] = execs(w)
+          index_line(k, w, rest != "" && rest != "("); return
+        }
+        if (ph[f] != "" || !tl[f] || runs(s)) { index_line(k, s, 1); return }
+        # The body of a quote a line opened as data: only the code after its closing quote is read.
+        if (qs[f] != "") return
+        q = pq[f]
+        if (q != "\"" && q != "\047") { index_line(k, s, 1); return }
+        n = length(s)
+        for (i = 1; i <= n; i++) { c = substr(s, i, 1); if (c == "\\" && q == "\"") i++; else if (c == q) break }
+        w = substr(s, i + 1); tl[f] = !runs(w); ex[f] = execs(w)
+        index_line(k, w, 0); return
+      }
+      tl[f] = !runs(s); ex[f] = execs(s)
+      if (s ~ /(^|[[:space:];&|(])case[[:space:]].*[[:space:]]in([[:space:]]|$)/) cz[f]++
+      if (cz[f] && s ~ /(^|[[:space:];&|])esac([[:space:];)]|$)/) cz[f]--
+      # A case label (`gate)`) names a value, not a call, inside an open case (cz[f]) only: a `)` that
+      # closes a `$(` or a subshell is not one.
+      if (cz[f] && ds[f] != 1 && substr(pq[f], length(pq[f])) != "(" && match(s, /^[[:space:]]*[A-Za-z0-9_.*-]+([[:space:]]*\|[[:space:]]*[A-Za-z0-9_.*-]+)*\)/) && substr(s, RLENGTH + 1, 1) != ")")
+        s = substr(s, RLENGTH + 1)
       if (ds[f] == 0) {
         if ((key !~ /^T/ && fname[key] !~ /(^| )main( |$)/) || !match(s, /(^|[[:space:];&|{(])case[[:space:]]+"?\$\{?1(:?[-=][^}" ]*)?\}?"?[[:space:]]+in([[:space:]]|$)/)) { index_line(key, s, 0); return }
         rs = RSTART; rl = RLENGTH
@@ -619,7 +750,7 @@ _TEST_PICK_CLOSE_AWK='
       k = split(ENVIRON["PICK_EDGES"], a, "\n")
       for (i = 1; i <= k; i++) if (split(a[i], e, "\t") == 2) { rev[e[2]] = rev[e[2]] SUBSEP e[1]; fwd[e[1]] = fwd[e[1]] SUBSEP e[2]; srcd[e[2]] }
     }
-    { span(FILENAME, FNR, $0) }
+    { ph[FILENAME] = hw[FILENAME]; pq[FILENAME] = qs[FILENAME]; span(FILENAME, FNR, $0) }
     $0 !~ /^[[:space:]]*#/ || (FILENAME, FNR) in H { feed(FILENAME, ((FILENAME, FNR) in sid) ? sid[FILENAME, FNR] : "T" FILENAME, $0, (FILENAME, FNR) in H) }
     END {
       finish()
@@ -641,15 +772,19 @@ _TEST_PICK_CLOSE_AWK='
 # call, `R <file>` for each file with code that calls a touched name it can see, and `F <file>` for
 # each whose top-level code does. A name is visible only to the files that share a process with its
 # file (_test_pick_edges), so two tools' `main` are two functions; a word in a trailing comment is not
-# a call. <depth> is how many files out a call is followed (default no limit). Limit: a name held in
-# a variable set elsewhere, or built for eval, is not seen. Why: ar-8039 (a one-function change to
-# origin-repo.sh picked 235 of 363 unit files).
+# a call, nor one a line carries as data (code(): a multi-word quote, a single-quoted program no shell
+# runs, the names after local or read, a hyphenated command's arguments, a case label). <depth> is
+# how many files out a call is followed (default no limit). Limit: a name held in a variable set
+# elsewhere, or built for eval, is not seen, nor one run from a multi-word string (`c="f -x"; $c`) or
+# handed to a hyphenated wrapper (`with-lock f`); the tree had neither at ar-9354. Why: ar-8039 (a one-function change to origin-repo.sh
+# picked 235 of 363 unit files); ar-9354 (jq comments and strings that said `gate` tied most
+# fleet-dispatch functions to it).
 _test_pick_close() {
   local -a libs=()
   local f
   while read -r f; do [ -n "$f" ] && [ -f "$_TEST_PICK_REPO/$f" ] && libs+=("$f"); done <<<"$2"
   [ "${#libs[@]}" -gt 0 ] || libs=(/dev/null)
-  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 PICK_DEPTH=${4-99} PICK_CHANGED_LIBS=${3-} PICK_EDGES=$(_test_pick_edges "$2") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK$_TEST_PICK_CLOSE_AWK" "${libs[@]}")
+  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 PICK_DEPTH=${4-99} PICK_CHANGED_LIBS=${3-} PICK_EDGES=$(_test_pick_edges "$2") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK$_TEST_PICK_CODE_AWK$_TEST_PICK_CLOSE_AWK" "${libs[@]}")
 }
 
 # _test_pick_pkg_entries <changed paths>: the entry point `.local/src/<tool>/<tool>` of each tool folder
@@ -1012,6 +1147,9 @@ _test_pick_verb_hit() {
 }
 
 
+# The one-level read of a script is the same for every test that names it, so its readable verdict and its uncommented body are kept per script, for one change list and repo (one pick walks every file of a tier against one: ar-9359).
+declare -gA _TEST_PICK_HOP_BODY=() _TEST_PICK_HOP_SKIP=()
+_TEST_PICK_HOP_FOR=
 # _test_pick_hop_hit <code>: whether a repo script the test code runs by path names the change.
 # A repo script the test runs by path is read one level down, for the whole repo paths its code
 # names: worktree_create_hook.bats runs worktree-remove.sh, which runs .local/src/tmux/worktree.sh
@@ -1025,10 +1163,20 @@ _test_pick_verb_hit() {
 _test_pick_hop_hit() {
   [ -n "$_TEST_PICK_HOP$_TEST_PICK_HOP_LIB" ] || return 1
   local ref body
+  if [ "$_TEST_PICK_HOP_FOR" != "${_TEST_PICK_EXT_FOR-}|$_TEST_PICK_REPO" ]; then
+    _TEST_PICK_HOP_FOR="${_TEST_PICK_EXT_FOR-}|$_TEST_PICK_REPO" _TEST_PICK_HOP_BODY=() _TEST_PICK_HOP_SKIP=()
+  fi
   while read -r ref; do
     case $ref in tests/[!/]*.sh) ;; tests/* | '') continue ;; esac
-    _test_pick_hop_readable "$_TEST_PICK_REPO/$ref" || continue
-    body="$(uncomment <"$_TEST_PICK_REPO/$ref")"
+    if [ -z "${_TEST_PICK_HOP_BODY[$ref]+x}" ]; then
+      if _test_pick_hop_readable "$_TEST_PICK_REPO/$ref"; then
+        _TEST_PICK_HOP_BODY[$ref]="$(uncomment <"$_TEST_PICK_REPO/$ref")"
+      else
+        _TEST_PICK_HOP_BODY[$ref]= _TEST_PICK_HOP_SKIP[$ref]=1
+      fi
+    fi
+    [ -z "${_TEST_PICK_HOP_SKIP[$ref]+x}" ] || continue
+    body=${_TEST_PICK_HOP_BODY[$ref]}
     # Not a pipe: grep -q stops at the first match, and under the callers' pipefail the writer's
     # SIGPIPE on a large script would turn that match into a failure.
     [ -n "$_TEST_PICK_HOP" ] && grep -qE "$_TEST_PICK_HOP" <<<"$body" && return 0

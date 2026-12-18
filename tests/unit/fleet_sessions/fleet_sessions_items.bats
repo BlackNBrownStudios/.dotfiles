@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions queue items (lib/facts.sh): the item a session runs, carried_by, item_of, the asks an item holds and
+# fleet-sessions queue items (lib/core.sh): the item a session runs, carried_by, the asks an item holds and
 # the rows an item hands off, joined to a session by id.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 39 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -54,7 +54,7 @@ load 'common'
   local q
   q='{"slug":"coord","state":"running","sessions":"sidA"}
 {"slug":"fix-1","state":"running","from":"item:coord","sessions":"sidB"}
-{"slug":"fix-2","state":"waiting","from":"item:coord","sessions":"sidC"}
+{"slug":"fix-2","state":"review","from":"item:coord","sessions":"sidC"}
 {"slug":"fix-8","state":"running","from":"item:coord","session":"lab:other"}
 {"slug":"fix-9","state":"running","from":"item:coord","session":"lab:me"}
 {"slug":"fix-3","state":"done","from":"item:coord","sessions":"sidD"}
@@ -106,6 +106,77 @@ load 'common'
   assert_output 'WORKING clean, nothing on the branch, no plan file, its item ucp-671 is carried by live items: o/r#2506'
   run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:ucp-671' - - - -
   assert_output 'STALLED clean, nothing on the branch, no plan file, its item ucp-671 is running here'
+}
+
+@test "an idle clean lander is not carried by its own PR: DONE, and its close verdict reads now (ar-9777)" {
+  # 2026-12-12..14: each lander agent-land refused on hold forgejo stopped, and its idle session read
+  # "clean, nothing on the branch ... carried by live items: <its own PR>" for days, holding a dispatch slot.
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  printf 'agent-9-x\t5801\tOPEN\tPASS\tabc\t-\t\n' > "$LEDGER_DIR/prs.tsv"
+  local q='{"slug":"ar-9624","state":"running","sessions":"sidA","pr":"o/r#5801","pr_owner":"land","land_tries":"1 abc"}
+{"slug":"ar-1","state":"running","sessions":"sidA","pr":"o/r#5801"}
+{"slug":"ar-2","state":"review","sessions":"sidA","pr":"o/r#5801","pr_owner":"land"}' bkt blk
+  # the lander's own PR is its own landing, not someone else's: it carries nothing
+  run session_carried "$q" sidA own:ar-9624 lab:me ar-9624
+  [ "$output" = - ]
+  run item_landers "$q" ar-9624,ar-1,ar-2
+  assert_output 'ar-9624'
+  bkt="$(b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624)"
+  [ "$bkt" = 'DONE clean, nothing on the branch, its lander item ar-9624 ended its turn: reap hands it back to own_parked_pr' ]
+  blk="$(work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624)"
+  [ -z "$blk" ]
+  [ "$(verdict "$(jq -nc --arg b "${bkt%% *}" --arg k "$blk" '{bucket: $b, blockers: ($k | split("; ") | map(select(. != "")))}')" | cut -d: -f1)" = now ]
+  session_finished idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
+  # its one-shot plan's open phase is the landing the item carries: still DONE
+  run b idle 0 0 0 30 1 0 0 - - - 1 0/1 'land it' - - - - - own:ar-9624 - - - - - ar-9624
+  assert_output --partial 'DONE clean, nothing on the branch, its lander item ar-9624'
+  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 0/1 'land it' - - - - - own:ar-9624 - - - - - ar-9624
+  assert_output ''
+  # negative controls: a dirty tree, a branch ahead, a non-lander item beside it, and idle under the threshold still hold
+  run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
+  assert_output 'STALLED 2 dirty file(s), no PR'
+  run work_blockers '' idle 0 0 0 30 1 0 3 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
+  assert_output '3 file(s) not on the default branch, no PR; no plan file and nothing merged; its item ar-9624 is running here'
+  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624,ar-1 - - - - - ar-9624
+  assert_output 'STALLED clean, nothing on the branch, no plan file, its item ar-1 is running here'
+  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624,ar-1 - - - - - ar-9624
+  assert_output 'no plan file and nothing merged; its item ar-1 is running here'
+  run b idle 0 0 0 5 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
+  assert_output 'WORKING idle 5m'
+  # its agent-land still running, in a background shell or detached, is the lander landing: WORKING, never DONE
+  run b shell 0 0 0 30 1 0 0 - - - 1 - - - - queue - - own:ar-9624 - - - - - ar-9624
+  assert_output --partial 'WORKING'
+  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - queue - - own:ar-9624 - - - - none ar-9624
+  assert_output --partial 'WORKING'
+  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - queue - - own:ar-9624 - - - - none ar-9624
+  assert_output --partial 'its item ar-9624 is running here'
+}
+
+@test "a green PR no one has touched past FLEET_GREEN_IDLE_MIN carries nothing: STALLED, so the shepherd nudges it" {
+  # 2026-12-15: 17 green PRs sat 2 days after agent-land died on the private forge's 403; their sessions read WORKING
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  local old fresh
+  old=$(date -u -d '-5 hours' +%Y-%m-%dT%H:%M:%SZ) fresh=$(date -u -d '-10 minutes' +%Y-%m-%dT%H:%M:%SZ)
+  printf 'a\t1\tOPEN\tPASS\th1\t-\t\t\t\t\t\t%s\nb\t2\tOPEN\tPASS\th2\t-\t\t\t\t\t\t%s\nc\t3\tOPEN\tPENDING\th3\t-\t\t\t\t\t\t%s\nd\t4\tOPEN\tPASS\th4\t-\t\ne\t5\tOPEN\tPASS\th5\t-\t\t\t\t\tq\t%s\nf\t6\tOPEN\tPASS\th6\t-\t\t\t\t\t\t%s\n' \
+    "$old" "$fresh" "$old" "$old" "${old%Z}.123Z" > "$LEDGER_DIR/prs.tsv"
+  local q='{"slug":"s1","state":"running","pr":"o/r#1"}
+{"slug":"s2","state":"running","pr":"o/r#2"}
+{"slug":"s3","state":"running","pr":"o/r#3"}
+{"slug":"s4","state":"running","pr":"o/r#4"}
+{"slug":"s5","state":"running","pr":"o/r#5"}
+{"slug":"s6","state":"running","pr":"o/r#6"}'
+  # green and idle 5h: no one lands it; fractional seconds in the time read the same
+  for s in s1 s6; do
+    run item_open_prs "$q" "$s"
+    [ "$output" = - ]
+  done
+  # touched 10 min ago, checks still running however old, no time in the store, or in the merge queue: still carried
+  for s in s2:2 s3:3 s4:4 s5:5; do
+    run item_open_prs "$q" "${s%%:*}"
+    assert_output "o/r#${s#*:}"
+  done
+  FLEET_GREEN_IDLE_MIN=600 run item_open_prs "$q" s1
+  assert_output 'o/r#1'
 }
 
 @test "a queued <slug>-close item held by its at: time carries the open item, so the session is not STALLED (ar-4582)" {
@@ -165,13 +236,6 @@ load 'common'
   assert_output 'STALLED PR #1922 merged, tree clean, its item a is running here'
   run work_blockers '' idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - - - - - - - 'own:a,b'
   assert_output 'its item a is running here; its item b is running here'
-  # item_of: the side item done, the release item running: own names the running one, and two
-  # running here are both named
-  local t=$'\t' start=1000
-  run item_of "done${t}lab:s1${t}sid-9${t}steam-untested-reason${t}1500"$'\n'"running${t}lab:s1${t}sid-9${t}steam-beta-cut-1106${t}0" sid-9 lab:s1 1 "$start"
-  assert_output 'own:steam-beta-cut-1106'
-  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0"$'\n'"running${t}lab:s1${t}sid-9${t}b${t}0" sid-9 lab:s1 1 "$start"
-  assert_output 'own:a,b'
 }
 
 @test "an item parked in review owns its open PR: the session is DONE and finished, a running one still blocks" {
@@ -258,11 +322,11 @@ load 'common'
   assert_output ''
   run pr_owner "$q" "$SANDBOX/c" - -
   assert_output ''
-  # an item running, waiting or parked in this session is its own even when item_of could not join it; a queued
+  # an item running or in review in this session is its own even when item_of could not join it; a queued
   # one that last ran here was requeued and owns the PR, and a stateless row stops nothing
   local mine
   mine="$(jq -nc '{slug: "x"}, {slug: "r1", state: "running", session: "lab:s1", pr: "o/c#9"},
-    {slug: "r2", state: "waiting", sessions: "sid-1 sid-9", pr: "o/c#9"}, {slug: "q1", state: "queued", session: "lab:s1", pr: "o/c#9"}')"
+    {slug: "r2", state: "review", sessions: "sid-1 sid-9", pr: "o/c#9"}, {slug: "q1", state: "queued", session: "lab:s1", pr: "o/c#9"}')"
   run pr_owner "$mine" "$SANDBOX/c" - 9 sid-9 lab:s1
   assert_output 'q1'
   run pr_owner "$(grep -v q1 <<<"$mine")" "$SANDBOX/c" - 9 sid-9 lab:s1
@@ -276,19 +340,6 @@ load 'common'
   assert_output ''
   run pr_owner "$wk" "$SANDBOX/c" - 9 sid-2 razer-laptop@lab:s1
   assert_output 'w1'
-  # base_red_owner: any item but a done one or the row's own whose pr: or open_pr: lists it; a state that is no
-  # string or no state at all is not done (ar-7349)
-  local red
-  red="$(jq -nc '{slug: "d1", state: "done", pr: "o/c#9"}, {slug: "own1", state: "running", pr: "o/c#9"},
-    {slug: "num", state: 5, open_pr: "o/c#9"}, {slug: "bare", open_pr: "O/C#9"}')"
-  run base_red_owner "$SANDBOX/c" 9 "$red" -
-  assert_output 'own1'
-  run base_red_owner "$SANDBOX/c" 9 "$red" own1
-  assert_output 'num'
-  run base_red_owner "$SANDBOX/c" 9 "$red" own1,num
-  assert_output 'bare'
-  run base_red_owner "$SANDBOX/c" 9 "$(grep -v bare <<<"$red")" own1,num
-  assert_output ''
   # handed_item: only an open PR of a session whose item is - or moved on is handed, and only when handed_off passes on
   # it; a running or parked item keeps its own, and a moved: one keeps its relation while the PR is still this session's
   local m='moved:a moved on (queued)'
@@ -308,6 +359,52 @@ load 'common'
   assert_output 'review:a pr 9'
   run handed_item - - MERGED "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
   [ "$output" = - ]
+}
+
+@test "an open PR its item's queued land step names is handed to that step: DONE naming it, close --self now (ar-9523)" {
+  # 2026-12-13: agent-33 filed land-ar-9360-once-git-kblab-me-answers to land #5733 behind hold:forgejo, with ar-9360 running
+  # here, and sat keep "land it": the step names the PR only in its title (pr: takes only a PR whose body names the item),
+  # and an own: item was never read as handed
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
+  local q h='handed:land-a pr 9' t
+  step() { jq -nc --arg t "$1" --arg st "${2:-queued}" '{slug: "a", state: "running", session: "lab:s1", sessions: "sid-9", pr: "o/c#9"},
+    {slug: "land-a", state: $st, after: "hc-2047", from: "item:a", title: $t}'; }
+  q="$(step 'land O/C#9 (a) once the forge answers')"
+  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run handed_item 'own:a' own OPEN "$(step 'Land: https://github.com/O/C/pull/9')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  # `agent-queue add "<task>"` stores no title: the first task line is the headline
+  run handed_item 'own:a' own OPEN "$(jq -nc '{slug: "land-a", state: "queued", task: "\nland o/c#9 (a) once the forge answers\nmore"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output "$h"
+  run b idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
+  assert_output 'DONE PR #9 handed to item land-a, which owns it'
+  session_finished idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
+  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h")" ]
+  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed to item land-a, which owns it"}' | cut -d: -f1)" = now ]
+  # negative controls: no land step of this PR (another number, a bare #9, a title that is no land word, a done step),
+  # or something here outside the PR (dirt, HEAD past it, a live gate); with own:, a pr: owner alone stays the item's
+  for t in 'land o/c#90 once the forge answers' 'land #9 once the forge answers' 'landing o/c#9' 'fix o/c#9'; do
+    run handed_item 'own:a' own OPEN "$(step "$t")" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+    assert_output 'own:a'
+  done
+  run handed_item 'own:a' own OPEN "$(step 'land o/c#9' done)" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'own:a'
+  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 2 1 none sid-9 lab:s1
+  assert_output 'own:a'
+  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 0 none sid-9 lab:s1
+  assert_output 'own:a'
+  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 gate sid-9 lab:s1
+  assert_output 'own:a'
+  run handed_item 'own:a' own OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'own:a'
+  # the lander's own step, requeued while its session holds it, is no owner of its PR: the session is landing it
+  run handed_item 'own:land-a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'own:land-a'
+  run handed_item 'own:b,land-a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
+  assert_output 'own:b,land-a'
 }
 
 @test "an open PR its returned item's gated board row names was handed back to that row: DONE naming it, close --self now (ar-8167)" {
@@ -358,68 +455,6 @@ load 'common'
   assert_output "$m"
 }
 
-@test "item_of: sessions: matches by Claude session, session: only for a lone claude, a done one only after it started" {
-  local start=1000 t=$'\t'
-  qi() { printf '%s\n' "$@"; }
-  # requeued under this tmux session, and done in another with this sid among its sessions
-  run item_of "$(qi "queued${t}lab:s1${t}-${t}a${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (queued)'
-  run item_of "$(qi "done${t}lab:s2${t}sid-1 sid-9${t}a${t}500")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (done)'
-  # a done item that gave its work up says how (pr_left reads it), a landed one stays done
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}-${t}cancelled")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (cancelled)'
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (failed pr 9)'
-  # any other match outranks a gave-up one, whatever the order: a retry running elsewhere is never hidden
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed" "running${t}lab:s3${t}sid-9${t}b${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:b moved on (running in lab:s3)'
-  run item_of "$(qi "running${t}lab:s3${t}sid-9${t}b${t}0" "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:b moved on (running in lab:s3)'
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}landed")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (done)'
-  run item_of "$(qi "running${t}lab:s2${t}sid-9${t}a${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (running in lab:s2)'
-  # running here is its own; waiting here is only named (here:), and either beats one that moved on
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500" "running${t}lab:s1${t}-${t}b${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'own:b'
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500" "waiting${t}lab:s1${t}-${t}b${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'here:b'
-  # parked in review here is review:, below running and waiting here, above one that moved on
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500" "review${t}lab:s1${t}-${t}b${t}0${t}42")" sid-9 lab:s1 1 "$start"
-  assert_output 'review:b pr 42'
-  run item_of "$(qi "review${t}lab:s1${t}-${t}b${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'review:b pr -'
-  run item_of "$(qi "review${t}lab:s1${t}-${t}b${t}0" "waiting${t}lab:s1${t}-${t}c${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'here:c'
-  run item_of "$(qi "review${t}lab:s1${t}-${t}b${t}0" "running${t}lab:s1${t}-${t}c${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'own:c'
-  # an item added by hand records no session:, only this Claude session: it runs here, even in a
-  # tmux session shared by several claudes; one that names another Claude session is not this one's
-  run item_of "$(qi "running${t}-${t}sid-9${t}c${t}0")" sid-9 hub:dotfiles 4 "$start"
-  assert_output 'own:c'
-  run item_of "$(qi "waiting${t}-${t}sid-9${t}c${t}0")" sid-9 hub:dotfiles 4 "$start"
-  assert_output 'here:c'
-  run item_of "$(qi "running${t}-${t}sid-8${t}c${t}0")" sid-9 hub:dotfiles 4 "$start"
-  [ "$output" = - ]
-  # session: alone: a done item counts only when it finished after this claude started (names recycle)
-  run item_of "$(qi "done${t}lab:s1${t}-${t}a${t}500")" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-  run item_of "$(qi "done${t}lab:s1${t}-${t}a${t}1500")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (done)'
-  # a tmux session shared by several claudes (hub/dotfiles) is no one window's by session:
-  run item_of "$(qi "queued${t}lab:s1${t}-${t}a${t}0")" sid-9 lab:s1 2 "$start"
-  [ "$output" = - ]
-  run item_of "$(qi "queued${t}lab:s2${t}sid-8${t}a${t}0")" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-  # a recycled lane: an item that records its own Claude is not the next Claude's in that tmux
-  # session (2026-11-07 ar-255 read "its item is running here" on lab:dotfiles-agent-17)
-  run item_of "$(qi "running${t}lab:s1${t}sid-1${t}a${t}0")" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-  run item_of "$(qi "waiting${t}lab:s1${t}sid-1${t}a${t}0" "done${t}lab:s1${t}sid-1${t}b${t}1500")" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-}
-
 @test "end to end: a pending ask pages once across a branch switch and a push, and the next ask pages again (ar-233)" {
   landed_fixture
   CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" post --project demo --session s1 'ship it?' >/dev/null
@@ -462,10 +497,10 @@ load 'common'
   assert_line --index 1 --partial '[dispatch: apociseum: fix-wave-save]'
 
   # A value with no server names no session, and the same name on another server is not this one.
-  rm -r "$HOME/.agent/queue/running"; queue_item waiting s1
+  rm -r "$HOME/.agent/queue/running"; queue_item running s1
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .dispatch <<<"$output")" = null ]
-  rm -r "$HOME/.agent/queue/waiting"; queue_item running default:s1
+  rm -r "$HOME/.agent/queue/running"; queue_item running default:s1
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .dispatch <<<"$output")" = null ]
 
@@ -483,12 +518,6 @@ load 'common'
   [ "$(jq -r .dispatch <<<"$output")" = 'apociseum: fix-wave-save' ]
   run "$REPO_ROOT/.local/bin/fleet-sessions" --fresh
   assert_line --index 1 --partial '[dispatch: apociseum: fix-wave-save]'
-
-  # An item waiting here (item_of's here:) carries its tag too.
-  mkdir -p "$HOME/.agent/queue/waiting"
-  mv "$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md" "$HOME/.agent/queue/waiting/"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .dispatch <<<"$output")" = 'apociseum: fix-wave-save' ]
 }
 
 @test "a Codex run's row reads WORKING busy and joins its queue item by thread id" {
@@ -932,8 +961,8 @@ load 'common'
   assert_output "now: quiet 0m, nothing to land"
 }
 
-@test "close --self on a fleet worker: an item parked waiting here, or running on a peer host, is not running here (ar-8936)" {
-  # 2026-12-10: verify-tr-605-3-t2 on razer-laptop moved its item to waiting and close --self read
+@test "close --self on a fleet worker: an item parked on an ask here, or running on a peer host, is not running here (ar-8936)" {
+  # 2026-12-10: verify-tr-605-3-t2 on razer-laptop moved its item off running (parked on an ask) and close --self read
   # "keep: work left here: its item verify-tr-605-3-t2 is running here" from the holder's older row.
   rm -f "$SANDBOX/lease-held"
   export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
@@ -947,8 +976,9 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_failure 1
   assert_line --index 0 "keep: work left here: its item hc-w is running here"
-  "$SANDBOX/bin/agent-queue" move hc-w waiting >/dev/null
-  [ "$("$SANDBOX/bin/agent-queue" show hc-w --json | jq -r .state)" = waiting ]
+  # an item parked on an ask is queued (its ask: tag is not what this reads)
+  "$SANDBOX/bin/agent-queue" move hc-w queued >/dev/null
+  [ "$("$SANDBOX/bin/agent-queue" show hc-w --json | jq -r .state)" = queued ]
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_success
   assert_line --index 0 "now: quiet 0m, nothing to land"
@@ -957,7 +987,7 @@ load 'common'
   # differs, never a hand-off, so the blocker holds (fail closed).
   "$SANDBOX/bin/agent-queue" move hc-w running >/dev/null
   local run_item; run_item="$(ls "$HOME/.agent/queue/running/"*-hc-w.md)"
-  sed -i 's/^host: .*/host: cachyos-x8664-main/' "$run_item"
+  sed -i '/^---$/i host: cachyos-x8664-main' "$run_item"
   [ "$("$SANDBOX/bin/agent-queue" show hc-w --json | jq -r '"\(.state) \(.host) \(.sessions)"')" = "running cachyos-x8664-main sid-w" ]
   run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   assert_failure 1
@@ -971,27 +1001,3 @@ load 'common'
   refute_output --partial "running here"
 }
 
-@test "item_of: an item whose host: names another machine than the row's is never here (ar-8936)" {
-  local t=$'\t' start=1000
-  export FLEET_HOST=cachyos-x8664-main
-  # a worker's row joins its item on its own host, the holder's local row on FLEET_HOST
-  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 hp-victus@lab:s1 1 "$start"
-  assert_output 'own:a'
-  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}cachyos-x8664-main" sid-9 lab:s1 1 "$start"
-  assert_output 'own:a'
-  # a recycled tmux name on another machine, joined by the name alone, is no match, running or done
-  # (assert_output - reads its expected text from stdin, so the bare "-" answer is compared by hand)
-  run item_of "running${t}lab:s1${t}-${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-  run item_of "done${t}lab:s1${t}-${t}a${t}1500${t}-${t}ok${t}hp-victus" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-  # joined by an older session id while a newer session on the peer holds it: moved on
-  run item_of "waiting${t}lab:s1${t}sid-9 sid-8${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 razer-laptop@lab:s1 1 "$start"
-  assert_output 'moved:a moved on (waiting in lab:s1)'
-  # still the newest claimant: a host: that differs is a name, not a hand-off
-  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 razer-laptop@lab:s1 1 "$start"
-  assert_output 'own:a'
-  # an item that records no host keeps the old join
-  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0" sid-9 lab:s1 1 "$start"
-  assert_output 'own:a'
-}

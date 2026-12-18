@@ -1,22 +1,7 @@
 # shellcheck shell=bash
-# agent-queue lib/glue.sh: the bash the Rust hold evaluator runs as a program (cmd_glue): the forge read, the checkout a PR maps to, and the rbw listing.
+# agent-queue lib/glue.sh: the bash the Rust side runs as a program (cmd_glue): the forge read, the rbw listing, and the PR
+# and session probes of the native add.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-
-# stack_same_checkout <PR ref> <project> -- rc 1 when the PR lives in a repo whose checkout is not the
-# project's own: the dependent's worktree is cut in its project's checkout, which holds no commit of
-# that PR, so dispatch's start failed on it every pass and the kick runner read red (ar-5124: hc-956
-# after hc-955's PR in .dotfiles). The project is the item's, or the add under way's (AQ_ADD_PROJECT); a
-# board-row gate (gate after/<row>) knows none, and the item it promotes is held by this check.
-# Unresolved on either side counts as the same: the old behaviour.
-# Glue: the evaluator (hold.rs) runs it (`glue same-checkout`) for every stack it found (hold.rs after_stack).
-stack_same_checkout() {
-  local repo proj pdir odir
-  [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] && [ -n "${2-}" ] || return 0
-  repo="${BASH_REMATCH[1]}"
-  proj="$(project_of_repos_json "$repo" | jq -r '.[]' 2>/dev/null)" && [ -n "$proj" ] || return 0
-  pdir="$(project_repo_path "$proj")"; odir="$(project_repo_path "$2")"
-  [ -z "$pdir" ] || [ -z "$odir" ] || [ "$pdir" = "$odir" ]
-}
 
 # pr_listed_open <owner/repo#N> <checkout> -> the list file, when the PR is in its repo's open-PR list,
 # which gh reads once per repo per AQ_PR_TTL into $AQ_PR_CACHE/_open_<owner>_<repo>. Only a ref so_ref_forgejo reads on gh
@@ -32,30 +17,59 @@ pr_listed_open() {
   repo="${ref%#*}"
   l="$AQ_PR_CACHE/_open_${repo//\//_}"
   if [ ! -f "$l" ] || [ $(( $(date +%s) - $(stat -c %Y "$l") )) -ge "$AQ_PR_TTL" ]; then
-    mkdir -p "$AQ_PR_CACHE" && tmp="$(mktemp "$l.XXXXXX")" || return 1
-    gh pr list -R "$repo" --state open --limit 1000 --json number -q '.[].number' > "$tmp" 2>/dev/null \
-      || echo unread > "$tmp"
-    mv -f "$tmp" "$l"
+    mkdir -p "$AQ_PR_CACHE" || return 1
+    if [ -f "$l" ] && [ -n "${AQ_PR_STALE_OK:-}" ] && command -v flock >/dev/null 2>&1; then pr_list_refresh_bg "$repo" "$l"
+    else pr_list_refresh "$repo" "$l" || return 1; fi
   fi
   grep -qx "${ref##*#}" "$l" && printf '%s\n' "$l"
 }
 
-# cmd_glue <probe> <arg>... -- the shared bash the hold evaluator runs as a program (hold_run passes it as --glue), until the forge client
-# is ported (plan P43): `pr-state <ref>`, `same-checkout <ref> <project>` (stack_same_checkout's exit) and
-# `rbw-listing`. pr-state prints OPEN and the list file on a second line when the PR is in its repo's open
-# list (pr_listed_open; hold.rs dates its cache entry by that file, as old as the list), else the state
-# so_pr_view reads (a Forgejo-canonical repo from Forgejo's API, else gh), empty when it cannot say.
+# pr_list_refresh <owner/repo> <list file> [keep] -> rewrite the repo's open-PR list from gh (a failed read caches "unread"; with `keep` and a list already there, it keeps that list and renews its date instead).
+pr_list_refresh() {
+  local tmp
+  tmp="$(mktemp "$2.XXXXXX")" || return 1
+  if gh pr list -R "$1" --state open --limit 1000 --json number -q '.[].number' > "$tmp" 2>/dev/null; then mv -f "$tmp" "$2"
+  elif [ -n "${3:-}" ] && [ -f "$2" ]; then rm -f "$tmp"; touch "$2"   # background: keep the last good list for another TTL, not "unread" (every PR read alone)
+  else echo unread > "$tmp"; mv -f "$tmp" "$2"; fi
+}
+
+# pr_list_refresh_bg <owner/repo> <list file> -> the same refresh, detached, one at a time per list (flock -n): a page read
+# (`agent-queue list --cached`) answers from the list it has, however stale, and the next read sees the new one. Detached with
+# its fds closed so a caller reading our stdout through a pipe never waits on gh. Why: a cold list was 7.9 s of a project page
+# that opens in under 2 s (ar-9980).
+pr_list_refresh_bg() {
+  ( flock -n 9 || exit 0; pr_list_refresh "$1" "$2" keep ) 9>"$2.lock" >/dev/null 2>&1 </dev/null &
+  disown 2>/dev/null || :
+}
+
+# cmd_glue <probe> <arg>... -- the shared bash the Rust side runs as a program: the hold evaluator (hold_run passes it as
+# --glue) until the forge client is ported (plan P43), and the native add verb (fleet src/queue/add.rs) until the tmux and host
+# probes are. `pr-state <ref> [--now]` prints OPEN and the list file on a second line when the PR is in its repo's open list
+# (pr_listed_open; hold.rs dates its cache entry by that file, as old as the list), else the state so_pr_view reads (a
+# Forgejo-canonical repo from Forgejo's API, else gh), empty when it cannot say. --now skips the list, which is as old as its
+# TTL: a proof of a merge (hold.rs pr_state_now) reads the PR itself (ar-10270). `rbw-listing`: rbw_listing. `pr-known <refs>`:
+# check_pr_known, refused as it dies. `hand-session [<session>]`: the session, window and host a --running add records, tab
+# separated: with no session, this process's own (hand_start, hand_host); the session qualified with its world (qualified).
+# `plan-phases <plan>`: plan_phase_list, the checklist's one reader, for the phases-resolve op (src/queue/phaseresolve.rs).
 cmd_glue() {
   # gate: none
-  local dir list
+  local dir list session='' window='' host=''
   case "${1-}" in
-    pr-state) [ $# -eq 2 ] || die "usage: agent-queue glue pr-state <ref>"
+    pr-state) [ $# -eq 2 ] || [ "$#:${3-}" = 3:--now ] || die "usage: agent-queue glue pr-state <ref> [--now]"
       dir="$(so_pr_dir "$2")"
-      if list="$(pr_listed_open "$2" "$dir")"; then printf 'OPEN\n%s\n' "$list"
+      if [ -z "${3-}" ] && list="$(pr_listed_open "$2" "$dir")"; then printf 'OPEN\n%s\n' "$list"
       else so_pr_view "$2" "$dir" state .state; fi ;;
-    same-checkout) [ $# -eq 3 ] && stack_same_checkout "$2" "$3" ;;
     rbw-listing) [ $# -eq 1 ] && rbw_listing ;;
-    *) die "usage: agent-queue glue pr-state <ref> | same-checkout <ref> <project> | rbw-listing" ;;
+    pr-known) [ $# -eq 2 ] || die "usage: agent-queue glue pr-known <refs>"
+      check_pr_known "$2" ;;
+    hand-session) [ $# -le 2 ] || die "usage: agent-queue glue hand-session [<session>]"
+      if [ $# -eq 2 ]; then session="$2"
+      else IFS=$'\t' read -r session window < <(hand_start); host="$(hand_host)"; fi
+      session="$(qualified "$session")" || exit 1
+      printf '%s\t%s\t%s\n' "$session" "$window" "$host" ;;
+    plan-phases) [ $# -eq 2 ] || die "usage: agent-queue glue plan-phases <plan>"
+      plan_phase_list "$2" ;;
+    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>] | plan-phases <plan>" ;;
   esac
 }
 

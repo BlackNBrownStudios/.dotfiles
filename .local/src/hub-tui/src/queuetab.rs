@@ -186,14 +186,8 @@ impl QueueView {
         };
         match n.table.as_ref().filter(|t| t.tab == "flow") {
             Some(t) if t.section == hub_core::flow::STATE_TABLE && !t.state.is_empty() => {
-                // A new chip is a new view: the selection goes to its top, as `f` puts it. Running's
-                // waiting part is this table's `needs you` chip, the rows waiting on the human.
-                let chip = if t.only == "waiting" {
-                    "needs you"
-                } else {
-                    t.state
-                };
-                self.table.view.state = chip.into();
+                // A new chip is a new view: the selection goes to its top, as `f` puts it.
+                self.table.view.state = t.state.into();
                 (self.table.sel, self.table.top) = (0, 0);
             }
             Some(t) if t.section == "candidates" => self.cands_open = true,
@@ -519,7 +513,7 @@ fn history(
         clip_line(
             Line::from(vec![
                 Span::styled(format!("{when:<12}"), p.dim()),
-                Span::raw(l.text.clone()),
+                Span::raw(l.text.full().to_string()),
             ]),
             w,
         )
@@ -574,8 +568,8 @@ fn detail(
         ("tags", i.tags.clone()),
         ("area", some(&i.area).unwrap_or("").to_string()),
         ("from", some(&i.from).unwrap_or("").to_string()),
-        ("row", some(&i.row).unwrap_or("").to_string()),
-        ("after", some(&i.after).unwrap_or("").to_string()),
+        ("row", some(&i.row_id).unwrap_or("").to_string()),
+        ("after", some(&i.deps).unwrap_or("").to_string()),
         ("pr", i.pr_words().unwrap_or_default()),
         ("cost", i.cost().map(usd).unwrap_or_default()),
         (
@@ -603,13 +597,13 @@ fn detail(
         out.push(Line::raw(""));
         out.push(Line::styled("opens (l marks, Enter opens)", p.head()));
         for (n, l) in links.iter().enumerate() {
-            let on = mark == Some(n);
+            let (on, text) = (mark == Some(n), l.text.text().to_string());
             let line = Line::from(vec![
                 Span::styled(
                     format!("{} {:<9}", if on { ">" } else { " " }, l.what),
                     p.dim(),
                 ),
-                Span::styled(l.text.clone(), if on { p.head() } else { p.dim() }),
+                Span::styled(text, if on { p.head() } else { p.dim() }),
             ]);
             out.push(clip_line(line, w));
         }
@@ -635,7 +629,7 @@ fn detail(
         out.push(Line::raw(""));
         out.extend(history(h, p, now, w));
     }
-    let task: Vec<&str> = i.task.lines().take(8).collect();
+    let task: Vec<&str> = i.item_text.lines().take(8).collect();
     if !task.is_empty() {
         out.push(Line::raw(""));
         out.extend(

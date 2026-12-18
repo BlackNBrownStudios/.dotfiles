@@ -11,19 +11,28 @@
 #       when none is left.
 #   fleet-node ready
 #       whether this peer can hold the fleet lease and run every singleton lane, checked here
-#       rather than found missing at failover: one line per need it lacks (a board notes cannot
+#       rather than found missing when the human pins the lease here: one line per need it lacks (a board notes cannot
 #       list, each signin line,
 #       a dotfiles checkout behind origin/main or one that is shallow or fetches only some
 #       branches, a fleet-agent image older than its pin's cadence, a store remote it cannot
 #       reach, a home-k3s call the lanes make that its kubeconfig may not, agent-web, another lease
-#       home it cannot log in to), exit 1; nothing and exit 0 when it lacks none. It fetches both
-#       dotfiles checkouts and asks the store remotes, the cluster and each other lease home over ssh,
+#       home or a placed worker it cannot log in to or whose roster address it does not resolve), exit 1; nothing
+#       and exit 0 when it lacks none. It fetches both dotfiles checkouts and asks the store remotes, the cluster
+#       and each other lease home and placed worker over ssh,
 #       so it takes seconds. It also names each gateway key a fleet-lease lane reads that is missing or
 #       blank here (`files`), and a Forgejo token forgejo-token cannot find: a lane without one degrades and
 #       still reports WORKED (razer-laptop, 2026-12-02 to 12-07: no model-lane key, so every dispatch routed to Opus).
 #       It also reads what the holder runs from its owners: each tool the installer links (local_rust_tools),
 #       the Sentinel dead-man URL file, each tool a watch without `lease: tools` runs (sentinel-manifest
-#       runs-here) and total memory over FLEET_READY_MEM_FLOOR_MB (16384).
+#       runs-here) and total memory over FLEET_READY_MEM_FLOOR_MB (16384), or FLEET_READY_NOPLACE_MEM_FLOOR_MB
+#       (7168) on a home whose roster row says fleet_place: false; and its user slice: a kernel OOM kill at the slice's
+#       MemoryMax in FLEET_READY_OOM_WINDOW_S (a day), or tmpfs over FLEET_READY_SHMEM_MAX_PCT (10) of it (slice_needs);
+#       and fewer cores than the fleet lease holder needs (`size`).
+#   fleet-node size
+#       per lease (fleet, tools): the CPU-seconds each of its singletons (fleet-lease singletons) used in the last
+#       FLEET_SIZE_WINDOW_S (a day) of this machine's user journal, with the busiest 15 minutes, then the cores its holder
+#       needs: the busiest 15 minutes any machine published (publish's lease_cpu), as cores busy, times
+#       FLEET_READY_CPU_MARGIN (2), rounded up. For the fleet lease, each lease home's cores beside it.
 #   fleet-node files
 #       the path of each key file `ready` checks, one a line, each asked of the tool that reads it, so a play
 #       copies the same list from the workstation (home-config fleet-worker).
@@ -38,37 +47,32 @@
 #       when it lacks none. Local reads only, no network: fleet-lease asks it before each take.
 #   fleet-node ready claude
 #       exit 0 when every Claude account has a token here: fleet-dispatch's kit check.
-#   fleet-node home <since> <host>...
-#       the first <host> that may hold the fleet lease now, by the records publish writes: one whose record is
-#       fresh, a candidate and ready, and was written after <since> (the epoch the caller's tenure began), so a
-#       machine that died with a fresh record is not handed the lease back. This machine counts unless its own
-#       fresh record says it may not, so missing data never moves the lease. Nothing when none qualifies.
-#       Local reads only: the fleet lease holder asks it each minute with its home order (fleet-lease).
 #   fleet-node publish
-#       write what `ready` found to lease-ready/<host> in the store and push it
+#       write what `ready` found to lease-ready/<host> in the store and push it, with this machine's cores and
+#       each lease's busiest 15 minutes here (`size`)
 #       (fleet-node-publish.timer, every machine), so any peer can count the others. A machine that does not
 #       hold the lease and cannot read the board also writes .sync/no-lease, and removes that marker once it can.
 #   fleet-node peers [--names] [--tools] | peers --homes
 #       one line per machine that published: lease-ready, never holds the lease (no-lease), not ready and
 #       why, or silent for too long; then "N lease-ready of M". Exit 1 when N is under FLEET_LEASE_MIN_READY
-#       (2, the Sentinel watch fleet-lease-peers). --names prints only the lease-ready machines.
+#       (2), so the human always has a machine to pin the lease to. --names prints only the lease-ready machines.
 #       --tools counts only the machines that are also tools-ready (the tools lease's candidates), and
 #       exits 1 when there are none. --homes prints only each lease home (fleet-lease homes) and exits 1 when
 #       any is not lease-ready or published nothing: the Sentinel watch fleet-homes-ready, so a home that lacks a
-#       need pages now rather than at failover.
+#       need pages now rather than when the human pins the lease to it. Each home's line starts `OK  ` or `RED `,
+#       so fleet-bench triage keys each failing home and need as its own cause. Under a Sentinel fix watermark
+#       (SENTINEL_SINCE, set by `watch-companion-loop resolve`) both drop an OOM need whose kills all predate it.
 #
 # Logins are never copied by this script (Auth-State Safety): the human pushes each token.
 set -euo pipefail
 
-: "${FLEET_LEASE_MIN_READY:=2}"   # lease-ready peers the fleet keeps, so one loss leaves a taker (N+1)
+: "${FLEET_LEASE_MIN_READY:=2}"   # lease-ready peers the fleet keeps, so one loss leaves a machine to pin to (N+1)
 : "${FLEET_READY_REFRESH_S:=1800}"   # publish rewrites an unchanged record after this long: its `at` is the peer's liveness
 : "${FLEET_READY_STALE_S:=5400}"   # a record older than this (3 refreshes) is a peer that stopped publishing
 # An image peer's dotfiles is the image's snapshot, so it is as far behind as the image is old.
 # Renovate bumps home-config's fleet_agent_image pin weekly, to a build up to a day old, and the play applies it once that PR merges.
 # mechanism: the pin's cadence, a week, plus the build's day and two for the merge and the play
 : "${FLEET_IMAGE_MAX_AGE_S:=864000}"
-# home reads no record older than this: publish rewrites one at least every refresh, on a 10-minute timer.
-: "${FLEET_READY_FRESH_S:=$((FLEET_READY_REFRESH_S + 600))}"
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
 SYNC="$(store_root)/.sync"
@@ -84,6 +88,8 @@ here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 . "$here/../lib/fleet-hosts.sh"   # FLEET_HOST: this machine's short name
 # shellcheck source=../lib/crate-links.sh
 . "$here/../lib/crate-links.sh"
+# shellcheck source=../lib/scratch.sh
+. "$here/../lib/scratch.sh"   # scratch_mktemp: its temps go with the run, however it ends
 dotfiles=$(cd "$here/../.." && pwd)
 # The sibling in this checkout, so a run over ssh finds it (tests point it at a stub).
 LEASE="${FLEET_NODE_LEASE:-$here/fleet-lease}"
@@ -223,7 +229,7 @@ kube_needs() {
   local kcfg need args who out err rc reason
   kcfg=$(fleet_kubeconfig)
   [ -r "${kcfg%%:*}" ] || { echo "no kubeconfig for home-k3s at $kcfg: the home-config fleet-worker play writes the scoped one"; return 0; }
-  err=$(mktemp)
+  err=$(scratch_mktemp) || { echo "no scratch dir for the can-i probe's stderr, so the cluster rights went unchecked"; return 0; }
   for need in "${KUBE_NEEDS[@]}"; do
     args=${need%%|*} who=${need#*|}
     # can-i answers yes or no on stdout; a warning (a cluster-scoped kind under a namespaced context,
@@ -241,7 +247,6 @@ kube_needs() {
         ;;
     esac
   done
-  rm -f "$err"
   return 0
 }
 
@@ -283,6 +288,31 @@ web_needs() {
 # with agent-web's cap.
 # mechanism: a size derived from what the holder runs, to be re-derived with agent-web's cap, not an operator choice
 : "${FLEET_READY_MEM_FLOOR_MB:=16384}"
+# The floor for a home whose roster row says fleet_place: false (ctl-hel1): no sessions are placed there, so it
+# needs agent-web's cap (MemoryMax=5G in its unit) and about 2 GiB for Sentinel, dispatch and the lane runners.
+# holder_room still measures, so a holder this size starts no session of its own.
+# mechanism: agent-web's cap plus the lanes, re-derived with that cap, not an operator choice
+: "${FLEET_READY_NOPLACE_MEM_FLOOR_MB:=7168}"
+# The cgroup root whose user.slice/user-<uid>.slice slice_needs reads (tests point it at a tree).
+: "${FLEET_NODE_CGROUP:=/sys/fs/cgroup}"
+# How long a kernel OOM kill at the user slice's MemoryMax keeps a home not ready.
+# measured: razer-laptop, 2026-12-12 to 12-16: 21 kills at its 20 GiB slice, 16 of them on 12-14 and 1 on 12-16; a day with none is a slice that fits its load again
+# mechanism: a window read off the kills, re-measured when a home's kills are, not an operator choice
+: "${FLEET_READY_OOM_WINDOW_S:=86400}"
+# Shared memory (tmpfs /tmp, /dev/shm) the user slice may hold, in percent of its MemoryMax, before a home is not ready.
+# measured: razer-laptop's 20 GiB slice held 1.1 GiB (5.5%) with /tmp clean on 2026-12-17; its OOM kills began at 8.1 GiB (40%) on 12-14
+# mechanism: a share between a clean slice and the one that was killed, re-measured with them, not an operator choice
+: "${FLEET_READY_SHMEM_MAX_PCT:=10}"
+# The fleet lease holder's cores: the most CPU-seconds the lease's singletons (fleet-lease singletons) used in any
+# 15 minutes of FLEET_SIZE_WINDOW_S, as cores busy, times this margin, rounded up (holder_need; size, cpu_needs).
+# measured: razer-laptop holding the lease, 2026-12-16 to 12-17 (fleet-node size): its singletons used 257897 CPU-s in 24 h (3.0 cores on average) and 3985 CPU-s in the busiest 15 min, from 12-17 17:00 (4.4 cores busy), a 9-core holder at this margin
+# mechanism: room for a busier quarter than the last day's on top of what was measured; the peak itself is re-measured on every publish
+: "${FLEET_READY_CPU_MARGIN:=2}"
+# How much user journal the CPU measure reads.
+# mechanism: a day holds a run of every daily lane
+: "${FLEET_SIZE_WINDOW_S:=86400}"
+# The leases fleet-lease keeps (its LEASES, from the same variable), each measured on its own.
+LEASE_NAMES="${FLEET_LEASE_NAMES:-fleet tools}"
 # The file Sentinel's companion pings the off-site dead-man from (watch-companion-loop reads the same name).
 : "${SENTINEL_DEADMAN_URL_FILE:=$HOME/.config/sentinel/deadman-url}"
 
@@ -327,7 +357,7 @@ deadman_needs() {
 # exits 3 when the watches directory does not exist.
 watch_needs() {
   local out tool watches rc=0 err
-  err=$(mktemp)
+  err=$(scratch_mktemp) || { echo "no scratch dir for sentinel-manifest's stderr, so the Sentinel watches went unchecked"; return 0; }
   # Bounded like forgejo-token in file_needs: a wedged parse must not hold publish.
   out=$(timeout 30 "$here/sentinel-manifest" runs-here 2>"$err") || rc=$?
   case "$rc" in
@@ -336,7 +366,6 @@ watch_needs() {
     124) echo "sentinel-manifest runs-here took over 30s here, so the watches it would run are unread" ;;
     *) echo "cannot read the Sentinel watches here: $(head -n 1 "$err" | cut -c1-200)" ;;
   esac
-  rm -f "$err"
   [ "$rc" -eq 0 ] || return 0
   while IFS=$'\t' read -r tool watches; do
     [ -z "$tool" ] || echo "$tool is not in ~/.local/bin, and the Sentinel watches ${watches//,/, } run it here: stow the dotfiles, or mark each watch lease: tools"
@@ -346,15 +375,217 @@ watch_needs() {
 
 # memory_needs -> one line when this machine's total memory is under the floor. Total, not MemAvailable:
 # the holder carries the sessions, so its available memory falls with the load the lease is meant to
-# carry, and a gate on it would hand the lease away from the busy holder and back again.
+# carry, and a gate on it would hand the lease away from the busy holder and back again. A home with no
+# roster row readable keeps the session floor, so an unknown home fails safe.
 memory_needs() {
-  local kb
+  local kb floor=$FLEET_READY_MEM_FLOOR_MB var=FLEET_READY_MEM_FLOOR_MB need="agent-web, the singleton lanes and the sessions" me
+  me=$(fleet_host "$FLEET_HOST")
+  if [ -n "$me" ] && jq -e '.place == false' <<<"$me" >/dev/null 2>&1; then
+    floor=$FLEET_READY_NOPLACE_MEM_FLOOR_MB var=FLEET_READY_NOPLACE_MEM_FLOOR_MB need="agent-web and the singleton lanes (fleet_place: false, no sessions)"
+  fi
   kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null) || kb=''
   [[ "$kb" =~ ^[0-9]+$ ]] || return 0
-  [[ "$FLEET_READY_MEM_FLOOR_MB" =~ ^[0-9]+$ ]] || { echo "FLEET_READY_MEM_FLOOR_MB is '$FLEET_READY_MEM_FLOOR_MB', not a number of MiB"; return 0; }
-  [ "$kb" -ge $((FLEET_READY_MEM_FLOOR_MB * 1024)) ] ||
-    echo "this machine has $((kb / 1024)) MiB of memory, under the $FLEET_READY_MEM_FLOOR_MB MiB agent-web, the singleton lanes and the sessions need (FLEET_READY_MEM_FLOOR_MB)"
+  [[ "$floor" =~ ^[0-9]+$ ]] || { echo "$var is '$floor', not a number of MiB"; return 0; }
+  [ "$kb" -ge $((floor * 1024)) ] ||
+    echo "this machine has $((kb / 1024)) MiB of memory, under the $floor MiB $need need ($var)"
   return 0
+}
+
+# OOM_NEED opens slice_needs' kill line; peers matches it to drop a kill the fix watermark already answered.
+OOM_NEED='the kernel OOM-killed in this user slice'
+
+# oom_kills -> "<count> <newest epoch>" of the kernel OOM kills at this user's slice's own MemoryMax in the last
+# FLEET_READY_OOM_WINDOW_S, nothing when there are none or the kernel log cannot be read here; rc 2 when the window
+# is not a number. A kill in a unit with its own cap (agent-web) is that unit's, not the slice's.
+# FLEET_NODE_KLOG names a file of kernel lines in journalctl's short-unix form, read in place of journalctl -k (tests).
+oom_kills() {
+  local uid since log rc=0
+  [[ "$FLEET_READY_OOM_WINDOW_S" =~ ^[0-9]+$ ]] || return 2
+  uid=$(id -u)
+  since=$(($(date +%s) - FLEET_READY_OOM_WINDOW_S))
+  if [ -n "${FLEET_NODE_KLOG-}" ]; then log=$(cat -- "$FLEET_NODE_KLOG" 2>/dev/null) || rc=$?
+  # A day of kernel log is megabytes of firewall lines on a home (1.7 MB on the workstation, 2026-12-17): keep the kills.
+  else log=$(timeout 30 journalctl -k -q --no-pager -o short-unix --since "@$since" 2>/dev/null | { grep -F 'oom-kill:constraint' || true; }) || rc=$?
+  fi
+  [ "$rc" -eq 0 ] || return 0
+  awk -v since="$since" -v cg="oom_memcg=/user.slice/user-$uid.slice," '
+    index($0, "oom-kill:constraint") && index($0, cg) && $1 + 0 >= since { n++; if ($1 + 0 > t) t = $1 + 0 }
+    END { if (n) printf "%d %d\n", n, t }' <<<"$log"
+}
+
+# slice_needs -> one line per way this user's slice starves what runs in it: a kernel OOM kill at the slice's own
+# MemoryMax in the last FLEET_READY_OOM_WINDOW_S (oom_kills), and shared memory over FLEET_READY_SHMEM_MAX_PCT of that
+# MemoryMax. razer-laptop, 2026-12-11 to 12-17: 21 kills at its 20 GiB slice took tmux servers, fleet-bench and
+# schedules-sync while leaked /tmp files held 8 to 10.6 GiB of it, tmpfs cannot swap out, and nothing said so
+# (ar-10135). No slice, no MemoryMax, or a kernel log this user cannot read (a fleet-agent container, a host without
+# systemd-journal access) is unknown, never a need.
+slice_needs() {
+  local slice hit n t max shmem
+  slice="$FLEET_NODE_CGROUP/user.slice/user-$(id -u).slice"
+  if ! hit=$(oom_kills); then
+    echo "FLEET_READY_OOM_WINDOW_S is '$FLEET_READY_OOM_WINDOW_S', not a number of seconds"
+  elif [ -n "$hit" ]; then
+    read -r n t <<<"$hit"
+    echo "$OOM_NEED $n time(s) in the last $((FLEET_READY_OOM_WINDOW_S / 3600)) h, the newest at $(date -d "@$t" '+%m-%d %H:%M'): what runs here dies at its MemoryMax (journalctl -k -g oom_memcg names what died; memory.stat what held the slice)"
+  fi
+  { read -r max <"$slice/memory.max"; } 2>/dev/null && [[ "$max" =~ ^[0-9]+$ ]] && [ "$max" -gt 0 ] || return 0
+  shmem=$(awk '$1 == "shmem" { print $2 }' "$slice/memory.stat" 2>/dev/null) && [[ "$shmem" =~ ^[0-9]+$ ]] || return 0
+  [[ "$FLEET_READY_SHMEM_MAX_PCT" =~ ^[0-9]+$ ]] || { echo "FLEET_READY_SHMEM_MAX_PCT is '$FLEET_READY_SHMEM_MAX_PCT', not a percent"; return 0; }
+  [ $((shmem * 100)) -gt $((max * FLEET_READY_SHMEM_MAX_PCT)) ] || return 0
+  awk -v s="$shmem" -v m="$max" -v p="$FLEET_READY_SHMEM_MAX_PCT" 'BEGIN {
+    printf "shared memory (tmpfs /tmp, /dev/shm) holds %.1f GiB, %d%% of this user slice'"'"'s %.1f GiB MemoryMax, over FLEET_READY_SHMEM_MAX_PCT (%d): tmpfs never swaps out, so it starves the sessions and lanes; du -xsh /tmp/* finds the leak\n",
+      s / 2^30, int(s * 100 / m), m / 2^30, p }'
+  return 0
+}
+
+# ulog <since> <unit...> -> the user journal's "Consumed ... CPU time" lines since <since>, then one line of the same
+# form for each listed unit running now (its CPUUsageNSec since it left inactive): a persistent unit logs Consumed only
+# when it stops, and Sentinel runs for days. A oneshot that exited but stays active logs its line when it stops, so it
+# is left to that line. A unit with CPU accounting off reads [not set], or on an older systemd 2^64-1, which is no count
+# and is skipped. FLEET_NODE_ULOG names a file that stands in for both (tests).
+ulog() {
+  local since=$1
+  shift
+  if [ -n "${FLEET_NODE_ULOG:-}" ]; then cat "$FLEET_NODE_ULOG"; return 0; fi
+  timeout 60 journalctl --user -q --no-pager -o short-unix --since "@$since" SYSLOG_IDENTIFIER=systemd 2>/dev/null | grep -F ' CPU time' || true
+  [ $# -gt 0 ] || return 0
+  timeout 30 systemctl --user show -p Id -p ActiveState -p SubState -p CPUUsageNSec -p InactiveExitTimestamp --timestamp=unix "$@" 2>/dev/null |
+    awk -F= -v now="$(date +%s)" '
+      function live_line() {
+        if (id != "" && st ~ /^(active|activating|deactivating|reloading)$/ && ss != "exited" && ns ~ /^[0-9]+$/ && ns != "18446744073709551615" && t > 0 && now > t)
+          printf "%d live systemd[0]: %s: Consumed %.3fs CPU time over %ds wall clock time\n", now, id, ns / 1e9, now - t
+        id = st = ss = ns = ""; t = 0
+      }
+      /^$/ { live_line(); next }
+      $1 == "Id" { id = $2 } $1 == "ActiveState" { st = $2 } $1 == "SubState" { ss = $2 } $1 == "CPUUsageNSec" { ns = $2 }
+      $1 == "InactiveExitTimestamp" { t = $2; sub(/^@/, "", t); t += 0 }
+      END { live_line() }' || true
+}
+
+# CPU_AWK: the listed units (the first file, one a line) and their Consumed lines (the second, ulog's) -> "peak
+# <CPU-s> <bucket start> <window CPU-s>", then "unit <CPU-s in the peak> <window CPU-s> <unit>" per unit, most first.
+# Each run's CPU is spread evenly over its wall time into 15-minute buckets; a bucket that starts before since is dropped.
+CPU_AWK='
+function dur(s,   n, i, t, v, u, tot) {
+  tot = 0; n = split(s, t, " ")
+  for (i = 1; i <= n; i++) {
+    v = t[i] + 0; u = t[i]; sub(/^[0-9.]+/, "", u)
+    if (u == "s") tot += v; else if (u == "ms") tot += v / 1000; else if (u == "min") tot += v * 60
+    else if (u == "h") tot += v * 3600; else if (u == "d") tot += v * 86400; else if (u == "w") tot += v * 604800
+  }
+  return tot
+}
+function add(k, u, c) { if (k * 900 < since) return; b[k] += c; bu[k, u] += c; win[u] += c; total += c }
+NR == FNR { if (NF) want[$1] = 1; next }
+{
+  line = $0; end = $1 + 0; sub(/^[^ ]+ [^ ]+ [^:]+: /, "", line)
+  u = line; sub(/: Consumed .*/, "", u)
+  if (!(u in want) || line !~ /: Consumed .* CPU time/) next
+  c = line; sub(/.*: Consumed /, "", c); cpu = c; sub(/ CPU time.*/, "", cpu); cpu = dur(cpu)
+  w = 0; if (c ~ / CPU time over .* wall clock/) { w = c; sub(/.* CPU time over /, "", w); sub(/ wall clock.*/, "", w); w = dur(w) }
+  if (cpu <= 0) next
+  if (w < 1) { add(int(end / 900), u, cpu); next }
+  start = end - w; k = int(start / 900); if (k * 900 < since) k = int(since / 900)
+  for (; k <= int(end / 900); k++) {
+    lo = k * 900; if (lo < start) lo = start; hi = (k + 1) * 900; if (hi > end) hi = end
+    if (hi > lo) add(k, u, cpu * (hi - lo) / w)
+  }
+}
+END {
+  m = 0; pk = ""; for (k in b) if (b[k] > m) { m = b[k]; pk = k }
+  printf "peak %.0f %d %.0f\n", m, (pk == "" ? 0 : pk * 900), total
+  fflush()
+  for (u in win) printf "unit %.0f %.0f %s\n", (pk == "" ? 0 : bu[pk, u]), win[u], u | "sort -k3,3nr"
+  close("sort -k3,3nr")
+}'
+
+# lease_cpu <lease> -> CPU_AWK's lines for the lease's singletons (fleet-lease singletons) over the last
+# FLEET_SIZE_WINDOW_S of this machine's user journal; rc 1 when fleet-lease lists none.
+lease_cpu() {
+  local units now
+  [[ "$FLEET_SIZE_WINDOW_S" =~ ^[0-9]+$ ]] && [ "$FLEET_SIZE_WINDOW_S" -gt 0 ] ||
+    { echo "fleet-node: FLEET_SIZE_WINDOW_S is '$FLEET_SIZE_WINDOW_S', not a number of seconds" >&2; return 2; }
+  units=$("$LEASE" singletons --lease "$1" 2>/dev/null) && [ -n "$units" ] ||
+    { echo "fleet-node: fleet-lease singletons --lease $1 lists no units" >&2; return 1; }
+  now=$(date +%s)
+  # shellcheck disable=SC2086 # unit names, one word each
+  ulog "$((now - FLEET_SIZE_WINDOW_S))" $units | awk -v since="$((now - FLEET_SIZE_WINDOW_S))" "$CPU_AWK" <(printf '%s\n' "$units") -
+}
+
+# holder_need <lease> [<peak CPU-s> <bucket start> <host>] -> "<cores> <peak CPU-s> <host> <bucket start>": the cores
+# the lease's holder needs, from the largest 15-minute peak any machine published for it (publish's lease_cpu) in
+# FLEET_SIZE_WINDOW_S, or the one passed in when larger. Only the holder runs the singletons, so its peak is the
+# largest. Nothing when none was measured or the store cannot be read: unknown is never a need. rc 2 on a margin
+# that is no number.
+holder_need() {
+  local lease=$1 f now
+  shift
+  [[ "$FLEET_READY_CPU_MARGIN" =~ ^[0-9]+([.][0-9]+)?$ ]] || return 2
+  now=$(date +%s)
+  {
+    if need_ready_dir 2>/dev/null; then
+      for f in "$READY_DIR"/*; do
+        [ -f "$f" ] || continue
+        # bounded: a number, flag or timestamp; a numeric setting
+        jq -r --arg l "$lease" --argjson since "$((now - FLEET_SIZE_WINDOW_S))" '
+          select((.at // 0) >= $since) | (.lease_cpu[$l] // empty) as $c
+          | select(($c.peak_cpu_s // 0) > 0) | "\($c.peak_cpu_s) \($c.peak_at // 0) \(.host // "?")"' "$f" 2>/dev/null || true
+      done
+    fi
+    [ $# -lt 3 ] || echo "$1 $2 $3"
+  } | sort -k1,1n | tail -n 1 |
+    awk -v m="$FLEET_READY_CPU_MARGIN" '$1 > 0 { c = $1 / 900 * m; printf "%d %d %s %d\n", (c == int(c) ? c : int(c) + 1), $1, $3, $2 }'
+}
+
+# cpu_needs -> a line when this machine has fewer cores than the fleet lease's holder needs (holder_need): a home
+# under it runs the lease's singletons flat out at their busiest quarter hour, Sentinel among them.
+cpu_needs() {
+  local hn cores peak host at have
+  hn=$(holder_need fleet) || { echo "FLEET_READY_CPU_MARGIN is '$FLEET_READY_CPU_MARGIN', not a number"; return 0; }
+  [ -n "$hn" ] || return 0
+  read -r cores peak host at <<<"$hn"
+  have=$(nproc 2>/dev/null) && [[ "$have" =~ ^[0-9]+$ ]] || return 0
+  [ "$have" -lt "$cores" ] || return 0
+  awk -v have="$have" -v c="$cores" -v p="$peak" -v h="$host" -v at="$(date -d "@$at" '+%m-%d %H:%M')" -v m="$FLEET_READY_CPU_MARGIN" 'BEGIN {
+    printf "this machine has %d cores and the fleet lease holder needs %d: its singletons used %d CPU-s in the 15 min from %s on %s, %.1f cores busy, times FLEET_READY_CPU_MARGIN (%s); fleet-node size lists them by unit\n",
+      have, c, p, at, h, p / 900, m }'
+}
+
+# holder_size -> per lease: what its singletons used here (this machine's journal), unit by unit, then the holder size
+# holder_need gives from every machine's published measure and this one, and for the fleet lease each home's cores
+# (fleet-lease homes) beside it.
+holder_size() {
+  local lease out peak at total hn cores p host pat h rec
+  holder_need fleet >/dev/null || { echo "fleet-node: FLEET_READY_CPU_MARGIN is '$FLEET_READY_CPU_MARGIN', not a number" >&2; return 2; }
+  for lease in $LEASE_NAMES; do
+    peak=0 at=0
+    if out=$(lease_cpu "$lease"); then
+      read -r _ peak at total <<<"${out%%$'\n'*}"
+      awk -v l="$lease" -v me="$FLEET_HOST" -v h="$((FLEET_SIZE_WINDOW_S / 3600))" -v p="$peak" -v t="$total" -v at="$([ "$at" = 0 ] || date -d "@$at" '+%m-%d %H:%M')" 'BEGIN {
+        printf "%s lease, measured on %s over %d h: %d CPU-s, %.1f cores on average", l, me, h, t, t / (h * 3600)
+        if (p > 0) printf "; the busiest 15 min from %s used %d CPU-s, %.1f cores busy", at, p, p / 900
+        printf "\n  %10s %12s  unit\n", "CPU-s", "in the peak" }'
+      awk '$1 == "unit" { printf "  %10d %12d  %s\n", $3, $2, $4 }' <<<"$out"
+    fi
+    hn=$(holder_need "$lease" "$peak" "$at" "$FLEET_HOST")
+    if [ -z "$hn" ]; then
+      echo "$lease lease holder: no machine has measured its singletons yet (fleet-node publish on the holder)"
+      continue
+    fi
+    read -r cores p host pat <<<"$hn"
+    echo "$lease lease holder: $cores cores ($p CPU-s in the busiest 15 min, on $host from $(date -d "@$pat" '+%m-%d %H:%M'), $(awk -v p="$p" 'BEGIN { printf "%.1f", p / 900 }') cores busy, times FLEET_READY_CPU_MARGIN $FLEET_READY_CPU_MARGIN)"
+    [ "$lease" = fleet ] || continue
+    need_ready_dir 2>/dev/null || continue
+    for h in $("$LEASE" homes 2>/dev/null); do
+      rec="$READY_DIR/$h"
+      # bounded: a number, flag or timestamp
+      p=$(jq -r '.cores // 0' "$rec" 2>/dev/null) || p=0
+      if [ "$h" = "$FLEET_HOST" ]; then p=$(nproc 2>/dev/null) || p=0; fi
+      if [ "${p:-0}" = 0 ]; then echo "  $h: has published no core count (fleet-node publish there)"
+      elif [ "$p" -lt "$cores" ]; then echo "  $h: $p cores, under it: not ready to hold the lease"
+      else echo "  $h: $p cores"; fi
+    done
+  done
 }
 
 # owner_needs -> what the holder runs, read from its owners rather than listed here (ar-7433): razer-laptop
@@ -365,6 +596,8 @@ owner_needs() {
   deadman_needs
   watch_needs
   memory_needs
+  slice_needs
+  cpu_needs
 }
 
 # lease_files -> "<path>|<who reads it>" per key file a fleet-lease lane reads, the path asked of that
@@ -407,22 +640,28 @@ file_needs() {
   return 0
 }
 
-# home_logins -> one line per other lease home (fleet-lease homes) this machine cannot log in to: the holder
-# reads every machine's sessions over ssh, so one the other homes refuse counts none of theirs (hp-victus,
-# 2026-12-02: 3 of 34). Only the homes count: a worker that refuses is named on the Sessions card, and must
-# not make every home unready at once. A home that is down or slow is no need, for the same reason. With no
-# home ready the holder keeps the lease (fleet-lease rehome) and a lapsed one is still taken.
-home_logins() {
-  local h err
+# peer_reach -> one line per other lease home (fleet-lease homes) or placed worker (roster fleet_place) this machine
+# cannot reach over ssh by a fault on its side: a refused login, an unknown host key, or a roster address it does not
+# resolve (fleet_ssh_why rc 0). Holding the lease, it reads every machine's sessions and places and reaps on every
+# placed worker over ssh, so one it cannot reach counts none of its sessions (hp-victus, 2026-12-02: 3 of 34), takes
+# no work, and its live items read as lost (ctl-hel1 and the workstation's house-only .lan name, 2026-12-17). A
+# machine that is down or slow is no need: every home sees it alike, so it must not make every home unready at once.
+# A worker placed nowhere is not dialed. Readiness never moves the lease: it stays where the human pinned it (fleet-lease pin).
+peer_reach() {
+  local h err why rc placed
   fleet_hosts >/dev/null
-  for h in $("$LEASE" homes 2>/dev/null); do
+  placed=$(fleet_hosts | jq -r 'select(.place) | .name')
+  for h in $({ "$LEASE" homes 2>/dev/null; printf '%s\n' "$placed"; } | awk 'NF && !seen[$0]++'); do
     [ "$h" != "$FLEET_HOST" ] || continue
-    # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT).
-    err=$(fleet_host_run "$h" true 2>&1) && continue
-    case "$err" in
-      *"Permission denied ("*) echo "$h refuses this machine's ssh login, so its sessions go uncounted here: authorize this machine's key there (home-config authorized_keys_extra)" ;;
-      *"Host key verification failed"*) echo "$h's ssh host key is not the one this machine knows, so its sessions go uncounted here: home-config docs/host-access.md" ;;
-    esac
+    # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT); only a fault on this side (fleet_ssh_why rc 0) is named.
+    rc=0; err=$(fleet_host_run "$h" true 2>&1) || rc=$?
+    [ "$rc" = 255 ] || continue
+    why=$(fleet_ssh_why "$h" "$err") || continue
+    if grep -qxF "$h" <<<"$placed"; then
+      echo "$why, so holding the lease this machine places nothing there and counts none of its sessions"
+    else
+      echo "$why, so its sessions go uncounted here"
+    fi
   done
   return 0
 }
@@ -473,33 +712,6 @@ tools_needs() {
   return 0
 }
 
-# home <since> <host>... -> home's line (see the usage); rc 1 when <since> is not a number. A record that does
-# not parse, or names another host than its file, is skipped.
-home() {
-  [[ "${1:-}" =~ ^[0-9]+$ ]] || return 1
-  need_ready_dir || return 2
-  local since=$1 h f now=${FLEET_NODE_NOW:-$(date +%s)}
-  shift
-  for h in "$@"; do
-    [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
-    f="$READY_DIR/$h"
-    if [ "$h" = "$FLEET_HOST" ]; then
-      # This machine: only its own fresh record saying it may not hold the lease passes it over.
-      # bounded: a number, flag or timestamp; a numeric setting
-      jq -e --arg h "$h" --argjson now "$now" --argjson fresh "$FLEET_READY_FRESH_S" \
-        '.host == $h and $now - (.at // 0) <= $fresh and (.candidate != true or .ready != true)' "$f" >/dev/null 2>&1 ||
-        { echo "$h"; return 0; }
-    # bounded: a number, flag or timestamp; a numeric setting
-    elif jq -e --arg h "$h" --argjson now "$now" --argjson since "$since" --argjson fresh "$FLEET_READY_FRESH_S" \
-      '.host == $h and .candidate == true and .ready == true and (.at | type) == "number"
-        and .at > $since and $now - .at <= $fresh' "$f" >/dev/null 2>&1; then
-      echo "$h"
-      return 0
-    fi
-  done
-  return 0
-}
-
 # lease_needs [<board_needs line>] -> every line `fleet-node ready` prints; publish passes the board line
 # it already read, so its marker and its record come from one read.
 lease_needs() {
@@ -511,15 +723,14 @@ lease_needs() {
   kube_needs
   web_needs
   owner_needs
-  home_logins
+  peer_reach
   file_needs
 }
 
 # mark_board <board_needs line> -> a peer that cannot read the board writes the no-lease marker, so it
 # never takes even a lapsed lease, and removes it once the board reads again. A marker it did not write
-# (home-config's fleet-worker play, the drill) is left alone. The holder writes none: its not-ready record
-# hands the lease to the next ready home (fleet-lease rehome), and a fleet left with no holder has no
-# Sentinel to say so.
+# (home-config's fleet-worker play, the drill) is left alone. The holder writes none: a marker would stop its
+# renew, and a fleet left with no holder has no Sentinel to say so.
 mark_board() {
   if [ -z "$1" ]; then
     [ "$(head -n 1 "$NOLEASE" 2>/dev/null)" != "$BOARD_MARK" ] || rm -f "$NOLEASE"
@@ -537,21 +748,35 @@ publish() {
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so nothing was published" >&2; return 2; }
   [ -d "$SYNC" ] || { echo "fleet-node: there is no $SYNC, so this is no store peer and nothing was published" >&2; return 2; }
   need_ready_dir || return 2
-  local needs tneeds board cand=true f="$READY_DIR/$FLEET_HOST" now rec
+  local needs tneeds board cand=true f="$READY_DIR/$FLEET_HOST" now rec oom oom_at=0 cpu='{}' lease m cores
   board=$(board_needs)
   mark_board "$board"
   # fleet-lease renew takes the lease only on a joined clone (.sync/peer) with no no-lease marker.
   [ -f "$SYNC/peer" ] && [ ! -e "$NOLEASE" ] || cand=false
   needs=$(lease_needs "$board")
   tneeds=$(tools_needs)
+  # oom_at: the newest kill the OOM need counts, so peers can tell one a fix watermark already answered (live_needs).
+  oom=$(oom_kills) && [ -n "$oom" ] && oom_at=${oom#* }
+  # lease_cpu: each lease's busiest 15 minutes here, which holder_need reads from every machine (fleet-node size).
+  for lease in $LEASE_NAMES; do
+    m=$(lease_cpu "$lease" 2>/dev/null) || continue
+    m=${m%%$'\n'*}
+    # bounded: a number, flag or timestamp
+    [[ "$m" =~ ^peak\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] && cpu=$(jq -c --arg l "$lease" --argjson p "${BASH_REMATCH[1]}" --argjson at "${BASH_REMATCH[2]}" --argjson t "${BASH_REMATCH[3]}" \
+      '.[$l] = {peak_cpu_s: $p, peak_at: $at, window_cpu_s: $t}' <<<"$cpu")
+  done
+  cores=$(nproc 2>/dev/null) && [[ "$cores" =~ ^[0-9]+$ ]] || cores=0
   now=$(date +%s)
   # bounded: a number, flag or timestamp
-  rec=$(jq -cn --arg host "$FLEET_HOST" --slurpfile cand <(printf '%s\n' "$cand") --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" \
-    '{host: $host, at: $at, candidate: $cand[0], ready: ($needs == ""), needs: ($needs | split("\n") | map(select(. != ""))),
-      tools_ready: ($tneeds == ""), tools_needs: ($tneeds | split("\n") | map(select(. != "")))}')
+  rec=$(jq -cn --arg host "$FLEET_HOST" --slurpfile cand <(printf '%s\n' "$cand") --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" --argjson oom_at "$oom_at" \
+    --argjson cpu "$cpu" --argjson cores "$cores" \
+    '{host: $host, at: $at, candidate: $cand[0], ready: ($needs == ""), needs: ($needs | split("\n") | map(select(. != ""))), oom_at: $oom_at,
+      tools_ready: ($tneeds == ""), tools_needs: ($tneeds | split("\n") | map(select(. != ""))), cores: $cores, lease_cpu: $cpu}')
+  # Unchanged reads the measure as whole cores busy, so a peak that moves by seconds rewrites nothing before the refresh.
   # bounded: a number, flag or timestamp; a numeric setting
   if [ -f "$f" ] && jq -e --argjson n "$rec" --argjson now "$now" --argjson refresh "$FLEET_READY_REFRESH_S" '
-    del(.at) == ($n | del(.at)) and $now - (.at // 0) < $refresh' "$f" >/dev/null 2>&1; then
+    def same: del(.at) | .lease_cpu |= ((. // {}) | map_values(.peak_cpu_s / 900 | ceil));
+    same == ($n | same) and $now - (.at // 0) < $refresh' "$f" >/dev/null 2>&1; then
     return 0
   fi
   mkdir -p "$READY_DIR"
@@ -559,26 +784,38 @@ publish() {
   store-sync --now --bg || echo "fleet-node: store-sync did not start, so $f reaches the other machines on its next sync" >&2
 }
 
+# LIVE_NEEDS_JQ defines live_needs($since; $oom): a record's needs without its OOM need ($oom opens it) when every
+# kill it counts (oom_at, its newest) is at or before $since, the watch's fix watermark (SENTINEL_SINCE): a kill the
+# fix answered stays in the record's FLEET_READY_OOM_WINDOW_S, so without this a fixed slice reads red until the window rolls past
+# and `watch-companion-loop resolve` cannot clear it (ar-10035). A kill after the fix still counts. Every other need,
+# and `ready` itself, stand.
+LIVE_NEEDS_JQ='def live_needs($since; $oom): (.oom_at // 0) as $at | (.needs // [])
+  | if $since > 0 and $at > 0 and $at <= $since then map(select(startswith($oom) | not)) else . end;'
+
+# fix_since -> SENTINEL_SINCE when it is an epoch, else 0 (no watermark: every need counts).
+fix_since() { if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then echo "$SENTINEL_SINCE"; else echo 0; fi; }
+
 # peers [--names] [--tools] -> each published record read as the others see it; rc 1 under
 # FLEET_LEASE_MIN_READY, or with --tools when no machine is lease-ready and tools-ready.
 peers() {
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so the peers cannot be counted" >&2; return 2; }
   need_ready_dir || return 2
-  local f now line ready=0 total=0 names=() names_only=0 tools=0 min=$FLEET_LEASE_MIN_READY a
+  local f now line ready=0 total=0 names=() names_only=0 tools=0 min=$FLEET_LEASE_MIN_READY a since
   for a in "$@"; do
     case "$a" in --names) names_only=1 ;; --tools) tools=1 min=1 ;; esac
   done
-  now=$(date +%s)
+  now=$(date +%s) since=$(fix_since)
   for f in "$READY_DIR"/*; do
     [ -f "$f" ] || continue
     total=$((total + 1))
     # "<host>|<yes or no>|<the line shown>"
     # bounded: tool names, a handful; a number, flag or timestamp; a numeric setting
-    line=$(jq -r --argjson tools "$tools" --argjson now "$now" --argjson stale "$FLEET_READY_STALE_S" '
-      (.host // "?") as $h | (($now - (.at // 0)) | if . < 0 then 0 else . end) as $age |
+    line=$(jq -r --argjson tools "$tools" --argjson now "$now" --argjson stale "$FLEET_READY_STALE_S" --argjson since "$since" --arg oom "$OOM_NEED" "$LIVE_NEEDS_JQ"'
+      (.host // "?") as $h | (($now - (.at // 0)) | if . < 0 then 0 else . end) as $age | live_needs($since; $oom) as $needs |
+      ((.ready | not) and (((.needs // []) | length) == 0 or ($needs | length) > 0)) as $unready |
       if $age > $stale then "\($h)|no|\($h): no report for \($age / 60 | floor) minutes, so it is not counted"
       elif (.candidate | not) then "\($h)|no|\($h): never holds the lease (its no-lease marker)"
-      elif (.ready | not) then "\($h)|no|\($h): not ready: \(.needs[0] // "no reason given")\(if (.needs | length) > 1 then " (+\((.needs | length) - 1) more)" else "" end)"
+      elif $unready then "\($h)|no|\($h): not ready: \($needs[0] // "no reason given")\(if ($needs | length) > 1 then " (+\(($needs | length) - 1) more)" else "" end)"
       elif $tools == 1 and (.tools_ready | not) then "\($h)|no|\($h): lease-ready, not tools-ready: \(.tools_needs[0] // "no reason given")"
       elif $tools == 1 then "\($h)|yes|\($h): lease-ready and tools-ready"
       else "\($h)|yes|\($h): lease-ready" end' "$f" 2>/dev/null) || line="${f##*/}|no|${f##*/}: its record does not parse"
@@ -597,36 +834,42 @@ peers() {
 }
 
 # peers_homes -> peers' line for each lease home (fleet-lease homes), every need of one that is not ready
-# after it; rc 1 when any home is not lease-ready or never published. A record's own needs, so this reads
-# the same from any machine.
+# after it; rc 1 when any home is not lease-ready or never published. A record's own needs, less an OOM need
+# the fix watermark answered (live_needs), so this reads the same from any machine. Each home's line is a
+# stage line, `OK  ` for a lease-ready home and `RED ` for any other: fleet-bench triage keys a watch's cause on
+# its first RED line (watch_red_sig), so faults on different homes are different causes. Unprefixed, every trip
+# on any home was one cause, and three unrelated faults on three homes, each fixed, read as one red coming back
+# and asked the human (ar-10035, ar-10222).
 peers_homes() {
-  local h f lines line from bad=0 n=0
+  local h f lines line from bad=0 n=0 since
   need_ready_dir || return 2
+  since=$(fix_since)
   lines=$(peers) || true
   for h in $("$LEASE" homes 2>/dev/null); do
     n=$((n + 1))
     line=''
     while IFS= read -r f; do [[ "$f" != "$h: "* ]] || { line=$f; break; }; done <<<"$lines"
     [ -n "$line" ] || line="$h: has published no lease readiness (fleet-node publish there)"
-    echo "$line"
-    [ "$line" = "$h: lease-ready" ] && continue
+    [ "$line" = "$h: lease-ready" ] && { echo "OK  $line"; continue; }
+    echo "RED $line"
     bad=1
     # Only a "not ready:" line already shows needs[0]; a stale or no-lease line shows none.
     from=0; [[ "$line" != "$h: not ready: "* ]] || from=1
-    [ ! -f "$READY_DIR/$h" ] || jq -r --slurpfile f <(printf '%s\n' "$from") '.needs[$f[0]:][]? | "  " + .' "$READY_DIR/$h" 2>/dev/null || true
+    # bounded: a number, flag or timestamp
+    [ ! -f "$READY_DIR/$h" ] || jq -r --argjson from "$from" --argjson since "$since" --arg oom "$OOM_NEED" "$LIVE_NEEDS_JQ"'
+      live_needs($since; $oom)[$from:][]? | "  " + .' "$READY_DIR/$h" 2>/dev/null || true
   done
   [ "$n" -gt 0 ] || { echo "fleet-lease names no lease homes"; return 1; }
   return "$bad"
 }
 
+# A scratch dir it cannot make warns and goes on, as agent-queue does (#6111): a verb that needs a temp then fails at scratch_mktemp.
+scratch_open fleet-node || echo "fleet-node: no scratch dir under ${TMPDIR:-/tmp}" >&2
 case "${1:-}" in
   publish) publish ;;
+  size) [ $# -eq 1 ] || { echo "usage: fleet-node size" >&2; exit 2; }; holder_size ;;
   files)
     lease_files | while IFS='|' read -r path _; do [ -z "$path" ] || printf '%s\n' "$path"; done
-    ;;
-  home)
-    shift
-    home "$@" || { echo "usage: fleet-node home <since epoch> <host>..." >&2; exit 2; }
     ;;
   peers)
     shift
@@ -642,7 +885,8 @@ case "${1:-}" in
     ;;
   install)
     shift
-    exec bash "$dotfiles/.local/src/installation_scripts/install.sh" --yes --only base,fleet,dotfiles "$@"
+    # Not exec: an exec skips the EXIT trap, which removes the scratch dir.
+    bash "$dotfiles/.local/src/installation_scripts/install.sh" --yes --only base,fleet,dotfiles "$@"; exit
     ;;
   signin)
     out=$(missing)
@@ -662,7 +906,7 @@ case "${1:-}" in
     sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"
     ;;
   *)
-    echo "usage: fleet-node install|signin|tools|ready [claude|tools]|files|home <since> <host>...|publish|peers [--names] [--tools]|peers --homes" >&2
+    echo "usage: fleet-node install|signin|tools|ready [claude|tools]|files|publish|size|peers [--names] [--tools]|peers --homes" >&2
     exit 2
     ;;
 esac

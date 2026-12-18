@@ -182,6 +182,10 @@ without() { sed -i "/^$1:/d" "$M"; }
   legible; echo "fault: '^([^:]+):'" >> "$M"
   run "$SM" validate --strict "$M"
   assert_success
+  # ar-9786: a space inside the quotes is part of the ERE to YAML and fleet-triage alike.
+  sed -i "s/^fault: .*/fault: '^RED ([^ ]+#[0-9]+) '/" "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
   sed -i 's/^fault: .*/fault: "^([^:]+):"/' "$M"
   run "$SM" validate "$M"
   assert_success
@@ -251,6 +255,35 @@ without() { sed -i "/^$1:/d" "$M"; }
 listprobe() {
   legible; without probe; without target; without expect_status
   printf 'probe: command\nexpect_cmd: >-\n  %s\n' "$1" >> "$M"
+}
+
+# -- --strict: a ledger read names no literal repo slug (ar-9839) -------------
+
+@test "--strict rejects a literal repo slug passed to a schedules-sync ledger read" {
+  # The dotfiles-pool-queue shape: the slug went stale when the repo moved, and the watch tripped as capacity.
+  local c
+  for c in "v=\$(schedules-sync work kblack0610-lab/.dotfiles | jq -r .) || exit 1" \
+    "bash -c 'r=kblack0610-lab/.dotfiles; runs=\$(schedules-sync runs \"\$r\" --since x) || exit 1'" \
+    "schedules-sync jobs \"\${r}\" --run 5; r=O/r" "schedules-sync sync-prs --wait forgejo:o/r" \
+    "schedules-sync runs git.example.test/o/r" \
+    "r=\$(jq -er .x f) || exit 1; r=o/r; schedules-sync work \"\$r\"" \
+    "schedules-sync work \"\${r:-o/r}\"" "for r in o/a o/b; do schedules-sync work \"\$r\"; done"; do
+    listprobe "$c"
+    run "$SM" validate "$M"
+    assert_success
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial 'to schedules-sync as a literal'
+  done
+}
+
+@test "--strict accepts a ledger read whose repo comes from the project map" {
+  listprobe "r=\$(jq -er .trackers.dotfiles.github \"\$HOME/.config/shared-hooks/project-map.json\") || exit 1; schedules-sync work \"\$r\" | jq -r ."
+  run "$SM" validate --strict "$M"
+  assert_success
+  listprobe "schedules-sync prs all --state open | jq length"
+  run "$SM" validate --strict "$M"
+  assert_success
 }
 
 @test "--strict rejects a gh api list read without --paginate" {
@@ -775,6 +808,18 @@ kube_watch() {
   without bookkeeping; echo 'bookkeeping: true' >> "$M"
   run "$SM" validate --strict "$M"
   assert_success
+}
+
+@test "evidence_lines must be an integer from 1 to 1000, so the loop never cuts the evidence to a word" {
+  base; echo 'evidence_lines: 200' >> "$M"
+  run "$SM" validate "$M"
+  assert_success
+  for bad in 0 -3 1001 '"200"' 1.5 true lots; do
+    base; echo "evidence_lines: $bad" >> "$M"
+    run "$SM" validate "$M"
+    assert_failure
+    assert_output --partial 'evidence_lines must be an integer from 1 to 1000'
+  done
 }
 
 @test "labels skips a paused twin of a live manifest and an unreadable file, and keeps going" {

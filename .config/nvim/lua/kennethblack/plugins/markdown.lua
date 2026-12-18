@@ -649,8 +649,8 @@ return {
 
       local TASKS_PAT = "^##%s+Tasks%s*$"
 
-      -- Given all buffer lines, return (new_lines, changed): `## Tasks` laid out in Now / Next up /
-      -- Board (an agent board) / Backlog / Done by `notes sheet-sweep`, the same writer every CLI verb uses. `save` is the
+      -- Given all buffer lines, return (new_lines, changed): `## Tasks` laid out in Epics / Now / Next up /
+      -- Backlog / Done by `notes sheet-sweep`, the same writer every CLI verb uses. `save` is the
       -- save sweep (hand-ticked rows dated, old closes rolled off into the version note); the
       -- live cycles only re-sort. Any failure (no CLI, an error, a timeout) leaves the buffer as
       -- it is, so a save is never blocked.
@@ -811,7 +811,7 @@ return {
       -- closed release cannot take work), later MINTS the next patch past the end of the
       -- roadmap. The rungs are the releases open rows are aimed at. Mirrors
       -- project_sweep::step_version. A board has no `Version:` line; a step there goes through
-      -- `notes ptask --agent promote|demote`, which reads the human sheet's.
+      -- `notes ptask --owner agent promote|demote`, which reads the human sheet's.
       local function cycle_version(line1, line2, dir)
         local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
         local cur = sheet_version(lines)
@@ -1118,8 +1118,9 @@ return {
       -- The board's words beside a project sheet, as virtual text that is never written to the
       -- file: `hub board --json` (hub_core::sheet_view) gives each project's head line (version,
       -- stage, done share and ETA) and each row's words (its queue state, its
-      -- forecast day on Next up, an epic's leaf rollup). Read async when a sheet is read and after
-      -- each save, so the lines match the file; no `hub`, or a failed read, draws nothing.
+      -- forecast day on Next up, an epic's leaf rollup), each `text` a hub_core::display::Shown
+      -- ({role, text, full}). Read async when a sheet is read and after each save, so the lines
+      -- match the file; no `hub`, a failed read, or a line that is no Shown draws nothing.
       local board_ns = vim.api.nvim_create_namespace "board_hints"
       local function draw_board(buf, data)
         if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].modified then
@@ -1129,14 +1130,14 @@ return {
         local path = vim.api.nvim_buf_get_name(buf)
         local n = vim.api.nvim_buf_line_count(buf)
         for _, h in ipairs(data.heads or {}) do
-          if path == h.dir .. "/README.md" or path == h.dir .. "/agent/README.md" then
-            local head = { { h.project .. "  " .. h.text, "Comment" } }
+          if type(h.text) == "table" and path == h.dir .. "/README.md" then
+            local head = { { h.project .. "  " .. h.text.text, "Comment" } }
             vim.api.nvim_buf_set_extmark(buf, board_ns, 0, 0, { virt_lines = { head }, virt_lines_above = true })
           end
         end
         for _, h in ipairs(data.hints or {}) do
-          if h.sheet == path and h.line >= 1 and h.line <= n then
-            vim.api.nvim_buf_set_extmark(buf, board_ns, h.line - 1, 0, { virt_text = { { "  " .. h.text, "Comment" } } })
+          if type(h.text) == "table" and h.sheet == path and h.line >= 1 and h.line <= n then
+            vim.api.nvim_buf_set_extmark(buf, board_ns, h.line - 1, 0, { virt_text = { { "  " .. h.text.text, "Comment" } } })
           end
         end
       end
@@ -1146,7 +1147,7 @@ return {
       local waiting, again, sheets = nil, false, nil
       local function is_sheet(path)
         for _, d in ipairs(sheets or {}) do
-          if path == d .. "/README.md" or path == d .. "/agent/README.md" then
+          if path == d .. "/README.md" then
             return true
           end
         end

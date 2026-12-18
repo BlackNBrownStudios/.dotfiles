@@ -18,7 +18,7 @@
 
 # The policy's criteria by what they do to an ask: a human one that holds sends it to the human,
 # and so does a needed one that fails. Named here so judge_derive and the hard stops read one list.
-JUDGE_HUMAN_CRITERIA='knowledge external taste unclear-ask against-precedent'
+JUDGE_HUMAN_CRITERIA='knowledge external taste unclear-ask against-precedent fleet-scope'
 JUDGE_NEEDED_CRITERIA='reversible'
 # JUDGE_HARD_STOPS: what a DELAY_RULES row can never name, so no wait ever answers it: every rule
 # the policy defines (tests/integ/agent_ask/agent_ask_judge.bats holds this list to it), `other`, which no type
@@ -156,7 +156,7 @@ judge_verdicts() {
     | {agent: "ask-judge", subject: .id, project, value: (.judge | sub(":.*"; "")),
        rule: (.judge_rule // ""), reason: (.judge_reason // ""), level: (.judge_level // ""), judge_call, at: .judged_at}'
   [ -f "$verdicts" ] && jq -c 'select(.judge_call // "" | length > 0)
-    | {agent: "dispatch-judge", subject: "\(.project)/\(.lane)/\(.key)", project, value: .verdict,
+    | {agent: "dispatch-judge", subject: "\(.project)/\(.owner)/\(.key)", project, value: .verdict,
        rule: (.rule // ""), reason: (.reason // ""), level: (if (.tier // "") == "" then "" else "tier \(.tier)" end), judge_call, at}' "$verdicts" 2>/dev/null
   return 0
 }

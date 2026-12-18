@@ -49,7 +49,7 @@ async fn read_all() -> ApiResult<std::sync::Arc<Read>> {
 /// each table's own state tiles, and the rows its two routes.
 fn head(r: &Read) -> Value {
     let v = &r.view;
-    json!({ "today": v.today, "moved": v.moved, "unread": v.unread })
+    json!({ "today": v.date, "moved": v.moved, "unread": v.unread })
 }
 
 pub async fn get() -> ApiResult<Json<Value>> {

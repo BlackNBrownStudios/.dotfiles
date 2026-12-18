@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions git facts (lib/facts.sh, lib/core.sh): ahead, dirty, behind, submodule pins, edited worktrees and the default branch,
+# fleet-sessions git facts (lib/core.sh, src/sessions/gitfacts.rs): ahead, dirty, behind, submodule pins, edited worktrees and the default branch,
 # the facts that decide whether a branch has anything left to land.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -366,7 +366,6 @@ SH
   git init -q --bare "$SANDBOX/origin.git"
   git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
   printf 'feat/x\t9\tOPEN\tPASS\toid-pr\n' > "$LEDGER_DIR/prs.tsv"
-  gate_ci() { echo "$4"; }
   # The PR head moved on and nothing on HEAD is unpushed: HEAD is in the PR.
   run worker_git_facts "$(printf "$row" "$SANDBOX/wt" "$SANDBOX/origin.git" oid-old 0)" "$SANDBOX/wt" -
   assert_output '1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -'
@@ -1179,7 +1178,8 @@ SS
   run ahead_files "$sm" origin/master; assert_output 1                               # the old read: off master
   gh_script 'exit 1'; MAIN_CACHE="$SANDBOX/main"; touch "$LEDGER_DIR/prs.tsv"
   unlanded() { git_facts "$1" | cut -d' ' -f3; }
-  run submodule_pin "$sm" pass_base; assert_output "$(git -C "$sm" rev-parse HEAD)"
+  reader() { fetch_once "$1"; default_base "$1"; }
+  run submodule_pin "$sm" reader; assert_output "$(git -C "$sm" rev-parse HEAD)"
   [ "$(unlanded "$sm")" = 0 ]
   # close --self from the superproject, in the reported shape (ar-2518, ucp agent-14 at 50758455: pin-merge pushed):
   # no unlanded blocker. The pin clears it, not the push, which leaves the read unchanged.
@@ -1191,10 +1191,10 @@ SS
   run edited_work_blockers "$SANDBOX/wt" "$sm/g"; assert_output "STALLED unlanded work in $sm: 1 file(s) not on the default branch, no PR"
   # merged to the submodule's master but not yet pinned: landed, not unlanded
   "${g[@]}" -C "$sm" push -q origin HEAD:master 2>/dev/null; "${g[@]}" -C "$sm" fetch -q origin
-  run ahead_files "$sm" "$(submodule_pin "$sm" pass_base)"; assert_output 1
+  run ahead_files "$sm" "$(submodule_pin "$sm" reader)"; assert_output 1
   [ "$(unlanded "$sm")" = 0 ]
   # outside a submodule there is no pin and the base is the base
-  run submodule_pin "$SANDBOX/wt" pass_base; assert_output ''
+  run submodule_pin "$SANDBOX/wt" reader; assert_output ''
 }
 
 @test "pr_holding_head: one walk names the oldest open PR whose head holds HEAD; a head the clone lacks, a side branch and a closed PR hold nothing (ar-8333)" {
@@ -1215,6 +1215,52 @@ SS
   run pr_holding_head "$SANDBOX/c" "$top"   # a PR whose head is HEAD itself holds it
   assert_output --partial $'b5\t5\t'
   run pr_holding_head "$SANDBOX/c" "$unk"
+  assert_output ''
+}
+
+@test "two sessions on one HEAD under stacked PRs each read the PR their own item records, and STALLED names it (ar-10315)" {
+  # 2026-12-17: dotfiles-agent-20 sat at 52577d3b, held by its own #6164 and by agent-31's older #6145,
+  # read STALLED "PR #6145 CI red, conflicts", and the shepherd nudged it for agent-31's PR.
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'
+  local g=(git -C "$SANDBOX/c" -c user.name=t -c user.email=t@t) shared one two q n s c
+  "${g[@]}" commit -q --allow-empty -m base; "${g[@]}" commit -q --allow-empty -m shared; shared="$("${g[@]}" rev-parse HEAD)"
+  one="$("${g[@]}" commit-tree "$shared^{tree}" -p "$shared" -m one)"; two="$("${g[@]}" commit-tree "$shared^{tree}" -p "$shared" -m two)"
+  CACHE="$SANDBOX/pass$RANDOM"; mkdir -p "$CACHE"
+  # newest first: session 1's #11 on its head, session 2's older #10 on its own; both stack on the shared commit
+  printf 'agent-22\t11\tOPEN\tFAIL\t%s\t-\nagent-15\t10\tOPEN\tFAIL\t%s\t-\n' "$one" "$two" > "$LEDGER_DIR/prs_o_c.tsv"
+  q="$(printf '%s\n' '{"slug":"s1","pr":"O/C#11"}' '{"slug":"s2","open_pr":"o/c#10","pr":"other/r#11"}' '{"slug":"x","pr":"o/c#12"}')"
+  # own-prs: the clone's repo only, case-blind, from the session's own items and its transcript
+  run sess_store own-prs --dir "$SANDBOX/c" --prs '[]' -- s1 <<<"$q"
+  assert_output '11'
+  run sess_store own-prs --dir "$SANDBOX/c" --prs '[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]' -- s2 <<<"$q"
+  assert_output '10 13'
+  run sess_store own-prs --dir "$SANDBOX/c" --prs '[]' -- - <<<"$q"
+  assert_output ''
+  # each session reads its own PR, and its STALLED verdict names that PR
+  run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" '' 11
+  assert_output "$(printf 'agent-22\t11\tOPEN\tFAIL\t%s\t-' "$one")"
+  IFS=$'\t' read -r _ n s c _ <<<"$output"
+  run b idle 0 0 0 30 1 0 0 "$n" "$s" "$c" 1
+  assert_output 'STALLED PR #11 CI red'
+  run pr_for_head "$SANDBOX/c" agent-31 1 "$shared" '' 10
+  assert_output "$(printf 'agent-15\t10\tOPEN\tFAIL\t%s\t-' "$two")"
+  IFS=$'\t' read -r _ n s c _ <<<"$output"
+  run b idle 0 0 0 30 1 0 0 "$n" "$s" "$c" 1
+  assert_output 'STALLED PR #10 CI red'
+  # a local checkout reads HEAD from the clone: the same answer
+  run pr_of_head "$SANDBOX/c" agent-20 '' '' 11
+  assert_output --partial $'agent-22\t11\t'
+  # a worker's facts carry the owned PR through
+  local row='{"host":"w1","git":{"in":1,"main":"%s","origin":"%s","branch":"agent-20","head":"%s","upstream":"","unpushed":0,"ahead":2,"dirty":[]}}'
+  run worker_git_facts "$(printf "$row" "$SANDBOX/c" git@github.com:o/c.git "$shared")" "$SANDBOX/c" - '' 11
+  assert_equal "$(cut -d' ' -f4 <<<"$output")" 11
+  # negative controls: an owned PR that does not hold HEAD, or no owned PR, falls back to the oldest holder
+  run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" '' 12
+  assert_output --partial $'agent-15\t10\t'
+  run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" ''
+  assert_output --partial $'agent-15\t10\t'
+  # nothing ahead of the base: every later PR holds such a HEAD, so an owned one is not read as its PR
+  run pr_for_head "$SANDBOX/c" agent-20 0 "$shared" '' 11
   assert_output ''
 }
 

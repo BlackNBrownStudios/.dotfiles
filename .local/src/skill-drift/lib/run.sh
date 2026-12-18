@@ -76,7 +76,7 @@ check_entry() {
   local label="$1" f="$2"
   check_frontmatter "$@"
   check_ascii "$label" "$f"
-  head -1 "$f" | grep -q '^---$' || return 0
+  grep -q '^---$' <<<"$(head -1 "$f")" || return 0
   check_yaml     "$label" "$f"
   check_desc_len "$label" "$f"
 }
@@ -120,10 +120,13 @@ doc_set() {
 # A route (another skill, a global doc or a runner conf naming the skill) is how a reader gets to it, so
 # whether a routed skill is listed stays the human's call: the count never hides one. The name
 # matches whole (no letter, digit, - or _ beside it). A one-word name like scope matches prose
-# too, which errs on the side that leaves a skill alone.
+# too, which errs on the side that leaves a skill alone. One grep with no pipe: under pipefail,
+# grep -l | grep -q lost the SIGPIPE race on a name many files carry and read the match as a miss
+# (release was hidden on #5968).
 routed() {
-  grep -lE "(^|[^[:alnum:]_-])$1([^[:alnum:]_-]|$)" "${ROUTE_DOCS[@]}" 2>/dev/null |
-    grep -qvxF "$SKILLS/$1/SKILL.md"
+  local own="$SKILLS/$1/SKILL.md" f docs=()
+  for f in "${ROUTE_DOCS[@]}"; do [ "$f" = "$own" ] || docs+=("$f"); done
+  [ ${#docs[@]} -gt 0 ] && grep -qE "(^|[^[:alnum:]_-])$1([^[:alnum:]_-]|$)" "${docs[@]}" 2>/dev/null
 }
 
 # --- dups: the same instruction written in two homes ---------------------------

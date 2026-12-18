@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use crate::display::{Fact, Shown};
 use crate::home::{self, Running};
 use crate::links::{Kind, Link};
-use crate::queue::{Item, Queue, State};
+use crate::queue::{Item, Queue, State, Wait};
 use crate::session_actions::Runner;
 use crate::table::Val;
 use crate::tasks::Feed;
@@ -101,7 +101,8 @@ impl Window {
 #[serde(default)]
 pub struct LastWindow {
     pub version: String,
-    pub line: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub line: Shown,
 }
 
 /// One row of `notes projects --stats --json`: the fields a card shows. agent-web keeps a read of
@@ -110,7 +111,8 @@ pub struct LastWindow {
 #[serde(default)]
 pub struct Stats {
     pub profile: String,
-    pub name: String,
+    #[serde(rename = "name")]
+    pub project: String,
     pub stage: String,
     /// `focus` while the sheet's `#prio/focus` is live, else empty: the sprint switch, the one
     /// project tag left (a row's own priority orders work, `priority.md`).
@@ -129,7 +131,8 @@ pub struct Stats {
     /// When the focus ends (`YYYY-MM-DD HH:MM`), while `prio` is focus; past it notes reads empty.
     pub focus_until: Option<String>,
     pub version: Option<String>,
-    pub goal: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub goal: Shown,
     pub progress: Progress,
     pub status: String,
     pub status_date: String,
@@ -396,8 +399,8 @@ pub fn queueable(reg: &project_map::Registry, machine: &str, drafts: &[String]) 
 pub fn draft_names(cards: &[Card]) -> Vec<String> {
     let mut names: Vec<String> = (cards.iter())
         .filter(|c| c.stage == "draft")
-        .filter(|c| (cards.iter()).all(|o| o.name != c.name || o.stage == "draft"))
-        .map(|c| c.name.clone())
+        .filter(|c| (cards.iter()).all(|o| o.project != c.project || o.stage == "draft"))
+        .map(|c| c.project.clone())
         .collect();
     names.dedup();
     names
@@ -428,13 +431,15 @@ pub fn queueable_here(runner: &dyn Runner, drafts: &[String]) -> Vec<String> {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Card {
     pub profile: String,
-    pub name: String,
+    #[serde(rename = "name")]
+    pub project: String,
     pub stage: String,
     pub prio: String,
     pub intake: String,
     pub focus_until: Option<String>,
     pub version: Option<String>,
-    pub goal: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub goal: Shown,
     pub progress: Progress,
     /// Where the current release is, one of [`STATES`] ([`state`]); set by [`build`] once the
     /// queue joins in, empty on a card [`Card::from_stats`] made alone.
@@ -452,8 +457,9 @@ pub struct Card {
     /// Rows tagged `#urgent` or `#high` among the ones `progress.open` counts.
     pub hot: usize,
     pub running: Vec<Running>,
+    /// Queued items held on an ask (an `ask:<id>` tag), the human's answer due.
     pub waiting: usize,
-    /// Every queued item; each can start, since work with a gate is a board row.
+    /// Every other queued item; each can start, since work with a gate is a board row.
     pub queued: usize,
     /// Queue items closed since local midnight, shipped and checks (`queue::done_today`).
     pub today: crate::queue::DoneToday,
@@ -524,7 +530,7 @@ impl Card {
     pub fn from_stats(s: &Stats, today: chrono::NaiveDate) -> Card {
         Card {
             profile: s.profile.clone(),
-            name: s.name.clone(),
+            project: s.project.clone(),
             stage: s.stage.clone(),
             prio: s.prio.clone(),
             intake: s.intake.clone(),
@@ -548,7 +554,7 @@ impl Card {
             status_date: s.status_date.clone(),
             dept_tabs: card_tabs(
                 project_map::cached()
-                    .and_then(|r| r.kind(r.lookup(&s.name).unwrap_or(&s.name)))
+                    .and_then(|r| r.kind(r.lookup(&s.project).unwrap_or(&s.project)))
                     .as_deref(),
             ),
             ..Card::default()
@@ -593,7 +599,7 @@ impl crate::table::Row for Card {
     fn val(&self, col: &str) -> Val {
         let num = |n: Option<u32>| n.map_or(Val::None, |n| Val::Num(f64::from(n)));
         match col {
-            "project" => Val::word(&self.name),
+            "project" => Val::word(&self.project),
             "state" => Val::word(&self.state),
             "profile" => Val::word(&self.profile),
             "stage" => Val::word(&self.stage),
@@ -648,8 +654,8 @@ impl crate::table::Row for Card {
     fn text(&self) -> String {
         format!(
             "{}\n{}\n{}",
-            self.name,
-            self.goal,
+            self.project,
+            self.goal.full(),
             self.status.search_text()
         )
         .to_lowercase()
@@ -678,7 +684,7 @@ impl crate::table::Row for Card {
     /// The name opens the project's page.
     fn link(&self, col: &str) -> Option<Link> {
         (col == "project")
-            .then(|| Link::to(Kind::Project, format!("{}/{}", self.profile, self.name)))
+            .then(|| Link::to(Kind::Project, format!("{}/{}", self.profile, self.project)))
     }
 }
 
@@ -686,7 +692,8 @@ impl crate::table::Row for Card {
 pub struct Projects {
     pub cards: Vec<Card>,
     /// Active queue items no card could claim, as `project: title`.
-    pub unlinked: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub unlinked: Vec<Shown>,
     #[serde(deserialize_with = "crate::display::read::notes")]
     pub errors: Vec<Shown>,
     /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
@@ -1053,14 +1060,14 @@ pub fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
     let mut order: Vec<usize> = (0..feed.rows.len()).collect();
     order.sort_by_key(|&i| {
         let r = &feed.rows[i];
-        (crate::tasks::section_order(r.section.as_deref()), r.rank)
+        (crate::tasks::section_order(r.section_id.as_deref()), r.rank)
     });
     let mut ahead: HashMap<(String, String), u32> = HashMap::new();
     for i in order {
         let r = &mut feed.rows[i];
         r.forecast = None;
         let leaf = matches!(
-            r.section.as_deref(),
+            r.section_id.as_deref(),
             Some("now" | "next" | "board" | "backlog")
         ) && r.id.as_ref().is_none_or(|id| !parents.contains(id));
         let Some(project) = r.project.clone().filter(|_| leaf) else {
@@ -1068,7 +1075,7 @@ pub fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
         };
         let Some(rate) = stats
             .iter()
-            .find(|s| s.name == project && s.profile == r.profile)
+            .find(|s| s.project == project && s.profile == r.profile)
             .and_then(|s| net_rate(s.progress.closed_weight_28d, s.progress.filed_weight_28d))
         else {
             continue;
@@ -1082,7 +1089,7 @@ pub fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
 
 /// The lab project an item belongs to, by the rules in the module doc.
 fn owner(i: &Item, labs: &[&str]) -> Option<String> {
-    let row = i.row.as_deref().and_then(|r| r.split(':').next());
+    let row = i.row_id.as_deref().and_then(|r| r.split(':').next());
     [row, Some(i.project.as_str())]
         .into_iter()
         .flatten()
@@ -1095,9 +1102,9 @@ pub fn wait_word(min: Option<i64>) -> String {
     min.map_or_else(|| "-".to_string(), |m| agent_core::fmt::age(m * 60))
 }
 
-/// A running item no card owns, as the unlinked list words it: its project and whole title.
-fn unlinked(r: &Running) -> String {
-    format!("{}: {}", r.project, r.title.full())
+/// An item no card owns, as the unlinked list words it: its project and whole title.
+fn unlinked(project: &str, title: &str) -> Shown {
+    Shown::note_led(project, title)
 }
 
 /// The cards, in flight first (running, then waiting), then by closes in 7 days, then name.
@@ -1110,15 +1117,15 @@ pub fn build(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Projects {
     let mut out = Projects::default();
-    let labs: Vec<&str> = stats.iter().map(|s| s.name.as_str()).collect();
+    let labs: Vec<&str> = stats.iter().map(|s| s.project.as_str()).collect();
     let today = now.with_timezone(&chrono::Local).date_naive();
     let mut cards: Vec<Card> = stats.iter().map(|s| Card::from_stats(s, today)).collect();
-    let at = |cards: &mut Vec<Card>, name: &str| cards.iter().position(|c| c.name == name);
+    let at = |cards: &mut Vec<Card>, name: &str| cards.iter().position(|c| c.project == name);
     if let Some(f) = feed {
         for p in &f.projects {
             if let Some(c) = cards
                 .iter_mut()
-                .find(|c| c.name == p.project && c.profile == p.profile)
+                .find(|c| c.project == p.project && c.profile == p.profile)
             {
                 c.inbox = p.inbox;
                 c.agent_tiers = Some(crate::tasks::Tiers::of(p));
@@ -1130,7 +1137,7 @@ pub fn build(
             };
             let Some(c) = cards
                 .iter_mut()
-                .find(|c| c.name == p && c.profile == r.profile)
+                .find(|c| c.project == p && c.profile == r.profile)
             else {
                 continue;
             };
@@ -1151,7 +1158,7 @@ pub fn build(
             let item = by_slug[r.slug.as_str()];
             match owner(item, &labs).and_then(|o| at(&mut cards, &o)) {
                 Some(k) => cards[k].running.push(r),
-                None => out.unlinked.push(unlinked(&r)),
+                None => out.unlinked.push(unlinked(&r.project, r.title.full())),
             }
         }
         let midnight = crate::text::local_day_start(now.timestamp());
@@ -1164,13 +1171,9 @@ pub fn build(
         for (k, items) in closed {
             cards[k].today = crate::queue::done_today(items, midnight);
         }
-        for i in q
-            .items
-            .iter()
-            .filter(|i| matches!(i.state, State::Waiting | State::Queued))
-        {
+        for i in q.items.iter().filter(|i| i.state == State::Queued) {
             match owner(i, &labs).and_then(|o| at(&mut cards, &o)) {
-                Some(k) if i.state == State::Waiting => cards[k].waiting += 1,
+                Some(k) if i.waits_on() == Some(Wait::Ask) => cards[k].waiting += 1,
                 Some(k) => {
                     let c = &mut cards[k];
                     c.queued += 1;
@@ -1178,7 +1181,7 @@ pub fn build(
                         c.oldest_ready_min = Some(c.oldest_ready_min.map_or(m, |o| o.max(m)));
                     }
                 }
-                None => out.unlinked.push(format!("{}: {}", i.project, i.title())),
+                None => out.unlinked.push(unlinked(&i.project, &i.title())),
             }
         }
     }
@@ -1195,7 +1198,7 @@ pub fn build(
     cards.sort_by(|a, b| {
         (b.running.len(), b.waiting, b.progress.closed_7d)
             .cmp(&(a.running.len(), a.waiting, a.progress.closed_7d))
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.project.cmp(&b.project))
     });
     out.cards = cards;
     out.set_board(feed.and_then(|f| f.totals.clone()));
@@ -1228,7 +1231,7 @@ pub fn summary(c: &Card) -> String {
             );
             // Too little room for words worth reading: leave the last cut out.
             if room >= 12 {
-                s += &format!("{head}{})", crate::text::cap(&l.line, room));
+                s += &format!("{head}{})", crate::text::cap(l.line.full(), room));
             }
         }
     }
@@ -1275,10 +1278,10 @@ pub fn flight_line(c: &Card) -> crate::count_line::CountLine {
     use crate::links::{Kind, Link};
     let n = c.running.len();
     crate::count_line::CountLine::new(
-        format!("In flight: {n} running -> Flow (project:{})", c.name),
+        format!("In flight: {n} running -> Flow (project:{})", c.project),
         n,
         crate::vocab::Level::Neutral,
-        Link::to(Kind::ProjectQueue, &c.name),
+        Link::to(Kind::ProjectQueue, &c.project),
     )
 }
 
@@ -1291,7 +1294,12 @@ pub fn counts(c: &Card) -> String {
         c.requested,
         c.inbox
     );
-    if let Some(w) = c.agent_tiers.as_ref().and_then(|t| t.words.as_deref()) {
+    if let Some(w) = c
+        .agent_tiers
+        .as_ref()
+        .and_then(|t| t.words.as_ref())
+        .map(Shown::full)
+    {
         s += &format!("; {w}");
     }
     s
@@ -1391,7 +1399,7 @@ pub fn build_with_flow(
 fn attach_board_flow(p: &mut Projects, flows: &crate::board_flow::Flows) {
     p.board_7d = flows.fleet;
     for c in &mut p.cards {
-        c.board_7d = flows.of(&c.name);
+        c.board_7d = flows.of(&c.project);
     }
 }
 
@@ -1431,7 +1439,7 @@ pub fn focus_json(cards: &[Card]) -> Value {
         let named: Vec<String> = on
             .iter()
             .map(|c| {
-                format!("{} until {}", c.name, ends(c))
+                format!("{} until {}", c.project, ends(c))
                     .trim_end_matches(" until ")
                     .to_string()
             })
@@ -1442,7 +1450,7 @@ pub fn focus_json(cards: &[Card]) -> Value {
         )
     };
     let who =
-        |c: &Card| serde_json::json!({"profile": c.profile, "name": c.name, "until": ends(c)});
+        |c: &Card| serde_json::json!({"profile": c.profile, "name": c.project, "until": ends(c)});
     serde_json::json!({
         "says": says,
         "on": on.iter().map(|c| who(c)).collect::<Vec<_>>(),

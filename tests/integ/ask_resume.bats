@@ -179,7 +179,7 @@ live_judge() {
   agent_conf_set ask-judge PRECEDENTS 30   # the setting runner.ask-judge.PRECEDENTS, which the judge reads
   cat > "$BATS_TEST_TMPDIR/judge" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' '{"type":"ship_deploy","decisions":[{"decision":"d","impact":{"evidence":"q impact","level":"self"},"knowledge":{"evidence":"","met":false},"external":{"evidence":"","met":false},"taste":{"evidence":"","met":false},"unclear-ask":{"evidence":"","met":false},"against-precedent":{"evidence":"","met":false},"reversible":{"evidence":"q reversible","met":true},"grounded":{"evidence":"q grounded","met":true}}],"reason":"rules say go","answer":"approve"}'
+printf '%s\n' '{"type":"ship_deploy","decisions":[{"decision":"d","impact":{"evidence":"q impact","level":"self"},"knowledge":{"evidence":"","met":false},"external":{"evidence":"","met":false},"taste":{"evidence":"","met":false},"unclear-ask":{"evidence":"","met":false},"against-precedent":{"evidence":"","met":false},"fleet-scope":{"evidence":"","met":false},"reversible":{"evidence":"q reversible","met":true},"grounded":{"evidence":"q grounded","met":true}}],"reason":"rules say go","answer":"approve"}'
 SH
   chmod +x "$BATS_TEST_TMPDIR/judge"
 }
@@ -474,7 +474,7 @@ EOF
   slug="ask-resume-$(tr A-Z a-z <<<"$id")"
   AQ_DONE_RC=7 run ask-resume "$id"
   run grep '^agent-queue move' "$NOTES_FIXTURE/calls.log"
-  assert_output "agent-queue move $slug done --status ok | sid= item=$slug
+  assert_output "agent-queue move $slug done --status ok --why ask answered, the session ended clean with no PR | sid= item=$slug
 agent-queue move $slug review | sid= item=$slug"
 }
 
@@ -502,12 +502,12 @@ agent-queue move $slug review | sid= item=$slug"
   local log="$AGENTCTL_STATE_DIR/ask-resume/alpha.log"
   AQ_MOVE_FAIL=1 _closing 0
   run cat "$log"
-  assert_output "ask-resume: $slug is left open: agent-queue move $slug done --status ok"
+  assert_output "ask-resume: $slug is left open: agent-queue move $slug done --status ok --why ask answered, the session ended clean with no PR"
   run grep -c "^agent-queue move $slug done --status ok " "$NOTES_FIXTURE/calls.log"
   assert_output 1
   AQ_MOVE_FAIL=1 _closing 7
   run cat "$log"
-  assert_output "ask-resume: $slug is left open: agent-queue move $slug done --status failed"
+  assert_output "ask-resume: $slug is left open: agent-queue move $slug done --status failed --why ask-resume run exited 7 with the item still running"
   run grep -c "^agent-queue move $slug done --status failed " "$NOTES_FIXTURE/calls.log"
   assert_output 1
   AQ_MOVE_FAIL=1 AQ_PR='o/r#9' _closing 0

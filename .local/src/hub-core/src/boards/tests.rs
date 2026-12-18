@@ -144,7 +144,7 @@ fn phases_are_keyed_by_target_and_skip_a_plan_with_no_checklist() {
             done: 3,
             total: 6,
             next: Some(crate::display::Shown::next("4: weight tags")),
-            eta: Some("18:20 p150".into()),
+            eta: Some(crate::display::Shown::note("18:20 p150")),
             eta_epoch: Some(1793900000),
             overdue: Some(serde_json::json!({"phase": "phase 4/6", "age_min": 90})),
         }
@@ -186,7 +186,7 @@ fn rundowns_come_newest_first_with_same_minute_records_in_order() {
     let titles: Vec<&str> = got.iter().map(|r| r.title.text()).collect();
     assert_eq!(titles, vec!["tenth", "second", "first", "yesterday"]);
     assert_eq!(got[0].stamp, "2026-11-03 12:01 UTC");
-    assert_eq!(got[0].body, "line one\n\nline two");
+    assert_eq!(got[0].body_md, "line one\n\nline two");
     assert_eq!(rundowns(&dir, 1).len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(rundowns(&dir, 5).is_empty(), "a missing dir is no rundowns");
@@ -197,7 +197,7 @@ fn a_rundown_in_another_shape_keeps_its_text() {
     let r = parse_rundown("x.md", "just some notes\nwith no heading\n");
     assert_eq!(r.title, "x.md");
     assert_eq!(r.stamp, "");
-    assert_eq!(r.body, "just some notes\nwith no heading");
+    assert_eq!(r.body_md, "just some notes\nwith no heading");
 }
 
 #[test]
@@ -241,10 +241,10 @@ fn new_and_gone_rows_carry_their_session_id_apart_from_the_text() {
         .unwrap();
     assert_eq!((n.kind, n.to.as_deref()), ("new", Some("WORKING")));
     assert_eq!(n.sid.as_deref(), Some("c5f42bb7-69d2"));
-    assert_eq!(n.text, "new: WORKING (busy)");
+    assert_eq!(n.log_line, "new: WORKING (busy)");
     let g = parse_transition("2026-10-29 10:52  dotfiles:5  gone sid=abc").unwrap();
     assert_eq!(
-        (g.kind, g.sid.as_deref(), g.text.as_str()),
+        (g.kind, g.sid.as_deref(), g.log_line.as_str()),
         ("gone", Some("abc"), "gone")
     );
     // a change row is never read for an id
@@ -368,19 +368,18 @@ fn history_reads_days_in_order_and_skips_bad_files() {
     assert_eq!(missing, None);
 }
 
-/// A runner that answers every command the same, and records it.
-struct Fixed(Result<String, String>);
+/// A runner whose asks are the store at its path (none for None), and runs nothing else.
+struct Fixed(Option<PathBuf>);
 impl Runner for Fixed {
     fn run(&self, argv: &[String]) -> Result<String, String> {
-        if argv[0] == "notes" {
-            return Ok("/nonexistent".into());
+        // The janitor's topic: quiet, so these tests read asks alone.
+        if argv[0] == "curl" {
+            return Ok(String::new());
         }
-        match argv.join(" ").as_str() {
-            "agent-ask list --all --open" => self.0.clone(),
-            // The answered read: the same failure, else none answered.
-            "agent-ask list --all --answered --since 14d" => self.0.clone().map(|_| String::new()),
-            other => panic!("unexpected command: {other}"),
-        }
+        panic!("unexpected command: {}", argv.join(" "))
+    }
+    fn asks(&self) -> Option<PathBuf> {
+        self.0.clone()
     }
 }
 
@@ -403,14 +402,15 @@ fn a_needs_session_takes_its_transcripts_open_dialog() {
 }
 
 #[test]
-fn state_reads_asks_live_and_names_a_failed_read() {
+fn state_reads_asks_live_and_drops_the_snapshots_unreadable_flag() {
     let dir = std::env::temp_dir().join(format!("hub-core-state-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let f = dir.join("state.json");
-    // The snapshot holds an ask already answered and lacks one filed since.
+    // The snapshot holds an ask already answered and lacks one filed since; the flag its own
+    // asks read left is moot, as the asks are read live.
     std::fs::write(
         &f,
-        r#"{"asks":[{"id":"old"}],"unreadable":[],"sessions":[]}"#,
+        r#"{"asks":[{"id":"old"}],"unreadable":["agent-ask","agent-queue"],"sessions":[]}"#,
     )
     .unwrap();
     let tsv = "new\tdotfiles\t\tpending\tquestion\tWhich one?\ta|b\t\t\t\ta\t\
@@ -421,12 +421,14 @@ fn state_reads_asks_live_and_names_a_failed_read() {
         confs: dir.clone(),
         agentctl: dir.clone(),
         holds: dir.join("holds"),
+        janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let state = |f: &Path, r: &Fixed| state_with(f, r, &signals, 0, (vec![], vec![]));
-    let s = state(&f, &Fixed(Ok(tsv.into())));
+    let store = TestAsks::new("state", tsv);
+    let s = state(&f, &Fixed(Some(store.0.clone())));
     assert_eq!(s["asks"].as_array().unwrap().len(), 1);
     assert_eq!(s["asks"][0]["id"], "new");
-    assert_eq!(s["asks"][0]["question"], "Which one?");
+    assert_eq!(s["asks"][0]["question"]["text"], "Which one?");
     assert_eq!(s["asks"][0]["created"], 1_793_916_000);
     assert_eq!(s["asks"][0]["session"], "dotfiles-agent-1");
     assert_eq!(s["asks"][0]["task"], "");
@@ -434,22 +436,18 @@ fn state_reads_asks_live_and_names_a_failed_read() {
     assert_eq!(s["asks"][0]["judge"], "take-recommend");
     assert_eq!(s["answered_asks"], json!([]));
     assert_eq!(s["parked"], json!([]));
-    let s = state(&f, &Fixed(Err("agent-ask: not found".into())));
+    assert_eq!(s["unreadable"], json!(["agent-queue"]));
+    let s = state(&f, &Fixed(None));
     assert_eq!(s["asks"], json!([]));
     assert_eq!(s["answered_asks"], json!([]));
     assert_eq!(s["parked"], json!([]));
-    assert_eq!(
-        s["unreadable"],
-        json!(["agent-ask"]),
-        "named once for both reads"
-    );
     std::fs::write(
         &f,
         r#"{"sessions":[{"target":"hub/a:1","bucket":"NEEDS"}]}"#,
     )
     .unwrap();
     let answered = (vec![live("hub/a:1", '~', None)], vec![]);
-    let s = state_with(&f, &Fixed(Ok(tsv.into())), &signals, 0, answered);
+    let s = state_with(&f, &Fixed(Some(store.0.clone())), &signals, 0, answered);
     assert_eq!(s["sessions"][0]["bucket"], "WORKING");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -465,14 +463,22 @@ fn state_splits_one_open_read_into_pending_and_parked() {
         confs: dir.clone(),
         agentctl: dir.clone(),
         holds: dir.join("holds"),
+        janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let ruled = "R1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\thuman\tjudge\t\t\t\ttaste\tonly you know\tin session: b\t\t";
-    // R2 is parked, R1 is not (parked_until is empty on an ask that is not parked).
+    // R2 is parked, R1 is not.
     let tsv = format!(
-        "{ruled}\n{}\t2026-12-18T02:00:00Z\n",
+        "{ruled}\n{}\t2099-01-01T00:00:00Z\n",
         ruled.replacen("R1", "R2", 1)
     );
-    let s = state_with(&f, &Fixed(Ok(tsv)), &signals, 0, (vec![], vec![]));
+    let store = TestAsks::new("split", &tsv);
+    let s = state_with(
+        &f,
+        &Fixed(Some(store.0.clone())),
+        &signals,
+        0,
+        (vec![], vec![]),
+    );
     let ids = |k: &str| -> Vec<String> {
         s[k].as_array()
             .unwrap()
@@ -600,7 +606,7 @@ fn a_lane_runs_from_its_first_bucket_to_the_one_state_shows_now() {
     let keys: Vec<_> = a
         .segs
         .iter()
-        .map(|g| (g.key.as_str(), g.span.as_str()))
+        .map(|g| (g.key.as_str(), g.clock_range.as_str()))
         .collect();
     assert_eq!(
         keys,
@@ -629,7 +635,7 @@ fn watch_survives_missing_files() {
     let w = watch(
         Path::new("/nonexistent/state.json"),
         Path::new("/nonexistent/log"),
-        &Fixed(Err("not run".into())),
+        &Fixed(None),
     );
     assert_eq!(w.state, Value::Null);
     assert!(w.transitions.is_empty());
@@ -656,14 +662,14 @@ fn due_reads_the_shepherd_ledger_and_an_empty_dir_reads_as_nothing() {
             key: "nudge STALLED: a:1".into(),
             role: "shepherd".into(),
             first_seen: 1000,
-            line: "nudge STALLED: a:1 idle 30m".into(),
+            ledger_line: "nudge STALLED: a:1 idle 30m".into(),
             unhandled: true,
         }
     );
     assert!(!d.due[1].unhandled);
     assert_eq!(
         (
-            d.due[2].line.as_str(),
+            d.due[2].ledger_line.as_str(),
             d.due[2].role.as_str(),
             d.due[2].first_seen
         ),
@@ -699,19 +705,19 @@ fn parses_ask_rows() {
     let tsv = "Y3g\tbnb\t\tpending\tgate\tShip it?\tapprove|hold\t\t\t\tapprove\nshort\trow\n";
     let asks = parse_asks(tsv);
     assert_eq!(asks.len(), 1);
-    assert_eq!(asks[0].options, vec!["approve", "hold"]);
-    assert_eq!(asks[0].recommend, "approve");
+    assert_eq!(asks[0].choices, vec!["approve", "hold"]);
+    assert_eq!(asks[0].recommended, "approve");
     assert_eq!(
         (asks[0].kind.as_str(), asks[0].status.as_str()),
         ("gate", "pending")
     );
-    assert_eq!(asks[0].judge, "");
+    assert_eq!(asks[0].judge_call, "");
     let judged = "J1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\tsid\tanswer:b\t\n";
-    assert_eq!(parse_asks(judged)[0].judge, "answer:b");
+    assert_eq!(parse_asks(judged)[0].judge_call, "answer:b");
     let full = "F1\tbnb\t\tpending\tquestion\tShip it? CI is green.\ta|b\ttr-50\t\t\ta\t2026-11-05T05:51:30-0800\tshepherd\t\t\tsid\t\t\n";
     let a = &parse_asks(full)[0];
     assert_eq!(
-        (a.title.text(), a.body.as_str()),
+        (a.title.text(), a.body_md.as_str()),
         ("Ship it?", "CI is green.")
     );
     assert_eq!(
@@ -719,20 +725,20 @@ fn parses_ask_rows() {
             a.created,
             a.session.as_str(),
             a.claude_session.as_str(),
-            a.task.as_str()
+            a.queue_item.as_str()
         ),
         (Some(1_793_886_690), "shepherd", "sid", "tr-50")
     );
     assert_eq!(asks[0].created, None);
     let q = format!("{}fix? More after it.", "which ".repeat(30));
     let a = &parse_asks(&format!("L1\tbnb\t\tpending\tquestion\t{q}\ta|b\n"))[0];
-    assert_eq!((a.title.full(), a.body.as_str()), (q.as_str(), ""));
+    assert_eq!((a.title.full(), a.body_md.as_str()), (q.as_str(), ""));
     // option_notes, context and recommend_why trail the row (agent-ask list appends only).
     let noted = "N1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\t\t\tdo a|do b\tthe background\tit is cheaper\n";
     let a = &parse_asks(noted)[0];
     assert_eq!(a.notes, vec!["do a", "do b"]);
     assert_eq!(
-        (a.context.as_str(), a.why.as_str()),
+        (a.context_md.as_str(), a.why.text()),
         ("the background", "it is cheaper")
     );
     // judge_rule, judge_reason and answer_note after them, for the Details fold.
@@ -740,15 +746,15 @@ fn parses_ask_rows() {
     let a = &parse_asks(ruled)[0];
     assert_eq!(
         (
-            a.judge.as_str(),
+            a.judge_call.as_str(),
             a.answered_by.as_str(),
-            a.rule.as_str(),
-            a.reason.as_str(),
-            a.answer_note.as_str()
+            a.judge_rule.as_str(),
+            a.reason.text(),
+            a.answer_note.text()
         ),
         ("human", "judge", "taste", "only you know", "in session: b")
     );
-    assert_eq!(parse_asks(noted)[0].rule, "");
+    assert_eq!(parse_asks(noted)[0].judge_rule, "");
     // assume_at after them, for the card's deadline.
     let armed = format!("{}\t2026-11-06T14:30:00-0800\n", ruled.trim_end());
     assert_eq!(parse_asks(&armed)[0].assume_at, "2026-11-06T14:30:00-0800");
@@ -793,9 +799,9 @@ fn parses_ask_rows() {
 #[test]
 fn an_ask_says_what_the_judge_did_or_would_do() {
     let ask = |judge: &str, by: &str| Ask {
-        judge: judge.into(),
+        judge_call: judge.into(),
         answered_by: by.into(),
-        recommend: "a".into(),
+        recommended: "a".into(),
         ..Ask::default()
     };
     assert_eq!(ask("", "").judge_words(), "");
@@ -818,8 +824,8 @@ fn an_ask_says_what_the_judge_did_or_would_do() {
     );
     let mut armed = ask("take-recommend", "");
     armed.assume_at = "2026-11-06T14:30:00-0800".into();
-    armed.rule = "taste".into();
-    armed.reason = "cheap".into();
+    armed.judge_rule = "taste".into();
+    armed.reason = crate::display::Shown::note("cheap");
     assert_eq!(
         armed.judge_words(),
         "Judge: assumes \"a\" at 14:30 unless you reply (taste) - cheap"
@@ -831,50 +837,70 @@ fn an_ask_says_what_the_judge_did_or_would_do() {
 }
 
 #[test]
-fn a_read_asks_for_the_set_it_wants_and_a_failed_read_is_an_error() {
-    struct Seen(std::cell::RefCell<Vec<String>>);
-    impl Runner for Seen {
-        fn run(&self, argv: &[String]) -> Result<String, String> {
-            self.0.borrow_mut().push(argv.join(" "));
-            Err("agent-ask: not found".into())
-        }
-    }
-    let r = Seen(Default::default());
-    for set in [
-        AskSet::Pending,
-        AskSet::Parked,
-        AskSet::All,
-        AskSet::Answered,
-    ] {
-        assert!(ask_list(&r, set).is_err());
-    }
+fn a_read_takes_the_set_it_wants_from_the_store_and_none_without_one() {
+    let now = chrono::Local::now()
+        .format("%Y-%m-%dT%H:%M:%S%z")
+        .to_string();
+    let row = |id: &str, status: &str, answered: &str, parked: &str| {
+        let mut c = vec![""; fleet_tools::ask::list::COLUMNS.len()];
+        let (i, p) = (
+            |k: &str| {
+                fleet_tools::ask::list::COLUMNS
+                    .iter()
+                    .position(|c| *c == k)
+                    .unwrap()
+            },
+            "bnb",
+        );
+        c[i("id")] = id;
+        c[i("project")] = p;
+        c[i("status")] = status;
+        c[i("question")] = "Which?";
+        c[i("answered_at")] = answered;
+        c[i("parked_until")] = parked;
+        c.join("\t")
+    };
+    let tsv = [
+        row("A", "pending", "", ""),
+        row("B", "pending", "", "2099-01-01T00:00:00Z"),
+        row("C", "answered", &now, ""),
+        row("D", "answered", "2020-01-01T00:00:00-0800", ""),
+        row("E", "cancelled", "", ""),
+    ]
+    .join("\n");
+    let store = TestAsks::new("sets", &tsv);
+    let r = Fixed(Some(store.0.clone()));
+    let ids = |set| {
+        let mut v: Vec<String> = ask_list(&r, set).into_iter().map(|a| a.id).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(ids(AskSet::Pending), ["A"]);
+    assert_eq!(ids(AskSet::Open), ["A", "B"]);
+    assert_eq!(ids(AskSet::Parked), ["B"]);
     assert_eq!(
-        *r.0.borrow(),
-        [
-            "agent-ask list --all --pending",
-            "agent-ask list --all --parked",
-            "agent-ask list --all",
-            "agent-ask list --all --answered --since 14d"
-        ]
+        ids(AskSet::Answered),
+        ["C"],
+        "an answer older than the window is cut"
     );
+    assert_eq!(ids(AskSet::All), ["A", "B", "C", "D", "E"]);
+    let parked = ask_list(&r, AskSet::Open)
+        .into_iter()
+        .find(|a| a.id == "B")
+        .unwrap();
+    assert_eq!(parked.parked_until, "2099-01-01T00:00:00Z");
+    assert!(ask_list(&Fixed(None), AskSet::All).is_empty());
 }
 
 #[test]
 fn a_trace_is_worded_in_rows_and_a_missing_call_says_none() {
-    struct Json(&'static str);
-    impl Runner for Json {
-        fn run(&self, argv: &[String]) -> Result<String, String> {
-            assert_eq!(argv.join(" "), "agent-ask trace A1 --json");
-            Ok(self.0.into())
-        }
-    }
-    let bare = ask_trace(&Json(r#"{"events":[{"at":"2026-11-05T14:00:07-0800","event":"filed","detail":"d"}],"call":null}"#), "A1").unwrap();
+    let bare = trace_of(r#"{"events":[{"at":"2026-11-05T14:00:07-0800","event":"filed","detail":"d"}],"call":null}"#).unwrap();
     assert_eq!(
         bare.timeline,
         [("11-05 14:00:07 filed".to_string(), "d".to_string())]
     );
     assert!(bare.call.is_none() && bare.langfuse.is_none());
-    let full = ask_trace(&Json(r#"{"events":[],"langfuse":"https://lf/x","call":{"id":"c1","gen_ai.request.model":"m","duration_ms":1500,"cost_usd":0.034,"gen_ai.usage.input_tokens":10,"gen_ai.usage.output_tokens":2,"prompt":"judge","prompt_sha":"abcdef0123","exit":0,"raw":"ok"}}"#), "A1").unwrap();
+    let full = trace_of(r#"{"events":[],"langfuse":"https://lf/x","call":{"id":"c1","gen_ai.request.model":"m","duration_ms":1500,"cost_usd":0.034,"gen_ai.usage.input_tokens":10,"gen_ai.usage.output_tokens":2,"prompt":"judge","prompt_sha":"abcdef0123","exit":0,"raw":"ok"}}"#).unwrap();
     let call: Vec<String> = full
         .call
         .unwrap()
@@ -894,19 +920,16 @@ fn a_trace_is_worded_in_rows_and_a_missing_call_says_none() {
         ]
     );
     assert_eq!(
-        (full.langfuse.as_deref(), full.raw.as_str()),
+        (full.langfuse.as_deref(), full.call_json.as_str()),
         (Some("https://lf/x"), "ok")
     );
-    let javascript = ask_trace(
-        &Json(r#"{"events":[],"langfuse":"javascript:alert(1)","call":null}"#),
-        "A1",
-    )
-    .unwrap();
+    let javascript =
+        trace_of(r#"{"events":[],"langfuse":"javascript:alert(1)","call":null}"#).unwrap();
     assert!(
         javascript.langfuse.is_none(),
         "only an http link is offered"
     );
-    assert!(ask_trace(&Json("not json"), "A1").is_err());
+    assert!(trace_of("not json").is_err());
 }
 
 #[test]

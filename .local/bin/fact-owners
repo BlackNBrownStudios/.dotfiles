@@ -33,7 +33,7 @@ ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__))
 DOC_REL = ".local/src/docs/fleet-states.md"
 RULES_REL = ".config/fact-owners/rules.json"
 STORES_REL = ".config/agent-stores/stores.json"
-BOARDS = [os.path.join(HOME, ".notes/lab/projects/current/agent-runtime", f) for f in ("agent/README.md", "README.md")]
+BOARDS = [os.path.join(HOME, ".notes/lab/projects/current/agent-runtime/README.md")]
 # The private repo's code: its bin, its lib and its skill scripts (model-lane), where
 # public CI cannot look. Why: VOIDABLE got in there, 36 minutes after UNRATED_ENDS (private #707).
 PRIVATE_TREES = [".local/bin/", ".local/lib/", ".claude/"]
@@ -48,6 +48,11 @@ PRIVATE = private_root()
 def read(path):
     with open(path, errors="replace") as f:
         return f.read()
+
+
+def is_binary(path):
+    with open(path, "rb") as f:
+        return b"\0" in f.read(8000)
 
 
 def rows_of(doc):
@@ -152,7 +157,7 @@ def regex_ok(re_):
 
 
 def tool_folder_files(path):
-    """The files of the split tool folder `path` is in (fleet-split: `<tool>/<tool>` and `<tool>/lib/*.sh`), else just path.
+    """The files of the split tool folder `path` is in (`<tool>/<tool>` and `<tool>/lib/*.sh`), else just path.
 
     A split moved a monolith's functions into libs; the tool is still one writer, so a copy in a sibling lib is no
     new copy."""
@@ -449,8 +454,12 @@ def line_vocab(ln, words):
 @functools.lru_cache(maxsize=None)
 def code_text(f, tests=False):
     """A file's lines, a Rust file cut at its test module: a test spells the words it checks.
+    A binary file (git's test: a NUL in its first 8000 bytes) has none, as `grep -I` skips it in copy_hits.
+    Why: a 28 MB wallpaper PNG read as text was most of `count`'s 445 MB peak (ar-9379).
     Cached: every vocab and raw rule walks the same files, and the reads were most of `count`'s 25 s."""
-    lines = [] if "/tests/" in f or is_rust_test_file(f) else read(f).splitlines()
+    if "/tests/" in f or is_rust_test_file(f) or is_binary(f):
+        return ()
+    lines = read(f).splitlines()
     if f.endswith(".rs") and not tests:
         for i in range(len(lines)):
             if heads_test_module(lines, i):

@@ -1,4 +1,4 @@
-//! The store ops of an add's story row (story.rs): what the bash wrappers in lib/add.sh call. Each
+//! The store ops of an add's story row (story.rs): what the bash wrappers in lib/*.sh call. Each
 //! takes its values as flags (a title may start with `-`); a flag that is a yes or no takes `1` or
 //! nothing, as the shell variable it stands for held it.
 //!
@@ -9,7 +9,7 @@
 use super::admitops::v;
 use super::cli::{read_shared, EX_NO};
 use super::owners;
-use super::story::{self, Notes, Real, Said};
+use super::story::{self, Notes, Said};
 use super::storyfile::{self, Filing};
 use super::storyprio::{self, Names};
 use crate::call::Call;
@@ -17,7 +17,7 @@ use project_map::Registry;
 use std::cell::RefCell;
 use std::path::Path;
 
-const OPS: [(&str, &[&str]); 10] = [
+pub(crate) const OPS: [(&str, &[&str]); 10] = [
     ("project-board", &["--project", "--map"]),
     ("row-brief", &["--words", "--body"]),
     (
@@ -55,7 +55,7 @@ const OPS: [(&str, &[&str]); 10] = [
     ),
     ("board-row-priority", &["--project", "--row", "--default"]),
     ("row-prio-write", &["--file", "--priority"]),
-    ("row-prios", &["--states"]),
+    ("row-prios", &["--states", "--feed"]),
     (
         "takes-warn",
         &[
@@ -92,14 +92,19 @@ pub(super) fn registry(c: &Call) -> Option<Registry> {
 /// Why a row's owner could not be read: a lock that stayed busy (the miss is written) is told apart
 /// from any other failure, which stops the whole command as `store_rc` stops it.
 #[derive(Debug, PartialEq)]
-enum Unread {
+pub(super) enum Unread {
     Busy,
     Stop(String),
 }
 
 /// The slug of a live item that works the row `<board>:<id>`, read under the shared queue lock unless the
 /// caller holds one.
-fn row_owner(c: &Call, dir: &Path, own_plan: &str, row: &str) -> Result<Option<String>, Unread> {
+pub(super) fn row_owner(
+    c: &Call,
+    dir: &Path,
+    own_plan: &str,
+    row: &str,
+) -> Result<Option<String>, Unread> {
     match read_shared(c, dir, || owners::active_items(dir)) {
         Ok(Ok(items)) => story::row_owner(&items, row, own_plan).map_err(Unread::Stop),
         Ok(Err(_)) => Err(Unread::Busy),
@@ -107,7 +112,7 @@ fn row_owner(c: &Call, dir: &Path, own_plan: &str, row: &str) -> Result<Option<S
     }
 }
 
-fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
+pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     match c.op.as_str() {
         "project-board" => Ok(project_board(c)),
         "row-brief" => {
@@ -250,7 +255,15 @@ fn prio_op(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "row-prios" => {
             let dir = Path::new(c.need("--dir")?);
             let states: Vec<&str> = v(c, "--states").split_whitespace().collect();
-            if let Some(j) = storyprio::row_prios(n, dir, &states) {
+            if let Some((j, feed)) = storyprio::row_prios(n, dir, &states) {
+                // --feed: the board read itself, for the listing's sizes (sizing_join) to reuse. A
+                // failed write costs only that reuse: sizing_join reads the board itself.
+                let f = v(c, "--feed");
+                if !f.is_empty() {
+                    if let Err(e) = std::fs::write(f, feed) {
+                        eprintln!("row-prios: {f}: {e}");
+                    }
+                }
                 println!("{j}");
             }
         }
@@ -272,14 +285,6 @@ fn prio_op(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         _ => unreachable!("OPS lists every op"),
     }
     Ok(0)
-}
-
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, own) = OPS.iter().find(|(o, _)| *o == c.op)?;
-    if let Err(e) = c.only(own) {
-        return Some(Err(e));
-    }
-    Some(run(c, &Real))
 }
 
 #[cfg(test)]

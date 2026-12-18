@@ -236,13 +236,13 @@ where
         when,
         project: i.project.trim().to_string(),
         what: crate::display::Shown::name(&i.title()),
-        plan: i.plan_label.clone(),
+        plan: i.plan_label.as_ref().map(|p| p.full().to_string()),
         // The item's own type, else the one its task led with (`fix(hub): ...`).
         kind: i
             .kind
             .clone()
             .filter(|k| !k.is_empty())
-            .or_else(|| crate::text::clean(&i.task).kind),
+            .or_else(|| crate::text::clean(&i.item_text).kind),
         ci: first.and_then(|p| p.check.clone()),
         pr: label.map(|l| if more > 0 { format!("{l} +{more}") } else { l }),
         url: first

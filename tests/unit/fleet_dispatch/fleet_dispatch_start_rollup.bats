@@ -15,7 +15,8 @@ stacked_pair() {
   echo 0123456789abcdef0123456789abcdef01234567 > "$NOTES_FIXTURE/pr7.head"
   agent-queue add --project game --slug base --running "first phase"
   agent-queue set base open_pr=Org/game#7
-  # Only a plan phase stacks (ar-4537): second's brief names its plan.
+  # Only a validate item stacks, on the PR it reviews (ar-7583); a plan phase waits for the merge (ar-10426).
+  legacy review "after: base\ntags: validate\nreview_pr: Org/game#7" --project game "check(validate): base, Org/game#7"
   printf '# P\n' > "$SANDBOX/p.md"
   legacy second "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: second phase"
 }
@@ -36,6 +37,9 @@ rollup_setup() {
   : > "$DISPATCH_LANE_EVENTS"
   : > "$NOTES_FIXTURE/rows.agent-runtime.agent"
 }
+
+# rcause <kind> <cause> -- the cause a rollup row of that kind and cause carries, as rollup_cause gives it
+rcause() { printf 'cause:rollup:%s:%s origin:fleet-dispatch' "$1" "$(printf '%s' "$2" | sha1sum | cut -c1-12)"; }
 
 # lane_event <lane> <event> <class> <candidate> [days ago] -- one line of model-lane's demotions.jsonl
 lane_event() {
@@ -89,13 +93,19 @@ lane_event() {
   assert_not_called 'CLAUDE_CONFIG_DIR=/acct/bnb'
 }
 
-@test "start --item of a phase stacked on an open PR cuts its worktree from that PR's head; no stack, no --base (ar-3852)" {
+@test "start --item of a validate item stacked on the open PR it reviews cuts its worktree from that PR's head; a plan phase after the same item waits; no stack, no --base (ar-3852, ar-10426)" {
   stacked_pair
   stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item second
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item review
   assert_success
   assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
   assert_output --partial "stacked on base's open PR Org/game#7"
+  # A plan phase after base waits for base to merge: no worktree is cut from the open PR (ar-10426).
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item second
+  assert_failure
+  assert_output --partial "second waits on after base"
+  assert_not_called 'wt new'
   # NEGATIVE CONTROL: an item with no dependency gets no --base.
   agent-queue add --project game --slug plain "plain"
   : > "$NOTES_FIXTURE/calls.log"
@@ -150,14 +160,36 @@ lane_event() {
   assert_output 0
 }
 
-@test "start --item of a stacked phase whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
+# ar-9037: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine has cloned, was
+# cut in ~/.dotfiles, where wt found no such commit, and failed every pass.
+@test "start --item of an item stacked on a PR of a repo with no checkout here refuses it and cuts nothing (ar-9037)" {
+  stacked_pair
+  mkdir -p "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add origin git@github.com:Org/game.git
+  agent-queue set base open_pr=Org/harness#7
+  legacy validate-base "after: base\ntags: validate\nreview_pr: Org/harness#7" --project game "check(validate): base, Org/harness#7"
+  stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-base
+  assert_failure
+  assert_output --partial "this machine has no checkout of Org/harness to cut its worktree in; it stays queued"
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued validate-base)" ] || fail "validate-base left the queue"
+  # NEGATIVE CONTROL: stacked on a PR of its project's own repo, it is cut in that checkout from the PR head.
+  agent-queue set base open_pr=Org/game#7
+  legacy validate-own "after: base\ntags: validate\nreview_pr: Org/game#7" --project game "check(validate): base, Org/game#7"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item validate-own
+  assert_success
+  assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
+}
+
+@test "start --item of a stacked validate item whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
   stacked_pair
   gh_script 'case "$*" in *headRefOid*) exit 1 ;; *state*) echo OPEN ;; esac'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item second
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item review
   assert_failure
   assert_output --partial "could not read the head of Org/game#7"
   assert_not_called 'wt new'
-  [ -n "$(qitem queued second)" ] || fail "second left the queue"
+  [ -n "$(qitem queued review)" ] || fail "review left the queue"
 }
 
 @test "rollup: three no-diff-or-marker rejects on one pair file one row naming the pair, and the old 'left no diff' text counts as the same cause; the next night files none" {
@@ -170,15 +202,15 @@ lane_event() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'filed: fix(trainee): nim:glm runs keep stopping with no diff or marker (3 since'
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  run grep -F 'add --why minor-fault fix(trainee): nim:glm runs keep stopping with no diff or marker #size/s #of/ar-4724 #low --origin fleet-dispatch --detail 3 trainee rejects since' "$NOTES_FIXTURE/calls.log"
+  run grep -F "add --why minor-fault fix(trainee): nim:glm runs keep stopping with no diff or marker #size/s #of/ar-4724 #low --origin fleet-dispatch --$(rcause trainee 'keep stopping with no diff or marker' | sed 's/:/ /; s/ origin.*//') --detail 3 trainee rejects since" "$NOTES_FIXTURE/calls.log"
   assert_success
   assert_output --partial 'nim:glm 3. Fix it in how nim:glm runs, or drop the pair'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
 
@@ -190,7 +222,7 @@ lane_event() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
-  assert_not_called 'ptask agent-runtime --agent add'
+  assert_not_called 'ptask agent-runtime --owner agent add'
 }
 
 @test "rollup: two rejects of a cause, or three older than the window, file nothing" {
@@ -200,7 +232,7 @@ lane_event() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output 'under the bar (2 of 3): fix(trainee): nim:minimax runs keep ending on end provider (nim:minimax 2)'
-  assert_not_called 'ptask agent-runtime --agent add'
+  assert_not_called 'ptask agent-runtime --owner agent add'
 }
 
 @test "rollup: a diff refused for the file it touched is one cause whichever file it was (ar-5117)" {
@@ -214,16 +246,16 @@ lane_event() {
   assert_output --partial 'filed: fix(trainee): agy:flash runs touch a file the sandbox cannot build (3 since'
 }
 
-@test "rollup: a cause on two pairs names the harnesses, and an open row with its title is joined, not twinned" {
+@test "rollup: a cause on two pairs names the harnesses, and an open row with its cause is joined, not twinned" {
   rollup_setup
   why=" session ended on a provider refusal or error (end provider: a rate limit), with no diff"
   reject nim minimax "nim:minimax's$why"; reject nim minimax "nim:minimax's$why"; reject ocfree beam "ocfree:beam's$why"
-  row agent-runtime agent ar-9 '- [ ] fix(trainee): trainee runs keep ending on end provider #low <!-- id:ar-9 -->'
+  row agent-runtime agent ar-9 "- [ ] fix(trainee): trainee runs keep ending on end provider #low <!-- id:ar-9 $(rcause trainee 'keep ending on end provider') -->"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'joined ar-9: fix(trainee): trainee runs keep ending on end provider (3 since'
   assert_output --partial 'nim:minimax 2, ocfree:beam 1)'
-  assert_not_called 'ptask agent-runtime --agent add'
+  assert_not_called 'ptask agent-runtime --owner agent add'
   # with no open row it files one, and says which harnesses to look in
   : > "$NOTES_FIXTURE/rows.agent-runtime.agent"; rm -f "$FLEET_DISPATCH_DIR/rollup.tsv"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
@@ -260,15 +292,27 @@ lane_event() {
   assert_success
   run cut -f1 "$FLEET_DISPATCH_DIR/rollup.tsv"
   assert_output --partial 'keep stopping with no diff or marker'
-  # the no-diff cause spreads to a second pair: the open row naming nim:glm is joined, not twinned by a "trainee runs" one, and a longer title that starts the same is another cause
-  row agent-runtime agent ar-8 '- [ ] fix(trainee): nim:glm runs keep stopping with no diff or marker behind a lock #low <!-- id:ar-8 -->'
-  row agent-runtime agent ar-7 '- [ ] fix(trainee): nim:glm runs keep stopping with no diff or marker #low <!-- id:ar-7 -->'
+  # the no-diff cause spreads to a second pair: the open row naming nim:glm is joined by its cause, not twinned by a "trainee runs" one;
+  # a row whose cause has no event left in the window retires (P6), and one with no cause is no rollup row of this pass's
+  row agent-runtime agent ar-8 "- [ ] fix(trainee): nim:glm runs keep stopping behind a lock #low <!-- id:ar-8 $(rcause trainee 'keep stopping behind a lock') -->"
+  row agent-runtime agent ar-6 '- [ ] fix(trainee): nim:old runs keep stopping behind a lock #low <!-- id:ar-6 -->'
+  row agent-runtime agent ar-7 "- [ ] fix(trainee): nim:glm runs keep stopping with no diff or marker #low <!-- id:ar-7 $(rcause trainee 'keep stopping with no diff or marker') -->"
   for i in 1 2 3; do reject agy flash "agy:flash stopped with no diff and no .no-diff marker (session end: not found)" -1; done   # dated tomorrow: newer than the stamp, whatever second it lands in
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output 'joined ar-7: fix(trainee): trainee runs keep stopping with no diff or marker (3 since '"$(date -u -d '7 days ago' +%F)"': agy:flash 3)'
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 2
+  rows="$NOTES_FIXTURE/rows.agent-runtime.agent"
+  grep -q -- '- \[x\].*id:ar-8 ' "$rows" || fail "the row of a cause with no event left stayed open"
+  grep -q -- '- \[ \].*id:ar-7 ' "$rows" || fail "the joined row was retired"
+  grep -q -- '- \[ \].*id:ar-6 ' "$rows" || fail "a row with no cause was retired"
+  # NEGATIVE CONTROL: a pass with an input it cannot read retires nothing
+  row agent-runtime agent ar-4 "- [ ] fix(trainee): nim:glm runs keep stopping on a gone cause #low <!-- id:ar-4 $(rcause trainee 'keep stopping on a gone cause') -->"
+  stub agent-queue 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_failure
+  grep -q -- '- \[ \].*id:ar-4 ' "$rows" || fail "a pass with an unread input retired a row"
 }
 
 @test "rollup: under agentctl each pass declares its outcome (WORKED filed, NOOP quiet, FAILED unread board); --dry declares none" {
@@ -343,7 +387,7 @@ lane_event() {
   run grep -F 'fix(runs): ' "$NOTES_FIXTURE/calls.log"
   assert_output --partial '#size/s #of/ar-4724 #low'
   assert_output --partial 'Fix it in why claude:'
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
@@ -367,18 +411,18 @@ lane_event() {
   assert_success
   run grep -F 'Undo: model-lane promote trainee --class - --candidate nim:glm' "$NOTES_FIXTURE/calls.log"
   assert_success
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 2
   # the next night, and a later event while the row is open: joined, not twinned
   row agent-runtime agent ar-5 '- [x] fix(model-lane): nim:glm left the trainee roster #low <!-- id:ar-5 -->'
-  row agent-runtime agent ar-6 '- [ ] fix(model-lane): claude:sonnet left lane opus for fix/m #low <!-- id:ar-6 -->'
+  row agent-runtime agent ar-6 "- [ ] fix(model-lane): claude:sonnet left lane opus for fix/m #low <!-- id:ar-6 $(rcause lane 'claude:sonnet left lane opus for fix/m') -->"
   lane_event trainee retired - nim:glm -1   # retired again after its row closed: a new row, not a join of the closed one
   lane_event opus demoted fix/m claude:sonnet -1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'joined ar-6: fix(model-lane): claude:sonnet left lane opus for fix/m'
   assert_output --partial 'filed: fix(model-lane): nim:glm left the trainee roster'
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 3
 }
 
@@ -520,7 +564,7 @@ EOF
   ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-land-14.md" >/dev/null || fail "an item on an open PR was closed"
   # a validate item reviews its author's PR: a merged PR does not close it unread
   printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
-  agent-queue add --project game --slug val-1 --tags validate --pr o/game#15 "validate PR 15" >/dev/null
+  agent-queue add --project game --slug val-1 --tags validate --after land-12 --pr o/game#15 "validate PR 15" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item val-1
   refute_output --partial 'already merged'
   ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-val-1.md" >/dev/null || fail "a validate item was closed by its author's merged PR"

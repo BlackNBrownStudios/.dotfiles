@@ -1,0 +1,108 @@
+# The Flow tab, element by element
+
+What each part of agent-web's Flow tab (`#flow`) shows, the question it answers, where its number comes from, how old it can be, and which stall it can show. Read it before changing the rail, and when the page and the fleet disagree. The README's Flow tab row says how the routes fit together; this doc is the per-element map.
+
+Paths are under `.local/src/` and every `path:line` names the line its symbol starts on (`tests/unit/flow_doc.bats` checks that each one resolves). The registry is `~/.config/agentctl/flow.json` (private repo): only its states and arrows carry a `question`, quoted below; the other questions are this doc's.
+
+## The four clocks
+
+The page mixes four reads of different age, and its "as of" covers only the second.
+
+| Clock | What it feeds | How old it can be | Where |
+|---|---|---|---|
+| Live queue | the up next, running, on a PR and done counts, the tables below the rail | 60 s (the queue cache, 15 s floor on a `queue` event) | `agent-web/src/queue.rs:27 QUEUE_SECS` |
+| Snapshot `~/.local/state/agentctl/pipeline/pipeline.json` | inbox and backlog counts, every strip, facts grid, moves grid, problems fold, link counts | 10 min (`fleet-bench sample`), red past 30 min | `hub-core/src/flow.rs:112 STALE_SECS`, read uncached per request at `hub-core/src/pipeline.rs:233 read` |
+| The lease holder's MQTT feed | the head line and the verdict lines | 30 s cache over Prometheus; a pass is late after 45 min | `agent-web/src/queue.rs:239 VERDICT_SECS`, `hub-core/src/queue_verdict.rs:31 PASS_LATE_SECS` |
+| The synced dispatch store's `pass-steps.jsonl` | the pass line on the dispatch node and the Dispatch now block's last pass | as old as the holder's last pass plus a store sync; the same on every machine | `hub-core/src/pass_health.rs:197 read` |
+
+The browser re-reads `/api/flow` every 60 s (`agent-web/static/queue.js:26 FLOW_REFRESH_MS`), so a line can be one poll older than its clock.
+
+## Elements
+
+Pain is the stall the element can show when it is working; "none" marks a removal candidate for P3 and P4 of plan `nothign-is-running-parallel-shore` (Subtract First).
+
+### Header and head line
+
+| Element | Question | Field and writer | Refresh | Pain it shows |
+|---|---|---|---|---|
+| Head line | Where does work stop or pile up now, why, and who owns the move out? | `Rail.head`, picked by `hub-core/src/flow.rs:941 worst`: a held link or stopped state (red), then a paused link (amber), then the pile, `hub-core/src/flow.rs:1126 pile_rank`: the most up-next items the last pass held on one cause against the largest 24h in-out gap of an in-flight state past its bound (a day's ordinary growth is no pile), worded "Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land." The owner is the `flow.json` `owner` of the arrow out of that state. A verdict line or a past-bound state is said on its own node or link, never as the head; drawn by `agent-web/static/flow.js:225 railHeadLine` | 60 s poll over the snapshot and the feed | The stage where work piles up, its top cause and the move that drains it (P4). Running and waiting have no arrow owner, so their head names none |
+| "as of" age | How old are the snapshot figures? | `Rail.as_of` and `Rail.stale` from `hub-core/src/pipeline.rs:285 as_of_label` and `hub-core/src/flow.rs:119 snapshot_age`; drawn by `agent-web/static/flow.js:246 railAge` | 10 min snapshot | A dead `fleet-bench sample`. It says nothing about the feed or the queue, which have their own clocks |
+| "human in loop" pill | Does a human gate every promote? | `Rail.human_in_loop` (`hub-core/src/flow.rs:371 Rail`), from the stage switch `hub-core/src/stage_switch.rs:17 HUMAN_IN_LOOP_STOP` | per request | That promote waits on the human |
+| Grafana link | Where is the trend? | `agent-web/src/tasks.rs:195 rail` | none | none; a link to the trend |
+
+### Nodes (states)
+
+A node is a `flow.json` state with a `chip`: inbox, backlog, up next (`queued`), running, on a PR (`review`), done. An item an ask holds is up next with an `ask:` hold (no waiting state since ar-10133); a state with no chip would fold into the one it is said under (`hub-core/src/flow.rs:1093 fold_parts`). A node is built by `hub-core/src/flow.rs:1019 node` and drawn by `agent-web/static/flow.js:31 railNode`.
+
+| Element | Question (flow.json) | Field and writer | Refresh | Pain it shows |
+|---|---|---|---|---|
+| Inbox count | Where does a new line wait until intake routes it? | snapshot `wip`, one of `hub-core/src/tasks/join.rs:293 SNAPSHOT_COUNTED` | 10 min | A pile intake does not route |
+| Backlog count | Which filed rows wait on the agent board for promote to move them to up next? | snapshot `wip` | 10 min | Rows promote does not take. The 98 with no judge verdict show only as strip text |
+| Up next count | Which items are picked and wait for dispatch to start them? | the table total, `hub-core/src/tasks/join.rs:315 stage_counts` over the agent-queue items | 60 s | Which ones a cause holds: the node's sublines are the last pass's `held` by cause, top `CAUSE_SUBS` (ar-10156; before it, the 9 core-only and 3 memory holds of 2026-12-17 did not show here) |
+| Running count | Which sessions are working now, and how old is the oldest? | `stage_counts` | 60 s | Volume only. ar-10121, 9 h with no PR, showed nowhere: no per-size run budget exists yet to call one past it (P4 left it to a follow-up) |
+| On a PR count | Which items wait for their PR to merge, and why do they fail to land? | `stage_counts`; the sublines below name the land failures by cause and link the oldest PR | 60 s | 20 waiting PRs with 19 fast-tier land failures now read as "failed checks: fast tier 19" |
+| Done count | What finished today, and how did each one end? | the queue's done today | 60 s | Output falling, if you know the usual |
+| Sublines | Is this stage past its bound, and what holds it? | `hub-core/src/flow.rs:1055 subs`: "past bound, +N in 24h", up next "N ready" and its held causes, running "N stuck", on a PR its land failures by cause (`hub-core/src/flow.rs:534 land_failed_subs`, top `CAUSE_SUBS`, "failed checks: fast tier 19") and its oldest item by its PR, linked, or by its slug with "no PR" (`hub-core/src/flow.rs:543 oldest_pr`, `Sub.href`); drawn by `agent-web/static/flow.js:22 railSub`, and in the panel as links | 60 s over the snapshot's `score` and the queue | A stage over its p90 bound; why PRs fail to land. "N ready" counts runnable items, which is more than a pass would start |
+| Strip | What moved through this stage in 24h? | `hub-core/src/flow/strip.rs:56 strip`: "24h in X, out Y", "wait p50, p90", work held (`hub-core/src/flow/strip.rs:47 work_words`), then 2 reasons cut at 44 characters (`hub-core/src/flow/strip.rs:16 REASON_CHARS`), except a land failure, which on a PR says whole in its sublines (`hub-core/src/flow.rs:521 land_cause`); written by the `*_step` functions in `fleet/src/bench/pipeline/steps.rs` | 10 min | In against out shows a pile. The reasons are fragments: "no verdict yet 98" |
+| Tone | Is this stage stopped or past its bound? | `Node.hot` (the snapshot's `score` past its bound) draws it hot with a "past bound" subline; `hub-core/src/flow.rs:922 node_head` makes a stopped runner the head | 60 s | A stopped runner, a stage past its bound |
+
+### Links (arrows)
+
+A link is a `flow.json` arrow: intake, promote, dispatch, land. Built by `hub-core/src/flow.rs:1197 link`, drawn by `agent-web/static/flow.js:53 railLink`.
+
+| Element | Question (flow.json) | Field and writer | Refresh | Pain it shows |
+|---|---|---|---|---|
+| Intake pill and count | Does triage file each inbox line as a row, join it to its twin, send it to a sheet or drop it? | `Link.count` from the snapshot's `forward` events; `Link.state` from the `#intake/paused` tag | 10 min count, hold per request | Intake paused or idle |
+| Promote pill and count | Do board rows pass admission and move to up next as fast as there is room? | count from the snapshot; hold from the `promote` agent-hold resource | 10 min, hold per request | Promote held or slow |
+| Dispatch pill and count | What starts an up-next item in a session, and what holds it back? | count from the snapshot; hold from the `dispatch` resource (`#dispatch/off`) | 10 min, hold per request | Only the switch. It read "on" while no pass on ctl-hel1 finished. P2 adds the holder's pass health |
+| Land pill and count | Do finished items merge and close, or stall on a red gate? | count from the snapshot; hold from the `land` resource | 10 min, hold per request | Land held. Not why PRs fail to land |
+| Hold and Release click | Can I stop this move? | `agent-web/static/flow.js:88 railClick` writes a 4 h hold (`agent-web/static/flow.js:61 RAIL_HOLD`) | on click | none; a control |
+| Tone | Is this move held or paused? | `hub-core/src/flow.rs:910 link_head`: "Bottleneck: X held." red, "Bottleneck: X paused." amber, the head over any pile | 60 s | A held or paused switch, nothing else |
+
+### Verdict lines
+
+Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_dispatch`, `watch_queue_starved`, `summary_shepherd`, the account room reason) in one Prometheus query, `hub-core/src/queue_verdict.rs:231 query`, and judged by `hub-core/src/queue_verdict.rs:487 from_series`. Placed on their node or link by `hub-core/src/flow.rs:1250 seat_said`, drawn by `agent-web/static/flow.js:221 saidRow`.
+
+| Element | Question | Field and writer | Refresh | Pain it shows |
+|---|---|---|---|---|
+| Starve and pass lines | Is dispatch starting work? | `from_series`: "No dispatch numbers on the feed" with the first link into Prometheus that is down (no mqtt_* series, no agents topic in 20 min, no `cc:agents_topic_live` rule, or no host sent summary_dispatch; the query's `probe` counts, `hub-core/src/queue_verdict/feed_probe.rs`), "Dispatch paused", "The last pass started nothing", "No dispatch pass in {dur}"; the starve wordings at `hub-core/src/queue_verdict.rs:108 starve_says` ("sat ready too long", "stopped over an hour") | 30 s cache, 60 s poll | That nothing starts. Not why: a pass that judged every item held reads like one that started nothing; a pass stopped before its start step shows in the room line below |
+| Holder's pass line | Can the lease holder finish a pass? | `hub-core/src/queue_verdict.rs:347 with_pass` over `hub-core/src/pass_health.rs:197 read` of the synced `pass-steps.jsonl`: a stopped pass is "{host}'s last dispatch pass was stopped at {run}, {age} ago" (amber) or "{host}'s last N dispatch passes were stopped before they ended" (red, 2 or more in a row), each naming the slowest step; a stop older than `PASS_LATE_SECS` is stale, an amber "no pass has ended since" line that keeps Run now; a finished one is an ok "Last pass on {host} {age} ago" line after the rest; an unread file is "No pass health" | 30 s cache; drawn when Prometheus is unread too | A holder whose unit stops every pass at its 30 min, the step it spent them in, on every machine (ar-10155) |
+| "Run fleet-dispatch now" button | Can I kick a pass? | `run` (`hub-core/src/queue_verdict.rs:192 run`) for the `blocked` and `starved` keys | on click | That a hand pass may help. While the holder's last pass was stopped `hub-core/src/queue_verdict.rs:347 with_pass` takes it off every line and says the host cannot finish a pass |
+| "The last N pass(es) were stopped before starting anything" (red) | Did passes even reach the start step? | `hub-core/src/queue_verdict.rs:153 cut_line` over `dispatch.passes_cut` while `dispatch.runnable` is over 0, `fleet-dispatch/lib/pass.sh:216 pass_steps_cut`: the newest passes in `pass-steps.jsonl` stopped with `started` 0 | 30 s; the holder's stopped pass line replaces it | Passes stopped in reap for hours (2026-12-17 on ctl-hel1). The old "N could start: a limit holds them" line is gone (P3): `could_start` (`fleet-dispatch/lib/headroom.sh:22 headroom_now`) is now the count `pick_item` would start, free slots against runnable items less those the last pass recorded held |
+| Gate vocabulary | Which gate holds work? | The `.config/fleet-dispatch/gates.tsv` ids, one list: `fleet-dispatch/lib/headroom.sh` `held_kind` and the `dispatch.room_held_<id>` facts (`hub-core/src/queue_verdict.rs:45 HELD_FACT`), and `pick_item`'s kinds through `fleet-dispatch/lib/core.sh:226 pass_held` | 30 s | none since P3 deleted the `GATES` list (slots, load, account, assess, other) |
+| Flapping, shepherd and account lines | Is a writer undoing reap, are shepherd lines unhandled, has an account no room? | `from_series` | 30 s | Those faults, each on its own line |
+
+### Panels
+
+A panel opens under the rail when a node or link is picked, `agent-web/static/flow.js:177 railPanel`, with the snapshot's age on top (`agent-web/static/flow.js:197 railSnap`).
+
+| Element | Question | Field and writer | Refresh | Pain it shows |
+|---|---|---|---|---|
+| Facts grid | What does this stage hold and why? | `hub-core/src/flow.rs:669 state_facts`, `hub-core/src/flow.rs:727 link_facts`, from the snapshot's `why` tallies (`fleet/src/bench/pipeline/steps.rs:58 pass_why`) | 10 min | Held and failed counts with their reasons, the clearest cause text on the page today |
+| Held at gates now, Gate waits 24h | Which gates hold work, and for how long? | Held at gates now: `hub-core/src/flow.rs:760 gate_lines` over the last ended pass's `held` (`hub-core/src/pass_health.rs:132 held`), each `pick_item` kind with its cause and count ("core-only 9, memory on razer-laptop 3"), written per item by `fleet-dispatch/lib/core.sh:226 pass_held` to `pass-held.tsv` and folded into the pass-steps line. Gate waits 24h: `fleet/src/bench/pipeline/gates.rs:80 gate_rows` over the chain log's `skipped` events | 30 s held, 10 min waits | Only on the dispatch link's panel; the same `held` gives the up-next node its top 3 sublines (`hub-core/src/flow.rs:116 CAUSE_SUBS`) |
+| Promote lines | Is promote keeping up? | `hub-core/src/flow.rs:805 promote_lines` | 10 min | Promote behind low water |
+| Moves grid | Where does work leave or loop back? | `hub-core/src/flow.rs:1159 seat_moves` over `flow.json`'s loops and exits; drawn by `agent-web/static/flow.js:145 railMoves` | 10 min | Rework and drops. The `capped` exit has no writer left (intake has no daily cap), so it counts 0: a removal candidate in `flow.json` |
+| Problems fold | What went wrong in 24h? | `hub-core/src/flow.rs:861 problems`, 5 shown (`agent-web/static/flow.js:135 railProblems`) | 10 min | Failures by item |
+| Stopped line | Is this runner stopped? | `hub-core/src/flow.rs:105 stop_text`, from `fleet-dispatch stopped --json` in the snapshot | 10 min | A runner stopped by hand |
+| Dispatch now (`#flow/controls`) | What did the last pass do, under which limits? | `hub-core/src/pass_health.rs:152 last` over the synced `pass-steps.jsonl` (host, run time, outcome and gate, starts, slowest step, stops in a row); limits from `headroom.json`; drawn by `agent-web/static/flow-dispatch.js:99 dispatchNow` | read while the panel is open; capacity cached 60 s | A pass the unit stopped before it ended, and on which host, on every machine |
+| Intake panel | What came in and what intake did with it, per hour? | `hub-core/src/intake_trace.rs:696 hours` via `agent-web/src/intake.rs:84 hours`; drawn by `agent-web/static/flow-intake.js:19 intakeHours` | 60 s cache | Intake refusing or not starting work |
+
+### Below the rail
+
+| Element | Question | Field and writer | Refresh | Pain it shows |
+|---|---|---|---|---|
+| Stage table | Which items sit in this stage? | `/api/tasks/<stage>`, the same list the count comes from | 60 s | Each item, sortable by age |
+| Lanes fold | How long has each item sat? | `hub-core/src/flow/lanes.rs:72 lanes` via `agent-web/src/flow_lanes.rs:21 get_lanes` | 60 s | The oldest items per stage |
+| Backlog candidates | What would promote pick next? | `fleet-dispatch suggest --write` | 1 h cache | none for stalls; a planning view |
+
+## Reading a stall: 2026-12-17
+
+On 2026-12-17 the page read 4 running and 198 up next, and nothing on it said what was wrong. Here is what was true, and which element should have said it.
+
+1. Until 10:36 razer-laptop held the dispatch lease. Every pass started nothing: the 3 items only the holder can run waited on its memory (11 GiB of its 20 GiB slice was leaked /tmp files), and 9 of the 12 runnable items were held by the core-only check. The page showed "12 could start: a limit holds them, not the machine", from `could_start`, which counts free slots against runnable items and not what `pick_item` would start. The holds by cause were only in the dispatch panel's Held at gates now, and only on the holder.
+2. From about 11:00 the lease sat on ctl-hel1: 4 cores, load 52, rebooting while it was provisioned. Its passes at 11:16 and 12:25 were killed at 1800 s; reap's settle-after alone took 567 s. The dispatch pill read "on". A red "sat ready too long" line offered "Run fleet-dispatch now", which cannot help while the holder cannot finish a pass. The holder's name was only in the promote panel; pass time and stops were nowhere.
+3. 20 PRs waited, with 19 land failures on fast-tier checks and 19 that left main's merge queue in 24h. "On a PR" showed them as strip text cut at 44 characters.
+4. ar-10121 (the list.sh temp fix) had run 9 h with no PR. No element shows the oldest running item past its budget yet: no per-size run budget exists to measure it against.
+5. 98 backlog rows had no judge verdict, wait p50 7.8 d: the backlog strip said "no verdict yet 98".
+
+To read a stall today: check the "as of" age, then open the dispatch link's panel (Dispatch now reads the synced store, so any machine shows the holder's last pass; Held at gates now still reads the lease holder, `fleet-dispatch hosts --live` names it), then run `fleet-dispatch run --dry-run` there for the per-item holds. P2 to P4 of the plan bring each of those onto the rail on every machine.

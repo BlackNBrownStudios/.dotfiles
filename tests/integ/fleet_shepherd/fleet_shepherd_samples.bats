@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-shepherd samples (lib/samples.sh): the acting samples besides close: the shared-red owner item, budget, PR park, pace lines, sweep-cancel and ghost-runs.
+# fleet-shepherd samples (src/shepherd/): the acting samples besides close: the shared-red owner item, budget, PR park, pace lines, sweep-cancel and ghost-runs.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
 # shard-seconds: 59 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
@@ -234,7 +234,7 @@ case "$1" in
   list) if [ -n "${STUB_ACTIVE:-}" ]; then printf "%s\n" "$STUB_ACTIVE"; else echo "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"x\"}"; fi ;;
   add) t=""; while [ $# -gt 0 ]; do [ "$1" = --title ] && t="$2"; shift; done
        n=$(( $(grep -c "^add " "$HOME/aq.calls") + 70 ))
-       jq --arg id "ucp-$n" --arg t "$t" ".rows += [{project: \"unity-core-playground\", id: \$id, profile: \"bnb\", lane: \"agent\", type: \"fix\", priority: \"high\", text: \$t}]" \
+       jq --arg id "ucp-$n" --arg t "$t" ".rows += [{project: \"unity-core-playground\", id: \$id, profile: \"bnb\", owner: \"agent\", type: \"fix\", priority: \"high\", text: \$t}]" \
          "$HOME/board.json" > "$HOME/board.tmp" && mv "$HOME/board.tmp" "$HOME/board.json"
        echo "held shared-red -> unity-core-playground:ucp-$n"; exit 5 ;;
 esac'
@@ -254,7 +254,7 @@ esac'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
   run cat "$HOME/notes.calls"
-  assert_output --partial '--profile bnb ptask unity-core-playground --agent edit ucp-71 --detail Also red on several branches at once'
+  assert_output --partial '--profile bnb ptask unity-core-playground --owner agent edit ucp-71 --detail Also red on several branches at once'
   assert_output --partial 'P.Tests.FooTests.Qux red on 3 branches in 2h: a, b, c'
   grep -q 'appended to board row ucp-71 on unity-core-playground, which owns a red in FooTests' "$FLEET_SHEPHERD_DIR/log.md"
   # the next check keeps both episodes on that row: nothing filed, nothing appended twice
@@ -279,7 +279,7 @@ esac'
 @test "a live fix item or open fix row whose title names the test's class owns a shared red, and gets its evidence (ar-5285)" {
   # 2026-11-23: ShapeCityTiersPlayTests got a shared-red item (ucp-3180) beside its class's running fix item (ucp-3170)
   class_stubs
-  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","lane":"agent","type":"fix","priority":"high","text":"fix(tests): FooTests tier gate fails on main"}]}' > "$HOME/board.json"
+  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","owner":"agent","type":"fix","priority":"high","text":"fix(tests): FooTests tier gate fails on main"}]}' > "$HOME/board.json"
   class_doc 'P.Tests.FooTests.Bar("x")'
   # class_round <active-json>: the red checked fresh against that queue
   class_round() { : > "$FLEET_SHEPHERD_DIR/.shared"; : > "$HOME/aq.calls"; : > "$HOME/notes.calls"; STUB_ACTIVE="$1" run checked; }
@@ -296,7 +296,7 @@ esac'
   assert_line --partial 'is owned by queue item fix-foo'
   refute grep -q '^retask' "$HOME/aq.calls"
   run cat "$HOME/notes.calls"
-  assert_output --partial '--agent edit ucp-5 --detail Also red on several branches at once'
+  assert_output --partial '--owner agent edit ucp-5 --detail Also red on several branches at once'
   # an open fix row no live item works owns it as a row
   class_round '{"project":"unity-core-playground","slug":"other","task":"x"}'
   assert_line --partial 'is owned by board row ucp-5 on unity-core-playground'
@@ -305,7 +305,7 @@ esac'
   # negative controls: a human-lane fix row (shared_fold edits the agent lane), a low fix item, a fix item
   # citing the class only in its brief, an item that is no fix, and one naming a longer class own nothing,
   # so one owner is filed
-  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-6","profile":"bnb","lane":"human","type":"fix","priority":"high","text":"fix(tests): FooTests tier gate"}]}' > "$HOME/board.json"
+  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-6","profile":"bnb","owner":"human","type":"fix","priority":"high","text":"fix(tests): FooTests tier gate"}]}' > "$HOME/board.json"
   class_round "$(printf '%s\n' '{"project":"unity-core-playground","slug":"low","type":"fix","state":"queued","priority":"low","title":"fix(tests): FooTests flake"}' \
     '{"project":"unity-core-playground","slug":"brief","type":"fix","state":"queued","priority":"high","title":"fix(ci): PR 9 is red","task":"see FooTests"}' \
     '{"project":"unity-core-playground","slug":"check","type":"check","state":"queued","priority":"high","title":"check(tests): FooTests runs slow"}' \
@@ -320,7 +320,7 @@ esac'
   # 2026-12-03: a NetProtocolTests red went to ucp-4209, "fix(ci): merge-main.sh exit-4 NetProtocolTests run tests
   # nothing", whose title named the class; this queue's own item, naming the test in its brief, matched it too
   class_stubs
-  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","lane":"agent","type":"fix","priority":"high","text":"fix(ci): gate-line.py drops FooTests results"}]}' > "$HOME/board.json"
+  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","owner":"agent","type":"fix","priority":"high","text":"fix(ci): gate-line.py drops FooTests results"}]}' > "$HOME/board.json"
   class_doc 'P.Tests.FooTests.Bar("x")'
   export STUB_ACTIVE="$(printf '%s\n' \
     '{"project":"unity-core-playground","slug":"tool","type":"fix","state":"queued","priority":"high","title":"fix(ci): merge-main.sh exit-4 FooTests run tests nothing","task":"P.Tests.FooTests.Bar red on 3 branches"}' \
@@ -342,7 +342,7 @@ esac'
   # the item names FooTests.Bar in its brief, not the class in its title: the keep loop must take the
   # sibling route the fold took, or it drops Qux each sample and appends it again
   class_stubs
-  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-8","profile":"bnb","lane":"agent","type":"fix","priority":"high","text":"fix(gameplay): court flake"}]}' > "$HOME/board.json"
+  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-8","profile":"bnb","owner":"agent","type":"fix","priority":"high","text":"fix(gameplay): court flake"}]}' > "$HOME/board.json"
   export STUB_ACTIVE='{"project":"unity-core-playground","slug":"court","type":"fix","state":"running","priority":"high","title":"fix(gameplay): court flake","task":"red on FooTests.Bar","row":"unity-core-playground:ucp-8"}'
   class_doc 'P.Tests.FooTests.Bar("x")' 'P.Tests.FooTests.Qux'
   run checked
@@ -804,7 +804,7 @@ esac'
 # one as mid-turn); agent-queue shows item q1 with STUB_TASK and two earlier sessions.
 budget_setup() {
   stub claude-acct 'case "$1" in
-  cost) printf "%s" "${STUB_COST-}" ;;
+  cost) if [ -n "${STUB_COST_FILE-}" ]; then cat "$STUB_COST_FILE"; else printf "%s" "${STUB_COST-}"; fi ;;
   park) shift; echo "$*" >> "$HOME/park.calls"
         [ -z "${STUB_PARK_BUSY:-}" ] || { echo "claude-acct: park: $1: busy mid-turn; park it once the turn ends" >&2; exit 1; } ;;
 esac'
@@ -840,6 +840,18 @@ parks() { cat "$HOME/park.calls" 2>/dev/null | grep -c . || true; }
   export STUB_COST='{"s-now":51}'   # the next checkpoint is news again
   run checked
   grep -q 'q1 spent \$51, 2x its \$25 unsized budget), still working: carries on to 3x' "$FLEET_SHEPHERD_DIR/log.md"
+}
+
+@test "budget: a 200 KB cost JSON is read without 'Argument list too long', and its checkpoint fires (ar-9052)" {
+  budget_setup
+  doc "[$(brow WORKING)]"
+  # over the 128 KB single-argument limit, so it reaches jq only as a file (an env var of that size would not exec either)
+  jq -n '[range(0; 4500) | {key: "sess-\(.)-\("x" * 30)", value: 1}] + [{key: "s-now", value: 30}] | from_entries' > "$HOME/cost.json"
+  [ "$(wc -c < "$HOME/cost.json")" -gt 200000 ]
+  export STUB_COST_FILE="$HOME/cost.json"
+  run checked
+  refute_output --partial 'Argument list too long'
+  grep -q 'budget: lab/w-agent-1:1 (q1 spent \$30, 1x its \$25 unsized budget), still working: carries on to 2x' "$FLEET_SHEPHERD_DIR/log.md"
 }
 
 @test "budget: a STALLED session at its size budget is parked and paged once; an unpark buys one more budget" {

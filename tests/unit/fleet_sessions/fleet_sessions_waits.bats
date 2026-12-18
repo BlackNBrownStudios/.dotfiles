@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions waits (lib/facts.sh): what a session is waiting on, so its idle reads WORKING: background shells and gates,
+# fleet-sessions waits (lib/core.sh): what a session is waiting on, so its idle reads WORKING: background shells and gates,
 # live_wait, self_wait, detached gates, the landing-queue gate and the wakes a cron or Monitor holds.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 
@@ -132,7 +132,7 @@ load 'common'
   run live_wait /no/such/wt 0 "$ci"
   assert_output gate
   run queue_wait_of /no/such/wt 0 - "$w"
-  assert_output "$(printf '21\t-\t77')"
+  assert_output "$(printf '21\t-\t77\t-')"
   run gate_log_idle razer detached gate /no/such/wt 50 /no/such/transcript "$w"
   assert_output 3
   run gate_log_idle razer shell gate /no/such/wt 2 '' "$w"
@@ -552,7 +552,7 @@ load 'common'
   until grep -q 'agent-land' "/proc/$gate/cmdline" 2>/dev/null; do :; done
   LIVE_PIDS="$gate"
   run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\to/ucp\t2492')"
+  assert_output "$(printf '10\to/ucp\t2492\t%s' "$(readlink -f "$SANDBOX/wt")")"
   kill "$gate"; wait "$gate" 2>/dev/null || true
   # --repo outranks the checkout, and a gate that names no number reads -
   (cd "$SANDBOX/wt" && exec -a x bash agent-land --repo a/b) >/dev/null 2>&1 3>&- &
@@ -560,7 +560,7 @@ load 'common'
   until grep -q 'a/b' "/proc/$gate/cmdline" 2>/dev/null; do :; done
   LIVE_PIDS="$gate"
   run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\ta/b\t-')"
+  assert_output "$(printf '10\ta/b\t-\t%s' "$(readlink -f "$SANDBOX/wt")")"
   kill "$gate"; wait "$gate" 2>/dev/null || true
   # flags before the number, and a number inside --phase text, are not the PR; the item's own pr: names the repo
   CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
@@ -571,7 +571,7 @@ load 'common'
   until grep -q 'Phase' "/proc/$gate/cmdline" 2>/dev/null; do :; done
   LIVE_PIDS="$gate"
   run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\ta/c\t2492')"
+  assert_output "$(printf '10\ta/c\t2492\t%s' "$(readlink -f "$SANDBOX/wt")")"
   kill "$gate"; wait "$gate" 2>/dev/null || true
   : > "$CACHE/qall"; q_index "$CACHE/qall"
   (cd "$SANDBOX/wt" && exec -a x bash agent-land --item it --phase "Phase 3 of 4") >/dev/null 2>&1 3>&- &
@@ -579,7 +579,7 @@ load 'common'
   until grep -q 'Phase' "/proc/$gate/cmdline" 2>/dev/null; do :; done
   LIVE_PIDS="$gate"
   run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\to/ucp\t-')"
+  assert_output "$(printf '10\to/ucp\t-\t%s' "$(readlink -f "$SANDBOX/wt")")"
   kill "$gate"; wait "$gate" 2>/dev/null || true
   # a checkout with no origin has no repo
   rm -rf "$SANDBOX/wt/.git"
@@ -588,25 +588,44 @@ load 'common'
   until grep -q 'agent-land' "/proc/$gate/cmdline" 2>/dev/null; do :; done
   LIVE_PIDS="$gate"
   run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\t-\t7')"
+  assert_output "$(printf '10\t-\t7\t%s' "$(readlink -f "$SANDBOX/wt")")"
   kill "$gate"; wait "$gate" 2>/dev/null || true
 }
 
-@test "queue_match takes a gate-and-land.sh, ci-gate.sh, agent-land or gate-line.py --recheck argument, and not a reader of its log (ar-2346)" {
-  queue_match 'bash scripts/test/gate-and-land.sh 2102 ' gate-and-land.sh
-  queue_match 'bash ci-gate.sh ' ci-gate.sh
-  queue_match 'python3 gate-line.py --repo x --recheck ' 'gate-line.py --recheck'
-  queue_match 'python3 gate-line.py --recheck=1 ' 'gate-line.py --recheck'
-  # negative controls: no --recheck, a log or an editor that only names the script
-  ! queue_match 'python3 gate-line.py --check ' 'gate-line.py --recheck'
-  ! queue_match 'tail -f logs/ci-gate.sh.log ' ci-gate.sh
-  ! queue_match 'tail -f scripts/test/ci-gate.sh ' ci-gate.sh
-  ! queue_match 'vim scripts/test/ci-gate.sh ' ci-gate.sh
-  ! queue_match 'shellcheck gate-and-land.sh ' gate-and-land.sh
-  queue_match 'bash /home/u/.local/bin/agent-land 2421 --item x ' agent-land
-  ! queue_match 'ugrep agent-land logs ' agent-land
-  ! queue_match 'watch -n5 pgrep -f agent-land ' agent-land
-  ! queue_match 'git log --grep agent-land ' agent-land
+@test "wait_project names the project of the worktree a queue gate runs in, only when it is not the session's own (ar-9013)" {
+  # 2026-12-11 hp-victus dotfiles-agent-6 gated a unity-core-playground PR and its landing: line read as a dotfiles wait.
+  resolve_project_name() { case "$1" in */ucp-wt*) echo unity-core-playground ;; */dot-wt*) echo dotfiles ;; /tmp*) echo _unscoped ;; esac; }
+  run wait_project /w/ucp-wt/scripts /w/dot-wt
+  assert_output unity-core-playground
+  # negative controls: the session's own project, no gate dir, a dir no project owns
+  run wait_project /w/dot-wt/scripts /w/dot-wt
+  [ "$output" = - ]
+  run wait_project - /w/dot-wt
+  [ "$output" = - ]
+  run wait_project /w/elsewhere /w/dot-wt
+  [ "$output" = - ]
+  # the reserved name for a path no project owns (a scratch dir, a removed worktree) is no project
+  run wait_project /tmp/scratch /w/dot-wt
+  [ "$output" = - ]
+}
+
+@test "wait_project names the project of the repo a gate lands in, run from the session's own worktree (ar-10111)" {
+  # 2026-12-16 unity-core sessions ran agent-land on unity-core-playground PRs from their unity-core worktrees, and
+  # the landing: line read 'unity-core, 0 PRs in the landing queue'.
+  resolve_project_name() { case "$1" in */uc-wt*) echo unity-core ;; */ucp-wt*) echo unity-core-playground ;; esac; }
+  project_lookup() { case "$1" in */unity-core-playground) echo unity-core-playground ;; */unity-core) echo unity-core ;; *) return 1 ;; esac; }
+  run wait_project /w/uc-wt /w/uc-wt O/unity-core-playground
+  assert_output unity-core-playground
+  # the repo wins over the gate's directory, and a repo no project names falls back to that directory
+  run wait_project /w/ucp-wt /w/uc-wt O/unity-core
+  [ "$output" = - ]
+  run wait_project /w/ucp-wt /w/uc-wt O/unknown
+  assert_output unity-core-playground
+  # negative controls: no repo is the directory's answer, as before; a worker's gate (no directory) still names its repo's
+  run wait_project /w/uc-wt /w/uc-wt -
+  [ "$output" = - ]
+  run wait_project - /w/uc-wt O/unity-core-playground
+  assert_output unity-core-playground
 }
 
 @test "self_wait finds a tail --pid on its own parent under the claude, and nothing else (ar-1118)" {
@@ -867,14 +886,14 @@ load 'common'
   gate() {
     (exec setsid bash "$SANDBOX/gate-and-land.sh" "$1") >/dev/null 2>&1 3>&- &
     LIVE_PIDS="${LIVE_PIDS:-} -$!"
-    until tr "\0" " " < "/proc/$!/cmdline" 2>/dev/null | grep -q "gate-and-land.sh $1"; do kill -0 "$!" 2>/dev/null || fail "gate $1 exited"; done
+    until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q "gate-and-land.sh $1"; do kill -0 "$!" 2>/dev/null || fail "gate $1 exited"; done
   }
   # negative controls: a gate of another PR (the loop's pattern names 7431211), and a claude whose dispatch prompt names agent-land
   gate 7431999
   printf '#!/usr/bin/env bash\nsleep 300\n' > "$SANDBOX/stub.sh"
   (exec setsid bash -c 'exec -a claude bash "$@"' x "$SANDBOX/stub.sh" 'dispatch prompt' zz-land-2121 7431211) >/dev/null 2>&1 3>&- &
   LIVE_PIDS="${LIVE_PIDS:-} -$!"
-  until tr "\0" " " < "/proc/$!/cmdline" 2>/dev/null | grep -q zz-land-2121; do kill -0 "$!" 2>/dev/null || fail "claude stub exited"; done
+  until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q zz-land-2121; do kill -0 "$!" 2>/dev/null || fail "claude stub exited"; done
   run watched_gate "$SANDBOX/t.jsonl"
   assert_output 'ended'
   jq -cn --arg c "until ! pgrep -f zz-land-2121; do sleep 20; done" \
@@ -886,7 +905,7 @@ load 'common'
   # the same text on a process that is not a claude is a gate
   (exec setsid bash "$SANDBOX/stub.sh" zz-land-2121 1) >/dev/null 2>&1 3>&- &
   LIVE_PIDS="${LIVE_PIDS:-} -$!"
-  until tr "\0" " " < "/proc/$!/cmdline" 2>/dev/null | grep -q "stub.sh zz-land-2121 1"; do kill -0 "$!" 2>/dev/null || fail "stub exited"; done
+  until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q "stub.sh zz-land-2121 1"; do kill -0 "$!" 2>/dev/null || fail "stub exited"; done
   run watched_gate "$SANDBOX/t2.jsonl"
   assert_output 'queue'
   export FLEET_QUEUE_GATES='gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land'
@@ -927,7 +946,7 @@ load 'common'
   gate_in() {
     (cd "$1" && exec setsid bash "$SANDBOX/zz-gl-5157.sh" "$2") >/dev/null 2>&1 3>&- &
     LIVE_PIDS="${LIVE_PIDS:-} -$!"
-    until tr "\0" " " < "/proc/$!/cmdline" 2>/dev/null | grep -q "zz-gl-5157.sh $2"; do kill -0 "$!" 2>/dev/null || fail "gate $2 exited"; done
+    until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q "zz-gl-5157.sh $2"; do kill -0 "$!" 2>/dev/null || fail "gate $2 exited"; done
   }
   run watched_gate "$SANDBOX/t.jsonl" "$SANDBOX/wt"
   assert_output 'ended'
@@ -948,22 +967,6 @@ load 'common'
   assert_output 'queue'
   run watched_gate "$SANDBOX/t3.jsonl" "$SANDBOX/wt/sub"
   assert_output 'queue'
-}
-
-@test "pgrep_pattern reads the literal pattern after pgrep, and nothing for one the shell expands (ar-2121)" {
-  run pgrep_pattern "until ! pgrep -f 'gate-and-land.sh 12'; do sleep 2; done"
-  assert_output 'gate-and-land.sh 12'
-  run pgrep_pattern 'while pgrep -fa "agent-land 7" >/dev/null; do :; done'
-  assert_output 'agent-land 7'
-  run pgrep_pattern 'until ! pgrep -u kb -f gate-and-land.sh; do :; done'
-  assert_output 'gate-and-land.sh'
-  # negative controls: an expanded word, a command with no pgrep pattern
-  run pgrep_pattern 'until ! pgrep -f "gate-and-land.sh $PR"; do :; done'
-  assert_failure
-  run pgrep_pattern 'until ! pgrep -f "$(cat gate.pid)"; do :; done'
-  assert_failure
-  run pgrep_pattern 'sleep 5'
-  assert_failure
 }
 
 @test "end to end: a red gate line is CI running while the session's own gate shell waits for the landing slot (ar-2366)" {
@@ -1043,30 +1046,34 @@ load 'common'
   run_row() { printf '{"workflowName":"%s","workflowPath":"%s.yml","status":"%s","conclusion":%s,"headSha":"%s","createdAt":"2026-10-29T10:%02d:00Z"}' "$1" "${1%% *}" "${@:2}"; }
   open="[$(run_row Tests in_progress null h 10),$(run_row Lint queued null h 20),$(run_row Tests completed '"failure"' old 5)]"
   red="[$(run_row Tests completed '"failure"' h 1),$(run_row Tests completed '"success"' h 2),$(run_row Lint completed '"failure"' h 3),$(run_row Docs completed '"cancelled"' h 4)]"
-  # branch_runs is asked only once CI decides the line
-  branch_runs() { echo x >> "$SANDBOX/asked"; cat "$SANDBOX/runs"; }
-  echo "$open" > "$SANDBOX/runs"
-  [ "$(activity_line parked test - "$SANDBOX" feat/x h "$now")" = parked ]
-  [ "$(activity_line busy test Edit:x "$SANDBOX" feat/x h "$now")" = testing ]
-  [ "$(activity_line busy build Edit:x "$SANDBOX" feat/x h "$now")" = building ]
-  [ "$(activity_line busy agent 'Edit: fleet-sessions' "$SANDBOX" feat/x h "$now")" = editing ]
-  [ ! -e "$SANDBOX/asked" ]
-  [ "$(activity_line busy agent 'Bash: make' "$SANDBOX" feat/x h "$now")" = 'waiting on Tests 20m +1' ]
+  # the runs are the ledger's rows on feat/x (src/sessions/runs.rs branch_runs); a new set clears the pass cache
+  git init -q "$SANDBOX/one"; git -C "$SANDBOX/one" remote add origin git@github.com:o/one.git
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/main"; CACHE="$SANDBOX/pass"
+  runs() { ledger feat/x "$1"; rm -rf "$CACHE"; mkdir -p "$CACHE"; }
+  runs "$open"
+  # the ledger is asked only once CI decides the line
+  [ "$(activity_line parked test - "$SANDBOX/one" feat/x h "$now")" = parked ]
+  [ "$(activity_line busy test Edit:x "$SANDBOX/one" feat/x h "$now")" = testing ]
+  [ "$(activity_line busy build Edit:x "$SANDBOX/one" feat/x h "$now")" = building ]
+  [ "$(activity_line busy agent 'Edit: fleet-sessions' "$SANDBOX/one" feat/x h "$now")" = editing ]
+  [ -z "$(grep '^runs ' "$LEDGER_DIR/calls" 2>/dev/null)" ]
+  [ "$(activity_line busy agent 'Bash: make' "$SANDBOX/one" feat/x h "$now")" = 'waiting on Tests 20m +1' ]
   # runs of another head say nothing about this one
-  [ "$(activity_line idle gate - "$SANDBOX" feat/x other "$now")" = gating ]
+  [ "$(activity_line idle gate - "$SANDBOX/one" feat/x other "$now")" = gating ]
   # Tests went green on a re-run, Lint is red, a cancelled run decides nothing
-  echo "$red" > "$SANDBOX/runs"
-  [ "$(activity_line idle gate - "$SANDBOX" feat/x h "$now")" = 'red on Lint' ]
+  runs "$red"
+  [ "$(activity_line idle gate - "$SANDBOX/one" feat/x h "$now")" = 'red on Lint' ]
   # a workflow is its file: a green under another title clears the red (ar-1048)
-  echo "[$(run_row 'Tests (affected)' completed '"failure"' h 1),$(run_row 'Tests (all)' completed '"success"' h 2)]" > "$SANDBOX/runs"
-  [ "$(activity_line idle gate - "$SANDBOX" feat/x h "$now")" = gating ]
+  runs "[$(run_row 'Tests (affected)' completed '"failure"' h 1),$(run_row 'Tests (all)' completed '"success"' h 2)]"
+  [ "$(activity_line idle gate - "$SANDBOX/one" feat/x h "$now")" = gating ]
   # on a branch a partial run is the gate, so its red counts: FLEET_PARTIAL_RUNS is main_state's alone
-  echo "[$(run_row 'Tests (affected)' completed '"failure"' h 1)]" > "$SANDBOX/runs"
-  [ "$(activity_line idle gate - "$SANDBOX" feat/x h "$now")" = 'red on Tests (affected)' ]
+  runs "[$(run_row 'Tests (affected)' completed '"failure"' h 1)]"
+  [ "$(activity_line idle gate - "$SANDBOX/one" feat/x h "$now")" = 'red on Tests (affected)' ]
   # no dir (the default branch, or no git) reads no CI
+  : > "$LEDGER_DIR/calls"
   [ "$(activity_line idle none - - feat/x h "$now")" = idle ]
   [ "$(activity_line '' - - - - - "$now")" = - ]
-  [ "$(wc -l < "$SANDBOX/asked")" -eq 5 ]
+  [ ! -s "$LEDGER_DIR/calls" ]
 }
 
 @test "a resume that killed its background gate is STALLED with its own fact until the gate runs again (ar-1902)" {

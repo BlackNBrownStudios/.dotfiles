@@ -44,6 +44,7 @@ before it in this list; this entry keeps `main` and the argument parser (.local/
   base         account roots, transcript line parsing, ANSI colour, the --since/--until window, shared session and text helpers
   commands     reading a Bash call: command heads, shell structure, the file a read names
   classify     who typed a prompt (fleet or human), a session's kind, the hook and panel-conf tables those read
+  scan_cache   the per-transcript event cache stats reads through, and the line reader it resumes with
   search       search
   sessions     list, show, cards, roots
   stats        stats
@@ -64,6 +65,30 @@ from claude_recall.sessions import cmd_cards, cmd_list, cmd_roots, cmd_show
 from claude_recall.stats import DEFAULT_KINDS, STATS_KINDS, cmd_stats
 from claude_recall.tool_calls import cmd_tool_calls
 from claude_recall.tool_output import LONG_TURNS, add_kind_json, cmd_tool_output, tool_output_by
+
+
+def add_stats(sub):
+    """The stats subcommand's arguments."""
+    st = sub.add_parser("stats", help="count slash commands, skills, subagents, repeated prompts")
+    st.add_argument("--days", type=int, default=30, help="window in days (default 30)")
+    st.add_argument("--since", type=bound_arg, help="window start, as tool-output (overrides --days)")
+    st.add_argument("--kind", help="comma list of " + ",".join(STATS_KINDS) + " (default "
+                    + ",".join(DEFAULT_KINDS) + "; body, read, script and mention are skill-use signals; bypass, "
+                    "denied and prerow count calls a metadata.replaces row matches: ran, hook-refused, or made "
+                    "before the commit that gave the row its form)")
+    st.add_argument("--origin", choices=["interactive", "auto", "all"], default="all",
+                    help="interactive = a turn in a CLI session (typed, or a dispatched task); "
+                         "auto = headless, /loop fires, peer messages")
+    st.add_argument("--by", choices=["week", "project"], help="split counts by ISO week or repo")
+    st.add_argument("--top", type=int, default=20, help="rows per kind and bucket (0 = all)")
+    st.add_argument("--min", type=int, default=1, help="drop rows seen in fewer sessions")
+    st.add_argument("--min-words", type=int, default=3,
+                    help="prompts shorter than this after masking are not counted")
+    st.add_argument("--project", "-p", help="substring match on repo")
+    st.add_argument("--json", action="store_true")
+    st.add_argument("--warm", action="store_true",
+                    help="bring the event cache for this shape up to date (build it, or add what transcripts grew), print nothing")
+    st.set_defaults(func=cmd_stats)
 
 
 def main():
@@ -103,24 +128,7 @@ def main():
     cd.add_argument("--verbose", "-v", action="store_true", help="count to stderr")
     cd.set_defaults(func=cmd_cards)
 
-    st = sub.add_parser("stats", help="count slash commands, skills, subagents, repeated prompts")
-    st.add_argument("--days", type=int, default=30, help="window in days (default 30)")
-    st.add_argument("--since", type=bound_arg, help="window start, as tool-output (overrides --days)")
-    st.add_argument("--kind", help="comma list of " + ",".join(STATS_KINDS) + " (default "
-                    + ",".join(DEFAULT_KINDS) + "; body, read, script and mention are skill-use signals; bypass, "
-                    "denied and prerow count calls a metadata.replaces row matches: ran, hook-refused, or made "
-                    "before the commit that gave the row its form)")
-    st.add_argument("--origin", choices=["interactive", "auto", "all"], default="all",
-                    help="interactive = a turn in a CLI session (typed, or a dispatched task); "
-                         "auto = headless, /loop fires, peer messages")
-    st.add_argument("--by", choices=["week", "project"], help="split counts by ISO week or repo")
-    st.add_argument("--top", type=int, default=20, help="rows per kind and bucket (0 = all)")
-    st.add_argument("--min", type=int, default=1, help="drop rows seen in fewer sessions")
-    st.add_argument("--min-words", type=int, default=3,
-                    help="prompts shorter than this after masking are not counted")
-    st.add_argument("--project", "-p", help="substring match on repo")
-    st.add_argument("--json", action="store_true")
-    st.set_defaults(func=cmd_stats)
+    add_stats(sub)
 
     to = sub.add_parser("tool-output", help="token use and the tool output behind it")
     to.add_argument("--days", type=int, default=7, help="window in days (default 7)")

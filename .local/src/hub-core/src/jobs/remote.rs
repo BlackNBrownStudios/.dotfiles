@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::{Got, Job, LogRef, Source, State};
+use crate::display::Shown;
 use crate::prom::{self, Series};
 
 fn join(parts: &[&str]) -> String {
@@ -46,7 +47,7 @@ pub(super) fn gate_rows(gates: &[Series], at: i64) -> Vec<Job> {
             );
             j.secs = g.value.map(|v| v as i64);
             j.started = j.secs.map(|v| at - v);
-            j.detail = join(&[g.label("branch"), g.label("worktree")]);
+            j.detail = Shown::note(&join(&[g.label("branch"), g.label("worktree")]));
             j.host = g.label("host").to_string();
             j
         })
@@ -116,7 +117,7 @@ pub(super) fn k8s_rows(
                 from,
                 to: k.finished,
             });
-            j.detail = job;
+            j.detail = Shown::note(&job);
             if k.active {
                 j.secs = k.started.map(|s| at - s);
             } else {
@@ -196,11 +197,11 @@ mod tests {
         let j = gate_rows(&g, 1000);
         assert_eq!((j[0].source, j[0].state), (Source::Unity, State::Running));
         assert_eq!(
-            (j[0].name.as_str(), j[0].started),
+            (j[0].job.as_str(), j[0].started),
             ("pg-agent-9 EditMode", Some(955))
         );
         assert_eq!(
-            (j[0].detail.as_str(), j[0].host.as_str()),
+            (j[0].detail.full(), j[0].host.as_str()),
             ("fix/x pg-agent-9", "workstation")
         );
     }
@@ -221,14 +222,14 @@ mod tests {
         let done = [s(&l("backup-1"), 160.0), s(&l("helm-old"), 20.0)];
         let active = [s(&l("adhoc"), 1.0)];
         let mut j = k8s_rows(&owner, &start, &done, &active, &[], 1000, 50);
-        j.sort_by(|a, b| a.name.cmp(&b.name));
+        j.sort_by(|a, b| a.job.cmp(&b.job));
         assert_eq!(j.len(), 2, "the old non-CronJob Job is not listed");
         assert_eq!(
-            (j[0].name.as_str(), j[0].state),
+            (j[0].job.as_str(), j[0].state),
             ("nas/adhoc", State::Running)
         );
         assert_eq!(
-            (j[1].name.as_str(), j[1].secs, j[1].ok),
+            (j[1].job.as_str(), j[1].secs, j[1].ok),
             ("nas/backup", Some(60), Some(true))
         );
         assert_eq!(

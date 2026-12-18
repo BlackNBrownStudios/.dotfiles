@@ -5,7 +5,7 @@
 
 use super::due::Out;
 use super::sys::{self, epoch_of, run, utc_z, Env, Opt};
-use super::{EX_BAD_CALL, EX_MISSING};
+use super::{session, EX_BAD_CALL, EX_MISSING};
 use crate::clock;
 use crate::json::{self, Value};
 use agent_core::asks::Ask;
@@ -217,8 +217,9 @@ pub fn agent_number(session: &str) -> Option<&str> {
     (digits && (pre.is_empty() || pre.ends_with('-'))).then_some(n)
 }
 
-/// What the card reads about the asking session in one bridge call: whether it is alive, its
-/// transcript, its registry title, and the project's short name when the session is an agent's.
+/// What the card reads about the asking session: whether it is alive, its transcript, its
+/// registry title, and the project's short name (project-name.sh `project_slug`) when the session
+/// is an agent's.
 #[derive(Default)]
 pub struct Facts {
     pub alive: bool,
@@ -238,25 +239,33 @@ impl Facts {
         if sid.is_empty() && project.is_empty() {
             return Facts::default();
         }
-        let r = sys::bash(
-            r#"alive=0 t="" ti="" sl=""
-if [ -n "$1" ]; then
-  session_alive "$1" && alive=1
-  t="$(session_transcript "$1")"
-  ti="$(session_titles <<<"$1" | cut -f2 | head -1)"
-fi
-[ -z "$2" ] || sl="$(project_slug "$2")"
-printf '%s\0%s\0%s\0%s\0' "$alive" "$t" "$ti" "$sl""#,
-            &[sid, project],
-            &Opt::quiet(),
-        );
-        let mut f = r.out.split('\0');
-        let mut next = || f.next().unwrap_or("").to_string();
+        let alive = !sid.is_empty() && session::alive(sid) == Ok(true);
+        let transcript = session::transcript(sid)
+            .map(|t| t.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let title = session::titles(&[sid])
+            .ok()
+            .and_then(|t| t.into_iter().next())
+            .map(|(_, t)| t)
+            .unwrap_or_default();
+        let slug = if project.is_empty() {
+            String::new()
+        } else {
+            sys::bash(
+                &["project-name.sh"],
+                "project_slug \"$1\"",
+                &[project],
+                &Opt::quiet(),
+            )
+            .out
+            .trim()
+            .to_string()
+        };
         Facts {
-            alive: next() == "1",
-            transcript: next(),
-            title: next(),
-            slug: next(),
+            alive,
+            transcript,
+            title,
+            slug,
         }
     }
 }
@@ -692,18 +701,19 @@ mod tests {
     use super::*;
 
     fn fold(s: &str, w: usize) -> String {
-        std::process::Command::new("fold")
-            .args(["-s", "-w", &w.to_string()])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut c| {
-                use std::io::Write;
-                c.stdin.take().unwrap().write_all(s.as_bytes())?;
-                c.wait_with_output()
-            })
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default()
+        crate::spawn(
+            std::process::Command::new("fold")
+                .args(["-s", "-w", &w.to_string()])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped()),
+        )
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(s.as_bytes())?;
+            c.wait_with_output()
+        })
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
     }
 
     #[test]

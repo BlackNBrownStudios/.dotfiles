@@ -2,6 +2,8 @@
 
 use serde::Serialize;
 
+use crate::display::Shown;
+
 /// One focus window as the feed carries it, defined once in agent-core (notes-cli writes it).
 pub use agent_core::board_feed::SprintLine;
 
@@ -11,14 +13,15 @@ pub struct SprintTimes {
     /// A queued sprint's start `MM-DD HH:MM`, else the lock moment, else the day it opened `MM-DD`.
     pub started: String,
     /// The cut `MM-DD HH:MM`, else the due day `MM-DD`, else `-`.
-    pub cut: String,
+    #[serde(rename = "cut")]
+    pub cut_at: String,
     /// Until the cut: `49m`, `3h 20m`, `2d`, `over` once it passed, `-` with no cut; `queued`
     /// for a sprint that has not started.
-    pub left: String,
+    pub left: Shown,
     /// When the open weight lands at the 7-day rate, from now or a queued sprint's start when
     /// later: `~15:40` today, `~11-20 09:00` later, `done` with nothing open,
     /// [`crate::reading::NO_DATA`] with no rate.
-    pub finish: String,
+    pub finish: Shown,
     /// The projected finish falls after the cut.
     pub late: bool,
 }
@@ -33,7 +36,7 @@ pub struct SprintRow {
     #[serde(flatten)]
     pub times: SprintTimes,
     /// `<done>/<committed>`.
-    pub done: String,
+    pub done: Shown,
     /// `none`, `held`, `queued`, `building` or `built`.
     pub build: String,
     /// The next version's sprint, locked while the open one runs: it has not started.
@@ -57,10 +60,10 @@ impl crate::table::Row for SprintRow {
             "project" => Val::Text(self.project.clone()),
             "version" => Val::Text(self.version.clone()),
             "started" => Val::Text(self.times.started.clone()),
-            "cut" => Val::Text(self.times.cut.clone()),
-            "left" => Val::Text(self.times.left.clone()),
-            "done" => Val::Text(self.done.clone()),
-            "finish" => Val::Text(self.times.finish.clone()),
+            "cut" => Val::Text(self.times.cut_at.clone()),
+            "left" => Val::Text(self.times.left.full().to_string()),
+            "done" => Val::Text(self.done.full().to_string()),
+            "finish" => Val::Text(self.times.finish.full().to_string()),
             "build" => Val::Text(self.build.clone()),
             _ => Val::None,
         }
@@ -174,9 +177,9 @@ impl SprintClock for SprintLine {
         };
         SprintTimes {
             started,
-            cut,
-            left,
-            finish,
+            cut_at: cut,
+            left: Shown::chip(&left),
+            finish: Shown::chip(&finish),
             late: matches!((finish_at, end), (Some(f), Some(e)) if f > e),
         }
     }

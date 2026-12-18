@@ -7,7 +7,7 @@
 pt() {
   local p="$1" lane="$2"; shift 2
   local -a on=()
-  [ "$lane" = agent ] && on=(--agent)
+  [ "$lane" = agent ] && on=(--owner agent)
   if [ "$DRY" = 1 ]; then printf 'would run: notes ptask'; printf ' %q' "$p" "${on[@]}" "$@"; echo; return 0; fi
   notes ptask "$p" "${on[@]}" "$@" >/dev/null || { say "$p ($lane): refused: $*"; proof_why "$p ($lane): ptask refused an edit"; FAILED=$((FAILED + 1)); return 1; }
 }
@@ -39,7 +39,7 @@ answer_feed() { sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" 
 triage_cache() { printf '%s/inbox-triage/%s-%s.jsonl' "$INBOX_STATE" "$1" "$2"; }
 
 # answers_kept <cache> <project>: the cached --dry-run answers (one JSON object a line) whose row,
-# by lane and raw, is still among the rows on stdin (a JSON array; those of <project> count), one
+# by owner and raw, is still among the rows on stdin (a JSON array; those of <project> count), one
 # a line. A line cut short (a run killed mid-write) is dropped alone, never the whole cache. A dry
 # run rewrites the cache to those, and appends its new answers after. The rows go in on stdin and
 # the answers as a file: either can pass the 128 KB an argument holds.
@@ -48,8 +48,8 @@ answers_kept() {
   mkdir -p "$(dirname "$cache")"
   # shellcheck disable=SC2016 # jq source, not shell
   if [ -s "$cache" ]; then
-    kept="$(jq -c --arg p "$p" --rawfile c "$cache" '(map(select(.project == $p) | "\(.lane)\u0000\(.raw)") | INDEX(.)) as $live
-      | $c | split("\n")[] | fromjson? | select($live["\(.lane)\u0000\(.raw)"])')" || return 1
+    kept="$(jq -c --arg p "$p" --rawfile c "$cache" '(map(select(.project == $p) | "\(.owner)\u0000\(.raw)") | INDEX(.)) as $live
+      | $c | split("\n")[] | fromjson? | select($live["\(.owner)\u0000\(.raw)"])')" || return 1
   fi
   [ "$DRY" = 1 ] && printf '%s' "${kept:+$kept$'\n'}" >"$cache"
   printf '%s' "$kept"
@@ -83,13 +83,13 @@ managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects 
 lane_batches() {
   local fn="$1" rows="$2" p lane total off size r rc=0 pair
   local -a pairs
-  jq_into pairs lines -r 'group_by([.project, .lane]) | sort_by(-length) | .[] | [.[0].project, .[0].lane] | @tsv' <<<"$rows" \
+  jq_into pairs lines -r 'group_by([.project, .owner]) | sort_by(-length) | .[] | [.[0].project, .[0].owner] | @tsv' <<<"$rows" \
     || { feed_failed "the projects and lanes of the batch"; return 1; }
   for pair in "${pairs[@]}"; do
     IFS=$'\t' read -r p lane <<<"$pair"
     [ -n "$p" ] || continue
     local mine batch
-    mine="$(jq -c --arg p "$p" --arg l "$lane" '[.[] | select(.project == $p and .lane == $l)] | sort_by(.line)' <<<"$rows")" \
+    mine="$(jq -c --arg p "$p" --arg l "$lane" '[.[] | select(.project == $p and .owner == $l)] | sort_by(.line)' <<<"$rows")" \
       && total="$(jq length <<<"$mine")" || { feed_failed "$p ($lane) rows"; rc=1; continue; }
     off=0
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true

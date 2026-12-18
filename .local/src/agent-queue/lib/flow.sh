@@ -19,7 +19,7 @@ flow_steps() {
         elif .items_since == null or (.items_since | fromdateiso8601) >= $end then {} else
         (.steps | INDEX(.step)) as $s
         | def spread($r; $p): {n: $r["\($p)_n"], p50: $r["\($p)_p50_min"], p90: $r["\($p)_p90_min"]};
-        {($d): {queued: $s.queued.in_24h, started: $s.running.in_24h, waiting: $s.waiting.in_24h,
+        {($d): {queued: $s.queued.in_24h, started: $s.running.in_24h,
           review: $s.review.in_24h, done: $s.done.in_24h, ok: $s.done.done_ok, failed: $s.done.done_failed,
           cancelled: $s.done.done_cancelled, lead_minutes: spread($s.done; "lead"),
           wait_minutes: spread($s.queued; "dwell"), run_minutes: spread($s.running; "dwell")}} end' 2>/dev/null) ||

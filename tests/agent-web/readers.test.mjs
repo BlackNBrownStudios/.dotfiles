@@ -35,7 +35,7 @@ const SITES = [
   { file: "action.rs", fn: "answer", n: 1, by: "keeps: parses what the row's own command printed into its answer" },
   { file: "jobs.rs", fn: "log", n: 1, by: "keeps: parses the row's own log reference; hub_core reads the log" },
   { file: "watcher.rs", fn: "project_dirs", n: 1, by: "keeps: file-watcher targets, not a store read" },
-  { file: "main.rs", fn: "ask_preview", n: 1, by: "keeps: serves the bytes of the file hub_core::outbound names" },
+  { file: "asks.rs", fn: "ask_preview", n: 1, by: "keeps: serves the bytes of the file hub_core::outbound names" },
   { file: "remote.rs", fn: "run", n: 1, by: "keeps: runs a command on a worker host" },
   { file: "stack.rs", fn: "picture", n: 1, by: "keeps: serves the svg a hub_core flow row names" },
 ];

@@ -5,7 +5,7 @@ const FOCUS: &str =
     "# demo\nVersion: v0.2.0 #alpha #prio/focus\nFocus until: 2099-01-01 00:00 +0000\n\n## Tasks\n";
 
 /// A focus sheet `name` whose v0.2.0 window is locked from `at` for 4 hours, v0.2.1 queued
-/// behind it, then its README set to `readme`. A shipped row on `at`'s day gives the lock its
+/// behind it, then the sheet's header above `## Tasks` set to `readme`'s, its rows kept. A shipped row on `at`'s day gives the lock its
 /// capacity ([`crate::window::capacity`]). [`crate::window::runs_sprints`] reads the real clock,
 /// so `at` near now runs the lock and `at` 5 hours back has cut it.
 fn locked_sheet(name: &str, readme: &str, at: chrono::NaiveDateTime) -> std::path::PathBuf {
@@ -13,8 +13,7 @@ fn locked_sheet(name: &str, readme: &str, at: chrono::NaiveDateTime) -> std::pat
     write_agent_sheet(
         &dir,
         &format!(
-            "# demo - agent board\n\n## Tasks\n\
-                 - [ ] fix(a): open one #size/s <!-- id:dm-1 -->\n\
+            "- [ ] fix(a): open one #size/s <!-- id:dm-1 -->\n\
                  - [ ] fix(a): next one #size/s #v0.2.1 <!-- id:dm-2 -->\n\
                  ### Done\n\
                  - [x] fix(z): shipped #size/xl <!-- id:dm-3 pr:9 done:{} -->\n",
@@ -24,7 +23,11 @@ fn locked_sheet(name: &str, readme: &str, at: chrono::NaiveDateTime) -> std::pat
     let ix = crate::epics::Index::of(&dir, Some((0, 2, 0)));
     crate::window::lock_sprint(&dir, "demo", (0, 2, 0), at, 240, &ix).unwrap();
     crate::window::queue_sprint(&dir, "demo", (0, 2, 0), None, at, 240).unwrap();
-    std::fs::write(dir.join("README.md"), readme).unwrap();
+    let path = dir.join("README.md");
+    let got = std::fs::read_to_string(&path).unwrap();
+    let rows = &got[got.find("## Tasks").unwrap()..];
+    let head = &readme[..readme.find("## Tasks").unwrap()];
+    std::fs::write(&path, format!("{head}{rows}")).unwrap();
     dir
 }
 
@@ -75,20 +78,21 @@ fn a_focus_project_or_a_running_lock_shows_sprints() {
 /// `#prio/focus`, dropped out of `.sprints`, and its v0.5.7 window went uncut (ar-6978).
 #[test]
 fn the_open_window_is_listed_for_the_cut_focus_or_not() {
-    // (sprints, windows) as the feed lists them: versions, and whether the window holds rows.
+    // (sprints, windows) as the feed lists them: versions, whether the window holds rows, and
+    // how many of the version's closed rows it does not hold (dm-3 closed before the lock).
     let lists = |dir: &std::path::Path, at: chrono::NaiveDateTime| {
         let (proj, rows) = feed_for_dir("bnb", "demo", dir, at.date());
         let s: Vec<String> = sprint_lines(std::slice::from_ref(&proj), (&rows, &[]), at)
             .into_iter()
             .map(|s| s.wire.version)
             .collect();
-        let w: Vec<(String, bool)> = open_window(&proj, (&rows, &[]), at)
+        let w: Vec<(String, bool, usize)> = open_window(&proj, (&rows, &[]), at)
             .into_iter()
-            .map(|s| (s.wire.version, !s.tasks.is_empty()))
+            .map(|s| (s.wire.version, !s.tasks.is_empty(), s.closed_uncommitted))
             .collect();
         (s, w)
     };
-    let open = vec![("v0.2.0".to_string(), true)];
+    let open = vec![("v0.2.0".to_string(), true, 1)];
     let now = chrono::Local::now().naive_local();
     let dir = locked_sheet("feed-windows", FOCUS, now);
     assert_eq!(

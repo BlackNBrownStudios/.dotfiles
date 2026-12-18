@@ -19,7 +19,7 @@ load 'run'
   mkdir -p "$FLEET_DISPATCH_DIR"
   for k in 'ci: suite.sh retries a batch that dies before any class starts' \
            'main rebuild drift: buildall moves prefabs, commit a rebuild on main'; do
-    jq -cn --arg k "$k" '{project: "game", lane: "agent", key: $k, verdict: "dispatch", size: "S",
+    jq -cn --arg k "$k" '{project: "game", owner: "agent", key: $k, verdict: "dispatch", size: "S",
       clear: true, agent_only: true}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
@@ -53,7 +53,7 @@ load 'run'
   f=$(qitem running gm-1)
   [ -n "$f" ] || fail "the promoted item is not running"
   assert_equal "$(qfield "$f" from)" 'board:game:gm-1'
-  assert_equal "$(qfield "$f" priority) $(qfield "$f" lane) $(qfield "$f" profile) $(qfield "$f" area)" 'high agent bnb fix crash on load'
+  assert_equal "$(qfield "$f" priority) $(qfield "$f" owner) $(qfield "$f" profile) $(qfield "$f" area)" 'high agent bnb fix crash on load'
   assert_equal "$(qfield "$f" session) $(qfield "$f" origin) $(qfield "$f" model)" 'lab:game-agent-1 run opus'
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
   # The session lands through agent-land, which closes the item and its row: the brief names no ptask.
@@ -62,7 +62,7 @@ load 'run'
   assert_called 'The PR body carries the line "Item: gm-1" and the line "Task: gm-1".'
   run grep -c 'ptask game done' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # A question blocks one step, and reap, not the session, moves the item to waiting.
+  # A question blocks one step, and reap, not the session, holds the item on the ask.
   assert_called 'only that step is blocked, not the task'
   assert_called 'once the ask is all that is left, run /wind-down auto'
   assert_called 'If wind-down will not close, end your turn on the question and leave this window open'

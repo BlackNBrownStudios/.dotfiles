@@ -57,6 +57,8 @@ INBOX_PLAN_MAX="$(settings_require runner.inbox-plan.INBOX_PLAN_MAX)" || exit 1
 INBOX_PLAN_REVIEW_MAX="$(settings_require runner.inbox-plan.INBOX_PLAN_REVIEW_MAX)" || exit 1
 # shellcheck source=/dev/null
 . "$HERE/../lib/inbox-epics.sh"
+# shellcheck source=../lib/board-keys.sh
+. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE, BOARD_TAGS_ERE: keyed_title
 # shellcheck source=/dev/null
 . "$HERE/../lib/prompt-render.sh"
 # The planner's instructions, a template its conf names as PROMPT (judges.md): found beside this
@@ -73,25 +75,27 @@ GATE_RC=6       # `ptask file` and `add`: the board's intake (QUEUE.md "Admissio
 INBOXED_RC=4    # `ptask file` and `ptask add`: the row stays in the Inbox, mostly the door's "not ready for the agent board" (e.g. #size/l)
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
+# shellcheck source=../lib/scratch.sh
+. "$HERE/../lib/scratch.sh"   # scratch_open, scratch_mktemp
 clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 
 # The record's lines left for the planner (inbox-triage leave_for_plan), by the project whose Inbox
-# holds them and their words: {lane, project (the board it is filed on), since}. The newest such
+# holds them and their words: {owner, project (the board it is filed on), since}. The newest such
 # record wins.
 # shellcheck disable=SC2016 # jq source, not shell
 PLAN_LEFT_JQ='reduce (inputs | select((.text | type) == "string" and ((.action == "left" and ((.why // "") | startswith("plan: "))) or .action == "planned"))) as $r
   ({}; ($r.from + "\t" + $r.text) as $k
     | if $r.action == "planned" then del(.[$k])
       else ($r.why | capture("^plan: lane (?<lane>agent|human)(; project (?<p>[^;]+))?") // {}) as $w
-        | .[$k] = {lane: ($w.lane // "human"), project: ($w.p // $r.from), since: ($r.ts // "")} end)'
+        | .[$k] = {owner: ($w.lane // "human"), project: ($w.p // $r.from), since: ($r.ts // "")} end)'
 
 # The Inbox lines of one project ($from, `ptask inbox --json` on stdin) left for the planner and not
-# refused since, as JSON lines: {project, from, lane, text, raw, details, since, requested, hold}. A
+# refused since, as JSON lines: {project, from, owner, text, raw, details, since, requested, hold}. A
 # line with no #from/ is the person's want (requested); hold when they typed #plan and no #go.
 # shellcheck disable=SC2016 # jq source, not shell
 WAITING_JQ='.[] | ($left[$from + "\t" + .text]) as $l | select($l != null and ($seen[$from + "\t" + .text] | not))
   | select($only == "" or $l.project == $only or $from == $only)
-  | {project: $l.project, from: $from, lane: $l.lane, text, raw, details: (.details // []), since: $l.since,
+  | {project: $l.project, from: $from, owner: $l.owner, text, raw, details: (.details // []), since: $l.since,
      requested: (.text | test("(^|\\s)#from/\\S") | not)}
   | .hold = (.requested and (.text | test("(^|\\s)#plan(\\s|$)"; "i")) and (.text | test("(^|\\s)#go(\\s|$)"; "i") | not))'
 
@@ -163,7 +167,7 @@ brief_refused() {
 add_splits() {
   local p="$1" id="$2" lane="$3" line="$4" r goal check rc n=0 waiting=0; shift 4
   local -a lanes=() after=() brief
-  [ "$lane" = agent ] && lanes=(--agent)
+  [ "$lane" = agent ] && lanes=(--owner agent)
   for r; do
     IFS=$'\x1f' read -r r goal check <<<"$r"
     r="$(clean 150 <<<"$r")"; [ -n "$r" ] || continue
@@ -256,7 +260,7 @@ brief_lines() {
 brief_row() {
   local p="$1" id="$2" lane="$3" raw="$4" text="$5" err
   local -a lanes=()
-  [ "$lane" = agent ] && lanes=(--agent)
+  [ "$lane" = agent ] && lanes=(--owner agent)
   if [ "$DRY" = 1 ]; then
     printf 'would brief [%s] %s:' "$p" "$id"; printf ' %q' "${dets[@]}"; echo; PLANNED=$((PLANNED + 1)); return 0
   fi
@@ -274,16 +278,16 @@ brief_row() {
 # row, or a waiting Inbox line (WAITING_JQ) filed planned (file_planned).
 plan_row() {
   local row="$1" board="$2" p id lane text raw details open epics epic repo sub prompt out rc wd err ans first
-  p="$(jq -r .project <<<"$row")"; id="$(jq -r '.id // ""' <<<"$row")"; lane="$(jq -r .lane <<<"$row")"
+  p="$(jq -r .project <<<"$row")"; id="$(jq -r '.id // ""' <<<"$row")"; lane="$(jq -r .owner <<<"$row")"
   # Where a refusal is recorded: the project whose Inbox holds the line, or the backfilled row's.
   local who; who="$(jq -r '.from // .project' <<<"$row")"
   text="$(jq -r .text <<<"$row")"; raw="$(jq -r .raw <<<"$row")"
   # How messages name it: the row by id, a line by its words.
   local at="$p${id:+ $id}"; [ -n "$id" ] || at="$at (${text:0:60})"
   details="$(jq -r '.details[]?' <<<"$row")"
-  # The open rows of the same owner (#owner/ tag, else sheet; ar-7683): a line has no owner yet, so its lane is it.
-  open="$(jq -r --arg p "$p" --arg l "$(jq -r '.owner // .lane' <<<"$row")" --arg id "$id" '.rows[]
-    | select(.project == $p and (.owner // .lane) == $l and .state != "done" and .id != $id) | "\(.id)\t\(.text)"' <<<"$board" | cut -c1-160)"
+  # The open rows of the same owner (ar-7683).
+  open="$(jq -r --arg p "$p" --arg l "$lane" --arg id "$id" '.rows[]
+    | select(.project == $p and .owner == $l and .state != "done" and .id != $id) | "\(.id)\t\(.text)"' <<<"$board" | cut -c1-160)"
   epics="$(epics_open "$board")"
   repo="$(project_repo_path "$p")"; sub="$(project_field "$p" path)"
   [ -n "$repo" ] && [ -d "$repo" ] || repo=""
@@ -294,7 +298,7 @@ plan_row() {
   # A template that does not render is this script's fault, not the row's: no refusal on the record.
   prompt_render_into prompt "$PLAN_PROMPT" || { say "$at: $PLAN_PROMPT did not render"; proof_why "$at: its prompt did not render"; FAILED=$((FAILED + 1)); return 1; }
   [ -n "$repo" ] && add=(--add-dir "$repo")
-  wd="$(mktemp -d)"; err="$(mktemp)"
+  wd="$(scratch_mktemp -d)" && err="$(scratch_mktemp)" || { say "$at: no scratch dir for the model call"; proof_why "$at: no scratch dir for the model call"; FAILED=$((FAILED + 1)); return 1; }
   # shellcheck disable=SC2086 # a word list by design, overridable in tests
   # An empty directory, so no repo's Stop hook answers in place of the model. The prompt goes on
   # stdin: a board's open rows outgrow the kernel's 128 KiB cap on one argument (E2BIG, exit 126).
@@ -320,6 +324,19 @@ plan_row() {
   plan_brief "$row" "$ans" || { brief_refused "$who" "$text" "$sig"; return; }
   [ "$BACKFILL" = 1 ] && { brief_row "$p" "$id" "$lane" "$raw" "$text"; return; }
   file_planned "$row" "$ans" "$board" "$epics"
+}
+
+# keyed_title <line text>: the line as written, its leading #tags (a priority, #from/) moved after its
+# title, when that title opens with a key fleet-bench files a red row by (lib/board-keys.sh); status
+# 1 for any other line. Such a row keeps its words, uncut, and takes the plan as detail lines and a
+# size only: board_upsert finds a red's row by its key, so a model's title left the next red of the
+# same runner with no row, and it filed a twin (ar-9290, ar-9301 and ar-9306, one playground-train
+# red; inbox-triage files a keyed line as written the same way, ar-8344).
+keyed_title() {
+  local t=$1 tags=''
+  [[ $t =~ $BOARD_TAGS_ERE ]] && { tags=${BASH_REMATCH[0]}; t=${t:${#tags}}; }
+  [[ $t =~ $BOARD_KEY_ERE ]] || return 1
+  printf '%s\n' "$t${tags:+ ${tags% }}"
 }
 
 # plan_words <words>: the model's row without the words this script or the writer sets (#plan, #go,
@@ -361,9 +378,10 @@ SPLIT_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
 file_planned() {
   local row="$1" ans="$2" board="$3" epics="$4" p from lane text raw size as parent hold why out err errf rc id
   local -a rows=() args=()
-  p="$(jq -r .project <<<"$row")"; from="$(jq -r .from <<<"$row")"; lane="$(jq -r .lane <<<"$row")"
+  p="$(jq -r .project <<<"$row")"; from="$(jq -r .from <<<"$row")"; lane="$(jq -r .owner <<<"$row")"
   text="$(jq -r .text <<<"$row")"; raw="$(jq -r .raw <<<"$row")"; hold="$(jq -r .hold <<<"$row")"
-  as="$(plan_words "$(jq -r '.row // "" | tostring' <<<"$ans" | clean 150)")"
+  as="$(keyed_title "$text")" || as="$(jq -r '.row // "" | tostring' <<<"$ans" | clean 150)"
+  as="$(plan_words "$as")"
   [ -n "$as" ] || { refused "$from" "the plan named no row" "$text"; return 1; }
   as="$(line_words "$as" "$text")"
   [ "$hold" = true ] || mapfile -t rows < <(jq -r "$SPLIT_JQ" <<<"$ans")
@@ -378,7 +396,7 @@ file_planned() {
   parent="$(plan_parent "$p" "$text" "$ans" "$board" "$epics")"
   as="$as${parent:+ #of/$parent}"
   args=(--as "$as" "${dets[@]}" --why "inbox-plan: $why")
-  [ "$lane" = agent ] && args+=(--lane agent)
+  [ "$lane" = agent ] && args+=(--owner agent)
   [ "$p" = "$from" ] || args+=(--project "$p")
   [ "$(jq -r .requested <<<"$row")" = true ] && args+=(--want human)
   if [ "$DRY" = 1 ]; then
@@ -386,7 +404,7 @@ file_planned() {
     [ "$hold" != true ] || printf ' then hold it for review'
     echo; return 0
   fi
-  errf="$(mktemp)"
+  errf="$(scratch_mktemp)" || { say "$from: no scratch dir for notes ptask file, so $text is not filed"; FAILED=$((FAILED + 1)); return 1; }
   out="$(notes ptask "$from" --exact file "${args[@]}" -- "$raw" 2>"$errf")"; rc=$?
   err="$(<"$errf")"; rm -f -- "$errf"
   [ "$rc" != "$INBOXED_RC" ] || { door_refused "$from" "$text" "$err"; return; }
@@ -409,8 +427,8 @@ file_planned() {
   [ "$hold" = true ] || return 0
   local i; local -a dv=()
   for ((i = 1; i < ${#dets[@]}; i += 2)); do dv+=("${dets[i]}"); done
-  hold_row "$(jq -c --arg p "$p" --arg id "$id" --arg l "$lane" --arg t "$as" \
-    '{project: $p, id: $id, lane: $l, text: $t, details: $ARGS.positional, profile: (first(.projects[]? | select(.project == $p) | .profile) // "")}' --args "${dv[@]}" <<<"$board")"
+  hold_row "$(jq -c --arg p "$p" --arg id "$id" --arg t "$as" \
+    '{project: $p, id: $id, text: $t, details: $ARGS.positional, profile: (first(.projects[]? | select(.project == $p) | .profile) // "")}' --args "${dv[@]}" <<<"$board")"
 }
 
 # door_refused <from> <text> <stderr>: a filing that left the line in the Inbox (exit INBOXED_RC).
@@ -456,20 +474,19 @@ gate_kept() {
 }
 
 # hold_row <row json>: start the row as a plan item, for the person to review its plan. Returns 3
-# when the row waits on a gate, so its slot goes to the next row.
+# when the row waits on a gate, so its slot goes to the next row. The row is always the human's: a held
+# row carries #plan, which the agent board's door refuses (notes-cli ready.rs).
 hold_row() {
-  local row="$1" p id lane prof text details f out rc
-  p="$(jq -r .project <<<"$row")"; id="$(jq -r .id <<<"$row")"; lane="$(jq -r .lane <<<"$row")"
+  local row="$1" p id prof text details f out rc
+  p="$(jq -r .project <<<"$row")"; id="$(jq -r .id <<<"$row")"
   prof="$(jq -r '.profile // ""' <<<"$row")"; text="$(jq -r .text <<<"$row")"
   details="$(jq -r '.details[]?' <<<"$row")"
   if [ "$DRY" = 1 ]; then printf 'would hold [%s] %s in a plan session: %s\n' "$p" "$id" "$text"; HELD=$((HELD + 1)); return 0; fi
-  local -a lanes=()
-  [ "$lane" = agent ] && lanes=(--agent)
-  f="$(mktemp)"
+  f="$(scratch_mktemp)" || { say "$p $id: not held: no scratch dir for its brief"; proof_why "$p $id: not held: no scratch dir for its brief"; FAILED=$((FAILED + 1)); return 1; }
   printf '%s\n' "Plan this board row before anything is built. The person asked for it and reviews the plan: $text" \
     ${details:+"Its detail lines:" "$details"} "" \
     "Read the code you need, then write a phased plan to ~/.claude/plans/ that meets ~/.local/src/docs/planning.md, with what only the person can decide asked in it, and call ExitPlanMode: it waits there for their approval. Once approved, build it as ~/.claude/skills/one-shot/SKILL.md does; a plan of more than one phase queues its later phases with agent-queue add --plan." >"$f"
-  out="$(fleet-dispatch start ${prof:+--profile "$prof"} --project "$p" "${lanes[@]}" --row "$id" --brief "$f" --mode plan 2>&1)"; rc=$?
+  out="$(fleet-dispatch start ${prof:+--profile "$prof"} --project "$p" --row "$id" --brief "$f" --mode plan 2>&1)"; rc=$?
   rm -f -- "$f"
   # Promoted but not started (a busy start lock, no worktree): the plan item is queued and a
   # dispatch pass starts it, so the row is held all the same.
@@ -662,6 +679,8 @@ main() {
   return "$rc"
 }
 
+# Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  scratch_open inbox-plan || say "no scratch dir under ${TMPDIR:-/tmp}"
   main "$@"
 fi

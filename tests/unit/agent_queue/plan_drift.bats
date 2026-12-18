@@ -1,0 +1,77 @@
+#!/usr/bin/env bats
+# `agent-queue plan-drift` (ar-10393): a phase a done item landed ok, read the way plan_landed reads it for
+# dispatch (its plan: and phases:, else its task's "Phase N of the plan <file>" line), whose box in that plan is
+# still `- [ ]`, is one "<plan> P<n> <slug> <pr>" line and exit 1. The port plan sat with five landed phases
+# unticked because a writer skipped the tick and nothing read the two records against each other.
+# Negative control: the same store with every landed box ticked reads clean.
+
+setup() {
+  load '../../vendor/bats-support/load'
+  load '../../vendor/bats-assert/load'
+  load '../../helpers/sandbox'
+  sandbox_init basic
+  sandbox_split_tool agent-queue
+  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
+  export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_START=0
+  unset AGENT_STORE_DIR AGENT_STORE_HOOK
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/store-sync"
+  chmod +x "$SANDBOX/bin/store-sync"
+  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review,done/2026-12-08}
+  PLAN="$SANDBOX/mp.md"
+  CANON=$(realpath -m "$PLAN")
+  # ar-1 carries plan: and phases:; ar-2 only its task line, as the port's 2026-12-08 refile wrote them;
+  # ar-3 closed failed, so its open box is no drift. Slugs that are not mp-p<N>, so add --plan finds them
+  # only through plan_landed, never by its own chain slug.
+  done_item ar-1 ok "plan: $PLAN"$'\n'"phases: 1"$'\n'"pr: BNB/x#1" 'P1: the reader'
+  done_item ar-2 ok "pr: BNB/x#2" "Phase 2 of the plan $PLAN: the writer"
+  done_item ar-3 failed '' "Phase 3 of the plan $PLAN: docs"
+}
+
+# plan <box1> <box2> <box3> -- each " " or "x".
+plan() { printf '%s\n' '# mp' '' '## Phases' '' "- [$1] P1 the reader" "- [$2] P2 the writer" "- [$3] P3 docs" > "$PLAN"; }
+
+# done_item <slug> <status> <extra frontmatter> <task first line>
+done_item() {
+  printf 'slug: %s\nproject: game\nmode: oneshot\nstatus: %s\n%s\nfinished: 2026-12-08T10:00:00Z\n---\n%s\n' \
+    "$1" "$2" "$3" "$4" > "$AGENT_QUEUE_DIR/done/2026-12-08/20261208-100000-$1.md"
+}
+
+@test "a landed phase left unticked is a drift line naming plan, phase, item and PR, by plan: and by task line" {
+  plan ' ' ' ' ' '
+  run agent-queue plan-drift
+  assert_failure 1
+  assert_line "$CANON"$'\tP1\tar-1\tBNB/x#1'
+  assert_line "$CANON"$'\tP2\tar-2\tBNB/x#2'
+  refute_output --partial ar-3
+  [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "negative control: every landed box ticked reads clean; one unticked again goes red" {
+  plan x x ' '
+  run agent-queue plan-drift
+  assert_success
+  assert_output ''
+  plan x ' ' ' '
+  run agent-queue plan-drift
+  assert_failure 1
+  assert_output "$CANON"$'\tP2\tar-2\tBNB/x#2'
+}
+
+@test "a deferred box is no drift, and a plan file gone is none either" {
+  printf '%s\n' '# mp' '' '## Phases' '' '- [-] P1 the reader' '- [x] P2 the writer' '- [ ] P3 docs' > "$PLAN"
+  run agent-queue plan-drift
+  assert_success
+  rm "$PLAN"
+  run agent-queue plan-drift
+  assert_success
+  assert_output ''
+}
+
+@test "add --plan skips the same phases through plan_landed, by plan: and by task line" {
+  plan ' ' ' ' ' '
+  run agent-queue add --plan "$PLAN" --project game --dry-run
+  assert_success
+  assert_output --partial "phase 1 of mp.md already landed on item ar-1"
+  assert_output --partial "phase 2 of mp.md already landed on item ar-2"
+  assert_output --partial "would queue mp-p3"
+}

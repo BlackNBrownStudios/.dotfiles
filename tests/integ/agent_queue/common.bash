@@ -84,9 +84,9 @@ plan_fixture() {
 - [ ] 2. Second thing: details
   - [ ] a step inside phase 2
 - [-] 3. Deferred thing
-- [ ] 4. Fourth thing. More words
+- [ ] 4. Fourth thing. More words (after 2; needs the second thing)
 - [ ] 5. Fifth thing (with 4): shares the branch of 4
-- [ ] 6. Sixth thing
+- [ ] 6. Sixth thing (after 4; needs the fourth thing)
 
 ## Verification
 
@@ -95,8 +95,8 @@ EOF
 }
 
 # ar-2922: an add --plan that stopped part way (a lock it timed out on) left the first items of a chain.
-chain_plan() {  # <name>: a four-phase plan, each phase after the one before
-  printf '# %s\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two\n- [ ] 3. three\n- [ ] 4. four\n' "$1" > "$SANDBOX/$1.md"
+chain_plan() {  # <name>: a four-phase plan, each phase after the one before by its marker
+  printf '# %s\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (after 1; needs one)\n- [ ] 3. three (after 2; needs two)\n- [ ] 4. four (after 3; needs three)\n' "$1" > "$SANDBOX/$1.md"
 }
 
 # A test that leaves a writer or reader waiting on a held lock: a failed assert must not leave it behind.
@@ -145,7 +145,7 @@ case " $* " in
 *' list '*) [ ! -e "$NOTES_FIXTURE/list.rc" ] || exit 1; cat "$NOTES_FIXTURE/list.out" 2>/dev/null ;;
 *' epics '*) cat "$NOTES_FIXTURE/epics.out" 2>/dev/null; exit 0 ;;
 *' board '*) cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;
-' log --trace '*) [ ! -e "$NOTES_FIXTURE/trace.fail" ] || { echo "notes: index locked" >&2; exit 2; }; [ -s "$NOTES_FIXTURE/trace" ] || { echo "no event in the record matches" >&2; exit 1; }; cat "$NOTES_FIXTURE/trace"; exit 0 ;;
+' log --trace '*) [ ! -e "$NOTES_FIXTURE/trace.fail" ] || { echo "notes: index locked" >&2; exit 2; }; [ ! -s "$NOTES_FIXTURE/trace" ] || cat "$NOTES_FIXTURE/trace"; exit 0 ;;
 esac
 STUB
   chmod +x "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-shared"
@@ -166,7 +166,7 @@ printf ' caller=[%s] locks=[%s] fds=[' "$(tr '\0' ' ' < "/proc/$1/cmdline" | cut
 for fd in /proc/[0-9]*/fd/*; do
   [ "$(stat -L -c %i "$fd" 2>/dev/null)" = "$ino" ] || continue
   p=${fd#/proc/}; p=${p%%/*}
-  printf ' %s:%s' "$p" "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | cut -c1-120)"
+  printf ' %s:%s' "$p" "$(tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline" | cut -c1-120)"
 done
 printf ']'
 EOS

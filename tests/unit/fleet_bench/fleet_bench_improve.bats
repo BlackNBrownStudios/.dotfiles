@@ -68,7 +68,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_output 'ar-92 claims revert_rate from 0.25'
   run grep ' add ' "$NLOG"
-  assert_output 'ptask agent-runtime --agent add fix(ci): retry flaky steps once #kpi/revert_rate #size/s --detail check: kpi revert_rate from 0.25 (max 0.1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
+  assert_output 'ptask agent-runtime --owner agent add fix(ci): retry flaky steps once #kpi/revert_rate #size/s --detail check: kpi revert_rate from 0.25 (max 0.1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
   run jq -c 'del(.at)' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '{"type":"claim","kpi":"revert_rate","subject":"ar-92","from":0.25,"bound":"max","threshold":0.1}'
   # a size the text already carries is kept
@@ -207,7 +207,7 @@ check_fixture() {
   "$SUBJECT_TRIAGE" retro
   run grep ' add ' "$NLOG"
   # no done item landed ar-3, so the bare pr:983 names no repo
-  assert_output 'ptask agent-runtime --agent add fix(kpi): find why merged_prs went from 8 to 2 after PR 983 (repo unknown); revert it only if it is the cause #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
+  assert_output 'ptask agent-runtime --owner agent add fix(kpi): find why merged_prs went from 8 to 2 after PR 983 (repo unknown); revert it only if it is the cause #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench --cause kpi:merged_prs'
   run jq -c 'select(.subject == "ar-92") | del(.at)' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '{"type":"claim","kpi":"merged_prs","subject":"ar-92","from":2,"bound":"min","threshold":1}'
   : > "$NLOG"
@@ -217,6 +217,16 @@ check_fixture() {
   refute grep -q ' add ' "$NLOG"
   run outcome
   assert_output --partial NOOP
+  # merged_prs still reads 2, worse than the 8 it fell from: the find-the-cause row stays open
+  run grep -c 'cause:kpi:merged_prs origin:fleet-bench' "$BOARD"
+  assert_output 1
+  # a later regression from 2 that the 7d value is back to reads flat: the KPI recovered, so its row retires (P6)
+  # bounded: a test fixture value
+  jq -cn --argjson t "$T0" '{type: "verdict", at: ($t + 1), kpi: "merged_prs", subject: "ar-9", from: 2, verdict: "regressed", bound: "min", threshold: 1}' >> "$FLEET_BENCH_DIR/effect.jsonl"
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  run grep -c 'cause:kpi:merged_prs' "$BOARD"
+  assert_output 0
 }
 
 @test "retro check: a row closed with a bare pr:N names <owner/repo>#N from the done item that landed it, and asks for the cause (ar-8315)" {
@@ -240,14 +250,14 @@ check_fixture() {
 
 @test "upsert: a key a person started on the human sheet is neither filed nor reopened; an open copy dispatch left there is a stray, so the key is filed again (ar-6265)" {
   kpi_setup
-  printf 'board.md\t5\tcheck(watch): board-chain tripped since 2026-11-24, x (agent row ar-77)\t- [/] check(watch): board-chain tripped since 2026-11-24, x (agent row ar-77) <!-- id:hm-5 -->\n' > "$BOARD.agent-runtime"
+  printf 'board.md\t5\tcheck(watch): board-chain tripped since 2026-11-24, x (agent row ar-77)\t- [/] check(watch): board-chain tripped since 2026-11-24, x (agent row ar-77) <!-- %s -->\n' "$(caused 'check(watch): board-chain tripped since' hm-5)" > "$BOARD.agent-runtime"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): board-chain tripped since' 'check(watch): board-chain tripped since 2026-11-25, y' '#high')
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
   assert_success
   assert_line --partial 'started on the human sheet, left there'
   assert_line '0'
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 0
   # Negative control: an open, unstarted copy is no person's work, so the red is the agent board's again
   # (triage_twins then drops the copy).
@@ -255,7 +265,7 @@ check_fixture() {
   run up
   assert_success
   assert_line '1'
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 1
 }
 
@@ -264,8 +274,8 @@ check_fixture() {
   agent_feed open doing open
   # a human-lane row, one in a project with automation off and one in another profile are not the agent
   # board's. Their weight stays off board_days, and so do closes with no PR, in another profile or with automation off.
-  jq -c '.rows += [{profile: "personal", project: "game", lane: "human", state: "open", weight: 50}, {profile: "personal", project: "off", lane: "agent", state: "open", automation: false, weight: 50}, {profile: "work", project: "other", lane: "agent", state: "open", weight: 50}]
-    | .done += [{profile: "personal", project: "game", lane: "agent", prs: [], weight: 70}, {profile: "work", project: "other", lane: "agent", prs: ["o/r#2"], weight: 70}, {profile: "personal", project: "off", lane: "agent", automation: false, prs: ["o/r#3"], weight: 70}, {profile: "personal", project: "game", lane: "human", prs: ["o/r#4"], weight: 70}]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+  jq -c '.rows += [{profile: "personal", project: "game", owner: "human", state: "open", weight: 50}, {profile: "personal", project: "off", owner: "agent", state: "open", automation: false, weight: 50}, {profile: "work", project: "other", owner: "agent", state: "open", weight: 50}]
+    | .done += [{profile: "personal", project: "game", owner: "agent", prs: [], weight: 70}, {profile: "work", project: "other", owner: "agent", prs: ["o/r#2"], weight: 70}, {profile: "personal", project: "off", owner: "agent", automation: false, prs: ["o/r#3"], weight: 70}, {profile: "personal", project: "game", owner: "human", prs: ["o/r#4"], weight: 70}]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   echo board_days_max=2 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" room
   assert_failure
@@ -307,44 +317,47 @@ check_fixture() {
 
 @test "upsert: two open rows on one key edit the first by its id and drop the twin as its dup, so the write never fails (ar-5690)" {
   kpi_setup
-  printf 'board.md\t2\tcheck(watch): spend tripped since 2026-11-24, x\t- [/] check(watch): spend tripped since 2026-11-24, x <!-- id:ar-31 -->\nboard.md\t3\tcheck(watch): spend tripped since 2026-11-25, y\t- [ ] check(watch): spend tripped since 2026-11-25, y #low <!-- id:ar-32 -->\n' >> "$BOARD"
+  board_row / 'check(watch): spend tripped since 2026-11-24, x <!-- id:ar-31 -->'
+  board_row ' ' 'check(watch): spend tripped since 2026-11-25, y #low <!-- id:ar-32 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-25, z' '#high')
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
   assert_success
   refute_output --partial 'board write failed'
   assert_output --partial '0 added, 1 refreshed, 1 twins dropped'
-  run grep -c -- '--agent drop ar-32 --dup ar-31$' "$NLOG"
+  run grep -c -- '--owner agent drop ar-32 --dup ar-31$' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent edit ar-31 --text check(watch): spend tripped since 2026-11-25 #size/s --detail z$' "$NLOG"
+  run grep -c -- '--owner agent edit ar-31 --text check(watch): spend tripped since 2026-11-25 #size/s --detail z$' "$NLOG"
   assert_output 1
   run grep -c 'spend tripped since' "$BOARD"
   assert_output 1
-  run grep -c '2026-11-25 #size/s <!-- id:ar-31 -->' "$BOARD"
+  run grep -c '2026-11-25 #size/s <!-- id:ar-31 cause:check.watch:spend+tripped+since origin:fleet-bench -->' "$BOARD"
   assert_output 1
   # Negative control: one row on the key drops nothing, and its edit (its title moved a day) still names it by id.
   : > "$NLOG"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-26, w' '#high')
   run up
   assert_success
-  run grep -c -- '--agent drop' "$NLOG"
+  run grep -c -- '--owner agent drop' "$NLOG"
   assert_output 0
-  run grep -c -- '--agent edit ar-31 --text ' "$NLOG"
+  run grep -c -- '--owner agent edit ar-31 --text ' "$NLOG"
   assert_output 1
-  # A hand row with no id ahead of a row being done: the key's row is the first with an id (the one
+  # A hand row with no id or cause ahead of a row being done: the key's row is the first with its cause (the one
   # being done), the open twin after it is dropped as its dup, and the hand row is left.
   : > "$NLOG"
-  printf 'board.md\t1\tcheck(watch): spend tripped since hand\t- [ ] check(watch): spend tripped since hand\nboard.md\t4\tcheck(watch): spend tripped since d\t  - [/] check(watch): spend tripped since d <!-- id:ar-33 -->\n' > "$BOARD.top"
-  cat "$BOARD" >> "$BOARD.top" && mv "$BOARD.top" "$BOARD"
+  mv "$BOARD" "$BOARD.rest"
+  hand_row ' ' 'check(watch): spend tripped since hand'
+  board_row / 'check(watch): spend tripped since d <!-- id:ar-33 -->'
+  cat "$BOARD.rest" >> "$BOARD" && rm "$BOARD.rest"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-25, v' '#high')
   run up
   assert_success
   refute_output --partial 'board write failed'
-  run grep -c -- '--agent drop' "$NLOG"
+  run grep -c -- '--owner agent drop' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent drop ar-31 --dup ar-33$' "$NLOG"
+  run grep -c -- '--owner agent drop ar-31 --dup ar-33$' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent edit ar-33 --text ' "$NLOG"
+  run grep -c -- '--owner agent edit ar-33 --text ' "$NLOG"
   assert_output 1
   run grep -c 'spend tripped since hand' "$BOARD"
   assert_output 1
@@ -352,26 +365,26 @@ check_fixture() {
 
 @test "upsert: a row filed as written with its leading #from/fleet-bench is found by its key, so a pass edits it and files no twin (ar-8618)" {
   kpi_setup
-  printf 'board.md\t2\t#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s\t- [ ] #from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->\n' >> "$BOARD"
+  board_row ' ' '#from/fleet-bench check(watch): triage-coverage tripped since 2026-12-08 #size/s <!-- id:ar-41 -->'
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): triage-coverage tripped since' 'check(watch): triage-coverage tripped since 2026-12-08, a watch has no route' '#high')
   up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"; echo "$UPSERT_ADDED"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
   run up
   assert_success
   assert_output --partial '0 added'
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 0
   # twice more: still the one open row on the key
   run up
   run up
   run grep -c 'triage-coverage tripped since' "$BOARD"
   assert_output 1
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 0
   # Negative control: with no row on the key the same pass files exactly one
   : > "$NLOG"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): other-watch tripped since' 'check(watch): other-watch tripped since 2026-12-08' '#high')
   run up
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 1
 }
 
@@ -393,9 +406,32 @@ check_fixture() {
   assert_output --partial '1 added'
   run up
   assert_success
-  run grep -c -- '--agent add check(alert): NodeDown hp-victus firing' "$NLOG"
+  run grep -c -- '--owner agent add check(alert): NodeDown hp-victus firing' "$NLOG"
   assert_output 1
   run grep -c 'NodeDown hp-victus firing' "$BOARD"
+  assert_output 1
+}
+
+@test "upsert: a filing the board door refuses because a live item owns its cause (exit 3, the owner on stdout) is a no-op, so the runner records NOOP (ar-9810)" {
+  kpi_setup
+  rows=$(printf '%s\t%s\t%s\n' 'fix(ci): the pr 5902 checks red' 'fix(ci): the pr 5902 checks red since 2026-12-15' '#high')
+  up() { bash -c '. "$1"; board_upsert "$2" && upsert_report "$2"' _ "$SUBJECT_TRIAGE" "$rows" 2>&1; }
+  ADD_RC=3 ADD_OUT=$'cause:x\tfix-item\trunning\t' run up
+  assert_success
+  assert_output --partial 'live item fix-item owns its cause'
+  assert_output --partial '1 owned already'
+  refute_output --partial 'board write failed'
+  run outcome
+  assert_output --partial NOOP
+  run grep -c 'pr 5902 checks red' "$BOARD"
+  assert_output 0
+  # Negative control: with no owner the same pass files the one row and the runner WORKED
+  run up
+  assert_success
+  assert_output --partial '1 added'
+  run outcome
+  assert_output --partial WORKED
+  run grep -c 'pr 5902 checks red' "$BOARD"
   assert_output 1
 }
 
@@ -494,5 +530,26 @@ check_fixture() {
   printf -- '- **Has a sig.** x <!-- sig:2026-10-01 nosuchcmd -->\n  <!-- seen:9 2026-11-05 -->\n' >> "$SO_LESSONS_DIR/dotfiles.md"
   run "$SUBJECT_TRIAGE" retro
   run grep -c '^check(lesson): guard ' <(cut -f3 "$BOARD")
+  assert_output 1
+}
+
+@test "retro: a lesson row whose lesson no longer recurs retires by its cause; a hand row stays (P6)" {
+  kpi_setup
+  board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
+  hand_row ' ' 'check(lesson): guard 1b2c3d4e: a hand row'
+  run "$SUBJECT_TRIAGE" retro
+  assert_success
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
+  assert_output 0
+  run grep -c 'guard 1b2c3d4e' "$BOARD"
+  assert_output 1
+  run grep -c -- '--owner agent retire --origin fleet-bench --within check.lesson: --keep' "$NLOG"
+  assert_output 1
+  # NEGATIVE CONTROL: a retire the board refuses is said, and the row stays
+  board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
+  touch "$BOARD.retire-fails"
+  run "$SUBJECT_TRIAGE" retro
+  assert_output --partial 'retro: the cleared lesson rows were not all retired'
+  run grep -c 'guard 0a1b2c3d' "$BOARD"
   assert_output 1
 }

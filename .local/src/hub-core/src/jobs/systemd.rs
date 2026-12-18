@@ -7,7 +7,9 @@ use std::process::{Command, Stdio};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::log::run;
 use super::{read_or_empty, Got, Job, LogRef, Paths, Source, State};
+use crate::display::Shown;
 
 /// Journald message ids for a unit's job starting, its job finishing, and the unit failing.
 const MSG_STARTING: &str = "7d4958e842da4a758f6c1cdc7b36dcc5";
@@ -15,21 +17,6 @@ const MSG_FINISHED: &str = "39f53479d3a045ac8e11786248231fbf";
 const MSG_FAILED: &str = "d9b373ed55a64feb8242e02dbe79a49c";
 
 pub(crate) const AGENTCTL_PREFIX: &str = "agentctl@";
-
-fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(cmd)
-        .args(args)
-        .output()
-        .map_err(|e| format!("{cmd}: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "{cmd} {}: {}",
-            args.first().unwrap_or(&""),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
 
 /// `cmd args` with each line of its stdout handed to `f` as it is read, so an output of any size
 /// is never held whole: a week of journald's run records is over 100 MB (the Schedules read, 400
@@ -174,7 +161,9 @@ fn agentctl_name(unit: &str) -> Option<&str> {
 /// One line of agentctl's `runs.jsonl`, also read by `crate::actions` for its failed runs.
 #[derive(Deserialize)]
 pub(crate) struct LedgerLine {
-    pub(crate) name: String,
+    /// The agentctl runner the run is of.
+    #[serde(rename = "name")]
+    pub(crate) runner: String,
     #[serde(default)]
     invocation: String,
     pub(crate) started: Option<i64>,
@@ -183,8 +172,9 @@ pub(crate) struct LedgerLine {
     pub(crate) result: String,
     #[serde(default)]
     pub(crate) exit: String,
-    #[serde(default)]
-    pub(crate) outcome: String,
+    /// The runner's verdict word: WORKED, STALLED, NOOP.
+    #[serde(default, rename = "outcome")]
+    pub(crate) verdict: String,
     out: (u64, u64),
     err: (u64, u64),
 }
@@ -222,9 +212,9 @@ pub(super) fn parse_ledger(text: &str, since: i64) -> (Vec<Job>, usize) {
         if r.finished < since {
             continue;
         }
-        let mut j = Job::new(Source::Agentctl, &r.name, State::Done);
-        j.ok = ledger_ok(&r.result, &r.outcome);
-        j.result = match (r.outcome.as_str(), r.result.as_str()) {
+        let mut j = Job::new(Source::Agentctl, &r.runner, State::Done);
+        j.ok = ledger_ok(&r.result, &r.verdict);
+        j.result = match (r.verdict.as_str(), r.result.as_str()) {
             (o, "success" | "") if !o.is_empty() => o.to_string(),
             (_, res) if !res.is_empty() && res != "success" => {
                 format!("{res} exit={}", r.exit)
@@ -235,12 +225,15 @@ pub(super) fn parse_ledger(text: &str, since: i64) -> (Vec<Job>, usize) {
         j.finished = Some(r.finished);
         j.secs = r.started.map(|s| r.finished - s);
         j.log = Some(LogRef::Runner {
-            name: r.name.clone(),
+            name: r.runner.clone(),
             out: (r.out.0, Some(r.out.1)),
             err: (r.err.0, Some(r.err.1)),
         });
         if !r.invocation.is_empty() {
-            j.detail = format!("inv {}", &r.invocation[..r.invocation.len().min(8)]);
+            j.detail = Shown::note(&format!(
+                "inv {}",
+                &r.invocation[..r.invocation.len().min(8)]
+            ));
         }
         jobs.push(j);
     }
@@ -287,7 +280,10 @@ pub(super) fn agentctl(paths: &Paths, since: i64, at: i64) -> Got {
                     err: (e, None),
                 });
                 if !l.invocation.is_empty() {
-                    j.detail = format!("inv {}", &l.invocation[..l.invocation.len().min(8)]);
+                    j.detail = Shown::note(&format!(
+                        "inv {}",
+                        &l.invocation[..l.invocation.len().min(8)]
+                    ));
                 }
                 jobs.push(j);
             }
@@ -820,7 +816,7 @@ not json at all
             (jobs[1].ok, jobs[1].result.as_str()),
             (Some(false), "timeout")
         );
-        assert_eq!(jobs[1].name, "git-sync-notes");
+        assert_eq!(jobs[1].job, "git-sync-notes");
     }
 
     #[test]

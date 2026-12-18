@@ -74,7 +74,7 @@ on_workers() {
   fleet_hosts >/dev/null
   mapfile -t names < <(fleet_peers)
   [ "${#names[@]}" -gt 0 ] || return 0
-  dir=$(mktemp -d) || return 1
+  dir=$(scratch_mktemp -d) || return 1
   for name in "${names[@]}"; do
     { fleet_host_run "$name" fleet-dispatch "$1" --here "${@:2}" >"$dir/$name" 2>&1; echo $? >"$dir/$name.rc"; } &
     pids+=("$!")
@@ -148,7 +148,9 @@ worker_wake() {
 # holding the lease its own landings never reached the workstation (ar-8165). The lease holder's
 # record, once worker_records imported every peer's lines, holds every host's `done` events, so it
 # reads what was appended since <cursor dir>/pull.offset (a byte offset, as an import appends lines
-# with their own older ts) and, for each stowed checkout a done line names a PR of, marks that
+# with their own older ts; a catch-up import that puts them in at their stamps' place leaves the
+# lowest byte it rewrote in the record's rewind mark, which the read takes and steps back to, notes
+# ingest.rs `rewound`) and, for each stowed checkout a done line names a PR of, marks that
 # checkout pending on every roster host, this one included (the host that merged pulls again and
 # finds it current). Pending pairs live in <cursor dir>/pull.pending as `<host> <pub|priv>` lines;
 # each read launches every pair (pull_one) and keeps those that did not start: one whose host did not
@@ -157,11 +159,25 @@ worker_wake() {
 PULL_TRIES=3   # mechanism: a start that fails on a host that answers is a fault to say, not a minute retry
 pull_live() {
   local dir=$1 off size refs hosts h key fails new='' keep='' rc pairs=() pids=() i
-  local ofile="$dir/pull.offset" pfile="$dir/pull.pending"
+  local ofile="$dir/pull.offset" pfile="$dir/pull.pending" mark="${NOTES_INGEST%.jsonl}.rewound" back
+  # Taken by a rename before the size is read (an import that rewrites after it marks again for the next read)
+  # into pull.rewound, which goes once the offset is written, so a read killed in between leaves it for the next.
+  # Named once: a pipeline's brace group is a subshell with its own BASHPID.
+  local taken="$mark.$BASHPID"
+  if mv -f "$mark" "$taken" 2>/dev/null; then
+    { cat "$dir/pull.rewound" 2>/dev/null; cat "$taken"; } | sort -n | awk 'NR == 1' > "$dir/pull.rewound.tmp" &&
+      mv -f "$dir/pull.rewound.tmp" "$dir/pull.rewound"
+    rm -f "$taken"
+  fi
+  back=$(cat "$dir/pull.rewound" 2>/dev/null)
   size=$(stat -c %s "$NOTES_INGEST" 2>/dev/null) || return 0
   off=$(cat "$ofile" 2>/dev/null)
-  # First read: start at the end; what landed before it is the shell-start pass's to bring.
-  [[ "$off" =~ ^[0-9]+$ ]] || off=$size
+  # First read: start at the end, the mark dropped with what is before it; what landed before it is the
+  # shell-start pass's to bring. Otherwise the bytes before the mark are as they were, so stepping back to it
+  # reads the lines a catch-up import put in behind the offset.
+  if [[ ! "$off" =~ ^[0-9]+$ ]]; then off=$size
+  elif [[ "$back" =~ ^[0-9]+$ ]] && [ "$back" -lt "$off" ]; then off=$back
+  fi
   [ "$off" -le "$size" ] || off=0   # a rewritten record: read it again, pending dedupes the repeats
   # A line still being appended is read whole on the next read: stop at its start.
   if [ "$off" -lt "$size" ] && [ -n "$(ingest_bytes "$((size - 1))" 1 | tr -d '\n')" ]; then
@@ -182,7 +198,7 @@ pull_live() {
   mapfile -t pairs < <({ cat "$pfile" 2>/dev/null; printf '%s' "$new"; } |
     awk 'NR == FNR { if (NF) live[$0] = 1; next } NF >= 2 && ($1 in live) && !s[$1 " " $2]++' <(printf '%s\n' "$hosts") -)
   { [ "${#pairs[@]}" -eq 0 ] || printf '%s\n' "${pairs[@]}"; } > "$pfile"
-  echo "$size" > "$ofile"
+  echo "$size" > "$ofile" && rm -f "$dir/pull.rewound"
   for i in "${!pairs[@]}"; do read -r h key _ <<<"${pairs[$i]}"; pull_one "$h" "$key" & pids[i]=$!; done
   for i in "${!pairs[@]}"; do
     rc=0; wait "${pids[$i]}" || rc=$?
@@ -303,7 +319,7 @@ tree_note() {
 }
 
 # restore_world <lost record> <dry run 0|1> -- reopen each conversation as a window of the session
-# it was in, through start, with the running or waiting queue item that lists its Claude session
+# it was in, through start, with the running queue item that lists its Claude session
 # (`agent-queue mine --sid --newest`: when several do, a running one, then the one updated last),
 # so the item records where it runs again. A claude conversation whose item is running gets
 # RESTORE_PROMPT as its first message and carries on; any other comes back at an empty prompt (the

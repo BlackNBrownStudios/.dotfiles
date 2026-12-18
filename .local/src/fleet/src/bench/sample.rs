@@ -414,22 +414,6 @@ fn eta_shown(r: &Value) -> String {
     }
 }
 
-/// One @tsv field before escaping: null is empty, anything else its text.
-fn cell(v: &Value) -> String {
-    match v {
-        Value::Null => String::new(),
-        v => v.text(),
-    }
-}
-
-/// jq's `@tsv` on one field: a backslash, tab, newline and return escaped.
-fn tsv(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('\t', "\\t")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-}
-
 /// `fleet-bench eta` (`bucket` false) and the live table of `report` (`bucket` true): one line a
 /// live row, the columns padded as `awk printf "%-42s %-6s [%-8s] %-10s %s"` pads them (by
 /// codepoint, gawk in a UTF-8 locale), each cell escaped as @tsv escapes it.
@@ -445,15 +429,15 @@ pub fn eta_line(r: &Value, bucket: bool) -> String {
         b => b.text(),
     };
     let (target, phase, eta, basis) = (
-        tsv(&cell(r.at("target"))),
-        tsv(&phase),
-        tsv(&eta_shown(r)),
-        tsv(&basis),
+        json::tsv_escape(&json::join_cell(r.at("target"))),
+        json::tsv_escape(&phase),
+        json::tsv_escape(&eta_shown(r)),
+        json::tsv_escape(&basis),
     );
     match bucket {
         true => format!(
             "{target:<42} {phase:<6} {:<8} {eta:<10} {basis}",
-            tsv(&cell(r.at("bucket")))
+            json::tsv_escape(&json::join_cell(r.at("bucket")))
         ),
         false => format!("{target:<42} {phase:<6} {eta:<10} {basis}"),
     }
@@ -622,34 +606,86 @@ fn bucket_minutes(r: &[&Value], cap: f64) -> Result<Vec<(String, Value)>, String
     Ok(out)
 }
 
-/// How a sample stands in a stall now (`stalled_now`): `Some(true)` a plain stall, nobody else's: not held
-/// open by the human, not fed by a failed source, not paged to the human after a failed takeover;
-/// `Some(false)` a blind stall, whose bucket rests on a failed read, so it neither ends a stall nor adds to
-/// it; `None` anything else, which ends it.
-fn stall_kind(r: &Value) -> Option<bool> {
+/// How a sample stands in an unbroken run of `bucket` now (`unbroken_now`): `Some(true)` a plain one,
+/// nobody else's: not held open by the human, not fed by a failed source, and for a stall not paged to the
+/// human after a failed takeover (a page hands a stall to the human; a wait is the human's already, so a paged
+/// wait still counts); `Some(false)` a blind one, whose bucket rests on a failed read, so it neither ends the
+/// run nor adds to it; `None` anything else, which ends it.
+fn now_kind(r: &Value, bucket: &str) -> Option<bool> {
     let on = |k: &str| *r.at(k) == Value::Bool(true);
-    if *r.at("bucket") != Value::Str("STALLED".into()) || on("held") || on("paged") {
+    let paged = bucket == "STALLED" && on("paged");
+    if *r.at("bucket") != Value::Str(bucket.into()) || on("held") || paged {
         None
     } else {
         Some(!on("blind"))
     }
 }
 
-/// The minutes a session has sat in one unbroken plain stall up to its newest sample, each plain sample
-/// owning the gap to the next (capped at `cap`), and 0 when the newest seen sample is not a plain stall:
-/// what the fleet-bottleneck watch reads, so a stall that ended leaves nothing behind (ar-8560). Trailing
-/// blind samples are skipped, not read as clear: a one-tick source failure must not flap the watch.
-fn stalled_now(r: &[&Value], cap: f64) -> f64 {
-    let seen = r.iter().rposition(|x| stall_kind(x) != Some(false));
-    if seen.and_then(|i| stall_kind(r[i])) != Some(true) {
+/// The stall run the fleet-bottleneck watch reads (stalled_now_min, ar-8560): its bucket, and the field each
+/// sample carries the run's seconds in across windows (`carry`).
+const STALL_RUN: (&str, &str) = ("STALLED", "stalled_run_s");
+/// The wait run the fleet-waiting watch reads (waiting_now_min, ar-9452), as `STALL_RUN`.
+const WAIT_RUN: (&str, &str) = ("NEEDS", "waiting_run_s");
+
+/// The minutes a session has sat in one unbroken plain run of `bucket` up to its newest sample, each plain
+/// sample owning the gap to the next (capped at `cap`), and 0 when the newest seen sample is not one, so a
+/// run that ended leaves nothing behind (ar-8560). A run that reaches back to the first sample in `r` began
+/// before the window: that sample's `carried` field holds the seconds it had sat by then, so a run longer
+/// than the window reads its whole length, not about the window (ar-9480). Trailing blind samples are
+/// skipped, not read as clear: a one-tick source failure must not flap a watch.
+fn unbroken_now(r: &[&Value], cap: f64, (bucket, carried): (&str, &str)) -> f64 {
+    let kind = |x: &Value| now_kind(x, bucket);
+    let seen = r.iter().rposition(|x| kind(x) != Some(false));
+    if seen.and_then(|i| kind(r[i])) != Some(true) {
         return 0.0;
     }
-    let from = (r.iter().rposition(|x| stall_kind(x).is_none())).map_or(0, |i| i + 1);
-    (r[from..].windows(2))
-        .filter(|w| stall_kind(w[0]) == Some(true))
-        .map(|w| (w[1].at("epoch").f() - w[0].at("epoch").f()).min(cap) / 60.0)
-        .sum::<f64>()
-        .floor()
+    let from = (r.iter().rposition(|x| kind(x).is_none())).map_or(0, |i| i + 1);
+    let before = if from == 0 { r[0].at(carried).f() } else { 0.0 };
+    let inside: f64 = (r[from..].windows(2))
+        .filter(|w| kind(w[0]) == Some(true))
+        .map(|w| (w[1].at("epoch").f() - w[0].at("epoch").f()).min(cap))
+        .sum();
+    ((before + inside) / 60.0).floor()
+}
+
+/// run-carry: each new sample row with, for each now-check run it is in (`STALL_RUN`, `WAIT_RUN`), the
+/// seconds that run had sat before it, which `unbroken_now` reads at a window's first sample. The carry is
+/// the session's newest row in `prev` since `since`: its own carry, plus its gap to this row (capped at `cap`,
+/// as window_stats counts a sampler outage) when it was a plain sample of the run; 0, and no field, when that
+/// row was in no such run or the session has none since `since`, so its run starts here (ar-9480).
+pub fn carry(since: f64, cap: f64, prev: &[Value], rows: &[Value]) -> Vec<Value> {
+    let mut last: HashMap<String, &Value> = HashMap::new();
+    for p in prev.iter().filter(|p| p.at("epoch").f() >= since) {
+        let k = p.at("session_id").text();
+        if last
+            .get(&k)
+            .is_none_or(|q| json::cmp(q.at("epoch"), p.at("epoch")).is_le())
+        {
+            last.insert(k, p);
+        }
+    }
+    (rows.iter())
+        .map(|r| {
+            let mut out = r.clone();
+            let Some(p) = last.get(&r.at("session_id").text()) else {
+                return out;
+            };
+            for (bucket, field) in [STALL_RUN, WAIT_RUN] {
+                if now_kind(r, bucket).is_none() {
+                    continue;
+                }
+                let gap = (r.at("epoch").f() - p.at("epoch").f()).clamp(0.0, cap);
+                let s = match now_kind(p, bucket) {
+                    None => 0.0,
+                    Some(plain) => p.at(field).f() + if plain { gap } else { 0.0 },
+                };
+                if s > 0.0 {
+                    out.put(field, Value::Num(s));
+                }
+            }
+            out
+        })
+        .collect()
 }
 
 /// Flags turning on across a session's samples (`nudged`, `escalated`).
@@ -719,7 +755,14 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Result<Value, String> {
         ("working_min", m("WORKING")),
         ("waiting_min", m("NEEDS")),
         ("stalled_min", m("STALLED")),
-        ("stalled_now_min", Value::Num(stalled_now(&r, cap))),
+        (
+            "stalled_now_min",
+            Value::Num(unbroken_now(&r, cap, STALL_RUN)),
+        ),
+        (
+            "waiting_now_min",
+            Value::Num(unbroken_now(&r, cap, WAIT_RUN)),
+        ),
         ("minutes", Value::Obj(minutes)),
         ("nudges", Value::Num(turned_on(&r, "nudged") as f64)),
         ("escalations", Value::Num(turned_on(&r, "escalated") as f64)),
@@ -1075,6 +1118,137 @@ mod tests {
 {"epoch":1200,"session_id":"s","bucket":"STALLED"}
 {"epoch":1800,"session_id":"s","bucket":"STALLED"}"#),
             10.0
+        );
+    }
+
+    /// Sessions w (NEEDS) and s (STALLED) sampled once an hour for 30h, WORKING at 0h, each row stamped
+    /// by run-carry from the log before it, as the sampler appends them.
+    fn hourly_log() -> Vec<Value> {
+        let mut log: Vec<Value> = Vec::new();
+        for h in 0..=30 {
+            let (w, s) = if h == 0 {
+                ("WORKING", "WORKING")
+            } else {
+                ("NEEDS", "STALLED")
+            };
+            let row = vals(&format!(
+                r#"{{"epoch":{e},"session_id":"w","bucket":"{w}"}}
+{{"epoch":{e},"session_id":"s","bucket":"{s}"}}"#,
+                e = h * 3600
+            ));
+            let new = carry(0.0, 3600.0, &log, &row);
+            log.extend(new);
+        }
+        log
+    }
+
+    /// The carry `field` run-carry stamps on `row` after the one `prev` row, read since `since`.
+    fn carried(since: f64, prev: &str, row: &str, field: &str) -> Option<f64> {
+        carry(since, 3600.0, &vals(prev), &vals(row))[0]
+            .get(field)
+            .map(Value::f)
+    }
+
+    #[test]
+    fn a_run_longer_than_the_window_reads_its_whole_length_from_the_carry() {
+        let log = hourly_log();
+        assert_eq!(log[0].get("waiting_run_s"), None, "a row in no run");
+        assert_eq!(log[2].get("waiting_run_s"), None, "a run's first sample");
+        assert_eq!(
+            log[4].at("waiting_run_s").f(),
+            3600.0,
+            "the run began at 1h"
+        );
+        // the window is the last 24h: the runs began 29h before the newest sample
+        let w = window(6.0 * 3600.0, 3600.0, &log).unwrap();
+        let by = |id: &str| w.iter().find(|x| x.at("session_id").text() == id).unwrap();
+        assert_eq!(by("w").at("waiting_now_min").f(), 29.0 * 60.0);
+        assert_eq!(by("s").at("stalled_now_min").f(), 29.0 * 60.0);
+        let sum = by("w").at("waiting_min").f();
+        assert_eq!(sum, 24.0 * 60.0, "the window's sum stays a rate");
+    }
+
+    #[test]
+    fn a_run_that_ended_inside_the_window_takes_no_carry_from_before_it() {
+        let log = hourly_log();
+        let mut tail = log.clone();
+        let next = |at: &[Value], row: &str| carry(0.0, 3600.0, at, &vals(row));
+        tail.extend(next(
+            &log,
+            r#"{"epoch":111600,"session_id":"w","bucket":"WORKING"}"#,
+        ));
+        tail.extend(next(
+            &tail,
+            r#"{"epoch":115200,"session_id":"w","bucket":"NEEDS"}"#,
+        ));
+        let now_of = |rows: &[Value]| {
+            let w = window(6.0 * 3600.0, 3600.0, rows).unwrap();
+            let w = w.iter().find(|x| x.at("session_id").text() == "w");
+            w.unwrap().at("waiting_now_min").f()
+        };
+        assert_eq!(now_of(&tail), 0.0, "the newest sample starts a fresh wait");
+        assert_eq!(now_of(&tail[..tail.len() - 1]), 0.0, "answered");
+    }
+
+    #[test]
+    fn a_carry_ends_on_a_held_row_or_an_unseen_session_and_skips_a_blind_one() {
+        let row = |b: &str| format!(r#"{{"epoch":600,"session_id":"s","bucket":"{b}"}}"#);
+        let held =
+            r#"{"epoch":0,"session_id":"s","bucket":"NEEDS","held":true,"waiting_run_s":900}"#;
+        assert_eq!(carried(0.0, held, &row("NEEDS"), "waiting_run_s"), None);
+        // a blind row neither adds nor ends: the run goes on past it with only the plain gaps
+        let blind =
+            r#"{"epoch":0,"session_id":"s","bucket":"STALLED","blind":true,"stalled_run_s":900}"#;
+        assert_eq!(
+            carried(0.0, blind, &row("STALLED"), "stalled_run_s"),
+            Some(900.0)
+        );
+        // a session unseen since `since` starts its run again
+        let seen = r#"{"epoch":0,"session_id":"s","bucket":"STALLED","stalled_run_s":900}"#;
+        assert_eq!(
+            carried(0.0, seen, &row("STALLED"), "stalled_run_s"),
+            Some(1500.0)
+        );
+        assert_eq!(carried(300.0, seen, &row("STALLED"), "stalled_run_s"), None);
+    }
+
+    #[test]
+    fn waiting_now_is_the_unbroken_wait_on_the_human_up_to_the_newest_sample() {
+        let at = |rows: &str| {
+            let w = window(0.0, 1200.0, &vals(rows)).unwrap();
+            (
+                w[0].at("waiting_now_min").f(),
+                w[0].at("stalled_now_min").f(),
+            )
+        };
+        // an answered wait (WORKING between) is not this one; a stall does not count as a wait
+        assert_eq!(
+            at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS"}
+{"epoch":600,"session_id":"s","bucket":"WORKING"}
+{"epoch":1200,"session_id":"s","bucket":"NEEDS"}
+{"epoch":1800,"session_id":"s","bucket":"NEEDS"}
+{"epoch":2400,"session_id":"s","bucket":"NEEDS"}"#),
+            (20.0, 0.0)
+        );
+        // a session the human holds open waits on nobody's fix; a paged wait is still a wait
+        assert_eq!(
+            at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS","held":true}
+{"epoch":600,"session_id":"s","bucket":"NEEDS","held":true}"#),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            at(
+                r#"{"epoch":0,"session_id":"s","bucket":"NEEDS","paged":true}
+{"epoch":600,"session_id":"s","bucket":"NEEDS","paged":true}
+{"epoch":1200,"session_id":"s","bucket":"NEEDS","paged":true}"#
+            ),
+            (20.0, 0.0)
+        );
+        assert_eq!(
+            at(r#"{"epoch":0,"session_id":"s","bucket":"NEEDS"}
+{"epoch":600,"session_id":"s","bucket":"WORKING"}"#),
+            (0.0, 0.0),
+            "an answered wait clears"
         );
     }
 

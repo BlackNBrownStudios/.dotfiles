@@ -121,7 +121,7 @@ install() {
   # shellcheck disable=SC2064
   trap "rm -rf '$dl'" EXIT
   curl -fsSL --retry 3 -o "$dl/Battle.net-Setup.exe" "$INSTALLER_URL" || die "download failed: $INSTALLER_URL"
-  file -b "$dl/Battle.net-Setup.exe" | grep -q '^PE32' || die "the download is not a Windows program: $(file -b "$dl/Battle.net-Setup.exe")"
+  grep -q '^PE32' <<<"$(file -b "$dl/Battle.net-Setup.exe")" || die "the download is not a Windows program: $(file -b "$dl/Battle.net-Setup.exe")"
   run_env
   echo "Installing Battle.net into $PREFIX (log: $LOG). The launcher opens when it is done; sign in there."
   # The installer opens the launcher when done, and umu-run returns when that window closes,

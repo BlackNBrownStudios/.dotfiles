@@ -77,8 +77,9 @@ pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
 /// The Trader card's Prometheus read: the paper league marks every few minutes and the broker read
 /// runs hourly, so the tick re-reads it this often while a card page is shown, as agent-web keeps it.
 pub const TRADER_REFRESH: Duration = Duration::from_secs(300);
-/// Shepherd's pass card runs `fleet-shepherd stats` (most of a second) at most this often; its
-/// ledger, a file, is read on every refresh. agent-web keeps the same stats as long (`STATS_SECS`).
+/// Shepherd's pass card reads the shepherd's stats (its ledger, plus tmux and the registry about a
+/// running pass) at most this often; the ledger's due list, a file, is read on every refresh.
+/// agent-web keeps the same stats as long (`STATS_SECS`).
 pub const SHEPHERD_STATS_REFRESH: Duration = Duration::from_secs(30);
 /// A Coverage read probes every product's URLs and VictoriaMetrics, and a department's row moves
 /// in days, so showing it again re-reads it only this often; `r` still reads it at once.
@@ -285,7 +286,8 @@ fn reads_runs(t: Tab) -> bool {
     matches!(t, Tab::Releases | Tab::Infra)
 }
 /// The footer while a table's query is being typed.
-const QUERY_HINT: &str = "type a query (word, key:value, -key:value), Enter applies, Esc cancels";
+pub(crate) const QUERY_HINT: &str =
+    "type a query (word, key:value, -key:value), Enter applies, Esc cancels";
 
 /// The files the Sessions and Log tabs are read from.
 #[derive(Clone)]
@@ -461,7 +463,7 @@ pub enum Msg {
     /// One app's checks (`hub_core::app_status`), for the project named.
     AppStatus(String, Box<Result<hub_core::app_status::AppStatus, String>>),
     /// A release or version page read (`ReleasesView::answer`).
-    Page(Box<releases::PageRead>),
+    Page(releases::PageRead),
     Builds(Box<Builds>),
     /// The Pipelines view's sources, read with the runs on Infra.
     Pipes(Box<hub_core::pipelines::Sources>),
@@ -537,6 +539,8 @@ pub enum Msg {
     Acted(Result<String, String>),
     /// An item file under the queue dir was written, moved or removed.
     QueueFiles,
+    /// The held queue memo's kept list lapses now, so a write it has not seen shows (`queue_files`).
+    QueueDue,
     Queue(Box<Queue>),
     /// A Flow write (a bump, a promote, a menu's run) ended: its output, or why it failed.
     QueueActed(Result<String, String>),
@@ -561,6 +565,8 @@ pub enum Msg {
 pub(crate) struct Read {
     busy: bool,
     again: bool,
+    /// A deferred read is on its way (`queue_files`), so another request arms none.
+    armed: bool,
 }
 
 impl Read {
@@ -698,7 +704,7 @@ pub struct App {
     pub sessions_inner: &'static str,
     /// Shepherd's read of `fleet-shepherd`'s ledger; None until the first.
     pub shepherd: Option<boards::Due>,
-    /// The pass card beside it: `fleet-shepherd stats` worded by `hub_core::shepherd::Card`, or why
+    /// The pass card beside it: the shepherd's stats worded by `hub_core::shepherd::Card`, or why
     /// there is none, and the read of both (`shepherd.rs`). No data until the first read.
     pub shepherd_pass: Polled<PassCard>,
     /// The runner whose page is open (Enter on a Runners row, or `hub tab 'fleet <runner>'`);
@@ -751,8 +757,8 @@ pub struct App {
     pub controls: Controls,
     /// Runs a session action's commands; tests swap in a fake.
     pub runner: Arc<dyn Runner + Send + Sync>,
-    /// Reads the sessions an action may target; tests swap in a fixture.
-    pub gather: fn(&dyn Runner) -> Snapshot,
+    /// The reads tests swap for fixtures.
+    pub seams: Seams,
     /// The day Log shows; None follows the newest record.
     pub day: Option<String>,
     /// Log's day list (`h`) is open in place of the day.
@@ -859,16 +865,20 @@ mod handle;
 mod keys;
 
 mod draw;
+mod queuedue;
 mod shepherd;
 mod trader;
 
-/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The inner tab shown on the tabs whose Left and Right only step it (`App::inner_key`), and the
+/// view on the Settings tables it shows.
+#[derive(Debug)]
 pub struct InnerOn {
     /// Reports: Today or Archive.
     pub reports: &'static str,
-    /// Settings: Fleet, Intake, Projects, Apps, Switches or Watches.
+    /// Settings: Fleet, Bars, Switches or Watches.
     pub settings: &'static str,
+    /// Settings' Fleet and Bars table views (`settingstab::Tables`).
+    pub tables: crate::settingstab::Tables,
 }
 
 impl Default for InnerOn {
@@ -876,11 +886,39 @@ impl Default for InnerOn {
         InnerOn {
             reports: "today",
             settings: "fleet",
+            tables: crate::settingstab::Tables::default(),
+        }
+    }
+}
+
+/// The reads a test swaps for a fixture, so none runs the real tools or reads the real ledger.
+#[derive(Clone, Copy)]
+pub struct Seams {
+    /// Reads the sessions an action may target.
+    pub gather: fn(&dyn Runner) -> Snapshot,
+    /// Reads the shepherd's stats from its ledger, in process.
+    pub stats: fn(&Path) -> Result<serde_json::Value, String>,
+    /// The one instant every draw and handler reads, when pinned; `None` reads the wall clock.
+    /// A test pins it so two renders of one screen match across a turning minute.
+    pub now: Option<i64>,
+}
+
+impl Default for Seams {
+    fn default() -> Self {
+        Seams {
+            gather: actions::gather,
+            stats: hub_core::shepherd::read,
+            now: None,
         }
     }
 }
 
 impl App {
+    /// Epoch seconds now: the pinned instant (`Seams::now`) or the wall clock.
+    pub fn now(&self) -> i64 {
+        self.seams.now.unwrap_or_else(jobs::now)
+    }
+
     /// The Flow tab's rail over the queue `q` at `now`.
     pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
         let l = &self.line;
@@ -956,7 +994,7 @@ impl App {
             pv: ProjView::default(),
             controls: Controls::default(),
             runner: Arc::new(actions::System),
-            gather: actions::gather,
+            seams: Seams::default(),
             day: None,
             log_days: false,
             hist_sel: 0,
@@ -1216,8 +1254,8 @@ fn opened(
     let (profile, name) = tv.project.as_ref()?;
     cards
         .into_iter()
-        .find(|c| c.profile == *profile && c.name == *name)
-        .map(|c| (c.name, c.stage))
+        .find(|c| c.profile == *profile && c.project == *name)
+        .map(|c| (c.project, c.stage))
 }
 
 #[cfg(test)]

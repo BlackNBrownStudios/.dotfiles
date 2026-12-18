@@ -1,54 +1,30 @@
-//! The dispatch picture on Flow's dispatch link ("Dispatch now"): the last pass (time, outcome,
-//! reason), each limit the pass judges with the binding one marked, the queue's runnable, gated and
-//! waiting-on-ask counts, and the projects dispatch leaves off or takes last. Nothing here runs
-//! `fleet-dispatch`: the pass is the tail of `passes.jsonl` and `activity.log`, the limits are the
-//! last pass's `headroom.json` (the one `capacity` already reads and agent-web caches), the counts
+//! The dispatch picture on Flow's dispatch link ("Dispatch now"): the lease holder's last pass
+//! (host, time, run time, outcome or stop), each limit the pass judges with the binding one marked,
+//! the queue's runnable, gated and waiting-on-ask counts, and the projects dispatch leaves off or
+//! takes last. Nothing here runs `fleet-dispatch`: the pass is `pass_health`'s read of the synced
+//! `pass-steps.jsonl`, the same on every machine; the limits are the last pass's `headroom.json` (the one `capacity` already reads and agent-web caches), the counts
 //! are the Queue read the rail shares (`Queue::queued_counts`), and the projects are the rows of
 //! the dispatch switch table. Every figure is counted; a source that could not be read says so in
 //! its own `*_error`, never as a zero (dashboards rule 6).
 
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-
-use chrono::DateTime;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::display::Shown;
-use crate::queue::{Queue, State, Wait};
+use crate::pass_health::Pass;
+use crate::queue::{Queue, Wait};
 use crate::settings_page::ProjectRow;
 
-/// How much of the end of a log is read: a pass writes a line or two, so the last pass is in the
-/// last few kilobytes however long the log has grown.
-const TAIL_BYTES: u64 = 64 * 1024; // mechanism: a read bound, no operator choice; a pass is a line or two
-
-/// A pass's `activity.log` line may be stamped this many seconds after its `passes.jsonl` line
-/// (both are written when the pass settles).
-const SAME_PASS_SECS: i64 = 5; // mechanism: the gap between two writes of one pass, no operator choice
-
-/// The last pass: `outcome` (WORKED, NOOP, BLOCKED, ...), what it gave as its `reason` (the log's
-/// words), the gate it stopped at and how many items it started.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct LastPass {
-    /// When it settled, as `passes.jsonl` stamps it.
-    pub at: String,
-    pub epoch: Option<i64>,
-    pub outcome: String,
-    pub reason: String,
-    pub gate: String,
-    pub started: u64,
-}
-
-/// One limit the pass judges. `now` and `cap` are its words (`6`, `6`; `12`, `12.6`), `room` what
-/// is left under it when it has one, and `binding` marks the limit that held the last pass.
+/// One limit the pass judges. `now` and `cap` are its figures (`6`, `6`; `12`, `12.6`; a gate's
+/// `now` is its hold in the pass's words), `room` what is left under it when it has one, and
+/// `binding` marks the limit that held the last pass.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Limit {
     pub key: String,
-    pub label: String,
-    pub now: String,
-    pub cap: String,
-    pub room: Option<String>,
+    pub label: Shown,
+    pub now: Shown,
+    pub cap: Shown,
+    pub room: Option<Shown>,
     pub binding: bool,
     pub note: Shown,
 }
@@ -75,91 +51,16 @@ pub struct Waiting {
 /// What the block draws. Each source's error is its own, so one failed read leaves the rest.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct DispatchNow {
-    pub last_pass: Option<LastPass>,
-    pub pass_error: Option<String>,
+    pub last_pass: Option<Pass>,
+    pub pass_error: Option<Shown>,
     /// What held the last pass's starts, in the pass's words; None when nothing did.
-    pub held: Option<String>,
+    pub held: Option<Shown>,
     pub limits: Vec<Limit>,
-    pub limits_error: Option<String>,
+    pub limits_error: Option<Shown>,
     pub counts: Option<Counts>,
-    pub counts_error: Option<String>,
+    pub counts_error: Option<Shown>,
     pub waiting: Vec<Waiting>,
-    pub waiting_error: Option<String>,
-}
-
-/// The directory `fleet-dispatch` keeps `passes.jsonl` and `activity.log` in.
-pub fn state_dir() -> PathBuf {
-    agent_core::paths::home_state_dir("AGENTCTL_STATE_DIR", "agentctl").join("fleet-dispatch")
-}
-
-/// The last `TAIL_BYTES` of a file as text, from the start of its first whole line.
-fn tail(path: &Path) -> Result<String, String> {
-    let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let len = f.metadata().map_err(|e| e.to_string())?.len();
-    let from = len.saturating_sub(TAIL_BYTES);
-    f.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
-    let mut bytes = Vec::new();
-    f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    Ok(if from > 0 {
-        text.split_once('\n')
-            .map_or(String::new(), |(_, r)| r.to_string())
-    } else {
-        text
-    })
-}
-
-fn epoch(stamp: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(stamp)
-        .ok()
-        .map(|t| t.timestamp())
-}
-
-/// The newest `[<stamp>] outcome=<WORD> <reason>` line of `activity.log`: (epoch, outcome, reason).
-fn last_outcome(log: &str) -> Option<(i64, String, String)> {
-    log.lines().rev().find_map(|l| {
-        let (stamp, rest) = l.strip_prefix('[')?.split_once("] outcome=")?;
-        let (word, why) = rest.split_once(' ').unwrap_or((rest, ""));
-        Some((epoch(stamp)?, word.to_string(), why.trim().to_string()))
-    })
-}
-
-/// The last pass from the tails of `passes.jsonl` (its outcome, gate and starts) and
-/// `activity.log` (its reason: the log's newest outcome line, when it is the same pass's).
-pub fn last_pass(passes: &str, log: &str) -> Option<LastPass> {
-    let v: Value = passes
-        .lines()
-        .rev()
-        .find_map(|l| serde_json::from_str::<Value>(l).ok())?;
-    let at = v["ts"].as_str().unwrap_or_default().to_string();
-    let at_epoch = epoch(&at);
-    let outcome = v["outcome"].as_str().unwrap_or_default().to_string();
-    let reason = last_outcome(log)
-        .filter(|(e, o, _)| {
-            *o == outcome && at_epoch.is_some_and(|a| (e - a).abs() <= SAME_PASS_SECS)
-        })
-        .map(|(_, _, why)| why)
-        .unwrap_or_default();
-    Some(LastPass {
-        at,
-        epoch: at_epoch,
-        outcome,
-        reason,
-        gate: v["gate"].as_str().unwrap_or_default().to_string(),
-        started: v["started"].as_u64().unwrap_or(0),
-    })
-}
-
-/// The last pass read from `dir` (`state_dir`), or why it could not be.
-pub fn read_pass(dir: &Path) -> Result<Option<LastPass>, String> {
-    let passes = match tail(&dir.join("passes.jsonl")) {
-        Ok(t) => t,
-        Err(_) if !dir.join("passes.jsonl").exists() => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    // A log that cannot be read leaves the reason empty: the pass line stands on its own.
-    let log = tail(&dir.join("activity.log")).unwrap_or_default();
-    Ok(last_pass(&passes, &log))
+    pub waiting_error: Option<Shown>,
 }
 
 /// A figure as words: whole numbers bare, others to at most two decimals (so a load just over its
@@ -174,34 +75,27 @@ fn num(v: &Value) -> String {
     }
 }
 
-/// Which limit held the pass, from the words `fleet-dispatch headroom` gives `held` and its
-/// `held_kind`: `pace`, `units`, `load`, or `gate` for any other hold (an account, fleet-assess,
-/// an unreadable fleet state). None when nothing held it.
+/// Which limit held the pass, from `fleet-dispatch headroom`'s `held` and its `held_kind`, a
+/// gates.tsv id: `pace`, `units`, the machine gate when it held on load, or `gate` for any other
+/// hold (an account, fleet-assess, an unreadable fleet state). None when nothing held it.
 fn binding_of(h: &Value) -> Option<&'static str> {
     let held = h["held"].as_str().filter(|s| !s.is_empty())?;
     match h["held_kind"].as_str() {
         None => None,
-        Some("slots") if held.starts_with("pace target") => Some("pace"),
-        Some("slots") => Some("units"),
-        Some("load") => Some("load"),
+        Some("pace") => Some("pace"),
+        Some("units") => Some("units"),
+        Some("machine") if held.starts_with("load ") => Some("load"),
         Some(_) => Some("gate"),
     }
 }
 
-fn row(
-    key: &str,
-    label: &str,
-    now: String,
-    cap: String,
-    room: Option<String>,
-    note: &str,
-) -> Limit {
+fn row(key: &str, label: &str, now: &str, cap: &str, room: Option<String>, note: &str) -> Limit {
     Limit {
         key: key.into(),
-        label: label.into(),
-        now,
-        cap,
-        room,
+        label: Shown::name(label),
+        now: Shown::chip(now),
+        cap: Shown::chip(cap),
+        room: room.map(|r| Shown::chip(&r)),
         binding: false,
         note: Shown::note(note),
     }
@@ -213,24 +107,24 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
         row(
             "pace",
             "Pace",
-            format!("{} live", num(&h["total_live"])),
-            num(&h["target"]),
+            &format!("{} live", num(&h["total_live"])),
+            &num(&h["target"]),
             None,
             "live Claude sessions against the target",
         ),
         row(
             "units",
             "Run units",
-            num(&h["live_runs"]),
-            num(&h["units_max"]),
+            &num(&h["live_runs"]),
+            &num(&h["units_max"]),
             h["slots_free"].as_i64().map(|n| n.to_string()),
             "heavy 2, light 1",
         ),
         row(
             "load",
             "Load",
-            num(&h["load"]),
-            num(&h["load_cap"]),
+            &num(&h["load"]),
+            &num(&h["load_cap"]),
             h["load_room"].as_f64().map(|_| num(&h["load_room"])),
             "the pace reads the lower of the 1-minute load and the busy cores",
         ),
@@ -253,8 +147,8 @@ fn share_limits(h: &Value) -> Vec<Limit> {
             let mut l = row(
                 "share",
                 &format!("Share: {name}"),
-                format!("{} of {total}", num(&p["n"])),
-                format!("{}%", num(&p["cap"])),
+                &format!("{}/{total}", num(&p["n"])),
+                &format!("{}%", num(&p["cap"])),
                 None,
                 &format!("items started in {hours}h"),
             );
@@ -274,14 +168,9 @@ pub fn limits(h: &Value) -> Vec<Limit> {
     }
     out.extend(share_limits(h));
     if bound == Some("gate") {
-        let mut l = row(
-            "gate",
-            "Gate",
-            h["held"].as_str().unwrap_or_default().into(),
-            String::new(),
-            None,
-            "",
-        );
+        let mut l = row("gate", "Gate", "", "", None, "");
+        // A gate's figure is its hold, in the pass's words.
+        l.now = Shown::note(h["held"].as_str().unwrap_or_default());
         l.binding = true;
         out.push(l);
     }
@@ -297,7 +186,7 @@ pub fn counts(q: &Queue) -> Counts {
         asks: q
             .items
             .iter()
-            .filter(|i| i.state == State::Waiting && i.waits_on() == Some(Wait::Ask))
+            .filter(|i| i.waits_on() == Some(Wait::Ask))
             .count(),
     }
 }
@@ -319,7 +208,7 @@ pub fn waiting(rows: &[ProjectRow]) -> Vec<Waiting> {
 
 /// The block from what was read; each source that failed is its own error.
 pub fn build(
-    pass: Result<Option<LastPass>, String>,
+    pass: Result<Option<Pass>, String>,
     headroom: Result<&Value, String>,
     queue: Result<&Queue, String>,
     projects: Result<&[ProjectRow], String>,
@@ -327,11 +216,11 @@ pub fn build(
     let mut out = DispatchNow::default();
     match projects {
         Ok(rows) => out.waiting = waiting(rows),
-        Err(e) => out.waiting_error = Some(e),
+        Err(e) => out.waiting_error = Some(Shown::note(&e)),
     }
     match pass {
         Ok(p) => out.last_pass = p,
-        Err(e) => out.pass_error = Some(e),
+        Err(e) => out.pass_error = Some(Shown::note(&e)),
     }
     match headroom {
         Ok(h) => {
@@ -339,13 +228,13 @@ pub fn build(
             out.held = h["held"]
                 .as_str()
                 .filter(|s| !s.is_empty())
-                .map(String::from);
+                .map(Shown::note);
         }
-        Err(e) => out.limits_error = Some(e),
+        Err(e) => out.limits_error = Some(Shown::note(&e)),
     }
     match queue {
         Ok(q) => out.counts = Some(counts(q)),
-        Err(e) => out.counts_error = Some(e),
+        Err(e) => out.counts_error = Some(Shown::note(&e)),
     }
     out
 }
@@ -366,7 +255,7 @@ mod tests {
     fn the_run_units_bind_when_the_pass_says_every_one_is_used() {
         let l = limits(&headroom(
             json!("run units: every one of the 6 is used"),
-            json!("slots"),
+            json!("units"),
         ));
         let bound: Vec<_> = l
             .iter()
@@ -377,9 +266,9 @@ mod tests {
         let units = l.iter().find(|l| l.key == "units").unwrap();
         assert_eq!(
             (
-                units.now.as_str(),
-                units.cap.as_str(),
-                units.room.as_deref()
+                units.now.text(),
+                units.cap.text(),
+                units.room.as_ref().map(Shown::text)
             ),
             ("6", "6", Some("0"))
         );
@@ -389,7 +278,7 @@ mod tests {
     fn the_pace_target_and_the_load_bind_apart() {
         let pace = limits(&headroom(
             json!("pace target: 50 live sessions, the pace target is 50"),
-            json!("slots"),
+            json!("pace"),
         ));
         assert_eq!(
             pace.iter()
@@ -400,7 +289,7 @@ mod tests {
         );
         let load = limits(&headroom(
             json!("load 19.4 over the 12.6 cap"),
-            json!("load"),
+            json!("machine"),
         ));
         assert_eq!(
             load.iter()
@@ -416,11 +305,11 @@ mod tests {
     fn a_hold_that_is_no_limit_is_a_gate_row_and_nothing_held_binds_none() {
         let gate = limits(&headroom(
             json!("account claude: weekly pace"),
-            json!("account"),
+            json!("room"),
         ));
         let g = gate.iter().find(|l| l.binding).unwrap();
         assert_eq!(
-            (g.key.as_str(), g.now.as_str()),
+            (g.key.as_str(), g.now.text()),
             ("gate", "account claude: weekly pace")
         );
         let free = limits(&headroom(Value::Null, Value::Null));
@@ -447,54 +336,10 @@ mod tests {
     }
 
     #[test]
-    fn the_pass_is_the_last_line_and_takes_the_log_reason_of_the_same_pass() {
-        let passes = concat!(
-            r#"{"ts":"2026-12-05T12:07:20-08:00","outcome":"WORKED","gate":"","started":1,"floor":false}"#,
-            "\n",
-            r#"{"ts":"2026-12-05T12:09:00-08:00","outcome":"NOOP","gate":"load","started":0,"floor":false}"#,
-            "\n",
-        );
-        let log = concat!(
-            "[2026-12-05T12:07:20-08:00] outcome=WORKED started queue item a\n",
-            "[2026-12-05T12:08:00-08:00] hold-age TRIP -> TRIP\n",
-            "[2026-12-05T12:09:01-08:00] outcome=NOOP no row qualifies this pass\n",
-        );
-        let p = last_pass(passes, log).unwrap();
-        assert_eq!(
-            (p.outcome.as_str(), p.gate.as_str(), p.started),
-            ("NOOP", "load", 0)
-        );
-        assert_eq!(p.reason, "no row qualifies this pass");
-        let other = last_pass(passes, "[2026-12-05T11:00:00-08:00] outcome=NOOP old\n").unwrap();
-        assert_eq!(other.reason, "", "another pass's reason is not this one's");
-        assert_eq!(last_pass("", log), None);
-    }
-
-    #[test]
-    fn the_tail_drops_the_cut_first_line_and_a_missing_log_is_none() {
-        let d = std::env::temp_dir().join(format!("dispatch-now-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        assert_eq!(
-            read_pass(&d),
-            Ok(None),
-            "no pass recorded yet is not an error"
-        );
-        let line = r#"{"ts":"2026-12-05T12:09:00-08:00","outcome":"WORKED","gate":"","started":1,"floor":false}"#;
-        let mut body = "x".repeat(TAIL_BYTES as usize);
-        body.push('\n');
-        body.push_str(line);
-        body.push('\n');
-        std::fs::write(d.join("passes.jsonl"), body).unwrap();
-        let p = read_pass(&d).unwrap().unwrap();
-        assert_eq!((p.outcome.as_str(), p.started), ("WORKED", 1));
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
     fn waiting_lists_off_and_backfill_projects_most_open_first() {
         let row = |name: &str, dispatch: &'static str, open: u32| ProjectRow {
             profile: "bnb".into(),
-            name: name.into(),
+            project: name.into(),
             dispatch: dispatch.into(),
             open,
             ..ProjectRow::default()
@@ -545,9 +390,9 @@ mod tests {
             Ok(&q),
             Err("no rows".into()),
         );
-        assert_eq!(d.waiting_error.as_deref(), Some("no rows"));
-        assert_eq!(d.pass_error.as_deref(), Some("no state"));
-        assert_eq!(d.limits_error.as_deref(), Some("stale"));
+        assert_eq!(d.waiting_error.as_ref().map(Shown::text), Some("no rows"));
+        assert_eq!(d.pass_error.as_ref().map(Shown::text), Some("no state"));
+        assert_eq!(d.limits_error.as_ref().map(Shown::text), Some("stale"));
         assert_eq!(
             d.counts,
             Some(Counts::default()),

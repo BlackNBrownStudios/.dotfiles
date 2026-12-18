@@ -15,9 +15,7 @@ impl Runner for Fake {
     fn run(&self, argv: &[String]) -> Result<String, String> {
         self.0.lock().unwrap().push(argv.join(" "));
         // Every other reader takes empty output as nothing found; JSON has no empty document.
-        let object = argv
-            .first()
-            .is_some_and(|c| c == "release-state" || c == "fleet-shepherd");
+        let object = argv.first().is_some_and(|c| c == "release-state");
         Ok(if object { "{}" } else { "" }.to_string())
     }
 }
@@ -27,6 +25,11 @@ fn no_sessions(_: &dyn Runner) -> Snapshot {
         agents: vec![],
         accounts: vec![],
     }
+}
+
+/// Stats with nothing in them, so no test reads the real shepherd ledger.
+fn no_stats(_: &Path) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({}))
 }
 
 fn fixture_sessions(_: &dyn Runner) -> Snapshot {
@@ -93,7 +96,10 @@ fn with_tx(tab: Tab, tx: Sender<Msg>) -> App {
     let mut a = App::new(tab, tx);
     a.p = Palette { no_color: true };
     a.runner = Arc::new(Fake::default());
-    a.gather = no_sessions;
+    a.seams.gather = no_sessions;
+    a.seams.stats = no_stats;
+    // One instant for the whole test, so two renders match when a minute turns between them.
+    a.seams.now = Some(jobs::now());
     // No test reaches Prometheus: a read in flight is never started again.
     a.pipeline_read.busy = true;
     a.night_read.busy = true;
@@ -136,7 +142,7 @@ fn loaded() -> projtab::Loaded {
 fn loaded_n(extra: usize) -> projtab::Loaded {
     let stat = |profile: &str, name: &str, done: u32, open: u32| hub_core::projects::Stats {
         profile: profile.into(),
-        name: name.into(),
+        project: name.into(),
         stage: "alpha".into(),
         version: Some("v0.1.0".into()),
         progress: hub_core::projects::Progress {
@@ -201,9 +207,9 @@ fn proposal(id: &str, stream: &str) -> Proposal {
         stream: stream.into(),
         project: "dotfiles".into(),
         title: hub_core::display::Shown::name(&format!("Do {id}")),
-        why: "it costs".into(),
+        why: hub_core::display::Shown::note("it costs"),
         verb: "queue".into(),
-        does: "agent-queue add --project dotfiles -- x".into(),
+        command: "agent-queue add --project dotfiles -- x".into(),
         created: "2026-11-05T10:00:00Z".into(),
         ..Proposal::default()
     }
@@ -375,6 +381,6 @@ fn open(a: &App) -> Option<(Kind, &str)> {
 
 fn schedule(kind: &str, name: &str, page: &str) -> Schedule {
     let mut r = Schedule::default();
-    (r.kind, r.name, r.page) = (kind.into(), name.into(), page.into());
+    (r.kind, r.id, r.page) = (kind.into(), name.into(), page.into());
     r
 }

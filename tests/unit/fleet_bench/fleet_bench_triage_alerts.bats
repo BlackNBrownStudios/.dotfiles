@@ -45,10 +45,10 @@ alert_setup() {
   alert_setup
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, alertmanager-fleet tripped since .*#high \(agent\)$'
-  assert_line --regexp '^check\(alert\): ConvergenceDrift razer-laptop firing, '
-  assert_line --regexp '^check\(alert\): HomelabCronJobFailed nas/bark-archive firing, '
-  assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing, '
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, alertmanager-fleet tripped since .*#high \(agent\)$'
+  assert_line --regexp '^check\(alert\): ConvergenceDrift razer-laptop firing since [0-9-]+, '
+  assert_line --regexp '^check\(alert\): HomelabCronJobFailed nas/bark-archive firing since [0-9-]+, '
+  assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing since [0-9-]+, '
   refute_output --partial 'check(watch): alertmanager-fleet'
   # one cause, so one item, for each of the four alerts
   run bash -c "'$SUBJECT_TRIAGE' triage --causes | grep -c '^red alert cause:'"
@@ -119,16 +119,16 @@ alert_setup() {
   printf 'system: telemetry\n' >> "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*; fix with fix-red: fix this alert; system deploy: load fix-red and k8s-ops #high'
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, .*; fix with fix-red: fix this alert; system deploy: load fix-red and k8s-ops #high'
   # a label naming two ids loads both systems' skills
-  assert_line --regexp '^check\(alert\): HomelabCronJobFailed nas/bark-archive firing, .*; system ci deploy: load fix-red and ci-failures, k8s-ops #high'
+  assert_line --regexp '^check\(alert\): HomelabCronJobFailed nas/bark-archive firing since [0-9-]+, .*; system ci deploy: load fix-red and ci-failures, k8s-ops #high'
   # an id that is not lowercase is dropped, so that alert falls back to the watch's own system
-  assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing, .*; system telemetry: load fix-red and sentinel #high'
+  assert_line --regexp '^check\(alert\): TraderRunFailed trader-web/walkforward firing since [0-9-]+, .*; system telemetry: load fix-red and sentinel #high'
   # negative control: no systems line and no watch system names none
   sed -i '/^systems: /d' "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"; sed -i '/^system:/d' "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, '
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, '
   refute_line --regexp '^check\(alert\): .*system'
 }
 
@@ -175,12 +175,12 @@ alert_setup() {
   printf 'normal' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*#normal \(agent\)$'
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, .*#normal \(agent\)$'
   refute_output --partial '#high'
   # negative control: a level word outside the four is no level, so the manifest's high stands
   printf 'bogus' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
   run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, .*#high \(agent\)$'
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, .*#high \(agent\)$'
 }
 
 @test "triage: a trip's level sets the row's priority, not its patience, which stays the manifest's severity" {
@@ -198,12 +198,13 @@ alert_setup() {
 
 @test "triage: a cleared alert's row closes while the others stay" {
   alert_setup
-  printf 'board.md\t1\tcheck(alert): nodedown windows-media-ci firing, x\t- [ ] check(alert): NodeDown windows-media-ci firing, x #high\nboard.md\t2\tcheck(alert): convergencedrift razer-laptop firing, x\t- [ ] check(alert): ConvergenceDrift razer-laptop firing, x #high\n' >> "$BOARD"
+  board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
+  board_row ' ' 'check(alert): ConvergenceDrift razer-laptop firing, x #high'
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_output --partial 'retire: check(alert): nodedown windows-media-ci firing'
   refute_output --partial 'retire: check(alert): convergencedrift razer-laptop'
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing, '
+  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, '
 }
 
 @test "triage: evidence that lists no alert leaves the aggregate watch's own row" {
@@ -217,7 +218,7 @@ alert_setup() {
 
 @test "triage: an open alert row stays when the alert watch is unreadable (ERROR or paused), and closes when it is OK" {
   alert_setup
-  printf 'board.md\t1\tcheck(alert): nodedown windows-media-ci firing, x\t- [ ] check(alert): NodeDown windows-media-ci firing, x #high\n' >> "$BOARD"
+  board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   printf 'ERROR exit 2\nalertmanager.example unreachable\n' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.out"
   echo ERROR > "$TRIAGE_WATCH_STATE/alertmanager-fleet.state"
   run "$SUBJECT_TRIAGE" triage --dry-run

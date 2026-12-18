@@ -208,17 +208,19 @@ link_into_home() {
 
 # ---------------------------------------------------------------- BEHIND
 
-# merged_not_checked_out <age-secs>: a commit on origin/main, merged <age-secs> ago, that the
-# PUB checkout has fetched but not checked out.
+# merged_not_checked_out <arrived-secs-ago> [<committed-secs-ago>]: a commit that reached PUB's
+# origin/main <arrived-secs-ago> ago (the reflog entry the push writes is stamped with
+# GIT_COMMITTER_DATE) and that PUB has not checked out. Its committer date defaults to the arrival.
 merged_not_checked_out() {
+  local now; now="$(date +%s)"
   printf 'later\n' > "$PUB/seed.txt"
-  GIT_COMMITTER_DATE="@$(( $(date +%s) - $1 )) +0000" git -C "$PUB" commit --quiet -am later
-  git -C "$PUB" push --quiet origin main
+  GIT_COMMITTER_DATE="@$(( now - ${2:-$1} )) +0000" git -C "$PUB" commit --quiet -am later
+  GIT_COMMITTER_DATE="@$(( now - $1 )) +0000" git -C "$PUB" push --quiet origin main
   git -C "$PUB" reset --hard --quiet HEAD~1
 }
 
 @test "BEHIND: a checkout below origin/main is reported" {
-  merged_not_checked_out 1800
+  merged_not_checked_out 3600
 
   run "$DRIFT"
   assert_failure
@@ -228,21 +230,50 @@ merged_not_checked_out() {
 
 @test "BEHIND: a merge younger than the autopull lock wait is a pull in flight, not drift" {
   # 2026-11-20: the watch tripped on a 29s-old merge that dotfiles-autopull checked out 91s later.
+  # The whole origin/main reflog is younger than the grace here, so this also pins git's
+  # "log only goes back to" fallback: it resolves to the seed, which HEAD has.
   merged_not_checked_out 30
 
   run "$DRIFT" --quiet
   assert_success
 }
 
-@test "BEHIND: the grace is dotfiles-autopull's lock wait, read from autopull" {
+@test "BEHIND: the grace is dotfiles-autopull's lock wait plus its build budget, read from autopull" {
   merged_not_checked_out 300
-  DOTFILES_AUTOPULL_LOCK_SECS=60 run "$DRIFT"
+  DOTFILES_AUTOPULL_LOCK_SECS=60 DOTFILES_AUTOPULL_BUILD_SECS=60 run "$DRIFT"
   assert_failure
   assert_output --partial 'BEHIND'
 }
 
-@test "BEHIND: a commit dated past the grace into the future still counts" {
-  merged_not_checked_out -86400
+@test "BEHIND: a merge past the lock wait that a pass is still building is a pull in flight" {
+  # 2026-12-18, ctl-hel1: agent-web spent the 900s build budget each pass, so a merge reached the
+  # checkout up to 1889s after it was fetched, past the 1500s lock wait, and fleet-homes-ready tripped.
+  merged_not_checked_out 300
+  DOTFILES_AUTOPULL_LOCK_SECS=60 DOTFILES_AUTOPULL_BUILD_SECS=600 run "$DRIFT" --quiet
+  assert_success
+}
+
+@test "BEHIND: a merge-queue squash dated hours before it reached main is a pull in flight" {
+  # 2026-12-12: #5723's squash was dated when the queue built it, 14h before it merged; the probe
+  # 2m after the merge read it as old and tripped, 4s before autopull checked it out.
+  merged_not_checked_out 30 50400
+
+  run "$DRIFT" --quiet
+  assert_success
+}
+
+@test "BEHIND: the committer date does not matter, a commit dated in the future still counts" {
+  merged_not_checked_out 3600 -86400
+
+  run "$DRIFT"
+  assert_failure
+  assert_output --partial 'BEHIND'
+}
+
+@test "BEHIND: with no origin/main reflog, a fresh merge counts at once" {
+  git -C "$PUB" config core.logAllRefUpdates false
+  rm -f "$PUB/.git/logs/refs/remotes/origin/main"
+  merged_not_checked_out 30
 
   run "$DRIFT"
   assert_failure
@@ -282,7 +313,7 @@ merged_not_checked_out() {
   # check_behind carried the same guard. A worktree left behind origin/main is the single
   # most likely thing to be behind, since that is what a worktree is for.
   remake_as_worktree "$PUB"
-  merged_not_checked_out 1800
+  merged_not_checked_out 3600
 
   run "$DRIFT"
   assert_failure

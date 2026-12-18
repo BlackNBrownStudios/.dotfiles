@@ -166,7 +166,7 @@ mod tests {
                 },
                 rows: (0..sper + 2)
                     .map(|i| hub_core::sections::Section {
-                        section: format!("s{i}"),
+                        area: format!("s{i}"),
                         ..Default::default()
                     })
                     .collect(),
@@ -199,13 +199,13 @@ mod tests {
     #[test]
     fn a_section_table_s_prefixed_query_sends_only_its_matching_rows_and_a_summary() {
         let acct = |name: &str, kind: &str| hub_core::burn::Account {
-            name: name.into(),
+            account: name.into(),
             kind: kind.into(),
             ..Default::default()
         };
         let bill = |name: &str, group: &str| hub_core::budget::Bill {
-            name: name.into(),
-            group: group.into(),
+            account: name.into(),
+            group: hub_core::display::Shown::name(group),
             ..Default::default()
         };
         let c = Costs {
@@ -215,7 +215,7 @@ mod tests {
             },
             budget: hub_core::budget::Budget {
                 groups: vec![hub_core::budget::Group {
-                    name: "CI".into(),
+                    name: hub_core::display::Shown::name("CI"),
                     bills: vec![bill("github", "CI"), bill("aws", "Infra")],
                     ..Default::default()
                 }],
@@ -228,11 +228,11 @@ mod tests {
             ("bq".to_string(), "group:infra".to_string()),
         ]);
         let b = board(&c, &CostsQuery::default(), &all);
-        let names: Vec<&str> = b.burn.accounts.iter().map(|a| a.name.as_str()).collect();
+        let names: Vec<&str> = b.burn.accounts.iter().map(|a| a.account.as_str()).collect();
         assert_eq!(names, ["codex"]);
         let t = b.burn.table.as_ref().unwrap();
         assert_eq!((t.total, t.shown), (2, 1));
-        let bills: Vec<&str> = b.budget.rows.iter().map(|r| r.name.as_str()).collect();
+        let bills: Vec<&str> = b.budget.rows.iter().map(|r| r.account.as_str()).collect();
         assert_eq!(bills, ["aws"], "the bills table reads only its own prefix");
         assert_eq!(b.budget.table.as_ref().map(|t| t.total), Some(2));
     }

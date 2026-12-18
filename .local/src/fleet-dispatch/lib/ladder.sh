@@ -62,7 +62,7 @@ tier3_pick() {
 # A waiting diff spends nothing on its source, so it holds no live slot (trainee-steady-queue P1); the live
 # ones are the source's (claude-acct room --source).
 ladder_counts() {
-  agent-queue list --json --state active 2>/dev/null | jq -sre --arg h "$1" '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
+  shared_read active-queue agent-queue list --json --state active 2>/dev/null | jq -sre --arg h "$1" '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
     and ((.trainee // .direct // "") | startswith($h + ":")))] | length'
 }
 
@@ -210,7 +210,7 @@ cmd_item_end() {
 
 # cmd_record_end <slug> <harness> <session id>... -- cmd_item_end, written to the item's end_reason: the one record
 # of why a run ended, which the canary tail's score reads (fleet-bench canary_score). An end no record gives
-# leaves the item as it is.
+# leaves the item as it is (it keeps no default; backfill-end gives the failed ones `stopped`).
 cmd_record_end() {
   local slug=${1:-} why
   [ -n "$slug" ] || { say "record-end: no item"; return 2; }
@@ -229,7 +229,7 @@ cmd_record_end() {
 # item closes cancelled with that output as its why, its run filed unrated (cause cancel), and the next
 # canary top-up files the task again.
 cmd_canary_close() {
-  local slug=${1:-} it end first cause='' verdict st=ok why
+  local slug=${1:-} it end first cause='' verdict why
   [ -n "$slug" ] || { say "canary-close: no item"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "canary-close: no queue item $slug"; return 1; }
   if [ "${2:-}" = --no-start ]; then
@@ -247,8 +247,11 @@ cmd_canary_close() {
     return 0
   fi
   verdict=$(fleet-bench canary verdict "$slug") || { say "canary-close: $slug has no score, so it stays open"; return 1; }
-  [ "$verdict" != fail ] || st=failed
-  agent-queue move "$slug" done --status "$st"
+  if [ "$verdict" = fail ]; then
+    agent-queue move "$slug" done --status failed --why "fleet-bench canary verdict $slug reported fail"
+  else
+    agent-queue move "$slug" done --status ok
+  fi
 }
 
 # cmd_run_log <harness> <session id>... -- the lines of the harness's opencode log (its run dir's, one file
@@ -270,11 +273,12 @@ cmd_run_log() {
     rid() in keep' "$log" "$log"
 }
 
-# cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, each given the
+# cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, or the `stopped`
+# agent-queue records for a failed close that named none (close_default, ar-9764), each given the
 # one item_end reads from its harness's record, where a record is still there: the same classifier reap runs, so
 # an item closed before a harness had one (Claude's before ar-5427) holds the cause its run left. A record that
 # is gone (a Claude transcript on another machine, for an item that recorded no host:), or that says nothing,
-# leaves the item as it is. An item of a run type fleet-bench judges is left out: its
+# takes `stopped` (failed_end), as a failed close now does. An item of a run type fleet-bench judges is left out: its
 # failure is the oracle's verdict. Each end is written to the item's own file (`agent-queue set --file`), so an
 # older run of a reused slug takes its own end, never the later run's (ar-8502). Prints one line per item it wrote,
 # the count, and how many the queue refused to write.
@@ -287,11 +291,12 @@ cmd_backfill_end() {
     mode=$(run_type_item_mode "$it") || return
     [ -z "$mode" ] || ! run_type_bench_scored "$mode" || continue
     why=$(item_end "$it") || true
-    [ -n "$why" ] || continue
+    why=$(failed_end "$why")   # a failed run the harness record cannot read still ended: stopped, as every failed close now records
+    [ "$why" != "$(jq -r '.end_reason // ""' <<<"$it")" ] || continue
     file=$(jq -r '.file // ""' <<<"$it")
     agent-queue set "$slug" --file "$file" "end_reason=$why" >/dev/null || { refused=$((refused + 1)); continue; }
     echo "$slug end_reason=$why"; n=$((n + 1))
-  done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") == ""))')
+  done < <(agent-queue list --json --state done --since "${days}d" | jq -c 'select(.status == "failed" and ((.end_reason // "") | . == "" or . == "stopped"))')
   echo "backfill-end: $n item(s) of the last ${days}d given an end_reason"
   [ "$refused" -eq 0 ] || echo "backfill-end: $refused item(s) left as they are: agent-queue set --file refused them (its error is above)"
 }
@@ -331,7 +336,7 @@ rollup_causes() {
 
 # rollup_ends <since> <stamps json> -> the non-landings of any harness and account, Claude included: a done
 # item whose agent-queue `outcome` is failed or no-pr, grouped by the `end_reason` it ended on (a failed item
-# with none reads "fail with no reason recorded", a no-pr one "close with no PR"). An unrated or cancelled
+# with none reads "fail with no reason recorded", a no-pr one "close with no PR"; a no-pr row's why carries the close_why: of its close, ar-9097). An unrated or cancelled
 # item says nothing about the work, so it is no non-landing. Returns agent-queue's status when it cannot list.
 rollup_ends() {
   local items
@@ -340,7 +345,7 @@ rollup_ends() {
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
     [.[] | select((.outcome == "failed" or .outcome == "no-pr") and ((.finished // "")[0:19] >= $since))
       | {pair: ((.agent // "claude") + ":" + (.model // "-")), harness: (.agent // "claude"), ts: .finished[0:19],
-         why: ((.slug) + " " + (.outcome) + " on " + (.account // "no account") + (if (.end_reason // "") != "" then " (end " + .end_reason + ")" else "" end)),
+         why: ((.slug) + " " + (.outcome) + " on " + (.account // "no account") + (if (.end_reason // "") != "" then " (end " + .end_reason + ")" else "" end) + (if (.close_why // "") != "" then ": " + .close_why else "" end)),
          cause: (if (.end_reason // "") != "" then "end on " + .end_reason
                  elif .outcome == "failed" then "fail with no reason recorded" else "close with no PR" end | fit)}]
     | group_by(.cause)[]
@@ -380,17 +385,19 @@ rollup_events() {
 # stops paying for the same failure night after night (why-are-more-trainees-twinkling P4, widened by
 # are-teher-nay-acount-effervescent-thompson P11): the rollup_* inputs over the last DISPATCH_ROLLUP_DAYS, and
 # a cause seen DISPATCH_ROLLUP_MIN times or more (a model-lane demote or retire, which already cleared its own
-# bar, once) files one row on the DISPATCH_ROLLUP_BOARD agent board, or joins the open row there with its
-# title, whichever pair it names. A trainee or runs row's title ends in its cause, so a cause that spreads to
-# a second pair joins the row the first pair opened. Each cause filed or joined is stamped in $DIR/rollup.tsv
-# (cause TAB UTC time; a stamp older than the window is dropped), so the next night counts only newer events.
+# bar, once) files one row on the DISPATCH_ROLLUP_BOARD agent board with its cause (rollup_cause), or joins the
+# open row there with that cause, whichever pair it names, so a cause that spreads to a second pair joins the
+# row the first pair opened. Each cause filed or joined is stamped in $DIR/rollup.tsv (cause TAB UTC time; a
+# stamp older than the window is dropped), so the next night counts only newer events: the stamp says which
+# events are new, never which row is a cause's. Once every input reads, a cause with no event left in the
+# window (a lane pair no longer demoted) has its row retired (rollup_retire).
 # fleet-dispatch is a runner, so the row waits in the outbox (exit 4, said as filed) until inbox-triage files
 # it, or notes files it at once while inbox-triage is off; it goes through the queue and review like any other row, and nothing here patches anything. nightly-measure runs it, so each pass declares its
 # outcome (rollup_done): WORKED when it filed or joined a row, NOOP when no cause cleared the bar or the
 # board's daily cap held every row, FAILED. A row the cap holds (notes exit 6, EXIT_GATED) is not stamped,
 # so the next night files it again, as fleet-bench's triage does.
 cmd_rollup() {
-  local dry=0 stamps since board lines cause title n pairs hs why kind min hit where what evidence rc rwhy out=0 acted=0 held=0 now f="$DIR/rollup.tsv" part
+  local dry=0 stamps since board lines c cause title n pairs hs why kind min hit where what evidence rc rwhy out=0 acted=0 held=0 now f="$DIR/rollup.tsv" part
   [ "${1:-}" != --dry ] || dry=1
   stamps=$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}' "$f" 2>/dev/null) || stamps='{}'
   now=$(date -u +%FT%T)
@@ -401,18 +408,17 @@ cmd_rollup() {
     if lines+=$("$part" "$since" "$stamps"); then lines+=$'\n'; else say "rollup: $part could not read its input"; out=1; fi
   done
   lines=$(grep . <<<"$lines" || true)
+  [ "$out" != 0 ] || rollup_retire "$since" "$dry" || out=1
   if [ -z "$lines" ]; then
     echo "rollup: no new cause since ${since%T*}"
     if [ "$out" != 0 ]; then rollup_done "$dry" FAILED "an input could not be read"; else rollup_done "$dry" NOOP "no new cause"; fi
     return
   fi
-  board=$(notes ptask "$DISPATCH_ROLLUP_BOARD" --agent list 2>/dev/null) || { say "rollup: cannot read the $DISPATCH_ROLLUP_BOARD board, so no row is filed"; rollup_done "$dry" FAILED "cannot read the $DISPATCH_ROLLUP_BOARD board"; return; }
+  board=$(notes ptask "$DISPATCH_ROLLUP_BOARD" --owner agent list 2>/dev/null) || { say "rollup: cannot read the $DISPATCH_ROLLUP_BOARD board, so no row is filed"; rollup_done "$dry" FAILED "cannot read the $DISPATCH_ROLLUP_BOARD board"; return; }
   while IFS=$'\t' read -r kind cause title n pairs hs why; do
     min=$DISPATCH_ROLLUP_MIN; [ "$kind" != lane ] || min=1
     if [ "$n" -lt "$min" ]; then echo "under the bar ($n of $min): $title ($pairs)"; continue; fi
-    # the whole cause, up to the row's tags or marker: a longer title that starts the same is another cause
-    if [ "$kind" = lane ]; then hit=$(cut -f4 <<<"$board" | grep -F -m1 -e "- [ ] $title #" -e "- [ ] $title <!--" -e "- [/] $title #" -e "- [/] $title <!--")
-    else hit=$(cut -f4 <<<"$board" | grep -iE -m1 -- "^- \[[ /]\] fix\($kind\): [^ ]+ runs $cause( #| <!--|$)"); fi
+    c=$(rollup_cause "$kind" "$cause"); hit=$(rollup_open "$c" "$board")
     if [ -n "$hit" ]; then
       echo "joined $(sed -n 's/.*<!-- id:\([^ ]*\).*/\1/p' <<<"$hit" | grep . || echo 'its open row'): $title ($n since ${since%T*}: $pairs)"
     elif [ "$dry" = 1 ]; then
@@ -439,14 +445,14 @@ cmd_rollup() {
       case " $DISPATCH_ROLLUP_TAGS " in
         *' #low '*) rwhy=(--why minor-fault) ;; *' #normal '*) rwhy=(--why fault) ;; *' #high '*) rwhy=(--why runtime-fault) ;; *) rwhy=() ;;
       esac
-      notes ptask "$DISPATCH_ROLLUP_BOARD" --agent add "${rwhy[@]}" "$title $DISPATCH_ROLLUP_TAGS" --origin fleet-dispatch \
+      notes ptask "$DISPATCH_ROLLUP_BOARD" --owner agent add "${rwhy[@]}" "$title $DISPATCH_ROLLUP_TAGS" --origin fleet-dispatch --cause "$c" \
         --detail "$n $what since ${since%T*}: $pairs. Fix it in $where." \
         --detail "e.g. $why" \
         --detail "evidence: $evidence; filed by fleet-dispatch rollup" \
         >/dev/null 2>&1 || rc=$?
       case "$rc" in
         0|4) echo "filed: $title ($n since ${since%T*}: $pairs)"; logline "rollup: filed $title ($n: $pairs)" ;;
-        3) echo "joined its twin, which notes refused it as: $title" ;;
+        3) echo "joined its twin, which notes refused it as (or the item that owns its cause holds it): $title" ;;
         6) echo "held by the $DISPATCH_ROLLUP_BOARD board's daily cap, filed again next night: $title"; logline "rollup: held by the daily cap $title ($n: $pairs)"; held=$((held + 1)); continue ;;
         *) say "rollup: the $DISPATCH_ROLLUP_BOARD board refused $title (notes exit $rc)"; out=1; continue ;;
       esac
@@ -461,6 +467,33 @@ cmd_rollup() {
   elif [ "$acted" -gt 0 ]; then rollup_done 0 WORKED "$acted cause(s) filed or joined$([ "$held" = 0 ] || echo ", $held held by the board's daily cap")"
   elif [ "$held" -gt 0 ]; then rollup_done 0 NOOP "$held cause(s) held by the board's daily cap, filed again next night"
   else rollup_done 0 NOOP "no cause reached $DISPATCH_ROLLUP_MIN events"; fi
+}
+
+# rollup_cause <kind> <cause> -> the row's cause: rollup:<kind>:<12 hex of the cause's sha1>, one word notes
+# takes whatever the cause's words are, the same for every pair that names that cause.
+rollup_cause() { printf 'rollup:%s:%s\n' "$1" "$(printf '%s' "$2" | sha1sum | cut -c1-12)"; }
+
+# rollup_open <cause> <board> -> the open or started row (a `ptask list` line, its text field 4) fleet-dispatch
+# filed with that cause, by its marker, whatever its title says now; nothing when none is.
+rollup_open() {
+  awk -F'\t' -v c="$1" 'match($4, /<!--.*-->/) { m = " " substr($4, RSTART + 4, RLENGTH - 7) " "
+    if (index(m, " cause:" c " ") && index(m, " origin:fleet-dispatch ")) { print $4; exit } }' <<<"$2"
+}
+
+# rollup_retire <since> <dry> -- closes each open rollup row (cause rollup:...) whose cause has no event in
+# the window: every input read again with no stamps, so a cause filed earlier still counts its old events, and
+# the lane events read over all time, so a pair stays live while its demote stands. Fails, closing nothing,
+# when an input cannot be read; a close notes refuses is said.
+rollup_retire() {
+  local lines keep=() kind cause dry=()
+  [ "$2" != 1 ] || dry=(--dry-run)
+  lines=$(rollup_causes "$1" '{}') && lines+=$'\n'$(rollup_ends "$1" '{}') && lines+=$'\n'$(rollup_events 0000-01-01T00:00:00 '{}') ||
+    { say "rollup: an input could not be read, so no row retires"; return 1; }
+  while IFS=$'\t' read -r kind cause _; do
+    [ -n "$kind" ] && keep+=("$(rollup_cause "$kind" "$cause")")
+  done <<<"$lines"
+  notes ptask "$DISPATCH_ROLLUP_BOARD" --owner agent retire --origin fleet-dispatch --within rollup: --keep "${keep[@]}" "${dry[@]}" ||
+    say "rollup: the $DISPATCH_ROLLUP_BOARD board did not retire every cleared row"
 }
 
 # rollup_done <dry> <verdict> <words> -- a rollup pass's outcome under agentctl, which reads a step
@@ -514,7 +547,7 @@ cmd_direct_land() {
     { git push -q origin --delete "$branch"; direct_back "gh pr create failed"; return; }
   pr=${url##*/}
   local lrc=0
-  agent-land "$pr" --item "$slug" --ran-checks || lrc=$?
+  dispatch_land - "$pr" --item "$slug" --ran-checks || lrc=$?
   [ "$lrc" != 0 ] || { say "direct-land: $slug landed as #$pr, by $drc with no review"; return 0; }
   # Exit 5: the PR waits on its validate item (critical, gate-change or a sampled tier-3 item), whose session lands it; the PR stays open.
   if [ "$lrc" = 5 ]; then
@@ -569,11 +602,15 @@ harness_end_classifier() {
 # launcher's timeout tells a timeout from a cut. A run on a fleet worker (`host:`) left its record in
 # the worker's ~/.codex, opencode.db or ~/.claude, so the worker classifies it (cmd_item_end); a worker that does
 # not answer, or an older one without item-end, gives nothing. A `host:` naming this machine is read here.
+# A Codex run in which codex named no thread left no rollout; agent-codex recorded `end_reason: refused` on the
+# item for it (record_thread), which a start clears, so it is this run's end on any host, ahead of an older
+# run's thread still on `sessions:` (ar-9391).
 item_end() {
   local agent f t host classifier
   IFS=$'\t' read -r agent host < <(jq -r --arg me "${FLEET_HOST:-}" '[.agent // "claude", (.host // "" | if . == $me then "" else . end)] | @tsv' <<<"$1")
   classifier=$(harness_end_classifier "$agent")
   [ -n "$classifier" ] || return 0
+  [ "$classifier" != codex ] || [ "$(jq -r '.end_reason // ""' <<<"$1")" != refused ] || { echo refused; return 0; }
   if [ -n "$host" ]; then
     # shellcheck disable=SC2046  # the ids, one word each (cmd_item_end checks them)
     fleet_host_run "$host" fleet-dispatch item-end "$agent" $(jq -r '.sessions // ""' <<<"$1") 2>/dev/null |
@@ -700,6 +737,6 @@ canary_top_up() {
 # canary_return sends a canary back to its lane.
 canary_idle() {
   local week at
-  read -r week at <"$DIR/canary-idle" 2>/dev/null || return 1
+  read -r week at 2>/dev/null <"$DIR/canary-idle" || return 1   # stderr first: redirects apply left to right, so a missing stamp stays out of the runner log (ar-10208)
   [ "$week" = "$(date +%Gw%V)" ] && [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - at )) -lt $(( DISPATCH_CANARY_IDLE_MIN * 60 )) ]
 }

@@ -34,9 +34,9 @@ load 'common'
 }
 
 
-# A queued item with no work in flight holds no area, so a sibling waits a pass at most, not behind a
-# held item for hours (ar-8361); requeued with an open PR, it holds the area again.
-@test "a pass promotes one row an area; a queued board item with no work in flight frees the sibling for the next fill, one with an open PR holds it" {
+# A row waits on no queue item (the file rule decides at the queue, ar-10415), so the sibling of a queued item is ready
+# for the next fill, its PR or none; a pass still promotes one row an area.
+@test "a pass promotes one row an area; the sibling of a queued board item is ready for the next fill, whether or not that item has an open PR" {
   game_ready
   row game human 'fix crash on save' "- [ ] fix crash on save $T"
   verdict game human 'fix crash on save' dispatch S 1 'fix crash on load'
@@ -48,7 +48,7 @@ load 'common'
   assert_output --partial 'ready'
   sed -i '0,/^---$/s//open_pr: o\/game#7\n---/' "$AGENT_QUEUE_DIR"/queued/*.md
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
-  refute_output --partial 'ready'
+  assert_output --partial 'ready'
 }
 
 
@@ -166,7 +166,7 @@ load 'common'
   game_ready
   local i
   for i in 1 2; do
-    jq -cn '{project: "game", lane: "human", key: "gm-1", verdict: "failed", reason: "queue item ended failed", at: "2026-11-10T00:00:00Z"}' \
+    jq -cn '{project: "game", owner: "human", key: "gm-1", verdict: "failed", reason: "queue item ended failed", at: "2026-11-10T00:00:00Z"}' \
       >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
@@ -179,7 +179,7 @@ load 'common'
 
 @test "a failed row goes back to the judge; DISPATCH_FIX_TRIES failures hold it, and a cleared sends it back again" {
   game_ready
-  f() { jq -cn --arg v "$1" '{project: "game", lane: "human", key: "fix crash on load", verdict: $v, reason: "t", at: "2026-11-10T00:00:00Z"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
+  f() { jq -cn --arg v "$1" '{project: "game", owner: "human", key: "fix crash on load", verdict: $v, reason: "t", at: "2026-11-10T00:00:00Z"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
   assert_output --partial 'ready'   # control: its dispatch verdict picks it
   f failed
@@ -201,7 +201,7 @@ load 'common'
   row game agent gm-1 "- [ ] fix(game): crash on load $T <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] fix(game): one failure $T <!-- id:gm-2 -->"
   row game agent gm-3 "- [/] fix(game): started again $T <!-- id:gm-3 -->"
-  f() { jq -cn --arg k "$1" --arg r "$2" '{project: "game", lane: "agent", key: $k, verdict: "failed", reason: $r, at: "2026-11-10T00:00:00Z"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
+  f() { jq -cn --arg k "$1" --arg r "$2" '{project: "game", owner: "agent", key: $k, verdict: "failed", reason: $r, at: "2026-11-10T00:00:00Z"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"; }
   mkdir -p "$FLEET_DISPATCH_DIR"
   f gm-1 'queue item gm-1 ended failed, timeout'; f gm-1 'started 72h with no queue item'
   f gm-2 'queue item gm-2 ended failed'
@@ -234,7 +234,7 @@ load 'common'
   row game agent gm-1 "- [ ] fix(game): crash on load $T <!-- id:gm-1 -->"
   mkdir -p "$FLEET_DISPATCH_DIR"
   local i
-  for i in 1 2; do jq -cn '{project: "game", lane: "agent", key: "gm-1", verdict: "failed", reason: "r", at: "2026-11-10T00:00:00Z"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"; done
+  for i in 1 2; do jq -cn '{project: "game", owner: "agent", key: "gm-1", verdict: "failed", reason: "r", at: "2026-11-10T00:00:00Z"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"; done
   stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
   run ask_failed_rows
   assert_success
@@ -269,12 +269,12 @@ load 'common'
   printf 'fix crash\t- [ ] fix crash\n' > "$NOTES_FIXTURE/rows.game.agent"
   row game agent gm-3 "- [ ] fix(game): failed run left a pr open $T <!-- id:gm-3 -->"
   agent-queue add --project game --slug gm-3 "failed run" >/dev/null
-  agent-queue set gm-3 row=game:gm-3 lane=agent pr=o/game#13 >/dev/null
+  agent-queue set gm-3 row=game:gm-3 owner=agent pr=o/game#13 >/dev/null
   run agent-queue move gm-3 done --status failed
   assert_success
   mkdir -p "$FLEET_DISPATCH_DIR"
   local k
-  for k in 'fix crash' 'fix crash' gm-3 gm-3; do jq -cn --arg k "$k" '{project: "game", lane: "agent", key: $k, verdict: "failed", reason: "r", at: "2026-11-10T00:00:00Z"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"; done
+  for k in 'fix crash' 'fix crash' gm-3 gm-3; do jq -cn --arg k "$k" '{project: "game", owner: "agent", key: $k, verdict: "failed", reason: "r", at: "2026-11-10T00:00:00Z"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"; done
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; case " $* " in *" 13 "*) echo "OPEN - h1 PASS MERGEABLE" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
   stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo ask1; exit 0'
   run ask_failed_rows
@@ -367,7 +367,7 @@ load 'common'
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
   INVOCATION_ID=kick1 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success
-  assert_called "systemd-run --user --scope --quiet --collect wt new"
+  assert_called "systemd-run --user --scope --quiet --collect timeout --kill-after=5 600 wt new"
   [ -z "$(qitem queued fix-app)" ] || fail "fix-app should have left queued: $output"
   # The scope keeps no_inherit's other half: none of the start's lock descriptors.
   [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
@@ -437,7 +437,7 @@ load 'common'
   assert_called 'tmux -L lab set-option -t =game-agent-1: @dispatch game: gm-1'
   f=$(qitem running gm-1)
   [ -n "$f" ] || fail "the row's item is not running"
-  assert_equal "$(qfield "$f" session) $(qfield "$f" origin) $(qfield "$f" lane) $(qfield "$f" profile)" 'lab:game-agent-1 hand agent bnb'
+  assert_equal "$(qfield "$f" session) $(qfield "$f" origin) $(qfield "$f" owner) $(qfield "$f" profile)" 'lab:game-agent-1 hand agent bnb'
   assert_equal "$(qfield "$f" from)" 'board:game:gm-1'
   # One /one-shot: the item's brief adds it, so the row brief's own is dropped.
   assert_equal "$(grep -o '/one-shot' "$NOTES_FIXTURE/cmd" | wc -l)" 1

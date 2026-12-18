@@ -525,7 +525,7 @@ test("a menu kept open on one tab never opens the same column on another, and ke
 });
 
 test("the head is the state tiles, hued and explained by the server, over one search bar; a table with one state draws no tiles", () => {
-  const t = { ...summary, state: "stuck", legend: "stuck: no progress in 2h", states: [{ name: "all", n: 3 }, { name: "stuck", n: 1, tone: "bad", means: "no progress in 2h" }, { name: "free", n: 0 }] };
+  const t = { ...summary, state: "stuck", legend: { role: "note", text: "stuck: no progress in 2h" }, states: [{ name: "all", n: 3 }, { name: "stuck", n: 1, tone: "bad", means: { role: "note", text: "no progress in 2h" } }, { name: "free", n: 0 }] };
   ctx.t = t;
   const h = run(`tblBar("tt", t, "search", "<i>extra</i>")`);
   assert.doesNotMatch(h, /fseg|bfilter|tlegend/, "no chip row, no search card, no legend line");
@@ -579,7 +579,7 @@ const OFF_TABLE_ALLOW = {
   "flow-dispatch.js": { n: 1, kind: "breakdown", why: "Dispatch now's Limits is a fixed breakdown of the dispatch gates hub-core words, not a list of records" },
   "infra.js": { n: 1, kind: "breakdown", why: "CI POOL TAKEN BY is a fixed breakdown hub-core words, not a list of records" },
   "outbox.js": { n: 1, kind: "legend", why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
-  "setrow.js": { n: 1, kind: "detail", why: "plan wher-is-my-human-tidy-charm: setPanel, a group's setting rows or Switches' mode and lease are controls with a form in each, a fixed set with no view to change" },
+  "setrow.js": { n: 1, kind: "detail", why: "setPanel: Flow's intake and dispatch keys and Switches' mode and lease are controls with a form in each, a fixed set with no view to change; Settings' Fleet and Bars are shared tables" },
   "watch.js": { n: 2, kind: "detail", why: "one session's PRs and blockers, detail of its card on Sessions" },
 };
 const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;

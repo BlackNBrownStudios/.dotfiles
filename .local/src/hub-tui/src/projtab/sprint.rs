@@ -19,7 +19,7 @@ pub(super) fn sprint(
     if let Some(so) = &pv.sprint {
         return sprint_open(so, p, w);
     }
-    let project = (c.profile.clone(), c.name.clone());
+    let project = (c.profile.clone(), c.project.clone());
     let (open, queued) = windows(feed, Some(&project));
     let picked = pickable(Some(&project), pg, feed);
     let picked = picked.get(pv.ssel.min(picked.len().saturating_sub(1)));
@@ -145,7 +145,7 @@ pub(super) fn across_lines(a: &sprint_page::Across, p: Palette, w: usize) -> Vec
         .map(|h| cell(h, p.head()))
         .collect();
     let rows = a.lines.iter().map(|l| {
-        std::iter::once(Cell::from(l.group.clone()))
+        std::iter::once(Cell::from(l.area_group.clone()))
             .chain(l.cells.iter().map(|c| match c {
                 Some(pts) => pts.clone().into(),
                 None => cell("-", p.dim()),
@@ -188,7 +188,7 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
         Some(Ok(pg)) => pg,
     };
     for l in &pg.head {
-        out.extend(wrapped("  ", l, Default::default(), p, w));
+        out.extend(wrapped("  ", l.full(), Default::default(), p, w));
     }
     for e in &pg.errors {
         out.extend(wrapped("  ", e.full(), p.warn(), p, w));
@@ -204,12 +204,12 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
                 .iter()
                 .map(|a| {
                     vec![
-                        a.group.clone().into(),
+                        a.area_group.clone().into(),
                         a.rows.to_string().into(),
                         a.delivered.to_string().into(),
                         a.pending.to_string().into(),
                         a.dropped.to_string().into(),
-                        a.pts.clone().into(),
+                        a.pts.text().to_string().into(),
                     ]
                 })
                 .collect(),
@@ -240,10 +240,10 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
                     dash(&r.id).into(),
                     dash(&r.kind).into(),
                     dash(&r.scope).into(),
-                    r.group.clone().into(),
-                    r.name.clone().into(),
+                    r.area_group.clone().into(),
+                    r.name.text().to_string().into(),
                     r.pts.to_string().into(),
-                    cell(r.outcome.clone(), warn_if(r.outcome == "dropped", p)),
+                    cell(r.result.clone(), warn_if(r.result == "dropped", p)),
                     r.state.clone().into(),
                     (if r.interrupt { "yes" } else { "-" }).into(),
                 ]
@@ -295,7 +295,7 @@ pub(super) fn sprints(
     for l in &last {
         out.extend(wrapped(
             &format!("  {:<14} {:<8} ", l.project, l.version),
-            &l.line,
+            l.line.full(),
             p.dim(),
             p,
             w,

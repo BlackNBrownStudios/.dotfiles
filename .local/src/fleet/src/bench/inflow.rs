@@ -1,4 +1,4 @@
-//! fleet-bench inflow (lib/kpi.sh): every open agent-lane row of a project attributed to the
+//! fleet-bench inflow (lib/kpi.sh): every open agent-owned row of a project attributed to the
 //! source that filed it, and each source's arrivals per day, how its arrivals ended and the age
 //! of its open rows, over the events `events::read` returns and the board feed's rows. Prints
 //! what the jq it replaced printed, byte for byte, except the total row of a project with no rows
@@ -11,8 +11,9 @@
 use super::churn::{day, set};
 use super::events::{id_num, row_source, LINE_ID};
 use super::kpi::{median, round_to};
-use super::live::epoch;
+use super::vals::cnt;
 use crate::clock;
+use crate::clock::epoch;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
@@ -75,27 +76,6 @@ fn ended(evs: &[&Value]) -> Option<&'static str> {
         Some("settled") => "closed by PR",
         _ => close_kind(last),
     })
-}
-
-/// `group_by(key)`: the items in groups of one key, the keys in jq's order, each group in input order.
-fn group_by<T>(mut items: Vec<T>, key: impl Fn(&T) -> &Value) -> Vec<Vec<T>> {
-    items.sort_by(|a, b| json::cmp(key(a), key(b)));
-    let mut out: Vec<Vec<T>> = Vec::new();
-    for it in items {
-        match out.last_mut() {
-            Some(g) if key(&g[0]) == key(&it) => g.push(it),
-            _ => out.push(vec![it]),
-        }
-    }
-    out
-}
-
-fn num(n: usize) -> Value {
-    Value::Num(n as f64)
-}
-
-fn obj(kv: Vec<(&str, Value)>) -> Value {
-    Value::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
 /// An open row as the census saw it: its source and, in days, how long it has been open.
@@ -221,8 +201,8 @@ fn sources_of(
     dates: &[String],
     covered: f64,
 ) -> Result<Vec<Source>, String> {
-    let mut cens = group_by(open.iter().collect::<Vec<&Open>>(), |o| &o.source);
-    let mut arrivals = group_by(arrivals, |a| &a.source);
+    let mut cens = json::group_by(open.iter().collect::<Vec<&Open>>(), |o| o.source.clone());
+    let mut arrivals = json::group_by(arrivals, |a| a.source.clone());
     let mut names: Vec<Value> = (cens.iter().map(|g| g[0].source.clone()))
         .chain(arrivals.iter().map(|g| g[0].source.clone()))
         .collect();
@@ -269,14 +249,14 @@ fn sources_of(
 
 /// A source's row of the census as JSON.
 fn source_json(s: &Source) -> Value {
-    let ends = |e: &str| num(s.arrived.iter().filter(|x| x.end == e).count());
-    obj(vec![
+    let ends = |e: &str| cnt(s.arrived.iter().filter(|x| x.end == e).count());
+    Value::obj(vec![
         ("source", s.name.clone()),
-        ("open", num(s.open.len())),
+        ("open", cnt(s.open.len())),
         ("open_ids", Value::Arr(s.open.clone())),
         ("open_age_p50_d", s.age_p50.clone()),
         ("open_age_max_d", s.age_max.clone()),
-        ("arrived", num(s.arrived.len())),
+        ("arrived", cnt(s.arrived.len())),
         ("arrived_per_day", s.per_day.clone()),
         (
             "daily",
@@ -297,7 +277,7 @@ pub fn census(i: &Input) -> Result<Value, String> {
     let open: Vec<&Value> = (i.rows.iter())
         .filter(|r| {
             r.at("project").as_str() == Some(i.project)
-                && r.at("lane").as_str() == Some("agent")
+                && r.at("owner").as_str() == Some("agent")
                 && matches!(r.at("state").as_str(), Some("open" | "doing"))
         })
         .collect();
@@ -325,7 +305,7 @@ pub fn census(i: &Input) -> Result<Value, String> {
     let arrivals = arrivals_of(&by, &clock::local_day(now - days * 86400), &is_open, logged)?;
     let attributed = censused.len();
     let sources = sources_of(censused, arrivals, &dates, covered)?;
-    Ok(obj(vec![
+    Ok(Value::obj(vec![
         ("project", Value::Str(i.project.into())),
         ("days", Value::Num(days as f64)),
         ("covered_days", Value::Num(covered)),
@@ -333,8 +313,8 @@ pub fn census(i: &Input) -> Result<Value, String> {
             "dates",
             Value::Arr(dates.into_iter().map(Value::Str).collect()),
         ),
-        ("open_rows", num(open.len())),
-        ("attributed", num(attributed)),
+        ("open_rows", cnt(open.len())),
+        ("attributed", cnt(attributed)),
         (
             "sources",
             Value::Arr(sources.iter().map(source_json).collect()),
@@ -417,7 +397,6 @@ pub fn table(c: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cmp::Ordering;
 
     fn vals(lines: &[&str]) -> Vec<Value> {
         lines.iter().map(|l| json::parse(l).unwrap()).collect()
@@ -484,10 +463,10 @@ mod tests {
         let now = 1_765_022_400;
         let today = clock::local_day(now);
         let rows = vals(&[
-            r#"{"project":"g","lane":"agent","state":"open","id":"g-5000","since":"2025-12-05"}"#,
-            r#"{"project":"g","lane":"agent","state":"open","id":"g-100","since":""}"#,
-            r#"{"project":"g","lane":"human","state":"open","id":"g-1"}"#,
-            r#"{"project":"o","lane":"agent","state":"open","id":"o-1"}"#,
+            r#"{"project":"g","owner":"agent","state":"open","id":"g-5000","since":"2025-12-05"}"#,
+            r#"{"project":"g","owner":"agent","state":"open","id":"g-100","since":""}"#,
+            r#"{"project":"g","owner":"human","state":"open","id":"g-1"}"#,
+            r#"{"project":"o","owner":"agent","state":"open","id":"o-1"}"#,
         ]);
         let t = format!("{today}T10:00:00-08:00");
         let events = vals(&[
@@ -538,17 +517,5 @@ mod tests {
             text.ends_with("| total | 0 |  |  | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |\n"),
             "{text}"
         );
-    }
-
-    #[test]
-    fn groups_keep_input_order_inside_and_jq_order_between() {
-        let v: Vec<(Value, i32)> = [("b", 1), ("a", 2), ("b", 3)]
-            .iter()
-            .map(|(s, n)| (Value::Str(s.to_string()), *n))
-            .collect();
-        let g = group_by(v, |x| &x.0);
-        let n: Vec<Vec<i32>> = g.iter().map(|g| g.iter().map(|x| x.1).collect()).collect();
-        assert_eq!(n, vec![vec![2], vec![1, 3]]);
-        assert_eq!(Ordering::Less, json::cmp(&g[0][0].0, &g[1][0].0));
     }
 }

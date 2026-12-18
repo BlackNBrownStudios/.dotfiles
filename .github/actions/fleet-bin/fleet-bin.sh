@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# fleet-bin.sh - the fleet fronts tests.yml's queue-bin builds, kept in the LAN registry for jobs
+# that cannot build them (ar-9054): the private repo's gate-guard and ledger jobs run on light pods
+# with no rust image and a 5 minute budget.
+#
+#   fleet-bin.sh inputs              what the fronts build from, one path a line (files and folders)
+#   fleet-bin.sh fronts              the front binaries, one path a line
+#   fleet-bin.sh key [rev]           the cache key of rev's fronts (default HEAD), from git object ids
+#   fleet-bin.sh fetch <checkout> <front>...
+#                                    env REGISTRY, PASSWORD: restore the checkout HEAD's fronts from
+#                                    the registry and check each named front's --version against it
+#
+# The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
+# private jobs' view of this repo) computes the same key as queue-bin's full one. queue-bin saves
+# under it on every run that is not a pull request, merge_group included, so the tree that lands on
+# main is in the registry before the Forgejo mirror shows it. A fetch takes the exact key or fails:
+# a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
+# Callers: tests.yml (queue-bin's key and save, picks' fail-before-base) and action.yml beside this.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REL=.local/src/fleet/target/release
+
+inputs() {
+  # The toolchain and image the build runs in, the crates (unit/ci_bin_keys.bats checks every file
+  # they embed or build.rs reads is covered), and each outside path tests/rust-inputs.txt lists for
+  # them (unit/ci_front_inputs.bats).
+  printf '%s\n' tests/rust-toolchain tests/Dockerfile \
+    .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue \
+    .local/src/claude-acct .local/src/fleet-bench .local/src/fleet-sessions \
+    .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/kept.jq .config/agent-panel \
+    .config/priority/priorities.json tests/fixtures/flow/flow.json \
+    tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
+}
+
+front_paths() { printf "$REL/%s\n" agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; }
+
+# fronts_key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
+fronts_key() {
+  local rev=$1 p id sum
+  git rev-parse -q --verify "$rev^{commit}" >/dev/null || { echo "fleet-bin: $rev is not a commit here" >&2; return 1; }
+  sum=$({
+    uname -m
+    while read -r p; do
+      id=$(git rev-parse -q --verify "$rev:$p") || id=missing
+      echo "$p $id"
+    done < <(inputs)
+  } | sha256sum | cut -c1-32)
+  echo "fleet-bin-$sum"
+}
+
+fetch_fronts() {
+  local dir=$1 k out f
+  shift
+  [ $# -gt 0 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }
+  : "${REGISTRY:?}" "${PASSWORD:?}"
+  k=$(cd "$dir" && fronts_key HEAD)
+  out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")
+  CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" restore
+  if ! grep -qx cache-hit=true "$out"; then
+    rm -f "$out"
+    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin saves them on every tests.yml run that is not a pull request (merge_group, the schedule); a workflow_dispatch run on main puts them back now."
+    exit 1
+  fi
+  rm -f "$out"
+  for f in "$@"; do
+    "$dir/$REL/$f" --version || { echo "::error::fleet-bin: $f --version failed (exit 3 is a build of other bash than this checkout's)"; exit 1; }
+  done
+}
+
+case "${1-}" in
+  inputs) inputs ;;
+  fronts) front_paths ;;
+  key) fronts_key "${2:-HEAD}" ;;
+  fetch) [ $# -ge 2 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }; shift; fetch_fronts "$@" ;;
+  *)
+    echo "usage: fleet-bin.sh inputs | fronts | key [rev] | fetch <checkout> <front>..." >&2
+    exit 2
+    ;;
+esac

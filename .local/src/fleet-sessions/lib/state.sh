@@ -1,194 +1,49 @@
 # shellcheck shell=bash
-# fleet-sessions lib/state.sh: The state document and everything over it: tick, write_state, json_rows, sessions_prom, the mark, escalate, nudged and label subcommands, and the list, explain and close views.
+# fleet-sessions lib/state.sh: The state document and everything over it: tick, write_state, json_rows, sessions_prom, the mark, escalate, nudged and label subcommands, and the list, explain, close and worker views, each a `sess_store` call into the fleet crate's src/sessions/views.rs.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# fact_key <fact> -> what "the same fact" means. A DONE fact is one fact for as long as the session
-# is DONE: its tail (the queued phases, "no plan file", the merged PR list) shrinks as its queue
-# items start, and each change drew a fresh wind-down nudge to the same session (2026-11-07:
-# dotfiles-agent-6 got three, from three passes). Whether the nudge moved it is the escalation's
-# question, not a reason to send it again. A NEEDS fact is what the human owes, so it drops the
-# branch and head: a session holding an ask that switched branch or pushed paged again (ar-233). A
-# LANDED fact is the same: its "next phase: queued:<slugs>" tail shrinks as the items start (ar-1576).
-fact_key() { case "$1" in DONE\ *) echo DONE ;; LANDED\ *) echo LANDED ;; NEEDS\ *) printf '%s\n' "${1%% @*}" ;; *) printf '%s\n' "$1" ;; esac; }
+# ledger_store <op> [word]... -> `sess_store <op>` over the shepherd ledger and the labels (the fleet crate's
+# src/sessions/ledger.rs, where each rule and its why live): the paths the entry holds and the tools and settings
+# the ops read, every call alike. mark, escalate, nudged, label, the per-row reads and the tick's sweeps go through it.
+ledger_store() {
+  local op="$1"; shift
+  sess_store "$op" --ledger "$LEDGER" --closed "$CLOSED" --nudges "$NUDGES" --labels "$LABELS" --state "$STATE_FILE" \
+    --bench "${FLEET_BENCH:-fleet-bench}" --panel "${AGENT_PANEL:-agent-panel}" --grace-h "${FLEET_LABEL_GRACE_H:-24}" -- "$@"
+}
 
 # nudged <sid> <fact> -> exit 0 when this fact was already nudged for this session.
-nudged() { [ "$(fact_key "$(sed -n 's/^fact: //p' "$LEDGER/$1" 2>/dev/null)")" = "$(fact_key "$2")" ]; }
+nudged() { ledger_store nudged "$1" "$2"; }
 
 # escalated <sid> <fact> -> exit 0 when this fact is already on the human's list.
-escalated() { [ "$(fact_key "$(sed -n 's/^escalated: //p' "$LEDGER/$1" 2>/dev/null)")" = "$(fact_key "$2")" ]; }
+escalated() { ledger_store escalated "$1" "$2"; }
 
-# ledger_write <sid> <key> <fact>: set one key, keep the other. A new nudge clears an escalation,
-# except a NEEDS one: the ask is still waiting while the session works on, so an overdue nudge to it
-# keeps the page sent once; release_left drops it when the session leaves NEEDS.
-ledger_write() {
-  local sid="$1" key="$2" fact="$3" tmp keep=""
-  case "$sid" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
-  mkdir -p "$LEDGER"
-  case "$key" in
-    escalated) keep="$(grep '^fact: ' "$LEDGER/$sid" 2>/dev/null)" || true ;;
-    fact)      keep="$(grep '^escalated: NEEDS ' "$LEDGER/$sid" 2>/dev/null)" || true ;;
-  esac
-  tmp="$(mktemp "$LEDGER/.$sid.XXXXXX")" || return 1
-  { [ -n "$keep" ] && echo "$keep"; printf '%s: %s\nat: %s\n' "$key" "$fact" "$(date -Iseconds)"; } > "$tmp" \
-    && mv "$tmp" "$LEDGER/$sid"
-}
-
-# A line is a claim, taken before the message goes out, so `at` is the claim's time. A close nothing
-# was typed into is given back (mark --release), which appends a close-released line for it.
-# nudge_log <sid> <nudge|close|close-released> <fact>: append one line, with the row's target, project
-# and bucket from the latest state document (null for a row it no longer lists, or an unreadable one).
-# Called under mark.lock. A failed append is reported and leaves the claim standing: the message
-# still goes out.
-nudge_log() {
-  local row
-  row="$(jq -c --arg s "$1" '[(.sessions // [])[] | select(.session_id == $s)][0] // {}
-    | {target, project, bucket}' "$STATE_FILE" 2>/dev/null)" || row=""
-  [ -n "$row" ] || row='{"target":null,"project":null,"bucket":null}'
-  jq -nc --arg at "$(date -Iseconds)" --arg sid "$1" --arg kind "$2" --arg fact "$3" --slurpfile row <(printf '%s\n' "$row") \
-    '{at: $at, sid: $sid, kind: $kind, fact: (if $fact == "" then null else $fact end)} + $row[0]' >> "$NUDGES" \
-    || echo "fleet-sessions: could not append the $2 for $1 to $NUDGES" >&2
-}
-
+# mark <sid> <fact> | --close <sid> | --release <sid>: the claim on a nudge or on the close (the entry, over CLOSED).
 mark() {
-  if [ "${1:-}" = --close ]; then
-    case "${2:-}" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
-    mkdir -p "$CLOSED"
-    ( flock 8
-      [ ! -e "$CLOSED/$2" ] || { echo "fleet-sessions: $2 already sent its close nudge" >&2; exit 1; }
-      : > "$CLOSED/$2" && nudge_log "$2" close "" ) 8>"$LEDGER/mark.lock"
-    return
-  fi
-  if [ "${1:-}" = --release ]; then
-    case "${2:-}" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
-    [ -e "$CLOSED/$2" ] || return 0
-    ( flock 8; rm -f "$CLOSED/$2" && nudge_log "$2" close-released "" ) 8>"$LEDGER/mark.lock"
-    return
-  fi
-  case "$1" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
-  mkdir -p "$LEDGER"
-  (
-    flock 8
-    nudged "$1" "$2" && { echo "fleet-sessions: $1 already nudged for this fact" >&2; exit 1; }
-    ledger_write "$1" fact "$2" || exit 1
-    nudge_log "$1" nudge "$2"
-  ) 8>"$LEDGER/mark.lock"
+  case "${1:-}" in
+    --close|--release) ledger_store "mark-${1#--}" "${2:-}" ;;
+    *) ledger_store mark "$@" ;;
+  esac
 }
 
-# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask or
-# dialog pages once. Its NEEDS nudge stays: a session the nudge woke flips WORKING and back, and the
-# same ask is nudged once (fleet-shepherd needs_nudge); any later nudge replaces it. A session that left DONE keeps its entry, and its close claim in $CLOSED is
-# never released: one typed close per session.
-release_left() {
-  local b sid _
-  while IFS=$'\t' read -r b _ sid _; do
-    [ -n "$sid" ] && [ -f "$LEDGER/$sid" ] || continue
-    if [ "$b" != NEEDS ] && grep -q '^escalated: NEEDS ' "$LEDGER/$sid"; then sed -i '/^escalated: NEEDS /d' "$LEDGER/$sid"; fi
-  done <<<"$1"
-}
+# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask pages once.
+release_left() { ledger_store release-left <<<"$1"; }
 
-escalate() { ledger_write "$1" escalated "$2" && finding_paged "$1" "$2"; }
-
-# finding_paged <sid> <key>: a fleet-bench finding (sid finding-*, key "<fact> <class>") that went to
-# the human is a page on that finding's episode, so `fleet-bench loop` can tell a page from an act.
-# Best effort: a bench that cannot record leaves the escalation standing.
-finding_paged() {
-  [[ "$1" == finding-* && "$2" == *" human" ]] || return 0
-  "${FLEET_BENCH:-fleet-bench}" respond "${2% human}" shepherd paged >/dev/null 2>&1 || true
-}
+# escalate <sid> <fact>: put the fact on the human's list; a finding's page goes to fleet-bench too.
+escalate() { ledger_store escalate "$@"; }
 
 # labels_of <sid> -> the session's labels, comma-joined in the order set, or "-".
-labels_of() {
-  local l
-  l="$(paste -sd, "$LABELS/$1" 2>/dev/null)"
-  echo "${l:--}"
-}
+labels_of() { ledger_store labels-of "$1"; }
 
-# resolve_sid <who> -> a session id: `self` is the live session in this tmux pane (its row's
-# pane, <server>/$TMUX_PANE); anything else matches a live session's id, target (lab/s1:1), tmux
-# target (s1:1) or tmux session (s1), else the one live id it starts, 8 characters or more (the short
-# id the list views print: `label a34ec339` matched nothing on 2026-11-30). Not $CLAUDE_CODE_SESSION_ID inside tmux: it can differ from the
-# transcript id the row carries, and a label filed under it lands on no row (hub/dotfiles:3,
-# 2026-11-20, ar-4148). A pane no row holds (a run-shell or popup pane) falls back to the env id only
-# when a live row carries it. Outside tmux there is no pane, so the env id is the only identity.
-resolve_sid() {
-  local who="$1" pane=""
-  if [ "$who" = self ]; then
-    if [ -z "${TMUX:-}" ] || [ -z "${TMUX_PANE:-}" ]; then
-      [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || { echo "fleet-sessions: self needs a tmux pane or CLAUDE_CODE_SESSION_ID" >&2; return 2; }
-      echo "$CLAUDE_CODE_SESSION_ID"; return
-    fi
-    pane="$(basename "${TMUX%%,*}")/$TMUX_PANE"
-  fi
-  local sid
-  sid="$("${AGENT_PANEL:-agent-panel}" list --json 2>/dev/null | jq -rn --arg w "$who" --arg p "$pane" --arg env "${CLAUDE_CODE_SESSION_ID:-}" '
-    [inputs] as $r
-    | if $p != "" then ([$r[] | select(.pane == $p)] | if length > 0 then . else [$r[] | select($env != "" and .session_id == $env)] end)
-      else [$r[] | select(.session_id == $w or .target == $w or (.target | sub("^[^/]*/"; "")) == $w
-             or (.target | sub("^[^/]*/"; "") | sub(":[^:]*$"; "")) == $w)]
-        | if length > 0 or ($w | length) < 8 then .
-          else [$r[] | select(.session_id | startswith($w))]
-            | if length > 1 then [{session_id: "ambiguous:\(length)"}] else . end end end
-      | map(.session_id) | .[:1][]')"
-  [ -n "$sid" ] || { echo "fleet-sessions: no live session matches '${pane:-$who}'" >&2; return 2; }
-  [[ "$sid" != ambiguous:* ]] || { echo "fleet-sessions: '$who' starts ${sid#ambiguous:} live session ids; give more of it" >&2; return 2; }
-  echo "$sid"
-}
+# resolve_sid <who> -> a session id: `self` is the live session in this tmux pane; anything else a live
+# session's id, target, tmux target or tmux session, else the one live id it starts (8 characters or more).
+resolve_sid() { ledger_store resolve-sid "$1"; }
 
-# prune_labels <cells file>: the tick's label sweep. A session with a row has its label file touched,
-# so the file's mtime is when a tick last saw it; a file unseen FLEET_LABEL_GRACE_H (24h) is removed.
-# The grace, not one pass, decides: a reboot or tmux restart reads no rows until the restore brings
-# the same session ids back, and a partial read drops rows no source reports blind, and neither may
-# take a `manual` hold. Without it, a gone session's labels sat in $LABELS for good (ar-4148).
-prune_labels() {
-  local f m cut
-  cut=$(( $(date +%s) - ${FLEET_LABEL_GRACE_H:-24} * 3600 ))
-  for f in "$LABELS"/*; do
-    [ -f "$f" ] || continue
-    if awk -F'\t' -v s="${f##*/}" '$1 == s { found = 1; exit } END { exit !found }' "$1"; then
-      touch -c "$f"; continue
-    fi
-    m="$(stat -c %Y "$f" 2>/dev/null)" || continue
-    [ "$m" -ge "$cut" ] || rm -f "$f"
-  done
-}
+# prune_labels <cells file>: the tick's label sweep, a file unseen FLEET_LABEL_GRACE_H (24h) removed (ar-4148).
+prune_labels() { ledger_store prune-labels "$1"; }
 
-# label <who> [+name|-name|^name ...]: add, remove or flip labels, then print the session's labels.
-# ^name lets a key binding (agent-panel ctrl-t) flip one without reading it first. `manual` is the
-# human's and never expires, so the literal `label self` may not add it: a session held open on the
-# human's order takes `stay`, which expires once quiet FLEET_CHAT_CLOSE_H (ar-4124). The check is on the
-# word `self`, the form every skill gives a session; it stops a stale instruction, not a session that
-# names its own target on purpose.
-label() {
-  local who="${1:-}" sid op name tmp add
-  [ -n "$who" ] || { echo "usage: fleet-sessions label <who> [+name|-name|^name ...]" >&2; return 2; }
-  if [ "$who" = self ]; then
-    for op in "${@:2}"; do
-      case "$op" in +manual|^manual)
-        echo "fleet-sessions: manual is the human's label; a session held open on the human's order takes +stay" >&2; return 2 ;;
-      esac
-    done
-  fi
-  sid="$(resolve_sid "$who")" || return 2
-  case "$sid" in ''|*/*|.|..) echo "fleet-sessions: bad session id" >&2; return 2 ;; esac
-  shift
-  mkdir -p "$LABELS"
-  for op in "$@"; do
-    name="${op#[+^-]}"
-    if [ "$name" = "$op" ] || ! [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9:._-]*$ ]]; then
-      echo "fleet-sessions: label ops are +name, -name or ^name ([A-Za-z0-9:._-]), got '$op'" >&2; return 2
-    fi
-    add=0
-    case "${op:0:1}" in
-      +) add=1 ;;
-      ^) grep -qxF -- "$name" "$LABELS/$sid" 2>/dev/null || add=1 ;;
-    esac
-    tmp="$(mktemp "$LABELS/.$sid.XXXXXX")" || return 1
-    { grep -vxF -- "$name" "$LABELS/$sid" 2>/dev/null; [ "$add" = 1 ] && echo "$name"; } > "$tmp"
-    if [ -s "$tmp" ]; then mv "$tmp" "$LABELS/$sid"; else rm -f "$tmp" "$LABELS/$sid"; fi
-  done
-  [ $# -gt 0 ] && tmux_labels "$sid"
-  labels_of "$sid"
-}
+# label <who> [+name|-name|^name ...]: add, remove or flip labels, put them on the session's tmux window,
+# then print them. `label self` may not add the human's `manual`; a session held open takes `stay` (ar-4124).
+label() { ledger_store label "$@"; }
 
 # tmux_project <state document>: per server, set both options on every session's window and clear
 # them from windows that no longer hold one (a claude that exited in a pane that stayed). One tmux
@@ -217,19 +72,6 @@ tmux_project() {
     unset 'cmd[-1]'
     tmux -L "$srv" "${cmd[@]}" >/dev/null 2>&1 || echo "fleet-sessions: tmux projection on $srv failed" >&2
   done
-}
-
-# tmux_labels <sid>: put one session's labels on its window now, so a change made from agent-panel
-# shows on its relaunch instead of at the next tick. The target comes from the state document; a
-# session too new to be in it gets its labels at the next tick.
-tmux_labels() {
-  local t l
-  t="$(jq -r --arg s "$1" 'first(.sessions[] | select(.session_id == $s) | .target)' "$STATE_FILE" 2>/dev/null)"
-  [[ "$t" == */*:* ]] || return 0
-  l="$(paste -sd, "$LABELS/$1" 2>/dev/null)" || l=""
-  if [ -n "$l" ]; then tmux -L "${t%%/*}" set-option -wq -t "=${t#*/}" @fleet_labels "$l" >/dev/null 2>&1
-  else tmux -L "${t%%/*}" set-option -wqu -t "=${t#*/}" @fleet_labels >/dev/null 2>&1; fi
-  return 0
 }
 
 # --- tick: the stage cells and their changes -------------------------------------------------------------
@@ -386,7 +228,7 @@ end_pass() {
 # costs ~12s of gh and git. It logs what moved since the last tick to watch.log (the state file
 # is shared and locked, so two ticks log each change once), keeps watch.state for the next
 # compare, and writes the state document with each session's eta. It then closes the agent's idle
-# and surplus Playwright browsers (agent_browsers_reap; ar-6856). With FLEET_SESSIONS_PROFILE set
+# and surplus Playwright browsers (store browsers-reap; ar-6856). With FLEET_SESSIONS_PROFILE set
 # (fleet-state.service sets it), it ends on one stderr line, the journal's, with the tick's wall and CPU
 # time and each step's (prof_summary): which stage grew is read there, not guessed (ar-8456).
 tick() {
@@ -421,7 +263,8 @@ tick() {
   [ "$rc" != 3 ] || { tick_summary took; return 0; }
   prof release release_left "$rows"
   prof write_state write_state "$t0" "$rows" > /dev/null
-  prof browsers agent_browsers_reap || brc=$?
+  prof browsers sess_store browsers-reap --proc "$AGENT_BROWSER_PROC" --root "$AGENT_BROWSER_ROOT" \
+    --idle-min "$AGENT_BROWSER_IDLE_MIN" --cap "$AGENT_BROWSER_CAP" --grace-min "$AGENT_BROWSER_CAP_GRACE_MIN" || brc=$?
   tick_summary took
   return "$brc"
 }
@@ -440,59 +283,16 @@ tick_summary() {
 
 # explain <who>: one session as the last pass saw it, from the state document. It runs no pass,
 # so it answers at once and can be up to one pass old, which the first line says.
-explain() {
-  local who="${1:-}"
-  [ -n "$who" ] || { echo "usage: fleet-sessions explain <target|session|session id>" >&2; return 2; }
-  [ -f "$STATE_FILE" ] || { echo "fleet-sessions: no state document at $STATE_FILE" >&2; return 1; }
-  # bounded: an epoch second or a count
-  jq -re --arg w "$who" --argjson now "$(date +%s)" '
-    def hrs: if . == null or . == 0 then "0m" elif . < 60 then "\(.)m" else "\((. / 60 + 0.5) | floor)h" end;
-    def line($k; $v): "\($k | . + ("         " | .[($k | length):]))\($v)";
-    . as $d
-    | [.sessions[] | select(.session_id == $w or .target == $w or (.target | sub("^[^/]*/"; "")) == $w
-        or (.target | sub("^[^/]*/"; "") | sub(":[^:]*$"; "")) == $w)][0] // empty
-    | ((.prs // []) | [(map(select(.state == "MERGED")) | length), length]) as [$m, $n]
-    | (.time // {}) as $t
-    | ["\(.target)  \(.bucket)  (state \(($now - $d.generated_epoch) / 60 | floor)m old)",
-       line("task"; .topic // "-"),
-       line("time"; "open \(.age_min | hrs): \($t.work_min | hrs) work, \($t.gate_min // 0 | hrs) gate, \($t.test_min // 0 | hrs) test, \($t.jobs_min | hrs) jobs, \($t.human_min | hrs) you, \($t.parked_min | hrs) parked; idle \(.idle_min | hrs) now; \(.compactions // 0) compactions"),
-       line("plan"; if .phases_total then "\(.phases_done)/\(.phases_total)\(if .next_phase then ", next: \(.next_phase)" else "" end)" elif ((.reason // "") | test("plan file is missing")) then "plan file missing" else "no checklist" end),
-       line("branch"; "\(.branch)\(if .pr != "-" then " (PR #\(.pr))" else "" end)"),
-       line("PRs"; "\($m) merged of \($n)"),
-       ((.prs // [])[] | "  \(.repo)#\(.number)  \((.state // "unknown") | ascii_downcase)\(if .merged_at then "  \(.merged_at | fromdate | strflocaltime("%a %H:%M"))" else "" end)"),
-       line("doing"; .doing // "-"),
-       line("said"; .said // "-"),
-       line("why"; .reason),
-       (.pr as $pr | .critical // empty | line("critical"; "PR #\($pr) \(.place), \(.rows | join(", ")) wait on it")),
-       ((.blockers // [])[] | "  - \(.)")] | .[]' "$STATE_FILE" \
-    || { echo "fleet-sessions: no session in the state document matches '$who'" >&2; return 2; }
-}
+explain() { sess_store explain --state "$STATE_FILE" -- "${1:-}"; }
 
 # close_view [--json]: every session in the state document by its close verdict, now first, then
 # after, then keep, each oldest-quiet first: where it is (bucket, phases, eta) and why. Reads the
 # document `tick` wrote a minute ago, so it costs no collect; one read, so counts and rows agree.
 # A document older than FLEET_STATE_STALE_SECS, or one without verdicts, is named on stderr.
 close_view() {
-  [ -r "$STATE_FILE" ] || { echo "fleet-sessions: no state document at $STATE_FILE" >&2; return 1; }
-  local doc age
-  # bounded: an epoch second or a count
-  doc="$(jq -c --argjson now "$(date +%s)" '{age: ($now - (.generated_epoch // 0)),
-    rows: ([.sessions[] | select((.labels // []) | index("shepherd") | not)]),
-    } | .bare = (.rows | map(select(.close == null)) | length)
-      | .rows |= (map(select(.close != null))
-                  | sort_by((.close.verdict | {now: 0, after: 1, keep: 2}[.] // 3), -(.idle_min // 0)))' \
-    "$STATE_FILE")" || return 1
-  age="$(jq -r .age <<<"$doc")"
-  [ "$age" -le "$(state_stale_secs)" ] \
-    || echo "fleet-sessions: the state document is $((age / 60))m old: is fleet-state.timer running?" >&2
-  [ "$(jq -r .bare <<<"$doc")" = 0 ] \
-    || echo "fleet-sessions: $(jq -r .bare <<<"$doc") session(s) carry no verdict (a document from before close)" >&2
-  if [ "${1:-}" = --json ]; then jq -c '.rows[]' <<<"$doc"; return; fi
-  jq -r '.rows | [("now", "after", "keep") as $v | "\($v) \(map(select(.close.verdict == $v)) | length)"]
-    | join(", ")' <<<"$doc"
-  jq -r '.rows[] | [.close.verdict, (.target | sub("^[a-z]+/"; "")), .bucket,
-      (if .phases_total then "\(.phases_done)/\(.phases_total) \(.pct)%" else "-" end),
-      "\(.idle_min // 0)m", (.eta // "-"), .close.why] | @tsv' <<<"$doc" | column -t -s $'\t'
+  local as=()
+  [ "${1:-}" != --json ] || as=(--json)
+  sess_store close-view --state "$STATE_FILE" --stale "$(state_stale_secs)" "${as[@]}"
 }
 
 # close_self <rows>: this session's own verdict, from a fresh collect (CLOSE_SELF names it) and not
@@ -524,9 +324,7 @@ close_report() {
 # holder known (exit 2) it reads its own state: the roster lists every lease peer, and a lapsed lease
 # must not leave the usual holder waiting on a push nobody sends.
 on_worker() {
-  local rc=0
-  "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1 || rc=$?
-  [ "$rc" -eq 1 ] || return 1
+  ! fleet_lease_here || return 1
   jq -e '.written_by // empty' "$STATE_FILE" >/dev/null 2>&1 && return 0
   fleet_hosts 2>/dev/null | jq -e --arg me "$FLEET_HOST" 'select(.name == $me)' >/dev/null 2>&1
 }
@@ -540,16 +338,10 @@ on_worker() {
 # worker's transcript, so what will wake this session (pending_wakes) is read here too, from agent-panel's
 # transcript and start for it.
 close_self_held() {
-  local f doc age row cwd dirty=0 ahead=0 tx started wake
-  f=$STATE_FILE
-  doc="$(jq -c . "$f" 2>/dev/null)" && [ -n "$doc" ] \
-    || { echo "after: the lease holder has sent no state to this worker yet ($f); ask again in a minute"; return 1; }
-  age=$(( $(date +%s) - $(jq -r '.generated_epoch // 0' <<<"$doc") ))
-  [ "$age" -le "$(state_stale_secs)" ] \
-    || { echo "after: the lease holder's state is $((age / 60))m old; ask again once it is fresh"; return 1; }
-  row="$(jq -c --arg s "$CLOSE_SELF" '[.sessions[]? | select(.session_id == $s)][0] // empty' <<<"$doc")"
-  [ -n "$row" ] \
-    || { echo "after: the lease holder has not read session $CLOSE_SELF yet; ask again in a minute"; return 1; }
+  local row cwd dirty=0 ahead=0 tx started wake
+  # The holder's row for this session, or the line saying why there is none yet (views.rs holder_row).
+  row="$(sess_store holder-row --state "$STATE_FILE" --stale "$(state_stale_secs)" -- "$CLOSE_SELF")" \
+    || { printf '%s\n' "$row"; return 1; }
   cwd="$(jq -r '.cwd // empty' <<<"$row")"
   if [ -d "$cwd" ] && git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; then
     dirty="$(dirty_paths "$cwd" "" | grep -c .)" || dirty=0
@@ -613,7 +405,17 @@ held_pr_now() {
   # Its own pass cache (prs_for and store_refresh write under CACHE), local so a caller's pass cache is untouched.
   local CACHE
   CACHE="$(mktemp -d)"
-  trap 'rm -rf "$CACHE"; trap - RETURN' RETURN
+  # The scratch goes however held_pr_now_read ends. Not a RETURN trap: a traced test run (tests/run-bats.sh
+  # FN_TRACE) owns that trap, and under its functrace one fires on every nested return (tests/lint.sh rule 8).
+  # The `||` turns set -e off inside it; fleet-sessions runs without it (set -uo pipefail), so nothing changes.
+  local rc=0
+  held_pr_now_read || rc=$?
+  rm -rf "$CACHE"
+  return "$rc"
+}
+
+# held_pr_now_read -- held_pr_now's work past its scratch, in held_pr_now's locals.
+held_pr_now_read() {
   if [ -n "$pr" ]; then what="PR #$pr" line="$(prs_for "$cwd" | awk -F'\t' -v n="$pr" '$2 == n {print; exit}')"
   else what="branch $branch" line="$(prs_for "$cwd" | awk -F'\t' -v b="$branch" '$1 == b {print; exit}')"; fi
   # Only a failed refresh or PR list read is a wait: a trains or labels parse does not touch the PR's state.
@@ -642,14 +444,14 @@ held_pr_now() {
 # held_item_now <holder row> -> the row without an item blocker ("its item <slug> is running here", "is still
 # open with every phase done or queued", "waits until watch <w> reads OK, ...", "failed: its PR <refs> closed
 # without merging") whose item this worker's queue no longer reads running here. agent-land moves the item done
-# here, `agent-queue move <slug> queued` requeues it and `move <slug> waiting` parks it, while the holder reads the queue store only
-# once it has synced, so its row still held the session on the item it had just closed (hc-1550: hc-1547 after
-# home-config#1996), requeued (ar-8986: ar-8865) or parked waiting on an ask (ar-8936: verify-tr-605-3-t2 moved its
-# item to waiting and close --self still read it running here). Every one of those blockers comes from an item
+# here, `agent-queue move <slug> queued` requeues it (an item parked on an ask is queued with an ask: tag), while the holder
+# reads the queue store only once it has synced, so its row still held the session on the item it had just closed (hc-1550:
+# hc-1547 after home-config#1996), requeued (ar-8986: ar-8865) or parked on an ask (ar-8936: verify-tr-605-3-t2 moved its
+# item off running and close --self still read it running here). Every one of those blockers comes from an item
 # running in this session (item_of's own:), so only an item this worker's queue reads running keeps it, and only
 # while it is this run's: host: unset or FLEET_HOST, or this session the newest in its sessions: (a host: that
-# names a peer while this session still claims it last is a name that differs, never a hand-off). Waiting,
-# review, done, queued, or running on a peer host under a newer session drops it. The slug alone decides: slugs
+# names a peer while this session still claims it last is a name that differs, never a hand-off).
+# Review, done, queued, or running on a peer host under a newer session drops it. The slug alone decides: slugs
 # are unique queue ids. A read that fails keeps the blocker.
 held_item_now() {
   local row="$1" slug st host last
@@ -689,15 +491,7 @@ worker_state_push() {
 }
 
 # worker_view <worker> <state document> -> the document as that worker reads it (worker_state_push).
-worker_view() {
-  jq -c --arg h "$1" --arg me "${FLEET_HOST:-}" '
-    .written_by = (.host // $me) | .host = $h
-    | .sessions |= map(
-        if .target == null then .
-        elif .host == $h then .host = null | .target |= ltrimstr($h + "@")
-        elif .host == null then .host = $me | .target = ($me + "@" + .target)
-        else . end)' "$2"
-}
+worker_view() { sess_store worker-view --me "${FLEET_HOST:-}" -- "$1" "$2"; }
 
 # takeover_pages -> {"<sid>\t<fact>": true} for each page line in $TAKEOVERS (json_rows' takeover_paged), with or
 # without its epoch; the shepherd drops a line once its session works again (takeover_unpage). No ledger
@@ -779,11 +573,11 @@ json_rows() {
       context_window: ((.[55] // "0") | tonumber | if . > 0 then . else null end),
       open_job: (if (.[56] // "-") == "-" then null else .[56] end),
       wait_min: (if (.[57] // "-") == "-" then null else .[57] | tonumber end),
-      landing_queue: (if (.[58] // "-") == "-" then null else .[58] | tonumber end),
+      landing_queue: (if (.[58] // "-") == "-" then null else .[58] | tonumber end), landing_slot: (if (.[76] // "-") == "-" then null else .[76] | split(",") end),
       phase_runner: (if (.[59] // "-") == "-" then null else .[59] end),
       phase_queued: ((.[60] // "-") == "1"),
       wake: (if (.[61] // "-") == "-" then null else .[61] end),
-      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} + (if (.[73] // "-") == "-" then {} else {item: .[73]} end) end),
+      critical: (if (.[62] // "-") == "-" then null else {rows: (.[62] | split(",")), place: .[63]} + (if (.[73] // "-") == "-" then {} else {item: .[73]} end) + (if (.[75] // "-") == "-" then {} else {item_priority: .[75]} end) end),
       # The human is looking at it (attached in agent-panel: the active window of an attached tmux
       # session). Not a close step (no presence keeps, fleet-states.md): close_sample never closes a
       # window on screen, so session-close-overdue skips a row with it.
@@ -794,7 +588,7 @@ json_rows() {
       quiet_before_min: (if (.[66] // "-") == "-" then null else .[66] | tonumber end),
       # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (queue_gate_of).
       wait_repo: (if (.[67] // "-") == "-" then null else .[67] end),
-      wait_pr: (if (.[68] // "-") == "-" then null else .[68] end),
+      wait_pr: (if (.[68] // "-") == "-" then null else .[68] end), wait_project: (if (.[74] // "-") == "-" then null else .[74] end),
       # The model id running (agent-panel, from the last turn of the transcript), null before the first turn, never guessed.
       # A run whose log names no model has none: hub-core takes the model of its queue item, and shortens either (costs::alias).
       model: (if (.[69] // "-") == "-" then null else .[69] end),
@@ -979,36 +773,8 @@ sessions_prom() {
 # (worker_state_push). Its age is the first line; one older than FLEET_STATE_STALE_SECS, or none, exits 1
 # naming --fresh (a full pass) and the timer, and never runs a pass of its own.
 list_view() {
-  local f=$STATE_FILE where="" epoch age
-  local fix="run \`fleet-sessions --fresh\` or check fleet-state.timer"
-  if on_worker; then
-    # A worker runs no timer, and its own pass is blind (on_worker): only the lease holder's push helps.
-    where=" (pushed by the lease holder)"
-    fix="the lease holder pushes this document each minute: ask again shortly, or check fleet-state.timer on the lease holder"
-  fi
-  [ -r "$f" ] || { echo "fleet-sessions: no state document at $f: $fix" >&2; return 1; }
-  epoch="$(jq -r '.generated_epoch // empty' "$f" 2>/dev/null)"
-  [[ "$epoch" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $f is not a state document: $fix" >&2; return 1; }
-  age=$(( $(date +%s) - epoch ))
-  if [ "$age" -gt "$(state_stale_secs)" ]; then
-    echo "fleet-sessions: the state document $f is $((age / 60))m old: $fix" >&2
-    return 1
-  fi
-  echo "state document $((age / 60))m old$where; \`fleet-sessions --fresh\` runs a full pass"
-  # Fields join on the unit separator, not @tsv, which would double a backslash in a reason. A row's
-  # target sorts as the full pass sorts it (server prefix first) and prints without that prefix.
-  jq -r --arg order "$BUCKET_ORDER" '(.vocab.buckets // ($order | split(" "))) as $order
-    | def s: if . == null then "" else tostring | gsub("[\t\n\u001f]"; " ") end;
-    [(.main // [] | .[] | [((.fact // "NIGHTLY") | split(" ")[0]), .repo, "-", "-", 0, .reason, .nudged, "-", "-"]),
-       (.shared // [] | .[] | ["SHARED", .test, "-", "-", 0, .reason, .nudged, "-", "-"]),
-       (.sessions[] | [.bucket, .target, .branch, .pr, (.idle_min // 0), .reason, .nudged,
-                       (.dispatch // "-"), ((.labels // []) | if length == 0 then "-" else join(",") end)])]
-    | . as $rows
-    | (["NIGHTLY", "CHECKOUT", "SHARED"] + $order)[] as $b
-    | ($rows | map(select(.[0] == $b)) | sort_by(.[1])) as $g
-    | select($g | length > 0)
-    | "H\u001f\($b)", ($g[] | "R\u001f" + (.[1:] | .[0] |= sub("^[^/]*/"; "") | map(s) | join("\u001f")))' "$f" \
-    | awk -F'\037' '$1 == "H" { print $2; next }
-        { printf "  %-44s %-28s %-6s %4sm  %s%s%s%s\n", $2, $3, $4, $5, $6, ($7 == "true" ? "  (nudged)" : ""),
-            ($8 != "-" ? "  [dispatch: " $8 "]" : ""), ($9 != "-" ? "  [labels: " $9 "]" : "") }'
+  local worker=()
+  # A worker runs no timer, and its own pass is blind (on_worker): only the lease holder's push helps.
+  ! on_worker || worker=(--worker)
+  sess_store list-view --state "$STATE_FILE" --stale "$(state_stale_secs)" --order "$BUCKET_ORDER" "${worker[@]}"
 }

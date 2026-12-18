@@ -130,32 +130,43 @@ else
   echo "house-rules: every tmux script has a source guard"
 fi
 
-# RULE 3: no command piped into head in a pipefail script. head exits after its count, the
-# producer's next write hits a closed pipe, and under pipefail its death is the pipeline's status:
-# jq prints "writing output failed: Broken pipe", and under systemd's IgnoreSIGPIPE=yes grep and
-# sed print "write error: Broken pipe" per write (ar-1795: 311 lines from one release-state grep).
+# RULE 3: no command piped into head, or into grep -q, in a pipefail script. The reader leaves
+# early (head after its count, grep -q, --quiet or --silent on its first match), the producer's
+# next write hits a closed pipe, and under pipefail its death is the pipeline's status: jq prints
+# "writing output failed: Broken pipe", and where a launcher leaves SIGPIPE ignored (systemd does;
+# agentctl runners did until ar-10085) grep and sed print "write error: Broken pipe" per write, and
+# a match reads as none (ar-1795: 311 lines from one release-state grep; ar-9637, ar-8536).
 # Any producer can do it, a builtin (printf, compgen), git, rbw or a shell function alike, so the
-# match names none (ar-2499). Cap inside the producer when it can: jq `first(...)` or
-# `limit(n; ...)`, `grep -m N`, `sed -n '/re/{s///p;q;}'`, `find ... -print -quit`. A producer fed
-# by another process must read to EOF (jq `[inputs | ...] | .[:$max][]`), and one that cannot cap
-# pipes into a consumer that does, `awk 'NR<=N'`, so nothing upstream meets a closed pipe. A script
-# with no pipefail is not flagged; a library (a lib/ directory) is, as it runs under its caller's.
+# match names none (ar-2499). For grep -q use a here-string, never a pipe: `grep -q RE <<<"$v"`
+# for a variable, `grep -q RE <<<"$(cmd)"` for a command. For head cap inside the producer when it
+# can: jq `first(...)` or `limit(n; ...)`, `grep -m N`, `sed -n '/re/{s///p;q;}'`, `find ... -print
+# -quit`. A producer fed by another process must read to EOF (jq `[inputs | ...] | .[:$max][]`), and
+# one that cannot cap pipes into a consumer that does, `awk 'NR<=N'`, so nothing upstream meets a
+# closed pipe. A script with no pipefail is not flagged; a library is, as it runs under its caller's:
+# a file under a lib/ directory, or a .sh or .bash with no #! first line (fleet-dispatch/epics.sh,
+# tests/helpers/*.bash), which nothing runs and a caller sources.
 # The match, quote-aware and across continued lines, is tests/lint-head.awk.
 pipe_hits=()
 for f in "${FILES[@]}"; do
   case "$f" in
     */lib/*) ;;
-    *) grep -qE '^\s*set -[a-zA-Z]*o pipefail|^\s*set -[a-zA-Z]*[[:space:]]+-o pipefail' "$f" 2>/dev/null || continue ;;
+    *)
+      first=
+      IFS= read -r first <"$f" 2>/dev/null || true
+      case "$first" in
+        '#!'*) grep -qE '^\s*set -[a-zA-Z]*o pipefail|^\s*set -[a-zA-Z]*[[:space:]]+-o pipefail' "$f" 2>/dev/null || continue ;;
+      esac
+      ;;
   esac
   while IFS= read -r hit; do pipe_hits+=("$f:$hit"); done < <(awk -f tests/lint-head.awk "$f")
 done
 if [ "${#pipe_hits[@]}" -gt 0 ]; then
-  echo "house-rules: FAILED - command piped into head in a pipefail script (it dies of SIGPIPE):" >&2
+  echo "house-rules: FAILED - command piped into head or grep -q in a pipefail script (it dies of SIGPIPE):" >&2
   printf '  %s\n' "${pipe_hits[@]}" >&2
-  echo "  Cap inside the producer (jq first(...), grep -m N, sed '/re/{s///p;q;}', find -print -quit) or read to EOF (| awk 'NR<=N'). See tests/lint.sh." >&2
+  echo "  grep -q: a here-string, grep -q RE <<<\"\$v\" or <<<\"\$(cmd)\". head: cap inside the producer (jq first(...), grep -m N, sed '/re/{s///p;q;}', find -print -quit) or read to EOF (| awk 'NR<=N'). See tests/lint.sh." >&2
   rc=1
 else
-  echo "house-rules: no command piped into head under pipefail"
+  echo "house-rules: no command piped into head or grep -q under pipefail"
 fi
 # RULE 4: no bare `sleep N` in a bats @test body. A fixed delay is sleep-and-hope: it flakes when
 # the machine is slow and wastes the wait when it is fast. Wait on the real event (wait_until
@@ -171,7 +182,7 @@ planted=$'@test "planted" {\n  sleep 1\n}'
 sleep_hits=$(find tests -name '*.bats' -not -path 'tests/vendor/*' -print0 \
   | xargs -0 awk -f tests/lint-bare-sleep.awk)
 sleep_rc=$?
-if ! awk -f tests/lint-bare-sleep.awk <<<"$planted" | grep -q .; then
+if ! grep -q . <<<"$(awk -f tests/lint-bare-sleep.awk <<<"$planted")"; then
   echo "house-rules: FAILED - the bare-sleep matcher missed its planted sleep (tests/lint-bare-sleep.awk is broken)" >&2
   rc=1
 elif [ "$sleep_rc" -ne 0 ]; then
@@ -189,7 +200,8 @@ ran+=("house-rules")
 
 # RULE 5: a hard-coded policy default (a shell ${NAME:-<number>} or ${NAME:=<number>}, a Rust int or float const) under
 # .local/{bin,lib,src} is a settings row of its tool, carries a `mechanism: <reason>` comment, or is in
-# tests/policy-defaults.baseline, which only shrinks; tests/lint-policy-defaults.py holds the rule. The
+# tests/policy-defaults.baseline, which only shrinks; on the start path a time limit is measured (measured:
+# p99, tests/start-path-limits.baseline the ones before that rule); tests/lint-policy-defaults.py holds the rule. The
 # base the baseline may not grow against: LINT_BASE, else a pull request's merge commit's first parent
 # (CI), else the merge base with origin/main. The planted default is the negative control.
 if command -v python3 >/dev/null 2>&1; then
@@ -199,9 +211,13 @@ if command -v python3 >/dev/null 2>&1; then
   pd_plant=$(mktemp -d)
   printf 'cap="${NEW_CAP:-10}"\n' >"$pd_plant/planted"
   printf 'cap="${NEW_CAP:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
+  # The start-path plant is #5454's line: a guessed deadline under a mechanism: marker.
+  mkdir -p "$pd_plant/.local/src/fleet-dispatch"
+  printf 'SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived\n' >"$pd_plant/.local/src/fleet-dispatch/start"
   if tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/planted" >/dev/null 2>&1 \
-    || ! tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/marked" >/dev/null 2>&1; then
-    echo "house-rules: FAILED - the policy-default lint missed its planted default or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
+    || ! tests/lint-policy-defaults.py --baseline /dev/null "$pd_plant/marked" >/dev/null 2>&1 \
+    || tests/lint-policy-defaults.py --baseline /dev/null --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
+    echo "house-rules: FAILED - the policy-default lint missed a planted default or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
     rc=1
   elif ! tests/lint-policy-defaults.py ${pd_base:+--base "$pd_base"}; then
     rc=1
@@ -256,11 +272,254 @@ fi
 rm -rf "$rn_plant"
 ran+=("retired-names")
 
+# RULE 8: no tracked script sets a RETURN trap. A traced test run (tests/run-bats.sh FN_TRACE) turns on
+# functrace in every bash process and owns the RETURN trap (tests/helpers/fn-trace/hook.bash): one a
+# script set would replace it, and under functrace fire on every nested return, deleting a scratch dir
+# mid-read. Clean up in the caller instead: `local rc=0; body || rc=$?; rm -rf "$tmp"; return "$rc"`, with the
+# temp under an owner a kill cannot skip (rule 10).
+# The planted line is the negative control.
+rt_re='^[^#]*(^|[;&|({[:space:]])trap[[:space:]][^#]*[[:space:]]RETURN([[:space:];)]|$)'
+if ! grep -qE "$rt_re" <<<"  trap 'rm -rf \"\$tmp\"' RETURN"; then
+  echo "house-rules: FAILED - the RETURN-trap match missed its planted trap (tests/lint.sh rule 8 is broken)" >&2
+  rc=1
+elif rt_hits=$(git grep -nE "$rt_re" -- . ':!tests/vendor' ':!*.md' ':!tests/helpers/fn-trace'); then
+  echo "house-rules: FAILED - a script sets a RETURN trap (a traced test run owns that trap):" >&2
+  printf '%s\n' "$rt_hits" | sed 's/^/  /' >&2
+  echo "  Clean up in the caller: local rc=0; body || rc=\$?; rm -rf \"\$tmp\"; return \"\$rc\". See tests/lint.sh." >&2
+  rc=1
+else
+  echo "house-rules: no RETURN trap outside the trace hook"
+fi
+ran+=("return-traps")
+
+# RULE 9: a test sources an entry script (.local/bin/<x>, or a tool's own .local/src/<tool>/<tool>) through
+# source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
+# time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
+# untraced, ar-9947). The planted lines are the controls: two bare sources it must catch, one library it must pass.
+su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/(bin/|src/([^/"]+)/\4("|$|[[:space:]]))'
+if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/fleet-dispatch"'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted line (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && x)'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; then
+  echo "house-rules: FAILED - the bare-source match took a library for an entry script (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif su_hits=$(git grep -nE "$su_re" -- tests ':!tests/vendor' ':!tests/lint.sh'); then
+  echo "house-rules: FAILED - a test sources an entry script bare, so bats traces every command it runs:" >&2
+  printf '%s\n' "$su_hits" | sed 's/^/  /' >&2
+  echo "  Use source_untraced \"\$REPO_ROOT/.local/bin/<script>\" (or .local/src/<tool>/<tool>) (tests/helpers/sandbox.bash)." >&2
+  rc=1
+else
+  echo "house-rules: every test sources an entry script through source_untraced"
+fi
+ran+=("untraced-source")
+
+# RULE 10: a temp file has an owner that removes it however the run ends: a trap that names it, a move into place, an
+# exec that opens it before an rm unlinks it,
+# or a dir the script owns; in a fleet tool, its SCRATCH (scratch_mktemp, .local/lib/scratch.sh, which fails with no
+# SCRATCH rather than make a bare temp, so the lint can pass it without tracing scratch_open). A trailing rm is
+# no owner: a timeout, a systemd stop or oomd's TERM skips it, and on a tmpfs /tmp each leaked file is RAM the user
+# slice never gets back (razer: 11 GiB of /tmp, 21 OOM kills, ar-10135). Rule 8's caller cleanup is that same
+# trailing rm, so it frees a temp on a normal return only. Checked: every shell file under .local/src/fleet-* and
+# .local/src/agent-queue, and any under .local/bin or .local/src this change touches (against rule 5's base);
+# `tests/lint-mktemp.py <file>...` lists the rest of the tree. The planted sites are the controls.
+if command -v python3 >/dev/null 2>&1; then
+  mk_plant=$(mktemp -d)
+  printf '%s\n' 'f=$(mktemp)' 'rm -f "$f"' >"$mk_plant/planted"
+  printf '%s\n' 'f=$(mktemp)' "trap 'rm -f \"\$f\"' EXIT" 'd=$(mktemp -d "$SCRATCH/x.XXXXXX")' 's=$(scratch_mktemp)' \
+    't=$(mktemp "$out.XXXXXX")' 'mv -f "$t" "$out"' 'a=$(mktemp)' 'exec {w}>"$a" {r}<"$a"' 'rm -f -- "$a"' >"$mk_plant/owned"
+  declare -A mk_touched=()
+  if [ -n "${pd_base:-}" ]; then
+    while IFS= read -r f; do mk_touched[$f]=1; done < <(git -c core.quotePath=false diff --name-only "$pd_base")
+  fi
+  mk_files=()
+  for f in "${FILES[@]}"; do
+    case "$f" in
+      .local/src/fleet-*/* | .local/src/agent-queue/*) mk_files+=("$f") ;;
+      .local/bin/* | .local/src/*) [ -z "${mk_touched[$f]:-}" ] || mk_files+=("$f") ;;
+    esac
+  done
+  if tests/lint-mktemp.py "$mk_plant/planted" >/dev/null 2>&1 || ! tests/lint-mktemp.py "$mk_plant/owned" >/dev/null 2>&1; then
+    echo "house-rules: FAILED - the mktemp lint missed its planted bare temp or refused an owned one (tests/lint-mktemp.py is broken)" >&2
+    rc=1
+  elif [ "${#mk_files[@]}" -eq 0 ]; then
+    echo "mktemp-owner: no fleet or changed script to check"
+  elif ! mk_hits=$(tests/lint-mktemp.py "${mk_files[@]}"); then
+    echo "house-rules: FAILED - a temp file only a trailing rm removes, which a kill skips:" >&2
+    printf '%s\n' "$mk_hits" | sed 's/^/  /' >&2
+    echo "  Give it an owner: scratch_mktemp (.local/lib/scratch.sh) in a fleet tool, else a trap that names it or a mv into place (tests/lint.sh rule 10)." >&2
+    rc=1
+  else
+    echo "house-rules: every temp in ${#mk_files[@]} fleet or changed script(s) has an owner"
+  fi
+  rm -rf "$mk_plant"
+  ran+=("mktemp-owner")
+else
+  echo "mktemp-owner: python3 NOT INSTALLED (skipped)"
+  skipped+=("mktemp-owner")
+fi
+
+# RULE 11: fleet-dispatch's lib reads its store as $DIR, never $FLEET_DISPATCH_DIR. That name is only the entry's
+# override (`DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}"`), unset on the timer, so under set -u a lib read of it
+# kills the pass; the test harness exports it (tests/unit/fleet_dispatch/common.bash), so no unit test sees it
+# (#6109: every reap died at after-rows until the fix).
+if fd_hits=$(git grep -n 'FLEET_DISPATCH_DIR' -- .local/src/fleet-dispatch/lib); then
+  echo "house-rules: FAILED - fleet-dispatch's lib reads \$FLEET_DISPATCH_DIR, unset on the timer:" >&2
+  printf '%s\n' "$fd_hits" | sed 's/^/  /' >&2
+  echo "  Read \$DIR, which the entry resolves from it. See tests/lint.sh rule 11." >&2
+  rc=1
+else
+  echo "house-rules: fleet-dispatch's lib reads its store as \$DIR"
+fi
+ran+=("dispatch-dir")
+
+# RULE 12: stderr goes to /dev/null before an input file opens, never after. Bash applies redirects left to right, so in
+# `read -r x <"$f" 2>/dev/null` the open of a missing $f fails and logs while stderr still points at the log; write
+# `read -r x 2>/dev/null <"$f"` (fleet-dispatch logged "canary-idle: No such file" each pass, #6119, ar-10234). A
+# </dev/null source always opens, so it passes. The planted lines are the controls: one it must catch, four it must pass.
+rd_re='^[[:space:]]*[^#[:space:]].*[^<]<[[:space:]]*("|\$|~|/([^d]|d[^e]|de[^v]|dev[^/]|dev/[^n]))[^|;&'"'"')]*[[:space:]][2&]>[[:space:]]*/dev/null'
+if ! grep -qE "$rd_re" <<<'  read -r a b < "$f" 2>/dev/null || :'; then
+  echo "house-rules: FAILED - the redirect-order match missed its planted line (tests/lint.sh rule 12 is broken)" >&2
+  rc=1
+elif grep -E "$rd_re" <<<$'  read -r a 2>/dev/null <"$f"\n  x </dev/null 2>/dev/null\n  cat <<<"$x" 2>/dev/null\n  jq \'. < $n\' "$f" 2>/dev/null'; then
+  echo "house-rules: FAILED - the redirect-order match took a planted good line (tests/lint.sh rule 12 is broken)" >&2
+  rc=1
+elif rd_hits=$(git grep -nE "$rd_re" -- . ':!tests/vendor' ':!*.md' ':!tests/lint.sh'); then
+  echo "house-rules: FAILED - stderr is silenced after an input file opens, so a missing file still logs:" >&2
+  printf '%s\n' "$rd_hits" | sed 's/^/  /' >&2
+  echo "  Put 2>/dev/null before the file: read -r x 2>/dev/null <\"\$f\". See tests/lint.sh rule 12." >&2
+  rc=1
+else
+  echo "house-rules: every input file opens after stderr is silenced"
+fi
+ran+=("redirect-order")
+
+# RULE 13: a bats fixture loop of 1000 passes or more starts no process per pass: no $(...) in a one-line
+# `for i in $(seq N); do ...; done` body. Each pass forks, so the fixture's time grows with the runner's load,
+# not its work: inbox_plan.bats's 3000-row board ran 10 s on a quiet runner and 239 s on a loaded one, which
+# cut its job at the 10m guard (ar-10327). Compute the value once before the loop, or write the rows with
+# one awk. $((...)) arithmetic forks nothing and passes. The planted lines are the controls.
+fl_re='for [A-Za-z_][A-Za-z_0-9]* in (\$\(seq( +[0-9]+)* +[0-9]{4,} *\)|\{[0-9]+\.\.[0-9]{4,}\}) *; *do .*\$\([^(]'
+if ! grep -qE "$fl_re" <<<'  rows="$(for i in $(seq 1 3000); do printf "%s %s\n" "$i" "$(printf x)"; done)"'; then
+  echo "house-rules: FAILED - the fork-loop match missed its planted line (tests/lint.sh rule 13 is broken)" >&2
+  rc=1
+elif grep -E "$fl_re" <<<$'  for i in $(seq 3000); do printf "%s\\n" "$((i + 1))"; done\n  for i in $(seq 200); do x="$(date)"; done\n  for i in {1..999}; do y=$(date); done'; then
+  echo "house-rules: FAILED - the fork-loop match took a planted good line (tests/lint.sh rule 13 is broken)" >&2
+  rc=1
+elif fl_hits=$(git grep -nE "$fl_re" -- 'tests/*.bats' ':!tests/vendor'); then
+  echo "house-rules: FAILED - a bats fixture loop starts a process on each of its 1000+ passes, so it slows with runner load:" >&2
+  printf '%s\n' "$fl_hits" | sed 's/^/  /' >&2
+  echo "  Compute the value once before the loop, or write the rows with one awk. See tests/lint.sh rule 13." >&2
+  rc=1
+else
+  echo "house-rules: no bats fixture loop forks on each of 1000+ passes"
+fi
+ran+=("fork-loop")
+
+# RULE 14: no code writes the retired waiting/ queue state. The queue's states are queued, running, review and done; a
+# blocked item is queued and held on its ask by an ask:<id> tag (stateless-frog plan, epic ar-4072, ar-10134). A writer
+# that builds a waiting/ path, moves an item to waiting or lists waiting among the queue states loses its item where no
+# reader looks. `tests/lint-waiting-state.py` holds the match and its skips; the planted files are the controls.
+if command -v python3 >/dev/null 2>&1; then
+  ws_plant=$(mktemp -d)
+  printf '%s\n' 'mv -f "$tmp" "$Q/waiting/$slug.md"' >"$ws_plant/path"
+  printf '%s\n' 'for st in queued running waiting review; do ls "$Q/$st"; done' >"$ws_plant/states"
+  printf '%s\n' 'echo "waiting on a runner"' 'lock="$dir/waiting-$name.lock"' 'for st in queued running review; do :; done' \
+    '  "queue/waiting": ["home", "needs"],' >"$ws_plant/clean"
+  if tests/lint-waiting-state.py "$ws_plant/path" >/dev/null 2>&1 || tests/lint-waiting-state.py "$ws_plant/states" >/dev/null 2>&1 \
+    || ! tests/lint-waiting-state.py "$ws_plant/clean" >/dev/null 2>&1; then
+    echo "house-rules: FAILED - the waiting-state lint missed a planted waiting/ writer or took a clean line (tests/lint-waiting-state.py is broken)" >&2
+    rc=1
+  elif ! ws_hits=$(tests/lint-waiting-state.py); then
+    echo "house-rules: FAILED - code writes the retired waiting/ queue state, where no reader looks:" >&2
+    printf '%s\n' "$ws_hits" | sed 's/^/  /' >&2
+    echo "  Queue a blocked item and hold it on its ask (agent-ask post --task, an ask:<id> tag). See tests/lint.sh rule 14." >&2
+    rc=1
+  else
+    echo "house-rules: no code writes the retired waiting/ queue state"
+  fi
+  rm -rf "$ws_plant"
+  ran+=("waiting-state")
+else
+  echo "waiting-state: python3 NOT INSTALLED (skipped)"
+  skipped+=("waiting-state")
+fi
+
+# RULE 15: a .local/lib shell function has a caller outside tests/. Shell has no dead_code warning, so each port step and
+# refactor left its helpers behind until ten were found at once (ar-10441). tests/lint-dead-fn.py holds the match (a
+# comment line or a .md file is no caller); tests/dead-fn.baseline names the ones that stay, each with why, and only
+# shrinks. The planted repo is the control: its uncalled function must fail, its called one must pass.
+if command -v python3 >/dev/null 2>&1; then
+  df_plant=$(mktemp -d)
+  mkdir -p "$df_plant/.local/lib" "$df_plant/.local/bin" "$df_plant/tests"
+  printf '%s\n' 'dead_one() { :; }' 'live_one() { :; }' >"$df_plant/.local/lib/x.sh"
+  printf '%s\n' '# dead_one is named in a comment only' 'live_one' >"$df_plant/.local/bin/y"
+  printf '%s\n' 'dead_one' >"$df_plant/tests/t.bats"
+  : >"$df_plant/none.baseline"
+  git -C "$df_plant" init -q && git -C "$df_plant" add -A
+  df_out=$(tests/lint-dead-fn.py --root "$df_plant" --baseline "$df_plant/none.baseline" 2>&1)
+  if [ "$df_out" != "dead_one: defined in .local/lib, called nowhere outside tests/: delete it, or give it a caller" ]; then
+    echo "house-rules: FAILED - the dead-function lint missed its planted dead_one or took live_one (tests/lint-dead-fn.py is broken):" >&2
+    printf '%s\n' "$df_out" | sed 's/^/  /' >&2
+    rc=1
+  elif ! df_hits=$(tests/lint-dead-fn.py); then
+    echo "house-rules: FAILED - a .local/lib function nothing calls, or a stale tests/dead-fn.baseline line:" >&2
+    printf '%s\n' "$df_hits" | sed 's/^/  /' >&2
+    echo "  Delete the function (and its test-only cases), or the baseline line. See tests/lint.sh rule 15." >&2
+    rc=1
+  else
+    echo "house-rules: every .local/lib function has a caller or a baseline line"
+  fi
+  rm -rf "$df_plant"
+  ran+=("dead-fn")
+else
+  echo "dead-fn: python3 NOT INSTALLED (skipped)"
+  skipped+=("dead-fn")
+fi
+
+# lint_stopped <files done>: the shellcheck pass ran into LINT_DEADLINE. It says how far it got and what CPU this
+# container had: cpu.weight 37 is the job pod's 950m share, 1 a request of 0 (a resize that never applied), and
+# cpu.stat's usage_usec against the wall says whether the pass was starved or busy. The pass needs about 250 CPU-s.
+lint_stopped() {
+  local weight stat
+  weight=$(cat /sys/fs/cgroup/cpu.weight 2>/dev/null) || weight=unreadable
+  stat=$(tr '\n' ' ' 2>/dev/null </sys/fs/cgroup/cpu.stat) || stat=unreadable
+  echo "shellcheck: STOPPED at the lint deadline, $1 of ${#FILES[@]} files checked; the batch it stopped at starts with ${FILES[$1]}" >&2
+  echo "shellcheck: this container's cgroup: cpu.weight $weight; cpu.stat $stat" >&2
+}
+
+# The shellcheck pass runs every batch, one after another, so the peak memory is one batch's; a batch with findings fails the
+# pass and the rest still run. With LINT_DEADLINE (epoch seconds; tests.yml's lint job sets it under its timeout) a
+# batch gets only the time left, and the pass stops at the deadline (exit 124): a stall then ends as a named red
+# with its evidence, where the job timeout cancelled it with neither (run 50238186535, ar-10331).
+shellcheck_pass() {
+  local i left brc=0 rc cmd
+  for ((i = 0; i < ${#FILES[@]}; i += SHELLCHECK_BATCH)); do
+    # Never an empty array: "${a[@]}" of one is unbound under set -u before bash 4.4 (macOS /bin/bash).
+    cmd=("$SHELLCHECK" --severity="$SEVERITY" -x "${FILES[@]:i:SHELLCHECK_BATCH}")
+    if [ -n "${LINT_DEADLINE:-}" ]; then
+      left=$((LINT_DEADLINE - $(date +%s)))
+      ((left > 0)) || { lint_stopped "$i"; return 124; }
+      cmd=(timeout -k 10 "$left" "${cmd[@]}")
+    fi
+    rc=0
+    "${cmd[@]}" || rc=$?
+    # 124 is timeout's stop, 137 its kill 10 s later; either before the deadline is the batch's own exit.
+    if [ -n "${LINT_DEADLINE:-}" ] && { [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; } && [ "$(date +%s)" -ge "$LINT_DEADLINE" ]; then
+      lint_stopped "$i"
+      return 124
+    fi
+    [ "$rc" -eq 0 ] || brc=1
+  done
+  return "$brc"
+}
+
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then
-  # xargs exits nonzero (123) when any batch did, and no -P: batches never overlap. It stops early only on exit 255 or a signal, which shellcheck does not use; the run is still FAILED then.
-  if printf '%s\0' "${FILES[@]}" | xargs -0 -n "$SHELLCHECK_BATCH" "$SHELLCHECK" --severity="$SEVERITY" -x; then
+  if shellcheck_pass; then
     echo "shellcheck: clean at severity=$SEVERITY (${#FILES[@]} files)"
     ran+=("shellcheck")
   else

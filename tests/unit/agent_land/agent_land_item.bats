@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # agent-land: which item a PR lands on: the session item, --item, --supersedes, --repo, the merge proof, attribution, stacked items and partial ownership.
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 44 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -28,7 +27,7 @@ EOF
   assert_output 'notes --profile bnb ptask game done fix crash: on load --proof pr:o/r#42 commit:fedcba987654'
 }
 
-@test "a row notes refuses for open children is un-started, and the landing passes (row_parent_unstart)" {
+@test "a row notes refuses for open children is un-started, and the landing passes (store row-parent-unstart)" {
   item crasher 'board:game:fix it' human
   mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
   # done is refused for open children; unstart and every other call succeed.
@@ -210,12 +209,12 @@ EOF
   assert_line 'item: ship done with pr:o/r#43, beside old/r#41'
 }
 
-@test "an agent-lane board item closes its row with --agent" {
+@test "an agent-lane board item closes its row with --owner agent" {
   item tidy 'board:dotfiles:tidy it' agent
   run "$LAND" 42 --item tidy --dry-run
   assert_success
-  assert_line --index 17 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
-  assert_line --index 18 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
+  assert_line --index 20 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
+  assert_line --index 21 'board: notes ptask dotfiles --owner agent done tidy it --proof pr:42'
   run agent-queue show tidy --json
   assert_equal "$(jq -r .state <<<"$output")" running
 }
@@ -238,7 +237,7 @@ EOF
 # ar-8222: OtPvmy's resume ran "agent-land 3361 --item ar-2567" after reap had returned ar-2567 to its row
 # behind the ask, and read "done cancelled, not open".
 @test "an item returned to its row behind an answered ask is reopened and lands; a refused reopen merges nothing; a plain cancel is still refused" {
-  jq -n '{rows: [{project: "agent-runtime", lane: "agent", id: "ar-77", state: "open", tags_cased: ["ask/OtPvmy"]}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-77", state: "open", tags_cased: ["ask/OtPvmy"]}]}' >"$NOTES_FIXTURE/board.json"
   mkdir -p "$AGENT_ASK_ROOT/dotfiles"
   printf 'id: OtPvmy\nstatus: answered\nanswer: yes\nanswered_by: human\n' >"$AGENT_ASK_ROOT/dotfiles/OtPvmy.md"
   item park 'board:agent-runtime:ar-77' agent
@@ -260,7 +259,7 @@ EOF
   refute_output --partial 'merge: #42 MERGED'
   run bash -c "agent-queue show park --json | jq -r .state"
   assert_output done
-  jq -n '{rows: [{project: "agent-runtime", lane: "agent", id: "ar-77", state: "open", tags_cased: ["ask/OtPvmy"]}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-77", state: "open", tags_cased: ["ask/OtPvmy"]}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item park
   assert_success
   refute_output --partial 'not open'
@@ -269,8 +268,8 @@ EOF
   run bash -c "agent-queue show park --json | jq -r '[.state, .status, .outcome, .pr] | join(\" \")'"
   assert_output 'done ok landed o/r#42'
   run board_calls
-  assert_line 'notes ptask agent-runtime --agent start ar-77'
-  assert_line --partial 'ptask agent-runtime --agent done ar-77 --proof pr:o/r#42'
+  assert_line 'notes ptask agent-runtime --owner agent start ar-77'
+  assert_line --partial 'ptask agent-runtime --owner agent done ar-77 --proof pr:o/r#42'
   # NEGATIVE CONTROL: a cancel that is no return stays a closed decision.
   item gone 'board:agent-runtime:ar-78' agent
   agent-queue cancel gone >/dev/null
@@ -430,6 +429,26 @@ EOF
   assert_equal "$(jq -r '"\(.state) \(.pr // "-")"' <<<"$output")" 'running -'
 }
 
+@test "--supersedes reads when the PRs opened and merged under BSD date, which has no -d, offset or not (ar-9207)" {
+  # The mac-mini's BSD date has no -d, so supersedes_mine died there: cannot read when #41 opened or #42 merged.
+  local real; real=$(command -v date)
+  printf '#!/usr/bin/env bash\nfor a; do case $a in -d* | --date*) echo "date: illegal option -- d" >&2; exit 1 ;; esac; done\nexec %q "$@"\n' "$real" >"$SANDBOX/bin/date"
+  chmod +x "$SANDBOX/bin/date"
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
+  touch "$NOTES_FIXTURE/head.foreign"
+  printf 'Item: other\n' >"$NOTES_FIXTURE/body"
+  # NEGATIVE CONTROL: Forgejo's -01:00 puts 08:00 at 09:00Z, after the 08:39Z merge; a parse that drops the offset passes it
+  jq -nc '{state: "CLOSED", headRefOid: "5eed", body: "Item: ship", createdAt: "2026-11-11T08:00:00-01:00"}' >"$NOTES_FIXTURE/sup.json"
+  run "$LAND" 42 --item ship --supersedes 41
+  assert_failure
+  assert_output --partial '#42 merged before #41 was opened'
+  jq -nc '{state: "CLOSED", headRefOid: "5eed", body: "Item: ship", createdAt: "2026-11-11T05:00:00.5+02:00"}' >"$NOTES_FIXTURE/sup.json"
+  run "$LAND" 42 --item ship --supersedes 41
+  assert_success
+  assert_line 'supersedes: #41 closed, replaced by #42'
+  assert_line 'landed #42'
+}
+
 @test "a MERGED PR whose head is not in HEAD is the item's when its body names the item, CRLF or not" {
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   touch "$NOTES_FIXTURE/head.foreign"
@@ -505,380 +524,7 @@ EOF
   printf '{"forges":{"forgejo":"forgejo.example"},"trackers":{"x":{"forgejo":"o/r"}}}\n' >"$PROJECT_MAP_FILE"
   run "$LAND" 42 --repo o/r --item ship
   assert_failure 2
-  assert_output --partial 'o/r lands on Forgejo, which agent-land does not clone'
+  assert_output --partial 'o/r lands on Forgejo, and the project map names no clone of it here, so nothing was read'
   run grep -c '^git clone' "$LOG"
   assert_output 0
-}
-
-@test "a clone that fails refuses the landing, saying why, and leaves no clone dir (ar-8499)" {
-  touch "$NOTES_FIXTURE/no.checkout" "$NOTES_FIXTURE/clone.fail"
-  export AGENT_LAND_CLONES="$BATS_TEST_TMPDIR/clones"
-  run "$LAND" 42 --repo o/r --item ship
-  assert_failure 2
-  assert_output --partial 'is not a usable git checkout'
-  assert_output --partial 'cloning o/r for it failed: fatal: repository not found'
-  [ ! -e "$AGENT_LAND_CLONES/o--r-42" ]
-  run grep -c '^gh pr \(edit\|checks\|merge\)' "$LOG"
-  assert_output 0
-}
-
-@test "every fetch reads the superproject only: fetch.recurseSubmodules is off in the env (ar-8499)" {
-  . "$REPO_ROOT/.local/lib/origin-repo.sh"
-  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c
-  fetch_no_recurse
-  assert_equal "$GIT_CONFIG_COUNT" 2
-  assert_equal "$GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1" 'fetch.recurseSubmodules=false'
-  assert_equal "$GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0" 'a.b=c'
-}
-
-@test "--repo takes <owner>/<repo> only" {
-  run "$LAND" 42 --repo o --item ship
-  assert_failure 2
-  assert_output --partial '--repo takes <owner>/<repo>, not o'
-  run cat "$LOG"
-  assert_output ''
-}
-
-@test "the item's own pr:<owner>/<repo>#N names the repo for a bare number, and makes a MERGED PR its own" {
-  item wait1
-  agent-queue set wait1 pr=o/p#42 >/dev/null
-  agent-queue move wait1 waiting >/dev/null
-  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
-  echo https://github.com/o/p/pull/42 >"$NOTES_FIXTURE/url"
-  echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
-  touch "$NOTES_FIXTURE/head.foreign"
-  run "$LAND" 42 --item wait1
-  assert_success
-  assert_line 'item: wait1 done with pr:o/p#42'
-  run grep -c '^gh pr view 42 -R o/p ' "$LOG"
-  refute_output 0
-  # From a checkout of the other repo, the item's ref still wins and the run is refused there.
-  item wait2
-  agent-queue set wait2 pr=o/p#43 >/dev/null
-  echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
-  echo git@github.com:o/r.git >"$NOTES_FIXTURE/origin.url"
-  run "$LAND" 43 --item wait2
-  assert_failure 1
-  assert_output --partial "#43 is o/p#43 (the item's pr:), but this checkout's origin is o/r"
-}
-
-@test "an item recording the number in two repos needs --repo" {
-  item two
-  agent-queue set two 'pr=o/r#42 o/p#42' >/dev/null
-  run "$LAND" 42 --item two
-  assert_failure 2
-  assert_output --partial 'queue item two records #42 in o/p o/r: pass --repo <owner>/<repo>'
-}
-
-@test "a --partial landing whose proof fails after the merge keeps the partial marker (ar-2904)" {
-  touch "$NOTES_FIXTURE/not.ancestor"
-  run "$LAND" 42 --item ship --partial
-  assert_failure 1
-  assert_output --partial 'proof failed: merge_proof: REFUSING'
-  run agent-queue show ship --json
-  assert_equal "$(jq -r '.partial // ""' <<<"$output")" yes
-}
-
-@test "a merge commit not on origin/<base> is refused: the item stays open and no row closes" {
-  item fix 'board:game:fix it' human
-  touch "$NOTES_FIXTURE/not.ancestor"
-  run "$LAND" 42 --item fix
-  assert_failure 1
-  assert_output --partial 'proof failed: merge_proof: REFUSING'
-  run grep -- '--action land-failed' "$LOG"
-  assert_output --partial '--why merged, but proof: merge_proof: REFUSING'
-  run grep -c '^notes' <(not_recorded)
-  assert_output 0
-  run agent-queue show fix --json
-  assert_equal "$(jq -r '"\(.state) \(.merged // "-")"' <<<"$output")" 'running -'
-}
-
-@test "the item records the proven merge commit" {
-  CLAUDE_CODE_SESSION_ID=sid-m run "$LAND" 42 --item ship
-  assert_success
-  run agent-queue show ship --json
-  assert_equal "$(jq -r '"\(.state) \(.merged)"' <<<"$output")" 'done fedcba9876543210fedcba9876543210fedcba98'
-}
-
-@test "no queue item: refused before any gh or git call, naming how to add one" {
-  rm "$AGENT_QUEUE_DIR"/running/*-ship.md
-  run "$LAND" 42
-  assert_failure 2
-  assert_output --partial 'no queue item for this session: agent-queue add --running'
-  run cat "$LOG"
-  assert_output ''
-}
-
-@test "--project and --title are gone: the item is the record" {
-  run "$LAND" 42 --project dotfiles --title "ship it"
-  assert_failure 2
-  assert_output --partial '--project is gone'
-  run cat "$LOG"
-  assert_output ''
-}
-
-@test "--sheet is gone" {
-  run "$LAND" 42 --item ship --sheet
-  assert_failure 2
-  assert_output --partial 'unknown flag: --sheet'
-}
-
-@test "the PR's changed files credit the item to the game whose path owns the most" {
-  export AGENT_QUEUE_PROJECT_MAP="$SANDBOX/map.json"
-  jq -n '{paths: {"/x/game": "game"}, trackers: {"arena": {repo: "game", path: "Assets/Arena"},
-    "level": {repo: "game", path: "Assets/Level"}}}' >"$AGENT_QUEUE_PROJECT_MAP"
-  item played
-  sed -i 's/^project: dotfiles$/project: game/' "$AGENT_QUEUE_DIR/running/20261103-100000-played.md"
-  printf '%s\n' Assets/Arena/A.cs Assets/Arena/B.cs Assets/Level/L.cs Assets/Shared/S.cs >"$NOTES_FIXTURE/files"
-  run "$LAND" 42 --item played
-  assert_success
-  assert_line 'item: played done with pr:o/r#42, credited to arena (touches arena level)'
-  run agent-queue show played --json
-  assert_equal "$(jq -r '"\(.state) \(.project) \(.touches)"' <<<"$output")" 'done arena arena level'
-}
-
-@test "a hint gh writes to stderr on success reads into no PR field and no attributed file" {
-  # gh 2.105 prints an "event listen" hint on every successful pr view and api call; read with the
-  # PR's fields it put "hint:" where the state was and stopped the landing at head (2026-11-19).
-  touch "$NOTES_FIXTURE/hint"
-  export AGENT_QUEUE_PROJECT_MAP="$SANDBOX/map.json"
-  jq -n '{paths: {"/x/game": "game"}, trackers: {"arena": {repo: "game", path: "Assets/Arena"}}}' >"$AGENT_QUEUE_PROJECT_MAP"
-  item hinted
-  sed -i 's/^project: dotfiles$/project: game/' "$AGENT_QUEUE_DIR/running/20261103-100000-hinted.md"
-  printf '%s\n' Assets/Arena/A.cs >"$NOTES_FIXTURE/files"
-  run "$LAND" 42 --item hinted
-  assert_success
-  assert_line 'item: hinted done with pr:o/r#42, credited to arena (touches arena)'
-  assert_line 'landed #42'
-  refute_output --partial 'hint:'
-}
-
-@test "a diff too big for GitHub to list is read from git (playground #3231)" {
-  export AGENT_QUEUE_PROJECT_MAP="$SANDBOX/map.json"
-  jq -n '{paths: {"/x/game": "game"}, trackers: {"arena": {repo: "game", path: "Assets/Arena"}}}' >"$AGENT_QUEUE_PROJECT_MAP"
-  item huge
-  sed -i 's/^project: dotfiles$/project: game/' "$AGENT_QUEUE_DIR/running/20261103-100000-huge.md"
-  touch "$NOTES_FIXTURE/files.toobig"
-  printf 'M\tAssets/Arena/Big.unity\nR087\tdocs/old.md\tdocs/new.md\n' >"$NOTES_FIXTURE/diff.status"
-  run "$LAND" 42 --item huge
-  assert_success
-  assert_line 'item: huge done with pr:o/r#42, credited to arena (touches arena)'
-  assert_line 'landed #42'
-  run grep -c '^git fetch -q origin 5eedbase5eedbase 0123456789abcdef$' "$LOG"
-  assert_output 2  # workflow_gate, then validate_gate after the catch-up
-  run grep -c '^git diff --name-status -M 5eedbase5eedbase...0123456789abcdef$' "$LOG"
-  assert_output 2
-}
-
-@test "files that cannot be read leave the item's project and never fail the landing" {
-  item unread
-  touch "$NOTES_FIXTURE/files.fail"
-  # Already merged: on an open PR unreadable files refuse the merge (validate_gate, its own case).
-  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
-  run "$LAND" 42 --item unread
-  assert_success
-  assert_line 'item: unread done with pr:o/r#42, not credited (gh api: HTTP 502)'
-  assert_line 'landed #42'
-  run agent-queue show unread --json
-  assert_equal "$(jq -r '"\(.state) \(.project)"' <<<"$output")" 'done dotfiles'
-}
-
-@test "a lock timeout on the item step is retried: the item still gets the PR and moves to done" {
-  item tidy-loader
-  lock_busy set 2
-  run "$LAND" 42 --item tidy-loader
-  assert_success
-  assert_output --partial 'item: tidy-loader done with pr:o/r#42'
-  run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'done o/r#42'
-}
-
-@test "a warning agent-queue show prints on stderr stays out of the item JSON: the landing still closes the item" {
-  item tidy-loader
-  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
-  cat >"$SANDBOX/bin/agent-queue" <<EOS
-#!/usr/bin/env bash
-[ "\$1" = show ] && echo "agent-queue: tidy-loader: a phase line it was filed for is gone from plan.md" >&2
-exec "$SANDBOX/bin/agent-queue.real" "\$@"
-EOS
-  chmod +x "$SANDBOX/bin/agent-queue"
-  run "$LAND" 42 --item tidy-loader
-  assert_success
-  refute_output --partial 'parse error'
-  assert_output --partial 'item: tidy-loader done with pr:o/r#42'
-}
-
-@test "a lock that stays busy past every try fails the item step, naming the lock" {
-  item tidy-loader
-  lock_busy set 9
-  AGENT_LAND_QUEUE_TRIES=3 run "$LAND" 42 --item tidy-loader
-  assert_failure 1
-  assert_output --partial 'item failed: agent-queue: the queue is locked by another writer'
-  run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r .state <<<"$output")" running
-}
-
-@test "a busy lock on the move to done after the merge names the re-run, and the re-run closes the item (ar-3089)" {
-  item tidy-loader
-  lock_busy move 9
-  AGENT_LAND_QUEUE_TRIES=3 run "$LAND" 42 --item tidy-loader
-  assert_failure 1
-  assert_output --partial 'item failed: agent-queue: the queue is locked by another writer; #42 is merged and only its record is left: re-run agent-land 42 --item tidy-loader to finish it'
-  run grep -c -- '--why merged, but item: .*only its record is left' "$LOG"
-  assert_output 1
-  run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r '"\(.state) \(.closing_pr)"' <<<"$output")" 'running o/r#42'
-  echo 0 >"$SANDBOX/busy.n"
-  run "$LAND" 42 --item tidy-loader
-  assert_success
-  run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r .state <<<"$output")" done
-}
-
-@test "a failure before the merge names no re-run of a merged PR (negative control)" {
-  printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.out"
-  printf 'Checks\n' >"$NOTES_FIXTURE/checks.failed"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  refute_output --partial 'only its record is left'
-}
-
-@test "a lock timeout on the pre-merge item read is retried" {
-  item tidy-loader
-  lock_busy show 2
-  run "$LAND" 42 --item tidy-loader
-  assert_success
-  assert_output --partial 'item: tidy-loader done with pr:o/r#42'
-}
-
-@test "a pre-merge item read whose lock never clears says so, and nothing merges" {
-  item second
-  lock_busy show 9
-  run "$LAND" 42 --item second
-  assert_failure 2
-  assert_output --partial 'the queue is locked by another writer: nothing merged'
-  run grep -c 'pr merge' "$LOG"
-  assert_output 0
-}
-
-@test "an item stacked on a dependency that has not closed ok is refused with exit 4: nothing merged, the open PR recorded on it (ar-3852)" {
-  item base
-  item tidy-loader
-  agent-queue set tidy-loader after=base
-  CLAUDE_CODE_SESSION_ID=sid-l run "$LAND" 42 --item tidy-loader
-  assert_failure 4
-  assert_output --partial 'is stacked on base'
-  assert_output --partial 'end this session (/wind-down, not auto)'
-  run grep -c 'pr merge\|pr checks' "$LOG"
-  assert_output 0
-  run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r '"\(.state) \(.open_pr)"' <<<"$output")" 'running o/r#42'
-  # NEGATIVE CONTROL: once the dependency closed ok the same landing goes through and clears open_pr.
-  agent-queue move base done --status ok
-  CLAUDE_CODE_SESSION_ID=sid-l run "$LAND" 42 --item tidy-loader
-  assert_success
-  assert_line 'landed #42'
-  run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r '"\(.state) \(.status) \(.pr) \(.open_pr // "")"' <<<"$output")" 'done ok o/r#42 '
-}
-
-@test "an item stacked on a dependency that closed unmerged is refused too, never merged" {
-  item base
-  item tidy-loader
-  agent-queue set tidy-loader after=base
-  agent-queue move base done --status failed
-  run "$LAND" 42 --item tidy-loader
-  assert_failure 4
-  # a dead dependency is said as dead, never as a lander to wait for (ar-5878)
-  assert_output --partial 'which closed failed, so it never releases'
-  refute_output --partial 'end this session'
-  run grep -c 'pr merge' "$LOG"
-  assert_output 0
-}
-
-@test "a --partial landing keeps the item's open_pr: its other PRs are still open (ar-3852)" {
-  item tidy-loader
-  agent-queue set tidy-loader open_pr=o/r#9
-  run "$LAND" 42 --item tidy-loader --partial
-  assert_success
-  run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r '.open_pr // "gone"' <<<"$output")" 'o/r#42'
-}
-
-@test "a partial landing on an item another session owns records the PR without claiming the item (ar-3368)" {
-  item ship
-  agent-queue claim ship --sid sid-owner >/dev/null
-  run agent-queue show ship --json
-  assert_equal "$(jq -r .sessions <<<"$output")" 'sid-owner'
-
-  # A partial landing from a different session records the PR but does not claim the item.
-  CLAUDE_CODE_SESSION_ID=sid-lander run "$LAND" 42 --item ship --partial
-  assert_success
-  assert_line --partial 'item: ship partial with pr:o/r#42'
-  run agent-queue show ship --json
-  assert_equal "$(jq -r '[.state, .partial, .pr, .sessions] | join("|")' <<<"$output")" 'running|yes|o/r#42|sid-owner'
-  # It still landed #42, so landed_by names it (ar-2779).
-  assert_equal "$(jq -r .landed_by <<<"$output")" 'sid-lander=o/r#42'
-
-  # The final landing from the same non-worker session leaves sessions: alone too (ar-8585); landed_by still names it.
-  echo '{"state":"MERGED","mergeCommit":{"oid":"abcdef0123456789abcdef0123456789abcdef01"}}' >"$NOTES_FIXTURE/prior.json"
-  echo OPEN >"$NOTES_FIXTURE/state"
-  echo https://github.com/o/p/pull/43 >"$NOTES_FIXTURE/url"
-  echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"
-  CLAUDE_CODE_SESSION_ID=sid-lander run "$LAND" 43 --item ship
-  assert_success
-  run agent-queue show ship --json
-  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-owner|sid-lander=o/r#42 sid-lander=o/p#43'
-}
-
-@test "a hand land from a non-worker session leaves the item's sessions: unchanged, the worker's own land records it (ar-8585)" {
-  item handed
-  agent-queue claim handed --sid sid-worker >/dev/null
-  CLAUDE_CODE_SESSION_ID=sid-coord run "$LAND" 42 --item handed
-  assert_success
-  run agent-queue show handed --json
-  assert_equal "$(jq -r '[.state, .sessions, .landed_by] | join("|")' <<<"$output")" 'done|sid-worker|sid-coord=o/r#42'
-
-  # Negative control: the item's own worker (AGENT_QUEUE_ITEM names it) is recorded.
-  item mine
-  agent-queue claim mine --sid sid-old >/dev/null
-  echo https://github.com/o/r/pull/43 >"$NOTES_FIXTURE/url"
-  AGENT_QUEUE_ITEM=mine CLAUDE_CODE_SESSION_ID=sid-new run "$LAND" 43 --item mine
-  assert_success
-  run agent-queue show mine --json
-  assert_equal "$(jq -r .sessions <<<"$output")" 'sid-old sid-new'
-}
-
-@test "a partial landing on an item owned via tmux session does not claim the item (ar-3368)" {
-  printf 'dotfiles-agent-9\n' >"$NOTES_FIXTURE/tmux.session"
-  export TMUX="$SANDBOX/tmp/tmux-1000/default,123,0"
-  item foreign
-  agent-queue set foreign session=lab:foreign-sess >/dev/null
-  agent-queue claim foreign --sid sid-old >/dev/null
-  CLAUDE_CODE_SESSION_ID=sid-lander run "$LAND" 42 --item foreign --partial
-  assert_success
-  assert_line --partial 'item: foreign partial with pr:o/r#42'
-  run agent-queue show foreign --json
-  assert_equal "$(jq -r '[.state, .partial, .pr, .sessions] | join("|")' <<<"$output")" 'running|yes|o/r#42|sid-old'
-}
-
-@test "a partial landing from the item's own tmux session under a new id claims it, as does one with no tmux to compare (ar-3368)" {
-  printf 'dotfiles-agent-9\n' >"$NOTES_FIXTURE/tmux.session"
-  export TMUX="$SANDBOX/tmp/tmux-1000/default,123,0"
-  item resumed
-  agent-queue set resumed session=default:dotfiles-agent-9 >/dev/null
-  agent-queue claim resumed --sid sid-old >/dev/null
-  CLAUDE_CODE_SESSION_ID=sid-new run "$LAND" 42 --item resumed --partial
-  assert_success
-  run agent-queue show resumed --json
-  assert_equal "$(jq -r .sessions <<<"$output")" 'sid-old sid-new'
-
-  unset TMUX
-  item headless
-  agent-queue set headless session=lab:somewhere >/dev/null
-  echo https://github.com/o/r/pull/43 >"$NOTES_FIXTURE/url"
-  CLAUDE_CODE_SESSION_ID=sid-new run "$LAND" 43 --item headless --partial
-  assert_success
-  run agent-queue show headless --json
-  assert_equal "$(jq -r .sessions <<<"$output")" 'sid-new'
 }

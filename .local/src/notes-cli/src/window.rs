@@ -10,6 +10,7 @@
 //! committed rows still open at the cut (the rows `carry_open` stamps `carried:N`) or deferred
 //! to a later version.
 
+use crate::agent_sheet::{owner, without_owner, Lane};
 use crate::epics::Index;
 use crate::md;
 use crate::project_sweep;
@@ -40,7 +41,7 @@ const HEAD: &str = "<!-- window:";
 /// Closes the committed rows, so a line added under them later is not read as committed.
 const END: &str = "<!-- /window -->";
 
-/// A row's identity across both lanes and the agent note: its id, else its text key.
+/// A row's identity across the sheet and the agent note: its id, else its text key.
 fn key(line: &str) -> String {
     md::row_id(line).unwrap_or_else(|| md::task_key(&md::drop_tag(line, INTERRUPT)))
 }
@@ -56,7 +57,7 @@ fn has_interrupt(line: &str) -> bool {
 }
 
 /// Is `line` in the window `keys` holds: one of its committed rows, or a row that entered through
-/// the interrupt lane. The rows the agent board's Sprint tier keeps (`project_sweep::tier`).
+/// the interrupt lane.
 pub(crate) fn holds(keys: &HashSet<String>, line: &str) -> bool {
     has_interrupt(line) || keys.contains(&key(line))
 }
@@ -89,14 +90,12 @@ impl Snapshot {
     }
 }
 
-/// The rows of version `cur` in one project: open and closed, both lanes plus the rows the
+/// The rows of version `cur` in one project: open and closed, both owners' plus the rows the
 /// Done window already rolled into the agent note. Untagged epics span releases, so they are
 /// never committed or counted (`gated_rows`).
 #[derive(Debug, Default)]
 pub(crate) struct Rows {
     pub open: Vec<String>,
-    /// How many of `open`, from the front, are the project's own (human) sheet's rows.
-    pub human: usize,
     pub closed: Vec<String>,
     /// Open rows aimed at a later version: a committed row deferred there was carried.
     pub later: Vec<String>,
@@ -123,13 +122,8 @@ fn rows_of(dir: &Path, cur: V, ix: &Index) -> Rows {
     let queued = is_queued(dir, cur);
     let mine = |l: &str| !queued || sheet::target(l) == Some(cur);
     let homes = family(dir);
-    let humans = homes.len();
-    let lanes = homes
-        .iter()
-        .cloned()
-        .chain(homes.iter().map(|d| projects::agent_dir(d)));
-    for (i, lane) in lanes.enumerate() {
-        let content = project_tasks::task_sheet(&lane)
+    for home in &homes {
+        let content = project_tasks::task_sheet(home)
             .and_then(|p| fs::read_to_string(p).ok())
             .unwrap_or_default();
         r.open.extend(
@@ -138,9 +132,6 @@ fn rows_of(dir: &Path, cur: V, ix: &Index) -> Rows {
                 .map(|(_, l)| l.to_string())
                 .filter(|l| ix.counts(l) && mine(l)),
         );
-        if i + 1 == humans {
-            r.human = r.open.len();
-        }
         let lines: Vec<&str> = content.lines().collect();
         r.later.extend(
             lines
@@ -155,7 +146,7 @@ fn rows_of(dir: &Path, cur: V, ix: &Index) -> Rows {
                 .filter(|l| mine(l)),
         );
     }
-    // A child's swept Done rows sit in its own note of this version (its agent board archives
+    // A child's swept Done rows sit in its own note of this version (its sheet archives
     // under the open version it reads, the parent's).
     for home in &homes {
         let note = fs::read_to_string(projects::agent_note_path(home, &projects::fmt_version(cur)))
@@ -185,7 +176,7 @@ fn rows_for(dir: &Path, cur: V, ix: &Index, snap: &Snapshot) -> Rows {
     }
     let ver = projects::fmt_version(cur);
     for home in family(dir) {
-        let notes = projects::version_notes(&projects::agent_dir(&home).join("versions"));
+        let notes = projects::version_notes(&projects::agent_versions_dir(&home));
         for (v, path) in notes {
             if projects::fmt_version(v) == ver {
                 continue;
@@ -290,22 +281,16 @@ pub(crate) fn record(
     Ok(Some(n))
 }
 
-/// Version `cur`'s open rows by lane, human then agent, one slot per row: a row on both sheets
-/// is the agent board's, which the capacity measures.
+/// Version `cur`'s open rows by owner ([`owner`]), human then agent, one slot per row; the
+/// agent's are the ones the capacity measures.
 fn lanes(dir: &Path, cur: V, ix: &Index) -> (Vec<String>, Vec<String>) {
     let rows = rows_of(dir, cur, ix);
-    let (human, agent) = rows.open.split_at(rows.human);
     let mut seen = HashSet::new();
-    let agent: Vec<String> = agent
-        .iter()
+    let (agent, human): (Vec<String>, Vec<String>) = rows
+        .open
+        .into_iter()
         .filter(|l| seen.insert(key(l)))
-        .cloned()
-        .collect();
-    let human: Vec<String> = human
-        .iter()
-        .filter(|l| seen.insert(key(l)))
-        .cloned()
-        .collect();
+        .partition(|l| owner(l) == Lane::Agent);
     (human, agent)
 }
 
@@ -379,14 +364,11 @@ fn day_end(d: NaiveDate) -> chrono::NaiveDateTime {
     (d + chrono::Duration::days(1)).and_time(chrono::NaiveTime::MIN)
 }
 
-/// The row ids open on either of project `dir`'s sheets: the rows an `#after/` gate still waits on.
+/// The row ids open on the sheets of project `dir`'s family: the rows an `#after/` gate still waits on.
 fn open_ids(dir: &Path) -> HashSet<String> {
-    let homes = family(dir);
-    homes
+    family(dir)
         .iter()
-        .cloned()
-        .chain(homes.iter().map(|d| projects::agent_dir(d)))
-        .filter_map(|lane| project_tasks::task_sheet(&lane))
+        .filter_map(|home| project_tasks::task_sheet(home))
         .filter_map(|p| fs::read_to_string(p).ok())
         .flat_map(|c| {
             c.lines()
@@ -427,7 +409,7 @@ fn waiting(
 /// rows, then the rest, smallest first within each, so a short sprint fills with rows that land by the
 /// cut; a row too heavy for what is left is skipped. No floor, since a short sprint promises
 /// only what fits. A row still waiting cannot land by the cut and is left out: one behind
-/// `#after/<id>` of a row open on either sheet, or held by an `#at/` gate that opens at or after
+/// `#after/<id>` of a row open on the sheet, or held by an `#at/` gate that opens at or after
 /// the cut, or that it cannot read (the cut row itself is one). An in-progress row left out
 /// stays pinned on the board, uncommitted, and is counted in [`Locked::pinned_left_out`]; a
 /// blocker left out is not pinned and waits uncommitted with the rest ([`uncommitted`]). The
@@ -853,7 +835,7 @@ pub(crate) struct Task {
     pub id: Option<String>,
     pub text: String,
     /// `open`, `doing` (`[/]`), `done`, `dropped` (closed as dropped or duplicate), `deferred`
-    /// (moved to a later version) or `gone` (on neither sheet).
+    /// (moved to a later version) or `gone` (on no sheet).
     pub state: &'static str,
     pub weight: u32,
     /// It entered after the window opened (`#interrupt`), not with the snapshot.
@@ -879,7 +861,7 @@ impl Task {
     fn of(line: &str, state: &'static str, interrupt: bool) -> Task {
         Task {
             id: md::row_id(line),
-            text: md::drop_tag(&md::task_text(line), INTERRUPT),
+            text: without_owner(&md::drop_tag(&md::task_text(line), INTERRUPT)),
             state,
             weight: projects::size_weight(line),
             interrupt,
@@ -894,17 +876,44 @@ impl Task {
 /// in its order, each as its live row stands, then the interrupts that entered since. One row
 /// per key, an open copy ahead of a closed one.
 pub(crate) fn tasks(dir: &Path, cur: V) -> Option<Vec<Task>> {
-    open_window(dir, cur).map(|(tasks, _)| tasks)
+    open_window(dir, cur).map(|w| w.tasks)
 }
 
-/// The open version `cur`'s [`tasks`], and the ids of its rows a sprint moves through without
-/// committing them ([`uncommitted`]): one read of the sheets for both.
-pub(crate) fn open_window(dir: &Path, cur: V) -> Option<(Vec<Task>, Vec<String>)> {
+/// The open version's window as the board reads it ([`open_window`]): one read of the sheets.
+#[derive(Debug, Default)]
+pub(crate) struct WindowRows {
+    /// The rows it holds ([`tasks`]).
+    pub tasks: Vec<Task>,
+    /// The ids of the version's rows a sprint moves through without committing them
+    /// ([`uncommitted`]).
+    pub uncommitted: Vec<String>,
+    /// How many of the version's closed rows it does not hold ([`closed_uncommitted`]).
+    pub closed_uncommitted: usize,
+}
+
+/// The open version `cur`'s [`WindowRows`], `None` when it was never recorded.
+pub(crate) fn open_window(dir: &Path, cur: V) -> Option<WindowRows> {
     let snap = read(dir, cur)?;
     let rows = rows_for(dir, cur, &Index::of(dir, Some(cur)), &snap);
     let tasks = window_tasks(&snap, &rows);
-    let rest = uncommitted(&tasks, &rows);
-    Some((tasks, rest))
+    Some(WindowRows {
+        uncommitted: uncommitted(&tasks, &rows),
+        closed_uncommitted: closed_uncommitted(&snap, &rows),
+        tasks,
+    })
+}
+
+/// How many of the version's closed rows (either owner's, the agent note's Done rows included, never
+/// a dropped one or an epic) the window does not hold, whenever it closed: before the snapshot
+/// was taken or after it, uncommitted. Release-cut cuts a due window that committed no rows
+/// on these, since the snapshot is the score, never the gate on what ships (ar-8891).
+fn closed_uncommitted(snap: &Snapshot, rows: &Rows) -> usize {
+    rows.closed
+        .iter()
+        .filter(|l| !md::is_dropped(l) && !holds(&snap.keys, l))
+        .map(|l| key(l))
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 /// The ids of the version's unstarted agent-lane rows (`- [ ]`, ones the window counts,
@@ -915,9 +924,9 @@ pub(crate) fn open_window(dir: &Path, cur: V) -> Option<(Vec<Task>, Vec<String>)
 fn uncommitted(tasks: &[Task], rows: &Rows) -> Vec<String> {
     let held: HashSet<&str> = tasks.iter().filter_map(|t| t.id.as_deref()).collect();
     let mut seen = HashSet::new();
-    rows.open[rows.human..]
+    rows.open
         .iter()
-        .filter(|l| !md::is_in_progress(l))
+        .filter(|l| owner(l) == Lane::Agent && !md::is_in_progress(l))
         .filter_map(|l| md::row_id(l))
         .filter(|id| !held.contains(id.as_str()) && seen.insert(id.clone()))
         .collect()
@@ -931,7 +940,7 @@ fn window_tasks(snap: &Snapshot, rows: &Rows) -> Vec<Task> {
 }
 
 /// The window's rows as [`window_tasks`] and [`page`] list them: each one's state, its line as it
-/// stands now (the snapshot's own when it is on neither sheet), and whether it entered as an
+/// stands now (the snapshot's own when it is on no sheet), and whether it entered as an
 /// interrupt.
 fn window_lines(snap: &Snapshot, rows: &Rows) -> Vec<(&'static str, String, bool)> {
     let state = |l: &str| {
@@ -987,7 +996,7 @@ pub(crate) enum Outcome {
 }
 
 /// One row of a sprint page: where it came out. `state` is the row as it stands now, `gone` for a
-/// committed row on neither sheet nor in the done archive (counted dropped, shown as unknown).
+/// committed row on no sheet nor in the done archive (counted dropped, shown as unknown).
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct PageRow {
     pub id: Option<String>,

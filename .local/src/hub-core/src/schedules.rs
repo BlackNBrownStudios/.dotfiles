@@ -6,7 +6,6 @@
 
 use crate::display::Shown;
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike, FixedOffset, Local, Timelike};
 use serde::{Deserialize, Serialize};
@@ -21,7 +20,12 @@ use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 use crate::tasks;
 use crate::vocab::Level;
+
+mod ci_state;
 use agent_core::fmt::age;
+pub use ci_state::{
+    ci_state, layers, state_path, CiJob, CiRepo, CiRun, CiState, CiWorkflow, NightSet,
+};
 
 /// How far back a streak looks; agentctl's ledger and the journal both hold a week.
 const WEEK: i64 = 7 * 86400;
@@ -59,7 +63,9 @@ pub struct Run {
 pub struct Schedule {
     /// `ci`, `agentctl`, `timer` or `k8s`.
     pub kind: String,
-    pub name: String,
+    /// The workflow, runner, timer or CronJob it names.
+    #[serde(rename = "name")]
+    pub id: String,
     /// How it stands: off, never, failing, stale or ok (`JobState::of`).
     pub state: JobState,
     /// The state's colour, so a surface need not know the words.
@@ -68,13 +74,15 @@ pub struct Schedule {
     pub streak_level: Level,
     /// Why the state is what it is, when its runs alone do not say: `agentctl liveness`'s fault,
     /// or how long it has been quiet.
-    pub state_why: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub state_why: Shown,
     /// A CI row's repository; empty on the others.
     pub repo: String,
     /// When, in words and local time.
     pub schedule: String,
     /// Why it exists. Empty is a gap to fill, drawn amber.
-    pub purpose: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub purpose: Shown,
     pub last: Option<i64>,
     pub result: String,
     pub ok: Option<bool>,
@@ -90,23 +98,29 @@ pub struct Schedule {
     /// Seconds between two starts, where the schedule says: stale past two of them.
     pub every: Option<i64>,
     /// An open red item (`<outcome> <slug>`), else the route a failure takes, else `-`.
-    pub triage: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub triage: Shown,
     pub next: Option<i64>,
     /// What one run is made of.
-    pub inside: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub inside: Shown,
     /// What starts it, as its source writes it.
-    pub before: String,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub before: Shown,
     /// What reads its result: Sentinel, the triage route, held queue items.
-    pub after: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub after: Vec<Shown>,
     /// Each open red item, `<slug> (<outcome>)`.
-    pub open: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes_kept")]
+    pub open: Vec<Shown>,
     pub runs: Vec<Run>,
     /// The runner whose page (Sessions, Runners) this row opens instead of a detail of its own; empty if none.
     pub page: String,
     /// The detail's head: `red since 11-01, triage no fix ar-485, next 02:00`.
     pub status: String,
     /// `streak_text` for a surface that has only the JSON.
-    pub streak_word: String,
+    #[serde(deserialize_with = "crate::display::read::chip")]
+    pub streak_word: Shown,
     /// The service it starts, as a red's `unit <name>` names it.
     unit: String,
     /// The words a watch's `where:` must all name to be about this row.
@@ -158,11 +172,11 @@ impl Schedule {
             matches!((quiet, self.every), (Some(q), Some(e)) if e > 0 && q > 2 * e + self.grace);
         self.state = JobState::of(self.off, self.last, self.streak < 0, overdue);
         if self.state == JobState::Stale && self.state_why.is_empty() {
-            self.state_why = format!(
+            self.state_why = Shown::note(&format!(
                 "no run in {}, and it starts every {}",
                 age(quiet.unwrap_or(0)),
                 age(self.every.unwrap_or(0))
-            );
+            ));
         }
         self.state_level = self.state.level();
     }
@@ -172,7 +186,7 @@ impl Schedule {
     /// on file is older than the ledger. Any other fault on a row that reads ok is stale; one on a
     /// row that has never run leaves it never, and an off one off.
     fn fault(&mut self, why: &str) {
-        self.state_why = format!("liveness: {why}");
+        self.state_why = Shown::note(&format!("liveness: {why}"));
         let failed = [
             "STALLED",
             "FAILED",
@@ -225,26 +239,21 @@ impl Row for Schedule {
     ];
 
     fn val(&self, col: &str) -> Val {
-        let text = |s: &str| match s {
-            "" | "-" => Val::None,
-            s => Val::Text(s.to_string()),
-        };
-        let num = |v: Option<i64>| v.map_or(Val::None, |v| Val::Num(v as f64));
         match col {
-            "kind" => text(&self.kind),
-            "name" => text(&self.name),
-            "state" => text(self.state.word()),
-            "schedule" => text(&self.schedule),
-            "last" => num(self.last),
-            "took" => num(self.took),
-            "passed" => num(self.ok_at),
-            "failed" => num(self.fail_at),
-            "result" => text(&self.result),
+            "kind" => Val::dash(&self.kind),
+            "name" => Val::dash(&self.id),
+            "state" => Val::dash(self.state.word()),
+            "schedule" => Val::dash(&self.schedule),
+            "last" => Val::int(self.last),
+            "took" => Val::int(self.took),
+            "passed" => Val::int(self.ok_at),
+            "failed" => Val::int(self.fail_at),
+            "result" => Val::dash(&self.result),
             // Negated, so a header's first click (biggest first) puts the longest red on top.
             "streak" if self.streak != 0 => Val::Num(-f64::from(self.streak)),
-            "triage" => text(&self.triage),
-            "repo" => text(&self.repo),
-            "next" => num(self.next),
+            "triage" => Val::dash(self.triage.full()),
+            "repo" => Val::dash(&self.repo),
+            "next" => Val::int(self.next),
             _ => Val::None,
         }
     }
@@ -268,14 +277,14 @@ impl Row for Schedule {
     fn text(&self) -> String {
         [
             self.kind.as_str(),
-            &self.name,
+            &self.id,
             self.state.word(),
-            &self.state_why,
+            self.state_why.full(),
             &self.schedule,
             &self.result,
-            &self.triage,
+            self.triage.full(),
             &self.repo,
-            &self.purpose,
+            self.purpose.full(),
         ]
         .join("\n")
         .to_lowercase()
@@ -546,112 +555,6 @@ fn ordinal(n: u32) -> String {
     format!("{n}{suffix}")
 }
 
-/// `schedules-sync`'s state.json: the one parse of it, which the Schedules rows and
-/// `pipelines` both read.
-#[derive(Deserialize, Default, Debug, Clone)]
-#[serde(default)]
-pub struct CiState {
-    pub generated_at: Option<String>,
-    pub repos: Vec<CiRepo>,
-}
-
-#[derive(Deserialize, Default, Debug, Clone)]
-#[serde(default)]
-pub struct CiRepo {
-    pub repo: String,
-    pub base: String,
-    pub error: Option<String>,
-    /// The scheduled workflows on the base.
-    pub workflows: Vec<CiWorkflow>,
-    /// The other workflow files on the base, path to blob sha.
-    pub unscheduled: BTreeMap<String, String>,
-    /// The repo's night set (`config/ci/nightly.json`); None when it has none.
-    pub night: Option<NightSet>,
-}
-
-/// `config/ci/nightly.json` on a repo's base: workflow file name to the run title the nightly starts
-/// first (`night`), starts once that step finished (`wide`), or holds back (`held`).
-#[derive(Deserialize, Default, Debug, Clone, PartialEq)]
-#[serde(default)]
-pub struct NightSet {
-    pub night: BTreeMap<String, String>,
-    pub wide: BTreeMap<String, String>,
-    pub held: BTreeMap<String, String>,
-    pub sha: String,
-    /// Why the file did not read as a night set.
-    pub error: Option<String>,
-}
-
-#[derive(Deserialize, Default, Debug, Clone)]
-#[serde(default)]
-pub struct CiWorkflow {
-    pub path: String,
-    pub name: String,
-    pub crons: Vec<String>,
-    pub purpose: Option<String>,
-    pub jobs: Vec<CiJob>,
-    pub runs: Vec<CiRun>,
-}
-
-#[derive(Deserialize, Default, Debug, Clone)]
-#[serde(default)]
-pub struct CiJob {
-    pub id: String,
-    pub name: Option<String>,
-    /// The ids of the jobs it waits on.
-    #[serde(rename = "needs")]
-    pub deps: Vec<String>,
-}
-
-#[derive(Deserialize, Default, Debug, Clone)]
-#[serde(default)]
-pub struct CiRun {
-    pub url: String,
-    pub created_at: Option<String>,
-    pub ended_at: Option<String>,
-    pub status: String,
-    pub conclusion: Option<String>,
-    /// None while the job archive lacks the run's attempt (schedules-sync writes null: unknown).
-    pub failed_jobs: Option<Vec<String>>,
-}
-
-/// state.json's text parsed, or why it did not.
-pub fn ci_state(text: &str) -> Result<CiState, String> {
-    serde_json::from_str(text).map_err(|e| format!("state.json: {e}"))
-}
-
-/// Where `schedules-sync` writes state.json: `$SCHEDULES_STATE`, else under `home`.
-pub fn state_path(home: &str) -> PathBuf {
-    agent_core::paths::env_path("SCHEDULES_STATE").unwrap_or_else(|| {
-        agent_core::paths::state_under(Path::new(home)).join("schedules/state.json")
-    })
-}
-
-/// The job graph as its layers: `Plan -> PlayMode -> PlayMode report`.
-pub fn layers(jobs: &[CiJob]) -> String {
-    let mut depth: HashMap<&str, usize> = HashMap::new();
-    // One pass settles at least one more layer, and there are at most as many layers as jobs.
-    for _ in 0..jobs.len() {
-        for j in jobs {
-            let d = j
-                .deps
-                .iter()
-                .filter_map(|n| depth.get(n.as_str()))
-                .map(|d| d + 1)
-                .max();
-            depth.insert(&j.id, d.unwrap_or(0));
-        }
-    }
-    let mut by: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
-    for j in jobs {
-        by.entry(depth[j.id.as_str()])
-            .or_default()
-            .push(j.name.as_deref().unwrap_or(&j.id));
-    }
-    let names: Vec<String> = by.values().map(|l| l.join(", ")).collect();
-    names.join(" -> ")
-}
-
 /// The rows, when the state file was written, and the repos it could not read.
 type CiRead = (Vec<Schedule>, Option<i64>, Vec<String>);
 
@@ -669,7 +572,7 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
             .unwrap_or(&repo.repo)
             .to_string();
         if let Some(e) = repo.error.filter(|e| !e.is_empty()) {
-            errors.push(format!("ci {short}: {e}"));
+            errors.push(format!("ci {short}: {}", e.full()));
         }
         for w in repo.workflows.into_iter().filter(|w| !w.crons.is_empty()) {
             let words: Vec<String> = w.crons.iter().map(|c| cron_words(c, off)).collect();
@@ -677,15 +580,15 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
             let file = w.path.rsplit('/').next().unwrap_or(&w.path).to_string();
             let mut row = Schedule {
                 kind: CI.into(),
-                name: format!("{short} / {}", w.name),
+                id: format!("{short} / {}", w.workflow),
                 repo: short.clone(),
                 schedule: words.join(", "),
-                purpose: w.purpose.unwrap_or_default().trim().to_string(),
+                purpose: w.purpose.unwrap_or_default(),
                 next: w.crons.iter().filter_map(|c| cron_next(c, at)).min(),
                 every: w.crons.iter().filter_map(|c| cron_every(c, at)).min(),
                 grace: CI_CRON_LATE_S,
-                inside: layers(&w.jobs),
-                before: raw.join(", "),
+                inside: Shown::note(&layers(&w.jobs)),
+                before: Shown::note_kept(&raw.join(", ")),
                 words: vec![short.clone(), file],
                 ..Default::default()
             };
@@ -694,7 +597,7 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
                 .into_iter()
                 .filter(|r| r.status == "completed")
                 .map(|r| {
-                    let c = r.conclusion.unwrap_or_default();
+                    let c = r.result.unwrap_or_default();
                     let (start, end) = (
                         r.created_at.as_deref().and_then(fleet::ts),
                         r.ended_at.as_deref().and_then(fleet::ts),
@@ -719,7 +622,7 @@ fn ci_rows(text: &str, at: i64, off: i32) -> Result<CiRead, String> {
 /// `name`'s finished runs among `jobs`.
 fn runs_of(jobs: &[Job], name: &str) -> Vec<Run> {
     jobs.iter()
-        .filter(|j| j.name == name && j.state == State::Done)
+        .filter(|j| j.job == name && j.state == State::Done)
         .map(|j| Run {
             at: j.finished.or(j.started),
             result: j.result.clone(),
@@ -762,10 +665,10 @@ fn agentctl_rows(
         .filter(|c| {
             !c.schedule.is_empty()
                 || (c.enabled
-                    && (faulted.contains_key(&c.name) || runs.iter().any(|j| j.name == c.name)))
+                    && (faulted.contains_key(&c.runner) || runs.iter().any(|j| j.job == c.runner)))
         })
         .map(|c| {
-            let unit = format!("agentctl@{}.service", c.name);
+            let unit = format!("agentctl@{}.service", c.runner);
             let timer = timers.iter().find(|t| t.activates == unit);
             let kicked = c.schedule.is_empty();
             let mut row = Schedule {
@@ -775,22 +678,22 @@ fn agentctl_rows(
                 } else {
                     calendar_words(&c.schedule)
                 },
-                purpose: c.description.trim().to_string(),
+                purpose: Shown::note(c.description.full()),
                 next: timer.and_then(|t| secs(t.next)).filter(|_| c.enabled),
                 every: timer.and_then(timer_every),
                 off: !c.enabled,
-                before: if kicked {
-                    "no timer: another runner starts it".into()
+                before: Shown::note_kept(&if kicked {
+                    "no timer: another runner starts it".to_string()
                 } else {
                     format!("OnCalendar {}", c.schedule)
-                },
-                page: c.name.clone(),
-                words: vec![c.name.clone()],
-                name: c.name,
+                }),
+                page: c.runner.clone(),
+                words: vec![c.runner.clone()],
+                id: c.runner,
                 unit,
                 ..Default::default()
             };
-            row.settle(runs_of(runs, &row.name));
+            row.settle(runs_of(runs, &row.id));
             row.runs.clear();
             if row.last.is_none() {
                 row.last = timer.and_then(|t| secs(t.last));
@@ -895,14 +798,14 @@ fn timer_rows(
             let mut row = Schedule {
                 kind: TIMER.into(),
                 schedule,
-                purpose: purpose.to_string(),
+                purpose: Shown::note(purpose),
                 next: secs(t.next),
                 every: timer_every(t),
-                inside: exec(sk, home),
-                before,
+                inside: Shown::note_kept(&exec(sk, home)),
+                before: Shown::note_kept(&before),
                 unit: t.activates.clone(),
                 words: vec![name.clone()],
-                name,
+                id: name,
                 ..Default::default()
             };
             let service = t.activates.strip_suffix(".service").unwrap_or(&t.activates);
@@ -970,24 +873,23 @@ fn k8s_rows(c: &Cron, runs: &[Job], at: i64, off: i32, local: &str) -> Vec<Sched
             };
             let suspended = find(&c.suspended, &ns, &job).and_then(|s| s.value) == Some(1.0);
             let name = format!("{ns}/{job}");
+            let about = find(&c.annotations, &ns, &job);
             let mut row = Schedule {
                 kind: K8S.into(),
                 schedule: format!("{words}{}", if suspended { ", suspended" } else { "" }),
-                purpose: find(&c.annotations, &ns, &job)
-                    .map(|s| s.label("annotation_description").trim().to_string())
-                    .unwrap_or_default(),
+                purpose: Shown::note(about.map_or("", |s| s.label("annotation_description"))),
                 next: find(&c.next, &ns, &job)
                     .and_then(|s| s.value)
                     .filter(|_| !suspended)
                     .map(|v| v as i64),
                 every: cron_every(&cron, at),
                 off: suspended,
-                before: format!("cron {cron} {zone}"),
+                before: Shown::note_kept(&format!("cron {cron} {zone}")),
                 words: vec![job.clone()],
-                name,
+                id: name,
                 ..Default::default()
             };
-            row.settle(runs_of(runs, &row.name));
+            row.settle(runs_of(runs, &row.id));
             if row.last.is_none() {
                 let at_of = |of: &[Series]| {
                     find(of, &ns, &job)
@@ -997,7 +899,7 @@ fn k8s_rows(c: &Cron, runs: &[Job], at: i64, off: i32, local: &str) -> Vec<Sched
                 };
                 let running = runs
                     .iter()
-                    .any(|j| j.name == row.name && j.state == State::Running);
+                    .any(|j| j.job == row.id && j.state == State::Running);
                 verdict_of_start(&mut row, at_of(&c.last), at_of(&c.passed), running);
             }
             row
@@ -1018,14 +920,14 @@ fn mentions(text: &str, word: &str) -> bool {
 /// row's words. Only the `where:`: the rest of a watch file mentions tools it runs and fixes it
 /// suggests, and none of those is what the watch looks at.
 fn about(row: &Schedule, watch: &Watch) -> bool {
-    watch.name == row.name || row.words.iter().all(|w| mentions(&watch.place, w))
+    watch.watch == row.id || row.words.iter().all(|w| mentions(watch.place.full(), w))
 }
 
 /// What `fleet-bench` calls `row`'s failures, its watches first: a red's `red`, a route's key.
 fn red_keys(row: &Schedule, mine: &[&Watch]) -> Vec<String> {
-    let mut keys: Vec<String> = mine.iter().map(|w| format!("watch {}", w.name)).collect();
+    let mut keys: Vec<String> = mine.iter().map(|w| format!("watch {}", w.watch)).collect();
     if row.kind == AGENTCTL {
-        keys.push(format!("runner {}", row.name));
+        keys.push(format!("runner {}", row.id));
     }
     if !row.unit.is_empty() {
         keys.push(format!("unit {}", row.unit));
@@ -1090,33 +992,38 @@ fn join(
     night: &str,
 ) {
     let keys = red_keys(row, mine);
-    let open: Vec<&Red> = reds.iter().filter(|r| keys.contains(&r.red)).collect();
+    let open: Vec<&Red> = reds.iter().filter(|r| keys.contains(&r.red_key)).collect();
     row.open = open
         .iter()
-        .map(|r| format!("{} ({})", r.slug, r.outcome))
+        .map(|r| Shown::note_kept(&format!("{} ({})", r.slug, r.result)))
         .collect();
     let route = keys.iter().find_map(|k| routes.get(k));
-    row.triage = match (open.first(), &route) {
-        (Some(r), _) => format!("{} {}", r.outcome, r.slug),
+    row.triage = Shown::note_kept(&match (open.first(), &route) {
+        (Some(r), _) => format!("{} {}", r.result, r.slug),
         (None, Some(r)) => r.word(),
         _ => "-".into(),
-    };
+    });
     row.after = mine
         .iter()
         .map(|w| {
             let tripped = if w.state == "TRIP" { ", tripped" } else { "" };
-            format!("Sentinel {} (pages {}{tripped})", w.name, w.severity)
+            Shown::note_kept(&format!(
+                "Sentinel {} (pages {}{tripped})",
+                w.watch, w.severity
+            ))
         })
         .collect();
     if let Some(r) = route {
-        row.after.push(format!("triage {}", r.word()));
+        row.after
+            .push(Shown::note_kept(&format!("triage {}", r.word())));
         for t in r
             .tags
             .split_whitespace()
             .filter(|t| t.starts_with("nightly:"))
         {
             let n = held.count(&t["nightly:".len()..], night);
-            row.after.push(format!("{t} releases {n} held items"));
+            row.after
+                .push(Shown::note_kept(&format!("{t} releases {n} held items")));
         }
     }
 }
@@ -1136,10 +1043,10 @@ fn status(row: &Schedule, at: i64, off: i32) -> String {
         (s, _) => s.word().to_string(),
     }];
     if !row.state_why.is_empty() {
-        parts.push(row.state_why.clone());
+        parts.push(row.state_why.full().to_string());
     }
-    if row.triage != "-" {
-        parts.push(format!("triage {}", row.triage));
+    if row.triage.full() != "-" {
+        parts.push(format!("triage {}", row.triage.full()));
     }
     if let Some(t) = row.next {
         let fmt = if t - at < 86400 {
@@ -1161,7 +1068,7 @@ fn rank(rows: &mut [Schedule]) {
         s => s as u8 + 1,
     };
     let key = |r: &Schedule| (weight(r), r.next.unwrap_or(i64::MAX));
-    rows.sort_by(|a, b| (key(a), &a.kind, &a.name).cmp(&(key(b), &b.kind, &b.name)));
+    rows.sort_by(|a, b| (key(a), &a.kind, &a.id).cmp(&(key(b), &b.kind, &b.id)));
 }
 
 fn summary(rows: &[Schedule], ci_at: Option<i64>, at: i64) -> String {
@@ -1286,7 +1193,8 @@ fn list_timers(runner: &dyn Runner) -> Result<Vec<Listed>, String> {
 /// When an agentctl runner starts, as its Schedules row says it.
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Starts {
-    pub name: String,
+    #[serde(rename = "name")]
+    pub runner: String,
     /// Its `OnCalendar` in words.
     pub schedule: String,
     pub next: Option<i64>,
@@ -1311,7 +1219,7 @@ pub fn runner_starts(
     tagged(e, "agentctl", &mut errors);
     let confs = confs
         .into_iter()
-        .filter(|c| c.enabled && names.contains(&c.name.as_str()))
+        .filter(|c| c.enabled && names.contains(&c.runner.as_str()))
         .collect();
     let out: Vec<Starts> = agentctl_rows(confs, &[], &listed, &HashMap::new())
         .into_iter()
@@ -1320,12 +1228,15 @@ pub fn runner_starts(
                 .iter()
                 .find(|t| t.activates == r.unit)
                 .and_then(|t| secs(t.last)),
-            name: r.name,
+            runner: r.id,
             schedule: r.schedule,
             next: r.next,
         })
         .collect();
-    for n in names.iter().filter(|n| !out.iter().any(|s| s.name == **n)) {
+    for n in names
+        .iter()
+        .filter(|n| !out.iter().any(|s| s.runner == **n))
+    {
         errors.push(format!(
             "agentctl: {n} is not an enabled runner with a schedule"
         ));
@@ -1465,7 +1376,7 @@ pub fn read_with(
 
     for (row, m) in rows.iter_mut().zip(&mine) {
         row.judge(at);
-        if let Some(why) = live.get(&row.name).filter(|_| row.kind == AGENTCTL) {
+        if let Some(why) = live.get(&row.id).filter(|_| row.kind == AGENTCTL) {
             row.fault(why);
         }
         // The night a held item waits for: the day of the row's next run, else today.
@@ -1474,7 +1385,7 @@ pub fn read_with(
             .map_or_else(|| today.clone(), |t| local(t, off, "%Y-%m-%d"));
         join(row, m, &routes, &reds, &held, &night);
         row.status = status(row, at, off);
-        row.streak_word = row.streak_text();
+        row.streak_word = Shown::chip(&row.streak_text());
     }
     rank(&mut rows);
     Schedules {

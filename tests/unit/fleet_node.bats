@@ -15,13 +15,14 @@ setup() {
   export CLAUDE_ACCT_TOKEN_DIR="$SANDBOX/tokens"
   # rbw is locked here, so claude-acct reads the copy `token push` leaves in the token dir.
   printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/bin/rbw" && chmod +x "$SANDBOX/bin/rbw"
-  export DOTFILES="$HOME/.dotfiles" DOTFILES_PRIVATE="$HOME/.dotfiles-private" DOTFILES_AUTOPULL_LOCK_SECS=0
+  export DOTFILES="$HOME/.dotfiles" DOTFILES_PRIVATE="$HOME/.dotfiles-private" DOTFILES_AUTOPULL_LOCK_SECS=0 DOTFILES_AUTOPULL_BUILD_SECS=0
   export STORE_SYNC_CONF="$SANDBOX/store.env" FLEET_KUBECONFIG_SCOPED="$SANDBOX/scoped-kubeconfig"
   # No roster unless a test writes one, so this node reads as the workstation, never a fleet worker.
   export FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_HOST=node1
-  # fleet-lease homes prints $SANDBOX/homes; held exits $SANDBOX/held-rc (2, no holder known, unless a test writes one).
+  # fleet-lease homes prints $SANDBOX/homes, singletons --lease L $SANDBOX/singletons-L (none: rc 1); held exits
+  # $SANDBOX/held-rc (2, no holder known, unless a test writes one).
   export FLEET_NODE_LEASE="$SANDBOX/lease-stub"
-  printf '#!/bin/sh\n[ "$1" != homes ] || exec cat "%s/homes"\nexit "$(cat "%s/held-rc" 2>/dev/null || echo 2)"\n' "$SANDBOX" "$SANDBOX" >"$FLEET_NODE_LEASE"
+  printf '#!/bin/sh\n[ "$1" != homes ] || exec cat "%s/homes"\n[ "$1" != singletons ] || exec cat "%s/singletons-$3" 2>/dev/null\nexit "$(cat "%s/held-rc" 2>/dev/null || echo 2)"\n' "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$FLEET_NODE_LEASE"
   chmod +x "$FLEET_NODE_LEASE"
 }
 
@@ -83,12 +84,17 @@ owners_all() {
     chmod +x "$HOME/.local/bin/$name"
   done
   # The tracked links into the fleet crate's build: fronts whose --version passes.
-  for name in agent-queue claude-acct agent-ask fleet-bench; do
+  for name in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
-  export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1
+  export SENTINEL_DEADMAN_URL_FILE="$SANDBOX/deadman-url" FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1
   echo 'https://hc.example.invalid/ping/abc' >"$SENTINEL_DEADMAN_URL_FILE"
+  # A user slice with no cap and an empty kernel log: the runner's own slice and journal never decide a test.
+  export FLEET_NODE_CGROUP="$SANDBOX/cgroup" FLEET_NODE_KLOG="$SANDBOX/klog"
+  mkdir -p "$FLEET_NODE_CGROUP/user.slice/user-$(id -u).slice"
+  echo max >"$FLEET_NODE_CGROUP/user.slice/user-$(id -u).slice/memory.max"
+  : >"$FLEET_NODE_KLOG"
   mkdir -p "$HOME/.agent/watches"
   export AGENT_STORE_DIR="$HOME/.agent"
 }
@@ -348,21 +354,35 @@ dot_origin() {
   assert_output --partial "agent-web's unit and env file are not stowed"
 }
 
-# homes_with_peer <ssh stderr> -> a roster of this node, the lease home node2 and the worker node3, and an
-# ssh that fails with that line.
+# homes_with_peer <ssh stderr> -> a roster of this node, the lease home node2 that takes no sessions (as ctl-hel1),
+# the placed worker node3 and the worker node4 placed nowhere, and an ssh that fails with that line.
 homes_with_peer() {
-  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n        node2:\n          ansible_host: 192.0.2.6\n        node3:\n          ansible_host: 192.0.2.7\n' >"$FLEET_INVENTORY"
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n        node2:\n          ansible_host: 192.0.2.6\n          fleet_place: false\n        node3:\n          ansible_host: 192.0.2.7\n        node4:\n          ansible_host: 192.0.2.8\n          fleet_place: false\n' >"$FLEET_INVENTORY"
   printf 'node1\nnode2\n' >"$SANDBOX/homes"
   printf '#!/bin/sh\necho "$*" >>"%s/ssh.log"\necho "%s" >&2\nexit 255\n' "$SANDBOX" "$1" >"$SANDBOX/bin/ssh"
   chmod +x "$SANDBOX/bin/ssh"
 }
 
-@test "a lease home that refuses this node's ssh login is named, and a worker that refuses is not" {
+@test "a lease home or a placed worker that refuses this node's ssh login is named, and a worker placed nowhere is not dialed" {
   lease_ready_all
   homes_with_peer 'kblack0610@host: Permission denied (publickey,password).'
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/ssh-add" && chmod +x "$SANDBOX/bin/ssh-add"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output "node2 refuses this machine's ssh login, so its sessions go uncounted here: authorize this machine's key there (home-config authorized_keys_extra)"
+  assert_output "node2 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra), so its sessions go uncounted here
+node3 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra), so holding the lease this machine places nothing there and counts none of its sessions"
+  run grep -c '192.0.2.8' "$SANDBOX/ssh.log"
+  assert_output 0
+}
+
+@test "a placed worker whose roster address does not resolve on this home is named (ctl-hel1 and pc-home-cachy-main.lan, 2026-12-17)" {
+  lease_ready_all
+  homes_with_peer 'ssh: Could not resolve hostname pc-home-cachy-main.lan: Name or service not known'
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_line "node3's roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host), so holding the lease this machine places nothing there and counts none of its sessions"
+  assert_line --partial "node2's roster address does not resolve on this machine"
+  refute_output --partial node4
 }
 
 @test "a lease home whose host key this node does not know is named" {
@@ -373,13 +393,16 @@ homes_with_peer() {
   assert_output --partial "node2's ssh host key is not the one this machine knows"
 }
 
-@test "a lease home that is down, or a local ssh fault, is no need of this node's (the negative control)" {
+@test "a lease home or placed worker that is down, or a local ssh fault, is no need of this node's (the negative control)" {
   lease_ready_all
   homes_with_peer 'open ~/.ssh/config: Permission denied; connect to host 192.0.2.6 port 22: Connection timed out'
   run "$FLEET_NODE" ready
   assert_success
   assert_output ''
   run grep -c '192.0.2.6' "$SANDBOX/ssh.log"
+  assert_output 1
+  # The placed worker was dialed too, and its timeout is no need either: every home sees a down worker alike.
+  run grep -c '192.0.2.7' "$SANDBOX/ssh.log"
   assert_output 1
 }
 
@@ -552,7 +575,7 @@ stub_store_sync() {
   run "$FLEET_NODE" publish
   assert_success
   assert [ ! -e "$HOME/.agent/.sync/no-lease" ]
-  # Not ready, so fleet-lease rehome hands the lease to the next ready home.
+  # Not ready, which fleet-node peers --homes shows the human; the lease stays where it is pinned.
   run jq -c '[.candidate, .ready]' "$HOME/.agent/lease-ready/node1"
   assert_output '[true,false]'
   # The play's marker (or the drill's) is not fleet-node's to remove.
@@ -615,7 +638,7 @@ stub_store_sync() {
   peer_record hp false false 100 'notes is not installed'
   run "$FLEET_NODE" peers --homes
   assert_success
-  assert_output $'node1: lease-ready\nrazer: lease-ready'
+  assert_output $'OK  node1: lease-ready\nOK  razer: lease-ready'
 }
 
 @test "peers --homes trips on a home that lacks a need, naming every one, or that never published (the negative control)" {
@@ -623,8 +646,8 @@ stub_store_sync() {
   peer_record razer true false 100 '/k/litellm.key is missing or empty: model-lane' 'forgejo-token finds no Forgejo token'
   run "$FLEET_NODE" peers --homes
   assert_failure 1
-  assert_line 'node1: has published no lease readiness (fleet-node publish there)'
-  assert_line 'razer: not ready: /k/litellm.key is missing or empty: model-lane (+1 more)'
+  assert_line 'RED node1: has published no lease readiness (fleet-node publish there)'
+  assert_line 'RED razer: not ready: /k/litellm.key is missing or empty: model-lane (+1 more)'
   assert_line '  forgejo-token finds no Forgejo token'
   run "$FLEET_NODE" peers --homes --names
   assert_failure 2
@@ -638,6 +661,40 @@ stub_store_sync() {
   assert_failure 1
   assert_line '  /k/litellm.key is missing'
   assert_line '  forgejo-token finds no Forgejo token'
+}
+
+# oom_record <host> <oom_at> [need...] -> a not-ready record whose newest counted OOM kill is oom_at, as publish writes it.
+oom_record() {
+  local host=$1 at=$2; shift 2
+  peer_record "$host" true false 100 "$@"
+  jq -c --argjson o "$at" '.oom_at = $o' "$HOME/.agent/lease-ready/$host" >"$SANDBOX/rec" && mv "$SANDBOX/rec" "$HOME/.agent/lease-ready/$host"
+}
+
+@test "peers --homes drops an OOM need the fix watermark answered, and keeps a kill after it or any other need (ar-10035)" {
+  printf 'node1\nrazer\n' >"$SANDBOX/homes"
+  peer_record node1 true true 100
+  local kill=$(($(date +%s) - 3600)) oom='the kernel OOM-killed in this user slice 1 time(s) in the last 24 h, the newest at 12-16 20:10: what runs here dies at its MemoryMax'
+  oom_record razer "$kill" "$oom"
+  # razer on 2026-12-17: one kill, then the leak's fix merged; resolve set the watermark after the kill.
+  SENTINEL_SINCE=$((kill + 60)) run "$FLEET_NODE" peers --homes
+  assert_success
+  assert_output $'OK  node1: lease-ready\nOK  razer: lease-ready'
+  # The negative control: no watermark, one that is no epoch, or a kill after the fix still trips.
+  for since in '' 0 yesterday $((kill - 60)); do
+    SENTINEL_SINCE=$since run "$FLEET_NODE" peers --homes
+    assert_failure 1
+    assert_line "RED razer: not ready: $oom"
+  done
+  # Only the OOM need goes: another need of the same home still trips, and is the one shown.
+  oom_record razer "$kill" "$oom" 'forgejo-token finds no Forgejo token'
+  SENTINEL_SINCE=$((kill + 60)) run "$FLEET_NODE" peers --homes
+  assert_failure 1
+  assert_line 'RED razer: not ready: forgejo-token finds no Forgejo token'
+  refute_output --partial 'OOM-killed'
+  # A record from before oom_at existed keeps every need.
+  peer_record razer true false 100 "$oom"
+  SENTINEL_SINCE=$((kill + 60)) run "$FLEET_NODE" peers --homes
+  assert_failure 1
 }
 
 @test "peers does not count a silent peer or one that never holds the lease" {
@@ -769,50 +826,6 @@ tools_all() {
   assert_output node1
 }
 
-@test "home names the first host in the order that may hold the lease, and this machine unless its own record says not" {
-  local now
-  now=$(date +%s)
-  peer_record razer true true 100
-  peer_record asus true true 100
-  run "$FLEET_NODE" home $((now - 1000)) razer asus node1
-  assert_success
-  assert_output razer
-  # Not ready, never a holder, stale (over 40 minutes), or a file whose record names another host: asus is next.
-  peer_record razer true false 100
-  run "$FLEET_NODE" home $((now - 1000)) razer asus node1
-  assert_output asus
-  peer_record razer false true 100
-  run "$FLEET_NODE" home $((now - 1000)) razer asus node1
-  assert_output asus
-  peer_record razer true true 2500
-  run "$FLEET_NODE" home $((now - 3000)) razer asus node1
-  assert_output asus
-  peer_record asus true true 100 && cp "$HOME/.agent/lease-ready/asus" "$HOME/.agent/lease-ready/razer"
-  run "$FLEET_NODE" home $((now - 1000)) razer node1 asus
-  assert_output node1
-  # Written before the caller's tenure began (a home that died with a fresh record): passed over too.
-  peer_record razer true true 100
-  run "$FLEET_NODE" home $((now - 50)) razer asus node1
-  assert_output node1
-  # This machine counts with no record, and with a stale one; only its own fresh record saying not passes it over.
-  run "$FLEET_NODE" home $((now - 1000)) node1 razer
-  assert_output node1
-  peer_record node1 true false 2500
-  run "$FLEET_NODE" home $((now - 1000)) node1 razer
-  assert_output node1
-  peer_record node1 true false 100
-  run "$FLEET_NODE" home $((now - 1000)) node1 razer
-  assert_output razer
-  echo 'not json' >"$HOME/.agent/lease-ready/bad"
-  run "$FLEET_NODE" home $((now - 1000)) node1 bad
-  assert_success
-  assert_output ''
-  run "$FLEET_NODE" home x razer
-  assert_failure 2
-  run "$FLEET_NODE" home
-  assert_failure 2
-}
-
 # -- ready reads its owners (ar-7433) -------------------------------------------------
 
 @test "a tool the installer links and this machine lacks is a need, read from the installer's list" {
@@ -870,10 +883,202 @@ tools_all() {
   assert_output --partial "FLEET_READY_MEM_FLOOR_MB is '5G', not a number of MiB"
 }
 
+# slice_fixture <max> <shmem bytes> -> this user's slice in the sandbox cgroup tree, as razer-laptop's read on 2026-12-14.
+slice_fixture() {
+  local slice="$FLEET_NODE_CGROUP/user.slice/user-$(id -u).slice"
+  echo "$1" >"$slice/memory.max"
+  printf 'anon 9663676416\nfile 1073741824\nshmem %s\nfile_mapped 52428800\n' "$2" >"$slice/memory.stat"
+}
+
+@test "tmpfs over 10% of the user slice's MemoryMax is a need; under it, or a slice with no cap, is not" {
+  lease_ready_all
+  # razer-laptop on 2026-12-14: 8.1 GiB of shmem in a 20 GiB slice, when the OOM kills began.
+  slice_fixture 21474836480 8697308774
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "shared memory (tmpfs /tmp, /dev/shm) holds 8.1 GiB, 40% of this user slice's 20.0 GiB MemoryMax, over FLEET_READY_SHMEM_MAX_PCT (10)"
+  FLEET_READY_SHMEM_MAX_PCT=50 run "$FLEET_NODE" ready
+  assert_success
+  # The same slice with /tmp cleaned on 2026-12-17: 1.1 GiB.
+  slice_fixture 21474836480 1181116006
+  run "$FLEET_NODE" ready
+  assert_success
+  slice_fixture max 8697308774
+  run "$FLEET_NODE" ready
+  assert_success
+  rm "$FLEET_NODE_CGROUP/user.slice/user-$(id -u).slice/memory.max"
+  run "$FLEET_NODE" ready
+  assert_success
+}
+
+@test "a kernel OOM kill at this user slice's cap in the last day is a need; an old one, another slice's, or an unreadable log is not" {
+  lease_ready_all
+  local now uid
+  now=$(date +%s) uid=$(id -u)
+  kill_line() { echo "$1.123456 razer-laptop kernel: oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=user.slice,mems_allowed=0,oom_memcg=$2,task_memcg=$2/session-3.scope,task=tmux,pid=4242,uid=$uid"; }
+  { kill_line $((now - 7200)) "/user.slice/user-$uid.slice"
+    kill_line $((now - 600)) "/user.slice/user-$uid.slice"
+    echo "$((now - 500)).000001 razer-laptop kernel: Memory cgroup out of memory: Killed process 4242 (tmux)"; } >"$FLEET_NODE_KLOG"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "the kernel OOM-killed in this user slice 2 time(s) in the last 24 h, the newest at $(date -d "@$((now - 600))" '+%m-%d %H:%M')"
+  # Two days old: the slice has run a day since without one.
+  kill_line $((now - 172800)) "/user.slice/user-$uid.slice" >"$FLEET_NODE_KLOG"
+  run "$FLEET_NODE" ready
+  assert_success
+  # A unit with its own cap (agent-web) is that unit's kill, not the slice's.
+  kill_line $((now - 600)) "/user.slice/user-$uid.slice/user@$uid.service/app.slice/agent-web.service" >"$FLEET_NODE_KLOG"
+  run "$FLEET_NODE" ready
+  assert_success
+  # A log this user cannot read is unknown, never a need.
+  FLEET_NODE_KLOG="$SANDBOX/no-such-klog" run "$FLEET_NODE" ready
+  assert_success
+  FLEET_READY_OOM_WINDOW_S=1d run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "FLEET_READY_OOM_WINDOW_S is '1d', not a number of seconds"
+}
+
+@test "publish records the newest OOM kill it counts as oom_at, 0 with none" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  local now uid
+  now=$(date +%s) uid=$(id -u)
+  for t in $((now - 7200)) $((now - 600)); do
+    echo "$t.123456 razer-laptop kernel: oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=user.slice,mems_allowed=0,oom_memcg=/user.slice/user-$uid.slice,task_memcg=/user.slice/user-$uid.slice/session-3.scope,task=tmux,pid=4242,uid=$uid"
+  done >"$FLEET_NODE_KLOG"
+  run "$FLEET_NODE" publish
+  assert_success
+  run jq -c '[.ready, .oom_at]' "$HOME/.agent/lease-ready/node1"
+  assert_output "[false,$((now - 600))]"
+  : >"$FLEET_NODE_KLOG"
+  run "$FLEET_NODE" publish
+  run jq -c '[.ready, .oom_at]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[true,0]'
+}
+
+@test "a home whose roster row says fleet_place: false needs only the no-place floor" {
+  lease_ready_all
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n          fleet_place: false\n' >"$FLEET_INVENTORY"
+  # A roster row makes node1 a fleet worker, which reads its account tokens differently: only the memory line matters here.
+  FLEET_READY_MEM_FLOOR_MB=999999999 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1 run "$FLEET_NODE" ready
+  refute_output --partial 'MiB of memory'
+  FLEET_READY_MEM_FLOOR_MB=1 FLEET_READY_NOPLACE_MEM_FLOOR_MB=999999999 run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial 'under the 999999999 MiB agent-web and the singleton lanes (fleet_place: false, no sessions) need (FLEET_READY_NOPLACE_MEM_FLOOR_MB)'
+  FLEET_READY_NOPLACE_MEM_FLOOR_MB=5G run "$FLEET_NODE" ready
+  assert_output --partial "FLEET_READY_NOPLACE_MEM_FLOOR_MB is '5G', not a number of MiB"
+  # A placing row, and no row at all, stay on the session floor.
+  sed -i '/fleet_place: false/d' "$FLEET_INVENTORY"
+  FLEET_READY_MEM_FLOOR_MB=999999999 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1 run "$FLEET_NODE" ready
+  assert_output --partial 'under the 999999999 MiB agent-web, the singleton lanes and the sessions need (FLEET_READY_MEM_FLOOR_MB)'
+  rm "$FLEET_INVENTORY"
+  FLEET_READY_MEM_FLOOR_MB=999999999 FLEET_READY_NOPLACE_MEM_FLOOR_MB=1 run "$FLEET_NODE" ready
+  assert_output --partial '(FLEET_READY_MEM_FLOOR_MB)'
+}
+
 @test "a home with no Sentinel watches store is a need, not a pass" {
   lease_ready_all
   rmdir "$HOME/.agent/watches"
   run "$FLEET_NODE" ready
   assert_failure 1
   assert_output --partial 'the Sentinel watches are not here'
+}
+
+# cpu_fixture <sentinel CPU-s> <fleet-state CPU-s> -> the fleet lease's singletons, sentinel and fleet-state, a 4-core
+# nproc, and a user journal (FLEET_NODE_ULOG) in which fleet-state's run used the given CPU-s in the 15 minutes from
+# $B and sentinel, still running, the given CPU-s over the hour to $B + 900; an unlisted unit and a run older than
+# the window add nothing.
+cpu_fixture() {
+  local now
+  now=$(date +%s)
+  B=$(((now / 900 - 4) * 900))
+  printf 'agentctl@sentinel.service\nfleet-state.service\n' >"$SANDBOX/singletons-fleet"
+  printf '#!/bin/sh\necho "$(cat "%s/nproc" 2>/dev/null || echo 4)"\n' "$SANDBOX" >"$SANDBOX/bin/nproc"
+  chmod +x "$SANDBOX/bin/nproc"
+  export FLEET_NODE_ULOG="$SANDBOX/ulog"
+  {
+    echo "$((B + 900)).000001 node1 systemd[1500]: fleet-state.service: Consumed $(($2 / 60 - 1))min 60s CPU time over 15min wall clock time, 1.2G memory peak."
+    echo "$((B + 900)) live systemd[0]: agentctl@sentinel.service: Consumed $1.000s CPU time over 3600s wall clock time"
+    echo "$((B + 900)).000002 node1 systemd[1500]: other.service: Consumed 5h CPU time over 15min wall clock time."
+    echo "$((now - 2 * 86400)).000003 node1 systemd[1500]: fleet-state.service: Consumed 5h CPU time over 15min wall clock time."
+  } >"$FLEET_NODE_ULOG"
+}
+
+@test "size prints each singleton's CPU-s, the busiest 15 minutes and the holder's cores, with each home's beside it" {
+  cpu_fixture 900 1800
+  printf 'node1\nnode2\nnode3\n' >"$SANDBOX/homes"
+  peer_record node2 true true 60
+  jq -c '.cores = 8' "$HOME/.agent/lease-ready/node2" >"$SANDBOX/rec" && mv "$SANDBOX/rec" "$HOME/.agent/lease-ready/node2"
+  run "$FLEET_NODE" size
+  assert_success
+  # sentinel's hour spreads 225 CPU-s into each quarter, so the busiest one holds 1800 + 225: 2.25 cores, 5 at margin 2.
+  assert_line --partial "fleet lease, measured on node1 over 24 h: 2700 CPU-s, 0.0 cores on average; the busiest 15 min from $(date -d "@$B" '+%m-%d %H:%M') used 2025 CPU-s"
+  assert_line '        1800         1800  fleet-state.service'
+  assert_line '         900          225  agentctl@sentinel.service'
+  refute_output --partial other.service
+  assert_line --partial "fleet lease holder: 5 cores (2025 CPU-s in the busiest 15 min, on node1 from $(date -d "@$B" '+%m-%d %H:%M')"
+  assert_line '  node1: 4 cores, under it: not ready to hold the lease'
+  assert_line '  node2: 8 cores'
+  assert_line '  node3: has published no core count (fleet-node publish there)'
+  assert_line 'tools lease holder: no machine has measured its singletons yet (fleet-node publish on the holder)'
+}
+
+@test "size counts a running singleton from its live CPUUsageNSec and skips one whose accounting is off" {
+  cpu_fixture 0 1800
+  unset FLEET_NODE_ULOG
+  t=$(($(date +%s) - 900))
+  printf '#!/bin/sh\n' >"$SANDBOX/bin/journalctl"
+  printf '#!/bin/sh\nprintf "Id=agentctl@sentinel.service\\nActiveState=active\\nSubState=running\\nCPUUsageNSec=450000000000\\nInactiveExitTimestamp=@%s\\n\\nId=fleet-state.service\\nActiveState=active\\nSubState=running\\nCPUUsageNSec=18446744073709551615\\nInactiveExitTimestamp=@%s\\n"\n' "$t" "$t" >"$SANDBOX/bin/systemctl"
+  chmod +x "$SANDBOX/bin/journalctl" "$SANDBOX/bin/systemctl"
+  run "$FLEET_NODE" size
+  assert_success
+  assert_line --partial 'measured on node1 over 24 h: 450 CPU-s'
+  refute_output --partial fleet-state.service
+}
+
+@test "ready refuses a machine with fewer cores than the largest published peak needs, and only then" {
+  lease_ready_all
+  cpu_fixture 900 1800
+  peer_record node2 true true 60
+  jq -c --argjson b "$B" '.lease_cpu = {fleet: {peak_cpu_s: 3600, peak_at: $b, window_cpu_s: 90000}}' "$HOME/.agent/lease-ready/node2" >"$SANDBOX/rec" &&
+    mv "$SANDBOX/rec" "$HOME/.agent/lease-ready/node2"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "this machine has 4 cores and the fleet lease holder needs 8: its singletons used 3600 CPU-s in the 15 min from $(date -d "@$B" '+%m-%d %H:%M') on node2, 4.0 cores busy, times FLEET_READY_CPU_MARGIN (2)"
+  echo 8 >"$SANDBOX/nproc"
+  run "$FLEET_NODE" ready
+  assert_success
+  # A peak published before the window is no measure, and an unknown size is never a need.
+  echo 4 >"$SANDBOX/nproc"
+  FLEET_SIZE_WINDOW_S=30 run "$FLEET_NODE" ready
+  assert_success
+  FLEET_READY_CPU_MARGIN=two run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "FLEET_READY_CPU_MARGIN is 'two', not a number"
+}
+
+@test "publish records this machine's cores and each lease's busiest 15 minutes, and a peak in the same whole core rewrites nothing" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  cpu_fixture 900 1800
+  # 8 cores, over the 5 this peak needs, so the second publish's ready (which reads the first's peak) stays the same.
+  echo 8 >"$SANDBOX/nproc"
+  run "$FLEET_NODE" publish
+  assert_success
+  run jq -c '[.cores, .lease_cpu]' "$HOME/.agent/lease-ready/node1"
+  assert_output "[8,{\"fleet\":{\"peak_cpu_s\":2025,\"peak_at\":$B,\"window_cpu_s\":2700}}]"
+  # 2026 CPU-s is still 3 whole cores busy: unchanged inside the refresh window.
+  cpu_fixture 904 1800
+  "$FLEET_NODE" publish
+  run jq -c '.lease_cpu.fleet.peak_cpu_s' "$HOME/.agent/lease-ready/node1"
+  assert_output 2025
+  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 1
+  # 3825 CPU-s is 5: rewritten at once.
+  cpu_fixture 900 3600
+  "$FLEET_NODE" publish
+  run jq -c '.lease_cpu.fleet.peak_cpu_s' "$HOME/.agent/lease-ready/node1"
+  assert_output 3825
+  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 2
 }

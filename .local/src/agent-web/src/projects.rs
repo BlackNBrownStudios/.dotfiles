@@ -200,12 +200,12 @@ pub async fn read(name: &str) -> ApiResult<Arc<page::Page>> {
 /// so a kept page says how old it is.
 async fn read_page(name: String) -> Read {
     let read_at = hub_core::jobs::now();
-    let chains = tokio::spawn(crate::epics::chains());
+    let chains = tokio::spawn(crate::cache::carried(crate::epics::chains()));
     // Overview's count includes the departments' needs, as the TUI's does: the Coverage read is
     // kept, and runs beside the page's own reads.
-    let coverage = tokio::spawn(crate::departments::current());
+    let coverage = tokio::spawn(crate::cache::carried(crate::departments::current()));
     let rt = tokio::runtime::Handle::current();
-    let p = tokio::task::spawn_blocking(move || {
+    let p = off(move || {
         let (runner, now) = (&hub_core::session_actions::System, read_at);
         let mut p = page::named_with(runner, &name, now, || {
             let all = rt.block_on(chains).map_err(|e| e.to_string())??;
@@ -222,8 +222,7 @@ async fn read_page(name: String) -> Read {
         p.with_merges_today(day.as_ref(), &chrono::Local);
         Ok::<_, String>(p)
     })
-    .await
-    .map_err(|e| e.to_string())??;
+    .await??;
     let mut json = page::to_json(&p);
     json["read_at"] = json!(read_at);
     Ok(Kept {
@@ -239,14 +238,14 @@ mod tests {
     fn cards() -> Projects {
         let card = |name: &str, stage: &str, waiting: usize| Card {
             profile: "personal".into(),
-            name: name.into(),
+            project: name.into(),
             stage: stage.into(),
             waiting,
             ..Default::default()
         };
         Projects {
             cards: vec![card("garden", "alpha", 1), card("demo", "beta", 0)],
-            unlinked: vec!["dotfiles: tidy".into()],
+            unlinked: vec![hub_core::display::Shown::note("dotfiles: tidy")],
             errors: vec![hub_core::display::Shown::note("notes projects failed")],
             board_open: Some(7),
             board_running: Some(2),
@@ -346,7 +345,7 @@ mod tests {
         assert_eq!(got["cards"][0]["pace"], 0.0);
         assert_eq!(got["table"]["total"], 2);
         assert_eq!(got["table"]["shown"], 1);
-        assert_eq!(got["unlinked"][0], "dotfiles: tidy");
+        assert_eq!(got["unlinked"][0]["text"], "dotfiles: tidy");
         assert_eq!(got["errors"][0]["text"], "notes projects failed");
         // The Focus strip offers every card, never only the view's.
         assert_eq!(got["focus"]["all"].as_array().unwrap().len(), 2);

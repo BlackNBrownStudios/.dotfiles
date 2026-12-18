@@ -31,14 +31,14 @@ function snapLine() {
   const names = !v ? ["spin-down", "spin-up"] : v.down ? ["spin-up"] : ["spin-down"];
   const said = !v ? "Spin state unread" : v.down ? "Spun down for a reboot" : "Fleet up";
   const bar = actBar("fleet", names, {}, () => { refreshSnap(); refreshCapacity(); });
-  return `<div class="capline"><span class="${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(v.text)}"` : ""}>${esc(said)}</span> ${bar}</div>`;
+  return `<div class="capline"><span class="${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(shownFull(v.text))}"` : ""}>${esc(said)}</span> ${bar}</div>`;
 }
 // A part with an action (a stopped timer's Reload) carries its action-table row and the confirm's
 // words. Its bar is keyed by the part's place, since its text moves with the timer's last run.
 // The part is a typed tile (hub_core::capacity::Part: name, value, unit line), its button under the line.
 function capPart(p, i) {
-  const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: p.confirm }) : "";
-  return statTile(p, act);
+  const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: shownFull(p.confirm) }) : "";
+  return statTile({ ...p, name: shownFull(p.name) }, act);
 }
 
 function sessionsHead() {
@@ -113,8 +113,8 @@ function sessionRow(r) {
   const a = r.agent, tags = sessionTags(r, a);
   const idle = r.ended ? esc(r.ended) : r.idle_min == null ? "-" : dur(r.idle_min);
   const phases = r.phases_total ? `${r.phases_done}/${r.phases_total}` : "-";
-  return `<tr class="click" data-key="${esc(r.key)}"><td>${newDot(a)}<span class="chip sm" style="--c:${bucketColor(r.bucket)}">${esc(pillWord(r.bucket))}</span></td><td class="muted">${esc(r.activity || "-")}</td>` +
-    `<td>${esc(r.project)}</td><td class="wrap">${clamp2(`${tags ? tags + " " : ""}${esc(r.task)}`, r.task)}</td><td class="muted">${esc(r.by || "-")}</td><td>${sessionPr(r)}</td><td class="n">${phases}</td>` +
+  return `<tr class="click" data-key="${esc(r.key)}"><td>${newDot(a)}<span class="chip sm" style="--c:${bucketColor(r.bucket)}">${esc(pillWord(r.bucket))}</span></td><td class="muted">${esc(r.activity.text || "-")}</td>` +
+    `<td>${esc(r.project)}</td><td class="wrap">${clamp2(`${tags ? tags + " " : ""}${esc(r.task.text)}`, shownFull(r.task))}</td><td class="muted">${esc(r.by || "-")}</td><td>${sessionPr(r)}</td><td class="n">${phases}</td>` +
     `<td class="n">${idle}</td>${ctxCell(r)}<td>${esc(r.account || "-")}</td><td>${esc(r.harness || "-")}</td><td>${esc(r.close || "-")}</td><td class="muted">${esc(r.runs_on || "-")}</td></tr>`;
 }
 
@@ -175,7 +175,7 @@ function sideRow(r) {
   const pr = r.pr ? sessionPr(r) : "";
   const host = r.agent?.host || "";
   return `<button class="srow${isSel(r) ? " on" : ""}" data-key="${esc(r.key)}"><span class="chip sm" style="--c:${bucketColor(r.bucket)}">${esc(pillWord(r.bucket))}</span>` +
-    `<span class="sn" data-role="lead">${newDot(r.agent)}${esc(r.task || r.target)}</span><span class="sx">${esc(r.project)}${host ? " @" + esc(host) : ""}${pr ? " " + pr : ""}${idle ? " | " + idle : ""}</span></button>`;
+    `<span class="sn" data-role="lead">${newDot(r.agent)}${esc(r.task.text || r.target)}</span><span class="sx">${esc(r.project)}${host ? " @" + esc(host) : ""}${pr ? " " + pr : ""}${idle ? " | " + idle : ""}</span></button>`;
 }
 
 function renderSide(scroll = false) {
@@ -243,7 +243,7 @@ $("side").addEventListener("click", (e) => {
 function pageHtml(p) {
   const s = sessionsOf().find((x) => (p.session_id && x.session_id === p.session_id) || (p.target && x.target === p.target));
   const outcome = p.outcome ? ovFold("page-outcome", "Outcome card", `<pre class="joblog">${esc(p.outcome)}</pre>`) : pageRow("Outcome card", "after it ends");
-  return `<div class="pghead"><span class="chip" style="--c:${bucketColor(p.bucket)}">${esc(pillWord(p.bucket))}</span> <span class="muted">${esc(p.idle)}</span> ${esc(p.task)}</div>` +
+  return `<div class="pghead"><span class="chip" style="--c:${bucketColor(p.bucket)}">${esc(pillWord(p.bucket))}</span> <span class="muted">${esc(p.idle.text)}</span> ${esc(p.task.text)}</div>` +
     errPanels(p.errors) +
     p.parts.map(pagePart).join("") +
     outcome + (s ? ovFold("page-state", "Fleet state", card(s, Date.now())) : "") + pageActs(p);
@@ -274,7 +274,7 @@ function drawPage() {
   const mine = p.data !== undefined && p.path === path, err = p.err && p.errPath === path ? p.err : null;
   if (!mine && !err) return;
   if (mine && st.sel.paneless) {
-    Object.assign(st.sel, { name: p.data.name, summary: { text: p.data.task }, target: p.data.session_id || st.sel.target });
+    Object.assign(st.sel, { name: p.data.name, summary: p.data.task, target: p.data.session_id || st.sel.target });
     renderHead();
   }
   const html = mine ? stalePanel(err) + pageHtml(p.data) : `<div class="empty">${esc(err)}</div>`;

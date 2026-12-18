@@ -4,7 +4,7 @@
 
 use super::judge::{ask_text, joinable};
 use super::sys::{self, fm_set, Env, Opt};
-use super::{delay, learn, set};
+use super::{delay, floor, learn, session, set};
 use agent_core::asks::Ask;
 use std::io::Write;
 use std::path::Path;
@@ -154,6 +154,7 @@ pub fn capability_unkeyed(env: &Env, ask: &Ask, keys: &[&str], note: bool) -> Op
 
 fn keys_of(env: &Env) -> String {
     sys::ok(
+        &["capabilities.sh"],
         "capability_keys \"$1\"",
         &[env.ctx.s("AGENT_ASK_CAPABILITIES_DOC")],
     )
@@ -192,7 +193,7 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
     if let Some(open) = agent_core::sheet_rows::open_row_ask(&notes, &lead).filter(|o| o != id) {
         return join_row(env, file, when, &board, &open);
     }
-    let row = add_sheet_row(&ask, &board, &q);
+    let row = add_sheet_row(&ask, &board, &q, routed_capability(env, &ask).as_deref());
     // An open row of the sheet already names the action: the ask joins its ask. The row an earlier
     // pass of this ask filed is no other's: the ask is closed on it.
     let row = match row {
@@ -229,6 +230,23 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
         stands_for(env, id)
     );
     true
+}
+
+/// The capability key the `run(` row's detail line names, so doctor's `uncapable_finding` reads the
+/// row as the human's: the first key the context names that is in the human-only table
+/// (`action_routable` routes only an ask that names one). With no table read, the first key named.
+fn routed_capability(env: &Env, ask: &Ask) -> Option<String> {
+    let keys = keys_of(env);
+    routed_key(ask.get("context"), &keys.lines().collect::<Vec<_>>())
+}
+
+/// `routed_capability` over a context and the human-only `keys` read.
+fn routed_key(context: &str, keys: &[&str]) -> Option<String> {
+    let named = named_capabilities(context);
+    if keys.is_empty() {
+        return named.into_iter().next();
+    }
+    named.into_iter().find(|n| keys.contains(&n.as_str()))
 }
 
 /// What a routed post tells its session: which ask stands for the act. fleet-dispatch's repose_ask
@@ -287,10 +305,11 @@ enum SheetRow {
 /// the ask on no open row (ar-8850). The reason also ranks the row with the fault rows and passes the
 /// intake evidence gate, which is wanted: keep it a `blocks-work` reason. Exit 4 is a row waiting in the outbox for inbox-triage: the ask
 /// is routed all the same.
-fn add_sheet_row(ask: &Ask, board: &str, q: &str) -> SheetRow {
+fn add_sheet_row(ask: &Ask, board: &str, q: &str, capability: Option<&str>) -> SheetRow {
     let (id, project) = (ask.get("id"), ask.get("project"));
     let row_text = format!("run({project}): {q} (agent-ask {id}; close this row when done) #high");
-    let ptask = sheet_row_words(ask.get("profile"), board, &row_text);
+    let detail = capability.map(|k| format!("capability: {k}"));
+    let ptask = sheet_row_words(ask.get("profile"), board, detail.as_deref(), &row_text);
     let row = sys::run(
         &ptask,
         &Opt {
@@ -322,22 +341,38 @@ fn add_sheet_row(ask: &Ask, board: &str, q: &str) -> SheetRow {
     })
 }
 
-/// The `notes ptask` words that file the `run(` row: the reason is `blocks-work`, before the row text.
-fn sheet_row_words<'a>(profile: &'a str, board: &'a str, row_text: &'a str) -> Vec<&'a str> {
+/// The `notes ptask` words that file the `run(` row: the reason is `blocks-work`, and the
+/// `capability: <key>` detail line when there is one, before the row text.
+fn sheet_row_words<'a>(
+    profile: &'a str,
+    board: &'a str,
+    detail: Option<&'a str>,
+    row_text: &'a str,
+) -> Vec<&'a str> {
     let mut ptask = vec!["notes", "ptask"];
     if !profile.is_empty() {
         ptask.extend(["--profile", profile]);
     }
-    ptask.extend([board, "add", "--why", "blocks-work", row_text]);
+    ptask.extend([board, "add", "--why", "blocks-work"]);
+    if let Some(d) = detail {
+        ptask.extend(["--detail", d]);
+    }
+    ptask.push(row_text);
     ptask
 }
 
-/// The notes board an ask's rows go on: `ask_board`'s, the project_board map's (dotfiles ->
-/// agent-runtime), else the project's own name.
+/// The notes board an ask's rows go on: project-name.sh `project_board`'s (dotfiles ->
+/// agent-runtime), else the project's own name when the map names none.
 pub fn board_of(ask: &Ask) -> String {
     let project = ask.get("project");
-    sys::ok("ask_board \"$1\"", &[project])
-        .filter(|b| !b.is_empty())
+    let r = sys::bash(
+        &["project-name.sh"],
+        "project_board \"$1\"",
+        &[project],
+        &Opt::quiet(),
+    );
+    Some(r.out.trim().to_string())
+        .filter(|b| r.ok() && !b.is_empty())
         .unwrap_or_else(|| project.to_string())
 }
 
@@ -438,11 +473,11 @@ pub fn reroute_action(env: &Env, file: &Path) -> bool {
     }
     // A live asker may be waiting on this ask (post --wait), and a sweep cannot hand it the hold name.
     for sid in env.sessions(&ask) {
-        match sys::reads("live_row \"$1\"", &[&sid]) {
-            Ok(Some(r)) if !r.is_empty() => return false,
-            Ok(_) => {}
-            // A dead bridge, or a panel that could not be read (live_row status 2), cannot say the
-            // asker is gone: the ask stays until a read works.
+        match session::live_row(&sid) {
+            Ok(Some(_)) => return false,
+            Ok(None) => {}
+            // A panel that could not be read, or a workers' read that failed, cannot say the asker
+            // is gone: the ask stays until a read works.
             Err(_) => return false,
         }
     }
@@ -473,7 +508,7 @@ pub fn row_open(id: &str) -> bool {
 /// The standing-orders.conf row that settles this ask, `(row key, answer)`. The human accepted each
 /// row as a proposal, so it is their word for that shape. It never settles an ask that has a resume of
 /// its own (the answer starts work), an audit, one at the human floor, one the judge sent to the human
-/// as critical, or one whose answer is not among its options.
+/// as critical, one with a check (its check answers it), or one whose answer is not among its options.
 pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, String)> {
     let orders = learn::standing_orders(env.ctx.s("AGENT_ASK_STANDING_FILE"));
     if orders.is_empty() {
@@ -486,15 +521,13 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
         || ask.get("judge_level") == "critical"
         || ask.get("judge_human_only") == "true"
         || matches!(ask.get("judge_rule"), "external" | "knowledge")
+        || delay::has_check(ask)
     {
         return None;
     }
-    let f = file.to_string_lossy();
     // A floor that is named, or that could not be read, leaves the ask with the human.
-    if !matches!(
-        sys::probe("human_floor \"$1\"", &[&ask_text(ask)]),
-        sys::Probe::No
-    ) || !matches!(sys::probe("ask_sets_words \"$1\"", &[&f]), sys::Probe::No)
+    if floor::human_floor(env, &ask_text(ask), None, None) != Ok(None)
+        || floor::sets_words(ask).is_some()
     {
         return None;
     }
@@ -519,10 +552,7 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
             .to_string()
     };
     // An answer that could take the human's work off the queue is theirs, however often they gave it.
-    if !matches!(
-        sys::probe("human_cancel \"$1\" \"$2\"", &[&f, &ans]),
-        sys::Probe::No
-    ) {
+    if floor::human_cancel(env, file, Some(&ans)).is_some() {
         return None;
     }
     Some((key, ans))
@@ -668,7 +698,13 @@ pub fn settle_by_verdict(env: &Env, file: &Path) -> Option<String> {
     let ask = env.ask(file);
     let by = ask.get("judge_settled_by");
     let id = ask.get("id");
-    if by.is_empty() || !joinable(env, &ask) || env.queue().waits(id) || !env.queue().read {
+    // An ask with a check is never joined: the join cancels it, and its check with it (ar-9091).
+    if by.is_empty()
+        || !joinable(env, &ask)
+        || delay::has_check(&ask)
+        || env.queue().waits(id)
+        || !env.queue().read
+    {
         return None;
     }
     let to_id = by.strip_prefix("ask:").filter(|s| !s.is_empty())?;
@@ -734,11 +770,11 @@ mod tests {
     fn an_actions_sheet_row_is_filed_with_the_blocks_work_reason() {
         let row = "run(p): plug in the drive? (agent-ask a1; close this row when done) #high";
         assert_eq!(
-            sheet_row_words("", "demo", row),
+            sheet_row_words("", "demo", None, row),
             ["notes", "ptask", "demo", "add", "--why", "blocks-work", row]
         );
         assert_eq!(
-            sheet_row_words("bnb", "demo", row),
+            sheet_row_words("bnb", "demo", None, row),
             [
                 "notes",
                 "ptask",
@@ -748,6 +784,34 @@ mod tests {
                 "add",
                 "--why",
                 "blocks-work",
+                row
+            ]
+        );
+    }
+
+    #[test]
+    fn a_routed_row_carries_its_capability_line_before_the_row_text() {
+        let row = "run(p): plug in the drive? (agent-ask a1; close this row when done) #high";
+        let ask = Ask::parse("context: capability: deploy-key, the drive capability: physical\n");
+        let key = routed_key(ask.get("context"), &["physical", "credential"]);
+        assert_eq!(key.as_deref(), Some("physical"));
+        assert_eq!(
+            routed_key(ask.get("context"), &[]).as_deref(),
+            Some("deploy-key")
+        );
+        assert_eq!(routed_key("no key here", &["physical"]), None);
+        let detail = key.map(|k| format!("capability: {k}"));
+        assert_eq!(
+            sheet_row_words("", "demo", detail.as_deref(), row),
+            [
+                "notes",
+                "ptask",
+                "demo",
+                "add",
+                "--why",
+                "blocks-work",
+                "--detail",
+                "capability: physical",
                 row
             ]
         );

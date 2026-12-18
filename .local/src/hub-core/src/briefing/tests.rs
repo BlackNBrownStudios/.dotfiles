@@ -1,5 +1,5 @@
 use super::*;
-use crate::display::grader;
+use crate::display::{grader, Shown};
 use crate::jobs::{Source, State as JobState};
 use serde_json::json;
 
@@ -17,7 +17,7 @@ fn run(name: &str, ok: Option<bool>, result: &str, finished: i64) -> Job {
 
 fn watch(name: &str, state: &str, since: i64) -> Watch {
     Watch {
-        name: name.into(),
+        watch: name.into(),
         state: state.into(),
         severity: "normal".into(),
         since: Some(since),
@@ -68,12 +68,12 @@ fn green() -> Inputs {
         done: Some(vec![]),
         sources: Some(vec![
             Account {
-                name: "main".into(),
+                account: "main".into(),
                 kind: "claude".into(),
                 ..Default::default()
             },
             Account {
-                name: "lazer".into(),
+                account: "lazer".into(),
                 kind: "litellm-team".into(),
                 usd_used: Some(46.0),
                 usd_budget: Some(250.0),
@@ -154,7 +154,7 @@ fn a_failed_runner_and_a_six_day_red_read_workers_bad_and_a_stale_count() {
     assert!(b.agents_markdown().contains("| wave-roll | 1 | "));
 
     // Negative control: the same fixture without the failed runner reads ok.
-    i.runs.as_mut().unwrap().retain(|j| j.name != "wave-roll");
+    i.runs.as_mut().unwrap().retain(|j| j.job != "wave-roll");
     assert_eq!(area(&build(&i), "Workers overnight").level, Level::Ok);
 }
 
@@ -183,12 +183,12 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     let fix = w.fix.as_ref().expect("a bad area queues a fix");
     assert_eq!(fix.project, FIX_PROJECT);
     assert!(
-        fix.task
+        fix.item_text
             .starts_with("Fix what the briefing's Workers overnight area reads bad since ")
-            && fix.task.contains(w.area.line.text())
-            && fix.task.contains("#sessions/runners?rs=failed"),
+            && fix.item_text.contains(w.area.line.text())
+            && fix.item_text.contains("#sessions/runners?rs=failed"),
         "{}",
-        fix.task
+        fix.item_text
     );
     assert_eq!(n.rows[1].area.level, Level::Warn);
     assert!(n.rows[1].fix.is_none(), "only a bad area queues a fix");
@@ -201,16 +201,16 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     );
     assert_eq!(v["rows"][0]["level"], "bad");
     assert_eq!(v["rows"][0]["fix"]["project"], FIX_PROJECT);
-    assert_eq!(fix.queued, None);
+    assert_eq!(fix.queue_item, None);
 
     let open = |slug: &str, state, task: &str| queue::Item {
         slug: slug.into(),
         state,
-        task: task.into(),
+        item_text: task.into(),
         ..Default::default()
     };
     i.queue.as_mut().unwrap().items = vec![
-        open("old", queue::State::Done, &fix.task),
+        open("old", queue::State::Done, &fix.item_text),
         open(
             "other",
             queue::State::Queued,
@@ -224,14 +224,14 @@ fn since_last_night_shows_what_is_not_ok_and_a_bad_area_carries_its_fix() {
     ];
     let n = night(&i);
     assert_eq!(
-        n.rows[0].fix.as_ref().unwrap().queued.as_deref(),
+        n.rows[0].fix.as_ref().unwrap().queue_item.as_deref(),
         Some("fix-1"),
         "an open item for this area and window, whatever its line, is the fix already queued"
     );
     i.since -= 86_400;
     let n = night(&i);
     assert_eq!(
-        n.rows[0].fix.as_ref().unwrap().queued,
+        n.rows[0].fix.as_ref().unwrap().queue_item,
         None,
         "a new window offers it again"
     );
@@ -313,7 +313,7 @@ fn a_blocked_run_is_not_ok_in_workers_or_nightly() {
 fn a_trip_in_the_window_is_named_and_a_loud_one_is_bad() {
     let mut i = green();
     let mut w = watch("source-pace", "TRIP", NOW - 3600);
-    w.severity = "high".into();
+    w.severity = "urgent".into();
     i.watches.as_mut().unwrap().push(w);
     let inf = area(&build(&i), "Infra").clone();
     assert_eq!(inf.level, Level::Bad);
@@ -323,13 +323,13 @@ fn a_trip_in_the_window_is_named_and_a_loud_one_is_bad() {
 
 fn need(kind: Kind, id: &str, text: &str) -> Need {
     Need {
-        item: None,
+        queue_item: None,
         kind,
         need: home::NeedKind::Ask,
         rank: 0,
         ask: None,
         project: "p".into(),
-        text: text.into(),
+        text: Shown::note(text),
         id: id.into(),
         target: None,
         since: Some(NOW - 9 * 3600),
@@ -352,7 +352,7 @@ fn needs_fold_by_kind_in_rank_order() {
     let mut rows: Vec<Need> = (0..9)
         .map(|k| need(Kind::Ask, &format!("ask{k}A"), &format!("Question {k}?")))
         .collect();
-    rows[0].recommend = Some("a".into());
+    rows[0].recommend = Some(Shown::note("a"));
     rows[0].target = Some("lab/s:1".into());
     rows.push(need(
         Kind::Budget,
@@ -373,9 +373,8 @@ fn needs_fold_by_kind_in_rank_order() {
 #[test]
 fn a_needs_line_leads_with_the_action_and_ends_with_the_id() {
     let mut ask = need(Kind::Ask, "dNreTJ", "Send the post on mastodon.");
-    ask.recommend = Some("send".into());
+    ask.recommend = Some(Shown::note("send"));
     let session = need(Kind::Session, "lab/dotfiles:3", "plan awaiting approval");
-    let queue = need(Kind::Queue, "ar-4381", "Pick the cap");
     let mut sheet = need(Kind::Sheet, "row", "Call the vet");
     sheet.project = "home".into();
     for (n, want) in [
@@ -387,7 +386,6 @@ fn a_needs_line_leads_with_the_action_and_ends_with_the_id() {
             session,
             "Unblock: plan awaiting approval (session dotfiles, 9h).",
         ),
-        (queue, "Decide this: Pick the cap (queue item ar-4381)."),
         (sheet, "Do: Call the vet (your sheet, home)."),
     ] {
         let got = need_line(&n, NOW);
@@ -406,7 +404,7 @@ fn a_needs_line_leads_with_the_action_and_ends_with_the_id() {
 fn a_long_text_is_cut_and_the_id_still_ends_the_line() {
     let long = "Send the post \"Apociseum Mastodon: Screenshot Saturday 2026-11-21\" on mastodon for the studio account before the weekend";
     let mut ask = need(Kind::Ask, "dNreTJ", long);
-    ask.recommend = Some("send it as written, with the screenshot".into());
+    ask.recommend = Some(Shown::note("send it as written, with the screenshot"));
     let line = need_line(&ask, NOW);
     let cap = Role::Next.caps().chars;
     assert!(line.chars().count() <= cap, "{line}");
@@ -431,11 +429,11 @@ fn the_briefing_fixture_passes_its_lint() {
         "dNreTJ",
         "Send the post on mastodon for the studio account.",
     );
-    ask.recommend = Some("send".into());
+    ask.recommend = Some(Shown::note("send"));
     let mut sheet = need(Kind::Sheet, "row", "Call the vet");
     sheet.project = "home".into();
     let mut batched = need(Kind::Ask, "qRsTuV", "Which repo takes the guard?");
-    batched.recommend = Some("dotfiles".into());
+    batched.recommend = Some(Shown::note("dotfiles"));
     batched.ask = Some(levelled("repo"));
     let mut plan = need(Kind::Session, "lab/dotfiles:4", "Plan: one Decisions batch");
     plan.need = home::NeedKind::Plan;
@@ -445,7 +443,6 @@ fn the_briefing_fixture_passes_its_lint() {
         plan,
         need(Kind::Ask, "kLmNoP", "Second question?"),
         need(Kind::Session, "lab/dotfiles:3", "plan awaiting approval"),
-        need(Kind::Queue, "ar-4381", "Pick the cap"),
         sheet,
     ];
     i.sales = Some(vec![]);
@@ -511,7 +508,7 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
     let ask = |id: &str, text: &str, level: &str, pick: Option<&str>| {
         let mut n = need(Kind::Ask, id, text);
         n.ask = Some(levelled(level));
-        n.recommend = pick.map(String::from);
+        n.recommend = pick.map(Shown::note);
         n
     };
     let mut plan = need(Kind::Session, "lab/dotfiles:4", "Plan: one batch");
@@ -526,14 +523,11 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
         ),
         ask("bat002", "Rename the lane?", "fleet", None),
         plan,
-        need(Kind::Queue, "ar-1", "Pick the cap"),
+        need(Kind::Ask, "ar-1", "Pick the cap"),
     ];
     let b = build(&i);
     let waits = fulls(&b.needs).join("\n");
-    assert!(
-        waits.contains("crit01") && waits.contains("ar-1"),
-        "{waits}"
-    );
+    assert!(waits.contains("crit01"), "{waits}");
     assert!(
         !waits.contains("bat00") && !waits.contains("Plan: one batch"),
         "{waits}"
@@ -556,9 +550,9 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
     assert!(d[3].starts_with("Reply once: Take all picks"), "{d:?}");
     // The count is what needs the human now, as Home's; the day's decisions are named after it.
     assert!(
-        b.overview.starts_with(&format!(
+        b.overview.full().starts_with(&format!(
             "As of {}: 2 things need you, plus 3 daily decisions.",
-            day_clock(i.now)
+            When::day_clock(i.now).text()
         )),
         "{}",
         b.overview
@@ -649,7 +643,7 @@ fn past_five_kinds_the_last_slot_points_at_home() {
         need(Kind::Stopped, "stopped:x", "Dispatch stopped 2h: hold."),
         need(Kind::Ask, "a1", "Q?"),
         need(Kind::Session, "lab/s:1", "Dialog"),
-        need(Kind::Queue, "q1", "Do q1"),
+        need(Kind::Sheet, "s1", "Do s1"),
         need(Kind::Budget, "budget:dream", "dream stopped."),
         need(Kind::Janitor, "janitor:pvc", "pvc stuck."),
     ];
@@ -733,7 +727,7 @@ fn item(slug: &str, row: &str, priority: &str) -> Item {
     Item {
         slug: slug.into(),
         priority: priority.into(),
-        row: Some(row.into()),
+        row_id: Some(row.into()),
         ..Default::default()
     }
 }
@@ -779,7 +773,9 @@ fn an_urgent_fix_outranks_a_feature_and_the_fleets_own_tooling_is_one_count_line
         ]
     );
     assert!(
-        b.overview.ends_with("Yesterday 5 PRs, 2 urgent, 2 fixes."),
+        b.overview
+            .full()
+            .ends_with("Yesterday 5 PRs, 2 urgent, 2 fixes."),
         "{}",
         b.overview
     );
@@ -811,7 +807,7 @@ fn no_record_for_yesterday_says_so_in_landed_and_money() {
         "{:?}",
         b.money
     );
-    assert!(!b.overview.contains("Yesterday"), "{}", b.overview);
+    assert!(!b.overview.full().contains("Yesterday"), "{}", b.overview);
     assert!(b
         .money
         .iter()
@@ -824,26 +820,26 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
     let mut i = green();
     i.sales = Some(vec![
         Source {
-            name: "App Store".into(),
-            basis: "proceeds".into(),
+            account: "App Store".into(),
+            kind: "proceeds".into(),
             made: Some(vec![Amount {
                 currency: "USD".into(),
                 amount: 7.0,
             }]),
             sales: 2,
-            titles: vec!["Shape City".into()],
+            titles: vec![Shown::name("Shape City")],
             ..Default::default()
         },
         Source {
-            name: "Google Play".into(),
-            basis: "charged".into(),
-            error: Some("no rbw entry store_sales_play".into()),
+            account: "Google Play".into(),
+            kind: "charged".into(),
+            error: Some(Shown::note("no rbw entry store_sales_play")),
             ..Default::default()
         },
         Source {
-            name: "Steam".into(),
-            basis: "net".into(),
-            error: Some("no rbw entry store_sales_steam".into()),
+            account: "Steam".into(),
+            kind: "net".into(),
+            error: Some(Shown::note("no rbw entry store_sales_steam")),
             ..Default::default()
         },
     ]);
@@ -859,8 +855,8 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
     assert_eq!(m.len(), 5, "{m:?}");
     i.trader = Some(vec![
         Source {
-            name: "Alpaca (paper)".into(),
-            basis: crate::money::PNL.into(),
+            account: "Alpaca (paper)".into(),
+            kind: crate::money::PNL.into(),
             made: Some(vec![Amount {
                 currency: "USD".into(),
                 amount: 12.5,
@@ -868,9 +864,9 @@ fn money_says_one_line_per_store_and_an_unread_one_is_not_zero() {
             ..Default::default()
         },
         Source {
-            name: "Kalshi paper league".into(),
-            basis: crate::money::PNL.into(),
-            error: Some("no data at 2026-11-13 00:00".into()),
+            account: "Kalshi paper league".into(),
+            kind: crate::money::PNL.into(),
+            error: Some(Shown::note("no data at 2026-11-13 00:00")),
             ..Default::default()
         },
     ]);
@@ -1196,7 +1192,7 @@ fn overnight_says_who_cancelled_how_many_and_how_many_the_human_asked_for() {
         it.state = State::Done;
         it.status = Some("cancelled".into());
         it.cancelled_by = by.map(Into::into);
-        it.cancel_why = why.map(Into::into);
+        it.cancel_why = why.map(crate::display::Shown::note);
         it.from = Some(from.into());
         it
     };
@@ -1321,4 +1317,51 @@ fn the_sessions_line_splits_the_sessions_as_the_sessions_card_does() {
     i.home = crate::home::build(Some(&i.state), None, None, None, NOW);
     // The working session with an open ask is Need you, never Working too (the raw counts say 2).
     assert_eq!(sessions(&i).line, "1 working, 2 need you, 1 stalled");
+}
+
+#[test]
+fn briefing_detail_facts_are_ui_notes_and_the_document_keeps_its_layout() {
+    let mut i = green();
+    i.host = vec!["Disk usage is high".into()];
+    i.watches.as_mut().unwrap()[0].since = Some(NOW - 60);
+    i.mail_stats = Some(Shown::note("3 messages need review"));
+    i.errors = vec![Shown::note("Could not read the calendar")];
+    i.runs
+        .as_mut()
+        .unwrap()
+        .push(run("dream", Some(true), "WORKED", NOW - 60));
+    let b = build(&i);
+    assert!(!b.details.is_empty());
+    for d in &b.details {
+        assert!(!d.text().trim().is_empty(), "empty detail note");
+        assert!(!d.text().starts_with(['#', '|', '-']), "{d}");
+        let findings = grader::grade(&["--channel", "ui", "--role", "note"], d.text());
+        assert!(findings.is_empty(), "{d}: {findings:?}");
+    }
+    for fact in [
+        "Disk usage is high",
+        "Email: 3 messages need review.",
+        "Could not read the calendar",
+        "Runner dream: 2 runs, last",
+        "Back to OK since",
+    ] {
+        assert!(
+            b.details.iter().any(|d| d.full().contains(fact)),
+            "missing {fact}"
+        );
+    }
+    let md = b.agents_markdown();
+    for layout in [
+        "### Infra\n\n- This machine: Disk usage is high\n",
+        "### Runners since ",
+        "| Runner | Runs | Last | Ended | Spent |\n|---|---|---|---|---|\n",
+        "| dream | 2 | ",
+        "### Also\n\n- Back to OK since ",
+        "### Not read\n\n- Could not read the calendar\n",
+    ] {
+        assert!(md.contains(layout), "missing {layout:?}\n{md}");
+    }
+    let json = serde_json::to_value(&b).unwrap();
+    assert!(json.get("details_markdown").is_none());
+    assert_eq!(json["details"].as_array().unwrap().len(), b.details.len());
 }

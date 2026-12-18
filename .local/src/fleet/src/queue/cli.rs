@@ -10,8 +10,8 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners, store,
-    storyops, tags,
+    addops, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent, lock, miss,
+    owners, phaseresolve, planops, rowparent, setops, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -25,15 +25,15 @@ pub const EX_NO: i32 = 1; // mechanism: the exit contract the bash wrappers read
 pub use crate::call::EX_USAGE;
 pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
-pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, LOCK_BUSY in the bash entry
+pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-const SWITCHES: [&str; 6] = [
+pub(crate) const SWITCHES: [&str; 6] = [
     "--shared",
     "--held",
     "--board-gate",
-    "--add-stacks",
     "--json",
     "--all",
+    "--quiet",
 ];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
@@ -63,6 +63,31 @@ impl Call {
     /// Refuse a flag that is neither common nor one of `own`.
     pub(crate) fn only(&self, own: &[&str]) -> Result<(), String> {
         self.refuse_unless(|k| COMMON.contains(&k) || own.contains(&k))
+    }
+
+    /// None when `ops` does not list this call's op, else the `only` check of the flags it takes.
+    pub(crate) fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>> {
+        let (_, own) = ops.iter().find(|(o, _)| *o == self.op)?;
+        Some(self.only(own))
+    }
+
+    /// `owned`, then `run` once the flags pass: the whole entry of a module whose ops share one runner.
+    pub(crate) fn route(
+        &self,
+        ops: &[(&str, &[&str])],
+        run: fn(&Call) -> Result<i32, String>,
+    ) -> Option<Result<i32, String>> {
+        Some(self.owned(ops)?.and_then(|()| run(self)))
+    }
+
+    /// `owned` for ops that each say whether they read the hold world: its flags allowed too.
+    pub(crate) fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>> {
+        let (_, world, own) = ops.iter().find(|(o, _, _)| *o == self.op)?;
+        Some(if *world {
+            only_world(self, own)
+        } else {
+            self.only(own)
+        })
     }
 
     pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
@@ -130,6 +155,23 @@ fn op_lock(c: &Call) -> Result<i32, String> {
     }
 }
 
+/// lock(): the queue's exclusive lock, taken in this process on its own `.lock` open (close-on-exec,
+/// so no child keeps it), the dir made first. `Err(rc)` when the lock stayed busy, its miss written.
+pub(super) fn take_exclusive(c: &Call, dir: &Path) -> Result<Result<File, i32>, String> {
+    std::fs::create_dir_all(dir).map_err(|_| format!("cannot create {}", dir.display()))?;
+    let t = c.taker()?;
+    let f = File::create(dir.join(".lock"))
+        .map_err(|_| format!("cannot open the queue lock in {}", dir.display()))?;
+    Ok(
+        match lock::take(&t, f, lock::Mode::Exclusive)
+            .map_err(|e| format!("cannot take the queue lock in {}: {e}", dir.display()))?
+        {
+            lock::Took::Held(held) => Ok(held),
+            lock::Took::Busy => Err(busy_named(&t)),
+        },
+    )
+}
+
 fn busy_named(t: &lock::Taker) -> i32 {
     eprintln!(
         "agent-queue: the queue is locked by another writer (who held it: {})",
@@ -188,7 +230,9 @@ pub(super) fn twins(slug: &str, copies: &[PathBuf]) -> String {
     )
 }
 
-/// `find <slug> [any] [--held]`: the active item, or with `any` the latest done one. Two active
+/// `find <slug> [any [--sid <id>]] [--held]`: the active item, or with `any` the latest done one.
+/// With `--sid`, an active copy that does not name `<id>` on `sessions:` gives way to the latest done
+/// copy that does: the session's run landed and the item was promoted again (ar-10353). Two active
 /// copies seen with no lock held may be one move caught mid-rename, so it looks again under the
 /// shared lock before it calls them twins.
 fn op_find(c: &Call) -> Result<i32, String> {
@@ -202,7 +246,18 @@ fn op_find(c: &Call) -> Result<i32, String> {
         eprintln!("agent-queue: {}", twins(slug, &copies));
         return Ok(EX_DATAERR);
     }
-    if copies.is_empty() && c.words.get(1).map(String::as_str) == Some("any") {
+    let any = c.words.get(1).map(String::as_str) == Some("any");
+    if let Some(sid) = c.flag("--sid") {
+        if !any {
+            return Err("find: --sid is for find <slug> any".into());
+        }
+        if !copies.first().is_some_and(|f| store::names_sid(f, sid)) {
+            if let Some(f) = store::latest_done_of(&dir, slug, sid) {
+                return Ok(paths([f]));
+            }
+        }
+    }
+    if copies.is_empty() && any {
         return Ok(paths(store::latest_done(&dir, slug)));
     }
     Ok(paths(copies))
@@ -417,7 +472,7 @@ fn op_overlaps(c: &Call) -> Result<i32, String> {
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by the bash `hold_store`.
-pub(crate) const HOLD_WORLD: [&str; 13] = [
+pub(crate) const HOLD_WORLD: [&str; 12] = [
     "--asks",
     "--ask-bin",
     "--hold-bin",
@@ -429,8 +484,7 @@ pub(crate) const HOLD_WORLD: [&str; 13] = [
     "--prio-words",
     "--glue",
     "--now",
-    "--add-stacks",
-    "--add-project",
+    "--map",
 ];
 
 pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
@@ -455,9 +509,8 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
             .map(String::from)
             .collect(),
         now: c.flag("--now").map(String::from),
-        add_stacks: c.flag("--add-stacks").is_some(),
-        add_project: c.flag("--add-project").unwrap_or("").into(),
         glue: c.need("--glue")?.into(),
+        map: c.need("--map")?.into(),
     })
 }
 
@@ -466,7 +519,7 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
 /// evaluation answers them all, so a listing reads each probe once.
 fn op_hold_for(c: &Call) -> Result<i32, String> {
     let w = hold_world(c)?;
-    let mut e = hold::Eval::new(&w);
+    let mut e = hold::Eval::new(&w).cache_rbw();
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let line = line.map_err(|e| format!("hold-for: stdin: {e}"))?;
@@ -480,10 +533,18 @@ fn op_hold_for(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `pr-state <ref>`: the PR's state (pr_state), empty when its forge cannot say.
-fn op_pr_state(c: &Call) -> Result<i32, String> {
+/// `pr-state <ref>`: the PR's state (pr_state), empty when its forge cannot say. `pr-state-now
+/// <ref>`: the same for a proof of a merge, read past a cached OPEN (pr_state_now).
+fn op_pr_state(c: &Call, now: bool) -> Result<i32, String> {
     let w = hold_world(c)?;
-    println!("{}", hold::Eval::new(&w).pr_state(c.word(0, "a PR ref")?));
+    let r = c.word(0, "a PR ref")?;
+    let mut e = hold::Eval::new(&w);
+    let state = if now {
+        e.pr_state_now(r)
+    } else {
+        e.pr_state(r)
+    };
+    println!("{state}");
     Ok(0)
 }
 
@@ -529,14 +590,14 @@ fn op_stack_pr(c: &Call) -> Result<i32, String> {
 fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
         "lock" => &["--fd", "--shared"],
-        "find" => &["--held"],
+        "find" => &["--held", "--sid"],
         "ask-pending" => &["--asks", "--ask-bin"],
         "ask-options" | "gate-queue-tag" => &["--asks"],
         "gate-board-tag" => &["--day"],
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
         "overlaps" => &["--self", "--own-plan", "--held"],
-        "hold-for" | "pr-state" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
+        "hold-for" | "pr-state" | "pr-state-now" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
         "row-last-done" => &["--row"],
         _ => &[],
     }
@@ -603,7 +664,8 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
         "ask-pending" => op_ask_pending(c),
         "hold-for" => op_hold_for(c),
-        "pr-state" => op_pr_state(c),
+        "pr-state" => op_pr_state(c, false),
+        "pr-state-now" => op_pr_state(c, true),
         "hold-pending" => op_hold_pending(c),
         "grant-names" => op_grant_names(c),
         "stack-pr" => op_stack_pr(c),
@@ -616,6 +678,16 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
         "admission-rows" => op_admission_rows(c),
         _ => return None,
     })
+}
+
+/// An op module that runs on the board notes: None when `ops` does not list the call's op, else its
+/// flags checked and `run` on the real notes.
+fn noted(
+    c: &Call,
+    ops: &[(&str, &[&str])],
+    run: fn(&Call, &dyn story::Notes) -> Result<i32, String>,
+) -> Option<Result<i32, String>> {
+    Some(c.owned(ops)?.and_then(|()| run(c, &story::Real)))
 }
 
 /// Run one store op; its exit code.
@@ -631,8 +703,15 @@ pub fn run(args: &[String]) -> i32 {
         if let Some(r) = gateops::op(&c)
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
-            .or_else(|| storyops::op(&c))
+            .or_else(|| addstepops::op(&c))
+            .or_else(|| itemevent::op(&c))
+            .or_else(|| noted(&c, &storyops::OPS, storyops::run))
+            .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
+            .or_else(|| c.route(&planops::OPS, planops::run))
+            .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
+            .or_else(|| setops::op(&c))
+            .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
         {
             return r;
         }

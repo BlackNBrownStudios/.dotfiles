@@ -14,6 +14,7 @@ setup() {
   W="$BATS_TEST_TMPDIR/w"
   CALLS="$BATS_TEST_TMPDIR/calls"
   : >"$CALLS"
+  export DOTFILES_MACHINE_ENV="$BATS_TEST_TMPDIR/machine.env" # no role file: a personal machine
   unset PREPUSH_CHANGED GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
   export CARGO_TARGET_DIR="$BATS_TEST_TMPDIR/target"
   # The suite HOME is a throwaway one: the toolchains are the account's (RUSTUP_HOME, CARGO_HOME; rustup proxies need both).
@@ -24,6 +25,7 @@ setup() {
 mkrepo() {
   mkdir -p "$W/.githooks" "$W/tests/unit" "$W/.local/lib"
   cp "$HOOK" "$W/.githooks/pre-push"
+  cp "$REPO/.local/lib/machine-role.sh" "$W/.local/lib/"
   git -C "$W" init -q -b main
   git -C "$W" config user.name t && git -C "$W" config user.email t@t
   printf 'x\n' >"$W/README"
@@ -123,6 +125,17 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_line "fleet-bench ledger --unlisted $DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
 }
 
+@test "ledger: a work machine, which builds no fleet, skips it" {
+  mkrepo; stubs
+  stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $*" >>"$CALLS"; exit 1'
+  export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$DOTFILES_PRIVATE/.config/agentctl" && : >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
+  echo DOTFILES_ROLE=work >"$DOTFILES_MACHINE_ENV"
+  PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
+  assert_success
+  ! grep -q fleet-bench "$CALLS"
+}
+
 @test "the push range is read from stdin: a new branch is checked against main, a delete and another ref are not" {
   mkrepo; stubs
   printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm a
@@ -139,6 +152,28 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_success
   [[ "$stderr" == *"is not the checked-out HEAD"* ]]
   [ ! -s "$CALLS" ]
+}
+
+@test "a tracked file that differs from HEAD, staged or not, refuses the push before any step; untracked files do not (#6170)" {
+  mkrepo; stubs
+  printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm a
+  sha=$(git -C "$W" rev-parse HEAD) zero=0000000000000000000000000000000000000000
+  push() { run --separate-stderr bash -c "cd '$W' && printf 'refs/heads/b $sha refs/heads/b $zero\n' | .githooks/pre-push"; }
+  printf 'formatted\n' >"$W/a.sh"
+  push
+  assert_failure 1
+  [[ "$stderr" == *"tracked files differ from HEAD"* && "$stderr" == *"a.sh"* ]]
+  [ ! -s "$CALLS" ]
+  git -C "$W" add a.sh
+  push
+  assert_failure 1
+  [ ! -s "$CALLS" ]
+  git -C "$W" reset -q --hard
+  printf 'scratch\n' >"$W/untracked.txt"
+  push
+  assert_success
+  run cat "$CALLS"
+  assert_line "lint --only a.sh"
 }
 
 @test "a push of a bare slot branch named agent-N is refused, while a stamped branch is allowed" {
@@ -174,12 +209,12 @@ realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
+  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-waiting-state.py lint-dead-fn.py fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
   # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
-  local lib=(.local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/settings.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
+  local lib=(.local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/settings.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   # the real baseline's lines for the files copied in, so the policy-default lint passes them as the tree does
   printf '%s\n' "${lib[@]}" | awk 'NR == FNR { keep[$1]; next } $1 in keep' - "$REPO/tests/policy-defaults.baseline" >"$W/tests/policy-defaults.baseline"
@@ -190,6 +225,9 @@ realrepo() {
   printf 'fn main() {\n    println!("hi");\n}\n' >"$W/.local/src/neg/src/main.rs"
   # the lockfile only the rust control needs; rust.sh passes --locked
   if have_toolchain; then (cd "$W/.local/src/neg" && RUSTUP_AUTO_INSTALL=0 RUSTUP_TOOLCHAIN=$(<"$REPO/tests/rust-toolchain") cargo generate-lockfile --offline -q); fi
+  git -C "$W" add -A
+  # the dead-function baseline of this partial tree: its libs' callers are not copied in, so the tree's own list (RULE 15)
+  "$W/tests/lint-dead-fn.py" --root "$W" --write-baseline >"$W/tests/dead-fn.baseline"
   git -C "$W" add -A && git -C "$W" commit -qm base
   git -C "$W" update-ref refs/remotes/origin/main HEAD
 }
@@ -207,6 +245,24 @@ realrepo() {
   [[ "$stderr" == *"lint ok"* ]]
 }
 
+@test "a sourced file with no shebang is a library: a pipe into grep -q is refused, a here-string goes through (ar-10243)" {
+  realrepo
+  printf '# shellcheck shell=bash\nhas_x() { seq 1 9 | grep -q 3; }\n' >"$W/lib_like.sh"
+  git -C "$W" add lib_like.sh
+  PREPUSH_CHANGED=lib_like.sh run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"lint FAILED"* && "$stderr" == *"lib_like.sh:2:"* && "$stderr" == *"here-string"* ]]
+  printf '# shellcheck shell=bash\nhas_x() { grep -q 3 <<<"$(seq 1 9)"; }\n' >"$W/lib_like.sh"
+  PREPUSH_CHANGED=lib_like.sh run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"lint ok"* ]]
+  # the same line in a script with a shebang and no pipefail is not flagged
+  printf '#!/usr/bin/env bash\nseq 1 9 | grep -q 3\n' >"$W/plain.sh"
+  git -C "$W" add plain.sh
+  PREPUSH_CHANGED=plain.sh run --separate-stderr hook
+  assert_success
+}
+
 @test "the hook requires shellcheck, and lint.sh fails on a missing one only when required" {
   mkrepo; stubs
   stub tests/lint.sh 'echo "lint req=${LINT_REQUIRE_SHELLCHECK-unset} $*" >>"$CALLS"'
@@ -215,8 +271,9 @@ realrepo() {
   grep -q 'lint req=1 --only a.sh' "$CALLS"
   # the real lint.sh, shellcheck pointed at a path that does not exist
   # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
+  # the skipped list may name others first: a checkout with no base (a merge_group run) also skips argjson (ar-9291)
   LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
-  [[ "$output" == *"SKIPPED (not installed): shellcheck"* ]]
+  [[ "$output" == *"shellcheck: NOT INSTALLED (skipped)"* && "$output" =~ "SKIPPED (not installed): "([^,[:space:]]+,)*shellcheck(,|[[:space:]]|$) ]]
   LINT_REQUIRE_SHELLCHECK=1 LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
   assert_failure 1
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
@@ -232,6 +289,39 @@ realrepo() {
   LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
   [ "$(paste -sd, "$calls")" = "25,5" ]
   [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
+}
+
+@test "lint.sh stops the shellcheck pass at LINT_DEADLINE, naming how far it got and the pod's CPU (ar-10331)" {
+  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i
+  printf '#!/bin/sh\necho called >>"%s"\n' "$calls" >"$sc"
+  chmod +x "$sc"
+  for i in $(seq 1 30); do files+=("$REPO/tests/lint.sh"); done
+  # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
+  LINT_DEADLINE=$(($(date +%s) - 1)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+  [ ! -e "$calls" ]
+  [[ "$stderr" == *"shellcheck: STOPPED at the lint deadline, 0 of 30 files checked"* ]]
+  [[ "$stderr" == *"shellcheck: this container's cgroup: cpu.weight "* ]]
+  [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
+  # Negative control: a deadline still ahead runs every batch, under its cap, and passes.
+  LINT_DEADLINE=$(($(date +%s) + 3600)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+  [ "$(wc -l <"$calls")" -eq 2 ]
+  [[ "$output" == *"shellcheck: clean at severity=error (30 files)"* ]]
+  [[ "$stderr" != *"STOPPED"* ]]
+}
+
+@test "the lint job's LINT_GUARD is its timeout-minutes in seconds and its clock starts after the queue check (ar-10331)" {
+  run python3 -I - "$WF" <<'PY'
+import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["lint"]
+steps = job["steps"]
+names = [s.get("name") or s.get("uses") for s in steps]
+clock, lint = names.index("Start the job's clock"), steps[names.index("lint")]
+env = lint["env"]
+print(int(env["LINT_GUARD"]) == 60 * int(job["timeout-minutes"]), 0 < int(env["LINT_STOP_MARGIN"]) < int(env["LINT_GUARD"]),
+      clock, "LINT_START_S=" in steps[clock]["run"], "LINT_DEADLINE=" in lint["run"])
+PY
+  assert_success
+  assert_output "True True 1 True True"
 }
 
 @test "lint.sh --changed checks only the shell files the branch changes, and a bare file list is refused before any lint (ar-7708)" {

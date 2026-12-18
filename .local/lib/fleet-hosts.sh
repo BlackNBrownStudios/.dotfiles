@@ -18,6 +18,8 @@
 }
 
 _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=fan-out.sh
+declare -F fan_out >/dev/null || . "$_fh_lib/fan-out.sh"   # fan_out, the panel walk's reads at once
 : "${FLEET_HOST:=${HOSTNAME%%.*}}"   # this machine's short name
 : "${FLEET_HOSTS_GROUP:=fleet_workers}"
 : "${FLEET_SSH_TIMEOUT:=5}"   # seconds an ssh to a worker may take to connect, and may go silent
@@ -42,12 +44,14 @@ fleet_inventory_repo() {
 # fleet_roster_ref <checkout> -> its default branch's remote-tracking ref (merge_proof_ref), such as
 # forgejo/master, whatever branch the checkout itself is on, on the remote it lands on (so_forge_remote),
 # else origin. A clone with only its forgejo remote (razer-laptop's home-config) read as no roster when
-# this asked origin alone. Another tool's MERGE_PROOF_* are cleared.
+# this asked origin alone. Another tool's MERGE_PROOF_* are cleared. A forge that cannot be read (an
+# unbuilt fleet-forge) fails it, never reads as origin.
 fleet_roster_ref() {
   declare -F merge_proof_ref >/dev/null || . "$_fh_lib/agent-merge-proof.sh" || return 1
   declare -F so_forge_remote >/dev/null || . "$_fh_lib/origin-repo.sh" || return 1
-  local remote
-  remote=$(so_forge_remote "$1" 2>/dev/null) && remote=${remote%% *} || remote=origin
+  local remote rc=0
+  remote=$(so_forge_remote "$1") || rc=$?
+  case $rc in 0) remote=${remote%% *} ;; 1 | 2) remote=origin ;; *) return 1 ;; esac
   MERGE_PROOF_REMOTE=$remote MERGE_PROOF_BRANCH='' merge_proof_ref "$1"
 }
 
@@ -240,12 +244,59 @@ fleet_ci_only_hosts() {
 # both reads are local, no network. The fleet lease, which runs dispatch, is no witness: razer-laptop
 # holds it first (lease-homes, 2026-12-02) with no rbw and only the fleet-read kubeconfig (ar-7584, ar-7769).
 # fleet-dispatch places a needs:cluster item there (lease_why), agent-queue reads an rbw gate there (rbw_listing).
-fleet_tools_host() {
+fleet_tools_host() { fleet_lease_host tools; }
+
+# fleet_lease_host <lease> -> the machine that holds <lease> (fleet or tools): nothing for this machine, else the
+# other machine's name; rc 1 when no holder is known. Both reads are local, no network.
+fleet_lease_host() {
   local h
-  fleet-lease held --lease tools >/dev/null 2>&1 && return 0
+  fleet-lease held --lease "$1" >/dev/null 2>&1 && return 0
   # A holder named for this machine is its own lapsed record (`held` refused it): no holder is known.
-  h=$(fleet-lease holder --lease tools 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-}" ] || return 1
+  h=$(fleet-lease holder --lease "$1" 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-}" ] || return 1
   printf '%s' "$h"
+}
+
+# fleet_lease_here [--lease L] -- rc 0 unless another machine holds the lease (`fleet-lease held` exit 1): this
+# machine holds it, or no holder is known (exit 2), when no machine has fresher state than this one's. For a
+# verb that answers on the holder and must not answer from a stale copy elsewhere (fleet-dispatch reads_here,
+# fleet-sessions on_worker); a read of "this machine holds it" is `fleet-lease held` rc 0, a different question.
+# FLEET_LEASE names the command (a test's stub).
+fleet_lease_here() {
+  local rc=0
+  "${FLEET_LEASE:-fleet-lease}" held "$@" >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 1 ]
+}
+
+# fleet_ssh_why <host> <stderr> -> one line naming why a fleet_host_run to <host> that exited 255 failed, read
+# from what it wrote on stderr (a caller passes only an rc-255 call's); rc 0 for a fault on this machine's side
+# (no ssh-agent, a refused key, an unknown host key, a roster address this machine does not resolve), rc 1 for a host down,
+# slow, not on the roster, or a failure with no ssh line (the command it ran may have exited 255 itself). The one
+# reader of ssh's failure text: fleet-node peer_reach names only the rc-0 kind, fleet-dispatch holder_hop names any.
+fleet_ssh_why() {
+  case "$2" in
+    # With no agent (ssh-add -l rc 2) or an empty one (rc 1) a passphrase-protected key the host already accepts
+    # cannot sign (ar-10105), so that is named first; an unprotected key still needs authorizing there.
+    *"Permission denied ("*)
+      local agent=''
+      ssh-add -l >/dev/null 2>&1
+      case $? in
+        2) agent='this shell reaches no ssh-agent (SSH_AUTH_SOCK)' ;;
+        1) agent="this shell's ssh-agent holds no key (ssh-add)" ;;
+      esac
+      if [ -n "$agent" ]; then
+        echo "$1 refuses this machine's ssh login, and $agent, so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
+      else
+        echo "$1 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
+      fi ;;
+    *"Host key verification failed"*) echo "$1's ssh host key is not the one this machine knows (home-config docs/host-access.md)" ;;
+    # A house-only name (pc-home-cachy-main.lan) does not resolve on a lease home off the house (ctl-hel1, 2026-12-17).
+    # Only a name the resolver answered for: "Temporary failure in name resolution" is a resolver blip, left to rc 1.
+    *"Could not resolve hostname"*": Name or service not known"* | *"Could not resolve hostname"*": No address associated with hostname"* | *"Could not resolve hostname"*": nodename nor servname"*) echo "$1's roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)" ;;
+    *"fleet-hosts: "*" did not finish in "* | *"fleet-hosts: "*"a call to it ran past "*) echo "$1 did not finish within the ssh deadline (FLEET_SSH_DEADLINE)"; return 1 ;;
+    *"is not in $FLEET_HOSTS_GROUP"*) echo "$1 is not on the fleet roster ($FLEET_HOSTS_GROUP)"; return 1 ;;
+    *"Connection timed out"* | *"Connection refused"* | *"No route to host"* | *"Could not resolve"*) echo "$1 did not answer ssh"; return 1 ;;
+    *) echo "$1 failed over ssh, and no ssh line says why"; return 1 ;;
+  esac
 }
 
 # fleet_host <name> -> that host's roster line; rc 1 when the roster does not list it.
@@ -275,11 +326,16 @@ fleet_host_wedged() {
 # The roster lists this machine too: a call naming it ($FLEET_HOST) runs here (_fh_here), never over
 # ssh, which a machine may refuse to itself (razer-laptop has no key for its own login).
 fleet_host_run() {
-  local h dest port
-  [ "$1" != "$FLEET_HOST" ] || { shift; _fh_here "$@"; return; }
-  fleet_hosts >/dev/null
-  h=$(fleet_host "$1") || { echo "fleet-hosts: $1 is not in $FLEET_HOSTS_GROUP" >&2; return 255; }
+  local w=${1:-} h dest port
   shift
+  # Both paths run `env <args>`, which reads a leading NAME=VALUE word as an assignment: a single shell string
+  # holding = became one with no command, and env printed the worker's environment, secrets included (ar-9969).
+  # A lone bare NAME=VALUE word stays as it is, so the guard below refuses it rather than bash running nothing.
+  [ $# -ne 1 ] || [[ $1 != *=* ]] || [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]\;\&\|]*$ ]] || set -- bash -c "$1"
+  _fh_has_cmd "$@" || { echo "fleet-hosts: fleet_host_run <worker> <command> [args...]: no command after the NAME=VALUE words" >&2; return 2; }
+  [ "$w" != "$FLEET_HOST" ] || { _fh_here "$@"; return; }
+  fleet_hosts >/dev/null
+  h=$(fleet_host "$w") || { echo "fleet-hosts: $w is not in $FLEET_HOSTS_GROUP" >&2; return 255; }
   IFS=$'\t' read -r dest port < <(jq -r '[.dest, .port] | @tsv' <<<"$h")
   _fh_ssh "$dest" -p "$port" -- "$@"
 }
@@ -353,21 +409,11 @@ fleet_panel_snapshot() {
 # workers (fleet_host_panel), in the order given, asking them all at once so the wait is the slowest
 # one's, not the sum. A worker that does not answer adds no row.
 _fh_panel_walk() {
-  local sid="$1" row name dir pids=()
+  local sid="$1"
   shift
   [ $# -gt 0 ] || return 0
   fleet_hosts >/dev/null
-  dir=$(mktemp -d) || return 0
-  for name in "$@"; do
-    fleet_host_panel "$name" >"$dir/$name" 2>/dev/null &
-    pids+=("$!")
-  done
-  wait "${pids[@]}"
-  for name in "$@"; do
-    row=$(jq -cn --arg s "$sid" 'first(inputs | select(.session_id == $s))' <"$dir/$name" 2>/dev/null)
-    [ -z "$row" ] || { printf '%s\n' "$row"; break; }
-  done
-  rm -rf "$dir"
+  fan_out 0 fleet_host_panel -- "$@" 2>/dev/null | jq -cn --arg s "$sid" 'first(inputs | select(.session_id == $s))' 2>/dev/null
 }
 
 # fleet_panel_row <claude session id> -> the first worker row of that session in roster order, nothing
@@ -465,6 +511,20 @@ _fh_here() {
   else
     env "${drop[@]}" PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" "$@" </dev/null
   fi
+}
+
+# _fh_has_cmd <args...> -- rc 0 when the words name a command after any leading NAME=VALUE ones; rc 1 for
+# none (env alone prints the environment), or an empty word or a - flag where the command should be.
+_fh_has_cmd() {
+  local a
+  for a in "$@"; do
+    case "$a" in
+      *=*) continue ;;
+      ''|-*) return 1 ;;
+      *) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 # _fh_identity <command> -> the caller's queue identity as quoted env assignments, for an agent-queue

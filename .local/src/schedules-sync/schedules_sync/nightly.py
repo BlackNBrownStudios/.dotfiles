@@ -3,7 +3,9 @@
 A part of .local/bin/schedules-sync, which keeps `main` and the usage text; a part imports the ones below it, never above.
 """
 
+import ast
 import base64
+import functools
 import io
 import json
 import os
@@ -32,10 +34,10 @@ from .config import (
     NIGHT_TITLE,
     NOW_PASSES,
     QUARANTINE,
+    QUARANTINE_CLOSURE,
     QUARANTINE_DIRS,
     QUARANTINE_FILES,
     QUARANTINE_RECHECK,
-    QUARANTINE_WITH,
     RUNS_KEPT,
     RUN_OPTS,
     RUN_TAGS,
@@ -335,13 +337,17 @@ def sync_repo(repo, base, prev, t, sched, jobs_last):
 
 def quarantine_report(repo, base, old, t):
     """(report, etags, files) of `repo`'s quarantine on `base`: its own `quarantine.py report
-    --json` over its quarantine.txt, both and their QUARANTINE_WITH siblings read through gh and
-    kept beside QUARANTINE at their repo paths, one conditional listing per QUARANTINE_DIRS entry,
-    so a pass where every listing is unchanged (a 304, free) asks for nothing more. None for no quarantine."""
+    --json` over its quarantine.txt, both read through gh with the reader's import closure and the
+    rest of the list's directory, kept beside QUARANTINE at their repo paths, one conditional
+    listing per QUARANTINE_DIRS entry, so a pass where every listing is unchanged (a 304, free)
+    asks for nothing more. None for no quarantine."""
     root = os.path.join(os.path.dirname(QUARANTINE), "quarantine", *repo.split("/"))
-    known = QUARANTINE_FILES + QUARANTINE_WITH  # a lane from before the repo paths kept bare names: drop them
-    etags = dict(old.get("etags") or {})
-    files = {p: s for p, s in (old.get("files") or {}).items() if p in known}
+    # Etags taken under another closure rule answer 304 to a listing that holds a file this rule adds: list again.
+    etags = dict(old.get("etags") or {}) if old.get("closure") == QUARANTINE_CLOSURE else {}
+    cached = dict(old.get("files") or {})  # {repo path: the sha its cache file holds}
+    # a lane from before the repo paths kept bare names: drop them
+    files = {p: s for p, s in cached.items() if os.path.dirname(p) in QUARANTINE_DIRS}
+    fetch = functools.partial(cached_blob, repo, root, cached)
     today = t.astimezone().date().isoformat()
     changed = False
     for d in QUARANTINE_DIRS:
@@ -349,20 +355,18 @@ def quarantine_report(repo, base, old, t):
         if listing is None:  # unchanged since the last pass
             continue
         changed, etags[d] = True, etag
-        shas = {f"{d}/{f.get('name')}": f.get("sha") for f in listing if isinstance(f, dict) and f.get("type") == "file"}
-        files = {p: s for p, s in files.items() if os.path.dirname(p) != d}
-        files.update({p: shas[p] for p in QUARANTINE_FILES + QUARANTINE_WITH if os.path.dirname(p) == d and shas.get(p)})
-        if not all(files.get(p) for p in QUARANTINE_FILES if os.path.dirname(p) == d):
+        shas = {f"{d}/{f.get('name')}": f.get("sha") for f in listing if isinstance(f, dict) and f.get("type") == "file" and f.get("sha")}
+        if not all(shas.get(p) for p in QUARANTINE_FILES if os.path.dirname(p) == d):
             return None, None, {}
+        files = {p: s for p, s in files.items() if os.path.dirname(p) != d}
+        if d == os.path.dirname(QUARANTINE_FILES[0]):
+            files.update({p: shas[p] for p in import_closure(QUARANTINE_FILES[0], shas, lambda p: fetch(p, shas[p]))})
+        else:
+            files.update(shas)
     if not changed and (old.get("report") or {}).get("today") == today:
         return old["report"], etags, files  # same files, same day: the same report
     for path, sha in files.items():
-        dest = os.path.join(root, path)
-        if old.get("files", {}).get(path) == sha and os.path.isfile(dest):
-            continue
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        with open(dest, "wb") as f:
-            f.write(blob_bytes(repo, sha))
+        fetch(path, sha)
     for d in QUARANTINE_DIRS:  # a file the base dropped is never imported or read from the cache
         cache = os.path.join(root, d)
         for name in os.listdir(cache) if os.path.isdir(cache) else []:
@@ -380,6 +384,53 @@ def quarantine_report(repo, base, old, t):
         why = (p.stderr or p.stdout).strip().splitlines()
         raise GhError(f"quarantine.py report: {why[-1] if why else f'exit {p.returncode}'}")
     return report, etags, files
+
+
+def cached_blob(repo, root, cached, path, sha):
+    """`path`'s bytes at `sha` from the cache under `root`, read through gh and written there only
+    when `cached` ({repo path: the sha its cache file holds}, updated here) lacks that sha."""
+    dest = os.path.join(root, path)
+    if cached.get(path) == sha and os.path.isfile(dest):
+        with open(dest, "rb") as f:
+            return f.read()
+    data = blob_bytes(repo, sha)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "wb") as f:
+        f.write(data)
+    cached[path] = sha
+    return data
+
+
+def import_closure(start, listing, read):
+    """`start` and the modules beside it that it imports at any depth: each `import x` or
+    `from x import ...`, at top level or in a function, naming an x.py in its directory's `listing`
+    ({repo path: sha}), plus each non-.py file of `listing` one of them names by a bare string literal (the
+    playground's playmode_dirs.py opens playmode-dirs.txt beside itself, ar-9503). Read by ast,
+    never run; a module that does not parse imports nothing here, and running it names its fault."""
+    d = os.path.dirname(start)
+    todo, seen = [start], set()
+    while todo:
+        path = todo.pop()
+        if path in seen or path not in listing:
+            continue
+        seen.add(path)
+        try:
+            tree = ast.parse(read(path))
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and f"{d}/{node.value}" in listing:
+                if not node.value.endswith(".py"):
+                    seen.add(f"{d}/{node.value}")
+                continue
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module]
+            else:
+                continue
+            todo += [f"{d}/{n.split('.')[0]}.py" for n in names]
+    return seen
 
 
 def store_of(repo):
@@ -509,7 +560,7 @@ def quarantine_pass(repos, runs_last, t, spent=lambda: False):
             if report is None:
                 gone[repo] = iso(t)
                 continue
-            lane.update(report=report, etags=etags, files=files)
+            lane.update(report=report, etags=etags, files=files, closure=QUARANTINE_CLOSURE)
             lane["nightly"], lane["no_summary"] = last_nightly(repo, base, runs_last, old)
             lane.update(synced_at=iso(t), error=None)
         except Exception as e:  # any failure stays on its lane: the run facts above are written
@@ -522,6 +573,16 @@ def quarantine_pass(repos, runs_last, t, spent=lambda: False):
         write_json(QUARANTINE, {"generated_at": iso(t), "repos": out, "absent": gone})
     except OSError as e:
         print(f"schedules-sync: {QUARANTINE}: {e}", file=sys.stderr)
+
+
+def title_pick(repo, titles):
+    """-> a read_ledger pick for the lines of <repo> (lowercase owner/name) naming one of <titles>: each
+    as the ledger writer escapes it, and raw for a row another writer left unescaped. pending parses only
+    these, a superset of the rows it judges: parsing every run of the repo cost each agent-queue list
+    holding a nightly: item 0.27 CPU-s, 0.35 on razer-laptop (ar-9436)."""
+    needles = {json.dumps(t, ensure_ascii=a)[1:-1] for t in titles if isinstance(t, str) and t for a in (True, False)}
+    repo_tag = f'"repo":"{repo}"'
+    return lambda line: any(n in line for n in needles) and repo_tag in line.lower()
 
 
 def pending(name, t, day=None):
@@ -551,10 +612,10 @@ def pending(name, t, day=None):
         return [f"no night set for {name}: {NIGHT_FILE} unreadable ({night['error'].removeprefix(NIGHT_FILE + ': ')})"]
     if not core:
         return [f"no night set for {name} ({NIGHT_FILE} names no night workflow)" if night else f"no night set for {name} (no {NIGHT_FILE})"]
-    last, _, _ = read_ledger(f'"repo":"{entry["repo"].lower()}"')
+    repo = entry["repo"].lower()
+    last, _, _ = read_ledger(pick=title_pick(repo, {**core, **wide}.values()))
     if last is None:
         return [f"no run ledger at {LEDGER}"]
-    repo = entry["repo"].lower()
     full = sorted((r for r in newest_attempts(last.values()).values() if r.get("forge") == "github"
                    and r.get("repo", "").lower() == repo and r.get("branch") == entry.get("base")
                    and r.get("created_at") and parse_iso(r["created_at"]) <= t),

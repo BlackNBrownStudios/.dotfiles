@@ -119,23 +119,23 @@ run_resume() { # $1=id $2=project $3=command
   # that PR; done refuses an item whose PR has not merged. ar-4681: a close once reached agent-queue
   # with an empty state and the item stayed open; the cause was not reproduced. close() passes the state
   # as literal arguments from each call site and logs the very arguments it passed, so a repeat shows
-  # what agent-queue was given. A done ok refused with exit 7 (its open PR waits on its validate verdict, ar-8576) parks it in review.
+  # what agent-queue was given. A done ok refused with exit 7 (its open PR waits on its validate verdict, ar-8576) parks it in review. One refused with exit 9 (a plan phase whose box is still open, ar-9096) goes back to queued/ for its next start to tick it.
   # shellcheck disable=SC2016 # the inner shell's $1..$4: the prompt, max turns, the item and its session id
   "${detach[@]}" env AGENT_QUEUE_ITEM="$slug" bash -c '
     agentctl-run --agent ask-resume -p "$1" --max-turns "$2" ${4:+--session-id "$4"}; rc=$?
     item="$3"
-    close() { local r=0; agent-queue move "$item" "$@" >/dev/null || r=$?; [ "$r" != 7 ] || { set -- review; agent-queue move "$item" review >/dev/null && return; }; [ "$r" = 0 ] || echo "ask-resume: $item is left open: agent-queue move $item $*" >&2; }
+    close() { local r=0; agent-queue move "$item" "$@" >/dev/null || r=$?; [ "$r" != 7 ] || { set -- review; agent-queue move "$item" review >/dev/null && return; }; [ "$r" != 9 ] || { set -- queued --cause blocked; agent-queue move "$item" queued --cause blocked --why "its plan phase box is still open" >/dev/null && return; }; [ "$r" = 0 ] || echo "ask-resume: $item is left open: agent-queue move $item $*" >&2; }
     it="$(agent-queue show "$item" --json 2>/dev/null)"
     [ "$(jq -r .state <<<"$it")" = running ] || exit "$rc"
     if [ -n "$(jq -r ".pr // empty" <<<"$it")" ]; then close review
-    elif [ "$rc" = 0 ]; then close done --status ok
-    else close done --status failed; fi
+    elif [ "$rc" = 0 ]; then close done --status ok --why "ask answered, the session ended clean with no PR"
+    else close done --status failed --why "ask-resume run exited $rc with the item still running"; fi
     exit "$rc"' ask-resume "$cmd" "${ASK_RESUME_MAX_TURNS:-60}" "$slug" "$sid" \
     >>"$log/${project}.log" 2>&1 </dev/null
 }
 
 # asking_row <ask id>: the board row of the queue item that posted the ask, as `agent-queue set` words
-# (row=, and profile= and lane= when it has them), one a line; nothing when no item or no row, and a line on
+# (row=, and profile= and owner= when it has them), one a line; nothing when no item or no row, and a line on
 # stderr when the item has no row. The item is the ask's `task:` (agent-ask post records $AGENT_QUEUE_ITEM),
 # else the one its Claude session works; an ask no queue item posted (a runner's) has none, and says nothing.
 # The resume item shares that row, as a second item may (agent-land and reap close it with the last
@@ -150,7 +150,7 @@ asking_row() { # $1=id
     [ -n "$sid" ] && task="$(agent-queue mine --sid "$sid" --newest 2>/dev/null)" && [ -n "$task" ] || return 0
     it="$(agent-queue show "$task" --json 2>/dev/null)" || return 0
   fi
-  jq -r 'select((.row // "") != "") | "row=\(.row)", (.profile // empty | select(. != "") | "profile=\(.)"), (.lane // empty | select(. != "") | "lane=\(.)")' <<<"$it" |
+  jq -r 'select((.row // "") != "") | "row=\(.row)", (.profile // empty | select(. != "") | "profile=\(.)"), (.owner // empty | select(. != "") | "owner=\(.)")' <<<"$it" |
     grep . || echo "ask-resume: $1 was asked by queue item $task, which has no board row, so its resume item has none" >&2
 }
 
@@ -167,9 +167,9 @@ live_start_item() { # $1=command
   slug="${BASH_REMATCH[2]}"
   it="$(agent-queue show "$slug" --json 2>/dev/null)" || { printf '%s\n' "$cmd"; return 0; }
   state="$(jq -r '.state // empty' <<<"$it")"
-  case "$state" in queued | running | waiting | review | '') printf '%s\n' "$cmd"; return 0 ;; esac
+  case "$state" in queued | running | review | '') printf '%s\n' "$cmd"; return 0 ;; esac
   row="$(jq -r '.row // empty' <<<"$it")"
-  # Only a queued item is started: a running or waiting one is already on its way (a waiting one restarts on the answer).
+  # Only a queued item is started: a running one is already on its way.
   [ -n "$row" ] && live="$(agent-queue list --json --state queued)" || return 3
   live="$(jq -r --arg r "$row" --arg x "$slug" 'first(select(.slug != $x and (.row // "") == $r) | .slug)' <<<"$live")"
   [ -n "$live" ] || return 3

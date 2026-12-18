@@ -11,14 +11,8 @@ routes_store() {
     --notes "$BENCH_NOTES_CMD" --key-ere "$WATCH_KEY_ERE" --reserved-ere "$WATCH_ROW_RESERVED_ERE" "$@"
 }
 
-# watch_row <watch> -> its manifest's `row: <type>(<area>)` when `notes row parse` reads it back.
 # watch_fault <watch> -> the fault its evidence names, by its manifest's `fault:` ERE, no newline.
-# watch_title <watch> <since epoch> -> its red row's title up to the expected state.
-# watch_key <title> -> the key of that title.
-watch_row() { routes_store watch-row "$1"; }
 watch_fault() { routes_store watch-fault "$1"; }
-watch_title() { routes_store watch-title "$1" "$2"; }
-watch_key() { bench_store watch-key "$1"; }
 
 # triage_route <rows> -> key, text, priority, route, cause, item tags, a row each.
 triage_route() { routes_store triage-route <<<"$1"; }

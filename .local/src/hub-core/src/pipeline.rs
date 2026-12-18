@@ -11,12 +11,14 @@ use serde::{Deserialize, Serialize};
 use chrono::{Local, TimeZone};
 
 use crate::capacity::clock;
+use crate::display::Shown;
 
 /// One reason work stops at a step and how many items or passes it covers, counted by
 /// fleet-bench from the step's own record (`why` on a step).
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Reason {
-    pub reason: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub reason: Shown,
     pub n: u64,
 }
 
@@ -24,21 +26,27 @@ pub struct Reason {
 /// largest score past 1. The snapshot owns the choice, so no surface derives its own.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Headline {
-    pub step: String,
+    /// The step's registry id.
+    #[serde(rename = "step")]
+    pub chain_step: String,
     pub verdict: String,
     pub score: Option<f64>,
     /// `dispatch, held 1h04m (106% of 1h): load 18.4. Clears when the machine's load falls.`
-    pub text: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub text: Shown,
 }
 
 /// One subject that went wrong at a step in the last 24 hours (`notes log --steps`).
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Problem {
     pub ts: String,
-    pub subject: String,
+    /// The row or item it happened to, as the record names it.
+    #[serde(rename = "subject")]
+    pub target: String,
     pub kind: String,
     /// Empty when the record holds no cause.
-    pub why: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub why: Shown,
     pub n: usize,
 }
 
@@ -66,8 +74,10 @@ pub struct BoardCount {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct PromoteWhy {
     /// `held` or `refused`.
-    pub action: String,
-    pub why: String,
+    #[serde(rename = "action")]
+    pub state: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub why: Shown,
     pub n: u64,
 }
 
@@ -91,15 +101,16 @@ pub struct PromoteDay {
     /// The queued step's count when the snapshot was taken.
     pub queued: Option<u64>,
     /// The fleet lease holder, the machine that promotes; None when unread.
-    pub holder: Option<String>,
+    #[serde(rename = "holder")]
+    pub lease_holder: Option<String>,
 }
 
 /// One step (a registry state) or stage of the snapshot, as `pipeline_json` names its fields.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Step {
     /// The state's or stage's registry id: a stage row names it `stage`.
-    #[serde(alias = "stage")]
-    pub step: String,
+    #[serde(rename = "step", alias = "stage")]
+    pub stage: String,
     pub wip: Option<u64>,
     /// The median age of what it holds now, in minutes (the strip's wait).
     pub age_p50_min: Option<f64>,
@@ -121,9 +132,11 @@ pub struct Step {
     #[serde(default)]
     pub why: Vec<Reason>,
     /// What ends a stop, in the words of the gate that holds (dispatch).
-    pub clears: Option<String>,
-    /// The gate holding the main lane right now, and its kind (dispatch).
-    pub held: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::next_opt")]
+    pub clears: Option<Shown>,
+    /// The gate holding the main lane right now, and its gates.tsv id (dispatch).
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub held: Option<Shown>,
     pub held_kind: Option<String>,
     /// What the score measured and the bound it was taken against: minutes, or rows for promote.
     pub measure: Option<f64>,
@@ -166,9 +179,11 @@ pub struct Pipeline {
 /// One item the record holds open, and where its time in the last 24h went.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct Lane {
-    pub item: String,
+    #[serde(rename = "item")]
+    pub queue_item: String,
     /// The step it is in now.
-    pub step: String,
+    #[serde(rename = "step")]
+    pub chain_step: String,
     /// Minutes in that step so far, the whole stay.
     pub here_min: i64,
     /// Minutes in each step inside the last 24h, its current stay included.
@@ -252,16 +267,17 @@ impl Pipeline {
         self.steps
             .iter()
             .chain(&self.stages)
-            .find(|s| s.step == name)
+            .find(|s| s.stage == name)
     }
 
     /// The headline as one line, `Bottleneck: needs you, age p90 9h (137% of 4h): ...`, with the
     /// step in the surface's words (`name`) where the snapshot has the record's.
     pub fn headline_line(&self, name: impl Fn(&str) -> String) -> Option<String> {
         let h = self.headline.as_ref()?;
-        Some(match h.text.strip_prefix(&format!("{}, ", h.step)) {
-            Some(rest) => format!("Bottleneck: {}, {rest}", name(&h.step)),
-            None => format!("Bottleneck: {}", h.text),
+        let text = h.text.full();
+        Some(match text.strip_prefix(&format!("{}, ", h.chain_step)) {
+            Some(rest) => format!("Bottleneck: {}, {rest}", name(&h.chain_step)),
+            None => format!("Bottleneck: {text}"),
         })
     }
 
@@ -329,7 +345,7 @@ pub(crate) mod tests {
     #[test]
     fn the_snapshots_choice_stands_and_no_headline_is_none() {
         let p = snapshot(&[("queued", 3, 90.0, 1.5), ("waiting", 2, 540.0, 3.0)]);
-        assert_eq!(p.headline.unwrap().step, "waiting");
+        assert_eq!(p.headline.unwrap().chain_step, "waiting");
         let p = snapshot(&[("waiting", 2, 90.0, 0.9), ("running", 1, 60.0, 0.5)]);
         assert_eq!(p.headline_line(str::to_string), None);
         // The reader derives nothing: a snapshot whose steps are over but names no headline has none.
@@ -344,8 +360,8 @@ pub(crate) mod tests {
         let p = parse(
             r#"{"as_of": 7, "steps": [{"step": "queued", "wip": 3}],
                 "stages": [{"stage": "dispatch", "from": "queued", "to": "running", "wip": 21, "score": 1.06, "verdict": "stopped",
-                "measure": 64, "measure_bound": 60, "held": "slots, 41 live", "held_kind": "slots",
-                "clears": "Clears when a session ends", "why": [{"reason": "held by slots", "n": 14}],
+                "measure": 64, "measure_bound": 60, "held": "pace target: 41 live", "held_kind": "pace",
+                "clears": "Clears when a session ends", "why": [{"reason": "held by pace", "n": 14}],
                 "problems_n": 1,
                 "problems": [{"ts": "t", "subject": "a", "kind": "failed", "why": "", "n": 2}]}]}"#,
         )
@@ -359,8 +375,12 @@ pub(crate) mod tests {
             (Some(7), Some("stopped"), Some(1.06), 2)
         );
         assert_eq!(
-            (d.held_kind.as_deref(), d.clears.as_deref(), d.why[0].n),
-            (Some("slots"), Some("Clears when a session ends"), 14)
+            (
+                d.held_kind.as_deref(),
+                d.clears.as_ref().map(Shown::full),
+                d.why[0].n
+            ),
+            (Some("pace"), Some("Clears when a session ends"), 14)
         );
         assert_eq!(p.step("running"), None);
         // A step from before the fields existed reads None and no reasons, never ok.

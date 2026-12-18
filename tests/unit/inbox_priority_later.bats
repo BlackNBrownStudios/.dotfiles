@@ -10,8 +10,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   agent_conf_seed
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
+  source_untraced "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   LOG="$BATS_TEST_TMPDIR"
   say() { :; }
   proof_why() { :; }
@@ -20,7 +19,7 @@ setup() {
   RETAG='' ONLY='' REASONS=0
 }
 
-row() { printf '{"id":"%s","project":"scratch","lane":"agent","type":"fix","state":"open","untriaged":%s,"automation":%s,"raw":"- [ ] fix(a): %s"}' "$1" "$2" "$3" "$1"; }
+row() { printf '{"id":"%s","project":"scratch","owner":"agent","type":"fix","state":"open","untriaged":%s,"automation":%s,"raw":"- [ ] fix(a): %s"}' "$1" "$2" "$3" "$1"; }
 
 @test "the priority pass reads --later and asks an untriaged later-release row (ar-6525)" {
   printf '{"rows":[%s],"projects":[],"later":[%s,%s,%s]}' \

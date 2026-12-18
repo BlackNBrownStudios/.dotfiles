@@ -11,8 +11,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   agent_conf_seed
-  # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/bin/agentctl-inbox-plan"
+  source_untraced "$REPO_ROOT/.local/bin/agentctl-inbox-plan"
   LOG="$BATS_TEST_TMPDIR"
   say() { :; }
   notes() {
@@ -22,7 +21,7 @@ setup() {
   plan_row() { jq -r .id <<<"$1" >>"$LOG/picked"; PLANNED=$((PLANNED + 1)); }
 }
 
-row() { printf '{"id":"%s","project":"scratch","lane":"agent","state":"open","unbriefed":true,"since":"%s","text":"fix(a): %s","details":[]}' "$1" "$2" "$1"; }
+row() { printf '{"id":"%s","project":"scratch","owner":"agent","state":"open","unbriefed":true,"since":"%s","text":"fix(a): %s","details":[]}' "$1" "$2" "$1"; }
 
 @test "--backfill reads --later and briefs a later-release row after the open version's rows" {
   printf '{"rows":[%s],"later":[%s]}' "$(row sc-3 2026-12-01)" "$(row sc-2 2026-11-01)" >"$LOG/board.json"

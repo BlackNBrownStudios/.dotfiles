@@ -224,6 +224,37 @@ pub fn stamp_line(line: &str, today: NaiveDate, origin_if_new: NaiveDate) -> Str
     }
 }
 
+/// `text` cut before its trailing marker comment (`<!-- ... -->` at the end), its tags, stamps and
+/// any comment inside the words kept: the words an outbox or Inbox line files as.
+pub fn before_marker(text: &str) -> &str {
+    let t = text.trim_end();
+    match t.rfind("<!--") {
+        Some(i) if t.ends_with("-->") => t[..i].trim_end(),
+        _ => t,
+    }
+}
+
+/// `text` with every closed `<!-- ... -->` comment taken out and the gap it leaves one space: a
+/// row title as a writer gives it, whose marker only the filing writes. An unclosed `<!--` stays,
+/// and a text with no comment comes back as it is.
+pub fn without_comments(text: &str) -> String {
+    let (mut out, mut rest, mut cut) = (String::new(), text, false);
+    while let Some(i) = rest.find("<!--") {
+        let Some(j) = rest[i..].find("-->") else {
+            break;
+        };
+        out.push_str(&rest[..i]);
+        out.push(' ');
+        rest = &rest[i + j + 3..];
+        cut = true;
+    }
+    if !cut {
+        return text.to_string();
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Core text of a task line AS THE HUMAN TYPED IT: checkbox, HTML markers, created, due, done,
 /// priority and release tags and a legacy trailing day-count stripped, case preserved.
 ///
@@ -610,8 +641,11 @@ pub fn detail_lines(indent: &str, details: &[String]) -> Vec<String> {
 }
 
 /// Add `details` as indented lines at the end of the block of the first row in `## heading`
-/// that `pred` accepts (after its existing detail lines and children). None when the heading
-/// is absent or nothing matched.
+/// that `pred` accepts (after its existing detail lines and children). A detail whose lines the
+/// block already holds in a run, or an earlier detail of the same call wrote, is left out, so a
+/// writer that sends one symptom on every pass (fleet-triage's reopen and grouped rows) adds it
+/// once (ar-9703 held one reopen line four times). Content unchanged when every detail is there.
+/// None when the heading is absent or nothing matched.
 pub fn append_details<P>(
     content: &str,
     heading: &str,
@@ -626,8 +660,25 @@ where
     let row = lines[idx];
     let indent = &row[..row.len() - row.trim_start().len()];
     let at = brief_end(&lines, idx);
+    let mut held: Vec<String> = lines[idx + 1..at]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    let mut fresh: Vec<String> = Vec::new();
+    for d in details {
+        let run = brief_lines(indent, std::slice::from_ref(d));
+        if !run.is_empty() && held.windows(run.len()).any(|w| w == run.as_slice()) {
+            continue;
+        }
+        held.extend(run);
+        fresh.push(d.clone());
+    }
+    let new = brief_lines(indent, &fresh);
+    if new.is_empty() {
+        return Some(content.to_string());
+    }
     let mut out: Vec<String> = lines.iter().map(|s| (*s).to_string()).collect();
-    for (k, d) in brief_lines(indent, details).into_iter().enumerate() {
+    for (k, d) in new.into_iter().enumerate() {
         out.insert(at + k, d);
     }
     Some(rejoin(content, out))

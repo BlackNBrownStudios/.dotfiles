@@ -1,6 +1,8 @@
+mod causes;
 mod edits;
 mod file_steps;
 mod overlaps;
+mod owners;
 mod triage_off;
 mod twins_children;
 mod unfile;
@@ -52,7 +54,7 @@ pub(crate) fn vault(tag: &str, inbox: &str, tasks: &str) -> Vault {
     Vault { root, p, log }
 }
 
-/// A brief, so a row these tests put on an agent board passes its ready check (ready.rs).
+/// A brief, so an agent row these tests file passes its ready check (ready.rs).
 pub(crate) fn brief() -> Vec<String> {
     vec![
         "goal: the row is filed".into(),
@@ -60,7 +62,7 @@ pub(crate) fn brief() -> Vec<String> {
     ]
 }
 
-/// [`rows`] with [`brief`] under each, for a filing onto an agent board.
+/// [`rows`] with [`brief`] under each, for a filing of agent rows.
 fn briefed_rows(texts: &[&str]) -> Filing {
     let mut f = rows(texts);
     if let How::Rows { details, .. } = &mut f.how {
@@ -93,8 +95,8 @@ const SIBLINGS: &str = "## Tasks\n\
 \x20 was: #agent #from/ar-5604 fix(rest): focus pass, views, skills and the rest: 43 rows, reds first #normal\n";
 
 /// A board where six ordinary rows outrank an open epic on [`similar`], with a standing epic,
-/// a closed one, and an agent lane; and the live plans that read it.
-fn crowded() -> (Vec<(Lane, String)>, Vec<crate::live_plans::LivePlan>) {
+/// a closed one, and an agent-owned row; and the live plans that read it.
+fn crowded() -> (String, Vec<crate::live_plans::LivePlan>) {
     let mut human = String::from("## Tasks\n");
     for (n, w) in ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"]
         .iter()
@@ -108,7 +110,9 @@ fn crowded() -> (Vec<(Lane, String)>, Vec<crate::live_plans::LivePlan>) {
     human.push_str("- [ ] epic(ui): friends gather in one lobby <!-- id:lb-9 -->\n");
     human.push_str("- [ ] epic(ui): lobby player to standard <!-- id:lb-10 -->\n");
     human.push_str("- [x] epic(ui): the player lobby with friends <!-- id:lb-11 -->\n");
-    let agent = "## Tasks\n- [ ] fix(ui): the lobby player list is empty #low <!-- id:lb-20 -->\n";
+    human.push_str(
+        "- [ ] fix(ui): the lobby player list is empty #low #owner/agent <!-- id:lb-20 -->\n",
+    );
     let plan = |file: &str, title: &str, epic: &str| crate::live_plans::LivePlan {
         file: file.into(),
         title: title.into(),
@@ -128,10 +132,7 @@ fn crowded() -> (Vec<(Lane, String)>, Vec<crate::live_plans::LivePlan>) {
         ),
         plan("lb/d.md", "Lobby the player can open with friends", "zz-4"),
     ];
-    (
-        vec![(Lane::Human, human), (Lane::Agent, agent.into())],
-        plans,
-    )
+    (human, plans)
 }
 
 fn kinds(hits: &[Hit]) -> Vec<(String, Kind)> {

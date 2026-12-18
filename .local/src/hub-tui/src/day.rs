@@ -144,7 +144,7 @@ pub fn today(rec: Option<&Value>, p: Palette, now: i64, w: usize) -> Page {
     let Some(rec) = rec else {
         return Page {
             lines: vec![Line::styled(
-                "No day record yet. day-log.timer writes one every 5 minutes: systemctl --user status day-log.timer",
+                "No day record yet. The fleet-lease holder's day-log.timer writes one every 5 minutes: fleet-lease holder, then systemctl --user status day-log.timer there",
                 p.warn(),
             )],
             sections: vec![],
@@ -369,7 +369,7 @@ fn bench_body(
 pub fn history(days: &[DayRow], sel: usize, p: Palette, w: usize) -> Vec<Line<'static>> {
     if days.is_empty() {
         return vec![Line::styled(
-            "No day records yet. day-log.timer writes one every 5 minutes.",
+            "No day records yet. The fleet-lease holder's day-log.timer writes one every 5 minutes.",
             p.warn(),
         )];
     }

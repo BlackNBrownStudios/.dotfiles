@@ -1,5 +1,5 @@
 //! `notes ptask` as one hardened writer, run as the real binary against a throwaway HOME:
-//! every verb writes one event naming its row's id, the agent board refuses untyped,
+//! every verb writes one event naming its row's id, an agent row is refused untyped,
 //! size-less and near-duplicate rows, and concurrent writers mint distinct ids under the lock.
 
 use std::fs;
@@ -71,7 +71,7 @@ impl Home {
         let root = std::env::temp_dir().join(format!("ptask-writer-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let proj = root.join("notes/projects/current/demo");
-        fs::create_dir_all(proj.join("agent")).unwrap();
+        fs::create_dir_all(&proj).unwrap();
         fs::write(
             root.join("notes/projects/index.md"),
             "## Current\n- [[projects/current/demo/summary|demo]]\n",
@@ -81,11 +81,6 @@ impl Home {
         fs::write(
             proj.join("README.md"),
             "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n",
-        )
-        .unwrap();
-        fs::write(
-            proj.join("agent/README.md"),
-            "# demo - agent board\nVersion: v0.1.0\n\n## Tasks\n",
         )
         .unwrap();
         fs::write(
@@ -131,7 +126,12 @@ impl Home {
     }
 
     fn sheet(&self) -> String {
-        fs::read_to_string(self.0.join("notes/projects/current/demo/README.md")).unwrap()
+        fs::read_to_string(self.sheet_path()).unwrap()
+    }
+
+    /// `demo`'s one sheet, which holds both owners' rows.
+    fn sheet_path(&self) -> PathBuf {
+        self.0.join("notes/projects/current/demo/README.md")
     }
 
     /// `notes <args>` as this HOME's person runs it; an agent row it adds carries [`GOAL`] and
@@ -173,14 +173,6 @@ impl Home {
         self.cmd(args).output().unwrap()
     }
 
-    fn board(&self) -> String {
-        fs::read_to_string(self.board_path()).unwrap()
-    }
-
-    fn board_path(&self) -> PathBuf {
-        self.0.join("notes/projects/current/demo/agent/README.md")
-    }
-
     /// `(action, id)` of every event written today.
     fn events(&self) -> Vec<(String, Option<String>)> {
         let out = self.run(&["log", "--json"]);
@@ -211,7 +203,7 @@ fn a_reason_is_written_with_its_priority_and_a_bad_one_is_refused() {
             "chore(ci): tidy the cache #size/s",
         ],
     ));
-    let first = h.board();
+    let first = h.sheet();
     assert!(
         first.contains("chore(ci): tidy the cache")
             && first.contains("#why/upkeep")
@@ -220,7 +212,7 @@ fn a_reason_is_written_with_its_priority_and_a_bad_one_is_refused() {
     );
     // retag to a high reason: both the reason and the priority change, one reason stays
     ok(&agent(&h, &["tag", "--why", "red-main", "tidy the cache"]));
-    let board = h.board();
+    let board = h.sheet();
     assert!(
         board.contains("#high") && board.contains("#why/red-main"),
         "{board}"
@@ -229,7 +221,7 @@ fn a_reason_is_written_with_its_priority_and_a_bad_one_is_refused() {
         !board.contains("#why/upkeep") && !board.contains("#low"),
         "{board}"
     );
-    let kept = h.board();
+    let kept = h.sheet();
     // NEGATIVE CONTROLS: nothing is written for each of these
     for args in [
         vec!["tag", "--why", "nope", "tidy the cache"],
@@ -252,7 +244,7 @@ fn a_reason_is_written_with_its_priority_and_a_bad_one_is_refused() {
             "{args:?}: {}",
             String::from_utf8_lossy(&o.stderr)
         );
-        assert_eq!(h.board(), kept, "{args:?} wrote");
+        assert_eq!(h.sheet(), kept, "{args:?} wrote");
     }
     let feed = h.run(&["board", "--json"]);
     ok(&feed);
@@ -264,7 +256,7 @@ fn a_reason_is_written_with_its_priority_and_a_bad_one_is_refused() {
 }
 
 fn agent(h: &Home, verb: &[&str]) -> Output {
-    let mut args = vec!["ptask", "demo", "--agent"];
+    let mut args = vec!["ptask", "demo", "--owner", "agent"];
     args.extend_from_slice(verb);
     h.run(&args)
 }
@@ -277,7 +269,7 @@ const CHECK: &str = "check: the menu test passes";
 /// `args` with [`GOAL`] and [`CHECK`] as detail lines when they add an agent row that names no
 /// goal of its own.
 fn briefed(args: &mut Vec<&str>) {
-    let adds = args.contains(&"add") && args.contains(&"--agent");
+    let adds = args.contains(&"add") && args.windows(2).any(|w| w == ["--owner", "agent"]);
     if adds && !args.iter().any(|a| a.starts_with("goal: ")) {
         args.extend(["--detail", GOAL, "--detail", CHECK]);
     }
@@ -346,7 +338,7 @@ fn a_multi_line_add_stamps_its_id_on_the_row_line_so_done_finds_it() {
             "fix(tests): menu fails some nights #size/s\n  Quarantined for the nightly.",
         ],
     ));
-    let board = h.board();
+    let board = h.sheet();
     let row = board.lines().find(|l| l.starts_with("- [ ]")).unwrap();
     assert!(row.ends_with("<!-- id:dm-1 -->"), "{board}");
     assert!(
@@ -355,10 +347,10 @@ fn a_multi_line_add_stamps_its_id_on_the_row_line_so_done_finds_it() {
     );
     ok(&agent(&h, &["done", "--proof", "pr:9", "dm-1"]));
     assert!(
-        h.board()
+        h.sheet()
             .contains("- [x] fix(tests): menu fails some nights"),
         "{}",
-        h.board()
+        h.sheet()
     );
 
     // The human's own words still go to the inbox as typed, every line of them.
@@ -379,17 +371,17 @@ fn a_multi_line_add_stamps_its_id_on_the_row_line_so_done_finds_it() {
 #[test]
 fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_one() {
     let h = Home::new("refuse");
-    let before = h.board();
+    let before = h.sheet();
     let untyped = agent(&h, &["add", "menu flickers #size/s"]);
     assert_eq!(untyped.status.code(), Some(1));
-    assert_eq!(h.board(), before, "a refused add writes nothing");
+    assert_eq!(h.sheet(), before, "a refused add writes nothing");
 
     // No size: the row is left unsized.
     ok(&agent(
         &h,
         &["add", "fix(ui): the pause menu flickers on resume"],
     ));
-    assert!(!h.board().contains("#size/"), "{}", h.board());
+    assert!(!h.sheet().contains("#size/"), "{}", h.sheet());
     let twin = agent(
         &h,
         &["add", "fix(ui): pause menu flickers on resume #size/m"],
@@ -404,7 +396,7 @@ fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_
         "names the open row: {}",
         String::from_utf8_lossy(&twin.stderr)
     );
-    assert_eq!(ids(&h.board()), ["dm-1"]);
+    assert_eq!(ids(&h.sheet()), ["dm-1"]);
     // inbox-triage rewrites a filed row's area; the filer's same words again are still that row.
     let rescoped = agent(
         &h,
@@ -418,7 +410,7 @@ fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_
         Some(3),
         "the area does not make it a new row"
     );
-    assert_eq!(ids(&h.board()), ["dm-1"]);
+    assert_eq!(ids(&h.sheet()), ["dm-1"]);
 
     ok(&agent(
         &h,
@@ -439,7 +431,7 @@ fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_
         String::from_utf8_lossy(&same_pr.stderr)
     );
     assert_eq!(
-        ids(&h.board()),
+        ids(&h.sheet()),
         ["dm-1", "dm-2"], // the fix dm-1 ranks above the same-priority feat dm-2 (hc-1703)
         "the refused add wrote nothing"
     );
@@ -448,26 +440,26 @@ fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_
 #[test]
 fn propose_types_what_add_would_refuse_and_writes_nothing() {
     let h = Home::new("propose");
-    let before = h.board();
+    let before = h.sheet();
     let out = agent(&h, &["propose", "--", "the menu fails on resume #high"]);
     ok(&out);
     let row = String::from_utf8_lossy(&out.stdout).trim().to_string();
     assert_eq!(row, "fix(demo): the menu fails on resume");
-    assert_eq!(h.board(), before, "propose writes nothing");
+    assert_eq!(h.sheet(), before, "propose writes nothing");
     assert!(h.events().is_empty(), "propose records nothing");
 
     ok(&agent(&h, &["add", &format!("{row} #size/s")]));
-    assert_eq!(ids(&h.board()), ["dm-1"]);
+    assert_eq!(ids(&h.sheet()), ["dm-1"]);
 }
 
 #[test]
 fn doctor_lists_each_untyped_row_with_the_edit_that_types_it() {
     let h = Home::new("untyped");
-    let path = h.board_path();
-    let board = h.board();
+    let path = h.sheet_path();
+    let board = h.sheet();
     fs::write(
         &path,
-        format!("{board}\n- [ ] the menu fails on resume <!-- id:dm-7 -->\n"),
+        format!("{board}\n- [ ] the menu fails on resume #owner/agent <!-- id:dm-7 -->\n"),
     )
     .unwrap();
     let out = h.run(&["doctor", "--projects", "--untyped"]);
@@ -510,12 +502,12 @@ fn edit_text_keeps_the_rows_size_and_points_tags() {
     // door takes no `#plan` row, so the tag goes on once the row is there.
     ok(&agent(&h, &["add", "fix(ui): sound lags #size/m"]));
     ok(&agent(&h, &["tag", "--add", "plan", "sound lags"]));
-    assert!(h.board().contains("#plan"), "{}", h.board());
+    assert!(h.sheet().contains("#plan"), "{}", h.sheet());
     ok(&agent(
         &h,
         &["edit", "dm-2", "--text", "fix(ui): sound is late"],
     ));
-    let row = h.board();
+    let row = h.sheet();
     assert!(
         row.contains("sound is late") && row.contains("#size/m") && !row.contains("#plan"),
         "{row}"
@@ -524,7 +516,7 @@ fn edit_text_keeps_the_rows_size_and_points_tags() {
         &h,
         &["edit", "dm-1", "--text", "fix(ui): menu blinks"],
     ));
-    let row = h.board();
+    let row = h.sheet();
     assert!(
         row.contains("menu blinks") && row.contains("#size/s") && row.contains("#pts/2"),
         "{row}"
@@ -538,7 +530,7 @@ fn edit_text_keeps_the_rows_size_and_points_tags() {
             "fix(ui): menu blinks on resume #size/m",
         ],
     ));
-    let row = h.board();
+    let row = h.sheet();
     assert!(
         row.contains("#size/m") && !row.contains("#size/s") && !row.contains("#pts/2"),
         "{row}"
@@ -550,12 +542,12 @@ fn ambiguous_words_write_nothing() {
     let h = Home::new("ambig");
     ok(&agent(&h, &["add", "fix(ui): menu flickers #size/s"]));
     ok(&agent(&h, &["add", "fix(ui): menu lags on load #size/s"]));
-    let before = h.board();
+    let before = h.sheet();
     let o = agent(&h, &["done", "--proof", "pr:1", "menu"]);
     assert_eq!(o.status.code(), Some(1));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("dm-1") && err.contains("dm-2"), "{err}");
-    assert_eq!(h.board(), before);
+    assert_eq!(h.sheet(), before);
 }
 
 // nc-47: start and drop (rm) refuse an ambiguous match like done does.
@@ -564,7 +556,7 @@ fn start_and_drop_refuse_ambiguous_words_too() {
     let h = Home::new("ambig-verbs");
     ok(&agent(&h, &["add", "fix(ui): menu flickers #size/s"]));
     ok(&agent(&h, &["add", "fix(ui): menu lags on load #size/s"]));
-    let before = h.board();
+    let before = h.sheet();
     for verb in [
         &["start", "menu"][..],
         &["drop", "--why", "stale", "menu"][..],
@@ -573,10 +565,10 @@ fn start_and_drop_refuse_ambiguous_words_too() {
         assert_eq!(o.status.code(), Some(1), "{verb:?}");
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(err.contains("dm-1") && err.contains("dm-2"), "{err}");
-        assert_eq!(h.board(), before, "{verb:?} wrote");
+        assert_eq!(h.sheet(), before, "{verb:?} wrote");
     }
     ok(&agent(&h, &["start", "flickers"]));
-    assert_ne!(h.board(), before);
+    assert_ne!(h.sheet(), before);
 }
 
 #[test]
@@ -587,7 +579,8 @@ fn concurrent_adds_mint_distinct_ids() {
             h.cmd(&[
                 "ptask",
                 "demo",
-                "--agent",
+                "--owner",
+                "agent",
                 "add",
                 &format!("chore(race{i}): writer number {i} #size/s"),
             ])
@@ -600,10 +593,10 @@ fn concurrent_adds_mint_distinct_ids() {
     for k in kids {
         ok(&k.wait_with_output().unwrap());
     }
-    let mut got = ids(&h.board());
+    let mut got = ids(&h.sheet());
     got.sort();
     got.dedup();
-    assert_eq!(got.len(), 8, "{}", h.board());
+    assert_eq!(got.len(), 8, "{}", h.sheet());
 }
 
 #[test]
@@ -618,18 +611,18 @@ fn an_id_is_never_reused_after_its_row_leaves() {
         &["add", "fix(ui): second row of the board #size/s"],
     ));
     // The row holding the highest id leaves every sheet (hand-deleted, or moved away).
-    let board = h.board();
+    let board = h.sheet();
     let kept: String = board
         .lines()
         .filter(|l| !l.contains("id:dm-2"))
         .map(|l| format!("{l}\n"))
         .collect();
-    fs::write(h.board_path(), kept).unwrap();
+    fs::write(h.sheet_path(), kept).unwrap();
     ok(&agent(
         &h,
         &["add", "fix(ui): third row of the board #size/s"],
     ));
-    let mut got = ids(&h.board());
+    let mut got = ids(&h.sheet());
     got.sort();
     assert_eq!(got, ["dm-1", "dm-3"]);
     assert!(Path::new(&h.0.join("notes/projects/current/demo/.ids")).is_file());
@@ -644,17 +637,20 @@ fn an_unlinked_leaf_goes_under_its_systems_standing_epic_filed_once() {
     h.systems(Some(SYSTEMS));
     let first = agent(&h, &["add", "fix(ui): pause menu is slow #size/s"]);
     ok(&first);
-    let sheet = h.sheet();
+    let board = h.sheet();
     assert!(
-        sheet.contains("- [ ] epic(ui): ui to standard") && sheet.contains("id:dm-1"),
-        "the missing standing epic is filed on the human sheet: {sheet}"
+        board.contains("- [ ] epic(ui): ui to standard") && board.contains("id:dm-1"),
+        "the missing standing epic is filed as a human row: {board}"
     );
-    let board = h.board();
     assert!(
         board.contains("fix(ui): pause menu is slow") && board.contains("#of/dm-1"),
         "{board}"
     );
-    assert_eq!(ids(&board), ["dm-2"], "the row's id follows the epic's");
+    assert_eq!(
+        ids(&board),
+        ["dm-1", "dm-2"],
+        "the row's id follows the epic's"
+    );
     // agent-queue merges stderr and reads the first `id:` as its row's: the epic's must not be it.
     let merged = format!(
         "{}{}",
@@ -674,16 +670,18 @@ fn an_unlinked_leaf_goes_under_its_systems_standing_epic_filed_once() {
         "{sheet}"
     );
     assert_eq!(
-        h.board().matches("#of/dm-1").count(),
+        sheet
+            .lines()
+            .filter(|l| l.contains("#of/dm-1") && l.contains("#owner/agent"))
+            .count(),
         2,
-        "both agent rows: {}",
-        h.board()
+        "both agent rows: {sheet}"
     );
     assert!(
         sheet
             .lines()
             .any(|l| l.contains("the pause menu keys") && l.contains("#of/dm-1")),
-        "a human-sheet leaf links too: {sheet}"
+        "a human leaf links too: {sheet}"
     );
     assert_eq!(
         h.events().iter().filter(|(a, _)| a == "added").count(),
@@ -697,7 +695,7 @@ fn a_free_area_a_parent_or_no_system_list_leaves_the_row_as_written() {
     let h = Home::new("standing-neg");
     // NEGATIVE CONTROL: no system list (the lookup exits 2), and the row is still written.
     ok(&agent(&h, &["add", "fix(ui): pause menu is slow #size/s"]));
-    assert!(!h.board().contains("#of/"), "{}", h.board());
+    assert!(!h.sheet().contains("#of/"), "{}", h.sheet());
     h.systems(Some(SYSTEMS));
     ok(&agent(
         &h,
@@ -707,7 +705,7 @@ fn a_free_area_a_parent_or_no_system_list_leaves_the_row_as_written() {
         &h,
         &["add", "fix(ui): resume flickers #size/s #of/dm-9"],
     ));
-    let board = h.board();
+    let board = h.sheet();
     assert!(
         board
             .lines()
@@ -777,7 +775,7 @@ fn edit_link_puts_an_existing_row_under_its_systems_standing_epic() {
         &h,
         &["edit", "dm-2", "--text", "fix(ui): resume flickers #size/s"],
     ));
-    assert!(!h.board().contains("#of/"), "{}", h.board());
+    assert!(!h.sheet().contains("#of/"), "{}", h.sheet());
     ok(&agent(
         &h,
         &[
@@ -789,7 +787,7 @@ fn edit_link_puts_an_existing_row_under_its_systems_standing_epic() {
         ],
     ));
     let row = h
-        .board()
+        .sheet()
         .lines()
         .find(|l| l.contains("pause menu is slow"))
         .map(str::to_string)
@@ -817,9 +815,9 @@ fn edit_link_puts_an_existing_row_under_its_systems_standing_epic() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        !h.board().contains("resume flickers again"),
+        !h.sheet().contains("resume flickers again"),
         "{}",
-        h.board()
+        h.sheet()
     );
     // An edit that matches no row files no standing epic before it fails.
     let out = agent(
@@ -860,13 +858,35 @@ fn closing_an_epics_last_leaf_leaves_the_epic_open_and_files_no_row() {
         &h,
         &["add", "feat(ui): a resume button #size/s #of/dm-1"],
     ));
+    // Every row line, and the human rows alone: a close moves only its own agent row.
+    let rows = |s: &str| -> Vec<String> {
+        s.lines()
+            .filter(|l| l.starts_with("- [") && l.len() > 6)
+            .map(str::to_string)
+            .collect()
+    };
+    let human = |s: &str| -> Vec<String> {
+        rows(s)
+            .into_iter()
+            .filter(|l| !l.contains("#owner/agent"))
+            .collect()
+    };
     let before = h.sheet();
-    // A close that leaves a leaf open, then the last one: neither writes the human sheet.
+    // A close that leaves a leaf open, then the last one: neither touches a human row.
     ok(&agent(&h, &["done", "dm-2", "--proof", "pr:1"]));
-    assert_eq!(h.sheet(), before, "a leaf still open");
+    assert_eq!(human(&h.sheet()), human(&before), "a leaf still open");
     ok(&agent(&h, &["done", "dm-3", "--proof", "pr:2"]));
     let sheet = h.sheet();
-    assert_eq!(sheet, before, "the human sheet is untouched");
+    assert_eq!(
+        human(&sheet),
+        human(&before),
+        "the human rows are untouched"
+    );
+    assert_eq!(
+        rows(&sheet).len(),
+        rows(&before).len(),
+        "no row is filed: {sheet}"
+    );
     assert!(!sheet.contains("verify dm-1"), "{sheet}");
     assert!(
         sheet.contains("- [ ] epic(ui): the pause menu feels instant"),
@@ -915,7 +935,7 @@ fn a_brief_round_trips_through_add_edit_and_board_json_byte_for_byte() {
             BRIEF,
         ],
     ));
-    assert_eq!(board_details(&h, "dm-1").join("\n"), BRIEF, "{}", h.board());
+    assert_eq!(board_details(&h, "dm-1").join("\n"), BRIEF, "{}", h.sheet());
 
     // A second --detail lands after the first, separated by what it carries.
     ok(&agent(
@@ -928,16 +948,16 @@ fn a_brief_round_trips_through_add_edit_and_board_json_byte_for_byte() {
         ],
     ));
     let want = format!("{BRIEF}\nmore:\n  indented\n\nafter a gap");
-    assert_eq!(board_details(&h, "dm-1").join("\n"), want, "{}", h.board());
+    assert_eq!(board_details(&h, "dm-1").join("\n"), want, "{}", h.sheet());
 
     // A sweep (every save runs one) and a second row beside it change nothing in the brief.
     ok(&agent(
         &h,
         &["add", "fix(board): second row #size/s #urgent"],
     ));
-    ok(&h.run(&["ptask", "demo", "--agent", "sweep"]));
-    assert_eq!(board_details(&h, "dm-1").join("\n"), want, "{}", h.board());
-    assert_eq!(board_details(&h, "dm-2"), [GOAL, CHECK], "{}", h.board());
+    ok(&h.run(&["ptask", "demo", "--owner", "agent", "sweep"]));
+    assert_eq!(board_details(&h, "dm-1").join("\n"), want, "{}", h.sheet());
+    assert_eq!(board_details(&h, "dm-2"), [GOAL, CHECK], "{}", h.sheet());
 }
 
 #[test]
@@ -957,7 +977,7 @@ fn edit_brief_replaces_the_brief_and_a_checklist_in_it_files_no_row() {
         board_details(&h, "dm-1").join("\n"),
         checklist,
         "{}",
-        h.board()
+        h.sheet()
     );
     // NEGATIVE CONTROL for the escape: the checklist is no row of its own on the board.
     let out = h.run(&["board", "--json"]);
@@ -968,30 +988,25 @@ fn edit_brief_replaces_the_brief_and_a_checklist_in_it_files_no_row() {
             .iter()
             .any(|r| r["text"].as_str().is_some_and(|t| t.contains("P1 one"))),
         "{}",
-        h.board()
+        h.sheet()
     );
 
     ok(&agent(&h, &["edit", "dm-1", "--brief", BRIEF]));
-    assert_eq!(board_details(&h, "dm-1").join("\n"), BRIEF, "{}", h.board());
+    assert_eq!(board_details(&h, "dm-1").join("\n"), BRIEF, "{}", h.sheet());
     assert!(
-        h.board().contains("feat(board): a planned task"),
+        h.sheet().contains("feat(board): a planned task"),
         "{}",
-        h.board()
+        h.sheet()
     );
     // A brief that opens with a dash is a value, not a flag.
-    ok(&agent(
-        &h,
-        &["edit", "dm-1", "--brief", "- step one\n- step two"],
-    ));
+    let dashed = format!("- step one\n- step two\n{GOAL}\n{CHECK}");
+    ok(&agent(&h, &["edit", "dm-1", "--brief", &dashed]));
     assert_eq!(
         board_details(&h, "dm-1").join("\n"),
-        "- step one\n- step two",
+        dashed,
         "{}",
-        h.board()
+        h.sheet()
     );
-    // An empty brief clears it: agent-queue retask to a one-line task leaves the row its words alone.
-    ok(&agent(&h, &["edit", "dm-1", "--brief", ""]));
-    assert!(board_details(&h, "dm-1").is_empty(), "{}", h.board());
 
     let out = agent(
         &h,
@@ -1000,9 +1015,50 @@ fn edit_brief_replaces_the_brief_and_a_checklist_in_it_files_no_row() {
     assert!(!out.status.success(), "--brief with --text is refused");
 }
 
-/// `ptask demo --agent add <text> [flags]` as `env` writes it, on top of this HOME's clean env.
+/// ar-9989: `edit --brief` asks the ready check's brief test (`needs_brief`) before it writes, as
+/// `split` does: a brief with no `goal:` (ar-9902 was shaped with ctx/approach/test/check alone),
+/// or none at all, would leave the open agent row unbriefed and dispatch would shape it again.
+#[test]
+fn edit_brief_refuses_a_brief_that_leaves_an_agent_row_unbriefed() {
+    let h = Home::new("brief-refused");
+    ok(&agent(&h, &["add", "fix(menu): it flickers #size/s"]));
+    let before = h.sheet();
+    for brief in [
+        "ctx: seen in the nightly\napproach: debounce\ncheck: the menu test passes",
+        "goal: the menu holds still",
+        "",
+    ] {
+        let out = agent(&h, &["edit", "dm-1", "--brief", brief]);
+        assert!(!out.status.success(), "{brief:?} was taken: {}", h.sheet());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("unbriefed"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(h.sheet(), before, "{brief:?} wrote the sheet");
+    }
+    // NEGATIVE CONTROL: a goal plus a check is a brief, and it is written.
+    let good = "goal: the menu holds still\ncheck: the flicker test passes";
+    ok(&agent(&h, &["edit", "dm-1", "--brief", good]));
+    assert_eq!(board_details(&h, "dm-1").join("\n"), good, "{}", h.sheet());
+    // A writer copying another record's text (agent-queue retask, project-stage-check) names it.
+    ok(&agent(
+        &h,
+        &["edit", "dm-1", "--allow-unbriefed", "--brief", "new words"],
+    ));
+    assert_eq!(board_details(&h, "dm-1"), ["new words"], "{}", h.sheet());
+    // An empty one clears the brief: retask to a one-line task, a row whose only detail was the
+    // shaping paragraph.
+    ok(&agent(
+        &h,
+        &["edit", "dm-1", "--allow-unbriefed", "--brief", ""],
+    ));
+    assert!(board_details(&h, "dm-1").is_empty(), "{}", h.sheet());
+}
+
+/// `ptask demo --owner agent add <text> [flags]` as `env` writes it, on top of this HOME's clean env.
 fn add_as(h: &Home, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output {
-    let mut args = vec!["ptask", "demo", "--agent", "add"];
+    let mut args = vec!["ptask", "demo", "--owner", "agent", "add"];
     args.extend_from_slice(flags);
     args.push(text);
     let mut c = h.cmd(&args);
@@ -1018,7 +1074,7 @@ fn outbox(h: &Home) -> String {
 #[test]
 fn a_queue_items_agent_add_goes_to_the_outbox_and_writes_no_row() {
     let h = Home::new("inboxed");
-    let before = h.board();
+    let before = h.sheet();
     let o = add_as(
         &h,
         &[("AGENT_QUEUE_ITEM", "abcdef01")],
@@ -1032,7 +1088,7 @@ fn a_queue_items_agent_add_goes_to_the_outbox_and_writes_no_row() {
         String::from_utf8_lossy(&o.stderr)
     );
     assert!(String::from_utf8_lossy(&o.stdout).starts_with("inboxed:"));
-    assert_eq!(h.board(), before, "no row on the board");
+    assert_eq!(h.sheet(), before, "no row on the board");
     let ob = outbox(&h);
     assert!(
         ob.contains("#agent #p:demo #from/abcdef01 fix(ui): the pause menu flickers #size/s"),
@@ -1048,7 +1104,7 @@ fn a_queue_items_agent_add_goes_to_the_outbox_and_writes_no_row() {
         1,
         "{ob}"
     );
-    assert!(ids(&h.board()).is_empty());
+    assert!(ids(&h.sheet()).is_empty());
 }
 
 #[test]
@@ -1146,7 +1202,7 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
             &h,
             "agent-ask",
             &[sess],
-            &["--agent"],
+            &["--owner", "agent"],
             &["--origin", "agent-ask"],
             "chore(ask): a session's tool #size/s",
         )),
@@ -1157,7 +1213,7 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
             &h,
             "agent-queue",
             &[sess, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
-            &["--agent"],
+            &["--owner", "agent"],
             &["--origin", "plan"],
             "feat(ui): phase two #size/s",
         )),
@@ -1169,8 +1225,9 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
 fn a_runners_row_waits_and_a_persons_shell_files_its_own_and_its_want() {
     let h = Home::new("direct-runner");
     let code = |o: Output| o.status.code();
-    // A runner is named by AGENTCTL_NAME, which is also an --origin it may pass; its row waits too.
-    for flags in [vec![], vec!["--origin", "ask-sweep"]] {
+    // A runner is named by AGENTCTL_NAME, which is also an --origin it may pass with its --cause
+    // (the cause door: `an_origin_named_machine_row_without_a_cause_is_refused`); its row waits too.
+    for flags in [vec![], vec!["--origin", "ask-sweep", "--cause", "sweep:a"]] {
         let o = add_as(
             &h,
             &[("AGENTCTL_NAME", "ask-sweep")],
@@ -1179,7 +1236,7 @@ fn a_runners_row_waits_and_a_persons_shell_files_its_own_and_its_want() {
         );
         assert_eq!(code(o), Some(4));
     }
-    assert!(ids(&h.board()).is_empty(), "{}", h.board());
+    assert!(ids(&h.sheet()).is_empty(), "{}", h.sheet());
     // A person's shell has no session, item or runner in its environment; its want files.
     ok(&add_as(&h, &[], &[], "fix(menu): typed by hand #size/s"));
     ok(&add_as(
@@ -1188,13 +1245,13 @@ fn a_runners_row_waits_and_a_persons_shell_files_its_own_and_its_want() {
         &["--want", "voice"],
         "fix(menu): said aloud #size/s",
     ));
-    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
+    assert_eq!(ids(&h.sheet()).len(), 2, "{}", h.sheet());
     assert!(
-        h.board()
+        h.sheet()
             .lines()
             .any(|l| l.contains("said aloud") && l.contains("#requested")),
         "{}",
-        h.board()
+        h.sheet()
     );
 }
 
@@ -1229,8 +1286,8 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
             .code(),
         Some(4)
     );
-    assert_eq!(h.sheet(), before, "no row on the human sheet");
-    assert!(ids(&h.board()).is_empty());
+    assert_eq!(h.sheet(), before, "no row on the sheet");
+    assert!(ids(&h.sheet()).is_empty());
     let ob = outbox(&h);
     for line in [
         "#p:demo #from/abcdef01 fix(ui): a human-lane row",
@@ -1241,7 +1298,7 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
         assert!(ob.contains(line), "{line}\n{ob}");
     }
     assert!(
-        // An epic lives on the human sheet, so even an --agent one carries no #agent for triage.
+        // An epic is the human's, so even an --owner agent one carries no #agent for triage.
         !ob.contains("#agent #p:demo #from/abcdef01 fix(ui): a human")
             && !ob.contains("#agent #p:demo #from/abcdef01 epic(ui)"),
         "{ob}"
@@ -1269,7 +1326,7 @@ fn a_sessions_raw_words_wait_in_the_sheet_inbox_and_only_the_ingest_runner_files
     );
     assert_eq!(o.status.code(), Some(4));
     assert!(!h.sheet().contains("epic(stage)"), "{}", h.sheet());
-    // The intake runner files an epic on the human sheet; NEGATIVE CONTROL: on the board, refused.
+    // The intake runner files an epic as a human row; NEGATIVE CONTROL: as an agent row, refused.
     let plan = [("AGENTCTL_NAME", "inbox-plan")];
     ok(&add_human(&h, &plan, "epic(stage): beta to standard"));
     assert!(
@@ -1360,12 +1417,54 @@ fn any_runner_or_a_session_that_inherited_a_runner_name_is_inboxed() {
         "fix(b): inherited name #size/s",
     );
     assert_eq!(o.status.code(), Some(4));
-    assert!(ids(&h.board()).is_empty());
+    assert!(ids(&h.sheet()).is_empty());
     let ob = outbox(&h);
     assert!(
         ob.contains("#from/some-runner fix(a)") && ob.contains("#from/abcdef01 fix(b)"),
         "{ob}"
     );
+}
+
+#[test]
+fn an_origin_named_machine_row_without_a_cause_is_refused() {
+    let h = Home::new("cause-door");
+    let runner = [("AGENTCTL_NAME", "ask-sweep")];
+    let text = "fix(ask): a stuck ask #size/s";
+    // A runner vouching for its own name files a fault, so it names the fault's cause.
+    let o = add_as(&h, &runner, &["--origin", "ask-sweep"], text);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("carries --cause"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(ids(&h.sheet()).is_empty(), "{}", h.sheet());
+    assert!(!outbox(&h).contains("a stuck ask"), "{}", outbox(&h));
+    // NEGATIVE CONTROL: the same add with its cause waits in the outbox, carrying it.
+    let o = add_as(
+        &h,
+        &runner,
+        &["--origin", "ask-sweep", "--cause", "ask:x1"],
+        text,
+    );
+    assert_eq!(o.status.code(), Some(4), "{o:?}");
+    assert!(outbox(&h).contains("cause:ask:x1"), "{}", outbox(&h));
+    // An origin whose rows another record owns passes with no cause while its admission row is on.
+    let ask = [("AGENTCTL_NAME", "agent-ask")];
+    let o = add_as(
+        &h,
+        &ask,
+        &["--origin", "agent-ask"],
+        "chore(ask): deliver x2 #size/s",
+    );
+    assert_eq!(o.status.code(), Some(4), "{o:?}");
+    // A person's --origin is theirs to name, and the door is for machines.
+    ok(&add_as(
+        &h,
+        &[],
+        &["--origin", "ask-sweep"],
+        "fix(menu): by hand #size/s",
+    ));
 }
 
 /// A session the human opened: `CLAUDE_CODE_SESSION_ID` with no queue item or runner.

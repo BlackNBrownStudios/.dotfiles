@@ -43,7 +43,7 @@ fn add_of(project: &str, mode: &str, priority: &str, tags: &str, task: &str) -> 
         mode: mode.into(),
         priority: priority.into(),
         tags: tags.into(),
-        task: task.into(),
+        item_text: task.into(),
         ..Add::default()
     }
 }
@@ -69,10 +69,10 @@ fn slugs(items: &[Item]) -> Vec<&str> {
 }
 
 const SUGGEST: &str = concat!(
-    r##"{"profile":"bnb","project":"shape-city","stage":"beta","lane":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high #size/s <!-- id:bar-17 -->","repo":"/r","prio":1,"priority":"high","tier":2,"line":"f508","worker":"requested","wrank":0,"due":0,"due_in":0,"age":5,"why":"due today, #high, beta","auto":true,"area":"","verdict":"dispatch","held":false}"##,
+    r##"{"profile":"bnb","project":"shape-city","stage":"beta","owner":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high #size/s <!-- id:bar-17 -->","repo":"/r","prio":1,"priority":"high","tier":2,"line":"f508","worker":"requested","wrank":0,"due":0,"due_in":0,"age":5,"why":"due today, #high, beta","auto":true,"area":"","verdict":"dispatch","held":false}"##,
     "\n",
     "not json\n",
-    r##"{"profile":"personal","project":"trader","stage":"alpha","lane":"human","key":"backtest report","text":"- [ ] backtest report","why":"#high, alpha, 9d old","auto":false,"verdict":"unjudged","held":true,"area":"unity"}"##,
+    r##"{"profile":"personal","project":"trader","stage":"alpha","owner":"human","key":"backtest report","text":"- [ ] backtest report","why":"#high, alpha, 9d old","auto":false,"verdict":"unjudged","held":true,"area":"unity"}"##,
     "\n",
 );
 
@@ -89,7 +89,7 @@ fn table() -> Queue {
             "\n",
             r#"{"slug":"c","state":"done","project":"dotfiles","type":"feat","size":"m","account":"k2","started":"2026-11-06T08:00:00Z","finished":"2026-11-06T10:00:00Z","task":"feat(hub): timing"}"#,
             "\n",
-            r#"{"slug":"d","state":"waiting","project":"dotfiles","type":"fix","started":"2026-11-06T10:00:00Z","task":"fix(ask): pick one"}"#,
+            r#"{"slug":"d","state":"queued","tags":"ask:x1","project":"dotfiles","type":"fix","started":"2026-11-06T10:00:00Z","task":"fix(ask): pick one"}"#,
         )),
         ..Queue::default()
     }
@@ -133,7 +133,7 @@ fn stuck_queue() -> Queue {
     let health = |bucket: &str| Health {
         bucket: bucket.into(),
         idle_min: Some(42),
-        reason: "PR #7 CI red".into(),
+        reason: crate::display::Shown::note("PR #7 CI red"),
         target: "lab/x-agent-3:1".into(),
         ci: Some("FAIL".into()),
     };
@@ -166,13 +166,12 @@ impl Rig {
         for d in [
             "queue/queued",
             "queue/running",
-            "queue/waiting",
             "queue/review",
             "queue/done",
         ] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
-        std::fs::create_dir_all(root.join("boards/game/agent")).unwrap();
+        std::fs::create_dir_all(root.join("boards/game")).unwrap();
         let memo = Memo::new(
             root.join("queue"),
             vec![root.join("boards")],

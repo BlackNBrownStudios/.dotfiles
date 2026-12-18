@@ -158,8 +158,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           each owner row whose quarantine entries end within hub_core::quarantine::SOON_DAYS
           of today and have not ended, soonest first, as repo<TAB>row<TAB>entries<TAB>ends<TAB>
           days_left (quarantine.json, which schedules-sync writes; the quarantine-expiry watch
-          reads it). No file prints nothing. Exits 2 when the file cannot be read, 1 when an
-          end is not a date (the other rows still print)
+          reads it). No file prints nothing. Exits 2 when the file cannot be read, or when a
+          lane's last read failed (an `unreadable: <repo>:` stderr line; its old rows are not
+          listed, the other lanes' are), 1 when an end is not a date (the other rows still print)
   actions what the fleet's machinery did since WHEN (epoch seconds or RFC 3339): counts per
           actor and the escalations, trips and failed runs, or {actions, counts, errors} with
           --json. Exits 1 when a ledger could not be read.";
@@ -321,7 +322,12 @@ fn actions(args: Vec<String>) -> i32 {
     g.errors
         .extend(err.map(|e| hub_core::display::Shown::note(&e)));
     if records {
-        let lines = g.actions.iter().map(serde_json::to_string);
+        // Each action as its ledger wrote it (`Action::record`): comms-lint's fleet-log channel
+        // grades the writer's own words, not the page's cleaned line.
+        let lines = g
+            .actions
+            .iter()
+            .map(|a| a.record().and_then(|v| serde_json::to_string(&v)));
         for line in lines.chain(g.rejects.iter().map(serde_json::to_string)) {
             println!("{}", line.unwrap_or_default());
         }
@@ -468,7 +474,7 @@ fn needs(args: Vec<String>) -> i32 {
         &hub_core::session_actions::System,
     ) {
         Ok(Some(p)) => {
-            println!("paged ({}): {}", p.priority, p.text);
+            println!("paged ({}): {}", p.priority, p.text.full());
             0
         }
         Ok(None) => 0,
@@ -576,7 +582,8 @@ fn ci(args: Vec<String>) -> i32 {
             "hub ci: {}",
             infra
                 .error
-                .as_deref()
+                .as_ref()
+                .map(|e| e.full())
                 .unwrap_or("Prometheus did not answer")
         );
         return 1;
@@ -764,8 +771,8 @@ fn releases_cmd(args: Vec<String>) -> i32 {
 }
 
 /// `hub quarantine soon`: each owner row whose entries end within `SOON_DAYS`, one TSV line each.
-/// No file is no quarantine, as on Infra's Tests; a file that does not parse exits 2, an end that
-/// is not a date 1, so the watch still notes the rows that parsed.
+/// No file is no quarantine, as on Infra's Tests; a file that does not parse or a lane whose last
+/// read failed exits 2, an end that is not a date 1, so the watch still notes the rows that parsed.
 fn quarantine_cmd(args: Vec<String>) -> i32 {
     if args != ["soon"] {
         die(USAGE);
@@ -785,17 +792,17 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
             }
         },
     };
-    let (rows, errors) = hub_core::quarantine::ending(&lanes, chrono::Local::now().date_naive());
-    for r in &rows {
+    let soon = hub_core::quarantine::ending(&lanes, chrono::Local::now().date_naive());
+    for r in &soon.rows {
         println!(
             "{}\t{}\t{}\t{}\t{}",
-            r.repo, r.row, r.entries, r.ends, r.days_left
+            r.repo, r.row_id, r.entries, r.ends, r.days_left
         );
     }
-    for e in &errors {
+    for e in soon.stderr() {
         eprintln!("hub quarantine soon: {e}");
     }
-    i32::from(!errors.is_empty())
+    soon.exit()
 }
 
 /// `hub vitals`: the one-line summary, then a row per question, for tmux, waybar and the briefing;
@@ -817,9 +824,9 @@ fn vitals(args: Vec<String>) -> i32 {
         println!("{}", serde_json::to_string(&v).unwrap_or_default());
         return 0;
     }
-    println!("{}", v.line);
+    println!("{}", v.line.full());
     for r in &v.rows {
-        println!("{:<8}{}  {}", r.question, r.mark(), r.text());
+        println!("{:<8}{}  {}", r.question.text(), r.mark(), r.text());
     }
     0
 }
@@ -992,11 +999,13 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
     printonce::print_default_tabs(&mut a, o, &mut out)
 }
 
-/// The interactive hub: its Queue tab draws a `pts` column, so its lists join points (ar-7707).
+/// The interactive hub: its Queue tab draws a `pts` column, so its lists join points (ar-7707),
+/// and every queue write wakes it, so its memo holds a list for its TTL (ar-9437).
 fn tui(start: tabreq::Req, popup: bool) -> std::io::Result<()> {
     // Before any thread: every read runs on a thread of its own (app/read.rs).
     agent_core::heap::cap_arenas_or_say("hub");
     hub_core::queue::join_points();
+    hub_core::queue::Memo::system().hold();
     run(start, popup)
 }
 

@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # priority.sh - the --priority pass: priority_pass, priority_batch and the answer parser they share.
 # Sourced by agentctl-inbox-triage, whose board reads, ask, answered, budget seams and flags it uses,
-# and reason_priority (seen.sh).
+# and reason_priority (inbox-epics.sh).
 
 # One --priority answer line -> n, priority, why (the reason slug), split by US.
 # shellcheck disable=SC2016 # jq source, not shell
@@ -156,10 +156,10 @@ priority_pass() {
   # bounded: one row per end reason
   rows="$(jq -c --arg retag "$RETAG" --arg only "$ONLY" --argjson reasons "$REASONS" '
     (.rows + (.later // [])) as $all
-    | (reduce ($all[] | select(.id == null) | "\(.project)\u0000\(.lane)\u0000\(.raw)") as $k ({}; .[$k] += 1)) as $twins
+    | (reduce ($all[] | select(.id == null) | "\(.project)\u0000\(.owner)\u0000\(.raw)") as $k ({}; .[$k] += 1)) as $twins
     | [$all[]
-    | select(.id != null or $twins["\(.project)\u0000\(.lane)\u0000\(.raw)"] == 1)
-    | select((.lane == "human" or .lane == "agent") and .type != "epic" and ($only == "" or .project == $only)
+    | select(.id != null or $twins["\(.project)\u0000\(.owner)\u0000\(.raw)"] == 1)
+    | select(.owner != null and .type != "epic" and ($only == "" or .project == $only)
              and ((.state == "open" and (.untriaged or ($retag != "" and .priority == $retag)))
                   or ($reasons == 1 and (.state == "open" or .state == "doing") and ((.prio_why // "") == ""))))]' <<<"$board")" || { feed_failed "the priority rows"; return 1; }
   lane_batches priority_batch "$rows"

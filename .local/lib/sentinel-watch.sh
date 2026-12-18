@@ -21,7 +21,9 @@ WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
 # (src/bench/watch.rs); each function here is one call, by the binary beside this lib, so a reader
 # on any machine runs the one build dotfiles-autopull keeps. A test's false is status 1; a call that
 # failed (no build, or one that predates the op) is status 2, said on stderr, so a reader can tell
-# "not stale" from "could not read".
+# "not stale" from "could not read". A reader keeps the three apart (ar-8863): 2 is UNKNOWN, never fresh,
+# unquarantined or normal (fleet.sh shows UNKNOWN, agent-mqtt-publish sends null, fleet-bench health reads
+# UNKNOWN as ERROR), so `watch_x && flag=...` alone is wrong for a reader.
 _WATCH_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-bench"
 _watch_store() {
   local rc=0
@@ -47,7 +49,7 @@ watch_is_stale() { _watch_store watch-stale "$1" "${2:-}" "${3:-}"; }
 # store-sync), never beside a machine's watch state: Sentinel runs on whichever machine holds the
 # fleet lease, and a copy kept on the old holder was lost at each handover (ar-7628).
 # <name>.quarantine is one line `UNTIL OWNER AT WHY...` (UNTIL and AT epochs), <name>.quarantine.covers
-# the evidence it was taken on; an empty file is no quarantine (an end truncates it, since a delete on
+# the evidence it was taken on and <name>.quarantine.taken the epoch it was last taken; an empty file is no quarantine (an end truncates it, since a delete on
 # one machine against a renewal on another stops the store's merge). watch-companion-loop writes them
 # and reads SENTINEL_QUARANTINE the same way.
 # watch_quarantine_dir -> that directory.
@@ -62,9 +64,11 @@ watch_dir() { local d; d="${WATCH_DIR:-$(store_dir watches)}" || return 2; print
 # whose key (a leading timestamp dropped, each number N) no red line of <name>.quarantine.covers has,
 # so a reordered line or a new timestamp is still covered. Nothing for a quarantine with no covers, or
 # covers that name no red (one taken before them, or on no evidence): it covers whatever is red.
+# Exit 2 when it could not compare (no quarantine dir, or the store call failed): its empty output is
+# then no proof every red is covered, and watch-companion-loop's quarantine does not hold (ar-9547).
 watch_uncovered() {
   local q
-  q="$(watch_quarantine_dir)" || return 0
+  q="$(watch_quarantine_dir)" || return 2
   _watch_store watch-uncovered "$1" "$2" --quarantine "$q"
 }
 
@@ -74,6 +78,6 @@ watch_uncovered() {
 # the quarantine was not taken on, it reads red again.
 watch_quarantined() {
   local q
-  q="$(watch_quarantine_dir)" || return 1
+  q="$(watch_quarantine_dir)" || return 2   # not "not quarantined": the dir could not be read
   _watch_store watch-quarantined "$1" "$2" "${3:-}" --quarantine "$q"
 }

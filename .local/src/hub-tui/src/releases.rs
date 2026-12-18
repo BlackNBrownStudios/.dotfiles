@@ -177,16 +177,16 @@ pub(crate) fn level(l: Level, p: Palette) -> Style {
 
 /// A page read drawn atop the opened app's pane, for the `<id>/<version>` it was read for.
 pub enum PageRead {
-    Release(String, Result<hub_core::release_page::Page, String>),
-    Version(String, Result<hub_core::version_page::Page, String>),
+    Release(String, Box<Result<hub_core::release_page::Page, String>>),
+    Version(String, Box<Result<hub_core::version_page::Page, String>>),
 }
 
 impl ReleasesView {
     /// Take a page read into the pane it was read for (`PaneRead::answer`).
     pub fn answer(&mut self, r: PageRead) {
         match r {
-            PageRead::Release(want, r) => self.rel.answer(&want, r),
-            PageRead::Version(want, r) => self.ver.answer(&want, r),
+            PageRead::Release(want, r) => self.rel.answer(&want, *r),
+            PageRead::Version(want, r) => self.ver.answer(&want, *r),
         }
     }
 
@@ -346,23 +346,21 @@ impl ReleasesView {
             format!("    {} of {}", self.shown(s).len(), s.apps.len()),
             p.dim(),
         ));
-        let mut out = vec![Line::styled(s.question.clone(), p.head()), Line::from(head)];
+        let mut out = vec![
+            Line::styled(s.question.full().to_string(), p.head()),
+            Line::from(head),
+        ];
         if !s.gaps.is_empty() {
-            out.push(Line::styled(s.gaps.clone(), p.warn()));
+            out.push(Line::styled(s.gaps.full().to_string(), p.warn()));
         }
         out.push(Line::from(spans));
         if !s.coverage.is_empty() {
-            out.push(Line::styled(format!("coverage: {}", s.coverage), p.dim()));
-        }
-        if !s.errors.is_empty() {
             out.push(Line::styled(
-                format!(
-                    "unread: {}",
-                    hub_core::display::Shown::joined(&s.errors, "; ")
-                ),
-                p.warn(),
+                format!("coverage: {}", s.coverage.full()),
+                p.dim(),
             ));
         }
+        out.extend(crate::fmt::unread(&s.errors, p));
         out
     }
 
@@ -414,9 +412,9 @@ fn row(a: &App, p: Palette) -> Vec<Cell> {
         l => cell(text.to_string(), level(l, p)),
     };
     let channels = if a.unread > 0 {
-        cell(a.channels_text.clone(), p.warn())
+        cell(a.channels_text.full().to_string(), p.warn())
     } else {
-        a.channels_text.clone().into()
+        a.channels_text.full().to_string().into()
     };
     vec![
         a.project.clone().into(),
@@ -425,8 +423,8 @@ fn row(a: &App, p: Palette) -> Vec<Cell> {
         } else {
             tinted(&a.stage, a.stage_level)
         },
-        a.live_text.clone().into(),
-        cell(a.status_text.clone(), level(a.level, p)),
+        a.live_text.full().to_string().into(),
+        cell(a.status_text.full().to_string(), level(a.level, p)),
         // `no check` is the blank; `not read` is a failed read and keeps its amber.
         if a.checks.says == "no check" {
             cell(a.checks.says.text(), p.dim())
@@ -434,8 +432,8 @@ fn row(a: &App, p: Palette) -> Vec<Cell> {
             tinted(a.checks.says.text(), a.checks.level)
         },
         channels,
-        cell(a.released_text.clone(), p.dim()),
-        tinted(&a.last_deploy_text, a.deploy_level),
+        cell(a.released_text.full().to_string(), p.dim()),
+        tinted(a.last_deploy_text.full(), a.deploy_level),
     ]
 }
 
@@ -446,7 +444,7 @@ fn side(s: &hub_core::releases::Side, text: &str) -> String {
         out += &format!(", image {i}");
     }
     if let Some(e) = &s.error {
-        out += &format!(": {e}");
+        out += &format!(": {}", e.full());
     }
     out
 }
@@ -463,7 +461,7 @@ fn deploy_line(d: &Deploy, now: i64) -> String {
 /// One channel in the pane: its label and status, then each part that has anything to say,
 /// indented under it and wrapped to `w`.
 fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let mut status = r.status_text.clone();
+    let mut status = r.status_text.full().to_string();
     if let Some(t) = r.drift_since {
         status += &format!(" since {}", clock(t, now));
     }
@@ -472,7 +470,7 @@ fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     }
     let mut out = vec![clip_line(
         Line::from(vec![
-            Span::styled(format!("  {}  ", r.label), p.head()),
+            Span::styled(format!("  {}  ", r.label.full()), p.head()),
             Span::styled(status, level(r.level, p)),
         ]),
         w,
@@ -481,13 +479,17 @@ fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         out.extend(wrapped(&format!("    {label:<LABEL$} "), text, style, p, w));
     };
     let plain = Style::default();
-    part("Pinned", &side(&r.pinned, &r.pinned_text), plain);
-    part("Live", &side(&r.live, &r.live_text), plain);
+    part("Pinned", &side(&r.pinned, r.pinned_text.full()), plain);
+    part("Live", &side(&r.live, r.live_text.full()), plain);
     if let Some(t) = &r.tag {
         part("Tag", t, plain);
     }
     if let Some(e) = &r.deploys.error {
-        part("Deploys", &format!("{e} ({})", r.deploys.source), p.warn());
+        part(
+            "Deploys",
+            &format!("{} ({})", e.full(), r.deploys.source),
+            p.warn(),
+        );
     }
     if let Some(v) = &r.deploys.prev {
         part("Prev", v, plain);
@@ -496,7 +498,7 @@ fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         let style = if d.failed() { p.warn() } else { plain };
         part("Deploy", &deploy_line(d, now), style);
     }
-    if let Some(t) = &r.place {
+    if let Some(t) = &r.location {
         part("Where", t, plain);
     }
     for t in &r.telemetry {
@@ -510,7 +512,7 @@ fn channel(r: &Release, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         );
     }
     if !r.deps.is_empty() {
-        part("Deps", &r.deps_text, plain);
+        part("Deps", r.deps_text.full(), plain);
     }
     out
 }
@@ -573,6 +575,19 @@ fn builds_line(n: usize, live: usize) -> String {
     }
 }
 
+/// One shipment of the app's history: its tag, when, the tag before, where it reached, its PRs and rows.
+fn history_line(h: &hub_core::release_graph::Shipment) -> String {
+    format!(
+        "    {}  {}  prev {}  reached {}  prs {}  rows {}",
+        h.tag,
+        h.at_text.full(),
+        h.prev_text.full(),
+        h.reached_text.full(),
+        h.prs_text.full(),
+        h.rows_text.full()
+    )
+}
+
 /// The pane: the app's word and its channels, the headline env's channels, the other envs under
 /// a fold (`others` unfolds them), then the app's changelog (`cl`, None while it is being read),
 /// then where its flags are.
@@ -585,10 +600,10 @@ pub fn detail(
     cl: Option<&Result<Changelog, String>>,
     st: Option<&Result<AppStatus, String>>,
 ) -> Vec<Line<'static>> {
-    let says = if hub_core::releases::blank(&a.live_text) {
-        a.status_text.clone()
+    let says = if hub_core::releases::blank(a.live_text.full()) {
+        a.status_text.full().to_string()
     } else {
-        format!("{}, {}", a.live_text, a.status_text)
+        format!("{}, {}", a.live_text.full(), a.status_text.full())
     };
     let mut out = vec![
         clip_line(
@@ -599,12 +614,12 @@ pub fn detail(
             w,
         ),
         clip_line(
-            Line::styled(format!("  channels {}", a.channels_text), p.dim()),
+            Line::styled(format!("  channels {}", a.channels_text.full()), p.dim()),
             w,
         ),
         clip_line(
             Line::styled(
-                format!("  stage {}", a.stage_text),
+                format!("  stage {}", a.stage_text.full()),
                 match a.stage_level {
                     Level::Ok => p.dim(),
                     l => level(l, p),
@@ -615,7 +630,7 @@ pub fn detail(
     ];
     if !a.coverage_text.is_empty() {
         out.push(clip_line(
-            Line::styled(format!("  coverage {}", a.coverage_text), p.dim()),
+            Line::styled(format!("  coverage {}", a.coverage_text.full()), p.dim()),
             w,
         ));
     }
@@ -636,7 +651,7 @@ pub fn detail(
                 ),
                 p.head(),
             ),
-            Span::styled(format!("  {}", a.others_text), p.dim()),
+            Span::styled(format!("  {}", a.others_text.full()), p.dim()),
         ];
         out.push(clip_line(Line::from(spans), w));
         if others {
@@ -657,7 +672,7 @@ pub fn detail(
             w,
         ));
     } else {
-        let kind = match a.line.as_str() {
+        let kind = match a.tag_line.as_str() {
             "build" => "build tags (no release tag yet)",
             _ => "release tags",
         };
@@ -669,12 +684,8 @@ pub fn detail(
             w,
         ));
         for h in a.history.iter().take(HISTORY_LINES) {
-            let line = format!(
-                "    {}  {}  prev {}  reached {}  prs {}  rows {}",
-                h.tag, h.at_text, h.prev_text, h.reached_text, h.prs_text, h.rows_text
-            );
             let style = if h.reached.is_empty() { p.dim() } else { plain };
-            out.push(clip_line(Line::styled(line, style), w));
+            out.push(clip_line(Line::styled(history_line(h), style), w));
         }
         if a.history.len() > HISTORY_LINES {
             let more = a.history.len() - HISTORY_LINES;
@@ -699,20 +710,20 @@ pub fn detail(
                 "Changelog",
                 &format!(
                     "{} ({}, from {}{place}); [ older, ] newer",
-                    c.tag, c.range, c.source
+                    c.tag, c.tag_range, c.source
                 ),
                 plain,
             );
-            if c.text.is_empty() {
+            if c.changelog_md.is_empty() {
                 out.extend(wrapped(
                     "    ",
-                    &format!("no merged PRs in {}", c.range),
+                    &format!("no merged PRs in {}", c.tag_range),
                     p.dim(),
                     p,
                     w,
                 ));
             }
-            for line in c.text.lines() {
+            for line in c.changelog_md.lines() {
                 if line.trim().is_empty() {
                     out.push(Line::raw(""));
                 } else {
@@ -733,7 +744,11 @@ fn build_lines(a: &App, p: Palette, w: usize) -> Vec<Line<'static>> {
     for b in a.builds.iter().take(BUILD_LINES) {
         let line = format!(
             "    {}  {}  {}  {} - {}",
-            b.tag, b.workflow, b.state_text, b.started_text, b.ended_text
+            b.tag,
+            b.workflow,
+            b.state_text.full(),
+            b.started_text.full(),
+            b.ended_text.full()
         );
         out.push(clip_line(Line::styled(line, level(b.level, p)), w));
     }
@@ -795,7 +810,7 @@ fn status(
     for part in &s.context {
         let style = if part.warn { p.warn() } else { p.dim() };
         out.push(clip_line(
-            Line::styled(format!("    {}  {}", part.label, part.text), style),
+            Line::styled(format!("    {}  {}", part.label, part.text.full()), style),
             w,
         ));
     }
@@ -806,7 +821,7 @@ fn status(
         let ups: Vec<String> = c.uptime.iter().map(|(k, v)| format!("{k} {v}")).collect();
         out.push(clip_line(
             Line::from(vec![
-                Span::styled(format!("    {}  ", c.name), Style::default()),
+                Span::styled(format!("    {}  ", c.check_name), Style::default()),
                 Span::styled(c.state.clone(), level(c.level, p)),
                 Span::styled(format!("  {}  {}", ups.join("  "), c.latency_text), p.dim()),
             ]),
@@ -838,7 +853,7 @@ fn status(
     for i in s.incidents.iter().take(INCIDENT_LINES) {
         let style = if i.to.is_none() { p.warn() } else { p.dim() };
         out.push(clip_line(
-            Line::styled(format!("    {}  {}", i.check, i.text), style),
+            Line::styled(format!("    {}  {}", i.check_name, i.text.full()), style),
             w,
         ));
     }
@@ -918,12 +933,10 @@ pub fn flow_lines(f: &Flow, p: Palette, now: i64, w: usize) -> Vec<Line<'static>
         key.push(Span::styled(format!(" {says}  "), p.dim()));
     }
     out.push(clip_line(Line::from(key), w));
-    if !f.clipped.is_empty() {
-        out.push(clip_line(Line::styled(f.clipped.clone(), p.warn()), w));
-    }
-    for e in &f.errors {
-        out.push(clip_line(Line::styled(e.full().to_string(), p.warn()), w));
-    }
+    let warn =
+        |s: &hub_core::display::Shown| clip_line(Line::styled(s.full().to_string(), p.warn()), w);
+    let clipped = (!f.clipped.is_empty()).then_some(&f.clipped);
+    out.extend(clipped.into_iter().chain(&f.errors).map(warn));
     let axis = {
         // A day pair that ended before now ends the axis on its own clock.
         let b = if f.t1 + 60 >= now {

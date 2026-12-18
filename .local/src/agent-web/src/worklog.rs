@@ -18,7 +18,7 @@ use crate::Shared;
 
 /// The list the tab shows: what finished, by an agent. `stage:done` leaves out the live items, the
 /// Flow tab's, and the human's own rows.
-const DONE: &str = "stage:done lane:agent";
+const DONE: &str = "stage:done owner:agent";
 
 /// The view keys carry the table's `w` prefix (table.js), the same in the URL and here.
 #[derive(Deserialize, Default)]
@@ -103,7 +103,7 @@ mod tests {
             slug: slug.into(),
             state: State::Done,
             project: project.into(),
-            task: format!("fix(x): {slug}"),
+            item_text: format!("fix(x): {slug}"),
             finished: Some(at.into()),
             status: Some(status.into()),
             ..Item::default()

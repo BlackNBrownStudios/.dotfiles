@@ -12,7 +12,7 @@ The tmux cockpit: a set of tmux servers, key-bound popup panels and small CLIs t
 - Routing: a directory belongs to a world by the manifests in `.config/tmux-servers/`, asked through `tmux-world route <dir>`.
 - Finders: `sessionizer.sh` (`Prefix+f`) opens a repo or worktree as a session, `tmx pick` (`Prefix+P`) is the one picker across every world, `projects.sh` (`Prefix+p`) lists projects with stage and open counts.
 - Worktrees: `wt new` and `wt done` (`Prefix+F`, `Prefix+X`) cut a worktree under `~/.worktrees/` with its own session and reap it again.
-- Agent surfaces: `agent-panel` (`Prefix+g`, `Prefix+G`), `questions.sh` (`Prefix+y`), `fleet.sh` (`Prefix+C-g`), `hub` (`Prefix+i`), and the scratch Claude (`Prefix+A`).
+- Agent surfaces: `agent-panel` (`Prefix+g`), `questions.sh` (`Prefix+y`), `fleet.sh` (`Prefix+C-g`), `hub` (`Prefix+i`), and the scratch Claude (`Prefix+A`).
 - Window tags (`tags.sh`, `tmux-tags`) and one editor window per session (`editor.sh`, `Prefix+Space`).
 - Recovery: `fleet-dispatch record` and `restore` bring a dead world's conversations back.
 

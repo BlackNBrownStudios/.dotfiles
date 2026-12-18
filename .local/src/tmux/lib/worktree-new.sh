@@ -84,7 +84,7 @@ cmd_new() {
   # old tip is landed on the new one.
   def=$(wt_default_branch "$main") || panel_die "cannot resolve the default branch of $main"
   wt_base_ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
-  slot=$(wt_next_slot "$repo" "$main") || return 1
+  slot=$(wt_next_slot "$repo" "$main") || return   # EX_TEMPFAIL (no free slot) reaches the caller as wt's exit
   n="${slot%%$PANEL_TAB*}"
   kind="${slot#*$PANEL_TAB}"
   path="$WT_ROOT/$repo-agent-$n"
@@ -132,8 +132,12 @@ wt_new_remote() {
   # shellcheck source=../../lib/fleet-hosts.sh
   . "${FLEET_HOSTS_LIB:-${SELF%/*}/../../lib/fleet-hosts.sh}" || exit 1
   [ -z "${WT_SERVER:-}" ] || args+=(--server "$WT_SERVER")
-  out=$(fleet_host_run "$host" WT_NEW_CMD="${WT_NEW_CMD:-}" wt "${args[@]}") ||
+  # ssh exits with the worker's `wt` exit, so a full slot pool there is EX_TEMPFAIL here too.
+  out=$(fleet_host_run "$host" WT_NEW_CMD="${WT_NEW_CMD:-}" wt "${args[@]}") || {
+    local rc=$?
+    [ "$rc" -ne "$EX_TEMPFAIL" ] || { panel_warn "no free slot on $host"; exit "$rc"; }
     panel_die "could not open a session on $host"
+  }
   printf '%s\n' "${out##*$'\n'}"
 }
 
@@ -159,9 +163,10 @@ wt_hold() {
 # exist after the fetch, else the cut fails rather than falling back to the trunk), by resetting the
 # idle worktree in place or cutting a fresh one.
 wt_prepare() {
-  local main="$1" path="$2" n="$3" kind="$4" pin="${5:-}" def base cause
+  local main="$1" path="$2" n="$3" kind="$4" pin="${5:-}" def base cause remote branch
+  remote=$(wt_trunk_remote "$main") || return 1
   # Best-effort: an offline machine still gets a worktree, just off the last-known trunk.
-  cause=$(wt_fetch "$main" 0 "$(wt_trunk_remote "$main")") || panel_warn "fetch failed${cause:+ ($cause)}; cutting off the local trunk"
+  cause=$(wt_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; cutting off the local trunk"
   if [ -n "$pin" ]; then
     base=$(git -C "$main" rev-parse --verify --quiet "$pin^{commit}") ||
       panel_fail "--base $pin is no commit in $main after the fetch" || return 1
@@ -175,7 +180,8 @@ wt_prepare() {
     panel_warn "reusing idle $(basename "$path"), reset onto $base"
   else
     mkdir -p "$WT_ROOT" || panel_fail "cannot create $WT_ROOT" || return 1
-    host_creds git -C "$main" worktree add "$path" -b "$(wt_branch_name "$main" "$n")" "$base" >&2 ||
+    branch=$(wt_branch_name "$main" "$n") || panel_fail "no branch name for $path (its trunk remote, above)" || return 1
+    host_creds git -C "$main" worktree add "$path" -b "$branch" "$base" >&2 ||
       panel_fail "git worktree add failed: $path" || return 1
     # A fresh tree leaves its submodules to the repo's own setup, which needs a working URL.
     wt_heal_submodule_urls "$path"

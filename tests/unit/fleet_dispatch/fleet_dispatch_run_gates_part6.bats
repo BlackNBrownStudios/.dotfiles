@@ -35,8 +35,12 @@ load 'fleet_dispatch_run_gates'
   [ ! -e "$FLEET_DISPATCH_DIR/canary-idle" ] || fail "a top-up that queued kept the idle stamp"
   # A top-up that failed is not stamped: the next pass asks again.
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: the queue is unreadable, so no lane is topped up'; exit 1"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  # This pass has no stamp to read, and reads none quietly: the open error went to the runner log every pass (ar-10208).
+  # Its stderr goes to a file and only its count is shown, so a failure prints no shell error that fail-before.sh reads as structural.
+  "$REPO_ROOT/.local/bin/fleet-dispatch" run >/dev/null 2>"$SANDBOX/dispatch.err" || true
   [ ! -e "$FLEET_DISPATCH_DIR/canary-idle" ] || fail "a failed top-up wrote the idle stamp: $(cat "$FLEET_DISPATCH_DIR/canary-idle")"
+  n=$(grep -c 'canary-idle' "$SANDBOX/dispatch.err" || true)
+  [ "$n" = 0 ] || fail "a pass with no idle stamp logged $n stderr line(s) about reading it"
 }
 
 

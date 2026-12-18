@@ -3,6 +3,8 @@
 # human and the fleet's telemetry. The PR store (schedules-sync), fleet-bench, agent-usage, agent-hold, agent-queue and
 # ci-failures are stubs; the notes history and the ci-cost clone are real git repositories.
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
@@ -10,7 +12,7 @@ setup() {
   sandbox_init basic
   export TZ=America/Los_Angeles
   export DAYLOG_DIR="$HOME/.agent/daylog" DAYLOG_REFS_DIR="$HOME/refs"
-  export DAYLOG_STATE="$SANDBOX/state.json" DAYLOG_WATCH_LOG="$SANDBOX/watch.log"
+  export DAYLOG_STATE="$SANDBOX/state.json" DAYLOG_WATCH_LOG="$SANDBOX/watch.log" DAYLOG_FRESH_S=0   # json and show gather, as a test changes inputs between calls
   export DAYLOG_GROUPS="$SANDBOX/groups" DAYLOG_OUTCOMES_DIR="$HOME/.agent/outcomes"
   export SCHEDULES_SYNC=ss-stub DAYLOG_AUTHOR=Kblack0610 DAYLOG_AUTHORS="$SANDBOX/authors" DAYLOG_BENCH_CMD=bench-stub DAYLOG_USAGE_CMD=usage-stub
   echo fleet-worker > "$SANDBOX/authors"
@@ -66,7 +68,7 @@ EOF
   export DAYLOG_QUEUE_CMD=queue-stub
   printf '#!/usr/bin/env bash\n[ "$1" = list ] && exec cat "%s"\necho "$*" >> "%s"\nexec cat "%s"\n' "$SANDBOX/items" "$SANDBOX/queue-args" "$SANDBOX/queue" > "$SANDBOX/bin/queue-stub"
   : > "$SANDBOX/items"
-  echo '{"flow":{"2026-10-28":{"queued":4,"started":3,"waiting":1,"done":2,"failed":1,"lead_minutes":{"n":2,"p50":30,"p90":50},"wait_minutes":{"n":1,"p50":10,"p90":10},"run_minutes":{"n":2,"p50":20,"p90":40}}}}' > "$SANDBOX/queue"
+  echo '{"flow":{"2026-10-28":{"queued":4,"started":3,"done":2,"failed":1,"lead_minutes":{"n":2,"p50":30,"p90":50},"wait_minutes":{"n":1,"p50":10,"p90":10},"run_minutes":{"n":2,"p50":20,"p90":40}}}}' > "$SANDBOX/queue"
   # fleet-stub: fleet-sessions stages --json serves $SANDBOX/stages and logs its args
   export DAYLOG_FLEET_CMD=fleet-stub
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nexec cat "%s"\n' "$SANDBOX/fleet-args" "$SANDBOX/stages" > "$SANDBOX/bin/fleet-stub"
@@ -95,8 +97,8 @@ EOF
   # notes board --weigh: the built notes when the notes CI job names one (NOTES_BIN), so the board
   # cases prove the real contract there; else notes-stub, the same JSON for the shapes these cases
   # write (`#pts/N`, else 1; a `dropped:` or `dup:` marker; a version note's rows are closed; a row
-  # is the agent's by the sheet it sits on, or by its `#owner/` on a project on one sheet: the
-# `Sheet: one` line and no agent sheet row).
+  # is the agent's by its `#owner/` tag, else by sitting on agent/README.md, a sheet from before the
+  # one-sheet move, else the human's).
   if [ -n "${NOTES_BIN:-}" ]; then
     export DAYLOG_NOTES_CMD="$NOTES_BIN"
   else
@@ -105,14 +107,12 @@ EOF
 #!/usr/bin/env python3
 import json, re, sys
 lines = [re.search(r"([^/:]+)(/agent)?/(README\.md|versions/[^/:]+\.md):(.*)$", e) for e in sys.stdin.read().splitlines()]
-one = {m[1] for m in lines if m and not m[2] and m[3] == "README.md" and m[4].strip() == "Sheet: one"}
-one -= {m[1] for m in lines if m and m[2] and m[3] == "README.md"}
 for m in lines:
     row = m and re.match(r"\s*- (\[(.)\] )?.*<!-- id:([a-z]{2,4}-\d+)", m[4])
     if not row or (m[3] == "README.md") != bool(row[1]):
         continue
     owner = re.search(r"#owner/(human|agent)", m[4])
-    if (owner[1] if owner and m[1] in one else "agent" if m[2] else "human") != "agent":
+    if (owner[1] if owner else "agent" if m[2] else "human") != "agent":
         continue
     pts = re.search(r"#pts/(\d+)", m[4])
     closed = m[3] != "README.md" or row[2] in "xX"
@@ -587,20 +587,72 @@ PROM
 )"
 }
 
-@test "a snapshot on a machine that does not hold the fleet lease (another holds it, or it is no peer) publishes no day_log.prom" {
+@test "a snapshot on a machine that cannot tell who holds the fleet lease writes the record and publishes no day_log.prom" {
   mkdir -p "$PROM_TEXTFILE_DIR"
-  local rc
-  for rc in 1 2; do
-    FLEET_LEASE_STUB_RC=$rc run "$SUBJECT" snapshot
-    assert_success
-    # The record is still written; only the publish is the holder's.
-    [ -s "$output" ]
-    [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
-  done
+  FLEET_LEASE_STUB_RC=2 run "$SUBJECT" snapshot
+  assert_success
+  [ -s "$output" ]
+  [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
   # The holder (the stub's default) publishes.
   run "$SUBJECT" snapshot
   assert_success
   [ -s "$PROM_TEXTFILE_DIR/day_log.prom" ]
+}
+
+@test "today's record has one writer: a machine another holds the fleet lease on writes nothing and reads the synced copy (ar-9016)" {
+  mkdir -p "$PROM_TEXTFILE_DIR" "$DAYLOG_DIR"
+  local rec="$DAYLOG_DIR/2026-10-28.json"
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT='fleet-lease: razer-laptop holds the fleet lease until 05:00 (on origin)'
+  # No synced copy yet: nothing is gathered, and json says the holder writes it.
+  run --separate-stderr "$SUBJECT" snapshot
+  assert_success
+  assert_output ''
+  [[ "$stderr" == *"razer-laptop holds the fleet lease"* ]]
+  [ ! -e "$rec" ]
+  run "$SUBJECT" json
+  assert_failure
+  assert_output --partial 'the fleet-lease holder writes it'
+  # The holder's synced copy stands as it came, and json and snapshot read it.
+  echo '{"schema":2,"date":"2026-10-28","gathered_at":"2026-10-28T15:55:00-0700","merged":[1,2,3]}' > "$rec"
+  run --separate-stderr "$SUBJECT" snapshot
+  assert_success
+  assert_output "$rec"
+  run --separate-stderr "$SUBJECT" json
+  assert_success
+  assert_output "$(cat "$rec")"
+  [[ "$stderr" != *"min ago"* ]]
+  [ "$(jq -r .gathered_at "$rec")" = 2026-10-28T15:55:00-0700 ]
+  [ ! -e "$PROM_TEXTFILE_DIR/day_log.prom" ]
+  # A copy past DAYLOG_STALE_S is still read, and says how old it is.
+  jq '.gathered_at = "2026-10-28T13:00:00-0700"' "$rec" > "$rec.new" && mv "$rec.new" "$rec"
+  run --separate-stderr "$SUBJECT" json
+  assert_success
+  [[ "$stderr" == *"gathered 180 min ago"* ]]
+}
+
+@test "json and show read today's record when the timer gathered it under DAYLOG_FRESH_S ago, and gather it when older (ar-10066)" {
+  export DAYLOG_FRESH_S=600
+  mkdir -p "$DAYLOG_DIR"
+  local rec="$DAYLOG_DIR/2026-10-28.json"
+  echo '{"schema":2,"date":"2026-10-28","gathered_at":"2026-10-28T15:55:00-0700","merged":[]}' > "$rec"   # 5 min before DAYLOG_NOW
+  run "$SUBJECT" json
+  assert_success
+  assert_output "$(cat "$rec")"
+  [ ! -e "$GHD/calls" ]
+  run "$SUBJECT" show
+  [ ! -e "$GHD/calls" ]
+  jq '.gathered_at = "2026-10-28T15:49:00-0700"' "$rec" > "$rec.new" && mv "$rec.new" "$rec"   # 11 min
+  run "$SUBJECT" json
+  assert_success
+  [ -e "$GHD/calls" ]
+  [ "$(jq -r .gathered_at <<<"$output")" != 2026-10-28T15:49:00-0700 ]
+}
+
+@test "a fleet-lease that fails past its own exit codes writes no record of today and says why" {
+  FLEET_LEASE_STUB_RC=127 run "$SUBJECT" snapshot
+  assert_failure
+  assert_output --partial 'fleet-lease held exit 127'
+  [ ! -e "$DAYLOG_DIR/2026-10-28.json" ]
 }
 
 @test "a snapshot of a past day does not overwrite today's metrics" {
@@ -688,7 +740,7 @@ EOF
   run cat "$SANDBOX/fleet-args"
   assert_output "stages --from $(date -d 2026-10-28 +%s) --to $(date -d 2026-10-29 +%s) --json"
   run "$SUBJECT" show --date 2026-10-28
-  assert_output --partial '- Queue: 4 queued, 3 started, 1 moved to waiting, 2 done (1 failed); lead p50 30 min, wait p50 10 min'
+  assert_output --partial '- Queue: 4 queued, 3 started, 2 done (1 failed); lead p50 30 min, wait p50 10 min'
   assert_output --partial '- Plan phases: 5 ticked, 2 added'
 }
 
@@ -717,7 +769,7 @@ EOF
 @test "board: a row the one-sheet move carries into README.md stays on the board, and the human's rows there never join it (ar-8201)" {
   local dir="$DAYLOG_NOTES_DIR/lab/projects/current/demo"
   sheet_commit 2026-10-28T02:00:00Z '- [ ] moves #pts/3 <!-- id:dm-1 -->\n- [ ] moves and ships #pts/2 <!-- id:dm-2 -->'
-  printf '%s\n' '# demo' 'Sheet: one' '' '## Tasks' '- [ ] moves #pts/3 #owner/agent <!-- id:dm-1 -->' \
+  printf '%s\n' '# demo' '' '## Tasks' '- [ ] moves #pts/3 #owner/agent <!-- id:dm-1 -->' \
     '- [x] moves and ships #pts/2 #owner/agent <!-- id:dm-2 pr:4 -->' '- [ ] the human row #pts/8 <!-- id:dm-3 -->' \
     '- [ ] the human, tagged #pts/5 #owner/human <!-- id:dm-4 -->' > "$dir/README.md"
   git -C "$DAYLOG_NOTES_DIR" rm -q "$dir/agent/README.md"

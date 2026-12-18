@@ -2,7 +2,7 @@
 //! the run units `fleet-dispatch` has used, and whether the two timers that move work are on.
 //! The session counts come from the state document (`fleet-sessions`), the run units from
 //! the last dispatch pass's `headroom.json`, the timers from `jobs::timer_starts`, and the shepherd's
-//! last pass from `fleet-shepherd stats`. Nothing here judges: a timer that is not on turns its
+//! last pass from the shepherd's stats ([`crate::shepherd::read`], in process). Nothing here judges: a timer that is not on turns its
 //! part amber and offers the action table's `runners-reload`, which re-arms an enabled runner's
 //! timer (`agentctl reload`; a runner switched off stays off, as Settings says).
 
@@ -14,7 +14,6 @@ use serde_json::Value;
 
 use crate::display::{Notes, Shown};
 use crate::reading::NOT_READ;
-use crate::session_actions::Runner;
 use crate::session_table::{is_live, is_machine, is_unlinked, read_state};
 
 /// The timers the header watches: its name in the header, and the service that timer starts.
@@ -32,23 +31,23 @@ const RELOAD: &str = "runners-reload";
 /// part's button runs, and `confirm` is what its confirm says.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Part {
-    pub name: String,
-    pub value: String,
-    pub sub: String,
-    pub text: String,
+    pub name: Shown,
+    pub value: Shown,
+    pub sub: Shown,
+    pub text: Shown,
     pub warn: bool,
     pub action: Option<&'static str>,
-    pub confirm: String,
+    pub confirm: Shown,
 }
 
 impl Part {
     /// The live sessions: their count, and who started them as the tile's line.
     fn live(count: usize, sub: String) -> Part {
         Part {
-            name: "LIVE".into(),
-            value: count.to_string(),
-            text: format!("{count} live: {sub}"),
-            sub,
+            name: Shown::chip("LIVE"),
+            value: Shown::chip(&count.to_string()),
+            text: Shown::note(&format!("{count} live: {sub}")),
+            sub: Shown::sub(&sub),
             ..Part::default()
         }
     }
@@ -56,12 +55,12 @@ impl Part {
     /// A timer: `on`, `stopped` or `not read`, then its details (last pass, next start).
     fn timer(name: &str, value: &str, details: Vec<String>) -> Part {
         let mut p = Part {
-            name: name.to_uppercase(),
-            value: value.into(),
-            text: match value {
+            name: Shown::chip(&name.to_uppercase()),
+            value: Shown::chip(value),
+            text: Shown::note(&match value {
                 "on" => format!("{name} on"),
                 v => format!("{name} timer {v}"),
-            },
+            }),
             ..Part::default()
         };
         for d in details {
@@ -72,12 +71,12 @@ impl Part {
 
     /// One more detail on the tile's line and the text's end.
     fn detail(&mut self, d: &str) {
-        if !self.sub.is_empty() {
-            self.sub.push_str(", ");
-        }
-        self.sub.push_str(d);
-        self.text.push_str(", ");
-        self.text.push_str(d);
+        let sub = match self.sub.full() {
+            "" => d.to_string(),
+            s => format!("{s}, {d}"),
+        };
+        self.sub = Shown::sub(&sub);
+        self.text = Shown::note(&format!("{}, {d}", self.text.full()));
     }
 }
 
@@ -157,15 +156,15 @@ fn timer_part(
         None => Part {
             warn: true,
             action: Some(RELOAD),
-            confirm: format!(
+            confirm: Shown::note(&format!(
                 "Reload the runners? agentctl reload re-arms the {name} timer, so its passes run on schedule again; if {name} is switched off in Settings it stays off."
-            ),
+            )),
             ..Part::timer(name, "stopped", last)
         },
     }
 }
 
-/// `last HH:MM VERDICT` from `fleet-shepherd stats`, or nothing before its first pass.
+/// `last HH:MM VERDICT` from the shepherd's stats, or nothing before its first pass.
 fn last_pass(stats: Option<&Value>) -> Option<String> {
     let last = stats?["last_pass_epoch"].as_i64().filter(|e| *e > 0)?;
     Some(
@@ -228,15 +227,19 @@ pub fn held(path: &std::path::Path) -> Option<String> {
         .map(String::from)
 }
 
-/// Read every source. The run units are the last dispatch pass's `headroom.json`, never a fresh
+/// Read every source; `shepherd` is the shepherd's stats, read by the caller ([`read_fleet`]). The run units are the last dispatch pass's `headroom.json`, never a fresh
 /// `fleet-dispatch headroom`: that walks the live units and took over a minute on a loaded
 /// machine, and the header names the pass's timer beside it.
-pub fn read(runner: &dyn Runner, sessions: &[Value], headroom: &std::path::Path) -> Capacity {
+pub fn read(
+    shepherd: Result<Value, String>,
+    sessions: &[Value],
+    headroom: &std::path::Path,
+) -> Capacity {
     let mut errors = vec![];
     let headroom = self::headroom(headroom)
         .map_err(|e| errors.note(format!("headroom.json: {e}")))
         .ok();
-    let shepherd = crate::shepherd::read(runner)
+    let shepherd = shepherd
         .map_err(|e| errors.note(format!("fleet-shepherd: {e}")))
         .ok();
     let timers = crate::jobs::timer_starts()
@@ -253,10 +256,10 @@ pub fn read(runner: &dyn Runner, sessions: &[Value], headroom: &std::path::Path)
     )
 }
 
-/// [`read`] over the sessions in `fleet-sessions`' state document.
-pub fn read_fleet(runner: &dyn Runner) -> Capacity {
+/// [`read`] over the sessions in `fleet-sessions`' state document, with `shepherd`'s stats.
+pub fn read_fleet(shepherd: Result<Value, String>) -> Capacity {
     read(
-        runner,
+        shepherd,
         &read_state(&crate::boards::fleet_state()).0,
         &crate::boards::dispatch_dir().join("headroom.json"),
     )
@@ -266,22 +269,9 @@ pub fn read_fleet(runner: &dyn Runner) -> Capacity {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::cell::RefCell;
 
-    #[derive(Default)]
-    struct Fake {
-        calls: RefCell<Vec<Vec<String>>>,
-        fail: bool,
-    }
-    impl Runner for Fake {
-        fn run(&self, argv: &[String]) -> Result<String, String> {
-            self.calls.borrow_mut().push(argv.to_vec());
-            match (self.fail, argv[0].as_str()) {
-                (true, _) => Err("no such thing".into()),
-                (_, "fleet-shepherd") => Ok(r#"{"last_pass_epoch":0,"stuck":false}"#.into()),
-                _ => Ok(String::new()),
-            }
-        }
+    fn stats() -> Result<Value, String> {
+        Ok(json!({"last_pass_epoch":0,"stuck":false}))
     }
 
     fn sessions() -> Vec<Value> {
@@ -343,19 +333,31 @@ mod tests {
                 ..Sources::default()
             },
         );
-        let tile = |p: &Part| (p.name.clone(), p.value.clone(), p.sub.clone());
+        let tile = |p: &Part| {
+            (
+                p.name.full().to_string(),
+                p.value.full().to_string(),
+                p.sub.full().to_string(),
+            )
+        };
         assert_eq!(
             tile(&c.parts[0]),
             (
-                "LIVE".into(),
-                "4".into(),
-                "2 hand, 1 dispatched (2/40 run units), 1 other".into()
+                "LIVE".to_string(),
+                "4".to_string(),
+                "2 hand, 1 dispatched (2/40 run units), 1 other".to_string()
             )
         );
         assert_eq!(c.parts[1].name, "DISPATCH");
         assert_eq!(c.parts[1].value, "on");
-        assert!(c.parts[1].sub.starts_with("next ") && c.parts[1].sub.ends_with(", held: HOLD"));
-        assert_eq!(c.parts[1].text, format!("dispatch on, {}", c.parts[1].sub));
+        assert!(
+            c.parts[1].sub.full().starts_with("next ")
+                && c.parts[1].sub.full().ends_with(", held: HOLD")
+        );
+        assert_eq!(
+            c.parts[1].text.full(),
+            format!("dispatch on, {}", c.parts[1].sub.full())
+        );
         let mut timers = on();
         timers.insert("agentctl@shepherd.service".into(), 0);
         let c = build(
@@ -367,7 +369,7 @@ mod tests {
         );
         assert_eq!(
             tile(&c.parts[2]),
-            ("SHEPHERD".into(), "stopped".into(), String::new())
+            ("SHEPHERD".to_string(), "stopped".to_string(), String::new())
         );
         assert_eq!(c.parts[2].text, "shepherd timer stopped");
     }
@@ -383,7 +385,7 @@ mod tests {
                 ..Sources::default()
             },
         );
-        assert!(c.parts[1].text.starts_with("dispatch on, next "));
+        assert!(c.parts[1].text.full().starts_with("dispatch on, next "));
         assert_eq!(c.parts[1].action, None);
         assert_eq!(c.parts[2].text, "shepherd timer stopped");
         assert!(c.parts[2].warn);
@@ -452,7 +454,7 @@ mod tests {
             },
         );
         assert!(c.parts[2].warn);
-        assert!(c.parts[2].text.ends_with(", stuck"));
+        assert!(c.parts[2].text.full().ends_with(", stuck"));
         assert_eq!(c.parts[2].action, None);
     }
 
@@ -468,7 +470,10 @@ mod tests {
                 ..Sources::default()
             },
         );
-        assert!(c.parts[1].text.ends_with(", held: fleet-assess says HOLD"));
+        assert!(c.parts[1]
+            .text
+            .full()
+            .ends_with(", held: fleet-assess says HOLD"));
     }
 
     #[test]
@@ -477,13 +482,8 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let h = d.join("headroom.json");
         std::fs::write(&h, r#"{"live_runs":2,"max_live":40,"held":null}"#).unwrap();
-        let f = Fake::default();
-        let c = read(&f, &sessions(), &h);
-        assert!(c.parts[0].text.contains("2/40 run units"));
-        assert!(
-            f.calls.borrow().iter().all(|a| a[0] != "fleet-dispatch"),
-            "the slow headroom walk is never run"
-        );
+        let c = read(stats(), &sessions(), &h);
+        assert!(c.parts[0].text.full().contains("2/40 run units"));
         let old =
             std::time::SystemTime::now() - std::time::Duration::from_secs(HEADROOM_FRESH_SECS + 60);
         std::fs::File::options()
@@ -494,19 +494,17 @@ mod tests {
             .unwrap();
         let stale = headroom(&h).unwrap_err();
         assert!(stale.starts_with("stale, last pass 4"), "{stale}");
-        assert!(read(&f, &sessions(), &h).parts[0]
+        assert!(read(stats(), &sessions(), &h).parts[0]
             .text
+            .full()
             .contains("run units unknown"));
         let c = read(
-            &Fake {
-                fail: true,
-                ..Fake::default()
-            },
+            Err("no such thing".into()),
             &sessions(),
             &d.join("none.json"),
         );
         std::fs::remove_dir_all(&d).unwrap();
-        assert!(c.parts[0].text.contains("run units unknown"));
+        assert!(c.parts[0].text.full().contains("run units unknown"));
         assert!(c
             .errors
             .iter()

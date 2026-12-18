@@ -11,24 +11,28 @@ fn day(d: &str) -> NaiveDate {
 fn project(tag: &str, prio: &str, human: &str, board: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("notes-window-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("agent")).unwrap();
+    fs::create_dir_all(&dir).unwrap();
     // A focus lasts only to its end, so the fixture's runs far past any test day.
     let until = if prio.contains("focus") {
         "Focus until: 2099-01-01 00:00 +0000\n"
     } else {
         ""
     };
-    fs::write(
-        dir.join("README.md"),
-        format!("# demo\nVersion: v0.2.0 #alpha {prio}\n{until}\n## Tasks\n{human}"),
-    )
-    .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        format!("# demo - agent board\n\n## Tasks\n{board}"),
-    )
-    .unwrap();
+    let head = format!("# demo\nVersion: v0.2.0 #alpha {prio}\n{until}\n## Tasks\n{human}");
+    write_sheet(&dir, &head, board);
     dir
+}
+
+/// The sheet `dir/README.md`: `head` (its header, `## Tasks` and the human's rows), then
+/// `board`'s rows, owned by the agent.
+fn write_sheet(dir: &Path, head: &str, board: &str) {
+    let rows = crate::agent_sheet::fixture::agent_rows(board);
+    fs::write(dir.join("README.md"), format!("{head}{rows}")).unwrap();
+}
+
+/// The sheet head [`project`] writes with no priority: its header and `human`'s rows.
+fn plain_head(human: &str) -> String {
+    format!("# demo\nVersion: v0.2.0 #alpha \n\n## Tasks\n{human}")
 }
 
 const HUMAN: &str = "- [ ] feat(ui): menu #urgent <!-- id:db-1 -->\n\
@@ -38,7 +42,7 @@ const HUMAN: &str = "- [ ] feat(ui): menu #urgent <!-- id:db-1 -->\n\
 const BOARD: &str = "- [ ] fix(ci): flaky <!-- id:db-5 -->\n\
                          - [ ] chore(docs): no id row\n";
 
-/// The snapshot holds the open version's open rows of both lanes, nothing aimed later and
+/// The snapshot holds the open version's open rows of both owners, nothing aimed later and
 /// no untagged epic, and a second record is refused.
 #[test]
 fn a_window_commits_its_open_rows_once() {
@@ -63,11 +67,11 @@ fn a_window_commits_its_open_rows_once() {
     keys.sort();
     assert_eq!(keys, ["chore(docs): no id row", "db-1", "db-5"]);
     // NEGATIVE CONTROL: a second record keeps the first snapshot.
-    fs::write(
-        dir.join("agent/README.md"),
-        format!("## Tasks\n{BOARD}- [ ] fix(x): new <!-- id:db-9 -->\n"),
-    )
-    .unwrap();
+    write_sheet(
+        &dir,
+        &plain_head(HUMAN),
+        &format!("{BOARD}- [ ] fix(x): new <!-- id:db-9 -->\n"),
+    );
     assert_eq!(
         record(&dir, "demo", (0, 2, 0), day("2026-11-20"), None, &ix).unwrap(),
         None
@@ -78,7 +82,7 @@ fn a_window_commits_its_open_rows_once() {
 
 /// A row still waiting at the window's end is no part of its promise, so the cut never holds
 /// on it: a time gate past the due day, one it cannot read, and a row behind an open one stay
-/// out, in either lane; a gate that opens inside the window and a row behind a closed one go
+/// out, whoever owns it; a gate that opens inside the window and a row behind a closed one go
 /// in. With no due day, a gate from the first day on waits (ar-3833).
 #[test]
 fn a_window_leaves_out_rows_that_wait_past_its_end() {
@@ -165,13 +169,11 @@ fn a_window_commits_only_the_requested_and_fault_rows_that_fit() {
 }
 
 /// The agent lane fills the window's span of its shipped weight, skipping a row too heavy
-/// for what is left; the human lane commits only its pinned rows; a row on both sheets takes
-/// one agent slot.
+/// for what is left; the human lane commits only its pinned rows.
 #[test]
 fn a_window_spends_the_agent_capacity_and_takes_only_pinned_human_rows() {
     let today = chrono::Local::now().date_naive();
-    let human = "- [ ] feat(a): on both sheets #size/l <!-- id:db-21 -->\n\
-                     - [ ] feat(h): unpinned <!-- id:db-31 -->\n\
+    let human = "- [ ] feat(h): unpinned <!-- id:db-31 -->\n\
                      - [ ] feat(h): pinned #urgent <!-- id:db-32 -->\n";
     let board = format!(
         "- [ ] fix(a): one #size/l <!-- id:db-21 -->\n\
@@ -588,18 +590,12 @@ fn a_snapshot_reads_only_its_rows_and_follows_a_row_that_moved() {
     fs::write(&note, format!("{body}- a note someone added later\n")).unwrap();
     let snap = read(&dir, (0, 2, 0)).unwrap();
     assert_eq!(snap.keys.len(), 3, "{:?}", snap.keys);
-    fs::write(
-            dir.join("README.md"),
-            "# demo\nVersion: v0.2.0\n\n## Tasks\n- [ ] feat(ui): menu #v0.3.0 #size/m <!-- id:db-1 -->\n",
-        )
-        .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "## Tasks\n- [x] fix(ci): flaky <!-- id:db-5 done:2026-11-20 -->\n\
-             - [ ] chore(docs): no id row #interrupt\n\
-             - [ ] feat(ui): menu #v0.3.0 #size/m <!-- id:db-1 -->\n",
-    )
-    .unwrap();
+    write_sheet(
+        &dir,
+        "# demo\nVersion: v0.2.0\n\n## Tasks\n- [ ] feat(ui): menu #v0.3.0 #size/m <!-- id:db-1 -->\n",
+        "- [x] fix(ci): flaky <!-- id:db-5 done:2026-11-20 -->\n\
+         - [ ] chore(docs): no id row #interrupt\n",
+    );
     let t = tally(&snap, &rows_of(&dir, (0, 2, 0), &ix));
     assert_eq!(
         t,
@@ -607,7 +603,7 @@ fn a_snapshot_reads_only_its_rows_and_follows_a_row_that_moved() {
             committed: 3,
             delivered: 1,
             open: 2,
-            // The carried row weighs its size once, though both lanes list it; the unsized 1.
+            // The carried row weighs its size; the unsized 1.
             open_weight: projects::size_weight("#size/m") + 1,
             dropped: 0,
             interrupted: 0
@@ -633,22 +629,16 @@ fn a_tally_counts_against_the_snapshot() {
     .unwrap();
     // db-1 ships, db-5 is dropped, the no-id row stays open, two interrupts come in (one
     // closed), and an untagged add is not counted as anything.
-    fs::write(
-        dir.join("README.md"),
+    write_sheet(
+        &dir,
         "# demo\nVersion: v0.2.0\n\n## Tasks\n\
-             - [x] feat(ui): menu <!-- id:db-1 done:2026-11-20 -->\n\
-             - [x] fix(ui): hotfix #interrupt <!-- id:db-7 done:2026-11-21 -->\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "## Tasks\n\
-             - [x] fix(ci): flaky <!-- id:db-5 dropped: dup -->\n\
-             - [ ] chore(docs): no id row #high\n\
-             - [ ] fix(red): main red #interrupt <!-- id:db-8 -->\n\
-             - [ ] feat(x): slipped in <!-- id:db-9 -->\n",
-    )
-    .unwrap();
+         - [x] feat(ui): menu <!-- id:db-1 done:2026-11-20 -->\n\
+         - [x] fix(ui): hotfix #interrupt <!-- id:db-7 done:2026-11-21 -->\n",
+        "- [x] fix(ci): flaky <!-- id:db-5 dropped: dup -->\n\
+         - [ ] chore(docs): no id row #high\n\
+         - [ ] fix(red): main red #interrupt <!-- id:db-8 -->\n\
+         - [ ] feat(x): slipped in <!-- id:db-9 -->\n",
+    );
     let snap = read(&dir, (0, 2, 0)).unwrap();
     let t = tally(&snap, &rows_of(&dir, (0, 2, 0), &ix));
     assert_eq!(
@@ -725,21 +715,15 @@ fn a_sprint_page_outcomes_sum_to_its_score() {
         &ix,
     )
     .unwrap();
-    fs::write(
-        dir.join("README.md"),
+    write_sheet(
+        &dir,
         "# demo\nVersion: v0.2.0\n\n## Tasks\n\
-             - [x] feat(ui): menu #pts/5 <!-- id:db-1 done:2026-11-20 -->\n\
-             - [x] fix(ui): hotfix #interrupt <!-- id:db-7 done:2026-11-21 -->\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "## Tasks\n\
-             - [x] fix(ci): flaky <!-- id:db-5 dropped: dup -->\n\
-             - [ ] chore(docs): no id row #high\n\
-             - [ ] fix(red): main red #interrupt <!-- id:db-8 -->\n",
-    )
-    .unwrap();
+         - [x] feat(ui): menu #pts/5 <!-- id:db-1 done:2026-11-20 -->\n\
+         - [x] fix(ui): hotfix #interrupt <!-- id:db-7 done:2026-11-21 -->\n",
+        "- [x] fix(ci): flaky <!-- id:db-5 dropped: dup -->\n\
+         - [ ] chore(docs): no id row #high\n\
+         - [ ] fix(red): main red #interrupt <!-- id:db-8 -->\n",
+    );
     let open = page(&dir, v).unwrap();
     assert_eq!((open.state, open.score.is_none()), ("open", true));
     let line = score(&dir, v, &ix, day("2026-11-28"), None).unwrap();
@@ -798,7 +782,7 @@ fn the_sprint_falls_on_a_close_and_rises_only_on_an_interrupt() {
     let ix = Index::of(&dir, Some((0, 2, 0)));
     record(&dir, "demo", (0, 2, 0), day("2026-11-19"), None, &ix).unwrap();
     let at = |board: &str| {
-        fs::write(dir.join("agent/README.md"), format!("## Tasks\n{board}")).unwrap();
+        write_sheet(&dir, &plain_head(HUMAN), board);
         let s = sprint(&dir, (0, 2, 0)).unwrap();
         (s.open, s.committed)
     };
@@ -833,19 +817,14 @@ fn a_window_lists_its_tasks_as_they_stand() {
     let dir = project("tasks", "", HUMAN, BOARD);
     let ix = Index::of(&dir, Some((0, 2, 0)));
     record(&dir, "demo", (0, 2, 0), day("2026-11-19"), None, &ix).unwrap();
-    fs::write(
-            dir.join("agent/README.md"),
-            "## Tasks\n- [x] fix(ci): flaky #size/m <!-- id:db-5 done:2026-11-19 pr:Owner/tools#7 commit:24d818eb99fc -->\n\
-             - [/] chore(docs): no id row\n\
-             - [ ] fix(red): main red #interrupt <!-- id:db-8 -->\n\
-             - [ ] feat(x): slipped in <!-- id:db-9 -->\n",
-        )
-        .unwrap();
-    fs::write(
-            dir.join("README.md"),
-            "# demo\nVersion: v0.2.0 #alpha\n\n## Tasks\n- [ ] feat(ui): menu #urgent #v0.3.0 <!-- id:db-1 -->\n",
-        )
-        .unwrap();
+    write_sheet(
+        &dir,
+        "# demo\nVersion: v0.2.0 #alpha\n\n## Tasks\n- [ ] feat(ui): menu #urgent #v0.3.0 <!-- id:db-1 -->\n",
+        "- [x] fix(ci): flaky #size/m <!-- id:db-5 done:2026-11-19 pr:Owner/tools#7 commit:24d818eb99fc -->\n\
+         - [/] chore(docs): no id row\n\
+         - [ ] fix(red): main red #interrupt <!-- id:db-8 -->\n\
+         - [ ] feat(x): slipped in <!-- id:db-9 -->\n",
+    );
     let ts = tasks(&dir, (0, 2, 0)).unwrap();
     let got: Vec<(Option<&str>, &str, bool)> = ts
         .iter()
@@ -906,20 +885,23 @@ fn a_row_left_out_of_the_window_moves_with_it_uncommitted() {
         &ix,
     )
     .unwrap();
-    let (_, rest) = open_window(&dir, v).unwrap();
+    let rest = open_window(&dir, v).unwrap().uncommitted;
     // The wait kept db-72 out of the snapshot; it is the version's row all the same.
     assert_eq!(rest, ["db-72"]);
-    fs::write(
-        dir.join("agent/README.md"),
-        "## Tasks\n- [x] fix(a): the open row <!-- id:db-71 done:2026-11-20 -->\n\
+    let head = fs::read_to_string(dir.join("README.md")).unwrap();
+    let head = &head[..head.find("- [ ] fix(a): the open row").unwrap()];
+    write_sheet(
+        &dir,
+        head,
+        "- [x] fix(a): the open row <!-- id:db-71 done:2026-11-20 -->\n\
              - [ ] fix(a): behind it #after/db-71 <!-- id:db-72 -->\n\
              - [/] fix(a): started <!-- id:db-73 -->\n\
              - [ ] fix(a): aimed later #v0.3.0 <!-- id:db-75 -->\n\
              - [ ] fix(a): a plain add <!-- id:db-76 -->\n\
              - [ ] fix(a): no id\n",
-    )
-    .unwrap();
-    let (ts, rest) = open_window(&dir, v).unwrap();
+    );
+    let w = open_window(&dir, v).unwrap();
+    let (ts, rest) = (w.tasks, w.uncommitted);
     // NEGATIVE CONTROL: a started, later or human-lane row is not listed, nor one
     // the window holds.
     assert_eq!(rest, ["db-72", "db-76"]);
@@ -1239,6 +1221,54 @@ fn migration_moves_committed_and_window_and_is_idempotent() {
     assert!(read(&dir, (0, 1, 0)).unwrap().keys.contains("db-5"));
 }
 
+/// The version's closed rows the window does not hold are counted for the cut: a row that closed
+/// before the lock, on the sheet's Done or swept into the version's agent note, though the
+/// snapshot never scores it. Why: black-dev v1.0.3's snapshot was recorded after its 69 rows had
+/// closed and swept, so it committed none and release-cut never cut the version (ar-8891).
+#[test]
+fn the_versions_closed_rows_the_window_does_not_hold_are_counted() {
+    let board = "- [ ] fix(a): committed <!-- id:db-94 -->\n\
+                 ### Done\n\
+                 - [x] fix(a): closed before the lock <!-- id:db-90 done:2026-11-18 -->\n";
+    let dir = project("closed-uncommitted", "", "", board);
+    let v = (0, 2, 0);
+    fs::create_dir_all(dir.join("agent/versions")).unwrap();
+    fs::write(
+        dir.join("agent/versions/v0.2.0.md"),
+        "# demo v0.2.0 - agent notes\n\n## Done rows\n\
+         - [x] fix(a): swept before the lock <!-- id:db-92 done:2026-11-17 pr:3 -->\n",
+    )
+    .unwrap();
+    let ix = Index::of(&dir, Some(v));
+    record(&dir, "demo", v, day("2026-11-19"), None, &ix).unwrap();
+    let w = open_window(&dir, v).unwrap();
+    assert_eq!(w.tasks.len(), 1, "the snapshot holds the open row alone");
+    assert_eq!(
+        w.closed_uncommitted, 2,
+        "db-90 on the Done, db-92 in the note"
+    );
+    // NEGATIVE CONTROL: the committed row once closed, a closed interrupt and a dropped row are
+    // not counted; the first two are the window's, the last is no delivered work.
+    write_sheet(
+        &dir,
+        &plain_head(""),
+        "### Done\n\
+         - [x] fix(a): committed <!-- id:db-94 done:2026-11-20 -->\n\
+         - [x] fix(a): hotfix #interrupt <!-- id:db-95 done:2026-11-20 -->\n\
+         - [x] fix(a): not doing it <!-- id:db-96 dropped: out of scope -->\n\
+         - [x] fix(a): closed before the lock <!-- id:db-90 done:2026-11-18 -->\n",
+    );
+    let w = open_window(&dir, v).unwrap();
+    assert_eq!(
+        w.tasks.len(),
+        2,
+        "db-94 and the interrupt db-95: {:?}",
+        w.tasks
+    );
+    assert_eq!(w.closed_uncommitted, 2, "still db-90 and db-92 alone");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A committed row closed and swept into another version's done archive still counts as
 /// delivered (ar-3826).
 #[test]
@@ -1248,11 +1278,7 @@ fn a_committed_row_swept_to_the_done_archive_is_still_delivered() {
     record(&dir, "demo", (0, 2, 0), day("2026-11-19"), None, &ix).unwrap();
     let committed = read(&dir, (0, 2, 0)).unwrap();
     // db-5 closed and rolled off the board into v0.0.1's done archive; db-1 stays open.
-    fs::write(
-        dir.join("agent/README.md"),
-        "# demo - agent board\n\n## Tasks\n",
-    )
-    .unwrap();
+    write_sheet(&dir, &plain_head(HUMAN), "");
     fs::create_dir_all(dir.join("agent/versions")).unwrap();
     fs::write(
             dir.join("agent/versions/v0.0.1.md"),

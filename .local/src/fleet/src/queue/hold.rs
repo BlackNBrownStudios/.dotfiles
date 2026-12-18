@@ -1,5 +1,5 @@
 //! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed
-//! other than ok, a stacked PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
+//! other than ok, a validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
 //! turn, an rbw entry. One evaluator answers the listing, dispatch, a hand start and the gate verb
 //! (`agent-queue store hold-for`); every answer an external program gives is asked once per call, so
 //! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
@@ -7,13 +7,15 @@
 //! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs the
 //! bash entry's `glue` verb for them, as one program, until the forge client is ported (P43).
 
-use super::{asks, store};
+use super::{asks, gate, store, tags};
 use crate::clock;
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+mod prcache;
 
 /// What a hold reads beyond the queue: each program and setting the bash entry names (its AQ_* lines).
 pub struct World {
@@ -33,16 +35,14 @@ pub struct World {
     pub prio_words: Vec<String>,
     /// AGENT_QUEUE_NOW: `HH:MM` (today) or `YYYY-MM-DDTHH:MM`, local; none reads the wall clock.
     pub now: Option<String>,
-    /// The add under way may stack on its after: item's open PR (add_stacks).
-    pub add_stacks: bool,
-    /// The add under way's project.
-    pub add_project: String,
-    /// The bash entry, whose `glue` verb reads a PR's state, the checkout a PR's repo maps to, and rbw.
+    /// The bash entry, whose `glue` verb reads a PR's state and rbw.
     pub glue: String,
+    /// The project map (AQ_MAP): which checkout a PR's repo and an item's project map to.
+    pub map: PathBuf,
 }
 
 /// hold_for's answer: why the item waits (empty: it may start), whether that wait can never
-/// release, and `<slug>=<PR>` for an after: it starts stacked on.
+/// release, and `<author>=<PR>` for a validate item that starts stacked on the PR it reviews.
 #[derive(Debug, Default, PartialEq)]
 pub struct Hold {
     pub why: String,
@@ -57,6 +57,10 @@ pub struct Eval<'a> {
     active: Option<Vec<PathBuf>>,
     done: Option<Vec<PathBuf>>,
     now: i64,
+    /// Read the rbw listing through the pr_cache dir's TTL file (cache_rbw).
+    rbw_cached: bool,
+    /// The gates of the rows queued items take, read on the first item that takes one (taken_wait).
+    taken: Option<Box<gate::Taken<'a>>>,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -251,7 +255,7 @@ pub fn item_grant_names(f: &str) -> String {
 
 /// human_work: the human asked for this work: added --from human, or a #requested row.
 fn human_work(from: &str, tags: &str) -> bool {
-    from == "human" || has_word(tags, "requested") || has_word(tags, "#requested")
+    from == "human" || tags::requested(tags)
 }
 
 /// desk_class: the item's desk:<class>, other when it names none.
@@ -365,7 +369,54 @@ impl<'a> Eval<'a> {
             active: None,
             done: None,
             now: clock::now(),
+            rbw_cached: false,
+            taken: None,
         }
+    }
+
+    /// The rbw listing is read once per pr_ttl seconds a host, not once per evaluation: a listing
+    /// or a dispatch pass answers from the last read (as pr_state does), so a queued item with an
+    /// `rbw:` tag no longer costs an ssh hop to the tools lease holder on every `list` (0.73 s on
+    /// hp-victus, ar-9143). Only the listing's hold-for asks for it: a hand start and the gate verb
+    /// read rbw live, so a key a session just added shows at once.
+    pub fn cache_rbw(mut self) -> Self {
+        self.rbw_cached = true;
+        self
+    }
+
+    /// The glue's rbw listing, from the TTL file `<pr_cache>/_rbw_listing` while it is younger than
+    /// pr_ttl. A non-empty answer is cached, a failure message too (it holds the same items until the
+    /// TTL passes); an empty one (the glue died or printed nothing) is not, as it would read as clear.
+    fn rbw_listing(&self) -> String {
+        let read = || run(&self.w.glue, &["glue", "rbw-listing"], &[]).1;
+        if !self.rbw_cached {
+            return read();
+        }
+        let f = self.w.pr_cache.join("_rbw_listing");
+        if let Ok(s) = fs::read_to_string(&f) {
+            let age = fs::metadata(&f)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(i64::MAX, |d| self.now - d.as_secs() as i64);
+            // A file dated in the future (a clock step) is expired, not fresh.
+            if (0..self.w.pr_ttl).contains(&age) {
+                return s;
+            }
+        }
+        let out = read();
+        if out.is_empty() {
+            return out;
+        }
+        // Written whole, then renamed in: a concurrent listing never reads half a file. Mode 0600: it
+        // names every vault entry.
+        let _ = fs::create_dir_all(&self.w.pr_cache);
+        let tmp = self
+            .w
+            .pr_cache
+            .join(format!("_rbw_listing.{}", std::process::id()));
+        let _ = agent_core::files::replace_private(&tmp, &f, out.as_bytes());
+        out
     }
 
     fn memo(&mut self, key: &str, f: impl FnOnce(&mut Self) -> String) -> String {
@@ -425,53 +476,11 @@ impl<'a> Eval<'a> {
             .unwrap_or_default()
     }
 
-    /// pr_state: the PR's state (MERGED, OPEN, CLOSED) from its forge, or empty when it cannot say,
-    /// which holds. MERGED is cached for good, any other answer for pr_ttl seconds: one read per PR
-    /// a pass (5,241 uncached REST calls on 2026-11-14).
-    pub fn pr_state(&mut self, r: &str) -> String {
-        let f = self.w.pr_cache.join(r.replace(['/', '#'], "_"));
-        if let Ok(s) = fs::read_to_string(&f) {
-            let s = s.trim_end_matches('\n');
-            let age = fs::metadata(&f)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(i64::MAX, |d| self.now - d.as_secs() as i64);
-            if s == "MERGED" || age < self.w.pr_ttl {
-                return s.to_string();
-            }
-        }
-        // The glue answers OPEN with the repo's open-PR list file on a second line when the PR is
-        // in that list (one `gh pr list` per repo a TTL, not a `pr view` per PR: 723 calls/h on
-        // 2026-12-08). That answer is as old as the list, so its entry takes the list's mtime and a
-        // merge shows within one TTL, not two.
-        let (rc, out) = run(&self.w.glue, &["glue", "pr-state", r], &[]);
-        let mut lines = out.lines();
-        let state = if rc == 0 {
-            lines.next().unwrap_or("").to_string()
-        } else {
-            String::new()
-        };
-        let listed = lines
-            .next()
-            .filter(|_| rc == 0)
-            .and_then(|l| fs::metadata(l).ok()?.modified().ok());
-        let _ = fs::create_dir_all(&self.w.pr_cache);
-        let _ = fs::write(&f, format!("{state}\n"));
-        if let Some(t) = listed {
-            let _ = fs::File::options()
-                .write(true)
-                .open(&f)
-                .and_then(|h| h.set_modified(t));
-        }
-        state
-    }
-
     fn pr_open(&mut self, r: &str) -> bool {
         self.memo(&format!("pr:{r}"), |e| e.pr_state(r)) == "OPEN"
     }
 
-    /// stack_pr: the open PR of the live item `slug` (running, waiting or review): one it recorded
+    /// stack_pr: the open PR of the live item `slug` (running or review): one it recorded
     /// while open (open_pr:, else a --pr-only run's pr:) that its forge still reads OPEN. Asked
     /// once a slug per evaluation.
     pub fn stack_pr(&mut self, slug: &str) -> String {
@@ -486,7 +495,7 @@ impl<'a> Eval<'a> {
         let fs_ = f.display().to_string();
         if !matches!(
             store::state_of(&self.w.dir, &fs_).as_str(),
-            "running" | "waiting" | "review"
+            "running" | "review"
         ) {
             return String::new();
         }
@@ -497,34 +506,6 @@ impl<'a> Eval<'a> {
             }
         }
         String::new()
-    }
-
-    /// stack_dependent: the waiting item may stack on its after: item's open PR: a plan phase that
-    /// is no check (it builds on its dependency's code). No item: the add under way. Any other
-    /// after: means "once it lands" (ar-4537, ar-8044). A validate item never does: it stacks only
-    /// on the PR it reviews (review_stack); stacked on its author's other open PR it was cut in that
-    /// PR's repo, and 14 reviews went to the wrong checkout (2026-12-08).
-    fn stack_dependent(&self, dep: &str) -> bool {
-        if dep.is_empty() {
-            return self.w.add_stacks;
-        }
-        head(dep, "type") != "check" && plan_phase_item(Path::new(dep))
-    }
-
-    /// stack_same_checkout: false when the PR lives in a repo whose checkout is not the project's
-    /// own, so the dependent's worktree holds no commit of it (ar-5124). Unresolved reads as the same.
-    /// The answer is the repo's and the project's alone, so it is asked once a repo, not once a PR:
-    /// each ask loads the bash entry, and 13 PRs of one repo cost a listing 3.7 s (ar-8371).
-    fn same_checkout(&mut self, r: &str, project: &str) -> bool {
-        if !whole_ref(r) || project.is_empty() {
-            return true;
-        }
-        let repo = r.split_once('#').map_or(r, |(repo, _)| repo);
-        let key = format!("same:{repo}@{project}");
-        self.memo(&key, |e| {
-            let (rc, _) = run(&e.w.glue, &["glue", "same-checkout", r, project], &[]);
-            if rc == 0 { "1" } else { "" }.to_string()
-        }) == "1"
     }
 
     /// review_stack: `<author>=<PR>` when a validate item's review_pr: is open and its one after:
@@ -619,9 +600,9 @@ impl<'a> Eval<'a> {
     /// desk_head: `<file>\t<slug>\t<class>` of the queued item that takes the resource next: the
     /// best class (agent-hold classes), then priority, then the oldest. Only an item that could
     /// start counts, and a desk:auth item only while the human is here.
+    /// Presence is read only for a desk:auth waiter and the class ranks only when the waiters
+    /// differ in class: each is a bash fork, and the two cost a queued listing 180 ms (ar-9524).
     fn desk_head(&mut self, res: &str) -> String {
-        let ranks = self.memo("classes", |e| run(&e.w.hold_bin, &["classes"], &[]).1);
-        let away = self.human_away();
         let want = format!("hold:{res}");
         let mut best: Vec<(i64, usize, String, String, String)> = Vec::new();
         for f in store::items_in(&self.w.dir.join("queued")) {
@@ -631,7 +612,7 @@ impl<'a> Eval<'a> {
                 continue;
             }
             let cls = desk_class(&tags).to_string();
-            if cls == "auth" && away {
+            if cls == "auth" && self.human_away() {
                 continue;
             }
             if !self
@@ -641,14 +622,6 @@ impl<'a> Eval<'a> {
             {
                 continue;
             }
-            // A classes row is `<class>\t<rank>\t<what it covers>`: the rank is field 2 alone.
-            let rank = ranks
-                .lines()
-                .find_map(|l| {
-                    let mut f = l.split('\t');
-                    (f.next() == Some(cls.as_str())).then(|| f.next().unwrap_or(""))
-                })
-                .map_or(9, |r| r.trim().parse().unwrap_or(0));
             let pri = head(&fs_, "priority");
             let p = self
                 .w
@@ -657,7 +630,20 @@ impl<'a> Eval<'a> {
                 .position(|w| *w == pri)
                 .unwrap_or(1);
             let slug = head(&fs_, "slug");
-            best.push((rank, p, fs_, slug, cls));
+            best.push((0, p, fs_, slug, cls));
+        }
+        if best.iter().any(|b| b.4 != best[0].4) {
+            let ranks = self.memo("classes", |e| run(&e.w.hold_bin, &["classes"], &[]).1);
+            for b in &mut best {
+                // A classes row is `<class>\t<rank>\t<what it covers>`: the rank is field 2 alone.
+                b.0 = ranks
+                    .lines()
+                    .find_map(|l| {
+                        let mut f = l.split('\t');
+                        (f.next() == Some(b.4.as_str())).then(|| f.next().unwrap_or(""))
+                    })
+                    .map_or(9, |r| r.trim().parse().unwrap_or(0));
+            }
         }
         best.into_iter()
             .min()
@@ -711,7 +697,7 @@ impl<'a> Eval<'a> {
     }
 
     /// hold_for: the hold of an item with these `after` and `tags` header values. `file` is the
-    /// item (it also names the human's work in a dead hold); `dep` names it for the stack check
+    /// item (it also names the human's work in a dead hold); `dep` names it for the review stack
     /// alone (empty: `file`, and with both empty the add under way). `desk_scan` skips the desk
     /// turn, as desk_head asks it of every waiter.
     pub fn hold(
@@ -724,44 +710,70 @@ impl<'a> Eval<'a> {
     ) -> Hold {
         let dep = if dep.is_empty() { file } else { dep };
         let mut h = self.after_hold(after, tags, file, dep);
-        if !h.why.is_empty() || tags.is_empty() {
+        if !h.why.is_empty() {
             return h;
         }
-        let at = self.tag_clock(tags);
-        for tag in tags.split_whitespace() {
-            if let Some((why, dead)) = self.tag_hold(tag, tags, file, dep, &at, desk_scan) {
-                (h.why, h.dead) = (why, dead);
-                return h;
-            }
+        if let Some((why, dead)) = self
+            .tags_hold(tags, file, dep, desk_scan)
+            .or_else(|| self.taken_wait(dep))
+        {
+            (h.why, h.dead) = (why, dead);
         }
         h
     }
 
+    /// The first tag of `tags` that holds the item, as tag_hold answers it.
+    fn tags_hold(
+        &mut self,
+        tags: &str,
+        file: &str,
+        dep: &str,
+        desk_scan: bool,
+    ) -> Option<(String, bool)> {
+        if tags.is_empty() {
+            return None;
+        }
+        let at = self.tag_clock(tags);
+        tags.split_whitespace()
+            .find_map(|tag| self.tag_hold(tag, tags, file, dep, &at, desk_scan))
+    }
+
+    /// The item at `file` waits on the gates of each board row it `takes:` (gate::Taken, ar-10219):
+    /// a plan phase item that takes a row would otherwise start it past a gate promote holds it on.
+    /// `file` is the item (hold's `dep`: a hand start and the desk scan pass it there). None for no
+    /// file (hold::head reads none), or one that takes no row.
+    fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
+        let keys = gate::taken_keys(file);
+        if keys.is_empty() {
+            return None;
+        }
+        let w = self.w;
+        self.taken
+            .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
+            .wait(&keys)
+    }
+
     /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
-    /// since it never releases. A validate item stacked on the PR it reviews waits on none.
+    /// since it never releases. A live one holds, open PR or not: a plan phase waits for its
+    /// dependency to merge, never building on its unmerged PR (ar-10426). Only a validate item stacks,
+    /// on the PR it reviews (review_stack), and one with no author is dead (no_author_hold).
     fn after_hold(&mut self, after: &str, tags: &str, file: &str, dep: &str) -> Hold {
-        let mut h = Hold {
-            stack: self.review_stack(dep, tags, after),
-            ..Hold::default()
-        };
-        let afters: Vec<&str> = if h.stack.is_empty() {
-            after.split_whitespace().collect()
-        } else {
-            Vec::new()
-        };
-        let mut live: Vec<String> = Vec::new();
-        let mut stacks: Vec<String> = h.stack.split_whitespace().map(String::from).collect();
-        for s in afters {
+        if let Some(h) = no_author_hold(after, tags, file) {
+            return h;
+        }
+        let stack = self.review_stack(dep, tags, after);
+        if !stack.is_empty() {
+            return Hold {
+                stack,
+                ..Hold::default()
+            };
+        }
+        let mut h = Hold::default();
+        let mut live: Vec<&str> = Vec::new();
+        for s in after.split_whitespace() {
             match self.after_status(s).as_str() {
                 "ok" => {}
-                "" => {
-                    let stk = self.after_stack(s, dep);
-                    if stk.is_empty() {
-                        live.push(s.to_string());
-                    } else {
-                        stacks.push(format!("{s}={stk}"));
-                    }
-                }
+                "" => live.push(s),
                 st => {
                     h.dead = true;
                     h.why = format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}");
@@ -769,43 +781,14 @@ impl<'a> Eval<'a> {
                     if !file.is_empty() && human_work(&head(file, "from"), tags) {
                         h.why.push_str("; a cancel by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
                     }
-                    h.stack = stacks.join(" ");
                     return h;
                 }
             }
         }
-        // One worktree has one base: two or more open PRs to stack on is a wait, not a start.
-        if stacks.len() > 1 {
-            live.extend(
-                stacks
-                    .drain(..)
-                    .map(|s| s.split('=').next().unwrap_or("").to_string()),
-            );
-        }
-        h.stack = stacks.join(" ");
         if !live.is_empty() {
             h.why = format!("after {}", live.join(" "));
         }
         h
-    }
-
-    /// The open PR the item `dep` stacks on for its live after: slug `s`, empty when it waits:
-    /// the slug has none, the item does not stack (stack_dependent), or the PR's repo is not the
-    /// item's checkout (same_checkout).
-    fn after_stack(&mut self, s: &str, dep: &str) -> String {
-        let stk = self.stack_pr(s);
-        if stk.is_empty() || !self.stack_dependent(dep) {
-            return String::new();
-        }
-        let project = if dep.is_empty() {
-            self.w.add_project.clone()
-        } else {
-            head(dep, "project")
-        };
-        if !self.same_checkout(&stk, &project) {
-            return String::new();
-        }
-        stk
     }
 
     /// The moment the tags are judged at: AGENT_QUEUE_NOW or now, local, and the night a
@@ -913,7 +896,7 @@ impl<'a> Eval<'a> {
             return Some((format!("{tag} (not in the queue form an item's hold is read in, never releases: at:HH:MM, rbw:<folder>/<name>, see agent-queue gate)"), true));
         }
         // One rbw list a call, however many rbw: tags it reads.
-        let listing = self.memo("rbw", |e| run(&e.w.glue, &["glue", "rbw-listing"], &[]).1);
+        let listing = self.memo("rbw", |e| e.rbw_listing());
         let v = rbw_pending(&tag[4..], &listing);
         (!v.is_empty()).then(|| (format!("{tag} ({v})"), false))
     }
@@ -926,11 +909,31 @@ struct TagClock {
     nday: String,
 }
 
-/// plan_phase_item: the item is a plan phase: its `plan:` line, else a phase brief naming a plan
-/// file that exists (plan_phase_task).
-pub(crate) fn plan_phase_item(f: &Path) -> bool {
-    store::header(f, "plan").is_some_and(|p| !p.is_empty())
-        || phase_brief(&body(f)).is_some_and(|p| Path::new(p).is_file())
+/// no_author_hold: a dead hold for a validate item whose after: names no author but itself: start
+/// refuses it (validate_self_why), so a pass that picked it failed a start every pass (2026-12-16: four
+/// with after: cleared, ar-10087). An add or return passes no file, so an empty after: is enough there.
+fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
+    if !has_word(tags, "validate") {
+        return None;
+    }
+    let own = if file.is_empty() {
+        String::new()
+    } else {
+        head(file, "slug")
+    };
+    if after.split_whitespace().any(|s| s != own) {
+        return None;
+    }
+    let own = if own.is_empty() {
+        "<slug>"
+    } else {
+        own.as_str()
+    };
+    Some(Hold {
+        dead: true,
+        why: format!("a validate item whose after: names no author item, so it validates nothing: dead (cancel it: agent-queue cancel {own} --why \"<its author closed, or its PR landed>\")"),
+        ..Hold::default()
+    })
 }
 
 #[cfg(test)]
@@ -940,13 +943,13 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     /// A program at `p` that runs `body` under sh.
-    fn script(p: &Path, body: &str) -> String {
+    pub(super) fn script(p: &Path, body: &str) -> String {
         write(p, &format!("#!/bin/sh\n{body}\n"));
         fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
         p.display().to_string()
     }
 
-    fn world(s: &Scratch) -> World {
+    pub(super) fn world(s: &Scratch) -> World {
         let d = &s.0;
         World {
             dir: d.join("q"),
@@ -960,9 +963,8 @@ mod tests {
             desk_start_min: 10,
             prio_words: ["urgent", "high", "normal", "low"].map(String::from).to_vec(),
             now: Some("2026-12-08T12:00".into()),
-            add_stacks: false,
-            add_project: String::new(),
             glue: script(&d.join("bin/glue"), "case $2 in pr-state) echo OPEN;; rbw-listing) printf 'listed\\nf\\tk\\n';; *) exit 0;; esac"),
+            map: d.join("map.json"),
         }
     }
 
@@ -1004,50 +1006,80 @@ mod tests {
         );
     }
 
+    // ar-10219: an item that takes a board row waits on that row's gates, as promote holds the row.
     #[test]
-    fn a_phase_stacks_on_its_after_items_open_pr_and_two_stacks_wait() {
+    fn an_item_that_takes_a_gated_row_holds_until_the_gate_clears() {
+        let s = Scratch::new("hold-takes");
+        let w = world(&s);
+        let f = item(&w, "queued", "p", "row: ar:ar-1\ntakes: ar:ar-1\n");
+        let g = item(&w, "queued", "q", "takes: ar:ar-3\n");
+        let n = item(&w, "queued", "n", "");
+        let mut e = Eval::new(&w);
+        e.taken = Some(Box::new(gate::Taken::with_rows(
+            &w,
+            &[
+                ("ar-1", Some(&["of/ar-9", "after/ar-2"])),
+                ("ar-3", Some(&["size/s"])),
+            ],
+            &[("ar-2", "open")],
+        )));
+        let h = e.hold("", "", &f, "", false);
+        assert_eq!(
+            h.why,
+            "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"
+        );
+        assert!(!h.dead);
+        // A hand start and the desk scan pass the item as dep, with no file: it waits the same.
+        assert_eq!(e.hold("", "", "", &f, false).why, h.why);
+        assert_eq!(e.hold("", "", &g, "", false), Hold::default());
+        assert_eq!(e.hold("", "", &n, "", false), Hold::default());
+        // Its own after: and tags still answer first.
+        assert_eq!(e.hold("a", "", &f, "", false).why, "after a");
+    }
+
+    // ar-10087: four validate items with after: cleared were picked every pass and refused by start.
+    #[test]
+    fn a_validate_item_with_no_author_is_dead_with_or_without_its_file() {
+        let s = Scratch::new("hold-validate");
+        let w = world(&s);
+        done(&w, "c", "cancelled");
+        let v = item(&w, "queued", "v", "tags: validate\n");
+        let mut e = Eval::new(&w);
+        for after in ["", "v"] {
+            let h = e.hold(after, "validate", &v, "", false);
+            assert!(h.dead, "after '{after}': {}", h.why);
+            assert!(h.why.contains("validates nothing"), "{}", h.why);
+        }
+        // An add passes no file: an empty after: is dead there too.
+        assert!(e.hold("", "validate", "", "", false).dead);
+        // NEGATIVE CONTROL: a validate item with an author, and a plain item with no after:, hold nothing dead.
+        done(&w, "a", "ok");
+        assert!(!e.hold("a", "validate", &v, "", false).dead);
+        let x = item(&w, "queued", "x", "");
+        assert_eq!(e.hold("", "", &x, "", false), Hold::default());
+    }
+
+    // ar-10426: a serial chain ran in parallel, each phase stacked on the one before's open PR.
+    #[test]
+    fn a_phase_waits_for_its_after_items_merge_whatever_pr_it_has_open() {
         let s = Scratch::new("hold-stack");
         let w = world(&s);
-        item(&w, "running", "a", "open_pr: o/r#1\n");
+        let a = item(&w, "running", "a", "open_pr: o/r#1\n");
         item(&w, "review", "b", "pr: o/r#2\n");
         let phase = item(&w, "queued", "p", "plan: /x/plan.md\n");
         let plain = item(&w, "queued", "y", "");
         let mut e = Eval::new(&w);
-        let h = e.hold("a", "", &phase, "", false);
-        assert_eq!((h.why.as_str(), h.stack.as_str()), ("", "a=o/r#1"));
-        assert_eq!(e.hold("a", "", &plain, "", false).why, "after a");
-        let two = e.hold("a b", "", &phase, "", false);
-        assert_eq!((two.why.as_str(), two.stack.as_str()), ("after a b", ""));
-        let check = item(&w, "queued", "c", "plan: /x/plan.md\ntype: check\n");
-        assert_eq!(e.hold("a", "", &check, "", false).why, "after a");
-    }
-
-    #[test]
-    fn the_checkout_is_asked_once_a_repo_and_project_not_once_a_pr() {
-        let s = Scratch::new("hold-same");
-        let mut w = world(&s);
-        let log = s.0.join("glue.log");
-        w.glue = script(
-            &s.0.join("bin/glue2"),
-            &format!(
-                "case $2 in pr-state) echo OPEN;; same-checkout) echo \"$3 $4\" >> {}; [ \"$4\" = p ];; esac",
-                log.display()
-            ),
-        );
-        item(&w, "running", "a", "open_pr: o/r#1\n");
-        item(&w, "running", "b", "open_pr: o/r#2\n");
-        let pa = item(&w, "queued", "pa", "plan: /x/plan.md\nproject: p\n");
-        let pb = item(&w, "queued", "pb", "plan: /x/plan.md\nproject: p\n");
-        let other = item(&w, "queued", "pc", "plan: /x/plan.md\nproject: q\n");
+        let waits = |h: Hold| format!("{}|{}", h.why, h.stack);
+        assert_eq!(waits(e.hold("a", "", &phase, "", false)), "after a|");
+        assert_eq!(waits(e.hold("a b", "", &phase, "", false)), "after a b|");
+        assert_eq!(waits(e.hold("a", "", &plain, "", false)), "after a|");
+        // The add under way (no file) waits the same.
+        assert_eq!(waits(e.hold("b", "", "", "", false)), "after b|");
+        // NEGATIVE CONTROL: the landing releases it.
+        std::fs::remove_file(&a).unwrap();
+        done(&w, "a", "ok");
         let mut e = Eval::new(&w);
-        assert_eq!(e.hold("a", "", &pa, "", false).stack, "a=o/r#1");
-        assert_eq!(e.hold("b", "", &pb, "", false).stack, "b=o/r#2");
-        assert_eq!(e.hold("b", "", &other, "", false).why, "after b");
-        assert_eq!(
-            fs::read_to_string(&log).unwrap(),
-            "o/r#1 p\no/r#2 q\n",
-            "one ask for o/r in p, one for o/r in q"
-        );
+        assert_eq!(e.hold("a", "", &phase, "", false), Hold::default());
     }
 
     #[test]
@@ -1104,6 +1136,133 @@ mod tests {
             rbw_pending("f/k", "rbw locked or missing"),
             "rbw locked or missing"
         );
+    }
+
+    #[test]
+    fn a_cached_rbw_listing_gives_the_holds_of_a_live_read_and_reads_once_a_ttl() {
+        let s = Scratch::new("hold-rbw-cache");
+        let mut w = world(&s);
+        let count = s.0.join("reads");
+        w.glue = script(
+            &s.0.join("bin/glue-count"),
+            &format!(
+                "case $2 in rbw-listing) echo x >> {}; printf 'listed\\nf\\tk\\n';; *) exit 0;; esac",
+                count.display()
+            ),
+        );
+        let reads = || fs::read_to_string(&count).map_or(0, |t| t.lines().count());
+        let tags = ["rbw:f/k", "rbw:f/x"];
+        let live: Vec<_> = tags
+            .iter()
+            .map(|t| Eval::new(&w).hold("", t, "", "", false))
+            .collect();
+        assert_eq!(reads(), 2, "an uncached Eval reads once an evaluation");
+        // Two cached evaluations: the first reads and writes the file, the second answers from it.
+        let first: Vec<_> = {
+            let mut e = Eval::new(&w).cache_rbw();
+            tags.iter().map(|t| e.hold("", t, "", "", false)).collect()
+        };
+        let second: Vec<_> = {
+            let mut e = Eval::new(&w).cache_rbw();
+            tags.iter().map(|t| e.hold("", t, "", "", false)).collect()
+        };
+        assert_eq!(reads(), 3, "the second cached evaluation read nothing");
+        assert_eq!(first, live);
+        assert_eq!(second, live);
+        // Past the TTL the file is read again; an Eval that did not ask for the cache never uses it.
+        let f = w.pr_cache.join("_rbw_listing");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "the listing names every vault entry, so only its owner reads it"
+        );
+        fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 4);
+        Eval::new(&w).hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 5);
+    }
+
+    #[test]
+    fn a_future_dated_rbw_file_is_expired_and_an_empty_answer_is_not_kept() {
+        let s = Scratch::new("hold-rbw-skew");
+        let mut w = world(&s);
+        let count = s.0.join("reads");
+        let reads = || fs::read_to_string(&count).map_or(0, |t| t.lines().count());
+        w.glue = script(
+            &s.0.join("bin/glue-count"),
+            &format!(
+                "case $2 in rbw-listing) echo x >> {}; printf 'listed\\nf\\tk\\n';; *) exit 0;; esac",
+                count.display()
+            ),
+        );
+        let f = w.pr_cache.join("_rbw_listing");
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 1);
+        // A file dated in the future is expired, not fresh.
+        fs::File::options()
+            .write(true)
+            .open(&f)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+            .unwrap();
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 2);
+        // An empty answer (the glue died) is not kept, so the next evaluation reads again.
+        fs::remove_file(&f).unwrap();
+        w.glue = script(
+            &s.0.join("bin/glue-empty"),
+            &format!("echo x >> {}", count.display()),
+        );
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
+        assert_eq!(reads(), 4);
+        assert!(!f.exists());
+    }
+
+    #[test]
+    fn the_desk_reads_presence_for_an_auth_waiter_and_the_classes_for_two_classes_alone() {
+        let s = Scratch::new("hold-desk-lazy");
+        let mut w = world(&s);
+        let log = s.0.join("probes");
+        w.presence = script(
+            &s.0.join("bin/presence2"),
+            &format!("echo presence >> {}; echo here", log.display()),
+        );
+        w.hold_bin = script(
+            &s.0.join("bin/agent-hold2"),
+            &format!(
+                "case $1 in check) exit 0;; classes) echo classes >> {}; printf 'other\\t5\\tx\\nauth\\t1\\ty\\n';; esac",
+                log.display()
+            ),
+        );
+        let probes = || fs::read_to_string(&log).unwrap_or_default();
+        item(&w, "queued", "a", "tags: hold:desk\n");
+        let b = item(&w, "queued", "b", "tags: hold:desk\n");
+        let mut e = Eval::new(&w);
+        assert_eq!(
+            e.hold("", "hold:desk", &b, "", false).why,
+            "hold:desk (behind a, other)"
+        );
+        assert_eq!(
+            probes(),
+            "",
+            "one class and no auth waiter: neither is read"
+        );
+        let u = item(&w, "queued", "u", "tags: hold:desk desk:auth\n");
+        let mut e = Eval::new(&w);
+        assert_eq!(
+            e.hold("", "hold:desk", &b, "", false).why,
+            "hold:desk (behind u, auth)"
+        );
+        assert_eq!(e.hold("", "hold:desk desk:auth", &u, "", false).why, "");
+        assert_eq!(probes(), "presence\nclasses\n", "each once an evaluation");
     }
 
     #[test]

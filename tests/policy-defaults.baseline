@@ -14,9 +14,6 @@
 .local/bin/agentctl-inbox-triage INBOX_RETRY_S
 .local/bin/agentctl-inbox-triage INBOX_SIMILAR_TOP
 .local/bin/agentctl-inbox-triage INBOX_TRIAGE_PASSES
-.local/bin/agentctl-session-outcomes LF_DELETED
-.local/bin/agentctl-session-outcomes LF_SENT
-.local/bin/agentctl-session-outcomes LF_SENT
 .local/bin/agentctl-session-outcomes SO_FINAL_DAYS
 .local/bin/agentctl-session-outcomes SO_LESSON_HELD_RATIO
 .local/bin/agentctl-session-outcomes SO_LESSON_MIN_SESSIONS
@@ -136,11 +133,6 @@
 .local/lib/store-auth.sh PROBE_TIMEOUT
 .local/lib/store-auth.sh PROBE_TIMEOUT
 .local/lib/test-pick.sh _TEST_PICK_HOP_MAX
-.local/src/agent-ask/agent-ask AGENT_ASK_DEMOTE_MIN
-.local/src/agent-ask/agent-ask AGENT_ASK_DEMOTE_PRECISION
-.local/src/agent-ask/agent-ask AGENT_ASK_JUDGE_TIMEOUT
-.local/src/agent-ask/agent-ask AGENT_ASK_LIVE_BAR
-.local/src/agent-ask/agent-ask AGENT_ASK_QUESTION_MAX
 .local/src/agent-core/src/agent.rs HARNESS_IDLE_SECS
 .local/src/agent-core/src/agent.rs USER_HZ
 .local/src/agent-core/src/caller.rs MAX_HOPS
@@ -171,7 +163,6 @@
 .local/src/agent-queue/agent-queue AGENT_QUEUE_AGE_STEP
 .local/src/agent-queue/agent-queue AGENT_QUEUE_LOCK_WAIT
 .local/src/agent-queue/agent-queue AGENT_QUEUE_PR_TTL
-.local/src/agent-queue/lib/add.sh AGENT_QUEUE_START
 .local/src/agent-queue/lib/move.sh AGENT_HANDOFF_MAX
 .local/src/agent-queue/lib/move.sh AGENT_QUEUE_START
 .local/src/agent-queue/lib/plan.sh AGENT_QUEUE_START
@@ -402,27 +393,8 @@
 .local/src/fleet-sessions/fleet-sessions FLEET_SHARED_RED_MIN
 .local/src/fleet-sessions/fleet-sessions FLEET_SHELL_STALE_MIN
 .local/src/fleet-sessions/fleet-sessions FLEET_SUSPECTS_MAX
-.local/src/fleet-sessions/lib/browsers.sh AGENT_BROWSER_CAP_GRACE_MIN
-.local/src/fleet-sessions/lib/browsers.sh AGENT_BROWSER_IDLE_MIN
-.local/src/fleet-sessions/lib/core.sh FLEET_FETCH
 .local/src/fleet-sessions/lib/state.sh FLEET_LABEL_GRACE_H
 .local/src/fleet-sessions/lib/state.sh FLEET_OVERDUE_MIN
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_BUDGET_EXTEND
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_CHECK_WAIT
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_CRITICAL_MIN
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_GHOST_AGE_H
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_LANDING_WAIT_MIN
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_LEASE_MIN
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_LIMIT_IDLE
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_NEEDS_NUDGE_MIN
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_PASS_MAX_MIN
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_SKIP_MAX_MIN
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_TAKEOVER_MIN
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_TAKEOVER_TRIES
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_TICK_SLACK_MIN
-.local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_USAGE_WAIT
-.local/src/fleet-shepherd/lib/check.sh FLEET_SHEPHERD_HAND
-.local/src/fleet-shepherd/lib/pass.sh CANARY_EVERY
 .local/src/fleet-triage/lib/triage.sh UPSERT_CAPPED
 .local/src/fleet-triage/lib/triage.sh UPSERT_CAPPED
 .local/src/fleet-triage/lib/triage.sh UPSERT_DROPPED
@@ -511,7 +483,6 @@
 .local/src/hub-core/src/flake_watch.rs TOP_FLIPPERS
 .local/src/hub-core/src/fleet.rs ACTIVITY_TAIL
 .local/src/hub-core/src/fleet.rs CALLS_TAIL
-.local/src/hub-core/src/fleet.rs DAY
 .local/src/hub-core/src/fleet.rs OVERDUE_FLOOR_S
 .local/src/hub-core/src/fleet.rs RECENT_CALLS
 .local/src/hub-core/src/fleet.rs RECENT_VERDICTS
@@ -570,7 +541,6 @@
 .local/src/hub-core/src/machines.rs MEM_HIGH
 .local/src/hub-core/src/money.rs TITLES_SHOWN
 .local/src/hub-core/src/money.rs TRADER_STALE_SECS
-.local/src/hub-core/src/outbound.rs DAY
 .local/src/hub-core/src/outbound.rs SENT_DAYS
 .local/src/hub-core/src/outbound.rs STALE_DAYS
 .local/src/hub-core/src/outcomes.rs DAYS
@@ -621,7 +591,6 @@
 .local/src/hub-core/src/session_table.rs ENDED_DAYS
 .local/src/hub-core/src/settings_live.rs REASON_MAX
 .local/src/hub-core/src/settings_live/tests.rs NOW
-.local/src/hub-core/src/sheet_view.rs NEXT_MAX
 .local/src/hub-core/src/spend_history.rs CHART_DAYS
 .local/src/hub-core/src/spend_history.rs DAY_ROWS
 .local/src/hub-core/src/spend_history.rs MEDIAN_DAYS
@@ -629,7 +598,6 @@
 .local/src/hub-core/src/sprint_page.rs READS_AT_ONCE
 .local/src/hub-core/src/stack.rs RAN_PER_SKILL
 .local/src/hub-core/src/stack.rs USE_DAYS
-.local/src/hub-core/src/stages.rs STALE_SECS
 .local/src/hub-core/src/text.rs TITLE_MAX
 .local/src/hub-core/src/text.rs TITLE_SLACK
 .local/src/hub-core/src/text.rs TITLE_WORDS
@@ -649,7 +617,6 @@
 .local/src/hub-core/src/widget_doc.rs URL_MAX
 .local/src/hub-core/src/widget_doc.rs VALUE_MAX
 .local/src/hub-core/src/widget_doc.rs VERSION
-.local/src/hub-core/src/workload.rs GIB
 .local/src/hub-core/src/workload.rs NAMESPACES
 .local/src/hub-tui/src/alertstab.rs LABEL
 .local/src/hub-tui/src/app.rs BUILD_LOG_MIN
@@ -760,7 +727,6 @@
 .local/src/notes-cli/src/projects/fields.rs FOCUS_HOURS
 .local/src/notes-cli/src/projects/fields.rs FOCUS_MAX_HOURS
 .local/src/notes-cli/src/projects/release.rs STALE_CARRIES
-.local/src/notes-cli/src/projects/shape.rs AGENT_BOARD_BUDGET
 .local/src/notes-cli/src/projects/shape.rs TITLE_MAX
 .local/src/notes-cli/src/projects/stats.rs BACKLOG_FLOOR_DAYS
 .local/src/notes-cli/src/projects/stats.rs CADENCE_WINDOW

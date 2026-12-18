@@ -68,6 +68,18 @@ fn interrupt_tag(tags: &str) -> bool {
     t.contains(" interrupt ") || t.contains(" #interrupt ")
 }
 
+/// The board tag (no `#`) of each `needs:<x>` item tag, `needs/<x>`: a needs tag routes the item, it is no
+/// gate, so it rides on the row. A row that goes to the outbox is filed by triage and promoted as a new item
+/// whose tags come from the row (fleet-dispatch `row_item_tags`), so without it the tag is lost (ar-9651: a
+/// needs:workflow-scope row could start on a host whose gh token cannot push workflows).
+fn needs_tags(tags: &str) -> Vec<String> {
+    tags.split_whitespace()
+        .filter_map(|t| t.strip_prefix("needs:"))
+        .filter(|x| hashtag(x))
+        .map(|x| format!("needs/{x}"))
+        .collect()
+}
+
 /// A gate or tag a hashtag can carry: `^[A-Za-z0-9][A-Za-z0-9_/-]*$`.
 fn hashtag(s: &str) -> bool {
     let mut cs = s.chars();
@@ -152,7 +164,7 @@ impl Target<'_> {
         call(
             self.n,
             &self.lab,
-            &["ptask", &self.project, "--agent", "start", id],
+            &["ptask", &self.project, "--owner", "agent", "start", id],
         )
         .0 == 0
     }
@@ -252,7 +264,14 @@ fn file_taken(t: &Target, taken: &Taken, said: &mut Said) {
             return;
         }
     }
-    if !t.keep && call(t.n, tlab, &["ptask", tproj, "--agent", "start", take]).0 != 0 {
+    if !t.keep
+        && call(
+            t.n,
+            tlab,
+            &["ptask", tproj, "--owner", "agent", "start", take],
+        )
+        .0 != 0
+    {
         said.err.push(format!(
             "agent-queue: taken row {take} on {tproj} could not be started"
         ));
@@ -269,10 +288,10 @@ fn file_taken(t: &Target, taken: &Taken, said: &mut Said) {
     said.out.push(triple(tproj, tlab, take));
 }
 
-/// The arguments of the `ptask ... --agent add` that files the row: its details, who files it, then its text.
+/// The arguments of the `ptask ... --owner agent add` that files the row: its details, who files it, then its text.
 fn add_args(t: &Target, brief: &str, text: &str) -> Vec<String> {
     let f = t.f;
-    let mut args: Vec<String> = ["ptask", &t.project, "--agent", "add"]
+    let mut args: Vec<String> = ["ptask", &t.project, "--owner", "agent", "add"]
         .map(String::from)
         .to_vec();
     if !brief.is_empty() {
@@ -294,6 +313,16 @@ fn add_args(t: &Target, brief: &str, text: &str) -> Vec<String> {
     args
 }
 
+/// The hashtags a new row carries after its words: its gates, then its needs tags (`needs_tags`).
+fn row_tags(t: &Target) -> String {
+    let needs = needs_tags(t.f.tags);
+    t.gate_tags
+        .iter()
+        .chain(&needs)
+        .map(|g| format!(" #{g}"))
+        .collect()
+}
+
 /// A new row: proposed, added with the item's brief and tags, then started (or its twin or refusal dealt with).
 fn file_new(t: &Target, code: &str, said: &mut Said) {
     let f = t.f;
@@ -310,7 +339,9 @@ fn file_new(t: &Target, code: &str, said: &mut Said) {
     let (rc, row) = merged(
         t.n,
         &t.lab,
-        &["ptask", &t.project, "--agent", "propose", "--", &text],
+        &[
+            "ptask", &t.project, "--owner", "agent", "propose", "--", &text,
+        ],
     );
     if rc != 0 {
         t.no_row(said, last_line(&row));
@@ -322,8 +353,7 @@ fn file_new(t: &Target, code: &str, said: &mut Said) {
     } else {
         format!(" #{}", f.priority)
     };
-    let gt: String = t.gate_tags.iter().map(|g| format!(" #{g}")).collect();
-    let args = add_args(t, &brief, &format!("{row}{prio_tag}{of}{gt}"));
+    let args = add_args(t, &brief, &format!("{row}{prio_tag}{of}{}", row_tags(t)));
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
     let (rc, out) = t.n.call(
         &t.lab,
@@ -394,8 +424,17 @@ fn added(t: &Target, rc: i32, out: &str, id: &str, brief: &str, said: &mut Said)
 }
 
 /// The row is already open (notes' exit 3): start it unless a live item already did, or the row is left on
-/// the board, and gate it. Whether it is the item's row.
+/// the board, and gate it. Whether it is the item's row. A row left on the board (a held add) is never one
+/// already started: gating it would hold the work under way and file nothing for the add (`taken`, ar-9798).
 fn open_twin(t: &Target, untouched: bool, id: &str, brief: &str, said: &mut Said) -> bool {
+    if t.keep && !untouched {
+        said.err.push(format!(
+            "agent-queue: notes matched this add to the started row {id} on {}, so nothing was filed or gated: if it is the same work, that row already runs; else reword the title so it names its own work",
+            t.project
+        ));
+        said.out.push("taken".into());
+        return false;
+    }
     if !t.keep && untouched {
         t.start(id);
     }
@@ -429,14 +468,16 @@ fn refresh_twin(t: &Target, id: &str, brief: &str, said: &mut Said) {
         let edit = [
             "ptask",
             project,
-            "--agent",
+            "--owner",
+            "agent",
             "edit",
             id,
             &format!("--brief={brief}"),
+            "--allow-unbriefed",
         ];
         if call(t.n, lab, &edit).0 != 0 {
             said.err.push(format!(
-                "agent-queue: the open row {id} on {project} kept its old brief: rewrite it with notes --profile {lab} ptask {project} --agent edit {id} --brief=<the task>"
+                "agent-queue: the open row {id} on {project} kept its old brief: rewrite it with notes --profile {lab} ptask {project} --owner agent edit {id} --allow-unbriefed --brief=<the task>"
             ));
         }
     }
@@ -451,6 +492,7 @@ fn refresh_twin(t: &Target, id: &str, brief: &str, said: &mut Said) {
             tags.push(g.to_string());
         }
     }
+    tags.extend(needs_tags(t.f.tags));
     if tags.is_empty() {
         return;
     }
@@ -499,7 +541,11 @@ pub fn link_row(
     if !n.present() {
         return Err(format!("--row {id}: no notes on PATH"));
     }
-    let (rc, out) = merged(n, &lab, &["ptask", &project, "--agent", "start", id]);
+    let (rc, out) = merged(
+        n,
+        &lab,
+        &["ptask", &project, "--owner", "agent", "start", id],
+    );
     if rc != 0 {
         return Err(format!(
             "--row {id}: not an open row on the {project} agent board: {}",
@@ -528,7 +574,12 @@ pub fn prior_story(
     if from != board || prof.is_empty() || !n.present() {
         return None;
     }
-    (call(n, &prof, &["ptask", &board, "--agent", "start", key]).0 == 0)
+    (call(
+        n,
+        &prof,
+        &["ptask", &board, "--owner", "agent", "start", key],
+    )
+    .0 == 0)
         .then(|| triple(&board, &prof, key))
 }
 
@@ -558,7 +609,7 @@ pub fn brief_to_row(n: &dyn Notes, project: &str, prof: &str, id: &str, task: &s
     if add.is_empty() {
         return said;
     }
-    let mut args = vec!["ptask", project, "--agent", "edit", id];
+    let mut args = vec!["ptask", project, "--owner", "agent", "edit", id];
     args.extend(add.iter().map(String::as_str));
     let (rc, out) = merged(n, prof, &args);
     if rc != 0 {
@@ -596,7 +647,7 @@ mod tests {
     fn a_filed_row_is_proposed_added_and_started() {
         let n = Fake::new(&[
             ("propose", 0, "Fix the thing"),
-            ("--agent add", 0, "row ar-9\nfiled"),
+            ("--owner agent add", 0, "row ar-9\nfiled"),
         ]);
         let said = file_story(
             &n,
@@ -610,7 +661,7 @@ mod tests {
         );
         assert_eq!(said.out, ["ar\thome\tar-9"]);
         assert!(said.err.is_empty(), "{:?}", said.err);
-        assert!(n.saw("home|ptask ar --agent propose -- Fix the thing"));
+        assert!(n.saw("home|ptask ar --owner agent propose -- Fix the thing"));
         assert!(
             n.saw("-- Fix the thing #high #after/ar-1 #interrupt"),
             "{:?}",
@@ -618,14 +669,14 @@ mod tests {
         );
         assert!(n.saw("--detail=item: fix-thing"));
         assert!(n.saw("env AQ_OVERLAP_SELF=fix-thing"));
-        assert!(n.saw("home|ptask ar --agent start ar-9"));
+        assert!(n.saw("home|ptask ar --owner agent start ar-9"));
         assert!(!n.saw("--origin"), "no plan, no owed work: no origin");
     }
 
     #[test]
     fn who_files_a_row_names_its_origin_and_a_want_names_the_channel() {
         let add = |f: &Filing| {
-            let n = Fake::new(&[("--agent add", 0, "row ar-9")]);
+            let n = Fake::new(&[("--owner agent add", 0, "row ar-9")]);
             file_story(&n, &reg(), &free, f);
             n
         };
@@ -662,7 +713,7 @@ mod tests {
                 keep: "1",
                 ..filing()
             })
-            .saw("--agent start"),
+            .saw("--owner agent start"),
             "a kept row is not started"
         );
     }
@@ -708,7 +759,10 @@ mod tests {
     #[test]
     fn the_outbox_gate_and_cap_exits_print_what_their_caller_reads() {
         let run = |rc: i32, f: &Filing| {
-            let n = Fake::new(&[("propose", 0, "t"), ("--agent add", rc, "why\nlast line")]);
+            let n = Fake::new(&[
+                ("propose", 0, "t"),
+                ("--owner agent add", rc, "why\nlast line"),
+            ]);
             file_story(&n, &reg(), &free, f)
         };
         let s = run(4, &filing());
@@ -751,9 +805,33 @@ mod tests {
     }
 
     #[test]
+    fn an_inboxed_add_keeps_its_needs_tags_on_the_line_triage_files() {
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 4, "inboxed"),
+        ]);
+        let said = file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                tags: "validate needs:workflow-scope needs:cluster",
+                ..filing()
+            },
+        );
+        assert_eq!(said.out, ["intake"]);
+        assert!(
+            n.saw("-- Fix the thing #high #needs/workflow-scope #needs/cluster"),
+            "{:?}",
+            n.calls
+        );
+        assert!(needs_tags("validate size/s").is_empty());
+    }
+
+    #[test]
     fn overlaps_come_before_the_row_when_asked() {
         let n = Fake::new(&[(
-            "--agent add",
+            "--owner agent add",
             0,
             "row ar-9\noverlaps other-item (like ar-2)",
         )]);
@@ -774,33 +852,42 @@ mod tests {
     #[test]
     fn an_open_twin_is_started_gated_and_on_a_repeat_brought_up_to_date() {
         let twin = "row ar-5\nar-5: - [ ] same words";
-        let n = Fake::new(&[("propose", 0, "Fix the thing"), ("--agent add", 3, twin)]);
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 3, twin),
+        ]);
         let f = Filing {
             gates: "hold/x",
             ..filing()
         };
         assert_eq!(file_story(&n, &reg(), &free, &f).out, ["ar\thome\tar-5"]);
-        assert!(n.saw("--agent start ar-5"));
+        assert!(n.saw("--owner agent start ar-5"));
         assert_eq!(n.gated.borrow().as_slice(), ["ar:ar-5 home agent hold/x"]);
         assert!(
-            !n.saw("--agent edit"),
+            !n.saw("--owner agent edit"),
             "an add that is not a repeat leaves the twin's brief"
         );
 
-        let n = Fake::new(&[("propose", 0, "Fix the thing"), ("--agent add", 3, twin)]);
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 3, twin),
+        ]);
         let f = Filing {
             repeat: true,
-            tags: "docs #cleanup cause:x",
+            tags: "docs #cleanup cause:x needs:workflow-scope",
             ..filing()
         };
         file_story(&n, &reg(), &free, &f);
-        assert!(n.saw("--agent edit ar-5 --brief=more words"));
+        assert!(n.saw("--owner agent edit ar-5 --brief=more words"));
         assert_eq!(
             n.gated.borrow().as_slice(),
-            ["ar:ar-5 home agent high,docs,cleanup"]
+            ["ar:ar-5 home agent high,docs,cleanup,needs/workflow-scope"]
         );
 
-        let n = Fake::new(&[("propose", 0, "Fix the thing"), ("--agent add", 3, twin)]);
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 3, twin),
+        ]);
         file_story(
             &n,
             &reg(),
@@ -811,7 +898,7 @@ mod tests {
             },
         );
         assert!(
-            !n.saw("--agent edit") && n.gated.borrow().is_empty(),
+            !n.saw("--owner agent edit") && n.gated.borrow().is_empty(),
             "a session's add leaves the twin"
         );
     }
@@ -821,16 +908,19 @@ mod tests {
         let twin = "row ar-5\nar-5: - [ ] same words";
         let n = Fake::new(&[
             ("propose", 0, "Fix the thing"),
-            ("--agent add", 3, "row ar-5\nar-5: - [/] started"),
+            ("--owner agent add", 3, "row ar-5\nar-5: - [/] started"),
         ]);
         let f = Filing {
             repeat: true,
             ..filing()
         };
         assert_eq!(file_story(&n, &reg(), &free, &f).out, ["ar\thome\tar-5"]);
-        assert!(!n.saw("--agent start ar-5") && !n.saw("--agent edit"));
+        assert!(!n.saw("--owner agent start ar-5") && !n.saw("--owner agent edit"));
 
-        let mut n = Fake::new(&[("propose", 0, "Fix the thing"), ("--agent add", 3, twin)]);
+        let mut n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 3, twin),
+        ]);
         n.gate_ok = false;
         let s = file_story(
             &n,
@@ -845,6 +935,54 @@ mod tests {
         assert_eq!(s.err, ["agent-queue: the open row ar-5 on ar did not take its gates, so nothing was filed: notes ptask tag ar:ar-5"]);
     }
 
+    /// ar-9798: a held add (the next pass of a stream) whose words notes matched to the pass under way
+    /// gates nothing and is no hold on that row.
+    #[test]
+    fn a_held_add_whose_twin_is_started_files_and_gates_nothing() {
+        let twin = "row ar-5\nar-5: - [ ] same words";
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 3, "row ar-5\nar-5: - [/] started"),
+        ]);
+        let s = file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                keep: "1",
+                gates: "at/2026-12-22/0900",
+                ..filing()
+            },
+        );
+        assert_eq!(s.out, ["taken"]);
+        assert!(
+            s.err.iter().any(|e| e.contains("started row ar-5")),
+            "{:?}",
+            s.err
+        );
+        assert!(n.gated.borrow().is_empty() && !n.saw("--owner agent start"));
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 3, twin),
+        ]);
+        let s = file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                keep: "1",
+                gates: "hold/x",
+                ..filing()
+            },
+        );
+        assert_eq!(
+            s.out,
+            ["ar\thome\tar-5"],
+            "NEGATIVE CONTROL: a held add still gates an un-started twin"
+        );
+        assert_eq!(n.gated.borrow().as_slice(), ["ar:ar-5 home agent hold/x"]);
+    }
+
     #[test]
     fn an_epic_of_the_boards_code_or_one_its_sheet_holds_tags_the_row() {
         let n = Fake::new(&[("ptask ar epics", 0, "id:hc-4 open")]);
@@ -853,7 +991,10 @@ mod tests {
         assert!(epic_tag(&n, "hc-4", "ar", "home", "ar"));
         assert!(!epic_tag(&n, "hc-44", "ar", "home", "ar"));
         assert!(!epic_tag(&n, "", "ar", "home", "ar"));
-        let n = Fake::new(&[("--agent add", 0, "row ar-9"), ("epics", 0, "id:hc-4 x")]);
+        let n = Fake::new(&[
+            ("--owner agent add", 0, "row ar-9"),
+            ("epics", 0, "id:hc-4 x"),
+        ]);
         file_story(
             &n,
             &reg(),
@@ -880,7 +1021,7 @@ mod tests {
         };
         let s = file_story(&n, &reg(), &busy, &f);
         assert_eq!(s.out, ["ar\thome\tar-4"], "{:?}", s.err);
-        assert!(n.saw("home|ptask ar --agent start ar-4"));
+        assert!(n.saw("home|ptask ar --owner agent start ar-4"));
         assert_eq!(
             n.gated.borrow().as_slice(),
             ["ar:ar-4 home agent hold/x", "ar:ar-5 home agent after/ar-4"]
@@ -906,8 +1047,11 @@ mod tests {
                 ..filing()
             },
         );
-        assert!(!n.saw("--agent start"));
-        let n = Fake::new(&[("board --json", 0, board), ("--agent add", 0, "row ar-9")]);
+        assert!(!n.saw("--owner agent start"));
+        let n = Fake::new(&[
+            ("board --json", 0, board),
+            ("--owner agent add", 0, "row ar-9"),
+        ]);
         let s = file_story(
             &n,
             &reg(),
@@ -968,7 +1112,7 @@ mod tests {
             link_row(&n, &r, "m.json", &own(None), "ar-7", "dotfiles").unwrap(),
             "ar\thome\tar-7"
         );
-        assert!(n.saw("home|ptask ar --agent start ar-7"));
+        assert!(n.saw("home|ptask ar --owner agent start ar-7"));
         let e = link_row(&n, &r, "m.json", &own(Some("other")), "ar-7", "dotfiles").unwrap_err();
         assert_eq!(
             e,
@@ -981,7 +1125,7 @@ mod tests {
         );
         let e = link_row(&n, &r, "m.json", &own(None), "x-1", "nolab").unwrap_err();
         assert_eq!(e, "--row x-1: nolab has no agent board (no lab or code in m.json, nor a board key naming one)");
-        let n = Fake::new(&[("--agent start", 1, "a\nrow is closed")]);
+        let n = Fake::new(&[("--owner agent start", 1, "a\nrow is closed")]);
         let e = link_row(&n, &r, "m.json", &own(None), "ar-7", "dotfiles").unwrap_err();
         assert_eq!(
             e,
@@ -1005,7 +1149,7 @@ mod tests {
             prior_story(&n, &r, &w.dir, "x", "dotfiles").unwrap(),
             "ar\thome\tar-8"
         );
-        assert!(n.saw("home|ptask ar --agent start ar-8"));
+        assert!(n.saw("home|ptask ar --owner agent start ar-8"));
         done(&w, "y", "ok", "from: board:ar:ar-2\nprofile: home\n");
         assert!(
             prior_story(&n, &r, &w.dir, "y", "dotfiles").is_some(),
@@ -1023,7 +1167,7 @@ mod tests {
             None,
             "no profile"
         );
-        let gone = Fake::new(&[("--agent start", 1, "")]);
+        let gone = Fake::new(&[("--owner agent start", 1, "")]);
         assert_eq!(
             prior_story(&gone, &r, &w.dir, "x", "dotfiles"),
             None,
@@ -1043,7 +1187,7 @@ mod tests {
             "Do X\nkept line\n\n  \nnew line\nlast",
         );
         assert!(s.err.is_empty(), "{:?}", s.err);
-        assert!(n.saw("home|ptask ar --agent edit ar-7 --detail=new line --detail=last"));
+        assert!(n.saw("home|ptask ar --owner agent edit ar-7 --detail=new line --detail=last"));
         assert_eq!(n.count("--detail=kept line"), 0);
         let n = Fake::new(&[("board --json --id ar-7", 0, feed)]);
         brief_to_row(&n, "ar", "home", "ar-7", "Do X\nkept line");

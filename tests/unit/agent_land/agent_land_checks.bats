@@ -626,7 +626,9 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   printf '%s\n' '{"statusCheckRollup":[{"name":"Checks (docs)","workflowName":"Checks","status":"IN_PROGRESS","completedAt":"2026-11-22T10:00:00Z","conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}' >"$NOTES_FIXTURE/checks.rollup"
   printf '#!/usr/bin/env bash\nprintf "timeout %%s\\n" "$1" >>"$NOTES_FIXTURE/calls.log"\nexit 124\n' >"$SANDBOX/bin/timeout"
   chmod +x "$SANDBOX/bin/timeout"
-  AGENT_LAND_CHECKS_WATCH_TIMEOUT=45 run "$LAND" 42 --item ship
+  # the land's clock is held at 0, so the watch's time left is exactly 45 and never a second less
+  echo 0 >"$NOTES_FIXTURE/clock"
+  AGENT_LAND_CLOCK="$NOTES_FIXTURE/clock" AGENT_LAND_CHECKS_WATCH_TIMEOUT=45 run "$LAND" 42 --item ship
   assert_success
   assert_line 'checks: green'
   assert_line 'landed #42'
@@ -701,6 +703,18 @@ pending_checks() {
   printf '%s\n' '{"statusCheckRollup":[{"name":"Checks (docs)","workflowName":"Checks","status":"IN_PROGRESS","conclusion":null,"detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}' >"$NOTES_FIXTURE/checks.rollup"
   printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
   chmod +x "$SANDBOX/bin/timeout"
+}
+
+@test "a handoff note names a relative --plan by its absolute path, since the landing may have left that cwd for the PR's checkout (ar-10329)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  cd "$(dirname "$PLAN")"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$(basename "$PLAN")" --phase 'the phase'
+  assert_failure 6
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial "agent-land 42 --item ship --plan $(printf '%q' "$(realpath -m "$PLAN")") --phase"
 }
 
 @test "a dispatched session whose checks wait passes HANDOFF_AFTER hands its item off awaiting the PR and exits 6, with the landing command in the note (ar-6496)" {

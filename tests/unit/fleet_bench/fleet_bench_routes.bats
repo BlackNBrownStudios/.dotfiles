@@ -21,9 +21,9 @@ load 'common'
   [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 3 ]
   run grep -c 'watch): puck' "$PLOG" "$BOARD"
   assert_output --partial "$BOARD:0"
-  run grep -c -- '--agent add check(watch): spend tripped since .* --detail .*; agent work, one ask for the human'"'"'s part: the spend watch pages on its own; own it: file that part as one agent-ask' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend tripped since .* --detail .*; agent work, one ask for the human'"'"'s part: the spend watch pages on its own; own it: file that part as one agent-ask' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent add check(watch): nightly tripped since .* --detail .*; owned by ar-9: its plan owns it; get that work running' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): nightly tripped since .* --detail .*; owned by ar-9: its plan owns it; get that work running' "$NLOG"
   assert_output 1
   run grep -c -- 'tripped since .* --detail .*; script: dotfiles-deploy' "$NLOG"
   assert_output 1
@@ -49,7 +49,7 @@ load 'common'
   assert_failure
   assert_output --partial 'board upsert lock'
   assert_output --partial '1 queued as red fixes'
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 0
   [ ! -s "$BOARD.home" ]
   # Negative control: with the lock free the same pass files the agent row and the human sheet's row.
@@ -68,14 +68,14 @@ load 'common'
   log_triage_setup
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
-  printf 'board.md\t9\t%s\t- [ ] %s\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
+  printf 'board.md\t9\t%s\t- [ ] %s <!-- %s -->\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' "$(caused 'check(watch): spend tripped since 2026-11-01, expected: x' hm-5)" > "$BOARD.agent-runtime"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'check(watch): spend tripped since' "$BOARD"
   assert_output 1
   run grep -c . "$BOARD.agent-runtime"
   assert_output 0
-  run grep -c 'ptask agent-runtime drop check(watch): spend tripped since --why moved to the agent board' "$NLOG"
+  run grep -c 'ptask agent-runtime drop hm-5 --why moved to the agent board' "$NLOG"
   assert_output 1
   : > "$NLOG"
   run "$SUBJECT_TRIAGE" triage
@@ -93,13 +93,13 @@ load 'common'
   log_triage_setup
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
-  printf 'board.md\t9\t%s\t- [ ] %s (agent row ar-77)\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
+  printf 'board.md\t9\t%s\t- [ ] %s (agent row ar-77) <!-- %s -->\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' "$(caused 'check(watch): spend tripped since 2026-11-01, expected: x' hm-5)" > "$BOARD.agent-runtime"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   # the pass files other causes (the alpha log errors), so only this key's writes are counted
-  run grep -c -- '--agent add check(watch): spend' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend' "$NLOG"
   assert_output 1
-  run grep -c 'ptask agent-runtime drop check(watch): spend tripped since --why moved to the agent board' "$NLOG"
+  run grep -c 'ptask agent-runtime drop hm-5 --why moved to the agent board' "$NLOG"
   assert_output 1
   run grep -c 'spend tripped since' "$BOARD"
   assert_output 1
@@ -111,13 +111,13 @@ load 'common'
   log_triage_setup
   watch spend TRIP -25200 high
   route 'watch.: spend' alert - 'the spend watch pages on its own'
-  printf 'board.md\t9\t%s\t- [/] %s (agent row ar-77)\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
+  printf 'board.md\t9\t%s\t- [/] %s (agent row ar-77) <!-- %s -->\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' "$(caused 'check(watch): spend tripped since 2026-11-01, expected: x' hm-5)" > "$BOARD.agent-runtime"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'started on the human sheet, left there'
-  run grep -c -- '--agent add check(watch): spend' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend' "$NLOG"
   assert_output 0
-  run grep -c ' drop check(watch): spend' "$NLOG"
+  run grep -c ' drop hm-5' "$NLOG"
   assert_output 0
   run grep -c 'spend tripped since' "$BOARD.agent-runtime"
   assert_output 1
@@ -130,7 +130,7 @@ load 'common'
   route 'watch.: spend' alert - 'the spend watch pages on its own'
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c -- '--agent add check(watch): spend' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend' "$NLOG"
   assert_output 1
   : > "$NLOG"
   run "$SUBJECT_TRIAGE" triage
@@ -147,15 +147,29 @@ load 'common'
   log_triage_setup
   watch puck TRIP -25200 high
   route 'watch.: puck' human:home-config - 'check the puck'
-  board_row ' ' 'check(watch): puck tripped since 2026-11-01, expected: x'
+  board_row ' ' 'check(watch): puck tripped since 2026-11-01, expected: x <!-- id:ar-77 -->'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c 'check(watch): puck' "$BOARD"
   assert_output 0
   run grep -c 'check(watch): puck.*for the human: check the puck' "$BOARD.home"
   assert_output 1
-  run grep -c -- '--agent drop check(watch): puck tripped since --why moved to the home-config sheet' "$NLOG"
+  run grep -c -- '--owner agent drop ar-77 --why moved to the home-config sheet' "$NLOG"
   assert_output 1
+}
+
+@test "triage: an agent row retitled by hand is still its cause's twin: a human route drops it by id; a hand row of that title stays (ar-9808)" {
+  log_triage_setup
+  watch puck TRIP -25200 high
+  route 'watch.: puck' human:home-config - 'check the puck'
+  printf 'board.md\t5\t%s\t- [ ] %s <!-- %s -->\n' 'puck is flaky again' 'puck is flaky again' "$(caused 'check(watch): puck tripped since' ar-91)" >> "$BOARD"
+  hand_row ' ' 'check(watch): puck tripped since 2026-11-01, by hand'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- '--owner agent drop ar-91 --why moved to the home-config sheet' "$NLOG"
+  assert_output 1
+  run grep -c -- '--owner agent drop check(watch): puck' "$NLOG"
+  assert_output 0
 }
 
 @test "triage: a twin left on the human's sheet by an earlier route is dropped on a pass that adds nothing" {
@@ -164,7 +178,7 @@ load 'common'
   route 'watch.: spend' alert - 'the spend watch pages on its own'
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  printf 'board.md\t9\t%s\t- [ ] %s\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' > "$BOARD.agent-runtime"
+  printf 'board.md\t9\t%s\t- [ ] %s <!-- %s -->\n' 'check(watch): spend tripped since 2026-11-01, expected: x' 'check(watch): spend tripped since 2026-11-01, expected: x' "$(caused 'check(watch): spend tripped since 2026-11-01, expected: x' hm-5)" > "$BOARD.agent-runtime"
   run "$SUBJECT_TRIAGE" triage
   assert_success
   run grep -c . "$BOARD.agent-runtime"
@@ -199,7 +213,8 @@ load 'common'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 2 ]
-  [ "$(grep -o 'cause:[^ ]*' "$PLOG" | sort -u | grep -c .)" = 2 ]
+  # the item's own cause tag, not the row's marker cause its --raw carries
+  [ "$(grep -o -- '--tags red watch cause:[^ ]*' "$PLOG" | sort -u | grep -c .)" = 2 ]
   refute_output --partial 'cause:-'
   ! grep -q 'fix(logs)' "$PLOG"
 }
@@ -430,7 +445,19 @@ ROWS
   watch local-one TRIP -3600 low
   printf 'NAME=alpha\n' > "$LEDGER_CONF_DIR/alpha.conf"
   run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_line 'check(red): watch voice_kitchen_puck is red #low'
+  assert_line --regexp '^check\(red\): watch voice_kitchen_puck is red since [0-9]{4}-[0-9]{2}-[0-9]{2} #low$'
   refute_line --partial 'local_one'
   refute_line --partial 'runner alpha'
+  # a dry run reads the since file and writes nothing; a pass that files keeps the day each red began (ar-9641)
+  [ ! -e "$TRIAGE_RED_SINCE_FILE" ]
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cut -f1 "$TRIAGE_RED_SINCE_FILE"
+  assert_line 'watch voice_kitchen_puck'
+  # a pass whose read failed leaves the file as it was, so no red is marked gone
+  local kept; kept=$(cat "$TRIAGE_RED_SINCE_FILE")
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/red-stub"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_equal "$(cat "$TRIAGE_RED_SINCE_FILE")" "$kept"
 }

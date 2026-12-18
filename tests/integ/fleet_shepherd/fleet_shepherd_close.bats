@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-shepherd close (lib/samples.sh): close_sample, say and takeover: typing /wind-down, closing a window, and the rows a pass leaves alone.
+# fleet-shepherd close (src/shepherd/close.rs, say.rs, takeover.rs): close_sample, say and takeover: typing /wind-down, closing a window, and the rows a pass leaves alone.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
 # shard-seconds: 38 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
@@ -35,7 +35,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
 @test "check types /wind-down auto into a DONE or CLOSE session on a close-now verdict, /wind-down quiet into a CHAT one, then refreshes the document" {
   doc "[$(crow 1 DONE now), $(crow 2 CHAT now), $(crow 3 NEEDS now '{"own_asks":1}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  # Typed, it refreshes the document again, so cmd_due reads those rows as close_sent.
+  # Typed, it refreshes the document again, so the due lines (shepherd/due.rs) read those rows as close_sent.
   [ "$(wc -l < "$HOME/refresh.calls")" = 2 ]
   run typed
   assert_line 'send --wait 0 --pane lab/%1 /wind-down auto'
@@ -439,15 +439,15 @@ HOOK
         $(crow 7 PARKED after "$(jq -c '.age_min = null | .close.items = ["parked-1"]' <<<"$items")")]"
   "$SH" check >/dev/null || true
   run bash -c 'grep -h " move " "$HOME/aq.calls" | sort'
-  assert_output "0 move fin-1 done --status ok --if running
-0 move parked-1 done --status ok --if running
-0 move refused done --status ok --if running"
+  assert_output "0 move fin-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
+0 move parked-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
+0 move refused done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land"
   grep -q 'close: lab/1:1: closed its item fin-1' "$FLEET_SHEPHERD_DIR/log.md"
   grep -q 'close: lab/4:1: could not close its item refused (agent-queue: refused has a partial landing)' "$FLEET_SHEPHERD_DIR/log.md"
   # The refusal is logged once.
   : > "$HOME/aq.calls"; "$SH" check >/dev/null || true
-  run bash -c 'grep -h " move " "$HOME/aq.calls"'; assert_output "0 move fin-1 done --status ok --if running
-0 move parked-1 done --status ok --if running"
+  run bash -c 'grep -h " move " "$HOME/aq.calls"'; assert_output "0 move fin-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
+0 move parked-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land"
 }
 
 @test "an item refused because its watch still trips (exit 6) or its PR waits on a validate verdict (exit 7) is parked in review, not retried done; a park that fails is logged once (ar-7901, ar-8576)" {
@@ -456,11 +456,11 @@ HOOK
   doc "[$(crow 1 STALLED after "$items"), $(crow 2 STALLED after "$(jq -c '.close.items = ["stuck"]' <<<"$items")"), $(crow 3 STALLED after "$(jq -c '.close.items = ["val-1"]' <<<"$items")")]"
   "$SH" check >/dev/null || true
   run bash -c 'grep -h " move " "$HOME/aq.calls" | sort'
-  assert_output "0 move red-1 done --status ok --if running
+  assert_output "0 move red-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
 0 move red-1 review --if running
-0 move stuck done --status ok --if running
+0 move stuck done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
 0 move stuck review --if running
-0 move val-1 done --status ok --if running
+0 move val-1 done --status ok --if running --why shepherd close: every phase of its plan is done or queued, nothing left to land
 0 move val-1 review --if running"
   grep -q 'close: lab/1:1: parked its item red-1 in review, its watch still trips' "$FLEET_SHEPHERD_DIR/log.md"
   grep -q 'close: lab/2:1: its item stuck could not be parked in review (its watch still trips' "$FLEET_SHEPHERD_DIR/log.md"
@@ -628,6 +628,34 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   grep -q 'its commits are not pushed' "$HOME/pages"
 }
 
+# hrow <n> [extra json]: a STALLED headless opencode run (fleet-dispatch gateway_launch), never nudged, on pane %<n>
+hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
+  '{target:"lab/\($n):1", pane:"%\($n)", harness:"opencode", nudged:false} + $x')"; }
+
+@test "takeover closes a quiet STALLED headless opencode run with no nudge and no prompt, and pages the human for one with work to save (ar-9347)" {
+  # No nudge reaches `opencode run --auto` (stdin /dev/null, no inbox, no prompt), so no nudge mark is waited on
+  # and no idle prompt is asked for: quiet TAKEOVER_MIN, its window closes for a fresh agent.
+  takeover_checkout "$HOME/wt"
+  doc "[$(hrow 1)]"
+  STUB_PANE="> running bats -r tests/unit" "$SH" check >/dev/null || true
+  run closes
+  assert_output 'close --server lab --pane %1 --sid ses_eval1'
+  grep -q 'takeover: lab/1:1: closed its window, quiet 400m as a headless run no nudge reaches; item it-1 takes branch agent-9-x over (try 1 of 2)' "$FLEET_SHEPHERD_DIR/log.md"
+  run grep -q 'not taken over' "$HOME/pages"; assert_failure
+  # Its tree is dirty (lab/dotfiles-agent-65, 8 files): the human is paged, the channel that reaches someone.
+  : > "$HOME/wind-down.calls"
+  doc "[$(hrow 2 '{"dirty":8}')]"
+  STUB_PANE="> running bats -r tests/unit" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  grep -q 'lab/2:1 has sat STALLED 400m as a headless run no nudge reaches and no fresh agent can take it over: its tree has uncommitted changes' "$HOME/pages"
+  # Negative controls: one quiet under TAKEOVER_MIN waits, and an unnudged STALLED Claude row is the pass's to nudge first.
+  rm -f "$HOME/pages"
+  doc "[$(hrow 3 '{"idle_min":20}'), $(trow 4 '{"nudged":false}')]"
+  STUB_PANE="$IDLE" "$SH" check >/dev/null || true
+  [ -z "$(closes)" ]
+  run grep -q 'not taken over' "$HOME/pages"; assert_failure
+}
+
 @test "a session stalling twice on the same fact is paged both times: its page line goes once it works again (ar-8341)" {
   # check's refresh stamps the document generated now, so idle_min alone says when the session was last active.
   takeover_checkout "$HOME/wt"; nudge_ago 120 1
@@ -683,6 +711,33 @@ nudge_ago() { printf 'fact: STALLED f-%s\nat: %s\n' "$2" "$(date -Iseconds -d "$
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(closes)" ]
   grep -q 'lab/2:1 has sat STALLED 400m past its nudge and no fresh agent can take it over: it holds no branch of its own' "$HOME/pages"
+}
+
+@test "a pane left at Claude Code's 'Autocompact is thrashing' placeholder takes its nudge, marked, and takeover closes it once that nudge is old (ar-10309)" {
+  # hp-victus lab %181, canary-tags-vocab-tests-2026w51-haiku-ma, 2026-12-18: say read the placeholder as a draft
+  # and exited 75 busy on every pass, so the nudge was never marked and takeover_sample never closed the pane.
+  # capture-pane -e drew the box text dim with the cursor on its first letter: Claude Code's, not typed.
+  THRASH=$'\xe2\x88\xb7 Autocompact is thrashing: the context refilled to the limit within 3\n  turns of the previous compact, 3 times in a row.\n\n─────────────────\n\xe2\x9d\xaf\xc2\xa0Once fixed, send a message\n─────────────────\n  bypass permissions on (shift+tab to cycle)              auto-compact next'
+  # Pass 1: say types the nudge and marks it.
+  worker_ssh
+  doc "[$(wrow 12 STALLED)]"
+  STUB_PANE="$THRASH" run "$SH" say razer-laptop@lab/%12 "Run /clear, then carry on with your plan."
+  assert_success
+  assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
+  grep -qx 'mark 12 STALLED f-12' "$HOME/sessions.calls"
+  # Pass 2: the row reads nudged, its nudge 120m old and still on the placeholder: takeover closes its window.
+  mkdir -p "$HOME/wt"; nudge_ago 120 1
+  doc "[$(trow 1 '{"branch":"HEAD","dirty":2,"item":{"slug":"ar-2","is":"own","canary":"canary-x-2026w51-haiku-ma"}}')]"
+  STUB_PANE="$THRASH" "$SH" check >/dev/null || true
+  run closes
+  assert_output 'close --server lab --pane %1 --sid 1'
+  grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; canary canary-x-2026w51-haiku-ma has no work to save' "$FLEET_SHEPHERD_DIR/log.md"
+  # Negative control: a draft that holds the placeholder's words among others is still a draft, so say sends nothing.
+  : > "$HOME/sessions.calls"; : > "$HOME/panel.calls"
+  doc "[$(wrow 12 STALLED)]"
+  STUB_PANE="${THRASH/send a message/send a message about the PR}" run "$SH" say razer-laptop@lab/%12 "Open the PR."
+  assert_equal "$status" 75
+  run grep -q '^mark' "$HOME/sessions.calls"; assert_failure
 }
 
 @test "takeover pages instead of closing a third time, and instead of closing when the close fails, once each" {

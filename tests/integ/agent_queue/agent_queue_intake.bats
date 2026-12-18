@@ -23,7 +23,7 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --from shepherd --tags '#requested' --slug asked "feat(menu): asked"
   assert_failure 5
-  assert_called "ptask level --agent add --want human -- feat(menu): asked #high"
+  assert_called "ptask level --owner agent add --want human -- feat(menu): asked #high"
 }
 
 @test "return with AQ_RETURN_QUEUED (fleet-dispatch's settle) sends back only an item still queued, never one that started" {
@@ -115,7 +115,7 @@ STUB
   run "$AQ" add --project level --from shepherd --slug nudge "fix(menu): a filer's follow-up"
   assert_failure 5
   assert_output --partial "only the board fills the queue"
-  assert_called "ptask level --agent add -- fix(menu): a filer's follow-up #high"
+  assert_called "ptask level --owner agent add -- fix(menu): a filer's follow-up #high"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-nudge.md 2>/dev/null)" ] || fail "a filer's add wrote an item"
   run jq -r 'select(.slug == "nudge") | .why' "$AGENT_QUEUE_DIR/admission.jsonl"
   assert_output board-only
@@ -128,7 +128,7 @@ STUB
   run "$AQ" add --project level --from board:level:lv-7 --slug lv-7 "feat(menu): seven"
   assert_failure 5
   assert_output --partial "its row level:lv-7 is left where it is"
-  run grep -c ' ptask level --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c ' ptask level --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # A dispatch-run agent (its item not opened by the human) is held the same, even on --after.
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --slug agent-item "agent item" >/dev/null
@@ -160,16 +160,16 @@ STUB
   "$AQ" add --project level --slug full "feat(menu): one already queued" >/dev/null
   unset AGENT_CALLER_FAKE
   echo 20 > "$NOTES_FIXTURE/story.seq"
-  printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/orphan.md"
+  printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two (after 1; needs one)\n' > "$SANDBOX/orphan.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
   assert_success
   refute_output --partial "only the board fills the queue"
   assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20= orphan-p2=level:lv-21=after orphan-p1"
   # full and the first phase can start; the held second phase is not counted.
   assert_equal "$("$AQ" admission --json | jq -r .runnable)" 2
-  assert_called "ptask level --agent add --detail=Phase 1 of the plan $SANDBOX/orphan.md: one."
-  assert_called "--detail=item: orphan-p1 --origin plan -- one (P1, P)"
-  assert_called "--detail=item: orphan-p2 --origin plan -- two (P2, P)"
+  assert_called "ptask level --owner agent add --detail=Phase 1 of the plan $SANDBOX/orphan.md: one."
+  assert_called "--detail=item: orphan-p1 --origin plan --why epic-turn -- one (P1, P)"
+  assert_called "--detail=item: orphan-p2 --origin plan --why epic-turn -- two (P2, P)"
   assert_not_called "Run the open phases"
   assert_not_called "#after/"
   # A filer that names no priority files its phases at normal; NEGATIVE CONTROL: the add default (high) tagged them before.
@@ -237,7 +237,7 @@ STUB
 # board: on a --plan was refused as no filer, and promote queued the row as one item for every phase.
 @test "dispatch's --plan --from board: queues the chain from auto:plan-row and puts the row on the plan's rows: line" {
   story_notes
-  printf '# pp\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$SANDBOX/pp.md"
+  printf '# pp\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two (after 1; needs one)\n' > "$SANDBOX/pp.md"
   cp "$SANDBOX/pp.md" "$SANDBOX/pp.orig"
   # Without dispatch's pull the row stays where it is and nothing is written.
   run env -u AGENT_CALLER_FAKE "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --from board:level:lv-5
@@ -260,6 +260,7 @@ STUB
   # A plan whose every phase already landed queues nothing and leaves its rows: line alone.
   printf '# one\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/one.md"
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/one.md" --project level --slug one >/dev/null
+  AQ_PR_PROVEN=1 "$AQ" set one-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move one-p1 done --status ok >/dev/null
   cp "$SANDBOX/one.md" "$SANDBOX/one.orig"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/one.md" --project level --from board:level:lv-6 --slug one
@@ -278,7 +279,7 @@ STUB
   printf '# P\n\n## Phases\n\n- [ ] one\n' > "$SANDBOX/owned.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/owned.md" --project tools --from auto:plans --priority low
   assert_success
-  assert_called "ptask cockpit --agent add --detail=Phase 1 of the plan $SANDBOX/owned.md: one."
+  assert_called "ptask cockpit --owner agent add --detail=Phase 1 of the plan $SANDBOX/owned.md: one."
 }
 
 @test "a queued item held to a time of day or a date waits uncounted; admission counts what can start now" {

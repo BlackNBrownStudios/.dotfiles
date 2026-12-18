@@ -286,7 +286,7 @@ wakes_row() { "$AU" wakes --since 3650d --project demo-proj --json | jq -r --arg
 # an api-request each, m2's on m1's as its base), one subagent call (its request recorded, with Bash
 # only), one headless call (no recorded request), a registry with a superseded
 # row, outcomes naming PR o/r#1 twice, a dream log with one real and one dry run, and two queue
-# items that used s1's worktree (demo-task while s1 ran, old-task a day before). Prometheus is
+# items that used s1's worktree (demo-task while s1 ran, old-task a day before). VictoriaMetrics is
 # tests/fixtures/burn/prom-stub.sh: s1 billed $4 and h1 $1, so the fleet cost is $5, none estimated.
 
 burn_home() {
@@ -335,7 +335,7 @@ burn() {
   assert_equal "$(jq -c '.by_account["claude-personal"] | [.cost_usd, .measured, .estimated, .billed_usd, .sessions]' <<<"$out")" '[4.0,4.0,0.0,40.0,1]'
   assert_equal "$(jq -c '.by_project.demo | [.cost_usd, .billed_usd, .sessions, .cache_read]' <<<"$out")" '[5.0,41.0,2,50000]'
   # negative control: with no fleet cost the dollars are null, never the registry's
-  printf 'prom_q() { return 7; }\n' > "$HOME/prom-down.sh"
+  { cat "$PROM_LIB"; echo 'vm_q() { return 7; }'; } > "$HOME/prom-down.sh"
   out=$(PROM_LIB="$HOME/prom-down.sh" TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
   assert_equal "$(jq -c '.by_project.demo | [.cost_usd, .billed_usd, .sessions]' <<<"$out")" '[null,41.0,2]'
 }
@@ -344,13 +344,38 @@ burn() {
   assert_equal "$(burn '[.merged_prs, .per_merged_pr.cost_usd]')" '[2,2.5]'
 }
 
-@test "burn: with Prometheus down every dollar figure is unknown and says why, never the billed-only sum" {
+@test "burn: a PR agent-land merged is credited to the session that ran it, once under any owner (ar-9101)" {
   burn_home
+  q="$HOME/.agent/queue/done"
+  # h1's outcome names only o/r#1; its landing of o/r#3 is on the item, and old/r#1 is o/r#1 before a rename.
+  printf 'slug: land\nproject: demo\nlanded_by: h1=o/r#3 h1=old/r#1\nfinished: 2026-01-01T12:00:00Z\n---\nland it\n' > "$q/land.md"
+  # negative control: an item that landed before the window credits nothing
+  printf 'slug: early\nproject: demo\nlanded_by: h1=o/r#9\nfinished: 2025-12-30T12:00:00Z\n---\nearlier\n' > "$q/early.md"
+  out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
+  assert_equal "$(jq -c '[.merged_prs, .by_session.h1.merged_prs, .by_session.s1.merged_prs]' <<<"$out")" \
+    '[3,["o/r#1","o/r#3"],["o/r#1","o/r#2"]]'
+}
+
+@test "burn: with VictoriaMetrics down every dollar figure is unknown and says why, never the billed-only sum" {
+  burn_home
+  { cat "$PROM_LIB"; echo 'vm_q() { return 7; }'; } > "$HOME/prom-down.sh"
   export PROM_LIB="$HOME/prom-down.sh"
-  printf 'prom_q() { return 7; }\n' > "$PROM_LIB"
-  run sh -c "TZ=UTC '$AU' burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost, .per_merged_pr.cost_usd, .by_session.s1.cost_usd, .by_origin.run.cost_usd, .by_origin.run.sessions_unpriced, (.cost_error | test(\"Prometheus\")), .registry.cost_usd + 0]'"
+  run sh -c "TZ=UTC '$AU' burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost, .per_merged_pr.cost_usd, .by_session.s1.cost_usd, .by_origin.run.cost_usd, .by_origin.run.sessions_unpriced, (.cost_error | test(\"VictoriaMetrics\")), .registry.cost_usd + 0]'"
   assert_success
   assert_output '[null,null,null,null,1,true,5]'
+}
+
+@test "burn: a window older than Prometheus's history reads VictoriaMetrics, a newer one Prometheus" {
+  burn_home
+  { cat "$PROM_LIB"; echo 'vm_q() { return 1; }'; } > "$HOME/vm-down.sh"
+  { cat "$PROM_LIB"; echo 'prom_q() { return 1; }'; } > "$HOME/prom-down.sh"
+  w() { TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '[.cost.measured, (.cost_error | if . then split(":")[0] else . end)]'; }
+  # the 2026-01-01 window is past the stub's week of Prometheus history: VictoriaMetrics alone prices it
+  assert_equal "$(PROM_LIB="$HOME/vm-down.sh" w)" '[null,"VictoriaMetrics did not answer"]'
+  # Prometheus holding it (history from 2025), VictoriaMetrics down still prices it
+  assert_equal "$(PROM_FROM=1735689600 PROM_LIB="$HOME/vm-down.sh" w)" '[5.0,null]'
+  # negative control: Prometheus down says so, never a VictoriaMetrics figure in its place
+  assert_equal "$(PROM_LIB="$HOME/prom-down.sh" w)" '[null,"Prometheus did not answer"]'
 }
 
 @test "burn: dream runs count real runs only, by night" {
@@ -470,14 +495,27 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
   # dD: a /one-shot run is dispatched (claude-recall session_kind), not hand, though it compacts.
   { hand_rec user '<command-message>one-shot</command-message> <command-name>/one-shot</command-name>'
     hand_rec user 'one more'; hand_rec assistant d1; hand_compact; hand_rec assistant d2; } > "$d/dD.jsonl"
+  # dE and dF: a fleet brief as the first prompt, a rescue brief and a canary's (typed-prefixes.conf task
+  # lines), are dispatched too; read as hand, each would add a compacted entry of 2 prompts.
+  { hand_rec user 'This is agent-queue item x. Its PR o/r#1 is red and the session that opened it has ended.'
+    hand_rec user 'go on'; hand_rec assistant e1; hand_rec assistant e2; hand_compact; } > "$d/dE.jsonl"
+  { hand_rec user 'Canary eval c-1: a fixed task from o/r#2, run each week to score the fleet.'
+    hand_rec user 'go on'; hand_rec assistant f1; hand_compact; } > "$d/dF.jsonl"
+  # hG: a pasted terminal dump whose wrapped lines start, indented, with task lines stays hand.
+  { hand_rec user $'see this:\n  This is agent-queue item x, and that item is its record.\n    /wind-down auto, then held the window.'
+    hand_rec assistant g1; } > "$d/hG.jsonl"
   out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
   # s1 (the fixture's worktree session) is hand too: 1 prompt, 3 responses; its peer message is no
-  # prompt. hA is the 3 prompts and 3 responses; hB, hC and dD add no list entry.
+  # prompt. hA is the 3 prompts and 3 responses; hB, hC, dD, dE, dF and hG add no list entry, and hG,
+  # a hand session that never compacted, is the 4th session.
   assert_equal "$(jq -c '.hand_to_compact' <<<"$out")" \
-    '{"sessions":3,"compacted":2,"continued":1,"prompts_median":2.0,"responses_median":3.0,"prompts":[1,3],"responses":[3,3]}'
+    '{"sessions":4,"compacted":2,"continued":1,"prompts_median":2.0,"responses_median":3.0,"prompts":[1,3],"responses":[3,3]}'
+  # The session card (claude-recall cards, kind column) reads the same kind; hC, which opens on a typed prompt, and hG stay hand.
+  assert_equal "$(CLAUDE_TRANSCRIPTS="$d" "$REPO_ROOT/.local/bin/claude-recall" cards | cut -f1,13 | grep -E '^(hC|dD|dE|dF|hG)'$'\t' | sort | tr '\t\n' ': ')" \
+    'dD:dispatched dE:dispatched dF:dispatched hC:hand hG:hand '
   # Negative control: with hA's first boundary before the window, its first compaction is not in it.
   sed -i 's/"2026-01-01T06:00:00.000Z"/"2025-12-30T06:00:00.000Z"/' "$d/hA.jsonl"
-  assert_equal "$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '.hand_to_compact | [.sessions, .compacted, .prompts]')" '[3,1,[1]]'
+  assert_equal "$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '.hand_to_compact | [.sessions, .compacted, .prompts]')" '[4,1,[1]]'
 }
 
 @test "burn: origin joins a session to the queue item that ran in its worktree, with model and size" {
@@ -533,6 +571,21 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
   assert_equal "$(burn '[.first_request_parts.requests, .first_turn_context.sessions]')" '[1,2]'
 }
 
+@test "session: the first recorded request is read back in parts and tools; a transcript that recorded none prints no line" {
+  burn_home
+  assert_equal "$("$AU" session s1 --json | jq -c .first_request)" \
+    '{"parts":{"skill_listing":200,"system_prompt":100,"preflight":100,"memory_md":90,"global_claude_md":80,"repo_claude_md":60,"tools_builtin":38,"tools_mcp":21,"instructions_other":18,"prompt":14},"tools":2}'
+  run "$AU" session s1
+  assert_success
+  assert_output --partial 'first req skill_listing 200, system_prompt 100, preflight 100, memory_md 90,'
+  assert_output --partial 'prompt 14 chars; 2 tools'
+  # Negative control: the headless session recorded no request.
+  assert_equal "$("$AU" session h1 --json | jq -c .first_request)" null
+  run "$AU" session h1
+  assert_success
+  refute_output --partial 'first req'
+}
+
 @test "burn: every recorded request is measured, subagents too; a later request carries its base's parts" {
   assert_equal "$(burn '.every_request_parts | [.requests, .by_kind, .unrecorded]')" '[3,{"worktree":2,"subagent":1},3]'
   # m2's request is m1's two blobs plus two conversation messages the transcript holds, so both
@@ -563,15 +616,59 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
   assert_output '["shepherd",null,"runner"]'
 }
 
+# peer_burn <peers> <jq>: burn with BURN_PEERS listing <peers> and a BURN_PEER_RUN stub standing in for
+# fleet-host-run: host gone answers 255 as ssh does, host bad sends a shard cut short, host self scans this machine's own transcripts,
+# any other host scans $BATS_TEST_TMPDIR/peers/<host>, each through the real burn --transcripts-json.
+peer_burn() {
+  cat > "$BATS_TEST_TMPDIR/peer-run" <<EOF
+#!/usr/bin/env bash
+host=\$1; shift 5   # host timeout N agent-usage burn -> --transcripts-json ...
+# the script itself, since the agent-usage shim sets PROJECTS_ROOT to this machine's
+case \$host in
+  gone) echo "ssh: connect to host gone: No route to host" >&2; exit 255 ;;
+  bad) echo '{"schema": 1, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
+  self) exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
+  *) PROJECTS_ROOT="$BATS_TEST_TMPDIR/peers/\$host" exec python3 "$REPO_ROOT/.local/lib/agent-usage-burn.py" "\$@" ;;
+esac
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/peer-run"
+  BURN_PEERS="echo $1" BURN_PEER_RUN="$(printf %q "$BATS_TEST_TMPDIR/peer-run")" TZ=UTC \
+    "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c "$2"
+}
+
+@test "burn: a session whose transcript stayed on a fleet peer counts through that peer's scan" {
+  burn_home
+  mkdir -p "$BATS_TEST_TMPDIR/peers/w"
+  mv "$HOME/.claude/projects/-home-demo-cli" "$BATS_TEST_TMPDIR/peers/w/"
+  # h1 billed $1, but its transcript is on peer w: without it, h1 is a bill with no tokens
+  assert_equal "$(peer_burn '' '[.window.transcripts, .by_kind.headless, .fleet_cost.coverage.sessions_billed_no_transcript, .peers]')" \
+    '[2,null,1,{"read":[],"unread":{}}]'
+  assert_equal "$(peer_burn w '[.window.transcripts, .by_kind.headless.sessions, .by_session.h1.turns, .fleet_cost.coverage.sessions_billed_no_transcript, .peers]')" \
+    '[3,1,1,0,{"read":["w"],"unread":{}}]'
+  BURN_PEERS='echo w' BURN_PEER_RUN="$(printf %q "$BATS_TEST_TMPDIR/peer-run")" TZ=UTC run "$AU" fleet-cost --days 2 --before 2026-01-02T00:00:00+00:00
+  assert_line '0 of 2 billed sessions have no transcript here or on a peer read'
+  assert_line 'peers read: w'
+}
+
+@test "burn: a peer that does not answer, sends a shard that does not merge, or is this machine under another name, is named unread and adds nothing" {
+  burn_home
+  assert_equal "$(peer_burn 'gone bad self' '[.window.transcripts, .by_kind.headless.sessions, .peers.read, (.peers.unread | keys)]')" \
+    '[3,1,[],["bad","gone","self"]]'
+  assert_equal "$(peer_burn 'gone bad self' '.peers.unread | [(.gone | startswith("rc 255: ssh: connect")), (.self | test("^shares 2 sessions")), .bad]')" \
+    '[true,true,"'"'"'model'"'"'"]'
+  assert_equal "$(peer_burn bad '.by_kind')" "$(peer_burn '' '.by_kind')"
+}
+
 # -- spend check: the one check behind claude-spend-hourly and claude-spend-daily --
 
-# spend_curl <body> [<history age seconds, default 10 days>]: a curl that logs each call to
-# $SANDBOX/q, answers the history-age query with the age and every other query with <body>.
+# spend_curl <body> [<baseline body>]: a curl that logs each call to $SANDBOX/q, answers the
+# cost baseline query (cost series in the window, unless one has _spent's baseline) with
+# <baseline body>, default empty (a baseline exists), and every other query with <body>.
 spend_curl() {
-  local hist
-  hist=$(printf '{"status":"success","data":{"result":[{"metric":{},"value":[0,"%s"]}]}}' "${2:-864000}")
-  printf '#!/usr/bin/env bash\necho "$*" >> %q\ncase "$*" in *prometheus_tsdb_lowest_timestamp_seconds*) echo %q ;; *) echo %q ;; esac\n' \
-    "$SANDBOX/q" "$hist" "$1" > "$SANDBOX/bin/curl"
+  local base='{"status":"success","data":{"result":[]}}'
+  [ $# -lt 2 ] || base=$2
+  printf '#!/usr/bin/env bash\necho "$*" >> %q\ncase "$*" in *") unless count("*) echo %q ;; *) echo %q ;; esac\n' \
+    "$SANDBOX/q" "$base" "$1" > "$SANDBOX/bin/curl"
   chmod +x "$SANDBOX/bin/curl"
 }
 
@@ -595,7 +692,7 @@ spend_curl() {
   assert_success
   assert_output 'last 24h: $0.0 (alert at $900)'
   run grep -c 'max_over_time(claude_code_cost_usage_USD_total\[24h\])' "$SANDBOX/q"
-  assert_output 1
+  assert_output 2
 }
 
 @test "spend check: Prometheus unreadable exits 2 with an unreadable line, so the watch reads UNKNOWN, never over budget" {
@@ -640,17 +737,31 @@ spend_curl() {
   assert_output 0
 }
 
-@test "spend check: Prometheus history shorter than the window exits 2, never a lifetime total read as window spend" {
-  spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"448.8"]}]}}' 7200
+@test "spend check: the cost metric with no sample at now-<win> exits 2, never a lifetime total read as window spend" {
+  # 2026-12-18: the cost metric had no series from 23:00 to 04:16 while the TSDB held 3.5h of
+  # history, and at 04:21 the hourly check read $282 for an hour that cost $21.77.
+  spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"282.0"]}]}}' \
+    '{"status":"success","data":{"result":[{"metric":{},"value":[0,"187"]}]}}'
   run "$AU" spend check 1h 250
-  assert_failure 1
-  assert_output 'last 1h: $448.8 (alert at $250)'
+  assert_failure 2
+  assert_output 'unreadable: claude_code_cost_usage_USD_total ran in the last 1h but no series has a sample in the day before it, so no baseline for a 1h window (a Prometheus gap or a fresh TSDB)'
   run "$AU" spend check 24h 900
   assert_failure 2
-  assert_output --partial 'unreadable: Prometheus history starts 2h00m ago, too short for a 24h window'
-  spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"448.8"]}]}}' 3700
+  assert_output --partial 'no baseline for a 24h window'
+  run grep -c 'max_over_time' "$SANDBOX/q"
+  assert_output 2
+}
+
+@test "spend check: the guard asks for _spent's own baseline, so a series dead before the window is no baseline" {
+  spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"21.77"]}]}}'
   run "$AU" spend check 1h 250
-  assert_failure 2
+  assert_success
+  assert_output 'last 1h: $21.8 (alert at $250)'
+  local base='last_over_time(claude_code_cost_usage_USD_total[1d] offset 1h) and max_over_time(claude_code_cost_usage_USD_total[1h])'
+  run grep -cF "count(max_over_time(claude_code_cost_usage_USD_total[1h])) unless count($base)" "$SANDBOX/q"
+  assert_output 1
+  run grep -cF "sum(max_over_time(claude_code_cost_usage_USD_total[1h])) - (sum($base) or vector(0))" "$SANDBOX/q"
+  assert_output 1
 }
 
 @test "spend check: a zero-padded window is decimal, not an octal error" {
@@ -660,11 +771,13 @@ spend_curl() {
   assert_output 'last 08h: $88.4 (alert at $150)'
 }
 
-@test "spend check: a history age Prometheus cannot answer exits 2" {
-  spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"88.4"]}]}}' NaN
-  run "$AU" spend check 1h 150
-  assert_failure 2
-  assert_line 'unreadable: Prometheus history age'
+@test "spend check: a cost baseline Prometheus cannot answer exits 2" {
+  for base in '{}' '{"status":"success","data":{"result":"x"}}' 'not json'; do
+    spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"88.4"]}]}}' "$base"
+    run "$AU" spend check 1h 150
+    assert_failure 2
+    assert_line 'unreadable: Prometheus cost baseline (no answer, or not a vector)'
+  done
 }
 
 @test "spend check: just over the ceiling prints a figure that shows it" {

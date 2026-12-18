@@ -25,7 +25,7 @@ fn a_work_repo_is_queueable_only_on_its_work_machine() {
 fn a_draft_project_is_not_queueable_unless_another_profile_has_it_past_draft() {
     let card = |profile: &str, name: &str, stage: &str| Card {
         profile: profile.into(),
-        name: name.into(),
+        project: name.into(),
         stage: stage.into(),
         ..Default::default()
     };
@@ -126,15 +126,33 @@ fn the_note_folds_to_one_labelled_line_and_none_says_none() {
 }
 
 #[test]
+fn a_search_reads_the_whole_goal_past_its_cut() {
+    use crate::table::Row as _;
+    let card = Card {
+        project: "trader".into(),
+        goal: Shown::note(&format!("{}zebra", "word ".repeat(80))),
+        ..Default::default()
+    };
+    assert_ne!(card.goal.text(), card.goal.full(), "the goal is cut");
+    assert!(card.text().contains("zebra"));
+}
+
+#[test]
+fn an_unlinked_line_keeps_a_commit_type_project_and_cleans_its_title_once() {
+    let line = |p, t| unlinked(p, Shown::title(t).full()).text().to_string();
+    assert_eq!(line("docs", "fix(book): /book Do d"), "docs: /book Do d");
+}
+
+#[test]
 fn the_list_sorts_filters_and_searches_on_the_one_view() {
     use crate::table::View;
     let card = |name: &str, stage: &str, prio: &str, version: &str, closed: u32| Card {
         profile: "personal".into(),
-        name: name.into(),
+        project: name.into(),
         stage: stage.into(),
         prio: prio.into(),
         version: Some(version.into()),
-        goal: format!("{name} goal"),
+        goal: Shown::note(&format!("{name} goal")),
         progress: Progress {
             closed_28d: closed,
             ..Default::default()
@@ -146,14 +164,14 @@ fn the_list_sorts_filters_and_searches_on_the_one_view() {
         card("normal", "beta", "", "v0.9.0", 2),
         card("focus", "alpha", "focus", "v0.2.0", 0),
         Card {
-            name: "bare".into(),
+            project: "bare".into(),
             ..Default::default()
         },
     ];
     cards[1].waiting = 1;
     cards[2].running = vec![Running {
         slug: "s1".into(),
-        title: crate::display::Shown::name("wire it"),
+        title: Shown::name("wire it"),
         project: "focus".into(),
         started: None,
         target: None,
@@ -164,7 +182,7 @@ fn the_list_sorts_filters_and_searches_on_the_one_view() {
         View::new::<Card>(q, s, sort, dir)
             .apply(&cards)
             .iter()
-            .map(|c| c.name.clone())
+            .map(|c| c.project.clone())
             .collect()
     };
     assert_eq!(cards[0].pace(), 2.5, "28-day closes over 4 weeks");
@@ -196,7 +214,7 @@ fn the_list_sorts_filters_and_searches_on_the_one_view() {
 fn the_list_opens_without_drafts_and_shows_them_one_chip_away() {
     use crate::table::View;
     let card = |name: &str, stage: &str, waiting: usize| Card {
-        name: name.into(),
+        project: name.into(),
         stage: stage.into(),
         waiting,
         ..Default::default()
@@ -210,7 +228,7 @@ fn the_list_opens_without_drafts_and_shows_them_one_chip_away() {
         View::new::<Card>("", s, "", "")
             .apply(&with_draft)
             .iter()
-            .map(|c| c.name.clone())
+            .map(|c| c.project.clone())
             .collect()
     };
     assert_eq!(
@@ -262,13 +280,13 @@ fn running_areas_count_by_epic_system_most_first_and_no_epic_last() {
 fn a_card_sends_its_in_flight_as_a_count_linking_to_its_queue_never_a_table() {
     let run = |slug: &str| Running {
         slug: slug.into(),
-        title: crate::display::Shown::name(&format!("work {slug}")),
+        title: Shown::name(&format!("work {slug}")),
         project: "focus".into(),
-        row: Some("ar-1".into()),
+        row_id: Some("ar-1".into()),
         ..Default::default()
     };
     let mut c = Card {
-        name: "focus".into(),
+        project: "focus".into(),
         running: vec![run("b"), run("a")],
         ..Default::default()
     };
@@ -295,7 +313,7 @@ fn a_card_sends_its_in_flight_as_a_count_linking_to_its_queue_never_a_table() {
 #[test]
 fn each_card_carries_the_summary_the_tui_prints() {
     let c = Card {
-        name: "demo".into(),
+        project: "demo".into(),
         version: Some("v0.1.0".into()),
         progress: Progress {
             open: 1,
@@ -452,7 +470,7 @@ fn the_other_switches_take_their_own_words_and_a_share_a_percent() {
 fn the_focus_strip_names_each_focus_and_its_end_and_offers_every_project() {
     let card = |name: &str, prio: &str, until: Option<&str>| Card {
         profile: "bnb".into(),
-        name: name.into(),
+        project: name.into(),
         prio: prio.into(),
         focus_until: until.map(str::to_string),
         ..Default::default()
@@ -490,7 +508,14 @@ fn a_card_carries_the_sheet_prio() {
     )
     .unwrap();
     let p = build(&s, None, &json!({}), None, chrono::Utc::now());
-    let prio = |n: &str| p.cards.iter().find(|c| c.name == n).unwrap().prio.clone();
+    let prio = |n: &str| {
+        p.cards
+            .iter()
+            .find(|c| c.project == n)
+            .unwrap()
+            .prio
+            .clone()
+    };
     assert_eq!(prio("a"), "focus");
     assert_eq!(prio("b"), "");
 }
@@ -521,7 +546,7 @@ fn the_card_scores_its_window_and_never_the_backlog() {
         ..Window::default()
     };
     let stats = |w: Option<Window>| Stats {
-        name: "ucp".into(),
+        project: "ucp".into(),
         version: Some("v0.5.3".into()),
         progress: prog(990, 30, 12),
         window: w,
@@ -605,7 +630,7 @@ fn state_card(stage: &str, w: Option<Window>, closed_28: u32, last: Option<&str>
     progress.last_closed = last.map(String::from);
     Card::from_stats(
         &Stats {
-            name: "game".into(),
+            project: "game".into(),
             stage: stage.into(),
             version: Some("v0.2.0".into()),
             progress,
@@ -758,7 +783,7 @@ fn a_delivered_window_is_not_late() {
 fn an_unread_queue_states_no_card() {
     // An active project is never called idle on a guess.
     let s = Stats {
-        name: "game".into(),
+        project: "game".into(),
         stage: "alpha".into(),
         idle_days: 28,
         ..Stats::default()
@@ -771,7 +796,7 @@ fn an_unread_queue_states_no_card() {
     };
     assert_eq!(state_with(None), "");
     let broken = Queue {
-        errors: vec![crate::display::Shown::note("agent-queue: not found")],
+        errors: vec![Shown::note("agent-queue: not found")],
         ..Queue::default()
     };
     assert_eq!(state_with(Some(&broken)), "");
@@ -857,7 +882,7 @@ fn stats_parse_the_window_notes_emits() {
 fn st(name: &str, closed_7d: u32) -> Stats {
     Stats {
         profile: "personal".into(),
-        name: name.into(),
+        project: name.into(),
         version: Some("v0.0.1".into()),
         progress: Progress {
             closed_7d,
@@ -872,8 +897,8 @@ fn item(slug: &str, state: State, project: &str, row: Option<&str>) -> Item {
         slug: slug.into(),
         state,
         project: project.into(),
-        task: format!("Do {slug}."),
-        row: row.map(String::from),
+        item_text: format!("Do {slug}."),
+        row_id: row.map(String::from),
         ..Default::default()
     }
 }
@@ -889,7 +914,10 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         items: vec![
             item("a", State::Running, "dotfiles", Some("agent-runtime:ar-1")),
             item("b", State::Running, "trader", None),
-            item("c", State::Waiting, "freqtrade", Some("trader:tr-2")),
+            Item {
+                tags: "ask:a1".into(),
+                ..item("c", State::Queued, "freqtrade", Some("trader:tr-2"))
+            },
             item("d", State::Queued, "dotfiles", None),
             item("f", State::Queued, "freqtrade", None),
             item("e", State::Done, "trader", None),
@@ -920,14 +948,9 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         }),
         ..Feed::default()
     };
-    let p = build(
-        &stats,
-        Some(&feed),
-        &json!({}),
-        Some(&q),
-        chrono::Utc::now(),
-    );
-    let names: Vec<&str> = p.cards.iter().map(|c| c.name.as_str()).collect();
+    let now = chrono::Utc::now();
+    let p = build(&stats, Some(&feed), &json!({}), Some(&q), now);
+    let names: Vec<&str> = p.cards.iter().map(|c| c.project.as_str()).collect();
     // trader runs one and waits one; agent-runtime runs one; notes-cockpit closed most.
     assert_eq!(names, ["trader", "agent-runtime", "notes-cockpit"]);
     let trader = &p.cards[0];
@@ -961,10 +984,10 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     let ago = |h: i64| (now - chrono::Duration::hours(h)).to_rfc3339();
     // Queued 50h ago, released from its hold 30h ago: it has been ready 30h.
     let mut ready_old = item("r1", State::Queued, "trader", None);
-    ready_old.queued = Some(ago(50));
+    ready_old.filed = Some(ago(50));
     ready_old.ready = Some(ago(30));
     let mut ready_new = item("r2", State::Queued, "trader", None);
-    ready_new.queued = Some(ago(2));
+    ready_new.filed = Some(ago(2));
     let mut today = item("t", State::Done, "trader", None);
     // An older minute stamp, no seconds and no zone, still reads as UTC.
     today.finished = Some(
@@ -974,7 +997,7 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     );
     today.status = Some("ok".into());
     today.merged = Some("abc123".into());
-    today.outcome = Some("landed".into());
+    today.result = Some("landed".into());
     // Closed today too: a check (ok, no merge) and a failed run with a merge, which counts
     // in neither.
     let mut check = item("k", State::Done, "trader", None);
@@ -982,7 +1005,7 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     let mut failed = item("f", State::Done, "trader", None);
     (failed.finished, failed.status) = (Some(ago(0)), Some("failed".into()));
     failed.merged = Some("def456".into());
-    failed.outcome = Some("failed".into());
+    failed.result = Some("failed".into());
     let mut before = item("y", State::Done, "trader", None);
     before.finished = Some(ago(48));
     let q = Queue {
@@ -1053,7 +1076,7 @@ fn the_summary_line_says_the_window_or_that_there_is_none() {
     );
     c.last_window = Some(LastWindow {
         version: "v0.0.0".into(),
-        line: "delivered 3 of 4".into(),
+        line: Shown::note("delivered 3 of 4"),
     });
     assert_eq!(
         summary(&c),
@@ -1080,7 +1103,7 @@ fn the_summary_line_is_cut_at_the_sub_cap() {
         version: Some("v0.0.1".into()),
         last_window: Some(LastWindow {
             version: "v0.0.0".into(),
-            line: "delivered 3 of 4 rows and the rest moved to the next window by hand after the review of the cut".into(),
+            line: Shown::note("delivered 3 of 4 rows and the rest moved to the next window by hand after the review of the cut"),
         }),
         progress: prog(276, 314, 239),
         ..Card::default()
@@ -1217,7 +1240,7 @@ fn room_is_what_the_net_rate_closes_by_the_target_less_the_work_aimed_at_it() {
 fn a_version_line_sums_its_feature_epics_and_leaves_standing_ones_out() {
     let e = |id: &str, title: &str, system: &str, version: &str, open: u32, done: u32| EpicRollup {
         id: id.into(),
-        title: crate::display::Shown::title(title),
+        title: Shown::title(title),
         system: system.into(),
         version: version.into(),
         open_weight: open,
@@ -1263,7 +1286,7 @@ fn net7d_reads_the_boards_flow_signed_amber_only_above_zero_and_a_dash_when_unre
         net,
     };
     let named = |n: &str| Card {
-        name: n.into(),
+        project: n.into(),
         ..Card::default()
     };
     let mut p = Projects {
@@ -1434,8 +1457,8 @@ fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
     c.running[0].phases = Some(crate::boards::Phases {
         done: 2,
         total: 4,
-        next: Some(crate::display::Shown::next("P3 the cut")),
-        eta: Some("21:40 p50".into()),
+        next: Some(Shown::next("P3 the cut")),
+        eta: Some(Shown::note("21:40 p50")),
         eta_epoch: Some(1_794_002_400),
         overdue: None,
     });

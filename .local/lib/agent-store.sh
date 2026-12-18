@@ -8,6 +8,7 @@
 # every file still spelling a store path by hand. How to add a store: ARCHITECTURE.md, "Stores".
 #
 #   store_root                    the store: $AGENT_STORE_DIR, else ~/.agent
+#   notes_root                    the notes vault, store-sync's second store: $NOTES_DIR, else ~/.notes
 #   store_dir <name> [--write]    <root>/<name>; exit 2 for a name the registry lacks, 3 for --write
 #                                 from a file the store does not name as its writer
 #
@@ -32,10 +33,8 @@ _as_real() {
 _as_real "${BASH_SOURCE[0]}"
 _AGENT_STORE_LIB=${_AS_REAL%/*}
 
-# store_registry -> the registry's path: $AGENT_STORES_REGISTRY (tests), else the one in the repo
-# this file sits in, which is also what stow links at ~/.config/agent-stores/stores.json.
-store_registry() { _as_registry; printf '%s\n' "$_AS_REGPATH"; }
-# _as_registry -> _AS_REGPATH, the same path store_registry prints, with no fork for a caller inside a function
+# _as_registry -> _AS_REGPATH, the registry's path: $AGENT_STORES_REGISTRY (tests), else the one in the repo
+# this file sits in, which is also what stow links at ~/.config/agent-stores/stores.json. No fork.
 _as_registry() { _AS_REGPATH=${AGENT_STORES_REGISTRY:-$_AGENT_STORE_LIB/../../.config/agent-stores/stores.json}; }
 
 # store_prime -- read the registry once, in the shell that sources this file, so each store_dir inside a
@@ -62,6 +61,8 @@ store_prime() {
 }
 
 store_root() { printf '%s\n' "${AGENT_STORE_DIR:-$HOME/.agent}"; }
+
+notes_root() { printf '%s\n' "${NOTES_DIR:-$HOME/.notes}"; }
 
 store_dir() {
   local name="${1-}" mode="${2-}" reg writers caller w

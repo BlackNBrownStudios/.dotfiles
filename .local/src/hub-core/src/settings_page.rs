@@ -4,7 +4,7 @@
 //! or the newest changes of every key. Both come from the `settings` CLI (`settings --json`,
 //! `settings history [KEY] --json`), the same
 //! read `settings_get` answers from, so the page shows the value the readers act on. The writers
-//! are `settings::set` and `settings::end`; this module only words what to draw, once for agent-web
+//! are `settings::set_argv` and `settings::end_argv` (run by `set_item` and `end_item`); this module only words what to draw, once for agent-web
 //! and the hub TUI.
 
 use std::borrow::Cow;
@@ -60,7 +60,9 @@ pub const BARS_GROUPS: &[&str] = &["kpi"];
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
-    pub value: String,
+    /// The value as the store holds it, as text (`300`, `a, b`).
+    #[serde(rename = "value")]
+    pub value_str: String,
     /// `Mon 14:02`, or `-` for the default.
     pub from: String,
     /// `Tue 22:00`, or `-` for a standing value and the default.
@@ -80,41 +82,56 @@ pub struct Schedule {
 pub struct Item {
     pub key: String,
     /// The registry label, else the key's own name.
-    pub label: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub label: Shown,
     /// `int`, `float`, `bool`, `enum` or `list`: which editor the page draws; `locked` draws none.
     pub kind: String,
     /// The value in force, typed (null when unreadable), for an editor's start value.
     pub value: Value,
-    pub value_text: String,
+    /// `value` as text, the editor's start value: data, never cut or cleaned.
+    #[serde(rename = "value_text")]
+    pub value_str: String,
     pub default: Value,
-    pub default_text: String,
+    #[serde(rename = "default_text")]
+    pub default_str: String,
     /// `default`, `override`, `window`, `unreadable` or `locked`.
     pub source: Cow<'static, str>,
     /// `default`, `override` or `window to Tue 22:00`.
-    pub source_text: String,
+    #[serde(deserialize_with = "crate::display::read::sub")]
+    pub source_text: Shown,
     /// When the window in force ends.
     pub until: Option<i64>,
     /// Who set the value in force (`agent-web`, `hand`), or `-` for the default.
     pub by: String,
     /// When the standing override was set or the window began, `-` for the default.
     pub since: String,
+    /// `since` as the epoch second it names, which the Fleet table sorts by; None for the default.
+    pub since_at: Option<i64>,
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub values: Vec<String>,
     /// `0 to 1000`, `true, false` or the allowed values; empty when the registry gives none.
-    pub range: String,
-    pub description: String,
+    #[serde(deserialize_with = "crate::display::read::sub")]
+    pub range: Shown,
+    #[serde(deserialize_with = "crate::display::read::note_lines")]
+    pub description: Shown,
+    /// The longer text behind the one-line description; empty when the registry gives none.
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub detail: Shown,
     /// The human's dated reason for its default, from its conf (`settings why`); empty when none.
-    pub why: String,
+    #[serde(deserialize_with = "crate::display::read::note_lines")]
+    pub why: Shown,
     pub reader: String,
     pub scope: String,
     /// Who may set it: `human` or `any`; empty on a locked row.
     pub who: String,
     /// The `rules.jsonl` id behind its `who`, or behind the lock.
-    pub rule: String,
+    #[serde(rename = "rule")]
+    pub rule_id: String,
     /// A locked row's (kind `locked`, a safety switch set by no one): the file a PR changes, and why.
     pub file: String,
-    pub reason: String,
+    #[serde(deserialize_with = "crate::display::read::note_lines")]
+    pub reason: Shown,
     /// `ok`, `warn` (a stale override) or `bad` (a row the CLI cannot read).
     pub level: Cow<'static, str>,
     /// Why the level is not `ok`, with the command that clears it.
@@ -137,57 +154,6 @@ pub struct Group {
     /// Where it is drawn: `intake` (`INTAKE_GROUPS`) or `dispatch` (`DISPATCH_GROUPS`), each a Flow
     /// link's panel, `bars` (`BARS_GROUPS`), Settings' Bars, or `fleet`, Settings' Fleet.
     pub inner: Cow<'static, str>,
-    /// The Runners section's runners ([`runners_of`]), one row each; empty on every other section.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub runners: Vec<RunnerRow>,
-}
-
-/// One runner on Settings' Runners section: a surface draws it as one row, its switch and call
-/// budget inline and every key when the row opens. It names keys of the section's `items`, so each
-/// value has one copy.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct RunnerRow {
-    pub id: String,
-    /// `runner.<id>.ENABLED`, when the registry has it.
-    pub on: Option<String>,
-    /// `runner.<id>.BUDGET_CALL_USD`, when the registry has it.
-    pub budget: Option<String>,
-    /// Every key of the runner in the registry's order, the two above included.
-    pub keys: Vec<String>,
-}
-
-/// The section whose rows [`runners_of`] folds, one row per runner.
-pub const RUNNERS_SECTION: &str = "runners";
-
-/// One row per runner of `runner.<id>.<NAME>` items, in the order each runner first comes; an item
-/// with no runner id is left out.
-pub fn runners_of(items: &[Item]) -> Vec<RunnerRow> {
-    let mut rows: Vec<RunnerRow> = vec![];
-    for it in items {
-        let mut parts = it.key.splitn(3, '.');
-        let (Some("runner"), Some(id), Some(name)) = (parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
-        let at = match rows.iter().position(|r| r.id == id) {
-            Some(at) => at,
-            None => {
-                rows.push(RunnerRow {
-                    id: id.to_string(),
-                    ..RunnerRow::default()
-                });
-                rows.len() - 1
-            }
-        };
-        let r = &mut rows[at];
-        match name {
-            "ENABLED" => r.on = Some(it.key.clone()),
-            "BUDGET_CALL_USD" => r.budget = Some(it.key.clone()),
-            _ => {}
-        }
-        r.keys.push(it.key.clone());
-    }
-    rows
 }
 
 /// The counts above the table.
@@ -200,7 +166,8 @@ pub struct Tally {
     pub windows: usize,
     /// The soonest end of a window in force, and its words.
     pub next_end: Option<i64>,
-    pub next_end_text: String,
+    #[serde(deserialize_with = "crate::display::read::sub")]
+    pub next_end_text: Shown,
     pub stale: usize,
     pub unreadable: usize,
     pub stale_days: Option<u32>,
@@ -211,7 +178,9 @@ pub struct Tally {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProjectRow {
     pub profile: String,
-    pub name: String,
+    /// The project's name.
+    #[serde(rename = "name")]
+    pub project: String,
     pub stage: String,
     /// `paused` or `open`.
     pub intake: Cow<'static, str>,
@@ -234,7 +203,7 @@ pub struct ProjectRow {
 impl ProjectRow {
     /// `profile/name`, as a table names the project.
     pub fn label(&self) -> String {
-        format!("{}/{}", self.profile, self.name)
+        format!("{}/{}", self.profile, self.project)
     }
 }
 
@@ -242,7 +211,8 @@ impl ProjectRow {
 /// the registry settings drawn.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProjectsGroup {
-    pub error: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
     pub rows: Vec<ProjectRow>,
     /// The lengths a focus may be set for besides notes' default, in hours.
     pub focus_hours: Vec<u32>,
@@ -251,7 +221,8 @@ pub struct ProjectsGroup {
 /// What the tab draws; `error` says so when `settings` could not be read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Page {
-    pub error: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub error: Option<Shown>,
     pub tally: Tally,
     pub groups: Vec<Group>,
     pub projects: ProjectsGroup,
@@ -305,7 +276,7 @@ fn schedule(s: &Settings, k: &Setting) -> Vec<Schedule> {
         .iter()
         .filter(|r| r.key == k.key)
         .map(|r| Schedule {
-            value: text(&r.value),
+            value_str: text(&r.value),
             from: r.from.map_or("-".into(), at),
             until: r.until.map_or("-".into(), at),
             by: r.by.clone(),
@@ -320,7 +291,7 @@ fn schedule(s: &Settings, k: &Setting) -> Vec<Schedule> {
         })
         .collect();
     rows.push(Schedule {
-        value: text(&k.default),
+        value_str: text(&k.default),
         from: "-".into(),
         until: "-".into(),
         by: "config file".into(),
@@ -388,6 +359,13 @@ fn source_of(k: &Setting, unreadable: bool) -> &'static str {
     }
 }
 
+/// A setting's label, else its key less the group prefix.
+fn label_of(k: &Setting) -> Shown {
+    k.label
+        .clone()
+        .unwrap_or_else(|| Shown::name(k.key.split_once('.').map_or(k.key.as_str(), |(_, n)| n)))
+}
+
 fn item(s: &Settings, k: &Setting) -> Item {
     let held = holder(s, k);
     let locked = k.locked();
@@ -403,31 +381,29 @@ fn item(s: &Settings, k: &Setting) -> Item {
     let (level, note) = health(s, k, unreadable, stale);
     Item {
         key: k.key.clone(),
-        label: k.label.clone().unwrap_or_else(|| {
-            k.key
-                .split_once('.')
-                .map_or(k.key.clone(), |(_, n)| n.to_string())
-        }),
+        label: label_of(k),
         kind: k.kind.clone(),
         value: k.value.clone(),
-        value_text: text(&k.value),
+        value_str: text(&k.value),
         default: k.default.clone(),
-        default_text: text(&k.default),
+        default_str: text(&k.default),
         source: source_of(k, unreadable).into(),
-        source_text: source_text(k),
+        source_text: Shown::sub(&source_text(k)),
         until: k.until,
         by: held.map_or("-".into(), |r| r.by.clone()),
         since: held.and_then(|r| r.from).map_or("-".into(), at),
+        since_at: held.and_then(|r| r.from),
         min: k.min,
         max: k.max,
         values: k.values.clone().unwrap_or_default(),
-        range: range(k),
+        range: Shown::sub(&range(k)),
         description: k.description.clone().unwrap_or_default(),
+        detail: k.detail.clone().unwrap_or_else(|| Shown::note("")),
         why: k.why.clone().unwrap_or_default(),
         reader: k.reader.clone().unwrap_or_default(),
         scope: k.scope.clone().unwrap_or_default(),
         who: k.who.clone().unwrap_or_default(),
-        rule: k.rule.clone().unwrap_or_default(),
+        rule_id: k.rule_id.clone().unwrap_or_default(),
         file: k.file.clone().unwrap_or_default(),
         reason: k.reason.clone().unwrap_or_default(),
         level: level.into(),
@@ -450,7 +426,7 @@ fn sections_of(s: &Settings) -> Vec<Group> {
         let group = if k.locked() {
             "locked"
         } else {
-            k.group.as_str()
+            k.group_id.as_str()
         };
         let (id, title, at) = section(group);
         let rank = rank_in(&id, group);
@@ -466,7 +442,6 @@ fn sections_of(s: &Settings) -> Vec<Group> {
                 title: Shown::name(&title),
                 id,
                 items: vec![it],
-                runners: vec![],
             }),
         }
     }
@@ -480,15 +455,12 @@ pub fn page(s: Result<Settings, String>) -> Page {
         Ok(s) => s,
         Err(error) => {
             return Page {
-                error: Some(error),
+                error: Some(Shown::note(&error)),
                 ..Page::default()
             }
         }
     };
-    let mut groups = sections_of(&s);
-    if let Some(g) = groups.iter_mut().find(|g| g.id == RUNNERS_SECTION) {
-        g.runners = runners_of(&g.items);
-    }
+    let groups = sections_of(&s);
     let items = || groups.iter().flat_map(|g| g.items.iter());
     let next_end = items()
         .filter(|i| i.source == "window")
@@ -500,7 +472,7 @@ pub fn page(s: Result<Settings, String>) -> Page {
         overridden: items().filter(|i| i.overridden).count(),
         windows: s.schedule.iter().filter(|r| r.until.is_some()).count(),
         next_end,
-        next_end_text: next_end.map_or(String::new(), at),
+        next_end_text: Shown::sub(&next_end.map_or(String::new(), at)),
         stale: items().filter(|i| i.stale).count(),
         unreadable: items().filter(|i| i.source == "unreadable").count(),
         stale_days: s.stale_days,
@@ -542,7 +514,7 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
             .into_iter()
             .map(|s| ProjectRow {
                 profile: s.profile,
-                name: s.name,
+                project: s.project,
                 stage: s.stage,
                 intake: if s.intake == "paused" {
                     "paused".into()
@@ -576,13 +548,13 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
             .collect(),
         Err(error) => {
             return ProjectsGroup {
-                error: Some(error),
+                error: Some(Shown::note(&error)),
                 rows: vec![],
                 focus_hours: crate::projects::FOCUS_HOURS.to_vec(),
             }
         }
     };
-    rows.sort_by(|a, b| (&a.profile, &a.name).cmp(&(&b.profile, &b.name)));
+    rows.sort_by(|a, b| (&a.profile, &a.project).cmp(&(&b.profile, &b.project)));
     ProjectsGroup {
         error: None,
         rows,
@@ -605,7 +577,7 @@ pub fn read_projects(runner: &dyn Runner) -> ProjectsGroup {
 fn fresh_item(runner: &dyn Runner, group: &str, key: &str) -> Result<Item, String> {
     let p = page(crate::settings::read_group(runner, group));
     if let Some(e) = p.error {
-        return Err(e);
+        return Err(e.full().to_string());
     }
     p.groups
         .into_iter()
@@ -618,7 +590,7 @@ fn group_of(s: &crate::settings::Settings, key: &str) -> Result<String, String> 
     s.settings
         .iter()
         .find(|k| k.key == key)
-        .map(|k| k.group.clone())
+        .map(|k| k.group_id.clone())
         .ok_or_else(|| format!("{key} is not a registry key"))
 }
 
@@ -775,16 +747,16 @@ mod tests {
         let it = items(&p);
         let slack = it[0];
         assert_eq!(
-            (slack.label.as_str(), slack.kind.as_str()),
+            (slack.label.text(), slack.kind.as_str()),
             ("Pace slack", "int")
         );
         assert_eq!(
-            (slack.min, slack.max, slack.range.as_str()),
+            (slack.min, slack.max, slack.range.text()),
             (Some(0.0), Some(50.0), "0 to 50")
         );
         assert_eq!(it[1].label, "SESSION_RATE", "no label: the key's own name");
         assert_eq!(it[4].range, "true, false");
-        assert_eq!(slack.default_text, "5");
+        assert_eq!(slack.default_str, "5");
     }
 
     #[test]
@@ -863,90 +835,6 @@ mod tests {
     }
 
     #[test]
-    fn the_runners_section_folds_its_keys_into_one_row_per_runner() {
-        let s: Settings = serde_json::from_str(
-            r#"{"now":1795516600,"settings":[
-              {"key":"runner.ask-judge.ENABLED","group":"runner","type":"enum","values":["yes","no"],"value":"yes","default":"yes","source":"default"},
-              {"key":"runner.shepherd.ENABLED","group":"runner","type":"enum","values":["yes","no"],"value":"no","default":"yes","source":"override"},
-              {"key":"runner.ask-judge.BUDGET_CALL_USD","group":"runner","type":"float","value":0.5,"default":0.5,"source":"default"},
-              {"key":"runner.ask-judge.PRECEDENTS","group":"runner","type":"int","value":5,"default":5,"source":"default"},
-              {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"}],
-              "schedule":[]}"#,
-        )
-        .unwrap();
-        let p = page(Ok(s));
-        let runners = &p.groups.iter().find(|g| g.id == RUNNERS_SECTION).unwrap();
-        assert_eq!(
-            runners.items.len(),
-            4,
-            "the items stay whole for a surface that draws them"
-        );
-        assert_eq!(
-            runners.runners,
-            [
-                RunnerRow {
-                    id: "ask-judge".into(),
-                    on: Some("runner.ask-judge.ENABLED".into()),
-                    budget: Some("runner.ask-judge.BUDGET_CALL_USD".into()),
-                    keys: vec![
-                        "runner.ask-judge.ENABLED".into(),
-                        "runner.ask-judge.BUDGET_CALL_USD".into(),
-                        "runner.ask-judge.PRECEDENTS".into(),
-                    ],
-                },
-                RunnerRow {
-                    id: "shepherd".into(),
-                    on: Some("runner.shepherd.ENABLED".into()),
-                    budget: None,
-                    keys: vec!["runner.shepherd.ENABLED".into()],
-                },
-            ]
-        );
-        let capacity = p.groups.iter().find(|g| g.id == "capacity").unwrap();
-        assert!(capacity.runners.is_empty(), "only Runners folds");
-        assert_eq!(
-            items(&p).len(),
-            5,
-            "every key is still an item, and the page reads back"
-        );
-    }
-
-    #[test]
-    fn every_registry_runner_key_lands_on_exactly_one_runner_row() {
-        // the public fixture is the registry: every runner.<id>.<NAME> key is one runner's, and the
-        // page has one row per runner id, not one per key
-        let reg: Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/settings/settings.json"
-        ))
-        .unwrap();
-        let mut ids: Vec<&str> = vec![];
-        let mut keys = 0;
-        for k in reg["settings"].as_array().unwrap() {
-            let key = k["key"].as_str().unwrap();
-            if let Some(rest) = key.strip_prefix("runner.") {
-                let id = rest.split('.').next().unwrap();
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-                keys += 1;
-            }
-        }
-        let items: Vec<Item> = reg["settings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|k| Item {
-                key: k["key"].as_str().unwrap().into(),
-                ..Item::default()
-            })
-            .collect();
-        let rows = runners_of(&items);
-        assert_eq!(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ids);
-        assert_eq!(rows.iter().map(|r| r.keys.len()).sum::<usize>(), keys);
-        assert!(rows.len() < keys, "{} rows for {keys} keys", rows.len());
-    }
-
-    #[test]
     fn every_id_inner_of_routes_is_a_section_id() {
         // inner_of matches section ids, so a renamed section would fall back to Fleet unseen
         let ids: Vec<&str> = SECTIONS.iter().map(|(id, _, _)| *id).collect();
@@ -1006,12 +894,12 @@ mod tests {
         let lock = it[1];
         assert_eq!(lock.kind, "locked");
         assert_eq!(
-            (&*lock.source, &*lock.level, lock.range.as_str()),
+            (&*lock.source, &*lock.level, lock.range.text()),
             ("locked", "ok", "PR to .claude/hooks/release-guard.py"),
             "no value is not unreadable on a locked row"
         );
         assert_eq!(
-            (lock.rule.as_str(), lock.reason.as_str(), lock.who.as_str()),
+            (lock.rule_id.as_str(), lock.reason.text(), lock.who.as_str()),
             (
                 "hook-release-guard",
                 "A pushed tag cannot be taken back.",
@@ -1027,7 +915,7 @@ mod tests {
         // negative control: the settable row keeps its who and its default schedule row
         assert_ne!(it[0].kind, "locked");
         assert_eq!(
-            (it[0].who.as_str(), it[0].rule.as_str()),
+            (it[0].who.as_str(), it[0].rule_id.as_str()),
             ("human", "settings-who-human")
         );
         assert_eq!(it[0].schedule.len(), 1);
@@ -1038,7 +926,10 @@ mod tests {
         let p = page(Ok(conf(r#""stale_days":14,"#)));
         let burn = items(&p)[2];
         assert_eq!((&*burn.source, burn.by.as_str()), ("window", "agent-web"));
-        assert_eq!(burn.source_text, format!("window to {}", at(NOW + 70_000)));
+        assert_eq!(
+            burn.source_text.text(),
+            format!("window to {}", at(NOW + 70_000))
+        );
         assert_eq!(burn.until, Some(NOW + 70_000));
         let states: Vec<_> = burn.schedule.iter().map(|r| &*r.state).collect();
         assert_eq!(states, ["In force", "Upcoming", "Default"]);
@@ -1085,7 +976,7 @@ mod tests {
         let p = page(Ok(conf(r#""stale_days":14,"#)));
         let bad = items(&p)[3];
         assert_eq!(
-            (&*bad.source, &*bad.level, bad.value_text.as_str()),
+            (&*bad.source, &*bad.level, bad.value_str.as_str()),
             ("unreadable", "bad", "-")
         );
         assert!(bad.note.full().contains("settings end pace.RESERVE_PCT"));
@@ -1099,14 +990,14 @@ mod tests {
             (5, 2, 2, 1, 1)
         );
         assert_eq!(t.next_end, Some(NOW + 70_000));
-        assert_eq!(t.next_end_text, at(NOW + 70_000));
+        assert_eq!(t.next_end_text.text(), at(NOW + 70_000));
         assert_eq!((t.stale_days, t.window_max_days), (Some(14), Some(7)));
     }
 
     #[test]
     fn a_failed_read_is_the_pages_error_and_never_an_empty_all_clear() {
         let p = page(Err("settings: boom".into()));
-        assert_eq!(p.error.as_deref(), Some("settings: boom"));
+        assert_eq!(p.error.as_ref().map(Shown::text), Some("settings: boom"));
         assert!(p.groups.is_empty() && p.tally.total == 0);
     }
 
@@ -1146,11 +1037,11 @@ mod tests {
         let r = Store(RefCell::new(vec![]), RefCell::new(5));
         let req = crate::settings::Set {
             key: "pace.PACE_SLACK_PCT".into(),
-            value: "12".into(),
+            to: "12".into(),
             ..Default::default()
         };
         let it = set_item(&r, &req).unwrap();
-        assert_eq!((it.value_text.as_str(), &*it.source), ("12", "override"));
+        assert_eq!((it.value_str.as_str(), &*it.source), ("12", "override"));
         let ran = r.0.borrow();
         assert_eq!(
             ran.last().unwrap(),
@@ -1166,7 +1057,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!((it.value_text.as_str(), &*it.source), ("5", "default"));
+        assert_eq!((it.value_str.as_str(), &*it.source), ("5", "default"));
         assert!(set_item(
             &r,
             &crate::settings::Set {
@@ -1252,7 +1143,7 @@ mod tests {
         let names: Vec<_> = g
             .rows
             .iter()
-            .map(|r| (r.profile.as_str(), r.name.as_str()))
+            .map(|r| (r.profile.as_str(), r.project.as_str()))
             .collect();
         assert_eq!(names, [("acme", "web"), ("bnb", "apo"), ("bnb", "zed")]);
         let apo = &g.rows[1];
@@ -1297,6 +1188,6 @@ mod tests {
             .collect();
         assert_eq!(words, ["core", "backfill", "off", "on"]);
         let bad = projects_group(Err("notes: boom".into()));
-        assert!(bad.rows.is_empty() && bad.error.as_deref() == Some("notes: boom"));
+        assert!(bad.rows.is_empty() && bad.error.as_ref().map(Shown::text) == Some("notes: boom"));
     }
 }

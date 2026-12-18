@@ -17,10 +17,11 @@
 #   stages                      the ladder `notes projects --stages` prints
 #   prios                       name  prio, what `notes projects --prios` prints
 #   front-page.<project>        the file `notes projects --front-page <dir>` prints for that dir
+#   status-date.<project>       the date `notes projects --status-date <name>` prints
 #   board.json                  what `notes board --json` prints; its .elsewhere rows only --id finds
 #   ptask.added                 what `notes ptask <name> add` prints (the row, with its id); ptask.add.rc its exit, ptask.add.err what it says on stderr (an exit 3 names the open twin)
-#   ptask.agent.added           what `notes ptask <name> --agent add` prints
-#   ptask.agent.add.rc          the code `notes ptask <name> --agent add` exits (0 with none)
+#   ptask.agent.added           what `notes ptask <name> --owner agent add` prints
+#   ptask.agent.add.rc          the code `notes ptask <name> --owner agent add` exits (0 with none)
 #   stats.fail                  makes `projects --stats` fail
 #   roll.window                 the `window ...` lines `projects --release` prints after the freeze
 #   backfill.out                what `projects --backfill <name> --weekly` prints; backfill.fail makes it fail
@@ -97,6 +98,8 @@ case "${1:-}" in
         fi ;;
       # `notes projects --stage <name>` -> the bare stage tag, or nothing if undeclared
       --stage) emit "stage.${3:-}" ;;
+      # `notes projects --status-date <name>` -> its STATUS line's date, or nothing
+      --status-date) emit "status-date.${3:-}" ;;
       # `notes projects --roadmap <name>` -> version TAB state TAB open TAB done TAB open_weight TAB done_weight TAB unsized_open
       --roadmap) emit "roadmap.${3:-}" ;;
       # `notes projects --stats [--json]` -> every profile's projects with their open
@@ -124,8 +127,12 @@ case "${1:-}" in
     case "${3:-}" in
       list|"") emit "ptask.${profile:-personal}.${proj}" ;;
       add) emit ptask.added; [ ! -f "$FIX/ptask.add.err" ] || cat "$FIX/ptask.add.err" >&2; exit "$(cat "$FIX/ptask.add.rc" 2>/dev/null || echo 0)" ;;  # the row the real verb prints; recorded too
-      # `notes ptask <name> --agent add`: the agent row it prints, from ptask.agent.added
-      --agent) [ "${4:-}" != add ] || { emit ptask.agent.added; exit "$(cat "$FIX/ptask.agent.add.rc" 2>/dev/null || echo 0)"; } ;;
+      # `notes ptask <name> --owner agent add`: the agent row it prints, from ptask.agent.added;
+      # `--owner human add` is a plain add
+      --owner)
+        [ "${5:-}" = add ] || exit 0
+        if [ "${4:-}" = agent ]; then emit ptask.agent.added; exit "$(cat "$FIX/ptask.agent.add.rc" 2>/dev/null || echo 0)"; fi
+        emit ptask.added; [ ! -f "$FIX/ptask.add.err" ] || cat "$FIX/ptask.add.err" >&2; exit "$(cat "$FIX/ptask.add.rc" 2>/dev/null || echo 0)" ;;
       *) : ;;                      # done/rm: recorded only
     esac
     ;;
@@ -138,7 +145,8 @@ case "${1:-}" in
     case "${2:-}" in
       id) sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p' ;;
       parse)
-        while IFS= read -r l; do
+        # A last line with no newline is a line too, as notes-cli reads it (add-run sends one bare).
+        while IFS= read -r l || [ -n "$l" ]; do
           hit="$(awk -F'\t' -v l="$l" '$1 == l { print $2 "\t" $3 "\t" $4 "\t" $5; exit }' "$FIX/row.parse" 2>/dev/null)"
           if [ -n "$hit" ]; then printf '%s\n' "$hit"; else printf -- '-\t-\t%s\t0\n' "${l:--}"; fi
         done ;;

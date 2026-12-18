@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::costs::DAY;
+
 /// An item in review longer than this turns Marketing amber (the plan's telemetry rule).
 pub const STALE_DAYS: i64 = 7;
 /// How far back the tab lists a sent item.
 pub const SENT_DAYS: i64 = 30;
-
-const DAY: i64 = 86_400;
 
 /// The image types a preview may be, and the content type each is served as.
 const IMAGES: [(&str, &str); 5] = [
@@ -35,12 +35,16 @@ pub struct Item {
     pub kind: String,
     #[serde(deserialize_with = "crate::display::read::name")]
     pub title: crate::display::Shown,
-    pub draft: String,
+    /// The draft file's path.
+    #[serde(rename = "draft")]
+    pub draft_path: String,
     pub utm: String,
     /// The review ask's id, its verdict (post, hand, skip, revise) and who gave it.
-    pub ask: String,
+    #[serde(rename = "ask")]
+    pub ask_id: String,
     pub verdict: String,
-    pub reviewed_by: String,
+    #[serde(rename = "reviewed_by")]
+    pub reviewer: String,
     pub url: String,
     pub created: Option<i64>,
     pub asked: Option<i64>,
@@ -49,7 +53,8 @@ pub struct Item {
     pub state: Cow<'static, str>,
     /// What `mkt metrics` last recorded for a sent item (docs/operations/mkt.md "Verbs"), one line
     /// for the web and the TUI: "4 search clicks 7d, 9 wishlist adds 7d", "so far" until its week is read.
-    pub results: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub results: crate::display::Shown,
 }
 
 impl Item {
@@ -59,11 +64,11 @@ impl Item {
             ("project", &mut self.project),
             ("channel", &mut self.channel),
             ("kind", &mut self.kind),
-            ("draft", &mut self.draft),
+            ("draft", &mut self.draft_path),
             ("utm", &mut self.utm),
-            ("ask", &mut self.ask),
+            ("ask", &mut self.ask_id),
             ("verdict", &mut self.verdict),
-            ("reviewed_by", &mut self.reviewed_by),
+            ("reviewed_by", &mut self.reviewer),
             ("url", &mut self.url),
         ] {
             if let Some(v) = s(k) {
@@ -95,7 +100,7 @@ impl Item {
                 {
                     r.push_str(&format!(", so far to {to}"));
                 }
-                self.results = r;
+                self.results = crate::display::Shown::note(&r);
             }
             _ => {}
         }
@@ -108,7 +113,7 @@ impl Item {
             match self.verdict.as_str() {
                 "skip" => "skipped",
                 "revise" => "revise",
-                "" if !self.ask.is_empty() => "review",
+                "" if !self.ask_id.is_empty() => "review",
                 "" => "draft",
                 _ => "approved",
             }
@@ -323,7 +328,7 @@ mod tests {
         );
         let b = &items[1];
         assert_eq!(
-            (b.ask.as_str(), b.verdict.as_str(), b.url.as_str()),
+            (b.ask_id.as_str(), b.verdict.as_str(), b.url.as_str()),
             ("Ef34Gh", "hand", "https://bsky.app/x")
         );
         assert_eq!(items[0].waited_days(T0), Some(14));

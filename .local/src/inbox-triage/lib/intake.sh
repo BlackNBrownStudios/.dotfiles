@@ -9,8 +9,8 @@
 # Functions only, sourced by .local/bin/agentctl-inbox-triage, which owns the globals they read and the
 # passes that call them. No top-level side effect, so the sourcing order does not matter.
 
-# intake_cache <source>: one source's kept answers, `{lane: "inbox", from, raw, text, hash, answer}` a
-# line. lane is constant so answers_kept, the --backlog helper, prunes them by raw.
+# intake_cache <source>: one source's kept answers, `{from, raw, text, hash, answer}` a line. No
+# owner, as its rows have none, so answers_kept, the --backlog helper, prunes them by raw.
 intake_cache() { triage_cache intake "$1"; }
 
 # intake_hash <source> <raw>: a line's short name, which --report prints and --only and --change take;
@@ -43,7 +43,7 @@ intake_find() {
 }
 
 # intake_rows <lines json> <source>: the lines of <source> as answers_kept reads its rows.
-intake_rows() { jq -c --arg s "$2" '[.[] | select(.from == $s) | {project: .from, lane: "inbox", raw}]' <<<"$1"; }
+intake_rows() { jq -c --arg s "$2" '[.[] | select(.from == $s) | {project: .from, raw}]' <<<"$1"; }
 
 # intake_put: answers kept, one `<source> US <raw> US <text> US <answer json> NUL` record each on
 # stdin, each replacing any answer its line had, one rewrite per cache.
@@ -53,7 +53,7 @@ intake_put() {
   while IFS=$'\x1f' read -r -d '' from raw text answer; do
     h="$(intake_hash "$from" "$raw")"
     add[$from]+="$(jq -cn --arg f "$from" --arg r "$raw" --arg t "$text" --arg h "$h" --slurpfile a <(printf '%s\n' "$answer") \
-      '{lane: "inbox", from: $f, raw: $r, text: $t, hash: $h, answer: $a[0]}')"$'\n'
+      '{from: $f, raw: $r, text: $t, hash: $h, answer: $a[0]}')"$'\n'
     drop[$from]+=" $h"
   done
   for from in "${!add[@]}"; do
@@ -86,7 +86,7 @@ intake_keep() {
 file_typed() {
   local to
   [ "$DRY" = 0 ] || printf '%s\x1f%s\x1f%s\x1f%s\0' "$1" "$2" "$3" '{"action":"typed"}' | intake_put
-  if is_session "$3"; then to=(--lane agent); else to=(--want "$(want_channel "$1")"); fi
+  if is_session "$3"; then to=(--owner agent); else to=(--want "$(want_channel "$1")"); fi
   file_line "$1" "$2" "$3" "${to[@]}" --why typed
   case $? in
     "$GATE_RC") say "$1: left in place, the board's intake refused it: $2" ;;
@@ -198,7 +198,7 @@ intake_apply_pass() {
 }
 
 # intake_change <hash> <answer json>: the human's answer for one kept line, in place of the model's:
-# file (rows: other words; project: another), dup (id), skip or improvement, with a why. Writes only
+# file (rows: other words; project: another), dup (id), skip, improvement or idea, with a why. Writes only
 # the cache; `apply --only <hash>` files it. A new project drops the model's own-words pick, and a new
 # action or id its dup of a line above, so neither overrides the change. A typed line changed becomes
 # a file of its own words unless the change gives others, so route files it as changed.
@@ -206,9 +206,9 @@ intake_change() {
   local f
   # shellcheck disable=SC2016 # jq source, not shell
   jq -e 'type == "object" and ((keys - ["action", "project", "lane", "rows", "id", "why", "plan"]) == [])
-    and ((.action // "file") | IN("file", "dup", "skip", "improvement"))
+    and ((.action // "file") | IN("file", "dup", "skip", "improvement", "idea"))
     and ((.rows // []) | type == "array" and all(type == "string"))' <<<"$2" >/dev/null 2>&1 \
-    || { say "--change takes a JSON object of action (file, dup, skip, improvement), project, lane, rows, id, why, plan"; return 2; }
+    || { say "--change takes a JSON object of action (file, dup, skip, improvement, idea), project, lane, rows, id, why, plan"; return 2; }
   f="$(intake_find "$1")" || { say "no kept answer $1; --report lists them"; return 1; }
   # shellcheck disable=SC2016 # jq source, not shell
   jq -cR --arg h "$1" --slurpfile c <(printf '%s\n' "$2") 'fromjson? | if .hash != $h then . else . as $e |
@@ -239,7 +239,7 @@ intake_report() {
   local live kept
   live="$(intake_live)" || return 1
   kept="$(intake_kept "$live")" || return 1
-  if [ "$JSON" = 1 ]; then jq -cs "$INTAKE_SAYS_JQ"' map(. + {says: says} | del(.lane))' <<<"$kept"; return; fi
+  if [ "$JSON" = 1 ]; then jq -cs "$INTAKE_SAYS_JQ"' map(. + {says: says})' <<<"$kept"; return; fi
   # shellcheck disable=SC2016 # jq source, not shell
   # bounded: a number, flag or timestamp
   jq -rs --argjson n "$(jq length <<<"$live")" --arg today "$(date +%F)" "$INTAKE_SAYS_JQ"'

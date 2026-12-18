@@ -154,10 +154,9 @@ fn two_closes_with_the_same_bytes_both_reach_the_note() {
 }
 
 #[test]
-fn only_a_sheet_or_board_path_is_swept() {
+fn only_a_sheet_path_is_swept() {
     for (path, sheet) in [
         ("lab/projects/current/demo/README.md", true),
-        ("lab/projects/current/demo/agent/README.md", true),
         ("lab/projects/current/demo/tasks.md", true),
         ("lab/projects/current/demo/versions/v1.0.0.md", false),
         ("lab/projects/current/demo/versions/README.md", false),
@@ -260,16 +259,7 @@ fn done_takes_the_close_day_and_redate_moves_a_closed_rows_day() {
     assert!(text.contains("id:sc-1 done:2026-10-03 pr:7"), "{text}");
     assert!(text.contains(&format!("id:sc-2 {today} pr:8")), "{text}");
     assert_eq!(
-        redate(
-            &v.p,
-            &v.log,
-            "scratch",
-            "sc-2",
-            "2026-10-05",
-            false,
-            Lane::Human
-        )
-        .unwrap(),
+        redate(&v.p, &v.log, "scratch", "sc-2", "2026-10-05", false,).unwrap(),
         0
     );
     let text = read();
@@ -277,28 +267,10 @@ fn done_takes_the_close_day_and_redate_moves_a_closed_rows_day() {
     assert!(text.contains("two, not done:2026-10-05 yet"), "{text}");
     assert!(text.contains("id:sc-1 done:2026-10-03 pr:7"), "{text}");
     assert_eq!(
-        redate(
-            &v.p,
-            &v.log,
-            "scratch",
-            "sc-9",
-            "2026-10-05",
-            false,
-            Lane::Human
-        )
-        .unwrap(),
+        redate(&v.p, &v.log, "scratch", "sc-9", "2026-10-05", false,).unwrap(),
         1
     );
-    assert!(redate(
-        &v.p,
-        &v.log,
-        "scratch",
-        "sc-2",
-        "2999-01-01",
-        false,
-        Lane::Human
-    )
-    .is_err());
+    assert!(redate(&v.p, &v.log, "scratch", "sc-2", "2999-01-01", false,).is_err());
 }
 
 /// nc-1: a row aimed at a later release sits in `## Tasks` like any other, so `edit` and
@@ -922,7 +894,6 @@ fn filing_moves_the_line_to_a_typed_row_that_keeps_the_human_words() {
         "scratch",
         &pick,
         &rows(&["fix(audio): gun sound #high"]),
-        Lane::Human,
     )
     .unwrap();
     assert_eq!(rc, 0);
@@ -965,8 +936,7 @@ fn filing_moves_the_line_to_a_typed_row_that_keeps_the_human_words() {
             &v.log,
             "scratch",
             &pick,
-            &rows(&["fix(audio): gun sound"]),
-            Lane::Human
+            &rows(&["fix(audio): gun sound"])
         )
         .unwrap(),
         1
@@ -988,10 +958,7 @@ fn a_skipped_inbox_line_leaves_and_is_recorded_dropped_with_its_why() {
         how: How::Skip,
     };
     let pick = Pick::new("a thought", false).unwrap();
-    assert_eq!(
-        file(&v.p, &v.log, "scratch", &pick, &skip, Lane::Human).unwrap(),
-        0
-    );
+    assert_eq!(file(&v.p, &v.log, "scratch", &pick, &skip).unwrap(), 0);
     let s = v.read();
     assert!(!s.contains("a thought"), "{s}");
     assert!(
@@ -1011,10 +978,7 @@ fn a_skipped_inbox_line_leaves_and_is_recorded_dropped_with_its_why() {
         ("dropped", Some("model: a note to self"))
     );
     // a line that is not there drops nothing (negative control)
-    assert_eq!(
-        file(&v.p, &v.log, "scratch", &pick, &skip, Lane::Human).unwrap(),
-        1
-    );
+    assert_eq!(file(&v.p, &v.log, "scratch", &pick, &skip).unwrap(), 1);
 }
 
 #[test]
@@ -1036,16 +1000,7 @@ fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
         why: Some("answered".into()),
         how: How::Skip,
     };
-    let run = |whole: &str| {
-        file(
-            &v.p,
-            &v.log,
-            "scratch",
-            &Pick::Exact(whole.into()),
-            &skip,
-            Lane::Human,
-        )
-    };
+    let run = |whole: &str| file(&v.p, &v.log, "scratch", &Pick::Exact(whole.into()), &skip);
     assert_eq!(run(sheet).unwrap(), 0, "by its words");
     assert_eq!(
         run(&format!("- [ ] {asked}")).unwrap(),
@@ -1077,4 +1032,102 @@ fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
             && s.contains("- [x] chore: ticked"),
         "{s}"
     );
+}
+
+// ar-10069: a date-only `#at/2026-12-23` read as no gate, so dispatch started the row a week early.
+// Every write path refuses an `#at/` in neither gate form, naming the hour form, and writes nothing.
+fn names_the_hour_form(e: anyhow::Error) {
+    let e = e.to_string();
+    assert!(e.contains("#at/2026-12-31/HHMM"), "{e}");
+    assert!(e.contains("#at/YYYY-MM-DD/HHMM"), "{e}");
+}
+
+const AT_ROW: &str = "- [ ] fix(a): clean row #low <!-- id:sc-1 -->\n";
+
+fn tag_at(v: &Vault, add: &[&str], remove: &[&str]) -> Result<i32> {
+    let s = |v: &[&str]| v.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    let w = Writer::human();
+    let one = Pick::Id("sc-1".into());
+    tag(
+        &v.p,
+        &v.log,
+        "scratch",
+        &one,
+        &s(add),
+        &s(remove),
+        Lane::Human,
+        &w,
+    )
+}
+
+fn edit_at(v: &Vault, text: Option<&str>, append: Option<&str>) -> Result<i32> {
+    let (w, one) = (Writer::human(), Pick::Id("sc-1".into()));
+    retext(
+        &v.p,
+        &v.log,
+        "scratch",
+        &one,
+        text,
+        append,
+        &[],
+        false,
+        None,
+        Lane::Human,
+        &w,
+    )
+}
+
+#[test]
+fn a_new_row_with_an_at_gate_no_reader_holds_on_is_refused() {
+    let v = vault("at-new", "", AT_ROW);
+    let before = v.read();
+    let text = "fix(a): wait a week #at/2026-12-31";
+    let w = Writer::human();
+    let added = intake::file(
+        &v.p,
+        &v.log,
+        "scratch",
+        text,
+        &[],
+        None,
+        None,
+        Lane::Human,
+        &w,
+        None,
+    );
+    names_the_hour_form(added.expect_err("add refused"));
+    // `file --as` and every other new row pass through new_rows.
+    let dir = v.root.join("projects/scratch");
+    let texts = [text.to_string()];
+    names_the_hour_form(
+        new_rows(&v.p, "scratch", &dir, &texts, None, None, &[], &[]).expect_err("filed"),
+    );
+    assert_eq!(v.read(), before, "a refused write wrote nothing");
+}
+
+#[test]
+fn tag_and_edit_refuse_an_at_gate_no_reader_holds_on() {
+    let v = vault("at-edit", "", AT_ROW);
+    let before = v.read();
+    names_the_hour_form(tag_at(&v, &["at/2026-12-31"], &[]).expect_err("tag refused"));
+    let text = Some("fix(a): clean row #at/2026-12-31");
+    names_the_hour_form(edit_at(&v, text, None).expect_err("edit refused"));
+    names_the_hour_form(edit_at(&v, None, Some("#at/2026-12-31")).expect_err("append refused"));
+    assert_eq!(v.read(), before, "a refused write wrote nothing");
+    // NEGATIVE CONTROL: both gate forms are written.
+    assert_eq!(tag_at(&v, &["at/2026-12-31/0900"], &[]).unwrap(), 0);
+    assert_eq!(edit_at(&v, None, Some("#at/0900")).unwrap(), 0);
+    assert!(v.read().contains("#at/2026-12-31/0900"), "{}", v.read());
+}
+
+#[test]
+fn a_row_filed_with_a_bad_at_gate_still_takes_an_edit_and_a_remove() {
+    let v = vault(
+        "at-old",
+        "",
+        "- [ ] fix(a): old row #at/2026-12-31 <!-- id:sc-1 -->\n",
+    );
+    assert_eq!(edit_at(&v, None, Some("more words")).unwrap(), 0);
+    assert_eq!(tag_at(&v, &[], &["at/2026-12-31"]).unwrap(), 0);
+    assert!(!v.read().contains("#at/2026-12-31"), "{}", v.read());
 }

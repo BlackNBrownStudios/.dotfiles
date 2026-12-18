@@ -127,7 +127,8 @@ const INBOX_PLAN: &str = "inbox-plan";
 ///   nothing would file that line, so the writer files its row itself ([`Writer::self_files`])
 ///   under the checks triage gives a follow-up: the twin refusal, the evidence gate and the daily
 ///   cap (the human's ask, 2026-12-02, ar-7321). That switch is the one branch: no writer skips
-///   intake (ar-7422).
+///   intake (ar-7422), bar the admission rows [`Writer::inboxes_row`] reads (a walk's story row,
+///   the `epic: new` of a plan the human approved in their own session).
 ///
 /// A name is the process's, never the caller's word: `--origin <name>` counts only when it is
 /// the runner's own `AGENTCTL_NAME` (with no session in the environment) or the parent process
@@ -146,6 +147,8 @@ pub struct Writer {
     /// under another key is no twin ([`refuse_twin`]), and an outbox line under it is not written
     /// twice ([`proposed_earlier`]).
     pub key: Option<String>,
+    /// The row's cause and writer (`--cause`, [`Writer::caused`]), stamped in its marker.
+    pub(crate) cause: Option<Cause>,
     /// The vouched `--origin`, else the runner's own name; a session or queue item has none, so
     /// a runner name a session inherited never names it.
     pub(super) name: Option<String>,
@@ -162,10 +165,20 @@ pub struct Writer {
     /// A claude session writes (the derived caller has a claude ancestor): its own row, filed while
     /// triage is off, is held to triage's grammar ([`Writer::held_to_grammar`]).
     pub(super) session: bool,
+    /// The session id of a claude session the human opened: a session with no queue item and no
+    /// runner. Only its approved plan's epic skips the outbox ([`Writer::approved_plan_epic`]).
+    pub(super) attended: Option<String>,
+    /// The approved-plan ledger [`Writer::approved_plan_epic`] reads: the plans store's in
+    /// [`Writer::from_env`], none elsewhere, so a test's writer reads only the ledger it is given.
+    pub(super) approvals: Option<std::path::PathBuf>,
     /// Whether inbox-triage reads the outbox, so a row may wait there.
     pub(super) triage: Triage,
-    /// The agent-queue asked which live item holds a row like this one ([`overlap`]); none: no check.
+    /// The agent-queue asked which live item holds a row like this one ([`overlap`]), or owns its
+    /// cause or PR ([`owned_elsewhere`]); none: no check.
     pub(crate) queue: Option<String>,
+    /// The PR the row is about (`--pr <owner>/<repo>#<N>`): a live item that owns it refuses the
+    /// row ([`owned_elsewhere`]).
+    pub(crate) pr: Option<String>,
 }
 
 impl Writer {
@@ -182,11 +195,15 @@ impl Writer {
         } else {
             Vec::new()
         };
+        let base = Writer::of(item, session, runner, origin, &parent, plan);
         Writer {
             ingest: Self::ingest_unit(&caller),
             triage: Triage::Probe,
             queue: Some(QUEUE_BIN.to_string()),
-            ..Writer::of(item, session, runner, origin, &parent, plan)
+            // A headless claude (`claude -p`) has no human to approve its plan.
+            attended: base.attended.clone().filter(|_| !caller.headless),
+            approvals: Some(agent_core::store::path("plans").join(APPROVED_LEDGER)),
+            ..base
         }
     }
 
@@ -260,10 +277,14 @@ impl Writer {
             ingest: false,
             runner: runner_name.is_some(),
             key: None,
+            cause: None,
             person: !automated && origin.is_none(),
             session: session.is_some(),
+            attended: session.filter(|_| !unattended),
+            approvals: None,
             triage: Triage::On,
             queue: None,
+            pr: None,
             from: item.clone(),
             name,
             refused,
@@ -278,6 +299,21 @@ impl Writer {
         }
     }
 
+    /// This writer, filing a row about `pr` (`ptask add --pr`), held to `<owner>/<repo>#<N>`.
+    pub fn for_pr(self, pr: Option<&str>) -> Result<Writer> {
+        let Some(raw) = pr else {
+            return Ok(self);
+        };
+        let pr = raw.trim();
+        if !md::is_pr_ref(pr) {
+            bail!("--pr '{raw}' is not <owner>/<repo>#<N>, so nothing was added");
+        }
+        Ok(Writer {
+            pr: Some(pr.to_string()),
+            ..self
+        })
+    }
+
     /// A writer that always files on the sheet and is no person: a test filing for itself,
     /// not an agent write.
     #[cfg(test)]
@@ -287,13 +323,17 @@ impl Writer {
             ingest: false,
             runner: false,
             key: None,
+            cause: None,
             person: false,
             session: false,
+            attended: None,
+            approvals: None,
             triage: Triage::On,
             name: None,
             refused: None,
             from: None,
             queue: None,
+            pr: None,
         }
     }
 
@@ -519,8 +559,10 @@ pub(super) fn followup_refusal(
 }
 
 /// The row texts a filing writes: a standing link's rows, the line itself when it is filed as
-/// written, else the model's `--as` texts; `#agent` dropped and, when the line carried it,
-/// `#owner/agent` on a text that names no owner of its own, each one typed or nothing is filed.
+/// written, else the model's `--as` texts; `#agent` and any `<!-- -->` comment dropped (the row's
+/// marker is the filing's to write: a model that echoed the line's `cause:` marker left a second
+/// one mid-title, ar-9882) and, when the line carried it, `#owner/agent` on a text that names no
+/// owner of its own, each one typed or nothing is filed.
 pub(super) fn filing_texts(
     linked: Option<&[String]>,
     as_is: bool,
@@ -543,7 +585,7 @@ pub(super) fn filing_texts(
     // A text that names its own owner keeps it: the line's `#agent` only fills a row with none.
     let texts: Vec<String> = texts
         .iter()
-        .map(|t| without_origin(&md::without_agent_tag(t)))
+        .map(|t| without_origin(&md::without_agent_tag(&md::without_comments(t))))
         .map(|t| match owner {
             Some(o) if crate::agent_sheet::owner_words(&t).is_empty() => {
                 md::add_tag(&t, &o.owner_tag())
@@ -588,7 +630,7 @@ pub(super) fn inbox_followup(
         "- [ ] {agent}#p:{name} #from/{}{want}{origin} {text}",
         crate::ingest::writer()
     );
-    let mut block = vec![line];
+    let mut block = vec![stamped(writer.cause.as_ref(), line)];
     block.extend(md::detail_lines("", details));
     match crate::outbox::append(p, log, &block)? {
         crate::outbox::Appended::Written => println!("inboxed: {}", block.join("\n")),
@@ -645,7 +687,8 @@ pub(super) fn gate_kind(tag: &str) -> Option<&'static str> {
 /// `old`'s own: the edit keeps that priority ([`md::retext_task`]) and the reason is that
 /// priority's, so dropping it made the row a prio_default again on every refresh of a red, or a
 /// retext that typed the row's own `#high` (ar-6525). Another typed priority may need another
-/// reason, so it takes none from `old`.
+/// reason, so it takes none from `old`. The row's owner rides over too
+/// ([`crate::agent_sheet::carry_owner`]).
 pub(super) fn carry_sizing(old: &str, new: &str) -> String {
     let sizing = |t: &String| t.starts_with("size/") || t.starts_with("pts/");
     let typed = md::find_hashtags(new);
@@ -664,6 +707,7 @@ pub(super) fn carry_sizing(old: &str, new: &str) -> String {
         .into_iter()
         .filter(|t| gate_kind(&t.to_lowercase()).is_some_and(|k| !set.contains(&k)))
         .fold(out, |out, t| md::add_tag(&out, &format!("#{t}")));
+    let out = crate::agent_sheet::carry_owner(old, new, out);
     let repriced = md::task_priority(new).is_some_and(|p| Some(p) != md::task_priority(old));
     if repriced || typed.iter().any(|t| t.starts_with(crate::reasons::TAG)) {
         return out;
@@ -713,6 +757,7 @@ pub(super) fn new_rows(
     for (k, text) in texts.iter().enumerate() {
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
         crate::reasons::refuse_bad("", &typed)?;
+        crate::at_gate::refuse_unread("", &typed)?;
         let typed = relinked_row(&ix, typed);
         let mut line = md::stamp_line(&typed, today, today);
         if let Some(v) = to {
@@ -756,8 +801,8 @@ pub(crate) fn filed_on(line: &str) -> Option<String> {
 
 /// Turn the lists waiting in this sheet's `## Inbox` into one line per ask
 /// (`sheet::split_lists`), the first step of a triage sweep.
-pub fn inbox_split(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
-    let Some((path, content)) = sheet_and_content(p, name, lane)? else {
+pub fn inbox_split(p: &Profile, name: &str) -> Result<i32> {
+    let Some((path, content)) = sheet_and_content(p, name)? else {
         return Ok(0);
     };
     let (out, lists) = sheet::split_lists(&content, sheet::INBOX);
@@ -771,8 +816,8 @@ pub fn inbox_split(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
 /// `notes ptask <name> inbox [--json]` - the lines waiting in `## Inbox`, oldest first:
 /// TSV `path<TAB>line<TAB>text`, or one JSON array of `{line, raw, text, details, typed}`,
 /// `typed` when the text already reads `type(area): title`.
-pub fn inbox(p: &Profile, name: &str, json: bool, lane: Lane) -> Result<i32> {
-    let (path, lines) = match sheet_and_content(p, name, lane)? {
+pub fn inbox(p: &Profile, name: &str, json: bool) -> Result<i32> {
+    let (path, lines) = match sheet_and_content(p, name)? {
         Some((path, content)) => (path, sheet::inbox_lines(&content)),
         None => (PathBuf::new(), Vec::new()),
     };
@@ -860,8 +905,8 @@ fn exact_line(lines: &[sheet::InboxLine], whole: &str) -> Result<Option<usize>> 
 /// `notes ptask <name> file <query> (--as "<type(area): title>"... | --dup <id>)` - take the
 /// first inbox line matching `<query>` off `## Inbox` and onto a board, in one write per
 /// sheet. `--as` files it as typed rows ([`new_rows`] stamps them, plus `filed:<today>`),
-/// on `--project`'s board and in `--lane`'s sheet when given (an `#agent` word in the line picks
-/// the agent sheet and stays off the rows); no `--as` files a line that is
+/// on `--project`'s sheet, owned by `--owner` when given (an `#agent` word in the line makes the
+/// rows the agent's and stays off them); no `--as` files a line that is
 /// typed already as written; `--dup` adds it to an open row. The human's words stay as a
 /// `was: <words>` detail line (none when filed as written), with the line's own detail lines
 /// after it. A row the grammar flags (a retired priority, two priorities, a retired tag) is
@@ -877,7 +922,6 @@ pub(crate) fn file(
     name: &str,
     pick: &Pick,
     how: &Filing,
-    lane: Lane,
 ) -> Result<i32> {
     file_via(
         p,
@@ -885,7 +929,6 @@ pub(crate) fn file(
         name,
         pick,
         how,
-        lane,
         FilePass::Fresh(crate::standing::SYSTEMS_BIN),
     )
 }
@@ -916,10 +959,9 @@ pub(super) fn file_via(
     name: &str,
     pick: &Pick,
     how: &Filing,
-    lane: Lane,
     pass: FilePass,
 ) -> Result<i32> {
-    let Some((src, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((src, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet, so no inbox");
     };
     let at = inbox_line(pick, &content)?;
@@ -940,9 +982,7 @@ pub(super) fn file_via(
         (Some(id), _) => join_row(&dest.base, &dest.path, id, &details)?,
         (None, Some(spec)) => match build_rows(p, log, &dest, &line, how, spec, &pass)? {
             Step::Ready { new_dest, written } => (new_dest, written),
-            Step::Relink(rows) => {
-                return file_via(p, log, name, pick, how, lane, FilePass::Linked(rows))
-            }
+            Step::Relink(rows) => return file_via(p, log, name, pick, how, FilePass::Linked(rows)),
             Step::Gated(why) => {
                 eprintln!("{why}");
                 return Ok(crate::gate::EXIT_GATED);
@@ -998,8 +1038,8 @@ pub(super) fn filing_details(line: &sheet::InboxLine, as_is: bool) -> Vec<String
         .collect()
 }
 
-/// The sheet a filing of `line` goes to: an `#agent` word files its rows on the agent board (and
-/// stays off them), else the lane the caller named.
+/// The owner a filing of `line` gives its rows: an `#agent` word makes them the agent's (and
+/// stays off them), else the owner the caller named.
 pub(super) fn dest_lane(how: &Filing, line: &str) -> Lane {
     if matches!(how.how, How::Rows { .. }) && md::agent_tag(line) {
         Lane::Agent
@@ -1034,7 +1074,7 @@ fn resolve_dest(
     let lane = dest_lane(how, line);
     let name = how.project.as_deref().unwrap_or(name).to_string();
     let proj = projects::project_dir(p, &name)?;
-    let path = ensure_lane_sheet(p, &proj, &name, lane)?;
+    let path = ensure_task_sheet(&proj, &name)?;
     let same = same_sheet(src, &path);
     let base = if same {
         rest.to_string()
@@ -1049,22 +1089,6 @@ fn resolve_dest(
         same,
         base,
     })
-}
-
-/// The row a filing joins instead of writing rows: the one `--dup` names, else the open row of
-/// `base` a model-written filing (not as written, not a standing link's rows) twins.
-pub(super) fn dup_target(
-    how: &How,
-    as_is: bool,
-    linked: bool,
-    base: &str,
-    line: &sheet::InboxLine,
-) -> Option<String> {
-    match how {
-        How::Dup(id) => Some(id.clone()),
-        How::Rows { texts, .. } if !as_is && !linked => joined_twin(base, texts, line),
-        _ => None,
-    }
 }
 
 /// The rows a filing writes, as `--as` gave them: `texts` aimed at `to`, with `details` under each
@@ -1122,13 +1146,15 @@ fn build_rows(
     spec: RowSpec,
     pass: &FilePass,
 ) -> Result<Step> {
-    let texts = filing_texts(pass.linked(), spec.as_is, &line.text, spec.texts)?;
+    let text = md::before_marker(&line.text);
+    let texts = filing_texts(pass.linked(), spec.as_is, text, spec.texts)?;
     let to = spec.to.map(parse_to).transpose()?;
-    let cur = version_in(&dest.lane.dir(&dest.proj), &dest.base);
+    let cur = version_in(&dest.proj, &dest.base);
     if let Some(v) = to {
         refuse_behind(v, cur)?;
     }
     let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
+    let block = stamp_first_row(block, Cause::of(&line.raw).as_ref());
     // The door (QUEUE.md "Board contract"): the line stays in the Inbox until its rows are ready.
     if let Some((row, why)) = unready_block(dest.lane, &block) {
         let row = md::task_text(&row);
@@ -1181,7 +1207,7 @@ fn rows_block(
         details,
     )?;
     let block = stamp_wants(block, want, dest.lane);
-    let block = crate::agent_sheet::stamp_lane(block, dest.lane, &dest.proj);
+    let block = crate::agent_sheet::stamp_owner(block, dest.lane);
     if let Some(why) = projects::row_findings(&block.join("\n"), false).first() {
         bail!("{why}, so nothing was filed");
     }
@@ -1277,42 +1303,6 @@ fn report_filing(
     }
 }
 
-/// The open row every text of a model-written filing twins ([`twin_id`]), when it is one and the
-/// same row: a mixed line files as the model wrote it, so no row's words are dropped with no row
-/// to hold them. A sibling of the inbox `line`'s own `#from/` item is no twin.
-pub(super) fn joined_twin(base: &str, texts: &[String], line: &sheet::InboxLine) -> Option<String> {
-    let twins: Vec<Option<String>> = texts
-        .iter()
-        .map(|t| twin_id(base, &md::without_agent_tag(t), Some(&line.text)))
-        .collect();
-    twins
-        .first()
-        .cloned()
-        .flatten()
-        .filter(|first| twins.iter().all(|t| t.as_deref() == Some(first.as_str())))
-}
-
-/// `base` with `details` added under the open row `id` (the `--dup` write), and those detail
-/// lines as written. Refuses a bad id or a row that is not open on `dest`, before any write.
-pub(super) fn join_row(
-    base: &str,
-    dest: &Path,
-    id: &str,
-    details: &[String],
-) -> Result<(String, Vec<String>)> {
-    if !md::is_row_id(id) {
-        bail!("--dup takes the id of an open row (like ar-142), not '{id}'");
-    }
-    let hit = Pick::Id(id.to_string());
-    let Some(new) = md::append_details(base, sheet::TASKS, |l| hit.hits(l), details) else {
-        bail!(
-            "no open row {id} on {}, so nothing was filed",
-            dest.display()
-        );
-    };
-    Ok((new, details.iter().map(|d| format!("  {d}")).collect()))
-}
-
 /// What the filing's event names: the row it joined (`dup_id`), else the first id and the words of
 /// the rows it wrote.
 pub(super) fn record_filed(
@@ -1375,7 +1365,7 @@ pub(super) fn link_standing(
         else {
             continue;
         };
-        let sheet = ensure_lane_sheet(p, proj_dir, name, Lane::Human)?;
+        let sheet = ensure_task_sheet(proj_dir, name)?;
         let content = fs::read_to_string(&sheet)?;
         let id = match crate::standing::find(&content, system) {
             Some(id) => id,

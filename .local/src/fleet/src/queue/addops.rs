@@ -1,5 +1,5 @@
 //! The store ops of an add's queue checks (addcheck.rs) and of its self-contained steps (additem.rs:
-//! the guards, the cwd project, the priority, the item write): what the entry and lib/add.sh call.
+//! the guards, the cwd project, the priority, the item write): what the entry and lib/plan.sh call.
 //! Each takes its values as flags (a title may start with `-`).
 //!
 //! Exit: 0 done (an answer on stdout, a warning on stderr); 1 the op's own no, or a refusal as die
@@ -14,10 +14,10 @@ use super::{hold, owners};
 use crate::call::Call;
 use crate::clock;
 use project_map::Registry;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The add check ops and their own flags.
-const OPS: [(&str, &[&str]); 9] = [
+const OPS: [(&str, &[&str]); 10] = [
     (
         "owner-check",
         &[
@@ -55,6 +55,7 @@ const OPS: [(&str, &[&str]); 9] = [
             "--in-session",
         ],
     ),
+    ("add-why", &["--why", "--priority", "--named"]),
     ("add-item", &ITEM),
 ];
 
@@ -94,33 +95,46 @@ const ITEM: [&str; 31] = [
     "--account",
 ];
 
-/// The project map `--map` names (the entry's AQ_MAP), else the one every reader finds.
-fn map(c: &Call) -> Option<Registry> {
+/// The map file `--map` names (the entry's AQ_MAP), else the one every reader finds.
+pub(super) fn map_file(c: &Call) -> PathBuf {
     match v(c, "--map") {
-        "" => Registry::from_path(&project_map::map_path()),
-        m => Registry::from_path(Path::new(m)),
+        "" => project_map::map_path(),
+        m => m.into(),
     }
 }
 
+/// The project map at [`map_file`].
+pub(super) fn map(c: &Call) -> Option<Registry> {
+    Registry::from_path(&map_file(c))
+}
+
+/// An op's task text, read whole from stdin (argv caps it at 128 KiB).
+pub(super) fn stdin_text(op: &str) -> Result<String, String> {
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+        .map_err(|e| format!("{op}: the task text on stdin: {e}"))?;
+    Ok(text)
+}
+
 /// A program's exit and its trimmed stdout, stdin and stderr shut.
-fn sh(prog: &str, args: &[&str]) -> (i32, String) {
+pub(super) fn sh(prog: &str, args: &[&str]) -> (i32, String) {
     hold::run(prog, args, &[])
 }
 
 /// This machine, its profile from PROJECT_MACHINE_PROFILE or notes.
-fn machine() -> Machine<'static> {
+pub(super) fn machine() -> Machine<'static> {
     Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &sh)
 }
 
 /// A refusal as die said it: on stderr, exit 1.
-fn refuse(r: Result<(), String>) -> i32 {
-    r.map_or_else(
-        |why| {
-            eprintln!("agent-queue: {why}");
-            EX_NO
-        },
-        |()| 0,
-    )
+pub(super) fn die(why: impl std::fmt::Display) -> i32 {
+    eprintln!("agent-queue: {why}");
+    EX_NO
+}
+
+/// A result as its exit: 0, or the refusal said by die.
+pub(super) fn refuse(r: Result<(), String>) -> i32 {
+    r.map_or_else(die, |()| 0)
 }
 
 /// `add-priority`: the priority to file at on stdout, a cap's warning on stderr; a session that
@@ -146,14 +160,54 @@ fn op_add_priority(c: &Call) -> i32 {
     }
 }
 
+/// The reason list notes reads: NOTES_PRIORITY_REASONS, else ~/.config/inbox-triage/rules/priority-reasons.tsv.
+pub(super) fn why_reasons() -> Result<String, String> {
+    let path = std::env::var_os("NOTES_PRIORITY_REASONS").map_or_else(
+        || agent_core::session::home().join(".config/inbox-triage/rules/priority-reasons.tsv"),
+        std::path::PathBuf::from,
+    );
+    std::fs::read_to_string(&path)
+        .map_err(|e| format!("--why: the reason list {}: {e}", path.display()))
+}
+
+/// `add-why`: the priority an add with `--why` files at on stdout (additem::why_priority), read from
+/// why_reasons; a reason unknown, of another priority than the named one, or a list that cannot be
+/// read is refused.
+fn op_add_why(c: &Call) -> i32 {
+    let checked = why_reasons().and_then(|tsv| {
+        additem::why_priority(
+            &tsv,
+            v(c, "--why"),
+            v(c, "--priority"),
+            !v(c, "--named").is_empty(),
+        )
+    });
+    match checked {
+        Ok(p) => {
+            println!("{p}");
+            0
+        }
+        Err(why) => refuse(Err(why)),
+    }
+}
+
 /// `add-item`: write the item the flags describe, its task text read from stdin, into
 /// `<dir>/<state>` and print its path. The caller holds the queue lock. An item with a session id names its account here, from
 /// CLAUDE_CONFIG_DIR (claude_account), unless `--account` gives one.
 fn op_add_item(c: &Call) -> Result<i32, String> {
-    let mut text = String::new();
-    std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
-        .map_err(|e| format!("add-item: the task text on stdin: {e}"))?;
-    add_item(c, &text)
+    add_item(c, &stdin_text("add-item")?)
+}
+
+/// The account an item records: the one given, else for an item with a session id the caller's,
+/// from CLAUDE_CONFIG_DIR (claude_account).
+pub(super) fn account(given: &str, sid: &str) -> String {
+    match given {
+        "" if !sid.is_empty() => agent_core::account::name_of(
+            &std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default(),
+            &agent_core::account::load(),
+        ),
+        a => a.to_string(),
+    }
 }
 
 /// `add-item` with its task text in hand.
@@ -161,13 +215,7 @@ fn add_item(c: &Call, text: &str) -> Result<i32, String> {
     let dir = Path::new(c.need("--dir")?);
     let (state, slug) = (c.need("--state")?, c.need("--slug")?);
     let sid = v(c, "--sid");
-    let account = match v(c, "--account") {
-        "" if !sid.is_empty() => agent_core::account::name_of(
-            &std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default(),
-            &agent_core::account::load(),
-        ),
-        a => a.to_string(),
-    };
+    let account = account(v(c, "--account"), sid);
     let (row, profile) = (v(c, "--row"), v(c, "--profile"));
     let item = Item {
         slug,
@@ -215,7 +263,7 @@ fn add_item(c: &Call, text: &str) -> Result<i32, String> {
 }
 
 /// row_reopened over the real notes log.
-fn reopened(row: &str, finished: &str, profile: &str) -> i32 {
+pub(super) fn reopened(row: &str, finished: &str, profile: &str) -> i32 {
     addcheck::reopened(row, finished, profile, clock::now(), |args| {
         hold::run("notes", args, &[])
     })
@@ -255,8 +303,7 @@ fn op_owner_check(c: &Call) -> Result<i32, String> {
 }
 
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, own) = OPS.iter().find(|(o, _)| *o == c.op)?;
-    if let Err(e) = c.only(own) {
+    if let Err(e) = c.owned(&OPS)? {
         return Some(Err(e));
     }
     Some(match c.op.as_str() {
@@ -287,6 +334,7 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
             )))
         }
         "add-priority" => Ok(op_add_priority(c)),
+        "add-why" => Ok(op_add_why(c)),
         "add-item" => op_add_item(c),
         "owner-check" => op_owner_check(c),
         "finished-ok" => c.need("--dir").map(|d| {
@@ -397,29 +445,6 @@ x
         );
     }
 
-    /// Every flag lib/add.sh's add_write passes to add-item is one the op takes, so a rename on
-    /// either side fails here and not as an exit 64 after the story row is filed.
-    #[test]
-    fn add_write_passes_only_flags_add_item_takes() {
-        let sh = include_str!("../../../agent-queue/lib/add.sh");
-        let call = sh
-            .split("aq_store add-item ")
-            .nth(1)
-            .and_then(|r| r.split(")\" || exit 1").next())
-            .expect("add_write calls add-item");
-        let passed: Vec<&str> = call
-            .split_whitespace()
-            .filter(|w| w.starts_with("--"))
-            .collect();
-        assert!(passed.len() >= 25, "{passed:?}");
-        for f in passed {
-            assert!(
-                super::ITEM.contains(&f),
-                "add_write passes {f}, add-item does not take it"
-            );
-        }
-    }
-
     #[test]
     fn add_item_writes_a_0600_item_and_the_ops_keep_their_exits() {
         let s = Scratch::new("addops-item");
@@ -452,7 +477,7 @@ x
             .unwrap()
             .path();
         let t = std::fs::read_to_string(&f).unwrap();
-        assert!(t.contains("\nsessions: id\naccount: acct\nrow: ar:ar-1\nlane: agent\nprofile: p\n---\n-- a task\n"), "{t}");
+        assert!(t.contains("\nsessions: id\naccount: acct\nrow: ar:ar-1\nowner: agent\nprofile: p\n---\n-- a task\n"), "{t}");
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
             std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,

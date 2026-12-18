@@ -332,8 +332,8 @@ fn the_quarantine_rides_the_read_silent_when_absent_and_red_when_unreadable() {
     assert!(bad.quarantine.is_empty());
     assert!(
         bad.quarantine_error
-            .as_deref()
-            .is_some_and(|e| e.starts_with("quarantine.json:")),
+            .as_ref()
+            .is_some_and(|e| e.full().starts_with("quarantine.json:")),
         "{:?}",
         bad.quarantine_error
     );
@@ -433,23 +433,24 @@ fn an_opened_run_reads_its_jobs_from_local_files_only() {
     std::fs::remove_dir_all(&d).unwrap();
     let got = got.unwrap();
     assert!(missing.unwrap_err().contains("not in the ledger"));
-    assert_eq!(got.coverage, "complete");
+    assert_eq!(got.coverage_state, "complete");
     assert_eq!(got.jobs.len(), 3);
     let shard = &got.jobs[0];
     assert_eq!(
-        (shard.class.as_str(), shard.took_text.as_str()),
+        (shard.class.as_str(), shard.took_text.full()),
         ("pool", "32m45")
     );
     assert_eq!(got.jobs[2].class, "light");
-    assert_eq!(shard.steps_text, "checkout 2s");
+    assert_eq!(shard.steps_text.full(), "checkout 2s");
     assert!(
         got.header
+            .full()
             .starts_with("end to end 33m45 | before first job 1m |"),
         "{}",
         got.header
     );
     assert!(
-        got.header.ends_with("| tested abc | complete"),
+        got.header.full().ends_with("| tested abc | complete"),
         "{}",
         got.header
     );
@@ -469,7 +470,7 @@ fn an_interrupted_fetch_reads_partial_and_a_run_without_a_record_pending_then_un
         &record(1, false, vec![job("a", "x-1", NOW - 600, 60)]),
     );
     let got: Vec<String> = [1, 2, 3]
-        .map(|id| det(&p, &key(id)).unwrap().coverage)
+        .map(|id| det(&p, &key(id)).unwrap().coverage_state)
         .into();
     std::fs::remove_dir_all(&d).unwrap();
     // Run 2 ended 90s after it began 600s ago: the next import can still bring it.
@@ -497,7 +498,7 @@ fn a_run_of_130_jobs_reads_every_one() {
     std::fs::remove_dir_all(&d).unwrap();
     let got = got.unwrap();
     assert_eq!(got.jobs.len(), 130);
-    assert_eq!(got.jobs[129].name, "shard 129");
+    assert_eq!(got.jobs[129].job, "shard 129");
 }
 
 #[test]
@@ -891,7 +892,7 @@ fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
     ];
     let (rows, times) = timed_rows(&lines);
     assert!(
-        rows.iter().all(|r| r.name == "Tests (delta)"),
+        rows.iter().all(|r| r.timed_as == "Tests (delta)"),
         "each row is named as it pools"
     );
     assert_eq!(times.len(), 1);
@@ -1022,12 +1023,13 @@ fn the_read_totals_each_class_and_the_opened_run_names_its_class_and_cost() {
     );
     let got = got.unwrap();
     assert_eq!(got.class, "gate");
-    let cells: Vec<&str> = got.jobs.iter().map(|j| j.cost_text.as_str()).collect();
+    let cells: Vec<&str> = got.jobs.iter().map(|j| j.cost_text.full()).collect();
     assert_eq!(cells, ["$0.02", "33m no rate"]);
     assert_eq!(got.billed_min, 35.0);
-    assert_eq!(got.cost_text, "$0.02 + 33m no rate");
+    assert_eq!(got.cost_text.full(), "$0.02 + 33m no rate");
     assert!(
         got.header
+            .full()
             .contains("| class gate | cost $0.02 + 33m no rate | tested"),
         "{}",
         got.header

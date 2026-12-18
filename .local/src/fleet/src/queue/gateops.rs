@@ -14,13 +14,10 @@ const OPS: [(&str, &[&str]); 13] = [
     ("gate", &["--json", "--all"]),
     ("pending-gates", &["--keep-after", "--own-pr-set"]),
     ("add-gates", &["--rows-filed"]),
-    (
-        "board-gates",
-        &["--keep-after", "--own-pr-set", "--hold-why", "--rows"],
-    ),
     ("start-gate", &[]),
     ("hold-reason", &[]),
     ("dispatch-held", &[]),
+    ("start-at-add", &[]),
     ("check-after", &[]),
     ("check-tags", &["--slug", "--own-pr-set", "--board-gate"]),
     ("waits-on", &[]),
@@ -105,27 +102,6 @@ fn op_add_gates(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `board-gates <slug> <after items> <tags> --hold-why <what the add is held on> --rows <rows>`.
-fn op_board_gates(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let p = pending(
-        c,
-        word(c, 0, "a slug")?,
-        word(c, 1, "after")?,
-        word(c, 2, "tags")?,
-        "",
-        "hold",
-    );
-    let held = !c.flag("--hold-why").unwrap_or("").is_empty();
-    out(&writers::board_gates(
-        &w,
-        &p,
-        held,
-        c.flag("--rows").unwrap_or(""),
-    )?);
-    Ok(0)
-}
-
 /// `start-gate <slug> <after> <tags> <verb> <fix> [<item file>]`.
 fn op_start_gate(c: &Call) -> Result<i32, String> {
     let w = hold_world(c)?;
@@ -160,6 +136,18 @@ fn op_dispatch_held(c: &Call) -> Result<i32, String> {
         }
         None => EX_NO,
     })
+}
+
+/// `start-at-add <file> <slug> <priority>`: writers::start_at_add, its outcome said; exit 0.
+fn op_start_at_add(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    writers::start_at_add(
+        &w,
+        word(c, 0, "an item file")?,
+        word(c, 1, "a slug")?,
+        word(c, 2, "a priority")?,
+    );
+    Ok(0)
 }
 
 fn op_check_after(c: &Call) -> Result<i32, String> {
@@ -205,12 +193,16 @@ fn op_gate_row(c: &Call) -> Result<i32, String> {
 }
 
 fn op_outbox_filed(c: &Call) -> Result<i32, String> {
-    let usage = "usage: agent-queue outbox-filed <slug> <board>:<id> [profile=<p>]";
+    let usage = "usage: agent-queue outbox-filed <slug> <board>:<id> [profile=<p>] [blocker=yes]";
     let (Some(slug), Some(reference)) = (c.words.first(), c.words.get(1)) else {
         return Err(usage.into());
     };
-    let mut prof = "";
+    let (mut prof, mut blocker) = ("", false);
     for a in &c.words[2..] {
+        if a == "blocker=yes" {
+            blocker = true;
+            continue;
+        }
         match a.strip_prefix("profile=").filter(|p| !p.is_empty()) {
             Some(p) => prof = p,
             None => return Err(usage.into()),
@@ -224,7 +216,7 @@ fn op_outbox_filed(c: &Call) -> Result<i32, String> {
     if a.is_empty() || b.is_empty() || !valid {
         return Err(usage.into());
     }
-    let f = writers::outbox_filed(slug, reference, prof)?;
+    let f = writers::outbox_filed(slug, reference, prof, blocker)?;
     for m in &f.moved {
         println!("{m}");
     }
@@ -269,10 +261,10 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
         "gate" => op_gate(c),
         "pending-gates" => op_pending_gates(c),
         "add-gates" => op_add_gates(c),
-        "board-gates" => op_board_gates(c),
         "start-gate" => op_start_gate(c),
         "hold-reason" => op_hold_reason(c),
         "dispatch-held" => op_dispatch_held(c),
+        "start-at-add" => op_start_at_add(c),
         "check-after" => op_check_after(c),
         "check-tags" => op_check_tags(c),
         "waits-on" => op_waits_on(c),

@@ -109,9 +109,11 @@ setup() {
   export DISPATCH_GATES="$REPO_ROOT/.config/fleet-dispatch/gates.tsv"
   # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
   DISPATCH_T3_SKIP=$(jq -r .tier3.skip "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  DISPATCH_T3_SKIP_WORDS=$(jq -r '.tier3.skip_words // ""' "$REPO_ROOT/.config/fleet-dispatch/classes.json")
   DISPATCH_T3_OBSERVER=$(jq -r .tier3.observer "$REPO_ROOT/.config/fleet-dispatch/classes.json")
   DISPATCH_CLEANUP_NOT=$(jq -r .tier3.cleanup_not "$REPO_ROOT/.config/fleet-dispatch/classes.json")
-  export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
+  DISPATCH_T3_AUTHPR=$(jq -r .tier3.authpr "$REPO_ROOT/.config/fleet-dispatch/classes.json")
+  export DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT DISPATCH_T3_AUTHPR
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
   # This machine's memory as cmd_mem reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
@@ -123,6 +125,9 @@ setup() {
   # runner's own /proc/stat would otherwise decide the load cases.
   export DISPATCH_CPU_SAMPLES="$SANDBOX/cpu.samples" DISPATCH_PROC_STAT="$SANDBOX/stat"
   echo 'cpu  0 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
+  # No live run unless a test is about it (codex_run): process_run_live reads this empty /proc, so a sibling test's
+  # agent-codex stub on the CI runner is not a live run here (run 49658115630 read one as cx's and failed a start).
+  export DISPATCH_PROC="$SANDBOX/proc"
   export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
   export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
   export DISPATCH_GRANT_CACHE="$SANDBOX/bot-grants"
@@ -134,12 +139,19 @@ setup() {
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
   stub_notes
   stub_notes_log
+  stub_notes_retire
   # logline's journal (`logger -t fleet-dispatch`): each line to $FLEET_DISPATCH_JOURNAL.
   export FLEET_DISPATCH_JOURNAL="$SANDBOX/journal"
   stub logger 'printf "%s\n" "${@: -1}" >> "$FLEET_DISPATCH_JOURNAL"'
   stub agent-hold 'exit 0'
   stub store-sync 'exit 0'   # reap reads a peer host's items from origin (stores_fresh); this one is current
   stub store-sync-age 'exit 0'
+  # headless_land's transient unit (dispatch_land): land-unit.rc, when present, is its start's exit; with none the
+  # start fails, so a green PR goes to its lander unless a test is about the headless land, and no test starts a real
+  # unit or agent-land. Any other systemd-run (no_inherit's scope) runs its command.
+  stub systemd-run "$LAND_UNIT_STUB"'
+while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done
+exec "$@"'
   stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   stub fleet-presence 'echo "away 45 tmux"'
   # A fresh fleet state document with no session in it: the pace target counts none unless a test adds them.
@@ -178,8 +190,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   unset CLAUDE_AUTO_DROP_TOOLS
   # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
   LAUNCH_ENV=$(bash -c '. "$HOME/.config/shared-hooks/claude-telemetry.sh" && claude_launch_env' 2>/dev/null)
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/bin/fleet-dispatch"
+  source_untraced "$REPO_ROOT/.local/bin/fleet-dispatch"
 }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
@@ -197,10 +208,13 @@ class_floors() {
 
 # The rm first: $SANDBOX/bin/agent-queue is a link into its split folder (sandbox_split_tool), and a write through it
 # made the real entry the stub, so a stub that execs the real tool looped on itself (ar-6698).
+# The first line of every systemd-run stub: a `--unit fleet-land-*` start (headless_land) logs and exits land-unit.rc, else 1.
+LAND_UNIT_STUB='case " $* " in *" --unit fleet-land-"*) echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/land-unit.rc" 2>/dev/null || echo 1)" ;; esac
+'
 stub() { rm -f "$SANDBOX/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
-# mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID`, so a test
-# can assert the whole command line.
-mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g' "$@"; }
+# mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
+# AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.
+mask_sid() { sed -i -E 's/--session-id [0-9a-f-]{36}/--session-id SID/g; s/AGENT_QUEUE_SID=[0-9a-f-]{36}/AGENT_QUEUE_SID=SID/g' "$@"; }
 
 # started_item <slug> <session> [origin] [area] [from] [state] [project] -- a started queue item on
 # that session (<server>:<name>): the one record of a running session.
@@ -211,7 +225,7 @@ started_item() {
     printf 'started: 2026-11-03T10:00:00Z\nsession: %s\n' "$2"
     [ -z "${3:-}" ] || printf 'origin: %s\n' "$3"
     [ -z "${4:-}" ] || printf 'area: %s\n' "$4"
-    [[ "${5:-}" != board:* ]] || printf 'lane: human\nprofile: bnb\n'
+    [[ "${5:-}" != board:* ]] || printf 'owner: human\nprofile: bnb\n'
     printf -- '---\n%s\n' "$1"
   } > "$d/20261103-100000-$1.md"
 }
@@ -225,16 +239,18 @@ started_item() {
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
 # `tag (--add|--remove <tag>)... <id>` edits the row's tags, and the feed reads an #owner/<human|agent> tag as `owner` (null with none); `log` prints log.jsonl, or fails once log.fail exists, and `ingest record` appends to it.
 # `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
+# `outbox list` prints $F/outbox, the waiting lines as `line<TAB>text`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
 #!/usr/bin/env bash
 F="$NOTES_FIXTURE"; printf 'notes %s\n' "$*" >> "$F/calls.log"
 args=(); lane=human; exact=0
 while [ $# -gt 0 ]; do
-  case "$1" in --profile) shift 2 ;; --agent) lane=agent; shift ;; --exact) exact=1; shift ;; --) shift ;; *) args+=("$1"); shift ;; esac
+  case "$1" in --profile) shift 2 ;; --owner) lane=$2; shift 2 ;; --exact) exact=1; shift ;; --) shift ;; *) args+=("$1"); shift ;; esac
 done
 case "${args[0]}" in
   log|ingest) exec "${0%/*}/notes-log" "${args[@]}" ;;   # stub_notes_log
+  outbox) cat "$F/outbox" 2>/dev/null || true ;;   # an empty outbox lists nothing and succeeds, as notes does
   projects)   # $F/projects.fail fails the plain list (the project read), as a lock or timeout would
     [[ " ${args[*]} " == *" --"* ]] || [ ! -f "$F/projects.fail" ] || exit 1
     case " ${args[*]} " in
@@ -252,8 +268,9 @@ case "${args[0]}" in
     # adds print none, so a filed row has no id and is not linked. Read as `row parse`, every add linked one made-up
     # row, and two items on it are refused (story_owner, ar-8037).
     [ "${args[1]:-}" != id ] || { sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p'; exit 0; }
-    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json
-    while IFS= read -r l; do
+    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json.
+    # A last line with no newline is a line too, as notes-cli reads it (add-run sends one bare).
+    while IFS= read -r l || [ -n "$l" ]; do
       t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l")
       if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t-\t%s\t1\n' "$t" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
       else printf -- '-\t-\t%s\t0\n' "$l"; fi
@@ -270,12 +287,12 @@ case "${args[0]}" in
         p=${f#"$F/rows."}; lane=${p##*.}; p=${p%.*}
         # profile.<project> names the project's profile (bnb when there is none)
         jq -Rn --arg p "$p" --arg l "$lane" --arg pf "$(cat "$F/profile.$p" 2>/dev/null || echo bnb)" '
-          inputs | split("\t") | {profile: $pf, project: $p, lane: $l, id: ((.[1] | capture("<!-- id:(?<i>[^ ]+)") | .i) // .[0]), raw: .[1],
+          inputs | split("\t") | {profile: $pf, project: $p, id: ((.[1] | capture("<!-- id:(?<i>[^ ]+)") | .i) // .[0]), raw: .[1],
             # As notes gives them: tags lower-cased for grouping, tags_cased as written (a gate value is data).
             tags_cased: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0]],
             tags: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0] | ascii_downcase],
             since: ((.[1] | capture("since:(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})") | .d) // null),
-            marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""), owner: ((.[1] | split("<!--")[0] | capture("(?:^|\\s)#owner/(?<o>human|agent)(?:\\s|$)"; "i") | .o | ascii_downcase) // null),
+            marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""), owner: ((.[1] | split("<!--")[0] | capture("(?:^|\\s)#owner/(?<o>human|agent)(?:\\s|$)"; "i") | .o | ascii_downcase) // $l),
             # the row a dup close folded it into, as notes reads `dup:<id>` from the marker
             dup: ((.[1] | capture("<!--.* dup:(?<d>[^ ]+)") | .d) // null),
             state: (if (.[1] | startswith("- [/]")) then "doing" elif (.[1] | startswith("- [x]")) then "done" else "open" end)}' < "$f"
@@ -303,7 +320,7 @@ case "${args[0]}" in
     [ "${args[2]}" != add ] || [ ! -f "$r" ] || { sed -n 2p "$r" >&2; exit "$(grep -m1 . "$r" || echo 1)"; }
     # `inbox --json`: $F/inbox.<project>, one line each (unfile appends there), as notes lists the `## Inbox`
     [ "${args[2]}" != inbox ] || { jq -Rnc '[inputs | select(length > 0) | sub("^- (\\[.\\] )?"; "") | {text: ., raw: ., details: []}]' "$F/inbox.$p" 2>/dev/null || echo '[]'; exit 0; }
-    [ -f "$f" ] || [ "${args[2]}" = lane ] || exit 0
+    [ -f "$f" ] || [ "${args[2]}" = owner ] || exit 0
     case "${args[2]}" in
       # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,
       # and --all lists it, each row with notes' fifth column, its version (v1.0.0 the open one)
@@ -349,14 +366,16 @@ case "${args[0]}" in
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      lane)   # lane <agent|human> [--detail LINE]... <id>: the open row moves to the other lane's rows, id kept (calls.log has the details)
-        to="${args[3]}"; Q="${args[-1]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
+      owner)   # owner <id> <agent|human> [--detail LINE]...: the open row goes to that owner's rows, id kept, an #owner/ tag it
+        # carries retagged (calls.log has the details); the stub keeps each owner's rows in its own file, as the feed's lane
+        Q="${args[3]}"; to="${args[4]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
         hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
         [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
-        printf '%s\n' "$hit" >> "$F/rows.$p.$to"
+        printf '%s\n' "$hit" | sed -E "s,#owner/(human|agent),#owner/$to," >> "$F/rows.$p.$to"
         Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src"
-        # as notes does (rehome_items), an active queue item on the row follows it to the new lane
-        agent-queue rehome "$Q" --from "$p" --board "$p" --lane "$to" >/dev/null 2>&1 || true ;;
+        # as notes does (rehome_items), an active queue item on the row follows it to the new owner
+        agent-queue rehome "$Q" --from "$p" --board "$p" --owner "$to" >/dev/null 2>&1 || true ;;
+      retire) exec "${0%/*}/notes-retire" "$f" "${args[@]:3}" ;;   # stub_notes_retire
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
         [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
@@ -396,16 +415,36 @@ EOF
   chmod +x "$SANDBOX/bin/notes-log"
 }
 
+# stub_notes_retire -- the notes stub's `ptask <p> [--owner agent] retire` ($SANDBOX/bin/notes-retire <rows file> <args after retire>):
+# `--origin <o> [--within <prefix>] --keep <cause>... [--dry-run]` ticks each open [ ] row of that origin whose cause is under
+# the prefix and not kept (dry run: prints `would retire <id> (cause <c>)` and changes nothing), as notes does.
+stub_notes_retire() {
+  cat > "$SANDBOX/bin/notes-retire" <<'EOF'
+#!/usr/bin/env bash
+f=$1; shift; o= w= keep=" " dry=0
+while [ $# -gt 0 ]; do case $1 in --origin) o=$2; shift ;; --within) w=$2; shift ;; --keep) ;; --dry-run) dry=1 ;; *) keep+="$1 " ;; esac; shift; done
+awk -F'\t' -v OFS='\t' -v o="$o" -v w="$w" -v keep="$keep" -v dry="$dry" '{
+    c = match($2, / cause:[^ ]+/) ? substr($2, RSTART + 7, RLENGTH - 7) : ""
+    if ($2 ~ /^- \[ \]/ && index($2, " origin:" o " ") && c != "" && index(c, w) == 1 && !index(keep, " " c " ")) {
+      match($2, /id:[^ ]+/); id = substr($2, RSTART + 3, RLENGTH - 3)
+      if (dry) print "would retire " id " (cause " c ")"; else sub(/^- \[ \]/, "- [x]", $2)
+    }
+    if (!dry) print }' "$f" > "$f.out"
+if [ "$dry" = 1 ]; then cat "$f.out"; rm -f "$f.out"; else mv "$f.out" "$f"; fi
+EOF
+  chmod +x "$SANDBOX/bin/notes-retire"
+}
+
 # dispatch_started <date -d time> <item> [origin] -- a dispatch `started` event at that time in the record `notes log` prints.
 dispatch_started() {
   jq -nc --arg ts "$(date -d "$1" --iso-8601=seconds)" --arg i "$2" --arg o "${3:-hand}" \
     '{ts: $ts, stage: "dispatch", action: "started", from: "app", item: $i, to: "agents:s", why: "origin=\($o) opus on agents", by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
 }
 
-# queue_moved <date -d time> <item> <from> <to> -- a fleet-dispatch move of that queue item at that time in the same record.
+# queue_moved <date -d time> <item> <from> <to> -- reap's move of that queue item at that time in the same record (by REAP_BY, reap_move).
 queue_moved() {
   jq -nc --arg ts "$(date -d "$1" --iso-8601=seconds)" --arg i "$2" --arg w "$3 -> $4" --arg to "$4" \
-    '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: $i, to: $to, why: $w, by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
+    '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: $i, to: $to, why: $w, by: "fleet-dispatch-reap", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
 }
 
 # project <name> <stage> <repo-dir|-> : a project dir, a registry entry, and a projects line. The
@@ -453,9 +492,10 @@ decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
       echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
   done; exit 0 ;;
 cancel) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
-line) f="$d/$2.md"; echo "agent-ask $*" >> "$L"; shift 2
+line) echo "agent-ask $*" >> "$L"; o=''; [ "$2" != --options ] || { o=$3; shift 2; }; f="$d/$2.md"; shift 2
   grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
-  T="$*" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+  o=$(tr '|' '\n' <<<"$o" | sed 's/=.*//' | paste -sd'|')
+  T="$*" O="$o" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } /^options: / && ENVIRON["O"] != "" { $0 = $0 "|" ENVIRON["O"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
 post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
   shift; q='' ctx='' kind=question opts=''
   while [ $# -gt 0 ]; do
@@ -480,7 +520,7 @@ board_row() {
   # bounded: a test fixture value
   jq -cn --arg p "$1" --arg l "$2" --arg i "$3" --argjson t "$4" --argjson d "$5" --argjson r "${6:-null}" \
     --arg raw "$(awk -F'\t' -v k="$3" '$1 == k { print $2; exit }' "$NOTES_FIXTURE/rows.$1.$2")" \
-    '{profile: "bnb", project: $p, lane: $l, id: $i, state: "open", tags: $t, details: $d, raw: $raw, text: $raw, rank: $r}' \
+    '{profile: "bnb", project: $p, owner: $l, id: $i, state: "open", tags: $t, details: $d, raw: $raw, text: $raw, rank: $r}' \
     >> "$NOTES_FIXTURE/board.rows"
 }
 
@@ -512,7 +552,7 @@ verdict() {
   # bounded: a test fixture value
   jq -cn --arg p "$1" --arg l "$2" --arg k "$3" --arg v "$4" --arg s "${5:-S}" --argjson t "${6:-1}" \
     --arg sig "$(policy_sig)" --arg line "$(line_of "$1" "$2" "$3")" --arg a "${7-$3}" \
-    '{project: $p, lane: $l, key: $k, verdict: $v, size: $s, tier: $t, area: $a, clear: true, agent_only: true, capability: "",
+    '{project: $p, owner: $l, key: $k, verdict: $v, size: $s, tier: $t, area: $a, clear: true, agent_only: true, capability: "",
       rule: "fits", reason: "r", policy: $sig, line: $line}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
 
@@ -554,7 +594,18 @@ board_workers() {
 
 # c_area <key> <feed rank>: a candidate on project game
 # bounded: a test fixture value
-c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", lane: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
+c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", owner: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
+
+# task_item <slug> <session> <state> <project> <task text> -- a queue item whose task text names paths.
+# worktree_changing <name> <file>... -- a git worktree under $HOME/.worktrees that differs from its origin in those files, as its PR will list them.
+task_item() { started_item "$1" "${2:-}" '' '' '' "${3:-queued}" "${4:-agent-runtime}"; sed -i "\$s|.*|$5|" "$AGENT_QUEUE_DIR/${3:-queued}"/*-"$1".md; }
+worktree_changing() {
+  local wt="$HOME/.worktrees/$1" f; shift
+  git init -q -b main "$SANDBOX/origin-$$" 2>/dev/null || true
+  git -C "$SANDBOX/origin-$$" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base 2>/dev/null || true
+  git clone -q "$SANDBOX/origin-$$" "$wt" 2>/dev/null
+  for f in "$@"; do mkdir -p "$wt/${f%/*}"; echo x > "$wt/$f"; done
+}
 
 # kinds_match <kinds.json> -- its keys are notes-cli's ROW_TYPES, no more and no fewer, and every
 # entry carries the fields dispatch and shepherd read
@@ -738,7 +789,7 @@ pr_lane_verdict() {
   # bounded: a test fixture value
   jq -cn --arg p "${5:-agent-runtime}" --arg k "$1" --arg a "${2-$1}" --argjson fits "${3:-true}" --arg s "${4:-S}" --arg sig "$(policy_sig)" \
     --arg line "$(line_of "${5:-agent-runtime}" agent "$1")" \
-    '{project: $p, lane: "agent", key: $k, verdict: (if $fits then "dispatch" else "skip" end), size: $s, tier: 3, area: $a,
+    '{project: $p, owner: "agent", key: $k, verdict: (if $fits then "dispatch" else "skip" end), size: $s, tier: 3, area: $a,
       clear: $fits, agent_only: true, rule: (if $fits then "fits" else "unclear" end), reason: "tier 3", policy: $sig, line: $line}' \
     >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
@@ -772,7 +823,7 @@ pr_item() {
   project game beta "$SANDBOX/repos/game"
   row game agent 'fix crash' '- [/] fix crash'
   started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
-  agent-queue set fix-crash pr=o/game#12 lane=agent >/dev/null
+  agent-queue set fix-crash pr=o/game#12 owner=agent >/dev/null
   printf '%s %s\n' "$1" "${2:-$OID}" > "$NOTES_FIXTURE/pr.state"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
 }
@@ -1179,7 +1230,7 @@ EOF
   printf '%s\n' "${5-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
   { tr ' ' '\n' <<<"$1"; echo mem; printf '%s\n' "${WORKER_MEM-mem 67108864 62914560 - - - 0}"; echo kit; cat "$NOTES_FIXTURE/ssh.kit"; echo missing; } > "$NOTES_FIXTURE/ssh.probe"
   stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
-[ ! -e "$NOTES_FIXTURE/ssh.rc" ] || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
+[ ! -e "$NOTES_FIXTURE/ssh.rc" ] || { [ -e "$NOTES_FIXTURE/ssh.up" ] && [[ " $* " == *" $(cat "$NOTES_FIXTURE/ssh.up") "* ]]; } || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
 eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
 case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || :
@@ -1194,7 +1245,13 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   # systemd-run.rc, when present, is the pull's exit. WORKER_HOME, when set, is the worker's home: a command
   # the ssh stub runs sees it as $HOME, so the worker's store clone is a directory apart from this one's.
   stub store-sync 'echo "store-sync $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
+  stub systemd-run "$LAND_UNIT_STUB"'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
+  # The worker's user journal (reap's oom_killed) is ssh.journal, one "<unit>: <message>" line each as -o cat prints them, and journalctl
+  # prints the lines whose unit matches its -u glob: none without the file, never this machine's own journal.
+  stub journalctl 'echo "journalctl $*" >> "$NOTES_FIXTURE/calls.log"; u=
+while [ $# -gt 0 ]; do [ "$1" != -u ] || u=$2; shift; done
+[ -n "$u" ] && [ -e "$NOTES_FIXTURE/ssh.journal" ] || exit 0
+while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l"; done < "$NOTES_FIXTURE/ssh.journal"'
   unset FLEET_HOSTS_JSON
 }
 

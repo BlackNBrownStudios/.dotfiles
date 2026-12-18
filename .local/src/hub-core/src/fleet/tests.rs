@@ -5,7 +5,7 @@ const T: i64 = 1_762_200_000; // 2025-11-03T12:00:00-08:00
 
 fn conf(name: &str, enabled: bool) -> Conf {
     Conf {
-        name: name.into(),
+        runner: name.into(),
         enabled,
         ..Default::default()
     }
@@ -40,10 +40,10 @@ fn a_judge_block_links_to_the_runner_whose_conf_names_it() {
         "/home/k",
         Path::new("/st"),
     );
-    assert_eq!(c.detail, "dispatch-verdicts");
+    assert_eq!(c.extras_block, "dispatch-verdicts");
     let w = |name: &str, detail: &str| Worker {
-        name: name.into(),
-        detail: detail.into(),
+        runner: name.into(),
+        extras_block: detail.into(),
         ..Default::default()
     };
     let ws = [w("dream", ""), w("dispatch-judge", "dispatch-verdicts")];
@@ -71,7 +71,7 @@ fn a_conf_reads_its_keys_and_defaults_the_rest() {
         c.inbox,
         PathBuf::from("/home/k/.local/state/agentctl/brief")
     );
-    assert_eq!(c.detail, "", "no DETAIL= is no extras block");
+    assert_eq!(c.extras_block, "", "no DETAIL= is no extras block");
     assert!(
         !c.instructed(),
         "no SCORE or PROMPT: judge-eval lists no such lane"
@@ -79,9 +79,12 @@ fn a_conf_reads_its_keys_and_defaults_the_rest() {
     let lane = |text: &str| parse_conf("j", text, "/home/k", Path::new("/st"));
     assert!(lane("SCORE=ask-answers\n").instructed());
     let p = lane("PROMPT=\"$HOME/p.md\"\n");
-    assert_eq!(p.prompt, "/home/k/p.md");
+    assert_eq!(p.prompt_path, "/home/k/p.md");
     let ws = workers(vec![p, c], &[], &HashMap::new(), &HashMap::new(), 0);
-    let got: Vec<(&str, bool)> = ws.iter().map(|w| (w.name.as_str(), w.instructed)).collect();
+    let got: Vec<(&str, bool)> = ws
+        .iter()
+        .map(|w| (w.runner.as_str(), w.instructed))
+        .collect();
     assert_eq!(
         got,
         [("brief", false), ("j", true)],
@@ -101,7 +104,7 @@ fn an_activity_line_parses() {
     let o =
         parse_activity("[2026-11-03T19:48:08-08:00] outcome=NOOP interactive shepherd live (3m)")
             .unwrap();
-    assert_eq!(o.word, "NOOP");
+    assert_eq!(o.verdict, "NOOP");
     assert_eq!(o.ok, Some(true));
     assert_eq!(o.text, "interactive shepherd live (3m)");
     assert_eq!(o.at, ts("2026-11-03T19:48:08-08:00"));
@@ -153,7 +156,7 @@ fn the_ledger_aggregates_per_runner() {
         &timers,
         T,
     );
-    let names: Vec<_> = w.iter().map(|w| w.name.as_str()).collect();
+    let names: Vec<_> = w.iter().map(|w| w.runner.as_str()).collect();
     assert_eq!(
         names,
         ["dream", "sentinel", "idle", "off"],
@@ -168,7 +171,7 @@ fn the_ledger_aggregates_per_runner() {
     );
     let last = dream.last.as_ref().unwrap();
     assert_eq!(
-        (last.word.as_str(), last.ok, last.at),
+        (last.verdict.as_str(), last.ok, last.at),
         ("exit-code exit=1", Some(false), Some(T - 600))
     );
     assert_eq!(dream.next, Some(T + 900));
@@ -177,12 +180,12 @@ fn the_ledger_aggregates_per_runner() {
     let s = &w[1];
     assert_eq!((s.runs_24h, s.failed_24h), (1, 1), "STALLED is a failure");
     assert_eq!(s.running_since, Some(T - 5));
-    assert_eq!(s.last.as_ref().unwrap().word, "STALLED");
+    assert_eq!(s.last.as_ref().unwrap().verdict, "STALLED");
 
     let idle = &w[2];
     assert_eq!(idle.runs_24h, 0);
     assert_eq!(
-        idle.last.as_ref().unwrap().word,
+        idle.last.as_ref().unwrap().verdict,
         "NOOP",
         "no run in the week: its activity line"
     );
@@ -227,13 +230,13 @@ fn verdicts_count_by_window() {
     );
     assert_eq!(d.recent[1].verdict, "failed");
     assert_eq!(
-        d.recent[0].lane, "",
-        "a record from before lane reads as empty, not a failed line"
+        d.recent[0].owner, "",
+        "a record with no owner reads as empty, not a failed line"
     );
-    let held = r#"{"project":"p","lane":"human","key":"k","verdict":"skip","rule":"hold","at":"2025-11-03T11:40:00-08:00","exit":"hold"}"#;
+    let held = r#"{"project":"p","owner":"human","key":"k","verdict":"skip","rule":"hold","at":"2025-11-03T11:40:00-08:00","exit":"hold"}"#;
     let d2 = verdicts(held, false, T);
     assert_eq!(
-        d2.recent[0].lane, "human",
+        d2.recent[0].owner, "human",
         "an old record's `exit` stamp is ignored"
     );
     assert!(
@@ -291,11 +294,11 @@ fn the_answer_judge_tiles_are_judge_evals_numbers() {
         (2, 1, 4, 1, 2)
     );
     assert_eq!((j.precision, j.kappa), (Some(66.7), Some(0.12)));
-    assert_eq!(j.prompt, "60c840b");
+    assert_eq!(j.prompt_sha, "60c840b");
     assert_eq!(j.week.live_pct, Some(25.0));
     let v = &j.verdicts[0];
     assert_eq!(
-        (v.kind.as_str(), v.you.as_str(), v.at),
+        (v.kind.as_str(), v.you.full(), v.at),
         ("ship_deploy", "no", Some(1_700_000_000))
     );
     // Each cell is judge-eval's, untouched: nothing here recounts it.
@@ -339,9 +342,9 @@ fn the_answer_judge_tiles_are_judge_evals_numbers() {
 #[test]
 fn the_verdict_tiles_count_every_verdict_past_the_page() {
     let v = |said: &str, score: &str, question: &str| AskVerdict {
-        said: said.into(),
+        state: said.into(),
         score: score.into(),
-        question: question.into(),
+        question: Shown::note(question),
         ..Default::default()
     };
     let mut j = Judge {
@@ -358,7 +361,7 @@ fn the_verdict_tiles_count_every_verdict_past_the_page() {
     let t = cut.table.as_ref().unwrap();
     assert_eq!((t.total, t.shown), (60, 55));
     assert_eq!(t.pager.map(|p| (p.page, p.pages)), Some((6, 6)));
-    let n = |name: &str| t.states.iter().find(|c| c.name == name).unwrap();
+    let n = |name: &str| t.states.iter().find(|c| c.state == name).unwrap();
     assert_eq!(
         [
             ASK_FILTERS[0],
@@ -432,7 +435,7 @@ fn each_lanes_score_cell_and_title_are_judge_evals_score_7d_as_written() {
     let (_, _, scores) = judges(json).unwrap();
     let cell = |a: &str| {
         let s = &scores[a];
-        (s.text.as_str(), s.title.text())
+        (s.text.full(), s.title.text())
     };
     assert_eq!(
         cell("inbox-triage"),
@@ -472,11 +475,11 @@ fn each_judge_gets_its_per_rule_table_from_the_one_judge_eval_read() {
           {"agent":"dispatch-judge","prompt_sha":"bbbbbbbbb","total":{"verdicts":16,"errors":2,"tp":0,"fp":0,"fn":0,"tn":0}}]}"#;
     let (_, evals, _) = judges(json).unwrap();
     let a = &evals["ask-judge"];
-    assert_eq!(a.live, vec!["ship_deploy".to_string()]);
+    assert_eq!(a.live_rules, vec!["ship_deploy".to_string()]);
     assert_eq!(a.total.verdicts, 40);
     assert_eq!(
         (
-            a.rules[0].rule.as_str(),
+            a.rules[0].judge_rule.as_str(),
             a.rules[0].scored,
             a.rules[0].precision,
             a.rules[0].live
@@ -507,8 +510,8 @@ fn a_conf_names_its_registry_and_its_role_names_what_it_takes_away() {
             c.kind.as_str(),
             c.role.as_str(),
             c.model.as_str(),
-            c.prompt.as_str(),
-            c.effect.as_str()
+            c.prompt_path.as_str(),
+            c.effect_mode.as_str()
         ),
         (
             "call",
@@ -593,6 +596,75 @@ fn a_tail_starts_at_a_whole_line() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A chain record line as the notes CLI writes it, stamped `at` in a -08:00 zone.
+fn record_line(at: i64, stage: &str, action: &str, from: &str) -> String {
+    let ts = chrono::DateTime::from_timestamp(at, 0)
+        .unwrap()
+        .with_timezone(&chrono::FixedOffset::west_opt(8 * 3600).unwrap())
+        .to_rfc3339();
+    format!(r#"{{"ts":"{ts}","action":"{action}","from":"{from}","stage":"{stage}"}}"#)
+}
+
+#[test]
+fn a_record_day_is_its_windows_dispatch_lines_read_back_to_its_stop() {
+    let dir = std::env::temp_dir().join(format!("hub-fleet-record-day-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(record_day(&dir, T - DAY).unwrap(), "");
+    let since = T - DAY;
+    let lines = [
+        // Above the line older than an import can be late: the read stops there and never sees it.
+        record_line(since + 600, "dispatch", "started", "above-the-stop"),
+        record_line(since - IMPORT_LATE - 1, "dispatch", "started", "stop"),
+        record_line(since - 60, "dispatch", "started", "before-the-window"),
+        record_line(since, "dispatch", "started", "a"),
+        record_line(since + 120, "queue", "item-moved", "not-dispatch"),
+        // A worker's line an import appended late: outside the window, and the read goes on past it.
+        record_line(since - IMPORT_LATE + 60, "land", "settled", "late"),
+        record_line(since + 300, "promote", "promoted", "b"),
+        "free text".to_string(),
+        record_line(since + 400, "land", "settled", "c"),
+    ];
+    // The last line has no newline yet: it is still being appended, and it counts.
+    let last = record_line(T, "dispatch", "reaped", "d");
+    std::fs::write(
+        dir.join("ingest.jsonl"),
+        format!("{}\n{last}", lines.join("\n")),
+    )
+    .unwrap();
+    assert_eq!(
+        record_day(&dir, since).unwrap(),
+        format!("{}\n{}\n{}\n{last}\n", lines[3], lines[6], lines[8])
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_record_day_past_the_old_16_mib_tail_is_read_whole() {
+    let dir = std::env::temp_dir().join(format!("hub-fleet-record-big-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let since = T - DAY;
+    let first = record_line(since + 10, "dispatch", "started", "first");
+    let last = record_line(T - 10, "dispatch", "started", "last");
+    let filler = format!(
+        "{}\n",
+        record_line(since + 100, "queue", "item-moved", "filler")
+    );
+    let mut text = format!(
+        "{}\n{first}\n",
+        record_line(since - DAY, "dispatch", "started", "old")
+    );
+    while text.len() < (17 << 20) {
+        text.push_str(&filler);
+    }
+    text.push_str(&format!("{last}\n"));
+    std::fs::write(dir.join("ingest.jsonl"), &text).unwrap();
+    assert_eq!(
+        record_day(&dir, since).unwrap(),
+        format!("{first}\n{last}\n")
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn run(name: &str, start: i64, secs: i64, ok: bool) -> Job {
     let mut j = Job::new(Source::Agentctl, name, State::Done);
     j.ok = Some(ok);
@@ -627,7 +699,7 @@ fn exceptions_come_first_failed_then_past_their_usual_length() {
         &runs,
         at,
     );
-    let order: Vec<&str> = ws.iter().map(|w| w.name.as_str()).collect();
+    let order: Vec<&str> = ws.iter().map(|w| w.runner.as_str()).collect();
     assert_eq!(order, ["bad", "late", "on-time", "z-quiet", "a-quiet"]);
     assert!(ws[1].overdue, "500s against a usual 100s");
     assert!(!ws[2].overdue, "90s against a usual 100s is on time");
@@ -694,7 +766,7 @@ fn a_conf_reads_its_caller() {
         &HashMap::new(),
         T,
     );
-    let by = |n: &str| w.iter().find(|w| w.name == n).unwrap().called_by.clone();
+    let by = |n: &str| w.iter().find(|w| w.runner == n).unwrap().called_by.clone();
     assert_eq!(by("ask-sweep").as_deref(), Some("dream"));
     assert_eq!(by("dream"), None, "a runner has no caller");
 }

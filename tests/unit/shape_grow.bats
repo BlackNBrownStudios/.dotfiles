@@ -115,6 +115,19 @@ rs() { { printf 'trait T {\n    fn %s(&self);\n}\nfn %s() {\n' "$2" "$2"; for i 
   assert_output ''
 }
 
+@test "a submodule pin bump, or a pin turned into a file, is no read error: the change beside it is still measured" {
+  py a.py decide 139; mkdir "$R/sub"
+  git -C "$R" update-index --add --cacheinfo "160000,$(printf '1%.0s' $(seq 40)),sub"; a=$(commit)
+  py a.py decide 159
+  git -C "$R" update-index --cacheinfo "160000,$(printf '2%.0s' $(seq 40)),sub"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'a.py:1 decide 140->160'
+  git -C "$R" rm -q --cached sub; rmdir "$R/sub"; printf 'x\n' >"$R/sub"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+}
+
 @test "a one-line Rust fn ends on its own line, not at a later item's brace" {
   { printf 'fn tiny() -> i32 { 1 }\nstruct S {\n'; for i in $(seq 160); do printf '    f%s: u8,\n' "$i"; done; printf '}\n'; } >"$R/l.rs"
   : >"$R/README"; a=$(git -C "$R" add README && git -C "$R" commit -qm c && git -C "$R" rev-parse HEAD)
@@ -285,6 +298,26 @@ EOF
   assert_output 'b.sh:3 copy block of 6 lines, also a.sh:2'
 }
 
+@test "copy: a block an edit completes around an old line is listed against another file, not its own (negative control)" {
+  cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; blk | head -n 1; echo 'echo b'; } >"$R/b.sh"
+  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g' | head -n 1; } >"$R/c.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; blk; echo 'echo b'; } >"$R/b.sh"
+  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g'; } >"$R/c.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'b.sh:2 copy block of 6 lines, also a.sh:2'
+}
+
+@test "copy: one edit made alike in two files that shared a block adds no copy (negative control)" {
+  cnf 'block-lines 6'
+  for f in a b; do { echo '#!/usr/bin/env bash'; blk; } >"$R/$f.sh"; done; a=$(commit)
+  for f in a b; do { echo '#!/usr/bin/env bash'; blk | sed 's/fetch -q origin/fetch -q --prune origin/'; } >"$R/$f.sh"; done; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
 @test "copy: a function and block moved to another file, or re-indented in place, is no copy (negative control)" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'lookup() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/a.sh"; a=$(commit)
@@ -336,11 +369,11 @@ EOF
   assert_output --partial 'third.sh:2 copy constant LEDGER'
 }
 
-@test "copy: the block fleet-split writes in each entry is no constant copy (negative control: the same lines outside it are)" {
+@test "copy: the tool libs block in each entry is no constant copy (negative control: the same lines outside it are)" {
   cnf 'block-lines 6'
   : >"$R/README"; a=$(commit)
   for t in one two; do
-    { echo '#!/usr/bin/env bash'; echo '# >>> fleet-split: sources this tool'"'"'s libs'; echo 'SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")'; echo '# <<< fleet-split'; } >"$R/$t"
+    { echo '#!/usr/bin/env bash'; echo '# >>> tool libs: sources this tool'"'"'s libs'; echo 'SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")'; echo '# <<< tool libs'; } >"$R/$t"
   done; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
@@ -382,7 +415,7 @@ EOF
   assert_output 'd.sh:2 copy function helper, also b.sh:2'
 }
 
-@test "copy: a conf name, a skipped path, a Rust fn, a Rust test module and a .bats file are not checked" {
+@test "copy: a conf name, a skipped path, a Rust namesake with another body, a Rust test module and a .bats file are not checked" {
   cnf 'name main cmd_*' 'skip vendor/*'
   shf a.sh main 1; shf b.sh cmd_go 1; shf lib.sh helper 1
   { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests {\n'; blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; printf '}\n'; } >"$R/a.rs"
@@ -393,6 +426,24 @@ EOF
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
+}
+
+# rsf <file> <name> <word>... -> a Rust fn with one `let _ = <word>;` line per word, then `0`
+rsf() { { printf 'fn %s() -> u32 {\n' "$2"; for w in "${@:3}"; do printf '    let _ = %s;\n' "$w"; done; printf '    0\n}\n'; } >"$R/$1"; }
+
+@test "copy: a Rust fn alike to a namesake in another file is listed, unless it was that alike at the base (negative control)" {
+  cnf 'block-lines 12'; rsf a.rs read_rows alpha beta gamma delta; rsf c.rs read_rows one two three four; a=$(commit)
+  rsf b.rs read_rows alpha beta gamma delta; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'b.rs:1 copy function read_rows, also a.rs:1'
+  rsf b.rs read_rows alpha beta gamma delta epsilon; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  rsf c.rs read_rows alpha beta gamma delta; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'c.rs:1 copy function read_rows, also a.rs:1'
 }
 
 @test "copy: a Rust test module split out of a src file adds no copy; a crate's tests/ file and a code file still do" {
@@ -605,15 +656,24 @@ real() { mkdir -p "$R/.config/shape-grow"; cp "$BATS_TEST_DIRNAME/../../.config/
 # fn <path> <name> <line>... -> a bash file of one function with those lines
 fn() { mkdir -p "$(dirname "$R/$1")"; { printf '#!/usr/bin/env bash\n%s() {\n' "$2"; printf '  %s\n' "${@:3}"; printf '}\n'; } >"$R/$1"; }
 EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a wake (dispatch-wake.sh) for the tool above'
+TOOLS='agent-queue fleet-dispatch agent-land agent-ask claude-acct fleet-shepherd fleet-triage fleet-bench fleet-sessions'
+# sg <arg>... -> shape-grow with every tool's bash growth covered by a Bash: line and its line left out, so a
+# coupling case reads only the edges, writes and placement it is about (the bash cases below read it whole)
+sg() {
+  local out rc=0
+  out=$("$SG" --body - "$@" <<<"Bash: ar-1 $TOOLS") || rc=$?
+  grep -v ' fleet_bash_lines grew ' <<<"$out" || true
+  return "$rc"
+}
 
 @test "coupling: a new fleet-bench -> fleet-dispatch call is listed (the P1 check); a call on an allow line is not" {
   real; fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json'; a=$(commit)
   fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json' 'x=$(fleet-dispatch promote "$r")'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  run --separate-stderr sg -C "$R" "$a" "$b"
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
   fn .local/bin/fleet-bench show 'agent-queue list' 'fleet-dispatch stopped --json' 'agent-queue show "$s"'; c=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  run --separate-stderr sg -C "$R" "$a" "$c"
   assert_success
   assert_output ''
 }
@@ -622,12 +682,12 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   real; fn .local/bin/agent-queue add 'fleet-dispatch pull-after "$r"'; fn .local/bin/fleet-dispatch go 'claude-acct pick'; a=$(commit)
   fn .local/bin/agent-queue add 'fleet-dispatch pull-after "$r"' 'fleet-dispatch start --item "$s"'
   fn .local/bin/fleet-dispatch go 'claude-acct pick' 'claude-acct park "$s"'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  run --separate-stderr sg -C "$R" "$a" "$b"
   assert_failure 1
   assert_line "agent-queue edge agent-queue -> fleet-dispatch 1->2 calls, $EDGE"
   assert_line "fleet-dispatch edge fleet-dispatch -> claude-acct 1->2 calls, $EDGE"
   fn .local/bin/agent-queue add 'true'; c=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  run --separate-stderr sg -C "$R" "$b" "$c"
   assert_success
   assert_output ''
 }
@@ -636,11 +696,11 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped'; a=$(commit)
   fn .local/bin/fleet-bench show 'fleet-dispatch stopped' '# fleet-dispatch promote' 'echo "fleet-dispatch promote"' \
     "x='fleet-dispatch promote'" 'cat <<EOF' 'fleet-dispatch promote' 'EOF' 'f=.config/fleet-dispatch/x .local/bin/fleet-dispatch'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  run --separate-stderr sg -C "$R" "$a" "$b"
   assert_success
   assert_output ''
   fn .local/bin/fleet-bench show 'fleet-dispatch stopped' '"$BIN/fleet-dispatch" promote' ': "${PROMOTE_CMD:=timeout 9 fleet-dispatch promote}"'; c=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  run --separate-stderr sg -C "$R" "$b" "$c"
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->3 calls, $EDGE"
 }
@@ -649,7 +709,7 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   real; fn .local/bin/agent-land show 'fleet-dispatch stopped' '"$(dirname "$(readlink -f "$0")")/fleet-dispatch" validate'; a=$(commit)
   rm "$R/.local/bin/agent-land"; mkdir -p "$R/.local/src/agent-land"
   fn .local/src/agent-land/agent-land show 'fleet-dispatch stopped' '"$LAND_BIN/fleet-dispatch" validate'; ln -s ../src/agent-land/agent-land "$R/.local/bin/agent-land"; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  run --separate-stderr sg -C "$R" "$a" "$b"
   assert_success
   assert_output ''
 }
@@ -658,7 +718,7 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   real; fn .local/bin/fleet-bench show 'true'; a=$(commit)
   fn .local/bin/fleet-bench show 'n=${#ids[@]}; fleet-dispatch kick' 'echo $((1<<n))' 'fleet-dispatch fill' \
     '"$HOME/.local/bin/fleet-dispatch" stopped' '"$HOME"/.local/bin/fleet-dispatch stopped' 'cat <<\EOF' 'fleet-dispatch promote'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  run --separate-stderr sg -C "$R" "$a" "$b"
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->4 calls, $EDGE"
 }
@@ -666,10 +726,10 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
 @test "coupling: code in the tool's .local/src folder is the tool's; a move there is clean, a call added there is listed" {
   real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped'; a=$(commit)
   fn .local/bin/fleet-bench main 'show'; fn .local/src/fleet-bench/lib/show.sh show 'fleet-dispatch stopped'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  run --separate-stderr sg -C "$R" "$a" "$b"
   assert_success
   fn .local/src/fleet-bench/lib/show.sh show 'fleet-dispatch stopped' 'fleet-dispatch fill'; c=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  run --separate-stderr sg -C "$R" "$b" "$c"
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
 }
@@ -682,16 +742,16 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE"
 }
 
-@test "coupling: an UPPER write a function does not declare local is listed; local, env prefix, the line after a read loop and conf load are not" {
+@test "coupling: an UPPER write a function does not declare local is listed; local (after bare names too), env prefix, the line after a read loop and conf load are not" {
   real; fn .local/bin/fleet-dispatch pick 'local N' 'N=1'; a=$(commit)
-  fn .local/bin/fleet-dispatch pick 'local N' 'N=1' 'local M=2' 'M=3' 'DRY=1 agent-queue list' 'export VAR=1' \
+  fn .local/bin/fleet-dispatch pick 'local N' 'N=1' 'local M=2' 'M=3' 'local P Q=1' 'Q=4' 'DRY=1 agent-queue list' 'export VAR=1' \
     'read -r A B <<<"$x"' 'case $1 in a) ARM=1 ;; esac' 'local n=$1; AFTER=2' \
     'while IFS= read -r l; do' 'IFS=: read -r f <<<"$l"' 'done'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  run --separate-stderr sg -C "$R" "$a" "$b"
   assert_failure 1
   assert_output 'fleet-dispatch upper 0->5 un-local UPPER writes: make each local, or return the value'
   fn .local/bin/fleet-dispatch dispatch_conf_load 'LIMIT=4' 'DRY=0'; c=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  run --separate-stderr sg -C "$R" "$b" "$c"
   assert_success
   assert_output ''
 }
@@ -699,15 +759,15 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
 @test "coupling: the conf is read at the base, so a change cannot set or loosen its own; an allow line up a layer exits 2" {
   fn .local/bin/fleet-bench show 'true'; a=$(commit)
   real; fn .local/bin/fleet-bench show 'fleet-dispatch promote'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  run --separate-stderr sg -C "$R" "$a" "$b"
   assert_success
   echo 'allow fleet-bench fleet-dispatch' >>"$R/.config/shape-grow/coupling.conf"; fn .local/bin/fleet-bench show 'fleet-dispatch promote' 'fleet-dispatch fill'; c=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  run --separate-stderr sg -C "$R" "$b" "$c"
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 1->2 calls, $EDGE"
   echo 'allow agent-queue fleet-dispatch' >>"$R/.config/shape-grow/coupling.conf"; d=$(commit)
   fn .local/bin/fleet-bench show 'true'; e=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$d" "$e"
+  run --separate-stderr sg -C "$R" "$d" "$e"
   assert_failure 2
   [[ "$stderr" == *'allow agent-queue fleet-dispatch: both must have a layer'* ]]
 }
@@ -715,11 +775,11 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
 @test "coupling: a new .local/lib/*.sh needs two tools that source it" {
   real; fn .local/bin/a run 'true'; a=$(commit)
   fn .local/lib/share.sh helper 'true'; fn .local/bin/a run '. "$HOME/.local/lib/share.sh"'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  run --separate-stderr sg -C "$R" "$a" "$b"
   assert_failure 1
   assert_output ".local/lib/share.sh new lib sourced by 1 tool(s) (.local/bin/a), needs 2: code one tool sources goes in that tool's folder, .local/src/<tool>/lib/"
   fn .local/bin/b run 'source "$HOME/.local/lib/share.sh"'; c=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  run --separate-stderr sg -C "$R" "$a" "$c"
   assert_success
   assert_output ''
 }
@@ -727,20 +787,51 @@ EDGE='no allow line in .config/shape-grow/coupling.conf: call down, or leave a w
 @test "coupling: a new .local/bin file named for a tool that has a folder is listed; in the folder, or for a tool with none, it is not" {
   real; fn .local/src/foo/foo main 'true'; mkdir -p "$R/.local/bin"; ln -s ../src/foo/foo "$R/.local/bin/foo"; a=$(commit)
   fn .local/bin/foo-extra main 'true'; b=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  run --separate-stderr sg -C "$R" "$a" "$b"
   assert_failure 1
   assert_output '.local/bin/foo-extra new file of foo, which has a folder: put it in .local/src/foo/'
   rm "$R/.local/bin/foo-extra"; fn .local/src/foo/extra main 'true'; fn .local/bin/bar-extra main 'true'; c=$(commit)
-  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  run --separate-stderr sg -C "$R" "$a" "$c"
   assert_success
   assert_output ''
 }
 
-@test "coupling: --coupling prints each ratcheted pair's call sites and each tool's UPPER writes" {
+@test "coupling: --coupling prints each ratcheted pair's call sites, each tool's UPPER writes and its bash code lines" {
   real; fn .local/bin/fleet-bench show 'fleet-dispatch stopped' 'fleet-dispatch fill' 'agent-queue list' 'X=1'; commit >/dev/null
   run --separate-stderr "$SG" --coupling -C "$R"
   assert_success
-  assert_output $'edge fleet-bench -> fleet-dispatch 2\nupper fleet-bench 1'
+  assert_output $'edge fleet-bench -> fleet-dispatch 2\nupper fleet-bench 1\nbash fleet-bench 6'
+}
+
+@test "coupling: a line of shell code added to a fleet tool is listed; a comment, a blank line or a shrink is not" {
+  real; fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok'; a=$(commit)
+  fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok' 'echo more'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output "fleet-dispatch fleet_bash_lines grew 4->5 code lines: put the new logic in the fleet crate, or delete as many lines of this tool's bash"
+  fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok' '# why it is so' '' 'cat <<EOF' 'text' 'EOF'; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_failure 1
+  assert_output --partial 'fleet-dispatch fleet_bash_lines grew 4->7 code lines'
+  fn .local/src/fleet-dispatch/lib/pick.sh pick 'agent-queue list' 'echo ok' '# why it is so' ''; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$d"
+  assert_success
+  assert_output ''
+  fn .local/src/fleet-dispatch/lib/pick.sh pick 'echo ok'; e=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$e"
+  assert_success
+  assert_output ''
+}
+
+@test "coupling: a Bash: line naming the tool covers its growth; a Dup: line or another tool does not" {
+  real; fn .local/bin/fleet-bench show 'true'; a=$(commit)
+  fn .local/bin/fleet-bench show 'true' 'echo more'; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<'Bash: ar-12 fleet-bench'
+  assert_success
+  assert_output "fleet-bench fleet_bash_lines grew 3->4 code lines: put the new logic in the fleet crate, or delete as many lines of this tool's bash [Bash: ar-12]"
+  run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<$'Dup: ar-12 fleet-bench\nBash: ar-12 fleet-dispatch'
+  assert_failure 1
+  assert_output "fleet-bench fleet_bash_lines grew 3->4 code lines: put the new logic in the fleet crate, or delete as many lines of this tool's bash"
 }
 
 # The epic's closing proof (ar-6688 P11), on the real tree and the real conf. The ratchet stops growth; these

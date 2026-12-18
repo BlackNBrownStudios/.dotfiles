@@ -26,6 +26,48 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
+@test "reap: a red watch item in review whose Sentinel reading since its watch hold still trips skips the live recheck; an older reading rechecks (ar-9334)" {
+  pr_item MERGED
+  agent-queue set fix-crash "tags=red watch" "title=check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
+  stub watch-companion-loop 'echo "$*" >> "$NOTES_FIXTURE/watch.calls"; [ "$1" = quarantined ] && exit 0; exit "$(cat "$NOTES_FIXTURE/watch.rc")"'
+  echo 1 > "$NOTES_FIXTURE/watch.rc"
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # The loop's own reading, taken after the park, still trips: the pass leaves it in review with no 85 s recheck.
+  local w="$HOME/.local/state/watch-companion"
+  mkdir -p "$w"
+  echo TRIP > "$w/spend.state"
+  echo $(( $(date +%s) + 60 )) > "$w/spend.lastrun"
+  : > "$NOTES_FIXTURE/watch.calls"
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  refute grep -q recheck "$NOTES_FIXTURE/watch.calls"
+  # A review item reap does not hold for its watch (parked on its PR before the merge) rechecks live, however new the reading.
+  rm -f "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  run cmd_reap
+  grep -q recheck "$NOTES_FIXTURE/watch.calls" || fail "no live recheck without a watch hold: $(cat "$NOTES_FIXTURE/watch.calls")"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # NEGATIVE CONTROL: a reading older than the hold decides nothing, so the close rechecks live, and closes on OK.
+  : > "$NOTES_FIXTURE/watch.calls"
+  echo 0 > "$w/spend.lastrun"
+  echo 0 > "$NOTES_FIXTURE/watch.rc"
+  run cmd_reap
+  grep -q recheck "$NOTES_FIXTURE/watch.calls" || fail "no live recheck: $(cat "$NOTES_FIXTURE/watch.calls")"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+}
+
+@test "reap: an active list past the kernel's 128 KB a variable closes its merged item; the pass's snapshot is never exported (ar-9334)" {
+  pr_item MERGED
+  # Three queued items of 60 KB each: one argument each stays under MAX_ARG_STRLEN, their list does not.
+  local pad i
+  pad=$(head -c 61440 /dev/zero | tr '\0' x)
+  for i in 1 2 3; do agent-queue add --project game --slug "pad-$i" "chore(game): pad $i $pad" >/dev/null; done
+  [ "$(agent-queue list --json --state active | wc -c)" -gt 131072 ]
+  run cmd_reap
+  refute_output --partial 'Argument list too long'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+}
+
 @test "reap: a red watch item whose recheck finds the Sentinel lock busy waits REAP_WATCH_WAIT_S, not the loop's 600 s, and closes on a later pass (ar-6530)" {
   pr_item MERGED
   agent-queue set fix-crash "tags=red watch" "title=check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
@@ -43,24 +85,28 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
-@test "reap: a stuck item whose agent board refuses the row says so on stderr, pages nobody, and files it once the board takes it" {
+@test "reap: a stuck item whose ask agent-ask refuses says so on stderr, pages nobody, and asks once agent-ask takes it (ar-9811)" {
   pr_item OPEN
   : > "$NOTES_FIXTURE/pr.state"
-  printf '6\ngame takes a session row only as an evidenced fault\n' > "$NOTES_FIXTURE/refuse.game"
+  local id real="$SANDBOX/bin/agent-ask.real"; cp -P "$SANDBOX/bin/agent-ask" "$real"
+  stub agent-ask "[ \"\$1\" != post ] || [ ! -e '$NOTES_FIXTURE/ask.refuse' ] || { echo 'asks dir not writable' >&2; exit 1; }; exec '$real' \"\$@\""
+  touch "$NOTES_FIXTURE/ask.refuse"
   run cmd_reap
   printf '%s 0\n%s\n' "$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))" "$(sed -n 2p "$FLEET_DISPATCH_DIR/stuck/fix-crash")" > "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (not filed: the game board did not take the row (notes exit 6))'
-  # notes' own reason rides on the line, since exit 6 is the gate or the daily cap and only it tells which (ar-7558)
-  assert_output --partial 'fleet-dispatch: the game board did not take the row (notes exit 6: game takes a session row only as an evidenced fault): chore(review): reap has not read PR o/game#12'
-  # NEGATIVE CONTROL: a refused row is not marked filed, so the next pass tries again
+  assert_output --partial 'queue item fix-crash (not asked: agent-ask post exit 1)'
+  # agent-ask's own reason rides on the stderr line
+  assert_output --partial 'fleet-dispatch: ask_stuck: agent-ask post took no ask about queue item fix-crash (exit 1: asks dir not writable)'
+  # NEGATIVE CONTROL: a refused post is not marked asked, so the next pass tries again
   run cmd_reap
-  assert_output --partial 'not filed: the game board did not take the row'
-  rm "$NOTES_FIXTURE/refuse.game"
+  assert_output --partial 'not asked: agent-ask post exit 1'
+  rm "$NOTES_FIXTURE/ask.refuse"
   run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (on the game board)'
+  id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
   run cmd_reap
-  refute_output --partial 'agent row'
+  refute_output --partial 'fix-crash'
+  assert_not_called 'ptask game --owner agent add'
   assert_equal "$(grep -c 'agent-notify' "$NOTES_FIXTURE/calls.log")" 0
 }
 
@@ -108,9 +154,10 @@ load 'fleet_dispatch_reap_ended'
   assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
   [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, unanswered for 600s; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
   grep -q 'host razer-laptop lost, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the lost host'
+  grep -q 'razer-laptop does not answer ctl-hel1 either' "$FLEET_DISPATCH_JOURNAL" || fail 'requeued with no second lease home confirming the host is down'
   run item_brief "$it"
   assert_output --partial 'left its unfinished work on branch feat/fix at abc123 on origin'
-  assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering or rebooted: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'
+  assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering, rebooted or ran out of memory: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'
 }
 
 
@@ -143,4 +190,73 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial 'Its last note: patched the parser, tests next'
   # The lost run's session stays named on the item: the Stop hook's fence for a host that wakes up.
   assert_equal "$(agent-queue show fix-crash --json | jq -r .lost)" 'razer-laptop sid-a'
+}
+
+
+@test "reap: a parked PR is read once a reap, before its loop; a reading that moved since is confirmed live before a lander is queued (ar-9642)" {
+  local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" NONE
+  # A state read pops the next line of pr.seq (none left: unreadable); any other gh call reads pr.state.
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq"); [ -n "$l" ] || exit 1; sed -i 1d "$NOTES_FIXTURE/pr.seq"; printf "%s\n" "$l"; exit ;; esac
+[ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+  printf 'OPEN - %s NONE\n' "$h1" > "$NOTES_FIXTURE/pr.seq"; : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_equal "$(grep -c 'statusCheckRollup,mergeable' "$NOTES_FIXTURE/calls.log")" 1
+  refute_output --partial 'could not read'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # Green at the reap's start, a new head with no checks by the time its owner is chosen: no lander yet.
+  printf 'OPEN - %s PASS\nOPEN - %s NONE\n' "$h1" "$h2" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  grep -q "queue item fix-crash: PR o/game#12 read OPEN - $h2 NONE live" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the moved reading'
+  # Cut on runner timeouts at the reap's start, at a new head by the time it is acted on: no rerun of the old head's
+  # jobs. Where both reads agree, the rerun runs (fleet_dispatch_reap_pr_part4.bats, runner timeouts).
+  printf 'OPEN - %s INFRA MERGEABLE 101 -\nOPEN - %s INFRA MERGEABLE 102 -\n' "$h1" "$h2" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  refute_output --partial 'rerun queue item'
+  assert_not_called 'gh run rerun'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.rerun_tries // ""')" ''
+  # NEGATIVE CONTROL: the live read agrees with the prefetch, so the green PR gets its lander.
+  printf 'OPEN - %s PASS\nOPEN - %s PASS\n' "$h2" "$h2" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
+}
+
+
+@test "reap: a live read of mergeable UNKNOWN agrees with the prefetch's; any other moved field still waits (ar-9893)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" NONE
+  gh_script 'case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq"); [ -n "$l" ] || exit 1; sed -i 1d "$NOTES_FIXTURE/pr.seq"; printf "%s\n" "$l"; exit ;; esac
+[ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+  # NEGATIVE CONTROL: the checks moved between the reads, so the item still waits for the next pass.
+  printf 'OPEN - %s PASS CONFLICTING - -\nOPEN - %s FAIL UNKNOWN - -\n' "$h1" "$h1" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  refute_output --partial 'queue item fix-crash (PR'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  # Conflicting at the reap's start, UNKNOWN live while GitHub recomputes after a base push: the lander is queued.
+  printf 'OPEN - %s PASS CONFLICTING - -\nOPEN - %s PASS UNKNOWN - -\n' "$h1" "$h1" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+}
+
+@test "reap: a prefetch that read mergeable UNKNOWN routes on the live read, so a PR conflicting live gets the conflict lander, not a green one (ar-9893)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" NONE
+  gh_script 'case "$*" in *statusCheckRollup,mergeable*) l=$(head -n 1 "$NOTES_FIXTURE/pr.seq"); [ -n "$l" ] || exit 1; sed -i 1d "$NOTES_FIXTURE/pr.seq"; printf "%s\n" "$l"; exit ;; esac
+[ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
+  printf 'OPEN - %s PASS UNKNOWN - -\nOPEN - %s PASS CONFLICTING - -\n' "$h1" "$h1" > "$NOTES_FIXTURE/pr.seq"
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
+  refute_output --partial 'green'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .land_tries)" "1 $h1 conflict"
 }

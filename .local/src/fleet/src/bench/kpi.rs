@@ -70,6 +70,18 @@ pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
     }
 }
 
+pub(super) fn string(s: &str) -> Value {
+    Value::Str(s.into())
+}
+
+/// jq's `d` in the tables: `-` for null, else the value's text.
+pub(super) fn dash(v: &Value) -> String {
+    match v {
+        Value::Null => "-".into(),
+        v => v.text(),
+    }
+}
+
 /// jq's `split(" ")` on a key list: none for an empty one, an empty key between two spaces.
 pub(super) fn split(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(move |_| !s.is_empty())
@@ -151,11 +163,14 @@ fn canary_batch(r: &Value) -> String {
     }
 }
 
-/// The entry's `canary_base`: claude as dispatch runs it, no pinned effort.
+/// The entry's `canary_base`: claude as dispatch runs it, no pinned effort, the full context.
 fn canary_base(r: &Value) -> bool {
     let claude = Value::Str("claude".into());
     let none = Value::Str(String::new());
-    r.or("harness", &claude) == &claude && r.or("effort", &none) == &none
+    let full = Value::Str("full".into());
+    r.or("harness", &claude) == &claude
+        && r.or("effort", &none) == &none
+        && r.or("context", &full) == &full
 }
 
 /// A canary score row and its pass once graded (the entry's `canary_graded`): null for an
@@ -581,7 +596,7 @@ impl Grade {
         let empty = Value::Obj(Vec::new());
         let c = self.live.or(k, &empty);
         let mut v = row(number(c.at("7d")), number(c.at("28d")), false);
-        for x in ["n", "bad_rate", "claude_rate"] {
+        for x in ["n", "unserved", "bad_rate", "claude_rate"] {
             if c.at(x) != &Value::Null {
                 v.push((x.into(), c.at(x).clone()));
             }
@@ -867,6 +882,25 @@ mod tests {
     const T: i64 = 1_765_000_000;
 
     #[test]
+    fn the_canary_baseline_is_claude_at_no_pinned_effort_on_the_full_context() {
+        for row in [
+            r#"{}"#,
+            r#"{"harness":"claude","effort":"","context":"full"}"#,
+            r#"{"context":null}"#,
+        ] {
+            assert!(canary_base(&v(row)), "{row} is the baseline");
+        }
+        for row in [
+            r#"{"harness":"codex"}"#,
+            r#"{"effort":"high"}"#,
+            r#"{"context":"domain"}"#,
+            r#"{"context":"minimal"}"#,
+        ] {
+            assert!(!canary_base(&v(row)), "{row} is a lane of its own");
+        }
+    }
+
+    #[test]
     fn a_key_list_splits_as_jq_splits_it() {
         fn got(s: &str) -> Vec<&str> {
             split(s).collect()
@@ -985,7 +1019,7 @@ mod tests {
     fn grade(limits: &str, counts: &str) -> Grade {
         Grade {
             live: v(
-                r#"{"buzzes":{"7d":3,"28d":"x","n":4},"owner_debt":2,"parity_bad_gap_a":{"7d":0.2}}"#,
+                r#"{"buzzes":{"7d":3,"28d":"x","n":4,"unserved":1},"owner_debt":2,"parity_bad_gap_a":{"7d":0.2}}"#,
             ),
             limits: v(limits),
             counts: v(counts),
@@ -1019,7 +1053,7 @@ mod tests {
         );
         assert_eq!(
             r.at("buzzes").to_json(),
-            r#"{"7d":3,"28d":null,"now":false,"n":4,"threshold":2.0,"bound":"max","status":"past"}"#
+            r#"{"7d":3,"28d":null,"now":false,"n":4,"unserved":1,"threshold":2.0,"bound":"max","status":"past"}"#
         );
         assert_eq!(
             r.at("parity_bad_gap_a").to_json(),

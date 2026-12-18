@@ -146,7 +146,7 @@ fn shipped_versions<'l>(links: &'l Links, p: &str) -> Option<&'l Vec<LabVersion>
 /// A project whose tag glob matches nothing while the lab has shipped versions of it.
 fn unmatched_glob(p: &str, line: &Line, versions: &[LabVersion]) -> Option<String> {
     let glob = line.glob.as_ref()?;
-    (line.line == "none" && line.error.is_none() && !versions.is_empty()).then(|| {
+    (line.kind == "none" && line.error.is_none() && !versions.is_empty()).then(|| {
         format!(
             "{p}: tag glob {glob} matches no tag, and the lab has {} shipped version(s)",
             versions.len()
@@ -199,7 +199,7 @@ impl Graph<'_> {
             .filter_map(|(k, t)| Some((repo_key(t.get("github")?.as_str()?), *k)))
             .collect();
         for r in runs.iter().filter(|r| {
-            r.conclusion.as_deref() == Some("success")
+            r.result.as_deref() == Some("success")
                 && crate::fleet::ts(&r.created_at).is_some_and(|c| c >= from)
         }) {
             let Some(key) = key_of.get(&repo_key(&r.repo)) else {
@@ -230,7 +230,7 @@ impl Graph<'_> {
                 continue;
             };
             out.extend(unmatched_glob(p, line, versions));
-            if line.line != "release" {
+            if line.kind != "release" {
                 continue;
             }
             out.extend(self.tag_findings(p, line, versions, links.since, now));

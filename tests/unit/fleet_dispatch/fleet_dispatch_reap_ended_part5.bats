@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 183 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 203 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one and 15 for the three ar-10186 ones; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -40,6 +40,8 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial 'requeued queue item fix-crash (its host razer-laptop is lost)'
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .salvage // "-", .lost] | join("|")' <<<"$it")" 'queued|-|razer-laptop sid-a'
+  # Its tree is left to wt gc there: an archive would wait on the dead host's ssh (reap_archive, ar-9532).
+  if grep -q "fix-crash's tree" "$FLEET_DISPATCH_JOURNAL"; then fail "reap tried to archive a tree on a lost host"; fi
   # The run went with the machine: counted by its cause, never scored (ar-4725).
   assert_called 'model-lane outcome r-lost unrated --cause lost'
   run item_brief "$it"
@@ -70,6 +72,44 @@ load 'fleet_dispatch_reap_ended'
   refute_output --partial 'requeued queue item fix-crash'
   [ -n "$(qitem running fix-crash)" ] || fail "a dispatcher cut off re-queued a worker's item"
   grep -q 'this machine has not synced the store in 30 minutes either' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the missing witness'
+}
+
+
+# The ctl-hel1-to-workstation shape (2026-12-17): the lease holder could not resolve the workstation's house-only .lan
+# name, so its reap read the workstation lost while every other home reached it and its sessions ran on.
+@test "reap re-queues no item of a worker only this machine cannot reach: a lease home that reaches it keeps it running (ar-10186)" {
+  lost_host_item
+  stub fleet-host-run 'exit 0'   # ctl-hel1's own ssh to razer-laptop answers
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  [ -n "$(qitem running fix-crash)" ] || fail "re-queued a live item its host's other lease home still reaches"
+  grep -q 'ssh .*kb@192.0.2.27' "$NOTES_FIXTURE/calls.log" || fail 'ctl-hel1 was never asked'
+  grep -q "razer-laptop has not answered here for 600s but answers ctl-hel1, so this machine's link to it is the fault" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line naming the peer that reaches it'
+}
+
+
+@test "reap re-queues no item of a lost-looking worker while no other lease home answers to confirm it (ar-10186)" {
+  lost_host_item
+  rm "$NOTES_FIXTURE/ssh.up"   # ctl-hel1 does not answer this machine either
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  [ -n "$(qitem running fix-crash)" ] || fail "re-queued an item with no second witness that its host is down"
+  grep -q 'no other lease home answered to confirm it is down' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the missing second witness'
+}
+
+
+@test "reap takes no second lease home's miss as a witness when that home cannot resolve the worker's name either (ar-10186 review)" {
+  lost_host_item
+  stub fleet-host-run 'echo "ssh: Could not resolve hostname pc-home.lan: Name or service not known" >&2; exit 255'
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "a home that shares this machine's resolver fault confirmed a live worker lost"
+  grep -q 'no other lease home answered to confirm it is down' "$FLEET_DISPATCH_JOURNAL" || fail 'counted a resolver fault as a witness'
 }
 
 
@@ -211,8 +251,8 @@ load 'fleet_dispatch_reap_ended'
   [ -n "$(qitem review parked)" ] || fail "a replay in review moved its item"
   [ -e "$(rec parked:parked)" ] && [ -e "$(rec taken:taken)" ] || fail "a kept replay lost its record"
   [ ! -e "$(rec ended:ended)" ] || fail "a gone session kept its record"
-  # An item waiting on its replay's session (an ask from the run) keeps it too.
-  started_item asked lab:game-agent-asked '' '' human waiting
+  # An item in review on its replay's session (a run that asked from review) keeps it too.
+  started_item asked lab:game-agent-asked '' '' human review
   printf 'lab\tgame-agent-asked\t\n' > "$(rec asked:asked)"; echo asked > "$NOTES_FIXTURE/tmux.option.game-agent-asked.@headless"
   echo game-agent-asked >> "$NOTES_FIXTURE/tmux.sessions.lab"
   run reap_replays
@@ -328,4 +368,50 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   [ -n "$(qitem review fix-crash)" ] || fail "a worker's item whose tmux session is gone was not released once origin answered"
   grep -qF 'queue item fix-crash in review on its open PR o/game#12' "$FLEET_DISPATCH_JOURNAL" || fail "no log line for the review park"
+}
+
+
+@test "a done line a catch-up import put in behind the read's offset is read from the record's rewind mark, and the next read goes on from its offset (ar-10097)" {
+  local pub="$SANDBOX/dot" priv="$SANDBOX/dot-private" dir="$SANDBOX/cursors" d z a w b
+  for d in "$pub" "$priv"; do git init -q "$d"; done
+  git -C "$pub" remote add origin git@github.com:Me/.dotfiles.git
+  git -C "$priv" remote add origin https://github.com/Me/.dotfiles-private
+  mkdir -p "$dir"
+  sandbox_fleet --self hp
+  stub autopull 'echo "autopull $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub dotfiles-autopull 'echo "dotfiles-autopull $*" >> "$NOTES_FIXTURE/calls.log"'
+  PUB=$pub PRIV=$priv NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  export DOTFILES_AUTOPULL="$SANDBOX/bin/autopull"
+  unset INVOCATION_ID
+  a='{"ts":"2026-12-16T18:00:00-08:00","action":"item-set","pr":"Me/.dotfiles#2"}'
+  b='{"ts":"2026-12-16T21:00:00-08:00","action":"item-set","pr":"Me/.dotfiles#3"}'
+  z='{"ts":"2026-12-16T17:00:00-08:00","action":"done","pr":"Me/.dotfiles-private#6"}'
+  printf '%s\n' "$z" "$a" "$b" > "$NOTES_INGEST"
+  # The first read starts at the end even with a mark: a whole worker record imported before it is not news.
+  echo 0 > "$SANDBOX/ingest.rewound"
+  run pull_live "$dir"
+  assert_not_called "autopull --now $priv"
+  [ ! -e "$SANDBOX/ingest.rewound" ] && [ ! -e "$dir/pull.rewound" ] || fail "the first read kept the mark"
+  assert_equal "$(cat "$dir/pull.offset")" "$(stat -c %s "$NOTES_INGEST")"
+  # A worker back after hours: notes ingest import puts its done line in at its stamp, behind the
+  # offset, and marks the byte it rewrote from (ingest.rs `rewound`).
+  w='{"ts":"2026-12-16T19:00:00-08:00","action":"done","pr":"Me/.dotfiles-private#7"}'
+  printf '%s\n' "$z" "$a" "$w" "$b" > "$NOTES_INGEST"
+  echo "$(( ${#z} + ${#a} + 2 ))" > "$SANDBOX/ingest.rewound"
+  run pull_live "$dir"
+  assert_success
+  assert_called "autopull --now $priv --bg"
+  [ ! -e "$SANDBOX/ingest.rewound" ] && [ ! -e "$dir/pull.rewound" ] || fail "the rewind mark outlived the read that took it"
+  assert_equal "$(cat "$dir/pull.offset")" "$(stat -c %s "$NOTES_INGEST")"
+  # The next read with nothing new goes on from its offset and pulls nothing.
+  : > "$NOTES_FIXTURE/calls.log"
+  run pull_live "$dir"
+  assert_not_called "autopull --now $priv"
+  # A mark a killed read took but did not finish is read by the next one.
+  : > "$NOTES_FIXTURE/calls.log"
+  printf '%s\n' "$z" "$a" "$w" '{"ts":"2026-12-16T20:00:00-08:00","action":"done","pr":"Me/.dotfiles#4"}' "$b" > "$NOTES_INGEST"
+  echo "$(( ${#z} + ${#a} + ${#w} + 3 ))" > "$dir/pull.rewound"
+  run pull_live "$dir"
+  assert_called "autopull --now $pub --bg"
+  [ ! -e "$dir/pull.rewound" ] || fail "a finished read kept the taken mark"
 }

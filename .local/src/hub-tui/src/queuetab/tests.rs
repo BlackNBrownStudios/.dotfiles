@@ -7,7 +7,7 @@ use hub_core::table::Row;
 
 pub fn fixture() -> Queue {
     let jsonl = concat!(
-        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"waiting","task":"Pick a side\nmore"}"#,
+        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"queued","tags":"ask:a1","task":"Pick a side\nmore"}"#,
         "\n",
         r#"{"slug":"fix-menu","project":"game","mode":"oneshot","priority":"high","queued":"2026-11-03T10:10:00Z","started":"2026-11-03T10:20:00Z","session":"lab:game-agent-3","state":"running","task":"Fix the menu"}"#,
         "\n",
@@ -33,8 +33,10 @@ pub fn fixture() -> Queue {
         verdict: Some(Verdict {
             exceptions: vec![VerdictLine {
                 level: Level::Warn,
-                text: "Dispatch paused 2h00m: load 31 is over its cap of 24".into(),
-                act: "See the fleet-pace skill".into(),
+                text: hub_core::display::Shown::note(
+                    "Dispatch paused 2h00m: load 31 is over its cap of 24",
+                ),
+                act: hub_core::display::Shown::next("See the fleet-pace skill"),
                 run: "",
                 to: String::new(),
                 node: "dispatch",
@@ -79,15 +81,15 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
     .join("\n")
 }
 
-/// Three ranked rows: an auto one with a verdict, a held auto one, a human-lane manual one. The
+/// Three ranked rows: an auto one with a verdict, a held auto one, a human-owned manual one. The
 /// heading and the fold hold the two agent rows, the agent backlog (`Candidates::backlog`).
 pub fn cands() -> Candidates {
     hub_core::queue::parse_candidates(concat!(
-        r##"{"profile":"bnb","project":"shape-city","lane":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high <!-- id:bar-17 -->","why":"due today, #high, beta","auto":true,"verdict":"dispatch","held":false}"##,
+        r##"{"profile":"bnb","project":"shape-city","owner":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high <!-- id:bar-17 -->","why":"due today, #high, beta","auto":true,"verdict":"dispatch","held":false}"##,
         "\n",
-        r##"{"profile":"bnb","project":"unity-core-playground","lane":"agent","key":"ucp-408","text":"- [ ] fix(cutscene): smooth the blend #requested <!-- id:ucp-408 -->","why":"requested, #high, beta, 5d old","auto":true,"verdict":"unjudged","held":true,"area":"unity"}"##,
+        r##"{"profile":"bnb","project":"unity-core-playground","owner":"agent","key":"ucp-408","text":"- [ ] fix(cutscene): smooth the blend #requested <!-- id:ucp-408 -->","why":"requested, #high, beta, 5d old","auto":true,"verdict":"unjudged","held":true,"area":"unity"}"##,
         "\n",
-        r##"{"profile":"personal","project":"trader","lane":"human","key":"tr-41","text":"- [ ] backtest report <!-- id:tr-41 -->","why":"#high, alpha, 9d old","auto":false,"verdict":"unjudged","held":false}"##,
+        r##"{"profile":"personal","project":"trader","owner":"human","key":"tr-41","text":"- [ ] backtest report <!-- id:tr-41 -->","why":"#high, alpha, 9d old","auto":false,"verdict":"unjudged","held":false}"##,
         "\n",
     ))
 }
@@ -138,7 +140,7 @@ fn the_table_opens_exceptions_first_with_every_column() {
     let order = ["Pick a side", "Fix the menu", "Next", "Sweep", "Landed"];
     let pos: Vec<usize> = order.iter().map(|t| s.find(t).unwrap()).collect();
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{s}");
-    // A waiting row: needs you, in its state for 2h55 (since started), no PR.
+    // A row an ask holds: needs you, in its state for 2h55 (since started), no PR.
     let waiting = line(&s, "Pick a side");
     assert!(
         waiting.contains("needs you") && waiting.contains("2h55"),
@@ -282,7 +284,7 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
     // PLAN, MODE, ACCT, PTS, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, PR, IN; HOLD keeps its place); STATE and TITLE never do.
     assert_eq!(
         heads(80),
-        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD"],
+        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "IN"],
         "{}",
         text(&q, &all(), 80)
     );
@@ -578,7 +580,7 @@ fn enter_opens_the_detail_with_every_header_and_the_timeline_in_minutes() {
     assert!(text(&q, &v, 100).contains("HISTORY  reading..."));
     let step = hub_core::item_history::Line {
         at: "2026-11-03T09:30:00Z".into(),
-        text: "merged o/r#7".into(),
+        text: hub_core::display::Shown::note("merged o/r#7"),
     };
     let read = History {
         attempts: 2,
@@ -875,7 +877,7 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     assert!(b.contains("auto held") && !b.contains("unjudged"), "{b}");
 
     let many: Vec<String> = (0..hub_core::queue::CANDIDATES_SHOWN + 5)
-        .map(|i| format!(r#"{{"key":"k-{i}","lane":"agent"}}"#))
+        .map(|i| format!(r#"{{"key":"k-{i}","owner":"agent"}}"#))
         .collect();
     let many = hub_core::queue::parse_candidates(&many.join("\n"));
     let s = text_with(&q, &v, Some(&Ok(many)), 200);
@@ -930,7 +932,7 @@ fn p_promotes_the_selected_candidate_through_the_boards_start() {
             "- [ ] fix the jump arc #high <!-- id:bar-17 -->"
         ]
     );
-    // NEGATIVE CONTROL: the human-lane row is promoted with no --agent.
+    // NEGATIVE CONTROL: the human-owned row is promoted with no --agent.
     press(&mut v, &q, &c, 'j');
     press(&mut v, &q, &c, 'j');
     let Ask::Promote(_, w) = press(&mut v, &q, &c, 'p') else {
@@ -959,11 +961,11 @@ fn p_promotes_the_selected_candidate_through_the_boards_start() {
 #[test]
 fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
     let mut r = hub_core::flow::Rail {
-        nodes: ["queued", "running", "review", "backlog", "done", "waiting"]
+        nodes: ["queued", "running", "review", "backlog", "done"]
             .iter()
             .map(|k| hub_core::flow::Node {
                 key: k.to_string(),
-                label: k.to_string(),
+                label: hub_core::display::Shown::name(k),
                 count: None,
                 subs: vec![],
                 hot: false,
@@ -974,14 +976,12 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                     "running" => Some(("flow", "running", "state")),
                     "review" => Some(("flow", "on a PR", "state")),
                     "backlog" => Some(("flow", "", "candidates")),
-                    "done" => Some(("flow", "done", "state")),
-                    _ => Some(("flow", "running", "state")),
+                    _ => Some(("flow", "done", "state")),
                 }
                 .map(|(tab, state, section)| hub_core::flow::Target {
                     tab,
                     state,
                     section,
-                    only: if *k == "waiting" { "waiting" } else { "" },
                 }),
                 ..hub_core::flow::Node::default()
             })
@@ -1004,12 +1004,10 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
     // Done today is the table's own done chip, where Reopen is.
     v.follow(hub_core::flow::Pick::Node(&r.nodes[4]));
     assert_eq!(v.table.view.state, "done");
-    v.follow(hub_core::flow::Pick::Node(&r.nodes[5]));
-    assert_eq!(v.table.view.state, "needs you", "waiting is a chip");
     // NEGATIVE CONTROL: a node with no view on this table leaves its state as it is.
     r.nodes[0].table = None;
     v.follow(hub_core::flow::Pick::Node(&r.nodes[0]));
-    assert_eq!(v.table.view.state, "needs you");
+    assert_eq!(v.table.view.state, "done");
 }
 
 #[test]
@@ -1036,7 +1034,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
     v.gates = Some(read());
     let n = hub_core::flow::Node {
         key: "running".into(),
-        label: "running".into(),
+        label: hub_core::display::Shown::name("running"),
         count: None,
         subs: vec![],
         hot: false,

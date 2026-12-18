@@ -5,6 +5,7 @@
 //! asks them and hands the answers in (`orphans`, `epics`, `canary`), so no second copy of a
 //! rule lives here. A source with no input reads `?`.
 
+use super::items::{landed, prkeys};
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
@@ -67,10 +68,6 @@ fn finished_after(item: &Value, cut: i64) -> bool {
     stamp(item, "finished").unwrap_or(0) > cut
 }
 
-fn landed(item: &Value) -> bool {
-    item.at("outcome").as_str() == Some("landed")
-}
-
 /// jq's `rowkey`: the `<project>:<id>` board row an item works, its `row` or the `board:` it
 /// came from; only a string counts (`rowkey | strings`).
 fn rowkey(item: &Value) -> Option<String> {
@@ -82,74 +79,6 @@ fn rowkey(item: &Value) -> Option<String> {
         .as_str()
         .and_then(|f| f.strip_prefix("board:"))
         .map(String::from)
-}
-
-/// jq's `prkeys`: every `owner/repo#N` an item names in `pr` and `prs`, owner/repo#N or a pull
-/// URL, lowercase.
-fn prkeys(item: &Value) -> Vec<String> {
-    let text: Vec<&str> = ["pr", "prs"]
-        .iter()
-        .filter_map(|k| item.at(k).as_str())
-        .collect();
-    scan_prs(&text.join(" ").to_ascii_lowercase())
-}
-
-fn name_byte(c: u8) -> bool {
-    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'.' | b'-')
-}
-
-/// The run of `name_byte`s starting at `i`.
-fn run(b: &[u8], i: usize) -> usize {
-    b[i..].iter().take_while(|&&c| name_byte(c)).count()
-}
-
-/// One `([a-z0-9_.-]+/[a-z0-9_.-]+)(?:#|/pulls?/)([0-9]+)` match at `i`: its key and end.
-fn pr_at(b: &[u8], i: usize) -> Option<(String, usize)> {
-    let a = run(b, i);
-    let j = i + a;
-    if a == 0 || b.get(j) != Some(&b'/') {
-        return None;
-    }
-    let r = run(b, j + 1);
-    let k = j + 1 + r;
-    if r == 0 {
-        return None;
-    }
-    let sep = if b.get(k) == Some(&b'#') {
-        1
-    } else if b[k..].starts_with(b"/pull/") {
-        6
-    } else if b[k..].starts_with(b"/pulls/") {
-        7
-    } else {
-        return None;
-    };
-    let d = k + sep;
-    let n = b[d..].iter().take_while(|c| c.is_ascii_digit()).count();
-    if n == 0 {
-        return None;
-    }
-    let repo = String::from_utf8_lossy(&b[i..k]).into_owned();
-    Some((
-        format!("{repo}#{}", String::from_utf8_lossy(&b[d..d + n])),
-        d + n,
-    ))
-}
-
-/// jq's `scan` of that pattern: each leftmost match, the next search starting where it ended.
-fn scan_prs(s: &str) -> Vec<String> {
-    let b = s.as_bytes();
-    let (mut out, mut i) = (Vec::new(), 0);
-    while i < b.len() {
-        match pr_at(b, i) {
-            Some((key, end)) => {
-                out.push(key);
-                i = end;
-            }
-            None => i += 1,
-        }
-    }
-    out
 }
 
 /// jq's `itemkey` of a CI row: the lowercase `owner/repo#N` it names.
@@ -196,19 +125,21 @@ fn merged_between(row: &Value, lo: f64, hi: f64) -> bool {
         .is_some_and(|m| m > lo && m <= hi)
 }
 
-/// jq's `ownerless` on an active item: running, in review or waiting, with no session.
+/// jq's `ownerless` on an active item: running or in review, with no session, and not marked
+/// `validate_live` (a review item with an active validate item, by its `validate:` or one `after:` it: that review's session lands it, ar-9895).
 fn ownerless(item: &Value) -> bool {
     let empty = |k: &str| item.or(k, &Value::Str(String::new())) == &Value::Str(String::new());
     item.at("mode").as_str() != Some("job")
         && item.at("state").as_str() != Some("queued")
         && empty("session")
         && empty("sessions")
+        && item.at("validate_live") != &Value::Bool(true)
 }
 
 fn agent_rows(feed: &Value) -> Vec<&Value> {
     let rows = feed.at("rows").items();
     rows.iter()
-        .filter(|r| r.at("lane").as_str() == Some("agent"))
+        .filter(|r| r.at("owner").as_str() == Some("agent"))
         .collect()
 }
 
@@ -418,7 +349,7 @@ fn requested_h(l: &Links) -> Result<Option<String>, String> {
         .items()
         .iter()
         .filter(|r| {
-            r.at("lane").as_str() == Some("agent")
+            r.at("owner").as_str() == Some("agent")
                 && r.at("requested").truthy()
                 && r.at("state").as_str() == Some("open")
         })
@@ -612,6 +543,24 @@ mod tests {
     }
 
     #[test]
+    fn an_item_an_ask_holds_is_queued_so_never_ownerless() {
+        let mut l = links();
+        l.items = Some(v(
+            r#"[{"state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)"},{"state":"review"}]"#,
+        ));
+        assert_eq!(at(&l, "ownerless_running"), "1");
+    }
+
+    #[test]
+    fn ownerless_skips_a_review_item_its_live_validate_item_owns() {
+        let mut l = links();
+        l.items = Some(v(
+            r#"[{"state":"review","validate_live":true},{"state":"review","validate_live":false},{"state":"review"}]"#,
+        ));
+        assert_eq!(at(&l, "ownerless_running"), "2");
+    }
+
+    #[test]
     fn a_landed_item_whose_row_stayed_open_is_a_lost_close() {
         let mut l = links();
         let f = clock::utc_z(T - 3600);
@@ -619,7 +568,7 @@ mod tests {
             r#"[{{"outcome":"landed","row":"p:r1","finished":"{f}"}},{{"outcome":"landed","row":"p:r2","finished":"{f}"}},{{"outcome":"cancelled","row":"p:r1","finished":"{f}"}}]"#
         )));
         l.feed = Some(v(
-            r#"{"rows":[{"project":"p","id":"r1","lane":"agent","state":"open"},{"project":"p","id":"r2","lane":"agent","state":"open"}],"open_of":{"r2":1},"done":[]}"#,
+            r#"{"rows":[{"project":"p","id":"r1","owner":"agent","state":"open"},{"project":"p","id":"r2","owner":"agent","state":"open"}],"open_of":{"r2":1},"done":[]}"#,
         ));
         assert_eq!(at(&l, "merged_open_rows"), "1");
         // an item that works the row, or a reopen after the finish, is no lost close
@@ -649,7 +598,7 @@ mod tests {
             r#"[{{"outcome":"landed","row":"p:r1","finished":"{f}"}}]"#
         )));
         let day = clock::local_day(T - 3600);
-        let rows = r#"[{"project":"p","id":"r1","lane":"agent","state":"open","requested":true}]"#;
+        let rows = r#"[{"project":"p","id":"r1","owner":"agent","state":"open","requested":true}]"#;
         l.feed = Some(v(&format!(
             r#"{{"rows":{rows},"open_of":{{}},"done":[{{"state":"done","closed":"{day}","tags":["of/R1"]}}]}}"#
         )));
@@ -680,7 +629,7 @@ mod tests {
         assert_eq!(at(&l, "requested_unstarted_h"), "0");
         let day = clock::utc_z(T - 90_000)[..10].to_string();
         l.feed = Some(v(&format!(
-            r#"{{"rows":[{{"lane":"agent","requested":true,"state":"open","since":"2999-01-01","project":"a","id":"1"}},{{"lane":"agent","requested":true,"state":"open","since":"{day}","project":"b","id":"2"}},{{"lane":"agent","requested":true,"state":"doing","since":"2000-01-01"}},{{"lane":"human","requested":true,"state":"open","since":"2000-01-01"}}]}}"#
+            r#"{{"rows":[{{"owner":"agent","requested":true,"state":"open","since":"2999-01-01","project":"a","id":"1"}},{{"owner":"agent","requested":true,"state":"open","since":"{day}","project":"b","id":"2"}},{{"owner":"agent","requested":true,"state":"doing","since":"2000-01-01"}},{{"owner":"human","requested":true,"state":"open","since":"2000-01-01"}}]}}"#
         )));
         let e = fromdate(&format!("{day}T00:00:00Z")).unwrap();
         assert_eq!(
@@ -734,7 +683,7 @@ mod tests {
     fn the_epic_link_share_and_the_landed_count_come_from_the_feed_and_the_jq_home() {
         let mut l = links();
         l.feed = Some(v(
-            r#"{"rows":[{"lane":"agent","tags":["of/e1"]},{"lane":"agent","tags":[]},{"lane":"agent","type":"epic","tags":[]},{"lane":"agent","automation":false,"tags":[]},{"lane":"human","tags":[]}]}"#,
+            r#"{"rows":[{"owner":"agent","tags":["of/e1"]},{"owner":"agent","tags":[]},{"owner":"agent","type":"epic","tags":[]},{"owner":"agent","automation":false,"tags":[]},{"owner":"human","tags":[]}]}"#,
         ));
         assert_eq!(at(&l, "epic_linked_share"), "0.5");
         l.epics = Some(v(r#"["a","b","c"]"#));

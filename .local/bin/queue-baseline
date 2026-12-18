@@ -405,11 +405,11 @@ def load_raise(env, home, args, c, rows):
     if have < args.rows:
         if not pdir:
             sys.exit(f"queue-baseline: notes lists no project {project} with a dir")
-        board = Path(pdir) / "agent/README.md"
+        board = Path(pdir) / "README.md"
         lines = board.read_text().splitlines(keepends=True) if board.exists() else []
         at = next((i for i, ln in enumerate(lines) if ln.strip() == "### Done"), len(lines))
         day = clock().date().isoformat()
-        new = [f"- [ ] #agent chore(load): synthetic row {n + 1} #size/s #low <!-- id:load-{n + 1} filed:{day} -->\n"
+        new = [f"- [ ] chore(load): synthetic row {n + 1} #size/s #low #owner/agent <!-- id:load-{n + 1} filed:{day} -->\n"
                for n in range(have, args.rows)]
         board.parent.mkdir(parents=True, exist_ok=True)
         board.write_text("".join(lines[:at] + new + lines[at:]))

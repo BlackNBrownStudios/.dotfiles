@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions bucket (lib/bucket.sh): session_bucket decides which sessions the shepherd messages, so each
+# fleet-sessions bucket (src/sessions/bucket.rs, wrapped by lib/core.sh): session_bucket decides which sessions the shepherd messages, so each
 # bucket is pinned from facts, and the close verdict that reads the bucket and its blockers.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -575,7 +575,7 @@ SH
   [ "$(verdict '{bucket: "PARKED", idle_min: 100, labels: ["stay"]}')" = "keep: stay: kept open as the human asked, quiet 100m of 24h" ]
   # An open plan phase holds nothing, as for a live row; only the item to close is left: after, for the shepherd to close.
   [ "$(verdict '{bucket: "PARKED", idle_min: 9000, blockers: ["next phase: 3"]}')" = "now: quiet 9000m, nothing to land" ]
-  [ "$(verdict '{bucket: "PARKED", idle_min: 9000, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok; the shepherd moves it done once quiet): every phase is done or queued" ]
+  [ "$(verdict '{bucket: "PARKED", idle_min: 9000, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok --why <why no PR> when it opened none; the shepherd moves it done once quiet): every phase is done or queued" ]
   [ "$(verdict '{bucket: "PARKED", blockers: ["its item s is running here"]}')" = "keep: parked: its claude is gone, work is left here" ]
   # A headless run's replay: the shepherd never types into its opencode TUI; fleet-dispatch reap closes it.
   [ "$(verdict '{activity: "done", bucket: "DONE", idle_min: 600}')" = "keep: headless run: fleet-dispatch reap closes its replay once its item leaves review" ]
@@ -623,7 +623,7 @@ SH
   [ "$(verdict '{bucket: "LANDED", finished: false, next_phase: "3", item: {slug: "s", is: "own"}, blockers: ["next phase: 3"]}')" = "now: quiet 90m, nothing to land" ]
   [ "$(SELF=s1 verdict '{bucket: "LANDED", session_id: "s1", finished: false, idle_min: 0, next_phase: "3", blockers: ["next phase: 3"]}')" = "now: quiet 0m, nothing to land" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "keep: work left here: its item x-1 is running here" ]
-  [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok; the shepherd moves it done once quiet): every phase is done or queued" ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok --why <why no PR> when it opened none; the shepherd moves it done once quiet): every phase is done or queued" ]
   # A red item whose watch still trips (watch_wait_text) is parked in review, the move agent-land and move done do not refuse (ar-7901).
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
@@ -636,6 +636,25 @@ SH
   [ "$(verdict '{bucket: "CHAT", finished: false, idle_min: 300, blockers: ["no plan file and nothing merged"]}')" = "now: quiet 300m, nothing to land" ]
   # An unknown age is quiet 0, so a row with no age never closes on the timer.
   [ "$(verdict '{bucket: "CHAT", finished: false, idle_min: 2000, age_min: null}')" = "after: quiet 0m of 60m" ]
+}
+
+@test "close verdict: a STALLED-conflict row keeps while its PR is parked for review with its item (ar-10282)" {
+  # 2026-12-17 18:51 dotfiles-agent-14 read STALLED "PR #6116 conflicts with the default branch" with the PR parked for
+  # review (handed_off), quiet 60m, and its close verdict read "now: quiet 60m, nothing to land": the handoff gave no blocker.
+  local row=(idle 0 0 0 60 1 0 0 6116 OPEN PASS 1 - - - yes - - - 'review:what-coudl-we-cut-tidy-fairy-p10 pr 6116') b
+  run session_bucket "${row[@]}"
+  assert_output "STALLED PR #6116 conflicts with the default branch"
+  b="$(work_blockers '' "${row[@]}")"
+  [ "$b" = "PR #6116 open, conflicts with the default branch" ]
+  run verdict "$(jq -nc --arg b "$b" '{bucket: "STALLED", idle_min: 60, blockers: ($b | split("; "))}')"
+  assert_output "keep: land it: PR #6116 open, conflicts with the default branch"
+  # NEGATIVE CONTROL: the base merged in, the handoff holds nothing here and the row closes on the timer.
+  row[15]=no
+  run session_bucket "${row[@]}"
+  assert_output --partial "DONE PR #6116 parked for review"
+  [ -z "$(work_blockers '' "${row[@]}")" ]
+  run verdict '{bucket: "DONE", idle_min: 60, blockers: []}'
+  assert_output "now: quiet 60m, nothing to land"
 }
 
 @test "close verdict: an open PR in a sibling repo is unlanded work, as a same-repo one is (ar-3741)" {

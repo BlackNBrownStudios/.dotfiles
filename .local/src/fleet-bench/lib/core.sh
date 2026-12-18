@@ -28,24 +28,75 @@ with_reads() {
   return "$rc"
 }
 
-# bench_read <cmd...> -> the command's output and status. Under with_reads each distinct command
+# bench_read [--once] <cmd...> -> the command's output and status. Under with_reads each distinct command
 # line runs once and every later caller gets that answer, a concurrent section included (it waits
 # on the lock); outside one, the command just runs. A failed read is not kept, so the next caller
-# tries it again. The queue's done read alone is about 3 s and 10 MB, and the KPIs took it four
-# times (ar-4590).
+# tries it again; with --once the failure is kept too, for a read whose caller has an answer for
+# "unread" and would only pay the failure again (the slots read, 0.9 s to fail on a host that
+# cannot reach the workstation, ar-9142). The queue's done read alone is about 3 s and 10 MB, and
+# the KPIs took it four times (ar-4590).
 bench_read() {
+  local once=0
+  [ "${1:-}" != --once ] || { once=1; shift; }
   [ -n "${BENCH_READ_CACHE:-}" ] && command -v flock >/dev/null || { "$@"; return; }
   local f rc=0
   f="$BENCH_READ_CACHE/read.$(printf '%s\0' "$@" | sha1sum | cut -d' ' -f1)"
   {
     flock 9
-    if [ ! -e "$f.ok" ]; then
+    if [ "$once" = 1 ] && [ -e "$f.rc" ]; then
+      rc=$(<"$f.rc"); rc=${rc:-1}
+    elif [ ! -e "$f.ok" ]; then
       "$@" >"$f.out" 9>&- || rc=$?
-      [ "$rc" -ne 0 ] || : >"$f.ok"
+      # the status of the run whose output .out holds; only a --once caller reads it
+      if [ "$rc" -eq 0 ]; then : >"$f.ok"; rm -f -- "$f.rc"; else echo "$rc" >"$f.rc"; fi
     fi
     cat "$f.out"   # under the lock: a caller retrying a failed read rewrites the file
   } 9>"$f.lock"
   return "$rc"
+}
+
+# queue_view <agent-queue list args...> -> `agent-queue list --json <args>`, the queue reads of BENCH_ITEMS_CMD,
+# BENCH_DONE_ITEMS_CMD, BENCH_ALL_ITEMS_CMD, TRIAGE_ITEMS_CMD and PLAN_QUEUE_CMD. Inside a chain count (BENCH_QUEUE_SINCE, a
+# day, set by chain_share under with_reads) a view of `--state S [--since D] [--brief]` with D at or after that day is cut
+# from one `--state all --since BENCH_QUEUE_SINCE` listing read through bench_read, by list_files' rule: a live item by its
+# state, a done one by the day directory it finished in, today's with no --since. A --brief view keeps the whole task, a
+# superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's ORDER for those states (done
+# items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
+# one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440).
+queue_view() {
+  local share=${BENCH_QUEUE_SINCE:-} state=active since="" states out args=("$@")
+  [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json --cached "$@"; return; }
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --state) state=${2:-}; shift 2 || break ;;
+      --since) since=${2:-}; shift 2 || break ;;
+      --brief) shift ;;
+      *) break ;;
+    esac
+  done
+  case "$state" in
+    active) states="review running queued" ;;
+    all) states="review running queued done" ;;
+    queued | running | review | done) states=$state ;;
+    *) states="" ;;
+  esac
+  if [ $# -gt 0 ] || [ -z "$states" ] || { [ -n "$since" ] && { [[ ! "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || [[ "$since" < "$share" ]]; }; }; then
+    agent-queue list --json --cached "${args[@]}"; return
+  fi
+  out=$(bench_read agent-queue list --json --cached --state all --since "$share") || return
+  # a done item with no file says the listing changed shape: fail the read rather than count it in no window
+  jq -c --arg st " $states " --arg since "${since:-$(date +%F)}" '
+    .state as $s | select(if $s == "done" then ($st | contains(" done ")) and ((.file // error("queue_view: a done item with no file") | split("/"))[-2] >= $since)
+      else $st | contains(" \($s) ") end)' <<<"$out"
+}
+
+# chain_share <now> <counter> [<args>...] -> the counter run with every queue_view cut from one listing: back to the oldest
+# day a chain count reads but lead_time_json's --keys read, the reds (REDS_DAYS) or the done links (CHAIN_DAYS + 1). A
+# reader that asks further back lists on its own (queue_view), so a longer window costs a listing, never a count.
+chain_share() {
+  local BENCH_QUEUE_SINCE days=$((REDS_DAYS > CHAIN_DAYS + 1 ? REDS_DAYS : CHAIN_DAYS + 1))
+  BENCH_QUEUE_SINCE=$(date -d "@$(($1 - days * 86400))" +%F) || return 1
+  "${@:2}"
 }
 
 # Concurrent sections, inside with_reads: par_open (after `local PAR PAR_PIDS`) makes the caller's
@@ -81,13 +132,14 @@ outcomes_by_session() {
   (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | jq -cn 'reduce (inputs | [.session_id, ('"$1"')]) as [$k, $v] ({}; .[$k] = $v)')
 }
 
-# outcomes_latest -> {session_id: the newest outcome row, cut to what models_json reads}. prs keeps each PR's
+# outcomes_latest -> the newest outcome row of each session, one line each, cut to session_id and what models_json
+# reads, which folds the lines of the sessions its items name (ar-9434). prs keeps each PR's
 # escape facts as session-outcomes recorded them: reverted (so_pr_index), fixed (rework.verified: a later fix
 # that rewrote its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's,
 # read once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in). A field only one
 # other reader needs is that reader's own keep: carried here, activity alone added 64 MB to the models slurp (ar-8478).
 outcomes_latest() {
-  outcomes_by_session '{harness, cost_usd, cost_by_model, models, class, system,
+  outcomes_newest "" '{session_id, harness, cost_usd, cost_by_model, models, class, system,
     prs: ((.final == true) as $f | .prs // [] | map({repo, number, state, final: $f, reverted: (.reverted == true), fixed: (.rework.verified == true)}))}'
 }
 
@@ -151,6 +203,9 @@ kpi_lines() { settings_kpi_lines "$KPI_THRESHOLDS"; }
 
 # kv_json -> key=value lines on stdin as one object; a value that is not a number is null
 kv_json() { jq -Rn '[inputs | select(length > 0) | split("=") | {key: .[0], value: (.[1] | tonumber? // null)}] | from_entries'; }
+
+# kpi_limits -> the bars as one object (kpi_lines | kv_json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
+kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | kv_json; else echo '{}'; fi; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 
@@ -280,6 +335,7 @@ main() {
     asks) shift; cmd_asks "$@" ;;
     ledger) shift; kept ledger "$@" ;;
     rules) shift; kept rules "$@" ;;
+    kept-step) kept_step ;;
     gates) shift; cmd_gates "$@" ;;
     kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
@@ -299,7 +355,7 @@ main() {
     findings) shift; cmd_findings "$@" ;;
     respond) shift; cmd_respond "$@" ;;
     loop) shift; cmd_loop "$@" ;;
-    throughput) shift; cmd_throughput "$@" ;;
+    throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
     waits) shift; cmd_waits "$@" ;;
     flow) shift; cmd_flow "$@" ;;
     forecast) shift; cmd_forecast "$@" ;;

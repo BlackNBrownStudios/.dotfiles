@@ -175,6 +175,46 @@ load 'common'
   assert_equal "$(jq -c '.chain.h24' <<<"$output")" '{}'
 }
 
+# ar-9864: chain-lag read every handoff of the last 24h, so a merged fix stayed red until the late one aged out.
+# With a Sentinel fix watermark it counts only the handoffs whose successor started after the fix.
+@test "pipeline --check chain-lag: a late handoff that started before the fix watermark passes, one after it still trips (ar-9864)" {
+  now=$(date +%s)
+  at() { date -u -d "@$((now - $1 * 60))" +%FT%TZ; }
+  # chain <pred> <next> <pred finished, min ago> <next started, min ago>: an urgent after: handoff
+  chain() {
+    "$AQ" add --project game --slug "$1" --priority urgent "$1"
+    legacy "$2" "after: $1" --project game --priority urgent "$2"
+    "$AQ" move "$1" running; "$AQ" move "$1" done --status ok; "$AQ" set "$1" finished="$(at "$3")"
+    sed -i "s/^queued: .*/queued: $(at $(($3 + 60)))/" "$(item queued "$2")"
+    "$AQ" move "$2" running; "$AQ" set "$2" started="$(at "$4")"
+  }
+  # 90 min late, its next phase started 3h ago
+  chain p1 f1 270 180
+  printf '#!/usr/bin/env bash\nexec "%s" stats --json "$@"\n' "$AQ" > "$SANDBOX/bin/aq-stats"
+  chmod +x "$SANDBOX/bin/aq-stats"
+  export BENCH_QUEUE_STATS_CMD=aq-stats KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
+  echo chain_handoff_p90_max=60 > "$KPI_THRESHOLDS"
+  FB="$REPO_ROOT/.local/bin/fleet-bench"
+  # with no watermark the late handoff trips
+  run "$FB" pipeline --check chain-lag
+  assert_failure 1
+  assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 90m over 1 handoffs'
+  # the fix merged 2h ago, after that start: the handoff no longer counts
+  export SENTINEL_SINCE=$((now - 7200))
+  run "$FB" pipeline --check chain-lag
+  assert_success
+  assert_output ''
+  run "$AQ" stats --json --since 2000-01-01 --fix-since "$SENTINEL_SINCE"
+  assert_equal "$(jq -c '[.chain.h24, .chain.by_priority.urgent.n]' <<<"$output")" '[{},1]'
+  # NEGATIVE CONTROL: a handoff 90 min late whose next phase started after the fix still trips
+  chain p2 f2 120 30
+  run "$FB" pipeline --check chain-lag
+  assert_failure 1
+  assert_output 'chain handoff over 24h is past its bound of 60m: urgent p90 90m over 1 handoffs'
+  run "$AQ" stats --json --fix-since soon
+  assert_failure
+}
+
 # ar-4436: a return to the queue clears `started`, so the restart read as the wait since the predecessor
 # finished (a week, for an item that blocked on a login). It is ready again from its return, and the
 # restart is no handoff: its first start is. Read as one, a land retry's 78m wait tripped chain-lag
@@ -278,7 +318,7 @@ case "$*" in
   "log --steps --from 2026-11-03 --to 2026-11-04 --json") jq -nc '{items_since: "2026-11-03T12:00:00Z", steps: [
     {step: "queued", in_24h: 2, dwell_n: 2, dwell_p50_min: 30, dwell_p90_min: 40},
     {step: "running", in_24h: 3, dwell_n: 1, dwell_p50_min: 60, dwell_p90_min: 60},
-    {step: "waiting", in_24h: 1}, {step: "review", in_24h: 4},
+    {step: "review", in_24h: 4},
     {step: "done", in_24h: 5, done_ok: 2, done_failed: 1, done_cancelled: 2, lead_n: 5, lead_p50_min: 90, lead_p90_min: 120}]}' ;;
   "log --steps --from "*) jq -nc '{items_since: "2026-11-03T12:00:00Z", steps: [{step: "done", in_24h: 0, done_ok: 0, done_failed: 0, done_cancelled: 0}]}' ;;
 esac
@@ -286,7 +326,7 @@ EOF
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" stats --json --flow --since 2026-11-02
   assert_success
-  assert_equal "$(jq -c '.flow["2026-11-03"] | [.queued, .started, .waiting, .review, .done, .ok, .failed, .cancelled]' <<<"$output")" '[2,3,1,4,5,2,1,2]'
+  assert_equal "$(jq -c '.flow["2026-11-03"] | [.queued, .started, .review, .done, .ok, .failed, .cancelled]' <<<"$output")" '[2,3,4,5,2,1,2]'
   assert_equal "$(jq -c '.flow["2026-11-03"] | [.lead_minutes, .wait_minutes, .run_minutes]' <<<"$output")" \
     '[{"n":5,"p50":90,"p90":120},{"n":2,"p50":30,"p90":40},{"n":1,"p50":60,"p90":60}]'
   # 2026-11-02 ended before the record's first event, so it has no figures rather than zeros; today is the last day.

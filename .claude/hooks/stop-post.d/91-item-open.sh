@@ -15,7 +15,9 @@
 # whose session has no background run still going (hook_inflight: a Bash or Monitor run holds its
 # tasks/<id>.output open; a background subagent's output is a link to its transcript, held by nothing, and a
 # scheduled wake has no file, so the block tells those to say so and stop) and is no coordinator
-# (89-coord-watch owns its wait). Blocks once per turn (stop_hook_active guards the loop), the JSON-on-stdout protocol of
+# (89-coord-watch owns its wait). The item is read with `agent-queue show --sid` (cmd_show): a dispatched run
+# whose start has not reached this clone yet reads as running, not as the done copy of an earlier run (ar-9389).
+# Blocks once per turn (stop_hook_active guards the loop), the JSON-on-stdout protocol of
 # 88-ask-filed.sh, with the closes to choose from.
 #
 # Off or report: hook.item-open.MODE (settings set hook.item-open.MODE off --for 2h), read by
@@ -35,11 +37,20 @@ hook_payload || exit 0
 hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 
-show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json 2>/dev/null) || exit 0
-jq -e --arg s "$SID" '.state == "running" and ((.sessions // "") | split(" ") | index($s)) != null
-  and (.from // "") != "auto:train"
-  and ((.tags // "") | test("(^|[ ,])auto:train([ ,]|$)") | not)
-  and ((.pr // "") + (.open_pr // "") + (.report // "")) == ""' <<<"$show" >/dev/null 2>&1 || exit 0
+# --sid: a copy not naming this session is read again from origin, then a done copy naming it answers
+# (its run landed, the item promoted again: ar-10353), and exit 3 (SHOW_UNSEEN) is this run's
+# own start, recorded by dispatch but not yet on this clone or origin: running with no PR yet (ar-9389). It
+# still prints an earlier copy when there is one, whose from: and tags: are this run's too.
+rc=0
+show=$("${AGENT_QUEUE_BIN:-agent-queue}" show "$item" --json --sid "$SID" 2>/dev/null) || rc=$?
+train='(.from // "") == "auto:train" or ((.tags // "") | test("(^|[ ,])auto:train([ ,]|$)"))'
+case "$rc" in
+  0) jq -e --arg s "$SID" '.state == "running" and ((.sessions // "") | split(" ") | index($s)) != null
+       and (('"$train"') | not)
+       and ((.pr // "") + (.open_pr // "") + (.report // "")) == ""' <<<"$show" >/dev/null 2>&1 || exit 0 ;;
+  3) [ -n "$show" ] && jq -e "$train" <<<"$show" >/dev/null 2>&1 && exit 0 ;;
+  *) exit 0 ;;
+esac
 
 hook_inflight "$SID" && exit 0
 # shellcheck source=../../../.local/lib/ask-store.sh
@@ -55,6 +66,6 @@ jq -n --arg i "$item" '{decision: "block", reason: (
   + "If the work is not finished, carry on; if you wait on a background agent, a Monitor or a scheduled wake, say so in one line and end the turn. Otherwise close it the way that fits: "
   + "a PR that is open and not landing now: agent-queue set \($i) pr=<owner>/<repo>#<N>; agent-queue move \($i) review; "
   + "a dependency not ready: agent-queue return \($i) --why \"<what it waits on>\" --gate after/<row-id>; "
-  + "the work is already done: agent-queue drop \($i) --done-by <owner/repo#N> --why \"<what that PR did>\" when a merged PR did it, else agent-queue move \($i) done --status ok; "
-  + "a red this run did not cause, or a decision for the human: agent-ask post (one-shot step 7, blocked mode), then agent-queue move \($i) waiting.")}'
+  + "the work is already done: agent-queue drop \($i) --done-by <owner/repo#N> --why \"<what that PR did>\" when a merged PR did it, else agent-queue move \($i) done --status ok --why \"<why it opened no PR>\"; "
+  + "a red this run did not cause, or a decision for the human: agent-ask post --task \($i) (one-shot step 7, blocked mode), and end: once this session is gone, reap holds the item on that ask (its row, else queued/).")}'
 exit 0

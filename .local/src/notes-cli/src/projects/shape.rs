@@ -178,15 +178,13 @@ pub(super) fn summary_template(name: &str) -> String {
 }
 
 /// The core every project carries, relative to its dir, in the order they are scaffolded:
-/// the human sheet first, because the agent board takes its version and home link from it.
 ///
-/// - `README.md`: the human's sheet (what only the human can do), `summary.md`: STATUS + AUTO.
-/// - `agent/README.md`: the agents' working board.
+/// - `README.md`: the task sheet, every row of both owners, `summary.md`: STATUS + AUTO.
 /// - `ideas.md`: unshaped ideas, kept by hand.
 ///
 /// Every other note doc (pitch, briefs, research) lives in `docs/`. A project's registry
 /// type adds root files on top of this core: [`Overlays`].
-pub(crate) const SHAPE: [&str; 4] = ["README.md", "summary.md", "agent/README.md", "ideas.md"];
+pub(crate) const SHAPE: [&str; 3] = ["README.md", "summary.md", "ideas.md"];
 
 /// Root files a project may hold without the shape requiring them: the agents' own
 /// nice-to-haves, written only by `notes improve`.
@@ -263,12 +261,7 @@ impl Overlays {
 
 /// Write every [`Overlays::shape_files`] file `dir` lacks, never touching one that exists.
 /// Returns the files written, in that order.
-pub(super) fn scaffold_missing(
-    p: &Profile,
-    dir: &Path,
-    name: &str,
-    o: &Overlays,
-) -> Result<Vec<PathBuf>> {
+pub(super) fn scaffold_missing(dir: &Path, name: &str, o: &Overlays) -> Result<Vec<PathBuf>> {
     let mut wrote = Vec::new();
     for rel in o.shape_files(name) {
         let path = dir.join(rel);
@@ -278,11 +271,6 @@ pub(super) fn scaffold_missing(
         let body = match rel {
             "README.md" => sheet_body(&format!("# {name}"), "v0.0.1"),
             "summary.md" => summary_template(name),
-            "agent/README.md" => {
-                crate::agent_sheet::ensure_for(p, dir, name)?;
-                wrote.push(path);
-                continue;
-            }
             "ideas.md" => ideas_template(name),
             other => {
                 let stem = Path::new(other).file_stem().unwrap_or_default();
@@ -317,7 +305,7 @@ pub fn new_project(p: &Profile, log: &Logger, name: &str, o: &Overlays) -> Resul
     let dir = dir_root.join(name);
     let existed = dir.exists();
     fs::create_dir_all(&dir)?;
-    let wrote = scaffold_missing(p, &dir, name, o)?;
+    let wrote = scaffold_missing(&dir, name, o)?;
 
     if !existed {
         if let Some(idx) = &p.project_index {
@@ -341,8 +329,8 @@ pub fn new_project(p: &Profile, log: &Logger, name: &str, o: &Overlays) -> Resul
     Ok(())
 }
 
-/// The dirs a project root may hold besides its files: the agent board, frozen versions, the
-/// release windows (`sprints/`), and `docs/`, which takes everything else.
+/// The dirs a project root may hold besides its files: the agent notes (`agent/versions/`),
+/// frozen versions, the release windows (`sprints/`), and `docs/`, which takes everything else.
 pub(super) const ROOT_DIRS: [&str; 4] = ["agent", "versions", "sprints", "docs"];
 
 /// What a project's [`SHAPE`] check finds, one line per finding:
@@ -352,8 +340,6 @@ pub(super) const ROOT_DIRS: [&str; 4] = ["agent", "versions", "sprints", "docs"]
 /// - a root entry outside the shape: a `*.md` outside [`Overlays::root_md`] or a dir outside
 ///   [`ROOT_DIRS`] belongs in `docs/`, any other file in `docs/assets/` (dotfiles are not
 ///   checked; a version note or a changelog is the layout check's finding, fixed by `--migrate`);
-/// - an agent board over [`AGENT_BOARD_BUDGET`] bytes, with how many done rows past the Done
-///   window `notes ptask <name> --agent sweep` would roll to `agent/versions/`;
 /// - an open row written twice on one sheet (same [`md::task_key`]).
 pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String> {
     let mut out = Vec::new();
@@ -416,59 +402,28 @@ pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String
         out.extend(summary_findings(&content));
     }
 
-    let board = crate::agent_sheet::sheet_path(dir);
-    if let Ok(content) = fs::read_to_string(&board) {
-        if content.len() > AGENT_BOARD_BUDGET {
-            // Only the closed rows the sweep rolls off count: a row inside the Done window is
-            // what the board is meant to show, so the nightly sweep is the fix, never archive.
-            let ctx = crate::project_tasks::sweep_ctx(
-                dir,
-                crate::agent_sheet::Lane::Agent,
-                &content,
-                false,
-            );
-            let old = crate::project_sweep::old_done(&content, &ctx).len();
-            let fix = if old > 0 {
-                format!("{old} done rows past the Done window: notes ptask {name} --agent sweep")
-            } else {
-                "the open rows need triage".to_string()
-            };
-            out.push(format!(
-                "agent board is {} KiB, over the {} KiB budget ({fix})",
-                content.len() / 1024,
-                AGENT_BOARD_BUDGET / 1024
-            ));
-        }
-    }
-
     let tree = crate::epics::Index::of(dir, open_version(dir));
-    let (mut owners, mut rootless) = (Owners::default(), Vec::new());
-    for (label, path, lane) in [
-        ("sheet", dir.join("README.md"), Lane::Human),
-        ("agent board", board, Lane::Agent),
-    ] {
-        let Ok(content) = fs::read_to_string(&path) else {
-            continue;
-        };
+    if let Ok(content) = fs::read_to_string(dir.join("README.md")) {
+        let label = "sheet";
         for (key, n) in duplicate_open_rows(&content) {
             out.push(format!("{label} has \"{key}\" open {n} times"));
         }
-        for f in row_findings(&content, label == "agent board") {
+        for f in row_findings(&content, false) {
             out.push(format!("{label} {f}"));
         }
         let today = chrono::Local::now().date_naive();
         out.extend(untriaged_finding(&content, today).map(|f| format!("{label} {f}")));
-        out.extend(row_count_findings(label, &content, lane));
-        owners.count(&content, lane);
-        rootless.extend(tree.rootless(label, &content));
+        out.extend(row_count_findings(label, &content));
+        let mut owners = Owners::default();
+        owners.count(&content);
+        out.extend(rootless_finding(&tree.rootless(label, &content)));
+        out.extend(owners.finding(name));
     }
-    out.extend(rootless_finding(&rootless));
-    out.extend(owners.finding(name));
     out.extend(tree.findings());
     out
 }
 
-/// The open rows of both sheets that reach no epic (`epics::Index::rootless`), as one count.
+/// The open rows of the sheet that reach no epic (`epics::Index::rootless`), as one count.
 fn rootless_finding(rootless: &[String]) -> Option<String> {
     let first = rootless.first()?;
     Some(format!(
@@ -477,24 +432,23 @@ fn rootless_finding(rootless: &[String]) -> Option<String> {
     ))
 }
 
-/// Who owns a project's open rows, over both sheets: a `#owner/` tag, else the sheet's lane
-/// (README "The task row").
+/// Who owns a project's open rows: a `#owner/` tag, else the human (README "The task row").
 #[derive(Default)]
 pub(crate) struct Owners {
     human: usize,
     agent: usize,
-    /// The open rows with no `#owner/` tag, whose sheet stands for the owner.
+    /// The open rows with no `#owner/` tag, the human's by default.
     by_sheet: usize,
 }
 
 impl Owners {
-    /// Add the open rows of `content`, a sheet of lane `file`.
-    pub(crate) fn count(&mut self, content: &str, file: Lane) {
+    /// Add the open rows of the sheet `content`.
+    pub(crate) fn count(&mut self, content: &str) {
         for (_, line) in md::section_numbered(content, sheet::TASKS)
             .into_iter()
             .filter(|(_, l)| l.starts_with("- [") && md::is_open_task(l))
         {
-            match crate::agent_sheet::owner_or(line, file) {
+            match crate::agent_sheet::owner(line) {
                 Lane::Human => self.human += 1,
                 Lane::Agent => self.agent += 1,
             }
@@ -504,11 +458,11 @@ impl Owners {
         }
     }
 
-    /// The project's owner count, while any open row is owned only by the sheet it sits on.
+    /// The project's owner count, while any open row carries no `#owner/` tag.
     pub(crate) fn finding(&self, name: &str) -> Option<String> {
         (self.by_sheet > 0).then(|| {
             format!(
-                "owners: {} human, {} agent, {} of them by their sheet with no #owner/ tag (`notes ptask {name} owner <id> human|agent` tags one)",
+                "owners: {} human, {} agent, {} of them with no #owner/ tag (`notes ptask {name} owner <id> human|agent` tags one)",
                 self.human, self.agent, self.by_sheet
             )
         })
@@ -651,12 +605,49 @@ pub(crate) fn is_typed(text: &str) -> bool {
 /// A row line's `(type, area)`, when its text (hashtags aside) opens with a well-formed
 /// `type(area): `.
 pub(crate) fn row_type_area(line: &str) -> Option<(String, String)> {
+    row_prefix(&bare_text(line)).map(|(ty, area, _)| (ty.to_string(), area.to_string()))
+}
+
+/// A row line's text with its hashtags out: what [`row_type_area`] and [`row_title`] parse.
+/// `md::task_text` is eight tag passes over a row up to 2 KB long, so a reader of more than one
+/// of the parts takes them from one call ([`RowParts`]).
+fn bare_text(line: &str) -> String {
     let text = md::task_text(line);
     let bare: Vec<&str> = text
         .split_whitespace()
         .filter(|w| !w.starts_with('#'))
         .collect();
-    row_prefix(&bare.join(" ")).map(|(ty, area, _)| (ty.to_string(), area.to_string()))
+    bare.join(" ")
+}
+
+/// A row's type, area and title from one parse of its text: [`super::stats::LeafRow`] reads all
+/// three for every row of every version, and three parses of each were a third of a roadmap read
+/// (ar-10008).
+pub(crate) struct RowParts {
+    /// The row's type, or [`UNTYPED`]: `row_kind`.
+    pub kind: String,
+    /// The area of a typed row, empty for an untyped one.
+    pub area: String,
+    /// [`row_title`].
+    pub title: String,
+}
+
+impl RowParts {
+    pub(crate) fn of(line: &str) -> RowParts {
+        let bare = bare_text(line);
+        match row_prefix(&bare) {
+            Some((ty, area, title)) => RowParts {
+                kind: ty.to_string(),
+                area: area.to_string(),
+                title: title.to_string(),
+            },
+            None => RowParts {
+                kind: UNTYPED.to_string(),
+                area: String::new(),
+                title: bare,
+            },
+        }
+    }
 }
 
 /// `(type, area, title)` of a well-formed `type(area): title`.
@@ -679,12 +670,7 @@ pub(crate) fn is_area(word: &str) -> bool {
 /// A row's title as the grammar counts it: its text with the stamps, the hashtags and the
 /// `type(area): ` prefix taken off.
 pub(crate) fn row_title(line: &str) -> String {
-    let text = md::task_text(line);
-    let bare: Vec<&str> = text
-        .split_whitespace()
-        .filter(|w| !w.starts_with('#'))
-        .collect();
-    let bare = bare.join(" ");
+    let bare = bare_text(line);
     split_row_prefix(&bare).unwrap_or(&bare).to_string()
 }
 
@@ -740,12 +726,11 @@ fn tag_findings(n: usize, tags: &[String], line: &str) -> Vec<String> {
 
 /// The row grammar the board feed parses, per top-level row: a retired priority word, two
 /// priorities, two created stamps on an open row, a retired tag or `since:` stamp, a malformed tier, `#size/xl` on a row that
-/// is not an epic, an epic on the agent board or with a priority tag, and on the agent board a
-/// done row with no proof marker (`ptask done` refuses one, so it was closed by hand).
-/// Human sheet rows are closed by hand by design. On the agent board the open rows are also
-/// held to `type(area): title` with a title of [`TITLE_MAX`] or fewer and to carrying an id,
-/// rolled up to one line each, since a board written before the grammar fails it on most rows. The human sheet
-/// takes free text: triage rewrites it.
+/// is not an epic, an epic with a priority tag, and with `agent` (agent rows being filed) an epic
+/// or a done row with no proof marker (`ptask done` refuses one, so it was closed by hand).
+/// With `agent` the open rows are also held to `type(area): title` with a title of [`TITLE_MAX`]
+/// or fewer and to carrying an id, rolled up to one line each. Without it rows take free text:
+/// the human closes by hand and triage rewrites.
 pub(crate) fn row_findings(content: &str, agent: bool) -> Vec<String> {
     let mut out = Vec::new();
     let (mut unprefixed, mut long, mut no_id) = (Vec::new(), Vec::new(), Vec::new());
@@ -795,7 +780,7 @@ pub(crate) fn row_findings(content: &str, agent: bool) -> Vec<String> {
             let epic = crate::epics::is_epic(line);
             if epic && agent {
                 out.push(format!(
-                    "line {n}: an epic belongs on the human sheet, not the agent board"
+                    "line {n}: an epic is the human's, not an agent row"
                 ));
             }
             if epic && !prios.is_empty() {
@@ -926,13 +911,13 @@ pub(crate) fn unreasoned_finding(content: &str) -> Option<String> {
     ))
 }
 
-/// The per-sheet row counts doctor prints for a sheet of lane `file`: priorities with no reason,
-/// the agent-owned rows with no brief, and the human-owned rows with no `capability:` line.
-fn row_count_findings(label: &str, content: &str, file: Lane) -> Vec<String> {
+/// The per-sheet row counts doctor prints: priorities with no reason, the agent-owned rows with
+/// no brief, and the human-owned rows with no `capability:` line.
+fn row_count_findings(label: &str, content: &str) -> Vec<String> {
     [
         unreasoned_finding(content),
-        unbriefed_finding(content, file),
-        uncapable_finding(content, file),
+        unbriefed_finding(content),
+        uncapable_finding(content),
     ]
     .into_iter()
     .flatten()
@@ -940,19 +925,18 @@ fn row_count_findings(label: &str, content: &str, file: Lane) -> Vec<String> {
     .collect()
 }
 
-/// The open rows in the Tasks section of a sheet of lane `file` the human owns (`#owner/human`,
-/// else the human sheet)
+/// The open rows in the Tasks section of a sheet the human owns ([`crate::agent_sheet::owner`])
 /// that carry no `capability: <key>` detail line, the line that says why the row is the human's
 /// (`~/.local/src/docs/capabilities.md`). Exempt: an epic, a decision (`decide(...)`, whose
 /// policy is the answer judge's) and an ask row (`ask:<id>` marker). A finding, never a refusal.
-pub(crate) fn uncapable_finding(content: &str, file: Lane) -> Option<String> {
+pub(crate) fn uncapable_finding(content: &str) -> Option<String> {
     let lines: Vec<&str> = content.lines().collect();
     let rows: Vec<usize> = md::section_numbered(content, sheet::TASKS)
         .into_iter()
         .filter(|(n, l)| {
             l.starts_with("- [")
                 && md::is_open_task(l)
-                && crate::agent_sheet::owner_or(l, file) == Lane::Human
+                && crate::agent_sheet::owner(l) == Lane::Human
                 && !crate::epics::is_epic(l)
                 && row_type_area(l).is_none_or(|(t, _)| t != "decide")
                 && !is_ask_row(l)
@@ -969,13 +953,12 @@ pub(crate) fn uncapable_finding(content: &str, file: Lane) -> Option<String> {
     ))
 }
 
-/// The open rows of a sheet of lane `file` the agent owns (`#owner/agent`, else the agent board)
-/// that carry no brief (README "The brief"): no `goal:` detail line, or no `check:` one. Exempt: an epic, a red row
+/// The open rows of a sheet the agent owns (`#owner/agent`) that carry no brief (README "The brief"): no `goal:` detail line, or no `check:` one. Exempt: an epic, a red row
 /// triage filed (see [`is_triage_red`]), an ask row
 /// (`ask:<id>` marker) and an item's own story row (an `item:` detail, whose brief is the plan
 /// file). A doctor finding for a row already on a board: the door that refuses a new one with no
 /// brief is `project_tasks::unready` (ar-7752).
-pub(crate) fn unbriefed_finding(content: &str, file: Lane) -> Option<String> {
+pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
     let lines: Vec<&str> = content.lines().collect();
     let rows: Vec<usize> = lines
         .iter()
@@ -983,7 +966,7 @@ pub(crate) fn unbriefed_finding(content: &str, file: Lane) -> Option<String> {
         .filter(|(i, l)| {
             l.starts_with("- [")
                 && md::is_open_task(l)
-                && crate::agent_sheet::owner_or(l, file) == Lane::Agent
+                && crate::agent_sheet::owner(l) == Lane::Agent
                 && needs_brief(l, &md::brief_details(&lines, *i))
         })
         .map(|(i, _)| i + 1)
@@ -995,7 +978,7 @@ pub(crate) fn unbriefed_finding(content: &str, file: Lane) -> Option<String> {
     ))
 }
 
-/// An agent-owned row `line` (`agent_sheet::owner_or`) with its own detail lines `details` needs a brief and carries
+/// An agent-owned row `line` (`agent_sheet::owner`) with its own detail lines `details` needs a brief and carries
 /// none: not exempt (an epic, an ask row, a triage red) and no `goal:` plus `check:` or `item:`
 /// line. The one test behind doctor's `no brief` count and the board feed's `unbriefed`, which
 /// `agentctl-inbox-plan --backfill` selects on. The caller checks that the row is open.
@@ -1052,11 +1035,6 @@ pub(super) fn has_proof(line: &str) -> bool {
             .any(|t| !t.starts_with("carried") && !t.starts_with("ask:") && !t.starts_with("id:"))
     })
 }
-
-/// The agent board's size budget. Past it the board is slow to scan and costly to load
-/// into a session; done rows are the first thing to go, because archiving moves them to
-/// `agent/versions/` with their proof stamps on.
-pub(crate) const AGENT_BOARD_BUDGET: usize = 32 * 1024;
 
 /// Open rows whose [`md::task_key`] appears more than once on a sheet, with the count, in
 /// first-seen order.

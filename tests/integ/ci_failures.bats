@@ -82,6 +82,40 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_equal "$(sig 'operation was canceled' bucket)" "infra"
 }
 
+# kubelet_job <ann.json> [log.txt]: run 106's red job (1061) now says what that file says. Job 153041639363's
+# annotations and its log (tests/fixtures/ci-failures-kubelet-exec/log.txt) are verbatim but for the node IP,
+# redacted to 192.0.2.8 for the leak scan. The annotations are written inline so the case meets the base's
+# code with its input in hand: fail-before reads a missing fixture file as structural, not the bug.
+kubelet_job() {
+  cp "$1" "$CACHE/ann-1061.json"
+  [ -z "${2:-}" ] || cp "$2" "$CACHE/log-1061.txt"
+}
+
+@test "a job whose container hook exec to the kubelet failed is infra with its own reason: the annotations of dotfiles job 153041639363 (ar-10238)" {
+  cat > "$SANDBOX/kubelet.json" <<'JSON'
+[{"annotation_level":"failure","message":"Executing the custom container implementation failed. Please contact your self hosted runner administrator."},{"annotation_level":"failure","message":"Process completed with exit code 1."},{"annotation_level":"failure","message":"Error: failed to run script step: Internal error occurred: error sending request: Post \"https://192.0.2.8:10250/exec/arc-runners/arc-repo-dotfiles-pods-runner-86k5d-workflow/job?command=sh\u0026command=-e\u0026command=%2F__w%2F_temp%2F41b10f60-f8e8-11f1-a61e-b34e8555ba77.sh\u0026error=1\u0026output=1\": EOF"}]
+JSON
+  kubelet_job "$SANDBOX/kubelet.json"
+  assert_equal "$(sig 'Unit tests' bucket)" "infra"
+  assert_equal "$(sig 'Unit tests' why)" "kubelet exec failed (container hook)"
+  # its signature is the kubelet line, not the hook line GitHub lists first, which every hook failure shares
+  assert_equal "$(sig 'Unit tests' signature | grep -c 'error sending request')" "1"
+}
+
+@test "with only the generic exit-code annotation, the same job's log buckets it infra with the kubelet reason (ar-10238)" {
+  echo '[{"annotation_level": "failure", "message": "Process completed with exit code 1."}]' > "$SANDBOX/generic.json"
+  kubelet_job "$SANDBOX/generic.json" "$REPO_ROOT/tests/fixtures/ci-failures-kubelet-exec/log.txt"
+  assert_equal "$(sig 'Unit tests' bucket)" "infra"
+  assert_equal "$(sig 'Unit tests' why)" "kubelet exec failed (container hook)"
+}
+
+@test "negative control: a job whose only line is a bare EOF is not infra (ar-10238)" {
+  echo '[{"annotation_level": "failure", "message": "EOF"}]' > "$SANDBOX/eof.json"
+  kubelet_job "$SANDBOX/eof.json"
+  refute [ "$(sig 'Unit tests' bucket)" = "infra" ]
+  assert_equal "$(sig 'Unit tests' why)" ""
+}
+
 @test "a docs check red then green on the same commit is flagged green@sha, with paths and numbers normalized (104, 105)" {
   assert_equal "$(sig 'words N > N' bucket)" "check"
   assert_equal "$(sig 'words N > N' green_sha)" "True"
@@ -129,6 +163,31 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_output --partial 'PARTIAL'
   run --separate-stderr field "d['partial_why']"
   assert_output 'run ledger: o/r last synced 2026-11-03T23:59:00Z, not yet past 2026-11-04T00:00:00Z'
+}
+
+@test "a run ledger down for every repo (schedules-sync exit 5) prints unreadable: on stderr, so a watch reads no reading, never a trip (ar-9126)" {
+  printf '#!/bin/sh\necho "ledger down: GitHub REST budget under the reserve: waits for the reset, resets 2026-12-11T18:48:14Z" >&2\nexit 5\n' > "$SANDBOX/sync-down"
+  chmod +x "$SANDBOX/sync-down"
+  SCHEDULES_SYNC="$SANDBOX/sync-down" run --separate-stderr count --json
+  assert_failure 3
+  assert_equal "$stderr" 'unreadable: run ledger: ledger down: GitHub REST budget under the reserve: waits for the reset, resets 2026-12-11T18:48:14Z'
+  assert_equal "$(python3 -c "import json,sys; print(json.loads(sys.argv[1])['partial_why'])" "$output")" 'run ledger: ledger down: GitHub REST budget under the reserve: waits for the reset, resets 2026-12-11T18:48:14Z'
+}
+
+@test "a ledger down that says nothing (exit 5, no output) is still unreadable, PARTIAL exit 3, never a parse traceback" {
+  printf '#!/bin/sh\nexit 5\n' > "$SANDBOX/sync-mute"
+  chmod +x "$SANDBOX/sync-mute"
+  SCHEDULES_SYNC="$SANDBOX/sync-mute" run --separate-stderr count --json
+  assert_failure 3
+  assert_equal "$stderr" 'unreadable: run ledger: exit 5'
+}
+
+@test "negative control: a repo's own ledger failure (exit 1) prints no unreadable: line, it stays PARTIAL" {
+  printf '#!/bin/sh\necho "o/r last synced 2026-11-03T20:00:00Z, older than 30m" >&2\nexit 1\n' > "$SANDBOX/sync-own"
+  chmod +x "$SANDBOX/sync-own"
+  SCHEDULES_SYNC="$SANDBOX/sync-own" run --separate-stderr count --json
+  assert_failure 3
+  assert_equal "$stderr" 'run ledger: o/r last synced 2026-11-03T20:00:00Z, older than 30m'
 }
 
 @test "SENTINEL_SINCE starts the window at a watch's fix: the runs before it are not read; one before the window changes nothing (negative control)" {

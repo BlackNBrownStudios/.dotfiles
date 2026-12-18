@@ -38,18 +38,6 @@ fn timing_reads_each_stage_from_the_stamps_at_an_injected_now() {
     );
     assert_eq!(
         timed(
-            r#"{"slug":"w","state":"waiting","queued":"2026-11-06T09:00:00Z","started":"2026-11-06T09:10:00Z","waiting":"2026-11-06T11:00:00Z","task":"t"}"#
-        ),
-        Timing {
-            in_state: Some(60),
-            wait: Some(10),
-            run: Some(110),
-            lead: Some(180)
-        },
-        "waiting: its run stops when it went to the human"
-    );
-    assert_eq!(
-        timed(
             r#"{"slug":"p","state":"review","queued":"2026-11-06T09:00:00Z","started":"2026-11-06T09:10:00Z","review":"2026-11-06T11:00:00Z","task":"t"}"#
         ),
         Timing {
@@ -366,7 +354,7 @@ fn an_unread_fleet_state_never_says_no_session() {
 }
 
 #[test]
-fn the_hold_cell_says_what_every_waiting_or_review_row_waits_on() {
+fn the_hold_cell_says_what_every_held_or_review_row_waits_on() {
     let item = |state: State, f: &dyn Fn(&mut Item)| {
         let mut i = Item {
             state,
@@ -376,32 +364,18 @@ fn the_hold_cell_says_what_every_waiting_or_review_row_waits_on() {
         i
     };
     let cell = |i: &Item| i.waits_for();
-    let waiting = |f: &dyn Fn(&mut Item)| cell(&item(State::Waiting, f));
     assert_eq!(
-        waiting(&|i| {
-            i.extra.insert("ask".into(), "OBAJTo=a".into());
-        })
-        .as_deref(),
+        cell(&item(State::Queued, &|i| i.tags = "night ask:OBAJTo=a".into())).as_deref(),
         Some("ask OBAJTo")
     );
-    assert_eq!(
-        waiting(&|i| {
-            i.extra.insert("report".into(), "docs/x.md".into());
-        })
-        .as_deref(),
-        Some("report")
-    );
-    assert_eq!(
-        waiting(&|i| i.note = Some(crate::display::Shown::note("no hardware arrived"))).as_deref(),
-        Some("parked")
-    );
-    assert_eq!(waiting(&|_| {}).as_deref(), Some("question"));
+    // NEGATIVE CONTROL: a queued item with no ask tag waits on nothing.
+    assert_eq!(cell(&item(State::Queued, &|_| {})), None);
     assert_eq!(
         cell(&item(State::Review, &|_| {})).as_deref(),
         Some("merge")
     );
     assert_eq!(
-        cell(&item(State::Review, &|i| i.partial = Some("yes".into()))).as_deref(),
+        cell(&item(State::Review, &|i| i.partial_flag = Some("yes".into()))).as_deref(),
         Some("landing")
     );
     // NEGATIVE CONTROLS: a hold line left from an older agent-queue neither hides a review
@@ -457,7 +431,7 @@ fn the_queue_filters_sorts_and_counts_on_the_shared_table() {
     );
     assert_eq!(slugs(View::new::<QueueRow>("", "ready", "", "")), ["b"]);
     let states = View::new::<QueueRow>("project:dotfiles", "", "", "").states(&rows);
-    let chips: Vec<(&str, usize)> = states.iter().map(|c| (&*c.name, c.n)).collect();
+    let chips: Vec<(&str, usize)> = states.iter().map(|c| (&*c.state, c.n)).collect();
     assert_eq!(
         chips,
         [
@@ -493,7 +467,7 @@ fn the_table_opens_in_exceptions_first_order() {
             "\n",
             r#"{"slug":"new","state":"done","finished":"2026-11-06T11:00:00Z","task":"t"}"#,
             "\n",
-            r#"{"slug":"need","state":"waiting","waiting":"2026-11-06T10:00:00Z","started":"2026-11-06T09:30:00Z","task":"t"}"#,
+            r#"{"slug":"need","state":"queued","tags":"ask:a1","started":"2026-11-06T09:30:00Z","task":"t"}"#,
         )),
         ..Queue::default()
     };
@@ -522,7 +496,7 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
             "\n",
             r#"{"slug":"second","state":"queued","priority":"low","from":"human","task":"Diversity p5"}"#,
             "\n",
-            r#"{"slug":"ask","state":"waiting","priority":"high","ask":"pHqQtl=a","from":"item:x","task":"t"}"#,
+            r#"{"slug":"ask","state":"queued","priority":"high","tags":"ask:pHqQtl=a","from":"item:x","task":"t"}"#,
             "\n",
             r#"{"slug":"run","state":"running","priority":"urgent","from":"human","task":"t"}"#,
         )),
@@ -595,8 +569,8 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
     assert_eq!(slugs("", "held"), slugs("", ""));
     assert_eq!(
         slugs("pHqQtl", ""),
-        Vec::<String>::new(),
-        "a bare word does not read an old hold line"
+        ["ask"],
+        "a bare word finds the ask tag, never the old hold line"
     );
     let facets = View::default().facets(&rows);
     let keys: Vec<&str> = facets.iter().map(|f| &*f.key).collect();
@@ -740,7 +714,7 @@ fn today_and_past_days(shared: bool) {
     );
     assert_eq!(r.runs(), 2);
     r.touch("queue/running/q.md", "y", 10);
-    r.touch("boards/game/agent/README.md", "- [ ] row", 20);
+    r.touch("boards/game/README.md", "- [ ] row", 20);
     window();
     assert_eq!(
         r.runs(),
@@ -783,7 +757,7 @@ fn a_lapse_alone_answers_the_kept_past_days_and_reads_them_again_off_the_caller(
             items.iter().map(|i| i.slug.as_str()).collect::<Vec<_>>(),
             ["q", "old"]
         );
-        items[1].task.clone()
+        items[1].item_text.clone()
     };
     let bg = || again.runs.load(std::sync::atomic::Ordering::SeqCst);
     assert_eq!(task(), "t", "a cold read is the caller's");
@@ -851,14 +825,84 @@ fn a_board_change_reads_again_because_the_sizes_come_from_it() {
     let r = Rig::new("board", true);
     list(&r, "all").unwrap();
     assert_eq!(r.runs(), 1);
-    r.touch("boards/game/agent/README.md", "- [ ] row", 10);
+    r.touch("boards/game/README.md", "- [ ] row", 10);
     list(&r, "all").unwrap();
     assert_eq!(r.runs(), 2, "a new sheet is a miss");
-    r.touch("boards/game/agent/README.md", "- [x] row", 20);
+    r.touch("boards/game/README.md", "- [x] row", 20);
     list(&r, "all").unwrap();
     assert_eq!(r.runs(), 3, "an edited sheet is a miss");
     list(&r, "all").unwrap();
     assert_eq!(r.runs(), 3);
+}
+
+#[test]
+fn a_held_memo_lists_once_per_ttl_however_many_writes_come_in() {
+    let mut r = Rig::new("held", true);
+    r.memo.hold();
+    r.touch("queue/queued/q.md", "x", 0);
+    assert_eq!(list(&r, "active").unwrap().len(), 1);
+    assert_eq!(r.runs(), 1);
+    for n in 1..=5u64 {
+        r.touch("queue/running/q.md", &format!("w{n}"), 10 * n);
+        r.touch("boards/game/README.md", &format!("- [ ] {n}"), 10 * n + 5);
+        assert_eq!(list(&r, "active").unwrap().len(), 1);
+    }
+    assert_eq!(
+        r.runs(),
+        1,
+        "store and board writes inside the TTL list nothing"
+    );
+    let left = r
+        .memo
+        .lapse_in()
+        .expect("the kept list stands until its TTL");
+    assert!(left > Duration::ZERO && left <= Duration::from_secs(3600));
+    r.memo.ttl = Duration::ZERO;
+    assert_eq!(r.memo.lapse_in(), None, "a lapsed list stands no longer");
+    list(&r, "active").unwrap();
+    assert_eq!(
+        r.runs(),
+        2,
+        "once the TTL lapses the next read lists the writes"
+    );
+}
+
+#[test]
+fn forget_lets_the_next_held_read_list_the_writes_at_once() {
+    let r = Rig::new("forget", true);
+    r.memo.hold();
+    list(&r, "active").unwrap();
+    r.touch("queue/queued/q.md", "x", 10);
+    list(&r, "active").unwrap();
+    assert_eq!(r.runs(), 1);
+    r.memo.forget();
+    assert_eq!(r.memo.lapse_in(), None, "the next read lists");
+    list(&r, "active").unwrap();
+    assert_eq!(r.runs(), 2, "the hub's own write shows at once");
+    list(&r, "active").unwrap();
+    assert_eq!(r.runs(), 2, "the new list is current and kept");
+    r.touch("queue/queued/q.md", "y", 20);
+    list(&r, "active").unwrap();
+    assert_eq!(
+        r.runs(),
+        2,
+        "forget moves the key once: the memo holds again"
+    );
+    assert!(r.memo.lapse_in().is_some());
+}
+
+#[test]
+fn an_unheld_memo_reports_nothing_held_and_reads_each_write() {
+    let r = Rig::new("unheld", true);
+    list(&r, "active").unwrap();
+    r.touch("queue/queued/q.md", "x", 10);
+    assert_eq!(
+        r.memo.lapse_in(),
+        None,
+        "a caller that never held reads now"
+    );
+    list(&r, "active").unwrap();
+    assert_eq!(r.runs(), 2);
 }
 
 #[test]
@@ -930,18 +974,19 @@ fn list_and_stats_run_one_pair_for_the_hub_and_the_bar() {
 }
 
 #[test]
-fn an_active_state_list_reads_today_alone_and_not_the_earlier_days() {
+fn a_list_reads_today_alone_and_not_the_earlier_days() {
     let r = Rig::new("active-today", true);
     let old = days_ago(2);
     std::fs::create_dir_all(r.root.join("queue/done").join(&old)).unwrap();
     r.touch(&format!("queue/done/{old}/old.md"), "o", 0);
-    for state in ["active", "queued", "running", "waiting", "review"] {
+    for state in ["all", "active", "queued", "running", "review"] {
         list(&r, state).unwrap();
     }
     assert_eq!(
         r.runs(),
         1,
-        "today holds every active item, so a cold page waits on no earlier day (ar-8853)"
+        "today holds every active item and today's finished ones, so a cold hub reader runs one \
+         list and waits on no earlier day (ar-8853, ar-9438)"
     );
     list_since(&r, "all", &days_ago(DONE_DAYS - 1)).unwrap();
     assert_eq!(
@@ -956,7 +1001,7 @@ fn a_one_state_list_comes_from_the_memo_with_only_that_states_items() {
     let r = Rig::new("one-state", true);
     for _ in 0..3 {
         assert_eq!(list(&r, "queued").unwrap().len(), 1);
-        for other in ["running", "waiting", "review"] {
+        for other in ["running", "review"] {
             assert!(list(&r, other).unwrap().is_empty(), "{other}");
         }
     }

@@ -1063,11 +1063,11 @@ mod tests {
         );
         assert!(go(&args(&[("target", "lab/x:1"), ("sudo", "1")]))
             .unwrap_err()
-            .words
+            .words()
             .contains("no param 'sudo'"));
         assert!(go(&args(&[("target", "lab/x\n:1")]))
             .unwrap_err()
-            .words
+            .words()
             .contains("target is not valid"));
         let mv = find("move").unwrap();
         assert_eq!(
@@ -1141,7 +1141,7 @@ mod tests {
         // Confirmed, it reaches the plan, which refuses a session that is not there.
         assert!(run(&stop, &a, true, &ctx)
             .unwrap_err()
-            .words
+            .words()
             .contains("no live or parked session"));
         assert!(fake.0.borrow().is_empty());
     }
@@ -1301,7 +1301,7 @@ mod tests {
         assert_eq!(find("park").unwrap().kind(), "do");
         assert!(run(&v, &args(&[("target", "x")]), false, &ctx)
             .unwrap_err()
-            .words
+            .words()
             .contains("no param 'target'"));
         let out = run(&v, &args(&[]), false, &ctx).unwrap();
         assert!(out.starts_with("outbox"), "{out}");

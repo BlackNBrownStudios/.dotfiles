@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::costs::{Snapshot, ToolDay, STALE_SECS};
+use crate::display::Shown;
 use crate::table::{Keys, Row, Summary, Val};
 
 /// Calendar days the week view sums, the newest snapshot's day the last.
@@ -25,7 +26,7 @@ pub struct Tokens {
     /// The newest snapshot's day, and when it was written.
     pub date: String,
     pub generated_at: Option<i64>,
-    /// Older than `costs::STALE_SECS` or undated: both surfaces turn the head amber.
+    /// Older than `STALE_SECS` or undated: both surfaces turn the head amber.
     pub stale: bool,
     pub week: Split,
     /// The newest snapshot alone: yesterday, unless the nightly run stopped.
@@ -39,7 +40,8 @@ pub struct Tokens {
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct LangfuseView {
     pub figures: Option<Langfuse>,
-    pub why: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub why: Option<Shown>,
     /// The slowest tools' summary once a surface asks for a view (`Tokens::view`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub table: Option<Summary>,
@@ -91,13 +93,16 @@ pub struct Langfuse {
     pub tool_errors: u64,
     pub tool_error_share: Option<f64>,
     pub tool_error_classes: Vec<Count>,
-    /// `tool_error_classes` as both surfaces word them (`classes_line`).
-    pub tool_error_line: String,
+    /// `tool_error_classes` as both surfaces word them (`classes_line`), kept as written: a
+    /// class is a name the reader looks up (`invalid_key`), which the cleaning could take apart.
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub tool_error_line: Shown,
     pub gateway_calls: u64,
     pub gateway_errors: u64,
     pub gateway_error_share: Option<f64>,
     pub gateway_error_classes: Vec<Count>,
-    pub gateway_error_line: String,
+    #[serde(deserialize_with = "crate::display::read::note_kept")]
+    pub gateway_error_line: Shown,
     pub gateway_cost_usd: f64,
     pub gateway_tokens: u64,
     /// The three dearest upstream models; the rest is `gateway_other_models`.
@@ -126,7 +131,9 @@ pub struct LfModel {
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Count {
-    pub name: String,
+    /// The error class as the reader names it (`ShellError`, `invalid_key`).
+    #[serde(rename = "name")]
+    pub class: String,
     pub n: u64,
 }
 
@@ -136,7 +143,7 @@ pub fn classes_line(cs: &[Count]) -> String {
         return crate::reading::NONE.into();
     }
     cs.iter()
-        .map(|c| format!("{} {}", c.name, c.n))
+        .map(|c| format!("{} {}", c.class, c.n))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -155,12 +162,12 @@ pub fn langfuse(v: &serde_json::Value) -> Option<Langfuse> {
             .as_object()
             .into_iter()
             .flatten()
-            .map(|(name, c)| Count {
-                name: name.clone(),
+            .map(|(class, c)| Count {
+                class: class.clone(),
                 n: n(c),
             })
             .collect();
-        out.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.name.cmp(&b.name)));
+        out.sort_by(|a, b| b.n.cmp(&a.n).then_with(|| a.class.cmp(&b.class)));
         out
     };
     let (te, gw) = (&v["tool_errors"], &v["gateway"]);
@@ -199,12 +206,12 @@ pub fn langfuse(v: &serde_json::Value) -> Option<Langfuse> {
         tool_errors: n(&te["errors"]),
         tool_error_share: te["share"].as_f64(),
         tool_error_classes: counts(&te["by_class"]),
-        tool_error_line: classes_line(&counts(&te["by_class"])),
+        tool_error_line: Shown::note_kept(&classes_line(&counts(&te["by_class"]))),
         gateway_calls: n(&gw["calls"]),
         gateway_errors: n(&gw["errors"]),
         gateway_error_share: gw["error_share"].as_f64(),
         gateway_error_classes: counts(&gw["by_error"]),
-        gateway_error_line: classes_line(&counts(&gw["by_error"])),
+        gateway_error_line: Shown::note_kept(&classes_line(&counts(&gw["by_error"]))),
         gateway_cost_usd: gw["cost_usd"].as_f64().unwrap_or(0.0),
         gateway_tokens: n(&gw["tokens"]),
         gateway_models: models,
@@ -261,7 +268,7 @@ impl Row for Share {
             }
         };
         match col {
-            "tool" => Val::word(&self.name),
+            "tool" => Val::word(&self.tool),
             "calls" => Val::Num(self.calls as f64),
             "output" => Val::Num(self.chars as f64),
             "share" => Val::Num(self.share),
@@ -276,7 +283,7 @@ impl Row for Share {
     }
     fn text(&self) -> String {
         fn names(r: &Share, out: &mut Vec<String>) {
-            out.push(r.name.to_lowercase());
+            out.push(r.tool.to_lowercase());
             r.parts.iter().for_each(|p| names(p, out));
         }
         let mut out = vec![];
@@ -287,7 +294,9 @@ impl Row for Share {
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 pub struct Share {
-    pub name: String,
+    /// The tool, Bash command head or file type the row counts, or `Other`.
+    #[serde(rename = "name")]
+    pub tool: String,
     pub calls: u64,
     pub chars: u64,
     /// Of all tool output in the window, so a Bash command's reads against the whole.
@@ -427,7 +436,7 @@ fn shares(named: &[ToolDay], whole: &ToolDay, all_chars: u64, other: String) -> 
         ..Default::default()
     };
     let row = |c: &ToolDay, other| Share {
-        name: c.tool.clone(),
+        tool: c.tool.clone(),
         calls: c.calls,
         chars: c.chars,
         share: ratio(c.chars, all_chars),
@@ -460,7 +469,7 @@ mod tests {
     #[test]
     fn an_error_list_is_one_phrase_and_none_when_empty() {
         let c = |name: &str, n| Count {
-            name: name.into(),
+            class: name.into(),
             n,
         };
         assert_eq!(
@@ -532,7 +541,7 @@ mod tests {
         assert_eq!(t.week.context, 2000);
         assert_eq!(t.week.per_response, 100);
         assert_eq!(t.week.carried_share, 0.15);
-        assert_eq!(t.week.tools[0].name, "Bash");
+        assert_eq!(t.week.tools[0].tool, "Bash");
         assert_eq!(t.week.tools[0].chars, 1200);
         assert_eq!(t.day.tools[0].chars, 900);
     }
@@ -613,18 +622,18 @@ mod tests {
             parts,
             ..Default::default()
         }]);
-        let names: Vec<&str> = s.tools.iter().map(|t| t.name.as_str()).collect();
+        let names: Vec<&str> = s.tools.iter().map(|t| t.tool.as_str()).collect();
         assert_eq!(names, ["Bash", "Read", "Grep", "Glob", "Other (2)"]);
         let other = &s.tools[NAMED];
         assert_eq!((other.calls, other.chars, other.share), (2, 5, 0.05));
         assert_eq!(other.carried_tokens, 4);
         // Other opens to every tool it holds, and each of those opens to its own parts.
-        let held: Vec<&str> = other.parts.iter().map(|t| t.name.as_str()).collect();
+        let held: Vec<&str> = other.parts.iter().map(|t| t.tool.as_str()).collect();
         assert_eq!(held, ["Edit", "Write"]);
         let edit: Vec<(&str, u64)> = other.parts[0]
             .parts
             .iter()
-            .map(|p| (p.name.as_str(), p.chars))
+            .map(|p| (p.tool.as_str(), p.chars))
             .collect();
         assert_eq!(edit, [(".rs", 2), ("Other", 1)]);
         assert!(other.parts[1].parts.is_empty(), "nothing splits Write");
@@ -658,7 +667,7 @@ mod tests {
             assert_eq!(s.table.as_ref().unwrap().total, 3);
             s.tools
                 .into_iter()
-                .map(|t| (t.name, t.slot))
+                .map(|t| (t.tool, t.slot))
                 .collect::<Vec<_>>()
         };
         let row = |n: &str, i| (n.to_string(), Some(i));
@@ -723,9 +732,9 @@ mod tests {
         day(&d, "2027-01-15", 3_600, 900, 200);
         let t = read(&d.0, NOW, &mut vec![]).unwrap();
         let c = &t.week.tools[0].parts;
-        assert_eq!(c[0].name, "sed");
+        assert_eq!(c[0].tool, "sed");
         assert_eq!(c[0].share, 0.2);
-        assert_eq!((c[1].name.as_str(), c[1].chars), ("Other", 700));
+        assert_eq!((c[1].tool.as_str(), c[1].chars), ("Other", 700));
         assert_eq!((c[1].calls, c[1].carried_tokens), (2, 40));
         assert!(
             t.week.tools[1].parts.is_empty(),
@@ -750,7 +759,7 @@ mod tests {
         }]);
         let p = &s.tools[0].parts;
         assert_eq!(p.len(), 31, "all 30 heads, then Other");
-        assert_eq!((p[29].name.as_str(), p[29].other), ("c29", false));
+        assert_eq!((p[29].tool.as_str(), p[29].other), ("c29", false));
         assert!(p[30].other);
     }
 
@@ -780,7 +789,7 @@ mod tests {
         let p: Vec<(&str, u64, u64)> = bash
             .parts
             .iter()
-            .map(|p| (p.name.as_str(), p.ms, p.timed))
+            .map(|p| (p.tool.as_str(), p.ms, p.timed))
             .collect();
         assert_eq!(p, [("rg", 4_000, 6), ("Other", 1_000, 2)]);
     }
@@ -836,7 +845,7 @@ mod tests {
         let classes: Vec<&str> = l
             .tool_error_classes
             .iter()
-            .map(|c| c.name.as_str())
+            .map(|c| c.class.as_str())
             .collect();
         assert_eq!(classes, ["ShellError", "RipgrepTimeoutError"]);
         assert_eq!(
@@ -863,7 +872,7 @@ mod tests {
         assert_eq!(t.langfuse.figures, None);
         // the reason, with no vault entry's name on a page
         assert_eq!(
-            t.langfuse.why.as_deref(),
+            t.langfuse.why.as_ref().map(Shown::text),
             Some(crate::reading::NO_CREDENTIAL)
         );
     }

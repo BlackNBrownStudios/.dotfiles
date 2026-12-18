@@ -1,0 +1,182 @@
+agent-ask - the human<->agent ask queue: the two-way bridge a headless agent uses
+to ASK the human a question and later READ the answer.
+The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>") names one of its sections.
+
+  agent-ask post [opts] "question?"   create a pending ask; print its id
+    --options a=..|b=..  the fixed answer vocabulary, each option with its meaning (required)
+    --recommend b     which of them YOU recommend; shown marked on the card
+    --why "reason"    why you recommend it, one sentence; shown under that option
+    --context "why"   the background the human needs; the question itself stays one line.
+                      It opens with one plain-words line defining every session term the
+                      question, options and --why use; post warns on a term it never names
+    --session s       the asking session; default the caller's tmux session
+    --blocker r:c     what stops it outside the session, <owner/repo>:<cause> (billing, quota,
+                      outage, auth): a pending ask on the same blocker takes this session instead
+                      of a new ask, and post prints its id (README "One ask per blocker")
+    --audit-of <id>   the live judge answer this ask audits (audits posted before ar-4765); its
+                      answer is that answer's review, not a decision of its own
+    --preview <file>  an image the card shows above the answers, repeatable; agent-web serves
+                      one only from under the outbound ledger dir, where `mkt draft` puts them
+    --check '<cmd>'   a command that exits 0 once what the ask waits on is done; post refuses
+                      the ask while it passes, and assume-due answers it with --recommend once
+                      it does (README "An ask with a check"). A check that reads `settings get KEY` of a
+                      who: human key needs --set naming KEY
+    --set 'k=v|'      a setting per option, in --options order (empty: none): the human's own
+                      answer applies the picked one's (`settings set k v --ask <id>`, by
+                      agent-web from its page); the judge, an agent and a relay leave it to them
+    A knowledge ask is routed at post, once the judge names its type (README "Knowledge asks"):
+    a credential we hold is refused (exit 2, the mint path on stderr), and an action (a
+    physical one, or a credential we do not hold) becomes a `run(` human-sheet row at #high and
+    no hold: the ask stands for the act while the row is open (exit 2, "ask <id> stands for it" on
+    stderr). sweep routes one post left pending. One with a resume or a blocker routes too, and
+    a later post on that blocker or of the same question joins it (exit 2).
+  agent-ask released <id>             a routed ask's sheet row is closed: answer it `done`, once, so
+                                      its resume runs (assume-due runs it)
+  agent-ask decision <id>             the human's answer on one line: question, answer, its meaning
+  agent-ask answer-names <id>         each option the human's answer names, one per line; none: free text
+  agent-ask capability-keys           the keys of capabilities.md's human-only table, one per line
+  agent-ask card <id>                 the ask as the human reads it: question, numbered
+                                      options with meanings, recommendation, context, and
+                                      last the judge line, a deferral included
+  agent-ask target [--reopen] <id>    where the asking session runs now, as an agent-panel
+                                      jump target; fails saying why (ended, live on a fleet
+                                      worker, or no session).
+                                      --reopen starts an ended one again first
+  agent-ask reopen-on-answer <id>     set a pending ask's `resume` to reopen the calling session
+                                      with the answer: it may close before it comes (/wind-down auto)
+  agent-ask reopen <id>               that resume: start each such ended session again with the answer
+                                      as its first message, unless it still runs or a queue item
+                                      holds the ask (the queue restarts that one)
+  agent-ask live-sessions             the Claude session ids running now, one per line
+  agent-ask titles                    Claude session ids on stdin -> "<id><TAB><title>" for
+                                      each one the session registry has a title for
+  agent-ask list [project|--all] [--pending|--parked|--open|--answered] [--undelivered] [--since <n>d]
+                                      TSV rows for agent-web and the bridge. --pending is what
+                                      waits on the human now (a parked ask is left out until
+                                      its date), --parked only the parked ones, --open both
+  agent-ask unpark <id>               put a parked ask back on the boards now (the human parks one
+                                      with the Park button on agent-web's Waiting page; no verb)
+  agent-ask show <id>                 print the ask file
+  agent-ask answer [--by who] [--quote words] <id> <answer...>
+                                      record the answer; flip to answered; queue its
+                                      delivery (`deliver`) and return.
+                                      --by human (default from a board) | judge | shepherd | agent
+                                      -> answered_by. Inside an agent session
+                                      (a claude ancestor or a queue item, agent-panel caller) the
+                                      default is agent and --by human is refused, except
+                                      an attended session's relay: --by human --quote
+                                      '<their words>' (ask/relay.rs checks the transcript, and on
+                                      an ask with options that the words pick the answer);
+                                      an agent answer to an approval, a judge human-only ask, one
+                                      the judge sent to the human (judge: human) or one at the
+                                      human floor is refused, exit 4 (exit 1 when the floor
+                                      could not be read). Any answer releases what the
+                                      ask holds (agent-queue ask_pending).
+  agent-ask return [--dry-run] (--refused | <id>...)
+                                      an agent's answer to an ask `answer` now refuses it goes
+                                      back to pending for the human, kept as agent_answer;
+                                      --refused takes every such ask
+  agent-ask said --since <time> <words...>
+                                      exit 0 when the human typed those words in this attended
+                                      session since <time> (the relay's transcript check, for
+                                      agent-hold set --by human), else say what is missing, exit 1
+  agent-ask deliver <id> | --all      deliver a recorded answer: typed into its live session,
+                                      else a board row, then its `resume` (via ask-resume).
+                                      agent-ask-deliver.path runs --all on each answer
+  agent-ask delivery-seen <id>        a failed delivery was read; take it off the boards
+  agent-ask wait-delivered <id>       wait for the answer to go out (inotify, 120 s guard), then
+                                      print done, failed or the state it is still in
+  agent-ask cancel <id> [reason...]   flip to cancelled
+  agent-ask count [project|--all]     a project's pending asks, parked ones left out (for badges); --all is Home's Question count, ? when unread
+  agent-ask resumable [project|--all] answered asks whose `resume` has not run yet
+  agent-ask mark-resumed <id>         stamp `resumed_at`; the answer is consumed
+  agent-ask recommend <id> <option> [why...]
+                                      set/replace the recommended option and its why
+  agent-ask line [--options 'slug=meaning|...'] <id> <text...>
+                                      append " - <text>" to a pending ask's context, so a later item
+                                      joins it (fleet-dispatch's decision sheet), --options adding the answers it offers; rc 1 when not pending
+  agent-ask settle-session <sid> answered [text...]
+                                      close every pending ask a Claude session owns (the
+                                      UserPromptSubmit hook): answered when the text picks an
+                                      option (ask/reply.rs picked_option) or the ask has none, pending when
+                                      it only names one, else cancelled
+  agent-ask judge <id>                the answer judge: score a pending ask and record what it
+                                      would answer (judge, judge_rule, judge_type, judge_reason,
+                                      judge_evidence, judge_call), replacing any older verdict;
+                                      post runs it and answers a type DELAY_RULES lists at
+                                      its level at 0
+  agent-ask sweep [project|--all]     judge every pending ask again and answer each live one as
+                                      the judge, through `answer`'s delivery, or arm its wait;
+                                      one line per ask. Run it after the policy or DELAY_RULES
+                                      changes. A verdict whose `settled_by` names an older ask
+                                      on the same question joins it (README "Asks that settle themselves")
+  agent-ask check <id> '<command>'   give a pending ask its check, the proof that what it asks
+                                      for is done, and answer it at once when it passes here
+  agent-ask assume-due                answer every armed ask whose wait has passed, once it
+                                      re-checks, and every ask whose check passes on its
+                                      host; judge once more one ask whose judge
+                                      call post's guard ended; answer each routed ask whose sheet row
+                                      is closed (ask/due.rs settle_released); run `expire`; put an agent-answered ask
+                                      something still holds back to pending (agent-ask-due.service,
+                                      which fleet-state.service starts each pass)
+  agent-ask expire [--dry-run]        cancel each ask on a board row the human answered since it
+                                      was posted, each today or tonight ask once its day is over
+                                      (DATED_HOURS), and each audit older than AUDIT_HOURS or on a
+                                      row whose item landed since it was posted, and each ask whose
+                                      task row was dropped with no hand-off (AGENT_ASK_NOTES_CMD); park
+                                      each ask older than IDLE_DAYS no live session, queue item or
+                                      open board row waits on (`parked_by: idle`), and cancel one back
+                                      from that park still idle (park.conf); unpark an idle- or
+                                      batch-parked ask an open row is now gated on. One line per ask it acts on
+  agent-ask precedents <before>       the human's latest disagreements answered before an ISO
+                                      time, newest first: what the judge reads with an ask
+  agent-ask standing [--propose]      the ask shapes the human answered the same way STANDING_BAR
+                                      times running (project, kind, shape, answer, count, ids; TSV);
+                                      --propose files each as one agent-propose, which on accept
+                                      queues the standing-orders.conf row. assume-due runs it hourly
+  agent-ask batch [--take]            the daily Decisions batch: list today's (an ask stays in each day's
+                                      batch until answered), or with --take answer it with its recommendations
+                                      (ask/due.rs batch; README, "The daily Decisions batch")
+  agent-ask trace <id> [--json]       the ask's Full log: its timeline, the judge's call line
+                                      (model, time, cost, prompt sha, raw) and Langfuse link
+
+One file per ask: <the asks store>/{project}/{id}.md  (AGENT_ASK_ROOT; flat `key: value`, like the
+checkpoint/watch state). {project} is ALWAYS the canonical name (project-name.sh),
+so an ask lines up with sessions.jsonl and the queue.
+
+ONE RECORD FOR "WAITING ON THE HUMAN". A session the human is attached to asks in the
+conversation AND posts here in the same turn (a Stop check blocks a question left unfiled):
+post prints the ask into the session (no page per ask: `hub needs --page` pages), every board reads these files, and the
+ask closes itself when the human answers (typed into the session, or `answer` from a board,
+which also types the answer into the session), or drops it. A human-only action the session
+will not wait on is a human-sheet row, not an ask.
+
+A QUESTION IS ONE LINE. `post` refuses a question that does not end in `?` or runs past
+AGENT_ASK_QUESTION_MAX characters: the background goes in --context and what each option
+does in `--options 'slug=meaning|...'`. 2026-11-05: JSVBgC was one paragraph with bare slugs
+(fix-flake|wait-for-row|merge-over-red), and the human landing on the session could not
+tell what was being asked. The slugs stay alone in `options:` (agent-web, settle-session and
+the judge read it); the meanings sit pipe-aligned in `option_notes:`.
+
+ASYNC IS THE PRIMARY PATH. Headless producers (timer runners, queue items) CANNOT block:
+they post and exit, and the ask's `resume` command consumes the answer. `post --wait` is a
+secondary convenience for an attended agent.
+
+ANSWERING IS STARTING. `answer` records the decision (no page: only the human answers) and
+queues its delivery, which `deliver` runs in the background (agent-ask-deliver.path): it types
+the answer into a live session, releases each queue item held on the ask (an `ask:<id>` tag: a run
+that stopped on the ask waits queued on one) with the decision in its next brief, and hands the id to `ask-resume`, which runs the ask's `resume`
+command (detached, through agentctl-run) and exits silently for an ask that has none. A prompt
+`resume` runs only when no live session has the answer (ask/deliver.rs start_resume): a live asker carries on. Every
+surface that answers - agent-web, fleet.sh, a bare CLI call - gets that for free, so no surface
+can record an answer that silently goes nowhere. `resumable` + `mark-resumed` remain
+the queue behind it: `ask-resume --all` drains it by hand as a backstop for an answer
+whose resume failed to start, and `resumed_at` empty on an answered ask is still the "your answer went nowhere" signal.
+With runner.ask-resume.ENABLED no (agentctl disable ask-resume) an answer starts no model resume; it is
+still typed into a live asker and still wakes dispatch for held items. The test sandbox switches it off, so no test
+can start a real run by answering a gate.
+
+A gate/approval is just an ask with kind=gate or kind=approval (options default approve|hold),
+e.g. "PR #1036 is green, merge it?". A gate is a session's own stop, and the judge rules on it as
+on a question; an approval (a plan, an outbox line's project, the judge's own authority:
+human_floor) is the human's by rule.

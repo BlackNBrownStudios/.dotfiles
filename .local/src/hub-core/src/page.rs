@@ -13,12 +13,15 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::display::Notes;
+use crate::display::{Notes, Shown};
 use crate::epics::{self, Chain, Epic};
 use crate::projects::Card;
 use crate::session_actions::Runner;
 
+mod named;
 mod own;
+use named::staged;
+pub use named::{named, named_with};
 use own::{own_reads, OwnReleases};
 
 /// Next stage's head at the top of the ladder.
@@ -28,7 +31,7 @@ pub const NO_NEXT: &str = "no stage after this one";
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct EpicLine {
     pub id: String,
-    pub line: String,
+    pub line: Shown,
     /// Behind its frozen baseline, which a surface marks.
     pub behind: bool,
 }
@@ -61,7 +64,7 @@ pub struct Gate {
 pub struct NeedGroup {
     pub kind: String,
     pub says: crate::display::Shown,
-    pub items: Vec<String>,
+    pub items: Vec<Shown>,
 }
 
 /// A system: its progress and criteria, then its open epics; closed ones are a count.
@@ -71,7 +74,7 @@ pub struct System {
     /// `gameplay  41%  4 features, 0 done, 1 standard epic  criteria 3 of 5`; a system with no
     /// epic has no percent (`ui  criteria 5 of 7`), and one the project type does not list says
     /// `no criteria`.
-    pub head: String,
+    pub head: Shown,
     /// The weighted done share of its leaves over its open epics and the epics closed in the
     /// open version; None with no epic to count.
     pub percent: Option<u32>,
@@ -98,7 +101,8 @@ pub struct System {
 pub struct Requirement {
     pub stage: String,
     pub result: String,
-    pub requirement: String,
+    #[serde(deserialize_with = "crate::display::read::note")]
+    pub requirement: Shown,
 }
 
 impl Requirement {
@@ -116,7 +120,7 @@ impl Requirement {
 pub struct Page {
     pub project: String,
     /// `ideas 19 | briefs 2 | ...`; None when the chain could not be read.
-    pub flow_line: Option<String>,
+    pub flow_line: Option<Shown>,
     /// What needs the human, grouped by kind, each with its count and every item: the chain's
     /// (`need_groups`), then the next stage's failing and human checks (kind `stage`).
     pub need_groups: Vec<NeedGroup>,
@@ -128,11 +132,11 @@ pub struct Page {
     #[serde(skip)]
     pub build: crate::deliverables::Deliverables,
     /// Build by system's head: `3 systems, 2 open epics (438 rows with no epic)`.
-    pub systems_says: String,
+    pub systems_says: Shown,
     pub systems: Vec<System>,
     /// Next stage's head: `beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet`, or
     /// `no stage after this one` at the top.
-    pub next_says: String,
+    pub next_says: Shown,
     /// The maturity ladder, least to most real (`notes projects --stages`), the stages agent-web's
     /// Set stage offers; empty when it could not be read.
     pub ladder: Vec<String>,
@@ -140,9 +144,9 @@ pub struct Page {
     pub gate: Option<Gate>,
     pub next_rows: Vec<Requirement>,
     /// Shipped's head: `2 versions`, `1 version` or `none yet`.
-    pub shipped_says: String,
+    pub shipped_says: Shown,
     /// `v0.0.0: 20 rows closed; feat 9, fix 7, docs 4`, newest first.
-    pub shipped: Vec<String>,
+    pub shipped: Vec<Shown>,
     /// The channels' one-line badge, linking to the Releases tab; None with no channels.
     pub releases: Option<crate::releases::Badge>,
     /// The Releases inner tab: the project's versions, its apps and the Legacy fold.
@@ -284,8 +288,8 @@ pub fn epic_line(e: &Epic, now: i64) -> String {
     if let Some(p) = weighted([e]) {
         s += &format!("  {p}%");
     }
-    s += &format!("  [{}]", e.step);
-    s += if e.brief.is_some() {
+    s += &format!("  [{}]", e.chain_step);
+    s += if e.brief_path.is_some() {
         "  brief yes"
     } else {
         "  brief no"
@@ -337,7 +341,7 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
     let verify: Vec<String> = c
         .epics
         .iter()
-        .filter(|e| e.step == "landed")
+        .filter(|e| e.chain_step == "landed")
         .map(|e| {
             format!(
                 "verify: {} ({} of {} rows landed, no live proof)",
@@ -366,7 +370,7 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
                 "{} landed with no live proof",
                 agent_core::fmt::counted(verify.len(), "epic")
             )),
-            items: verify,
+            items: Shown::notes(verify),
         });
     }
     if !plans.is_empty() {
@@ -376,7 +380,7 @@ pub fn need_groups(c: &Chain) -> Vec<NeedGroup> {
                 "{} with no epic",
                 agent_core::fmt::counted(plans.len(), "plan")
             )),
-            items: plans,
+            items: Shown::notes(plans),
         });
     }
     out
@@ -399,7 +403,7 @@ fn stage_group(p: &Page) -> Option<NeedGroup> {
             .next_rows
             .iter()
             .filter(|r| r.result == "FAIL" || r.result == "HUMAN")
-            .map(|r| format!("{} {}", r.result, r.requirement))
+            .map(|r| Shown::note(&format!("{} {}", r.result, r.requirement.full())))
             .collect(),
     })
 }
@@ -479,13 +483,13 @@ pub fn systems(c: &Chain, criteria: &[Criteria], in_open: &[String], now: i64) -
             if !parts.is_empty() {
                 head += &format!("  {}", parts.join(", "));
             }
-            s.head = format!("{head}  {criteria}");
+            s.head = Shown::sub(&format!("{head}  {criteria}"));
             s.epics = es
                 .iter()
                 .filter(|e| e.state == "open")
                 .map(|e| EpicLine {
                     id: e.id.clone(),
-                    line: epic_line(e, now),
+                    line: Shown::note(&epic_line(e, now)),
                     behind: e.track.as_deref() == Some("behind"),
                 })
                 .collect();
@@ -528,7 +532,7 @@ pub fn closed_in_open(roadmap: &Value) -> Vec<String> {
 }
 
 /// `--roadmap --json`'s shipped versions, newest first, each as its closes by kind.
-pub fn shipped(roadmap: &Value) -> Vec<String> {
+pub fn shipped(roadmap: &Value) -> Vec<Shown> {
     let Some(rel) = roadmap.as_array() else {
         return vec![];
     };
@@ -555,7 +559,7 @@ pub fn shipped(roadmap: &Value) -> Vec<String> {
                 let k: Vec<String> = kinds.iter().map(|(k, n)| format!("{k} {n}")).collect();
                 s += &format!("; {}", k.join(", "));
             }
-            s
+            Shown::note(&s)
         })
         .collect()
 }
@@ -627,20 +631,20 @@ pub fn read_with(
         vec![]
     });
     // NO_NEXT only for the ladder's last stage: an unread ladder, or a stage it lacks, is unread.
-    p.next_says = if p.ladder.iter().any(|s| s == stage) {
-        NO_NEXT.into()
+    p.next_says = Shown::sub(if p.ladder.iter().any(|s| s == stage) {
+        NO_NEXT
     } else {
         if !p.ladder.is_empty() {
             p.errors
                 .note(format!("notes projects --stages: no stage {stage}"));
         }
-        "next stage  not read".into()
-    };
+        "next stage  not read"
+    });
     if let Some((next, read)) = own.next {
-        p.next_says = format!("{next}  not read");
+        p.next_says = Shown::sub(&format!("{next}  not read"));
         match read {
             Ok(o) => {
-                p.next_says = stage_line(&o);
+                p.next_says = Shown::sub(&stage_line(&o));
                 p.gate = Some(Gate {
                     stage: o.stage.clone(),
                     met: o.met,
@@ -691,7 +695,7 @@ pub fn read_with(
     p.space = own.space.map_err(|e| p.errors.note(e)).ok();
     let chain = chain().map_err(|e| p.errors.note(e)).ok();
     if let Some(c) = &chain {
-        p.flow_line = Some(epics::flow_line(&c.flow));
+        p.flow_line = Some(Shown::note(&epics::flow_line(&c.flow)));
         p.need_groups = need_groups(c);
         p.build =
             crate::deliverables::build(std::slice::from_ref(c), *chrono::Local::now().offset());
@@ -699,17 +703,20 @@ pub fn read_with(
         p.systems = systems(c, &criteria, &in_open, now);
     }
     close_needs(&mut p);
-    let open_epics: usize = p.systems.iter().map(|s| s.epics.len()).sum();
-    p.systems_says = format!("{} systems, {open_epics} open epics", p.systems.len());
-    if let Some(n) = chain
-        .as_ref()
-        .map(|c| c.unlinked.rows.len())
-        .filter(|n| *n > 0)
-    {
-        p.systems_says += &format!(" ({n} rows with no epic)");
-    }
-    p.shipped_says = shipped_says(p.shipped.len());
+    let unlinked = chain.as_ref().map_or(0, |c| c.unlinked.row_ids.len());
+    p.systems_says = systems_says(&p.systems, unlinked);
+    p.shipped_says = Shown::sub(&shipped_says(p.shipped.len()));
     p
+}
+
+/// The SYSTEMS head: how many systems and open epics, and the rows that sit in no epic.
+fn systems_says(systems: &[System], unlinked: usize) -> Shown {
+    let open_epics: usize = systems.iter().map(|s| s.epics.len()).sum();
+    let mut says = format!("{} systems, {open_epics} open epics", systems.len());
+    if unlinked > 0 {
+        says += &format!(" ({unlinked} rows with no epic)");
+    }
+    Shown::sub(&says)
 }
 
 /// The Activity tab's count of shipped versions in words.
@@ -719,61 +726,6 @@ fn shipped_says(n: usize) -> String {
         1 => "1 version".into(),
         n => format!("{n} versions"),
     }
-}
-
-/// The page for a name alone, as `hub projects --page` and agent-web read it: its stage from
-/// `notes projects --stats --json`. A name no lab project has is an error, never an empty page.
-pub fn named(runner: &(dyn Runner + Sync), name: &str, now: i64) -> Result<Page, String> {
-    staged(runner, name, now).map(|(_, p)| p)
-}
-
-/// The stats row of `name` and its page. The chain needs no stage, so it starts beside the stats
-/// read, not after it: in a row they put 1.1 s more on a cold page at load 10 (ar-8371).
-fn staged(
-    runner: &(dyn Runner + Sync),
-    name: &str,
-    now: i64,
-) -> Result<(crate::projects::Stats, Page), String> {
-    std::thread::scope(|s| {
-        let chain = s.spawn(|| epics::chain(runner, name));
-        // a name no project has still waits out the chain, joined so its panic stays a read error
-        let stats = match stats_of(runner, name) {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = joined(chain);
-                return Err(e);
-            }
-        };
-        let p = read_with(runner, name, &stats.stage, now, move || joined(chain));
-        Ok((stats, p))
-    })
-}
-
-/// As `named`, with the chain from `chain` (see `read_with`).
-pub fn named_with(
-    runner: &dyn Runner,
-    name: &str,
-    now: i64,
-    chain: impl FnOnce() -> Result<Chain, String>,
-) -> Result<Page, String> {
-    let s = stats_of(runner, name)?;
-    let mut p = read_with(runner, name, &s.stage, now, chain);
-    for w in &mut p.sprint_past {
-        w.link = Some(crate::sprint_page::link(
-            &s.profile,
-            name,
-            &w.window.version,
-        ));
-    }
-    Ok(p)
-}
-
-/// The `notes projects --stats --json` row of `name`; a name no lab project has is an error.
-fn stats_of(runner: &dyn Runner, name: &str) -> Result<crate::projects::Stats, String> {
-    crate::projects::stats(runner)?
-        .into_iter()
-        .find(|s| s.name == name)
-        .ok_or_else(|| format!("notes projects lists no project {name}"))
 }
 
 /// A project's numbers as prose (`hub projects --status`), one sentence each: the project's
@@ -979,7 +931,6 @@ mod tests {
                     0,
                     r#"{"project":"game","stage":"alpha","lab":{"core":[{"path":"README.md","title":"Game"}]}}"#.into(),
                 ),
-                ("agent-ask list", 0, String::new()),
                 ("agent-queue list", 0, String::new()),
                 (
                     "notes projects --sprints game",
@@ -1097,7 +1048,7 @@ mod tests {
             .iter()
             .any(|e| e == "fleet-bench epics lists no project other"));
         assert!(
-            none.next_says != "next stage  not read",
+            none.next_says != "next stage not read",
             "the rest of the page still reads"
         );
     }
@@ -1109,7 +1060,7 @@ mod tests {
         assert!(p.errors.is_empty(), "{:?}", p.errors);
         assert_eq!(p.sprint_past.len(), 1, "the scored windows join the page");
         assert_eq!(
-            p.flow_line.as_deref(),
+            p.flow_line.as_ref().map(Shown::text),
             Some("ideas 3 | briefs 1 | plans 1 | epics 3 | rows 5 | landed 1 | verified 1")
         );
         // Grouped by kind with every item, the next stage's failing and human checks last.
@@ -1145,13 +1096,13 @@ mod tests {
         );
         let none = &p.systems[2];
         assert_eq!((none.criteria_met, none.criteria_total), (None, None));
-        let heads: Vec<&str> = p.systems.iter().map(|s| s.head.as_str()).collect();
+        let heads: Vec<&str> = p.systems.iter().map(|s| s.head.text()).collect();
         assert_eq!(
             heads,
             vec![
-                "ui  58%  3 features, 1 done, 1 standard epic  criteria 5 of 7",
-                "ci  criteria 1 of 2",
-                "no system  1 feature, 0 done  no criteria"
+                "ui 58% 3 features, 1 done, 1 standard epic criteria 5 of 7",
+                "ci criteria 1 of 2",
+                "no system 1 feature, 0 done no criteria"
             ],
             "every system the type has, in its order, then epics with no system; a system with no \
              epic, or none with a weight, shows no percent, never 0%"
@@ -1164,11 +1115,11 @@ mod tests {
         );
         assert_eq!(p.systems[1].percent, None);
         assert_eq!(
-            ui.epics.iter().map(|e| e.line.as_str()).collect::<Vec<_>>(),
+            ui.epics.iter().map(|e| e.line.text()).collect::<Vec<_>>(),
             vec![
-                "Menus  25%  [rows]  brief yes  plan 1 of 3  rows 2 of 4  PRs 1  ETA 3d  behind",
-                "Saves  100%  [landed]  brief no  plan no  rows 4 of 4  PRs 2",
-                "ui to standard  0%  [rows]  brief no  plan no  rows 0 of 1",
+                "Menus 25% [rows] brief yes plan 1 of 3 rows 2 of 4 PRs 1 ETA 3d behind",
+                "Saves 100% [landed] brief no plan no rows 4 of 4 PRs 2",
+                "ui to standard 0% [rows] brief no plan no rows 0 of 1",
             ]
         );
         assert_eq!(
@@ -1177,7 +1128,7 @@ mod tests {
         );
         assert_eq!(ui.closed, "+2 closed, 2 verified");
         assert_eq!(
-            p.systems[2].epics[0].line, "Odd  [epic]  brief no  plan no  rows 0 of 0  ETA overdue",
+            p.systems[2].epics[0].line, "Odd [epic] brief no plan no rows 0 of 0 ETA overdue",
             "an estimate already past says so, never 0d"
         );
         assert!(p.systems[1].epics.is_empty() && p.systems[1].closed.is_empty());
@@ -1187,7 +1138,7 @@ mod tests {
         );
         assert_eq!(
             p.next_says,
-            "beta  4 of 12 met, 1 failing, 1 human, 6 not checkable yet"
+            "beta 4 of 12 met, 1 failing, 1 human, 6 not checkable yet"
         );
         assert_eq!(
             p.next_rows
@@ -1227,9 +1178,9 @@ mod tests {
             p.errors.is_empty(),
             "exit 1 is a failing row, not a failed read"
         );
-        assert!(p.next_says.starts_with("beta  4 of 12 met"));
+        assert!(p.next_says.text().starts_with("beta 4 of 12 met"));
         let p = read(&fake(2), "game", "alpha", NOW);
-        assert_eq!(p.next_says, "beta  not read", "never the top stage's words");
+        assert_eq!(p.next_says, "beta not read", "never the top stage's words");
         assert_eq!(
             p.ladder,
             ["draft", "dev", "alpha", "beta", "prod"],
@@ -1269,20 +1220,39 @@ mod tests {
     }
 
     #[test]
-    fn a_name_alone_takes_its_stage_from_the_stats_and_an_unknown_one_is_an_error() {
+    fn a_name_alone_takes_its_stage_from_notes_and_an_unknown_one_is_an_error() {
         let mut f = fake(0);
-        f.answers.insert(
-            0,
-            (
-                "notes projects --stats",
-                0,
-                r#"[{"profile":"lab","name":"game","stage":"alpha"}]"#.into(),
-            ),
-        );
+        f.answers
+            .insert(0, ("notes projects --stage game", 0, "alpha\n".into()));
+        f.answers
+            .insert(0, ("notes projects --stage nosuch", 1, String::new()));
         let p = named(&f, "game", NOW).unwrap();
-        assert!(p.next_says.starts_with("beta"), "{p:?}");
+        assert!(p.next_says.text().starts_with("beta"), "{p:?}");
+        assert!(
+            !f.seen.lock().unwrap().iter().any(|l| l.contains("--stats")),
+            "the page alone reads no stats row"
+        );
         let e = named(&f, "nosuch", NOW).unwrap_err();
-        assert!(e.contains("no project nosuch"), "{e}");
+        assert!(e.contains("--stage nosuch"), "{e}");
+        let e = named(&f, "--stats", NOW).unwrap_err();
+        assert!(e.contains("refusing"), "{e}");
+    }
+
+    #[test]
+    fn agent_web_s_page_reads_the_stats_beside_the_page_and_links_its_sprints() {
+        for shared in [false, true] {
+            let mut f = status_fake();
+            f.answers
+                .insert(0, ("notes projects --stage nosuch", 1, String::new()));
+            let f = Shared(f);
+            let r: &dyn Runner = if shared { &f } else { &f.0 };
+            let chain = || epics::chain(r, "game");
+            let p = named_with(r, "game", NOW, chain).unwrap();
+            assert!(p.next_says.text().starts_with("beta"), "{p:?}");
+            assert!(!p.sprint_past.is_empty() && p.sprint_past.iter().all(|w| w.link.is_some()));
+            let e = named_with(r, "nosuch", NOW, chain).unwrap_err();
+            assert!(e.contains("--stage nosuch"), "{e}");
+        }
     }
 
     #[test]
@@ -1313,6 +1283,8 @@ mod tests {
 
     fn status_fake() -> Fake {
         let mut f = fake(0);
+        f.answers
+            .insert(0, ("notes projects --stage game", 0, "alpha\n".into()));
         f.answers.insert(
             0,
             (

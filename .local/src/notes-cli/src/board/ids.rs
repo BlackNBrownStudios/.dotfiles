@@ -5,29 +5,68 @@ use super::*;
 /// A sheet row as [`row_of`] takes it: its 1-based line, text and details.
 pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
 
-/// One sheet row (1-based line, text, details) as a feed row of `sheet`, read from the lane
-/// `o.2`; with `one`, that sheet is the one sheet and the row's lane is its owner.
+/// One sheet row (1-based line, text, details) as a feed row of `sheet`, its owner the row's
+/// `#owner/` tag with `o.2` the default ([`Origin::owned`]).
 pub(super) fn row_of(
     o: (&str, &str, Lane, &str, &std::path::Path),
     (n, line, details): Row,
-    one: bool,
     today: chrono::NaiveDate,
 ) -> FeedRow {
-    let (profile, project, lane, version, sheet) = o;
+    let (profile, project, owner, version, sheet) = o;
     let o = Origin {
         profile,
         project: Some(project),
-        lane: lane.name(),
+        owner: Some(owner),
         version: Some(version),
         sheet,
         sheet_row: true,
         aim: None,
     };
-    feed_row(&o.owned(line, one), (n, line), details, today)
+    feed_row(&o.owned(line), (n, line), details, today)
+}
+
+/// A closed row's details: its indented block, trimmed, as `done` reads them.
+fn closed_block(lines: &[&str], r: &std::ops::Range<usize>) -> Vec<String> {
+    lines[r.start + 1..r.end]
+        .iter()
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// The rows of the live sheet whose id `wanted` picks, open then closed, an open one ranked at its
+/// lift over the open version's rows ([`lifted`]): what waits on a wanted row is rarely wanted.
+fn sheet_rows_by_id(
+    (profile, project): (&str, &str),
+    dir: &std::path::Path,
+    today: chrono::NaiveDate,
+    wanted: &dyn Fn(&str) -> bool,
+) -> Vec<FeedRow> {
+    let Some((path, content, cur)) = read_sheet(dir) else {
+        return Vec::new();
+    };
+    let lines: Vec<&str> = content.lines().collect();
+    // Over the open version's rows, as the open feed lifts them (`open_rows_for_dir`).
+    let current = crate::sheet::current_rows(&content, cur);
+    let lifts = crate::rank::Lifts::of(current.into_iter().map(|(_, l)| l));
+    let open = crate::sheet::open_rows(&content)
+        .into_iter()
+        .filter(|(_, l)| wanted(l))
+        .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)));
+    let done = project_tasks::done_rows(&content)
+        .into_iter()
+        .filter(|r| wanted(lines[r.start]))
+        .map(|r| (r.start + 1, lines[r.start], closed_block(&lines, &r)));
+    open.chain(done)
+        .map(|row| {
+            let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
+            let fed = row_of((profile, project, Lane::Human, &v, &path), row, today);
+            lifted(fed, &lifts, today, None)
+        })
+        .collect()
 }
 
 /// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or
-/// closed (dropped and dup-closed too) on either lane's sheet, then rolled into
+/// closed (dropped and dup-closed too) on the sheet, then rolled into
 /// `agent/versions/` or frozen into `versions/`. Live sheets come first, so a reader taking the
 /// first match per id sees the row as it stands now.
 pub(super) fn rows_by_id(
@@ -38,38 +77,11 @@ pub(super) fn rows_by_id(
     ids: &[String],
 ) -> Vec<FeedRow> {
     let wanted = |l: &str| md::row_id(l).is_some_and(|id| ids.contains(&id));
-    // A closed row's details are its indented block, trimmed, as `done` reads them.
-    let block = |lines: &[&str], r: &std::ops::Range<usize>| -> Vec<String> {
-        lines[r.start + 1..r.end]
-            .iter()
-            .map(|l| l.trim().to_string())
-            .collect()
-    };
-    let mut out = Vec::new();
-    let one = crate::agent_sheet::one_sheet(dir);
-    let feed = |o: (&str, &str, Lane, &str, &std::path::Path), r: Row| row_of(o, r, one, today);
-    for &sheet in Lane::sheets(dir) {
-        let Some((path, content, cur)) = read_sheet(&sheet.dir(dir)) else {
-            continue;
-        };
-        let lines: Vec<&str> = content.lines().collect();
-        let open = crate::sheet::open_rows(&content)
-            .into_iter()
-            .filter(|(_, l)| wanted(l))
-            .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)));
-        let done = project_tasks::done_rows(&content)
-            .into_iter()
-            .filter(|r| wanted(lines[r.start]))
-            .map(|r| (r.start + 1, lines[r.start], block(&lines, &r)));
-        for row in open.chain(done).collect::<Vec<_>>() {
-            let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
-            out.push(feed((profile, project, sheet, &v, &path), row));
-        }
-    }
+    let mut out = sheet_rows_by_id((profile, project), dir, today, &wanted);
     // The agent note holds both lanes' rolled-off rows, the human sheet's under its own
     // section; a frozen release note holds the human sheet as it shipped.
     let notes = [
-        (crate::projects::agent_dir(dir).join("versions"), true),
+        (crate::projects::agent_versions_dir(dir), true),
         (dir.join("versions"), false),
     ];
     for (vdir, agent_note) in notes {
@@ -87,8 +99,12 @@ pub(super) fn rows_by_id(
                 let human =
                     !agent_note || sheet_span.as_ref().is_some_and(|s| s.contains(&r.start));
                 let lane = if human { Lane::Human } else { Lane::Agent };
-                let row = (r.start + 1, lines[r.start], block(&lines, &r));
-                out.push(feed((profile, project, lane, &version, &note), row));
+                let row = (r.start + 1, lines[r.start], closed_block(&lines, &r));
+                out.push(row_of(
+                    (profile, project, lane, &version, &note),
+                    row,
+                    today,
+                ));
             }
         }
     }
@@ -114,7 +130,51 @@ pub fn print_ids(ids: &[String]) -> Result<i32> {
     Ok(0)
 }
 
-/// A profile's open Focus rows from today's daily note, lane `focus`, no project. Read-only
+/// `notes board --json --epics` - only the epic rows of every project of every profile, as
+/// `{today, rows, done}` in `--json`'s row shape, order and ranking: `rows` the open ones, `done`
+/// each sheet's `### Done` ones, newest close first. READ-ONLY. For a caller that reads epics alone
+/// (`plan_epic_board`): the whole feed ranks, counts and serializes every row, 1.7 s on
+/// hp-victus (ar-9144). It walks the profiles and projects as [`print_json`] does: a profile or
+/// project rule added there belongs here too.
+pub fn print_epics() -> Result<i32> {
+    #[derive(serde::Serialize)]
+    struct EpicFeed {
+        today: String,
+        rows: Vec<FeedRow>,
+        done: Vec<FeedRow>,
+    }
+    let today = Local::now().date_naive();
+    let mut feed = EpicFeed {
+        today: today.format("%Y-%m-%d").to_string(),
+        rows: Vec::new(),
+        done: Vec::new(),
+    };
+    let layout = config::board_layout().unwrap_or_default();
+    for name in layout.sort(config::all_profile_names()?) {
+        let Ok(p) = config::resolve(Some(&name)) else {
+            continue;
+        };
+        let automation = config::automation(&name);
+        for (proj, summary) in daily::discover_project_dirs(&p) {
+            let Some(dir) = summary.parent() else {
+                continue;
+            };
+            let mut open = open_rows_for_dir(&name, &proj, dir, today, true).rows;
+            let mut done = done_for_dir(&name, &proj, dir, today, Closed::SheetEpics);
+            for r in open.iter_mut().chain(&mut done) {
+                r.automation = automation;
+            }
+            feed.rows.extend(open);
+            feed.done.extend(done);
+        }
+    }
+    feed.done
+        .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
+    println!("{}", serde_json::to_string(&feed)?);
+    Ok(0)
+}
+
+/// A profile's open Focus rows from today's daily note, no owner and no project. Read-only
 /// here: `notes focus` stays their one writer.
 pub(super) fn focus_rows(
     profile: &str,
@@ -127,7 +187,7 @@ pub(super) fn focus_rows(
     let o = Origin {
         profile,
         project: None,
-        lane: "focus",
+        owner: None,
         version: None,
         sheet: note,
         sheet_row: false,
@@ -219,7 +279,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
 }
 
 /// What waits on the human across `projects`: the outbox (one file every profile resolves, so each
-/// text once), then each project's two sheet inboxes. The one count `board --json` carries as
+/// text once), then each project's sheet inbox. The one count `board --json` carries as
 /// `.inbox` ([`crate::waiting`]).
 fn waiting_of(projects: &[FeedProject]) -> crate::waiting::Waiting {
     let mut w = crate::waiting::Waiting::default();
@@ -230,10 +290,8 @@ fn waiting_of(projects: &[FeedProject]) -> crate::waiting::Waiting {
     }
     for fp in projects {
         let dir = std::path::Path::new(&fp.wire.dir);
-        for &lane in Lane::sheets(dir) {
-            let lines = crate::waiting::sheet_lines(dir, lane);
-            w.add_sheet((&fp.wire.profile, &fp.wire.project), lane, lines);
-        }
+        let lines = crate::waiting::sheet_lines(dir);
+        w.add_sheet((&fp.wire.profile, &fp.wire.project), Lane::Human, lines);
     }
     w
 }

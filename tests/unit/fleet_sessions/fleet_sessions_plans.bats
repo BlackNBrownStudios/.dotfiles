@@ -240,6 +240,23 @@ MD
   assert_output '[]'
 }
 
+@test "the store's plan-facts reads a plan as plan_phases and plan_phase_list do (items.rs plan_facts twins plan-phases.sh)" {
+  mkdir -p "$SANDBOX/c"
+  local f="$SANDBOX/plan.md" p done total next _word plist plj
+  for body in \
+    '## Phases\n\n- [x] P1 one (#5)\n- [X] 1b. sub\n- [-] P2b two: deferred\n- [ ] P3 three (o/r#5, #6)\n  - [ ] a step\n* [ ] four\n\n## Results\n- [ ] not one\n' \
+    '# A plan\n\nSuperseded by #9\n\n## Phases\n\n- [x] one (#1)\n- [ ] two\n' \
+    '## Phases\n\nprose, no checklist\n' \
+    '# A plan\n\n## Steps\n\n- [ ] one\n'; do
+    printf "$body" > "$f"
+    IFS=$'\037' read -r p done total next _word plist plj \
+      < <(sess_store plan-facts --store "$SANDBOX/s" --cache "$SANDBOX/c" -- lab - - "$f" 0)
+    assert_equal "$p $plist" "$f $f"
+    assert_equal "$(printf '%s\t%s\t%s' "$done" "$total" "$next")" "$(plan_phases "$f")"
+    assert_equal "$plj" "$(plan_phase_list "$f")"
+  done
+}
+
 @test "end to end: plan mode with no approval dialog open is not NEEDS plan awaiting approval" {
   landed_fixture
   PANEL_PLAN_MODE=true panel "$SANDBOX/wt" "$SANDBOX/plan.md"
@@ -366,7 +383,7 @@ MD
   [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: 3. Governor live on home hosts' ]
 }
 
-@test "end to end: a failed read of which queue items hold the plan's phases is named unreadable, not silent (ar-2905)" {
+@test "end to end: the plan-items op reads the item holding the open phases, and a good read names nothing unreadable (ar-2905)" {
   landed_fixture
   phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
   mkdir -p "$HOME/.agent/queue/queued"
@@ -375,26 +392,15 @@ MD
   FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   [ "$(jq -r '.sessions[0].reason' "$SANDBOX/state.json")" = 'PR #875 merged, tree clean, its next phases are queue items: docs' ]
   [ "$(jq -r '(.unreadable // []) | map(select(startswith("plan phases"))) | length' "$SANDBOX/state.json")" = 0 ]
-  # the read of which items hold the open phases fails
-  printf '#!/usr/bin/env bash\ncase "$*" in *names_me*) exit 5 ;; esac\nexec %q "$@"\n' "$(command -v jq)" > "$SANDBOX/bin/jq"
-  chmod +x "$SANDBOX/bin/jq"
-  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  rm "$SANDBOX/bin/jq"
-  jq -e --arg p "plan phases of $SANDBOX/plan.md" '.unreadable | index($p)' "$SANDBOX/state.json" >/dev/null
-  # so does the pass's one read of the items that can hold any plan (plan_holders_fill, ar-8333)
-  printf '#!/usr/bin/env bash\ncase "$*" in *"select(holds_any_plan)"*) exit 5 ;; esac\nexec %q "$@"\n' "$(command -v jq)" > "$SANDBOX/bin/jq"
-  chmod +x "$SANDBOX/bin/jq"
-  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  rm "$SANDBOX/bin/jq"
-  jq -e --arg p "plan phases of $SANDBOX/plan.md" '.unreadable | index($p)' "$SANDBOX/state.json" >/dev/null
+  # a failed read (its holders file or phase list) names the plan unreadable and blinds the row: plan_items.rs's
+  # a_holders_file_or_phase_list_it_cannot_read_names_the_plan_and_blinds_the_row
 }
 
-@test "holds_any_plan keeps every item holds_plan holds for some plan and drops one that only cites a plan (ar-8333)" {
+@test "names_plan reads an item's plan field or a task that cites the plan, and a canary's replay names none (ar-8853)" {
   . "$REPO_ROOT/.local/lib/plan-phases.sh"
   local items='[{plan:"/a/p.md"},{task:"Phase 2 of /a/p.md"},{task:"Phases 2 and 3 of the plan ~/x/p.md: go"},{from:"canary",task:"Phase 1 of /a/p.md"},
     {task:"Execute /a/p.md"},{task:"phase 2: see /a/p.md"},{plan:""},{task:"Phase 2 of /a/q.md"}]'
-  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(holds_plan("/b/p.md"))')" '[true,true,true,false,false,false,false,false]'
-  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(holds_any_plan)')" '[true,true,true,false,false,false,false,true]'
+  # which of these hold a plan's phases (holds_plan, holds_any_plan) is owners.rs's, tested there
   # names_plan, and the split epics_json's join reads it by (plan_names once per item, names_base per plan; ar-8853)
   assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(names_plan("/b/p.md"))')" '[true,true,true,false,true,true,false,false]'
   assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(plan_names | names_base("p.md"))')" '[true,true,true,false,true,true,false,false]'
@@ -556,7 +562,7 @@ MD
   [ "$(jq -r .bucket <<<"$output")" = STALLED ]
   [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its item fix-wave-save is still open with every phase done or queued' ]
   [ "$(jq -r '.blockers | join("; ")' <<<"$output")" = 'its item fix-wave-save is still open with every phase done or queued' ]
-  [ "$(jq -r '"\(.close.verdict): \(.close.why)"' <<<"$output")" = 'after: close its item fix-wave-save (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok; the shepherd moves it done once quiet): every phase is done or queued' ]
+  [ "$(jq -r '"\(.close.verdict): \(.close.why)"' <<<"$output")" = 'after: close its item fix-wave-save (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok --why <why no PR> when it opened none; the shepherd moves it done once quiet): every phase is done or queued' ]
   # negative control: a phase left that no item holds is this session's work, not a close step
   phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout'
   FLEET_IDLE_CLOSE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json

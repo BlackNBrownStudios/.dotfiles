@@ -2,7 +2,9 @@
 
 set -euo pipefail
 
-NOTES_DIR="${NOTES_DIR:-$HOME/.notes}"
+# shellcheck source=../../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/agent-store.sh"   # notes_root
+vault="$(notes_root)"
 # The names store-sync pushes to.
 PRIMARY_REMOTE=origin
 BACKUP_REMOTE=backup
@@ -26,12 +28,12 @@ fi
 NAS_REMOTE_URL="$1"
 BACKUP_REMOTE_URL="${2:-}"
 
-if [ ! -d "$NOTES_DIR/.git" ]; then
-    echo "ERROR: $NOTES_DIR is not a git repository" >&2
+if [ ! -d "$vault/.git" ]; then
+    echo "ERROR: $vault is not a git repository" >&2
     exit 1
 fi
 
-cd "$NOTES_DIR"
+cd "$vault"
 
 existing_origin=""
 if git remote get-url "$PRIMARY_REMOTE" >/dev/null 2>&1; then
@@ -62,7 +64,7 @@ fi
 # own, or every unattended sync fails auth. Repo-local, so the shared config is untouched.
 case "$NAS_REMOTE_URL" in
     https://*)
-        if [ "$(uname)" != Darwin ] && ! git config --local --get-all credential.helper | grep -qx store; then
+        if [ "$(uname)" != Darwin ] && ! grep -qx store <<<"$(git config --local --get-all credential.helper)"; then
             git config --local credential.helper ""
             git config --local --add credential.helper store
             echo "Enabled the file-based 'store' credential helper for this clone"

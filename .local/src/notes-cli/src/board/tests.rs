@@ -18,27 +18,23 @@ fn a_stray_ai_tag_shows_as_the_raw_text_it_is() {
 }
 
 #[test]
-fn each_board_reads_its_own_sheet() {
+fn each_board_reads_its_owners_rows() {
     let dir = sheet(
         "demo",
         "# demo\nVersion: v0.3.0\n\n## Tasks\n\
              - [ ] human task\n- [ ] tagged but still mine #ai\n- [x] done one\n",
     );
-    write_agent_sheet(
-        &dir,
-        "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [ ] agent subtask\n",
-    );
+    write_agent_sheet(&dir, "- [ ] agent subtask\n");
 
-    // The queue holds every open row on the human's sheet, tag or no tag. The lane no
-    // longer filters, so the human board can no longer hide a row from its own list.
+    // The human board holds every open row the human owns: untagged rows are the human's, and a
+    // stray tag that names no owner (#ai) does not move one.
     let human = project_block("demo", &dir, Lane::Human).unwrap();
     assert!(human.contains("## demo · v0.3.0 — 2 open"), "{human}");
     assert!(human.contains("human task"), "{human}");
     assert!(human.contains("tagged but still mine"), "{human}");
     assert!(
         !human.contains("agent subtask"),
-        "the agent sheet is a different file:\n{human}"
+        "the agent-owned row is the agents':\n{human}"
     );
 
     let agent = project_block("demo", &dir, Lane::Agent).unwrap();
@@ -56,17 +52,14 @@ fn each_board_reads_its_own_sheet() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Every project is scaffolded with an agent sheet whose only row is the empty `- [ ] `
-// placeholder. Rendering those would bury the working boards under sixteen empty stanzas.
+// A sheet with no agent-owned row, only the human's and the empty `- [ ] ` slot, renders
+// nothing on the agent board. Rendering those would bury the working boards under sixteen empty
+// stanzas.
 #[test]
-fn an_agent_sheet_holding_only_the_scaffold_placeholder_renders_nothing() {
+fn a_sheet_with_no_agent_row_renders_nothing_on_the_agent_board() {
     let dir = sheet(
         "idlebot",
-        "# idlebot\nVersion: v0.1.0\n\n## Tasks\n- [ ] mine only\n",
-    );
-    write_agent_sheet(
-        &dir,
-        "# idlebot - agent board\nVersion: v0.1.0\n\n## Tasks\n- [ ] \n",
+        "# idlebot\nVersion: v0.1.0\n\n## Tasks\n- [ ] mine only\n- [ ] \n",
     );
     assert!(project_block("idlebot", &dir, Lane::Agent).is_none());
     assert!(project_rollup_line("idlebot", &dir, Lane::Agent).is_none());
@@ -75,30 +68,15 @@ fn an_agent_sheet_holding_only_the_scaffold_placeholder_renders_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// The owner tag is the lane now, so the `#aid` substring trap cannot exist on this path: a
+// row tagged `#owner/agent` is an agent row whatever words it contains.
 #[test]
-fn a_project_with_no_agent_dir_at_all_is_absent_not_an_error() {
-    let dir = sheet(
-        "bare",
-        "# bare\nVersion: v0.1.0\n\n## Tasks\n- [ ] mine only\n",
-    );
-    assert!(project_block("bare", &dir, Lane::Agent).is_none());
-    assert!(project_rollup_line("bare", &dir, Lane::Agent).is_none());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// Location is the lane now, so the `#aid` substring trap cannot exist on this path: a
-// row on the agent sheet is an agent row whatever words it contains.
-#[test]
-fn a_row_is_classified_by_its_file_not_by_any_token_in_it() {
+fn a_row_is_classified_by_its_owner_tag_not_by_any_token_in_it() {
     let dir = sheet(
         "aidkit",
         "# aidkit\nVersion: v0.1.0\n\n## Tasks\n- [ ] restock #aid kit\n",
     );
-    write_agent_sheet(
-        &dir,
-        "# aidkit - agent board\nVersion: v0.1.0\n\n## Tasks\n\
-             - [ ] audit the #aid inventory\n",
-    );
+    write_agent_sheet(&dir, "- [ ] audit the #aid inventory\n");
     let h = project_block("aidkit", &dir, Lane::Human).unwrap();
     assert!(h.contains("restock #aid kit"), "{h}");
     let a = project_block("aidkit", &dir, Lane::Agent).unwrap();
@@ -177,8 +155,7 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
     );
     write_agent_sheet(
         &dir,
-        "# demo - agent board\nVersion: v0.5.5\n\n## Tasks\n\
-             - [ ] fix(a): now <!-- id:dm-1 -->\n\
+        "- [ ] fix(a): now <!-- id:dm-1 -->\n\
              - [ ] fix(b): later #v0.5.6 <!-- id:dm-2 -->\n  goal: the later one\n\
              - [x] fix(c): folded <!-- id:dm-3 dup:dm-1 -->\n\
              - [x] fix(d): dropped <!-- id:dm-4 dropped: stale -->\n",
@@ -198,7 +175,7 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
             (
                 r.id.clone().unwrap(),
                 r.state,
-                r.lane,
+                r.owner.unwrap(),
                 r.version.clone().unwrap(),
                 r.dup.clone(),
             )
@@ -223,12 +200,12 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
 }
 
 #[test]
-fn a_release_view_reads_both_lanes_and_the_frozen_notes() {
+fn a_release_view_reads_both_owners_and_the_frozen_notes() {
     let dir = sheet("relview", RELEASE_SHEET);
     write_agent_sheet(
-            &dir,
-            "# demo - agent board\n\n## Tasks\n- [ ] agent open\n- [x] agent stale <!-- dropped: superseded -->\n",
-        );
+        &dir,
+        "- [ ] agent open\n- [x] agent stale <!-- dropped: superseded -->\n",
+    );
     std::fs::create_dir_all(dir.join("versions")).unwrap();
     std::fs::write(
         dir.join("versions/v1.12.0.md"),
@@ -248,7 +225,7 @@ fn a_release_view_reads_both_lanes_and_the_frozen_notes() {
             "- [x] agent stale (agent) (dropped)"
         ]
     );
-    // The agent note holds both lanes' rolled-off rows: each counts in its own lane.
+    // The agent note holds rolled-off rows under two sections: each counts as its section.
     std::fs::create_dir_all(dir.join("agent/versions")).unwrap();
     std::fs::write(
         dir.join("agent/versions/v1.13.0.md"),
@@ -317,48 +294,13 @@ fn a_version_feed_project_has_its_rows_and_window_days_and_none_with_no_row() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Give a fixture project the agents' half, at the one path `Lane::Agent` resolves.
+/// Give a fixture project agent-owned rows: `body`'s Tasks rows on its sheet, `#owner/agent`.
 pub(super) fn write_agent_sheet(dir: &std::path::Path, body: &str) {
-    let agent = dir.join("agent");
-    std::fs::create_dir_all(&agent).unwrap();
-    std::fs::write(agent.join("README.md"), body).unwrap();
-}
-
-#[test]
-fn agent_rows_emit_project_tab_text_from_the_agent_sheet_only() {
-    let dir = sheet(
-        "airows",
-        "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] human task\n",
-    );
-    write_agent_sheet(
-        &dir,
-        "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [ ] agent task\n- [x] done one\n",
-    );
-    let rows = agent_rows_for_dir("demo", &dir);
-    // Exactly the agent sheet's open rows: not the human's, not the checked one.
-    assert_eq!(rows, vec!["demo\tagent task".to_string()], "{rows:?}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// `session-preflight.sh` splits this positionally on the tab. Two fields, no prefix: a
-// third column or a marker breaks turn-1 injection inside a hook that cannot report it.
-#[test]
-fn the_preflight_wire_format_is_two_tab_separated_fields() {
-    let dir = sheet("wire", "# d\nVersion: v1\n\n## Tasks\n- [ ] only mine\n");
-    write_agent_sheet(
-        &dir,
-        "# d - agent board\nVersion: v1\n\n## Tasks\n\
-             - [ ] a thing #high <!-- pr:1218 -->\n",
-    );
-    let rows = agent_rows_for_dir("d", &dir);
-    assert_eq!(rows, vec!["d\ta thing".to_string()]);
-    assert_eq!(rows[0].split('\t').count(), 2, "{rows:?}");
-    let _ = std::fs::remove_dir_all(&dir);
+    crate::agent_sheet::fixture::add_agent_rows(dir, body);
 }
 
 // done_old is the sweep's own roll-off rule read without a write: a row closed inside the
-// window stays, one closed past it, or with no `done:` date, counts on either sheet.
+// window stays, one closed past it, or with no `done:` date, counts whatever its owner.
 #[test]
 fn the_feed_counts_the_done_rows_the_next_sweep_rolls_off() {
     let now = chrono::Local::now().date_naive().format("%Y-%m-%d");
@@ -369,10 +311,7 @@ fn the_feed_counts_the_done_rows_the_next_sweep_rolls_off() {
                  - [x] closed today <!-- done:{now} -->\n- [x] closed long ago <!-- done:2020-01-01 -->\n"
             ),
         );
-    write_agent_sheet(
-        &dir,
-        "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n- [x] undated close\n",
-    );
+    write_agent_sheet(&dir, "- [x] undated close\n");
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, _) = feed_for_dir("bnb", "demo", &dir, today);
     assert_eq!(
@@ -382,9 +321,8 @@ fn the_feed_counts_the_done_rows_the_next_sweep_rolls_off() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// The strip's epic pair: open feature epics on the human sheet, aimed at a release (any
-// `#v`, the open one or a later one) or not. A standing epic, a closed one, a leaf and an
-// epic on the agent sheet are not counted.
+// The strip's epic pair: open feature epics on the sheet, aimed at a release (any `#v`, the open
+// one or a later one) or not. A standing epic, a closed one and a leaf are not counted.
 #[test]
 fn the_feed_counts_feature_epics_aimed_and_untagged() {
     let dir = sheet(
@@ -397,11 +335,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
              - [x] epic(net): netcode #v0.3.0 <!-- id:dm-5 -->\n\n\
              ### Next up\n- [ ] feat(saves): sync #of/dm-1 <!-- id:dm-6 -->\n",
     );
-    write_agent_sheet(
-            &dir,
-            "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [ ] epic(fleet): agent epic <!-- id:dm-7 -->\n- [ ] fix(fleet): a row <!-- id:dm-8 -->\n",
-        );
+    write_agent_sheet(&dir, "- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     assert_eq!((proj.wire.epic_open, proj.wire.epic_backlog), (2, 1));
@@ -421,9 +355,9 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     assert_eq!(
         counts(&[], Lane::Agent, "demo", &dir),
         "Today 1 | Release epics 2 | Epic backlog 1",
-        "the agent lane reads its feed entry, not the rows passed in; the agent epic is no row on it"
+        "the agent lane reads its feed entry, not the rows passed in"
     );
-    // Negative control: no human sheet, no epics.
+    // Negative control: no sheet, no epics.
     let bare = sheet("feed-epics-bare", "");
     std::fs::remove_file(bare.join("README.md")).unwrap();
     assert_eq!(crate::epics::strip_counts(&bare), (0, 0));
@@ -441,8 +375,7 @@ fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
     );
     write_agent_sheet(
         &dir,
-        "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-         - [ ] fix(a): a plain row <!-- id:dm-3 -->\n\
+        "- [ ] fix(a): a plain row <!-- id:dm-3 -->\n\
          - [/] fix(a): a started row <!-- id:dm-4 -->\n\
          - [ ] fix(a): a parked row #hold/row-dm-5 <!-- id:dm-5 -->\n\
          - [ ] epic(a): an agent epic <!-- id:dm-6 -->\n",
@@ -469,8 +402,8 @@ fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// A demo project for the feed tests: three open rows on the human sheet (one later, one closed),
-// one on the agent board, and a playtest.md left from the retired lane (2026-12-01), read by nothing.
+// A demo project for the feed tests: three open rows the human owns (one later, one closed), one
+// the agent owns, and a playtest.md left from the retired lane (2026-12-01), read by nothing.
 fn demo_feed(name: &str) -> (std::path::PathBuf, FeedProject, Vec<FeedRow>) {
     let dir = sheet(
         name,
@@ -480,8 +413,7 @@ fn demo_feed(name: &str) -> (std::path::PathBuf, FeedProject, Vec<FeedRow>) {
     );
     write_agent_sheet(
             &dir,
-            "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [ ] fix(fleet): break it down #low #tier/2 #requested #worker/requested #keep #size/m <!-- id:dm-7 ask:Ab12 -->\n",
+            "- [ ] fix(fleet): break it down #low #tier/2 #requested #worker/requested #keep #size/m <!-- id:dm-7 ask:Ab12 -->\n",
         );
     std::fs::write(
         dir.join("playtest.md"),
@@ -506,9 +438,10 @@ fn the_feed_carries_the_sheet_stage() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// The feed is what both board UIs read: both lanes, one count, every open agent row under Board.
+// The feed is what both board UIs read: both owners, one count, an open agent row in the sheet's
+// own section.
 #[test]
-fn the_feed_reads_both_lanes_into_one_count() {
+fn the_feed_reads_both_owners_into_one_count() {
     let (dir, proj, rows) = demo_feed("feed-count");
     assert_eq!(
         (proj.wire.open, proj.wire.agent_open),
@@ -519,7 +452,7 @@ fn the_feed_reads_both_lanes_into_one_count() {
     assert_eq!(proj.wire.stage, None, "no stage tag on the sheet");
     let mut with_focus = rows.clone();
     with_focus.push(FeedRow {
-        lane: "focus",
+        owner: None,
         ..rows[0].clone()
     });
     assert_eq!(
@@ -536,19 +469,19 @@ fn the_feed_reads_both_lanes_into_one_count() {
             backlog: 1,
             ..Default::default()
         },
-        "the board's count: every open row of both sheets, never a Focus or closed row"
+        "the board's count: every open row of the sheet, never a Focus or closed row"
     );
-    let lanes: Vec<&str> = rows.iter().map(|r| r.lane).collect();
-    assert_eq!(lanes, ["human", "human", "agent"]);
+    let owners: Vec<Option<&str>> = rows.iter().map(|r| r.owner).collect();
+    assert_eq!(owners, [Some("human"), Some("human"), Some("agent")]);
     let open_agent: Vec<Option<&str>> = rows
         .iter()
-        .filter(|r| r.lane == "agent" && r.state == "open")
+        .filter(|r| r.owner == Some("agent") && r.state == "open")
         .map(|r| r.section)
         .collect();
     assert_eq!(
         open_agent,
-        [Some("board")],
-        "every open agent row is under Board, as on the swept sheet"
+        [Some("backlog")],
+        "an open agent row is under Backlog, as on the swept sheet"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -593,7 +526,11 @@ fn the_feed_parses_each_row_into_one_row_shape() {
     assert_eq!(r.worker.as_deref(), Some("requested"));
     assert_eq!(r.project.as_deref(), Some("demo"));
     assert_eq!(r.marker.as_deref(), Some("id:dm-7 ask:Ab12"));
-    assert!(r.sheet.ends_with("agent/README.md"), "{}", r.sheet);
+    assert!(
+        r.sheet.ends_with("README.md") && !r.sheet.contains("agent/"),
+        "the one sheet: {}",
+        r.sheet
+    );
 
     // The serialized names are the contract the UIs read.
     let v = serde_json::to_value(&rows[0]).unwrap();
@@ -607,7 +544,6 @@ fn the_feed_parses_each_row_into_one_row_shape() {
 const FEED_KEYS: [&str; 33] = [
     "profile",
     "project",
-    "lane",
     "version",
     "state",
     "priority",
@@ -633,6 +569,7 @@ const FEED_KEYS: [&str; 33] = [
     "unbriefed",
     "section",
     "rank",
+    "fault",
     "due",
     "parent",
     "weight",
@@ -644,12 +581,12 @@ const FEED_KEYS: [&str; 33] = [
 // target release, `#plan` as the mode, `#go` and an `#ask/` gate (plan phase 1).
 #[test]
 fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
-    let sheet = std::path::Path::new("agent/README.md");
+    let sheet = std::path::Path::new("README.md");
     let row = |line: &str| {
         let o = Origin {
             profile: "p",
             project: Some("demo"),
-            lane: "agent",
+            owner: Some(Lane::Agent),
             version: Some("v0.3.0"),
             sheet,
             sheet_row: true,
@@ -677,17 +614,52 @@ fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
     assert_eq!((r.mode, r.go, r.ask), (None, false, false));
 }
 
+// `fault` is the rank's own fault bit, so a reader (fleet-dispatch's why) labels a fault of any
+// type the same as the rank orders it (hc-2066): a `fix(...)` row and a fault `#why/` reason
+// are faults, a plain or a non-fault reason is not.
+#[test]
+fn a_row_carries_the_rank_fault_bit() {
+    let sheet = std::path::Path::new("README.md");
+    let fault = |line: &str| {
+        let o = Origin {
+            profile: "p",
+            project: Some("demo"),
+            owner: Some(Lane::Agent),
+            version: Some("v0.3.0"),
+            sheet,
+            sheet_row: true,
+            aim: None,
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let r = feed_row(&o, (1, line), Vec::new(), today);
+        assert_eq!(serde_json::to_value(&r).unwrap()["fault"], r.fault);
+        r.fault
+    };
+    assert!(fault("- [ ] fix(x): a #high <!-- id:dm-1 -->"));
+    assert!(fault(
+        "- [ ] feat(x): b #high #why/access-hole <!-- id:dm-2 -->"
+    ));
+    assert!(fault(
+        "- [ ] chore(x): c #high #why/blocks-work <!-- id:dm-3 -->"
+    ));
+    // Negative controls: a feat with no reason and one with a non-fault reason.
+    assert!(!fault("- [ ] feat(x): d #high <!-- id:dm-4 -->"));
+    assert!(!fault(
+        "- [ ] feat(x): e #high #why/requested <!-- id:dm-5 -->"
+    ));
+}
+
 // `unbriefed` is doctor's `no brief` test on one row (`needs_brief`), read by
 // `agentctl-inbox-plan --backfill`: an open agent row with no goal+check is unbriefed; a briefed
 // row, an exempt one, a closed one and a human-lane row are not.
 #[test]
 fn an_open_agent_row_with_no_brief_is_unbriefed() {
-    let sheet = std::path::Path::new("agent/README.md");
-    let row = |lane: &'static str, line: &str, details: &[&str]| {
+    let sheet = std::path::Path::new("README.md");
+    let row = |owner: &'static str, line: &str, details: &[&str]| {
         let o = Origin {
             profile: "p",
             project: Some("demo"),
-            lane,
+            owner: Lane::parse(owner),
             version: Some("v0.3.0"),
             sheet,
             sheet_row: true,
@@ -778,7 +750,7 @@ fn urgent_findings_flag_a_pile_or_an_aged_row_per_board() {
         let o = Origin {
             profile: "p",
             project: Some(project),
-            lane: "agent",
+            owner: Some(Lane::Agent),
             version: Some("v1"),
             sheet: std::path::Path::new("x.md"),
             sheet_row: true,
@@ -821,7 +793,7 @@ fn urgent_findings_flag_a_pile_or_an_aged_row_per_board() {
     );
 }
 
-// An epic ranks and shows as its most urgent open row, read across both lanes, whatever tag
+// An epic ranks and shows as its most urgent open row, whoever owns it, whatever tag
 // it carries; a closed or dropped row and a child epic do not count, and an epic with no open
 // row is `empty`, ranked as `#low`. No epic is untriaged, so triage never tags one.
 #[test]
@@ -836,17 +808,13 @@ fn an_epic_ranks_as_its_most_urgent_open_row() {
              - [x] feat(c): closed one #urgent #of/dm-3 <!-- id:dm-5 done:2026-11-08 pr:1 -->\n\
              - [x] feat(c): dropped one #urgent #of/dm-3 <!-- id:dm-6 dropped: stale -->\n",
     );
-    let agent = crate::projects::agent_dir(&dir);
-    std::fs::create_dir_all(&agent).unwrap();
-    std::fs::write(
-        agent.join("README.md"),
-        "# demo agent\n\n## Tasks\n\
-             - [ ] fix(a): the fault #urgent #of/dm-1 <!-- id:dm-7 -->\n\
+    write_agent_sheet(
+        &dir,
+        "- [ ] fix(a): the fault #urgent #of/dm-1 <!-- id:dm-7 -->\n\
              - [ ] chore(a): tidy #low #of/dm-1 <!-- id:dm-8 -->\n\
              - [/] chore(b): sweep #low #of/dm-2 <!-- id:dm-9 -->\n\
              - [ ] chore(b): untagged #of/dm-2 <!-- id:dm-10 -->\n",
-    )
-    .unwrap();
+    );
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let row = |id: &str| rows.iter().find(|r| r.id.as_deref() == Some(id)).unwrap();
@@ -873,7 +841,7 @@ fn an_epic_ranks_as_its_most_urgent_open_row() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// A row aimed at the head's `Target:` version, here on the agent board under a human-sheet
+// A row aimed at the head's `Target:` version, here an agent-owned row under a human-owned
 // epic, carries the target day in `release_due` and ranks as due on it; `due` stays its own.
 #[test]
 fn a_row_aimed_at_the_target_ranks_by_the_target_day() {
@@ -882,14 +850,11 @@ fn a_row_aimed_at_the_target_ranks_by_the_target_day() {
         "# demo\nVersion: v0.3.0\nTarget: v0.3.0 2026-11-10\n\n## Tasks\n\
              - [ ] epic(app): ship #v0.3.0 <!-- id:dm-1 -->\n",
     );
-    let agent = crate::projects::agent_dir(&dir);
-    std::fs::create_dir_all(&agent).unwrap();
-    std::fs::write(
-        agent.join("README.md"),
-        "# demo agent\n\n## Tasks\n- [ ] plain #low #c1001 <!-- id:dm-2 -->\n\
+    write_agent_sheet(
+        &dir,
+        "- [ ] plain #low #c1001 <!-- id:dm-2 -->\n\
              - [ ] aimed #low #c1002 #of/dm-1 <!-- id:dm-3 -->\n",
-    )
-    .unwrap();
+    );
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
     let row = |id: &str| rows.iter().find(|r| r.id.as_deref() == Some(id)).unwrap();
@@ -909,7 +874,7 @@ fn a_row_aimed_at_the_target_ranks_by_the_target_day() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Done lists finished work, newest first: the sheets' `### Done` by default, and with a
+// Done lists finished work, newest first: the sheet's `### Done` by default, and with a
 // window the rows rolled into `agent/versions/` too. A dropped row is not finished work.
 #[test]
 fn done_reads_the_sheets_and_with_a_window_the_rolled_rows() {
@@ -921,8 +886,7 @@ fn done_reads_the_sheets_and_with_a_window_the_rolled_rows() {
     );
     write_agent_sheet(
         &dir,
-        "# demo - agent board\n\n## Tasks\n- [ ] \n\n---\n### Done\n\
-             - [x] agent fix <!-- id:dm-3 done:2026-11-09 pr:70 -->\n\
+        "- [x] agent fix <!-- id:dm-3 done:2026-11-09 pr:70 -->\n\
              - [x] aimed at a queued sprint #v0.3.1 <!-- id:dm-7 done:2026-11-09 pr:71 -->\n",
     );
     std::fs::create_dir_all(dir.join("agent/versions")).unwrap();
@@ -937,7 +901,7 @@ fn done_reads_the_sheets_and_with_a_window_the_rolled_rows() {
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
     let ids = |rows: Vec<FeedRow>| -> Vec<(String, &'static str)> {
         rows.into_iter()
-            .map(|r| (r.id.unwrap_or_default(), r.lane))
+            .map(|r| (r.id.unwrap_or_default(), r.owner.unwrap()))
             .collect()
     };
     let sheet_only = done_for_dir("bnb", "demo", &dir, today, Closed::Sheet);
@@ -982,12 +946,11 @@ fn done_reads_the_sheets_and_with_a_window_the_rolled_rows() {
 // the feed never re-parses the sheet; a row with nothing under it carries none.
 #[test]
 fn the_feed_carries_each_rows_details() {
-    let dir = sheet("feeddetails", "# demo\n\n## Tasks\n- [ ] bare\n");
-    write_agent_sheet(
-        &dir,
-        "# demo - agent board\n\n## Tasks\n\
-             - [ ] planned one <!-- id:dm-1 -->\n  goal: it works\n  check: a test\n\
-             - [ ] bare one <!-- id:dm-2 -->\n",
+    let dir = sheet(
+        "feeddetails",
+        "# demo\n\n## Tasks\n- [ ] bare\n\
+         - [ ] planned one <!-- id:dm-1 -->\n  goal: it works\n  check: a test\n\
+         - [ ] bare one <!-- id:dm-2 -->\n",
     );
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
@@ -1025,14 +988,11 @@ fn focus_rows_are_the_open_focus_tasks_with_no_project() {
     .unwrap();
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let rows = focus_rows("personal", &note, today);
-    let got: Vec<(&str, &str, Option<&str>, usize)> = rows
+    let got: Vec<(Option<&str>, &str, Option<&str>, usize)> = rows
         .iter()
-        .map(|r| (r.lane, r.text.as_str(), r.project.as_deref(), r.line))
+        .map(|r| (r.owner, r.text.as_str(), r.project.as_deref(), r.line))
         .collect();
-    assert_eq!(
-        got,
-        [("focus", "board ui", None, 4), ("focus", "going", None, 6)]
-    );
+    assert_eq!(got, [(None, "board ui", None, 4), (None, "going", None, 6)]);
     assert_eq!(rows[0].priority, "urgent");
     assert!(focus_rows("personal", &dir.join("absent.md"), today).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -1045,24 +1005,6 @@ fn a_project_with_no_sheet_is_still_in_the_feed_with_no_rows() {
     let (proj, rows) = feed_for_dir("personal", "bare", &dir, today);
     assert!(rows.is_empty());
     assert_eq!((proj.wire.version, proj.wire.open), (None, 0));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn agent_rows_are_empty_for_a_project_with_no_agent_work() {
-    // Empty is a valid answer, and must be empty rather than absent-or-error: the
-    // preflight prints nothing and moves on.
-    let dir = sheet("quiet", "# d\nVersion: v1\n\n## Tasks\n- [ ] only mine\n");
-    assert!(agent_rows_for_dir("d", &dir).is_empty());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn agent_rows_are_empty_for_a_dir_with_no_sheet_at_all() {
-    let dir = sheet("nosheet", "# prose only\n");
-    std::fs::remove_file(dir.join("README.md")).unwrap();
-    std::fs::write(dir.join("summary.md"), "# prose only, no tasks\n").unwrap();
-    assert!(agent_rows_for_dir("d", &dir).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1144,11 +1086,7 @@ fn a_rollup_line_is_one_line_with_the_counts_and_the_agent_lane_next() {
         "# folded\nVersion: v0.0.1\n\n## Tasks\n\
              - [ ] a human item\n- [x] shipped\n",
     );
-    write_agent_sheet(
-        &dir,
-        "# folded - agent board\nVersion: v0.0.1\n\n## Tasks\n\
-             - [ ] push nightly-sync dedup fix\n",
-    );
+    write_agent_sheet(&dir, "- [ ] push nightly-sync dedup fix\n");
     let l = project_rollup_line("folded", &dir, Lane::Human).unwrap();
 
     assert_eq!(l.lines().count(), 1, "a rollup must stay one line:\n{l}");
@@ -1157,7 +1095,7 @@ fn a_rollup_line_is_one_line_with_the_counts_and_the_agent_lane_next() {
     assert!(l.contains("next: a human item"), "{l}");
     assert!(
         !l.contains("nightly-sync"),
-        "the agent sheet is a different file:\n{l}"
+        "the agent-owned row is not the human's:\n{l}"
     );
 
     // and the same project on the agent board shows what it left in flight
@@ -1368,8 +1306,7 @@ fn a_window_reads_its_build_off_its_cut_row() {
     );
     write_agent_sheet(
         &dir,
-        "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [ ] release(steam): cut games 14:00 #at/2026-11-19/1400\n\
+        "- [ ] release(steam): cut games 14:00 #at/2026-11-19/1400\n\
              - [ ] release(deploy): festival demo for demo #at/2026-12-15/0900\n\
              - [ ] release(steam): cut other games #at/2026-11-19/1400\n",
     );
@@ -1435,5 +1372,60 @@ fn a_window_reads_its_build_off_its_cut_row() {
         cut_of(&fp, &reopened, (&[], std::slice::from_ref(&closed)), at(20)).map(|c| c.build),
         None
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A blocker ranks at the most urgent open row waiting on it (ar-10390 P1): the open feed and the
+// id lookup agent-queue's order reads (row_prios) print the same lifted priority and rank.
+#[test]
+fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
+    let dir = sheet(
+        "lift",
+        "# demo\nVersion: v0.5.5\n\n## Tasks\n- [ ] fix(a): human row <!-- id:dm-9 -->\n",
+    );
+    write_agent_sheet(
+        &dir,
+        "- [/] feat(a): head #size/m #normal #c1209 <!-- id:dm-1 -->\n\
+             - [ ] feat(a): next #normal #after/dm-1 #c1209 <!-- id:dm-2 -->\n\
+             - [ ] feat(a): third #high #after/dm-2 #c1209 <!-- id:dm-3 -->\n\
+             - [ ] feat(b): plain #normal #c1209 <!-- id:dm-4 -->\n\
+             - [x] feat(c): closed #urgent #after/dm-4 <!-- id:dm-5 -->\n\
+             - [ ] feat(d): later #urgent #v0.9.0 #after/dm-4 #c1209 <!-- id:dm-6 -->\n",
+    );
+    let today = Local::now().date_naive();
+    let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
+    let of = |rows: &[FeedRow], id: &str| {
+        rows.iter()
+            .find(|r| r.id.as_deref() == Some(id))
+            .map(|r| (r.priority, r.lifted.clone().map(|l| (l.prio, l.by)), r.rank))
+            .unwrap()
+    };
+    let (own, lift, head) = of(&rows, "dm-1");
+    assert_eq!(lift, Some(("high", "dm-2".to_string())));
+    assert_eq!(
+        own, "normal",
+        "priority stays the row's own tag, which triage reads"
+    );
+    let (_, _, third) = of(&rows, "dm-3");
+    assert_eq!(
+        head / 1_000_000,
+        third / 1_000_000,
+        "it ranks with the high rows"
+    );
+    let ids: Vec<String> = ["dm-1", "dm-4"].map(String::from).to_vec();
+    let by_id = rows_by_id("bnb", "demo", &dir, today, &ids);
+    assert_eq!(
+        of(&by_id, "dm-1"),
+        of(&rows, "dm-1"),
+        "the id lookup agrees"
+    );
+    // NEGATIVE CONTROLS: a row nothing open in the open version waits on keeps its own rank (a
+    // closed row, or one aimed at a later release, holds nothing), in the feed and the id lookup
+    // alike, and the row's own line is never rewritten.
+    assert_eq!(of(&rows, "dm-4").0, "normal");
+    assert_eq!(of(&rows, "dm-4").1, None);
+    assert_eq!(of(&by_id, "dm-4"), of(&rows, "dm-4"));
+    let sheet_text = std::fs::read_to_string(dir.join("README.md")).unwrap();
+    assert!(sheet_text.contains("head #size/m #normal"), "{sheet_text}");
     let _ = std::fs::remove_dir_all(&dir);
 }

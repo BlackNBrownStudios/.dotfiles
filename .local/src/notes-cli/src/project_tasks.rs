@@ -27,8 +27,14 @@ pub use settle::*;
 mod filing;
 pub use filing::*;
 
+mod joining;
+use joining::*;
+
 mod self_filing;
 pub(crate) use self_filing::*;
+
+mod cause;
+pub use cause::*;
 
 mod proposed;
 use proposed::*;
@@ -38,6 +44,9 @@ pub use similar::*;
 
 mod overlap;
 pub(crate) use overlap::*;
+
+mod owner;
+use owner::*;
 
 pub(crate) mod intake;
 
@@ -59,9 +68,8 @@ pub use split::*;
 mod sweep;
 pub use sweep::*;
 
-/// The version a directory's rows are read against: its own sheet's `Version:` line, else,
-/// for an agent board (which carries none), the human sheet's one level up, else, for a game
-/// the playground versions, the playground's ([`projects::version_parent_dir`]).
+/// The version a directory's rows are read against: its own sheet's `Version:` line, else, for
+/// a game the playground versions, the playground's ([`projects::version_parent_dir`]).
 pub(crate) fn open_version_for(dir: &Path) -> Option<V> {
     let content = task_sheet(dir)
         .and_then(|s| fs::read_to_string(s).ok())
@@ -71,10 +79,8 @@ pub(crate) fn open_version_for(dir: &Path) -> Option<V> {
 
 /// [`open_version_for`] for a caller already holding the sheet's text.
 fn version_in(dir: &Path, content: &str) -> Option<V> {
-    projects::sheet_version(content).or_else(|| match dir.parent() {
-        Some(human) if dir.ends_with("agent") => open_version_for(human),
-        _ => open_version_for(&projects::version_parent_dir(dir)?),
-    })
+    projects::sheet_version(content)
+        .or_else(|| open_version_for(&projects::version_parent_dir(dir)?))
 }
 
 /// A `--to`/`--version` argument as a version.
@@ -109,14 +115,6 @@ pub(crate) fn task_sheet(dir: &Path) -> Option<PathBuf> {
             .filter(|c| sheet::has_tasks(c))
             .map(|_| p)
     })
-}
-
-/// [`ensure_task_sheet`] for either lane: the project's own sheet, or its agent board.
-fn ensure_lane_sheet(p: &Profile, proj_dir: &Path, name: &str, lane: Lane) -> Result<PathBuf> {
-    match lane {
-        Lane::Human => ensure_task_sheet(proj_dir, name),
-        Lane::Agent => crate::agent_sheet::ensure_for(p, proj_dir, name),
-    }
 }
 
 /// True when two paths are one sheet, through links; by name when either is missing.
@@ -204,18 +202,10 @@ pub(crate) fn current_rows_for_dir(dir: &Path) -> Option<OpenRows> {
     })
 }
 
-/// The directory a verb acts in: the project's own, or its agent board's.
-///
-/// Every verb resolves through here so `--agent` is one decision made once, rather than a
-/// path choice repeated at eight call sites that can each get it wrong.
-fn lane_dir(p: &Profile, name: &str, lane: Lane) -> Result<PathBuf> {
-    Ok(lane.dir(&projects::project_dir(p, name)?))
-}
-
 /// The sheet and its text, for a named project. `None` when the project has no task sheet yet
 /// (a read verb then lists nothing).
-fn sheet_and_content(p: &Profile, name: &str, lane: Lane) -> Result<Option<(PathBuf, String)>> {
-    let dir = lane_dir(p, name, lane)?;
+fn sheet_and_content(p: &Profile, name: &str) -> Result<Option<(PathBuf, String)>> {
+    let dir = projects::project_dir(p, name)?;
     let Some(sheet) = task_sheet(&dir) else {
         return Ok(None);
     };
@@ -316,13 +306,11 @@ impl Pick {
         self.sole_among(&rows, sheet)
     }
 
-    /// [`Pick::resolve_in`] for `lane` on a [`crate::agent_sheet::one_sheet`] project's sheet:
-    /// words pick among the rows `lane` owns, as they did on its own sheet, and the one they hit
-    /// becomes its line, so the verb cannot act on an earlier row of the other owner. An id or
-    /// a line names one row already. Elsewhere it is `resolve_in`.
+    /// [`Pick::resolve_in`] for the rows `lane` owns: words pick among them, and the one they
+    /// hit becomes its line, so the verb cannot act on an earlier row of the other owner. An id
+    /// or a line names one row already.
     pub(crate) fn resolve_owned(self, sheet: &Path, lane: Lane) -> Result<Pick> {
-        let one = sheet.parent().is_some_and(crate::agent_sheet::one_sheet);
-        if !one || !matches!(self, Pick::Words(_)) {
+        if !matches!(self, Pick::Words(_)) {
             return self.resolve_in(sheet);
         }
         let Ok(content) = fs::read_to_string(sheet) else {
@@ -340,7 +328,7 @@ impl Pick {
         let owned: Vec<&str> = hits
             .iter()
             .copied()
-            .filter(|l| crate::agent_sheet::owner_or(l, Lane::Human) == lane)
+            .filter(|l| crate::agent_sheet::owner(l) == lane)
             .collect();
         match owned[..] {
             [] if !hits.is_empty() => bail!(
@@ -389,9 +377,9 @@ impl Pick {
     }
 }
 
-/// The task sheet a ptask verb on `name` and `lane` reads, if the project has one.
-pub(crate) fn sheet_of(p: &Profile, name: &str, lane: Lane) -> Result<Option<PathBuf>> {
-    Ok(task_sheet(&lane_dir(p, name, lane)?))
+/// The task sheet a ptask verb on `name` reads, if the project has one.
+pub(crate) fn sheet_of(p: &Profile, name: &str) -> Result<Option<PathBuf>> {
+    Ok(task_sheet(&projects::project_dir(p, name)?))
 }
 
 impl std::fmt::Display for Pick {
@@ -406,9 +394,9 @@ impl std::fmt::Display for Pick {
 /// in every release, as `list` prints a row. `list` leaves them out.
 pub fn list_epics(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
     if matches!(lane, Lane::Agent) {
-        bail!("epics live on the human sheet only: drop --agent");
+        bail!("epics live on the human sheet only: drop --owner agent");
     }
-    let dir = lane_dir(p, name, Lane::Human)?;
+    let dir = projects::project_dir(p, name)?;
     let Some(path) = task_sheet(&dir) else {
         return Ok(0);
     };
@@ -429,16 +417,15 @@ pub fn list_epics(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
 /// fifth column (the row's version, `-` when the sheet has none) rather than changing the
 /// first four, so a reader that only wants `$1..$4` is unaffected either way.
 pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lane) -> Result<i32> {
-    let dir = lane_dir(p, name, lane)?;
+    let dir = projects::project_dir(p, name)?;
     let Some(path) = task_sheet(&dir) else {
         return Ok(0);
     };
     let content = fs::read_to_string(&path)?;
     let file = path.display();
     let cur = version_in(&dir, &content);
-    // On one sheet each lane lists the rows it owns, as two sheets did.
-    let one = crate::agent_sheet::one_sheet(&dir);
-    let other = |l: &str| one && crate::agent_sheet::owner_or(l, Lane::Human) != lane;
+    // Each owner lists the rows it owns.
+    let other = |l: &str| crate::agent_sheet::owner(l) != lane;
 
     // Tasks only: an epic is a deliverable, listed by `list_epics`.
     if !all && version.is_none() {

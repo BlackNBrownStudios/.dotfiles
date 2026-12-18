@@ -6,7 +6,7 @@
 //! every minute while it shows (Prometheus has no push); a project page's checks line keeps its
 //! own read, so opening a project does not evict the tab's.
 
-use crate::cache::{failed, ReadCache};
+use crate::cache::{failed, off, ReadCache};
 use crate::infra::ViewQuery;
 use axum::extract::Query as UrlQuery;
 use axum::http::{header, StatusCode};
@@ -125,9 +125,9 @@ impl From<ViewQuery> for Query {
 #[derive(Serialize)]
 struct Shown<'a> {
     at: i64,
-    gaps: &'a str,
+    gaps: &'a hub_core::display::Shown,
     /// `Releases::coverage`: how full each history column is, over every app.
-    coverage: &'a str,
+    coverage: &'a hub_core::display::Shown,
     /// `Releases::state`: whether the snapshot is older than the collector's cadence.
     reading: hub_core::reading::State,
     rows: Vec<&'a App>,
@@ -210,9 +210,9 @@ pub async fn get(q: Query, (items, queue_error): (Vec<Item>, Option<String>)) ->
         }
         r
     };
-    match tokio::task::spawn_blocking(read).await {
+    match off(read).await {
         Ok(s) => render(&s, &q),
-        Err(e) => failed(&["rows"], e.to_string()),
+        Err(e) => failed(&["rows"], e),
     }
 }
 
@@ -503,10 +503,10 @@ mod tests {
     fn sample() -> Releases {
         Releases {
             at: 300,
-            question: "What is deployed where?".into(),
+            question: hub_core::display::Shown::sub("What is deployed where?"),
             summary: hub_core::display::Shown::sub("2 apps: 1 drift, 1 ok"),
-            gaps: "1 channel not read: steam 403 (1)".into(),
-            coverage: "prev 2/2, deployed 1/2".into(),
+            gaps: hub_core::display::Shown::note("1 channel not read: steam 403 (1)"),
+            coverage: hub_core::display::Shown::note("prev 2/2, deployed 1/2"),
             apps: vec![
                 app("game", releases::Level::Bad),
                 app("site", releases::Level::Ok),
@@ -534,8 +534,8 @@ mod tests {
             "nothing folded: the green app shows too"
         );
         assert!(v.get("fold").is_none());
-        assert_eq!(v["gaps"], "1 channel not read: steam 403 (1)");
-        assert_eq!(v["coverage"], "prev 2/2, deployed 1/2");
+        assert_eq!(v["gaps"]["text"], "1 channel not read: steam 403 (1)");
+        assert_eq!(v["coverage"]["text"], "prev 2/2, deployed 1/2");
         assert_eq!(v["table"]["total"], 2);
         assert_eq!(
             v["reading"]["state"], "stale",
@@ -620,17 +620,17 @@ mod tests {
     fn an_app_status_page_sends_its_incidents_as_a_table_under_ri() {
         use hub_core::app_status::Incident;
         let inc = |check: &str, from: i64, to: Option<i64>| Incident {
-            check: check.into(),
+            check_name: check.into(),
             from,
             to,
             fails: 1,
-            text: String::new(),
+            text: hub_core::display::Shown::default(),
         };
         let p = AppStatus {
             app: "home".into(),
             groups: vec![],
             unchecked: vec![],
-            banner: String::new(),
+            banner: hub_core::display::Shown::default(),
             level: hub_core::releases::Level::Ok,
             newest: None,
             context: vec![],

@@ -172,50 +172,24 @@ fn the_board_sees_the_open_version_and_none_of_the_roadmap() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-// An agent board has no `Version:` line: its rows are read against the human sheet's.
-#[test]
-fn an_agent_board_reads_the_parents_version() {
-    let dir = std::env::temp_dir().join(format!("ptask-board-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("agent")).unwrap();
-    fs::write(dir.join("README.md"), ROADMAP).unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "# demo\n\n## Tasks\n- [ ] now\n- [ ] after #v1.14.0\n",
-    )
-    .unwrap();
-
-    let w = current_rows_for_dir(&dir.join("agent")).unwrap();
-    let (ver, open): (_, Vec<_>) = (w.version, w.rows.into_iter().map(|r| r.text).collect());
-    assert_eq!(ver, "v1.13.0");
-    assert_eq!(open, vec!["- [ ] now"]);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-// The budget is a day of the weight the agent lane shipped with a PR in the last week: a
-// close with no PR, an old close, and a human-lane close add nothing.
+// The budget is a day of the weight the agent rows shipped with a PR in the last week: a
+// close with no PR, an old close, and a human row's close add nothing.
 #[test]
 fn the_board_budget_is_the_weight_shipped_with_a_pr_per_day() {
     let dir = std::env::temp_dir().join(format!("ptask-budget-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("agent")).unwrap();
+    fs::create_dir_all(&dir).unwrap();
     let today = chrono::Local::now().date_naive();
     let old = today - chrono::Duration::days(30);
     fs::write(
         dir.join("README.md"),
         format!(
-            "# demo\nVersion: v1.0.0\n\n## Tasks\n- [x] human #size/l <!-- pr:9 done:{today} -->\n"
-        ),
-    )
-    .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        format!(
-            "# demo\n\n## Tasks\n- [ ] open #size/l\n### Done\n\
-- [x] a #size/m <!-- pr:1 done:{today} -->\n\
-- [x] b #size/l <!-- pr:2 done:{today} -->\n\
-- [x] no pr #size/l <!-- done:{today} -->\n\
-- [x] old #size/l <!-- pr:3 done:{old} -->\n"
+            "# demo\nVersion: v1.0.0\n\n## Tasks\n- [ ] open #size/l #owner/agent\n### Done\n\
+- [x] human #size/l <!-- pr:9 done:{today} -->\n\
+- [x] a #size/m #owner/agent <!-- pr:1 done:{today} -->\n\
+- [x] b #size/l #owner/agent <!-- pr:2 done:{today} -->\n\
+- [x] no pr #size/l #owner/agent <!-- done:{today} -->\n\
+- [x] old #size/l #owner/agent <!-- pr:3 done:{old} -->\n"
         ),
     )
     .unwrap();
@@ -282,7 +256,6 @@ fn a_moved_row_takes_its_new_tag_and_survives_a_sweep() {
         open: ROADMAP_CUR,
         rewrite: true,
         systems: vec![],
-        tiered: false,
         aim: None,
     };
     let swept = project_sweep::sweep_sheet(&new, &ctx).map_or(new.clone(), |(c, _)| c);
@@ -540,6 +513,44 @@ fn a_text_edit_keeps_the_rows_reason_unless_it_types_a_reason_or_a_priority() {
 }
 
 #[test]
+fn a_text_edit_keeps_the_rows_owner_unless_it_types_one() {
+    // ar-10181: on a one-sheet board the #owner/ tag is the row's lane, and fleet-triage's
+    // `--owner agent edit --text` of a red's row dropped it, so the row read as the human lane:
+    // reds_unfixed lost its owner row and triage's next agent-lane edit failed.
+    let old = "check(watch): x tripped #size/s #owner/agent <!-- id:ar-1 -->";
+    assert_eq!(
+        carry_sizing(old, "check(watch): x tripped again"),
+        "check(watch): x tripped again #size/s #owner/agent",
+        "the owner rides over: it is routing, not words"
+    );
+    assert_eq!(
+        carry_sizing(old, "check(watch): x #owner/human"),
+        "check(watch): x #owner/human #size/s",
+        "a typed owner replaces the old one, never joins it"
+    );
+    assert_eq!(
+        carry_sizing(old, &carry_tags(old, "fix(x): y")),
+        "fix(x): y #size/s #owner/agent",
+        "the --was rewrite carries the owner once, never twice"
+    );
+    // A value that names no lane is not carried: `--text` still clears a typo.
+    assert_eq!(
+        carry_sizing("fix(x): a #owner/agnt", "fix(x): b"),
+        "fix(x): b"
+    );
+    // A tag inside the marker is record, not routing, and is not carried.
+    assert_eq!(
+        carry_sizing("fix(x): a <!-- was #owner/agent -->", "fix(x): b"),
+        "fix(x): b"
+    );
+    // NEGATIVE CONTROL: a row with no owner gets none.
+    assert_eq!(
+        carry_sizing("check(watch): x #size/s", "check(watch): y"),
+        "check(watch): y #size/s"
+    );
+}
+
+#[test]
 fn close_day_takes_a_past_day_and_refuses_a_future_or_malformed_one() {
     let today = chrono::Local::now().date_naive();
     assert_eq!(close_day(None).unwrap(), today);
@@ -715,13 +726,12 @@ fn a_cross_project_move_with_no_match_is_none() {
 }
 
 #[test]
-fn row_ids_reads_both_sheets_and_their_version_notes() {
+fn row_ids_reads_the_sheet_and_the_agent_version_notes() {
     let d = scratch("ids");
     fs::create_dir_all(d.join("agent/versions")).unwrap();
-    fs::write(d.join("README.md"), "## Tasks\n- [ ] a <!-- id:hc-1 -->\n").unwrap();
     fs::write(
-        d.join("agent/README.md"),
-        "## Tasks\n- [ ] b <!-- id:hc-2 -->\n",
+        d.join("README.md"),
+        "## Tasks\n- [ ] a <!-- id:hc-1 -->\n- [ ] b #owner/agent <!-- id:hc-2 -->\n",
     )
     .unwrap();
     fs::write(
@@ -833,51 +843,43 @@ fn a_row_going_to_started_gets_its_id_once() {
 }
 
 #[test]
-fn a_lane_move_keeps_the_id_release_parent_and_details_and_adds_the_new_ones() {
+fn an_owner_change_keeps_the_id_release_parent_and_brief_and_adds_the_new_lines() {
     let src = "# demo\nVersion: v0.4.0\n\n## Tasks\n- [ ] fix(api): the bug #v0.5.0 #of/dm-1 <!-- id:dm-7 -->\n  goal: it works\n- [ ] other row <!-- id:dm-8 -->\n";
-    let dest =
-        "# demo - agent board\nVersion: v0.4.0\n\n## Tasks\n- [ ] agent row <!-- id:dm-9 -->\n";
-    let m = lift_lane(
+    let (out, line) = relane_in(
         src,
-        dest,
         &w("dm-7"),
-        Lane::Human,
+        Lane::Agent,
         &["capability: physical".into()],
     )
-    .unwrap()
     .unwrap();
-    // a row aimed at a later release keeps that aim on the other lane
+    // The row stays where it sits, with its aim, parent and id; only its owner tag is new.
     assert_eq!(
-        m.line,
-        "- [ ] fix(api): the bug #v0.5.0 #of/dm-1 <!-- id:dm-7 -->"
+        line,
+        "- [ ] fix(api): the bug #v0.5.0 #of/dm-1 #owner/agent <!-- id:dm-7 -->"
     );
-    assert!(m
-        .dest
-        .contains("<!-- id:dm-7 -->\n  goal: it works\n  capability: physical\n"));
-    assert!(!m.src.contains("dm-7") && !m.src.contains("goal: it works"));
-    assert!(m.src.contains("dm-8") && m.dest.contains("dm-9"));
-    // negative control: a row the source does not hold moves nothing
-    assert!(lift_lane(src, dest, &w("dm-9"), Lane::Human, &[])
-        .unwrap()
-        .is_none());
+    assert!(
+        out.contains(&format!(
+            "{line}\n  goal: it works\n  capability: physical\n- [ ] other row"
+        )),
+        "{out}"
+    );
+    // NEGATIVE CONTROL: a row the sheet does not hold changes nothing.
+    assert!(relane_in(src, &w("dm-9"), Lane::Agent, &[]).is_none());
 }
 
 #[test]
-fn a_lane_move_rewrites_an_owner_tag_to_the_new_lane_and_stamps_none() {
+fn an_owner_change_replaces_the_owner_tag_it_had() {
     let src = "# demo\nVersion: v0.4.0\n\n## Tasks\n- [ ] fix(api): a #high #owner/agent <!-- id:dm-7 -->\n- [ ] fix(api): b #high <!-- id:dm-8 -->\n";
-    let dest = "# demo\nVersion: v0.4.0\n\n## Tasks\n";
-    let m = lift_lane(src, dest, &w("dm-7"), Lane::Human, &[])
-        .unwrap()
-        .unwrap();
+    let (out, line) = relane_in(src, &w("dm-7"), Lane::Human, &[]).unwrap();
     assert_eq!(
-        m.line,
+        line,
         "- [ ] fix(api): a #high #owner/human <!-- id:dm-7 -->"
     );
-    // NEGATIVE CONTROL: a row with no owner tag moves as written; the stamp of every row is the migration's.
-    let m = lift_lane(src, dest, &w("dm-8"), Lane::Agent, &[])
-        .unwrap()
-        .unwrap();
-    assert_eq!(m.line, "- [ ] fix(api): b #high <!-- id:dm-8 -->");
+    // NEGATIVE CONTROL: the other row keeps its line.
+    assert!(
+        out.contains("- [ ] fix(api): b #high <!-- id:dm-8 -->\n"),
+        "{out}"
+    );
 }
 
 #[test]

@@ -44,7 +44,11 @@ impl App {
                     self.read_shepherd();
                 }
             }
-            Msg::QueueFiles => self.read_queue(),
+            Msg::QueueFiles => self.queue_files(),
+            Msg::QueueDue => {
+                self.queue_read.armed = false;
+                self.queue_files();
+            }
             m => self.handle_boards(m),
         }
     }
@@ -321,7 +325,7 @@ impl App {
                 self.rv.st.answer(&project, *r);
                 self.sync_changelog();
             }
-            Msg::Page(r) => self.rv.answer(*r),
+            Msg::Page(r) => self.rv.answer(r),
             Msg::Builds(b) => {
                 let key = |v: &bv::BuildsView| {
                     self.builds
@@ -480,6 +484,7 @@ impl App {
                 self.controls.running = None;
                 self.controls.said = Some(r);
                 self.read_sessions();
+                self.read_queue();
             }
             m => self.handle_queue(m),
         }
@@ -489,7 +494,7 @@ impl App {
     fn handle_queue(&mut self, m: Msg) {
         match m {
             Msg::Queue(q) => {
-                let now = jobs::now();
+                let now = self.now();
                 let was = self
                     .queue
                     .as_ref()
@@ -514,7 +519,7 @@ impl App {
             Msg::Candidates(c) => {
                 self.candidates = Some(c);
                 if let Some(q) = &self.queue {
-                    let now = jobs::now();
+                    let now = self.now();
                     let was = self.qv.selected(q, now).map(|i| i.slug.clone());
                     self.qv.reselect(was, q, cands_of(&self.candidates), now);
                 }
@@ -533,6 +538,7 @@ impl App {
             Msg::ProposalActed(r) => {
                 self.prv.said = Some(r);
                 self.read_proposals();
+                self.read_queue();
             }
             // Every other variant has its arm in an earlier step of the chain.
             _ => {}
@@ -596,6 +602,9 @@ impl App {
             return true;
         }
         if self.tab == Tab::Log && self.log_key(k) {
+            return true;
+        }
+        if self.tab == Tab::Settings && self.settings_key(k) {
             return true;
         }
         if self.tab == Tab::Daily && self.daily_key(k) || self.inner_key(k) {
@@ -690,6 +699,7 @@ impl App {
         self.read_infra();
         self.read_jobs();
         self.read_boards();
+        queuedue::forget_memo(self.runner.as_ref());
         self.read_queue();
         if self.tab == Tab::Alerts {
             self.read_reds();
@@ -800,7 +810,7 @@ impl App {
         let slug = q.trim();
         let at = self.queue.as_ref().and_then(|queue| {
             self.qv
-                .shown(queue, jobs::now())
+                .shown(queue, self.now())
                 .iter()
                 .position(|r| r.item.slug == slug)
         });

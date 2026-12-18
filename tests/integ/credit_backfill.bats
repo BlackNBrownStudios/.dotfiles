@@ -54,12 +54,13 @@ pr() { local n="$1" size="$2" p i k; shift 2
 merged() { local f="$GH_PRS/$1.json"; jq --arg t "$2T12:00:00Z" '.merged_at = $t' "$f" >"$f.new" && mv "$f.new" "$f"; }
 # done_item <slug> <pr> [<plan> <phase>] -- a landed item on the repo's own project with no merged:,
 # as items closed before agent-queue required one are (so its pr: goes on after the close); `phases:`
-# is written as add --plan writes it, since set has no verb for it.
+# is written as add --plan writes it, since set has no verb for it, and after the close, as a phase closed
+# before agent-queue refused an open box with no pr: (ar-9096).
 done_item() { local s="$1" n="$2" aq="$REPO_ROOT/.local/bin/agent-queue"
   "$aq" add --project game --slug "$s" "$s" >/dev/null 2>&1
   [ -z "${3:-}" ] || "$aq" set "$s" plan="$3" >/dev/null
-  [ -z "${4:-}" ] || sed -i "0,/^plan: /s//phases: $4\nplan: /" "$AGENT_QUEUE_DIR"/queued/*-"$s".md
   "$aq" move "$s" done --status ok >/dev/null
+  [ -z "${4:-}" ] || sed -i "0,/^plan: /s//phases: $4\nplan: /" "$AGENT_QUEUE_DIR"/done/*/*-"$s".md
   "$aq" set "$s" pr="acme/game#$n" >/dev/null; }
 lines() { grep -v '^#' "$CREDIT_BACKFILL_DIR/game.tsv" | cut -f1-9 | tr '\t' '|'; }
 

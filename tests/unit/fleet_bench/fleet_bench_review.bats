@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, CI history of PRs (lib/review.sh): review's reds per merged PR, Forgejo PRs, sections, and the prs reader of open PRs and branches.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
-# shard-seconds: 25 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 27 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0
@@ -10,7 +10,7 @@ bats_require_minimum_version 1.5.0
 
 # A gh stand-in: pr view served from $GHD, every call logged, and a schedules-sync stand-in: `runs`
 # serves $GHD/runs-<branch>.json (gh run list field names) as run ledger rows (stamped pending_only, from pendingOnly else false, as the ledger stamps every row), exit 3 while
-# $GHD/unsynced exists, 4 while $GHD/later does; `prs` serves $GHD/repo-prs.json as the PR store,
+# $GHD/unsynced exists (for the slugs it lists, when it lists any), 4 while $GHD/later does; `gh api repos/o/r` answers $GHD/moved, the slug o/r moved to (a 502 while $GHD/api-fails exists); `prs` serves $GHD/repo-prs.json as the PR store,
 # each row's merged_at its own or its pr-<n>.json's mergedAt, exit 1 while $GHD/prs-stale exists;
 # `sync-prs` clears prs-stale, or fails while $GHD/sync-fails exists. agentctl-run is stubbed too, so a test can prove
 # the count never launches a model.
@@ -25,6 +25,7 @@ echo "gh $*" >> "$D/calls.log"
 [ -e "$D/fail" ] && exit 1
 case "$1 $2" in
   "pr view") cat "$D/pr-$3.json" ;;
+  "api repos/o/r") [ ! -e "$D/api-fails" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }; [ ! -e "$D/moved" ] || cat "$D/moved" ;;
   "api --paginate") case $3 in
       repos/o/r/commits/*) n=${3#repos/o/r/commits/sha}; cat "$D/files-${n%%\?*}" ;;
       *) echo 'gh: Sorry, this diff is taking too long to generate. (HTTP 422)' >&2; exit 1 ;;
@@ -49,7 +50,7 @@ if [ "$1" = prs ]; then
     '($pv | from_entries) as $m | map(. + {state: "MERGED", merged_at: (.merged_at // $m[.number | tostring])})' "$D/repo-prs.json"
   exit
 fi
-[ -e "$D/unsynced" ] && { echo "$2 is not in the run ledger" >&2; exit 3; }
+[ -e "$D/unsynced" ] && { [ ! -s "$D/unsynced" ] || grep -qx -- "$2" "$D/unsynced"; } && { echo "$2 is not in the run ledger" >&2; exit 3; }
 [ -e "$D/later" ] && { echo "$2 not yet past $6" >&2; exit 4; }
 [ -e "$D/down" ] && { echo "ledger down: GitHub API rate limit hit" >&2; exit 5; }
 [ "$1 $3 $5" = "runs --branch --until" ] || exit 2
@@ -282,7 +283,38 @@ forgejo_outcome() {
   touch "$GHD/unsynced"
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_success
+  assert_output --partial 'is not in the run ledger'
   assert_output --partial '1 PRs left out: their repos are not in the run ledger (schedules-sync repos)'
+}
+
+@test "review: a PR of a repo that moved is read from the ledger under its new slug and keeps the slug it was recorded under (ar-9067)" {
+  stub_review
+  merged_pr s1 7 35
+  echo o/r > "$GHD/unsynced"; echo n/r > "$GHD/moved"
+  BENCH_NOW=$T0 run "$SUBJECT" review
+  assert_success
+  assert_output --partial '1 PRs counted'
+  refute_output --partial 'left out'
+  refute_output --partial 'o/r is not in the run ledger'
+  grep -q -- "^schedules-sync runs n/r --branch b7 " "$GHD/calls.log"
+  run jq -c '[.repo, .number, .ci_runs]' "$FLEET_BENCH_DIR/pr-ci.jsonl"
+  assert_output '["o/r",7,1]'
+}
+
+@test "review: a PR of an unsynced repo GitHub cannot answer for is one it cannot count now, so a later run counts it (ar-9067)" {
+  stub_review
+  merged_pr s1 7 35
+  echo o/r > "$GHD/unsynced"; echo n/r > "$GHD/moved"; touch "$GHD/api-fails"
+  BENCH_NOW=$T0 run "$SUBJECT" review
+  assert_failure
+  assert_output --partial 'cannot count'
+  assert_output --partial 'o/r is not in the run ledger'
+  refute_output --partial 'left out'
+  rm "$GHD/api-fails"
+  BENCH_NOW=$T0 run "$SUBJECT" review
+  assert_success
+  run jq -c '[.repo, .number]' "$FLEET_BENCH_DIR/pr-ci.jsonl"
+  assert_output '["o/r",7]'
 }
 
 # sections_map: o/r has sections, its gate is the workflow file test.yml
@@ -312,6 +344,8 @@ gate_runs_of() {
   touch "$GHD/unsynced"
   BENCH_NOW=$T0 run "$SUBJECT" review
   assert_success
+  # a repo that did not move still says why it is left out
+  assert_output --partial 'o/r is not in the run ledger'
   assert_output --partial '1 PRs left out: their repos are not in the run ledger (schedules-sync repos)'
   [ ! -s "$FLEET_BENCH_DIR/pr-ci.jsonl" ]
   # the ledger is asked up to the merge, so a run that ends just before it is in the count
@@ -592,9 +626,9 @@ prs_fixture() {
   pr() { jq -cn --arg r "$1" --argjson d "$2" --arg c "$(iso "$3")" --arg u "$(iso "$4")" --arg m "$5" --arg k "$6" \
     '{ref: $r, title: "t \($r)", draft: $d, created: $c, updated: $u, mergeable: $m, checks: $k}'; }
   {
-    pr o/r#1 false 100 30 UNKNOWN SUCCESS      # stranded: no item, idle 30h
+    pr o/r#1 false 100 30 MERGEABLE SUCCESS    # stranded: no item, idle 30h
     pr o/r#2 false 100 30 MERGEABLE FAILURE    # stranded too, its review item's session is gone
-    pr o/r#3 false 100 30 MERGEABLE SUCCESS    # owned by a running item: never stranded
+    pr o/r#3 false 100 30 MERGEABLE SUCCESS    # owned by a running item whose PR the human merges: never stranded or blocked
     pr o/r#4 false 10 5 CONFLICTING SUCCESS    # blocked: conflicts, idle 5h, no item
     pr o/r#5 false 10 5 MERGEABLE FAILURE      # red but its fix is queued: not blocked
     pr o/r#6 false 10 5 MERGEABLE PENDING      # blocked: checks pending 5h, even with a running owner
@@ -603,41 +637,52 @@ prs_fixture() {
     pr o/r#9 false 2000 900 MERGEABLE SUCCESS  # opened before the window, nobody works it: aged
     pr o/r#10 false 100 30 MERGEABLE FAILURE   # in open_pr: of a running item, as agent-land records it: none
     pr o/r#11 false 100 30 MERGEABLE FAILURE   # a review item listed after the running one: the running one owns it
+    pr o/r#12 false 10 5 MERGEABLE SUCCESS     # blocked: green 5h and its running item never lands it
   } > "$SANDBOX/prs.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/prs.jsonl" > "$SANDBOX/bin/prs-stub"
   chmod +x "$SANDBOX/bin/prs-stub"
-  items_stub '{"slug":"a","state":"review","pr":"o/r#2"}' '{"slug":"b","state":"running","pr":"o/x#9 o/r#3"}' \
+  items_stub '{"slug":"a","state":"review","pr":"o/r#2"}' '{"slug":"b","state":"running","pr":"o/x#9 o/r#3","pr_owner":"human"}' \
     '{"slug":"c","state":"queued","pr":"o/r#5"}' '{"slug":"d","state":"running","pr":"o/r#6"}' '{"slug":"e","state":"queued"}' \
     '{"slug":"f","state":"running","pr":"o/p#1","open_pr":"o/r#10"}' '{"slug":"g","state":"running","pr":"o/r#11"}' \
-    '{"slug":"h","state":"review","pr":"o/r#11"}'
-  export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0
+    '{"slug":"h","state":"review","pr":"o/r#11"}' '{"slug":"i","state":"running","pr":"o/r#12"}'
+  # mergeable-stub <ref>: the REST read of one PR, logged; answers $SANDBOX/mergeable/<N> (true, false or
+  # null, as gh api --jq .mergeable prints), and fails with no file
+  mkdir -p "$SANDBOX/mergeable"
+  cat > "$SANDBOX/bin/mergeable-stub" <<STUB
+#!/usr/bin/env bash
+echo "\$1" >> "$SANDBOX/mergeable.log"
+cat "$SANDBOX/mergeable/\${1##*#}"
+STUB
+  chmod +x "$SANDBOX/bin/mergeable-stub"
+  export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=mergeable-stub
 }
 
-@test "prs --check: a PR no live item owns is stranded after a day idle, one that cannot land and nobody works is blocked after 4h" {
+@test "prs --check: a PR no live item owns is stranded after a day idle, one that cannot land and nobody works, or green that its running item never lands, is blocked after 4h" {
   prs_fixture
   run "$SUBJECT" prs --json
   assert_success
   [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = \
-    '[["o/r#1","stranded"],["o/r#2","stranded"],["o/r#3","none"],["o/r#4","blocked"],["o/r#5","none"],["o/r#6","blocked"],["o/r#7","none"],["o/r#8","aged"],["o/r#9","aged"],["o/r#10","none"],["o/r#11","none"]]' ]
+    '[["o/r#1","stranded"],["o/r#2","stranded"],["o/r#3","none"],["o/r#4","blocked"],["o/r#5","none"],["o/r#6","blocked"],["o/r#7","none"],["o/r#8","aged"],["o/r#9","aged"],["o/r#10","none"],["o/r#11","none"],["o/r#12","blocked"]]' ]
   [ "$(jq -c '.prs[] | select(.ref == "o/r#11") | .owner' <<<"$output")" = '{"slug":"g","state":"running"}' ]
   run "$SUBJECT" prs
   assert_success
-  assert_line --partial 'open PRs: 11,'
+  assert_line --partial 'open PRs: 12,'
   assert_line 'stranded: 2'
   assert_line '  o/r#4 idle 5h, no item, conflicts: t o/r#4'
   run "$SUBJECT" prs --check stranded
   assert_failure 1
   assert_line '2 stranded PRs'
-  assert_line 'o/r#2 idle 30h, item a (review), checks red: t o/r#2'
-  assert_line 'o/r#1 idle 30h, no item: t o/r#1'
+  assert_line 'RED o/r#2 idle 30h, item a (review), checks red: t o/r#2'
+  assert_line 'RED o/r#1 idle 30h, no item: t o/r#1'
   run "$SUBJECT" prs --check blocked
   assert_failure 1
-  assert_line 'o/r#4 idle 5h, no item, conflicts: t o/r#4'
-  assert_line 'o/r#6 idle 5h, item d (running), checks pending: t o/r#6'
+  assert_line 'RED o/r#4 idle 5h, no item, conflicts: t o/r#4'
+  assert_line 'RED o/r#6 idle 5h, item d (running), checks pending: t o/r#6'
+  assert_line 'RED o/r#12 idle 5h, item i (running), green, not landed: t o/r#12'
   # the bounds come from kpi-thresholds: a stranded bound past a red PR's age leaves it to blocked
   printf 'pr_idle_h_max=48\npr_blocked_h_max=6\n' >> "$KPI_THRESHOLDS"
   run "$SUBJECT" prs --check blocked
-  assert_output $'1 blocked PR\no/r#2 idle 30h, item a (review), checks red: t o/r#2'
+  assert_output $'1 blocked PR\nRED o/r#2 idle 30h, item a (review), checks red: t o/r#2'
   # NEGATIVE CONTROL: with both bounds past every PR's age, nothing trips
   echo pr_blocked_h_max=48 >> "$KPI_THRESHOLDS"
   for c in stranded blocked; do
@@ -653,21 +698,73 @@ prs_fixture() {
   assert_output --partial 'unreadable:'
 }
 
-@test "prs --check: a Forgejo PR's line names its url, so a GitHub repo of the same name and number is not read for it (ar-8983)" {
+@test "prs --check blocked: a GitHub PR nobody works whose search mergeable reads UNKNOWN is read on its own: a conflict is RED, one GitHub is still computing is unreadable, never clear (ar-9893)" {
   prs_fixture
   iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
-  pr() { jq -cn --arg r "$1" --arg u "$2" --arg c "$(iso 100)" --arg k "$(iso 30)" \
-    '{ref: $r, title: "t", draft: false, created: $c, updated: $k, commit: $k, mergeable: "UNKNOWN", checks: "NONE", url: $u}'; }
-  { pr o/r#44 https://forge.example.test/o/r/pulls/44; pr o/r#45 https://github.com/o/r/pull/45
-    pr o/r#46 https://github.com.evil.test/o/r/pulls/46; pr o/r#47 ''; } > "$SANDBOX/prs.jsonl"
-  run "$SUBJECT" prs --check stranded
+  jq -cn --arg c "$(iso 10)" --arg u "$(iso 5)" \
+    '{ref: "o/r#13", title: "t o/r#13", draft: false, created: $c, updated: $u, mergeable: "UNKNOWN", checks: "SUCCESS"}' >> "$SANDBOX/prs.jsonl"
+  # in GitHub's merge queue: worked, never read on its own, never unread
+  jq -cn --arg c "$(iso 10)" --arg u "$(iso 5)" \
+    '{ref: "o/r#14", title: "t o/r#14", draft: false, created: $c, updated: $u, mergeable: "UNKNOWN", merge_queue: true, checks: "SUCCESS"}' >> "$SANDBOX/prs.jsonl"
+  # the search's UNKNOWN that reads false (a conflict) on its own is blocked like any conflict
+  echo false > "$SANDBOX/mergeable/13"
+  run "$SUBJECT" prs --check blocked
   assert_failure 1
-  assert_line 'o/r#44 <https://forge.example.test/o/r/pulls/44> idle 30h, no item: t'
-  # NEGATIVE CONTROL: a GitHub PR's line stays as it was
-  assert_line 'o/r#45 idle 30h, no item: t'
-  # a host that only starts with github.com is another forge; a row with no url prints as it always did
-  assert_line 'o/r#46 <https://github.com.evil.test/o/r/pulls/46> idle 30h, no item: t'
-  assert_line 'o/r#47 idle 30h, no item: t'
+  assert_line 'RED o/r#4 idle 5h, no item, conflicts: t o/r#4'
+  assert_line 'RED o/r#13 idle 5h, no item, conflicts: t o/r#13'
+  refute_output --partial 'o/r#14'
+  refute_output --partial 'GitHub has not computed'
+  [ "$(cat "$SANDBOX/mergeable.log")" = 'o/r#13' ]
+  # with no RED line, one GitHub is still computing (null) makes the pass unreadable, never clear
+  grep -F -e '"o/r#13"' -e '"o/r#14"' "$SANDBOX/prs.jsonl" > "$SANDBOX/only13" && mv "$SANDBOX/only13" "$SANDBOX/prs.jsonl"
+  echo null > "$SANDBOX/mergeable/13"
+  run "$SUBJECT" prs --check blocked
+  assert_failure 2
+  assert_line --partial 'unreadable: GitHub has not computed whether o/r#13 conflict'
+  # a read that fails is unreadable too
+  rm "$SANDBOX/mergeable/13"
+  run "$SUBJECT" prs --check blocked
+  assert_failure 2
+  assert_output --partial 'unreadable:'
+  # past the read budget no read starts: the PR stays unread, so the pass is unreadable, never clear
+  echo true > "$SANDBOX/mergeable/13"
+  : > "$SANDBOX/mergeable.log"
+  BENCH_MERGEABLE_BUDGET_S=0 run "$SUBJECT" prs --check blocked
+  assert_failure 2
+  assert_line --partial 'unreadable: GitHub has not computed whether o/r#13 conflict'
+  [ ! -s "$SANDBOX/mergeable.log" ]
+  # NEGATIVE CONTROL: read mergeable (true) on its own, the check is clear
+  run "$SUBJECT" prs --check blocked
+  assert_success
+  assert_output ''
+}
+
+@test "prs: a Forgejo PR and its GitHub mirror's PR of one owner/repo#N are two refs; the item's bare ref owns only the Forgejo one, and the mirror's is class mirror (ar-9023)" {
+  items_stub '{"slug":"w","state":"running","pr":"o/fj#44"}'
+  export BENCH_PRS_CMD=prs_all BENCH_FORGEJO_CMD=forgejo_repos BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0
+  local c k
+  c=$(date -u -d "@$((T0 - 100 * 3600))" +%FT%TZ) k=$(date -u -d "@$((T0 - 30 * 3600))" +%FT%TZ)
+  # GitHub's search answers the mirror's own open #44 of the same owner/repo
+  gh_script "$(printf 'jq -cn %q' "{ref: \"o/fj#44\", branch: \"m\", title: \"mirror\", draft: false, created: \"$c\", updated: \"$k\", commit: \"$k\", mergeable: \"MERGEABLE\", url: \"https://github.com/o/fj/pull/44\", checks: \"SUCCESS\"}")"
+  ss_answer repos.out '[{"forge":"forgejo","host":"git.example","repo":"o/fj"}]'
+  ss_answer prs.rc 2
+  ss_answer prs.git.example_o_fj.rc 0
+  printf '[{"number":44,"author":"o","branch":"fix/x","title":"forgejo","draft":false,"created_at":"%s","updated_at":"%s","url":"u","ci":"PASS"}]\n' "$c" "$k" > "$SS_FIXTURE/ss.prs.git.example_o_fj.out"
+  run "$SUBJECT" prs --json
+  assert_success
+  [ "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" = '[["o/fj#44",null,"mirror"],["git.example/o/fj#44","w","blocked"]]' ]
+  # the mirror's PR is nobody's to land: never stranded, so adopt-prs and pr-stranded leave it
+  run "$SUBJECT" prs --check stranded
+  assert_success
+  assert_output ''
+  run "$SUBJECT" prs
+  assert_line 'mirror: 1'
+  assert_line '  o/fj#44 idle 30h, no item: mirror'
+  # NEGATIVE CONTROL: with o/fj a GitHub repo, the same bare ref owns the GitHub PR again
+  ss_answer repos.out '[{"forge":"github","repo":"o/fj"}]'
+  run "$SUBJECT" prs --json
+  assert_success
+  [ "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" = '[["o/fj#44","w","blocked"]]' ]
 }
 
 @test "prs: a PR of a project the human turned off is class off, so pr-stranded and pr-blocked never name it (ar-7109)" {
@@ -679,13 +776,32 @@ prs_fixture() {
   assert_success
   [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = '[["o/game#1","off"],["o/r#1","stranded"]]' ]
   DISPATCH_OFF_PROJECTS=game run "$SUBJECT" prs --check stranded
-  assert_output $'1 stranded PR\no/r#1 idle 30h, no item: t'
+  assert_output $'1 stranded PR\nRED o/r#1 idle 30h, no item: t'
   DISPATCH_OFF_PROJECTS=game run "$SUBJECT" prs
   assert_line 'off: 1'
   # NEGATIVE CONTROL: with the project on, the same PR is stranded again
   run "$SUBJECT" prs --check stranded
   assert_failure 1
   assert_line '2 stranded PRs'
+}
+
+@test "prs: a PR of a client's project this machine hides is class off, so pr-blocked never names the human's work PR (ar-9893)" {
+  prs_fixture
+  iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
+  jq -cn --arg c "$(iso 100)" --arg u "$(iso 9)" '{ref: "Client/work#1187", title: "t", draft: false, created: $c, updated: $u, mergeable: "CONFLICTING", checks: "SUCCESS"}' > "$SANDBOX/prs.jsonl"
+  jq -cn --arg c "$(iso 100)" --arg u "$(iso 9)" '{ref: "o/r#4", title: "t", draft: false, created: $c, updated: $u, mergeable: "CONFLICTING", checks: "SUCCESS"}' >> "$SANDBOX/prs.jsonl"
+  export BENCH_PROJECT_MAP="$SANDBOX/client-map.json" PROJECT_MACHINE_PROFILE=personal
+  jq -n '{paths: {"/x/work": "work", "/x/r": "r"}, clients: {acme: {profile: "acme"}},
+    trackers: {work: {github: "Client/work", client: "acme", prsOnly: true}, r: {github: "o/r"}}}' > "$BENCH_PROJECT_MAP"
+  run "$SUBJECT" prs --json
+  assert_success
+  [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = '[["Client/work#1187","off"],["o/r#4","blocked"]]' ]
+  run "$SUBJECT" prs --check blocked
+  assert_output $'1 blocked PR\nRED o/r#4 idle 9h, no item, conflicts: t'
+  # NEGATIVE CONTROL: on the client's own machine the project is listed, and its PR is blocked again
+  PROJECT_MACHINE_PROFILE=acme run "$SUBJECT" prs --check blocked
+  assert_failure 1
+  assert_line '2 blocked PRs'
 }
 
 @test "prs: idle counts from the last commit, so a comment or CI churn does not reset it (ar-4470)" {
@@ -706,8 +822,8 @@ prs_fixture() {
   run "$SUBJECT" prs --check aged
   assert_failure 1
   assert_line '2 aged PRs'
-  assert_line 'o/r#9 idle 900h, no item: t o/r#9'
-  assert_line 'o/r#8 idle 90h, no item, checks red: t o/r#8'
+  assert_line 'RED o/r#9 idle 900h, no item: t o/r#9'
+  assert_line 'RED o/r#8 idle 90h, no item, checks red: t o/r#8'
   # NEGATIVE CONTROL: a running item on the old PR takes it out of the class
   items_stub '{"slug":"w","state":"running","pr":"o/r#9"}' '{"slug":"x","state":"queued","pr":"o/r#8"}'
   run "$SUBJECT" prs --check aged
@@ -727,7 +843,7 @@ prs_fixture() {
     "$(date -u -d "@$((T0 - 400 * 3600))" +%FT%TZ)" "$(date -u -d "@$((T0 - 300 * 3600))" +%FT%TZ)" > "$SS_FIXTURE/ss.prs.git.example_o_fj.out"
   run "$SUBJECT" prs --json
   assert_success
-  [ "$(jq -c '[.prs[] | [.ref, .idle_h, .checks, .mergeable, .class]]' <<<"$output")" = '[["o/fj#7",300,"FAILURE","UNKNOWN","stranded"]]' ]
+  [ "$(jq -c '[.prs[] | [.ref, .idle_h, .checks, .mergeable, .class]]' <<<"$output")" = '[["git.example/o/fj#7",300,"FAILURE","UNKNOWN","stranded"]]' ]
   # a store that cannot be read is unreadable, never an empty list
   rm -f "$SS_FIXTURE"/ss.prs.*
   ss_answer repos.out '[{"forge":"forgejo","host":"h","repo":"o/fj"}]'
@@ -775,8 +891,8 @@ prs_fixture() {
   run "$SUBJECT" prs --check branches
   assert_failure 1
   assert_line '2 unowned branches'
-  assert_line 'o/r salvage/a (salvage) idle 100h'
-  assert_line 'o/r loose (pushed) idle 100h'
+  assert_line 'RED o/r salvage/a (salvage) idle 100h'
+  assert_line 'RED o/r loose (pushed) idle 100h'
   refute_output --partial 'r owned'
   refute_output --partial 'r fresh'
   refute_output --partial 'r merged'
@@ -804,5 +920,5 @@ STUB
   assert_line '  and 2 more: fleet-bench prs --check branches'
   [ "$(grep -c '^  o/r b' <<<"$output")" = 20 ]
   run "$SUBJECT" prs --check branches
-  [ "$(grep -c '^o/r b' <<<"$output")" = 22 ]
+  [ "$(grep -c '^RED o/r b' <<<"$output")" = 22 ]
 }

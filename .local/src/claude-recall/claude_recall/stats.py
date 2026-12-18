@@ -29,7 +29,9 @@ from .base import (
     window_bound,
 )
 from .commands import bash_heads
-from .classify import BODY_RE, CMD_RE, fleet_typed, harness_prefixes, hook_module, stats_repo, user_origin, user_text
+from .classify import (BODY_RE, CMD_RE, fleet_typed, harness_prefixes, hook_module, stats_repo, typed_prefixes, user_origin,
+                       user_text)
+from .scan_cache import EventCache, read_lines
 
 
 # The four signals beyond a Skill call and a typed command that a skill was used: its body was
@@ -201,20 +203,20 @@ def load_intents():
     return out
 
 
-def word_matches(pat, word):
-    if pat.endswith("*"):
-        return word.startswith(pat[:-1])
-    return letters(pat) == letters(word)
-
-
 def match_intents(intents, text):
     words = prompt_words(text)
+    at = {}   # a word's letters once, with where it stands, not once per phrase and position
+    for i, w in enumerate(words):
+        at.setdefault(letters(w), []).append(i)
     hits = []
     for name, _skills, phrases in intents:
         for ph in phrases:
-            n = len(ph)
-            if any(all(word_matches(ph[j], words[i + j]) for j in range(n))
-                   for i in range(len(words) - n + 1)):
+            pats = [(p[:-1], True) if p.endswith("*") else (letters(p), False) for p in ph]
+            first, pre = pats[0]
+            starts = [i for i, w in enumerate(words) if w.startswith(first)] if pre else at.get(first, ())
+            if any(i + len(ph) <= len(words) and all(
+                    words[i + j].startswith(pat) if pre else letters(words[i + j]) == pat
+                    for j, (pat, pre) in enumerate(pats)) for i in starts):
                 hits.append(name)
                 break
     return hits
@@ -226,9 +228,35 @@ def cluster_key(norm):
     return " ".join(letters(w) for w in norm.split())
 
 
-def stats_events(path, since, kinds=(), names=frozenset(), hand=None):
-    """Yield (kind, key, origin, day, example) for one transcript. The USE_KINDS are yielded
-    only when kinds names them; names is skill_names(). hand is (module, rules) for bypass."""
+def assistant_events(rec, stamp, session_auto, tools, names, bypass, pending):
+    """The events of one assistant record: its Skill and Agent calls, the use signals of its
+    Read and Bash calls, and (bypass) the Bash calls that match a replaces row, left in pending
+    until their tool_result says whether a hook denied them."""
+    origin = "auto" if (session_auto or rec.get("entrypoint") == "sdk-cli") else "interactive"
+    for b in (rec.get("message") or {}).get("content") or []:
+        if not isinstance(b, dict) or b.get("type") != "tool_use":
+            continue
+        inp = b.get("input") or {}
+        if b.get("name") == "Skill" and inp.get("skill"):
+            yield "skill", str(inp["skill"]).lstrip("/"), origin, stamp, ""
+        elif b.get("name") in ("Agent", "Task"):
+            yield "agent", str(inp.get("subagent_type") or "general-purpose"), origin, stamp, ""
+        else:
+            if tools:
+                for kind, key in tool_use_events(b.get("name"), inp, names):
+                    if kind in tools:
+                        yield kind, key, origin, stamp, ""
+            if bypass and b.get("name") == "Bash":
+                cmd = str(inp.get("command") or "")
+                for skill, kind in bypass_skills(bypass, cmd, rec.get("cwd"), stamp):
+                    pending.setdefault(b.get("id") or id(b), []).append((kind, skill, origin, stamp, cmd))
+
+
+def stats_events(path, since, kinds=(), names=frozenset(), hand=None, resume=None):
+    """Yield (kind, key, origin, stamp, example) for one transcript. The USE_KINDS are yielded
+    only when kinds names them; names is skill_names(). hand is (module, rules) for bypass.
+    resume, a dict {"offset", "auto"}, makes the scan incremental (read_lines): it leaves the
+    offset and the session origin moved on, so the caller keeps the events already read."""
     # A subagent transcript contributes its Skill and Agent calls but no prompts or slash
     # commands: its user records are the parent's dispatch prompt, not anything typed. Its
     # skill bodies, reads and runs count, since a subagent can use a skill.
@@ -240,59 +268,42 @@ def stats_events(path, since, kinds=(), names=frozenset(), hand=None):
     # deny included) is recorded too, so each match waits here for its tool_result and is
     # dropped when that result is a hook denial. A deny row then reads zero once it holds.
     pending = {}
-    session_auto = None
-    for line in path.open(errors="replace"):
-        # Cheap substring gates before json.loads: tool results and api records are most
-        # of the bytes and none of the signal.
-        if '"type":"assistant"' in line:
-            if not ('"name":"Skill"' in line or '"name":"Agent"' in line or '"name":"Task"' in line
-                    or (tools and ('"name":"Read"' in line or '"name":"Bash"' in line)
-                        and ("skills/" in line or ("mention" in tools and '"name":"Bash"' in line)))
-                    or (bypass and '"name":"Bash"' in line)):
+    session_auto = resume["auto"] if resume else None
+    for raw in read_lines(path, resume):
+        # Cheap substring gates (on the bytes) before json.loads: tool results and api
+        # records are most of the bytes and none of the signal.
+        if b'"type":"assistant"' in raw:
+            if not (b'"name":"Skill"' in raw or b'"name":"Agent"' in raw or b'"name":"Task"' in raw
+                    or (tools and (b'"name":"Read"' in raw or b'"name":"Bash"' in raw)
+                        and (b"skills/" in raw or ("mention" in tools and b'"name":"Bash"' in raw)))
+                    or (bypass and b'"name":"Bash"' in raw)):
                 continue
-        elif '"type":"user"' in line:
-            if '"tool_use_id"' in line:
-                if pending and DENIED in line:
-                    for b in ((parse_line(line) or {}).get("message") or {}).get("content") or []:
+        elif b'"type":"user"' in raw:
+            if b'"tool_use_id"' in raw:
+                if pending and DENIED.encode() in raw:
+                    for b in ((parse_line(raw.decode(errors="replace")) or {}).get("message") or {}).get("content") or []:
                         if (isinstance(b, dict) and b.get("is_error")
                                 and result_text(b).lstrip().startswith(DENIED)):
                             for ev in pending.pop(b.get("tool_use_id"), ()):
                                 yield ("denied",) + ev[1:]
                 continue
-            if sub and not (body and "Base directory for this skill" in line):
+            if sub and not (body and b"Base directory for this skill" in raw):
                 continue
         else:
             continue
-        rec = parse_line(line)
+        rec = parse_line(raw.decode(errors="replace"))
         if not rec:
             continue
         stamp = str(rec.get("timestamp") or "")
-        ts = stamp[:10]
         if session_auto is None and rec.get("entrypoint"):
             session_auto = rec["entrypoint"] == "sdk-cli"
+            if resume:
+                resume["auto"] = session_auto
         if stamp[:19] < since:
             continue
         rtype = rec.get("type")
         if rtype == "assistant":
-            origin = "auto" if (session_auto or rec.get("entrypoint") == "sdk-cli") else "interactive"
-            for b in (rec.get("message") or {}).get("content") or []:
-                if not isinstance(b, dict) or b.get("type") != "tool_use":
-                    continue
-                inp = b.get("input") or {}
-                if b.get("name") == "Skill" and inp.get("skill"):
-                    yield "skill", str(inp["skill"]).lstrip("/"), origin, ts, ""
-                elif b.get("name") in ("Agent", "Task"):
-                    yield "agent", str(inp.get("subagent_type") or "general-purpose"), origin, ts, ""
-                else:
-                    if tools:
-                        for kind, key in tool_use_events(b.get("name"), inp, names):
-                            if kind in tools:
-                                yield kind, key, origin, ts, ""
-                    if bypass and b.get("name") == "Bash":
-                        cmd = str(inp.get("command") or "")
-                        for skill, kind in bypass_skills(bypass, cmd, rec.get("cwd"), stamp):
-                            pending.setdefault(b.get("id") or id(b), []).append(
-                                (kind, skill, origin, ts, cmd))
+            yield from assistant_events(rec, stamp, session_auto, tools, names, bypass, pending)
         elif rtype == "user":
             text = user_text(rec)
             if not text:
@@ -301,13 +312,13 @@ def stats_events(path, since, kinds=(), names=frozenset(), hand=None):
             m = BODY_RE.match(text)
             if m:
                 if body:
-                    yield "body", m.group(1).rstrip("/").rsplit("/", 1)[-1], origin, ts, ""
+                    yield "body", m.group(1).rstrip("/").rsplit("/", 1)[-1], origin, stamp, ""
                 continue
             if sub:
                 continue
             m = CMD_RE.search(text)
             if m:
-                yield "slash", m.group(1), origin, ts, ""
+                yield "slash", m.group(1), origin, stamp, ""
                 continue
             # The first line only, and only when it opens with a letter or digit: what the
             # human types is one paragraph, and what follows a newline (or opens with a box
@@ -316,27 +327,77 @@ def stats_events(path, since, kinds=(), names=frozenset(), hand=None):
             if (origin != "interactive" or not s[:1].isalnum()
                     or s.startswith(harness_prefixes()) or fleet_typed(text)):
                 continue
-            yield "prompt", None, origin, ts, s
+            yield "prompt", None, origin, stamp, s
     for events in pending.values():
         yield from events
 
 
-def cmd_stats(a):
-    """Count slash commands, skills, subagents and repeated prompts. SESSIONS is the
-    headline: a /loop that re-fires a command 200 times in one session is one session."""
+def transcripts(cache, since_epoch):
+    """([(path, size, mtime)], {path}) of every transcript, the event cache brought up to date
+    for those the window reaches. The hand kinds have no cache: they match rules that change
+    under the transcripts, so they are read afresh."""
+    found = []
+    for path in iter_files():
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        found.append((path, st.st_size, st.st_mtime))
+    if cache:
+        cache.fill([(p, n) for p, n, m in found if m >= since_epoch])
+    return found, {str(p) for p, _, _ in found}
+
+
+def bucket_of(by, day, project):
+    """The row bucket an event lands in: its ISO week, its project, or none."""
+    if by == "week":
+        y, w, _ = datetime.strptime(day, "%Y-%m-%d").isocalendar()
+        return f"{y}-W{w:02d}"
+    return project if by == "project" else ""
+
+
+def stats_cache(kinds, names):
+    """The event cache for one scan shape: the kinds, skill names, CLI names and config tables."""
+    return EventCache(stats_events, kinds, names, cli_names(names) if names else (),
+                      (harness_prefixes(), typed_prefixes()))
+
+
+def stats_kinds(a):
+    """The kinds a stats run counts, or None once it has named an unknown one."""
     kinds = set(a.kind.split(",")) if a.kind else set(DEFAULT_KINDS)
     bad = kinds - set(STATS_KINDS)
     if bad:
         print(f"claude-recall stats: unknown kind {','.join(sorted(bad))} "
               f"(one of {','.join(STATS_KINDS)})", file=sys.stderr)
+        return None
+    return kinds
+
+
+def warm(cache, since_epoch):
+    """stats --warm: bring this scan shape's event cache up to date, and print nothing. A change
+    to the package or its rules is a new shape, whose first read scans the whole window (9.2 s on
+    the lease holder, ar-10316), so dotfiles-autopull runs this at deploy; a current file still
+    goes stale as transcripts grow (2 h of growth read 10.5 s at load 17.8, ar-10360), so the
+    recall-warm runner runs it every 15 minutes. Nothing grew: nothing is written. Exit 1 when
+    the write failed (save said why)."""
+    return 0 if cache.save(transcripts(cache, since_epoch)[1]) else 1
+
+
+def cmd_stats(a):
+    """Count slash commands, skills, subagents and repeated prompts. SESSIONS is the
+    headline: a /loop that re-fires a command 200 times in one session is one session."""
+    kinds = stats_kinds(a)
+    if kinds is None:
         return 2
     since, since_epoch = window_bound(a.since or days_ago(a.days))
+    names = frozenset(skill_names()) if kinds & set(USE_KINDS) else frozenset()
+    if a.warm:  # the hand kinds have no cache
+        return 0 if set(HAND_KINDS) & kinds else warm(stats_cache(kinds, names), since_epoch)
 
     intents = load_intents() if "intent" in kinds else []
     if "intent" in kinds and not intents:
         print(f"claude-recall stats: no intents in {intents_path()}", file=sys.stderr)
     covers = {name: skills for name, skills, _ in intents}
-    names = frozenset(skill_names()) if kinds & set(USE_KINDS) else frozenset()
     hand = None
     if set(HAND_KINDS) & kinds:
         mod = hook_module("hand_methods")  # owns metadata.replaces
@@ -364,11 +425,9 @@ def cmd_stats(a):
     # another that was wiped. A file last written before the window holds only older events, so
     # its mtime is an upper bound on the root's reach; with none, the root's first event read.
     older, read = {}, {}
-    for path in iter_files():
-        try:
-            mtime = path.stat().st_mtime
-        except OSError:
-            continue
+    cache = None if hand else stats_cache(kinds, names)
+    found, live = transcripts(cache, since_epoch)
+    for path, _, mtime in found:
         root = next((r for r in ROOTS if path.is_relative_to(r)), None)
         if mtime < since_epoch:
             older[root] = min(older.get(root, mtime), mtime)
@@ -377,7 +436,11 @@ def cmd_stats(a):
         session = path.parent.parent.name if "subagents" in path.parts else path.stem
         project = None
         try:
-            for kind, key, origin, day, example in stats_events(path, since, kinds, names, hand):
+            events = cache.events(path) if cache else stats_events(path, since, kinds, names, hand)
+            for kind, key, origin, stamp, example in events:
+                if stamp[:19] < since:
+                    continue
+                day = stamp[:10]
                 if kind in ("skill", "slash"):
                     used.setdefault(session, set()).add(key)
                 if a.origin != "all" and origin != a.origin:
@@ -386,13 +449,7 @@ def cmd_stats(a):
                     project = stats_repo(session_meta_project(path))
                 if a.project and a.project not in project:
                     continue
-                if a.by == "week":
-                    y, w, _ = datetime.strptime(day, "%Y-%m-%d").isocalendar()
-                    bucket = f"{y}-W{w:02d}"
-                elif a.by == "project":
-                    bucket = project
-                else:
-                    bucket = ""
+                bucket = bucket_of(a.by, day, project)
                 if kind != "prompt":
                     if kind in kinds:
                         add(kind, key, key, bucket, session, origin, example)
@@ -405,6 +462,9 @@ def cmd_stats(a):
                         add("prompt", cluster_key(shown), shown, bucket, session, origin, example)
         except OSError:
             continue
+
+    if cache:
+        cache.save(live)
 
     rows = [{
         "kind": k, "key": max(r["shown"], key=r["shown"].get), "bucket": b,

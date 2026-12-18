@@ -19,7 +19,7 @@ file_routed() {
   # Only when a row would go under it (a split's rows all carry their own parent).
   if [ -n "$epic" ] && unparented "${rows[@]}"; then
     # In this shell, not `$(...)`, so EPIC_TWIN reaches here.
-    idf="$(mktemp)"
+    idf="$(scratch_mktemp)" || { say "$p: not filed, left in the inbox: no scratch file for its epic's id: $raw"; FAILED=$((FAILED + 1)); return 1; }
     epic_new "$p" "$(clean 150 <<<"$epic")" >"$idf" && { eid="$(<"$idf")"; [ -n "$EPIC_TWIN" ] || made="$eid"; }
     rm -f -- "$idf"
   fi
@@ -47,14 +47,60 @@ file_routed() {
 }
 
 # file_instead <dup_filed's 9 args> <how> <from>: the dest, lane, rows and how of a verdict that is
-# filed as written instead: a dup of a line this sweep filed (dup_filed), or an improvement verdict
-# on board work, since `notes improve` refuses what the gate admits (improve.rs board_work reads the
-# same admission rows) and a line left on that refusal is skipped by every later sweep.
+# filed as written instead: a dup of a line this sweep filed (dup_filed), an improvement verdict on
+# board work, since `notes improve` refuses what the gate admits (improve.rs board_work reads the
+# same admission rows) and a line left on that refusal is skipped by every later sweep, or an
+# improvement or skip verdict on a blocker (blocker_of): kept or dropped, its gated row reads the
+# outbox gate dead and re-dispatches with the blocker unowned (ar-8824 ran twice in 35 minutes, 2026-12-11).
 file_instead() {
-  local rw
+  local rw blk
   if rw="$(dup_filed "${@:1:9}")"; then printf '%s\x1f%s\n' "$rw" "${10}"; return 0; fi
+  if { [ "$2" = improvement ] || [ "$2" = skip ]; } && blk="$(blocker_of "$5" "$6")"; then
+    printf '%s\x1f%s\x1f%s\x1f%s\n' "${7:-${blk%% *}}" agent "$5" "blocks row ${blk#* }, filed as its #after gate; ${10}"
+    return 0
+  fi
   [ "$2" = improvement ] && is_session "$5" && board_work_line "${7:-${11}}" "$5" || return 1
   printf '%s\x1f%s\x1f%s\x1f%s\n' "$7" agent "$5" "board work, not an improvement; ${10}"
+}
+
+# blocker_of <text> <board json>: "<project> <id>" of the open row a session returned gated on
+# <text>'s item (`agent-queue return <item> --gate outbox/<item>`), or rc 1 when none waits on it.
+# The row waits on the item's line marked #why/blocks-work, so an unmarked line is its blocker only
+# while no marked line from the item waits in the board's inbox (agent-queue outbox-filed, board.rs
+# outbox_regate): a nice-to-have from the same item is never filed as the blocker (ar-9166).
+blocker_of() {
+  local slug row l
+  slug="$(from_item "$1")"
+  [ -n "$slug" ] || return 1
+  row="$(jq -er --arg g "outbox/$slug" \
+    'first(.rows[]? | select(.id != null and .project != null and .state != "done" and any((.tags_cased // .tags // [])[]; ascii_downcase == $g)) | "\(.project) \(.id)")' <<<"$2" 2>/dev/null)" || return 1
+  if ! blocker_line "$1"; then
+    while IFS= read -r l; do
+      ! blocker_line "$l" || [ "$(from_item "$l")" != "$slug" ] || return 1
+    done < <(jq -r --arg f "#from/$slug" '.inbox.lines[]?.raw // empty | select(ascii_downcase | contains($f))' <<<"$2" 2>/dev/null)
+  fi
+  printf '%s\n' "$row"
+}
+
+# blocker_line <text>: <text> marks itself the blocker of the row its item was returned on (#why/blocks-work).
+blocker_line() { [[ " ${1,,} " =~ [[:space:]]#why/blocks-work[[:space:]] ]]; }
+
+# blocker_row <row> <text> <board>: <row> (row_checked's) as it files when <text> is a blocker
+# (blocker_of), past the intake gate: its own urgent or high reason stands (the gate admits it), any
+# other reason gives way to `#why/blocks-work` at `#high`, or `#urgent` when the row said so. Any
+# other row, or none, as it is.
+blocker_row() {
+  local r="$1" slug='' lvl='' t pri='#high'
+  local -a words out=()
+  [ -n "$r" ] && blocker_of "$2" "$3" >/dev/null || { printf '%s\n' "$r"; return 0; }
+  [[ " $r " =~ [[:space:]]#why/([a-z0-9-]+) ]] && slug="${BASH_REMATCH[1]}"
+  [ -z "$slug" ] || lvl="$(reason_priority "$slug")"
+  case "$slug:$lvl" in requested:* | quick-fault:*) ;; *:urgent | *:high) printf '%s\n' "$r"; return 0 ;; esac
+  read -r -a words <<<"$r"
+  for t in "${words[@]}"; do
+    case "${t,,}" in '#urgent') pri='#urgent' ;; '#why/'* | '#high' | '#normal' | '#low') ;; *) out+=("$t") ;; esac
+  done
+  printf '%s %s #why/blocks-work\n' "${out[*]}" "$pri"
 }
 
 # board_work_line <project> <text>: `notes improve` refuses <text> as board work (exit 3: what the
@@ -97,7 +143,7 @@ leave_for_plan() {
 # routed_args: onto route's args for a file line, from route's scope: the lane, and the model's
 # brief (goal and check) as detail lines, which the agent board's door asks for.
 routed_args() {
-  [ "$lane" != agent ] || args+=(--lane agent)
+  [ "$lane" != agent ] || args+=(--owner agent)
   [ -z "$goal" ] || [ -z "$check" ] || args+=(--detail "goal: $(clean 200 <<<"$goal")" --detail "check: $(clean 200 <<<"$check")")
 }
 
@@ -131,7 +177,7 @@ own_parent_dup() {
   [ -n "$parent" ] || return 1
   say "line $n names $id as its own parent: filed under it, not as its dup"
   [ -n "$dest" ] || dest="$(jq -r '.project // ""' <<<"$parent")"
-  [ -n "$lane" ] || { [[ " ${text,,} " == *" #agent "* ]] && lane=agent; } || lane="$(jq -r '.lane // ""' <<<"$parent")"
+  [ -n "$lane" ] || { [[ " ${text,,} " == *" #agent "* ]] && lane=agent; } || lane="$(jq -r '.owner // ""' <<<"$parent")"
   [ -n "${rows//$'\x1e'/}" ] || rows="$text"
   printf '%s\x1f%s\x1f%s\n' "$dest" "$lane" "$rows"
 }
@@ -197,7 +243,7 @@ route_ask() {
   open="$(jq -r --argjson wide "$wide" '
     [.rows[] | select($wide and .project != null and .state != "done" and .id != null)] | group_by(.project)[]
     | sort_by(.since // "") | reverse | .[:8][]
-    | "\(.id)\t\(.project)\t\(.lane)\t\(.text)"' <<<"$board" | cut -c1-160)"
+    | "\(.id)\t\(.project)\t\(.owner)\t\(.text)"' <<<"$board" | cut -c1-160)"
   # An inbox line's candidates for a dup: the rows closest to it by the writer's own twin scoring.
   local closest="" k
   for k in "${!froms[@]}"; do
@@ -296,14 +342,14 @@ route() {
           else
             [ -n "$filed_board" ] || filed_board="$(notes board --json 2>/dev/null | managed_board)" || filed_board='{"rows": []}'
             dest="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .project) // ""' <<<"$filed_board")"
-            args=(--dup "$id" --lane "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .lane) // "human"' <<<"$filed_board")")
+            args=(--dup "$id" --owner "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .owner) // "human"' <<<"$filed_board")")
           fi
         elif [ "$action" = dup ]; then
           id="$(clean 40 <<<"$id")"
           [ -n "$id" ] || { leave "dup of no row"; continue; }
           # A dup's project and lane are the open row's, never the model's word for them.
           dest="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .project) // ""' <<<"$board")"
-          args=(--dup "$id" --lane "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .lane) // "human"' <<<"$board")")
+          args=(--dup "$id" --owner "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .owner) // "human"' <<<"$board")")
         else
           # Work that needs a plan is planned before it reaches a board (QUEUE.md "Board contract"):
           # the model said so, wrote #plan into a row, or the person typed #plan. The line stays in
@@ -315,7 +361,7 @@ route() {
           IFS=$'\x1e' read -r -a rowv <<<"$rows"
           asv=()
           for r in "${rowv[@]}"; do
-            r="$(row_checked "$(clean 150 <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")"
+            r="$(blocker_row "$(row_checked "$(clean 150 <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")" "$text" "$board")"
             [ -n "$r" ] && asv+=("$r")
           done
           [ "${#asv[@]}" -gt 0 ] || { leave "no row"; continue; }
@@ -341,8 +387,8 @@ route() {
         fi
         line_dest[$n]="${dest:-$from}"
         ;;
-      improvement)
-        keep_improvement "$from" "$raw" "$text" "$dest" "$how" "$board" && line_dest[$n]="${dest:-$from}" || continue ;;
+      improvement|idea)
+        keep_"$action" "$from" "$raw" "$text" "$dest" "$how" "$board" && line_dest[$n]="${dest:-$from}" || continue ;;
       ask)
         [ "$from" = outbox ] && ! is_session "$text" || { left "$from" "$text" "${why:-skipped}"; continue; }
         # Only projects on the board, at most three, in the model's order.

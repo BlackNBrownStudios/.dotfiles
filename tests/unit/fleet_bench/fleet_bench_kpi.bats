@@ -136,7 +136,7 @@ ask_row() {
   ask_row h4 answered $((T0 - d)) $((T0 - d + 300)) "" ""               # in-session capture, no answered_by
   ask_row h5 answered $((T0 - 4*d)) $((T0 - 4*d + 1200)) human ""       # answered outside the asking chat
   ask_row r1 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session"   # a reply in the asking chat closed it, dated by closed_at
-  ask_row b2 answered $((T0 - 3*d)) $((T0 - 3*d + 600)) human "" UTC "" "" fleet approval   # an approval is never batched
+  ask_row b2 answered $((T0 - 3*d)) $((T0 - 3*d + 600)) human "" UTC "" "" "" approval   # an approval the judge never levelled is not batched
   ask_row a1 answered $((T0 - 10*d)) $((T0 - 2*d)) human "" UTC "" "" self choice j1   # nor is an audit; posted before the 7d window, so its wait is 28d only
   ask_row j1 answered $((T0 - 3*d)) $((T0 - 3*d + 60)) judge ""
   ask_row c1 cancelled $((T0 - 5*d)) "" "" "$T0"                       # waited 7200 min, then cancelled
@@ -145,10 +145,13 @@ ask_row() {
   # negative control: a non-critical ask the daily batch carries is not a touch, answered in or out of its chat
   ask_row b1 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" repo
   ask_row b3 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" self
+  ask_row b4 cancelled $((T0 - 2*d)) "" "" $((T0 - d)) UTC "replied in session" "" repo approval   # a levelled approval rides the batch too (ar-9620)
+  ask_row b5 answered $((T0 - 2*d)) $((T0 - 2*d + 300)) human "" UTC "" "" fleet approval   # and is answered by name in the batch sitting
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '[.human_answered_per_day["7d"], .human_answered_per_day["28d"], .ask_wait_p90_min["7d"], .ask_wait_p90_min["28d"], .human_answered_per_day.status]' <<<"$output"
-  assert_output '[1.1,0.3,8640,8640,"past"]'
+  # 7d holds ten waits, so its p90 is the ninth, the human hour; 28d's twelve put the pending ask at its p90
+  assert_output '[1.1,0.3,60,8640,"past"]'
   # negative control: without the pending ask the p90 is the human hour; the cancelled asks and the judge's answer are not in either number
   grep -v '^p1' "$ASKSALL" > "$ASKSALL.new" && mv "$ASKSALL.new" "$ASKSALL"
   run "$SUBJECT" kpi
@@ -496,7 +499,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
 @test "sizes: work minutes per row size from the item's row on its roadmap, calibrated at BENCH_SIZES_MIN, and cycle time per kind" {
   export ITEMS="$SANDBOX/done.jsonl" BENCH_SIZES_MIN=2
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   # two projects' roadmaps; ar-9 is unsized, ar-4 sits in an older version
   cat > "$SANDBOX/bin/roadmap-stub" <<'STUB'
 #!/usr/bin/env bash
@@ -548,12 +551,20 @@ STUB
   assert_failure 2
   run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" sizes
   assert_failure 1
+  # the scorecard section names an unreadable queue only for that; another failure shows its own error
+  source "$SUBJECT_SRC"
+  BENCH_DONE_ITEMS_CMD=false run sizes_section "$T0"
+  assert_line '- sizes: ? (the done queue items are unreadable)'
+  echo '"not an object"' >> "$ITEMS"
+  run sizes_section "$T0"
+  assert_line '- sizes: ? (fleet-bench store sizes failed, exit 1)'
+  assert_line --partial 'a done item that is not an object'
 }
 
 @test "sizes --check: median work by #pts band over BENCH_BANDS_DAYS of closes, exit 1 when l is not slower than m or m not slower than s" {
   export ITEMS="$SANDBOX/done.jsonl" BENCH_SIZES_MIN=2
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   printf '#!/usr/bin/env bash\necho %s\n' \
     "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1,\"pts\":1},{\"id\":\"ar-2\",\"size\":\"m\",\"weight\":5,\"pts\":5},{\"id\":\"ar-3\",\"size\":\"l\",\"weight\":8,\"pts\":8},{\"id\":\"ar-4\",\"size\":\"s\",\"weight\":1,\"pts\":null}]}]'" \
     > "$SANDBOX/bin/roadmap-stub"
@@ -702,7 +713,7 @@ churn_fixture() {
   chmod +x "$SANDBOX/bin/merges-stub"
 }
 
-@test "kpi: the churn rows are agent-runtime's filed against closed, reopens and session follow-ups over the complete days, clipped to the record" {
+@test "kpi: the churn rows are agent-runtime's filed against closed, reopens and session follow-ups over the complete days, null for a window longer than the record" {
   churn_fixture
   {
     ev added a1 "$(day 1)" s1 '{"origin": "plan"}'
@@ -727,10 +738,10 @@ churn_fixture() {
   # 7d is days 1 to 7: filed a1 a2 a3 a4 b1 (a1's re-file and today's x1 do not count), closed a1 a2, merges 6, one reopen, one follow-up (a2)
   run jq -c '[.churn_filed_per_closed, .churn_merges_per_day, .churn_reopens_per_day, .churn_followups_per_pr] | map(.["7d"])' <<<"$output"
   assert_output '[2.5,0.857,0.143,0.167]'
-  # 28d reads from the record's first day (day 10, 10 days), not 28: filed 7, closed 3, merges 7
+  # the record began on day 10, so 28d has no month to read: null, never the 10-day mean again (ar-10435)
   run "$SUBJECT" kpi --json
   run jq -c '[.churn_filed_per_closed, .churn_merges_per_day, .churn_reopens_per_day, .churn_followups_per_pr] | map(.["28d"])' <<<"$output"
-  assert_output '[2.333,0.7,0.1,0.143]'
+  assert_output '[null,null,null,null]'
   # a threshold turns the row past
   echo churn_filed_per_closed_max=1 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" kpi --check '^churn_'
@@ -855,13 +866,13 @@ esac'
 }
 
 # close_fixture <done lines> <room lines>: the done items BENCH_DONE_ITEMS_CMD serves and the room log, times as offsets from T0;
-# a room line's room (m) is target - live unless it names one.
+# a room line's room (m) is target - live unless it names one; "n":true makes it null (a serve read beside launches, ar-9918).
 close_fixture() {
   local iso='def iso: (. + $t) | todate;'
   jq -c --argjson t "$T0" "$iso"'{slug, mode: "oneshot", started: (.s | iso), finished: (.f | iso)}' <<<"$1" > "$SANDBOX/done.jsonl"
-  jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (.m // ([.g - .l, 0] | max)), live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
+  jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (if .n then null else (.m // ([.g - .l, 0] | max)) end), live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
-  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl" FLEET_LEASE=true   # the room log is the lease holder's
 }
 
 @test "kpi: close_to_start_p90_s runs from the wake that opened the room to the next start, only for a close that left a start owed" {
@@ -890,13 +901,84 @@ close_fixture() {
     '{"ts":-2990,"r":1,"l":2,"g":5} {"ts":-1490,"r":1,"l":4,"g":5} {"ts":-1200,"r":0,"l":4,"g":5} {"ts":-790,"r":1,"l":2,"g":5,"m":0}'
   run "$SUBJECT" kpi --json
   assert_success
-  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
-  assert_output '[300,300,2]'
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n, .unserved]' <<<"$output"
+  assert_output '[300,300,2,1]'
   # No room log: the KPI reads null, never 0.
   rm "$SANDBOX/room.jsonl"
   run "$SUBJECT" kpi --json
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
   assert_output '[null,null]'
+}
+
+# ar-9918: a serve read beside a round's launches, whose room they took whole, is no read of the room (room null). It ended
+# the closes the round's own read owed 39 s on average after it, 63 of 270 on 2026-12-18, each a start about 109 s later.
+@test "kpi: close_to_start_p90_s counts a close to the start that serves it past a read whose launches took its room, and unserved counts the ones a read ended" {
+  kpi_setup
+  # a closed at -3000 and the read at -2990 owes it (room 3, 3 runnable); a read at -2950 with live under target has
+  # room null, the launches taking it; x starts at -2850 (ran 50 s, no close of its own): 150 s from the close.
+  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"x","s":-2850,"f":-2800}' \
+    '{"ts":-2990,"r":3,"l":4,"g":7,"m":3} {"ts":-2950,"r":3,"l":4,"g":7,"n":true} {"ts":-2700,"r":0,"l":6,"g":7}'
+  run "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n, .unserved]' <<<"$output"
+  assert_output '[150,150,1,0]'
+  # NEGATIVE CONTROL: the same read with room 0 ends the close there, 50 s, and it is unserved.
+  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"x","s":-2850,"f":-2800}' \
+    '{"ts":-2990,"r":3,"l":4,"g":7,"m":3} {"ts":-2950,"r":3,"l":4,"g":7,"m":0} {"ts":-2700,"r":0,"l":6,"g":7}'
+  run "$SUBJECT" kpi --json
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n, .unserved]' <<<"$output"
+  assert_output '[50,50,1,1]'
+}
+
+@test "kpi: off the lease holder close_to_start_p90_s reads null, and --check names it unreadable with rc 2, never clear" {
+  kpi_setup
+  printf '%s\n' close_to_start_p90_s_max=60 >> "$KPI_THRESHOLDS"
+  close_fixture '{"slug":"c","s":-2900,"f":-1000}' '{"ts":-990,"r":1,"l":4,"g":5}'
+  printf '#!/usr/bin/env bash\ncase $1 in held|tenure) exit 1 ;; holder) echo razer-laptop ;; esac\n' > "$SANDBOX/bin/lease-off"; chmod +x "$SANDBOX/bin/lease-off"
+  # ar-10106 hops a plain kpi --json to the holder (fleet_bench_kept.bats); this test is this machine's own read, the one
+  # --check and a kept refresh take, so no verb hops here (an empty value would take the := default)
+  export FLEET_LEASE=lease-off BENCH_HOP_VERBS=none
+  # The local room log is this machine's last tenure's: it is never counted here (ar-9136). stderr apart: prio_default's
+  # hop to the stub holder fails there (fleet-hosts names it), and only stdout is the JSON. A plain or --json read off
+  # the holder is the holder's kept answer over ssh (kept_hop, ar-10106); BENCH_HOLDER_HOP=1 reads this machine's own.
+  BENCH_HOLDER_HOP=1 run --separate-stderr "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
+  assert_output '[null,null]'
+  run "$SUBJECT" kpi --check '^close_to_start_p90_s$'
+  assert_failure 2
+  assert_output --partial 'unreadable: close_to_start_p90_s counts the room log'
+  assert_output --partial 'run the check on razer-laptop'
+  # NEGATIVE CONTROL: a scope without it is untouched off the holder.
+  run "$SUBJECT" kpi --check '^startup_'
+  refute_output --partial unreadable
+}
+
+@test "kpi: after a lease handoff close_to_start_p90_s counts no close from the log's last tenure, whose tail still owes a start (ar-9899)" {
+  kpi_setup
+  # This machine held the lease, handed it off, and took it back at -3000. Its last tenure's tail: a closed at -5000
+  # and the line at -4990 owes a start, then nothing (the next holder's lines are on its machine). No start follows -5000
+  # here, so a would run to now (5000 s). This tenure: c closed at -1000 with work at -990 and no start since, 1000 s.
+  close_fixture '{"slug":"a","s":-6000,"f":-5000} {"slug":"c","s":-6000,"f":-1000}' \
+    '{"ts":-4990,"r":1,"l":4,"g":5} {"ts":-990,"r":1,"l":4,"g":5}'
+  printf '#!/usr/bin/env bash\ncase $1 in tenure) echo %s ;; *) exit 0 ;; esac\n' "$(( T0 - 3000 ))" > "$SANDBOX/bin/lease-tenure"
+  chmod +x "$SANDBOX/bin/lease-tenure"
+  export FLEET_LEASE=lease-tenure
+  run "$SUBJECT" kpi --json
+  assert_success
+  # 7d counts the tenure's closes, c alone; 28d starts before a tenure of under an hour, so it reads null (ar-10435).
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
+  assert_output '[1000,null,1]'
+  # A 3-day tenure holds a and c: 7d reads them both, 28d stays null.
+  printf '#!/usr/bin/env bash\ncase $1 in tenure) echo %s ;; *) exit 0 ;; esac\n' "$(( T0 - 3 * 86400 ))" > "$SANDBOX/bin/lease-tenure"
+  run "$SUBJECT" kpi --json
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
+  assert_output '[5000,null,2]'
+  # NEGATIVE CONTROL: with no tenure read (a holder that never wrote since-fleet) both closes count, a's to now.
+  export FLEET_LEASE=true
+  run "$SUBJECT" kpi --json
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
+  assert_output '[5000,2]'
 }
 
 @test "kpi: startup_ready_ms_p50 is the median start over 7d and 28d against its threshold" {

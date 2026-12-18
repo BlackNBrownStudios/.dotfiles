@@ -181,7 +181,7 @@ patch_at() {
 
 # submodule_pin <dir> [<base reader>] -> the commit the superproject's default branch pins for <dir> (when
 # <dir> is a submodule and this clone has that commit), else nothing. <base reader> names that branch for
-# the superproject: wp_base by default, and fleet-sessions' pass_base in a pass. A submodule's own default
+# the superproject: wp_base by default, and the pass reader (fetch, then default_base) in a pass. A submodule's own default
 # branch says nothing about what landed: the pin may sit on a pin-merge commit another session owns, off
 # master by design (2026-11-16 unity-core-playground-agent-20 read STALLED "3 file(s) not on the default
 # branch" with a clean tree and HEAD the pin on origin/main).
@@ -351,7 +351,7 @@ proc_snapshot() {
 # wp_procs <snapshot prefix|""> <cwd> [<claude pid>] -> "pid<TAB>command line" of each process running in <cwd> or
 # below it, or below the claude whatever its cwd, less this shell's ancestors and a process with no argv. The
 # snapshot is proc_snapshot's, taken on first use; with no prefix the call takes and drops its own. fleet-sessions'
-# wait_procs filters these lines; a worker sends them in its row's `wait` (wp_wait).
+# wait_procs (src/sessions/waits.rs) filters these lines; a worker sends them in its row's `wait` (wp_wait).
 wp_procs() {
   local snap="$1" cwd root="${3:-0}" own="" kind pid cmd pick
   cwd="$(realpath "$2" 2>/dev/null)" || return 0

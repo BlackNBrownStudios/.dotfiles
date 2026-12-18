@@ -4,7 +4,6 @@
 setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
-  load '../../helpers/tool_text'
   load '../../helpers/sandbox'
   sandbox_init basic
   agent_conf_seed
@@ -171,7 +170,7 @@ phase() {
 # as they stand and $HOME/eta, as write_state does; the shepherd reads only the verdict.
 verdicts() {
   jq -c '.sessions[]' "$FLEET_STATE_FILE" > "$HOME/vrows"
-  (source "$REPO_ROOT/.local/bin/fleet-sessions" && overdue_of "$(date +%s)" "$HOME/vrows" "$HOME/eta") > "$HOME/od"
+  (source_untraced "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && overdue_of "$(date +%s)" "$HOME/vrows" "$HOME/eta") > "$HOME/od"
   jq --slurpfile od "$HOME/od" '.sessions |= map(.overdue = ($od[0][.session_id] // null))' \
     "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }

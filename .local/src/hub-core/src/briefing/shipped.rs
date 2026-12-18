@@ -1,6 +1,7 @@
 //! What the briefing says shipped and what moved: landed changes, projects, builds, the overnight runs and the money lines.
 
 use super::*;
+use crate::reading::NOT_READ;
 
 /// A task title without its trailing "(id)" or "(#123)": the id goes last, and in the overview
 /// not at all. Only an id-shaped token goes; "(again)" or "(beta)" is the title's own.
@@ -45,7 +46,7 @@ pub(super) fn changes<'a>(i: &'a Inputs, rec: &'a Value) -> Vec<Change<'a>> {
     let items: Vec<&Item> = i.landed_items.iter().flatten().collect();
     let carrier = |id: &str| {
         items.iter().copied().find(|it| {
-            it.slug == id || it.row.as_deref().and_then(|r| r.rsplit(':').next()) == Some(id)
+            it.slug == id || it.row_id.as_deref().and_then(|r| r.rsplit(':').next()) == Some(id)
         })
     };
     rec["merged"]
@@ -304,8 +305,8 @@ pub(super) fn builds(i: &Inputs) -> Vec<String> {
                             "{} {}: live is {} but {} is pinned.",
                             r.project,
                             r.channel,
-                            r.live.value.as_deref().unwrap_or(crate::reading::NOT_READ),
-                            r.pinned.value.as_deref().unwrap_or("nothing")
+                            r.live.version.as_deref().unwrap_or(NOT_READ),
+                            r.pinned.version.as_deref().unwrap_or("nothing")
                         ),
                         ITEM_MAX,
                     ));

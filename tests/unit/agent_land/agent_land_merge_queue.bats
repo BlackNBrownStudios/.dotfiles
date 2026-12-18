@@ -2,14 +2,15 @@
 # agent-land: a GitHub base with a merge queue (a ruleset's merge_queue rule): the merge enqueues the PR
 # and waits for the queue to merge it or remove it (pr_merge, pr_queue_wait; plan toasty-spindle P4).
 # The setup and fixtures are in common.bash beside it.
-# shard-seconds: 4 (an estimate, never measured)
+# shard-seconds: 6 (an estimate, never measured)
 
 load 'common'
 
 # queue_base: the base's ruleset has a merge_queue rule, the head lists its required gate, and the
 # queue's reads go on top of common.bash's gh stub, which this wraps: queue.seq, the merge queue reads,
-# one JSON pullRequest answer per read, popped as read, then {"state":"MERGED"}; queue.runs, the
-# merge_group runs ([] when absent); queue.jobs, a run's failed job names as gh run view -q prints them.
+# one JSON pullRequest answer per read (pr_dequeue's read too), popped as read, then {"state":"MERGED"}; a dequeue
+# mutation answers ok, or fails with queue.dequeue.err as gh's error; queue.runs, the
+# merge_group runs ([] when absent), or queue.runs.err, gh's error for a failed run list read; queue.jobs, a run's failed job names as gh run view -q prints them; queue.jobs.err, gh's errors for failed gh run view reads, one a line, popped as read.
 queue_base() {
   echo "${1:-$QUEUE_RULES}" >"$NOTES_FIXTURE/rules.json"
   echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
@@ -17,11 +18,19 @@ queue_base() {
   gh_script <<'EOF'
 case "$1 $2" in
 'api graphql') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+  case "$*" in *dequeuePullRequest*)
+    if [ -s "$NOTES_FIXTURE/queue.dequeue.err" ]; then cat "$NOTES_FIXTURE/queue.dequeue.err" >&2; exit 1; fi
+    echo '{"data":{"dequeuePullRequest":{"clientMutationId":null}}}'; exit 0 ;; esac
   q="$NOTES_FIXTURE/queue.seq" r='{"state":"MERGED"}'
   if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
   printf '{"data":{"repository":{"pullRequest":%s}}}\n' "$r"; exit 0 ;;
-'run list') case "$*" in *merge_group*) printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/queue.runs" 2>/dev/null || echo '[]'; exit 0 ;; esac ;;
-'run view') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/queue.jobs" 2>/dev/null; exit 0 ;;
+'run list') case "$*" in *merge_group*) printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+  if [ -s "$NOTES_FIXTURE/queue.runs.err" ]; then cat "$NOTES_FIXTURE/queue.runs.err" >&2; exit 1; fi
+  cat "$NOTES_FIXTURE/queue.runs" 2>/dev/null || echo '[]'; exit 0 ;; esac ;;
+'run view') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+  e="$NOTES_FIXTURE/queue.jobs.err"
+  if [ -s "$e" ]; then head -1 "$e" >&2; sed -i 1d "$e"; exit 1; fi
+  cat "$NOTES_FIXTURE/queue.jobs" 2>/dev/null; exit 0 ;;
 esac
 . "$NOTES_FIXTURE/gh.main"
 EOF
@@ -128,6 +137,40 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   assert_output 0
 }
 
+# ar-10351 (#6146): GitHub never enqueues a CONFLICTING PR, and its auto-merge stays set, so the wait must not sit out
+# CHECKS_WAIT_TIMEOUT: it returns on the second read and says to merge the base in, reading no merge_group run.
+@test "a CONFLICTING PR with auto-merge requested was never enqueued: pr_queue_wait returns at once and says merge main in (ar-10351)" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  conflicting='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"},"mergeable":"CONFLICTING","timelineItems":{"nodes":[]}}'
+  printf '%s\n' "$conflicting" "$conflicting" >"$NOTES_FIXTURE/queue.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 never entered main's merge queue: its head conflicts with main (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/main in, resolve, push, then re-run agent-land"
+  refute_output --partial 'still in main'
+  refute_output --partial 'fix the red'
+  run grep -c '^gh run list.*merge_group' "$LOG"
+  assert_output 0
+}
+
+@test "a merge_conflict removal (#5743) says merge origin/main in and re-run, never 'fix the red', reading no merge_group run" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  conflict='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"merge_conflict"}]}}'
+  printf '%s\n' "$IN_QUEUE" "$conflict" "$conflict" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (merge_conflict): its head conflicts with main or an entry ahead of it in the queue, no red to fix; merge origin/main in (once that entry lands), resolve, push, then re-run agent-land"
+  refute_output --partial 'fix the red'
+  refute_output --partial 'fix-ci'
+  refute_line 'landed #42'
+  run grep -cE '^gh run (list.*merge_group|view)' "$LOG"
+  assert_output 0
+}
+
 @test "negative control: a removal event with no reason, or one dated before the enqueue beside a merge_group run, still names the run's failed jobs, never 'never entered'" {
   queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
@@ -153,4 +196,432 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial "#42 left main's merge queue unmerged (no removal event since the enqueue; run 9, failed: fast (unit, 3))"
+}
+
+# The #5415 case (2026-12-12 00:08Z): the human emptied main's queue by hand while its merge_group run
+# 48902357635 was still queued. The event's and run's times are dropped, since SINCE is this run's clock.
+MANUAL='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"manual","actor":{"login":"Kblack0610"}}]}}'
+
+@test "a manual removal while the merge_group run is still queued (#5415, run 48902357635) reads as removed by hand, never 'fix the red'" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$IN_QUEUE" "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":48902357635,"headBranch":"gh-readonly-queue/main/pr-42-4ae621094f4e0c1e76c6c2bec4b080841a1d7ef4","status":"queued","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 48902357635 still queued): no red to fix"
+  refute_output --partial 'fix the red'
+  refute_output --partial 'left main'
+  refute_line 'landed #42'
+  run grep -c '^gh run view 48902357635 ' "$LOG"
+  assert_output 1
+}
+
+@test "a manual removal whose run was cancelled with the entry, no job of it failed, reads as removed by hand" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"cancelled"}]' >"$NOTES_FIXTURE/queue.runs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 9 ended cancelled): no red to fix"
+  refute_output --partial 'fix the red'
+}
+
+@test "negative control: a manual removal of a run that already ended failure is still that red, naming its failed jobs" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'fast (unit, 3)' >"$NOTES_FIXTURE/queue.jobs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (manual; run 9, failed: fast (unit, 3)): fix the red on the PR (fix-ci), push, then re-run"
+  refute_output --partial 'by hand'
+}
+
+@test "negative control: a manual removal while the run is in progress with a job already failed is that red, naming the job" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"in_progress","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'fast (unit, 3)' >"$NOTES_FIXTURE/queue.jobs"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (manual; run 9, failed: fast (unit, 3)): fix the red on the PR (fix-ci), push, then re-run"
+  refute_output --partial 'by hand'
+}
+
+@test "a manual removal whose jobs read is lost to the network reads them again, then reads as removed by hand" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"queued","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'HTTP 502: Bad Gateway (https://api.github.com/repos/o/r/actions/runs/9)' >"$NOTES_FIXTURE/queue.jobs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 was removed from main's merge queue by hand (manual, by Kblack0610; run 9 still queued): no red to fix"
+  refute_output --partial 'fix the red'
+  run grep -c '^gh run view 9 ' "$LOG"
+  assert_output 2
+}
+
+@test "a manual removal whose jobs read fails (not the network's) says the read failed, never 'fix the red' or 'by hand'" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$MANUAL" "$MANUAL" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"queued","conclusion":""}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.jobs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "could not be read (run 9's jobs: HTTP 403: Resource not accessible by integration)"
+  refute_output --partial 'fix the red on the PR'
+  refute_output --partial 'by hand'
+}
+
+@test "BSD date (no -d, -r works): a non-empty, well-formed SINCE reaches the queue wait, so an old removal event is not this entry's" {
+  queue_base
+  # A BSD date lookalike: rejects -d, implements -r <epoch>, passes everything else through.
+  cat >"$SANDBOX/bin/date" <<'EOF'
+#!/bin/sh
+# BSD date lookalike: no -d; -r <epoch> formats it UTC; anything else passes to the real date.
+printf 'date %s\n' "$*" >>"$NOTES_FIXTURE/date.calls"
+case "$*" in
+  *-d*) printf 'date: illegal option -- d\n' >&2; exit 1 ;;
+esac
+if [ "$2" = -r ]; then
+  n=$3
+  case "$n" in *[!0-9]*|'') /bin/date "$@"; exit 0 ;; esac
+  out=$(/bin/date -u -d "@$n" +%Y-%m-%dT%H:%M:%SZ) || exit
+  printf '%s\n' "$out" >>"$NOTES_FIXTURE/date.out"
+  printf '%s\n' "$out"
+  exit 0
+fi
+/bin/date "$@"
+EOF
+  chmod +x "$SANDBOX/bin/date"
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  cleared='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks","createdAt":"2020-01-01T00:00:00Z"}]}}'
+  printf '%s\n' "$cleared" "$cleared" >"$NOTES_FIXTURE/queue.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 never entered main's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run"
+  refute_output --partial 'failed status checks'
+  run grep '^gh pr merge' "$LOG"
+  assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
+  run cat "$NOTES_FIXTURE/date.calls"
+  assert_output --partial 'date -u -d @'
+  assert_output --partial 'date -u -r '
+  run cat "$NOTES_FIXTURE/date.out"
+  assert_output --regexp '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+}
+
+@test "date (neither -d nor -r): pr_merge fails loud before gh pr merge and never enqueues" {
+  queue_base
+  # A date that understands neither -d nor -r.
+  cat >"$SANDBOX/bin/date" <<'EOF'
+#!/bin/sh
+# Rejects -d and -r; anything else passes to the real date.
+printf 'date %s\n' "$*" >>"$NOTES_FIXTURE/date.calls"
+case "$*" in
+  *-d*|*-r*) printf 'date: illegal option\n' >&2; exit 1 ;;
+esac
+/bin/date "$@"
+EOF
+  chmod +x "$SANDBOX/bin/date"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'pr_merge: no enqueue time for #42'
+  run grep '^gh pr merge' "$LOG"
+  assert_output ''
+}
+
+@test "a failed merge_group run list read with no removal event never says 'never entered': it names the failed read, reading no run" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  cleared='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[]}}'
+  printf '%s\n' "$cleared" "$cleared" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 403: API rate limit exceeded' >"$NOTES_FIXTURE/queue.runs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 is out of main's merge queue unmerged (no removal event since the enqueue), and its merge_group runs could not be read (HTTP 403: API rate limit exceeded)"
+  refute_output --partial 'never entered'
+  run grep -c '^gh run view' "$LOG"
+  assert_output 0
+}
+
+@test "a failed merge_group run list read beside a removal event keeps the removal reason" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$REMOVED" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 403: API rate limit exceeded' >"$NOTES_FIXTURE/queue.runs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 is out of main's merge queue unmerged (failed status checks), and its merge_group runs could not be read (HTTP 403: API rate limit exceeded)"
+  refute_output --partial 'never entered'
+}
+
+@test "negative control: a merge_group run list read lost to the network is read again, never reported; the land waits on to MERGED" {
+  queue_base
+  printf '%s\n' "$REMOVED" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 502: Bad Gateway' >"$NOTES_FIXTURE/queue.runs.err"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'merge: #42 MERGED at 01234567'
+  refute_output --partial 'could not be read'
+  run grep -c '^gh run list.*merge_group' "$LOG"
+  assert_output 1
+}
+
+QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
+
+@test "a queued PR whose head conflicts with its moved base leaves the merge queue before exit 3, so the lander's push of the resolution is not refused (GH006, ar-9376)" {
+  queue_base
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  printf '%s\n' "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_line "fetch: took #42 out of main's merge queue, since GitHub refuses a push to a queued PR's head; the landing enqueues it again once its checks pass"
+  assert_output --partial 'behind origin/main by 1 and merging it conflicts'
+  run grep -c '^gh api graphql -f id=PR_kw42 .*dequeuePullRequest' "$LOG"
+  assert_output 1
+  run grep -c '^git merge -q\|^git push\|pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "a queued PR behind its base with no conflict is neither dequeued nor merged up: the queue tests the merged tree, and it lands through the queue (toasty-spindle P5)" {
+  queue_base
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "fetch: origin/main moved on by 1; main's merge queue tests the head merged with it, so no merge-up"
+  assert_line 'landed #42'
+  run grep -c 'dequeuePullRequest\|^git merge -q\|^git push -q' "$LOG"
+  assert_output 0
+  run grep '^gh pr merge' "$LOG"
+  assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
+}
+
+@test "a conflicting queued PR whose dequeue fails still exits 3 before any merge, naming the hand dequeue with the PR's node id" {
+  queue_base
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.dequeue.err"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_output --partial "dequeuePullRequest(input: {id: \"PR_kw42\"})"
+  assert_output --partial "#42 is in main's merge queue, which refuses a push to its head, and the dequeue failed"
+  assert_output --partial 'behind origin/main by 1 and merging it conflicts'
+  run grep -c '^git merge -q\|^git push\|pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "negative control: a PR not in the merge queue is never dequeued; its conflict exits 3 as before" {
+  queue_base
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  printf '%s\n' '{"id":"PR_kw42","isInMergeQueue":false}' >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_output --partial 'behind origin/main by 1 and merging it conflicts'
+  refute_output --partial 'took #42 out'
+  run grep -c 'dequeuePullRequest' "$LOG"
+  assert_output 0
+}
+
+@test "negative control: a dequeue that fails because the queue let the PR go since the read is no failure; the conflict exits 3 as before" {
+  queue_base
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  printf '%s\n' "$QUEUED_READ" '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false}' >"$NOTES_FIXTURE/queue.seq"
+  echo 'GraphQL: Pull request is not in the merge queue' >"$NOTES_FIXTURE/queue.dequeue.err"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_line "fetch: #42 left main's merge queue on its own before the dequeue"
+  assert_output --partial 'behind origin/main by 1 and merging it conflicts'
+  refute_output --partial 'dequeue failed'
+}
+
+@test "a queue base, behind main before the checks: no merge-up and no push, the queue tests the merged tree; the PR's own checks still pass first, then it is enqueued (toasty-spindle P5)" {
+  queue_base
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "fetch: origin/main moved on by 2; main's merge queue tests the head merged with it, so no merge-up"
+  assert_line 'landed #42'
+  run grep -c '^git merge -q\|^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 0
+  [ "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^gh pr merge' "$LOG" | cut -d: -f1)" ]
+}
+
+@test "negative control: the same behind head on a base with no merge_queue rule is merged up and pushed before the checks" {
+  queue_base "$GATE_RULE"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+  refute_output --partial 'merge queue tests the head'
+}
+
+@test "a queue base, behind main and merging it conflicts: exit 3 before the checks, nothing merged, pushed or enqueued (toasty-spindle P5)" {
+  queue_base
+  printf '2\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_output --partial 'agent-land: behind origin/main by 2 and merging it conflicts: resolve the merge and re-run'
+  run grep -c '^git merge -q\|^git push -q\|pr checks 42$\|^gh pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "a queue base whose merge with main turns into a conflict during the checks: exit 3 after them, never enqueued (toasty-spindle P5)" {
+  queue_base
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  : >"$NOTES_FIXTURE/tree.conflicts"
+  run "$LAND" 42 --item ship
+  assert_failure 3
+  assert_output --partial 'agent-land: behind origin/main by 1 and merging it conflicts: resolve the merge and re-run'
+  run grep -c 'pr checks 42$' "$LOG"
+  refute_output 0
+  run grep -c '^git merge -q\|^git push -q\|^gh pr merge' "$LOG"
+  assert_output 0
+}
+
+# ar-9179: a queue wait that timed out with the PR still queued is the queue's stall, not the PR's: the
+# item carries the head and base tip it saw, so fleet-dispatch own_parked_pr counts no land try for it.
+@test "a queue wait that times out stamps the item queue_stall with its head, base, base tip and time; no tip read stamps nothing" {
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
+  QUEUE_BUSY=75 QUEUE_TRIES=1 item=ship base=main
+  printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
+  queue_stall_stamp 0123456789abcdef
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
+  # NEGATIVE CONTROL: a tip read that fails stamps nothing, so the try counts as before
+  agent-queue set ship queue_stall= >/dev/null
+  touch "$NOTES_FIXTURE/remote.fail"
+  queue_stall_stamp 0123456789abcdef
+  assert_equal "$(agent-queue show ship --json | jq -r '.queue_stall // ""')" ''
+}
+
+# ar-9819: a checkout reaped under a running landing. A bash started in a deleted cwd prints its "shell-init: ...
+# getcwd" warning. The gh stub is bash, as the fleet's gh wrapper is, and its `bash -c :` after the error is the
+# wrapper's helpers, whose warnings came after gh's own error, so lastline named the warning (#5627's landing);
+# the rm on PATH is a script, as Claude's rm-guard is, whose warning after a good read reached jq.
+# reaped_run CMD...: CMD (a forge.sh function) run from a cwd deleted under it, with no -R (a landing with no
+# --repo and no pr: on its item), in a subshell: the libs stay out of the test shell, whose bats-support fail
+# core.sh's would replace.
+reaped_run() (
+  mkdir -p "$BATS_TEST_TMPDIR/guard" && printf '#!/usr/bin/env bash\nexec /usr/bin/env -i PATH=/usr/bin:/bin rm "$@"\n' >"$BATS_TEST_TMPDIR/guard/rm"
+  chmod +x "$BATS_TEST_TMPDIR/guard/rm" && PATH="$BATS_TEST_TMPDIR/guard:$PATH"
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/checks.sh"
+  . "$REPO_ROOT/.local/lib/scratch.sh"
+  pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=60 QUEUE_POLL=0 LAND_T0=$SECONDS SCRATCH=$BATS_TEST_TMPDIR
+  mkdir "$BATS_TEST_TMPDIR/wt" && cd "$BATS_TEST_TMPDIR/wt" && rmdir "$BATS_TEST_TMPDIR/wt" || exit 9
+  "$@" 3>/dev/null
+)
+
+@test "a queue read from a reaped worktree reads gh's own error: a network error is read again, a good read and the checks wait parse, any other error names gh's own, never the getcwd warning" {
+  gh_script <<'STUB'
+n=$(cat "$NOTES_FIXTURE/reads" 2>/dev/null || echo 0); echo $((n + 1)) >"$NOTES_FIXTURE/reads"
+printf '%s %s %s\n' "${GH_REPO:-none}" "$1" "$2" >>"$NOTES_FIXTURE/gh_repo"
+if [ "$n" = 0 ]; then cat "$NOTES_FIXTURE/read.err" >&2; bash -c :; exit 1; fi
+case "$1 $2" in 'pr checks') echo 'gate	pass	1m	https://x'; bash -c :; exit 0 ;; esac
+echo '{"data":{"repository":{"pullRequest":{"state":"MERGED"}}}}'
+STUB
+  echo 'Post "https://api.github.com/graphql": read tcp 10.0.0.2:4242->140.82.112.6:443: read: connection reset by peer' >"$NOTES_FIXTURE/read.err"
+  # The read count goes first, before any run prints the output: the bug's own message ends in ": No such file
+  # or directory", which tests/fail-before.sh reads as a missing file, so the check on base must fail on the count.
+  reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z >"$BATS_TEST_TMPDIR/out" 2>&1 || echo "exit $?" >>"$BATS_TEST_TMPDIR/out"
+  assert_equal "$(cat "$NOTES_FIXTURE/reads")" 2
+  run cat "$BATS_TEST_TMPDIR/out"
+  refute_output --partial 'exit '
+  refute_output --partial getcwd
+  # with no -R the repo comes from the PR's URL, since / has no checkout for gh to read it from
+  run cat "$NOTES_FIXTURE/gh_repo"
+  assert_output $'o/r api graphql\no/r api graphql'
+  # the checks wait runs gh through timeout, past gh(): it too reads from /
+  echo 1 >"$NOTES_FIXTURE/reads"
+  run reaped_run pr_checks_watch 60
+  assert_success
+  assert_output $'gate\tpass\t1m\thttps://x'
+  # NEGATIVE CONTROL: an error that is not the network's still fails the wait, and names gh's own error.
+  rm "$NOTES_FIXTURE/reads"
+  echo 'HTTP 401: Bad credentials (https://api.github.com/graphql)' >"$NOTES_FIXTURE/read.err"
+  run reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  assert_failure 1
+  assert_output "reading #42's merge queue entry: HTTP 401: Bad credentials (https://api.github.com/graphql)"
+}
+
+# ar-10109: #5930 (ar-9054) failed its merge_group run on two pod-killed shards during a validate pass while
+# ar-9054 sat in waiting/ on an unrelated ask; nobody re-landed it for 24h until pr-blocked. Such an author now
+# waits queued/ on an ask: hold (ar-10131), which dispatch starts nothing on, so it is the same case.
+@test "a validate pass whose merge_group run goes red with the author item held on an ask queues a land-step item to re-land the PR (ar-10109, ar-10131)" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  id=$(agent-ask post --project dotfiles --task crit 'an unrelated question?')
+  agent-queue set crit "tags=ask:$id" >/dev/null
+  agent-queue move crit queued >/dev/null
+  case "$(agent-queue show crit --json | jq -r '.hold // "" | tostring')" in "ask:$id"*) ;; *) fail "the ask: tag holds nothing" ;; esac
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '%s\n' "$IN_QUEUE" "$REMOVED" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'fast (unit, 3)' >"$NOTES_FIXTURE/queue.jobs"
+  fake_sleep
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
+  assert_failure 1
+  assert_line 'validate: posted review pass on 01234567 for validate-crit-01234567'
+  assert_line 'validate: crit is held on an ask, so queued land-crit-01234567 to re-land o/r#42'
+  assert_output --partial '#42 left main'"'"'s merge queue unmerged (failed status checks; run 9, failed: fast (unit, 3))'
+  # The author item stays held on its unrelated ask, and land-crit-01234567 owns o/r#42 as a land step.
+  assert_equal "$(agent-queue show crit --json | jq -r .state)" queued
+  run agent-queue show land-crit-01234567 --json
+  assert_success
+  assert_equal "$(jq -r '[.state, .priority, .from] | join("|")' <<<"$output")" 'queued|high|auto:validate'
+  assert_equal "$(jq -r "$(cat "$REPO_ROOT/.local/lib/land-step.jq")"' lands_pr("o/r#42")' <<<"$output")" true
+  # A queue run that reads merged while the PR still reads OPEN fails after pr_merge and goes through the same
+  # handoff; land-crit-01234567 already exists, so it is not duplicated.
+  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
+  printf '%s\n' "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
+  assert_failure 1
+  assert_output --partial '#42 reads OPEN, not MERGED'
+  assert_line 'validate: land-crit-01234567 already exists, so no second re-land item was queued for o/r#42'
+  # NEGATIVE CONTROL: when the author item is in review/ (not held on an ask), fleet-dispatch reap owns it once
+  # the validate item closes, so no separate land-step item is queued.
+  agent-queue cancel land-crit-01234567 --why test >/dev/null
+  agent-queue move crit review >/dev/null
+  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
+  printf '%s\n' "$IN_QUEUE" "$REMOVED" "$REMOVED" >"$NOTES_FIXTURE/queue.seq"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
+  assert_failure 1
+  refute_output --partial 'queued land-crit-01234567'
+  run agent-queue show land-crit-01234567 --json
+  assert_equal "$(jq -r .state <<<"$output")" done
+  # NEGATIVE CONTROL: a PR closed while in the merge queue queues no re-land item even when the author is held on an ask.
+  agent-queue move crit queued >/dev/null
+  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
+  printf '%s\n' '{"state":"CLOSED"}' >"$NOTES_FIXTURE/queue.seq"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
+  assert_failure 1
+  assert_output --partial '#42 was closed while in main'"'"'s merge queue'
+  refute_output --partial 'queued land-crit-01234567'
 }

@@ -3,7 +3,7 @@
 //! orphan_started_rows were. The jq that found the orphaned rows (row_owned) stays in chain.sh until
 //! its one home is out of fleet-dispatch's bash (P73); these take its rows as a JSON array.
 
-use super::live::epoch;
+use crate::clock::epoch;
 use crate::json::{self, Value};
 use crate::queue::lock::{flock_within, Mode};
 use std::fs::{self, OpenOptions};

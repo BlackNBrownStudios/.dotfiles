@@ -1,6 +1,7 @@
 //! The judge verb: score one pending ask by the policy, and record the verdict on it. Shadow
 //! only; what answers on the verdict is `due`'s.
 
+use super::floor;
 use super::learn;
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
@@ -173,6 +174,7 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     let mem0 = env.ctx.s("AGENT_ASK_MEM0_CMD");
     let hits = if mem0.is_empty() {
         sys::bash(
+            &["mem0.sh"],
             "mem0_load >/dev/null 2>&1 && MEM0_TRIES=1 MEM0_TIMEOUT=5 mem0_search \"$1\" 3",
             &[&q],
             &Opt::quiet(),
@@ -231,36 +233,17 @@ fn field(v: &json::Value, key: &str) -> String {
 /// The floor name an ask names that sends it to the human with no model call, if any: the judge's
 /// own authority, or words that set one. One that could take the human's work off the queue is
 /// judged: only an answer that would is held for them (`decide`).
-fn floor(text: &str, file: &Path) -> Option<String> {
-    let f = file.to_string_lossy();
-    for p in [
-        sys::probe("human_floor \"$1\"", &[text]),
-        sys::probe("ask_sets_words \"$1\"", &[&f]),
-    ] {
-        match p {
-            sys::Probe::Yes(name) => return Some(name),
-            // A floor that cannot be read is the human's, never "no floor".
-            sys::Probe::Failed => return Some(BRIDGE_DOWN.into()),
-            sys::Probe::No => {}
-        }
+fn floor(env: &Env, text: &str, file: &Path) -> Option<String> {
+    match floor::human_floor(env, text, None, None) {
+        Ok(Some(name)) => Some(name),
+        // A floor that cannot be read is the human's, never "no floor".
+        Err(_) => Some(BRIDGE_DOWN.into()),
+        Ok(None) => floor::sets_words_of(file),
     }
-    None
 }
 
 /// What a guard names when its bash bridge failed: the ask stays with the human.
 const BRIDGE_DOWN: &str = "a check that could not run (the bash bridge failed)";
-
-/// The queue items of the human's an answer could take off the queue, if any (`human_cancel`).
-fn cancels(file: &Path, answer: &str) -> Option<String> {
-    match sys::probe(
-        "human_cancel \"$1\" \"$2\"",
-        &[&file.to_string_lossy(), answer],
-    ) {
-        sys::Probe::Yes(items) => Some(items),
-        sys::Probe::Failed => Some(BRIDGE_DOWN.into()),
-        sys::Probe::No => None,
-    }
-}
 
 /// `agent-ask judge <id>`: what the answer judge would do with this ask, recorded on it. Runs
 /// once per pending ask; an approval is the human's without a model call. `said` is what the
@@ -300,7 +283,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     // one of which may be this same question.
     let older = older_asks(env, &ask).join("\n");
     let prompt = prompt_of(&ask, &precedents, &older, &said_in);
-    let cid = sys::ok("judge_call_id", &[]).unwrap_or_default();
+    let cid = sys::ok(&["judge.sh"], "judge_call_id", &[]).unwrap_or_default();
     let out = match call_model(env, &f, id, &prompt, &cid) {
         Ok(out) => out,
         Err(rc) => return rc,
@@ -327,8 +310,12 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
 /// The precedents the prompt carries, up to runner.ask-judge.PRECEDENTS; a cap that cannot be
 /// read records an error verdict and ends the call with its exit.
 fn precedents_for(env: &Env, f: &Path, ask: &Ask) -> Result<String, i32> {
-    let cap = sys::ok("settings_require runner.ask-judge.PRECEDENTS", &[])
-        .and_then(|c| c.trim().parse::<usize>().ok());
+    let cap = sys::ok(
+        &["settings.sh"],
+        "settings_require runner.ask-judge.PRECEDENTS",
+        &[],
+    )
+    .and_then(|c| c.trim().parse::<usize>().ok());
     let created = ask.get("created");
     let Some(cap) = cap.filter(|_| !created.is_empty()) else {
         let why = "the precedents could not be read (runner.ask-judge.PRECEDENTS)";
@@ -341,6 +328,7 @@ fn precedents_for(env: &Env, f: &Path, ask: &Ask) -> Result<String, i32> {
 /// The reply is the schema's one object (SCHEMA in the agent's conf); anything else is no verdict.
 fn derive(out: &str) -> Option<json::Value> {
     let derived = sys::bash(
+        &["judge.sh"],
         "judge_derive",
         &[],
         &Opt {
@@ -362,7 +350,7 @@ fn settled_without_call(env: &Env, f: &Path, ask: &Ask, id: &str) -> Option<i32>
     }
     // An ask naming the judge's own authority is the human's, judged again too, and so is one that
     // carries set:.
-    if let Some(floor) = floor(&ask_text(ask), f) {
+    if let Some(floor) = floor(env, &ask_text(ask), f) {
         fm_drop(f, &strs(&verdict_fields));
         record(
             env,
@@ -533,6 +521,7 @@ fn level_of(env: &Env, ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String
     if level == "self" || level == "repo" {
         let policy = env.ctx.conf("PROMPT", "");
         match sys::probe(
+            &["judge.sh"],
             "judge_floor_hit \"$1\" \"$2\" \"Fleet floor\"",
             &[&policy, &ask_text(ask)],
         ) {
@@ -612,7 +601,7 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
     let given = given_of(ask, &call);
     let mut kv: Vec<(&'static str, String)> = Vec::new();
     if call != "human" {
-        if let Some(floor) = cancels(f, &given) {
+        if let Some(floor) = floor::human_cancel(env, f, Some(&given)) {
             call = "human".into();
             rule = "gate".into();
             kv.push(("judge_held_answer", oneline(&given)));
@@ -622,11 +611,11 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
         }
     }
     let (mut met, mut evidence) = (v("met"), v("evidence"));
-    if let Some(h) = (call != "human")
-        .then(|| person_hold(ask, &given, &met, &reason))
+    if let Some((r, h)) = (call != "human")
+        .then(|| guard_hold(ask, &given, &met, &reason))
         .flatten()
     {
-        (call, rule) = ("human".into(), "knowledge".into());
+        (call, rule) = ("human".into(), r.into());
         (met, evidence, reason) = h;
     }
     kv.extend([
@@ -658,6 +647,58 @@ fn decide(env: &Env, f: &Path, ask: &Ask, verdict: &json::Value, said_in: &str) 
         kind: v("type"),
         kv,
     }
+}
+
+/// The deterministic holds after the model's call: the rule each records and its (met, evidence, reason).
+fn guard_hold(
+    ask: &Ask,
+    given: &str,
+    met: &str,
+    reason: &str,
+) -> Option<(&'static str, (String, String, String))> {
+    person_hold(ask, given, met, reason)
+        .map(|h| ("knowledge", h))
+        .or_else(|| stale_wait(ask, given, met, reason).map(|h| ("grounded", h)))
+}
+
+/// The line fleet-triage's spent ask puts before the watch's own output (`triage_watch_now`).
+const WATCH_NOW: &str = "What the watch says now:";
+/// What `triage_watch_now` prints for a red whose watch has no output to quote.
+const NO_OUTPUT: &str = "(no watch output)";
+
+/// A `wait` on a triage red rests on the watch's output now, never on the owner's note of a past
+/// cause (ar-9015: Kl5TLG answered wait from a paused schedule of 11-29 while the watch's run was a
+/// real failure, and triage was silent for 7 days). An ask that carries no output from the watch
+/// (none printed, or an ask posted before the line existed) gives the judge nothing current to
+/// ground a wait on, so it is the human's. The code covers that missing case only; whether the output shows a
+/// failure is the model's read, under policy.md.
+fn stale_wait(ask: &Ask, given: &str, met: &str, reason: &str) -> Option<(String, String, String)> {
+    if !ask.get("blocker").starts_with("fleet-bench/triage:") {
+        return None;
+    }
+    let waits = ask
+        .options()
+        .into_iter()
+        .any(|o| o.eq_ignore_ascii_case("wait") && has_word(given, o));
+    if !waits {
+        return None;
+    }
+    let now = ask
+        .get("context")
+        .split_once(WATCH_NOW)
+        .map(|(_, t)| t.trim())
+        .unwrap_or("");
+    if !now.is_empty() && !now.starts_with(NO_OUTPUT) {
+        return None;
+    }
+    Some((
+        met.split_whitespace()
+            .filter(|m| *m != "grounded")
+            .collect::<Vec<_>>()
+            .join(" "),
+        format!("{WATCH_NOW} {}", if now.is_empty() { "(absent)" } else { now }),
+        format!("a wait on a triage red needs the watch's output now to rest on, and the ask has none (the model said: {reason})"),
+    ))
 }
 
 /// Words that say a person must act, matched as whole words: an option that needs one is the
@@ -837,6 +878,29 @@ mod tests {
         let b =
             Ask::parse("options: merge\noption_notes: agent-land merges it through the handler\n");
         assert!(person_hold(&b, "merge", "", "x").is_none());
+    }
+
+    #[test]
+    fn a_wait_on_a_triage_red_needs_the_watchs_output_now() {
+        let ask = |ctx: &str| {
+            Ask::parse(&format!(
+                "blocker: fleet-bench/triage:nightly\noptions: fix|wait|drop\ncontext: {ctx}\n"
+            ))
+        };
+        let held = |a: &Ask, given: &str| stale_wait(a, given, "reversible grounded", "stale");
+        // The owner's note alone, or an output line that says none, grounds nothing.
+        assert!(held(&ask("What ar-1 found: a paused schedule"), "wait").is_some());
+        assert!(held(&ask("What the watch says now: (no watch output)"), "wait").is_some());
+        let (met, evidence, _) = held(&ask("What ar-1 found: x"), "wait").unwrap();
+        assert_eq!(met, "reversible");
+        assert!(evidence.ends_with("(absent)"));
+        // NEGATIVE CONTROLS: the watch's output, another answer, another blocker.
+        let now =
+            ask("What ar-1 found: x What the watch says now: Tests (all) run 48724962381 failed");
+        assert!(held(&now, "wait").is_none());
+        assert!(held(&ask("What ar-1 found: x"), "fix").is_none());
+        let other = Ask::parse("blocker: other\noptions: fix|wait\ncontext: x\n");
+        assert!(held(&other, "wait").is_none());
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //!
 //! `ideas.md` is the person's own file: this writer targets `improvements.md` only
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
-//! Promoting a line to work stays `notes ptask <project> --agent add`, which leaves the line in
+//! Promoting a line to work stays `notes ptask <project> --owner agent add`, which leaves the line in
 //! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file.
 
 use crate::admission;
@@ -469,13 +469,7 @@ fn check_proof(proof: &str) -> Result<String, &'static str> {
     match kind {
         "row" | "note" => {}
         "pr" => {
-            let ok = val.split_once('#').is_some_and(|(repo, n)| {
-                repo.split_once('/')
-                    .is_some_and(|(o, r)| !o.is_empty() && !r.is_empty())
-                    && !n.is_empty()
-                    && n.chars().all(|c| c.is_ascii_digit())
-            });
-            if !ok {
+            if !md::is_pr_ref(val) {
                 return Err("a pr proof is owner/repo#N");
             }
         }

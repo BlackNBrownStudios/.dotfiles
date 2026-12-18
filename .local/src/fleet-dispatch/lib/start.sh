@@ -68,7 +68,8 @@ worker_plan_ready() {
 # `cwd` to that PR's checkout when it is another repo, normally only a validate item's (agent-queue holds a phase on
 # such a PR, ar-5124): the head is a commit of the PR's repo, and a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and
 # the item stays queued, when the head cannot be read or it is stacked on several PRs (one worktree has one
-# base). agent-land merges it only after the dependency closed ok. Why: validate-ask-du3ev0 (agent-runtime), stacked on
+# base), and rc 2 when no checkout here holds that PR's repo (stack_dir), which a run pass holds before a start (here_clone_why).
+# agent-land merges it only after the dependency closed ok. Why: validate-ask-du3ev0 (agent-runtime), stacked on
 # home-config#1666, was cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 stack_base() {
   local on sha ref dir pk ck host=${4:-}
@@ -79,7 +80,8 @@ stack_base() {
   set -- $on "$2" "$3"
   [ $# -eq 3 ] || { say "start: ${!#} is stacked on ${on// /, }: one worktree builds on one open PR; it starts once all but one have merged"; return 1; }
   ref=${1#*=}
-  dir=$(so_pr_dir "$ref" "$2")
+  dir=$(stack_dir "$ref" "$2" "$cwd") ||
+    { say "start: $3 is stacked on ${1%%=*}'s open PR $ref, and this machine has no checkout of ${ref%#*} to cut its worktree in; it stays queued"; return 2; }
   sha=$(so_pr_view "$ref" "$dir" headRefOid .headRefOid) && [ -n "$sha" ] ||
     { say "start: could not read the head of $ref, which $3 is stacked on; it stays queued"; return 1; }
   if [ -n "$dir" ] && pk=$(repo_key "$dir") && ck=$(repo_key "$cwd") && [ "$pk" != "$ck" ]; then
@@ -89,6 +91,21 @@ stack_base() {
     say "start: $3 is stacked on ${1%%=*}'s open PR $ref, so its worktree is cut from ${sha:0:12}"
   fi
   base=$sha
+}
+
+# stack_dir <pr ref> <project> <project dir> -> so_pr_dir's checkout of the PR's repo, or nothing when <project dir>
+# is to hold it. rc 1 when the ref names its repo (<owner>/<repo>#<N>) and neither holds it: so_pr_dir found none
+# and no remote of <project dir> has that repo's name. By name alone, as so_pr_dir trusts a checkout (ar-6805): a
+# remote under another name (a renamed repo) holds the item until the map names its checkout. A <project dir> with
+# no remote URL to read counts as holding it, so it moves nothing it cannot tell apart.
+# Why: validate-ar-8622-27e53e17 (agent-runtime) stacked on unity-core-harness#49, which no machine has cloned, was
+# cut in ~/.dotfiles, where wt found no such commit, and failed every pass (2026-12-11, ar-9037).
+stack_dir() {
+  local dir
+  dir=$(so_pr_dir "$1" "$2")
+  [ -z "$dir" ] || { echo "$dir"; return 0; }
+  [[ "$1" =~ ^[^/]+/([^/#]+)#[0-9]+$ ]] || return 0
+  so_dir_repo "$3" "${BASH_REMATCH[1],,}"; [ $? -ne 1 ]
 }
 
 # repo_key <dir> -> one name for the repo <dir> is in: its git common dir, which its worktrees share; rc 1 when
@@ -239,7 +256,7 @@ start_brief_row() {
   # every session. The item's brief adds /one-shot and how to close the row, so a brief that opens with
   # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (row_restart).
   promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" --arg area "$area" \
-    '{profile: $profile, project: $project, lane: $lane, key: $key, area: $area}')" "" "${brief#/one-shot }" "" "$qmode" >/dev/null || return 1
+    '{profile: $profile, project: $project, owner: $lane, key: $key, area: $area}')" "" "${brief#/one-shot }" "" "$qmode" >/dev/null || return 1
   return 0
 }
 
@@ -264,7 +281,7 @@ start_lock_item() {
 
 # start_resume_check: a --resume of a queue item re-attaches one already started; sets cmd_start's rh. Returns 1 or 2 with the reason
 start_resume_check() {
-  case "$st" in running | waiting | review) ;; *) say "start: $item is $st; --resume re-attaches an item already started"; return 1 ;; esac
+  case "$st" in running | review) ;; *) say "start: $item is $st; --resume re-attaches an item already started"; return 1 ;; esac
   rh=$(jq -r '.agent // "claude"' <<<"$it")
   if [ "$rh" = claude ]; then
     rh=''
@@ -303,7 +320,7 @@ start_load_item() {
   return 0
 }
 
-# start_resumed: --resume re-opens the conversation of a started item in a session or a window; sets cmd_start's joined, origin, agent_work, cmd, eff, model and target, and START_PANE. Returns 1 or 2 with the reason
+# start_resumed: --resume re-opens the conversation of a started item in a session or a window; sets cmd_start's joined, origin, agent_work, cmd, eff, ctx, model and target, and START_PANE. Returns 1 or 2 with the reason
 start_resumed() {
   [ -z "$key" ] || { say "start: --resume takes the --item it was working, not --row"; return 2; }
   [ -n "$session" ] && [ -n "$cwd" ] || { say "start: --resume needs --session and --cwd"; return 2; }
@@ -328,17 +345,18 @@ start_resumed() {
   else
     launch_mode claude "$(resume_mode "$resume" "$(jq -r '.mode // empty' <<<"${it:-null}")")"
     eff=$(claude_effort "$it") || return 2
+    ctx=$(claude_context "$it") || return 2
     [ -n "$model" ] || model=$(jq -r '.model // empty' <<<"${it:-null}")   # a resume keeps the model its start ran
     lane_sandbox "$cwd" || return 1
     # A resume keeps the compaction arm its start recorded (compact_arm), whatever the knob reads now.
-    cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)$(compact_env "$(jq -r '.compact_window // empty' <<<"${it:-null}")")${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
+    cmd="${item:+AGENT_QUEUE_ITEM=$(printf '%q' "$item") AGENT_QUEUE_SID=$(printf '%q' "$resume") }$(telemetry_env "$cwd" "$item")$(token_env)$(account_env)$(compact_env "$(jq -r '.compact_window // empty' <<<"${it:-null}")")${sbx_env}claude${model:+ --model $(printf '%q' "$model")}$eff$ctx${item:+$(dropped_tools "$it")}$sbx_flags $flags --resume $(printf '%q' "$resume")${prompt:+ $(printf '%q' "$prompt")}"
   fi
   if [ -n "$joined" ]; then
     target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
-      { say "could not open window $window in $session on $server"; return 1; }
+      { start_srt_drop; say "could not open window $window in $session on $server"; return 1; }
   else
     START_PANE=$(new_session "$server" "$session" "$window" "$cwd" "$cmd") ||
-      { say "could not create session $session on $server"; return 1; }
+      { start_srt_drop; say "could not create session $session on $server"; return 1; }
   fi
   # A window joined into a live session is one Claude among others there, so the item does not
   # take that session: reap goes by its `sessions:` ids instead (claude_gone).
@@ -353,18 +371,21 @@ start_resumed() {
   return 0
 }
 
-# start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, eff, acct, mode, sid, carm, cmd and on (and clears verdict on a pin). Returns 1 or 2 with the reason
+# start_claude_cmd: the claude launch of a fresh start; sets cmd_start's model, eff, ctx, acct, mode, sid, carm, cmd and on (and clears verdict on a pin). Returns 1 or 2 with the reason
 start_claude_cmd() {
   # A pin is not the lane's pick, so like --model it logs no lane run.
   [ -n "$model" ] || { model=$(claude_pin "$it"); [ -z "$model" ] || verdict=''; }
   [ -n "$model" ] || model=$(jq -r '.dispatch_model // empty' <<<"$verdict" 2>/dev/null)
   model=${model:-opus}
   eff=$(claude_effort "$it") || return 2
+  ctx=$(claude_context "$it") || return 2
   acct=$(account_dir); mode=$(jq -r .mode <<<"$it")
   sid=$(new_sid) || { say "start: no session id for queue item $item; it stays queued"; return 1; }
   lane_sandbox "$cwd" "$host" || return 1
   compact_arm "$item"
-  cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")$(compact_env "$carm")${sbx_env}claude --model $(printf '%q' "$model")$eff$(dropped_tools "$it") --session-id $sid$sbx_flags"
+  # AGENT_QUEUE_SID names this run's own id, which start_record claims only once the pane is open and the round
+  # pushes later: the Stop hooks read the item with show --sid, so a copy not naming it is an older run's (ar-9389).
+  cmd="AGENT_QUEUE_ITEM=$(printf '%q' "$item") AGENT_QUEUE_SID=$sid $(telemetry_env "$cwd" "$item")$(token_env "$acct")$(account_env "$acct")$(compact_env "$carm")${sbx_env}claude --model $(printf '%q' "$model")$eff$ctx$(dropped_tools "$it") --session-id $sid$sbx_flags"
   [ "$mode" = plan ] || mode=bypassPermissions
   launch_mode claude "$mode"
   cmd="$cmd $flags $(printf '%q' "$(item_brief "$it")")"
@@ -418,7 +439,36 @@ start_hand_host_check() {
   [ -z "$hwhy" ] || { exec 8>&-; say "start: $hwhy; $item stays queued"; return 1; }
 }
 
-# start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason
+# start_wt_failed <item> <cwd> <host> <wt exit> -- say why wt new opened no session for <item>. wt's EX_TEMPFAIL, here or
+# carried back over ssh, is every slot of the repo there taken: a hold for a slot to free, not a failed launch, so rc 8
+# (start_item_done). 331 such starts counted as failures 2026-12-11..13 (ar-9531). Any other exit is rc 1.
+start_wt_failed() {
+  local repo=${2##*/} why=''
+  if [ -n "$3" ]; then why=" (a wt new past DISPATCH_START_SSH_S, ${DISPATCH_START_SSH_S}s, is a wedged worker)"
+  elif [ "$4" -eq 124 ] || [ "$4" -eq 137 ]; then why=" (did not finish in ${DISPATCH_START_WT_S}s, DISPATCH_START_WT_S)"; fi
+  [ "$4" -eq "$EX_TEMPFAIL" ] || { say "wt new failed for queue item $1${3:+ on $3}; it stays queued$why"; return 1; }
+  say "start: $1 stays queued: no free ${repo#.} slot on ${3:-${FLEET_HOST:-this machine}}"; return 8
+}
+
+# start_wt_new -- start_fresh's wt new, run in a subshell (its cd and pipefail stay there); prints the session wt
+# printed, which start_fresh takes past a failed or killed run only when that session is live. It runs under its
+# measured deadline: on a worker, DISPATCH_START_SSH_S set by env past no_inherit's unset
+# (a prefix assignment unset inside a function shows the caller's value again, the pass's SSH_DEADLINE); here,
+# DISPATCH_START_WT_S under timeout (its own process group, so git children die with it while a tmux server's setsid
+# outlives it; ar-9900). Reads start_fresh's host, cwd, cmd, base and server.
+start_wt_new() {
+  local -a lim=(timeout --kill-after=5 "$DISPATCH_START_WT_S")
+  [ -z "$host" ] || lim=(env "FLEET_SSH_DEADLINE=$DISPATCH_START_SSH_S")
+  set -o pipefail
+  { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit "${lim[@]}" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1
+}
+
+# start_srt_drop [wt exit] -- remove the srt settings gateway_launch wrote (srt_out) for a start that opens no pane, here or on
+# its host: only the pane's trap removes them otherwise, so each failed sandboxed start left one (ar-10061). A wt new cut off
+# (124 or 137 here, 255 a worker past its ssh deadline) may still open the pane, so its settings stay for that pane's trap.
+start_srt_drop() { case "${1:-0}:$srt_out" in 124:* | 137:* | 255:* | *:) ;; *) ${host:+fleet_host_run "$host"} rm -f -- "$srt_out" >/dev/null 2>&1 || say "start: could not remove $srt_out${host:+ on $host}" ;; esac; }
+
+# start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
   [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
   # A placed start's checkout is the worker's (start_host_checks), so the lease holder needs none: razer-laptop
@@ -431,7 +481,7 @@ start_fresh() {
   [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
   [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
   [ -z "$host" ] || [ "$origin" != hand ] || start_hand_host_check || return 2
-  # Here or on a worker, a needs:cluster item, or one in a repo the forge bot only reads, starts only where the tools lease is (lease_why).
+  # Here or on a worker, a needs:cluster item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
   hwhy=$(lease_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   hwhy=$(workflow_scope_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   stack_base "$it" "$project" "$item" "$host" || return $?
@@ -450,9 +500,10 @@ start_fresh() {
   # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A round's start
   # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
   [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
-  [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
-  session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
-  [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; exec 8>&-; return 1; }
+  [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; start_srt_drop; return 1; }
+  local wrc=0
+  session=$(start_wt_new) || wrc=$?
+  [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_srt_drop "$wrc"; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
@@ -503,7 +554,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           item on a harness that resumes (codex), agent-codex resume on its last thread.
 #                           The sheet is not touched: the row was claimed before the reboot.
 #                           --item SLUG re-attaches the started item that session was working;
-#                           without it, the running, waiting or review item that lists ID, the newest when several do (`agent-queue mine --sid --newest`).
+#                           without it, the running or review item that lists ID, the newest when several do (`agent-queue mine --sid --newest`).
 #                           --window NAME opens it as a window of --session instead, which may
 #                           already hold others: a world session like hub:dotfiles.
 #                           It reopens in the mode its transcript last shows; with none, plan for
@@ -512,7 +563,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           It leaves the pane it opened in START_PANE, which its caller clears (restore_world tags it).
 cmd_start() {
   local base='' start_now='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 key='' server='' model='' brief_file='' trn='' drc='' \
-    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' carm='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' hold='' brief cmd label origin acct mode rec size
+    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' srt_out='' carm='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' ctx='' hold='' brief cmd label origin acct mode rec size
   local st_times='' st_mark=$SECONDS st_t0=$SECONDS
   start_parse_args "$@" || return
   START_NOW=$start_now   # the parse sets the lowercase local: START_NOW is a global others read
@@ -543,7 +594,7 @@ cmd_start() {
   fi
   [ -z "$ready" ] || { start_ready "$server" "$session" "${target:-=$session:}" "$ready" "$host"; start_mark ready; }
   # Each step's seconds, as a kick says its own: a slow start names its slow step (ar-8066).
-  [ -z "$st_times" ] || say "start steps for ${item:-$resume}: $st_times; $(( SECONDS - st_t0 ))s in all"
+  [ -z "$st_times" ] || say "start steps for ${item:-$resume}${host:+ on $host}: $st_times; $(( SECONDS - st_t0 ))s in all"
 
   label="$project: $(cut -c1-60 <<<"${item:-resumed}")"
   [ -z "$agent_work" ] || dispatch_tag "$host" "$server" "$session" "$window" "$target" "$label"
@@ -646,9 +697,11 @@ measure_item() {
 # (salvage_line), and one an earlier run handed off reads that run's note first (handoff_line). A Forgejo repo lands with agent-land too, which merges through that forge's API.
 # A `canary` item (fleet-triage canary queue) opens no PR: its task is the whole brief, as is a trainee's
 # review item's (cmd_trainee_review writes it). A trainee's run (a sandboxed harness on anything but a
-# canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree.
+# canary) gets trainee_brief: it cannot commit, so it leaves its change in the worktree. A clean close with no PR
+# reads as a missed one (no-pr), so an item whose work a merged PR already did is told to close landed_by_other
+# (ar-8838); a plan phase ticks its box with that PR instead (plan_item_rows).
 item_brief() {
-  local it="$1" harness="${2:-claude}" slug mode tags pr_only='' row key kind entry='' exit_='' nopr='' legal='' owner=''
+  local it="$1" harness="${2:-claude}" slug mode tags pr_only='' row key kind entry='' exit_='' nopr='' prr='' owner=''
   slug=$(jq -r .slug <<<"$it"); mode=$(jq -r .mode <<<"$it"); tags=" $(jq -r '.tags // ""' <<<"$it") "
   if is_canary "$it" || [[ "$tags" == *" trainee-review "* || "$tags" == *" validate "* ]]; then
     jq -r .task <<<"$it"
@@ -675,7 +728,7 @@ item_brief() {
   if [[ "$tags" != *" red "* ]] && headless "$harness" && [ "$(item_tier "$it")" = 3 ]; then
     pr_only=' --pr-only'
   fi
-  [[ "$tags" != *" legal-pr "* ]] || { legal=1 pr_only=' --pr-only' owner=' pr_owner=human'; }
+  if [[ "$tags" =~ \ (legal|auth)-pr\  ]]; then prr=${BASH_REMATCH[1]} pr_only=' --pr-only' owner=' pr_owner=human'; fi
   load_kinds; kind=$(item_kind "$it")
   [ -z "$kind" ] || { entry=${KIND_ENTRY[$kind]:-}; exit_=${KIND_EXIT[$kind]:-}; }
   entry=${entry:-/one-shot}
@@ -715,14 +768,14 @@ item_brief() {
     proof_brief "$slug" "$kind" "$row" "$(jq -r .project <<<"$it")" "$harness"
     return
   fi
-  [ -z "$legal" ] || legal_pr_brief
+  [ -z "$prr" ] || "${prr}_pr_brief"   # legal_pr_brief, auth_pr_brief
   if [ -n "$row" ] && [ -n "$pr_only" ]; then
     echo "This is agent-queue item $slug, promoted from a board row that is already started. Open the PR and do not merge: the human's merge closes the row."
   elif [ -n "$pr_only" ]; then
     echo "This is agent-queue item $slug, and that item is its only record: touch no board or sheet row for it."
   else
     echo "This is agent-queue item $slug${key:+, promoted from the board row \"$key\"}, and that item is its record: touch no other board or sheet row."
-    echo "Merge with agent-land <N> (AGENT_QUEUE_ITEM=$slug is set): it records the PR on the item, moves it to done${key:+ and closes the row with the PR as proof}."
+    echo "Merge with agent-land <N> (AGENT_QUEUE_ITEM=$slug is set): it records the PR on the item, moves it to done${key:+ and closes the row with the PR as proof}.$([ "$mode" = plan ] || echo " If a merged PR already did this work, open none: agent-queue move $slug done --status ok --end landed_by_other --why \"landed by <owner>/<repo>#N: <how it covers this>\".")"
   fi
   [ -z "$pr_only" ] || echo "When the PR is open, its body carrying the Item: line below: agent-queue set $slug pr=<owner>/<repo>#<N>$owner; agent-queue move $slug review (fleet-dispatch reap closes it once the PR merges)"
   echo "The PR body carries the line \"Item: $slug\"${key:+ and the line \"Task: $key\"}."
@@ -741,6 +794,13 @@ item_brief() {
 # approves the text before it merges (ask VrW5JU, ar-7194).
 legal_pr_brief() {
   echo "This drafts privacy and terms pages: write them with the compliance-counsel agent, which checks each claim against what the site really collects and uses, and name in the PR body every fact only the human can confirm (legal entity, contact address, jurisdiction, vendors). Open the PR and do not merge: the human approves the text, and their merge closes the item."
+}
+
+# auth_pr_brief -- the extra brief of an `auth-pr` item (fill.sh promote tags it from the judge's auth-pr rule): login or
+# access-control work the human-merge list holds, so it stops at its PR whatever its tier, behind a security review,
+# and the PR is parked for the human, who merges it (hc-2205).
+auth_pr_brief() {
+  echo "This changes login or access-control code, which the human merges: have the security-engineer agent review the diff, then run /code-review high, fix or answer each finding of both in the PR, and put the line \"Review: security-engineer and /code-review high, <what they found and what you did>\" in the PR body. Never read, write or move key material, secrets or credentials, and change no live data. Open the PR and do not merge: the human's merge closes the item."
 }
 
 # plan_stage <slug> <tags> -- what a headless plan item does first: write the plan, post it as an
@@ -787,14 +847,14 @@ salvage_line() {
   echo "An earlier run of this item left its unfinished work on branch ${sv%@*} at ${sv##*@} on origin: start from it, not from the trunk (git fetch origin ${sv%@*} && git reset --keep ${sv##*@}, on this worktree's branch). If a PR is already open from ${sv%@*}, push to that branch instead of opening a second one."
 }
 
-# lost_line <item json> -- an earlier run of the item was lost with its host (settle_item, `lost:`):
+# lost_line <item json> -- an earlier run of the item was lost with its host or to its memory (settle_item, `lost:`):
 # the new session hears where it ran and the status note that run left, the only account of how far it
 # got past its last push. Its work is on salvage_line's branch or pr_line's PR, or nowhere.
 lost_line() {
   local lost note; lost=$(jq -r '.lost // empty' <<<"$1")
   [ -n "$lost" ] || return 0
   note=$(jq -r '.note // ""' <<<"$1"); [[ "$note" == *"; was: "* ]] && note=${note#*; was: } || note=''
-  echo "An earlier run of this item on ${lost%% *} was lost when that machine stopped answering or rebooted: anything it had not pushed is gone with it.${note:+ Its last note: $note}"
+  echo "An earlier run of this item on ${lost%% *} was lost when that machine stopped answering, rebooted or ran out of memory: anything it had not pushed is gone with it.${note:+ Its last note: $note}"
 }
 
 # pr_line <item json> -- an earlier run of the item opened its PR and stopped (on an ask, the usage
@@ -802,13 +862,15 @@ lost_line() {
 # that PR, or after a partial landing makes the rest, never a second PR for the same work.
 pr_line() {
   # `// ""` again: "" splits to [], whose [0] is null, which -r prints as "null" (ar-1583's brief)
-  local pr co fj; pr=$(jq -r '.pr // "" | split(" ")[0] // ""' <<<"$1")
+  # open_pr: when no pr: is recorded: an item requeued with its PR still open (agent-land pair_held_requeue) continues it.
+  local pr co fj frc; pr=$(jq -r '(if (.pr // "") != "" then .pr else (.open_pr // "") end) | split(" ")[0] // ""' <<<"$1")
   [ -n "$pr" ] || return 0
   if [ "$(jq -r '.partial // ""' <<<"$1")" = yes ]; then
-    echo "An earlier run of this item merged $(jq -r .pr <<<"$1") as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on $pr."
+    echo "An earlier run of this item merged $pr as a partial landing (agent-land --partial): do the part that is left in the other repo, and land it with agent-land without --partial, which closes the item. If nothing is left, close it that way on $pr."
   else
-    fj=$(pr_fj "$1" "$pr")
+    fj=$(pr_fj "$1" "$pr"); frc=$?
     if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it: $(fj_pr_checkout "$fj" "${pr##*#}")"
+    elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
     else co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"; fi
     echo "An earlier run of this item already opened $pr: check out its head branch ($co), continue the work there and push to it. Do not open a second PR."
   fi
@@ -852,20 +914,23 @@ resume_brief() {
   no_human "$slug"
 }
 
-# fix_ci_brief <item json> <harness> -- the brief of an item own_parked_pr requeued red: its work is already
-# its open PR, red at the head `fix_tries:` names, so the session owns that red through the fix-ci skill on
+# fix_ci_brief <item json> <harness> -- the brief of an item own_parked_pr requeued red, or in conflict when the
+# human merges it (`fix_tries: <n> <head> conflict`): its work is already its open PR at the head `fix_tries:`
+# names, so the session owns that red or conflict through the fix-ci skill on
 # the PR's own branch. It never merges: the PR goes back to where it was parked, and a green one gets
 # a lander (own_parked_pr, land_brief).
 fix_ci_brief() {
-  local slug pr n head fj co
-  IFS=$'\x1f' read -r slug pr n head < <(jq -r '(.fix_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // "")] | join("\u001f")' <<<"$1")
-  fj=$(pr_fj "$1" "$pr")
+  local slug pr n head cfl fj co frc
+  IFS=$'\x1f' read -r slug pr n head cfl < <(jq -r '(.fix_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // ""), (if $t[2] == "conflict" then "conflict" else "" end)] | join("\u001f")' <<<"$1")
+  fj=$(pr_fj "$1" "$pr"); frc=$?
   if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it (fix-ci, \"A Forgejo repo\"): $(fj_pr_checkout "$fj" "${pr##*#}")"
+  elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
   else co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"; co+=" here"; fi
   if headless "$2"; then printf 'Read ~/.claude/skills/fix-ci/SKILL.md and follow it for PR %s.\n' "$pr"
   else printf '/fix-ci %s\n' "$pr"; fi
   echo
-  echo "This is agent-queue item $slug. Its PR $pr is red${head:+ at ${head:0:12}} and the session that opened it has ended, so this session owns the red: fix-ci try $n of $DISPATCH_FIX_TRIES."
+  # cfl is "conflict" or empty: ${cfl:+in }${cfl:-red}${cfl:+ with its base} reads "in conflict with its base" or "red".
+  echo "This is agent-queue item $slug. Its PR $pr is ${cfl:+in }${cfl:-red}${cfl:+ with its base}${head:+ at ${head:0:12}}${cfl:+, the human merges it,} and the session that opened it has ended, so this session owns the ${cfl:-red}: fix-ci try $n of $DISPATCH_FIX_TRIES.${cfl:+ Merge its base into its branch and resolve the conflicts first, then fix any red.}"
   echo "Work on the PR's own branch, never a new one: $co (when git says another worktree has the branch, work in that one: git worktree list), fix the red checks at their cause as /fix-ci says, and push to that branch. Never open a second PR."
   echo "Do not merge, and touch no board or sheet row: when the checks are green, or fix-ci stops on a red it cannot fix and files its row, run agent-queue move $slug review and end. Once its checks are green, the next pass gives it a lander (own_parked_pr)."
   if headless "$2"; then no_human "$slug"; else ask_rule; fi
@@ -876,13 +941,15 @@ fix_ci_brief() {
 # names, and its session ended without merging it (a --pr-only run, fix-ci, or a window closed for takeover). This session decides it as one row of ingest-prs: land it through
 # agent-land, close it with the reason, or ask the human, and only that.
 land_brief() {
-  local slug pr n head why repo='' land_repo='' fj how co close=''
-  IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // ""), ($t[2] // "")] | join("\u001f")' <<<"$1")
+  local slug pr n head why repo='' land_repo='' fj how co close='' frc
+  IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // ""), (if $t[2] == "conflict" then "conflict" else "" end)] | join("\u001f")' <<<"$1")
   [[ "$pr" != */*#* ]] || { repo=" -R ${pr%#*}"; land_repo=" --repo ${pr%#*}"; }
-  fj=$(pr_fj "$1" "$pr")
+  fj=$(pr_fj "$1" "$pr"); frc=$?
   if [ -n "$fj" ]; then
     how="it is on Forgejo ($fj), not GitHub: gh reads the GitHub mirror, whose #${pr##*#} is another PR, so use no gh for it. Its title, body, branches and head: $(fj_pr_read "$fj" "${pr##*#}"); its checks: the same curl on https://${fj%%/*}/api/v1/repos/${fj#*/}/commits/<sha>/status; its diff: git fetch <remote> <base> <head> && git diff <remote>/<base>...<remote>/<head>, where <remote> is this checkout's remote on ${fj%%/*} (git remote -v)"
     co=$(fj_pr_checkout "$fj" "${pr##*#}") close=" $(fj_pr_close "$fj" "${pr##*#}")"
+  elif [ "$frc" != 0 ]; then
+    how=$(pr_fj_unread "$frc") co="its head branch, once its forge is known"
   else
     how="gh pr view ${pr##*#}$repo, its diff and checks"
     co="gh pr checkout ${pr##*#}$repo"
@@ -894,14 +961,14 @@ land_brief() {
   fi
   echo
   echo "1. Read the PR ($how), the item (agent-queue show $slug) and its board row. Give it one verdict as ~/.claude/skills/ingest-prs/SKILL.md defines them: LAND, FIX-THEN-LAND, or CLOSE when it is superseded, already on its base, or no longer wanted. A draft, or a PR waiting on a human approval, is the human's call (below)."
-  echo "2. LAND or FIX-THEN-LAND: work on the PR's own branch ($co; when another worktree has the branch, work in that one), merge its base in if it is behind, never a second PR. A tier-3 item (fleet-dispatch item-tier $slug prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land ${pr##*#}$land_repo --item $slug$(plan_land_args "$1") in the foreground."
+  echo "2. LAND or FIX-THEN-LAND: work on the PR's own branch ($co; when another worktree has the branch, work in that one), merge its base in only to resolve a conflict, never a second PR. A tier-3 item (fleet-dispatch item-tier $slug prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land ${pr##*#}$land_repo --item $slug$(plan_land_args "$1") in the foreground."
   echo "3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, \"ask <id>\" for an answered ask, or why it is no longer wanted)$close, never deleting the branch, and end: reap fails the item on its closed PR, except an adopt item whose comment cites a decision (any of those but the last), which it closes as done, dropping its row."
   if headless "$2"; then no_human "$slug"; else echo "If the verdict is the human's call (a product decision, or a repo that needs their approval to merge), file it with agent-ask post (options land and close, your recommendation in --recommend) and end: the item waits on the answer."; fi
 }
 
 # ask_rule [<row>] -- a question blocks only the step that needs it. Reap (settle_item, ask_home) returns a
 # session's item to its board row behind the ask once the session is gone, so the session never moves it
-# itself; an item with no row, an open PR or pushed work parks in waiting/ instead, so with no <row> the window stays
+# itself; an item with no row, an open PR or pushed work waits queued/ held on the ask instead, so with no <row> the window stays
 # open. With a row the session ends with /wind-down auto, whose teardown reopens it on the answer
 # (agent-ask reopen-on-answer).
 # no_human <slug> -- the same for a headless harness, whose run ends when it stops: reap puts the item
@@ -924,7 +991,7 @@ proof_brief() {
   local slug="$1" kind="$2" prof project lane key flag='' pf='' wd=''
   IFS=$'\x1f' read -r prof project lane key <<<"$3"
   project=${project:-$4}
-  [ "${lane:-agent}" = agent ] && flag=' --agent'
+  [ "${lane:-agent}" = agent ] && flag=' --owner agent'
   [ -z "$prof" ] || pf=" --profile $prof"
   echo "This is agent-queue item $slug${key:+, promoted from the board row \"$key\"}, a $kind row: it ends on live proof, never a PR or agent-land."
   headless "$5" || wd='; then /wind-down auto'
@@ -942,7 +1009,7 @@ doc_ask_brief() {
   project=${project:-$4}
   docs=$(np "$prof" projects 2>/dev/null | awk -F'\t' -v p="$project" '$1 == p { print $2; exit }')
   docs=${docs:+${docs%/*}/docs}
-  [ "${lane:-agent}" = agent ] && flag=' --agent'
+  [ "${lane:-agent}" = agent ] && flag=' --owner agent'
   [ -z "$prof" ] || pf=" --profile $prof"
   echo "This is agent-queue item $slug${key:+, promoted from the board row \"$key\"}, a $kind row: it ends on a doc and an ask, never a PR, a merge or a publish."
   echo "Write the doc under ${docs:-the docs/ dir beside the project summary.md}, then file one agent-ask post for the decision it leads to, with --options, --recommend and a --context that names the doc."
@@ -992,6 +1059,42 @@ job_ledger() {
   jq -rn --arg n "$1" --argjson s "$2" \
     'first(inputs | select(.name == $n and (.started // 0) >= $s) | (.outcome // "") | if . == "" then "NONE" else . end)' \
     "$d/runs.jsonl" 2>/dev/null || :   # no ledger yet (jq exits 2) is no finished run
+}
+
+# job_run_output <runner> <since epoch> [lines] -> the last [lines] (40) of what that run (job_ledger's) wrote to stdout and
+# stderr, from the byte ranges its ledger line names in agentctl's appended logs; nothing when none reads.
+job_run_output() {
+  local d r so eo se ee
+  d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
+  # bounded: one since-epoch, as in job_ledger
+  r=$(jq -rn --arg n "$1" --argjson s "$2" \
+    'first(inputs | select(.name == $n and (.started // 0) >= $s) | [.out[0], .out[1], .err[0], .err[1]] | map(. // 0 | tostring) | join(" "))' \
+    "$d/runs.jsonl" 2>/dev/null) || return 0
+  read -r so eo se ee <<<"$r"
+  { [ "${eo:-0}" -le "${so:-0}" ] || dd if="$d/$1.stdout.log" iflag=skip_bytes,count_bytes skip="$so" count="$((eo - so))" status=none 2>/dev/null
+    [ "${ee:-0}" -le "${se:-0}" ] || dd if="$d/$1.stderr.log" iflag=skip_bytes,count_bytes skip="$se" count="$((ee - se))" status=none 2>/dev/null; } | tail -n "${3:-40}"
+}
+
+# job_fail_session <item json> <runner> <since epoch> <why> -- a failed job of a runner whose conf sets JOB_FAIL=session
+# files one oneshot item from it: the job's own title and task, its tags less at: (that hold was the job's), and the
+# run's output, queued for a session (AGENT_QUEUE_START=0: the pass starts it under its gates). Only a close that moved
+# the item calls it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and only
+# a failed one needs a model to read why (deploy-step, ar-10195).
+job_fail_session() {
+  local conf slug tags out task
+  conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
+  grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
+  slug=$(jq -r .slug <<<"$1")
+  tags=$(jq -r '.tags // "" | split(" ") | map(select(. != "" and (startswith("at:") | not))) | join(" ")' <<<"$1")
+  out=$(job_run_output "$2" "$3")
+  task=$(jq -r '.task // ""' <<<"$1")$'\n\n'"Its job item $slug (runner $2) ended $4, so it is yours: find why, fix it, run the step and prove what it changed."
+  [ -z "$out" ] || task+=$'\n'"The run's output, last 40 lines:"$'\n'"$out"
+  if AGENT_QUEUE_START=0 agent-queue add --project "$(jq -r .project <<<"$1")" --priority "$(jq -r '.priority // "high"' <<<"$1")" \
+    --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
+    logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
+  else
+    logline "reaped job $slug: failed, and filing its session item ${slug:0:36}-fix was refused; file it by hand"
+  fi
 }
 
 # job_unit_live <runner> -- the runner's unit is active, starting or stopping (its stop report still runs).
@@ -1092,6 +1195,7 @@ start_job_item() {
 # reap_jobs -- close each running job item whose runner has a finished run since the item started (job_ledger), by
 # that run's outcome word; one with none past DISPATCH_REAP_GRACE and no live unit is closed failed (the run
 # was skipped by a pause or the stop switch, or the unit failed before it wrote a record), never left running.
+# A failed one may file a session (job_fail_session).
 reap_jobs() {
   local it slug name started t word st
   while IFS= read -r it; do
@@ -1103,9 +1207,11 @@ reap_jobs() {
     word=$(job_ledger "$name" "$t")
     if [ -n "$word" ]; then
       case "$word" in WORKED | NOOP) st=ok ;; *) st=failed ;; esac
-      job_close "$slug" "$st" "runner $name ended $word" running "$name"
+      job_close "$slug" "$st" "runner $name ended $word" running "$name" &&
+        { [ "$st" = ok ] || job_fail_session "$it" "$name" "$t" "$word"; }
     elif past_reap_grace "$started" && ! job_unit_live "$name"; then
-      job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name"
+      job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name" &&
+        job_fail_session "$it" "$name" "$t" "with no run record"
     fi
   done < <(agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "running" and .mode == "job")')
   return 0

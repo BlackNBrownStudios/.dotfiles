@@ -117,8 +117,8 @@ fn flow_takes_a_day_pair_says_what_it_clipped_ends_its_axis_there_and_w_leaves_i
         t0: AT - 3 * 86_400,
         t1: AT - 2 * 86_400,
         ci: vec![hub_core::lanes::Lane {
-            label: "Checks".into(),
-            sub: "1 run".into(),
+            label: hub_core::display::Shown::name("Checks"),
+            sub: hub_core::display::Shown::sub("1 run"),
             segs: vec![],
         }],
         ..Default::default()
@@ -240,7 +240,7 @@ fn each_app_is_one_row_that_fits_eighty_columns_with_what_is_live() {
 #[test]
 fn a_wide_table_shows_the_last_deploy() {
     let mut s = sample();
-    s.apps[0].last_deploy_text = "11-06 15:00 ok".into();
+    s.apps[0].last_deploy_text = hub_core::display::Shown::note("11-06 15:00 ok");
     let wide = ReleasesView::default().table(&s, Palette::default(), 160, false);
     assert!(text(&wide[0]).contains("LAST DEPLOY"), "{}", text(&wide[0]));
     assert!(
@@ -314,32 +314,32 @@ fn the_pane_says_the_apps_checks_as_its_web_page_does() {
         at: AT,
         ok,
         fail,
-        text: String::new(),
+        text: hub_core::display::Shown::default(),
     };
     let st = AppStatus {
         app: "alpha".into(),
         groups: vec!["alpha".into(), "alpha-beta".into()],
         unchecked: vec!["alpha-beta".into()],
-        banner: "Partial outage: api".into(),
+        banner: hub_core::display::Shown::note("Partial outage: api"),
         level: Level::Bad,
         newest: Some(AT - 120),
         context: vec![hub_core::session_page::Part::new("Firing", "alpha-spend").warn(true)],
         checks: vec![Check {
-            name: "api".into(),
-            group: "alpha".into(),
+            check_name: "api".into(),
+            gatus_group: "alpha".into(),
             state: "Down".into(),
             level: Level::Bad,
             uptime: vec![("24h".into(), "50%".into())],
             days: vec![day(0, 0), day(288, 0), day(280, 8)],
             latency: vec![],
-            latency_text: "p50 80ms, p95 120ms".into(),
+            latency_text: hub_core::display::Shown::note("p50 80ms, p95 120ms"),
         }],
         incidents: vec![Incident {
-            check: "api".into(),
+            check_name: "api".into(),
             from: AT - 600,
             to: None,
             fails: 3,
-            text: "down, ongoing".into(),
+            text: hub_core::display::Shown::note("down, ongoing"),
         }],
         monitor: None,
         errors: vec![],
@@ -460,8 +460,8 @@ fn changelog(tag: &str, text: &str) -> Changelog {
         tag: tag.into(),
         prev: Some("v1".into()),
         source: "merged PRs".into(),
-        range: format!("v1..{tag}"),
-        text: text.into(),
+        tag_range: format!("v1..{tag}"),
+        changelog_md: text.into(),
         tags: ["v3", "v2", "v1"].map(String::from).to_vec(),
     }
 }
@@ -485,28 +485,29 @@ fn the_pane_ends_in_the_changelog_of_the_tag_on_show_and_where_it_sits_in_the_pi
 
 #[test]
 fn the_pane_lists_the_releases_with_when_the_one_before_and_where_each_reached() {
+    use hub_core::display::Shown;
     use hub_core::release_graph::Shipment;
     let s = sample();
     let mut a = app(&s, "binks").clone();
     assert!(pane(&a, false, None, 80)
         .iter()
         .any(|l| l.contains("Releases") && l.contains("no tags read")));
-    a.line = "build".into();
+    a.tag_line = "build".into();
     a.history = (0..10)
         .map(|i| Shipment {
             tag: format!("v0.5.0-binks{}", 10 - i),
-            at_text: "11-10".into(),
+            at_text: Shown::note("11-10"),
             prev: (i < 9).then(|| format!("v0.5.0-binks{}", 9 - i)),
-            prev_text: if i < 9 {
+            prev_text: Shown::sub(&if i < 9 {
                 format!("v0.5.0-binks{}", 9 - i)
             } else {
                 "first tag".into()
-            },
-            reached_text: if i == 0 {
-                "binks-steam-beta 11-10".into()
+            }),
+            reached_text: Shown::note_kept(if i == 0 {
+                "binks-steam-beta 11-10"
             } else {
-                "not recorded".into()
-            },
+                "not recorded"
+            }),
             ..Default::default()
         })
         .collect();
@@ -541,10 +542,10 @@ fn the_pane_lists_the_apps_build_runs_newest_first_and_counts_the_one_running() 
     let b = |tag: &str, state: &str, live: bool| AppBuild {
         tag: tag.into(),
         workflow: "Release builds".into(),
-        state_text: state.into(),
+        state_text: hub_core::display::Shown::note(state),
         live,
-        started_text: "11-11 00:16".into(),
-        ended_text: if live { "-" } else { "11-11 02:33" }.into(),
+        started_text: hub_core::display::Shown::note("11-11 00:16"),
+        ended_text: hub_core::display::Shown::note(if live { "-" } else { "11-11 02:33" }),
         ..Default::default()
     };
     a.builds = vec![b("v0.5.0-binks8", "in progress 4m", true)];
@@ -642,7 +643,7 @@ fn the_pane_lists_the_history_and_its_runs_and_says_a_failed_read() {
     );
     s.apps[at].channels[0].deploys = Deploys {
         source: "o/r".into(),
-        error: Some("gh api failed".into()),
+        error: Some(hub_core::display::Shown::note("gh api failed")),
         ..Default::default()
     };
     let lines = pane(&s.apps[at], false, None, 200);

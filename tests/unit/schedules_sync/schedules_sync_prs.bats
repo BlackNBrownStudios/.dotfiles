@@ -91,6 +91,46 @@ label = "ubuntu-*"'
   assert_output 3
 }
 
+@test "PR store: an open PR in GitHub's merge queue reads merge_queue true; a failed queue read keeps the last answer until STALE and the sync OK; no open PR asks nothing (ar-9157)" {
+  prs_page o/game "$(gh_pr 8 open null feat-a)" "$(gh_pr 7 open null feat-b)" "$(gh_pr 5 closed 2025-11-06T05:00:00Z feat-c)"
+  echo '{"data":{"repository":{"mergeQueue":{"entries":{"nodes":[{"pullRequest":{"number":8}},{"pullRequest":{"number":5}}]}}}}}' > "$GHD/graphql-o_game"
+  run "$SUBJECT"
+  assert_success
+  run jq -c '.repos["o/game"].merge_queue' "$PRS/sync.json"
+  assert_output '[5,8]'
+  run "$SUBJECT" prs o/game
+  assert_success
+  assert_equal "$(jq -c 'map([.number, .merge_queue])' <<<"$output")" '[[8,true],[7,null],[5,null]]'
+  run grep -c '^graphql o/game$' "$GHD/calls"
+  assert_output 1
+  # a failed read keeps the last answer, so one bad call does not flip a queued PR to STALLED
+  touch "$GHD/graphql-o_game.fail"
+  run "$SUBJECT" sync-prs o/game
+  assert_success
+  run jq -c '.repos["o/game"] | [.merge_queue, .error]' "$PRS/sync.json"
+  assert_output '[[5,8],null]'
+  run "$SUBJECT" prs o/game
+  assert_equal "$(jq -c 'map(.merge_queue)' <<<"$output")" '[true,null,null]'
+  # negative control: an answer past STALE reads as no queue
+  jq '.repos["o/game"].merge_queue_at = "2020-01-01T00:00:00Z"' "$PRS/sync.json" > "$PRS/sync.tmp" && mv "$PRS/sync.tmp" "$PRS/sync.json"
+  run "$SUBJECT" prs o/game
+  assert_equal "$(jq -c 'map(.merge_queue)' <<<"$output")" '[null,null,null]'
+  # a GraphQL answer with errors names their cause, not "no output"
+  rm "$GHD/graphql-o_game.fail"
+  echo '{"data":null,"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}' > "$GHD/graphql-o_game"
+  run "$SUBJECT" sync-prs o/game
+  assert_success
+  assert_output --partial 'merge queue of o/game'
+  assert_output --partial 'Resource not accessible by integration'
+  # a store with no open PR never asks for the queue
+  prs_page o/empty "$(gh_pr 4 closed 2025-11-06T04:00:00Z feat-d)"
+  : > "$GHD/calls"
+  run "$SUBJECT" sync-prs o/empty
+  assert_success
+  run grep -c '^graphql' "$GHD/calls"
+  assert_output 0
+}
+
 @test "PR store: a revert names only the PRs right after its word or in its quoted title, not a ref later in the line (ar-2636)" {
   prs_page o/game "$(gh_pr 9 closed 2025-11-06T11:00:00Z restore 'chore: restore burst-3' $'Reverts #1509: burst-3 goes back. The volume from #1510 is unchanged.')" \
     "$(gh_pr 8 closed 2025-11-06T10:00:00Z revert-y 'Revert "feat: y (#6)"')" \
@@ -231,6 +271,25 @@ label = "ubuntu-*"'
   assert_output 'o/game: PRs last synced 2025-11-06T12:00:00Z, older than 30m'
 }
 
+@test "prs: a bare repo name reads the one listed repo it names; two listed repos with it fail 3 and list both (ar-10114)" {
+  prs_page o/game "$(gh_pr 9 open null feat-z)"
+  "$SUBJECT"
+  run "$SUBJECT" prs game --state open
+  assert_success
+  assert_equal "$(jq -c 'map([.repo, .number])' <<<"$output")" '[["o/game",9]]'
+  run "$SUBJECT" prs nope
+  assert_failure 3
+  jq '.repos["x/game"] = .repos["o/game"]' "$PRS/sync.json" > "$SANDBOX/s" && mv "$SANDBOX/s" "$PRS/sync.json"
+  run "$SUBJECT" prs game
+  assert_success  # x/game is stored but no longer listed, so it is no second match
+  jq '.exporter.repos = ["o/game", "x/game"]' "$XDG_STATE_HOME/ci/sync.json" > "$SANDBOX/s" && mv "$SANDBOX/s" "$XDG_STATE_HOME/ci/sync.json"
+  run "$SUBJECT" prs game
+  assert_failure 3
+  assert_output 'game is ambiguous in the PR store: o/game, x/game'
+  run "$SUBJECT" prs o/game --state open
+  assert_success
+}
+
 @test "prs all: a stale repo is named on stderr with exit 1, and every other repo still prints" {
   prs_page o/game "$(gh_pr 7 closed 2025-11-06T10:00:00Z feat-x)"
   "$SUBJECT"
@@ -343,6 +402,22 @@ label = "ubuntu-*"'
   echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/41/attempts/2/jobs?per_page=30'
   SCHEDULES_NOW=1762432200 run "$SUBJECT"
   [ ! -e "$wake" ] || fail "a green rerun woke dispatch: $(cat "$wake")"
+}
+
+@test "PR store: a fed run that finishes red wakes its PR though the repo's GitHub reads fail in that pass (ar-10373)" {
+  local wake="$HOME/.agent/dispatch/.wake"
+  game_files
+  prs_page o/game "$(gh_pr 9 open null feat-y 'pr 9' '' abc)"
+  # run 40, open on another head since before the feed's window, makes the next pass list open runs for o/game
+  runs "$(gh_run 40 .github/workflows/test.yml 2025-11-04T10:00:00Z in_progress null | jq -c '.head_sha = "def"')" \
+       "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z in_progress null 1 pull_request 9)" | page1
+  run "$SUBJECT"
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed failure 1 pull_request 9)" | page1
+  touch "$GHD/$(key 'repos/o/game/actions/runs?status=in_progress&per_page=100&page=1').fail"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_output --partial 'o/game: '
+  run cat "$wake"
+  assert_output --regexp '^[0-9]+ pr-event o/game #9 red$'
 }
 
 @test "PR store: a red head the run ledger never saw running (a cold or rebuilt ledger) wakes nothing (ar-5872)" {
@@ -560,7 +635,13 @@ EOF
   run "$SUBJECT" prs o/work
   assert_success
   assert_equal "$(jq -c 'map(.number)' <<<"$output")" '[5]'
-  run "$SUBJECT" sync --local --fill-since 2025-11-06T00:00:00Z
+  # a machine off the lease refills its own ledger with both, in either order, still without the PR store (ar-10373)
+  : > "$GHD/calls"
+  run "$SUBJECT" sync --fill-since 2025-11-06T00:00:00Z --local
+  assert_success
+  run grep -c '/pulls?' "$GHD/calls"
+  assert_output 0
+  run "$SUBJECT" sync --local --local
   assert_failure 2
 }
 
@@ -701,11 +782,13 @@ file = "checks.yml"'
   assert_output '[[30,"unclassed"]]'
 }
 
-@test "class: an edit to a rule reclassifies the rows already on disk, rewriting each file once" {
+@test "class: an edit to a rule reclassifies the rows already on disk, rewriting each file once with every job intact" {
   rules "$RULES"
   class_pass
   run "$SUBJECT"
   assert_success
+  jobs_before=$(jq -c '.jobs' "$JOBS")
+  [ "$(jq -c '.jobs | length' "$JOBS")" = 1 ]
   rules "${RULES//maintenance/full}"
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
   assert_success
@@ -713,6 +796,11 @@ file = "checks.yml"'
   assert_output '[[30,"full"],[31,"gate"]]'
   run jq -sc 'map([.run_id, .class])' "$JOBS"
   assert_output '[[30,"full"]]'
+  # The archive is held packed in the pass (ar-9664): the whole-file rewrite still writes each job as read.
+  run jq -c '.jobs' "$JOBS"
+  assert_output "$jobs_before"
+  run jq -c 'select(.id == 30) | [.cost_min, .setup_only]' "$LEDGER"
+  assert_output '[28,false]'
   run jq -sc 'length' "$LEDGER"
   assert_output 2
 }

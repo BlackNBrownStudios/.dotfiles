@@ -22,8 +22,8 @@ pub fn show_version(p: &Profile, name: &str, cut: bool) -> Result<()> {
 #[derive(Debug, serde::Serialize)]
 pub(super) struct Release {
     pub(super) version: String,
-    /// `current` for the open version, `planned` for one the human aims a row at, `board` for
-    /// one only the agent board names, `shipped` for one frozen in a version note.
+    /// `current` for the open version, `planned` for one a row is aimed at, `shipped` for one
+    /// frozen in a version note.
     pub(super) state: &'static str,
     /// The `Goal:` line of the sheet, or of a shipped version's note; empty for a later one.
     pub(super) goal: String,
@@ -58,25 +58,20 @@ impl Release {
     }
 }
 
-/// Every version above `cur` an open row on either lane is aimed at, earliest first, each with
-/// its source: "planned" when the human sheet names it, else "board".
-pub(super) fn later_versions(human: &str, board: &str, cur: Option<V>) -> Vec<(V, &'static str)> {
-    let planned = sheet::later_versions(human, cur);
-    let mut later: Vec<(V, &'static str)> = planned.iter().map(|&v| (v, "planned")).collect();
-    for v in sheet::later_versions(board, cur) {
-        if !planned.contains(&v) {
-            later.push((v, "board"));
-        }
-    }
-    later.sort_unstable();
-    later
+/// Every version above `cur` an open row of the sheet `content` is aimed at, earliest first,
+/// each as "planned".
+pub(super) fn later_versions(content: &str, cur: Option<V>) -> Vec<(V, &'static str)> {
+    sheet::later_versions(content, cur)
+        .into_iter()
+        .map(|v| (v, "planned"))
+        .collect()
 }
 
 /// The versions before `cur` with a frozen note on either lane, newest first.
 pub(super) fn shipped_versions(dir: &Path, cur: V) -> Vec<V> {
     let mut shipped: Vec<V> = version_notes(&dir.join("versions"))
         .into_iter()
-        .chain(version_notes(&agent_dir(dir).join("versions")))
+        .chain(version_notes(&agent_versions_dir(dir)))
         .map(|(v, _)| v)
         .filter(|&v| v < cur)
         .collect();
@@ -90,7 +85,7 @@ pub(super) fn shipped_notes(dir: &Path, v: V) -> [String; 2] {
     let name = format!("{}.md", fmt_version(v));
     [
         read_or_empty(Some(dir.join("versions").join(&name))),
-        read_or_empty(Some(agent_dir(dir).join("versions").join(&name))),
+        read_or_empty(Some(agent_versions_dir(dir).join(&name))),
     ]
 }
 
@@ -98,13 +93,12 @@ pub(super) fn shipped_notes(dir: &Path, v: V) -> [String; 2] {
 /// aimed at, then the shipped ones, newest first.
 pub(super) fn roadmap(dir: &Path, today: chrono::NaiveDate) -> Vec<Release> {
     let human = read_or_empty(sheet_path(dir));
-    let board = read_or_empty(project_tasks::task_sheet(&agent_dir(dir)));
     let cur = sheet_version(&human);
     let Some(c) = cur else {
         return Vec::new();
     };
     let ix = crate::epics::Index::of(dir, cur);
-    let later = later_versions(&human, &board, cur);
+    let later = later_versions(&human, cur);
     std::iter::once((c, "current"))
         .chain(later)
         .map(|(v, state)| {
@@ -163,6 +157,7 @@ pub fn print_view(
     stats_: bool,
     sprints: Option<&str>,
     version: Option<&str>,
+    only: Option<&str>,
     json: bool,
 ) -> Result<bool> {
     match (sprints, stats_) {
@@ -170,7 +165,7 @@ pub fn print_view(
             Some(v) => show_sprint_page(p, n, v, json)?,
             None => show_sprints(p, n, json)?,
         },
-        (None, true) => stats(json)?,
+        (None, true) => stats(only, json)?,
         (None, false) => return Ok(false),
     }
     Ok(true)
@@ -288,6 +283,7 @@ pub(super) struct ProjectStats {
     /// The project whose open version this is, for a game with no number of its own
     /// ([`version_parent_dir`]); null otherwise. JSON only: `project_version_owner` reads it.
     pub(super) version_parent: Option<String>,
+    /// The open version's open rows of both owners; `agent` is the part the agent owns.
     pub(super) open: usize,
     pub(super) done: usize,
     pub(super) urgent: usize,
@@ -296,6 +292,7 @@ pub(super) struct ProjectStats {
     pub(super) normal: usize,
     pub(super) low: usize,
     pub(super) planned: usize,
+    /// Of `open`, the rows tagged `#owner/agent`: a share, never a second count to add.
     pub(super) agent: usize,
     /// The sheet's `Goal:` head line (under `Version:`): what the open version is for.
     pub(super) goal: String,
@@ -473,8 +470,8 @@ pub(super) fn split_status_date(line: &str) -> (String, String) {
     }
 }
 
-/// One version of a project as counted rows: the human sheet's and the agent board's open
-/// rows, their closed rows (the board's archived ones in `agent/versions/<v>.md` too), and how
+/// One version of a project as counted rows: the sheet's open rows, their closed rows (the
+/// rolled-off ones in `agent/versions/<v>.md` too), and how
 /// many closed in the last 7 and 28 days. A dropped or duplicate row is out of scope, so it is
 /// in neither. Weights are a row's size ([`crate::epics::WEIGHTS`]), unsized 1.
 ///
@@ -556,8 +553,7 @@ impl TargetWork {
             w.filed_weight_28d =
                 w.filed_weight_28d.saturating_sub(own.filed_weight_28d) + grown.filed_weight_28d;
         }
-        let board = read_or_empty(project_tasks::task_sheet(&agent_dir(dir)));
-        for (v, _) in later_versions(human, &board, cur)
+        for (v, _) in later_versions(human, cur)
             .into_iter()
             .filter(|&(v, _)| v <= to)
         {
@@ -591,11 +587,12 @@ pub(crate) struct LeafRow {
 
 impl LeafRow {
     pub(super) fn of(line: &str) -> LeafRow {
+        let RowParts { kind, area, title } = RowParts::of(line);
         LeafRow {
             id: md::row_id(line).unwrap_or_default(),
-            kind: row_kind(line),
-            area: row_type_area(line).map(|(_, a)| a).unwrap_or_default(),
-            title: row_title(line),
+            kind,
+            area,
+            title,
             parent: crate::epics::parent_of(line).unwrap_or_default(),
             size: size_name(line).unwrap_or_default(),
             weight: size_weight(line),
@@ -740,12 +737,19 @@ impl Progress {
 
     /// Count a row filed in the last 28 days toward scope growth.
     pub(super) fn filed(&mut self, line: &str, weight: u32, today: chrono::NaiveDate) {
+        self.filed_as(line, None, weight, today);
+    }
+
+    /// [`Progress::filed`] for a row whose kind its [`LeafRow`] already read: a row's text is
+    /// parsed once, not once per count (ar-10008).
+    fn filed_as(&mut self, line: &str, kind: Option<&str>, weight: u32, today: chrono::NaiveDate) {
         let on = project_tasks::filed_on(line)
             .and_then(|d| chrono::NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok())
             .or_else(|| md::find_since(line, today));
         if on.is_some_and(|d| (0..28).contains(&(today - d).num_days())) {
             self.filed_weight_28d += weight;
-            self.kind(&row_kind(line)).filed_28d += 1;
+            let kind = kind.map_or_else(|| row_kind(line), str::to_string);
+            self.kind(&kind).filed_28d += 1;
         }
     }
 
@@ -765,7 +769,9 @@ impl Progress {
             if !l.starts_with("- [") || !in_version(l, cur, ver) || !ix.counts(l) {
                 continue;
             }
-            self.rows.push(LeafRow::of(l));
+            let row = LeafRow::of(l);
+            let kind = row.kind.clone();
+            self.rows.push(row);
             let size = size_of(l);
             let w = size.unwrap_or(1);
             self.open += 1;
@@ -774,7 +780,7 @@ impl Progress {
                 self.unsized_open += 1;
             }
             let prio = md::task_priority(l);
-            let k = self.kind(&row_kind(l));
+            let k = self.kind(&kind);
             k.open += 1;
             k.open_weight += w;
             match prio {
@@ -784,7 +790,7 @@ impl Progress {
                 Some("#low") => k.low += 1,
                 _ => {}
             }
-            self.filed(l, w, today);
+            self.filed_as(l, Some(&kind), w, today);
         }
         self.closed(
             project_tasks::done_rows(content)
@@ -803,7 +809,9 @@ impl Progress {
         today: chrono::NaiveDate,
     ) {
         for l in rows.filter(|l| !md::is_dropped(l) && ix.counts(l)) {
-            self.rows.push(LeafRow::of(l));
+            let row = LeafRow::of(l);
+            let kind = row.kind.clone();
+            self.rows.push(row);
             let size = size_of(l);
             let w = size.unwrap_or(1);
             self.done += 1;
@@ -811,10 +819,9 @@ impl Progress {
             if size.is_none() {
                 self.unsized_done += 1;
             }
-            let kind = row_kind(l);
             self.kind(&kind).done += 1;
             self.close(&kind, project_tasks::done_on(l), w, today);
-            self.filed(l, w, today);
+            self.filed_as(l, Some(&kind), w, today);
         }
     }
 
@@ -865,7 +872,7 @@ impl Progress {
 }
 
 /// [`Progress`] of version `ver` for one project dir whose open version is `cur`, read from
-/// its sheet, agent board and that version's agent note.
+/// its sheet and that version's agent note.
 pub(crate) fn progress_of(
     dir: &Path,
     cur: Option<V>,
@@ -876,13 +883,6 @@ pub(crate) fn progress_of(
     let mut pr = Progress::default();
     pr.sheet(
         &read_or_empty(project_tasks::task_sheet(dir)),
-        cur,
-        ver,
-        ix,
-        today,
-    );
-    pr.sheet(
-        &read_or_empty(project_tasks::task_sheet(&agent_dir(dir))),
         cur,
         ver,
         ix,
@@ -944,6 +944,34 @@ pub(super) fn goal_line(content: &str) -> String {
     head_field(content, "Goal:").unwrap_or_default().to_string()
 }
 
+/// The STATUS block of the project's `summary.md`, empty when it has none.
+fn summary_status(dir: &Path) -> StatusNote {
+    status_note(&read_or_empty(Some(dir.join("summary.md"))))
+}
+
+/// `notes projects --status-date <name>`: the `_YYYY-MM-DD_` date its STATUS line opens with,
+/// or an empty line when it has none. The date `--stats --json` carries as `status_date`, read
+/// from the one project, so a check of one date does not build every project's stats.
+pub fn status_date(p: &Profile, name: &str) -> Result<()> {
+    println!("{}", status_date_of(&project_dir(p, name)?));
+    Ok(())
+}
+
+pub(super) fn status_date_of(dir: &Path) -> String {
+    split_status_date(&summary_status(dir).headline).0
+}
+
+/// The open rows of the sheet `content` the agent owns, aimed at the open version `cur`.
+fn agent_open(content: &str, cur: Option<V>) -> usize {
+    sheet::open_rows(content)
+        .into_iter()
+        .filter(|(_, l)| {
+            crate::agent_sheet::owner(l) == crate::agent_sheet::Lane::Agent
+                && !sheet::is_later(l, cur)
+        })
+        .count()
+}
+
 pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectStats {
     let sheet = project_tasks::task_sheet(dir);
     let content = read_or_empty(sheet.clone());
@@ -951,7 +979,7 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
     let c = sheet_counts(&content, cur);
     let ix = crate::epics::Index::of(dir, cur);
     let summary = dir.join("summary.md");
-    let note = status_note(&read_or_empty(Some(summary.clone())));
+    let note = summary_status(dir);
     let (status_date, status) = split_status_date(&note.headline);
     let today = chrono::Local::now().date_naive();
     let stage = stage_of(dir).unwrap_or_default();
@@ -982,11 +1010,7 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
         normal: c.normal,
         low: c.low,
         planned: c.planned,
-        agent: sheet_counts(
-            &read_or_empty(project_tasks::task_sheet(&agent_dir(dir))),
-            cur,
-        )
-        .open,
+        agent: agent_open(&content, cur),
         goal: goal_line(&content),
         target_version: target.map(|(v, _)| fmt_version(v)),
         target_on: target.map(|(_, on)| on.to_string()),
@@ -1101,6 +1125,11 @@ pub(super) fn stats_row(s: &ProjectStats) -> String {
     )
 }
 
+/// Whether `--stats NAME` reads this project: every project with no `only`, else the one named.
+pub(super) fn wanted(only: Option<&str>, name: &str) -> bool {
+    only.is_none_or(|o| o == name)
+}
+
 /// `notes projects --stats` — every profile's indexed projects with their open work, as
 /// TSV: `profile<TAB>name<TAB>stage<TAB>version<TAB>open<TAB>urgent<TAB>high<TAB>low<TAB>
 /// planned<TAB>agent<TAB>sheet`. With `json`, one JSON array of [`ProjectStats`], which
@@ -1108,14 +1137,19 @@ pub(super) fn stats_row(s: &ProjectStats) -> String {
 ///
 /// One call for the whole projects popup, across every profile like `focus --all`, so the
 /// switcher opens without a process per project. A profile that does not resolve is
-/// skipped: one broken profile must not blank the list.
-pub fn stats(json: bool) -> Result<()> {
+/// skipped: one broken profile must not blank the list. With `only`, just the project of that
+/// name (in every profile that has one) is read: `project_stats` is the cost, so a caller that
+/// wants one project skips the other nineteen.
+pub fn stats(only: Option<&str>, json: bool) -> Result<()> {
     let mut rows = Vec::new();
     for profile in config::all_profile_names()? {
         let Ok(p) = config::resolve(Some(&profile)) else {
             continue;
         };
         for (name, summary) in indexed(&p) {
+            if !wanted(only, &name) {
+                continue;
+            }
             if let Some(dir) = summary.parent() {
                 rows.push(project_stats(&profile, &name, dir));
             }

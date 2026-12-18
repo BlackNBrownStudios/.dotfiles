@@ -125,7 +125,7 @@ impl Cache {
         self.all().await
     }
 
-    /// The queued, running, waiting and review items, what `agent-queue list --state active`
+    /// The queued, running and review items, what `agent-queue list --state active`
     /// prints; none when agent-queue failed, as a session's items are then simply not offered.
     pub(crate) async fn active(&self) -> Vec<Item> {
         self.pick(hub_queue::active).await.unwrap_or_default()
@@ -223,7 +223,9 @@ pub(crate) async fn kept_verdict() -> Arc<hub_core::queue_verdict::Verdict> {
     match VERDICT.get_if((), read, |v| v.error.is_none()).await {
         Ok(v) => v,
         Err(e) => Arc::new(hub_core::queue_verdict::Verdict {
-            error: Some(format!("the verdict read died: {e}")),
+            error: Some(hub_core::display::Shown::note(&format!(
+                "the verdict read died: {e}"
+            ))),
             ..Default::default()
         }),
     }
@@ -236,7 +238,7 @@ static VERDICT: ReadCache<hub_core::queue_verdict::Verdict, VERDICT_SECS> =
 // mechanism: about one scrape interval, so a kept verdict is never more than one sample behind
 const VERDICT_SECS: u64 = 30;
 
-/// The queue's routes, the Needs you read of a waiting item (`need`) among them.
+/// The queue's routes, the Needs you read of an item an ask holds (`need`) among them.
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/queue", post(add))
@@ -362,7 +364,7 @@ pub async fn history(
 }
 
 /// The Needs you rows that stand for one queue item (`Home::needs_for`), empty when none does: an
-/// opened waiting item draws a card for each, so it answers and parks through the same routes as
+/// opened item an ask holds draws a card for each, so it answers and parks through the same routes as
 /// Home, from the one list. Home is built from its cached reads, as `/api/home` builds it.
 pub async fn need(
     State(s): State<Shared>,

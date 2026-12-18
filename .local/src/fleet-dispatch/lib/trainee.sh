@@ -166,7 +166,8 @@ trainee_file_ok() {
     *.sh | *.bash | *.zsh | *.bats) return 0 ;;
     *.*) return 1 ;;
   esac
-  head -n 1 "$1/$2" 2>/dev/null | grep -qE '^#!.*[/ ](ba|z)?sh([[:space:]]|$)'
+  # tr reads to EOF, and drops the NUL bytes of a binary's first line that a command substitution warns on
+  grep -qE '^#!.*[/ ](ba|z)?sh([[:space:]]|$)' <<<"$(head -n 1 "$1/$2" 2>/dev/null | tr -d '\0')"
 }
 
 # trainee_brief <item json> -- a trainee's run: the task, done in its worktree and left there. The
@@ -290,6 +291,69 @@ trainee_waiting() {
   return 0
 }
 
+# trainee_title <text> -> a title as trainee_landed compares it: lower case, with no <!-- --> comment, #tags,
+# leading type(scope): or trailing (ar-N) and (#N) asides.
+trainee_title() {
+  sed -E -e 's/<!--.*-->//g; s/(^|[[:space:]])#[^[:space:]]+//g; s/^[[:space:]]*[A-Za-z]+(\([^)]*\))?!?:[[:space:]]*//' \
+    -e ':a' -e 's/[[:space:]]*\((#[0-9]+|[A-Za-z]+-[0-9]+)\)[[:space:]]*$//' -e 'ta' -e 's/[[:space:]]+/ /g; s/^ //; s/[ .]*$//' <<<"$1" | tr '[:upper:]' '[:lower:]'
+}
+
+# trainee_landed <item json> -> owner/repo#N, the squash-merged PR on its project's origin/main since the
+# trainee's base (TRAINEE_DIR/<slug>.base) whose subject is the row's title (trainee_title); rc 1 for none, a
+# title of under TRAINEE_LANDED_WORDS words, or a base or repo it cannot read. A short title ("bump deps") is
+# shared by unrelated PRs, and a PR naming the slug may be one phase of several, so neither is the proof. The fix of a row filed twice, or
+# landed under another item, records no PR on it, so the row sat in review until a batch review found it
+# by hand: ar-8238 by #5137 and ar-8240 by #5158, 3 days (ar-9100). It reads origin/main as fetched
+# (trainee_drop_landed fetches it).
+TRAINEE_LANDED_WORDS=5   # mechanism: the real twins (ar-8238, ar-8240) run 10 words and more
+trainee_landed() {
+  local slug dir base repo title subj
+  slug=$(jq -r .slug <<<"$1")
+  dir=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")"); [ -n "$dir" ] && [ -d "$dir" ] || return 1
+  base=$(head -n 1 "$TRAINEE_DIR/$slug.base" 2>/dev/null); [ -n "$base" ] || return 1
+  title=$(trainee_title "$(item_headline "$1")"); [ "$(wc -w <<<"$title")" -ge "$TRAINEE_LANDED_WORDS" ] || return 1
+  repo=$(url_repo "$(git -C "$dir" remote get-url origin 2>/dev/null)"); [[ "$repo" == */* ]] || return 1
+  git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null || return 1
+  while IFS= read -r subj; do
+    [[ "$subj" =~ \(#([0-9]+)\)$ ]] && [ "$(trainee_title "$subj")" = "$title" ] || continue
+    echo "$repo#${BASH_REMATCH[1]}"; return 0
+  done < <(git -C "$dir" log --format=%s "$base..origin/main" 2>/dev/null)
+  return 1
+}
+
+# trainee_drop_landed <item json lines> -- drop each waiting row whose fix is already on main (trainee_landed)
+# with agent-queue drop --done-by, so its row closes as done; its trainee run is filed unrated (already-fixed:
+# a diff that duplicates main is no reject) and its patch goes. A drop that fails leaves the row waiting, logged.
+# Rc 0 when it dropped one, so the caller reads the waiting rows again. Each project's origin is fetched once,
+# bounded by FLEET_FETCH_SECS, and not on a dry run.
+trainee_drop_landed() {
+  local it slug pr run why err dir dropped=1
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && [ "$DRY" != 1 ] || continue
+    GIT_TERMINAL_PROMPT=0 timeout "$FLEET_FETCH_SECS" git -C "$dir" fetch -q origin main </dev/null 2>/dev/null ||
+      logline "trainee floor: could not fetch origin main in $dir; its rows are read against origin/main as last fetched"
+  done < <(jq -r '.project // empty' <<<"$1" | sort -u | while IFS= read -r p; do project_repo_path "$p"; echo; done)
+  # The rows on fd 3, so a command in the loop that reads stdin cannot eat the next one.
+  while IFS= read -r -u 3 it; do
+    [ -n "$it" ] || continue
+    pr=$(trainee_landed "$it") || continue
+    slug=$(jq -r .slug <<<"$it")
+    why="its fix landed on main by $pr after trainee $(jq -r .trainee <<<"$it")'s base, so its diff duplicates main"
+    if [ "$DRY" = 1 ]; then say "trainee floor: would drop $slug: $why"; continue; fi
+    if ! err=$(agent-queue drop "$slug" --done-by "$pr" --why "$why" 2>&1); then
+      err="$pr looks like its fix, but agent-queue drop refused it: ${err//$'\n'/; }"
+      say "trainee floor: $slug still waits for review: $err"; logline "trainee floor: $slug still waits for review: $err"; continue
+    fi
+    run=$(jq -r '.lane_run // empty' <<<"$it")
+    [ -z "$run" ] || model-lane outcome "$run" unrated --why "$why" --cause already-fixed >/dev/null 2>&1 ||
+      logline "model-lane outcome $run unrated failed; $slug's drop reason is on its item only"
+    rm -f "$TRAINEE_DIR/$slug.patch" "$TRAINEE_DIR/$slug.base"
+    say "trainee floor: dropped $slug: $why"; logline "trainee floor: dropped $slug: $why"
+    dropped=0
+  done 3<<<"$1"
+  return "$dropped"
+}
+
 # trainee_fetch <item json> -- copy the patch and base a trainee run on the item's fleet worker (host:)
 # left in that worker's TRAINEE_DIR into this one's; rc 1, the files untouched, when it ran here, the
 # worker does not answer, or it holds no patch.
@@ -342,7 +406,7 @@ trainee_batch_task() {
   cat <<EOF
 This is agent-queue item $1. Review each diff the trainees left below, one at a time, and land it or send its row back: one PR per approved row.
 
-Approve only when the diff does the row correctly and fully and needs at most small fixes; anything more is a reject, so the trainee's record stays true. When every row below is landed or sent back, \`agent-queue move $1 done --status ok\`.
+Approve only when the diff does the row correctly and fully and needs at most small fixes; anything more is a reject, so the trainee's record stays true. When every row below is landed or sent back, \`agent-queue move $1 done --status ok --why "<what you reviewed>, no PR of its own"\`.
 EOF
   while IFS= read -r it; do
     [ -n "$it" ] || continue
@@ -453,7 +517,7 @@ trainee_floor_start() {
   # A batch that could not be filed or started is logged, never the end of the pass (the queue may be locked).
   case "$rc" in 0 | "$FLOOR_SHUT") ;; *) say "trainee floor: the batch review did not file or start (rc $rc); the trainee slots still fill" ;; esac
   queued=${NEXT_QUEUED-$(next_items --points)}
-  local nb refused; refused=$(mktemp) || return 1
+  local nb refused; refused=$(scratch_mktemp) || return 1
   for h in "${hs[@]}"; do
     why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }
     it=$(trainee_queued_pick "$h" "$queued")
@@ -584,12 +648,11 @@ trainee_reason_key() {
 # item_tier and trainee_public_why. The judged rows alone (day_picks) were about 9 a day of 653 open
 # #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks and t3_ready read it: `failed` (its
 # session died), and a `skip` the policy still defines for the row's current text, unless the row is
-# gated; an area a verdict
-# named and a queue item holds (queue_areas) is skipped, except on a tier-3 row, which gets
-# t3_picks' worker and no area hold. A triage_queued red is triage_promote's, as in picks.
+# gated.
+# A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
-  local d prof w i k projects=() order
-  d=$(mktemp -d) || return 1
+  local d prof w projects=() walks=() order
+  d=$(scratch_mktemp -d) || return 1
   # One board read: the projects' order, and each row's full brief (row_item), which a row's own
   # .details carries only up to DISPATCH_DETAIL_CHARS. Without it no row can be judged as promote
   # would queue it, so a failed read fails the walk.
@@ -601,7 +664,7 @@ trainee_rows() {
   # Each walk writes its own file: a row line can pass PIPE_BUF, so one pipe could tear it.
   # The board extras too (load_extras, and with them the gates): each walk read the whole board again
   # for them, 36 reads a pass (ar-4512). The forked walks see these locals, and so load none.
-  local -A DET=() PLN=() PAR=() RNK=() GAT=() RLD=()
+  local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
   load_extras
   mapfile -t projects < <(for prof in $DISPATCH_PROFILES; do notes --profile "$prof" projects 2>/dev/null | cut -f1; done | awk 'NF && !seen[$0]++')
   order=$(jq -r '[.rows[]? | select(.state == "open") | .project] as $r
@@ -609,41 +672,32 @@ trainee_rows() {
     [ -n "$order" ] || order=$(printf '%s\n' "${projects[@]}")
   mapfile -t projects <<<"$order"
   w=$(nproc 2>/dev/null || echo 1); [ "$w" -le 8 ] || w=8
-  # In a subshell, so wait -n waits on these walks alone, never on a job of the caller's.
-  (
-    n=0
-    for i in "${!projects[@]}"; do
-      [ -n "${projects[$i]}" ] || continue
-      for k in t3 open; do
-        if [ "$n" -ge "$w" ]; then wait -n; n=$((n - 1)); fi
-        if [ "$k" = t3 ]; then
-          { ONLY_PROJECT=${projects[$i]} t3_rows '' | jq -c '. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]}' >"$d/t3.$i" || : >"$d/failed"; } &
-        else
-          { ONLY_PROJECT=${projects[$i]} all_open >"$d/open.$i" || : >"$d/failed"; } &
-        fi
-        n=$((n + 1))
-      done
-    done
-    wait
-  )
-  [ ! -e "$d/failed" ] || { echo "fleet-dispatch: trainee_rows: a board walk failed" >&2; rm -rf "$d"; return 1; }
-  for i in "${!projects[@]}"; do cat "$d/t3.$i" 2>/dev/null; done >"$d/t3"
-  for i in "${!projects[@]}"; do cat "$d/open.$i" 2>/dev/null; done >"$d/open"
-  # t3 first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
+  # Each project's t3 walk, then its open walk, in board order, as fan_out prints them: t3 first, since
+  # unique_by keeps a row's first copy within its project, and a tier-3 row's copy carries its worker.
+  for prof in "${projects[@]}"; do [ -z "$prof" ] || walks+=("t3"$'\t'"$prof" "open"$'\t'"$prof"); done
+  fan_out "$w" trainee_walk -- "${walks[@]}" >"$d/rows" || { echo "fleet-dispatch: trainee_rows: a board walk failed" >&2; rm -rf "$d"; return 1; }
   # bounded: one line per dispatch policy rule; project area names, one per project
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/t3" "$d/open")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
-    --argjson busy "$(busy_areas)" \
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(game_areas <"$d/rows")" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
-    ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
-    | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .lane, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
-    | map(select((.owner // .lane) == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
+    ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
+    | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .owner, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
+    | map(select(.owner == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
       | select($d == null or ($d.verdict != "failed" and ($c.gated == true or $d.verdict != "skip"
           or (($d | usable($prules)) and ($d | holds($c))) == false)))
-      | . + {area: row_area($d; $games), brief: ($briefs[[.project, .lane, .key] | tostring] // "")}
-      | select(.worker == "tier3" or (area_held($busy) | not))
+      | . + {area: row_area($d; $games), brief: ($briefs[[.project, .owner, .key] | tostring] // "")}
       | if .why == null then rank_fields($today) else . end)
-    | unique_by([.project, .key]) | rank | .[]' "$d/t3" "$d/open"
+    | unique_by([.project, .key]) | rank | .[]' "$d/rows"
   rm -rf "$d"
+}
+
+# trainee_walk "<t3|open>\t<project>" -> one trainee_rows walk of one project's rows (t3_rows or all_open).
+# Fails when the walk does.
+trainee_walk() {
+  if [ "${1%%$'\t'*}" = t3 ]; then
+    ONLY_PROJECT=${1#*$'\t'} t3_rows '' | jq -c '. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]}'
+  else
+    ONLY_PROJECT=${1#*$'\t'} all_open
+  fi
 }
 
 # trainee_pass_why <harness> -> rc 1 with why the floor passes over the harness (no lane sandbox, or
@@ -696,7 +750,7 @@ cmd_trainee_pool() {
   local hs=() row why n ok lines dir w f i pids=() eligible nexts=() srcs rooms
   trainee_load; load_kinds
   mapfile -t hs < <(trainee_harnesses)
-  dir=$(mktemp -d) || return 1
+  dir=$(scratch_mktemp -d) || return 1
   trainee_rows >"$dir/rows" || { rm -rf "$dir"; return 1; }
   sed -i '/^$/d' "$dir/rows"
   n=$(wc -l <"$dir/rows")
@@ -771,7 +825,8 @@ row_item() {
 # normal queue, whose cap would hold it behind the pace target. Its brief is made from
 # the waiting patches as it is filed (trainee_batch_task); it runs on claude at the reviewer lane's model
 # while an account has room, else on lanes.yaml trainee `reviewer_fallback` (trainee_reviewer_pin, asked
-# again each pass it is started). Rc FLOOR_SHUT when none is due.
+# again each pass it is started). A row whose fix landed on main since its trainee's base is dropped before
+# a new batch counts it (trainee_drop_landed). Rc FLOOR_SHUT when none is due.
 trainee_batch_start() {
   local waiting n want max full='' h open slug model live oldest age=-1 aged why='' batch
   waiting=$(trainee_waiting); n=$(grep -c . <<<"$waiting" || true)
@@ -793,6 +848,10 @@ trainee_batch_start() {
     [ "${STARTED:-0}" -gt "$before" ] || say "trainee floor: $slug, the batch review still queued, did not start this pass"
     return "$rc"
   fi
+  if trainee_drop_landed "$waiting"; then
+    waiting=$(trainee_waiting); n=$(grep -c . <<<"$waiting" || true)
+    [ "$n" -gt 0 ] || return "$FLOOR_SHUT"
+  fi
   want=$(jq -r '.review_batch // 1' <<<"$TRAINEE_CONF"); max=$(jq -r '.max_waiting // 2' <<<"$TRAINEE_CONF")
   for h in $(jq -r '[.candidates[]?.harness] | unique[]' <<<"$TRAINEE_CONF"); do
     open=$(ladder_counts "$h") && [ "$open" -ge "$max" ] && { full=$h; break; }
@@ -810,8 +869,10 @@ trainee_batch_start() {
   [ -n "$model" ] || { say "trainee floor: $n diff(s) wait, and lanes.yaml names no trainee reviewer"; return "$FLOOR_SHUT"; }
   slug="trainee-batch-$(date +%Y%m%d-%H%M%S)"
   if [ "$DRY" = 1 ]; then say "trainee floor: would file and start $slug, a review of $n diff(s)"; return "$FLOOR_SHUT"; fi
+  # A batch ends in verdicts on other runs' PRs, never a PR of its own: kind check, so its close reads unrated, not no-pr (ar-8838).
   AGENT_QUEUE_START=0 agent-queue add --from trainee --project "$(head -n 1 <<<"$waiting" | jq -r .project)" --priority high \
-    --tags "trainee-review trainee-batch tier1" --slug "$slug" -- "$(trainee_batch_task "$slug" "$waiting")" >/dev/null &&
+    --tags "trainee-review trainee-batch tier1" --slug "$slug" --title "check(trainee): review $n trainee diff(s)" \
+    -- "$(trainee_batch_task "$slug" "$waiting")" >/dev/null &&
     trainee_reviewer_pin "$slug" || { say "trainee floor: could not file $slug"; return 1; }
   say "trainee floor: $slug reviews $n diff(s)$why"
   BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$(agent-queue show "$slug" --json --points)" 1

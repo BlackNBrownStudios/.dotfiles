@@ -43,10 +43,30 @@
 
 set -uo pipefail
 
-# agent-ask's helpers (ask root) and AGENT_ASK_LIVE_BAR, the scored rows a
-# lane's score needs; judge.sh comes with it (judge_ask_docs, the calls.jsonl path).
-# shellcheck source=../src/agent-ask/agent-ask
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-ask/agent-ask"
+# judge.sh: judge_ask_docs, JUDGE_LEVELS and the calls.jsonl path; ask-store.sh: the ask root.
+# shellcheck source=../lib/judge.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/judge.sh"
+# shellcheck source=../lib/ask-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/ask-store.sh"
+ASKS_ROOT="$(ask_root)" || exit 2
+# agent-ask beside this script, and from it AGENT_ASK_LIVE_BAR, the scored rows a lane's score needs,
+# and AGENT_ASK_DEMOTED, the demote list (their defaults' one home is agent-ask's settings).
+ASK="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-ask"
+{ read -r AGENT_ASK_LIVE_BAR; read -r AGENT_ASK_DEMOTED; } < <("$ASK" store setting AGENT_ASK_LIVE_BAR AGENT_ASK_DEMOTED)
+[ -n "${AGENT_ASK_LIVE_BAR:-}" ] || { echo "judge-eval: could not read agent-ask's settings" >&2; exit 2; }
+
+# answer_picks <ask json lines>: {ask id: option} for each answer to an ask with options that names
+# exactly one of them: the option itself, one with a note ("a (human: ...)", "b: go with the recs")
+# or free text typed in a session (its "in session: " stamp dropped). The rest carry no label, and the
+# scoring treats such an ask as unscorable rather than comparing its text.
+answer_picks() {
+  "$ASK" store picks < <(jq -r 'select((.answer // "") != "" and (.options // "") != "")
+                  | [.id, .options, (.answer | gsub("[\t\n]"; " "))] | @tsv' <<<"$1") |
+    jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}'
+}
+
+# live_rules: the cells the judge answers now, `<type>@<level>`, one per line.
+live_rules() { "$ASK" store live-rules; }
 # shellcheck source=../lib/end-reasons.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/end-reasons.sh"
 # shellcheck source=../lib/prompt-render.sh
@@ -110,10 +130,12 @@ SCORES="$({ "$JUDGE_EVAL_REVIEW_CMD" lanes 2>/dev/null | awk 'length { print $0 
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}')"
 AGENTS="$(jq -r 'keys | join(" ")' <<<"$SCORES")"
 
-# eval_collect <dir>: every source the scoring reads, one file each in <dir>, read once per run however
-# many windows it scores. The reads are independent, so they run side by side.
+# eval_collect <dir> <agents>: every source the scoring reads, one file each in <dir>, read once per run
+# however many windows it scores. The reads are independent, so they run side by side. <agents> are the
+# lanes the run scores: the review rows (git and PR store reads, up to 30s) are read only when one of
+# them is review-fixed.
 eval_collect() {
-  local d="$1" f
+  local d="$1" want="$2" f
   judge_ask_docs "$ASKS_ROOT" | jq -sc 'map(select((.judge // "") != ""))' > "$d/asks" &
   # A call keeps only the fields the scoring reads: its prompt and raw text are most of the file.
   zcat -f -- "$AGENTCTL_CALLS"* 2>/dev/null | jq -sc --arg a "$AGENTS" '[.[] | objects | select(.agent as $x | $a | split(" ") | index($x))
@@ -124,7 +146,7 @@ eval_collect() {
     "dropped", "rehomed", "tagged")) or (.action == "added" and ((.text // "") | contains("#of/") or test($sweepre))))
     | {ts, action, id, by, from, to, text, why}]' > "$d/ingest" 2>/dev/null &
   # The review lanes' verdict rows, labelled already: each finding against git and the PR store.
-  if jq -e 'any(.[]; . == "review-fixed")' <<<"$SCORES" >/dev/null; then
+  if jq -e --arg w "$want" '. as $s | $w | split(" ") | any(.[]; $s[.] == "review-fixed")' <<<"$SCORES" >/dev/null; then
     # label keeps to its own LABEL_S budget; the timeout is the backstop if it hangs anyway.
     # A killed run leaves no rows, and the lanes then show no verdicts.
     timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" &
@@ -159,11 +181,9 @@ eval_jq() {
 
 # eval_json <agents> <any-prompt 0|1> <days or empty> -> the whole report as one JSON object
 eval_json() {
-  local tmp rc=0
-  tmp="$(mktemp -d)" || return 1
-  eval_collect "$tmp" && eval_jq "$tmp" "$1" "$2" "$3" 'report($days)' || rc=$?
-  rm -rf "$tmp"
-  return "$rc"
+  local tmp
+  tmp="$(mktemp -d "$JE_TMP/eval.XXXXXX")" || return 1
+  eval_collect "$tmp" "$1" && eval_jq "$tmp" "$1" "$2" "$3" 'report($days)'
 }
 
 # JQ_EVAL: the scoring, over the slurped sources above.
@@ -260,6 +280,9 @@ JQ_EVAL="$JQ_EPOCH"'
    # Every start of a queue item, keyed by its board row, with who started it (`by`, agent-queue ORIGIN_BY).
    ($queue | map(select(.started != null) | {key: (.row // (.from | ltrimstr("board:"))), e: (.started | epoch), by})) as $starts
    | ($starts | bykey(.key)) as $startsby | ($starts | bykey(.key | split(":") | last)) as $startsbyid
+   # The slug of every queue item from a board row, keyed by its row id: the writer of the touches of that session.
+   | ($queue | map(select(.slug != null and ((.from // "") | startswith("board:"))) | {key: (.from | split(":") | last), slug})
+      | bykey(.key) | map_values(map(.slug))) as $slugsbyid
    # The chain event log, each event with its epoch. The planner writes in the minute up to its
    # `planned` record on the row, and those writes touch nothing.
    | ($ingest | map(. + {e: (.ts | epoch)}) | map(select(.e != null))) as $ev
@@ -278,15 +301,15 @@ JQ_EVAL="$JQ_EPOCH"'
    | def prios: (.why // "") | split(" ") | map(select(test("^[+-]#(urgent|high|normal|low)$")));
    def prio_only: .action == "tagged" and (((.why // "") | split(" ") | map(select(length > 0))) as $w
        | ($w | length) > 0 and ($w | length) == (prios | length));
-   # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at or nightly words (#pts/N from inbox-size,
-   # #why/<x> filled in with the priority by the priority pass, #plan #go from dispatch, a hold, an ordering, or dispatch
+   # Likewise a re-tag by a pass or session of only size, why, plan, hold, ask, after, at, nightly or pr words (#pts/N from inbox-size,
+   # #why/<x> filled in with the priority by the priority pass, #plan #go from dispatch, a hold, an ordering, the PR a row waits on, or dispatch
    # lifting an #at/ or #nightly/ wait once it is due) is gating,
    # sizing or labelling the row, not a correction of what the triager filed. Only adding a why label is ignored:
    # removing or swapping one changes what the row was filed with.
    # A human re-tag (by human) stays a touch: the triager files a size, and a person changing it corrects it.
    def pass_only: prio_only or (.action == "tagged" and ((.by // "") | IN("", "human") | not)
        and (((.why // "") | split(" ") | map(select(length > 0))) as $w
-       | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|pts/[0-9]+|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+)$|^\\+#why/[^ ]+$")))));
+       | ($w | length) > 0 and ($w | all(test("^[+-]#(urgent|high|normal|low|pts/[0-9]+|size/[^ ]+|plan|go|hold/[^ ]+|after/[^ ]+|at/[^ ]+|nightly/[^ ]+|ask/[^ ]+|desk/[^ ]+|pr/[^ ]+)$|^\\+#why/[^ ]+$")))));
    # A dup is a later line joined to the row: it repeats the row, so it corrects nothing.
    ($ev | map(select((.action | IN("edited", "dropped", "rehomed", "tagged")) and (pass_only | not))) | bykey(.id)) as $touch
    # A row a runner wrote is right when nothing edits, drops, moves or re-tags it for the settle
@@ -297,12 +320,17 @@ JQ_EVAL="$JQ_EPOCH"'
    # A session line (`#agent ... #from/<writer>`) is filed on the lane its writer tagged, whatever the model says, so a
    # dispatch skip that moves its row to the sheet of a person corrects the lane the writer chose, not the filing; the skip itself
    # is a call of the dispatch lane, scored by its false defers (ar-5230: 52 of 90 inbox-triage misses in a week).
-   # Only the triager files session lines; skip_move reads the why the retired fleet-dispatch skip exits wrote on an unfile ("dispatch skipped it"), and "never starts it" on older drops; route_rows drops no row, so the ledger holds only past ones.
+   # Any other fleet-dispatch drop of a session line (already fixed, a duplicate, a twin, in flight) is likewise the dispatch
+   # lane call on the work, not on the filing: 54 of 103 misses in 3 days (ar-9065). A drop of a line the triager chose the lane for stays a miss.
    | def session_line: (.text // "") | test("(^|\\s)#agent(\\s|$)") and test("(^|\\s)#from/\\S");
-   def skip_move: .action == "dropped" and (.by // "") == "fleet-dispatch" and ((.why // "") | test("dispatch (skipped|never starts) it"));
-   def untouched($src): . as $f | ($src == "triage-untouched" and ($f | session_line)) as $sl
+   def dispatch_drop: .action == "dropped" and (.by // "") == "fleet-dispatch";
+   # The own session of a triage row (`by` the row id, or the slug of a queue item from the row) shaping or closing the row it
+   # works is the work going on, not a correction of the filing: 41 of 103 misses in 3 days (ar-9065). Its rehome still is one:
+   # it moves the row off the project the triager chose.
+   def own($f): .action != "rehomed" and ((.by // "") as $b | $b != "" and ($b == $f.id or (($slugsbyid[$f.id] // []) | index($b)) != null));
+   def untouched($src): . as $f | ($src == "triage-untouched") as $tr | ($tr and ($f | session_line)) as $sl
       | ([($touch[$f.id] // [])[] | select(.e > $f.e and .e <= ($f.e + $settle) and (planner($f.id; .e) | not)
-           and (($sl and skip_move) | not))] | first) as $t
+           and (($sl and dispatch_drop) | not) and (($tr and own($f)) | not))] | first) as $t
       | {agent: $by[$src], id: $f.id, project: (if ($f.to // "") == "" then $f.from else $f.to end),
          question: ($f.text // ""), rule: "", kind: "answer", want: "untouched",
          human: (if $t == null then "" else $t.action + (if ($t.by // "") == "" then "" else " by \($t.by)" end) end), reason: "", at: $f.ts,
@@ -499,13 +527,11 @@ report() {
 # kpi_json: {kpi: {"7d": v, "28d": v}} for fleet-bench, as comms-lint kpi gives its own. Both windows
 # are scored from one read of the sources and one build of the verdicts, inside one jq.
 kpi_json() {
-  local tmp rc=0
-  tmp="$(mktemp -d)" || return 1
+  local tmp
+  tmp="$(mktemp -d "$JE_TMP/kpi.XXXXXX")" || return 1
   # -c: one line, as fleet-bench and comms-lint kpi print theirs.
   # bounded: one label per KPI; a numeric setting
-  eval_collect "$tmp" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR" || rc=$?
-  rm -rf "$tmp"
-  return "$rc"
+  eval_collect "$tmp" "$AGENTS" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR"
 }
 
 # JQ_KPI: the KPIs of both windows, appended to JQ_EVAL.
@@ -638,7 +664,7 @@ promote_ask() {
   fi
   ctx="DELAY_RULES is the table in ask-judge.conf (the private dotfiles) of the ask types the answer judge answers on its own, each up to an impact level (self: the asking session's own work; repo: one repo others rely on; a row at repo also answers self); $type is one of the policy's ask types. In shadow the judge only records what it would answer, and that cell's would-be answers matched yours on $tp of $n scored asks, a Wilson 95% lower bound of $lo%, past the $bar% bar for $level (the setting runner.ask-judge.PROMOTE_BAR_${level^^}).$([ "$demoted" = true ] && printf ' The cell was demoted after overrides: its line is in %s.' "$AGENT_ASK_DEMOTED") Once live, your overrides of its answers are its score, and enough of them demote it again. Every answer it would have given: judge-eval log."
   ( unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED TMUX TMUX_PANE
-    ask_store post -- --project agent-runtime --agent judge-eval --kind approval \
+    "$ASK" post --project agent-runtime --agent judge-eval --kind approval \
       --task "promote ask-judge cell $type@$level" \
       --options "approve=$approve|hold=the cell stays shadow, asked again in $PROMOTE_QUIET_DAYS days if it still meets the bar" \
       --recommend approve --why "its would-be answers have a $lo% Wilson low bound over $n scored, past the $bar% bar for $level" \
@@ -834,4 +860,22 @@ main() {
   if [ "$json" = 1 ]; then printf '%s\n' "$out"; else report "$out"; fi
 }
 
+# JE_TMP: the run's one scratch dir, which eval_json and kpi_json collect under; the EXIT trap removes it however
+# the run ends (bash runs it on a fatal TERM, INT or HUP too). Per-call dirs a killed run never reached the rm of
+# stayed in /tmp (9 on hp-victus, ar-10138). No signal trap: one holds the signal until the foreground jq ends.
+# A KILL runs no trap (notes-cli's 20s bound on inbox-triage, the OOM killer), and its 24 MB stayed in tmpfs, one a
+# minute, until the slice's shmem tripped fleet-homes-ready (ar-10035). So the dir is named for the run's pid, and
+# a run starts by removing the dirs of pids no longer running.
+je_reclaim() {
+  local d pid
+  for d in "${TMPDIR:-/tmp}"/judge-eval.*.*; do
+    [ -d "$d" ] || continue
+    pid="${d##*/judge-eval.}"; pid="${pid%%.*}"
+    case "$pid" in '' | *[!0-9]*) continue ;; esac
+    ps -p "$pid" >/dev/null 2>&1 || rm -rf -- "$d"
+  done
+}
+je_reclaim
+JE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/judge-eval.$$.XXXXXX")" || exit 1
+trap 'rm -rf -- "$JE_TMP"' EXIT
 main "$@"

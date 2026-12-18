@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions CI facts (lib/prs.sh, lib/bucket.sh): main_state and the nightly red, the run ledger, a red gate line, the landing train,
+# fleet-sessions CI facts (lib/core.sh, src/sessions/runs.rs, health.rs, bucket.rs): main_state and the nightly red, the run ledger, a red gate line, the landing train,
 # the landing queue and the slot holder, each read as a wait or a red.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 65 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -107,11 +107,11 @@ load 'common'
   run main_state <<<'[{"workflowName":"Multi","workflowPath":"multi.yml","status":"completed","conclusion":"failure","headSha":"m1","createdAt":null}]'
   assert_output "$(printf 'Multi\tm1\t-\t-')"
   # NEGATIVE CONTROL: inside the window the same red reads red
-  MAIN_STALE_HOURS=200; source "$REPO_ROOT/.local/lib/main-state.sh"
+  MAIN_STALE_HOURS=200
   run main_state <<<"[$old,$(r Tests success g1 1)]"
   assert_output "$(printf 'HD\th1\t-\t-')"
   # a window that is not a number fails loudly, which main_health reads as UNKNOWN, never OK
-  MAIN_STALE_HOURS=x; source "$REPO_ROOT/.local/lib/main-state.sh"
+  MAIN_STALE_HOURS=x
   run main_state <<<"[$old]"
   assert_failure
 }
@@ -168,8 +168,12 @@ load 'common'
   assert_output 'STALLED PR #9 green, not merged'
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 0 - - - - - - - 'moved:s moved on (cancelled)'
   assert_output 'STALLED PR #9 green, not merged'
-  for j in gate queue; do run pr_left 'moved:s moved on (cancelled)' 9 PASS 0 1 "$j"; assert_failure; done
-  run pr_left 'own:s' 9 PASS 0 1 -; assert_failure
+  for j in gate queue; do
+    run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - "$j" - - 'moved:s moved on (cancelled)'
+    assert_output 'STALLED PR #9 green, not merged'
+  done
+  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'own:s'
+  assert_output 'STALLED PR #9 green, not merged'
   # a wait the facts name outranks it
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (cancelled)' 'train #12'
   assert_output 'WORKING PR #9 waiting on train #12'
@@ -212,6 +216,68 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json --fresh
   assert_success
   [ "$(jq -r 'select(.bucket != "NIGHTLY") | .reason' <<<"$output")" = "nightly red after PR #4187: Tests @${red:0:8} (#4187)" ]
+}
+
+# pr <branch> <conclusion> <id> <minute> [event] [workflow]: one PR run of the gate guard, as main_runs gives it
+pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --argjson id "$3" --arg e "${5:-pull_request_target}" '. + {headBranch: $b, id: $id, event: $e}'; }
+
+@test "pr_stuck names a PR-only workflow whose newest run on each of N branches failed to start (ar-9632)" {
+  FLEET_PR_STUCK_RUNS=3
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3)]"
+  assert_output "$(printf 'Gate guard\t13\t3')"
+  # a branch's later run that started clears it: that branch's newest run decides
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3),$(pr feat/a success 14 4)]"
+  assert_output ''
+  # so does a later run still queued or open: it started
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3),$(pr feat/a success 14 4 | jq -c '. + {status: "in_progress", conclusion: ""}')]"
+  assert_output ''
+  # a bad threshold falls back to 3, never 0 (which would name every PR-only workflow)
+  FLEET_PR_STUCK_RUNS=0
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2)]"
+  assert_output ''
+  FLEET_PR_STUCK_RUNS=3
+  # more runs on one branch are one branch
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/a startup_failure 12 2),$(pr feat/a startup_failure 13 3)]"
+  assert_output ''
+  # a workflow that runs on the default branch too is main_state's, not this
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1),$(pr feat/b startup_failure 12 2),$(pr feat/c startup_failure 13 3),$(pr main startup_failure 14 4 push)]"
+  assert_output ''
+  # NEGATIVE CONTROL: a single failed PR run raises nothing
+  run pr_stuck <<<"[$(pr feat/a startup_failure 11 1)]"
+  assert_output ''
+  # the fact key that keeps it one fact across new runs: fleet crate sessions::ledger, a_fact_key_keeps_what_names_the_fact_and_drops_what_moves
+}
+
+@test "end to end: a PR-only workflow failing to start on every PR is its own NIGHTLY row, not a base red; one failed PR run none (ar-9632)" {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  green="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  git -C "$SANDBOX/wt" push -q origin HEAD:main 2>/dev/null
+  git -C "$SANDBOX/wt" fetch -q origin
+  git -C "$SANDBOX/wt" checkout -q -b feat/x
+  phases_plan '- [ ] Phase 1: x'
+  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  gh_script 'exit 1'
+  printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"
+  chmod +x "$SANDBOX/bin/fleet-assess"
+  ledger main "[$(r Tests success "$green" 1)]"
+  # 2026-12-03..08: dotfiles gate guard ended startup_failure on every PR, unseen for 4 days (ar-9630)
+  ledger feat/a "[$(pr feat/a startup_failure 11 2)]"
+  ledger feat/b "[$(pr feat/b startup_failure 12 3)]"
+  ledger feat/c "[$(pr feat/c startup_failure 13 4)]"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  main="$(jq -c 'select(.bucket == "NIGHTLY")' <<<"$output")"
+  [ "$(jq -sr 'length' <<<"$main")" = 1 ]
+  [ "$(jq -r .reason <<<"$main")" = "origin PR-only workflow fails to start on PRs: Gate guard (3 branches, newest run 13)" ]
+  # no base red: the session's row does not read main_red, so pr_wait parks no PR red behind it
+  [ "$(jq -r 'select(.bucket != "NIGHTLY") | .main_red' <<<"$output")" != true ]
+  # NEGATIVE CONTROL: a single failed PR run raises nothing
+  rm "$LEDGER_DIR/feat_b.json" "$LEDGER_DIR/feat_c.json"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json --fresh
+  assert_success
+  [ -z "$(jq -c 'select(.bucket == "NIGHTLY")' <<<"$output")" ]
 }
 
 @test "end to end: a nightly red after a merge names the merging session as owner" {
@@ -360,7 +426,7 @@ load 'common'
   panel "$SANDBOX/wt"
   gh_script 'exit 1'; printf 'feat/x\t875\tMERGED\tPASS\t%s\n' "$red" > "$LEDGER_DIR/prs.tsv"
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"; chmod +x "$SANDBOX/bin/fleet-assess"
-  # the open run is dated as r dates its runs, so MAIN_LIVE keeps every one of them
+  # the open run is dated as r dates its runs, so src/streaks.rs live keeps every one of them
   local at=2026-10-25T10:05:00Z open
   open="{\"workflowName\":\"Image\",\"workflowPath\":\"Image.yml\",\"status\":\"in_progress\",\"conclusion\":null,\"headSha\":\"n1\",\"createdAt\":\"$at\"}"
 
@@ -677,7 +743,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .ci <<<"$output")" = PASS ]
 
-  # only a gate workflow counts, and a stale run decides nothing, as in MAIN_STREAKS
+  # only a gate workflow counts, and a stale run decides nothing, as in src/streaks.rs
   ledger feat/x "[$(gate 'Multi (named)' completed failure "$oid" 4),$(gate 'Tests (affected)' completed stale "$oid" 5)]"
   open_pr PASS
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -734,7 +800,7 @@ load 'common'
   local oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
   export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
   su() { jq -c '. + {setupOnly: true}'; }
-  # gate_ci: a red dispatched gate that failed only in setup is not CI red, as MAIN_STREAKS passes over it
+  # gate_ci: a red dispatched gate that failed only in setup is not CI red, as src/streaks.rs passes over it
   ledger feat/x "[$(gate 'Tests (affected)' completed failure "$oid" 5 | su)]"
   open_pr PASS
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -914,6 +980,16 @@ validated_item() {
   validated_item queued "validate-fix-wave-save-${oid:0:8}" done fail "$oid"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
+  # a merge with a line of its own (a conflict resolved, an edit) is the author's code, so the fail no longer holds:
+  # agent-land's clean_merges files a new validate item for it (2026-12-15 #5896)
+  git -C "$SANDBOX/wt" reset -q --hard HEAD~1; main_change again
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t merge -q --no-commit origin/main
+  echo own > "$SANDBOX/wt/b.txt"; git -C "$SANDBOX/wt" add b.txt
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q --no-edit
+  open_pr PASS
+  validated_item queued "validate-fix-wave-save-${oid:0:8}" done fail "$oid"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
 }
 
 @test "end to end: a PR riding an open landing train is WORKING waiting on the train, not CI red (ar-2160)" {
@@ -1081,6 +1157,35 @@ validated_item() {
   [ "$(jq -r .reason <<<"$output")" = 'PR #2166 closed without merging' ]
 }
 
+@test "end to end: a green PR in GitHub's merge queue is WORKING waiting on it, not STALLED green, not merged (ar-9157)" {
+  # 2026-12-11 #5635 and #5632 sat in the dotfiles merge queue reading STALLED green, not merged, and drew nudges.
+  landed_fixture
+  local oid
+  oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
+  # store <ci> <mq>: the session's PR #9, in the merge queue when <mq> is set
+  store() { printf 'feat/x\t9\tOPEN\t%s\t%s\t-\t\tmine\t\t\t%s\n' "$1" "$oid" "${2:-}" > "$LEDGER_DIR/prs.tsv"; }
+  gh_script 'exit 1'
+  store PASS queued
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = WORKING ]
+  [ "$(jq -r .reason <<<"$output")" = "PR #9 waiting on GitHub's merge queue" ]
+  # not the label landing queue: no depth on the row
+  [ "$(jq -c .landing_queue <<<"$output")" = null ]
+  # negative control: the same green PR out of the queue is STALLED
+  store PASS
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
+  # a red PR in the queue (its merge_group run failed and GitHub dropped it late) still reads red
+  store FAIL queued
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
+}
+
 @test "end to end: a PR in the landing queue is WORKING waiting on the landing queue, not CI red or green-not-merged (ar-1285)" {
   # 2026-11-10 agent-2 #2149, 4th of 9 in the unity-core-playground landing queue, read STALLED CI red: its red
   # Checks was the landing slot refusing it, and gate-line.py had labelled it landing-queue.
@@ -1184,7 +1289,7 @@ GH
   [ "$(jq -r .reason <<<"$output")" = 'PR #2913 waiting on slot holder #2918' ]
   [ "$(jq -r .ci <<<"$output")" = PENDING ]
   # the rows it keeps waiting see where it stands (ar-3761)
-  [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2901 #high"],"place":"behind the slot holder #2918"}' ]
+  [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2901 #high"],"place":"behind the slot holder #2918","item_priority":"high"}' ]
   # a gate running on its head is CI running, whatever the refusal said
   ledger feat/x "[$(gate 'Tests (affected)' in_progress - "$oid" 5)]"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -1243,13 +1348,20 @@ GH
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .reason <<<"$output")" = 'PR #2149 waiting on the landing queue' ]
-  [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2712 #high","ucp-2713 #urgent"],"place":"about 2 of 3 in the landing queue"}' ]
+  [ "$(jq -c .critical <<<"$output")" = '{"rows":["ucp-2712 #high","ucp-2713 #urgent"],"place":"about 2 of 3 in the landing queue","item_priority":"high"}' ]
+  # the bump's item already urgent reads so, and the shepherd offers no bump (ar-10113)
+  sed -i 's/^priority: high$/priority: urgent/' "$HOME/.agent/queue/running/20261119-025157-ucp-2709-p1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .critical.item_priority <<<"$output")" = urgent ]
+  sed -i 's/^priority: urgent$/priority: high/' "$HOME/.agent/queue/running/20261119-025157-ucp-2709-p1.md"
   # the PR body's `Item:` slug is the one gate-line.py seats it by, and it can differ from the session's own item
   # (2026-12-10: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, ar-8844); the first line wins even when a later slug sorts before it
   store landing-queue landing-queue landing-queue ucp-9999,ucp-4607
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .critical.item <<<"$output")" = ucp-9999 ]
   [ "$(jq -r .item.slug <<<"$output")" = ucp-2709-p1 ]
+  # the priority is the PR's item's, and the queue has no ucp-9999: none, so the line keeps the bump
+  [ "$(jq -r '.critical.item_priority // "none"' <<<"$output")" = none ]
   store landing-queue
   # an urgent waiter seats first, and the slot holder says so
   store landing-queue landing-queue 'landing-queue,landing-urgent'

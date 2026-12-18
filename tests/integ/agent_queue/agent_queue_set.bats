@@ -5,14 +5,14 @@
 
 load 'common'
 
-@test "an item that waited with an end reason and then landed, or was cancelled, keeps none" {
+@test "an item that went to review with an end reason and then landed, or was cancelled, keeps none" {
   "$AQ" add --project game --running --slug w "w" >/dev/null
-  "$AQ" move w waiting --end cut >/dev/null
-  [ "$(field "$(item waiting w)" end_reason)" = cut ]
+  "$AQ" move w review --end cut >/dev/null
+  [ "$(field "$(item review w)" end_reason)" = cut ]
   "$AQ" move w done --status ok >/dev/null
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-w.md)" end_reason)" ]
   "$AQ" add --project game --running --slug x "x" >/dev/null
-  "$AQ" move x waiting --end limit >/dev/null
+  "$AQ" move x review --end limit >/dev/null
   "$AQ" cancel x >/dev/null
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-x.md)" end_reason)" ]
 }
@@ -66,7 +66,7 @@ load 'common'
   assert_failure
   assert_output --partial 'reads the slug'"'"'s own item'
   [ -z "$(field "$old" pr)" ]
-  [ -z "$(field "$(done_item other)" end_reason)" ]
+  [ "$(field "$(done_item other)" end_reason)" = stopped ]   # its close's default (ar-9764), not the refused limit
 }
 
 # ar-4215: fleet-triage triage reads proves_at with fromdateiso8601, so a time it cannot parse would hold nothing.
@@ -100,7 +100,7 @@ load 'common'
   "$AQ" add --project game --running --slug c "c" >/dev/null
   "$AQ" move a done --status failed --end limit >/dev/null
   "$AQ" move b done --status failed --end limit >/dev/null
-  "$AQ" move c done --status failed >/dev/null
+  "$AQ" move c done --status cancelled >/dev/null   # names no end; a failed close would record stopped (ar-9764)
   run "$AQ" stats --json
   assert_success
   assert_equal "$(jq -c .by_end <<<"$output")" '{"limit":2}'
@@ -228,6 +228,17 @@ load 'common'
   run "$AQ" set rf review_fix=big
   assert_failure; assert_output --partial "review_fix is none or small"
   [ "$(field "$(item queued rf)" review_fix)" = "small" ]
+}
+
+@test "set owner= takes agent or human, the board row's owner that replaced lane (ar-7683), and refuses lane= and prose" {
+  "$AQ" add --project game --slug ow "An owned row" >/dev/null
+  "$AQ" set ow owner=human >/dev/null
+  [ "$(field "$(item queued ow)" owner)" = "human" ]
+  run "$AQ" set ow owner="ucp-4318 (Melee quarantine)"
+  assert_failure; assert_output --partial "owner is agent or human"
+  run "$AQ" set ow lane=agent
+  assert_failure; assert_output --partial "not a settable field: lane"
+  [ "$(field "$(item queued ow)" owner)" = "human" ]
 }
 
 @test "add files a repo with an owner under its owner, and set refuses the repo name" {

@@ -319,7 +319,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
 @test "classes min_live: a class matched by project and under its minimum of live items goes first in its bucket and is marked short; at the minimum, or with none set, the shares decide" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"
-  mkdir -p "$AGENT_QUEUE_DIR/running" "$AGENT_QUEUE_DIR/waiting"
+  mkdir -p "$AGENT_QUEUE_DIR/running"
   printf 'slug: gl1\nproject: game\npriority: high\nfrom: shepherd\nqueued: %sT00:00:00Z\nstarted: %sT00:30:00Z\n---\nrunning\n' "$today" "$today" \
     > "$AGENT_QUEUE_DIR/running/20261118-000000-gl1.md"
   for s in o1 o2; do "$AQ" add --project app --from shepherd --slug "$s" "other $s"; done
@@ -338,11 +338,8 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   # At the minimum (1 live): no class is short.
   classes 1; order
   assert_output 'o1:false,o2:false,g1:false,g2:false'
-  # A waiting item is live too; a review one holds no session.
-  mv "$AGENT_QUEUE_DIR/running/20261118-000000-gl1.md" "$AGENT_QUEUE_DIR/waiting/"
-  classes 2; order
-  assert_output 'g1:true,o1:false,o2:false,g2:false'
-  mkdir -p "$AGENT_QUEUE_DIR/review"; mv "$AGENT_QUEUE_DIR/waiting/20261118-000000-gl1.md" "$AGENT_QUEUE_DIR/review/"
+  # A review item holds no session.
+  mkdir -p "$AGENT_QUEUE_DIR/review"; mv "$AGENT_QUEUE_DIR/running/20261118-000000-gl1.md" "$AGENT_QUEUE_DIR/review/"
   classes 2; order
   assert_output 'g1:true,g2:true,o1:false,o2:false'
   run "$AQ" mix --json
@@ -561,6 +558,65 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_equal "$(listed 3d)" "$in7"
 }
 
+@test "ar-9164: the mix keeps each done day's counts in a cache file: a cold, a warm and an uncached listing give one order, and an item moved into or out of a kept day is counted" {
+  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json" AGENT_QUEUE_MIX_CACHE="$SANDBOX/mix-cache"
+  two="$(date -d '2 days ago' +%F)" five="$(date -d '5 days ago' +%F)" old="$(date -d '10 days ago' +%F)"
+  # In the window: 1 requested on day two, 3 bugs on day five, 1 feature running. Bug is at 3/15 of its share, feature at 1/10.
+  mix_done "$two" dr1 human "do thing 1" 1
+  for i in 1 2 3; do mix_done "$five" "db$i" shepherd "fix: bug $i" 1; done
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  printf 'slug: df1\nproject: game\npriority: high\nfrom: shepherd\ntype: feat\nqueued: %sT00:00:00Z\nstarted: %sT00:30:00Z\n---\nfeat: running\n' \
+    "$two" "$two" > "$AGENT_QUEUE_DIR/running/20261118-000000-df1.md"
+  printf '%s\t%s\tgame\t%s\t1\n' "feat(ui): a feature" feat "a feature" "fix(game): a bug" fix "a bug" > "$NOTES_FIXTURE/row.parse"
+  "$AQ" add --project game --from shepherd --priority urgent --slug b1 "fix(game): a bug"
+  "$AQ" add --project game --from shepherd --priority urgent --slug f1 "feat(ui): a feature"
+  mix_classes true
+  queued() { "$AQ" list --json --state queued | jq -r .slug | paste -sd' '; }
+  live() { AGENT_QUEUE_MIX_CACHE='' queued; }
+  # A day changed in the last second is never kept; these were written just now, so they are aged first.
+  age() { touch -d '1 hour ago' "$AGENT_QUEUE_DIR/done/$two" "$AGENT_QUEUE_DIR/done/$five"; }
+  kept() { sed -n 3p "$AGENT_QUEUE_MIX_CACHE/${AGENT_QUEUE_DIR//\//_}/$1"; }
+  age
+  assert_equal "$(live)" 'f1 b1'
+  [ ! -e "$AGENT_QUEUE_MIX_CACHE" ] || fail "an uncached listing wrote the cache"
+  assert_equal "$(queued)" 'f1 b1'
+  assert_equal "$(kept "$five")" '{"bug":3}'
+  assert_equal "$(kept "$two")" '{"requested":1}'
+  assert_equal "$(queued)" 'f1 b1'
+  # NEGATIVE CONTROL: a warm listing reads the kept counts, so a kept file that says no bug started puts the bug first.
+  f="$AGENT_QUEUE_MIX_CACHE/${AGENT_QUEUE_DIR//\//_}/$five"
+  sed -i '3s/.*/{"bug":0}/' "$f"
+  assert_equal "$(queued)" 'b1 f1'
+  rm "$f"
+  assert_equal "$(queued)" 'f1 b1'
+  # A kept file whose counts line is not a flat object of counts, or that holds another class config, is read live and rewritten.
+  sed -i '3s/.*/{"bug":/' "$f"
+  assert_equal "$(queued)" 'f1 b1'
+  assert_equal "$(kept "$five")" '{"bug":3}'
+  sed -i '2s/.*/{}/;3s/.*/{"bug":0}/' "$f"
+  assert_equal "$(queued)" 'f1 b1'
+  assert_equal "$(kept "$five")" '{"bug":3}'
+  # Into a kept day: two more features finish on day two, feature is at 3/10 and goes after bug.
+  for i in 2 3; do mix_done "$two" "dfd$i" shepherd "feat: done $i" 1; done
+  assert_equal "$(live)" 'b1 f1'
+  # A day changed in the last second (here a minute ahead, so a slow run cannot age it) is counted and not kept.
+  touch -d '1 minute' "$AGENT_QUEUE_DIR/done/$two"
+  assert_equal "$(queued)" 'b1 f1'
+  assert_equal "$(kept "$two")" '{"requested":1}'
+  age
+  assert_equal "$(queued)" 'b1 f1'
+  assert_equal "$(kept "$two")" '{"feature":2,"requested":1}'
+  # Out of a kept day: both move to a day before the window, and feature leads again.
+  mkdir -p "$AGENT_QUEUE_DIR/done/$old"
+  mv "$AGENT_QUEUE_DIR/done/$two"/x-dfd*.md "$AGENT_QUEUE_DIR/done/$old/"
+  assert_equal "$(live)" 'f1 b1'
+  assert_equal "$(queued)" 'f1 b1'
+  # A day that left the window, and a temp file of one, are removed.
+  touch "${f%/*}/$old" "${f%/*}/.$old.abc123"
+  assert_equal "$(queued)" 'f1 b1'
+  [ ! -e "${f%/*}/$old" ] && [ ! -e "${f%/*}/.$old.abc123" ] || fail "an old day's cache files were kept"
+}
+
 @test "a done item whose after: closed before --since still gets that finish as its ready time: the done index reads the slugs a listed item waits on (ar-7521, ar-7706)" {
   yday="$(date -d '1 day ago' +%F)" old="$(date -d '20 days ago' +%F)"
   mkdir -p "$AGENT_QUEUE_DIR/done/$yday" "$AGENT_QUEUE_DIR/done/$old"
@@ -620,14 +676,14 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.priority)\"'"
   assert_success
   assert_output $'red low\nretagged-up urgent\ncleanup high\ngone high\nretagged-down low'
-  # An item on a row by its from: board: alone, and a waiting one, rank by their rows among the 9,000.
+  # An item on a row by its from: board: alone, and a review one, rank by their rows among the 9,000.
   row_item boarded level:lv-x5 low
   sed -i -e '/^row: /d' -e 's/^from: session$/from: board:level:lv-x5/' "$(item queued boarded)"
   row_item parked level:lv-2 low
-  mkdir -p "$AGENT_QUEUE_DIR/waiting" && mv "$(item queued parked)" "$AGENT_QUEUE_DIR/waiting/"
+  mkdir -p "$AGENT_QUEUE_DIR/review" && mv "$(item queued parked)" "$AGENT_QUEUE_DIR/review/"
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"boarded\" or .slug == \"parked\") | \"\(.slug) \(.priority)\"' | sort"
   assert_output $'boarded high\nparked urgent'
-  rm "$(item queued boarded)" "$AGENT_QUEUE_DIR"/waiting/*parked.md
+  rm "$(item queued boarded)" "$AGENT_QUEUE_DIR"/review/*parked.md
   # NEGATIVE CONTROL: a board notes cannot read ranks every item by its own line, as before.
   rm "$NOTES_FIXTURE/board.json"
   run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.priority)\"'"
@@ -651,11 +707,11 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" bump rowed urgent
   assert_success
-  run grep -c -- '--profile bnb ptask level --agent tag --add urgent lv-1' "$NOTES_FIXTURE/calls.log"
+  run grep -c -- '--profile bnb ptask level --owner agent tag --add urgent lv-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   run "$AQ" set rowed priority=low
   assert_success
-  grep -q -- 'ptask level --agent tag --add low lv-1' "$NOTES_FIXTURE/calls.log"
+  grep -q -- 'ptask level --owner agent tag --add low lv-1' "$NOTES_FIXTURE/calls.log"
   [ "$(field "$(item queued rowed)" priority)" = low ]
   run "$AQ" set rowed priority=soon
   assert_failure
@@ -671,7 +727,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   story_notes
   run "$AQ" add --running --project level --row lv-7 --priority urgent --slug linked "work lv-7"
   assert_success
-  grep -q -- 'ptask level --agent tag --add urgent lv-7' "$NOTES_FIXTURE/calls.log"
+  grep -q -- 'ptask level --owner agent tag --add urgent lv-7' "$NOTES_FIXTURE/calls.log"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --row lv-8 --running --slug mine "work lv-8"
   assert_success

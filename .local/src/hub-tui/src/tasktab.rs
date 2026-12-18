@@ -108,7 +108,7 @@ fn on(r: &Row, verb: Verb) -> Option<Write> {
     Some(Write {
         profile: r.profile.clone(),
         project: r.project.clone()?,
-        lane: r.lane.clone(),
+        owner: r.who().to_string(),
         verb,
     })
 }
@@ -126,8 +126,9 @@ impl TaskView {
     /// A new read keeps the selection on the same line when it is still open.
     pub fn reselect(&mut self, was: Option<Row>, f: &Feed) {
         let rows = shown(f, self);
-        self.table
-            .reselect(&rows, was, |r, w| r.sheet == w.sheet && r.raw == w.raw);
+        self.table.reselect(&rows, was, |r, w| {
+            r.sheet == w.sheet && r.raw_line == w.raw_line
+        });
     }
 
     /// The selected row when it can be written, else why not (said on the status line).
@@ -159,10 +160,10 @@ impl TaskView {
 
     fn submit(&mut self, p: Prompt) -> Ask {
         let r = p.row;
-        let at = group(&r);
+        let (at, raw) = (group(&r), &r.raw_line);
         let (label, verb) = match p.kind {
             Kind::Add => (
-                format!("add to {at} ({})", r.lane),
+                format!("add to {at} ({})", r.who()),
                 Verb::Add {
                     text: p.text,
                     priority: agent_core::priority::row_default().into(),
@@ -182,10 +183,10 @@ impl TaskView {
                     };
                     *slot = Some(word.to_string());
                 }
-                (format!("move in {at}"), Verb::moved(&r.raw, project, to))
+                (format!("move in {at}"), Verb::moved(raw, project, to))
             }
-            Kind::Edit => (format!("edit in {at}"), Verb::new_text(&r.raw, &p.text)),
-            Kind::Priority => match tasks::set_priority(&r.raw, &p.text) {
+            Kind::Edit => (format!("edit in {at}"), Verb::new_text(raw, &p.text)),
+            Kind::Priority => match tasks::set_priority(raw, &p.text) {
                 Some(verb) => (format!("priority in {at}"), verb),
                 None => {
                     self.said = Some(Err(tasks::NOT_A_PRIORITY.into()));
@@ -202,7 +203,7 @@ impl TaskView {
                 (
                     format!("tag in {at}"),
                     Verb::Tag {
-                        raw: r.raw.clone(),
+                        raw: raw.clone(),
                         add,
                         remove,
                     },
@@ -217,7 +218,7 @@ impl TaskView {
                 (
                     format!("done in {at}"),
                     Verb::Done {
-                        raw: r.raw.clone(),
+                        raw: raw.clone(),
                         proof,
                         unverified,
                     },
@@ -232,7 +233,7 @@ impl TaskView {
                 (
                     format!("drop in {at}"),
                     Verb::Drop {
-                        raw: r.raw.clone(),
+                        raw: raw.clone(),
                         why,
                         dup,
                     },
@@ -301,7 +302,8 @@ impl TaskView {
             KeyCode::Char('s') => {
                 if let Some(r) = self.target(f) {
                     let label = format!("start in {}", group(&r));
-                    return self.ask(label, on(&r, Verb::Start { raw: r.raw.clone() }));
+                    let raw = r.raw_line.clone();
+                    return self.ask(label, on(&r, Verb::Start { raw }));
                 }
             }
             KeyCode::Char(c @ ('d' | 'D')) => {
@@ -333,28 +335,25 @@ impl TaskView {
             }
             KeyCode::Char('p') => {
                 if let Some(r) = self.target(f) {
-                    self.prompt = Some(Prompt {
-                        kind: Kind::Priority,
-                        text: String::new(),
-                        row: r,
-                    });
+                    self.prompt = prompt(Kind::Priority, r);
                 }
             }
             KeyCode::Char('e') => {
                 if let Some(r) = self.target(f) {
                     self.prompt = Some(Prompt {
                         kind: Kind::Edit,
-                        text: r.text.clone(),
+                        text: r.row_text.clone(),
                         row: r,
                     });
                 }
             }
             KeyCode::Char(c @ ('+' | '-')) => {
                 if let Some(r) = self.target(f) {
+                    let raw = r.raw_line.clone();
                     let (word, verb) = if c == '+' {
-                        ("sooner", Verb::Promote { raw: r.raw.clone() })
+                        ("sooner", Verb::Promote { raw })
                     } else {
-                        ("later", Verb::Demote { raw: r.raw.clone() })
+                        ("later", Verb::Demote { raw })
                     };
                     return self.ask(format!("a release {word} in {}", group(&r)), on(&r, verb));
                 }
@@ -390,20 +389,20 @@ pub fn sprint_lines(rows: &[tasks::SprintRow], p: Palette, w: usize) -> Vec<Line
         .iter()
         .map(|r| {
             let finish = if r.times.late {
-                format!("{} late", r.times.finish)
+                format!("{} late", r.times.finish.full())
             } else {
-                r.times.finish.clone()
+                r.times.finish.full().to_string()
             };
             vec![
                 r.project.clone().into(),
                 r.version.clone().into(),
                 r.times.started.clone().into(),
-                r.times.cut.clone().into(),
-                match r.times.left.as_str() {
+                r.times.cut_at.clone().into(),
+                match r.times.left.full() {
                     "queued" => cell("queued".to_string(), p.dim()),
                     left => warn_if(left, left == "over"),
                 },
-                r.done.clone().into(),
+                r.done.full().into(),
                 warn_if(&finish, r.times.late),
                 (if r.build == "none" {
                     "-"
@@ -562,7 +561,7 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut head = vec![
         r.id.clone().unwrap_or_else(|| "no id".into()),
         group(r),
-        r.lane.clone(),
+        r.who().to_string(),
     ];
     head.extend(r.version.iter().cloned());
     head.push(r.state.clone());
@@ -572,7 +571,7 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
         .into_iter()
         .map(|l| clip_line(Line::styled(l, p.head()), w))
         .collect();
-    let words: Vec<&str> = r.text.split_whitespace().collect();
+    let words: Vec<&str> = r.row_text.split_whitespace().collect();
     out.extend(
         wrap(&words, " ", w)
             .into_iter()
@@ -630,7 +629,7 @@ fn status_line(v: &TaskView, p: Palette, w: usize) -> Line<'static> {
             Kind::Add => format!(
                 "Add to {} ({}), #urgent, #high, #normal or #low to set it: ",
                 group(&pr.row),
-                pr.row.lane
+                pr.row.who()
             ),
             Kind::Proof => "Done, the proof (pr:N or a URL): ".into(),
             Kind::Unverified => "Done unverified, because: ".into(),
@@ -655,8 +654,8 @@ pub(crate) mod tests {
     use crate::fit::plain;
 
     pub fn fixture() -> Feed {
-        let row = |profile: &str, project: Option<&str>, lane: &str, prio: &str, text: &str| Row {
-            section: Some(
+        let row = |profile: &str, project: Option<&str>, owner: &str, prio: &str, text: &str| Row {
+            section_id: Some(
                 match prio {
                     "urgent" => "now",
                     "high" => "next",
@@ -666,18 +665,18 @@ pub(crate) mod tests {
             ),
             profile: profile.into(),
             project: project.map(String::from),
-            lane: lane.into(),
+            owner: Some(owner.into()),
             version: Some("v0.1.0".into()),
             state: "open".into(),
             priority: prio.into(),
-            text: text.into(),
+            row_text: text.into(),
             title: hub_core::display::Shown::title(text),
-            sheet: format!("/v/{profile}/{}/{lane}.md", project.unwrap_or_default()),
-            raw: format!("- [ ] {text}"),
+            sheet: format!("/v/{profile}/{}/{owner}.md", project.unwrap_or_default()),
+            raw_line: format!("- [ ] {text}"),
             ..Default::default()
         };
         Feed {
-            today: "2026-11-04".into(),
+            day: "2026-11-04".into(),
             projects: vec![
                 tasks::Project {
                     profile: "bnb".into(),
@@ -699,7 +698,7 @@ pub(crate) mod tests {
             ],
             done: vec![Row {
                 state: "done".into(),
-                section: Some("done".into()),
+                section_id: Some("done".into()),
                 closed: Some("2026-11-03".into()),
                 prs: vec!["63".into()],
                 ..row("bnb", Some("demo"), "agent", "high", "ship the title")
@@ -742,9 +741,9 @@ pub(crate) mod tests {
         v.key(KeyEvent::from(KeyCode::Enter), Some(f), 10)
     }
 
-    /// Board on its `all` chip, every lane's rows: the keys these tests drive are the same on any
-    /// chip, and the fixture's rows span the lanes.
-    fn every_lane() -> TaskView {
+    /// Board on its `all` chip, every owner's rows: the keys these tests drive are the same on any
+    /// chip, and the fixture's rows span both owners.
+    fn every_owner() -> TaskView {
         let mut v = TaskView::default();
         v.table.view.state = "all".into();
         v
@@ -785,7 +784,7 @@ pub(crate) mod tests {
         assert!(at("TITLE") > at("AREA") && at("AREA") > at("TYPE"), "{s}");
         assert!(text(&f, &v, 160).contains("v0.1.0"));
         // j/k follow the page's order, not the feed's.
-        let order: Vec<&str> = shown(&f, &v).iter().map(|r| r.text.as_str()).collect();
+        let order: Vec<&str> = shown(&f, &v).iter().map(|r| r.row_text.as_str()).collect();
         assert_eq!(
             order,
             [
@@ -815,7 +814,7 @@ pub(crate) mod tests {
     #[test]
     fn the_view_keys_go_through_the_table_and_the_row_keys_stay_the_rows() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         v.key(key('/'), Some(&f), 10);
         assert!(v.typing());
         typed(&mut v, &f, "GARDEN");
@@ -833,7 +832,7 @@ pub(crate) mod tests {
         v.key(key('/'), Some(&f), 10);
         typed(&mut v, &f, "owner:agent");
         enter(&mut v, &f);
-        assert_eq!(shown(&f, &v)[0].text, "sweep the logs");
+        assert_eq!(shown(&f, &v)[0].row_text, "sweep the logs");
         assert!(
             text(&f, &v, 120).contains("2 rows on all;"),
             "the open and the closed agent row"
@@ -862,7 +861,7 @@ pub(crate) mod tests {
         assert_eq!(v.table.view.sort, "priority");
         assert!(text(&f, &v, 120).contains("PRIORITY v"));
         v.key(key('S'), Some(&f), 10);
-        assert_eq!(shown(&f, &v)[0].text, "water the beds");
+        assert_eq!(shown(&f, &v)[0].row_text, "water the beds");
         assert!(matches!(v.key(key('s'), Some(&f), 10), Ask::Write(..)));
         v.key(KeyEvent::from(KeyCode::Esc), Some(&f), 10);
         assert_eq!(
@@ -878,7 +877,7 @@ pub(crate) mod tests {
     #[test]
     fn a_write_after_a_search_lands_on_the_row_on_screen() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         v.table.view.q = "garden".into();
         let Ask::Write(label, w) = v.key(key('s'), Some(&f), 10) else {
             panic!("start runs")
@@ -890,7 +889,7 @@ pub(crate) mod tests {
     #[test]
     fn writes_carry_the_rows_raw_line() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         let Ask::Write(label, w) = v.key(key('s'), Some(&f), 10) else {
             panic!("start runs")
         };
@@ -971,8 +970,8 @@ pub(crate) mod tests {
     #[test]
     fn move_edit_and_the_version_keys_carry_the_rows_raw_line() {
         let f = fixture();
-        let mut v = every_lane();
-        assert_eq!(v.selected(&f).unwrap().text, "fix the menu");
+        let mut v = every_owner();
+        assert_eq!(v.selected(&f).unwrap().row_text, "fix the menu");
 
         v.key(key('m'), Some(&f), 10);
         typed(&mut v, &f, "garden v0.2.0");
@@ -1059,9 +1058,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn add_goes_to_the_selected_rows_project_and_lane() {
+    fn add_goes_to_the_selected_rows_project_and_owner() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         v.key(key('j'), Some(&f), 10);
         let sel = v.selected(&f).unwrap().clone();
         v.key(key('a'), Some(&f), 10);
@@ -1070,7 +1069,7 @@ pub(crate) mod tests {
         let Ask::Write(label, w) = enter(&mut v, &f) else {
             panic!("add runs")
         };
-        assert_eq!(label, format!("add to {} ({})", group(&sel), sel.lane));
+        assert_eq!(label, format!("add to {} ({})", group(&sel), sel.who()));
         let a = tasks::argv(&w).unwrap();
         assert!(
             a.ends_with(&["--".into(), "q1 menu sticks #urgent".into()]),
@@ -1087,13 +1086,13 @@ pub(crate) mod tests {
     #[test]
     fn a_new_read_keeps_the_selection_on_its_line() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         v.table.sel = 1;
         let was = v.selected(&f).cloned();
         let mut fewer = fixture();
         fewer.rows.remove(1);
         v.reselect(was, &fewer);
-        assert_eq!(v.selected(&fewer).unwrap().text, "sweep the logs");
+        assert_eq!(v.selected(&fewer).unwrap().row_text, "sweep the logs");
         v.reselect(None, &Feed::default());
         assert_eq!(v.table.sel, 0);
     }
@@ -1101,8 +1100,8 @@ pub(crate) mod tests {
     #[test]
     fn one_project_wraps_its_rows_whole_and_t_tags_the_selected_one() {
         let mut f = fixture();
-        f.rows[1].text = "fix the menu so the back button maps".into();
-        f.rows[1].title = hub_core::display::Shown::title(&f.rows[1].text);
+        f.rows[1].row_text = "fix the menu so the back button maps".into();
+        f.rows[1].title = hub_core::display::Shown::title(&f.rows[1].row_text);
         f.rows[1].size = Some("m".into());
         let mut v = TaskView {
             project: Some(("bnb".into(), "demo".into())),
@@ -1185,7 +1184,7 @@ pub(crate) mod tests {
         r.since = Some("2026-10-27".into());
         r.marker = Some("carried:3 id:bnb-7".into());
         r.line = 36;
-        r.text = "fix the menu so the back button returns to the map".into();
+        r.row_text = "fix the menu so the back button returns to the map".into();
         let l: Vec<String> = preview(&f.rows[1], Palette { no_color: true }, 30)
             .iter()
             .map(plain)

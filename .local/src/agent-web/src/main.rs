@@ -11,6 +11,7 @@
 //! which only proxies; Sign in with Forgejo (see `auth`) is the real gate.
 
 mod alerts;
+mod asks;
 mod assets;
 mod audit;
 mod auth;
@@ -50,6 +51,7 @@ mod releases;
 mod remote;
 mod reports;
 mod reqlog;
+mod restarts;
 mod schedules;
 mod sessions;
 mod settings;
@@ -73,6 +75,7 @@ use std::time::Duration;
 use agent_core::paths::{JSON, JSONL, MD};
 use agent_core::{agent, parked, session};
 use anyhow::Result;
+use asks::{answer, ask_preview, ask_trace, park};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -82,7 +85,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hub_core::home::{Home, Need};
-use hub_core::session_actions::{self as actions, Fail, Failure, Runner};
+use hub_core::session_actions::{self as actions, Fail, Failure};
 use hub_core::session_table::{self, Live};
 use hub_core::table::{self, Summary, View};
 use hub_core::{boards, transcript};
@@ -148,7 +151,7 @@ struct AppState {
     queue: queue::Cache,
     /// judge-eval's answer, which Runners, Log Judges and a judge's runner page read (`fleet.rs`).
     fleet: fleet::Cache,
-    /// `fleet-shepherd stats`, which Log's Rundowns and Sessions' Shepherd read (`shepherd.rs`).
+    /// The shepherd's stats, which Log's Rundowns and Sessions' Shepherd read (`shepherd.rs`).
     shepherd: shepherd::Cache,
     /// The one read of the sessions, which `/api/agents` (the sidebar every page draws first) and the Sessions table share.
     live: cache::EventCache<Live, AGENTS_SECS>,
@@ -158,6 +161,7 @@ struct AppState {
     push: push::Pusher,
     /// What `/api/phone*` reads from the environment: the HA token, and the `notes` it runs.
     phone: phone::Config,
+    restarts: restarts::Sources,
     /// `/api/watch` as served: the fleet state with its asks, and the shepherd's transitions.
     watch: cache::EventCache<(Bytes, bool), WATCH_SECS>,
 }
@@ -196,7 +200,7 @@ fn failed(f: Failure) -> (StatusCode, String) {
         Fail::Failed | Fail::NotRun => StatusCode::BAD_GATEWAY,
         Fail::TimedOut => StatusCode::GATEWAY_TIMEOUT,
     };
-    (code, f.words)
+    (code, f.words().to_string())
 }
 
 /// The state every handler shares, over one event channel. Its own function so a test builds the
@@ -217,6 +221,7 @@ fn new_state(
         handoffs: auth::Handoffs::default(),
         sites,
         phone,
+        restarts: restarts::Sources::load(),
         actions: feed::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
@@ -323,12 +328,12 @@ fn phone_routes(state: &Shared) -> Router<Shared> {
         .layer(middleware::from_fn_with_state(state.clone(), phone::gate))
 }
 
-/// The probe and the phone token's verdicts, both with no key: the second holds counts and times
-/// only, so a watch needs no Secret (`phone::health`).
+/// The probe and the keyless health documents: no credential and nothing from a request, so a watch needs no Secret.
 fn health_routes() -> Router<Shared> {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/healthz/phone", get(phone::health))
+        .route("/healthz/restarts", get(restarts::health))
 }
 
 /// The Log tab's per-record routes: one read-only table over each record.
@@ -544,10 +549,12 @@ fn is_write(method: &Method, path: &str) -> bool {
 /// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read. An answer
 /// made from a kept read such a write outdated carries `x-before-write: 1` (`cache::stamped`),
-/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`).
+/// so the page keeps the write it settled on top of it (static/query.js `queryPinned`). The deploy
+/// check's requests are answered from the kept reads alone (`cache::asks_kept_only`).
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
-    let (mut res, before) = cache::stamped(next.run(req)).await;
+    let kept = cache::asks_kept_only(req.headers());
+    let (mut res, before) = cache::stamped(cache::kept_only_if(kept, next.run(req))).await;
     if before {
         res.headers_mut().insert(
             header::HeaderName::from_static(cache::BEFORE_WRITE),
@@ -751,102 +758,6 @@ async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
     }
 }
 
-/// One `agent-ask` write through the one runner (`System`: answered at `RUN_MAX`, the session
-/// ids dropped); a failure is answered by its kind (`failed`).
-async fn ask_write(args: Vec<String>) -> ApiResult<StatusCode> {
-    tokio::task::spawn_blocking(move || actions::System.attempt(&args, &[]))
-        .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map(|_| StatusCode::NO_CONTENT)
-        .map_err(failed)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ParkBody {
-    id: String,
-    /// true puts a parked ask back on the boards now.
-    #[serde(default)]
-    unpark: bool,
-}
-
-/// Park an ask until the revisit date agent-ask gives it from its item's priority, or unpark it.
-async fn park(Json(b): Json<ParkBody>) -> ApiResult<StatusCode> {
-    if !ask_id_ok(&b.id) {
-        return Err(bad(StatusCode::BAD_REQUEST, "bad ask id"));
-    }
-    let verb = if b.unpark { "unpark" } else { "park" };
-    ask_write(actions::argv(&["agent-ask", verb, &b.id])).await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AnswerBody {
-    id: String,
-    answer: String,
-}
-
-/// An ask id as agent-ask makes them (mktemp's letters and digits), so nothing else reaches argv.
-fn ask_id_ok(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// One ask's Full log (`boards::ask_trace`): its timeline and the judge's call line as worded
-/// rows, and the Langfuse link. Read only when the card's Full log fold is opened.
-async fn ask_trace(UrlPath(id): UrlPath<String>) -> ApiResult<Json<boards::AskTrace>> {
-    if !ask_id_ok(&id) {
-        return Err(bad(StatusCode::BAD_REQUEST, "bad ask id"));
-    }
-    cache::off(move || boards::ask_trace(&actions::System, &id))
-        .await
-        .and_then(|r| r)
-        .map(Json)
-        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
-}
-
-/// An ask's `n`th preview image, only one under the outbound ledger (hub-core `outbound::preview`).
-async fn ask_preview(UrlPath((id, n)): UrlPath<(String, usize)>) -> ApiResult<Response> {
-    if !ask_id_ok(&id) {
-        return Err(bad(StatusCode::BAD_REQUEST, "bad ask id"));
-    }
-    let (mime, bytes) = tokio::task::spawn_blocking(move || {
-        let ledger = hub_core::boards::outbound_dir();
-        let (path, mime) = hub_core::outbound::preview(&boards::asks_dir(), &ledger, &id, n)?;
-        std::fs::read(&path)
-            .map(|b| (mime, b))
-            .map_err(|e| format!("{}: {e}", path.display()))
-    })
-    .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
-    // A preview is the ledger's copy and never changes, so the browser keeps it across re-renders.
-    let keep = "private, max-age=86400, immutable";
-    Ok((
-        [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, keep)],
-        bytes,
-    )
-        .into_response())
-}
-
-async fn answer(Json(b): Json<AnswerBody>) -> ApiResult<StatusCode> {
-    if !ask_id_ok(&b.id) {
-        return Err(bad(StatusCode::BAD_REQUEST, "bad ask id"));
-    }
-    let answer = cli::plain_text(b.answer.trim(), MAX_ANSWER).ok_or_else(|| {
-        bad(
-            StatusCode::BAD_REQUEST,
-            "an answer is plain text, under 8 KB",
-        )
-    })?;
-    if answer.is_empty() {
-        return Err(bad(StatusCode::BAD_REQUEST, "empty answer"));
-    }
-    ask_write(actions::argv(&["agent-ask", "answer", &b.id, &answer])).await
-}
-
 async fn watch_board(State(s): State<Shared>) -> ApiResult<Response> {
     let read = s
         .watch
@@ -856,19 +767,16 @@ async fn watch_board(State(s): State<Shared>) -> ApiResult<Response> {
     Ok(([(header::CONTENT_TYPE, "application/json")], read.0.clone()).into_response())
 }
 
-/// `/api/watch`'s body, and whether it may be kept: a failed `agent-ask list` is named in the
-/// state's `unreadable` and served, never kept. Blocking: the fleet state read runs it.
+/// `/api/watch`'s body, and whether it may be kept: one that did not serialize is served, never
+/// kept. Blocking: the fleet state read runs it.
 fn read_watch() -> (Bytes, bool) {
     let watch = boards::watch(
         &boards::fleet_state(),
         &boards::shepherd_dir().join("watch.log"),
         &actions::System,
     );
-    let asks_read = !watch.state["unreadable"]
-        .as_array()
-        .is_some_and(|u| u.iter().any(|s| s == "agent-ask"));
     match serde_json::to_vec(&watch) {
-        Ok(b) => (Bytes::from(b), asks_read),
+        Ok(b) => (Bytes::from(b), true),
         Err(e) => {
             eprintln!("agent-web: watch: {e}");
             (
@@ -1003,7 +911,7 @@ async fn home_waiting(State(s): State<Shared>) -> ApiResult<Json<hub_core::home:
 async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     let infra = s.infra.infra().await;
     if !infra.ok {
-        let why = infra.error.as_deref().unwrap_or("did not answer");
+        let why = infra.error.as_ref().map_or("did not answer", |e| e.full());
         return Err(bad(StatusCode::BAD_GATEWAY, format!("Prometheus: {why}")));
     }
     Ok(Json(serde_json::json!({

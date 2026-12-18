@@ -12,7 +12,7 @@
         "additionalProperties": false,
         "required": [
           "project",
-          "lane",
+          "owner",
           "key",
           "reason",
           "tier",
@@ -28,7 +28,7 @@
           "project": {
             "type": "string"
           },
-          "lane": {
+          "owner": {
             "type": "string"
           },
           "key": {

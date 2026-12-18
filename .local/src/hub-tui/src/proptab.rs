@@ -102,13 +102,16 @@ impl ProposalsView {
                 w,
             )
         };
-        let mut out = vec![field("proposal", r.title.full()), field("why", &r.why)];
-        if !r.evidence.is_empty() {
-            out.push(field("evidence", &r.evidence));
+        let mut out = vec![
+            field("proposal", r.title.full()),
+            field("why", r.why.full()),
+        ];
+        if !r.evidence_ref.is_empty() {
+            out.push(field("evidence", &r.evidence_ref));
         }
-        out.push(field("accept runs", &r.does));
+        out.push(field("accept runs", &r.command));
         if let Some(e) = &r.error {
-            out.push(field("last failed", e));
+            out.push(field("last failed", e.full()));
         }
         out.push(field("expires", &r.expires));
         out

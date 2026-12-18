@@ -1,19 +1,19 @@
 //! The store ops of intake admission (admit.rs): what the bash wrappers in lib/holds.sh call. Each
-//! takes its values as flags (a title or a command may start with `-`); land-step also reads the hold
-//! world its wrapper passes (`cli::HOLD_WORLD`).
+//! takes its values as flags (a title or a command may start with `-`). An add's land step and job
+//! gates are decided in its admit step (addsteps.rs, its op addstepops).
 //!
 //! Exit: 0 done (the answer on stdout); 1 the op's own no; admit::EX_HELD and admit::EX_GATED an add
 //! the queue does not take; 64 a call or a refusal the op prints as `agent-queue: <why>`.
 
 use super::admit::{self, Said};
-use super::cli::{hold_world, only_world, EX_NO};
-use super::{hold, writers};
+use super::cli::EX_NO;
+use super::writers;
 use crate::call::Call;
 use crate::clock;
 use std::path::{Path, PathBuf};
 
 /// The admission ops: each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 11] = [
+const OPS: [(&str, bool, &[&str]); 6] = [
     (
         "admission-log",
         false,
@@ -32,24 +32,7 @@ const OPS: [(&str, bool, &[&str]); 11] = [
         false,
         &["--days", "--log", "--runnable", "--json"],
     ),
-    ("land-step", true, &["--item", "--title", "--line", "--pr"]),
     ("job-check", false, &["--run", "--running"]),
-    (
-        "job-admit",
-        false,
-        &["--mode", "--run", "--running", "--text"],
-    ),
-    (
-        "job-keep-gates",
-        false,
-        &["--mode", "--pulled", "--after-rows"],
-    ),
-    ("row-guard", false, &["--row", "--shaped", "--from"]),
-    (
-        "row-door",
-        false,
-        &["--row", "--running", "--board", "--profile"],
-    ),
     ("story-refused", false, &["--story", "--slug"]),
     (
         "overflow-say",
@@ -68,7 +51,7 @@ pub(super) fn v<'a>(c: &'a Call, name: &str) -> &'a str {
     c.flag(name).unwrap_or("")
 }
 
-fn say(s: &Said) -> i32 {
+pub(super) fn say(s: &Said) -> i32 {
     for l in &s.err {
         eprintln!("{l}");
     }
@@ -80,7 +63,12 @@ fn say(s: &Said) -> i32 {
 
 /// The held-days window, or None with why on stderr.
 fn days(c: &Call) -> Option<i64> {
-    match admit::held_days(v(c, "--days")) {
+    window(v(c, "--days"))
+}
+
+/// The held-days window of a setting's raw value, or None with why on stderr.
+fn window(raw: &str) -> Option<i64> {
+    match admit::held_days(raw) {
         Ok(d) => Some(d),
         Err(why) => {
             if !why.is_empty() {
@@ -91,21 +79,38 @@ fn days(c: &Call) -> Option<i64> {
     }
 }
 
-/// `admission-log --from --project --slug --title --why`: one line in `--log`, which keeps the
-/// window only; exit 1, the log left as it is, when the window cannot be read. Called under the
-/// queue lock: the log is rewritten through a tmp file.
+/// `admission-log --from --project --slug --title --why`: [`admission_log`] over the flags.
 fn op_admission_log(c: &Call) -> Result<i32, String> {
-    let Some(d) = days(c) else { return Ok(EX_NO) };
-    let log = Path::new(c.need("--log")?);
+    admission_log(
+        v(c, "--days"),
+        Path::new(c.need("--log")?),
+        [
+            v(c, "--from"),
+            v(c, "--project"),
+            v(c, "--slug"),
+            v(c, "--title"),
+            v(c, "--why"),
+        ],
+    )
+}
+
+/// One line `[from, project, slug, title, why]` in `log`, which keeps the window of `days` (the
+/// held-days setting) only; exit 1, the log left as it is, when the window or the log cannot be
+/// read. Called under the queue lock: the log is rewritten through a tmp file.
+pub(super) fn admission_log(days: &str, log: &Path, words: [&str; 5]) -> Result<i32, String> {
+    let Some(d) = window(days) else {
+        return Ok(EX_NO);
+    };
     let now = clock::now();
     let at = clock::utc_z(now);
+    let [from, project, slug, title, why] = words;
     let line = [
         ("at", at.as_str()),
-        ("from", v(c, "--from")),
-        ("project", v(c, "--project")),
-        ("slug", v(c, "--slug")),
-        ("title", v(c, "--title")),
-        ("why", v(c, "--why")),
+        ("from", from),
+        ("project", project),
+        ("slug", slug),
+        ("title", title),
+        ("why", why),
     ];
     let old = match std::fs::read_to_string(log) {
         Ok(t) => t,
@@ -143,40 +148,13 @@ fn op_admission(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-fn op_land_step(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let mut e = hold::Eval::new(&w);
-    let step = admit::land_step(
-        v(c, "--item"),
-        v(c, "--title"),
-        v(c, "--line"),
-        v(c, "--pr"),
-        |r| e.pr_state(r),
-    );
-    Ok(i32::from(!step))
-}
-
 /// Where the agentctl runner confs live: AGENTCTL_CONF_DIR, else the stowed ones.
-fn conf_dir() -> PathBuf {
+pub(super) fn conf_dir() -> PathBuf {
     match std::env::var_os("AGENTCTL_CONF_DIR") {
         Some(d) if !d.is_empty() => d.into(),
         _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
             .join(".config/agentctl/agents"),
     }
-}
-
-fn op_job_admit(c: &Call) -> Result<i32, String> {
-    let text = admit::job_admit(
-        v(c, "--mode"),
-        v(c, "--run"),
-        v(c, "--running"),
-        v(c, "--text"),
-        &conf_dir(),
-    )?;
-    if let Some(t) = text {
-        println!("{t}");
-    }
-    Ok(0)
 }
 
 fn op_board_hold(c: &Call) -> Result<i32, String> {
@@ -207,38 +185,13 @@ fn refuse(msg: Option<String>, rc: i32) -> i32 {
 
 /// The op `c` names, none when it is not an admission op.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, world, own) = OPS.iter().find(|(o, _, _)| *o == c.op)?;
-    let flags = if *world {
-        only_world(c, own)
-    } else {
-        c.only(own)
-    };
-    if let Err(e) = flags {
+    if let Err(e) = c.owned_world(&OPS)? {
         return Some(Err(e));
     }
     Some(match c.op.as_str() {
         "admission-log" => op_admission_log(c),
         "admission" => op_admission(c),
-        "land-step" => op_land_step(c),
         "job-check" => admit::job_check(v(c, "--run"), v(c, "--running"), &conf_dir()).map(|()| 0),
-        "job-admit" => op_job_admit(c),
-        "job-keep-gates" => admit::job_keep_gates(
-            v(c, "--mode"),
-            v(c, "--pulled") == "1",
-            v(c, "--after-rows"),
-        )
-        .map(|()| 0),
-        "row-guard" => {
-            admit::row_guard(v(c, "--row"), v(c, "--shaped"), v(c, "--from")).map(|()| 0)
-        }
-        "row-door" => {
-            let row = v(c, "--row");
-            let cmd = admit::promote_cmd(v(c, "--board"), v(c, "--profile"), row);
-            Ok(refuse(
-                admit::row_door(row, v(c, "--running"), &cmd),
-                admit::EX_HELD,
-            ))
-        }
         "story-refused" => Ok(refuse(
             admit::story_refused(v(c, "--story"), v(c, "--slug")),
             admit::EX_GATED,
@@ -314,32 +267,15 @@ mod tests {
     }
 
     #[test]
-    fn the_door_and_the_story_keep_their_exits() {
-        let door = |running| {
-            call(
-                "row-door",
-                &[
-                    ("--row", "ar-1"),
-                    ("--running", running),
-                    ("--board", "b"),
-                    ("--profile", ""),
-                ],
-            )
-        };
-        assert_eq!(door(""), admit::EX_HELD);
-        assert_eq!(door("1"), 0);
+    fn the_story_keeps_its_exits() {
         let story = |s| call("story-refused", &[("--story", s), ("--slug", "x")]);
         assert_eq!(story("gated"), admit::EX_GATED);
         assert_eq!(story(""), 0);
     }
 
     #[test]
-    fn the_guards_refuse_with_64() {
-        let guard = [("--row", "x"), ("--shaped", ""), ("--from", "")];
-        assert_eq!(call("row-guard", &guard), 64);
-        let keep = [("--mode", "job"), ("--pulled", "0"), ("--after-rows", "")];
-        assert_eq!(call("job-keep-gates", &keep), 64);
-        assert_eq!(run(&["row-guard", "--nope", "x"]), 64, "an unknown flag");
+    fn an_unknown_flag_is_refused_with_64() {
+        assert_eq!(run(&["job-check", "--nope", "x"]), 64);
     }
 
     #[test]

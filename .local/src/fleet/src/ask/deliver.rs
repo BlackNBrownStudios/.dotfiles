@@ -1,16 +1,15 @@
 //! Getting an answer back to its session: `deliver` (typed into each live session waiting on the ask,
-//! a board row when nothing else takes it, its resume, the queue items held on it, the waiting items
-//! it names back in the queue) and `wait-delivered`. The claim and its finish are state.rs's. The glue
-//! that stays bash runs as a child: session.sh's `live_row` and `in_dialog`, fleet-hosts.sh's
-//! `fleet_host_run` for a session on a fleet worker, dispatch-wake.sh's `dispatch_wake`, and the
-//! `agent-panel`, `notes`, `ask-resume` and queue commands.
+//! a board row when nothing else takes it, its resume, the queue items held on it) and `wait-delivered`. The claim and its finish are state.rs's; a
+//! session's live row is session.rs's. The shared libs it calls through the bridge: fleet-hosts.sh's
+//! `fleet_host_run` for a session on a fleet worker and dispatch-wake.sh's `dispatch_wake`; it runs
+//! the `agent-panel`, `notes`, `ask-resume` and queue commands.
 
 use super::answer::first;
 use super::reply::oneline;
 use super::route::board_of;
+pub(crate) use super::session::{live_row, Live};
 use super::state;
 use super::sys::{self, Env, Opt};
-use crate::json::{self, Value};
 use agent_core::asks::{files, Ask, Scope};
 use agent_core::send::BUSY_EXIT;
 use std::collections::HashSet;
@@ -26,43 +25,6 @@ const SIGTERM: i32 = 15; // mechanism: the signal number, the same on Linux and 
 
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
-}
-
-/// A session's agent-panel row while it lives: the JSON line `live_row` printed, and it read.
-pub(crate) struct Live {
-    pub raw: String,
-    pub row: Value,
-}
-
-impl Live {
-    fn s(&self, key: &str) -> &str {
-        self.row.at(key).as_str().unwrap_or("")
-    }
-
-    /// The worker the session runs on, empty when it runs here.
-    pub fn host(&self) -> &str {
-        self.s("host")
-    }
-
-    /// ` on <host>` for a session on a worker, else nothing.
-    fn on_host(&self) -> String {
-        match self.host() {
-            "" => String::new(),
-            h => format!(" on {h}"),
-        }
-    }
-}
-
-/// The agent-panel row of session `sid` while it lives, here or on a worker (session.sh `live_row`).
-/// Err with the exit code when the session is unseen, not gone: agent-panel list could not be read
-/// (live_row status 2) or the bridge failed. A caller that acts on "gone" waits for a read that works.
-pub(crate) fn live_row(sid: &str) -> Result<Option<Live>, i32> {
-    let r = sys::bash_fn("live_row \"$1\"", &[sid]);
-    if !r.ok() {
-        return Err(r.code);
-    }
-    let raw = r.out.lines().next().unwrap_or("").to_string();
-    Ok(json::parse(&raw).map(|row| Live { raw, row }))
 }
 
 /// The answer as the asking session is told it; a judge's names its rule and that the human can
@@ -147,7 +109,8 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     }
     w.extend([
         board.as_str(),
-        "--agent",
+        "--owner",
+        "agent",
         "add",
         &row,
         "--origin",
@@ -164,7 +127,7 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     }
 }
 
-/// Answering IS starting (the entry's header). Only the model resume obeys runner.ask-resume.ENABLED:
+/// Answering IS starting (usage.txt, "ANSWERING IS STARTING"). Only the model resume obeys runner.ask-resume.ENABLED:
 /// typing the answer into a live session and waking dispatch for held items are deliveries, not
 /// calls, and run with the runner off. ask-resume marks before it runs and detaches the long work, so
 /// this returns promptly; its failure must not fail the answer. A prompt resume carries on the asker's
@@ -221,163 +184,11 @@ fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
 /// timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
 fn start_held() {
     sys::bash(
+        &["dispatch-wake.sh"],
         "dispatch_wake \"$1\"",
         &["agent-ask answer released held items"],
         &Opt::silent(),
     );
-}
-
-/// `cmd`'s words after the queue command, its stdout and stderr dropped: whether it worked.
-fn queue_ok(env: &Env, more: &[&str]) -> bool {
-    sys::run(
-        &sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), more),
-        &Opt::silent(),
-    )
-    .ok()
-}
-
-/// The tasks and sessions of every pending ask but the one in `file`: an item one of them names still
-/// waits on that one.
-fn others_pending(env: &Env, file: &Path) -> HashSet<String> {
-    let mut others = HashSet::new();
-    for f in files(&env.root, Scope::All) {
-        let ask = env.ask(&f);
-        if f == file || ask.get("status") != "pending" {
-            continue;
-        }
-        others.insert(ask.get("task").to_string());
-        others.extend(env.sessions(&ask));
-    }
-    others.remove("");
-    others
-}
-
-/// Whether the waiting `item` is one the ask in `file` names: by its `task:`, or, with none, by the
-/// item's latest session (the last of its `sessions:`, the one that left it waiting) being a session on
-/// the ask, earlier ones being history; or the item names the ask itself (its `ask:` field, or the
-/// `ask:<id>` tag an item `requeue --ask` held keeps when fleet-dispatch reap_ask_held parks it here,
-/// ar-7309). An ask with a task names its asker's item by it, and a session a shared blocker attached
-/// by that rule.
-fn names_item(ask: &Ask, sids: &[String], item: &Value) -> bool {
-    let (id, task, asker) = (ask.get("id"), ask.get("task"), ask.get("claude_session"));
-    let s = |k: &str| item.at(k).as_str().unwrap_or("").to_string();
-    let last = s("sessions").split_whitespace().last().map(str::to_string);
-    let tag = format!("ask:{id}");
-    (!task.is_empty() && s("slug") == task)
-        || last.is_some_and(|x| sids.contains(&x) && (task.is_empty() || x != asker))
-        || s("ask") == id
-        || has_ask_tag(&s("tags"), &tag)
-}
-
-/// Whether `tags` holds `ask:<id>` or `ask:<id>=<options>`.
-fn has_ask_tag(tags: &str, tag: &str) -> bool {
-    tags.split_whitespace()
-        .any(|t| t == tag || t.starts_with(&format!("{tag}=")))
-}
-
-/// Each waiting queue item the answer names goes back to the queue with an `ask:<id>` tag, so its
-/// next brief carries the decision (fleet-dispatch ask_decisions); its slug is returned. Left as it is:
-/// an item with a live session (the answer was typed into it, and reap moves it on), and one another
-/// pending ask names, which still waits on that one. Any answer requeues, as any answer releases a held
-/// item (agent-queue ask_pending). Why (ar-6242): VZtnyM's answer went to its resume, `reopen`
-/// deferred to the board row held on it, and ar-5519 sat waiting 11h unstarted. An ask with options
-/// tags `ask:<id>=<every option>`: agent-queue refuses a bare `ask:<id>` on one, so every such answer
-/// left its item waiting (ar-6520, ask KchbZD). Err, moving none, when the panel could not show an
-/// item's session (live_row): the caller waits for a read that works, or the item would be stranded
-/// with its answer spent. None moves before every one is read, so a retry finds the same items.
-fn requeue_waiting(env: &Env, file: &Path, ask: &Ask) -> Result<Vec<String>, ()> {
-    let r = sys::run(
-        &sys::with(
-            env.ctx.s("AGENT_ASK_QUEUE_CMD"),
-            &["list", "--json", "--state", "waiting"],
-        ),
-        &Opt::quiet(),
-    );
-    if !r.ok() || r.out.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let sids = env.sessions(ask);
-    let named: Vec<Value> = json::stream(&r.out)
-        .map_while(Result::ok)
-        .map(|(v, _)| v)
-        .filter(|i| names_item(ask, &sids, i))
-        .collect();
-    // Every ask file is read for this, so only once an item is named.
-    let others = if named.is_empty() {
-        HashSet::new()
-    } else {
-        others_pending(env, file)
-    };
-    let (mut go, mut unseen) = (Vec::new(), false);
-    for item in named {
-        let s = |k: &str| item.at(k).as_str().unwrap_or("").to_string();
-        let slug = s("slug");
-        if slug.is_empty() || others.contains(&slug) {
-            continue;
-        }
-        match item_free(&others, &s("sessions")) {
-            Ok(true) => go.push((slug, s("tags"))),
-            Ok(false) => {}
-            Err(sid) => {
-                eprintln!("agent-ask: {} names waiting item {slug}, whose session {sid} is unseen (agent-panel list failed); it stays waiting", ask.get("id"));
-                unseen = true;
-            }
-        }
-    }
-    if unseen {
-        return Err(());
-    }
-    Ok(go
-        .into_iter()
-        .filter(|(slug, tags)| requeue_one(env, ask, slug, tags))
-        .map(|(slug, _)| slug)
-        .collect())
-}
-
-/// Whether a waiting item with these `sessions` is free to requeue: none is another pending ask's or
-/// live. Err names the first one the panel could not show, read in order, as the bash did.
-fn item_free(others: &HashSet<String>, sessions: &str) -> Result<bool, String> {
-    for x in sessions.split_whitespace() {
-        if others.contains(x) {
-            return Ok(false);
-        }
-        match live_row(x) {
-            Ok(None) => {}
-            Ok(Some(_)) => return Ok(false),
-            Err(_) => return Err(x.to_string()),
-        }
-    }
-    Ok(true)
-}
-
-/// Tag the waiting `slug` with the ask and move it back to the queue; whether it moved. One that left
-/// waiting meanwhile has the tag taken off again, or its brief would carry a decision it was never
-/// released by.
-fn requeue_one(env: &Env, ask: &Ask, slug: &str, tags: &str) -> bool {
-    let (id, opts) = (ask.get("id"), ask.get("options"));
-    let tag = format!("ask:{id}");
-    let mut want = tags.to_string();
-    if !has_ask_tag(tags, &tag) {
-        let sep = if tags.is_empty() { "" } else { " " };
-        let eq = if opts.is_empty() {
-            String::new()
-        } else {
-            format!("={}", opts.replace('|', "+"))
-        };
-        want = format!("{tags}{sep}{tag}{eq}");
-    }
-    if queue_ok(env, &["set", slug, &format!("tags={want}")])
-        && queue_ok(env, &["move", slug, "queued", "--if", "waiting"])
-    {
-        return true;
-    }
-    if want != tags && !queue_ok(env, &["set", slug, &format!("tags={tags}")]) {
-        eprintln!(
-            "agent-ask: {slug} keeps a stray ask:{id} tag: agent-queue set {slug} tags={tags}"
-        );
-    }
-    eprintln!("agent-ask: {id} names waiting item {slug}, which did not go back to the queue: agent-queue move {slug} queued");
-    false
 }
 
 /// An ask from a live attended session is answered in that session too, so a board answer and a typed
@@ -387,7 +198,7 @@ fn requeue_one(env: &Env, ask: &Ask, slug: &str, tags: &str) -> bool {
 /// Enter was not taken. A fleet worker's row is typed in by that worker's agent-panel, over ssh
 /// (fleet_host_run). None when the answer went in, else why not, the failed delivery's note.
 fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
-    if sys::bash("in_dialog \"$1\"", &[&live.raw], &Opt::quiet()).ok() {
+    if live.in_dialog() {
         return Some("its session is in a dialog, so the answer was not typed into it".into());
     }
     let msg = format!("Answer to ask {}: {said}", ask.get("id"));
@@ -402,7 +213,13 @@ fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
     } else {
         let mut words = vec![host];
         words.extend(send);
-        sys::bash("fleet_host_run \"$@\"", &words, &to_err).code
+        sys::bash(
+            &["fleet-hosts.sh"],
+            "fleet_host_run \"$@\"",
+            &words,
+            &to_err,
+        )
+        .code
     };
     let session = ask.get("session");
     match rc {
@@ -523,19 +340,11 @@ impl Run<'_> {
 }
 
 impl Run<'_> {
-    /// The queue items the answer released or put back, and the dispatch kick that starts them.
-    fn released(&mut self, held: &[String], requeued: &[String]) {
+    /// The queue items the answer released, and the dispatch kick that starts them.
+    fn released(&mut self, held: &[String]) {
         if !held.is_empty() {
             self.went
                 .push(format!("{} queue item(s) held on it", held.len()));
-        }
-        if !requeued.is_empty() {
-            self.went.push(format!(
-                "waiting item(s) {} back in the queue",
-                requeued.join(", ")
-            ));
-        }
-        if !held.is_empty() || !requeued.is_empty() {
             start_held();
         }
     }
@@ -567,17 +376,13 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
         return defer(env, file, &stamp, "a session waiting on it");
     };
     // An answer that releases queue items held on the ask is their restart (start_held), so it files
-    // no row: the row was a second copy of work the queue already holds. A waiting item it names whose
-    // session ended goes back to the queue the same way, before the resume runs, so `reopen` reads it
-    // as a holder and does not start that session as well.
+    // no row: the row was a second copy of work the queue already holds. An item whose run stopped on
+    // the ask is one of them: fleet-dispatch queued it on its ask: tag (queue_on_ask).
     let held = released_by(env, &id, &run.answer);
-    let (requeued, resume) = if run.beside {
-        (Vec::new(), String::new())
+    let resume = if run.beside {
+        String::new()
     } else {
-        let Ok(requeued) = requeue_waiting(env, file, &run.ask) else {
-            return defer(env, file, &stamp, "a waiting queue item's session");
-        };
-        (requeued, run.ask.get("resume").to_string())
+        run.ask.get("resume").to_string()
     };
     let (unsent, live_asker, typed) = run.type_into(&rows);
     let took = if !skip.is_empty() || typed {
@@ -597,10 +402,10 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
     } else {
         runs
     };
-    let nothing_takes = takes.is_empty() && held.is_empty() && requeued.is_empty();
+    let nothing_takes = takes.is_empty() && held.is_empty();
     run.rows_or_row(&rows, unsent, nothing_takes);
     run.resume(&resume, runs, took);
-    run.released(&held, &requeued);
+    run.released(&held);
     finish(file, &stamp, &run);
     Delivery::Ran
 }
@@ -810,22 +615,23 @@ impl Watch {
             .saturating_duration_since(std::time::Instant::now())
             .as_secs()
             + 1;
-        let mut child = Command::new("timeout")
-            .arg(secs.to_string())
-            .args([
-                "inotifywait",
-                "-m",
-                "-e",
-                "close_write,moved_to",
-                "--format",
-                "%f",
-            ])
-            .arg(dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .ok()?;
+        let mut child = crate::spawn(
+            Command::new("timeout")
+                .arg(secs.to_string())
+                .args([
+                    "inotifywait",
+                    "-m",
+                    "-e",
+                    "close_write,moved_to",
+                    "--format",
+                    "%f",
+                ])
+                .arg(dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        )
+        .ok()?;
         let (tx, lines) = mpsc::channel();
         forward(child.stdout.take(), tx.clone());
         forward(child.stderr.take(), tx);
@@ -908,50 +714,5 @@ mod tests {
     fn board_text_keeps_printable_ascii_without_tags_and_cuts_at_240() {
         assert_eq!(board_text("a #tag\tb\u{2014}c\nd"), "a tagbcd");
         assert_eq!(board_text(&"x".repeat(300)).len(), 240);
-    }
-
-    #[test]
-    fn an_ask_tag_is_the_bare_id_or_the_id_with_its_options() {
-        assert!(has_ask_tag("p1 ask:A1", "ask:A1"));
-        assert!(has_ask_tag("ask:A1=a+b", "ask:A1"));
-        assert!(!has_ask_tag("ask:A12 ask:A1x=a", "ask:A1"));
-        assert!(!has_ask_tag("", "ask:A1"));
-    }
-
-    #[test]
-    fn a_waiting_item_is_named_by_task_last_session_ask_field_or_tag() {
-        let a = ask("id: A1\ntask: t1\nclaude_session: s1\nclaude_session: s2\n");
-        let sids = vec!["s1".to_string(), "s2".to_string()];
-        let item = |j: &str| json::parse(j).unwrap();
-        assert!(names_item(&a, &sids, &item(r#"{"slug":"t1"}"#)));
-        // With a task, the asker's own session does not name another item; an attached one does.
-        assert!(!names_item(
-            &a,
-            &sids,
-            &item(r#"{"slug":"x","sessions":"s0 s1"}"#)
-        ));
-        assert!(names_item(
-            &a,
-            &sids,
-            &item(r#"{"slug":"x","sessions":"s1 s2"}"#)
-        ));
-        // Only the latest session counts: an earlier one is history.
-        assert!(!names_item(
-            &a,
-            &sids,
-            &item(r#"{"slug":"x","sessions":"s2 s9"}"#)
-        ));
-        assert!(names_item(&a, &sids, &item(r#"{"slug":"x","ask":"A1"}"#)));
-        assert!(names_item(
-            &a,
-            &sids,
-            &item(r#"{"slug":"x","tags":"ask:A1=a+b"}"#)
-        ));
-        let bare = ask("id: A1\nclaude_session: s1\n");
-        assert!(names_item(
-            &bare,
-            &["s1".into()],
-            &item(r#"{"slug":"x","sessions":"s1"}"#)
-        ));
     }
 }

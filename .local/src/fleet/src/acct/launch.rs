@@ -59,11 +59,12 @@ pub fn main(args: &[OsString]) -> Option<i32> {
 /// its `usage_json nospend`). A line that is not JSON is skipped; a feed that fails gives the rows it
 /// printed first, as the bash pipeline read them.
 pub(crate) fn accounts_json(c: &Ctx) -> Vec<Value> {
-    let out = Command::new(&c.entry)
-        .arg("accounts-json")
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output();
+    let out = crate::output(
+        Command::new(&c.entry)
+            .arg("accounts-json")
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit()),
+    );
     let Ok(out) = out else { return Vec::new() };
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -99,10 +100,6 @@ pub(crate) fn note(r: &Value) -> String {
     format!("5h {}, 7d {}", p("five_hour"), p("week_used"))
 }
 
-fn truthy(v: Option<&Value>) -> bool {
-    !matches!(v, None | Some(Value::Null) | Some(Value::Bool(false)))
-}
-
 /// `pick [name]`: the CLAUDE_CONFIG_DIR to use (empty: main), after `link`. Told, never refused: a
 /// human start goes ahead whatever the pace, and never moves to the paid Lazer reserve on its own;
 /// the hint names it, `cl --lazer` is the human's choice. The one automatic path onto Lazer is a
@@ -132,11 +129,7 @@ pub fn pick(c: &Ctx, name: &str) -> Result<String, i32> {
             "claude-acct: {name} would be refused an automatic start, {why}; this start goes ahead"
         );
     }
-    if !rows.is_empty()
-        && rows
-            .iter()
-            .all(|r| truthy(r.get("room").and_then(|m| m.get("capped"))))
-    {
+    if !rows.is_empty() && rows.iter().all(|r| r.at("room").at("capped").truthy()) {
         eprintln!(
             "claude-acct: every account is spent; cl --lazer runs Sonnet on the Lazer reserve, where dispatch passes already route Sonnet-lane items"
         );
@@ -275,7 +268,8 @@ fn user_manager() -> bool {
 /// left once the pane closes (worktree.sh wt_closed_pane_scopes reads both pids by word position:
 /// keep the shape). A hand start outside tmux is the human's own terminal session: it stays in that
 /// terminal's scope, which agent-hold never lowers and the agent CPU cap never holds. With no user
-/// manager, or when the manager refuses the scope, the command runs unscoped, and says so.
+/// manager, or when the manager refuses the scope, the command runs unscoped, and says so. Either
+/// way an agent session writes no core files (`no_core_files`); the human's terminal keeps its limit.
 fn scope(args: &[String]) -> i32 {
     let Some((prog, rest)) = args.split_first() else {
         eprintln!("claude-acct scope: name a command");
@@ -295,6 +289,7 @@ fn scope(args: &[String]) -> i32 {
     if item.is_empty() && pane.is_none() {
         return exec_or_die("scope", &mut cmd);
     }
+    no_core_files();
     if !user_manager() {
         eprintln!(
             "claude-acct scope: no systemd user manager here, so this session runs in no agent scope"
@@ -309,6 +304,35 @@ fn scope(args: &[String]) -> i32 {
         );
     }
     exec_or_die("scope", &mut cmd)
+}
+
+/// The `struct rlimit` of Linux, whose `rlim_t` is a u64 on every target the fleet runs.
+#[repr(C)]
+struct Rlimit {
+    cur: u64,
+    max: u64,
+}
+
+const RLIMIT_CORE: i32 = 4; // mechanism: the kernel resource number, 4 on every Linux arch the fleet runs
+
+extern "C" {
+    fn getrlimit(resource: i32, rlim: *mut Rlimit) -> i32;
+    fn setrlimit(resource: i32, rlim: *const Rlimit) -> i32;
+}
+
+/// Set this process's soft core limit to 0, so nothing an agent session runs writes a core file.
+/// Its crash repros (ar-9931's 13 bash aborts on hp-victus, ar-9978) paged NodeCoreDumpStorm,
+/// which counts core files. systemd-coredump still logs each crash, and the hard limit stays, so a
+/// session that needs a core raises it with `ulimit -c unlimited`.
+fn no_core_files() {
+    let mut r = Rlimit { cur: 0, max: 0 };
+    // SAFETY: both calls only read or write the one struct passed, which outlives them.
+    unsafe {
+        if getrlimit(RLIMIT_CORE, &mut r) == 0 {
+            r.cur = 0;
+            setrlimit(RLIMIT_CORE, &r);
+        }
+    }
 }
 
 /// The pane's pid, the ancestor of `pid` the tmux server `spid` started; `None` outside a pane.
@@ -348,11 +372,12 @@ fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
 /// itself, and a scope it fails to start (a name a leftover scope still holds, a manager that
 /// refuses it) would then start no session at all.
 fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
-    Command::new("busctl")
-        .args(scope_args(unit, pid, d))
-        .stdout(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    crate::status(
+        Command::new("busctl")
+            .args(scope_args(unit, pid, d))
+            .stdout(Stdio::null()),
+    )
+    .is_ok_and(|s| s.success())
 }
 
 /// The busctl call for `start_scope`. OOMPolicy=continue: a kernel OOM kill of one child (a rustc)

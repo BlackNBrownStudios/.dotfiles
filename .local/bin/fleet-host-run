@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # fleet-host-run <worker> <command> [args...] - run one command on a fleet worker through the one
 # ssh path (fleet_host_run, .local/lib/fleet-hosts.sh) and exit with its code: 255 when the worker
-# does not answer or is not in the roster. For callers that are not bash: agent-web shows
+# does not answer or is not in the roster, 2 when no command follows the NAME=VALUE words. One
+# argument holding = (`'x=1; echo $x'`) runs as a bash -c string. For callers that are not bash: agent-web shows
 # and types into a session on a worker with it.
 set -uo pipefail
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"

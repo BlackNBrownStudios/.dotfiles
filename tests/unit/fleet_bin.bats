@@ -1,0 +1,74 @@
+#!/usr/bin/env bats
+# .github/actions/fleet-bin/fleet-bin.sh: the key the fleet fronts are kept under in the LAN registry
+# (ar-9054), and a fetch that fails loudly when the registry has no exact copy. No registry runs
+# here: the dead one is a closed loopback port.
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  SUBJECT="$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh"
+  REPO="$BATS_TEST_TMPDIR/repo"
+  git init -q -b main "$REPO"
+  git -C "$REPO" config user.email t@t
+  git -C "$REPO" config user.name t
+  mkdir -p "$REPO/tests" "$REPO/.local/src/fleet/src" "$REPO/docs"
+  echo 1.90 >"$REPO/tests/rust-toolchain"
+  echo 'fn main() {}' >"$REPO/.local/src/fleet/src/main.rs"
+  echo readme >"$REPO/docs/README.md"
+  commit base
+}
+
+commit() { git -C "$REPO" add -A && git -C "$REPO" commit -q -m "$1"; }
+key() { (cd "$REPO" && "$SUBJECT" key "$@"); }
+
+@test "inputs and fronts list paths under the repo, the seven fronts by name" {
+  run "$SUBJECT" inputs
+  assert_success
+  assert_line tests/rust-toolchain
+  assert_line .local/src/fleet
+  run "$SUBJECT" fronts
+  assert_success
+  assert_equal "${#lines[@]}" 7
+  assert_line .local/src/fleet/target/release/fleet-bench
+  assert_line .local/src/fleet/target/release/fleet-forge
+}
+
+@test "the key holds across a commit outside the inputs and moves on an input's change or arrival" {
+  local k0 k1
+  k0=$(key)
+  [[ $k0 =~ ^fleet-bin-[0-9a-f]{32}$ ]]
+  echo more >>"$REPO/docs/README.md"
+  commit docs
+  assert_equal "$(key)" "$k0"
+  assert_equal "$(key HEAD~1)" "$k0"
+  # Negative controls: a crate edit moves it, and so does an input that was missing before.
+  echo '// x' >>"$REPO/.local/src/fleet/src/main.rs"
+  commit crate
+  k1=$(key)
+  [ "$k1" != "$k0" ]
+  mkdir -p "$REPO/.config/agent-panel"
+  echo x >"$REPO/.config/agent-panel/a.conf"
+  commit panel
+  [ "$(key)" != "$k1" ]
+  run key nosuchrev
+  assert_failure 1
+  assert_output --partial 'nosuchrev is not a commit'
+}
+
+@test "fetch with no copy in the registry fails with an error, and a bad call is a usage error" {
+  export REGISTRY=127.0.0.1:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR"
+  run "$SUBJECT" fetch "$REPO" fleet-bench
+  assert_failure 1
+  assert_output --partial '::error::fleet-bin: the registry holds no fronts for'
+  assert_output --partial "$(key)"
+  run find "$RUNNER_TEMP" -maxdepth 1 \( -name 'fleet-bin.*' -o -name 'cargo-cache.*' \)
+  assert_output ''
+  run "$SUBJECT" fetch "$REPO"
+  assert_failure 2
+  run "$SUBJECT" fetch
+  assert_failure 2
+  run "$SUBJECT" nope
+  assert_failure 2
+}

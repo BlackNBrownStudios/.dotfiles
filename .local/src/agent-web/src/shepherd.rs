@@ -3,17 +3,17 @@
 //! session, so the page can show its transcript and type into it through the Sessions routes.
 //! It also shows what the last check handed to a pass (`fleet-shepherd`'s `.due`, read by
 //! `hub_core::boards::due`); what a pass chose to leave is in its log, read by Log's Actions section.
-//! Its numbers and the pass running now are `fleet-shepherd stats`, the object the MQTT feed
-//! publishes, read by `hub_core::shepherd` for this tab, the hub TUI's and the capacity header, so
-//! all of them and Home Assistant read one source. The files and the live session are read on
-//! every request; the stats, the one slow part (most of a second), are kept (`Cache`).
+//! Its numbers and the pass running now are the shepherd's stats, the object the MQTT feed
+//! publishes, read in process by `hub_core::shepherd` for this tab, the hub TUI's and the capacity
+//! header, so all of them and Home Assistant read one source. The files and the live session are
+//! read on every request; the stats, the one slow part (they ask tmux and the registry about a
+//! running pass), are kept (`Cache`).
 
 use agent_core::agent;
 use axum::extract::{Query, State};
 use axum::Json;
 use hub_core::boards;
 use hub_core::layout::page_rows;
-use hub_core::session_actions::System;
 use hub_core::shepherd::{self as stats_of, Card};
 use hub_core::table::{self, Paged};
 use serde::{Deserialize, Serialize};
@@ -27,13 +27,13 @@ use crate::Shared;
 const RUNDOWNS: usize = 60;
 
 /// The shepherd's files that reach the page as a `shepherd` event (main.rs `classify`: `.due`,
-/// `.lease`, `.pass`, `passes.tsv`, `log.md` and the rundowns), which `fleet-shepherd stats` counts.
+/// `.lease`, `.pass`, `passes.tsv`, `log.md` and the rundowns), which the shepherd's stats count.
 const KINDS: [&str; 1] = ["shepherd"];
 /// A change the stats count that pushes no event shows within this.
 const STATS_SECS: u64 = 30;
 
-/// The kept `fleet-shepherd stats`, which Log's Rundowns and Sessions' Shepherd read. No stats
-/// (it failed or printed no object) is not kept, so the next request runs it again.
+/// The kept shepherd stats, which Log's Rundowns and Sessions' Shepherd read. No stats (a source
+/// they need could not be read) is not kept, so the next request reads them again.
 pub struct Cache(EventCache<Result<Value, String>, STATS_SECS>);
 
 impl Cache {
@@ -44,7 +44,11 @@ impl Cache {
     pub async fn stats(&self) -> Result<Value, String> {
         let kept = self
             .0
-            .get_if((), || stats_of::read(&System), Result::is_ok)
+            .get_if(
+                (),
+                || stats_of::read(&boards::shepherd_dir()),
+                Result::is_ok,
+            )
             .await?;
         Result::clone(&kept)
     }
@@ -169,7 +173,7 @@ mod tests {
                     file: format!("r{i}.md"),
                     title: Default::default(),
                     stamp: String::new(),
-                    body: String::new(),
+                    body_md: String::new(),
                 })
                 .collect()
         };

@@ -156,7 +156,7 @@ fn session(parked: bool, status: &str) -> sa::Session {
         pane: "%4".into(),
         parked,
         status: status.into(),
-        items: vec!["a-1".into()],
+        item_ids: vec!["a-1".into()],
         ..sa::Session::default()
     }
 }
@@ -234,7 +234,7 @@ fn a_comment_is_recorded_and_a_running_items_session_is_typed_it() {
 #[test]
 fn a_comment_on_an_item_that_is_not_running_is_only_recorded() {
     let record = ["agent-queue comment a-1 --by human -- use the new flag"];
-    for state in ["queued", "review", "waiting"] {
+    for state in ["queued", "review", "done"] {
         let (r, said) = comment(state, live, NOTE);
         assert!(r.is_ok() && said == record, "{state}: {r:?} {said:?}");
     }

@@ -38,3 +38,83 @@ excludes() {
   run excludes "$BATS_TEST_TMPDIR/wf.yml"
   assert_output $'!*.ttf\n!*.png'
 }
+
+# checkouts FILE -> one line per text-only checkout step in FILE, in order: "first" for an actions/checkout
+# step with id: checkout, timeout-minutes and continue-on-error: true, "retry" for an actions/checkout step
+# with the `if:` that follows a first; anything else is "bare" (uncapped) or "orphan" (a retry with no first
+# before it). A first still open at the end of the file prints "unpaired". Step keys sit at 8 spaces, so a
+# job-level timeout-minutes (4) is never read as a step's.
+checkouts() {
+  awk '
+    function flush() { if (open) print "unpaired"; open = 0 }
+    /^      - / { id = 0; to = 0; coe = 0; cond = 0; co = 0 }
+    /^      - id: checkout$/ { id = 1 }
+    /^( {6}- | {8})uses: actions\/checkout@/ { co = 1 }
+    /^ {8}timeout-minutes: [0-9]+$/ { to = 1 }
+    /^ {8}continue-on-error: true$/ { coe = 1 }
+    /^ {8}if: steps\.checkout\.outcome != .success.$/ { cond = 1 }
+    /^ {8}with: [&*]text-only$/ {
+      if (!co) print "bare"
+      else if (id && to && coe) { if (open) print "unpaired"; print "first"; open = 1 }
+      else if (cond && to) { if (open) { print "retry"; open = 0 } else print "orphan" }
+      else print "bare"
+    }
+    END { flush() }
+  ' "$1"
+}
+
+@test "every text-only checkout in tests.yml is capped and retried once (ar-9857)" {
+  # A checkout stalled 10 minutes in run 49654230471 until the job cap cancelled it: each attempt is
+  # capped, and a second one runs only when the first failed.
+  run checkouts "$WF/tests.yml"
+  assert_success
+  refute_output --partial bare
+  refute_output --partial orphan
+  refute_output --partial unpaired
+  assert_equal "$(grep -c '^first$' <<<"$output")" "$(grep -c '^retry$' <<<"$output")"
+  ((${#lines[@]} >= 6)) || fail "found ${#lines[@]} text-only checkouts, expected the weights, picks and fast-shard pairs"
+}
+
+@test "checkouts flags an uncapped text-only checkout as bare" {
+  printf '      - uses: actions/checkout@v4\n        with: *text-only\n' > "$BATS_TEST_TMPDIR/wf.yml"
+  run checkouts "$BATS_TEST_TMPDIR/wf.yml"
+  assert_output bare
+}
+
+@test "checkouts flags a retry that is not a checkout, and one with no first before it" {
+  printf '      - id: checkout\n        uses: actions/checkout@v4\n        timeout-minutes: 2\n        continue-on-error: true\n        with: *text-only\n      - run: echo hi\n        if: steps.checkout.outcome != '"'"'success'"'"'\n        timeout-minutes: 2\n        with: *text-only\n' > "$BATS_TEST_TMPDIR/wf.yml"
+  run checkouts "$BATS_TEST_TMPDIR/wf.yml"
+  assert_output $'first\nbare\nunpaired'
+  printf '      - name: x\n        if: steps.checkout.outcome != '"'"'success'"'"'\n        uses: actions/checkout@v4\n        timeout-minutes: 2\n        with: *text-only\n' > "$BATS_TEST_TMPDIR/wf.yml"
+  run checkouts "$BATS_TEST_TMPDIR/wf.yml"
+  assert_output orphan
+}
+
+# jobpod_checkouts FILE -> "capped JOB" or "uncapped JOB" for each actions/checkout step in a job whose
+# runs-on is &job-pod or *job-pod, capped when the step has its own timeout-minutes (8 spaces, never the job's).
+jobpod_checkouts() {
+  awk '
+    function end_step() { if (co) print (to ? "capped " : "uncapped ") job; co = 0; to = 0 }
+    /^  [A-Za-z0-9_-]+:/ { end_step(); job = $1; sub(/:$/, "", job); pod = 0; next }
+    /^    runs-on: [&*]job-pod( |$)/ { pod = 1 }
+    /^      - / { end_step() }
+    pod && /^( {6}- | {8})uses: actions\/checkout@/ { co = 1 }
+    pod && /^ {8}timeout-minutes: [0-9]+$/ { to = 1 }
+    END { end_step() }
+  ' "$1"
+}
+
+@test "every checkout on a job-pod job in tests.yml has its own step guard (ar-10235)" {
+  # queue-bin's checkout printed nothing for 10 minutes until the job cap cancelled it (run 49605918967):
+  # a step guard fails it at the checkout step in 2 minutes instead.
+  run jobpod_checkouts "$WF/tests.yml"
+  assert_success
+  refute_output --partial uncapped
+  ((${#lines[@]} >= 7)) || fail "found ${#lines[@]} job-pod checkouts, expected fast's pair and queue-bin, queue-bin-base, notes-bin, notes and lint"
+}
+
+@test "jobpod_checkouts flags an uncapped checkout on a job-pod job and skips other runners" {
+  printf '  a:\n    runs-on: *job-pod\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo\n        timeout-minutes: 1\n  b:\n    runs-on: *pool\n    steps:\n      - uses: actions/checkout@v4\n  c:\n    runs-on: *job-pod\n    steps:\n      - uses: actions/checkout@v4\n        timeout-minutes: 2\n' > "$BATS_TEST_TMPDIR/wf.yml"
+  run jobpod_checkouts "$BATS_TEST_TMPDIR/wf.yml"
+  assert_output $'uncapped a\ncapped c'
+}

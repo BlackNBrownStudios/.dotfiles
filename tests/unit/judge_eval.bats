@@ -550,6 +550,34 @@ cell() {
   assert_line '[["t-edited","edited by ab12cd34"],["t-mixed","tagged by inbox-size"],["t-moved","rehomed"],["t-resized","tagged by human"],["t-retitled","edited by inbox-triage"],["t-skip-person","dropped by fleet-dispatch"],["t-whyed-human","tagged by human"],["t-whyswap","tagged by ab12cd34"]]'
 }
 
+@test "inbox-triage: the row's own session and a dispatch drop of a session line are no correction of the filing (ar-9065)" {
+  # the queue item a session works a row under: its slug is the writer of that session's touches
+  jq -cn '{slug: "validate-t-own-slug-ab12", from: "board:demo:t-own-slug", row: "demo:t-own-slug", state: "running"}' > "$QUEUE"
+  {
+    # the row's own session, by the row id (dispatch names the item after the row) and by an item slug from the row
+    ev filed t-own-id "$(ago '-3 days')"; ev edited t-own-id "$(ago '-3 days +1 hour')" by=t-own-id
+    ev filed t-own-slug "$(ago '-3 days')"; ev tagged t-own-slug "$(ago '-3 days +1 hour')" by=validate-t-own-slug-ab12 'why=+#needs/cluster'
+    # controls: the item slug of another row is no owner here; the own session rehoming the row moves it off the triager's project;
+    # a human touch after the own session's still counts
+    ev filed t-own-rehome "$(ago '-3 days')"; ev rehomed t-own-rehome "$(ago '-3 days +1 hour')" by=t-own-rehome
+    ev filed t-own-then-human "$(ago '-3 days')"; ev edited t-own-then-human "$(ago '-3 days +1 hour')" by=t-own-then-human
+    ev tagged t-own-then-human "$(ago '-3 days +2 hours')" by=human 'why=-#size/s +#size/l'
+    ev filed t-other-slug "$(ago '-3 days')"; ev edited t-other-slug "$(ago '-3 days +1 hour')" by=validate-t-own-slug-ab12
+    # any fleet-dispatch drop of a session line is the dispatch lane's call on the work; control: the same drop of a line the triager laned
+    ev filed t-dup-session "$(ago '-3 days')" 'text=#agent #from/ar-1 fix(x): rotate it'; ev dropped t-dup-session "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=dropped: duplicate of ar-2'
+    ev filed t-dup-person "$(ago '-3 days')" 'text=fix(x): rotate it'; ev dropped t-dup-person "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=dropped: duplicate of ar-2'
+    # a session or pass tagging the PR a row waits on gates it; control: a human's
+    ev filed t-pr "$(ago '-3 days')"; ev tagged t-pr "$(ago '-3 days +1 hour')" by=ab12cd34 'why=+#after/ar-1 +#pr/o/r/12'
+    ev filed t-pr-off "$(ago '-3 days')"; ev tagged t-pr-off "$(ago '-3 days +1 hour')" by=fleet-dispatch 'why=-#pr/o/r/12'
+    ev filed t-pr-human "$(ago '-3 days')"; ev tagged t-pr-human "$(ago '-3 days +1 hour')" by=human 'why=+#pr/o/r/12'
+  } > "$INGEST"
+  run "$JUDGE_EVAL" inbox-triage --json
+  assert_success
+  run jq -c '.agents[0] | [.total | .tp, .fp], (.misses | map([.id, .answer]) | sort)' <<<"$output"
+  assert_line '[5,5]'
+  assert_line '[["t-dup-person","dropped by fleet-dispatch"],["t-other-slug","edited by validate-t-own-slug-ab12"],["t-own-rehome","rehomed by t-own-rehome"],["t-own-then-human","tagged by human"],["t-pr-human","tagged by human"]]'
+}
+
 @test "inbox-triage: a priority the pass sets on a row it filed is no correction of the filing" {
   {
     ev filed t-prio "$(ago '-3 days')"; ev tagged t-prio "$(ago '-3 days +3 hours')" by=inbox-triage 'why=+#low'
@@ -925,6 +953,21 @@ review_fixture() {
   assert_equal "$(jq -r '.[] | select(.outcome == "fn") | .question' <<<"$("$REPO_ROOT/.local/bin/review-findings" label)")" 'fix(c): c 15'
 }
 
+@test "review-fixed: a run scoring no review lane never reads the review rows (inbox-triage --json took 32s of label, ar-10248)" {
+  local stub="$SANDBOX/bin/review-stub"
+  printf '#!/usr/bin/env bash\ncase "$1" in lanes) echo code-review ;; label) echo called >> "%s"; echo "[]" ;; esac\n' "$HOME/label.log" > "$stub"
+  chmod +x "$stub"
+  export JUDGE_EVAL_REVIEW_CMD="$stub"
+  run -0 "$JUDGE_EVAL" inbox-triage --json
+  assert_equal "$(jq -r '.agents | map(.agent) | join(" ")' <<<"$output")" inbox-triage
+  [ ! -e "$HOME/label.log" ]
+  run -0 "$JUDGE_EVAL" code-review --json
+  assert_equal "$(cat "$HOME/label.log")" called
+  rm -f "$HOME/label.log"
+  run -0 "$JUDGE_EVAL" --all --json
+  assert_equal "$(cat "$HOME/label.log")" called
+}
+
 # rf_label <python>: review-findings label over the fixture after <python> ran with the module as m
 # (to make a git read fail or run out of time), as [id, outcome, unscorable] sorted.
 rf_label() {
@@ -1115,4 +1158,49 @@ m.bounded = broke'
   # Under 10 scored findings the pooled KPIs stay unset.
   run -0 "$JUDGE_EVAL" kpi --json
   assert_equal "$(jq -c '[.review_precision["28d"], .review_recall["28d"]]' <<<"$output")" '[null,null]'
+}
+
+# held_run: start `judge-eval --json` in its own session under TMPDIR=$SANDBOX/scratch, held at its queue read,
+# its eval dir made; sets $pid, the session's leader. Waits for whichever comes first, the stub saying held or
+# judge-eval exiting, so a run that dies before the read (a stale agent-ask build: "no op setting") fails here
+# with its stderr instead of blocking forever on the fifo's open.
+held_run() {
+  mkdir -p "$SANDBOX/scratch"
+  mkfifo "$SANDBOX/held" "$SANDBOX/go"
+  printf '#!/usr/bin/env bash\necho held > "%s"\nread -r _ < "%s"\n' "$SANDBOX/held" "$SANDBOX/go" > "$SANDBOX/bin/queue-stub"
+  TMPDIR="$SANDBOX/scratch" setsid "$JUDGE_EVAL" --json >/dev/null 2>"$SANDBOX/held.err" &
+  pid=$!
+  { read -r _ < "$SANDBOX/held"; } 3>&- &
+  local reader=$!
+  wait -n "$pid" "$reader" || true
+  if ! kill -0 "$pid" 2>/dev/null; then
+    kill "$reader" 2>/dev/null; wait "$reader" 2>/dev/null || true
+    fail "judge-eval exited before its queue read: $(cat "$SANDBOX/held.err")"
+  fi
+}
+
+@test "a run killed by TERM mid-read leaves no scratch dir (ar-10138: killed runs' eval dirs stayed in /tmp)" {
+  local pid
+  held_run
+  run ls -A "$SANDBOX/scratch"
+  refute_output ''
+  kill -TERM -- "-$pid"
+  wait "$pid" || true
+  run ls -A "$SANDBOX/scratch"
+  assert_output ''
+}
+
+@test "a run removes the scratch of a run KILLed mid-read, and keeps a live run's (ar-10035: KILLed runs filled tmpfs)" {
+  local pid
+  held_run
+  kill -KILL -- "-$pid"
+  wait "$pid" || true
+  # A live run's dir, named as judge-eval names its own: this shell's pid is running.
+  mkdir "$SANDBOX/scratch/judge-eval.$$.live"
+  run ls -A "$SANDBOX/scratch"
+  assert_line --regexp "^judge-eval\.$pid\."
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$QUEUE" > "$SANDBOX/bin/queue-stub"
+  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" --json
+  run ls -A "$SANDBOX/scratch"
+  assert_output "judge-eval.$$.live"
 }

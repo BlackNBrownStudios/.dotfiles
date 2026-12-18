@@ -1,16 +1,16 @@
 #!/usr/bin/env bats
-# fleet-dispatch, adopt-prs: a stranded PR that no queue item names gets an owner item (ar-4011), and reap settles
-# an owner item whose PR closed unmerged by decision as done, dropping its row (ar-7876).
+# fleet-dispatch, adopt-prs: a stranded or blocked PR that no queue item names gets an owner item (ar-4011), reap settles
+# an owner item whose PR closed unmerged by decision as done, dropping its row (ar-7876), and promoting its row once the PR merged closes it (ar-9574).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in
 # fleet_dispatch/common.bash.
 
 load 'common'
 
-# stranded <ref> <checks> <mergeable> [url] -- one PR fleet-bench prs lists as stranded with no owner
+# stranded <ref> <checks> <mergeable> [url] [class] -- one PR fleet-bench prs lists as stranded (or class) with no owner
 stranded() {
   local url=${4:-https://github.com/${1%#*}/pull/${1##*#}}
-  jq -nc --arg r "$1" --arg c "$2" --arg m "$3" --arg u "$url" \
-    '{ref: $r, url: $u, checks: $c, mergeable: $m, title: "fix(x): work", class: "stranded", owner: null}' >> "$SANDBOX/prs.jsonl"
+  jq -nc --arg r "$1" --arg c "$2" --arg m "$3" --arg u "$url" --arg k "${5:-stranded}" \
+    '{ref: $r, url: $u, checks: $c, mergeable: $m, title: "fix(x): work", class: $k, owner: null}' >> "$SANDBOX/prs.jsonl"
 }
 
 # prs_stub -- fleet-bench prs --json answers with the PRs stranded() wrote
@@ -69,6 +69,41 @@ prs_stub() {
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
 }
 
+@test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
+  git -c init.defaultBranch=main init -q "$SANDBOX/empty"
+  stub gh 'case "$*" in "api repos/o/game/pulls/30/files "*|"api repos/o/game/pulls/31/files "*|"api repos/o/game/pulls/32/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
+    "api repos/o/game/pulls/33/files "*) echo "{\"message\":\"Not Found\"}"; exit 1 ;; "api repos/o/game/pulls/34/files "*) exit 1 ;;
+    "pr view 31 "*) exit 1 ;; "pr view 32 "*) echo "aaaa bbbb" ;; esac'
+  run so_gh_pr_files o/game 30
+  assert_failure 1
+  assert_output --partial 'the diff of o/game#30 is too big for GitHub to list and no checkout'
+  run so_gh_pr_files o/game 31 "$SANDBOX/empty"
+  assert_failure 1
+  assert_output --partial 'gh pr view gave no base and head'
+  run so_gh_pr_files o/game 32 "$SANDBOX/empty"
+  assert_failure 1
+  assert_output --partial 'git fetch in'
+  run so_gh_pr_files o/game 33
+  assert_failure 1
+  assert_output '{"message":"Not Found"}'
+  run so_gh_pr_files o/game 34
+  assert_failure 1
+  assert_output --partial 'no error body on stdout'
+}
+
+@test "adopt-prs: a workflow-scope stamp that cannot read a too-big PR's files logs why, not an empty ()  (ar-9057)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#24 SUCCESS MERGEABLE
+  prs_stub
+  stub gh 'case "$*" in "api repos/o/game/pulls/24/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;; *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
+  run cmd_adopt_prs
+  assert_success
+  assert_equal "$(agent-queue show pr-o-game-24 --json | jq -r .tags)" "adopt"
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
+}
+
 @test "adopt-prs: pending checks, a non-GitHub PR, an unmapped repo and a PR whose item closed are left alone" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
@@ -115,6 +150,34 @@ prs_stub() {
   touch -d '+1 min' "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
   run adopt_due
   assert_success
+}
+
+@test "adopt-prs: due on a probe of the blocked-PR watch too, and it adopts a blocked PR nobody owns, never a blocked PR with an item or one only aged (ar-9893)" {
+  export ADOPT_WATCH_DIR="$SANDBOX/watch"
+  mkdir -p "$ADOPT_WATCH_DIR" "$FLEET_DISPATCH_DIR"
+  echo OK > "$ADOPT_WATCH_DIR/pr-stranded.state"; touch "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
+  echo OK > "$ADOPT_WATCH_DIR/pr-blocked.state"; touch "$ADOPT_WATCH_DIR/pr-blocked.lastrun"
+  run adopt_due
+  assert_failure
+  echo TRIP > "$ADOPT_WATCH_DIR/pr-blocked.state"
+  run adopt_due
+  assert_success
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#31 SUCCESS CONFLICTING '' blocked
+  stranded o/game#32 FAILURE MERGEABLE '' blocked
+  stranded o/game#33 FAILURE MERGEABLE '' aged
+  jq -c '.ref = "o/game#34" | .class = "blocked" | .owner = {slug: "x", state: "review"}' <<<"$(tail -n 1 "$SANDBOX/prs.jsonl")" >> "$SANDBOX/prs.jsonl"
+  prs_stub
+  run cmd_adopt_prs
+  assert_success
+  assert_output "$(printf '%s\n' 'adopted o/game#31 as pr-o-game-31 (land)' 'adopted o/game#32 as pr-o-game-32 (fix-ci)')"
+  assert_equal "$(agent-queue show pr-o-game-31 --json | jq -r '[.state, .pr_owner, .land_tries] | join("|")')" "queued|land|1 0123456789abcdef0123456789abcdef01234567 conflict"
+  run agent-queue show pr-o-game-31 --json
+  assert_output --partial 'PR o/game#31 blocked with no item'
+  # Adopted once a probe: the same TRIP with no newer probe is not due again.
+  run adopt_due
+  assert_failure
 }
 
 @test "adopt-prs: one PR number in two repos gets two items, and a title with a newline stays one record" {
@@ -214,7 +277,7 @@ adopt_closed() {
   pr_item CLOSED
   printf 'gm-7\t- [/] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
   f=$(qitem running fix-crash)
-  sed -i "s/^from: .*/from: ${3:-auto:adopt}\nrow: game:gm-7\ntags: $1/; /^lane: human/d; /^profile: /d" "$f"
+  sed -i "s/^from: .*/from: ${3:-auto:adopt}\nrow: game:gm-7\ntags: $1/; /^owner: human/d; /^profile: /d" "$f"
   sheet_asks
   printf 'id: ywriLY\nstatus: answered\nanswered_by: judge\nanswer: close\nquestion: close #12?\n' > "$HOME/.agent/asks/game/ywriLY.md"
   printf 'id: keepIT\nstatus: answered\nanswered_by: judge\nanswer: keep: it still lands\nquestion: close #12?\n' > "$HOME/.agent/asks/game/keepIT.md"
@@ -286,15 +349,18 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   refute_output --partial 'dropped'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
   grep -q 'queue item fix-crash left: could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged"
-  # ar-7876 review: the pass's read of the closed PR cleared this wait each time, so it never filed its row.
-  # Held DISPATCH_ORPHAN_HOURS, it files one agent row, logged once, then nothing more.
+  # ar-7876 review: the pass's read of the closed PR cleared this wait each time, so it never asked.
+  # Held DISPATCH_ORPHAN_HOURS, it asks once, logged once, then nothing more (ar-9811: no row). sheet_asks lists no
+  # ask item_ask can read, so the park on it is not tested here (fleet_dispatch_reap_ended_part3.bats does).
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash'
+  local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
+  assert_output --partial "queue item fix-crash (ask $id)"
+  grep -q 'reap has not read the close comment of PR o/game#12' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
   run cmd_reap
-  refute_output --partial 'agent row'
+  refute_output --partial 'fix-crash'
   assert_equal "$(grep -c 'could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
-  assert_equal "$(grep -c 'ptask game --agent add chore(review): reap has not read the close comment of PR o/game#12' "$NOTES_FIXTURE/calls.log")" 1
+  assert_not_called 'ptask game --owner agent add'
   # read again, it settles and its wait ends
   gh_script 'case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
   run cmd_reap
@@ -346,4 +412,38 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   run cmd_reap
   assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Superseded by #3608 see x'
   ! grep -q 'see <!--\|#3608 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "the comment reached the row raw: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+}
+
+# ar-9574: ar-9348, adopt-prs's row for BlackNBrownStudios/.dotfiles#5644, was promoted 10:10Z on a PR merged 06:40Z,
+# so a session started only to record the merge.
+@test "promote: a stranded-PR row whose PR is already merged closes as merged and starts no session; an open one promotes" {
+  pr_item MERGED
+  stranded_rows() {
+    printf 'gm-%s\t- [ ] chore(review): land or close stranded PR o/game#12 <!-- id:gm-%s -->\n' 7 7 8 8 9 9 > "$NOTES_FIXTURE/rows.game.agent"
+    printf "gm-6\t- [ ] fix(dispatch): the row 'land or close stranded PR o/game#12' reads wrong <!-- id:gm-6 -->\n" >> "$NOTES_FIXTURE/rows.game.agent"
+  }
+  stranded_rows
+  run cmd_promote --project game --agent --row gm-7
+  assert_failure
+  assert_output --partial 'closed game: gm-7 (PR o/game#12 already merged, nothing to promote)'
+  grep -qF -- '- [x] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -qF -- "--proof pr:o/game#12 commit:${OID:0:12}" "$NOTES_FIXTURE/calls.log" || fail "row closed without the merge as proof"
+  ! grep -q 'ptask.* start' "$NOTES_FIXTURE/calls.log" || fail "the row was started"
+  [ -z "$(qitem queued gm-7)" ] && [ -z "$(qitem running gm-7)" ] || fail "an item was filed for a merged PR"
+  # NEGATIVE CONTROLS, each promoting as before: a row that only quotes the phrase, a merge commit not on main, a
+  # PR that cannot be read, a PR still open.
+  run cmd_promote --project game --agent --row gm-6
+  assert_output --partial 'queued game: gm-6'
+  printf 'MERGED 0123456789abcdef0123456789abcdef01234567\n' > "$NOTES_FIXTURE/pr.state"
+  run cmd_promote --project game --agent --row gm-8
+  assert_output --partial 'queued game: gm-8'
+  : > "$NOTES_FIXTURE/pr.state"
+  run cmd_promote --project game --agent --row gm-9
+  assert_output --partial 'queued game: gm-9'
+  printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
+  stranded_rows
+  run cmd_promote --project game --agent --row gm-7
+  assert_success
+  assert_output --partial 'queued game: gm-7'
+  for k in 6 7 8 9; do [ -n "$(qitem queued gm-$k)" ] || fail "gm-$k was not promoted"; done
 }

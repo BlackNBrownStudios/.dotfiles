@@ -186,21 +186,20 @@ pub fn stamp_epoch(s: &str) -> Option<i64> {
 /// jq's `strflocaltime("%Y-%m-%dT%H:%M:%S%z")` for `t`: `2026-12-07T13:00:05-0800`, also the stamp
 /// fmt.sh `now_iso` writes into an ask.
 pub fn local_iso(t: i64) -> String {
-    let tm = broken_down(t, true);
+    format!("{}{}", iso(t, true), offset(t, ""))
+}
+
+/// `date -Is` for `t`: `2026-12-07T13:00:05-08:00`, the stamp the shepherd ledger writes.
+pub fn local_is(t: i64) -> String {
+    format!("{}{}", iso(t, true), offset(t, ":"))
+}
+
+/// The local zone's offset at `t`, `+HHMM`, its hours and minutes split by `sep`.
+fn offset(t: i64, sep: &str) -> String {
     #[allow(clippy::unnecessary_cast)] // c_long is i32 on 32-bit targets
-    let off = tm.gmtoff as i64;
+    let off = broken_down(t, true).gmtoff as i64;
     let (sign, a) = if off < 0 { ('-', -off) } else { ('+', off) };
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{sign}{:02}{:02}",
-        tm.year + 1900,
-        tm.mon + 1,
-        tm.mday,
-        tm.hour,
-        tm.min,
-        tm.sec,
-        a / 3600,
-        a % 3600 / 60
-    )
+    format!("{sign}{:02}{sep}{:02}", a / 3600, a % 3600 / 60)
 }
 
 /// `%a` in English, for `local_hm` and `local_day_hm`.
@@ -346,9 +345,64 @@ pub fn jq_epoch(s: &str) -> Option<i64> {
     from_utc_iso(&String::from_utf8_lossy(&b)).ok()
 }
 
+/// fmt.sh JQ_EPOCH's `epoch` on a string: `fromdateiso8601` of its first 19 characters and a `Z`,
+/// less the first `+hh:mm` or `-hhmm` offset after them; `None` for "" or a head that does not
+/// parse. jq_epoch cuts a `.digits`, which `epoch` does not, so a head holding one is `None`.
+pub fn epoch(s: &str) -> Option<i64> {
+    if s.is_empty() {
+        return None;
+    }
+    let head: String = s.chars().take(19).chain(['Z']).collect();
+    let b = head.as_bytes();
+    if b.windows(2).any(|w| w[0] == b'.' && w[1].is_ascii_digit()) {
+        return None;
+    }
+    let rest: Vec<char> = s.chars().skip(19).collect();
+    Some(jq_epoch(&head)? - iso_offset(&rest))
+}
+
+/// `capture("(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2})")` on `r`, as seconds east; 0 with no match.
+fn iso_offset(r: &[char]) -> i64 {
+    let dig = |i: usize| r.get(i).and_then(|c| c.to_digit(10)).map(i64::from);
+    let two = |i: usize| Some(dig(i)? * 10 + dig(i + 1)?);
+    for (i, c) in r.iter().enumerate() {
+        let sign = match c {
+            '+' => 1,
+            '-' => -1,
+            _ => continue,
+        };
+        let Some(h) = two(i + 1) else { continue };
+        let m = (r.get(i + 3) == Some(&':'))
+            .then(|| two(i + 4))
+            .flatten()
+            .or_else(|| two(i + 3));
+        if let Some(m) = m {
+            return sign * (h * 3600 + m * 60);
+        }
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn epoch_reads_an_offset_as_jq_epoch_does() {
+        for (s, want) in [
+            ("2026-12-08T14:52:07Z", Some(1_796_741_527)),
+            ("2026-12-08T14:52:07+00:00", Some(1_796_741_527)),
+            ("2026-12-08T06:52:07-08:00", Some(1_796_741_527)),
+            ("2026-12-08T06:52:07-0800", Some(1_796_741_527)),
+            ("2026-12-08T06:52:07.123-08:00", Some(1_796_741_527)),
+            ("2026-12-08T14:52:07", Some(1_796_741_527)),
+            ("2026-12-08", None),
+            ("", None),
+            ("nope", None),
+        ] {
+            assert_eq!(epoch(s), want, "{s:?}");
+        }
+    }
 
     #[test]
     fn utc_iso_matches_date() {
@@ -414,6 +468,10 @@ mod tests {
             let s = local_iso(t);
             assert_eq!(s.len(), 24, "{s}");
             assert_eq!(iso_epoch(&s), Some(t), "{s}");
+            let is = local_is(t);
+            assert_eq!(is.len(), 25, "{is}");
+            assert_eq!(&is[22..23], ":", "{is}");
+            assert_eq!(iso_epoch(&is), Some(t), "{is}");
         }
     }
 

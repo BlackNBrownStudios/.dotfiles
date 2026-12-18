@@ -5,8 +5,14 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
-/// The active states, in the order a lookup and a listing read them.
-pub const ACTIVE: [&str; 4] = ["queued", "running", "waiting", "review"];
+/// The active states, in the order a lookup and a listing read them. An item that waits on the
+/// human is queued with an `ask:` hold tag; there is no waiting state.
+pub const ACTIVE: [&str; 3] = ["queued", "running", "review"];
+
+/// header's value, empty for no such line or no readable file.
+pub fn field(file: &Path, key: &str) -> String {
+    header(file, key).unwrap_or_default()
+}
 
 /// The first `key:` line of `file`'s header, its value with the leading spaces cut (fm_get); `None`
 /// for no such line or no readable file.
@@ -101,6 +107,20 @@ pub fn latest_done(dir: &Path, slug: &str) -> Option<PathBuf> {
     newest_done(slug_files(slug, &done_days(dir)))
 }
 
+/// Whether item file `f`'s `sessions:` header names `sid` (names_sid).
+pub fn names_sid(f: &Path, sid: &str) -> bool {
+    header(f, "sessions").is_some_and(|s| s.split_whitespace().any(|x| x == sid))
+}
+
+/// The most recently finished item with this slug whose `sessions:` names `sid`.
+pub fn latest_done_of(dir: &Path, slug: &str, sid: &str) -> Option<PathBuf> {
+    newest_done(
+        slug_files(slug, &done_days(dir))
+            .into_iter()
+            .filter(|f| names_sid(f, sid)),
+    )
+}
+
 /// The `status:` of the most recently finished item with this slug.
 pub fn done_status(dir: &Path, slug: &str) -> Option<String> {
     header(&latest_done(dir, slug)?, "status")
@@ -146,6 +166,23 @@ pub fn move_to(dir: &Path, file: &Path, state: &str, day: &str) -> std::io::Resu
     }
     fs::rename(file, &dest)?;
     Ok(dest)
+}
+
+/// An item's headline as fleet-dispatch item_headline reads it: its title, else the first
+/// non-blank line of its task (`agent-queue add "<task>"` stores no title).
+pub fn headline(i: &crate::json::Value) -> String {
+    let title = i.at("title").as_str().unwrap_or("");
+    if !title.trim().is_empty() {
+        return title.to_owned();
+    }
+    i.at("task")
+        .as_str()
+        .unwrap_or("")
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim_start()
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -219,6 +256,28 @@ mod tests {
         assert_eq!(done_status(d, "a").as_deref(), Some("failed"));
         assert_eq!(latest_done(d, "b"), None);
         assert_eq!(done_status(d, "b"), None);
+    }
+
+    #[test]
+    fn latest_done_of_is_the_last_finished_copy_naming_the_session() {
+        let s = Scratch::new("done-of");
+        let d = &s.0;
+        let mine = item(
+            d,
+            "done/2026-12-05/a.md",
+            "a",
+            "finished: 2026-12-05T10:00:00Z\nsessions: old sid-1\n",
+        );
+        item(
+            d,
+            "done/2026-12-06/a.md",
+            "a",
+            "finished: 2026-12-06T10:00:00Z\nsessions: sid-10\n",
+        );
+        assert_eq!(latest_done_of(d, "a", "sid-1"), Some(mine.clone()));
+        assert!(names_sid(&mine, "old") && !names_sid(&mine, "sid"));
+        assert_eq!(latest_done_of(d, "a", "sid-2"), None);
+        assert_eq!(latest_done_of(d, "b", "sid-1"), None);
     }
 
     #[test]

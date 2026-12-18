@@ -13,12 +13,12 @@ pub const EVERY_TASK: &str = "every task";
 /// (empty is the default chip), `chips` its counts under the same search, `shown` the rows matched.
 pub fn words(state: &str, chips: &[Chip], shown: usize) -> String {
     let on = if state.is_empty() {
-        chips.first().map_or("", |c| &*c.name)
+        chips.first().map_or("", |c| &*c.state)
     } else {
         state
     };
     let mut out = format!("{} on {on}", counted(shown, "row"));
-    let done = chips.iter().find(|c| c.name == "done").map_or(0, |c| c.n);
+    let done = chips.iter().find(|c| c.state == "done").map_or(0, |c| c.n);
     // `all` and `every task` list the closed rows themselves and `epics` lists no task, so none
     // points at `done`.
     if done > 0 && !matches!(on, "done" | "all" | "epics" | EVERY_TASK) {
@@ -33,7 +33,7 @@ mod tests {
 
     fn chip(name: &'static str, n: usize) -> Chip {
         Chip {
-            name: name.into(),
+            state: name.into(),
             n,
             tone: None,
             means: None,

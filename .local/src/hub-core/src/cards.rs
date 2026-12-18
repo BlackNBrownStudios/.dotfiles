@@ -12,6 +12,7 @@ use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
 
+mod bar_card;
 mod cap;
 mod ci_unread;
 mod flow_card;
@@ -19,6 +20,7 @@ mod groups;
 mod health;
 mod need_card;
 mod trader_card;
+pub use bar_card::{bar, with_bar};
 pub use flow_card::flow;
 pub use groups::{groups, Group, GROUPS};
 pub use health::health;
@@ -40,8 +42,8 @@ pub struct Seg {
 /// counts when they have a view of their own (else a tap opens the card's tab).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Part {
-    pub label: String,
-    pub value: String,
+    pub label: Shown,
+    pub value: Shown,
     #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -59,8 +61,8 @@ impl Part {
 /// A "where to look first" row: what it is, a line under it, and the record it opens.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct First {
-    pub text: String,
-    pub sub: String,
+    pub text: Shown,
+    pub sub: Shown,
     #[serde(flatten, serialize_with = "crate::home::toned")]
     pub level: Level,
     pub link: Option<Link>,
@@ -69,7 +71,7 @@ pub struct First {
 /// One headed list of rows on a card.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Rows {
-    pub head: String,
+    pub head: Shown,
     pub rows: Vec<First>,
 }
 
@@ -88,7 +90,7 @@ pub struct Card {
     pub title: &'static str,
     /// The one big number or word, and what it counts: a fixed word of 16 characters or fewer,
     /// the widget's cap (`widget_doc` tests every card's), so a count beside it is a part.
-    pub big: String,
+    pub big: Shown,
     pub unit: String,
     /// The card's worst level: the big number wears it.
     #[serde(flatten, serialize_with = "crate::home::toned")]
@@ -99,26 +101,26 @@ pub struct Card {
     /// first", "Flow"). A list with no rows draws nothing.
     pub lists: Vec<Rows>,
     /// What was counted, the card's (i) (rule 6).
-    pub counted: String,
+    pub counted: Shown,
     /// Why the reader could not answer; the card then says NO DATA, never green.
-    pub error: Option<String>,
+    pub error: Option<Shown>,
     pub link: Link,
     /// The rows `drawn` left off, which its tab lists; 0 on a card not drawn.
     pub more: usize,
 }
 
 impl Card {
-    fn new(tab: &'static str, title: &'static str, counted: impl Into<String>) -> Card {
+    fn new(tab: &'static str, title: &'static str, counted: impl AsRef<str>) -> Card {
         Card {
             tab,
             title,
-            big: String::new(),
+            big: Shown::default(),
             unit: String::new(),
             level: Level::Nodata,
             bar: vec![],
             parts: vec![],
             lists: vec![],
-            counted: counted.into(),
+            counted: Shown::note(counted.as_ref()),
             error: None,
             link: Link::tab(opens(tab)),
             more: 0,
@@ -142,11 +144,11 @@ impl Card {
         tab: &'static str,
         title: &'static str,
         counted: &str,
-        why: impl Into<String>,
+        why: impl AsRef<str>,
     ) -> Card {
         Card {
-            big: NO_DATA.to_uppercase(),
-            error: Some(why.into()),
+            big: Shown::note(&NO_DATA.to_uppercase()),
+            error: Some(Shown::note(why.as_ref())),
             ..Card::new(tab, title, counted)
         }
     }
@@ -154,7 +156,7 @@ impl Card {
     /// The card of a reader that has not answered yet: a dash, never a number or a green bar.
     pub fn reading(tab: &'static str, title: &'static str) -> Card {
         Card {
-            big: "-".into(),
+            big: Shown::note("-"),
             unit: "reading".into(),
             ..Card::new(tab, title, "")
         }
@@ -183,8 +185,8 @@ impl Card {
         link: Option<Link>,
     ) -> Card {
         self.parts.push(Part {
-            label: label.into(),
-            value: value.to_string(),
+            label: Shown::name(label),
+            value: Shown::note(&value.to_string()),
             level,
             link,
         });
@@ -192,14 +194,14 @@ impl Card {
     }
 
     /// The card's list of the first `SHOWN_FIRST` of `rows` under `head`.
-    fn list(self, head: impl Into<String>, rows: impl IntoIterator<Item = First>) -> Card {
+    fn list(self, head: impl AsRef<str>, rows: impl IntoIterator<Item = First>) -> Card {
         self.rows(head, rows.into_iter().take(SHOWN_FIRST).collect())
     }
 
     /// A list of exactly `rows`, for one that must not be cut.
-    fn rows(mut self, head: impl Into<String>, rows: Vec<First>) -> Card {
+    fn rows(mut self, head: impl AsRef<str>, rows: Vec<First>) -> Card {
         self.lists.push(Rows {
-            head: head.into(),
+            head: Shown::name(head.as_ref()),
             rows,
         });
         self
@@ -222,7 +224,7 @@ fn opens(id: &str) -> &str {
         "done" | "queue" => "flow",
         "health" => "infra",
         // The paper accounts have no tab of their own: the widget's tap opens the Agents root.
-        "trader" => "agents",
+        "trader" | "bar" => "agents",
         tab => tab,
     }
 }
@@ -249,10 +251,10 @@ fn lvl(n: usize, bad: Level) -> Level {
     }
 }
 
-fn row(text: impl Into<String>, sub: impl Into<String>, level: Level, link: Option<Link>) -> First {
+fn row(text: impl AsRef<str>, sub: impl AsRef<str>, level: Level, link: Option<Link>) -> First {
     First {
-        text: text.into(),
-        sub: sub.into(),
+        text: Shown::name(text.as_ref()),
+        sub: Shown::sub(sub.as_ref()),
         level,
         link,
     }
@@ -269,7 +271,7 @@ fn with_unread(mut c: Card, silent: &[String]) -> Card {
     let rows = silent.iter().map(|s| row(s, "", Level::Warn, None));
     c = warn_first(c, "Missing machines", rows.collect());
     if c.big == "0" {
-        c.big = "-".into();
+        c.big = Shown::note("-");
         c.parts.clear();
     }
     c
@@ -278,7 +280,7 @@ fn with_unread(mut c: Card, silent: &[String]) -> Card {
 /// `c` with a warning list put first and its level raised to Warn, never lowered from Red: what a
 /// card that could read only part of its inputs shows instead of `error`.
 fn warn_first(mut c: Card, head: &str, rows: Vec<First>) -> Card {
-    let head = head.into();
+    let head = Shown::name(head);
     c.lists.insert(0, Rows { head, rows });
     if c.level != Level::Red {
         c.level = Level::Warn;
@@ -303,7 +305,7 @@ fn session_first(r: &crate::session_table::SessionRow, waiting: bool) -> First {
         if r.task.is_empty() {
             r.key.clone()
         } else {
-            r.task.clone()
+            r.task.full().to_string()
         },
         format!(
             "{} - {}{idle}",
@@ -373,7 +375,7 @@ pub fn sessions(
     // Chat: the human's own idle conversations (no task, clean tree); a window, not an agent at work.
     .part("Chat", n("CHAT"), Level::Ok)
     .part("Other", ok - n("WORKING") - n("CHAT"), Level::Ok);
-    c.big = live.len().to_string();
+    c.big = Shown::note(&live.len().to_string());
     c.unit = "live sessions".into();
     let look = (wait.iter().filter(|_| waits.is_ok()).map(|r| (r, true))).chain(
         (rest.iter())
@@ -430,7 +432,7 @@ pub fn queue(
             .part("On deck", d as usize, Level::Ok)
             .part("Held", h as usize, Level::Ok);
     }
-    c.big = running.to_string();
+    c.big = Shown::note(&running.to_string());
     c.unit = "running".into();
     // Items that only wait on someone are Needs you's to say: the card is read and fine, not empty.
     if c.level == Level::Nodata && !q.items.is_empty() {
@@ -522,7 +524,7 @@ pub fn queue(
     };
     let errors: Vec<_> = q.errors.iter().cloned().chain(pipe_err).collect();
     if !errors.is_empty() {
-        c.error = Some(Shown::joined(&errors, "; "));
+        c.error = Some(Shown::note(&Shown::joined(&errors, "; ")));
     }
     c
 }
@@ -584,12 +586,9 @@ fn room(mut c: Card, v: &crate::queue_verdict::Verdict) -> Card {
         let ul = if units >= cap { Level::Warn } else { Level::Ok };
         c = c.part("Sessions", format!("{total} of {cap}"), ul);
         let f = |k: &str| v.fact(&format!("dispatch.{k}"));
-        // Held on load, the load is the one the gate judged, as the pause line says it.
-        let load = if d("room_held_load") == Some(1) {
-            f("room_load_at_hold")
-        } else {
-            f("room_load")
-        };
+        // Held on load, the load is the one the gate judged, as the pause line says it: the
+        // feed carries room_load_at_hold only when the machine gate held on load.
+        let load = f("room_load_at_hold").or_else(|| f("room_load"));
         if let (Some(load), Some(lcap)) = (load, f("room_load_cap")) {
             let ll = if load > lcap {
                 Level::Red
@@ -660,7 +659,7 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
     } else {
         need
     };
-    c.big = k.unfixed.to_string();
+    c.big = Shown::note(&k.unfixed.to_string());
     c.unit = "unfixed".into();
     if a.firing.is_empty() && a.level == Level::Ok {
         c.bar = vec![Seg {
@@ -669,13 +668,13 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
         }];
     }
     if !a.errors.is_empty() {
-        c.error = Some(Shown::joined(&a.errors, "; "));
+        c.error = Some(Shown::note(&Shown::joined(&a.errors, "; ")));
     }
     // The rows that need the human lead, in the tab's order; a row being fixed says by whom.
     let mut rows: Vec<_> = a.firing.iter().collect();
-    rows.sort_by_key(|x| !x.fixing_by.is_empty());
+    rows.sort_by_key(|x| !x.fixer.is_empty());
     c.first(rows.into_iter().map(|x| {
-        let (sub, hue) = match x.fixing_by.as_str() {
+        let (sub, hue) = match x.fixer.as_str() {
             // An unowned row's state already says so; "-" is the tab's blank owner, not a name.
             "" => match x.owner.as_str() {
                 "" | "-" => (x.state.clone(), x.hue()),
@@ -724,7 +723,7 @@ pub fn done(
     let (c, deployed) = done_deploys(c, deploys);
     let mut c = c;
     if !unread.is_empty() {
-        c.error = Some(unread.join("; "));
+        c.error = Some(Shown::note(&unread.join("; ")));
     }
     let by = d.by.iter().map(|(name, t, prs)| {
         row(
@@ -765,7 +764,7 @@ fn done_items(
             )
         }
     };
-    c.big = big;
+    c.big = Shown::note(&big);
     c.part("Shipped", shipped, level)
         .part("Checks", checks, level)
 }
@@ -812,9 +811,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
             "ci",
             "CI",
             COUNTED,
-            i.error
-                .clone()
-                .unwrap_or("Prometheus did not answer".into()),
+            i.error_text().unwrap_or("Prometheus did not answer"),
         );
     }
     let down = i.runners_down();
@@ -841,7 +838,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     let red =
         i.ci.red
             .iter()
-            .map(|r| row(r.clone(), "no runner takes it", Level::Red, None));
+            .map(|r| row(r.full(), "no runner takes it", Level::Red, None));
     let runners = down.iter().map(|s| {
         row(
             format!("{} down", s.label("runner")),
@@ -860,7 +857,7 @@ pub fn ci(i: &crate::infra::Infra) -> Card {
     });
     let oldest = g.next.first().filter(|_| g.unread.is_none()).map(|q| {
         row(
-            format!("{} {}", q.repo, q.job).trim().to_string(),
+            format!("{} {}", q.repo, q.job).trim(),
             format!("oldest queued, {} x{}", agent_core::fmt::age(q.wait), q.n),
             Level::Ok,
             None,
@@ -893,9 +890,9 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         l => l,
     };
     (c.big, c.unit) = if fc.why.is_some() {
-        ("-".into(), NO_DATA.into())
+        (Shown::note("-"), NO_DATA.into())
     } else {
-        (fc.usd.clone(), "estimated, 24h".into())
+        (Shown::note(fc.usd.full()), "estimated, 24h".into())
     };
     c = c
         .part("Month", &k.budget.spent, Level::Ok)
@@ -913,13 +910,13 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .map(|n| row(n.full(), "budget", Level::Warn, None));
     let head = (!k.burn.head.is_empty()).then(|| {
         row(
-            k.burn.head.clone(),
-            k.burn.stale.as_deref().unwrap_or(""),
+            k.burn.head.full(),
+            k.burn.stale.as_ref().map_or("", Shown::full),
             burn,
             None,
         )
     });
-    c.error = costs_error(k, fc);
+    c.error = costs_error(k, fc).map(|e| Shown::note(&e));
     // A cost that could not be read is no data, and a partial read is never green.
     if fc.why.is_some() {
         c.level = Level::Nodata;
@@ -943,7 +940,7 @@ fn costs_error(k: &crate::costs::Costs, fc: &crate::fleet_cost::FleetCost) -> Op
         .card_errors
         .iter()
         .map(Shown::full)
-        .chain(fc.why.as_deref())
+        .chain(fc.why.as_ref().map(Shown::full))
         .collect();
     (!errors.is_empty()).then(|| errors.join("; "))
 }
@@ -959,7 +956,7 @@ fn top_session(k: &crate::costs::Costs) -> Option<First> {
         .filter(|s| s.usd > 0.0)
         .max_by(|a, b| a.usd.total_cmp(&b.usd))?;
     let title = s.title.as_ref().map(|t| t.full());
-    let name = [title, s.item.as_deref(), s.project.as_deref()]
+    let name = [title, s.queue_item.as_deref(), s.project.as_deref()]
         .into_iter()
         .flatten()
         .find(|t| !t.is_empty())
@@ -979,12 +976,12 @@ fn app_says(a: &crate::releases::App) -> String {
         .channels
         .iter()
         .filter(|c| c.unread())
-        .map(|c| format!("{} not read: {}", c.label, c.why_unread()))
+        .map(|c| format!("{} not read: {}", c.label.full(), c.why_unread()))
         .collect();
     if unread.is_empty() {
-        a.status_text.clone()
+        a.status_text.full().to_string()
     } else {
-        format!("{}; {}", a.status_text, unread.join("; "))
+        format!("{}; {}", a.status_text.full(), unread.join("; "))
     }
 }
 
@@ -1011,11 +1008,11 @@ pub fn releases(r: &crate::releases::Releases) -> Card {
         });
         c = c.part("Legacy", legacy, Level::Nodata);
     }
-    c.big = r.apps.len().to_string();
+    c.big = Shown::note(&r.apps.len().to_string());
     c.unit = "apps tracked".into();
-    c.counted = format!("release-state show: {}", r.summary.full());
+    c.counted = Shown::note(&format!("release-state show: {}", r.summary.full()));
     if !r.errors.is_empty() {
-        c.error = Some(crate::display::Shown::joined(&r.errors, "; "));
+        c.error = Some(Shown::note(&crate::display::Shown::joined(&r.errors, "; ")));
     }
     let hue = |l: R| match l {
         R::Bad => Level::Red,
@@ -1046,9 +1043,9 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
         .part("Failing", failing, lvl(failing, Level::Red))
         .part("Stale", stale, lvl(stale, Level::Warn))
         .part("Never ran", never, lvl(never, Level::Warn));
-    c.big = s.rows.len().to_string();
+    c.big = Shown::note(&s.rows.len().to_string());
     c.unit = "scheduled things".into();
-    c.counted = s.summary.full().to_string();
+    c.counted = Shown::note(s.summary.full());
     // The fleet-bench red is Alerts' fact (dashboards rule 2): here it is a count that opens
     // Alerts, never the card's error line.
     let (reds, own): (Vec<&Shown>, Vec<&Shown>) = s
@@ -1064,7 +1061,9 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
         );
     }
     if !own.is_empty() {
-        c.error = Some(own.iter().map(|e| e.full()).collect::<Vec<_>>().join("; "));
+        c.error = Some(Shown::note(
+            &own.iter().map(|e| e.full()).collect::<Vec<_>>().join("; "),
+        ));
     }
     // The rows come ranked failing, stale, never, then no purpose (schedules::rank); the last are
     // not listed.
@@ -1080,7 +1079,7 @@ pub fn schedules(s: &crate::schedules::Schedules) -> Card {
             }
             _ => return None,
         };
-        Some(row(r.name.clone(), sub, level, None))
+        Some(row(r.id.clone(), sub, level, None))
     }))
 }
 
@@ -1116,10 +1115,10 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     }
     // Every project counted is one green: a bar of one segment would repeat the big number.
     c.level = worst(0, 0, cards.len());
-    c.big = cards.len().to_string();
+    c.big = Shown::note(&cards.len().to_string());
     c.unit = "lab projects".into();
     if !p.errors.is_empty() {
-        c.error = Some(crate::display::Shown::joined(&p.errors, "; "));
+        c.error = Some(Shown::note(&crate::display::Shown::joined(&p.errors, "; ")));
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }
@@ -1134,10 +1133,10 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
                 n => format!("{n} running"),
             };
             row(
-                p.name.clone(),
+                p.project.clone(),
                 sub,
                 Level::Ok,
-                Some(Link::to(crate::links::Kind::Project, p.name.clone())),
+                Some(Link::to(crate::links::Kind::Project, p.project.clone())),
             )
         }),
     )
@@ -1148,7 +1147,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 /// asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
-    let today = f.today.as_str();
+    let today = f.day.as_str();
     let open = f.counted_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
@@ -1160,7 +1159,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
             None
         } else if r.requested {
             Some(Level::Warn)
-        } else if matches!(r.section.as_deref(), Some("now" | "next")) {
+        } else if matches!(r.section_id.as_deref(), Some("now" | "next")) {
             Some(Level::Ok)
         } else {
             None
@@ -1199,9 +1198,9 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     // part above is their sum.
     let windows = f.sprint_lines(None);
     if !windows.is_empty() {
-        c.counted += &format!("\nSprint by project:\n{}", windows.join("\n"));
+        c.counted = c.counted.with_lines("Sprint by project:", &windows);
     }
-    c.big = n_open.to_string();
+    c.big = Shown::note(&n_open.to_string());
     c.unit = "open".into();
     // No `f.errors` here: they are the stats and queue joins `sheet_view` adds, which the hub's
     // feed carries and the web's does not, and no count on this card uses them.
@@ -1223,7 +1222,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
         head,
         look.into_iter().map(|(r, level)| {
             let place = r.project.as_deref().unwrap_or(&r.profile);
-            let section = crate::tasks::section_title(r.section.as_deref()).to_lowercase();
+            let section = crate::tasks::section_title(r.section_id.as_deref()).to_lowercase();
             let due = r
                 .due
                 .as_deref()
@@ -1285,12 +1284,12 @@ pub fn main_red(home: &crate::home::Home) -> Card {
         "Main red",
         "Home's routed agent work: repos whose nightly on main is red",
     );
-    c.big = red.len().to_string();
+    c.big = Shown::note(&red.len().to_string());
     c.unit = "red on main".into();
     c.level = lvl(red.len(), Level::Red);
     // Home's nightly reds come from reads that can fail: a zero then is unknown, never green.
     if !home.errors.is_empty() {
-        c.error = Some(Shown::joined(&home.errors, "; "));
+        c.error = Some(Shown::note(&Shown::joined(&home.errors, "; ")));
         if c.level == Level::Ok {
             c.level = Level::Warn;
         }
@@ -1322,6 +1321,7 @@ pub const ORDER: &[&str] = &[
     "releases",
     "schedules",
     "projects",
+    "bar",
 ];
 
 /// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
@@ -1345,10 +1345,8 @@ pub const SECTION: &[(&str, &str)] = &[
     ("projects", "work"),
 ];
 
-/// The `ORDER` cards only the phone widget draws (`?cards=`), on no site page and not on the
-/// Overview: the trader's paper P&L is a trading fact with no site of its own, and ar-7320 P4
-/// took the sales and P&L figure off the Overview.
-pub const WIDGET_ONLY: &[&str] = &["trader"];
+/// Cards only the phone widget draws: Bar's status pills and Trader's paper P&L (ar-7320 P4).
+pub const WIDGET_ONLY: &[&str] = &["trader", "bar"];
 
 /// The Overview section `card` sits in, or none for an id no card has.
 pub fn section(card: &str) -> Option<&'static str> {

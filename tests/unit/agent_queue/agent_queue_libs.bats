@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
-# agent-queue sources its libs before project-name.sh, so a lib function that project-name.sh also defines is
-# replaced by that one: project_board once returned the board alone where the lib's returned board, lab and code
-# (ar-6698). The monolith defined its own after the source, so the clash only shows once the file is split.
+# agent-queue stubs its libs (lazy_lib) before it sources project-name.sh, so a function both define runs
+# project-name.sh's copy until its lib loads and the lib's after: project_board once returned the board alone where
+# the lib's returned board, lab and code (ar-6698). The monolith defined its own after the source, so the clash only
+# shows once the file is split.
 
 setup() {
   load '../../vendor/bats-support/load'
@@ -25,20 +26,20 @@ names() { grep -ohE '^[a-z_0-9]+\(\)' "$@" | sort -u; }
   assert_output 'project_board()'
 }
 
-# slugify's function body, so the test runs the real one without core.sh's setup
-slugify_fn() { sed -n '/^slugify() {/,/^}/p' "$PUB/.local/src/agent-queue/lib/core.sh"; }
-
-@test "an explicit --slug keeps its whole name: the validate slug agent-land stores on the author item" {
-  eval "$(slugify_fn)"
-  AQ_SLUG_MAX=200
-  v=validate-fix-hub-core-an-ask-read-back-from-the-h-cdd2fc80
-  run slugify "$v" 200
-  assert_output "$v"
-  grep -qF 'slugify "$slug" "$AQ_SLUG_MAX"' "$PUB/.local/src/agent-queue/lib/add.sh"
-}
-
-@test "a slug derived from a title is still cut to 40 characters (negative control: no max given)" {
-  eval "$(slugify_fn)"
-  run slugify "validate-fix-hub-core-an-ask-read-back-from-the-h-cdd2fc80"
-  assert_output "validate-fix-hub-core-an-ask-read-back-f"
+# slugify through its lib/core.sh wrapper and the built binary: the cut, the first line, and a task text past the
+# 128 KiB one argument may hold, which goes on stdin (an argv that size fails the exec with E2BIG).
+@test "slugify's wrapper: a title, its first line, an explicit 200 cut and a 200 KB text" {
+  AQ_BIN="$PUB/.local/bin" AQ_DIR="$BATS_TEST_TMPDIR/q" LOCK_WAIT=1 AQ_LOCK_MISS_LOG="$BATS_TEST_TMPDIR/miss"
+  AQ_PROC_LOCKS="$BATS_TEST_TMPDIR/locks" LOCK_BUSY=75 AQ_TWIN_SIG=USR1
+  mkdir -p "$AQ_DIR"
+  source "$PUB/.local/src/agent-queue/lib/core.sh"
+  run slugify "Fix: the Hub panel, again!"
+  assert_output 'fix-the-hub-panel-again'
+  run slugify $'Line one\nline two'
+  assert_output 'line-one'
+  run slugify "$(printf '%0250d' 0 | tr 0 a)" 200
+  assert_output "$(printf '%0200d' 0 | tr 0 a)"
+  run slugify "$(head -c 200000 /dev/zero | tr '\0' x)"
+  assert_success
+  assert_output "$(printf '%040d' 0 | tr 0 x)"
 }

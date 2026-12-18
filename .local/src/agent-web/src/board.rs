@@ -193,7 +193,7 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
         .collect();
     let count = tasks::count::words(&q.s, &table.states, table.shown);
     json!({
-        "today": f.today,
+        "today": f.day,
         "projects": f.projects,
         "count": count,
         "rows": rows,
@@ -231,7 +231,8 @@ pub struct WriteBody {
     verb: String,
     profile: String,
     project: String,
-    lane: String,
+    /// human or agent: the owner of the row it writes, or of the row it adds.
+    owner: String,
     #[serde(default)]
     raw: String,
     #[serde(default)]
@@ -265,7 +266,7 @@ pub struct WriteBody {
     /// An edit's detail lines to add under the row, one per line.
     #[serde(default)]
     detail: String,
-    /// A reopen's or a lane move's row id: each picks its row by its id, not its line.
+    /// A reopen's or an owner move's row id: each picks its row by its id, not its line.
     #[serde(default)]
     id: String,
 }
@@ -333,7 +334,7 @@ fn to_write(b: WriteBody) -> Result<Write, &'static str> {
     Ok(Write {
         profile: b.profile,
         project: b.project,
-        lane: b.lane,
+        owner: b.owner,
         verb,
     })
 }
@@ -360,7 +361,7 @@ pub async fn write(
         "verb": b.verb,
         "profile": b.profile,
         "project": b.project,
-        "lane": b.lane,
+        "owner": b.owner,
         "raw": b.raw,
         "id": b.id,
     });
@@ -376,7 +377,7 @@ pub async fn write(
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|f| match f.kind {
-        Fail::Failed => bad(StatusCode::CONFLICT, f.words),
+        Fail::Failed => bad(StatusCode::CONFLICT, f.words().to_string()),
         _ => failed(f),
     })?;
     // A start, done or drop moves the queue too, so the re-read shows its word at once.
@@ -399,19 +400,19 @@ mod tests {
 
     fn fixture() -> Feed {
         let row = |project: &str, priority: &str, text: &str| Row {
-            section: Some(if priority == "low" { "board" } else { "next" }.into()),
+            section_id: Some(if priority == "low" { "board" } else { "next" }.into()),
             rank: text.len() as u64,
             profile: "bnb".into(),
             project: Some(project.into()),
-            lane: "agent".into(),
+            owner: Some("agent".into()),
             state: "open".into(),
             priority: priority.into(),
-            text: text.into(),
-            raw: format!("- [ ] {text}"),
+            row_text: text.into(),
+            raw_line: format!("- [ ] {text}"),
             ..Default::default()
         };
         Feed {
-            today: "2026-11-06".into(),
+            day: "2026-11-06".into(),
             rows: vec![
                 row("demo", "low", "tidy"),
                 row("demo", "urgent", "ship"),
@@ -419,7 +420,7 @@ mod tests {
             ],
             done: vec![Row {
                 state: "done".into(),
-                section: Some("done".into()),
+                section_id: Some("done".into()),
                 closed: Some("2026-11-05".into()),
                 prs: vec!["63".into()],
                 ..row("demo", "high", "lint")
@@ -507,7 +508,7 @@ mod tests {
     #[test]
     fn the_scope_narrows_before_the_view_and_the_rows_keep_the_tables_order() {
         let f = fixture();
-        // Every lane's rows: Board opens on mine, the human sheet's, and these are the agent's.
+        // Every owner's rows: Board opens on mine, the human's, and these are the agent's.
         let every = BoardQuery {
             s: "all".into(),
             ..Default::default()
@@ -587,8 +588,8 @@ mod tests {
         f.rows = (0..per + 5)
             .map(|i| Row {
                 rank: i as u64,
-                text: format!("row {i}"),
-                raw: format!("- [ ] row {i}"),
+                row_text: format!("row {i}"),
+                raw_line: format!("- [ ] row {i}"),
                 ..f.rows[1].clone()
             })
             .collect();
@@ -622,7 +623,7 @@ mod tests {
     #[test]
     fn an_add_defaults_to_normal_and_blank_fields_are_absent() {
         let w = to_write(body(
-            r#"{"verb":"add","profile":"bnb","project":"demo","lane":"human","text":"x","to":" "}"#,
+            r#"{"verb":"add","profile":"bnb","project":"demo","owner":"human","text":"x","to":" "}"#,
         ))
         .unwrap();
         assert_eq!(
@@ -638,13 +639,14 @@ mod tests {
     #[test]
     fn a_done_carries_its_raw_line_and_an_unknown_verb_is_refused() {
         let w = to_write(body(
-            r#"{"verb":"done","profile":"bnb","project":"demo","lane":"agent","raw":"- [ ] a","proof":"pr:3"}"#,
+            r#"{"verb":"done","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","proof":"pr:3"}"#,
         ))
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
             [
-                "--agent",
+                "--owner",
+                "agent",
                 "--exact",
                 "done",
                 "--proof=pr:3",
@@ -653,12 +655,12 @@ mod tests {
             ]
         );
         assert!(to_write(body(
-            r#"{"verb":"sweep","profile":"bnb","project":"demo","lane":"human"}"#
+            r#"{"verb":"sweep","profile":"bnb","project":"demo","owner":"human"}"#
         ))
         .is_err());
         assert!(
             to_write(body(
-                r#"{"verb":"rm","profile":"bnb","project":"demo","lane":"human","raw":"- [ ] a"}"#
+                r#"{"verb":"rm","profile":"bnb","project":"demo","owner":"human","raw":"- [ ] a"}"#
             ))
             .is_err(),
             "rm is gone: a row is dropped with a reason"
@@ -668,7 +670,7 @@ mod tests {
     #[test]
     fn a_drop_carries_its_reason() {
         let w = to_write(body(
-            r#"{"verb":"drop","profile":"bnb","project":"demo","lane":"human","raw":"- [ ] a","why":"stale","dup":" "}"#,
+            r#"{"verb":"drop","profile":"bnb","project":"demo","owner":"human","raw":"- [ ] a","why":"stale","dup":" "}"#,
         ))
         .unwrap();
         assert_eq!(
@@ -680,7 +682,7 @@ mod tests {
     #[test]
     fn a_move_names_its_dest_apart_from_the_rows_own_project() {
         let w = to_write(body(
-            r#"{"verb":"move","profile":"bnb","project":"demo","lane":"human","raw":"- [ ] a","dest":"other","to":""}"#,
+            r#"{"verb":"move","profile":"bnb","project":"demo","owner":"human","raw":"- [ ] a","dest":"other","to":""}"#,
         ))
         .unwrap();
         assert_eq!(
@@ -698,12 +700,12 @@ mod tests {
             ]
         );
         let w = to_write(body(
-            r#"{"verb":"edit","profile":"bnb","project":"demo","lane":"agent","raw":"- [ ] a","text":"b"}"#,
+            r#"{"verb":"edit","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","text":"b"}"#,
         ))
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
-            ["--agent", "--exact", "edit", "--text=b", "--", "- [ ] a"]
+            ["--owner", "agent", "--exact", "edit", "--text=b", "--", "- [ ] a"]
         );
     }
 
@@ -711,27 +713,27 @@ mod tests {
     fn children_append_detail_and_a_reopen_by_id_reach_the_notes_flags() {
         let argv = |json: &str| tasks::argv(&to_write(body(json)).unwrap());
         assert_eq!(
-            argv(r#"{"verb":"move","profile":"bnb","project":"demo","lane":"agent","raw":"- [ ] a","dest":"other","children":"drop"}"#).unwrap()[5..],
-            ["--agent", "--exact", "move", "--project", "other", "--children", "drop", "--", "- [ ] a"]
+            argv(r#"{"verb":"move","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","dest":"other","children":"drop"}"#).unwrap()[5..],
+            ["--owner", "agent", "--exact", "move", "--project", "other", "--children", "drop", "--", "- [ ] a"]
         );
         assert_eq!(
-            argv(r#"{"verb":"edit","profile":"bnb","project":"demo","lane":"human","raw":"- [ ] a","append":"more","detail":"why: x\n\nsee pr:2"}"#).unwrap()[5..],
+            argv(r#"{"verb":"edit","profile":"bnb","project":"demo","owner":"human","raw":"- [ ] a","append":"more","detail":"why: x\n\nsee pr:2"}"#).unwrap()[5..],
             ["--exact", "edit", "--append=more", "--detail=why: x", "--detail=see pr:2", "--", "- [ ] a"]
         );
         assert_eq!(
-            argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","lane":"agent","id":"ar-9","why":"reverted"}"#).unwrap()[5..],
-            ["--agent", "reopen", "--why=reverted", "--", "ar-9"]
+            argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","owner":"agent","id":"ar-9","why":"reverted"}"#).unwrap()[5..],
+            ["--owner", "agent", "reopen", "--why=reverted", "--", "ar-9"]
         );
         assert!(
-            argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","lane":"agent","raw":"- [x] a","why":"reverted"}"#).is_err(),
+            argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","owner":"agent","raw":"- [x] a","why":"reverted"}"#).is_err(),
             "a reopen names the id, not the line"
         );
         assert_eq!(
-            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","lane":"human","raw":"- [ ] a","id":"dm-4"}"#).unwrap()[5..],
-            ["lane", "agent", "--", "dm-4"]
+            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","owner":"human","raw":"- [ ] a","id":"dm-4"}"#).unwrap()[5..],
+            ["owner", "--", "dm-4", "agent"]
         );
         assert!(
-            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","lane":"agent","id":"dm-4"}"#)
+            argv(r#"{"verb":"lane","profile":"bnb","project":"demo","owner":"agent","id":"dm-4"}"#)
                 .is_err(),
             "a row on the agent board is on the AI lane already"
         );
@@ -740,15 +742,23 @@ mod tests {
     #[test]
     fn a_priority_is_one_level_and_runs_as_a_tag_add() {
         let w = to_write(body(
-            r#"{"verb":"priority","profile":"bnb","project":"demo","lane":"agent","raw":"- [ ] a","priority":"high"}"#,
+            r#"{"verb":"priority","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","priority":"high"}"#,
         ))
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
-            ["--agent", "--exact", "tag", "--add=high", "--", "- [ ] a"]
+            [
+                "--owner",
+                "agent",
+                "--exact",
+                "tag",
+                "--add=high",
+                "--",
+                "- [ ] a"
+            ]
         );
         let refused = to_write(body(
-            r#"{"verb":"priority","profile":"bnb","project":"demo","lane":"agent","raw":"- [ ] a","priority":"medium"}"#,
+            r#"{"verb":"priority","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","priority":"medium"}"#,
         ));
         assert!(refused.is_err(), "a retired word is refused");
     }
@@ -756,13 +766,14 @@ mod tests {
     #[test]
     fn a_tag_splits_its_words_and_one_that_is_not_a_tag_is_refused() {
         let w = to_write(body(
-            r##"{"verb":"tag","profile":"bnb","project":"demo","lane":"agent","raw":"- [ ] a","add":"#size/s  requested","remove":"ai"}"##,
+            r##"{"verb":"tag","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","add":"#size/s  requested","remove":"ai"}"##,
         ))
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
             [
-                "--agent",
+                "--owner",
+                "agent",
                 "--exact",
                 "tag",
                 "--add=size/s",
@@ -773,7 +784,7 @@ mod tests {
             ]
         );
         let w = to_write(body(
-            r#"{"verb":"tag","profile":"bnb","project":"demo","lane":"agent","raw":"- [ ] a","add":"v0.2.0"}"#,
+            r#"{"verb":"tag","profile":"bnb","project":"demo","owner":"agent","raw":"- [ ] a","add":"v0.2.0"}"#,
         ))
         .unwrap();
         assert!(tasks::argv(&w).is_err(), "a release is move's");

@@ -1,0 +1,968 @@
+//! The shepherd ledger and the session labels: which fact a session was nudged for and which went to
+//! the human (one file per session id in the ledger dir), the one close claim a session is sent
+//! (`.closed/<sid>`), the append-only claim log (`nudges.jsonl`), and the labels a human or a
+//! session sets (`labels/<sid>`, one per line). The bash reaches them through `ledger_store`
+//! (lib/state.sh); the why of each rule is in the entry's comments over LABELS, CLOSED and NUDGES.
+
+use crate::clock;
+use crate::json::{self, Value};
+use std::collections::HashSet;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// A refused call: the exit code the bash function returned, and its line for stderr.
+#[derive(Debug, PartialEq)]
+pub struct Refused(pub i32, pub String);
+
+fn refused(code: i32, msg: impl Into<String>) -> Refused {
+    Refused(code, msg.into())
+}
+
+/// The paths the entry holds in shell variables (LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE).
+pub struct Ledger<'a> {
+    pub dir: &'a Path,
+    pub closed: &'a Path,
+    pub nudges: &'a Path,
+    pub labels: &'a Path,
+    pub state: &'a Path,
+}
+
+/// `<dir>/<name>` as the shell writes `"$DIR/$name"`: a name that opens with `/` stays under `dir`.
+fn under(dir: &Path, name: &str) -> PathBuf {
+    PathBuf::from(format!("{}/{name}", dir.display()))
+}
+
+fn valid_sid(sid: &str) -> Result<(), Refused> {
+    if sid.is_empty() || sid.contains('/') || sid == "." || sid == ".." {
+        Err(refused(2, "fleet-sessions: bad session id"))
+    } else {
+        Ok(())
+    }
+}
+
+fn read(p: &Path) -> Option<String> {
+    fs::read(p)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The lines of `text` as `grep`, `sed` and `paste` read them: a last line with no newline counts.
+fn lines(text: &str) -> Vec<&str> {
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .collect()
+}
+
+/// Write `body` to `<dir>/.<name>.<pid>.<n>`, then rename it over `<dir>/<name>`, so a reader sees
+/// the old file or the new one, never half of one.
+fn replace(dir: &Path, name: &str, body: &str) -> std::io::Result<()> {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = under(dir, &format!(".{name}.{}.{n}", std::process::id()));
+    fs::write(&tmp, body)
+        .and_then(|()| fs::rename(&tmp, under(dir, name)))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })
+}
+
+/// What "the same fact" means. A DONE or LANDED fact is one fact while the session stays so, its
+/// tail shrinking as its queued phases start (2026-11-07, ar-1576); a NEEDS fact drops the branch
+/// and head, since the ask still waits whatever the session pushes (ar-233); a NIGHTLY fact drops
+/// pr_stuck's newest run id, which each PR the workflow fails to start on moves (ar-9632).
+pub fn fact_key(fact: &str) -> String {
+    let key = if fact.starts_with("DONE ") {
+        "DONE".to_string()
+    } else if fact.starts_with("LANDED ") {
+        "LANDED".to_string()
+    } else if fact.starts_with("NEEDS ") {
+        fact.split(" @").next().unwrap_or_default().to_string()
+    } else if fact.starts_with("NIGHTLY ") {
+        drop_newest_run(fact)
+    } else {
+        fact.to_string()
+    };
+    key.trim_end_matches('\n').to_string()
+}
+
+/// Each `(N branches), newest run M)` in `s` as `(N branches)`.
+fn drop_newest_run(s: &str) -> String {
+    const MID: &str = " branches, newest run ";
+    let (mut out, mut rest) = (String::new(), s);
+    while let Some(i) = rest.find('(') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 1..];
+        let n = tail.bytes().take_while(u8::is_ascii_digit).count();
+        let after = &tail[n..];
+        let run = after
+            .strip_prefix(MID)
+            .map(|r| r.bytes().take_while(u8::is_ascii_digit).count());
+        match run {
+            Some(m) if n > 0 && m > 0 && after[MID.len() + m..].starts_with(')') => {
+                out.push_str(&format!("({} branches)", &tail[..n]));
+                rest = &after[MID.len() + m + 1..];
+            }
+            _ => {
+                out.push('(');
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+impl Ledger<'_> {
+    /// The values of the session's `<key>: ` lines, newline-joined; empty for no entry.
+    fn entry_values(&self, sid: &str, key: &str) -> String {
+        let prefix = format!("{key}: ");
+        read(&under(self.dir, sid))
+            .map(|t| {
+                lines(&t)
+                    .iter()
+                    .filter_map(|l| l.strip_prefix(prefix.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether this fact was already nudged for this session.
+    pub fn nudged(&self, sid: &str, fact: &str) -> bool {
+        fact_key(&self.entry_values(sid, "fact")) == fact_key(fact)
+    }
+
+    /// Whether this fact is already on the human's list.
+    pub fn escalated(&self, sid: &str, fact: &str) -> bool {
+        fact_key(&self.entry_values(sid, "escalated")) == fact_key(fact)
+    }
+
+    /// Set one key, keep the other. A new nudge clears an escalation, except a NEEDS one: the ask
+    /// still waits while the session works on, so an overdue nudge to it keeps the page sent once;
+    /// release_left drops it when the session leaves NEEDS.
+    fn write(&self, sid: &str, key: &str, fact: &str, now: i64) -> Result<(), Refused> {
+        valid_sid(sid)?;
+        let keep = match key {
+            "escalated" => "fact: ",
+            _ => "escalated: NEEDS ",
+        };
+        let old = read(&under(self.dir, sid)).unwrap_or_default();
+        let mut body: String = lines(&old)
+            .iter()
+            .filter(|l| l.starts_with(keep))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        body.push_str(&format!("{key}: {fact}\nat: {}\n", clock::local_is(now)));
+        fs::create_dir_all(self.dir)
+            .and_then(|()| replace(self.dir, sid, &body))
+            .map_err(|e| {
+                refused(
+                    1,
+                    format!(
+                        "fleet-sessions: could not write {}/{sid}: {e}",
+                        self.dir.display()
+                    ),
+                )
+            })
+    }
+
+    /// Append one claim to the log, with the row's target, project and bucket from the latest state
+    /// document (null for a row it no longer lists, or an unreadable one). A failed append is
+    /// reported and leaves the claim standing: the message still goes out.
+    fn log(&self, sid: &str, kind: &str, fact: &str, now: i64) {
+        let doc = read(self.state).and_then(|t| json::parse(&t));
+        let row = doc
+            .as_ref()
+            .and_then(|d| {
+                d.at("sessions")
+                    .items()
+                    .iter()
+                    .find(|r| r.at("session_id").as_str() == Some(sid))
+            })
+            .unwrap_or(&Value::Null);
+        let fact = match fact {
+            "" => Value::Null,
+            f => Value::Str(f.into()),
+        };
+        let line = Value::obj(vec![
+            ("at", Value::Str(clock::local_is(now))),
+            ("sid", Value::Str(sid.into())),
+            ("kind", Value::Str(kind.into())),
+            ("fact", fact),
+            ("target", row.at("target").clone()),
+            ("project", row.at("project").clone()),
+            ("bucket", row.at("bucket").clone()),
+        ]);
+        let ok = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.nudges)
+            .and_then(|mut f| f.write_all(format!("{}\n", line.to_json()).as_bytes()));
+        if ok.is_err() {
+            eprintln!(
+                "fleet-sessions: could not append the {kind} for {sid} to {}",
+                self.nudges.display()
+            );
+        }
+    }
+
+    /// Hold `<ledger>/mark.lock` for the life of the returned file: every claim is taken under it.
+    fn lock(&self) -> Result<fs::File, Refused> {
+        let p = self.dir.join("mark.lock");
+        fs::create_dir_all(self.dir)
+            .and_then(|()| {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(&p)
+            })
+            .and_then(|f| f.lock().map(|()| f))
+            .map_err(|e| refused(1, format!("fleet-sessions: {}: {e}", p.display())))
+    }
+
+    /// The claim on a nudge, taken before the message goes out. Refused (1) when the fact is already
+    /// nudged, whichever pass nudged it, and the ledger is left as it is.
+    pub fn mark(&self, sid: &str, fact: &str, now: i64) -> Result<(), Refused> {
+        valid_sid(sid)?;
+        let _held = self.lock()?;
+        if self.nudged(sid, fact) {
+            return Err(refused(
+                1,
+                format!("fleet-sessions: {sid} already nudged for this fact"),
+            ));
+        }
+        self.write(sid, "fact", fact, now)
+            .map_err(|Refused(_, m)| refused(1, m))?;
+        self.log(sid, "nudge", fact, now);
+        Ok(())
+    }
+
+    /// The claim on the close: one per session for good.
+    pub fn mark_close(&self, sid: &str, now: i64) -> Result<(), Refused> {
+        valid_sid(sid)?;
+        let mk = fs::create_dir_all(self.closed);
+        let _held = self.lock()?;
+        mk.map_err(|e| refused(1, format!("fleet-sessions: {}: {e}", self.closed.display())))?;
+        let claim = under(self.closed, sid);
+        if claim.exists() {
+            return Err(refused(
+                1,
+                format!("fleet-sessions: {sid} already sent its close nudge"),
+            ));
+        }
+        fs::write(&claim, "")
+            .map_err(|e| refused(1, format!("fleet-sessions: {}: {e}", claim.display())))?;
+        self.log(sid, "close", "", now);
+        Ok(())
+    }
+
+    /// Give back a close nothing was typed into, logged as close-released.
+    pub fn mark_release(&self, sid: &str, now: i64) -> Result<(), Refused> {
+        valid_sid(sid)?;
+        let claim = under(self.closed, sid);
+        if !claim.exists() {
+            return Ok(());
+        }
+        let _held = self.lock()?;
+        match fs::remove_file(&claim) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(refused(
+                1,
+                format!("fleet-sessions: {}: {e}", claim.display()),
+            )),
+            _ => {
+                self.log(sid, "close-released", "", now);
+                Ok(())
+            }
+        }
+    }
+
+    /// Put the fact on the human's list; a fleet-bench finding that went to the human is also a page
+    /// on its episode, so `fleet-bench loop` tells a page from an act. The bench is best effort.
+    pub fn escalate(&self, sid: &str, fact: &str, bench: &str, now: i64) -> Result<(), Refused> {
+        self.write(sid, "escalated", fact, now)?;
+        if let Some(key) = fact
+            .strip_suffix(" human")
+            .filter(|_| sid.starts_with("finding-"))
+        {
+            let _ = crate::status(
+                Command::new(bench)
+                    .args(["respond", key, "shepherd", "paged"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null()),
+            );
+        }
+        Ok(())
+    }
+
+    /// For each row (bucket, target, sid, tab-separated) of a session that left NEEDS, drop its NEEDS
+    /// escalation, so its next ask pages once. Its nudge and its close claim stay.
+    pub fn release_left(&self, rows: &str) {
+        for row in rows.lines() {
+            let f: Vec<&str> = row.split('\t').filter(|s| !s.is_empty()).collect();
+            let (Some(&b), Some(&sid)) = (f.first(), f.get(2)) else {
+                continue;
+            };
+            let p = under(self.dir, sid);
+            if b == "NEEDS" || valid_sid(sid).is_err() || !p.is_file() {
+                continue;
+            }
+            let Some(text) = read(&p) else { continue };
+            if !lines(&text)
+                .iter()
+                .any(|l| l.starts_with("escalated: NEEDS "))
+            {
+                continue;
+            }
+            let body: String = text
+                .split_inclusive('\n')
+                .filter(|l| !l.starts_with("escalated: NEEDS "))
+                .collect();
+            if let Err(e) = replace(self.dir, sid, &body) {
+                eprintln!("fleet-sessions: could not release {}: {e}", p.display());
+            }
+        }
+    }
+
+    fn label_lines(&self, sid: &str) -> Vec<String> {
+        read(&under(self.labels, sid))
+            .map(|t| lines(&t).iter().map(|l| l.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The session's labels, comma-joined in the order set, or `-`.
+    pub fn labels_of(&self, sid: &str) -> String {
+        match self.label_lines(sid).join(",") {
+            l if l.is_empty() => "-".into(),
+            l => l,
+        }
+    }
+
+    /// Add (`+name`), remove (`-name`) or flip (`^name`) labels, then the session's labels. `manual`
+    /// is the human's and never expires, so `label self` may not add it: a session held open on the
+    /// human's order takes `stay` (ar-4124). Ops before a bad one stay applied.
+    pub fn label(&self, who: &str, ops: &[String], live: &Live) -> Result<String, Refused> {
+        if who.is_empty() {
+            return Err(refused(
+                2,
+                "usage: fleet-sessions label <who> [+name|-name|^name ...]",
+            ));
+        }
+        if who == "self" && ops.iter().any(|o| o == "+manual" || o == "^manual") {
+            return Err(refused(2, "fleet-sessions: manual is the human's label; a session held open on the human's order takes +stay"));
+        }
+        let sid = live.resolve(who)?;
+        valid_sid(&sid)?;
+        let io = |e: std::io::Error| {
+            refused(1, format!("fleet-sessions: {}: {e}", self.labels.display()))
+        };
+        fs::create_dir_all(self.labels).map_err(io)?;
+        for op in ops {
+            let name = op.get(1..).filter(|_| op.starts_with(['+', '^', '-']));
+            let Some(name) = name.filter(|n| label_name(n)) else {
+                return Err(refused(2, format!("fleet-sessions: label ops are +name, -name or ^name ([A-Za-z0-9:._-]), got '{op}'")));
+            };
+            let have = self.label_lines(&sid);
+            let add =
+                op.starts_with('+') || (op.starts_with('^') && !have.iter().any(|l| l == name));
+            let mut body: String = have
+                .iter()
+                .filter(|l| *l != name)
+                .map(|l| format!("{l}\n"))
+                .collect();
+            if add {
+                body.push_str(&format!("{name}\n"));
+            }
+            if body.is_empty() {
+                match fs::remove_file(under(self.labels, &sid)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+                    _ => {}
+                }
+            } else {
+                replace(self.labels, &sid, &body).map_err(io)?;
+            }
+        }
+        if !ops.is_empty() {
+            self.tmux_labels(&sid);
+        }
+        Ok(self.labels_of(&sid))
+    }
+
+    /// Put one session's labels on its tmux window now, so a change made from agent-panel shows on
+    /// its relaunch instead of at the next tick. A session too new for the state document gets them
+    /// at the next tick.
+    fn tmux_labels(&self, sid: &str) {
+        let doc = read(self.state).and_then(|t| json::parse(&t));
+        let target = doc.as_ref().and_then(|d| {
+            d.at("sessions")
+                .items()
+                .iter()
+                .find(|r| r.at("session_id").as_str() == Some(sid))
+                .map(|r| r.at("target").text())
+        });
+        let Some((server, win)) = target.as_deref().and_then(|t| t.split_once('/')) else {
+            return;
+        };
+        if !win.contains(':') {
+            return;
+        }
+        let l = self.label_lines(sid).join(",");
+        let t = format!("={win}");
+        let mut cmd = Command::new("tmux");
+        cmd.args(["-L", server]);
+        if l.is_empty() {
+            cmd.args(["set-option", "-wqu", "-t", &t, "@fleet_labels"]);
+        } else {
+            cmd.args(["set-option", "-wq", "-t", &t, "@fleet_labels", &l]);
+        }
+        let _ = crate::status(
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
+    }
+
+    /// The tick's label sweep: a session with a row in `cells` (its first tab field) has its label
+    /// file touched, so the file's mtime is when a tick last saw it; a file unseen `grace_h` hours is
+    /// removed. The grace, not one pass, decides: a reboot or a partial read reads no rows for a while,
+    /// and neither may take a `manual` hold (ar-4148).
+    pub fn prune_labels(&self, cells: &Path, grace_h: i64, now: i64) {
+        let seen: HashSet<String> = read(cells)
+            .map(|t| {
+                lines(&t)
+                    .iter()
+                    .map(|l| l.split('\t').next().unwrap_or_default().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let cut = now - grace_h * 3600;
+        let Ok(dir) = fs::read_dir(self.labels) else {
+            return;
+        };
+        for e in dir.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let p = e.path();
+            if name.starts_with('.') || !p.is_file() {
+                continue;
+            }
+            if seen.contains(&name) {
+                let _ = fs::OpenOptions::new()
+                    .append(true)
+                    .open(&p)
+                    .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                continue;
+            }
+            let m = fs::metadata(&p)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64);
+            if m.is_some_and(|m| m < cut) {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+}
+
+/// `[A-Za-z0-9][A-Za-z0-9:._-]*`
+fn label_name(n: &str) -> bool {
+    let ok = |c: char| c.is_ascii_alphanumeric() || ":._-".contains(c);
+    n.chars().next().is_some_and(|c| c.is_ascii_alphanumeric()) && n.chars().all(ok)
+}
+
+/// What names a live session: the rows `agent-panel list --json` prints, and this process's tmux
+/// pane and session id.
+pub struct Live {
+    pub rows: Vec<Value>,
+    pub tmux: Option<String>,
+    pub tmux_pane: Option<String>,
+    pub env_sid: Option<String>,
+}
+
+impl Live {
+    /// The rows from `panel list --json` and the identity from the environment. A list that does
+    /// not parse whole reads as none, as jq's `[inputs]` did.
+    pub fn read(panel: &str) -> Live {
+        let out = crate::output(
+            Command::new(panel)
+                .args(["list", "--json"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+        let rows = json::stream(&out)
+            .map(|r| r.map(|(v, _)| v))
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap_or_default();
+        let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        Live {
+            rows,
+            tmux: env("TMUX"),
+            tmux_pane: env("TMUX_PANE"),
+            env_sid: env("CLAUDE_CODE_SESSION_ID"),
+        }
+    }
+
+    /// A session id for `who`. `self` is the live session in this tmux pane (`<server>/$TMUX_PANE`),
+    /// else the live row carrying CLAUDE_CODE_SESSION_ID; outside tmux the env id is the only
+    /// identity. Not the env id first inside tmux: it can differ from the transcript id the row
+    /// carries, and a label filed under it lands on no row (ar-4148). Anything else matches a live
+    /// session's id, target (lab/s1:1), tmux target (s1:1) or tmux session (s1), else the one live id
+    /// it starts, 8 characters or more (the short id the list views print).
+    pub fn resolve(&self, who: &str) -> Result<String, Refused> {
+        let (hits, pane) = if who == "self" {
+            let (Some(tmux), Some(tp)) = (&self.tmux, &self.tmux_pane) else {
+                return self.env_sid.clone().ok_or(refused(
+                    2,
+                    "fleet-sessions: self needs a tmux pane or CLAUDE_CODE_SESSION_ID",
+                ));
+            };
+            let socket = tmux.split(',').next().unwrap_or_default();
+            let server = Path::new(socket)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let pane = format!("{server}/{tp}");
+            (self.in_pane(&pane), pane)
+        } else {
+            (self.named(who)?, String::new())
+        };
+        match hits.first().map(|r| r.at("session_id").text()) {
+            Some(s) if !s.is_empty() => Ok(s),
+            _ => Err(refused(
+                2,
+                format!(
+                    "fleet-sessions: no live session matches '{}'",
+                    if pane.is_empty() { who } else { &pane }
+                ),
+            )),
+        }
+    }
+
+    /// The rows in `pane`, else the one carrying this process's session id.
+    fn in_pane(&self, pane: &str) -> Vec<&Value> {
+        let by_pane: Vec<&Value> = self
+            .rows
+            .iter()
+            .filter(|r| r.at("pane").as_str() == Some(pane))
+            .collect();
+        if !by_pane.is_empty() {
+            return by_pane;
+        }
+        self.rows
+            .iter()
+            .filter(|r| {
+                self.env_sid.is_some() && r.at("session_id").as_str() == self.env_sid.as_deref()
+            })
+            .collect()
+    }
+
+    /// The rows `who` names, else the one whose id it starts (8 characters or more); two such
+    /// rows are refused.
+    fn named(&self, who: &str) -> Result<Vec<&Value>, Refused> {
+        let named: Vec<&Value> = self.rows.iter().filter(|r| names(r, who)).collect();
+        if !named.is_empty() || who.chars().count() < 8 {
+            return Ok(named);
+        }
+        let starts: Vec<&Value> = self
+            .rows
+            .iter()
+            .filter(|r| {
+                r.at("session_id")
+                    .as_str()
+                    .is_some_and(|s| s.starts_with(who))
+            })
+            .collect();
+        if starts.len() > 1 {
+            return Err(refused(
+                2,
+                format!(
+                    "fleet-sessions: '{who}' starts {} live session ids; give more of it",
+                    starts.len()
+                ),
+            ));
+        }
+        Ok(starts)
+    }
+}
+
+/// A target without its server prefix (`sub("^[^/]*/"; "")`).
+pub(super) fn past_server(t: &str) -> &str {
+    t.split_once('/').map_or(t, |(_, rest)| rest)
+}
+
+/// Whether row `r` is named by `w`: its id, its target, the target past its server, or that past
+/// its window.
+pub(super) fn names(r: &Value, w: &str) -> bool {
+    if r.at("session_id").as_str() == Some(w) {
+        return true;
+    }
+    let Some(t) = r.at("target").as_str() else {
+        return false;
+    };
+    let tm = past_server(t);
+    let sess = tm.rsplit_once(':').map_or(tm, |(s, _)| s);
+    t == w || tm == w || sess == w
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+
+    struct Fix {
+        s: Scratch,
+    }
+
+    impl Fix {
+        fn new(name: &str) -> Fix {
+            Fix {
+                s: Scratch::new(name),
+            }
+        }
+        fn paths(&self) -> [PathBuf; 5] {
+            let d = self.s.0.join("shepherd");
+            [
+                d.clone(),
+                d.join(".closed"),
+                d.join("nudges.jsonl"),
+                d.join("labels"),
+                self.s.0.join("state.json"),
+            ]
+        }
+    }
+
+    fn with<T>(f: &Fix, go: impl FnOnce(&Ledger) -> T) -> T {
+        let [dir, closed, nudges, labels, state] = f.paths();
+        go(&Ledger {
+            dir: &dir,
+            closed: &closed,
+            nudges: &nudges,
+            labels: &labels,
+            state: &state,
+        })
+    }
+
+    fn live(rows: &str) -> Live {
+        Live {
+            rows: json::stream(rows).map(|r| r.unwrap().0).collect(),
+            tmux: None,
+            tmux_pane: None,
+            env_sid: None,
+        }
+    }
+
+    const T: i64 = 1_796_731_200;
+
+    #[test]
+    fn a_fact_key_keeps_what_names_the_fact_and_drops_what_moves() {
+        assert_eq!(
+            fact_key("DONE clean, its next phases are queue items: p3 p4"),
+            "DONE"
+        );
+        assert_eq!(
+            fact_key("LANDED PR #9 merged, next phase: queued:p4"),
+            "LANDED"
+        );
+        assert_eq!(
+            fact_key("NEEDS 1 pending ask(s) @feat/x@0123456789ab"),
+            "NEEDS 1 pending ask(s)"
+        );
+        // a new PR the workflow fails to start on moves the newest run, not the fact (ar-9632)
+        assert_eq!(
+            fact_key("NIGHTLY o PR-only workflow fails to start on PRs: Gate guard (3 branches, newest run 14)"),
+            fact_key("NIGHTLY o PR-only workflow fails to start on PRs: Gate guard (3 branches, newest run 13)")
+        );
+        assert_eq!(
+            fact_key("NIGHTLY o x (3 branches, newest run 14) y (2 branches, newest run 9)"),
+            "NIGHTLY o x (3 branches) y (2 branches)"
+        );
+        // NEGATIVE CONTROL: a NIGHTLY fact with no run id, and a STALLED fact, are kept whole
+        assert_eq!(
+            fact_key("NIGHTLY o red: Tests @abcd1234 (#5)"),
+            "NIGHTLY o red: Tests @abcd1234 (#5)"
+        );
+        assert_eq!(
+            fact_key("NIGHTLY o (x branches, newest run 1)"),
+            "NIGHTLY o (x branches, newest run 1)"
+        );
+        assert_eq!(
+            fact_key("STALLED PR #9 CI red @feat/x"),
+            "STALLED PR #9 CI red @feat/x"
+        );
+    }
+
+    #[test]
+    fn a_fact_is_nudged_once_and_a_new_one_clears_the_escalation_but_not_a_needs_one() {
+        let f = Fix::new("ledger-mark");
+        with(&f, |l| {
+            assert!(!l.nudged("sid-1", "STALLED PR #9 CI red @feat/x"));
+            l.mark("sid-1", "STALLED PR #9 CI red @feat/x", T).unwrap();
+            assert!(l.nudged("sid-1", "STALLED PR #9 CI red @feat/x"));
+            assert_eq!(
+                l.mark("sid-1", "STALLED PR #9 CI red @feat/x", T),
+                Err(refused(
+                    1,
+                    "fleet-sessions: sid-1 already nudged for this fact"
+                ))
+            );
+            l.escalate("sid-1", "STALLED PR #9 CI red @feat/x", "true", T)
+                .unwrap();
+            assert!(l.escalated("sid-1", "STALLED PR #9 CI red @feat/x"));
+            assert!(
+                l.nudged("sid-1", "STALLED PR #9 CI red @feat/x"),
+                "escalating keeps the nudge"
+            );
+            l.mark("sid-1", "STALLED PR #9 green, not merged @feat/x", T)
+                .unwrap();
+            assert!(
+                !l.escalated("sid-1", "STALLED PR #9 CI red @feat/x"),
+                "a new nudge clears it"
+            );
+            // a NEEDS escalation survives an overdue nudge (ar-229), and leaving NEEDS drops it
+            l.escalate("sid-2", "NEEDS 1 pending ask(s)", "true", T)
+                .unwrap();
+            l.mark("sid-2", "overdue Phase 2: rollout", T).unwrap();
+            assert!(l.escalated("sid-2", "NEEDS 1 pending ask(s) @feat/y"));
+            l.release_left("NEEDS\tt1\tsid-2\n");
+            assert!(
+                l.escalated("sid-2", "NEEDS 1 pending ask(s)"),
+                "still NEEDS: kept"
+            );
+            l.release_left("WORKING\t\tt1\tsid-2\n");
+            assert!(
+                !l.escalated("sid-2", "NEEDS 1 pending ask(s)"),
+                "tabs collapse as read does"
+            );
+            assert!(
+                l.nudged("sid-2", "overdue Phase 2: rollout"),
+                "the nudge stays"
+            );
+            let at = l.entry_values("sid-2", "at");
+            assert_eq!(at, clock::local_is(T));
+            assert_eq!(
+                l.mark("../x", "f", T),
+                Err(refused(2, "fleet-sessions: bad session id"))
+            );
+        });
+    }
+
+    #[test]
+    fn the_close_claim_is_one_per_session_and_every_claim_is_logged_with_its_row() {
+        let f = Fix::new("ledger-close");
+        with(&f, |l| {
+            write(
+                l.state,
+                r#"{"sessions":[{"session_id":"sid-1","target":"lab/s1:1","project":"p","bucket":"DONE"}]}"#,
+            );
+            l.mark("sid-1", "DONE clean", T).unwrap();
+            l.mark_close("sid-1", T).unwrap();
+            assert_eq!(
+                l.mark_close("sid-1", T),
+                Err(refused(
+                    1,
+                    "fleet-sessions: sid-1 already sent its close nudge"
+                ))
+            );
+            assert!(
+                l.nudged("sid-1", "DONE clean"),
+                "the claim and the fact never block each other"
+            );
+            l.mark_release("sid-1", T).unwrap();
+            l.mark_release("sid-1", T).unwrap();
+            l.mark_close("sid-gone", T).unwrap();
+            let log = fs::read_to_string(l.nudges).unwrap();
+            let at = clock::local_is(T);
+            let want = [
+                format!(
+                    r#"{{"at":"{at}","sid":"sid-1","kind":"nudge","fact":"DONE clean","target":"lab/s1:1","project":"p","bucket":"DONE"}}"#
+                ),
+                format!(
+                    r#"{{"at":"{at}","sid":"sid-1","kind":"close","fact":null,"target":"lab/s1:1","project":"p","bucket":"DONE"}}"#
+                ),
+                format!(
+                    r#"{{"at":"{at}","sid":"sid-1","kind":"close-released","fact":null,"target":"lab/s1:1","project":"p","bucket":"DONE"}}"#
+                ),
+                format!(
+                    r#"{{"at":"{at}","sid":"sid-gone","kind":"close","fact":null,"target":null,"project":null,"bucket":null}}"#
+                ),
+            ];
+            assert_eq!(log.lines().collect::<Vec<_>>(), want);
+        });
+    }
+
+    #[test]
+    fn a_finding_escalated_to_the_human_is_paged_on_its_episode_and_no_other_is() {
+        let f = Fix::new("ledger-page");
+        let bench = f.s.0.join("bench");
+        let calls = f.s.0.join("calls");
+        write(
+            &bench,
+            &format!("#!/bin/sh\necho \"$*\" >> {}\n", calls.display()),
+        );
+        crate::status(Command::new("chmod").args(["+x"]).arg(&bench)).unwrap();
+        with(&f, |l| {
+            let b = bench.to_str().unwrap();
+            l.escalate("finding-starved", "starved pool:other @1 human", b, T)
+                .unwrap();
+            l.escalate("finding-starved", "starved pool:other @1 shepherd", b, T)
+                .unwrap();
+            l.escalate("sid-2", "STALLED x human", b, T).unwrap();
+        });
+        assert_eq!(
+            fs::read_to_string(&calls).unwrap(),
+            "respond starved pool:other @1 shepherd paged\n"
+        );
+    }
+
+    #[test]
+    fn labels_are_added_flipped_and_removed_and_a_bad_op_stops_the_rest() {
+        let f = Fix::new("ledger-labels");
+        let rows = r#"{"session_id":"a34ec339-1111","target":"lab/s1:1","pane":"lab/%3"}
+{"session_id":"b0000000-2222","target":"lab/s2:4"}"#;
+        with(&f, |l| {
+            let lv = live(rows);
+            let ops = |o: &[&str]| o.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            assert_eq!(
+                l.label("s1", &ops(&["+stay", "^quality:x"]), &lv).unwrap(),
+                "stay,quality:x"
+            );
+            assert_eq!(
+                l.label("lab/s1:1", &ops(&["^quality:x"]), &lv).unwrap(),
+                "stay"
+            );
+            assert_eq!(
+                l.label("a34ec339", &[], &lv).unwrap(),
+                "stay",
+                "the short id the views print"
+            );
+            assert_eq!(
+                l.label("s1", &ops(&["-stay", "+ok", "bad"]), &lv),
+                Err(refused(2, "fleet-sessions: label ops are +name, -name or ^name ([A-Za-z0-9:._-]), got 'bad'"))
+            );
+            assert_eq!(
+                l.labels_of("a34ec339-1111"),
+                "ok",
+                "ops before the bad one stay"
+            );
+            assert_eq!(l.label("s1", &ops(&["-ok"]), &lv).unwrap(), "-");
+            assert!(
+                !l.labels.join("a34ec339-1111").exists(),
+                "an empty set leaves no file"
+            );
+            assert_eq!(
+                l.label("self", &ops(&["+manual"]), &lv),
+                Err(refused(2, "fleet-sessions: manual is the human's label; a session held open on the human's order takes +stay"))
+            );
+            assert_eq!(
+                l.label("nobody", &ops(&["+x"]), &lv),
+                Err(refused(
+                    2,
+                    "fleet-sessions: no live session matches 'nobody'"
+                ))
+            );
+            assert!(
+                l.label("s1", &ops(&["+-x"]), &lv).is_err(),
+                "a name opens with a letter or digit"
+            );
+        });
+    }
+
+    #[test]
+    fn self_is_the_row_in_this_pane_else_the_env_id_and_a_short_prefix_must_be_unique() {
+        let rows = r#"{"session_id":"a34ec339-1","target":"lab/s1:1","pane":"lab/%3"}
+{"session_id":"a34ec339-2","target":"lab/s2:1","pane":"lab/%4"}"#;
+        let mut lv = live(rows);
+        assert_eq!(
+            lv.resolve("self"),
+            Err(refused(
+                2,
+                "fleet-sessions: self needs a tmux pane or CLAUDE_CODE_SESSION_ID"
+            ))
+        );
+        lv.env_sid = Some("a34ec339-2".into());
+        assert_eq!(
+            lv.resolve("self").unwrap(),
+            "a34ec339-2",
+            "outside tmux: the env id"
+        );
+        lv.tmux = Some("/tmp/tmux-1000/lab,123,0".into());
+        lv.tmux_pane = Some("%3".into());
+        assert_eq!(
+            lv.resolve("self").unwrap(),
+            "a34ec339-1",
+            "the pane wins over the env id"
+        );
+        lv.tmux_pane = Some("%9".into());
+        assert_eq!(
+            lv.resolve("self").unwrap(),
+            "a34ec339-2",
+            "a pane no row holds: the env id's row"
+        );
+        lv.env_sid = Some("gone".into());
+        assert_eq!(
+            lv.resolve("self"),
+            Err(refused(
+                2,
+                "fleet-sessions: no live session matches 'lab/%9'"
+            ))
+        );
+        assert_eq!(
+            lv.resolve("a34ec339"),
+            Err(refused(
+                2,
+                "fleet-sessions: 'a34ec339' starts 2 live session ids; give more of it"
+            ))
+        );
+        assert_eq!(lv.resolve("s2:1").unwrap(), "a34ec339-2");
+        // NEGATIVE CONTROL: under 8 characters is never a prefix
+        assert!(lv.resolve("a34ec3").is_err());
+    }
+
+    #[test]
+    fn the_sweep_keeps_a_seen_or_fresh_label_file_and_removes_one_unseen_past_the_grace() {
+        let f = Fix::new("ledger-prune");
+        with(&f, |l| {
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+            for sid in ["seen", "fresh", "stale"] {
+                write(&l.labels.join(sid), "manual\n");
+            }
+            write(&l.labels.join(".tmp"), "x\n");
+            for sid in ["seen", "stale", ".tmp"] {
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(l.labels.join(sid))
+                    .unwrap()
+                    .set_modified(old)
+                    .unwrap();
+            }
+            let cells = f.s.0.join("cells");
+            write(&cells, "seen\tWORKING\n");
+            l.prune_labels(&cells, 24, now());
+            assert!(l.labels.join("seen").exists());
+            assert!(l.labels.join("fresh").exists());
+            assert!(!l.labels.join("stale").exists());
+            assert!(
+                l.labels.join(".tmp").exists(),
+                "a dot file is not a session's"
+            );
+            let m = fs::metadata(l.labels.join("seen"))
+                .unwrap()
+                .modified()
+                .unwrap();
+            assert!(m > old, "a seen file is touched");
+        });
+    }
+
+    fn now() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+}

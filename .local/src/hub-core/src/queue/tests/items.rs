@@ -63,7 +63,7 @@ fn a_job_add_carries_its_run_and_needs_no_task() {
         priority: "normal".into(),
         tags: "night".into(),
         run: run.into(),
-        task: task.into(),
+        item_text: task.into(),
         ..Add::default()
     };
     let args = add_argv(&job("game-build  cut 0.5.6 abc1234", "")).unwrap();
@@ -90,7 +90,7 @@ fn a_job_add_carries_its_run_and_needs_no_task() {
 #[test]
 fn add_holds_after_items() {
     let mut a = add_of("dotfiles", "", "", "", "x");
-    a.after = "ar-7149, 20261130-fix-x".into();
+    a.deps = "ar-7149, 20261130-fix-x".into();
     let args = add_argv(&a).unwrap();
     assert_eq!(
         args[args.len() - 6..],
@@ -103,7 +103,7 @@ fn add_holds_after_items() {
             "x"
         ]
     );
-    a.after = "ar-1 --force".into();
+    a.deps = "ar-1 --force".into();
     assert!(add_argv(&a).is_err(), "an option in after");
 }
 
@@ -170,12 +170,13 @@ fn list_types_each_item_and_skips_a_line_that_is_not_one() {
     let items = list(&fake, "all").unwrap();
     assert_eq!(
         fake.calls.borrow()[0],
-        "agent-queue list --json --state all"
+        "agent-queue list --json --cached --state all"
     );
     let slugs: Vec<&str> = items.iter().map(|i| i.slug.as_str()).collect();
     assert_eq!(slugs, ["w", "q", "d"], "no state is not an item");
     let (w, q, d) = (&items[0], &items[1], &items[2]);
-    assert_eq!(w.state, State::Waiting);
+    // A legacy `waiting` item from an older host reads as queued, never fails the list.
+    assert_eq!(w.state, State::Queued);
     assert_eq!(w.session.as_deref(), Some("lab:game-agent-2"));
     assert_eq!(w.title(), "Pick a side");
     assert_eq!(q.tag_list().collect::<Vec<_>>(), ["night", "at:02:30"]);
@@ -192,7 +193,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
     let i = Item {
         slug: "ops-center-p6".into(),
         project: "dotfiles".into(),
-        row: Some("agent-runtime:ar-1726".into()),
+        row_id: Some("agent-runtime:ar-1726".into()),
         session: Some("lab:dotfiles-agent-21".into()),
         pr: Some("Kblack0610-lab/.dotfiles#1930 https://github.com/o/r/pull/7 812".into()),
         ..Item::default()
@@ -200,7 +201,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
     let got: Vec<(&str, String, String)> = i
         .links()
         .into_iter()
-        .map(|l| (l.what, l.text, l.link.href()))
+        .map(|l| (l.what, l.text.full().to_string(), l.link.href()))
         .collect();
     let want = |w, t: &str, h: &str| (w, t.to_string(), h.to_string());
     assert_eq!(
@@ -337,8 +338,8 @@ fn the_harness_is_the_items_agent_else_claude_with_its_model_alias() {
 #[test]
 fn a_title_is_the_header_or_the_tasks_first_sentence_with_paths_as_names() {
     let item = |title: &str, task: &str| Item {
-        header: title.into(),
-        task: task.into(),
+        header_text: title.into(),
+        item_text: task.into(),
         ..Item::default()
     };
     assert_eq!(item("Fix the page", "long task").title(), "Fix the page");
@@ -379,14 +380,17 @@ fn a_parsed_plan_items_title_is_capped_and_an_untitled_one_uses_its_task() {
             "plan": plan.to_str().unwrap(), "task": "Sixth thing. Read the plan."});
     let bare = parse(&bare.to_string()).remove(0);
     assert_eq!(
-        (bare.title(), bare.plan_label.as_deref()),
+        (bare.title(), bare.plan_label.as_ref().map(Shown::full)),
         ("Sixth thing".into(), Some("Systems you can see P6")),
         "an item with no title header is titled by its task, its plan and phase beside it"
     );
     let long = serde_json::json!({"slug": "p5", "state": "queued", "phases": "5",
             "plan": plan.to_str().unwrap(), "title": "word ".repeat(40)});
     let long = parse(&long.to_string()).remove(0);
-    assert_eq!(long.plan_label.as_deref(), Some("Systems you can see P5"));
+    assert_eq!(
+        long.plan_label.as_ref().map(Shown::full),
+        Some("Systems you can see P5")
+    );
     let long = long.title();
     assert!(
         long.starts_with("word") && long.chars().count() <= TITLE_MAX + 3,
@@ -404,7 +408,7 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
     assert_eq!(list_since(&fake, "all", "2026-10-30").unwrap().len(), 3);
     assert_eq!(
         fake.calls.borrow()[0],
-        "agent-queue list --json --state all --since 2026-10-30"
+        "agent-queue list --json --cached --state all --since 2026-10-30"
     );
     assert!(list_since(&fake, "all", "--state").is_err());
     // Points are joined only in a process that draws them (join_points, ar-7707).
@@ -414,6 +418,7 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
             "agent-queue",
             "list",
             "--json",
+            "--cached",
             "--points",
             "--state",
             "all"
@@ -421,7 +426,14 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
     );
     assert_eq!(
         list_argv(false, &["--state", "all"]),
-        ["agent-queue", "list", "--json", "--state", "all"]
+        [
+            "agent-queue",
+            "list",
+            "--json",
+            "--cached",
+            "--state",
+            "all"
+        ]
     );
     assert_eq!(days_ago(0).len(), 10);
 }
@@ -432,6 +444,8 @@ fn an_item_hands_on_every_key_agent_queue_printed() {
     let back = serde_json::to_value(&items[0]).unwrap();
     let mut orig: Value = serde_json::from_str(LIST.lines().next().unwrap()).unwrap();
     orig["title"] = serde_json::to_value(&items[0].title).unwrap();
+    // The retired `waiting` state reads, and writes back, as queued.
+    orig["state"] = "queued".into();
     assert_eq!(items[0].title.full(), "Pick a side");
     assert_eq!(
         back, orig,
@@ -459,7 +473,8 @@ fn read_keeps_what_it_could_and_says_what_it_could_not() {
     };
     let q = Queue::read(&fake);
     assert!(q.errors.is_empty(), "{:?}", q.errors);
-    assert_eq!(q.count(State::Queued), 1);
+    // The legacy `waiting` item counts as queued.
+    assert_eq!(q.count(State::Queued), 2);
     let s = q.stats.unwrap();
     assert_eq!(s.to_pr_minutes_median, Some(95));
     assert_eq!(s.run_minutes_median, None);
@@ -532,7 +547,7 @@ fn candidates_type_the_snapshot_lines_in_rank_order() {
     assert_eq!((c[0].rank, c[1].rank), (1, 2), "a bad line takes no rank");
     let keys: Vec<&str> = c.iter().map(|c| c.key.as_str()).collect();
     assert_eq!(keys, ["bar-17", "backtest report"], "a bad line is skipped");
-    assert!(c[1].lane == "human");
+    assert!(c[1].owner == "human");
     assert_eq!(c[0].title(), "fix the jump arc");
     assert_eq!(c[1].title(), "backtest report");
     assert_eq!(c[0].start_label(), "auto dispatch");
@@ -649,7 +664,7 @@ fn candidates_count_every_row_and_list_the_first_shown() {
 
 #[test]
 fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
-    let row = |k: &str, lane: &str| format!(r#"{{"key":"{k}","lane":"{lane}"}}"#);
+    let row = |k: &str, owner: &str| format!(r#"{{"key":"{k}","owner":"{owner}"}}"#);
     let mut lines = vec![row("h-1", "human")];
     lines.extend((0..CANDIDATES_SHOWN + 2).map(|i| row(&format!("a-{i}"), "agent")));
     lines.push(row("h-2", "human"));
@@ -685,7 +700,7 @@ fn a_candidate_starts_through_the_boards_start() {
             "- [ ] fix the jump arc #high #size/s <!-- id:bar-17 -->"
         ]
     );
-    // NEGATIVE CONTROL: a human-lane row is promoted without --agent.
+    // NEGATIVE CONTROL: a human-owned row is promoted without --agent.
     let human = crate::tasks::argv(&c[1].start()).unwrap();
     assert!(!human.contains(&"--agent".to_string()), "{human:?}");
     assert_eq!(
@@ -800,10 +815,10 @@ fn the_board_row_is_the_items_row_else_the_row_it_was_promoted_from() {
         ..Default::default()
     };
     assert_eq!(i.board_row(), Some(("trader", "tr-9")));
-    i.row = Some("agent-runtime:ar-1".into());
+    i.row_id = Some("agent-runtime:ar-1".into());
     assert_eq!(i.board_row(), Some(("agent-runtime", "ar-1")));
     // An empty row falls back; a promotion from anything but a board row is no row.
-    i.row = Some(String::new());
+    i.row_id = Some(String::new());
     i.from = Some("ask:abc".into());
     assert_eq!(i.board_row(), None);
     i.from = Some("board:tr-9".into());
@@ -905,4 +920,12 @@ fn bump_steps_along_the_scale_and_stops_at_its_ends() {
     assert_eq!(i.bumped(true), None);
     i.priority = "asap".into();
     assert_eq!(i.bumped(true), None);
+}
+
+#[test]
+fn a_candidates_why_keeps_its_hash_words() {
+    let line = r#"{"key":"k","why":"due today, #high, beta","blocked":["needs #urgent cover"]}"#;
+    let c = parse_candidates(line);
+    assert_eq!(c.rows[0].why.full(), "due today, #high, beta");
+    assert_eq!(c.rows[0].blocked[0].full(), "needs #urgent cover");
 }

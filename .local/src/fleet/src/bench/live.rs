@@ -6,48 +6,10 @@ use super::churn::{self, Churn};
 use super::kpi::{in_win, median, put, round_to, Obj};
 use super::outcomes;
 use super::startup::starts;
-use crate::clock;
+use crate::clock::epoch;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::path::Path;
-
-/// fmt.sh JQ_EPOCH's `epoch` on a string: `fromdateiso8601` of its first 19 characters and a `Z`,
-/// less the first `+hh:mm` or `-hhmm` offset after them; `None` for "" or a head that does not
-/// parse. jq_epoch cuts a `.digits`, which `epoch` does not, so a head holding one is `None`.
-pub(super) fn epoch(s: &str) -> Option<i64> {
-    if s.is_empty() {
-        return None;
-    }
-    let head: String = s.chars().take(19).chain(['Z']).collect();
-    let b = head.as_bytes();
-    if b.windows(2).any(|w| w[0] == b'.' && w[1].is_ascii_digit()) {
-        return None;
-    }
-    let rest: Vec<char> = s.chars().skip(19).collect();
-    Some(clock::jq_epoch(&head)? - offset(&rest))
-}
-
-/// `capture("(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2})")` on `r`, as seconds east; 0 with no match.
-fn offset(r: &[char]) -> i64 {
-    let dig = |i: usize| r.get(i).and_then(|c| c.to_digit(10)).map(i64::from);
-    let two = |i: usize| Some(dig(i)? * 10 + dig(i + 1)?);
-    for (i, c) in r.iter().enumerate() {
-        let sign = match c {
-            '+' => 1,
-            '-' => -1,
-            _ => continue,
-        };
-        let Some(h) = two(i + 1) else { continue };
-        let m = (r.get(i + 3) == Some(&':'))
-            .then(|| two(i + 4))
-            .flatten()
-            .or_else(|| two(i + 3));
-        if let Some(m) = m {
-            return sign * (h * 3600 + m * 60);
-        }
-    }
-    0
-}
 
 /// The JSON values of `f` before its first text that is not one (`jq -c 'objects' f || true`
 /// keeps the objects among them); none when it cannot be read.
@@ -93,9 +55,9 @@ fn ask(line: &str) -> Option<Ask> {
         a: epoch(or(8)),
         x: epoch(or(13)),
         chat: or(23).starts_with("in session") || or(14).contains("replied in session"),
-        batched: at(4) != Some("approval")
-            && or(32).is_empty()
-            && ["self", "repo", "fleet"].contains(&or(33)),
+        // The daily batch's own test: an approval the judge levelled is listed there and answered
+        // in that sitting, so it is no one-at-a-time touch.
+        batched: crate::ask::list::batched(line),
     })
 }
 
@@ -269,23 +231,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn epoch_reads_an_offset_as_jq_epoch_does() {
-        for (s, want) in [
-            ("2026-12-08T14:52:07Z", Some(1_796_741_527)),
-            ("2026-12-08T14:52:07+00:00", Some(1_796_741_527)),
-            ("2026-12-08T06:52:07-08:00", Some(1_796_741_527)),
-            ("2026-12-08T06:52:07-0800", Some(1_796_741_527)),
-            ("2026-12-08T06:52:07.123-08:00", Some(1_796_741_527)),
-            ("2026-12-08T14:52:07", Some(1_796_741_527)),
-            ("2026-12-08", None),
-            ("", None),
-            ("nope", None),
-        ] {
-            assert_eq!(epoch(s), want, "{s:?}");
-        }
-    }
-
-    #[test]
     fn asks_count_the_human_touches_and_the_wait() {
         let t = 1_796_741_527;
         let row = |status: &str, c: &str, a: &str, by: &str| {
@@ -313,6 +258,39 @@ mod tests {
             Value::Obj(asks("", t)).at("ask_wait_p90_min").to_json(),
             r#"{"7d":null,"28d":null}"#
         );
+    }
+
+    #[test]
+    fn asks_leave_a_levelled_approval_to_the_batch() {
+        // ar-9620: the daily batch lists an approval the judge levelled below critical and the
+        // human answers it there by name, so it is no touch; unlevelled or an audit, it is one.
+        let t = 1_796_741_527;
+        let row = |kind: &str, level: &str, audit: &str| {
+            let mut f = vec![""; 34];
+            (f[3], f[11], f[8], f[17], f[4]) = (
+                "answered",
+                "2026-12-08T13:52:07Z",
+                "2026-12-08T14:22:07Z",
+                "human",
+                kind,
+            );
+            (f[32], f[33]) = (audit, level);
+            f.join("\t")
+        };
+        let touches = |rows: &[String]| {
+            Value::Obj(asks(&rows.join("\n"), t))
+                .at("human_answered_per_day")
+                .to_json()
+        };
+        let none = r#"{"7d":0,"28d":0}"#;
+        assert_eq!(touches(&[row("approval", "repo", "")]), none);
+        assert_eq!(touches(&[row("approval", "fleet", "")]), none);
+        assert_eq!(touches(&[row("question", "self", "")]), none);
+        // negative controls: the same answer is a touch when the batch does not carry its ask
+        let one = r#"{"7d":0.1,"28d":0}"#;
+        assert_eq!(touches(&[row("approval", "", "")]), one);
+        assert_eq!(touches(&[row("approval", "critical", "")]), one);
+        assert_eq!(touches(&[row("approval", "repo", "j1")]), one);
     }
 
     #[test]

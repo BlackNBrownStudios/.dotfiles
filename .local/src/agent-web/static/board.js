@@ -15,7 +15,7 @@
 // that is no longer closed. Nothing watches the notes vault, so the tab reads when shown, after
 // each write, on resync, and on Refresh.
 
-const B_LANES = ["human", "agent"];
+const B_OWNERS = ["human", "agent"];
 const B_PRIORITIES = ["urgent", "high", "normal", "low"];
 // One view serves both places, both on Projects, so what it reads follows the one showing.
 const bOnBoard = () => st.tab === "projects" && !pst.open && pTab() === "all";
@@ -29,7 +29,7 @@ const bst = tblTab({
   state: {
     // `msg` is the last row action's outcome under the head, `bad` when it failed.
     feed: null, msg: "", bad: false,
-    draft: { key: "", lane: "human", priority: "normal", to: "", text: "" },
+    draft: { key: "", owner: "human", priority: "normal", to: "", text: "" },
     // `sel` is the opened row (bSel); `form` the row action whose dialog is open: { kind, r }, the
     // row as it was read. `controlsKey` is what the add dialog's fields were drawn for.
     form: null, controlsKey: "",
@@ -103,7 +103,7 @@ function bFields() {
   return `<label>Row<input id="b-text" placeholder="One line" value="${esc(d.text)}" autocomplete="off" enterkeyhint="done" autofocus></label>` +
     `<div class="kb-dlg-row">` +
     `<label>Project<select id="b-proj"><option value="">Pick one</option>${bOpt(keys, d.key)}</select></label>` +
-    `<label>Lane<select id="b-lane">${bOpt(B_LANES, d.lane)}</select></label>` +
+    `<label>Owner<select id="b-owner">${bOpt(B_OWNERS, d.owner)}</select></label>` +
     `<label>Priority<select id="b-prio">${bOpt(B_PRIORITIES, d.priority)}</select></label></div>` +
     `<label>Release<input id="b-to" placeholder="vX.Y.Z, optional" value="${esc(d.to)}" autocomplete="off"></label>`;
 }
@@ -249,16 +249,16 @@ function bSaveDraft() {
   if (!$("b-text")) return;
   const d = bst.draft;
   d.text = $("b-text").value; d.key = $("b-proj").value; d.priority = $("b-prio").value;
-  d.to = $("b-to").value; d.lane = $("b-lane").value;
+  d.to = $("b-to").value; d.owner = $("b-owner").value;
 }
 
 // What a board write changes on the row at once, before notes answers (mutate's patch): a start
-// is doing, a done is closed, a drop leaves, a priority takes its pick, a lane move is on the
-// agent board. hub-core's Row::actions decides the buttons, so the patched row offers what the
+// is doing, a done is closed, a drop leaves, a priority takes its pick, a lane move is the
+// agent's. hub-core's Row::actions decides the buttons, so the patched row offers what the
 // read one will.
 const B_PATCH = {
   start: (x) => Object.assign(x, { state: "doing", actions: (x.actions || []).filter((a) => a !== "start") }),
-  lane: (x) => Object.assign(x, { lane: "agent", actions: (x.actions || []).filter((a) => a !== "lane") }),
+  lane: (x) => Object.assign(x, { owner: "agent", actions: (x.actions || []).filter((a) => a !== "lane") }),
   done: (x) => Object.assign(x, { state: "done", actions: x.id ? ["reopen"] : [] }),
   priority: (x, b) => Object.assign(x, { priority: b.priority }),
 };
@@ -269,7 +269,7 @@ const B_WRITES = ["/api/board", "/api/projects", "/api/tasks", "/api/tasks/backl
 // most often) puts it back and is said as notes said it, by `say` (bSay for a row action, the
 // dialog's line for an add). The answer, or null.
 function bMutate(body, say, pending) {
-  const same = (x) => x.raw === body.raw && x.profile === body.profile && x.project === body.project && x.lane === body.lane;
+  const same = (x) => x.raw === body.raw && x.profile === body.profile && x.project === body.project && x.owner === body.owner;
   const one = B_PATCH[body.verb], gone = body.verb === "drop";
   const patch = one || gone ? { "/api/board": (d) => {
     if (!Array.isArray(d?.rows)) return d;
@@ -289,10 +289,10 @@ async function bAdd() {
   if (!d.key) { dialogSay(B_DLG, "Pick a project."); $("b-proj").focus(); return; }
   const [profile, project] = d.key.split("/");
   dialogSay(B_DLG, "");
-  const body = { verb: "add", profile, project, lane: d.lane, text: d.text.trim(), priority: d.priority, to: d.to.trim() };
+  const body = { verb: "add", profile, project, owner: d.owner, text: d.text.trim(), priority: d.priority, to: d.to.trim() };
   const ok = await bMutate(body, (msg) => dialogSay(B_DLG, msg), B_DLG);
   if (!ok) return;
-  bSay(`Added to ${d.key} (${d.lane}).`);
+  bSay(`Added to ${d.key} (${d.owner}).`);
   d.text = ""; $("b-text").value = "";
   dialogClose(B_DLG);
 }

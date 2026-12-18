@@ -619,7 +619,7 @@ seed_live() {
   [ "$(q_row - | jq -r .slug | paste -sd' ')" = "live b" ]
   [ "$(q_row a | jq -r .slug | paste -sd' ')" = "a live validate-a-1 a b" ]
   # what each reader would pick in the whole queue, it picks in the slice
-  [ "$(validate_hold "$(q_row a)" a abc - )" = "failed validate-a-1" ]
+  [ "$(pr_wait 1 OPEN - - PASS 9 abc '' "$(q_row a)" a GREEN | tail -n1)" = "failed validate-a-1" ]
   [ "$(q_items a | jq -sc 'map(.project)')" = '[null,"other"]' ]
   # a validate slug with no item, an empty slug and an unknown one add nothing
   printf '%s\n' '{"slug":"c","state":"done","validate":"gone"}' > "$CACHE/qall"
@@ -1045,9 +1045,13 @@ J
   printf 'id: g\nstatus: pending\nsession: dotfiles\nclaude_session: sid-one\nclaude_session: sid-two\n' > "$ASK_ROOT/demo/g.md"
   run asks_for sid-two
   assert_output g
-  # a store agent-ask cannot read is a failed read, never an empty one
-  run bash -c "$(declare -f pending_asks); agent-ask() { return 1; }; ASK_ROOT=x pending_asks"
+  # a store that cannot be read is a failed read, never an empty one; no store is no asks
+  : > "$HOME/not-a-dir"
+  ASK_ROOT="$HOME/not-a-dir" run pending_asks
   assert_failure
+  assert_output ''
+  ASK_ROOT="$HOME/no-store" run pending_asks
+  assert_success
   assert_output ''
   # A pass's one read of the store is the answer, an empty read included.
   PENDING_ASKS=$'sid-asker\tother' run asks_for sid-asker
@@ -1279,4 +1283,35 @@ fake_browser() {
   grep -q "closed agent browser .*mcp-firefox-m12).*: over the cap of 4" "$SANDBOX/tick.err"
   [ "$(grep -c 'closed agent browser' "$SANDBOX/tick.err")" = 4 ]
   run ! grep -q "human-profile" "$SANDBOX/tick.err"
+}
+
+@test "a verb's --help prints the usage and writes no ledger entry (ar-9604)" {
+  # 2026-12-13: `fleet-sessions escalate --help` died on 'state.sh line 89: $2: unbound variable'.
+  local before
+  mkdir -p "$FLEET_SHEPHERD_DIR"
+  before="$(ls -A "$FLEET_SHEPHERD_DIR")"
+  for verb in escalate mark nudged label explain close tick --fresh; do
+    for flag in --help -h; do
+      run "$REPO_ROOT/.local/bin/fleet-sessions" "$verb" "$flag"
+      assert_success
+      assert_output --partial 'fleet-sessions escalate <sid> <fact>'
+      refute_output --partial 'unbound variable'
+    done
+  done
+  [ "$(ls -A "$FLEET_SHEPHERD_DIR")" = "$before" ]
+  # stages hands --help to fleet-stages.py, whose own usage it prints
+  run "$REPO_ROOT/.local/bin/fleet-sessions" stages --help
+  assert_success
+  assert_output --partial 'usage: fleet-sessions stages'
+  refute_output --partial 'fleet-sessions escalate <sid> <fact>'
+}
+
+@test "escalate and mark missing their fact say their usage, exit 2, and write nothing (ar-9604)" {
+  run escalate sid-1
+  assert_failure 2
+  assert_output 'usage: fleet-sessions escalate <sid> <fact>'
+  run mark sid-1
+  assert_failure 2
+  assert_output 'usage: fleet-sessions mark <sid> <fact>'
+  [ ! -e "$FLEET_SHEPHERD_DIR/sid-1" ]
 }

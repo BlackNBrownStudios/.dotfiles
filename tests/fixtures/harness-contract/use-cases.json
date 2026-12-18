@@ -8,7 +8,7 @@
   "ask_session": {
    "why": "An ask carries the id of the session that filed it, so the pending-ask check, the panel and the answer know whose it is; a session never holds another's ask.",
    "modes": {
-    "headless": "a headless run holds no ask of its own: its question files with agent-ask post --task and reap puts the item behind it, on its board row or in waiting/, which answer_reaches_work proves",
+    "headless": "a headless run holds no ask of its own: its question files with agent-ask post --task and reap puts the item behind it, on its board row or in queued/ held on that ask, which answer_reaches_work proves",
     "interactive": [
      {
       "file": "tests/integ/ask_hooks.bats",
@@ -82,18 +82,18 @@
    }
   },
   "panel_state": {
-   "why": "The item's state follows what the run is doing (working, waiting on the human, in review), so the panel and the status bar show it.",
+   "why": "The item's state follows what the run is doing (working, in review), and a wait on the human is its session's status (ar-10131), so the panel and the status bar show both.",
    "modes": {
     "headless": [
      {
       "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
-      "test": "reap never moves a headless harness's item to waiting on a stale ask from its lane, and puts a stuck one back in review"
+      "test": "reap never moves a headless harness's item out of review on a stale ask from its lane"
      }
     ],
     "interactive": [
      {
       "file": "tests/unit/fleet_dispatch/fleet_dispatch_reap_settle.bats",
-      "test": "reap moves an item to waiting while its session waits on the human or stopped on a pending ask, and back after",
+      "test": "reap leaves a live session's item running while it waits on the human or stopped on a pending ask",
       "launchers": [
        "claude",
        "claude-lazer"

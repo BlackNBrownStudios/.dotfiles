@@ -228,7 +228,6 @@ load 'common'
   assert_line 'status: cancelled'
   assert_line --regexp '^closed_reason: routed at post: an action, not a decision: sheet row sh-9$'
   assert_line "routed_row: $id"
-  refute_line --partial 'routed_hold'
   rm -rf "$HOME/.agent/asks/demo"
   : > "$NOTES_FIXTURE/calls.log"
   # human.in_loop off: the same ask routes, and nothing waits on it
@@ -483,7 +482,7 @@ load 'common'
   run --separate-stderr "$AGENT_ASK" post --project demo 're-run forgejo run 65?'
   assert_failure 2
   assert_output ''
-  [[ "$stderr" == *'no ask filed: an action ask with no capability: line'*'capabilities.md is yours'*'one of: sudo-workstation gate-label '*'security-click.'* ]]
+  [[ "$stderr" == *'no ask filed: an action ask with no capability: line'*'capabilities.md is yours'*'one of: sudo-workstation gate-label '*'security-click fleet-lease-pin.'* ]]
   run cat "$(the_ask)"
   assert_line 'status: cancelled'
   assert_line 'closed_reason: refused at post: an action ask with no capability: line'
@@ -496,6 +495,12 @@ load 'common'
     [[ "$stderr" == *"capability $key is no key of the human-only table"* ]]
     rm -rf "$HOME/.agent/asks/demo"
   done
+  # the fleet-lease pin, which fleet-lease refuses to an agent session, is a key: its ask routes to a row (ar-10100)
+  run --separate-stderr "$AGENT_ASK" post --project demo --context $'razer is down\ncapability: fleet-lease-pin' 'pin the fleet lease to the workstation?'
+  assert_failure 2
+  [[ "$stderr" == *'Filed sheet row'* ]]
+  assert_called 'run(demo): pin the fleet lease to the workstation?'
+  rm -rf "$HOME/.agent/asks/demo"
   # a credential ask is held to the same key
   fake_judge "$(SCORE_TYPE=credential_or_account score knowledge)"
   run "$AGENT_ASK" post --project demo 'a Steam partner login?'
@@ -601,7 +606,7 @@ load 'common'
   grep -qx 'status: pending' "$(ask_file "$id")"
 }
 
-@test "released: a legacy ask that carries only routed_hold is inert, and the retired <hold> word is refused (ar-8575)" {
+@test "released: the retired <hold> word is refused with the usage line (ar-8575, ar-8800)" {
   sandbox_runner_on ask-judge
   in_loop_stub on
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
@@ -609,10 +614,6 @@ load 'common'
   run "$AGENT_ASK" post --project demo --context $'the backup drive is in the drawer\ncapability: physical' 'plug in the drive?'
   assert_failure 2
   local f id; f="$(the_ask)"; id="$(basename "$f" .md)"
-  sed -i "s/^routed_row: .*/routed_hold: human-$id/" "$f"
-  run --separate-stderr "$AGENT_ASK" released "$id"
-  assert_failure 1
-  [[ "$stderr" == *"was not routed to a sheet row"* ]]
   run --separate-stderr "$AGENT_ASK" released "$id" "human-$id"
   assert_failure
   [[ "$stderr" == *"usage: agent-ask released <id>"* ]]

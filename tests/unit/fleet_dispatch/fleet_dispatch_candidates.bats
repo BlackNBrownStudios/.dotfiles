@@ -20,7 +20,7 @@ load 'main'
   run cmd_candidates
   assert_success
   assert_equal "$(jq -r .key <<<"$output")" 'fix crash'
-  assert_equal "$(jq -r '"\(.stage) \(.lane) \(.prio) \(.tier) \(.repo)"' <<<"$output")" "beta human 1 1 $SANDBOX/repos/game"
+  assert_equal "$(jq -r '"\(.stage) \(.owner) \(.prio) \(.tier) \(.repo)"' <<<"$output")" "beta human 1 1 $SANDBOX/repos/game"
 }
 
 @test "candidates: a lane's row kinds come from one notes row parse, not one per row" {
@@ -257,14 +257,14 @@ load 'main'
   verdict game agent 'current' skip
   echo 'policy v2' > "$DISPATCH_POLICY"
   verdict game agent 'current' skip
-  jq -cn --arg sig "$(policy_sig)" '{project: "game", lane: "agent", key: "retagged", verdict: "skip", rule: "fits", policy: $sig, line: "old"}' \
+  jq -cn --arg sig "$(policy_sig)" '{project: "game", owner: "agent", key: "retagged", verdict: "skip", rule: "fits", policy: $sig, line: "old"}' \
     >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   # One failure expires the row's verdict, so it is judged again; DISPATCH_FIX_TRIES (2) hold it.
   verdict game agent 'died' dispatch
   verdict game agent 'died twice' dispatch
-  jq -cn '{project: "game", lane: "agent", key: "died", verdict: "failed"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  jq -cn '{project: "game", lane: "agent", key: "died twice", verdict: "failed"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  jq -cn '{project: "game", lane: "agent", key: "died twice", verdict: "failed"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -cn '{project: "game", owner: "agent", key: "died", verdict: "failed"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -cn '{project: "game", owner: "agent", key: "died twice", verdict: "failed"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -cn '{project: "game", owner: "agent", key: "died twice", verdict: "failed"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 
   run cmd_candidates
   assert_success
@@ -295,7 +295,7 @@ load 'main'
   board_row game agent ga-2 '[]' '["first words"]'
   verdict game agent ga-2 skip   # from before details were read: no dsig
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; cat "$NOTES_FIXTURE/judge.out"'
-  echo '{"verdicts":[{"project":"game","lane":"agent","key":"ga-1","tier":1,"size":"S","clear":true,"agent_only":true,"area":"jump","verdict":"dispatch","rule":"fits","reason":"small"},{"project":"game","lane":"agent","key":"ga-3","tier":1,"size":"S","clear":false,"agent_only":true,"area":"x","verdict":"skip","rule":"unclear","reason":"vague"}]}' > "$NOTES_FIXTURE/judge.out"
+  echo '{"verdicts":[{"project":"game","owner":"agent","key":"ga-1","tier":1,"size":"S","clear":true,"agent_only":true,"area":"jump","verdict":"dispatch","rule":"fits","reason":"small"},{"project":"game","owner":"agent","key":"ga-3","tier":1,"size":"S","clear":false,"agent_only":true,"area":"x","verdict":"skip","rule":"unclear","reason":"vague"}]}' > "$NOTES_FIXTURE/judge.out"
   run judge "$(cmd_candidates)"
   assert_success
   grep -qF '"key":"ga-1","text":"- [ ] fix the jump' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
@@ -353,7 +353,7 @@ load 'main'
   run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T #rbw/infra/x <!-- id:ga-1 -->"
   assert_failure
   assert_output --partial 'skip game: ga-1 waits on rbw infra/x (not in rbw yet)'
-  run grep -c 'ptask game --agent --exact start' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent --exact start' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 
   printf 'infra\tx\n' > "$NOTES_FIXTURE/rbw.list"
@@ -364,7 +364,7 @@ load 'main'
   run grep -c 'judge called' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   [[ " $(item_tags ga-1) " == *" rbw:infra/x "* ]]
-  run grep -c 'ptask game --agent tag --remove rbw/infra/x ga-1' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent tag --remove rbw/infra/x ga-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")" "- [/] fix(game): wire the keys $T <!-- id:ga-1 -->"
   # One rbw list for the whole pass, however many reads of the board it made.
@@ -382,7 +382,7 @@ load 'main'
   assert_output 0
   row game agent ga-2 "- [ ] fix(game): the door $T <!-- id:ga-2 -->"
   GATES_LOADED=''; load_gates
-  promote "$(jq -cn '{profile: "bnb", project: "game", lane: "agent", key: "ga-2"}')" '' 'fix(game): the door' >/dev/null
+  promote "$(jq -cn '{profile: "bnb", project: "game", owner: "agent", key: "ga-2"}')" '' 'fix(game): the door' >/dev/null
   run grep -F 'ingest record --stage promote' "$NOTES_FIXTURE/calls.log"
   assert_output 'notes ingest record --stage promote --action promoted --from game --id ga-2 --item ga-2 --to queued --by fleet-dispatch -- fix(game): the door'
 }
@@ -399,7 +399,7 @@ load 'main'
   GATES_LOADED=''; load_gates
   DRY=0 JUDGE_RC='' fill_day 2
   [[ " $(item_tags ga-1) " == *" rbw:infra/Key "* ]]
-  run grep -c 'ptask game --agent tag --remove rbw/infra/Key ga-1' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent tag --remove rbw/infra/Key ga-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
 
@@ -438,7 +438,7 @@ load 'main'
   assert_output ''
   run cmd_suggest --json
   assert_equal "$(jq -r 'select(.key == "ga-2") | .blocked | join("; ")' <<<"$output")" 'waits on after ga-1 (open)'
-  notes ptask game --agent done ga-1
+  notes ptask game --owner agent done ga-1
   run cmd_candidates
   assert_equal "$(jq -r '"\(.key) \(.gated) \(.gates)"' <<<"$output")" 'ga-2 true after/ga-1'
   # A gated row is never judged.
@@ -468,7 +468,7 @@ load 'main'
   assert_output 1
   run grep -c 'row ga-2 was not queued' "$FLEET_DISPATCH_JOURNAL"
   assert_output 0
-  run grep -c 'ptask game --agent tag --remove after/ga-1 ga-2' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent tag --remove after/ga-1 ga-2' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   # Negative controls: no id is usage; under the dispatch hold (it stops starts only) a high row is queued
   # and not started; under the promote hold nothing is pulled.
@@ -489,6 +489,59 @@ load 'main'
   [ -z "$(agent-queue list --state queued --json | jq -r 'select(.slug == "ga-8") | .slug')" ]
 }
 
+@test "pull-after: a row whose needs: line asks N days after its fix merged waits on #at/ that long after the fix's close, and starts once it passes (ar-9405)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [/] fix(game): the fix <!-- id:ga-1 -->"
+  row game agent ga-2 "- [ ] check(game): two days of runs $T #high #after/ga-1 <!-- id:ga-2 -->"
+  row game agent ga-3 "- [ ] feat(game): the doors $T #high #after/ga-1 <!-- id:ga-3 -->"
+  board_row game agent ga-2 '["high", "after/ga-1"]' '["needs: the fix merged, and start no sooner than 2 days after its merge"]'
+  board_row game agent ga-3 '["high", "after/ga-1"]' '["needs: the fix merged"]'
+  # The fix's item closed ok an hour ago, on a whole minute so the tag's minute is exact.
+  local fin at
+  fin=$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:00Z)
+  at=$(date -d "@$(( $(date -d "$fin" +%s) + 2 * 86400 ))" +%Y-%m-%d/%H%M)
+  started_item ga-1 x:y "" "" human done/2026-12-01
+  sed -i "/^---\$/i status: ok\nfinished: $fin" "$(qitem done/2026-12-01 ga-1)"
+  cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
+  run cmd_pull_after ga-1
+  assert_success
+  assert_output --partial "skip game: ga-2 waits until #at/$at: its needs: line asks that long after ga-1 merged"
+  # The #at/ takes the cleared #after/'s place on the row; the row is not queued. A row with no such line is.
+  run grep -c "ptask game --owner agent tag --add at/$at --remove after/ga-1 ga-2" "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  assert_equal "$(awk -F'\t' '$1 == "ga-2" { print $2 }' "$NOTES_FIXTURE/rows.game.agent")" "- [ ] check(game): two days of runs $T #high #at/$at <!-- id:ga-2 -->"
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" ga-3
+  # A pass while that time is ahead skips it on the #at/ (the feed fixture is static: it is told the row's tags now).
+  local needs='["needs: the fix merged, and start no sooner than 2 days after its merge"]'
+  : > "$NOTES_FIXTURE/board.rows"; board_row game agent ga-2 "[\"high\", \"at/$at\"]" "$needs"
+  GATES_LOADED=''; load_gates
+  run promote "$(jq -cn '{profile: "bnb", project: "game", owner: "agent", key: "ga-2"}')" "" task
+  assert_failure
+  assert_output --partial "skip game: ga-2 waits on at ${at:0:10}T${at:11:2}:${at:13:2}"
+  [ -z "$(qitem queued ga-2)" ] || fail "ga-2 was queued before its #at/"
+  # Once it has passed the row is queued, with no second wait.
+  sed -i "s|#at/$at|#at/2026-01-01/0000|" "$NOTES_FIXTURE/rows.game.agent"
+  : > "$NOTES_FIXTURE/board.rows"; board_row game agent ga-2 '["high", "at/2026-01-01/0000"]' "$needs"
+  GATES_LOADED=''; load_gates
+  run promote "$(jq -cn '{profile: "bnb", project: "game", owner: "agent", key: "ga-2"}')" "" task
+  assert_success
+  [ -n "$(qitem queued ga-2)" ] || fail "ga-2 was not queued once its #at/ passed"
+  # A fix that closed more than N days ago leaves nothing to wait for: the row is queued at once.
+  row game agent ga-4 "- [ ] check(game): runs since $T #high #after/ga-1 <!-- id:ga-4 -->"
+  board_row game agent ga-4 '["high", "after/ga-1"]' '["needs: 2 days after the fix merged"]'
+  sed -i "s/^finished: .*/finished: $(date -u -d '-3 days' +%Y-%m-%dT%H:%M:%SZ)/" "$(qitem done/2026-12-01 ga-1)"
+  GATES_LOADED=""
+  run cmd_pull_after ga-1
+  assert_success
+  refute_output --partial 'ga-4 waits until'
+  [ -n "$(qitem queued ga-4)" ] || fail "ga-4 was not queued"
+  # N is base 10: 08 days from a close 3 days ago is still ahead. A gate with no ok close leaves no wait.
+  run bake_wait "needs: start 08 days after its merge" after/ga-1
+  assert_output --regexp '^at/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{4}$'
+  run bake_wait "needs: start 2 days after its merge" after/ga-9
+  assert_output ''
+}
+
 @test "a pass pulls the rows after a row closed with no queue item, as an ok close does, and only once (ar-4129)" {
   project game beta "$SANDBOX/repos/game"
   row game agent ga-1 "- [/] feat(game): the map first <!-- id:ga-1 -->"
@@ -501,7 +554,7 @@ load 'main'
   assert_equal "$(sort "$AFTER_PENDING" | paste -sd,)" "ga-1,ga-8"
   [ -z "$(agent-queue list --state queued --json)" ]
   # ga-1 is closed by hand (no item ran pull_after); ga-8 is still open: the negative control.
-  notes ptask game --agent done ga-1
+  notes ptask game --owner agent done ga-1
   GATES_LOADED=''; load_gates; pull_closed_after
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" "ga-2"
   assert_equal "$(cat "$AFTER_PENDING")" "ga-8"
@@ -532,7 +585,7 @@ load 'main'
   DISPATCH_OFF_PROJECTS=game run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
   assert_failure
   assert_output --partial 'skip game: ga-1: no worker covers game: it is on DISPATCH_OFF_PROJECTS'
-  run grep -c 'ptask game --agent --exact start' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent --exact start' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   [ -z "$(agent-queue list --state queued --json)" ]
   # start --now is the human's word past the switch, and the log says so.
@@ -598,38 +651,35 @@ load 'main'
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-4"
 }
 
-@test "row gates: cleared gates commit an agent row only, the human's row still needs its verdict, and a gated row keeps its verdict's area" {
+@test "row gates: cleared gates commit an agent row only, the human's row still needs its verdict, and a gated row keeps its verdict's area, which holds nothing" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   # at/0000 is past at any hour, so both rows' gates are clear.
   row game human gh-1 "- [ ] feat(game): the human's row $T #at/0000 <!-- id:gh-1 -->"
   row game agent ga-2 "- [ ] feat(game): the agent's row $T #at/0000 <!-- id:ga-2 -->"
   run cmd_candidates
-  assert_equal "$(jq -r '"\(.lane) \(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'agent ga-2 true,human gh-1 null'
+  assert_equal "$(jq -r '"\(.owner) \(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'agent ga-2 true,human gh-1 null'
   run unjudged_rows
   assert_equal "$(jq -r .key <<<"$output")" gh-1
-  # A skip verdict does not hold committed work, but the area it names does.
+  # A skip verdict does not hold committed work, and the area it names no longer holds it: a running item in that area changes nothing (ar-10415).
   verdict game agent ga-2 skip S 1 wilds
   started_item other-work lab:game-agent-3 run wilds
-  run picks "$(all_open)" 2
-  assert_output ''
-  agent-queue move other-work done --status ok >/dev/null
   run picks "$(all_open)" 2
   assert_equal "$(jq -r '"\(.key) \(.area)"' <<<"$output")" 'ga-2 wilds'
 }
 
-@test "row owner (ar-7683): cleared gates commit an #owner/agent row on the human sheet; an #owner/human row on the agent board is judged, never picked, never a tier-3 row" {
+@test "row owner (ar-7683): cleared gates commit an #owner/agent row; an #owner/human row is judged, never picked, never a tier-3 row" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
-  row game human gh-1 "- [ ] feat(game): the agent's row on the sheet $T #owner/agent #at/0000 <!-- id:gh-1 -->"
-  row game agent ga-2 "- [ ] feat(game): the human's row on the board $T #owner/human #at/0000 <!-- id:ga-2 -->"
+  row game agent gh-1 "- [ ] feat(game): the agent's row $T #owner/agent #at/0000 <!-- id:gh-1 -->"
+  row game human ga-2 "- [ ] feat(game): the human's row $T #owner/human #at/0000 <!-- id:ga-2 -->"
   run cmd_candidates
-  assert_equal "$(jq -r '"\(.lane) \(.key) \(.gated) \(.owner)"' <<<"$output" | sort | paste -sd,)" 'agent ga-2 null human,human gh-1 true agent'
+  assert_equal "$(jq -r '"\(.key) \(.gated) \(.owner)"' <<<"$output" | sort | paste -sd,)" 'ga-2 null human,gh-1 true agent'
   run unjudged_rows
   assert_equal "$(jq -r .key <<<"$output")" ga-2
   # NEGATIVE CONTROL: with both rows judged skip, only the agent's committed row is picked
-  verdict game human gh-1 skip
-  verdict game agent ga-2 skip
+  verdict game agent gh-1 skip
+  verdict game human ga-2 skip
   run picks "$(all_open)" 2
   assert_equal "$(jq -r .key <<<"$output")" gh-1
   # a tier-3 row the human owns is no tier-3 pick; untagged, the same row is
@@ -804,18 +854,18 @@ load 'main'
   row game agent ga-1 "- [ ] feat(game): the agent's row <!-- id:ga-1 -->"
   run cmd_candidates
   assert_success
-  assert_equal "$(jq -r '"\(.lane):\(.key):\(.worker)"' <<<"$output" | sort | paste -sd,)" 'agent:ga-1:board,human:gh-1:board'
+  assert_equal "$(jq -r '"\(.owner):\(.key):\(.worker)"' <<<"$output" | sort | paste -sd,)" 'agent:ga-1:board,human:gh-1:board'
   # negative control: a worker pinned to the agent lane (the old workers.json) leaves the human row out
   jq '.board.lane = "agent"' "$DISPATCH_WORKERS" > "$SANDBOX/workers-pinned.json"
   DISPATCH_WORKERS="$SANDBOX/workers-pinned.json" run cmd_candidates
-  assert_equal "$(jq -r '"\(.lane):\(.key)"' <<<"$output" | sort | paste -sd,)" 'agent:ga-1'
+  assert_equal "$(jq -r '"\(.owner):\(.key)"' <<<"$output" | sort | paste -sd,)" 'agent:ga-1'
 }
 
 @test "row-state: every skip rule in the shipped policy maps to exactly one move (shape, sheet or gate)" {
   one_exit() {
     local r n bad=''
     for r in $(judge_rules "$1"); do
-      [ "$r" != fits ] && [ "$r" != legal-pr ] || continue   # the dispatch rules: no skip, so no exit
+      [ "$r" != fits ] && [ "$r" != legal-pr ] && [ "$r" != auth-pr ] || continue   # the dispatch rules: no skip, so no exit
       n=0
       [[ " $DISPATCH_PLAN_RULES " != *" $r "* ]] || n=$((n + 1))
       [[ " $DISPATCH_HUMAN_RULES " != *" $r "* ]] || n=$((n + 1))

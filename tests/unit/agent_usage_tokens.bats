@@ -30,14 +30,23 @@ snap() { jq -c "$1" "$TOKENS_DIR/2026-01-01.json"; }
   assert_equal "$(snap '[.totals.responses, .totals.context, .totals.tool_chars, .context_per_response, .carried_x]')" '[6,179025,4,29837,2]'
   assert_equal "$(snap '[.start_context_median, .merged_prs, .cost_per_merged_pr, .totals.cost_usd, .compactions, .context_per_merged_pr]')" '[27008,2,2.5,5.0,1,89512]'
   assert_equal "$(snap '.hand_to_compact | [.sessions, .compacted, .prompts_median, .responses_median]')" '[1,1,1,3]'
+  assert_equal "$(snap '.start_context_by_origin')" '{"run":{"sessions":1,"median":50010},"runner":{"sessions":1,"median":4007}}'
   assert_equal "$(snap '[.window.start, .window.end, .errors]')" '["2026-01-01T00:00:00+00:00","2026-01-02T00:00:00+00:00",[]]'
   assert_equal "$(snap '[.fleet_cost.total.usd + 0, (.fleet_cost.by_session | length)]')" '[5,2]'
 }
 
 @test "snapshot: burn with no dollar figure leaves cost null and says why in errors" {
-  printf 'prom_q() { return 7; }\n' > "$HOME/prom-down.sh"
+  { cat "$PROM_LIB"; echo 'vm_q() { return 7; }'; } > "$HOME/prom-down.sh"
   PROM_LIB="$HOME/prom-down.sh" run "$AU" tokens snapshot
-  assert_equal "$(snap '[.cost_per_merged_pr, .fleet_cost, (.errors | map(test("^burn: no dollar figure [(]Prometheus")) | any)]')" '[null,null,true]'
+  assert_equal "$(snap '[.cost_per_merged_pr, .fleet_cost, (.errors | map(test("^burn: no dollar figure [(]VictoriaMetrics")) | any)]')" '[null,null,true]'
+}
+
+@test "snapshot: a fleet peer burn could not read is carried in peers and named in errors" {
+  printf '#!/bin/sh\necho "ssh: connect to host $1: No route to host" >&2; exit 255\n' > "$HOME/peer-run"
+  chmod +x "$HOME/peer-run"
+  BURN_PEERS="echo gone" BURN_PEER_RUN="$(printf %q "$HOME/peer-run")" run "$AU" tokens snapshot
+  assert_success
+  assert_equal "$(snap '[.peers.read, (.peers.unread | keys), (.errors | map(test("^burn: peer gone unread, its sessions count by bill only [(]rc 255: ssh")) | any)]')" '[[],["gone"],true]'
 }
 
 @test "snapshot: by tool, by command head, cost by project, and the stretches between compactions" {
@@ -206,11 +215,13 @@ EOS
   assert_failure 1
 }
 
-# day <date> <context/response> <carried share> <start median>: a hand-written snapshot
+# day <date> <context/response> <carried share> <run start median> [<runner start median> <fleet median>]:
+# a hand-written snapshot; runner sessions default to 17,000 at first turn, the fleet median to 30,000
 day() {
   mkdir -p "$TOKENS_DIR"
-  jq -n --arg d "$1" --argjson c "$2" --argjson s "$3" --argjson m "$4" \
-    '{date: $d, context_per_response: $c, carried_share: $s, start_context_median: $m, line: "tokens \($d)"}' > "$TOKENS_DIR/$1.json"
+  jq -n --arg d "$1" --argjson c "$2" --argjson s "$3" --argjson m "$4" --argjson r "${5:-17000}" --argjson f "${6:-30000}" \
+    '{date: $d, context_per_response: $c, carried_share: $s, start_context_median: $f, line: "tokens \($d)",
+      start_context_by_origin: {run: {sessions: 100, median: $m}, runner: {sessions: 100, median: $r}, ask: {sessions: 2, median: 90000}}}' > "$TOKENS_DIR/$1.json"
 }
 week() { for d in 25 26 27 28 29 30 31; do day "2025-12-$d" 100000 0.15 40000; done; }
 
@@ -241,6 +252,30 @@ week() { for d in 25 26 27 28 29 30 31; do day "2025-12-$d" 100000 0.15 40000; d
   run "$AU" tokens check --drift
   assert_failure 1
   assert_output --partial 'better past 50%, measurement suspect: context per response 40,000 vs 7-day median 100,000 (-60%)'
+}
+
+@test "check: start context drifts per origin, never on a fleet median the mix of origins moved (ar-10126)" {
+  # 2026-12-16: the fleet median went 19,278 -> 33,314 (+73%) as full sessions' share rose, each origin flat
+  week; day 2026-01-01 100000 0.15 38672 17081 52000
+  run "$AU" tokens check --drift
+  assert_success
+  refute_output --regexp 'start-context median [0-9]'
+  assert_output --partial 'start-context median (run) 38,672 vs 7-day median 40,000 (-3%)'
+  assert_output --partial 'start-context median (runner) 17,081 vs 7-day median 17,000 (+0%)'
+  refute_output --partial '(ask)'
+  day 2026-01-01 100000 0.15 52000
+  run "$AU" tokens check --drift
+  assert_failure 1
+  assert_output '2026-01-01: worse past 25%: start-context median (run) 52,000 vs 7-day median 40,000 (+30%)'
+}
+
+@test "check: a snapshot with no start context by origin says so and is not a drift" {
+  week; day 2026-01-01 100000 0.15 40000
+  jq -c 'del(.start_context_by_origin)' "$TOKENS_DIR/2026-01-01.json" > "$BATS_TEST_TMPDIR/s"
+  mv "$BATS_TEST_TMPDIR/s" "$TOKENS_DIR/2026-01-01.json"
+  run "$AU" tokens check --drift
+  assert_success
+  assert_output --partial 'start-context median: no origin with 20 sessions'
 }
 
 @test "check: fewer than 3 earlier days is a baseline still building, not a drift" {

@@ -13,10 +13,10 @@ use crate::table::Val;
 // A board row's priorities are `priority::words()`, whose default is `priority::row_default()`:
 // notes-cli `md::PRIORITIES` is its twin, and a test there pins the two to the one table.
 
-/// The lanes a board can write. The feed's `focus` rows are counted into `Feed::focus` and
-/// left out of `rows`: a profile's Focus is the Daily tab's (`crate::focus`), and a board shows
-/// only how many are open, linking there.
-pub const LANES: [&str; 2] = ["human", "agent"];
+/// The owners a board row can have, which a write names. The feed's focus rows (no owner) are
+/// counted into `Feed::focus` and left out of `rows`: a profile's Focus is the Daily tab's
+/// (`crate::focus`), and a board shows only how many are open, linking there.
+pub const OWNERS: [&str; 2] = ["human", "agent"];
 
 /// The chip that lists each project's open rows as a tree, epic, story, subtask.
 pub const TREE: &str = "tree";
@@ -45,9 +45,8 @@ pub struct Row {
     pub profile: String,
     /// None on a focus row.
     pub project: Option<String>,
-    /// The sheet it sits on (`human`, `agent`, `focus`), which a write names.
-    pub lane: String,
-    /// Its `#owner/<human|agent>` tag, None with none: who does it is [`Row::who`].
+    /// Who does it: `human` or `agent` (its `#owner/` tag, else the human's), which a write
+    /// names; None on a focus row.
     pub owner: Option<String>,
     pub version: Option<String>,
     /// The row's `type(area):` type (`feat`, `run`, ...), when its title has a well-formed one.
@@ -71,7 +70,10 @@ pub struct Row {
     pub requested: bool,
     /// The row's `<code>-<n>` id, when its project has a code.
     pub id: Option<String>,
-    pub text: String,
+    /// The row's words as typed, tags and all: its title and summary are read from them. Sent as
+    /// `text`.
+    #[serde(rename = "text")]
+    pub row_text: String,
     pub tags: Vec<String>,
     pub marker: Option<String>,
     pub since: Option<String>,
@@ -81,10 +83,13 @@ pub struct Row {
     pub filed_today: bool,
     pub sheet: String,
     pub line: usize,
-    pub raw: String,
+    #[serde(rename = "raw")]
+    pub raw_line: String,
     /// The sheet section the sweep lays it out in (`epics`, `now`, `next`, `backlog`, `done`);
     /// None on a row no sheet section holds. With `rank` it is the one order a view draws (notes-cli rank.rs).
-    pub section: Option<String>,
+    /// Sent as `section`.
+    #[serde(rename = "section")]
+    pub section_id: Option<String>,
     /// Smaller is sooner; comparable across sheets.
     pub rank: u64,
     /// `#dueMMDD` as `YYYY-MM-DD`.
@@ -127,8 +132,9 @@ pub struct Row {
     pub source: Option<String>,
     /// The account the item ran on; set by [`all`].
     pub account: Option<String>,
-    /// The slug of the queue item that works the task; set by [`all`].
-    pub item: Option<String>,
+    /// The slug of the queue item that works the task; set by [`all`]. Sent as `item`.
+    #[serde(rename = "item")]
+    pub queue_item: Option<String>,
     /// That item's session, PR and start stamp; set by [`all`].
     pub session: Option<String>,
     pub pr: Option<String>,
@@ -144,16 +150,18 @@ pub struct Row {
     pub cost: Option<f64>,
     #[serde(skip_deserializing)]
     pub pr_url: Option<String>,
-    /// `repo#N` of its first PR, then `+N` for each other one.
-    #[serde(skip_deserializing)]
-    pub pr_label: Option<String>,
+    /// `repo#N` of its first PR, then `+N` for each other one. Sent as `pr_label`.
+    #[serde(rename = "pr_label", skip_deserializing)]
+    pub pr_ref: Option<String>,
     #[serde(skip_deserializing)]
     pub unproven: bool,
     /// A backlog row's candidate facts (fleet-dispatch's ranking): why it ranks where it does, the
     /// judge's verdict, and each reason no worker would start it; set by [`all`].
-    pub why: Option<String>,
+    #[serde(deserialize_with = "crate::display::read::note_opt")]
+    pub why: Option<Shown>,
     pub verdict: Option<String>,
-    pub blocked: Vec<String>,
+    #[serde(deserialize_with = "crate::display::read::notes")]
+    pub blocked: Vec<Shown>,
     /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
     /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
     /// place, a backlog row's rank), the minutes in its state and running, what it waits on (an
@@ -166,7 +174,7 @@ pub struct Row {
     #[serde(skip_deserializing)]
     pub run: Option<i64>,
     #[serde(skip_deserializing)]
-    pub hold: Option<String>,
+    pub hold: Option<Shown>,
     #[serde(skip_deserializing)]
     pub ci: Option<String>,
     #[serde(skip_deserializing)]
@@ -174,9 +182,9 @@ pub struct Row {
     #[serde(skip_deserializing)]
     pub status: Option<String>,
     #[serde(skip_deserializing)]
-    pub start: Option<String>,
+    pub start: Option<Shown>,
     #[serde(skip_deserializing)]
-    pub answer: Option<String>,
+    pub answer: Option<Shown>,
 }
 
 /// The sections in sheet order, then a row in none. `board` is the agent
@@ -212,7 +220,7 @@ pub fn section_labels(rows: &[&Row], sorted: bool) -> Vec<String> {
     /// A row's run: its section and, on a closed row, the day it closed (None: no marker).
     fn of(r: &Row) -> (Option<&str>, Option<Option<&str>>) {
         let day = (r.state == "done").then_some(r.closed.as_deref());
-        (r.section.as_deref(), day)
+        (r.section_id.as_deref(), day)
     }
     rows.iter()
         .enumerate()
@@ -220,11 +228,11 @@ pub fn section_labels(rows: &[&Row], sorted: bool) -> Vec<String> {
             let title = match of(r).1 {
                 Some(Some(d)) => format!(
                     "{} {}",
-                    section_title(r.section.as_deref()),
+                    section_title(r.section_id.as_deref()),
                     crate::text::short_day(d)
                 ),
-                Some(None) => format!("{} no day", section_title(r.section.as_deref())),
-                None => section_title(r.section.as_deref()).to_string(),
+                Some(None) => format!("{} no day", section_title(r.section_id.as_deref())),
+                None => section_title(r.section_id.as_deref()).to_string(),
             };
             if sorted {
                 return title;
@@ -263,7 +271,7 @@ impl Row {
         }
         a.push(ACTION_DONE);
         a.extend(["promote", "demote", "move", "edit", "prio", "tag"]);
-        if self.lane == "human" && self.id.as_deref().is_some_and(is_row_id) {
+        if self.who() == OWNERS[0] && self.id.as_deref().is_some_and(is_row_id) {
             a.push(ACTION_LANE);
         }
         a.push(ACTION_DROP);
@@ -302,21 +310,20 @@ impl Row {
 
     /// Its place on the sheet: the section, then the feed's rank within it.
     pub fn sheet_key(&self) -> (usize, u64) {
-        (section_order(self.section.as_deref()), self.rank)
+        (section_order(self.section_id.as_deref()), self.rank)
     }
 
-    /// Who does the row: its `#owner/` tag, else the sheet it sits on (notes-cli README, "The
-    /// task row", owner). The `mine` and `agents` chips and the OWNER column read this.
+    /// Who does the row: its `#owner/` tag, else the human (notes-cli README, "The task row",
+    /// owner). The `mine` and `agents` chips and the OWNER column read this.
     pub fn who(&self) -> &str {
-        self.owner.as_deref().unwrap_or(&self.lane)
+        self.owner.as_deref().unwrap_or_default()
     }
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
-    /// started, never an epic nor held, or an agent row on the agent board. By the sheet, as
-    /// notes counts it, not by [`Row::who`].
+    /// started, never an epic nor held, or an agent row on the agent board.
     /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
-        match self.lane.as_str() {
+        match self.who() {
             "human" => self.state != "done" && !self.is_epic() && !self.held(),
             "agent" => self.state != "done" && !self.is_epic() && !self.held() && !self.parked,
             _ => false,
@@ -326,7 +333,7 @@ impl Row {
     /// An epic: a row the sweep lays out in the `epics` section. It lists on its own chip, never
     /// among the tasks, unless an `id:=` term names it (`PIN`).
     pub fn is_epic(&self) -> bool {
-        self.section.as_deref() == Some("epics")
+        self.section_id.as_deref() == Some("epics")
     }
 
     /// Open, and its `#at/` gate is still ahead: dispatch holds it until `held_until`.
@@ -349,13 +356,13 @@ impl Row {
     /// queue item's slug, else an inbox line's own (`<project or outbox>:<raw line>`, so one line
     /// waiting in two inboxes is two tasks).
     pub fn key(&self) -> String {
-        match (self.id.as_deref(), self.item.as_deref()) {
+        match (self.id.as_deref(), self.queue_item.as_deref()) {
             (Some(id), _) if !id.is_empty() => id.to_string(),
             (_, Some(item)) => item.to_string(),
             _ => format!(
                 "{}:{}",
                 self.project.as_deref().unwrap_or("outbox"),
-                self.raw
+                self.raw_line
             ),
         }
     }
@@ -386,9 +393,8 @@ impl crate::table::Row for Row {
     const COLUMNS: &'static [&'static str] = &[
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
         "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
-        "lane", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci",
-        "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost",
-        "finished",
+        "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck",
+        "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished",
     ];
     // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
     // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
@@ -419,11 +425,10 @@ impl crate::table::Row for Row {
         let text = |s: &str| Val::Text(s.to_string());
         let some = |s: Option<&str>| s.map_or(Val::None, text);
         match col {
-            "section" => some(self.section.as_deref()),
+            "section" => some(self.section_id.as_deref()),
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
             "owner" => text(self.who()),
-            "lane" => text(&self.lane),
             "state" if self.held() => text("held"),
             // An open row the human parked is no more open work than a held one.
             "state" if self.parked && self.state == "open" => text("parked"),
@@ -435,7 +440,7 @@ impl crate::table::Row for Row {
             "tier" => self.tier.map_or(Val::None, |t| Val::Num(f64::from(t))),
             "since" => some(self.since.as_deref()),
             "when" => Val::word(&self.when()),
-            "text" => text(&self.text),
+            "text" => text(&self.row_text),
             "title" => text(self.title.full()),
             "type" => some(self.r#type.as_deref()),
             "area" => some(self.area.as_deref()),
@@ -452,17 +457,17 @@ impl crate::table::Row for Row {
             "order" => self.order.map_or(Val::None, |n| Val::Num(n as f64)),
             "in" => self.r#in.map_or(Val::None, |m| Val::Num(m as f64)),
             "run" => self.run.map_or(Val::None, |m| Val::Num(m as f64)),
-            "hold" => some(self.hold.as_deref()),
+            "hold" => some(self.hold.as_ref().map(Shown::full)),
             "pr" => some(self.pr.as_deref()),
             "ci" => some(self.ci.as_deref()),
             "stuck" => some(self.stuck.as_deref()),
             "status" => some(self.status.as_deref()),
-            "start" => some(self.start.as_deref()),
-            "why" => some(self.why.as_deref()),
+            "start" => some(self.start.as_ref().map(Shown::full)),
+            "why" => some(self.why.as_ref().map(Shown::full)),
             "blocked" if self.blocked.is_empty() => Val::None,
-            "blocked" => Val::Text(self.blocked.join(", ")),
+            "blocked" => Val::Text(Shown::joined(&self.blocked, ", ")),
             "closed" => some(self.closed.as_deref()),
-            "answer" => some(self.answer.as_deref()),
+            "answer" => some(self.answer.as_ref().map(Shown::full)),
             "plan" => some(self.plan.as_deref()),
             "cost" => self.cost.map_or(Val::None, Val::Num),
             "finished" => some(self.finished.as_deref()),
@@ -480,14 +485,14 @@ impl crate::table::Row for Row {
         if !self.stage.is_empty() {
             return !self.is_epic();
         }
-        self.who() == LANES[0] && self.state != "done" && !self.is_epic() && !self.held()
+        self.who() == OWNERS[0] && self.state != "done" && !self.is_epic() && !self.held()
     }
 
     fn in_state(&self, s: &str) -> bool {
         match s {
             // The open tasks an agent owns, open or started.
             "agents" => {
-                self.who() == LANES[1]
+                self.who() == OWNERS[1]
                     && self.state != "done"
                     && !self.is_epic()
                     && !self.held()
@@ -513,10 +518,10 @@ impl crate::table::Row for Row {
     /// A bare word searches where the row lives and its whole line, so `#tag` still finds it.
     fn text(&self) -> String {
         let project = self.project.as_deref().unwrap_or_default();
-        let line = if self.raw.is_empty() {
-            &self.text
+        let line = if self.raw_line.is_empty() {
+            &self.row_text
         } else {
-            &self.raw
+            &self.raw_line
         };
         format!("{}/{project}\n{line}", self.profile).to_lowercase()
     }
@@ -615,7 +620,8 @@ pub struct Tiers {
     pub board: usize,
     pub epics: usize,
     pub epic_backlog: usize,
-    pub words: Option<String>,
+    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
+    pub words: Option<Shown>,
 }
 
 impl Tiers {
@@ -626,7 +632,7 @@ impl Tiers {
             board: p.agent_open,
             epics: p.epic_open,
             epic_backlog: p.epic_backlog,
-            words: p.tiers.clone(),
+            words: p.tiers.as_deref().map(Shown::note),
         }
     }
 }
@@ -634,8 +640,10 @@ impl Tiers {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Feed {
-    /// The day the feed was read (`YYYY-MM-DD`, the CLI's clock), what `filed` compares to.
-    pub today: String,
+    /// The day the feed was read (`YYYY-MM-DD`, the CLI's clock), what `filed` compares to. Sent
+    /// as `today`.
+    #[serde(rename = "today")]
+    pub day: String,
     /// `None` from a notes that predates `totals`: every Board number then reads `-`, never 0.
     pub totals: Option<Totals>,
     pub projects: Vec<Project>,
@@ -686,14 +694,6 @@ impl Feed {
                     .as_deref()
                     .is_some_and(|p| p.eq_ignore_ascii_case(project))
         })
-    }
-
-    /// Every open row not held: a held row (its `#at/` date is ahead) is on the Held chip, not
-    /// among the places to look, until the feed stops carrying `held_until` on its date.
-    pub fn unheld_rows(&self) -> Vec<&Row> {
-        let mut rows = self.open_rows(None);
-        rows.retain(|r| !r.held());
-        rows
     }
 
     /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Board card ranks these.
@@ -777,7 +777,6 @@ impl Feed {
             let word = match i.state {
                 crate::queue::State::Queued => "queued",
                 crate::queue::State::Running => "running",
-                crate::queue::State::Waiting => "waiting",
                 crate::queue::State::Review => "review",
                 crate::queue::State::Done => continue,
             };
@@ -815,7 +814,7 @@ impl Feed {
                 project: s.project.clone(),
                 version: s.version.clone(),
                 times: s.times(now),
-                done: format!("{}/{}", s.done, s.committed),
+                done: crate::display::Shown::chip(&format!("{}/{}", s.done, s.committed)),
                 build: s.build.clone(),
                 queued: s.queued,
             })
@@ -842,21 +841,21 @@ fn row_title(home: &str, text: &str) -> (String, String) {
         };
         return (words, summary);
     }
-    let t = crate::text::title(text);
-    let title = match t.head.is_empty() {
+    let (head, rest) = crate::text::title(text).split();
+    let title = match head.is_empty() {
         true => text.trim().to_string(),
-        false => t.head,
+        false => head,
     };
-    (title, t.rest)
+    (title, rest)
 }
 
 pub fn feed(runner: &dyn Runner) -> Result<Feed, String> {
     let out = runner.run(&["notes".into(), "board".into(), "--json".into()])?;
     let mut f: Feed = serde_json::from_str(&out).map_err(|e| format!("notes board --json: {e}"))?;
-    let (focus, rows): (Vec<Row>, Vec<Row>) = f.rows.drain(..).partition(|r| r.lane == "focus");
+    let (focus, rows): (Vec<Row>, Vec<Row>) = f.rows.drain(..).partition(|r| r.owner.is_none());
     f.rows = rows;
     for r in &mut f.rows {
-        r.filed_today = r.filed.as_deref() == Some(f.today.as_str());
+        r.filed_today = r.filed.as_deref() == Some(f.day.as_str());
     }
     f.titles(&crate::plans::home());
     for r in focus {
@@ -922,7 +921,7 @@ pub enum Verb {
     /// the close false. `notes` refuses an id whose row is not closed, so a stale click writes
     /// nothing.
     Reopen { id: String, why: String },
-    /// An open human-sheet row onto the agent board, keeping its id (`notes ptask lane agent`):
+    /// An open human-owned row handed to the agent, keeping its id (`notes ptask owner <id> agent`):
     /// the AI lane's backlog takes it, and nothing is queued (Start queues it as well). Picked by
     /// its id, as `notes` picks it; a row already on the agent board is refused here.
     Lane { id: String },
@@ -1001,7 +1000,8 @@ fn is_tag(t: &str) -> bool {
 pub struct Write {
     pub profile: String,
     pub project: String,
-    pub lane: String,
+    /// `human` or `agent`: the owner of the row it writes, or of the row it adds.
+    pub owner: String,
     pub verb: Verb,
 }
 
@@ -1155,25 +1155,26 @@ fn start_argv(w: &Write, raw: &str) -> Result<Vec<String>, String> {
     .into_iter()
     .map(String::from)
     .collect();
-    if w.lane == "agent" {
+    if w.owner == OWNERS[1] {
         a.push("--agent".into());
     }
     a.extend(["--raw".into(), raw.into()]);
     Ok(a)
 }
 
-/// `a` (the `notes ptask <project>` head) with the move of the open human row `id` onto the
-/// agent board. `ptask lane` finds the row by its id on either sheet, so the head's `--agent`
-/// would say nothing; a row the page read on the agent board is refused instead.
-fn lane_argv(mut a: Vec<String>, lane: &str, id: &str) -> Result<Vec<String>, String> {
+/// `a` (the `notes ptask <project>` head) with the hand-over of the open human row `id` to the
+/// agent (`ptask owner`, which retags it `#owner/agent` in place). It finds the row by its id
+/// whoever owns it, so the head's `--owner agent` would say nothing; a row the page read as the
+/// agent's already is refused instead.
+fn lane_argv(mut a: Vec<String>, owner: &str, id: &str) -> Result<Vec<String>, String> {
     let id = id.trim();
-    if lane != "human" {
+    if owner != OWNERS[0] {
         return Err("that row is on the AI lane already".into());
     }
     if !is_row_id(id) {
         return Err("sending a row to the AI lane needs its id (ar-142)".into());
     }
-    a.extend(["lane".into(), "agent".into(), "--".into(), id.into()]);
+    a.extend(["owner".into(), "--".into(), id.into(), "agent".into()]);
     Ok(a)
 }
 
@@ -1183,15 +1184,15 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
     if !is_name(&w.profile) || !is_name(&w.project) {
         return Err("pick a project".into());
     }
-    if !LANES.contains(&w.lane.as_str()) {
-        return Err("the lane is human or agent".into());
+    if !OWNERS.contains(&w.owner.as_str()) {
+        return Err("the owner is human or agent".into());
     }
     let mut a: Vec<String> = ["notes", "ptask", &w.project, "--profile", &w.profile]
         .into_iter()
         .map(String::from)
         .collect();
-    if w.lane == "agent" {
-        a.push("--agent".into());
+    if w.owner == OWNERS[1] {
+        a.extend(["--owner".into(), "agent".into()]);
     }
     let tail = match &w.verb {
         Verb::Add { text, priority, to } => {
@@ -1275,7 +1276,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             raw.clone()
         }
         Verb::Reopen { id, why } => return reopen_argv(a, id, why),
-        Verb::Lane { id } => return lane_argv(a, &w.lane, id),
+        Verb::Lane { id } => return lane_argv(a, &w.owner, id),
     };
     if !matches!(w.verb, Verb::Add { .. }) && !is_row(&tail) {
         return Err("that is not a row's line".into());

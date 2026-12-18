@@ -42,8 +42,7 @@ ask_stub() {
 
 @test "outbox: an <id>: line answers its open row with no model, closing a decide row; an id with no open row is left" {
   sheet '' '- [ ] decide(squad): followers that fight with you #low <!-- id:sc-1 -->\n- [ ] feat(ui): a colour for the squad <!-- id:sc-2 -->\n'
-  mkdir -p "$PROJ/scratch/agent"
-  printf '# scratch agent\n\n## Tasks\n- [ ] decide(lanes): which lane a game takes <!-- id:sc-3 -->\n' >"$PROJ/scratch/agent/README.md"
+  agent_board '- [ ] decide(lanes): which lane a game takes <!-- id:sc-3 -->\n'
   outbox '- [ ] sc-1: yes, build it after the bully fix\n- [ ] sc-2: the blue one #p:scrach\n- [ ] sc-3: the agent lane\n- [ ] zz-9: yes\n- [ ] stays for the model\n'
   answer '{"n": 1, "action": "skip", "why": "no project named"}'
   run "$TRIAGE"
@@ -58,7 +57,7 @@ ask_stub() {
   assert_output --partial 'sc-1: yes, build it after the bully fix'
   assert_output --regexp '\[ \] feat\(ui\): a colour for the squad'
   assert_output --partial 'sc-2: the blue one'
-  run cat "$PROJ/scratch/agent/README.md"
+  run cat "$(agent_rows)"
   assert_output --regexp '\[x\] decide\(lanes\): which lane a game takes .*ingest:'
   assert_output --partial 'sc-3: the agent lane'
   run cat "$HOME/.notes/outbox.md"
@@ -210,9 +209,9 @@ ask_stub() {
   run "$TRIAGE"
   assert_success
   assert_output --partial 'moved 2 from the outbox, filed 2, left 0, refused 0'
-  grep -qx '  was: scratch build still broken' "$PROJ/scratch/agent/README.md" || fail "$(cat "$PROJ/scratch/agent/README.md")"
-  run grep -c 'was:' "$SHEET"
-  assert_output 0
+  grep -qx '  was: scratch build still broken' "$(agent_rows)" || fail "$(cat "$(agent_rows)")"
+  # Every was: line on the sheet sits under the agent's row, none under the human's.
+  [ "$(grep -c 'was:' "$SHEET")" = "$(grep -c 'was:' "$(agent_rows)")" ] || fail "$(cat "$SHEET")"
 }
 
 @test "outbox: a repeat of a line that filed no row is left, saying so (negative control)" {
@@ -352,6 +351,22 @@ ask_stub() {
   grep -qx "$HOME/.notes" "$NOTES_FIXTURE/watch.args" || fail "$(cat "$NOTES_FIXTURE/watch.args")"
   grep -qx "$PROJ/scratch" "$NOTES_FIXTURE/watch.args" || fail "$(cat "$NOTES_FIXTURE/watch.args")"
   [ ! -f "$NOTES_FIXTURE/model.log" ] || fail "an empty sweep called the model"
+  # The negative control for the next test: an outbox save is no board save, so fleet-promote.path is not woken.
+  [ ! -e "$(notes config | sed -n 's/^state  *//p')/board.changed" ] || fail "an outbox save touched board.changed"
+}
+
+@test "--watch: a project sheet save touches board.changed once its burst settles, which wakes fleet-promote.path" {
+  sheet '' ''
+  outbox ''
+  printf '#!/usr/bin/env bash\necho "$HOME/.notes/lab/projects/current/scratch/README.md"\necho "$HOME/.notes/outbox.md"\n' >"$SANDBOX/bin/inotifywait"
+  chmod +x "$SANDBOX/bin/inotifywait"
+  agent_conf_set inbox-triage INBOX_SWEEP_QUIET 1
+  run "$TRIAGE" --watch
+  assert_failure 1
+  [ -e "$(notes config | sed -n 's/^state  *//p')/board.changed" ] || fail "a sheet save did not touch board.changed: $output"
+  grep -qx 'PathChanged=%h/.local/state/notes/board.changed' "$REPO_ROOT/.config/systemd/user/fleet-promote.path" || fail "fleet-promote.path watches another file"
+  grep -qx 'Unit=agentctl@fleet-promote.service' "$REPO_ROOT/.config/systemd/user/fleet-promote.path"
+  [ "$(readlink "$REPO_ROOT/.config/systemd/user/default.target.wants/fleet-promote.path")" = ../fleet-promote.path ] || fail "the .path is not wanted by default.target"
 }
 
 @test "--watch: a budget stop is not a failed sweep; it runs again on the backoff, which notices a raise" {

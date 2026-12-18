@@ -39,7 +39,8 @@ pub struct Line {
     pub why: String,
     /// The queue hold tags the gate means, which promote puts on the row's item.
     pub queue: String,
-    /// The slug of the live item a stacked gate builds on.
+    /// Always empty: no after/<row> gate clears stacked on an open PR (ar-10426); the field stays
+    /// until its readers go (the plan's P3).
     pub stack: String,
     /// The row a grant is for.
     pub row: Option<String>,
@@ -252,13 +253,11 @@ pub struct Engine<'a> {
     all: bool,
     board: Option<Board>,
     board_read: bool,
-    nophase: BTreeSet<String>,
     qtags: HashMap<String, String>,
     bad: HashMap<String, String>,
     holds: HashMap<String, (String, bool)>,
     rows: HashMap<String, String>,
     unread: bool,
-    live: Option<HashMap<String, Vec<String>>>,
 }
 
 impl<'a> Engine<'a> {
@@ -269,13 +268,11 @@ impl<'a> Engine<'a> {
             all: false,
             board: None,
             board_read: false,
-            nophase: BTreeSet::new(),
             qtags: HashMap::new(),
             bad: HashMap::new(),
             holds: HashMap::new(),
             rows: HashMap::new(),
             unread: false,
-            live: None,
         }
     }
 
@@ -289,7 +286,6 @@ impl<'a> Engine<'a> {
             .board
             .as_ref()
             .ok_or("gate --all: notes board --json failed")?;
-        g.nophase = board::nophase(b);
         let tags = board::open_tags(b);
         Ok((g, tags))
     }
@@ -314,6 +310,10 @@ impl<'a> Engine<'a> {
                 continue;
             }
             let Some(q) = tags::queue_tag(t, &options) else {
+                if let Some(why) = tags::unread_at(t) {
+                    self.qtags.insert(t.to_string(), String::new());
+                    self.bad.insert(t.to_string(), why);
+                }
                 continue;
             };
             checked.push((t.to_string(), q.clone()));
@@ -334,45 +334,20 @@ impl<'a> Engine<'a> {
         let ids: Vec<String> = tags
             .iter()
             .filter_map(|t| after_id(bare(t)))
+            .filter(|i| !self.rows.contains_key(*i))
             .map(String::from)
             .collect();
         if !ids.is_empty() {
-            (self.rows, self.unread) = board::rows_state(NOTES, &ids);
+            let (rows, unread) = board::rows_state(NOTES, &ids);
+            self.rows.extend(rows);
+            self.unread |= unread;
         }
-    }
-
-    /// ROW_LIVE: the slugs of the running, waiting and review items working each row, in that order.
-    fn live_items(&mut self) -> &HashMap<String, Vec<String>> {
-        let dir = &self.w.dir;
-        self.live.get_or_insert_with(|| {
-            let mut m: HashMap<String, Vec<String>> = HashMap::new();
-            for d in ["running", "waiting", "review"] {
-                for f in store::items_in(&dir.join(d)) {
-                    let f = f.display().to_string();
-                    let (slug, row) = (hold::head(&f, "slug"), hold::item_row(&f));
-                    let key = row.rsplit(':').next().unwrap_or("");
-                    if !slug.is_empty() && row.contains(':') && !key.is_empty() {
-                        m.entry(key.to_string()).or_default().push(slug);
-                    }
-                }
-            }
-            m
-        })
-    }
-
-    /// stack_row: the live item working row `id` that has an open PR, and that PR.
-    fn stack_row(&mut self, id: &str) -> Option<(String, String)> {
-        let slugs = self.live_items().get(id).cloned().unwrap_or_default();
-        slugs.into_iter().find_map(|s| {
-            let pr = self.e.stack_pr(&s);
-            (!pr.is_empty()).then_some((s, pr))
-        })
     }
 
     /// An `after/<row>` gate: clear once that row closed done, dead once it was dropped or when no row
     /// has that id, pending while it is open or the board cannot be read; a dup-closed row reads as the
     /// row it was folded into.
-    fn after_line(&mut self, t: &str, row: &str) -> (State, String, String) {
+    fn after_line(&mut self, row: &str) -> (State, String) {
         let (mut id, mut via) = (row.to_string(), String::new());
         let mut r = self.rows.get(&id).cloned().unwrap_or_default();
         for _ in 0..DUP_HOPS {
@@ -388,19 +363,18 @@ impl<'a> Engine<'a> {
             s if s.starts_with("dup:") => (
                 State::Dead,
                 format!("after {what}{via}: folded more than {DUP_HOPS} times; gate on the row that owns the work"),
-                String::new(),
             ),
-            "done" => (State::Clear, String::new(), String::new()),
+            "done" => (State::Clear, String::new()),
             "dropped" => (
                 State::Dead,
                 format!("after {what}{via}: that row was dropped, so it never closes done; take the tag off the row"),
-                String::new(),
             ),
-            "open" => self.open_row(t, what, &id, &via),
+            // Open: pending whatever PR its item has open. A plan phase too waits for the row to close
+            // done, never building on unmerged code (ar-10426; any other row, ar-4537).
+            "open" => (State::Pending, format!("after {what}{via} (open)")),
             _ if self.unread => (
                 State::Pending,
                 format!("after {what} (notes board --json failed)"),
-                String::new(),
             ),
             _ => (
                 State::Dead,
@@ -408,33 +382,7 @@ impl<'a> Engine<'a> {
                     "after {what}{via}: no board row has that id{}",
                     after_fix(self.w, &id)
                 ),
-                String::new(),
             ),
-        }
-    }
-
-    /// An open row: pending, unless its item is live with an open PR, which clears the gate for a plan
-    /// phase (it builds on that PR; agent-land merges it once the item closed ok). With `--all`, only
-    /// when every open row carrying the tag is a phase; one tag asked alone, when the add asking stacks.
-    /// Any other row waits for the close (ar-4537).
-    fn open_row(&mut self, t: &str, what: &str, id: &str, via: &str) -> (State, String, String) {
-        let pending = format!("after {what}{via} (open)");
-        let Some((slug, pr)) = self.stack_row(id) else {
-            return (State::Pending, pending, String::new());
-        };
-        let builds = if self.all {
-            !self.nophase.contains(t)
-        } else {
-            self.w.add_stacks
-        };
-        if builds {
-            (State::Clear, format!("stacked on {pr}"), slug)
-        } else {
-            (
-                State::Pending,
-                format!("after {what}{via} (open; its item's open PR {pr} is a base only for a plan phase that builds, not a check)"),
-                String::new(),
-            )
         }
     }
 
@@ -458,10 +406,8 @@ impl<'a> Engine<'a> {
     pub fn line(&mut self, tag: &str) -> Option<Line> {
         let t = bare(tag);
         if let Some(id) = after_id(t) {
-            let (state, why, stack) = self.after_line(t, id);
-            let mut l = Line::new(t, state, why);
-            l.stack = stack;
-            return Some(l);
+            let (state, why) = self.after_line(id);
+            return Some(Line::new(t, state, why));
         }
         if let Some(q) = self.qtags.get(t).cloned() {
             let (state, why) = match (self.bad.get(t), self.holds.get(t)) {
@@ -506,14 +452,7 @@ impl<'a> Engine<'a> {
                 .filter(|r| r.open() && r.tags.contains(t))
                 .filter_map(|r| {
                     let id = r.id.as_deref().filter(|i| !i.is_empty())?;
-                    let of: Vec<String> = r
-                        .tags
-                        .iter()
-                        .filter(|g| g.starts_with("of/"))
-                        .map(|g| format!("#{g}"))
-                        .collect();
-                    let text = format!("{} {}", r.brief, of.join(" "));
-                    Some((id, hold::grant_names(id, &text, "")))
+                    Some((id, row_grant_names(id, &r.brief, &r.tags)))
                 })
                 .collect();
             let mut seen = BTreeSet::new();
@@ -539,6 +478,160 @@ impl<'a> Engine<'a> {
             }
         }
         out
+    }
+
+    /// A `hold/<res>` gate whose hold grants one of a row's grant `names` (hold::hold_pending, which
+    /// answers nothing once the hold grants a name).
+    fn grants_row(&self, tag: &str, names: &str) -> bool {
+        let res = tag.strip_prefix("hold/").filter(|r| !r.is_empty());
+        res.is_some_and(|r| self.e.hold_pending(r, names).is_empty())
+    }
+}
+
+/// The names an agent-hold grant can give a board row (hold::grant_names): its id, each epic its
+/// `#of/` tags name, and the plan its brief names.
+fn row_grant_names(id: &str, brief: &str, tags: &[String]) -> String {
+    let of: Vec<String> = tags
+        .iter()
+        .filter(|g| g.starts_with("of/"))
+        .map(|g| format!("#{g}"))
+        .collect();
+    hold::grant_names(id, &format!("{brief} {}", of.join(" ")), "")
+}
+
+/// The row keys (the part after the last `:`) of every row an item file's `takes:` names, its own
+/// row too (takes::item_takes leaves that one out).
+pub fn taken_keys(f: &str) -> Vec<String> {
+    hold::head(f, "takes")
+        .split_whitespace()
+        .filter_map(|t| t.rsplit(':').next().filter(|k| !k.is_empty()))
+        .map(String::from)
+        .collect()
+}
+
+/// The gates of the board rows queued items take (ar-10219). Starting an item starts each row it takes,
+/// so it waits while one of those rows carries a gate that is not clear, as promote holds the row
+/// itself; a plan phase item that takes a row never went through promote. One `notes board --json
+/// --id` read serves every row the queued items take; a board that cannot be read keeps them waiting,
+/// as it keeps promote from starting a row.
+pub struct Taken<'a> {
+    g: Engine<'a>,
+    /// Each row asked for: its tags and grant names when open, empty when it is closed or no board
+    /// row has that id, None when the board could not be read.
+    rows: HashMap<String, Option<TakenRow>>,
+}
+
+#[derive(Default)]
+struct TakenRow {
+    tags: Vec<String>,
+    names: String,
+}
+
+impl<'a> Taken<'a> {
+    fn empty(w: &'a World) -> Self {
+        Taken {
+            g: Engine::new(w),
+            rows: HashMap::new(),
+        }
+    }
+
+    /// Reads the rows every queued item takes, in one board read.
+    pub fn new(w: &'a World) -> Self {
+        let mut t = Taken::empty(w);
+        let keys: Vec<String> = store::items_in(&w.dir.join("queued"))
+            .iter()
+            .flat_map(|f| taken_keys(&f.display().to_string()))
+            .collect();
+        t.read(&keys);
+        t
+    }
+
+    /// Reads each row of `keys` not asked for yet; a row whose read failed is not asked again.
+    fn read(&mut self, keys: &[String]) {
+        let miss: Vec<String> = keys
+            .iter()
+            .filter(|k| !self.rows.contains_key(*k))
+            .cloned()
+            .collect();
+        if miss.is_empty() {
+            return;
+        }
+        let b = board::read_ids(NOTES, "", &miss);
+        for k in &miss {
+            self.rows
+                .insert(k.clone(), b.as_ref().map(|_| TakenRow::default()));
+        }
+        let Some(b) = b else { return };
+        let mut tags = Vec::new();
+        for r in b.rows.iter().filter(|r| r.open()) {
+            let Some(id) = r.id.as_deref() else { continue };
+            if let Some(Some(v)) = self.rows.get_mut(id) {
+                v.tags.clone_from(&r.tags);
+                v.names = row_grant_names(id, &r.brief, &r.tags);
+                tags.extend(r.tags.iter().cloned());
+            }
+        }
+        self.g.prepare(&tags);
+    }
+
+    /// Why an item taking the rows `keys` waits, and whether it never clears (a dead gate wins): none
+    /// when each row is closed, gone or carries no gate that holds. An `after/` gate naming another row
+    /// the item takes is the item's own work, so it does not hold it, and a held `hold/<res>` gate the
+    /// hold grants to the row (its id, epic or plan, as `gate --all` reads it for promote) is clear.
+    pub fn wait(&mut self, keys: &[String]) -> Option<(String, bool)> {
+        self.read(keys);
+        let Taken { g, rows } = self;
+        let mut pending = None;
+        for k in keys {
+            let Some(Some(row)) = rows.get(k) else {
+                pending.get_or_insert_with(|| {
+                    format!("takes {k}, whose gates cannot be read (notes board --json failed)")
+                });
+                continue;
+            };
+            for t in &row.tags {
+                if after_id(bare(t)).is_some_and(|id| keys.iter().any(|x| x == id)) {
+                    continue;
+                }
+                let Some(l) = g.line(t) else { continue };
+                let dead = match l.state {
+                    State::Dead => true,
+                    State::Pending if g.grants_row(&l.tag, &row.names) => continue,
+                    State::Pending => false,
+                    State::Clear | State::None => continue,
+                };
+                let verb = if dead { "never clears" } else { "waits" };
+                let why = format!("takes {k}, whose gate #{} {verb}: {}", l.tag, l.why);
+                if dead {
+                    return Some((why, true));
+                }
+                pending.get_or_insert(why);
+            }
+        }
+        pending.map(|why| (why, false))
+    }
+
+    /// A Taken that has read these rows (key, the open row's tags, None for a failed read) and whose
+    /// `after/` rows are in these states, so a test reads no board.
+    #[cfg(test)]
+    pub fn with_rows(
+        w: &'a World,
+        rows: &[(&str, Option<&[&str]>)],
+        states: &[(&str, &str)],
+    ) -> Self {
+        let mut t = Taken::empty(w);
+        for (k, tags) in rows {
+            let v = tags.map(|v| {
+                let tags: Vec<String> = v.iter().map(|s| s.to_string()).collect();
+                let names = row_grant_names(k, "", &tags);
+                TakenRow { tags, names }
+            });
+            t.rows.insert((*k).into(), v);
+        }
+        for (k, v) in states {
+            t.g.rows.insert((*k).into(), (*v).into());
+        }
+        t
     }
 }
 
@@ -600,7 +693,7 @@ mod tests {
         use crate::queue::writers::fixture::{item, world};
         let s = crate::test_util::Scratch::new("gate-after");
         let w = world(&s);
-        item(&w, "running", "z", "row: ar:ar-4\n");
+        item(&w, "running", "z", "row: ar:ar-4\nopen_pr: o/r#1\n");
         let mut g = Engine::new(&w);
         for (k, v) in [
             ("a", "done"),
@@ -646,11 +739,95 @@ mod tests {
                 String::new()
             )
         );
-        // An open row whose item is live with an open PR is clear only where the asker stacks.
-        assert_eq!(line(&mut g, "after/ar-4").0, "pending");
-        let (state, why, stack) = line(&mut g, "after/ar-4");
-        assert!(why.contains("open") && stack.is_empty() && state == "pending");
+        // An open row whose item is live with an open PR stays pending for every asker, a plan
+        // phase's --all pass too: it waits for the row to close done (ar-10426).
+        let open = ("pending", "after ar-4 (open)".to_string(), String::new());
+        assert_eq!(line(&mut g, "after/ar-4"), open);
         assert_eq!(g.line("outbox/").unwrap().state.word(), "none");
+        g.all = true;
+        assert_eq!(line(&mut g, "after/ar-4"), open);
+    }
+
+    // ar-10219: a plan phase item that took ar-10166 started past its open #after/ar-10159.
+    #[test]
+    fn a_taken_row_holds_its_item_on_each_gate_that_is_not_clear() {
+        use crate::queue::writers::fixture::world;
+        let s = crate::test_util::Scratch::new("gate-taken");
+        let w = world(&s);
+        let mut t = Taken::with_rows(
+            &w,
+            &[
+                ("ar-1", Some(&["of/ar-9", "size/s", "after/ar-2"])),
+                ("ar-2", Some(&[])),
+                ("ar-3", Some(&["of/ar-9", "why/runtime-fault"])),
+                ("ar-4", Some(&["after/ar-5"])),
+                ("ar-6", Some(&["after/ar-1"])),
+                ("ar-7", Some(&[])),
+                ("ar-8", None),
+            ],
+            &[("ar-2", "open"), ("ar-5", "dropped")],
+        );
+        let keys = |k: &[&str]| k.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            t.wait(&keys(&["ar-1"])),
+            Some((
+                "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)".into(),
+                false
+            ))
+        );
+        // No gate among its tags, a closed or missing row, and an after/ on a row the item also takes.
+        assert_eq!(t.wait(&keys(&["ar-3"])), None);
+        assert_eq!(t.wait(&keys(&["ar-7"])), None);
+        assert_eq!(t.wait(&keys(&["ar-6", "ar-1", "ar-2"])), None);
+        let (why, dead) = t.wait(&keys(&["ar-3", "ar-4"])).unwrap();
+        assert!(dead, "{why}");
+        assert!(
+            why.starts_with(
+                "takes ar-4, whose gate #after/ar-5 never clears: after ar-5: that row was dropped"
+            ),
+            "{why}"
+        );
+        // A row the board could not be read for waits.
+        assert_eq!(
+            t.wait(&keys(&["ar-8"])),
+            Some((
+                "takes ar-8, whose gates cannot be read (notes board --json failed)".into(),
+                false
+            ))
+        );
+    }
+
+    // A held hold/ gate waits, unless the hold grants it to the row's epic, as promote reads it.
+    #[test]
+    fn a_taken_rows_hold_gate_clears_when_the_hold_grants_it_to_the_row() {
+        use crate::queue::writers::fixture::script;
+        use crate::queue::writers::fixture::world;
+        let s = crate::test_util::Scratch::new("gate-taken-grant");
+        let mut w = world(&s);
+        // gpu is held by plan-x, which grants it to epic ar-9.
+        w.hold_bin = script(
+            &s.0.join("bin/agent-hold2"),
+            r#"case $1 in check) for a; do [ "$a" = ar-9 ] && exit 0; done; echo "held: gpu by plan-x"; exit 1;; esac"#,
+        );
+        let mut t = Taken::with_rows(
+            &w,
+            &[
+                ("ar-10", Some(&["of/ar-9", "hold/gpu"])),
+                ("ar-11", Some(&["hold/gpu"])),
+            ],
+            &[],
+        );
+        t.g.qtags.insert("hold/gpu".into(), "hold:gpu".into());
+        let held = ("hold:gpu (by plan-x)".to_string(), false);
+        t.g.holds.insert("hold/gpu".into(), held);
+        assert_eq!(t.wait(&["ar-10".to_string()]), None);
+        assert_eq!(
+            t.wait(&["ar-11".to_string()]),
+            Some((
+                "takes ar-11, whose gate #hold/gpu waits: hold gpu (by plan-x)".into(),
+                false
+            ))
+        );
     }
 
     #[test]

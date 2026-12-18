@@ -63,7 +63,7 @@ test("the sidebar's sessions come from the kept /api/agents at once, and a refre
 
 // hub_core::projects as sent, as tests/agent-web/projects.test.mjs builds it.
 const card = (o) => ({
-  profile: "bnb", name: "keptproj", stage: "alpha", version: "v0.1.0", goal: "ship the menu",
+  profile: "bnb", name: "keptproj", stage: "alpha", version: "v0.1.0", goal: { role: "note", text: "ship the menu" },
   progress: { open: 2, done: 1, open_weight: 3, done_weight: 1, closed_7d: 1, closed_weight_7d: 1 },
   window: null, window_says: "", window_share: 0, window_cell: "-", due_cell: "-",
   requested: 0, inbox: 0, running: [], flight: { says: { role: "note", text: "In flight: 0" }, n: 0, level: "neutral", href: "#flow" }, waiting: 0, queued: 0, status: { headline: null, rows: [] }, status_date: "",

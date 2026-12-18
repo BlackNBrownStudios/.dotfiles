@@ -22,7 +22,7 @@ ask() {
     proof_why "$3: its prompt did not render"
     return 1
   fi
-  wd="$(mktemp -d)"; err="$(mktemp)"
+  wd="$(scratch_mktemp -d)" && err="$(scratch_mktemp)" || { [ -z "$wd" ] || rm -rf -- "$wd"; say "$3: no scratch dir for the model call"; proof_why "$3: no scratch dir for the model call"; return 1; }
   # shellcheck disable=SC2086 # a word list by design, overridable in tests
   OUT="$(cd "$wd" && $cmd --rendered-prompt "$1" -p <<<"$prompt" 2>"$err")"; rc=$?
   [ -s "$err" ] && head -n 20 "$err" >&2
@@ -130,7 +130,7 @@ ask_project() {
   if [ "$DRY" = 1 ]; then printf 'would ask [%s] %s\n' "$*" "$q"; ASKED=$((ASKED + 1)); return 0; fi
   # Not this runner's session or pane: the ask is the line's, and the triage runner must not read
   # as blocked on it.
-  errf="$(mktemp)"
+  errf="$(scratch_mktemp)" || { say "outbox: the which-project ask did not post: no scratch file for its stderr"; left outbox "$text" "unclear which project (likeliest $1); the ask did not post"; return 1; }
   if id="$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind approval --project "$1" \
       --options "$opts" --recommend "$1" --why "${why:-the likeliest of the projects it could be}" --context "$context" \
       --resume 'run:agentctl-inbox-triage --answer' -- "$q" 2>"$errf" | tail -n 1)" && [ -n "$id" ]; then
@@ -154,13 +154,17 @@ want_channel() { if [ "$1" = outbox ]; then echo outbox; else echo human; fi; }
 # keep it as an improvement (the gate),
 # and the board's door's (DOOR_RC: a row not ready, QUEUE.md "Board contract"), which records
 # nothing, sets DOOR_WHY and returns DOOR_RC for the caller to leave the line for the planner.
+# The row is linked and regated on the board it was filed on: `--project`'s, else <project>'s. Why: a line
+# in agent-runtime's inbox filed on home-config was linked as agent-runtime:hc-2138, so its item's close
+# missed the row and dispatch promoted it again (ar-9700).
 file_line() {
-  local p="$1" raw="$2" text="$3" out err errf rc; shift 3
+  local p="$1" raw="$2" text="$3" out err errf rc on; shift 3
+  on="$(opt_arg --project "$@")"; on="${on:-$p}"
   FILED_ID="" DOOR_WHY="" FILE_GATE_WHY=""
   if [ "$DRY" = 1 ]; then
     printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1)); return 0
   fi
-  errf="$(mktemp)"
+  errf="$(scratch_mktemp)" || { say "$p: not filed, left in the inbox: no scratch file for notes ptask's stderr: $raw"; FAILED=$((FAILED + 1)); return 1; }
   if out="$(notes ptask "$p" --exact file "$@" -- "$raw" 2>"$errf")"; then
     rm -f -- "$errf"
     printf '%s\n' "$out"
@@ -168,9 +172,11 @@ file_line() {
     FILED_ID="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
     # A row that twinned an open one was joined to it, not written: the open row's id stands for it.
     [ -n "$FILED_ID" ] || FILED_ID="$(sed -n 's/^  twin of open row \([a-z][a-z0-9]*-[0-9][0-9]*\)$/\1/p' <<<"$out")"
+    # So does the row `--dup` joined, which the CLI does not print: a blocker joined to an open row still regates.
+    [ -n "$FILED_ID" ] || FILED_ID="$(opt_arg --dup "$@")"
     FILED=$((FILED + 1))
-    link_item "$p" "$out"
-    regate_outbox "$p" "$raw" "$FILED_ID"
+    link_item "$on" "$out"
+    regate_outbox "$on" "$raw" "$FILED_ID"
   else
     rc=$?; err="$(<"$errf")"; rm -f -- "$errf"
     [ -n "$out" ] && printf '%s\n' "$out"
@@ -199,12 +205,12 @@ link_item() {
   [ -n "$slug" ] && [ -n "$id" ] || return 0
   had="$(agent-queue show "$slug" --json 2>/dev/null </dev/null | jq -r '.row // empty' 2>/dev/null)" || had=''
   if [ -n "$had" ] && [ "$had" != "$p:$id" ]; then
-    if out="$(notes ptask "$p" --agent drop --why "a second story row of item $slug, which works $had" -- "$id" 2>&1 </dev/null)"; then
+    if out="$(notes ptask "$p" --owner agent drop --why "a second story row of item $slug, which works $had" -- "$id" 2>&1 </dev/null)"; then
       say "$p: $id dropped, a second story row of item $slug, which works $had"
       FILED_ROWS=0 FILED_ID=''
       [ "${had%%:*}" != "$p" ] || FILED_ID="${had#*:}"
     else
-      say "$p: $id is a second story row of item $slug, which works $had, and was not dropped ($(tail -n 1 <<<"$out")): notes ptask $p --agent drop --why \"a second story row of item $slug\" -- $id"
+      say "$p: $id is a second story row of item $slug, which works $had, and was not dropped ($(tail -n 1 <<<"$out")): notes ptask $p --owner agent drop --why \"a second story row of item $slug\" -- $id"
     fi
     return 0
   fi
@@ -218,18 +224,35 @@ link_item() {
 
 # regate_outbox <project> <raw> <row id>: a line filed with `#from/<slug>` is the prerequisite a returned row of item <slug>
 # waits on (`agent-queue return --gate outbox/<slug>`), so each open row gated #outbox/<slug> now waits #after/<row id>
-# (`agent-queue outbox-filed`). A line with no `#from/` or no row (a refused or skipped one) changes nothing, and a failed
-# move says so and never fails the filing: the gate reads dead (agent-queue gate), so the row stays unstarted until it is moved.
+# (`agent-queue outbox-filed`). A line marked #why/blocks-work is passed as the blocker (`blocker=yes`): the row waits on
+# it, not on an unmarked line from the same item (ar-9166). A line with no `#from/` or no row (a refused or skipped one)
+# changes nothing, and a failed move says so and never fails the filing: the gate reads dead (agent-queue gate), so the
+# row stays unstarted until it is moved.
 regate_outbox() {
-  local p="$1" slug id="$3" prof out
+  local p="$1" slug id="$3" prof out blk=''
   slug="$(sed -n '/#from\//{s/.*#from\/\([A-Za-z0-9._-][A-Za-z0-9._-]*\).*/\1/p;q;}' <<<"$2")"; slug="${slug%"${slug##*[!.-]}"}"
   [ -n "$slug" ] && [ -n "$id" ] || return 0
+  ! blocker_line "$2" || blk=blocker=yes
   prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
-  if out="$(agent-queue outbox-filed "$slug" "$p:$id" ${prof:+"profile=$prof"} 2>&1 </dev/null)"; then
+  if out="$(agent-queue outbox-filed "$slug" "$p:$id" ${prof:+"profile=$prof"} ${blk:+"$blk"} 2>&1 </dev/null)"; then
     [ -z "$out" ] || say "$p: $id filed from $slug: $(tr '\n' ' ' <<<"$out")"
   else
     say "$p: rows gated #outbox/$slug not moved to #after/$id ($(tail -n 1 <<<"$out")): agent-queue outbox-filed $slug $p:$id${prof:+ profile=$prof}"
   fi
+}
+
+# opt_arg <flag> <ptask file args>: the value `<flag> <value>` among them gives (the open row `--dup` joins, the
+# board `--project` files on); empty for none. A free-text value (--why, --as, --want) is skipped, so one that
+# reads as a flag is never taken for it.
+opt_arg() {
+  local flag=$1; shift
+  while [ $# -gt 1 ]; do
+    case "$1" in
+      "$flag") printf '%s\n' "$2"; return 0 ;;
+      --why | --as | --want) shift ;;
+    esac
+    shift
+  done
 }
 
 # move_out <project> <raw> <text> <why> [tagged]: one outbox line into <project>'s inbox, with <why>
@@ -241,7 +264,7 @@ move_out() {
   local p="$1" raw="$2" text="$3" why="$4" tagged="${5:-}" out err rc errf
   MOVED_RAW="$raw"
   if [ "$DRY" = 1 ]; then printf 'would move [outbox -> %s] %s\n' "$p" "$raw"; ROUTED=$((ROUTED + 1)); return 0; fi
-  errf="$(mktemp)"
+  errf="$(scratch_mktemp)" || { say "outbox: not moved to $p, left in the outbox: no scratch file for notes' stderr: $raw"; FAILED=$((FAILED + 1)); return 1; }
   if out="$(notes outbox move --project "$p" --why "$why" -- "$raw" 2>"$errf")"; then
     rm -f -- "$errf"
     printf '%s\n' "$out"
@@ -273,15 +296,22 @@ is_proposal() { is_session "$1" && [[ "$(untagged "$1")" == epic\(* ]]; }
 apply_proposal() {
   local action="$1" id="$2" dest="$3" rows="$4" why="$5" how="$6" epics="$7" board="$8"
   local p r epic eid rc src="$from" idf
-  local -a args=(--lane human) rowv
+  local -a args=(--owner human) rowv
   PROPOSAL_DEST=""
   case "$action" in
     file|dup) ;;
     skip|improvement)
       [ -n "$why" ] || { leave "$action of an epic proposal with no why"; return 1; }
-      if [ "$action" = skip ]; then drop_session "$from" "$raw" "$text" "$how" || return 1
-      else keep_improvement "$from" "$raw" "$text" "$dest" "$how" "$board" || return 1; fi
-      PROPOSAL_DEST="${dest:-$from}"; return 0 ;;
+      # An improvement `notes improve` refuses as board work is filed as the epic, as file_instead
+      # does for a row: left on that refusal, every later sweep skips it and its plan never queues
+      # (are-seesoin-getign-stuck-zany-locket, 2026-12-16).
+      if [ "$action" = improvement ] && board_work_line "${dest:-$from}" "$text"; then
+        action=file how="board work, not an improvement; $how"
+      else
+        if [ "$action" = skip ]; then drop_session "$from" "$raw" "$text" "$how" || return 1
+        else keep_improvement "$from" "$raw" "$text" "$dest" "$how" "$board" || return 1; fi
+        PROPOSAL_DEST="${dest:-$from}"; return 0
+      fi ;;
     *) leave "${why:-skipped}"; return 1 ;;
   esac
   if [ "$action" = dup ]; then
@@ -296,7 +326,7 @@ apply_proposal() {
     IFS=$'\x1e' read -r -a rowv <<<"$rows"
     epic=""
     for r in "${rowv[@]}"; do [[ "$(untagged "$r")" == epic\(* ]] && { epic="$r"; break; }; done
-    idf="$(mktemp)"
+    idf="$(scratch_mktemp)" || { say "$from: epic proposal not filed, left: $raw (no scratch file for its id)"; FAILED=$((FAILED + 1)); return 1; }
     # In this shell, not `$(...)`, so EPIC_TWIN and EPIC_WHY reach here.
     epic_new "$p" "$(clean 150 <<<"${epic:-$text}")" >"$idf"; rc=$?
     eid="$(<"$idf")"; rm -f -- "$idf"
@@ -320,21 +350,20 @@ apply_proposal() {
 }
 
 # similar_rows <n> <project> <text>: the open rows closest to a project's inbox line, as
-# `n<TAB>id<TAB>percent<TAB>lane<TAB>text`, best first, from both boards of the project (a line
-# may repeat a row on either lane). A failed read fails the call: a line shown no candidates
-# would be filed with no dedupe.
+# `n<TAB>id<TAB>percent<TAB>lane<TAB>text`, best first, from the project's sheet; the lane is the
+# row's owner (`#owner/agent` in its text, else the human). A failed read fails the call: a line
+# shown no candidates would be filed with no dedupe.
 similar_rows() {
-  local n="$1" p="$2" text="$3" out="" got lane
-  local -a on
-  for lane in human agent; do
-    on=(); [ "$lane" = agent ] && on=(--agent)
-    got="$(notes ptask "$p" "${on[@]}" similar --top "$INBOX_SIMILAR_TOP" -- "$text" 2>&1)" || {
-      say "$p: notes ptask similar failed (an old notes? notes-bootstrap --build-only): $(tail -n 1 <<<"$got")"
-      return 1
-    }
-    [ -z "$got" ] || out+="$(awk -F'\t' -v n="$n" -v l="$lane" '$1 != "-" { printf "%s\t%s\t%s\t%s\t%s\n", n, $1, $2, l, $3 }' <<<"$got")"$'\n'
-  done
-  sort -s -t $'\t' -k3,3nr <<<"$out" | awk -v top="$INBOX_SIMILAR_TOP" 'NF && ++k <= top'
+  local n="$1" p="$2" text="$3" got
+  got="$(notes ptask "$p" similar --top "$INBOX_SIMILAR_TOP" -- "$text" 2>&1)" || {
+    say "$p: notes ptask similar failed (an old notes? notes-bootstrap --build-only): $(tail -n 1 <<<"$got")"
+    return 1
+  }
+  [ -n "$got" ] || return 0
+  awk -F'\t' -v n="$n" '$1 != "-" {
+    l = ($3 ~ /(^| )#owner\/agent( |$)/) ? "agent" : "human"
+    printf "%s\t%s\t%s\t%s\t%s\n", n, $1, $2, l, $3 }' <<<"$got" |
+    sort -s -t $'\t' -k3,3nr | awk -v top="$INBOX_SIMILAR_TOP" 'NF && ++k <= top'
 }
 
 # remove_line <from> <raw> <text> <why>: a session line leaves its outbox or inbox, recorded
@@ -374,6 +403,25 @@ keep_improvement() {
   jq -e --arg p "$dest" 'any(.projects[]; .project == $p)' <<<"$board" >/dev/null \
     || { leave "improvement of no project on the board: ${dest:-none}"; return 1; }
   improve_line "$from" "$raw" "$text" "$dest" "$why"
+}
+
+# keep_idea <from> <raw> <text> <project> <why> <board>: the `idea` verdict. Only the person's own
+# outbox line about a project on the board moves, word for word, to that project's ideas.md;
+# `notes outbox idea` is the one judge of whose line it is and refuses an agent's, a look or a plan
+# (exit 2) or an unknown project (3), and such a line is left, not counted failed. Returns 1 when
+# the line was left or could not be moved. route calls it as keep_"$action", beside keep_improvement.
+keep_idea() {
+  local from="$1" raw="$2" dest="$4" board="$6" rc=0
+  [ "$from" = outbox ] || { leave "idea verdict on a line that is not in the outbox"; return 1; }
+  jq -e --arg p "$dest" 'any(.projects[]; .project == $p)' <<<"$board" >/dev/null \
+    || { leave "idea of no project on the board: ${dest:-none}"; return 1; }
+  if [ "$DRY" = 1 ]; then printf 'would keep idea [%s] %s\n' "$dest" "$raw"; return 0; fi
+  notes outbox idea --project "$dest" -- "$raw" >/dev/null || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    2 | 3) leave "idea refused by notes outbox idea (exit $rc)"; return 1 ;;
+    *) say "outbox: idea not moved, left: $raw"; FAILED=$((FAILED + 1)); return 1 ;;
+  esac
 }
 
 # ask_context <n> <text>: what the person wrote around outbox line <n>, so an answer to the
@@ -421,13 +469,13 @@ improve_line() {
 # as the row's `was:` line), and a decide row is closed by it. No open row is `left`, with why.
 answer() {
   local id="$1" raw="$2" text="$3" row p lane ty how="id answer: $1"
-  row="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id and (.lane == "human" or .lane == "agent"))
-    | [.project, .lane, (.type // "-")] | join("\u001f")) // ""' <<<"$4")"
+  row="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id and .owner != null)
+    | [.project, .owner, (.type // "-")] | join("\u001f")) // ""' <<<"$4")"
   [ -n "$row" ] || { left outbox "$text" "no open row $id"; return 0; }
   IFS=$'\x1f' read -r p lane ty <<<"$row"
   move_out "$p" "$raw" "$text" "$how" || return 1
   raw="$MOVED_RAW"
-  file_line "$p" "$raw" "$text" --dup "$id" --lane "$lane" --why "$how" || return 1
+  file_line "$p" "$raw" "$text" --dup "$id" --owner "$lane" --why "$how" || return 1
   [ "$ty" = decide ] || return 0
   pt "$p" "$lane" done "$id" --proof "ingest:$(date +%F)"
 }

@@ -242,7 +242,7 @@ load 'common'
   run "$AQ" add --project game --slug land-d --pr o/app#7 "land app PR 7"
   assert_success
   # a validate item reviews its author's PR, so it neither owns nor is refused
-  run "$AQ" add --project game --slug val-a --tags validate --pr o/game#7 "review PR 7"
+  run "$AQ" add --project game --slug val-a --tags validate --after land-d --pr o/game#7 "review PR 7"
   assert_success
   # recording a PR by set is bookkeeping (agent-land, reap), never refused, even where another item lists it
   "$AQ" add --project game --slug other "other work" >/dev/null
@@ -356,7 +356,7 @@ load 'common'
   run "$AQ" reclose game:g-1
   assert_success
   assert_output "g-1: board row g-1 closed"
-  grep -qF -- '--agent done g-1 --proof item:g-1' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
+  grep -qF -- '--owner agent done g-1 --proof item:g-1' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
   # negative controls: an item with a PR waits for its merge, and a later failed item is a retry
   "$AQ" add --project game --from board:game:g-2 --slug g-2 "y" >/dev/null
   "$AQ" move g-2 done --status ok >/dev/null
@@ -386,12 +386,13 @@ load 'common'
 
 @test "add --plan skips a phase whose slug finished ok and queues the rest after it; all landed is refused" {
   story_notes
-  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' > "$SANDBOX/rq.md"
-  # P2 waits in the queue on P1 by item after:, never as a gate on P1's board row.
+  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (after 1; needs one)' > "$SANDBOX/rq.md"
+  # P2 names P1, so it waits in the queue on P1 by item after:, never as a gate on P1's board row.
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
   [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not wait on p1"
   refute_output --partial "#after/"
+  AQ_PR_PROVEN=1 "$AQ" set rq-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p1 done --status ok >/dev/null
   "$AQ" cancel rq-p2 >/dev/null
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
@@ -400,6 +401,7 @@ load 'common'
   assert_output --partial "tick its box in $SANDBOX/rq.md"
   [ -z "$(item queued rq-p1)" ] || fail "a landed phase was queued again"
   [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not go after the landed p1"
+  AQ_PR_PROVEN=1 "$AQ" set rq-p2 pr=o/r#2 merged=abc2 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p2 done --status ok >/dev/null
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_failure 4
@@ -413,7 +415,7 @@ load 'common'
 
 @test "add --plan skips a phase another item landed under its own slug, named in its task or its plan: field (ar-1613)" {
   story_notes
-  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' '- [ ] P3 three' > "$SANDBOX/lp.md"
+  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' '- [ ] P3 three (after 2; needs two)' > "$SANDBOX/lp.md"
   local d="$AGENT_QUEUE_DIR/done/2026-11-06"
   mkdir -p "$d"
   # P1 was queued by hand (no --plan) and P2 by another plan add: each closed ok with its box unticked.

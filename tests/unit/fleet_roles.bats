@@ -8,7 +8,6 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  load '../helpers/tool_text'
   load '../helpers/sandbox'   # the settings fixture and agent_conf_seed: fleet-shepherd reads its pass timing as settings
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   export AGENTCTL_CONF_DIR="$BATS_TEST_TMPDIR/agents" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
@@ -16,7 +15,8 @@ setup() {
   agent_conf_seed
   TABLE="$REPO_ROOT/.config/fleet-lead/functions.tsv"
   BIN="$REPO_ROOT/.local/bin/fleet-shepherd"   # run it
-  SH="$(tool_file fleet-shepherd)"             # grep its whole text
+  SH="$BATS_TEST_TMPDIR/shepherd.rs"            # grep its whole text: fleet-shepherd is all Rust
+  cat "$REPO_ROOT"/.local/src/fleet/src/shepherd/*.rs > "$SH"
   export FLEET_SHEPHERD_SERVER=hub   # else the script asks tmux-world, which a unit test does not have
   # fleet-shepherd reads session.FLEET_IDLE_CLOSE_MIN at start, and the test HOME has no registry
   export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"

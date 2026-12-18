@@ -1,9 +1,9 @@
 //! fleet-bench board (lib/board.sh): the board-cleanup report over the files cmd_board's readers
 //! gather into the read cache. `report` counts the open agent rows per board, `table` and `vs`
-//! render that report, `tree` lists every open row of both lanes as epic trees. Each prints what
+//! render that report, `tree` lists every open row of both owners as epic trees. Each prints what
 //! the jq it replaced printed, byte for byte.
 
-use super::vals::cnt;
+use super::vals::{cnt, str_or_empty};
 use crate::acct::park::text::cut;
 use crate::clock;
 use crate::json::{self, Value};
@@ -95,14 +95,13 @@ pub fn uncomment(s: &str) -> String {
     s.to_string()
 }
 
-/// A text value of a key: the string, else the empty string (`.text // ""`).
-fn str_at<'a>(row: &'a Value, key: &str) -> &'a str {
-    row.at(key).as_str().unwrap_or("")
-}
-
 /// `.profile + "/" + .project`: the board a row sits on.
 fn board_of(row: &Value) -> String {
-    format!("{}/{}", str_at(row, "profile"), str_at(row, "project"))
+    format!(
+        "{}/{}",
+        str_or_empty(row, "profile"),
+        str_or_empty(row, "project")
+    )
 }
 
 /// A row's age in whole calendar days, from its `since` to `today`; none without a dated since.
@@ -226,7 +225,7 @@ pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
         .iter()
         .enumerate()
         .filter(|(_, x)| {
-            x.at("lane").as_str() == Some("agent")
+            x.at("owner").as_str() == Some("agent")
                 && matches!(x.at("state").as_str(), Some("open" | "doing"))
                 && x.at("automation") != &Value::Bool(false)
         })
@@ -320,7 +319,7 @@ fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Val
                 ("age_d".into(), Value::Num(a as f64)),
                 (
                     "text".into(),
-                    Value::Str(cut(&untag(str_at(x, "text")), 90)),
+                    Value::Str(cut(&untag(str_or_empty(x, "text")), 90)),
                 ),
             ])
         })
@@ -607,7 +606,7 @@ impl<'a> Tree<'a> {
                 if k.at("type").as_str() == Some("epic") {
                     self.holders(k, depth + 1)
                 } else {
-                    vec![show(k.at("lane"))]
+                    vec![show(k.at("owner"))]
                 }
             })
             .collect()
@@ -627,13 +626,17 @@ impl<'a> Tree<'a> {
                 .collect::<Vec<_>>()
                 .join(", ");
         }
-        if row.at("lane").as_str() == Some("human") {
+        if row.at("owner").as_str() == Some("human") {
             return match capability(row) {
                 Some(k) => format!("you: {k}"),
                 None => "you".into(),
             };
         }
-        let key = format!("{}:{}", str_at(row, "project"), str_at(row, "id"));
+        let key = format!(
+            "{}:{}",
+            str_or_empty(row, "project"),
+            str_or_empty(row, "id")
+        );
         match self.item.get(&key).filter(|v| v.truthy()) {
             Some(slug) => format!("agent: {}", show(slug)),
             None => "agent".into(),
@@ -641,7 +644,8 @@ impl<'a> Tree<'a> {
     }
 
     fn line(&self, row: &Value, depth: usize, board: &str) -> String {
-        let mut title = "+ ".repeat(depth) + &cut(&uncomment(&untag(str_at(row, "text"))), 100);
+        let mut title =
+            "+ ".repeat(depth) + &cut(&uncomment(&untag(str_or_empty(row, "text"))), 100);
         let own = board_of(row);
         if own != board {
             let _ = write!(title, " [{own}]");
@@ -708,7 +712,7 @@ fn rowkey(item: &Value) -> Option<String> {
     }
 }
 
-/// board_tree: every open or started row of both lanes as markdown: per board, biggest first,
+/// board_tree: every open or started row of both owners as markdown: per board, biggest first,
 /// each epic followed by its open rows, depth marked by `+ ` in the title, then the rows with no
 /// open epic, then any row no root reaches (a parent loop, or deeper than 8).
 pub fn tree(feed: &Value, items: &Value, t: i64) -> String {
@@ -717,7 +721,7 @@ pub fn tree(feed: &Value, items: &Value, t: i64) -> String {
         .items()
         .iter()
         .filter(|x| {
-            matches!(x.at("lane").as_str(), Some("agent" | "human"))
+            matches!(x.at("owner").as_str(), Some("agent" | "human"))
                 && matches!(x.at("state").as_str(), Some("open" | "doing"))
         })
         .collect();
@@ -739,8 +743,8 @@ pub fn tree(feed: &Value, items: &Value, t: i64) -> String {
         "board tree {}: {} open rows, {} agent and {} yours, {} of them epics",
         clock::local_day(t),
         rows.len(),
-        count("lane", "agent"),
-        count("lane", "human"),
+        count("owner", "agent"),
+        count("owner", "human"),
         count("type", "epic")
     )];
     let mut groups: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
@@ -866,10 +870,10 @@ mod tests {
         let t = 1_793_160_000;
         let today = clock::local_day(t);
         let rows = format!(
-            r#"[{{"profile":"p","project":"a","lane":"agent","state":"doing","id":"a-1","since":"{today}","details":["goal: x","check: y"],"points":1,"parent":"e"}},
-               {{"profile":"p","project":"a","lane":"agent","state":"doing","id":"a-2","text":"t #x"}},
-               {{"profile":"p","project":"b","lane":"agent","state":"open","id":"b-1","automation":false}},
-               {{"profile":"p","project":"a","lane":"human","state":"open","id":"h"}}]"#
+            r#"[{{"profile":"p","project":"a","owner":"agent","state":"doing","id":"a-1","since":"{today}","details":["goal: x","check: y"],"points":1,"parent":"e"}},
+               {{"profile":"p","project":"a","owner":"agent","state":"doing","id":"a-2","text":"t #x"}},
+               {{"profile":"p","project":"b","owner":"agent","state":"open","id":"b-1","automation":false}},
+               {{"profile":"p","project":"a","owner":"human","state":"open","id":"h"}}]"#
         );
         let r = report(&reads(&rows, "[{}]", "[0]"), t, 3).unwrap();
         assert_eq!(r.at("queue_active"), &Value::Num(1.0));
@@ -921,11 +925,11 @@ mod tests {
     #[test]
     fn the_tree_lists_epics_with_their_rows_and_loops_apart() {
         let feed = v(r#"{"rows":[
-            {"profile":"p","project":"g","lane":"human","state":"open","id":"g-100","type":"epic","priority":"high","text":"epic(a)"},
-            {"profile":"p","project":"g","lane":"agent","state":"doing","id":"g-3","priority":"high","prio_why":"fault","parent":"g-100","text":"fix(c) #high"},
-            {"profile":"p","project":"g","lane":"agent","state":"open","id":"g-10","parent":"g-11","text":"loop a"},
-            {"profile":"p","project":"g","lane":"agent","state":"open","id":"g-11","parent":"g-10","text":"loop b"},
-            {"profile":"p","project":"g","lane":"focus","state":"open","id":"","text":"focus"}]}"#);
+            {"profile":"p","project":"g","owner":"human","state":"open","id":"g-100","type":"epic","priority":"high","text":"epic(a)"},
+            {"profile":"p","project":"g","owner":"agent","state":"doing","id":"g-3","priority":"high","prio_why":"fault","parent":"g-100","text":"fix(c) #high"},
+            {"profile":"p","project":"g","owner":"agent","state":"open","id":"g-10","parent":"g-11","text":"loop a"},
+            {"profile":"p","project":"g","owner":"agent","state":"open","id":"g-11","parent":"g-10","text":"loop b"},
+            {"profile":"p","project":"g","owner":null,"state":"open","id":"","text":"focus"}]}"#);
         let out = tree(&feed, &v(r#"[{"row":"g:g-3","slug":"it"}]"#), 1_793_160_000);
         let lines: Vec<&str> = out.lines().collect();
         assert!(

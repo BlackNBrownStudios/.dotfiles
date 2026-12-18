@@ -281,7 +281,12 @@ mod tests {
         let all = shown(&windowed(), None, at(2), &Q::new());
         let row = &all["rows"][0];
         assert_eq!(
-            (&row["project"], &row["done"], &row["left"], &row["build"]),
+            (
+                &row["project"],
+                &row["done"]["text"],
+                &row["left"]["text"],
+                &row["build"]
+            ),
             (
                 &json!("demo"),
                 &json!("1/2"),
@@ -412,11 +417,11 @@ mod tests {
         let a = sprint_page::Across {
             lines: vec![
                 sprint_page::AcrossLine {
-                    group: "Engine".into(),
+                    area_group: "Engine".into(),
                     cells: vec![None],
                 },
                 sprint_page::AcrossLine {
-                    group: "Tests".into(),
+                    area_group: "Tests".into(),
                     cells: vec![None],
                 },
             ],

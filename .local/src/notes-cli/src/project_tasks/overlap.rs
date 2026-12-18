@@ -7,6 +7,26 @@ use super::*;
 /// The agent-queue a filer asks which live items hold its candidate rows (`agent-queue overlaps`).
 pub(crate) const QUEUE_BIN: &str = "agent-queue";
 
+/// The agent-queue a close asks whether a live item holds a parent ([`super::close_spent_parents`]):
+/// [`QUEUE_BIN`], and in a test the stand-in its thread set ([`QUEUE`]), none by default.
+#[cfg(not(test))]
+pub(super) fn queue_bin() -> String {
+    QUEUE_BIN.to_string()
+}
+
+#[cfg(test)]
+pub(super) fn queue_bin() -> String {
+    QUEUE.with(|q| q.borrow().clone())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// This test thread's agent-queue: a path that does not exist (a queue that holds nothing)
+    /// until the test sets a stand-in.
+    pub(crate) static QUEUE: std::cell::RefCell<String> =
+        std::cell::RefCell::new("/nonexistent/agent-queue".to_string());
+}
+
 /// The least [`share`] of title words that reads as the same work. Calibrated on the 951 agent rows
 /// filed 2026-12-01 and 12-02: the rewrite ar-7418 shares 30% with the phase row ar-7411 it
 /// duplicated, and no unrelated row came within 10% of it. Under [`MIN_SIMILAR`]'s floor of 20, a
@@ -21,13 +41,14 @@ pub(super) const OVERLAP_WORDS: usize = 3; // mechanism: part of what alike mean
 /// The most candidate rows the queue is asked about, best first.
 pub(super) const OVERLAP_TOP: usize = 10; // mechanism: bounds one argv to agent-queue
 
-/// A row's [`names`], less phase markers (`p1`, `p12`): one plan's phases are told apart by them,
-/// and a rewrite of a phase names none.
+/// A row's [`names`], less phase markers (`p1`, `p12`, and the ordinals `pass 9`, `phase 2`): one
+/// plan's phases are told apart by them, and a rewrite of a phase names none.
 fn bare_names(line: &str) -> Words {
     names(line)
         .into_iter()
         .filter(|n| {
             !(n.len() > 1 && n.starts_with('p') && n[1..].bytes().all(|b| b.is_ascii_digit()))
+                && !n.split_once(' ').is_some_and(|(w, _)| SERIES.contains(&w))
         })
         .collect()
 }
@@ -46,19 +67,18 @@ fn target_repo(line: &str) -> Option<String> {
     })
 }
 
-/// The open rows (on any of `lanes`) with an id that `text` overlaps, best first, each with its
+/// The open rows of the sheet `content` with an id that `text` overlaps, best first, each with its
 /// [`share`]: at or above [`OVERLAP_MIN`], [`OVERLAP_WORDS`] title words in common, no names
 /// that differ (both rows naming units, ids or dates, neither set within the other, are two rows of
 /// one template, as [`near_twin`] reads them; a rewrite that names one more is the same work), and
 /// no two target repos ([`target_repo`]): the same words filed against another repo are other work.
-pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, String)> {
+pub(super) fn candidates(content: &str, text: &str) -> Vec<(usize, String)> {
     let line = format!("- [ ] {text}");
     let (_, want) = title_words(&line);
     let own = bare_names(&line);
     let own_repo = target_repo(&line);
-    let mut hits: Vec<(usize, String)> = lanes
-        .iter()
-        .flat_map(|(_, content)| sheet::open_rows(content))
+    let mut hits: Vec<(usize, String)> = sheet::open_rows(content)
+        .into_iter()
         .filter_map(|(_, l)| {
             let id = md::row_id(l)?;
             let (_, have) = title_words(l);
@@ -80,6 +100,19 @@ pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, St
     hits
 }
 
+/// `<bin> <args>` run once: its exit code and stdout when the code is one of `ok`, else why not
+/// (the last line of its stderr, or why it could not start). Every question notes asks agent-queue.
+pub(super) fn ask_queue(bin: &str, args: &[String], ok: &[i32]) -> Result<(i32, String)> {
+    let out = std::process::Command::new(bin).args(args).output()?;
+    match out.status.code().filter(|c| ok.contains(c)) {
+        Some(c) => Ok((c, String::from_utf8_lossy(&out.stdout).into_owned())),
+        None => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            bail!("{}", err.trim().lines().last().unwrap_or("no output"))
+        }
+    }
+}
+
 /// `<bin> overlaps [--self <item>] <id>...`: each `<id><TAB><slug>` a live item other than the
 /// writer's own (and its plan's) holds.
 pub(super) fn holders(
@@ -87,17 +120,13 @@ pub(super) fn holders(
     own: Option<&str>,
     ids: &[String],
 ) -> Result<Vec<(String, String)>> {
-    let mut cmd = std::process::Command::new(bin);
-    cmd.arg("overlaps");
+    let mut args = vec!["overlaps".to_string()];
     if let Some(o) = own {
-        cmd.args(["--self", o]);
+        args.extend(["--self".to_string(), o.to_string()]);
     }
-    let out = cmd.args(ids).output()?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        bail!("{}", err.trim().lines().last().unwrap_or("no output"));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
+    args.extend(ids.iter().cloned());
+    let (_, said) = ask_queue(bin, &args, &[0])?;
+    Ok(said
         .lines()
         .filter_map(|l| {
             let mut f = l.split('\t');
@@ -112,8 +141,8 @@ pub(super) fn holders(
 /// cannot be asked is warned about and the row files without the check.
 pub(super) fn overlap(p: &Profile, name: &str, text: &str, writer: &Writer) -> Option<String> {
     let bin = writer.queue.as_deref()?;
-    let hits = match both_lanes(p, name) {
-        Ok(lanes) => candidates(&lanes, text),
+    let hits = match sheet_text(p, name) {
+        Ok(content) => candidates(&content, text),
         Err(e) => {
             eprintln!("could not read {name}'s rows for overlapping live work: {e}");
             return None;
@@ -141,9 +170,9 @@ pub(super) fn overlap(p: &Profile, name: &str, text: &str, writer: &Writer) -> O
 mod tests {
     use super::*;
 
-    fn board(rows: &[&str]) -> Vec<(Lane, String)> {
+    fn board(rows: &[&str]) -> String {
         let body: String = rows.iter().map(|r| format!("{r}\n")).collect();
-        vec![(Lane::Agent, format!("# B\n\n## Tasks\n\n{body}"))]
+        format!("# B\n\n## Tasks\n\n{body}")
     }
 
     const PHASES: [&str; 3] = [
@@ -158,6 +187,16 @@ mod tests {
         let hits = candidates(&board(&PHASES), text);
         assert_eq!(hits.first().map(|h| h.1.as_str()), Some("ar-7411"));
         assert!(hits.iter().all(|h| h.1 != "ar-7410"), "{hits:?}");
+        // An ordinal is a twin's name (ar-9798) but no phase marker here: the next pass still overlaps.
+        let rows = ["- [/] chore(usage): usage-cleanup pass 9: run the usage-cleanup skill on the baseline <!-- id:ar-8266 -->"];
+        let text =
+            "chore(usage): usage-cleanup pass 10: run the usage-cleanup skill on the baseline";
+        assert_eq!(
+            candidates(&board(&rows), text)
+                .first()
+                .map(|h| h.1.as_str()),
+            Some("ar-8266")
+        );
     }
 
     #[test]

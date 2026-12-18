@@ -11,10 +11,10 @@ bats_require_minimum_version 1.5.0
   local old new
   old=$(date -u -d "@$((T0 - 3 * 86400))" +%F) new=$(date -u -d "@$((T0 - 86400))" +%F)
   jq -cn --arg old "$old" --arg new "$new" '{rows: [
-    {project: "game", id: "g-2", lane: "agent", state: "open", requested: true, since: $new, tags: []},
-    {project: "game", id: "g-3", lane: "agent", state: "doing", requested: true, since: "2020-01-01", tags: []},
-    {project: "game", id: "g-4", lane: "agent", state: "open", requested: false, since: "2020-01-01", tags: []},
-    {project: "game", id: "g-5", lane: "agent", state: "open", requested: true, since: $old, tags: []}]}' > "$BJSON"
+    {project: "game", id: "g-2", owner: "agent", state: "open", requested: true, since: $new, tags: []},
+    {project: "game", id: "g-3", owner: "agent", state: "doing", requested: true, since: "2020-01-01", tags: []},
+    {project: "game", id: "g-4", owner: "agent", state: "open", requested: false, since: "2020-01-01", tags: []},
+    {project: "game", id: "g-5", owner: "agent", state: "open", requested: true, since: $old, tags: []}]}' > "$BJSON"
   run "$SUBJECT" chain --json
   assert_success
   local h; h=$(jq -r '.requested_unstarted_h["7d"]' <<<"$output")
@@ -70,9 +70,9 @@ bats_require_minimum_version 1.5.0
 @test "chain: the table names the oldest open #requested row behind requested_unstarted_h" {
   chain_fixture
   jq -cn '{rows: [
-    {project: "game", id: "g-2", lane: "agent", state: "open", requested: true, since: "2026-10-30", tags: []},
-    {project: "game", id: "g-5", lane: "agent", state: "open", requested: true, since: "2026-10-20", tags: []},
-    {project: "game", id: "g-6", lane: "agent", state: "doing", requested: true, since: "2020-01-01", tags: []}]}' > "$BJSON"
+    {project: "game", id: "g-2", owner: "agent", state: "open", requested: true, since: "2026-10-30", tags: []},
+    {project: "game", id: "g-5", owner: "agent", state: "open", requested: true, since: "2026-10-20", tags: []},
+    {project: "game", id: "g-6", owner: "agent", state: "doing", requested: true, since: "2020-01-01", tags: []}]}' > "$BJSON"
   run "$SUBJECT" chain
   assert_success
   assert_line --regexp '^requested_unstarted_h: oldest is game:g-5, open since 2026-10-20 \([0-9]+h\)$'
@@ -206,8 +206,8 @@ loose_fixture() {
   printf '#!/usr/bin/env bash\n[ "$1" != log ] || { [ ! -e %q ] || exit 2; cat %q 2>/dev/null; exit 0; }\nexec %q "$@"\n' \
     "$SANDBOX/log.fail" "$SANDBOX/notes.log.jsonl" "$SANDBOX/bin/notes.orig" > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/notes"
-  jq -cn '{rows: [{project: "game", lane: "agent", state: "open", id: "ar-91", type: "fix", parent: "ar-9", text: "fix(x): nothing takes this", details: []},
-                  {project: "game", lane: "agent", state: "open", id: "ar-92", type: "fix", parent: "ar-9", text: "fix(x): a phase takes this", details: []}]}' > "$BOARD.feed"
+  jq -cn '{rows: [{project: "game", owner: "agent", state: "open", id: "ar-91", type: "fix", parent: "ar-9", text: "fix(x): nothing takes this", details: []},
+                  {project: "game", owner: "agent", state: "open", id: "ar-92", type: "fix", parent: "ar-9", text: "fix(x): a phase takes this", details: []}]}' > "$BOARD.feed"
   : > "$SANDBOX/notes.log.jsonl"
   printf '%s\n' plan_rows_loose_max=0 >> "$KPI_THRESHOLDS"
 }
@@ -253,7 +253,7 @@ loose_fixture() {
 
 @test "chain: plan_rows_loose counts no row of a standing epic a plan names, only the rows its items filed" {
   loose_fixture
-  jq -c '.rows += [{project: "game", lane: "human", state: "open", id: "ar-9", type: "epic", parent: null, text: "epic(x): X to standard #c1109", details: []}]' \
+  jq -c '.rows += [{project: "game", owner: "human", state: "open", id: "ar-9", type: "epic", parent: null, text: "epic(x): X to standard #c1109", details: []}]' \
     "$BOARD.feed" > "$BOARD.feed.new" && mv "$BOARD.feed.new" "$BOARD.feed"
   run "$SUBJECT" chain --check --kpi plan_rows_loose
   assert_success
@@ -265,16 +265,30 @@ loose_fixture() {
   assert_output 'plan_rows_loose 1 (max 0)'
 }
 
+@test "chain: plan_rows_loose counts no row of a plan approved before the cutover, which no agent link files (ar-9112)" {
+  loose_fixture
+  export PLAN_CUTOVER_EPOCH=$(( $(date +%s) + 60 ))
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_success
+  # NEGATIVE CONTROL: the same plan approved after the cutover leaves its epic's row loose
+  PLAN_CUTOVER_EPOCH=$(( PLAN_CUTOVER_EPOCH - 3600 ))
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plan_rows_loose
+  assert_failure 1
+  assert_output 'plan_rows_loose 1 (max 0)'
+}
+
 # loose_from_item_fixture: every phase landed, and the one loose row is a row an item of the plan filed (an epic's row
 # is the epic's own work once the plan is finished, ar-6541); the item is gone from the active queue, so the plan is orphaned for it alone
 loose_from_item_fixture() {
   loose_fixture
   sed -i -e '/^epic:/d' -e 's/^- \[ \] P4 later$/- [x] P4 later/' "$SANDBOX/done.md"
-  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  # done today, as agent-queue lists it: in every --state all listing, in no active one
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || [[ " $* " != *" all "* ]] || echo %q\nexit 0\n' "{\"slug\":\"item-a\",\"plan\":\"/x/done.md\",\"row\":\"ar-90\",\"state\":\"done\",\"file\":\"/q/done/$(date +%F)/item-a.md\"}" > "$SANDBOX/bin/agent-queue"
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
 }
 
-@test "chain: plans_unqueued leaves out a plan orphaned for its loose rows alone; plan_rows_loose counts those (ar-6523)" {
+@test "chain: plans_unqueued leaves out a finished plan with loose rows; plan_rows_loose counts those (ar-6523)" {
   loose_from_item_fixture
   printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
   chmod +x "$SANDBOX/bin/agent-ask"
@@ -304,7 +318,7 @@ loose_from_item_fixture() {
 @test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the chain event log cannot be read (P3)" {
   loose_fixture
   sed -i '/^epic:/d' "$SANDBOX/done.md"
-  printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90","state":"queued"}' > "$SANDBOX/bin/agent-queue"
   printf '%s\n' '{"action":"filed","lane":"agent","id":"ar-91","text":"#agent #from/item-a fix(x): found"}' > "$SANDBOX/notes.log.jsonl"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.plan_rows_loose["7d"]' <<<"$output")" 1

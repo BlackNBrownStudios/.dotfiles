@@ -1,9 +1,9 @@
 use super::*;
 
 #[test]
-fn a_row_offers_the_actions_its_lane_and_state_take() {
-    let row = |lane: &str, state: &str| Row {
-        lane: lane.into(),
+fn a_row_offers_the_actions_its_owner_and_state_take() {
+    let row = |owner: &str, state: &str| Row {
+        owner: Some(owner.into()),
         state: state.into(),
         ..Row::default()
     };
@@ -20,9 +20,9 @@ fn a_row_offers_the_actions_its_lane_and_state_take() {
         row("agent", "done").actions().is_empty(),
         "a closed row with no id cannot be named to reopen"
     );
-    let closed = |lane: &str| Row {
+    let closed = |owner: &str| Row {
         id: Some("ar-142".into()),
-        ..row(lane, "done")
+        ..row(owner, "done")
     };
     assert_eq!(
         closed("agent").actions(),
@@ -44,13 +44,13 @@ fn a_row_offers_the_actions_its_lane_and_state_take() {
 fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
     use crate::table::{Row as _, View};
     let held = Row {
-        lane: "agent".into(),
+        owner: Some("agent".into()),
         state: "open".into(),
         held_until: Some("2026-12-01T02:00".into()),
         ..Row::default()
     };
     let open = Row {
-        lane: "agent".into(),
+        owner: Some("agent".into()),
         state: "open".into(),
         ..Row::default()
     };
@@ -70,7 +70,7 @@ fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
         1,
         "the agent board lists work that can start"
     );
-    assert_eq!(shown("all"), 1, "and so does every lane's");
+    assert_eq!(shown("all"), 1, "and so does every owner's");
     assert_eq!(shown("held"), 1);
     // A started or closed row is not held, whatever its tag says.
     let doing = Row {
@@ -128,11 +128,11 @@ impl Runner for Fake {
     }
 }
 
-pub(super) fn w(lane: &str, verb: Verb) -> Write {
+pub(super) fn w(owner: &str, verb: Verb) -> Write {
     Write {
         profile: "bnb".into(),
         project: "demo".into(),
-        lane: lane.into(),
+        owner: owner.into(),
         verb,
     }
 }
@@ -141,11 +141,11 @@ fn rows() -> Feed {
     let row = |project: &str, priority: &str, text: &str| Row {
         profile: "bnb".into(),
         project: Some(project.into()),
-        lane: "agent".into(),
+        owner: Some("agent".into()),
         state: "open".into(),
         priority: priority.into(),
-        text: text.into(),
-        raw: format!("- [ ] {text}"),
+        row_text: text.into(),
+        raw_line: format!("- [ ] {text}"),
         ..Default::default()
     };
     let mut f = Feed {
@@ -169,14 +169,14 @@ fn rows() -> Feed {
             .iter_mut()
             .zip([("backlog", 1), ("now", 9), ("next", 1), ("next", 5)])
     {
-        r.section = Some(section.into());
+        r.section_id = Some(section.into());
         r.rank = rank;
     }
     f
 }
 
 fn texts<'a>(rows: &[&&'a Row]) -> Vec<&'a str> {
-    rows.iter().map(|r| r.text.as_str()).collect()
+    rows.iter().map(|r| r.row_text.as_str()).collect()
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn a_row_shows_the_state_of_the_active_item_that_names_it() {
     f.rows[1].id = Some("de-2".into());
     f.rows[2].id = Some("de-1".into());
     let item = |row: &str, state| crate::queue::Item {
-        row: Some(row.into()),
+        row_id: Some(row.into()),
         state,
         ..Default::default()
     };
@@ -228,14 +228,14 @@ fn a_queued_sprint_reads_its_start_and_queued() {
     s.queued = true;
     let t = s.times(now);
     assert_eq!(
-        (t.started.as_str(), t.left.as_str(), t.finish.as_str()),
+        (t.started.as_str(), t.left.text(), t.finish.text()),
         ("11-19 21:59", "queued", "~22:29")
     );
     // NEGATIVE CONTROL: once it opens it counts down from now like any sprint.
     s.queued = false;
     let t = s.times(now);
     assert_eq!(
-        (t.started.as_str(), t.left.as_str(), t.finish.as_str()),
+        (t.started.as_str(), t.left.text(), t.finish.text()),
         ("11-19 21:59", "30h 49m", "~15:40")
     );
 }
@@ -293,9 +293,9 @@ fn a_sprint_reads_its_time_left_and_projected_finish() {
     assert_eq!(
         (
             t.started.as_str(),
-            t.cut.as_str(),
-            t.left.as_str(),
-            t.finish.as_str(),
+            t.cut_at.as_str(),
+            t.left.text(),
+            t.finish.text(),
             t.late
         ),
         ("11-19 14:25", "11-19 15:59", "49m", "~15:40", false)
@@ -303,23 +303,15 @@ fn a_sprint_reads_its_time_left_and_projected_finish() {
     // 20 weight at 1 per hour lands tomorrow, after a cut that has passed.
     let t = sprint(Some("2026-11-19T14:00"), 20, 1.0).times(now);
     assert_eq!(
-        (
-            t.started.as_str(),
-            t.left.as_str(),
-            t.finish.as_str(),
-            t.late
-        ),
+        (t.started.as_str(), t.left.text(), t.finish.text(), t.late),
         ("11-19", "over", "~11-20 11:10", true)
     );
     // With no cut the due day's end is the sprint's end.
     let t = sprint(None, 1, 1.0).times(now);
-    assert_eq!((t.cut.as_str(), t.left.as_str()), ("11-19", "8h 50m"));
+    assert_eq!((t.cut_at.as_str(), t.left.text()), ("11-19", "8h 50m"));
     // NEGATIVE CONTROL: no shipping history is no estimate, never a guess; nothing open is done.
     let t = sprint(Some("2026-11-19T15:59"), 3, 0.0).times(now);
-    assert_eq!(
-        (t.finish.as_str(), t.late),
-        (crate::reading::NO_DATA, false)
-    );
+    assert_eq!((t.finish.text(), t.late), (crate::reading::NO_DATA, false));
     assert_eq!(sprint(None, 0, 0.0).times(now).finish, "done");
     // A feed from a notes that predates the weights: rows open, no weight, no opened day.
     let old = SprintLine {
@@ -330,7 +322,7 @@ fn a_sprint_reads_its_time_left_and_projected_finish() {
     };
     let t = old.times(now);
     assert_eq!(
-        (t.started.as_str(), t.finish.as_str()),
+        (t.started.as_str(), t.finish.text()),
         ("-", crate::reading::NO_DATA),
         "unknown, never done"
     );
@@ -344,7 +336,11 @@ fn a_sprint_reads_its_time_left_and_projected_finish() {
 #[test]
 fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
     let mut f = rows();
-    let all: Vec<&str> = f.open_rows(None).iter().map(|r| r.text.as_str()).collect();
+    let all: Vec<&str> = f
+        .open_rows(None)
+        .iter()
+        .map(|r| r.row_text.as_str())
+        .collect();
     // Now before Next up before Backlog, then the feed's rank; the old priority sort put the
     // urgent "water" first.
     assert_eq!(all, ["wire the bar #size/m", "water", "ship", "tidy"]);
@@ -352,11 +348,15 @@ fn open_rows_follow_the_sheet_sections_then_rank_and_leave_out_done() {
     assert!(f.open_rows(Some(("personal", "garden"))).is_empty());
     // A row in the Backlog section sorts after Board, whatever its rank.
     for (text, section) in [("water", "backlog"), ("tidy", "board")] {
-        let r = f.rows.iter_mut().find(|r| r.text == text).unwrap();
-        r.section = Some(section.into());
+        let r = f.rows.iter_mut().find(|r| r.row_text == text).unwrap();
+        r.section_id = Some(section.into());
         r.rank = 0;
     }
-    let all: Vec<&str> = f.open_rows(None).iter().map(|r| r.text.as_str()).collect();
+    let all: Vec<&str> = f
+        .open_rows(None)
+        .iter()
+        .map(|r| r.row_text.as_str())
+        .collect();
     assert_eq!(all, ["wire the bar #size/m", "ship", "tidy", "water"]);
     let labels = section_labels(&f.open_rows(None), false);
     assert_eq!(
@@ -391,7 +391,7 @@ fn the_rows_table_filters_on_any_tag_and_each_chip() {
     use crate::table::View;
     let f = rows();
     let open = f.open_rows(None);
-    // Every lane's tasks: the default chip is the human sheet's alone (`mine`).
+    // Every owner's tasks: the default chip is the human sheet's alone (`mine`).
     let shown = |q: &str, s: &str| View::new::<Row>(q, s, "", "").apply(&open).len();
     assert_eq!(shown("tag:size/", "all"), 1, "any tag, not only the first");
     assert_eq!(shown("-tag:ai", "all"), 3);
@@ -421,10 +421,10 @@ fn the_rows_table_filters_on_any_tag_and_each_chip() {
 fn closed_rows_run_by_the_day_they_closed_then_by_project() {
     let done = |project: &str, closed: Option<&str>| Row {
         state: "done".into(),
-        section: Some("done".into()),
+        section_id: Some("done".into()),
         project: Some(project.into()),
         closed: closed.map(Into::into),
-        text: project.into(),
+        row_text: project.into(),
         ..Default::default()
     };
     let f = Feed {
@@ -439,7 +439,7 @@ fn closed_rows_run_by_the_day_they_closed_then_by_project() {
     };
     let all = f.board_rows(None);
     let closed = &all[all.len() - 4..];
-    let names: Vec<&str> = closed.iter().map(|r| r.text.as_str()).collect();
+    let names: Vec<&str> = closed.iter().map(|r| r.row_text.as_str()).collect();
     assert_eq!(names, ["arena", "demo", "garden", "old"]);
     assert_eq!(
         section_labels(closed, false),
@@ -475,7 +475,7 @@ fn priority_and_size_sort_by_rank_not_by_spelling() {
 fn the_feed_marks_what_was_filed_today() {
     let fake = Fake {
         out: Ok(r#"{"today":"2026-11-06","rows":[
-                {"lane":"agent","filed":"2026-11-06"},{"lane":"agent","filed":"2026-11-05"}]}"#),
+                {"owner":"agent","filed":"2026-11-06"},{"owner":"agent","filed":"2026-11-05"}]}"#),
         calls: RefCell::default(),
     };
     let f = feed(&fake).unwrap();
@@ -485,10 +485,7 @@ fn the_feed_marks_what_was_filed_today() {
 #[test]
 fn a_title_is_the_few_words_before_the_first_clause() {
     // notes sets `type` on exactly these `type(area): ` rows.
-    let title = |t: &str| {
-        let t = crate::text::title(t);
-        (t.head, t.rest)
-    };
+    let title = |t: &str| crate::text::title(t).split();
     // The board rows as they stand on unity-core-playground (2026-11-12).
     for (text, want) in [
         (
@@ -575,7 +572,7 @@ fn a_plan_phase_row_is_titled_by_its_words_and_no_board_text_carries_its_brief()
     // The row `agent-queue add --plan` filed for ar-4379 and its brief, as notes sends them.
     let phase = "feat(agent-runtime): can-we-add-more-jaunty-moonbeam P2: Board titles vs agent briefs, and sprint #of/ar-4377";
     let brief = "Phase 2 of the plan /x/can-we-add-more-jaunty-moonbeam.md: Board titles vs agent briefs, and sprint rows. Read the plan whole, then do ONLY this phase, to merged. When it lands, tick its box in the plan's Phases checklist with the PR number and add a Results line.";
-    let row = |id: &str, text: &str| serde_json::json!({"project": "agent-runtime", "lane": "agent", "id": id, "text": text, "details": [brief]});
+    let row = |id: &str, text: &str| serde_json::json!({"project": "agent-runtime", "owner": "agent", "id": id, "text": text, "details": [brief]});
     let mut f: Feed = serde_json::from_value(serde_json::json!({
             "today": "2026-11-21",
             "rows": [
@@ -642,13 +639,13 @@ fn a_plan_phase_row_is_titled_by_its_words_and_no_board_text_carries_its_brief()
 fn a_row_under_an_epic_carries_its_title_and_links_it() {
     let fake = Fake {
         out: Ok(r#"{"today":"2026-11-12","rows":[
-                {"project":"ucp","lane":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode to standard"},
-                {"project":"ucp","lane":"human","id":"ucp-2","type":"feat","text":"feat(net): bot mode, bots plus a client","parent":"ucp-1"},
-                {"project":"other","lane":"human","id":"ucp-3","text":"x","parent":"ucp-1"},
-                {"project":"ucp","lane":"human","id":"ucp-4","text":"y","parent":"ucp-99"},
-                {"project":"ucp","lane":"human","id":"ucp-5","text":"z","parent":"ucp-7"}],
+                {"project":"ucp","owner":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode to standard"},
+                {"project":"ucp","owner":"human","id":"ucp-2","type":"feat","text":"feat(net): bot mode, bots plus a client","parent":"ucp-1"},
+                {"project":"other","owner":"human","id":"ucp-3","text":"x","parent":"ucp-1"},
+                {"project":"ucp","owner":"human","id":"ucp-4","text":"y","parent":"ucp-99"},
+                {"project":"ucp","owner":"human","id":"ucp-5","text":"z","parent":"ucp-7"}],
                 "done":[
-                {"project":"ucp","lane":"human","id":"ucp-7","type":"epic","section":"done","state":"done","text":"epic(old): shipped"}]}"#),
+                {"project":"ucp","owner":"human","id":"ucp-7","type":"epic","section":"done","state":"done","text":"epic(old): shipped"}]}"#),
         calls: RefCell::default(),
     };
     let f = feed(&fake).unwrap();
@@ -685,10 +682,10 @@ fn an_epic_counts_closed_rows_from_closed_of_not_the_done_window() {
     let json = |closed_of: &str| {
         format!(
             r#"{{"today":"2026-11-12","rows":[
-                {{"project":"ucp","lane":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode"}},
-                {{"project":"ucp","lane":"agent","id":"ucp-2","section":"next","text":"feat(net): one","tags":["of/ucp-1"]}}],
+                {{"project":"ucp","owner":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode"}},
+                {{"project":"ucp","owner":"agent","id":"ucp-2","section":"next","text":"feat(net): one","tags":["of/ucp-1"]}}],
                 "done":[
-                {{"project":"ucp","lane":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","tags":["of/ucp-1"]}}]{closed_of}}}"#
+                {{"project":"ucp","owner":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","tags":["of/ucp-1"]}}]{closed_of}}}"#
         )
     };
     let read = |closed_of: &str| {
@@ -719,15 +716,15 @@ fn an_epic_counts_closed_rows_from_closed_of_not_the_done_window() {
 fn epic_board() -> Fake {
     Fake {
         out: Ok(r#"{"today":"2026-11-12","rows":[
-                {"project":"ucp","lane":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode","priority":"high"},
-                {"project":"ucp","lane":"human","id":"ucp-5","type":"epic","section":"epics","text":"epic(ui): empty one"},
-                {"project":"ucp","lane":"agent","id":"ucp-2","section":"now","state":"doing","text":"feat(net): one","parent":"ucp-1","tags":["of/ucp-1"]},
-                {"project":"ucp","lane":"agent","id":"ucp-3","section":"next","text":"feat(net): two","parent":"ucp-1","tags":["of/ucp-1","of/ucp-7"]},
-                {"project":"other","lane":"agent","id":"ucp-1","section":"next","text":"x","parent":"ucp-1","tags":["of/ucp-1"]},
-                {"project":"ucp","lane":"agent","id":"ucp-4","section":"next","text":"fix(ui): loose"},
-                {"project":"ucp","lane":"human","id":"ucp-7","type":"epic","section":"epics","text":"epic(net): sub","parent":"ucp-1"}],
+                {"project":"ucp","owner":"human","id":"ucp-1","type":"epic","section":"epics","text":"epic(net): netcode","priority":"high"},
+                {"project":"ucp","owner":"human","id":"ucp-5","type":"epic","section":"epics","text":"epic(ui): empty one"},
+                {"project":"ucp","owner":"agent","id":"ucp-2","section":"now","state":"doing","text":"feat(net): one","parent":"ucp-1","tags":["of/ucp-1"]},
+                {"project":"ucp","owner":"agent","id":"ucp-3","section":"next","text":"feat(net): two","parent":"ucp-1","tags":["of/ucp-1","of/ucp-7"]},
+                {"project":"other","owner":"agent","id":"ucp-1","section":"next","text":"x","parent":"ucp-1","tags":["of/ucp-1"]},
+                {"project":"ucp","owner":"agent","id":"ucp-4","section":"next","text":"fix(ui): loose"},
+                {"project":"ucp","owner":"human","id":"ucp-7","type":"epic","section":"epics","text":"epic(net): sub","parent":"ucp-1"}],
                 "done":[
-                {"project":"ucp","lane":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","parent":"ucp-1","tags":["of/ucp-1"]}]}"#),
+                {"project":"ucp","owner":"agent","id":"ucp-6","section":"done","state":"done","text":"feat(net): shipped","parent":"ucp-1","tags":["of/ucp-1"]}]}"#),
         calls: RefCell::default(),
     }
 }
@@ -811,7 +808,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     );
     let chips = View::new::<Row>("id:=ucp-5", "", "", "").states(&rows);
     assert_eq!(
-        (&*chips[0].name, chips[0].n),
+        (&*chips[0].state, chips[0].n),
         ("mine", 1),
         "the default chip counts what it lists"
     );
@@ -853,6 +850,11 @@ fn add(text: &str, priority: &str, to: Option<&str>) -> Verb {
 
 const RAW: &str = "- [ ] ship it #urgent <!-- pr:3 -->";
 
+/// An agent row's argv after the binary and project: `--owner agent`, then `rest`.
+fn owned<'a>(rest: &[&'a str]) -> Vec<&'a str> {
+    [&["--owner", "agent"][..], rest].concat()
+}
+
 fn drop(why: Option<&str>, dup: Option<&str>) -> Verb {
     Verb::Drop {
         raw: RAW.into(),
@@ -866,9 +868,9 @@ fn the_feed_parses_and_focus_rows_become_a_count() {
     let f = Fake {
         out: Ok(
             r#"{"today":"2026-11-04","projects":[{"profile":"bnb","project":"demo","dir":"/d","version":"v1.0.0","open":1,"agent_open":0,"inbox":2}],
-                "rows":[{"profile":"personal","project":null,"lane":"focus","state":"open","priority":"high","text":"x","tags":[],"sheet":"/n","line":4,"raw":"- [ ] x","later":"kept out"},
-                {"profile":"personal","project":null,"lane":"focus","state":"doing","priority":"low","text":"z","sheet":"/n","line":5,"raw":"- [/] z"},
-                {"profile":"bnb","project":"demo","lane":"human","state":"open","priority":"low","id":"de-3","text":"y","filed":"2026-11-04","sheet":"/s","line":9,"raw":"- [ ] y"}]}"#,
+                "rows":[{"profile":"personal","project":null,"owner":null,"state":"open","priority":"high","text":"x","tags":[],"sheet":"/n","line":4,"raw":"- [ ] x","later":"kept out"},
+                {"profile":"personal","project":null,"owner":null,"state":"doing","priority":"low","text":"z","sheet":"/n","line":5,"raw":"- [/] z"},
+                {"profile":"bnb","project":"demo","owner":"human","state":"open","priority":"low","id":"de-3","text":"y","filed":"2026-11-04","sheet":"/s","line":9,"raw":"- [ ] y"}]}"#,
         ),
         calls: RefCell::default(),
     };
@@ -883,7 +885,7 @@ fn the_feed_parses_and_focus_rows_become_a_count() {
     );
     assert_eq!(feed.rows.len(), 1, "no focus row is left among the rows");
     // what the Filed today card reads
-    assert_eq!(feed.today, "2026-11-04");
+    assert_eq!(feed.day, "2026-11-04");
     assert_eq!(feed.projects[0].inbox, 2);
     assert_eq!(feed.rows[0].id.as_deref(), Some("de-3"));
     assert_eq!(feed.rows[0].filed.as_deref(), Some("2026-11-04"));
@@ -900,7 +902,7 @@ fn feed_err(f: &Fake) -> String {
 }
 
 #[test]
-fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
+fn writes_name_the_owner_and_pass_the_row_after_the_separator() {
     assert_eq!(
         argv(&w("human", add("fix the menu", "urgent", Some("v1.2.0")))).unwrap(),
         [
@@ -918,12 +920,12 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
     );
     assert_eq!(
         argv(&w("agent", add("-lead dash", "normal", None))).unwrap()[5..],
-        ["--agent", "add", "--", "-lead dash"],
+        owned(&["add", "--", "-lead dash"]),
         "normal is no tag"
     );
     assert_eq!(
         argv(&w("agent", add("ship it", "high", None))).unwrap()[5..],
-        ["--agent", "add", "--", "ship it #high"],
+        owned(&["add", "--", "ship it #high"]),
         "high is a tag now that an untagged row is normal"
     );
     // the playtest lane is gone (2026-12-01): no surface writes it
@@ -937,7 +939,7 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
     };
     assert_eq!(
         argv(&w("agent", done)).unwrap()[5..],
-        ["--agent", "--exact", "done", "--proof=pr:12", "--", RAW]
+        owned(&["--exact", "done", "--proof=pr:12", "--", RAW])
     );
     let done = Verb::Done {
         raw: RAW.into(),
@@ -991,8 +993,7 @@ fn move_version_and_edit_pass_the_row_after_the_separator() {
     );
     assert_eq!(
         argv(&w("agent", mv(Some("other"), Some("v2.0.0")))).unwrap()[5..],
-        [
-            "--agent",
+        owned(&[
             "--exact",
             "move",
             "--project",
@@ -1001,7 +1002,7 @@ fn move_version_and_edit_pass_the_row_after_the_separator() {
             "v2.0.0",
             "--",
             RAW
-        ]
+        ])
     );
     assert_eq!(
         argv(&w("human", mv(Some(" "), Some("v1.3.0")))).unwrap()[5..],
@@ -1014,7 +1015,7 @@ fn move_version_and_edit_pass_the_row_after_the_separator() {
     );
     assert_eq!(
         argv(&w("agent", Verb::Demote { raw: RAW.into() })).unwrap()[5..],
-        ["--agent", "--exact", "demote", "--", RAW]
+        owned(&["--exact", "demote", "--", RAW])
     );
     let edit = Verb::new_text(RAW, " -ship it today ");
     assert_eq!(
@@ -1036,8 +1037,7 @@ fn moving(project: Option<&str>, to: Option<&str>, children: &str) -> Verb {
 fn a_move_to_a_project_says_where_its_open_children_go() {
     assert_eq!(
         argv(&w("agent", moving(Some("other"), None, " ar-142 "))).unwrap()[5..],
-        [
-            "--agent",
+        owned(&[
             "--exact",
             "move",
             "--project",
@@ -1046,7 +1046,7 @@ fn a_move_to_a_project_says_where_its_open_children_go() {
             "ar-142",
             "--",
             RAW
-        ]
+        ])
     );
     assert_eq!(
         argv(&w("human", moving(Some("other"), None, "drop"))).unwrap()[9..11],
@@ -1091,7 +1091,7 @@ fn an_edit_appends_words_or_adds_detail_lines_alone() {
     );
     assert_eq!(
         argv(&w("agent", editing(Some(""), None, &["-why: x"]))).unwrap()[5..],
-        ["--agent", "--exact", "edit", "--detail=-why: x", "--", RAW],
+        owned(&["--exact", "edit", "--detail=-why: x", "--", RAW]),
         "a detail line alone is an edit, and a blank text is none"
     );
     for bad in [
@@ -1112,13 +1112,7 @@ fn a_reopen_names_the_closed_row_by_its_id_and_why() {
     };
     assert_eq!(
         argv(&w("agent", reopen(" ar-142 ", " -PR was reverted "))).unwrap()[5..],
-        [
-            "--agent",
-            "reopen",
-            "--why=-PR was reverted",
-            "--",
-            "ar-142"
-        ]
+        owned(&["reopen", "--why=-PR was reverted", "--", "ar-142"])
     );
     for bad in [
         reopen("", "x"),
@@ -1132,7 +1126,7 @@ fn a_reopen_names_the_closed_row_by_its_id_and_why() {
     }
     assert!(argv(&w("playtest", reopen("ar-142", "x"))).is_err());
     let audit = w("agent", reopen("ar-142", "reverted")).audit_entry("me", "web");
-    assert_eq!(audit.action, "board.reopened");
+    assert_eq!(audit.verb, "board.reopened");
 }
 
 #[test]
@@ -1140,7 +1134,7 @@ fn priority_is_a_tag_add_of_one_level_and_refuses_any_other_word() {
     let verb = |p: &str| set_priority(RAW, p).unwrap();
     assert_eq!(
         argv(&w("agent", verb(" #urgent "))).unwrap()[5..],
-        ["--agent", "--exact", "tag", "--add=urgent", "--", RAW]
+        owned(&["--exact", "tag", "--add=urgent", "--", RAW])
     );
     assert_eq!(
         argv(&w("human", verb("low"))).unwrap()[5..],
@@ -1160,8 +1154,7 @@ fn tag_passes_each_tag_as_a_glued_flag_and_refuses_what_is_not_one() {
     };
     assert_eq!(
         argv(&w("agent", tag(&["#size/m", "requested"], &["ai"]))).unwrap()[5..],
-        [
-            "--agent",
+        owned(&[
             "--exact",
             "tag",
             "--add=size/m",
@@ -1169,7 +1162,7 @@ fn tag_passes_each_tag_as_a_glued_flag_and_refuses_what_is_not_one() {
             "--remove=ai",
             "--",
             RAW
-        ]
+        ])
     );
     for bad in [
         tag(&[], &[]),
@@ -1267,14 +1260,14 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
     use crate::table::{Row as _, View};
     let fake = Fake {
         out: Ok(r#"{"today":"2026-11-30","rows":[
-                {"project":"ar","lane":"human","id":"ar-1","type":"epic","section":"epics","text":"epic(views): three boards"},
-                {"project":"ar","lane":"human","id":"ar-2","section":"backlog","text":"feat(views): mine","parent":"ar-1","tags":["of/ar-1"]},
-                {"project":"ar","lane":"human","id":"ar-3","section":"now","state":"doing","text":"fix(notes): started"},
-                {"project":"ar","lane":"agent","id":"ar-4","section":"next","text":"feat(views): theirs","parent":"ar-1","tags":["of/ar-1"]},
-                {"project":"ar","lane":"agent","id":"ar-5","section":"now","state":"doing","text":"fix(views): running"}],
+                {"project":"ar","owner":"human","id":"ar-1","type":"epic","section":"epics","text":"epic(views): three boards"},
+                {"project":"ar","owner":"human","id":"ar-2","section":"backlog","text":"feat(views): mine","parent":"ar-1","tags":["of/ar-1"]},
+                {"project":"ar","owner":"human","id":"ar-3","section":"now","state":"doing","text":"fix(notes): started"},
+                {"project":"ar","owner":"agent","id":"ar-4","section":"next","text":"feat(views): theirs","parent":"ar-1","tags":["of/ar-1"]},
+                {"project":"ar","owner":"agent","id":"ar-5","section":"now","state":"doing","text":"fix(views): running"}],
                 "done":[
-                {"project":"ar","lane":"human","id":"ar-6","section":"done","state":"done","text":"fix(views): closed"},
-                {"project":"ar","lane":"agent","id":"ar-7","section":"done","state":"done","text":"fix(views): shipped"}]}"#),
+                {"project":"ar","owner":"human","id":"ar-6","section":"done","state":"done","text":"fix(views): closed"},
+                {"project":"ar","owner":"agent","id":"ar-7","section":"done","state":"done","text":"fix(views): shipped"}]}"#),
         calls: RefCell::default(),
     };
     let f = feed(&fake).unwrap();
@@ -1289,7 +1282,7 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         ids
     };
     assert_eq!(Row::STATES[..5], ["mine", "agents", "epics", "tree", "all"]);
-    // NEGATIVE CONTROL: at HEAD the first chip was `all`, every lane's tasks open and closed.
+    // NEGATIVE CONTROL: at HEAD the first chip was `all`, every owner's tasks open and closed.
     assert_eq!(on("", ""), ["ar-2", "ar-3"], "your open tasks, no epic");
     assert_eq!(
         on("", "mine"),
@@ -1324,7 +1317,7 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
         .lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
     for l in rows {
-        let [lane, state, ty, gate, want] = l.split('\t').collect::<Vec<_>>()[..] else {
+        let [owner, state, ty, gate, want] = l.split('\t').collect::<Vec<_>>()[..] else {
             panic!("five columns: {l}")
         };
         // The feed as notes-cli writes it: an epic's section is `epics`, and a gate is labelled
@@ -1335,10 +1328,10 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
             _ => "board",
         };
         let row = Row {
-            lane: lane.into(),
+            owner: Some(owner.into()),
             state: state.into(),
             r#type: Some(ty.into()),
-            section: Some(section.into()),
+            section_id: Some(section.into()),
             held_until: (gate.starts_with("at/") && state != "done")
                 .then(|| "2099-12-31T00:00".into()),
             parked: gate.starts_with("hold/row-") && state == "open",
@@ -1372,18 +1365,17 @@ fn a_feed_rows_parked_field_is_read_and_defaults_off() {
     assert!(on.parked && !off.parked);
 }
 
-// Who does a row is its `#owner/` tag, else its sheet (ar-7683 P3): the `mine` and `agents`
-// chips and the OWNER column read that, so an owner flip moves the row between chips with no
-// move between sheets.
+// Who does a row is its `owner` (its `#owner/` tag, else the human's; ar-7683 P7): the `mine` and
+// `agents` chips, the OWNER column and the `owner:` query key read that one field.
 #[test]
-fn the_owner_tag_decides_mine_and_agents_and_a_row_with_none_goes_by_its_sheet() {
+fn the_owner_decides_mine_and_agents() {
     use crate::table::{Row as _, View};
     let fake = Fake {
         out: Ok(r#"{"today":"2026-12-07","rows":[
-                {"project":"ar","lane":"human","id":"ar-1","section":"next","text":"fix(a): human sheet, agent owner","owner":"agent"},
-                {"project":"ar","lane":"agent","id":"ar-2","section":"next","text":"fix(a): agent sheet, human owner","owner":"human"},
-                {"project":"ar","lane":"human","id":"ar-3","section":"next","text":"fix(a): human sheet, no tag"},
-                {"project":"ar","lane":"agent","id":"ar-4","section":"next","text":"fix(a): agent sheet, no tag"}]}"#),
+                {"project":"ar","id":"ar-1","section":"next","text":"fix(a): agent owner","owner":"agent"},
+                {"project":"ar","id":"ar-2","section":"next","text":"fix(a): human owner","owner":"human"},
+                {"project":"ar","id":"ar-3","section":"next","text":"fix(a): human owner","owner":"human"},
+                {"project":"ar","id":"ar-4","section":"next","text":"fix(a): agent owner","owner":"agent"}]}"#),
         calls: RefCell::default(),
     };
     let f = feed(&fake).unwrap();
@@ -1402,12 +1394,9 @@ fn the_owner_tag_decides_mine_and_agents_and_a_row_with_none_goes_by_its_sheet()
     assert_eq!(on("owner:agent", "all"), ["ar-1", "ar-4"], "the query key");
     assert_eq!(on("-owner:agent", "all"), ["ar-2", "ar-3"]);
     assert_eq!(f.rows[0].val("owner"), Val::Text("agent".into()));
-    // NEGATIVE CONTROL: the sheet still names where a write lands, and notes' open count stays
-    // by the sheet until the rows move (P4).
-    assert_eq!(f.rows[0].lane, "human");
     assert!(f.rows[0].on_board() && f.rows[3].on_board());
-    // The sheet stays a query key (`lane:`, a flow label), but the facet is the owner.
-    assert_eq!(f.rows[0].val("lane"), Val::Text("human".into()));
+    // NEGATIVE CONTROL: no row names a sheet any more, so `lane` is no column.
+    assert_eq!(f.rows[0].val("lane"), Val::None);
     assert!(Row::FACETS.contains(&"owner") && !Row::FACETS.contains(&"lane"));
 }
 
@@ -1419,23 +1408,23 @@ fn the_owner_tag_decides_mine_and_agents_and_a_row_with_none_goes_by_its_sheet()
 fn tree_feed() -> Feed {
     let fake = Fake {
         out: Ok(r#"{"today":"2026-12-07","rows":[
-                {"project":"ar","lane":"agent","id":"ar-9","section":"next","rank":1,"text":"fix(x): loose"},
-                {"project":"ar","lane":"agent","id":"ar-5","section":"next","rank":2,"text":"feat(x): subtask","parent":"ar-3"},
-                {"project":"ar","lane":"human","id":"ar-1","type":"epic","section":"epics","rank":5,"text":"epic(x): one"},
-                {"project":"ar","lane":"human","id":"ar-2","type":"epic","section":"epics","rank":3,"text":"epic(y): two"},
-                {"project":"ar","lane":"agent","id":"ar-3","section":"now","rank":9,"text":"feat(x): story","parent":"ar-1","owner":"agent"},
-                {"project":"ar","lane":"human","id":"ar-4","section":"next","rank":1,"text":"feat(x): second story","parent":"ar-1"},
-                {"project":"ar","lane":"agent","id":"ar-6","section":"next","rank":4,"text":"feat(y): under two","parent":"ar-2"},
-                {"project":"ar","lane":"agent","id":"ar-8","section":"next","rank":3,"text":"feat(x): elsewhere","parent":"zz-1"},
-                {"project":"ar","lane":"agent","id":"ar-11","section":"next","rank":6,"text":"feat(z): under a closed epic","parent":"ar-10"},
-                {"project":"ar","lane":"agent","id":"ar-12","section":"next","rank":7,"text":"fix(c): loop a","parent":"ar-13"},
-                {"project":"ar","lane":"agent","id":"ar-13","section":"next","rank":8,"text":"fix(c): loop b","parent":"ar-12"},
-                {"project":"ar","lane":"agent","id":"ar-14","section":"next","rank":5,"text":"fix(d): plain root"},
-                {"project":"ar","lane":"agent","id":"ar-15","section":"next","rank":2,"text":"fix(d): under a plain root","parent":"ar-14"},
-                {"project":"ab","lane":"agent","id":"ab-1","section":"next","rank":1,"text":"fix(o): another project"}],
+                {"project":"ar","owner":"agent","id":"ar-9","section":"next","rank":1,"text":"fix(x): loose"},
+                {"project":"ar","owner":"agent","id":"ar-5","section":"next","rank":2,"text":"feat(x): subtask","parent":"ar-3"},
+                {"project":"ar","owner":"human","id":"ar-1","type":"epic","section":"epics","rank":5,"text":"epic(x): one"},
+                {"project":"ar","owner":"human","id":"ar-2","type":"epic","section":"epics","rank":3,"text":"epic(y): two"},
+                {"project":"ar","owner":"agent","id":"ar-3","section":"now","rank":9,"text":"feat(x): story","parent":"ar-1"},
+                {"project":"ar","owner":"human","id":"ar-4","section":"next","rank":1,"text":"feat(x): second story","parent":"ar-1"},
+                {"project":"ar","owner":"agent","id":"ar-6","section":"next","rank":4,"text":"feat(y): under two","parent":"ar-2"},
+                {"project":"ar","owner":"agent","id":"ar-8","section":"next","rank":3,"text":"feat(x): elsewhere","parent":"zz-1"},
+                {"project":"ar","owner":"agent","id":"ar-11","section":"next","rank":6,"text":"feat(z): under a closed epic","parent":"ar-10"},
+                {"project":"ar","owner":"agent","id":"ar-12","section":"next","rank":7,"text":"fix(c): loop a","parent":"ar-13"},
+                {"project":"ar","owner":"agent","id":"ar-13","section":"next","rank":8,"text":"fix(c): loop b","parent":"ar-12"},
+                {"project":"ar","owner":"agent","id":"ar-14","section":"next","rank":5,"text":"fix(d): plain root"},
+                {"project":"ar","owner":"agent","id":"ar-15","section":"next","rank":2,"text":"fix(d): under a plain root","parent":"ar-14"},
+                {"project":"ab","owner":"agent","id":"ab-1","section":"next","rank":1,"text":"fix(o): another project"}],
                 "done":[
-                {"project":"ar","lane":"human","id":"ar-10","type":"epic","section":"done","state":"done","text":"epic(z): shipped"},
-                {"project":"ar","lane":"agent","id":"ar-7","section":"done","state":"done","text":"feat(x): closed","parent":"ar-1"}]}"#),
+                {"project":"ar","owner":"human","id":"ar-10","type":"epic","section":"done","state":"done","text":"epic(z): shipped"},
+                {"project":"ar","owner":"agent","id":"ar-7","section":"done","state":"done","text":"feat(x): closed","parent":"ar-1"}]}"#),
         calls: RefCell::default(),
     };
     feed(&fake).unwrap()

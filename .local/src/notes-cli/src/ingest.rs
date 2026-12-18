@@ -312,11 +312,12 @@ fn lines_to_import<'a>(
             take.push(l);
         }
     }
-    // Two hours behind the newest line read: the reader compares instants as text, which misorders
+    // An overlap behind the newest line read: the reader compares instants as text, which misorders
     // lines across a DST change (one hour) and a line stamped just before the cursor but written
     // after it. The overlap is re-read and dropped as already held.
     let cursor = newest.map(|(at, _)| {
-        (at - chrono::Duration::hours(2)).to_rfc3339_opts(chrono::SecondsFormat::Nanos, false)
+        (at - chrono::Duration::seconds(IMPORT_OVERLAP_SECS))
+            .to_rfc3339_opts(chrono::SecondsFormat::Nanos, false)
     });
     (take, cursor)
 }
@@ -337,6 +338,27 @@ pub fn import(p: &Profile, input: &str) -> std::io::Result<(usize, Option<String
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
+    if let Some(at) = catch_up_at(&have_text, &take) {
+        // Older than the overlap, appended they would end hub-core record_day's backward read early:
+        // they go in at their stamps' place, and only the bytes from there on are rewritten.
+        let mut last = None;
+        let mut tail: Vec<(Option<chrono::DateTime<chrono::FixedOffset>>, &str)> = have_text[at..]
+            .lines()
+            .chain(take.iter().copied())
+            .map(|l| {
+                last = stamp(l).or(last);
+                (last, l)
+            })
+            .collect();
+        // Stable, so lines of one stamp keep their order.
+        tail.sort_by_key(|(t, _)| *t);
+        let mut text = have_text[..at].to_string();
+        tail.iter().for_each(|(_, l)| text.extend([*l, "\n"]));
+        // Marked first: a mark with no rewrite after it costs a re-read, a rewrite with no mark loses the lines.
+        rewound(&path, at)?;
+        crate::md::write_atomic(&path, &text).map_err(std::io::Error::other)?;
+        return Ok((take.len(), newest));
+    }
     let block: String = take.iter().map(|l| format!("{l}\n")).collect();
     // One write, as `record` does, so a session appending at once cannot interleave within a line.
     fs::OpenOptions::new()
@@ -345,6 +367,56 @@ pub fn import(p: &Profile, input: &str) -> std::io::Result<(usize, Option<String
         .open(&path)?
         .write_all(block.as_bytes())?;
     Ok((take.len(), newest))
+}
+
+/// How far behind the newest line read the next import of a worker starts ([`lines_to_import`]), so
+/// how far behind the record's newest stamp an import may append a line and leave it in the order
+/// hub-core `record_day` reads back through (its `IMPORT_LATE`, which is this number).
+const IMPORT_OVERLAP_SECS: i64 = 2 * 3600; // mechanism: covers a DST hour and a line written after the cursor
+
+/// The byte of `have` where the lines of `take` go in, when one of them is stamped more than
+/// [`IMPORT_OVERLAP_SECS`] before the record's newest line (a worker out of reach for longer, or its
+/// first read): the start of the run of lines back from the end stamped after the oldest of `take`.
+/// None when an append keeps the record readable back from its end, as it does for every import
+/// within the overlap, so a reader following the file (coord-watch's `tail -F`) sees no rewrite then.
+fn catch_up_at(have: &str, take: &[&str]) -> Option<usize> {
+    let overlap = chrono::Duration::seconds(IMPORT_OVERLAP_SECS);
+    let oldest = take.iter().filter_map(|l| stamp(l)).min()?;
+    // Read back only to a line more than the overlap older than the newest so far: no line is
+    // stamped more than the overlap before any line ahead of it, so none before is newer.
+    let mut newest = None;
+    for t in have.lines().rev().filter_map(stamp) {
+        if newest.is_some_and(|n| t < n - overlap) {
+            break;
+        }
+        newest = newest.max(Some(t));
+    }
+    if oldest >= newest? - overlap {
+        return None;
+    }
+    let mut at = have.len();
+    while at > 0 {
+        let end = have[..at].strip_suffix('\n').map_or(at, str::len);
+        let start = have[..end].rfind('\n').map_or(0, |i| i + 1);
+        if stamp(&have[start..end]).is_some_and(|t| t <= oldest) {
+            break;
+        }
+        at = start;
+    }
+    Some(at)
+}
+
+/// Lower the record's rewind mark to `at`: the lowest byte of the record rewritten since its reader
+/// took the mark. The bytes before it are as they were, so fleet-dispatch `pull_live`, which reads
+/// the record from a byte offset, steps that offset back to the mark (taking it by a rename), and an
+/// imported line older than its offset is still read. Written under the record's lock.
+fn rewound(path: &std::path::Path, at: usize) -> std::io::Result<()> {
+    let mark = path.with_extension("rewound");
+    let was = fs::read_to_string(&mark)
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok());
+    let at = was.map_or(at, |w| w.min(at));
+    crate::md::write_atomic(&mark, &format!("{at}\n")).map_err(std::io::Error::other)
 }
 
 /// Keep the events of the last [`KEEP_DAYS`], then only the newest lines that fit in `keep_bytes`,
@@ -673,6 +745,12 @@ pub fn log(
 pub fn trace(p: &Profile, words: &str, json: bool) -> anyhow::Result<i32> {
     let hits = trace_events(p, words);
     if hits.is_empty() {
+        // `--json` is the machine read (plan_epic_verdicts): no event is an empty stream, a result
+        // and not a failure, so a caller reads the exit code alone and never this message's words,
+        // which changed once (#5294) and made every `epic: new` plan read unknown.
+        if json {
+            return Ok(0);
+        }
         eprintln!(
             "no event matches '{words}' in this record ({KEEP_DAYS} days) or the other hosts' intake ledgers ({} days)",
             crate::intake_ledger::KEEP_DAYS
@@ -793,6 +871,65 @@ mod tests {
         let doubled = format!("{new}\n{new}\n");
         let (twice, _) = lines_to_import(&Default::default(), &doubled);
         assert_eq!(twice.len(), 1);
+    }
+
+    #[test]
+    fn a_catch_up_import_goes_in_at_its_stamps_and_marks_the_byte_it_rewrote_from() {
+        let dir = std::env::temp_dir().join(format!("ingest-catch-up-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        fs::create_dir_all(path(&p).parent().unwrap()).unwrap();
+        let line = |hm: &str| {
+            serde_json::to_string(&Event {
+                ts: format!("2026-12-16T{hm}:00-08:00"),
+                ..Event::new("item-moved", "ar", "done", hm)
+            })
+            .unwrap()
+        };
+        let mark = || fs::read_to_string(path(&p).with_extension("rewound")).ok();
+        let texts = || -> Vec<String> {
+            fs::read_to_string(path(&p))
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str::<Event>(l).unwrap().text)
+                .collect()
+        };
+        let head = format!("{}\n", line("08:00"));
+        fs::write(
+            path(&p),
+            format!(
+                "{head}{}\n{}\n{}\n",
+                line("12:00"),
+                line("13:00"),
+                line("14:00")
+            ),
+        )
+        .unwrap();
+        // NEGATIVE CONTROL: a line within the overlap of the newest is appended, and nothing is marked.
+        import(&p, &line("12:30")).unwrap();
+        assert_eq!(texts(), ["08:00", "12:00", "13:00", "14:00", "12:30"]);
+        assert_eq!(mark(), None);
+        // A worker out of reach since 09:00 comes back: its lines go in at their stamps, every line
+        // from the first one stamped after its oldest is in stamp order, and the bytes before stay.
+        import(&p, &format!("{}\n{}\n", line("09:00"), line("13:30"))).unwrap();
+        let after = [
+            "08:00", "09:00", "12:00", "12:30", "13:00", "13:30", "14:00",
+        ];
+        assert_eq!(texts(), after);
+        assert!(fs::read_to_string(path(&p)).unwrap().starts_with(&head));
+        assert_eq!(
+            mark().as_deref(),
+            Some(format!("{}\n", head.len()).as_str())
+        );
+        // In stamp order, hub-core record_day's backward read reaches 08:00 for a window from 10:00.
+        // A later catch-up from further on keeps the lower mark for the reader that has not taken it.
+        import(&p, &line("11:00")).unwrap();
+        assert_eq!(texts()[2], "11:00");
+        assert_eq!(
+            mark().as_deref(),
+            Some(format!("{}\n", head.len()).as_str())
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -923,6 +1060,20 @@ mod tests {
         assert!(f(Some("hc"), Some("ucp-1")).hits(&e));
         assert!(!f(Some("other"), None).hits(&e));
         assert!(!f(None, Some("ucp-2")).hits(&e));
+    }
+
+    #[test]
+    fn a_json_trace_that_matches_nothing_is_an_empty_stream_and_exit_0_the_text_one_fails() {
+        // plan_epic_verdicts reads `--trace --json` by its exit code: a no-match exit 1 there was
+        // read by its words, and when #5294 reworded them every `epic: new` plan read unknown.
+        let dir = std::env::temp_dir().join(format!("ingest-trace-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        record(&p, &Event::new("added", "outbox", "", "an unrelated line"));
+        assert_eq!(trace(&p, "#plan/never-proposed", true).unwrap(), 0);
+        assert_eq!(trace(&p, "#plan/never-proposed", false).unwrap(), 1);
+        assert_eq!(trace(&p, "unrelated", true).unwrap(), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

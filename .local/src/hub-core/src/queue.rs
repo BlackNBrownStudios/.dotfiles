@@ -2,9 +2,10 @@
 //! session actions. agent-queue is the store's only reader and writer (design:
 //! `~/.config/agentctl/QUEUE.md`): this module runs `agent-queue list --json` and
 //! `agent-queue stats --json` through a `Runner` and types what they print, and opens no item.
-//! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps the `all`
-//! list and the stats until the store or a board sheet moves, so every view in a process shares
-//! one run of each. Cancel and bump are argv for agent-queue too. `candidates` types the ranked
+//! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps today's
+//! list (every active item and today's finished ones), the window's earlier finished days and the
+//! stats until the store or a board sheet moves, so every view in a process shares one run of
+//! each. Cancel and bump are argv for agent-queue too. `candidates` types the ranked
 //! board rows of the snapshot `fleet-dispatch suggest --write` keeps, for the tabs' Candidates
 //! section.
 
@@ -19,7 +20,7 @@ use agent_core::fmt::usd;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::display::Notes;
+use crate::display::{Notes, Shown};
 use crate::links::{Kind, Link};
 use crate::release_graph::pr_ref;
 use crate::session_actions::{argv, Runner};
@@ -72,12 +73,14 @@ pub fn harness_of(said: &str, account: &str) -> String {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
-    /// The session needs the human: a plan, a dialog or an ask.
-    Waiting,
     Running,
     /// Parked on its open PR, its session ended or stopped there; reap closes it on the merge.
     Review,
+    /// Not started yet, or held: an item that waits on the human is queued with an `ask:<id>` tag.
+    /// `waiting` is the retired state's word, read as queued so one legacy item from a host not yet
+    /// migrated cannot fail a whole list.
     #[default]
+    #[serde(alias = "waiting")]
     Queued,
     Done,
 }
@@ -115,9 +118,10 @@ pub struct Item {
     pub slug: String,
     pub state: State,
     /// The `title:` header as agent-queue prints it (its `title` key, which `parse` reads in as
-    /// `header`), empty when the item has none: `parse` words `title` from it.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub header: String,
+    /// `header`), empty when the item has none: the source `parse` words `title` from, kept as
+    /// written, since `plans::split_title` reads its `<plan> P4:` lead. Sent as `header`.
+    #[serde(rename = "header", default, skip_serializing_if = "String::is_empty")]
+    pub header_text: String,
     /// What the item is, in a few words: the `title:` header when it has one, else the task's
     /// (`title()`), so every view shows the same words; set by `parse`, and read back from what
     /// an item wrote (agent-web keeps its list across a restart).
@@ -136,14 +140,16 @@ pub struct Item {
     /// Space-separated, as the store writes them; `tag_list` splits them.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tags: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<String>,
+    /// The items or board rows it is held after, as `--after` took them; sent as `after`.
+    #[serde(rename = "after", default, skip_serializing_if = "Option::is_none")]
+    pub deps: Option<String>,
     /// `human`, `shepherd` or `board:<project>:<key>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
-    /// `<project>:<id>`: the board row this item works, the ledger's one link to the backlog.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub row: Option<String>,
+    /// `<project>:<id>`: the board row this item works, the ledger's one link to the backlog;
+    /// sent as `row`.
+    #[serde(rename = "row", default, skip_serializing_if = "Option::is_none")]
+    pub row_id: Option<String>,
     /// `<project>:<id>`, space-separated as the store writes them: the further board rows the
     /// item works and its landing closes (`takes:`); `takes_list` splits them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -161,33 +167,42 @@ pub struct Item {
     pub status: Option<String>,
     /// The landing verdict agent-queue stamps at close (`OUTCOME_JQ`): `landed`, `no-pr`,
     /// `unrated`, `failed` or `cancelled`. Every reader of whether an item landed reads this.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<String>,
+    /// Sent as `outcome`.
+    #[serde(rename = "outcome", default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
     /// Who cancelled it: a session id, or the slug of the item the caller works; agent-queue's
     /// `cancel_stamp` writes it. None for a cancel from before it did, or one a human made at
     /// a terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancelled_by: Option<String>,
     /// The reason that cancel gave (`--why`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cancel_why: Option<String>,
-    /// `yes` while an item that landed one PR still has its final landing to make.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub partial: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::display::read::note_opt"
+    )]
+    pub cancel_why: Option<crate::display::Shown>,
+    /// `yes` while an item that landed one PR still has its final landing to make; sent as
+    /// `partial`.
+    #[serde(rename = "partial", default, skip_serializing_if = "Option::is_none")]
+    pub partial_flag: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "crate::display::read::note_opt"
     )]
     pub note: Option<crate::display::Shown>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queued: Option<String>,
+    /// When it was queued, the ledger's stamp; sent as `queued`.
+    #[serde(rename = "queued", default, skip_serializing_if = "Option::is_none")]
+    pub filed: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished: Option<String>,
-    #[serde(default)]
-    pub task: String,
+    /// The words the item was filed with, tags and all, as agent-queue holds them: its tags,
+    /// title and prompt are read from them. Sent as `task`.
+    #[serde(rename = "task", default)]
+    pub item_text: String,
     /// The `type` of a `type(area): title` task (feat, fix, chore), the Queue table's KIND.
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
@@ -210,7 +225,7 @@ pub struct Item {
     /// `heavy` or `light`: the run units it holds; agent-queue derives one when the item has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<String>,
-    /// When it moved to `waiting/`, the human's turn.
+    /// When it moved to the retired `waiting/` state: read only for an old item's timeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<String>,
     /// When it moved to `review/`, parked on its open PR.
@@ -247,8 +262,12 @@ pub struct Item {
     pub work_min: Option<f64>,
     /// `<plan name> P5`: a plan item's plan and phase, the column beside its title (`parse`
     /// sets it); None for any other item.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan_label: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::display::read::sub_opt"
+    )]
+    pub plan_label: Option<crate::display::Shown>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -299,12 +318,12 @@ pub struct Queued {
 /// (the one place a view's durations come from). None where the item has not reached the stage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Timing {
-    /// In its current state: queued since `queued`, running since `started`, waiting since
-    /// `waiting`; None once done.
+    /// In its current state: queued since `queued`, running since `started`, review since
+    /// `review`; None once done.
     pub in_state: Option<i64>,
     /// From ready to started: the time it could have run and did not.
     pub wait: Option<i64>,
-    /// From started to finished, or to now while it runs; a waiting item's run stops at `waiting`.
+    /// From started to finished, or to now while it runs; a review item's run stops at `review`.
     pub run: Option<i64>,
     /// From queued to finished, or to now while it is active.
     pub lead: Option<i64>,
@@ -360,23 +379,18 @@ impl Item {
         self.extra_str("trainee").is_some()
     }
 
-    /// Whether a trainee run ended it: the header, and the last session it ran in is the trainee's.
-    /// The fleet answers that wait (the gate, then a Claude retry); a Claude retry's wait is its own.
-    pub fn ended_as_trainee(&self) -> bool {
-        self.is_trainee()
-            && self
-                .session_ids()
-                .last()
-                .is_some_and(|s| s.starts_with(TRAINEE_SESSION_PREFIX))
+    /// The ids of the asks it is held on: its `ask:<id>` and `ask:<id>=<options>` tags,
+    /// agent-queue's hold.
+    pub fn ask_holds(&self) -> impl Iterator<Item = &str> {
+        self.tag_list()
+            .filter_map(|t| t.strip_prefix("ask:"))
+            .map(|a| a.split('=').next().unwrap_or(a))
+            .filter(|id| !id.is_empty())
     }
 
-    /// Whether it is held on ask `id` (an `ask:<id>` or `ask:<id>=<options>` tag, agent-queue's hold).
+    /// Whether it is held on ask `id`.
     pub fn held_on(&self, id: &str) -> bool {
-        !id.is_empty()
-            && self.tag_list().any(|t| {
-                t.strip_prefix("ask:")
-                    .is_some_and(|a| a.split('=').next() == Some(id))
-            })
+        !id.is_empty() && self.ask_holds().any(|a| a == id)
     }
 
     /// The item's stages in order, each with the minutes since the one before it: queued, ready,
@@ -386,7 +400,7 @@ impl Item {
         let mut out = vec![];
         let mut prev: Option<chrono::DateTime<chrono::Utc>> = None;
         for (step, v) in [
-            ("queued", &self.queued),
+            ("queued", &self.filed),
             ("ready", &self.ready),
             ("started", &self.started),
             ("waiting", &self.waiting),
@@ -435,19 +449,19 @@ impl Item {
 
     /// Whether its outcome is landed: done ok with a PR, by agent-queue's one rule.
     pub fn landed(&self) -> bool {
-        said(&self.outcome) == Some("landed")
+        said(&self.result) == Some("landed")
     }
 
     /// Minutes it has been ready at `now`: from `ready` (its hold's release), else `queued`,
     /// the start `timing`'s wait measures from. None for an item with neither stamp.
     pub fn ready_min(&self, now: chrono::DateTime<chrono::Utc>) -> Option<i64> {
-        let from = said(&self.ready).or(said(&self.queued)).and_then(stamp)?;
+        let from = said(&self.ready).or(said(&self.filed)).and_then(stamp)?;
         Some((now - from).num_minutes().max(0))
     }
 
     /// The slugs its `after:` names, split on spaces or commas as `--after` takes them.
     pub fn after_slugs(&self) -> impl Iterator<Item = &str> {
-        words(self.after.as_deref())
+        words(self.deps.as_deref())
     }
 
     /// The words of its `pr:` field, each a PR ref (`owner/repo#N`, `#N` or `N`), split on
@@ -460,7 +474,7 @@ impl Item {
     /// from (`from: board:<project>:<id>`), the same order as agent-queue's `item_row`.
     pub fn board_row(&self) -> Option<(&str, &str)> {
         let row = self
-            .row
+            .row_id
             .as_deref()
             .filter(|r| !r.is_empty())
             .or_else(|| self.from.as_deref()?.strip_prefix("board:"))?;
@@ -478,11 +492,11 @@ impl Item {
     /// [`crate::text::clean`] (no `type(area):`, id or `#tag`) and capped at `TITLE_MAX` chars.
     pub fn title(&self) -> String {
         let own = if self.title.is_empty() {
-            &self.header
+            &self.header_text
         } else {
             self.title.full()
         };
-        worded(own, &self.task)
+        worded(own, &self.item_text)
     }
 
     /// The plan file and phase numbers (`4 5`) of an item `agent-queue add --plan` queued.
@@ -496,7 +510,7 @@ impl Item {
         let at = |v: &Option<String>| said(v).and_then(stamp);
         type At = Option<chrono::DateTime<chrono::Utc>>;
         let mins = |a: At, b: At| Some((b? - a?).num_minutes().max(0));
-        let (queued, started, finished) = (at(&self.queued), at(&self.started), at(&self.finished));
+        let (queued, started, finished) = (at(&self.filed), at(&self.started), at(&self.finished));
         let waiting = at(&self.waiting);
         let done = self.state == State::Done;
         let end = if done { finished } else { Some(now) };
@@ -505,12 +519,10 @@ impl Item {
                 State::Done => None,
                 State::Queued => mins(queued, Some(now)),
                 State::Running => mins(started, Some(now)),
-                State::Waiting => mins(waiting.or(started), Some(now)),
                 State::Review => mins(at(&self.review).or(waiting).or(started), Some(now)),
             },
             wait: mins(at(&self.ready).or(queued), started),
             run: match self.state {
-                State::Waiting => mins(started, waiting.filter(|w| Some(*w) >= started).or(end)),
                 State::Review => {
                     let parked = at(&self.review).or(waiting);
                     mins(started, parked.filter(|w| Some(*w) >= started).or(end))
@@ -589,13 +601,7 @@ impl Item {
     /// opened item: its session, project and board row, then each PR and that PR's CI runs.
     pub fn links(&self) -> Vec<ItemLink> {
         let mut out = vec![];
-        let mut add = |what, text: &str, link| {
-            out.push(ItemLink {
-                what,
-                text: text.to_string(),
-                link,
-            })
-        };
+        let mut add = |what, text: &str, link| out.push(ItemLink::new(what, text, link));
         // A session page is found by the item it worked (`session_page::find`), live or ended.
         if let Some(s) = self.session.as_deref().filter(|s| !s.is_empty()) {
             add("session", s, Link::to(Kind::Session, self.slug.clone()));
@@ -644,7 +650,10 @@ impl Item {
 
     /// The reason it was cancelled with, when one was recorded.
     pub fn recorded_reason(&self) -> Option<&str> {
-        said(&self.cancel_why)
+        self.cancel_why
+            .as_ref()
+            .filter(|s| !s.is_empty())
+            .map(Shown::full)
     }
 
     /// Its reason, or that none was recorded.
@@ -661,29 +670,22 @@ impl Item {
         )
     }
 
-    /// Why an item in review or waiting sits there, in the words of what its headers record:
-    /// review is a PR to merge; waiting is the human's turn, by an ask, a report, a note or the
-    /// question its live session shows. None in any other state.
+    /// Why an item in review or held in queued sits there: review is a PR to merge; a queued
+    /// item with an `ask:` tag waits on the human's answer. None in any other case.
     pub fn waits_on(&self) -> Option<Wait> {
         Some(match self.state {
-            State::Review if self.partial.as_deref() == Some("yes") => Wait::Landing,
+            State::Review if self.partial_flag.as_deref() == Some("yes") => Wait::Landing,
             State::Review => Wait::Merge,
-            State::Waiting if self.extra_str("ask").is_some() => Wait::Ask,
-            State::Waiting if self.extra_str("report").is_some() => Wait::Report,
-            State::Waiting if self.note.as_ref().is_some_and(|n| !n.is_empty()) => Wait::Parked,
-            State::Waiting => Wait::Question,
+            State::Queued if self.ask_holds().next().is_some() => Wait::Ask,
             _ => return None,
         })
     }
 
-    /// The HOLD cell: what a waiting or review item waits on, its `Wait`, an ask with its id
-    /// (`ask PGpGsi`). A queued item waits on nothing: work with a gate is a board row.
+    /// The HOLD cell: what a held or review item waits on, its `Wait`, an ask with its id
+    /// (`ask PGpGsi`).
     pub fn waits_for(&self) -> Option<String> {
         let w = self.waits_on()?;
-        let id = self
-            .extra_str("ask")
-            .map(|a| a.split('=').next().unwrap_or(a));
-        Some(match (w, id) {
+        Some(match (w, self.ask_holds().next()) {
             (Wait::Ask, Some(id)) => format!("ask {id}"),
             _ => w.word().to_string(),
         })
@@ -693,7 +695,7 @@ impl Item {
     /// that exits with one) and no `report` (the url or path of what it made instead of one).
     pub fn unproven(&self) -> bool {
         self.state == State::Done
-            && said(&self.outcome) == Some("no-pr")
+            && said(&self.result) == Some("no-pr")
             && self.extra_str("report").is_none()
     }
 
@@ -706,21 +708,15 @@ impl Item {
     }
 }
 
-/// What a waiting or review item waits on (`Item::waits_on`).
+/// What a held or review item waits on (`Item::waits_on`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wait {
     /// A partial landing's last PR (`partial: yes`).
     Landing,
     /// Its PR's merge.
     Merge,
-    /// The human's answer to its ask (`ask`).
+    /// The human's answer to the ask its `ask:` tag holds it on.
     Ask,
-    /// The human's read of its report (`report`).
-    Report,
-    /// Parked with a note, which says what for.
-    Parked,
-    /// The question its live session shows.
-    Question,
 }
 
 impl Wait {
@@ -730,9 +726,6 @@ impl Wait {
             Wait::Landing => "landing",
             Wait::Merge => "merge",
             Wait::Ask => "ask",
-            Wait::Report => "report",
-            Wait::Parked => "parked",
-            Wait::Question => "question",
         }
     }
 
@@ -742,9 +735,6 @@ impl Wait {
             Wait::Landing => "on a final landing",
             Wait::Merge => "on its merge",
             Wait::Ask => "on an ask",
-            Wait::Report => "on a report",
-            Wait::Parked => "parked with a note",
-            Wait::Question => "on its session's question",
         }
     }
 }
@@ -959,9 +949,20 @@ const CLI: &str = "agent-queue";
 pub struct ItemLink {
     /// session, project, row, item (a fix's queue item, `Red::links`), pr or ci.
     pub what: &'static str,
-    pub text: String,
+    /// The link's words: the id, name or PR label it opens, as a sub.
+    pub text: crate::display::Shown,
     #[serde(rename = "href")]
     pub link: Link,
+}
+
+impl ItemLink {
+    pub fn new(what: &'static str, text: &str, link: Link) -> ItemLink {
+        ItemLink {
+            what,
+            text: crate::display::Shown::sub(text),
+            link,
+        }
+    }
 }
 
 /// Each PR a record names, then that PR's CI runs: the tail of `Item::links` and `Red::links`.
@@ -971,7 +972,7 @@ pub fn pr_links<'a>(prs: impl Iterator<Item = &'a str>) -> Vec<ItemLink> {
         if let Some((label, Some(url))) = pr_link_of(pr) {
             out.push(ItemLink {
                 what: "pr",
-                text: label,
+                text: crate::display::Shown::sub(&label),
                 link: Link::Url(url),
             });
         }
@@ -982,7 +983,7 @@ pub fn pr_links<'a>(prs: impl Iterator<Item = &'a str>) -> Vec<ItemLink> {
             let r = format!("{repo}#{n}");
             out.push(ItemLink {
                 what: "ci",
-                text: format!("CI runs of {r}"),
+                text: crate::display::Shown::sub(&format!("CI runs of {r}")),
                 link: Link::to(Kind::PrRuns, r),
             });
         }
@@ -1025,14 +1026,18 @@ pub fn parse(jsonl: &str) -> Vec<Item> {
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .filter_map(|v| serde_json::from_value::<Item>(as_header(v)).ok())
         .map(|mut i| {
-            let head = i.header.trim().is_empty().then(|| headline(&i.task).0);
-            let title = head.as_deref().unwrap_or(i.header.trim());
+            let head = i
+                .header_text
+                .trim()
+                .is_empty()
+                .then(|| headline(&i.item_text).0);
+            let title = head.as_deref().unwrap_or(i.header_text.trim());
             let words = match crate::plans::split_title(&home, title, i.plan()) {
                 Some((label, words)) => {
-                    i.plan_label = Some(label);
+                    i.plan_label = Some(Shown::sub(&label));
                     words
                 }
-                None => worded(&i.header, &i.task),
+                None => worded(&i.header_text, &i.item_text),
             };
             i.title = crate::display::Shown::name(&words);
             i
@@ -1051,7 +1056,7 @@ fn as_header(mut v: Value) -> Value {
 /// `own` [`crate::text::clean`] and capped at `TITLE_MAX` chars, else the task's first sentence
 /// with each file path shortened to its name.
 fn worded(own: &str, task: &str) -> String {
-    let own = crate::text::clean(own).text;
+    let own = crate::text::clean(own).words().to_string();
     if own.is_empty() {
         headline(task).0
     } else {
@@ -1068,14 +1073,14 @@ pub fn show(runner: &dyn Runner, slug: &str) -> Result<Item, String> {
 
 /// The items in `state` (`active`, `all`, or one state), in agent-queue's order: priority, then
 /// queued time. `all` is every active item plus today's finished ones. Every state but `done`
-/// comes from the runner's `Memo` when it has one; an active state reads only its `today` half,
-/// which holds every active item, so a cold read does not wait on the earlier days' (ar-8853).
+/// comes from the runner's `Memo` when it has one, and reads only its `today` half, which holds
+/// every active item and today's finished ones: a cold read neither waits on the earlier days'
+/// (ar-8853) nor runs a second `agent-queue list` for them (ar-9438).
 pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
     if let Some(memo) = runner.memo() {
         match state {
-            "all" => return memo.items(runner).map(|a| done_since(&a, &days_ago(0))),
+            "all" => return memo.today(runner).map(|a| done_since(&a, &days_ago(0))),
             "active" => return memo.today(runner).map(|a| active(&a)),
-            "waiting" => return memo.today(runner).map(|a| in_state(&a, State::Waiting)),
             "running" => return memo.today(runner).map(|a| in_state(&a, State::Running)),
             "review" => return memo.today(runner).map(|a| in_state(&a, State::Review)),
             "queued" => return memo.today(runner).map(|a| in_state(&a, State::Queued)),
@@ -1118,9 +1123,11 @@ pub fn join_points() {
     POINTS.store(true, Ordering::Relaxed);
 }
 
-/// The argv of `agent-queue list --json` with `args`, `--points` when `points`.
+/// The argv of `agent-queue list --json --cached` with `args`, `--points` when `points`. `--cached`: a
+/// view never waits on gh for a stale open-PR list, it reads the one it has and the refresh runs
+/// behind it (ar-9980).
 fn list_argv<'a>(points: bool, args: &[&'a str]) -> Vec<&'a str> {
-    let mut a = vec![CLI, "list", "--json"];
+    let mut a = vec![CLI, "list", "--json", "--cached"];
     if points {
         a.push("--points");
     }
@@ -1128,7 +1135,7 @@ fn list_argv<'a>(points: bool, args: &[&'a str]) -> Vec<&'a str> {
     a
 }
 
-/// `agent-queue list --json` with `args`, typed, joining points when the process asked
+/// `agent-queue list --json --cached` with `args`, typed, joining points when the process asked
 /// ([`join_points`]). The only run of it.
 fn run_list(runner: &dyn Runner, args: &[&str]) -> Result<Vec<Item>, String> {
     let a = list_argv(POINTS.load(Ordering::Relaxed), args);

@@ -1,26 +1,23 @@
 //! The due pass: judge the pending asks again, answer the armed ones whose wait is up, close what
-//! no one will answer, and the hand verbs that park, recommend or add a line to an ask. Each op
+//! no one will answer, and the hand verbs that recommend or add a line to an ask, plus the one park
+//! (the human's, from agent-web). Each op
 //! returns what it printed on stdout and its exit; what the bash printed on stderr goes to stderr.
 
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use super::{answer, check, delay, judge, learn, list, relay, route, set};
+use super::{
+    answer, board, check, delay, err, floor, judge, learn, list, options, relay, route, session,
+    set, Say,
+};
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// What an op printed on stdout, and its exit.
 pub type Out = (String, i32);
 
 const DAY: i64 = 86_400; // mechanism: seconds
-
-/// Where an op's stderr lines go; `expire` and `batch` run the park with them dropped.
-type Say<'a> = &'a mut dyn FnMut(String);
-
-fn err(s: String) {
-    eprintln!("{s}");
-}
 
 /// The first non-empty line of `key`: what the awk readers took, which let a later line replace an
 /// empty first one.
@@ -280,26 +277,13 @@ pub fn settle_released(env: &Env) {
     }
 }
 
-/// What an armed answer would take off the human's queue (`human_cancel`), `Err` when the bridge
-/// failed: a dead bridge cannot say the answer is safe, so the arm waits for the next pass.
-fn cancel_floor(id: &str, path: &str, ans: &str) -> Result<Option<String>, ()> {
-    match sys::probe("human_cancel \"$1\" \"$2\"", &[path, ans]) {
-        sys::Probe::Failed => {
-            eprintln!("agent-ask: {id} not assumed: the bash bridge failed, so it waits for the next pass");
-            Err(())
-        }
-        sys::Probe::Yes(f) if !f.is_empty() => Ok(Some(f)),
-        _ => Ok(None),
-    }
-}
-
 /// Fire every armed ask whose wait has passed. The verdict is read again first, and anything that
 /// moved it inside the window drops the arm; a session in a dialog stays armed for the next pass.
 pub fn assume_due(env: &Env) -> Out {
     let mut out = String::new();
     let now = env.now();
     for (f, a) in open_files(env) {
-        if a.all("check").iter().any(|v| !v.is_empty()) {
+        if delay::has_check(&a) {
             check_settle(env, &f, &a, true);
         }
     }
@@ -318,17 +302,13 @@ pub fn assume_due(env: &Env) -> Out {
         if ans.as_deref() != Some(ask.get("assume_answer")) {
             drop_arm(&f, &[]);
             env.changed();
-            eprintln!("agent-ask: {id} not assumed: its verdict moved inside the window, so it stays with the human");
+            eprintln!("agent-ask: {id} not assumed: its verdict moved or it took a check inside the window, so it stays with the human");
             continue;
         }
         let ans = ans.unwrap_or_default();
         // An arm whose answer could take the human's work off the queue is theirs: the next judge
         // pass holds it for them, so it never fires in between.
-        let path = f.to_string_lossy();
-        let Ok(floor) = cancel_floor(&id, &path, &ans) else {
-            continue;
-        };
-        if let Some(floor) = floor {
+        if let Some(floor) = floor::human_cancel(env, &f, Some(&ans)) {
             drop_arm(&f, &[]);
             env.changed();
             eprintln!("agent-ask: {id} not assumed: it could take {floor} off the queue, work the human asked for, so it stays with the human");
@@ -348,27 +328,20 @@ pub fn assume_due(env: &Env) -> Out {
     (out, 0)
 }
 
-/// Whether the asker's session sits in a dialog, or the bridge could not say: either holds the arm.
-fn in_dialog_or_unknown(id: &str, session: &str) -> bool {
-    match sys::reads("live_row \"$1\"", &[session]) {
-        // live_row status 2: agent-panel list could not be read, so the session may sit in a dialog.
-        Err(2) => {
+/// Whether the asker's session sits in a dialog, or the panel could not say: either holds the arm.
+fn in_dialog_or_unknown(id: &str, sid: &str) -> bool {
+    match session::live_row(sid) {
+        // agent-panel list could not be read, so the session may sit in a dialog.
+        Err(session::UNSEEN) => {
             eprintln!("agent-ask: {id} not assumed yet: agent-panel list failed, so its session is unseen and may sit in a dialog");
             true
         }
         Err(_) => {
-            eprintln!("agent-ask: {id} held: the live_row bridge failed, so it cannot tell a dialog from none");
+            eprintln!("agent-ask: {id} held: the workers' panel read failed, so it cannot tell a dialog from none");
             true
         }
-        Ok(Some(row)) if !row.is_empty() => match sys::probe("in_dialog \"$1\"", &[&row]) {
-            sys::Probe::No => false,
-            sys::Probe::Yes(_) => true,
-            sys::Probe::Failed => {
-                eprintln!("agent-ask: {id} held: the in_dialog bridge failed");
-                true
-            }
-        },
-        _ => false,
+        Ok(Some(row)) => row.in_dialog(),
+        Ok(None) => false,
     }
 }
 
@@ -459,7 +432,8 @@ fn demote(env: &Env, rule: &str, level: &str, id: &str, why: &str) {
             "notes",
             "ptask",
             env.ctx.s("AGENT_ASK_JUDGE_BOARD"),
-            "--agent",
+            "--owner",
+            "agent",
             "add",
             &format!("check(judge): ask-judge {cell} went back to shadow after the override on ask {id} ({why}); re-promote by deleting its line in {demoted}, or lower or drop the {rule} row in DELAY_RULES in ask-judge.conf by PR #size/s"),
             "--origin",
@@ -528,13 +502,7 @@ fn ask_priority(env: &Env, ask: &Ask) -> String {
     if slug.is_empty() {
         return "normal".into();
     }
-    let r = sys::run(
-        &sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), &["show", slug, "--json"]),
-        &Opt::quiet(),
-    );
-    r.ok()
-        .then(|| json::parse(&r.out))
-        .flatten()
+    queue_item(env, slug)
         .and_then(|v| {
             v.get("priority")
                 .and_then(|p| p.as_str().map(str::to_string))
@@ -548,38 +516,8 @@ fn date_local(spec: &str, fmt: &str) -> String {
     r.out.trim_end_matches('\n').to_string()
 }
 
-/// The id and the `--until` date of a park call, or what to say and the exit.
-fn park_args(words: &[String]) -> Result<(String, Option<String>), (String, i32)> {
-    let (mut id, mut until) = (String::new(), None::<String>);
-    let mut it = words.iter();
-    while let Some(w) = it.next() {
-        if w == "--until" {
-            match it.next().filter(|v| !v.is_empty()) {
-                Some(v) => until = Some(v.clone()),
-                None => return Err(("agent-ask park: --until needs a date".into(), 2)),
-            }
-        } else {
-            id = w.clone();
-        }
-    }
-    if id.is_empty() {
-        return Err(("usage: agent-ask park <id> [--until <date>]".into(), 2));
-    }
-    Ok((id, until))
-}
-
-/// When a park ends: the date given, which must be ahead, else PARK_DAYS for the ask's priority.
-fn park_end(env: &Env, ask: &Ask, until: Option<String>) -> Result<String, (String, i32)> {
-    let now_utc = sys::utc_z(env.now());
-    if let Some(u) = until {
-        let Some(at) = sys::utc_of(&u) else {
-            return Err((format!("agent-ask park: '{u}' is not a date"), 2));
-        };
-        if at <= now_utc {
-            return Err((format!("agent-ask park: {u} is not in the future"), 2));
-        }
-        return Ok(at);
-    }
+/// When a park ends: PARK_DAYS for the ask's priority.
+fn park_end(env: &Env, ask: &Ask) -> Result<String, (String, i32)> {
     let table = park_conf(env, &[("PARK_DAYS", "")]).remove(0);
     let days = park_days(&table, &ask_priority(env, ask));
     match days.parse::<u64>() {
@@ -587,26 +525,20 @@ fn park_end(env: &Env, ask: &Ask, until: Option<String>) -> Result<String, (Stri
         _ => {
             return Err((
                 format!(
-                    "agent-ask park: PARK_DAYS gives '{days}', not a whole number of days ({})",
+                    "park: PARK_DAYS gives '{days}', not a whole number of days ({})",
                     env.ctx.s("AGENT_ASK_PARK_CONF")
                 ),
                 2,
             ))
         }
     }
-    Ok(sys::utc_of(&format!("+{days} days")).unwrap_or(now_utc))
+    Ok(sys::utc_of(&format!("+{days} days")).unwrap_or_else(|| sys::utc_z(env.now())))
 }
 
-/// Park the pending ask for its PARK_DAYS, or until a date; the exit.
-fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
-    let (id, until) = match park_args(words) {
-        Ok(a) => a,
-        Err((m, rc)) => {
-            say(m);
-            return rc;
-        }
-    };
-    let Some(f) = env.find(&id) else {
+/// Park the pending ask `id` for its PARK_DAYS: the human's park from agent-web (`hub::park`), no
+/// CLI verb; expire's idle park calls it too. The exit.
+pub(crate) fn park_with(env: &Env, id: &str, say: Say) -> i32 {
+    let Some(f) = env.find(id) else {
         say(format!("agent-ask: no ask '{id}'"));
         return 1;
     };
@@ -618,7 +550,7 @@ fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
         ));
         return 1;
     }
-    let at = match park_end(env, &ask, until) {
+    let at = match park_end(env, &ask) {
         Ok(at) => at,
         Err((m, rc)) => {
             say(m);
@@ -637,31 +569,42 @@ fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
     0
 }
 
-pub fn park(env: &Env, words: &[String]) -> Out {
-    (String::new(), park_with(env, words, &mut err))
+pub fn unpark(env: &Env, words: &[String]) -> Out {
+    (String::new(), unpark_to(env, words, &mut err))
 }
 
-pub fn unpark(env: &Env, words: &[String]) -> Out {
+/// Unpark ask `words[0]`, each line said through `say`; the exit.
+pub(crate) fn unpark_to(env: &Env, words: &[String], say: Say) -> i32 {
     let Some(id) = words.first().filter(|s| !s.is_empty()) else {
-        eprintln!("usage: agent-ask unpark <id>");
-        return (String::new(), 2);
+        say("usage: agent-ask unpark <id>".into());
+        return 2;
     };
     let Some(f) = env.find(id) else {
-        eprintln!("agent-ask: no ask '{id}'");
-        return (String::new(), 1);
+        say(format!("agent-ask: no ask '{id}'"));
+        return 1;
     };
-    fm_drop(&f, &["parked_until", "parked_at", "parked_by"]);
+    unpark_file(env, &f);
+    say(format!("unparked {id}"));
+    0
+}
+
+fn unpark_file(env: &Env, f: &Path) {
+    fm_drop(f, &["parked_until", "parked_at", "parked_by"]);
     env.changed();
-    eprintln!("unparked {id}");
-    (String::new(), 0)
 }
 
 /// The one board row `text` names, `<code>-<n>` with a tracker code, as a whole word. None for no
 /// row, or for two different ones.
-fn row_named(codes: &[String], text: &str) -> Option<String> {
+pub(super) fn row_named(codes: &[String], text: &str) -> Option<String> {
+    let mut rows = rows_named(codes, text);
+    (rows.len() == 1).then(|| rows.remove(0))
+}
+
+/// Every board row `text` names (`row_named`'s words), each once, in order.
+pub(super) fn rows_named(codes: &[String], text: &str) -> Vec<String> {
     let chars: Vec<char> = format!(" {text} ").chars().collect();
     let edge = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
-    let mut found: Option<String> = None;
+    let mut found: Vec<String> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let lead_ok = !(chars[i].is_alphanumeric() || matches!(chars[i], '_' | '.' | '-'));
@@ -688,10 +631,9 @@ fn row_named(codes: &[String], text: &str) -> Option<String> {
             .flatten();
         match hit {
             Some((id, end)) => {
-                if found.as_ref().is_some_and(|f| *f != id) {
-                    return None;
+                if !found.contains(&id) {
+                    found.push(id);
                 }
-                found = Some(id);
                 i = end;
             }
             None => i += 1,
@@ -738,14 +680,19 @@ fn row_answers(env: &Env, codes: &[String]) -> HashMap<String, (i64, String, Str
     best
 }
 
+/// The queue item `slug` as `agent-queue show --json` prints it; None when the queue shows none.
+pub(super) fn queue_item(env: &Env, slug: &str) -> Option<json::Value> {
+    let r = sys::run(
+        &sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), &["show", slug, "--json"]),
+        &Opt::quiet(),
+    );
+    r.ok().then(|| json::parse(&r.out)).flatten()
+}
+
 /// `(finished epoch, pr)` of the queue item that works board row `row`, when it landed; None when it
 /// did not. A `finished` stamp jq's `fromdateiso8601` cannot read is 0.
 fn landing(env: &Env, row: &str) -> Option<(i64, String)> {
-    let r = sys::run(
-        &sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), &["show", row, "--json"]),
-        &Opt::quiet(),
-    );
-    let v = json::parse(&r.out)?;
+    let v = queue_item(env, row)?;
     if v.get("outcome").map(json::Value::text).as_deref() != Some("landed") {
         return None;
     }
@@ -808,14 +755,18 @@ fn dated_word(question: &str) -> Option<String> {
 ///   - A question that names a board row the human answered an ask on after it was posted is
 ///     cancelled as a duplicate of that answer, when no live session waits on it.
 ///   - An audit whose row's queue item landed after it was posted is cancelled as moot.
+///   - An ask whose task row was dropped, with no hand-off and no open row gated on it, is
+///     cancelled as moot, the drop's words its evidence.
 ///   - An ask that says today or tonight is cancelled once that day has ended and DATED_HOURS have
 ///     passed since it was posted, unless a live session waits on it or it has a resume of its own.
 ///   - An audit unreviewed after AUDIT_HOURS is cancelled: it ends as silence.
-///   - An ask past IDLE_DAYS that no live session and no queue item waits on is parked, marked
-///     `parked_by: idle`; back from that park and still idle, it is cancelled.
+///   - An ask past IDLE_DAYS that no live session, no queue item and no open board row waits on is
+///     parked, marked `parked_by: idle`; back from that park and still idle, it is cancelled.
+///   - An ask the system parked (`parked_by: idle`, or `batch` on an ask parked before the batch park went) that an open board row is now gated on
+///     is unparked; a hand park, which drops the mark, is left.
 ///
-/// A parked ask is left until it is back; an ask with a check is left to check_settle, and one with
-/// a resume command of its own is never idle: the answer starts work.
+/// A parked ask is otherwise left until it is back and an ask with a check is left to check_settle, unless its
+/// task row was dropped; one with a resume command of its own is never idle: the answer starts work.
 pub fn expire(env: &Env, dry: bool) -> Out {
     let mut rules = match Expiry::load(env) {
         Ok(r) => r,
@@ -824,24 +775,39 @@ pub fn expire(env: &Env, dry: bool) -> Out {
     let now = env.now();
     let mut out = String::new();
     for (f, ask) in open_files(env) {
-        if ask.get("status") != "pending" || ask.parked(now as u64) {
+        if ask.get("status") != "pending" {
             continue;
         }
+        let parked = ask.parked(now as u64);
         let Some(born) = sys::epoch_of(ask.get("created")) else {
             continue;
         };
         let id = ask.get("id").to_string();
-        // free: no queue item waits on it, read from a queue that answered; an ask with a check is
-        // check_settle's.
+        if parked && rules.unpark_gated(env, &ask, &f, dry, &mut out) {
+            continue;
+        }
+        // unheld: no queue item waits on it, read from a queue that answered. free: unheld with no
+        // check, which is check_settle's. A dropped task row settles a parked ask and one with a
+        // check too: no check passes and no park ends for work no one will do (aL02rA waited on a
+        // tablet check after the human dropped hc-1609, ar-10072).
         let queue = env.queue();
-        let free = queue.read && !queue.waits(&id) && ask.get("check").is_empty();
-        let mut moot = if free {
+        let unheld = queue.read && !queue.waits(&id);
+        let free = unheld && ask.get("check").is_empty();
+        let mut moot = if free && !parked {
             rules.moot(env, &ask, born)
+        } else if unheld {
+            Moot {
+                dropped: rules.dropped(env, &ask),
+                ..Moot::default()
+            }
         } else {
             Moot::default()
         };
         if moot.any() && any_session(env, &ask) {
             moot = Moot::default();
+        }
+        if parked && !moot.any() {
+            continue;
         }
         let Some((act, why)) = rules.action(env, &ask, moot, (born, now), free) else {
             continue;
@@ -851,7 +817,7 @@ pub fn expire(env: &Env, dry: bool) -> Out {
             continue;
         }
         if act == "park" {
-            if park_with(env, std::slice::from_ref(&id), &mut |_| {}) == 0 {
+            if park_with(env, &id, &mut |_| {}) == 0 {
                 fm_set(&f, &[("parked_by", "idle")]);
             }
         } else {
@@ -863,24 +829,28 @@ pub fn expire(env: &Env, dry: bool) -> Out {
 
 fn any_session(env: &Env, a: &Ask) -> bool {
     env.sessions(a).iter().any(|s| {
-        let r = sys::bash("session_alive \"$1\"", &[s], &Opt::quiet());
         // A dead bridge cannot say no session is alive: read it as one that is.
-        r.ok() || r.failed()
+        session::alive(s).unwrap_or(true)
     })
 }
 
 /// What makes a pending ask moot: a board row the human answered since (`row`, ask id, said), an
-/// audit whose row landed (`row`, pr), or the day its question named passing (the word).
+/// audit whose row landed (`row`, pr), the row its task works dropped (`row`, the drop's words), or
+/// the day its question named passing (the word).
 #[derive(Default)]
 struct Moot {
     row: Option<(String, String, String)>,
     landed: Option<(String, String)>,
+    dropped: Option<(String, String)>,
     dated: Option<String>,
 }
 
 impl Moot {
     fn any(&self) -> bool {
-        self.row.is_some() || self.landed.is_some() || self.dated.is_some()
+        self.row.is_some()
+            || self.landed.is_some()
+            || self.dropped.is_some()
+            || self.dated.is_some()
     }
 }
 
@@ -892,6 +862,11 @@ struct Expiry {
     codes: Vec<String>,
     answers: HashMap<String, (i64, String, String)>,
     landed_rows: HashMap<String, Option<(i64, String)>>,
+    /// Each task row read this pass: the drop's words when it is dropped with no hand-off.
+    dropped_rows: HashMap<String, Option<String>>,
+    /// The asks an open board row is gated on, read once a pass when a drop needs it; None inside
+    /// when the board could not be read.
+    open_gates: Option<Option<HashSet<String>>>,
     reopen: String,
 }
 
@@ -919,13 +894,14 @@ impl Expiry {
             return Err(2);
         }
         let n = |s: &String| s.parse::<i64>().unwrap_or(0);
-        let codes: Vec<String> = sys::bash("project_codes", &[], &Opt::quiet())
-            .out
-            .trim()
-            .split('|')
-            .filter(|c| !c.is_empty())
-            .map(str::to_string)
-            .collect();
+        let codes: Vec<String> =
+            sys::bash(&["project-name.sh"], "project_codes", &[], &Opt::quiet())
+                .out
+                .trim()
+                .split('|')
+                .filter(|c| !c.is_empty())
+                .map(str::to_string)
+                .collect();
         let answers = if codes.is_empty() {
             HashMap::new()
         } else {
@@ -938,6 +914,8 @@ impl Expiry {
             codes,
             answers,
             landed_rows: HashMap::new(),
+            dropped_rows: HashMap::new(),
+            open_gates: None,
             reopen: env.ctx.s("REOPEN_RESUME").to_string(),
         })
     }
@@ -975,7 +953,11 @@ impl Expiry {
             });
         if landed.is_some() {
             m.landed = landed;
-        } else if ask.get("resume").is_empty() || ask.get("resume") == self.reopen {
+            return m;
+        }
+        m.dropped = self.dropped(env, ask);
+        if m.dropped.is_none() && (ask.get("resume").is_empty() || ask.get("resume") == self.reopen)
+        {
             let now = env.now();
             m.dated = dated_due(question, born, self.dated_h)
                 .filter(|(_, due)| now >= *due)
@@ -984,9 +966,64 @@ impl Expiry {
         m
     }
 
+    /// The row the ask's task works and the drop's words, when the human or a review dropped that
+    /// row, the drop handed its work to no other row, and no open row is gated on the ask: no one
+    /// waits on the answer. A done row is no such proof: an asker that landed its part may still
+    /// wait on the rest (one-shot's blocked mode), so only a drop counts.
+    fn dropped(&mut self, env: &Env, ask: &Ask) -> Option<(String, String)> {
+        if self.codes.is_empty() {
+            return None;
+        }
+        let row = board::task_row(env, &self.codes, ask.get("task"))?;
+        let (codes, notes) = (&self.codes, env.ctx.s("AGENT_ASK_NOTES_CMD"));
+        let why = self
+            .dropped_rows
+            .entry(row.clone())
+            .or_insert_with(|| board::row_dropped(notes, codes, &row))
+            .clone()?;
+        (!self.gated(env, ask)?).then_some((row, why))
+    }
+
+    /// Unparks an ask the system parked that an open board row is now gated on, with its line in
+    /// `out`: the row waits on an answer the park hides (vsxdd9, batch-parked to 12-20 under a gated
+    /// row, ar-10221). A system park carries `parked_by` (idle; batch on an old one); a hand park, the human's
+    /// own, drops it and is left.
+    fn unpark_gated(
+        &mut self,
+        env: &Env,
+        ask: &Ask,
+        f: &Path,
+        dry: bool,
+        out: &mut String,
+    ) -> bool {
+        if ask.get("parked_by").is_empty() || self.gated(env, ask) != Some(true) {
+            return false;
+        }
+        *out += &format!(
+            "{}\t{}\tunpark\tan open board row is gated on it, so the park would hide that row's blocker\n",
+            ask.get("project"),
+            ask.get("id")
+        );
+        if !dry {
+            unpark_file(env, f);
+        }
+        true
+    }
+
+    /// Whether an open board row is gated on the ask; None when the board could not be read. The
+    /// board is read once a pass, and only when some ask needs it.
+    fn gated(&mut self, env: &Env, ask: &Ask) -> Option<bool> {
+        let notes = env.ctx.s("AGENT_ASK_NOTES_CMD");
+        let gates = self
+            .open_gates
+            .get_or_insert_with(|| board::open_gates(notes))
+            .as_ref()?;
+        Some(gates.contains(&ask.get("id").to_lowercase()))
+    }
+
     /// What to do with the ask, and why: `cancel` or `park`; None to leave it. `(born, now)`.
     fn action(
-        &self,
+        &mut self,
         env: &Env,
         ask: &Ask,
         moot: Moot,
@@ -1014,6 +1051,11 @@ impl Expiry {
         // A resume command of its own is work the answer starts, whether or not a session waits.
         let resume = ask.get("resume");
         if !(resume.is_empty() || resume == self.reopen) || !free || any_session(env, ask) {
+            return None;
+        }
+        // A row gated on it waits on the answer: a park would hide the row's blocker and a cancel
+        // leave the row waiting on nothing. A board that cannot be read parks and closes nothing.
+        if self.gated(env, ask) != Some(false) {
             return None;
         }
         Some(if ask.get("parked_by") == "idle" {
@@ -1047,6 +1089,16 @@ fn moot_reason(moot: Moot, born: i64) -> Option<String> {
             format!(" ({pr})")
         };
         return Some(format!("moot: row {r} landed{pr} after this was asked"));
+    }
+    if let Some((r, why)) = moot.dropped {
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(" ({why})")
+        };
+        return Some(format!(
+            "moot: row {r} was dropped{why}, so nothing waits on this answer"
+        ));
     }
     moot.dated.map(|word| {
         format!(
@@ -1094,15 +1146,16 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
 }
 
 /// Append one line to a pending ask's context, " - <text>", under the ask's lock, so a later item
-/// joins an open ask instead of posting a second one. Exit 1, nothing written, when the ask is gone
-/// or no longer pending; 3 when the write failed on a pending ask.
+/// joins an open ask; `--options` adds that line's answers in the same write (ar-10079). Exit 1,
+/// nothing written, when the ask is gone or not pending; 2 on a bad call; 3 when the write failed.
 pub fn line(env: &Env, words: &[String]) -> Out {
-    let id = words.first().map_or("", String::as_str);
-    let text = oneline(&words.get(1..).unwrap_or_default().join(" "));
-    if id.is_empty() || words.len() < 2 || text.is_empty() {
-        eprintln!("usage: agent-ask line <id> <text...>");
-        return (String::new(), 2);
-    }
+    let (spec, id, text) = match options::line_args(words) {
+        Ok(args) => args,
+        Err(why) => {
+            eprintln!("{why}");
+            return (String::new(), 2);
+        }
+    };
     let Some(f) = env.find(id) else {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
@@ -1113,7 +1166,8 @@ pub fn line(env: &Env, words: &[String]) -> Out {
             return Ok(1);
         }
         let context = format!("{} - {text}", a.get("context"));
-        let pairs = vec![("context".to_string(), context)];
+        let mut pairs = vec![("context".to_string(), context)];
+        pairs.extend(options::line_fields(&a, spec));
         Ok(if set::set_fields(&f, &pairs, true).is_ok() {
             0
         } else {
@@ -1156,8 +1210,8 @@ fn rows_of(text: &str) -> String {
 }
 
 /// The day's batch of what is waiting on the human: the pending asks the judge could answer at
-/// self, repo or fleet reach. A batch from today prints as it is. Otherwise what the last one left
-/// open is parked once, and today's is cut. `--take` answers each pending pick with its
+/// self, repo or fleet reach. A batch from today prints as it is; otherwise today's is cut, and an
+/// ask stays in each day's batch until answered. `--take` answers each pending pick with its
 /// recommendation.
 pub fn batch(env: &Env, words: &[String]) -> Out {
     let file = env.ctx.s("AGENT_ASK_BATCH");
@@ -1186,7 +1240,6 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask batch: cannot read the asks; the last batch stands");
         return (String::new(), 1);
     }
-    batch_park_left(env, file);
     if let Some(dir) = Path::new(file).parent() {
         if std::fs::create_dir_all(dir).is_err() {
             return (String::new(), 1);
@@ -1201,7 +1254,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
         let _ = std::fs::remove_file(&tmp);
         return (String::new(), 1);
     }
-    eprintln!("agent-ask batch: cut today's batch, parked what the last one left open that the batch had not parked before");
+    eprintln!("agent-ask batch: cut today's batch");
     (batch_rows(file), 0)
 }
 
@@ -1232,33 +1285,9 @@ fn batch_take(env: &Env, file: &str) {
     eprintln!("agent-ask batch: took the recommendation on each pending pick");
 }
 
-/// Park each ask the last batch left open, once: back from its batch park, an ask stays in each
-/// day's batch until answered.
-fn batch_park_left(env: &Env, file: &str) {
-    for id in batch_ids(file) {
-        let Some(f) = env.find(&id) else { continue };
-        let a = env.ask(&f);
-        let now_utc = sys::utc_z(env.now());
-        if a.get("status") != "pending"
-            || a.get("parked_until") > now_utc.as_str()
-            || !a.get("batch_parked").is_empty()
-        {
-            continue;
-        }
-        // The stamp goes first, so a run cut off between the two writes leaves it listed, never
-        // parked twice.
-        if !fm_set(&f, &[("batch_parked", &env.now_iso())]) {
-            continue;
-        }
-        // The park exits 0 without its write landing at times, so it is read back.
-        let parked = park_with(env, std::slice::from_ref(&id), &mut |_| {}) == 0
-            && env.ask(&f).get("parked_until") > sys::utc_z(env.now()).as_str();
-        if !parked {
-            fm_drop(&f, &["batch_parked"]);
-            eprintln!("agent-ask batch: could not park {id}; it stays in the batch");
-        }
-    }
-}
+/// How a decision sheet's question opens: fleet-dispatch's `SHEET_Q` (lib/verdicts.sh) writes it.
+/// relay.rs reads an answer to one by it; agent_ask_standing_batch.bats fails when the two drift.
+pub(crate) const SHEET_Q: &str = "Decision sheet:";
 
 /// Today's batch rows, `<day> TAB id TAB project TAB recommend TAB question`: each pending ask the
 /// judge levelled below critical, that is no audit. An approval is listed but never answered.
@@ -1276,7 +1305,7 @@ fn batch_cut(env: &Env, today: &str) -> String {
     for r in rows {
         let c: Vec<&str> = r.split('\t').collect();
         let col = |i: usize| c.get(i - 1).copied().unwrap_or("");
-        if col(33).is_empty() && matches!(col(34), "self" | "repo" | "fleet") {
+        if list::batched(&r) {
             let q: String = col(6)
                 .chars()
                 .map(|ch| if matches!(ch, '\t' | '\n') { ' ' } else { ch })
@@ -1368,5 +1397,66 @@ mod tests {
         assert_eq!(park_days("high=2 normal=5", "low"), "5");
         assert_eq!(park_days("high=2", "low"), "7");
         assert_eq!(park_days("", ""), "7");
+    }
+
+    /// An env over a scratch store holding pending ask `id` in `demo`, PARK_DAYS from `conf`.
+    fn park_env(s: &crate::test_util::Scratch, conf: &str) -> Env {
+        use crate::test_util::{logging_stub, write};
+        write(
+            &s.0.join("asks/demo/A1.md"),
+            "id: A1\nproject: demo\nstatus: pending\nquestion: go?\n",
+        );
+        write(
+            &s.0.join("asks/demo/D1.md"),
+            "id: D1\nproject: demo\nstatus: answered\nquestion: done?\n",
+        );
+        write(&s.0.join("park.conf"), conf);
+        let (conf, queue) = (s.0.join("park.conf"), logging_stub(&s.0, 0, ""));
+        Env::for_test(
+            s.0.join("asks"),
+            &[
+                ("AGENT_ASK_PARK_CONF", conf.to_str().unwrap()),
+                ("AGENT_ASK_QUEUE_CMD", &queue),
+            ],
+        )
+    }
+
+    #[test]
+    fn park_with_parks_a_pending_ask_for_its_park_days_and_refuses_the_rest() {
+        let s = crate::test_util::Scratch::new("park");
+        let env = park_env(&s, "PARK_DAYS=\"normal=3\"\n");
+        let said = |id: &str, env: &Env| {
+            let mut lines = Vec::new();
+            let rc = park_with(env, id, &mut |l| lines.push(l));
+            (rc, lines.join("\n"))
+        };
+        // A park drops a judge arm: an arm would answer the ask while the human is away.
+        fm_set(
+            &s.0.join("asks/demo/A1.md"),
+            &[
+                ("assume_answer", "fix"),
+                ("assume_at", "2099-01-01T00:00:00-0800"),
+            ],
+        );
+        let (rc, _) = said("A1", &env);
+        assert_eq!(rc, 0);
+        let parked = Ask::parse(&std::fs::read_to_string(s.0.join("asks/demo/A1.md")).unwrap());
+        assert!(parked.parked(env.now() as u64));
+        assert_eq!(parked.get("status"), "pending");
+        assert!(parked.get("assume_answer").is_empty() && parked.get("assume_at").is_empty());
+        let days = (sys::epoch_of(parked.get("parked_until")).unwrap() - env.now() + DAY / 2) / DAY;
+        assert_eq!(days, 3);
+        let (rc, said_out) = said("D1", &env);
+        assert_eq!(rc, 1);
+        assert!(said_out.contains("only a pending ask parks"), "{said_out}");
+        assert_eq!(said("NOPE", &env).0, 1);
+        let s2 = crate::test_util::Scratch::new("park-bad");
+        let bad = park_env(&s2, "PARK_DAYS=\"normal=abc\"\n");
+        let (rc, said_out) = said("A1", &bad);
+        assert_eq!(rc, 2);
+        assert!(
+            said_out.contains("not a whole number of days"),
+            "{said_out}"
+        );
     }
 }

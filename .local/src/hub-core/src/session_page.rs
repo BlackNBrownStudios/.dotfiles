@@ -1,7 +1,7 @@
 //! One session's page on both surfaces: everything joined to it, each part read from the store
 //! that owns it, as label and text so a surface only draws. The session comes from a
 //! `session_table` row; on top of that the queue item (`agent-queue show`), its board row (`notes
-//! board`), its budget (`fleet-shepherd budget`), the asks its session filed (`agent-ask list`,
+//! board`), its budget (the shepherd's, `shepherd::Reader::budget`, in process), the asks its session filed (agent-ask's store,
 //! by `claude_session`), the shepherd's ledger file for it and, once it has ended, its outcome
 //! card. The transcript is not part of the read (dashboards rule 10): it loads when it is opened,
 //! and only its model and skill counts are taken here, for the Model and Skills parts.
@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::boards;
+use crate::display::Shown;
 use crate::home::str_of;
 use crate::links::{Kind, Link};
 use crate::outcomes;
@@ -20,6 +21,7 @@ use crate::queue::{self, Item};
 use crate::reds;
 use crate::session_actions::Runner;
 use crate::session_table::{self, SessionRow, Source};
+use crate::shepherd::Reader;
 use crate::tasks;
 use crate::text::{cap, headline, TITLE_MAX};
 use agent_core::transcript::{self, Uses};
@@ -35,7 +37,8 @@ const COUNTED: usize = 4;
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Part {
     pub label: &'static str,
-    pub text: String,
+    /// The fact, kept as written: it names ids and paths a reader acts on.
+    pub text: Shown,
     /// Where the fact has its home, drawn as its href (`hub_core::links`).
     pub link: Option<Link>,
     /// It needs attention, so it shows amber.
@@ -43,10 +46,10 @@ pub struct Part {
 }
 
 impl Part {
-    pub fn new(label: &'static str, text: impl Into<String>) -> Part {
+    pub fn new(label: &'static str, text: impl AsRef<str>) -> Part {
         Part {
             label,
-            text: text.into(),
+            text: Shown::note_lines(text.as_ref()),
             ..Part::default()
         }
     }
@@ -66,18 +69,21 @@ impl Part {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SessionPage {
     /// The session's name on its head: its target, else a short id or its item.
-    pub name: String,
+    #[serde(rename = "name")]
+    pub head_id: String,
     pub session_id: String,
     pub target: String,
     pub bucket: String,
-    pub task: String,
+    pub task: Shown,
     /// `3m idle` while it lives, else how it ended.
-    pub idle: String,
+    pub idle: Shown,
     pub parts: Vec<Part>,
-    /// The outcome card or `NO_CARD`; empty while the session lives.
-    pub outcome: String,
+    /// The outcome card as written (markdown, drawn whole), or `NO_CARD`; empty while the
+    /// session lives.
+    #[serde(rename = "outcome")]
+    pub card_md: String,
     /// `<source>: <why>` for each source that could not be read.
-    pub errors: Vec<crate::display::Shown>,
+    pub errors: Vec<Shown>,
     /// What the page's session actions read from the fleet state, flat beside the rest.
     #[serde(flatten)]
     pub now: Now,
@@ -89,8 +95,9 @@ pub struct Now {
     /// Whether it is live (in the state document), and so takes the session rows of the action
     /// table; an ended one takes only a resume.
     pub live: bool,
-    /// Its fact, which a mark or an escalation is checked against.
-    pub fact: String,
+    /// Its fact, which a mark or an escalation is checked against: a page sends it back as is.
+    #[serde(rename = "fact")]
+    pub state_fact: String,
     /// Its labels (`fleet-sessions label`), in the order set.
     pub labels: Vec<String>,
 }
@@ -103,7 +110,7 @@ impl Now {
         };
         Now {
             live: true,
-            fact: known(&s["fact"]).unwrap_or("").to_string(),
+            state_fact: known(&s["fact"]).unwrap_or("").to_string(),
             labels: s["labels"]
                 .as_array()
                 .into_iter()
@@ -139,7 +146,7 @@ pub fn find<'a>(rows: &'a [SessionRow], id: &str) -> Option<&'a SessionRow> {
     }
     rows.iter()
         .find(|r| r.session_id == id || r.key == id)
-        .or_else(|| rows.iter().find(|r| r.target == id || r.item == id))
+        .or_else(|| rows.iter().find(|r| r.target == id || r.slug == id))
 }
 
 /// A session past the table's window has no row, but its outcome card still names it.
@@ -147,7 +154,7 @@ fn old_row(id: &str, card: &str) -> SessionRow {
     SessionRow {
         key: id.to_string(),
         bucket: "DONE".into(),
-        task: headline(card).0,
+        task: Shown::name(&headline(card).0),
         session_id: id.to_string(),
         ended: "ended".into(),
         source: Source::Outcome,
@@ -156,11 +163,11 @@ fn old_row(id: &str, card: &str) -> SessionRow {
     }
 }
 
-/// The page for `id`, or None when nothing names it. `ledger` is the shepherd's directory. A
-/// source that fails leaves its part saying so and its reason in `errors`.
+/// The page for `id`, or None when nothing names it. `shepherd` reads the shepherd's ledger and
+/// the item's budget. A source that fails leaves its part saying so and its reason in `errors`.
 pub fn read(
     runner: &dyn Runner,
-    ledger: &Path,
+    shepherd: &Reader,
     id: &str,
     rows: &[SessionRow],
     state: &[Value],
@@ -181,16 +188,15 @@ pub fn read(
     });
     let mut errors = vec![];
     let mut fail = |source: &str, why: String| errors.push(format!("{source}: {why}"));
-    let item = (!row.item.is_empty())
+    let item = (!row.slug.is_empty())
         .then(|| {
-            queue::show(runner, &row.item)
+            queue::show(runner, &row.slug)
                 .map_err(|e| fail("agent-queue", e))
                 .ok()
         })
         .flatten();
-    let budget = item
-        .as_ref()
-        .and_then(|i| budget(runner, &i.task).map_err(|e| fail("budget", e)).ok());
+    let words = item.as_ref().map(|i| i.item_text.as_str());
+    let budget = words.and_then(|t| budget(shepherd, t).map_err(|e| fail("budget", e)).ok());
     let board = item
         .as_ref()
         .and_then(|i| i.board_row())
@@ -205,8 +211,6 @@ pub fn read(
         Some(vec![])
     } else {
         asks(runner, &row.session_id)
-            .map_err(|e| fail("agent-ask", e))
-            .ok()
     };
     let uses = uses_of(registry, &row.session_id);
     let parts = vec![
@@ -216,7 +220,7 @@ pub fn read(
             None => Part::new("Project", "-"),
         },
         board.unwrap_or_else(|| match &item {
-            None if !row.item.is_empty() => Part::new("Board row", "could not be read").warn(true),
+            None if !row.slug.is_empty() => Part::new("Board row", "could not be read").warn(true),
             _ => Part::new("Board row", "no board row"),
         }),
         epic.unwrap_or_else(|| Part::new("Epic", "no epic")),
@@ -230,22 +234,22 @@ pub fn read(
         lane_part(&row),
         skills_part(&uses),
         asks_part(asks.as_deref()),
-        shepherd_part(&Ledger::read(ledger, &row.session_id), live),
+        shepherd_part(&Ledger::read(shepherd.ledger(), &row.session_id), live),
     ];
     if let Err(e) = &uses {
         fail("transcript", e.clone());
     }
     let outcome = outcome_text(card, ended, &mut fail);
     Some(SessionPage {
-        name: name(&row),
+        head_id: name(&row),
         session_id: row.session_id.clone(),
         target: row.target.clone(),
         bucket: row.bucket.clone(),
         task: row.task.clone(),
-        idle: idle(&row),
+        idle: Shown::sub(&idle(&row)),
         parts,
-        outcome,
-        errors: crate::display::Shown::notes(errors),
+        card_md: outcome,
+        errors: Shown::notes(errors),
         now: Now::of(live),
     })
 }
@@ -253,8 +257,8 @@ pub fn read(
 fn name(r: &SessionRow) -> String {
     if !r.target.is_empty() {
         r.target.clone()
-    } else if !r.item.is_empty() {
-        r.item.clone()
+    } else if !r.slug.is_empty() {
+        r.slug.clone()
     } else {
         r.session_id.chars().take(8).collect()
     }
@@ -273,10 +277,10 @@ fn idle(r: &SessionRow) -> String {
 fn item_part(r: &SessionRow, item: Option<&Item>, live: Option<&Value>) -> Part {
     let label = "Queue item";
     let Some(i) = item else {
-        return if r.item.is_empty() {
+        return if r.slug.is_empty() {
             Part::new(label, "no queue item")
         } else {
-            Part::new(label, format!("{} (could not be read)", r.item)).warn(true)
+            Part::new(label, format!("{} (could not be read)", r.slug)).warn(true)
         };
     };
     let state = serde_json::to_value(i.state).ok();
@@ -305,11 +309,11 @@ fn board_parts(
                 let epic = r.parent.as_deref().map(|e| {
                     let title = f
                         .row(project, e)
-                        .map(|x| format!(" \"{}\"", cap(&x.text, TITLE_MAX)))
+                        .map(|x| format!(" \"{}\"", cap(&x.row_text, TITLE_MAX)))
                         .unwrap_or_default();
                     Part::new("Epic", format!("{e}{title}")).link(Link::to(Kind::Row, e))
                 });
-                let text = format!("{named} \"{}\" ({})", cap(&r.text, TITLE_MAX), r.state);
+                let text = format!("{named} \"{}\" ({})", cap(&r.row_text, TITLE_MAX), r.state);
                 (Part::new(label, text), epic)
             }
             None => (
@@ -435,14 +439,12 @@ fn ci_part(r: &SessionRow, live: Option<&Value>, item: Option<&Item>) -> Part {
     }
 }
 
-/// `fleet-shepherd budget`'s `<size> <usd>`, which owns the sizes and their numbers.
-fn budget(runner: &dyn Runner, task: &str) -> Result<(String, f64), String> {
-    let argv = ["fleet-shepherd", "budget", task].map(String::from);
-    let out = runner.run(&argv)?;
-    let mut f = out.split_whitespace();
-    match (f.next(), f.next().and_then(|n| n.parse().ok())) {
-        (Some(size), Some(usd)) => Ok((size.to_string(), usd)),
-        _ => Err(format!("not <size> <usd>: {}", cap(&out, 40))),
+/// The item's size and its dollars, from the shepherd, which owns the sizes and their numbers.
+fn budget(shepherd: &Reader, task: &str) -> Result<(String, f64), String> {
+    let (size, usd) = shepherd.budget(task)?;
+    match usd.trim().parse() {
+        Ok(n) => Ok((size.to_string(), n)),
+        Err(_) => Err(format!("not dollars: {}", cap(&usd, 40))),
     }
 }
 
@@ -549,10 +551,12 @@ fn uses_part(
 }
 
 /// The asks `session` filed, as `boards::ask_list` reads them.
-fn asks(runner: &dyn Runner, session: &str) -> Result<Vec<boards::Ask>, String> {
-    let mut all = boards::ask_list(runner, boards::AskSet::All)?;
+/// None for a runner with no store (`Runner::asks`), so the page says they could not be read.
+fn asks(runner: &dyn Runner, session: &str) -> Option<Vec<boards::Ask>> {
+    runner.asks()?;
+    let mut all = boards::ask_list(runner, boards::AskSet::All);
     all.retain(|a| a.claude_session == session);
-    Ok(all)
+    Some(all)
 }
 
 fn asks_part(asks: Option<&[boards::Ask]>) -> Part {
@@ -570,7 +574,11 @@ fn asks_part(asks: Option<&[boards::Ask]>) -> Part {
     match open.first() {
         Some(a) if open.len() == 1 => Part::new(
             label,
-            format!("1 open: {} ({}){was}", cap(&a.question, TITLE_MAX), a.id),
+            format!(
+                "1 open: {} ({}){was}",
+                cap(a.question.full(), TITLE_MAX),
+                a.id
+            ),
         )
         .link(Link::tab("home"))
         .warn(true),
@@ -637,8 +645,17 @@ mod tests {
         p.errors.iter().any(|e| e.full().starts_with(prefix))
     }
 
-    /// Answers by the argv's first words; anything else fails, as a missing tool does.
-    struct Fake(Vec<(&'static str, Result<String, String>)>);
+    /// Answers by the argv's first words; anything else fails, as a missing tool does. Its asks
+    /// are the store at `.1`; None reads as a store that could not be read.
+    struct Fake(
+        Vec<(&'static str, Result<String, String>)>,
+        Option<crate::boards::TestAsks>,
+    );
+
+    /// A store with no asks in it.
+    fn no_asks() -> Option<crate::boards::TestAsks> {
+        Some(crate::boards::TestAsks::new("page", ""))
+    }
 
     impl Runner for Fake {
         fn run(&self, argv: &[String]) -> Result<String, String> {
@@ -647,6 +664,9 @@ mod tests {
                 .iter()
                 .find(|(k, _)| line.starts_with(k))
                 .map_or_else(|| Err(format!("{line}: not found")), |(_, r)| r.clone())
+        }
+        fn asks(&self) -> Option<std::path::PathBuf> {
+            self.1.as_ref().map(|s| s.0.clone())
         }
     }
 
@@ -659,35 +679,36 @@ mod tests {
     }
 
     fn tools() -> Fake {
-        let board = json!({"rows": [{"profile": "p", "project": "agent-runtime", "lane": "agent",
+        let board = json!({"rows": [{"profile": "p", "project": "agent-runtime", "owner": "agent",
             "state": "doing", "priority": "", "id": "ar-455", "text": "notice and close", "parent": "ar-400",
             "tags": [], "sheet": "s", "line": 1, "raw": "x", "requested": false}],
-            "done": [{"profile": "p", "project": "agent-runtime", "lane": "agent",
+            "done": [{"profile": "p", "project": "agent-runtime", "owner": "agent",
             "state": "done", "priority": "", "id": "ar-400", "text": "the epic",
             "tags": [], "sheet": "s", "line": 2, "raw": "y", "requested": false}]});
         let asks = tsv("Aa", "pending", "ship it?", SID)
             + &tsv("Bb", "answered", "which?", SID)
             + &tsv("Cc", "pending", "someone else's", "other");
         let item = json!({"slug": "the-item", "state": "running", "priority": "high",
-            "project": "agent-runtime", "row": "agent-runtime:ar-455", "task": "do it", "plan": "/p/from-item.md"});
-        Fake(vec![
-            ("agent-queue show the-item --json", Ok(item.to_string())),
-            ("fleet-shepherd budget do it", Ok("m 25\n".into())),
-            ("notes board --json", Ok(board.to_string())),
-            ("agent-ask list --all", Ok(asks)),
-            (
-                "agentctl-session-outcomes card",
-                Ok("Its title (6f296b73)\n  Time  1h".into()),
-            ),
-        ])
+            "project": "agent-runtime", "row": "agent-runtime:ar-455", "task": "do it #size/m", "plan": "/p/from-item.md"});
+        Fake(
+            vec![
+                ("agent-queue show the-item --json", Ok(item.to_string())),
+                ("notes board --json", Ok(board.to_string())),
+                (
+                    "agentctl-session-outcomes card",
+                    Ok("Its title (6f296b73)\n  Time  1h".into()),
+                ),
+            ],
+            Some(crate::boards::TestAsks::new("page", &asks)),
+        )
     }
 
     fn live_row() -> SessionRow {
         SessionRow {
             key: "lab/dotfiles-agent-6:1".into(),
             bucket: "WORKING".into(),
-            task: "the task".into(),
-            item: "the-item".into(),
+            task: Shown::name("the task"),
+            slug: "the-item".into(),
             target: "lab/dotfiles-agent-6:1".into(),
             session_id: SID.into(),
             pr: Some("12".into()),
@@ -709,20 +730,39 @@ mod tests {
 
     fn text<'a>(p: &'a SessionPage, label: &str) -> &'a str {
         let found = p.parts.iter().find(|x| x.label == label);
-        found.map_or("", |x| x.text.as_str())
+        found.map_or("", |x| x.text.full())
+    }
+
+    /// The shared libs the shepherd reads its budgets from: every size costs $25. Written once,
+    /// as tests run in parallel and one could source it mid-write.
+    fn libs() -> PathBuf {
+        static LOCAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        LOCAL
+            .get_or_init(|| {
+                let d = std::env::temp_dir().join(format!("hub-page-local-{}", std::process::id()));
+                std::fs::create_dir_all(d.join("lib")).unwrap();
+                std::fs::write(
+                    d.join("lib/settings.sh"),
+                    "settings_require() { echo 25; }\n",
+                )
+                .unwrap();
+                d
+            })
+            .clone()
     }
 
     /// A ledger directory of its own for each test, which run in parallel.
-    fn ledger(test: &str, body: &str) -> PathBuf {
+    fn ledger(test: &str, body: &str) -> Reader {
         let d = std::env::temp_dir().join(format!("hub-page-{test}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(SID), body).unwrap();
-        d
+        Reader::new(libs(), d)
     }
 
     /// No shepherd file for any session.
-    fn no_ledger() -> PathBuf {
-        std::env::temp_dir().join(format!("hub-page-none-{}", std::process::id()))
+    fn no_ledger() -> Reader {
+        let d = std::env::temp_dir().join(format!("hub-page-none-{}", std::process::id()));
+        Reader::new(libs(), d)
     }
 
     /// A registry with no session in it, so no transcript is named.
@@ -854,7 +894,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            (p.name.as_str(), p.idle.as_str()),
+            (p.head_id.as_str(), p.idle.text()),
             ("lab/dotfiles-agent-6:1", "3m idle")
         );
         assert_eq!(text(&p, "Queue item"), "the-item (running, high)");
@@ -907,20 +947,20 @@ mod tests {
             .unwrap()
             .iter()
             .any(|x| x["link"] == "#flow/the-item"));
-        assert_eq!(p.outcome, "", "a live session has no card to show");
+        assert_eq!(p.card_md, "", "a live session has no card to show");
         assert!(p.errors.is_empty(), "{:?}", p.errors);
     }
 
     #[test]
     fn a_session_with_no_item_says_so_and_reads_no_item_tools() {
         let row = SessionRow {
-            item: String::new(),
+            slug: String::new(),
             pr: None,
             pr_state: String::new(),
             ..live_row()
         };
         let s = json!({"target": row.target, "session_id": SID, "cwd": "/w/x"});
-        let only_asks = Fake(vec![("agent-ask list --all", Ok(String::new()))]);
+        let only_asks = Fake(vec![], no_asks());
         let d = no_ledger();
         let p = read(&only_asks, &d, SID, &[row], &[s], &no_registry()).unwrap();
         assert_eq!(text(&p, "Queue item"), "no queue item");
@@ -952,13 +992,13 @@ mod tests {
         let mut t = tools();
         let done = json!({"slug": "the-item", "state": "done", "priority": "high", "status": "ok",
             "row": "agent-runtime:ar-999", "plan": "/p/from-item.md", "pr": "o/r#12",
-            "session": "lab:dotfiles-agent-6", "task": "do it"});
+            "session": "lab:dotfiles-agent-6", "task": "do it #size/m"});
         t.0[0].1 = Ok(done.to_string());
         let d = no_ledger();
         let p = read(&t, &d, "the-item", &[row], &[], &no_registry()).unwrap();
-        assert_eq!(p.name, "the-item");
+        assert_eq!(p.head_id, "the-item");
         assert_eq!(p.idle, "ended");
-        assert_eq!(p.outcome, "Its title (6f296b73)\n  Time  1h");
+        assert_eq!(p.card_md, "Its title (6f296b73)\n  Time  1h");
         assert_eq!(text(&p, "Queue item"), "the-item (done, high)");
         assert_eq!(
             text(&p, "Board row"),
@@ -984,19 +1024,19 @@ mod tests {
     fn an_ended_session_with_no_card_yet_says_the_nightly_run_writes_it() {
         let row = SessionRow {
             source: Source::Outcome,
-            item: String::new(),
+            slug: String::new(),
             ..live_row()
         };
-        let no_card = Fake(vec![
-            ("agent-ask list --all", Ok(String::new())),
-            (
+        let no_card = Fake(
+            vec![(
                 "agentctl-session-outcomes card",
                 Err(format!("session-outcomes card: {NO_ROW} for {SID}")),
-            ),
-        ]);
+            )],
+            no_asks(),
+        );
         let d = no_ledger();
         let p = read(&no_card, &d, SID, &[row], &[], &no_registry()).unwrap();
-        assert_eq!(p.outcome, NO_CARD);
+        assert_eq!(p.card_md, NO_CARD);
     }
 
     #[test]
@@ -1005,18 +1045,21 @@ mod tests {
             source: Source::Queue,
             ..live_row()
         };
-        let t = Fake(vec![(
-            "agentctl-session-outcomes card",
-            Err("agentctl-session-outcomes: not found".into()),
-        )]);
+        let t = Fake(
+            vec![(
+                "agentctl-session-outcomes card",
+                Err("agentctl-session-outcomes: not found".into()),
+            )],
+            None,
+        );
         let p = read(&t, &no_ledger(), SID, &[row], &[], &no_registry()).unwrap();
-        assert_eq!(p.outcome, "could not be read");
+        assert_eq!(p.card_md, "could not be read");
         assert!(said(&p, "outcome card: "));
     }
 
     #[test]
     fn an_item_that_cannot_be_read_does_not_claim_it_has_no_board_row() {
-        let t = Fake(vec![("agent-ask list --all", Ok(String::new()))]);
+        let t = Fake(vec![], no_asks());
         let p = read(&t, &no_ledger(), SID, &[live_row()], &[], &no_registry()).unwrap();
         let board = p.parts.iter().find(|x| x.label == "Board row").unwrap();
         assert_eq!(board.text, "could not be read");
@@ -1027,7 +1070,7 @@ mod tests {
     fn a_session_with_phases_and_no_plan_file_still_names_its_next_phase() {
         let s = json!({"phases_done": 1, "phases_total": 3, "next_phase": "P2: the rest"});
         assert_eq!(
-            plan_part(Some(&s), None).text,
+            plan_part(Some(&s), None).text.full(),
             "no plan file  phases 1/3, next: P2"
         );
     }
@@ -1051,12 +1094,12 @@ mod tests {
     fn an_id_that_is_a_rows_own_key_wins_over_another_row_of_the_same_item() {
         let working = SessionRow {
             key: "lab/d:1".into(),
-            item: "the-item".into(),
+            slug: "the-item".into(),
             ..SessionRow::default()
         };
         let queued = SessionRow {
             key: "the-item".into(),
-            item: "the-item".into(),
+            slug: "the-item".into(),
             ..SessionRow::default()
         };
         let rows = [working, queued];
@@ -1090,13 +1133,13 @@ mod tests {
                 "{nobody}"
             );
         }
-        let no_card = Fake(vec![]);
+        let no_card = Fake(vec![], None);
         assert_eq!(read(&no_card, &d, SID, &[], &[], &no_registry()), None);
     }
 
     #[test]
     fn a_source_that_fails_says_so_and_the_rest_still_shows() {
-        let t = Fake(vec![("agent-ask list --all", Err("exit 1".into()))]);
+        let t = Fake(vec![], None);
         let d = no_ledger();
         let p = read(&t, &d, SID, &[live_row()], &[state()], &no_registry()).unwrap();
         assert_eq!(text(&p, "Queue item"), "the-item (could not be read)");
@@ -1105,14 +1148,9 @@ mod tests {
             text(&p, "Worktree"),
             "/w/dotfiles-agent-6  branch feat/x, 2 ahead"
         );
-        assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
+        assert_eq!(p.errors.len(), 1, "{:?}", p.errors);
         assert!(
             p.errors[0].full().starts_with("agent-queue: "),
-            "{:?}",
-            p.errors
-        );
-        assert!(
-            p.errors[1].full().starts_with("agent-ask: "),
             "{:?}",
             p.errors
         );
@@ -1151,7 +1189,7 @@ mod tests {
         s["labels"] = json!(["manual", "chat"]);
         let p = read(&tools(), &d, SID, &[live_row()], &[s], &no_registry()).unwrap();
         assert!(p.now.live);
-        assert_eq!(p.now.fact, "WORKING idle 3m");
+        assert_eq!(p.now.state_fact, "WORKING idle 3m");
         assert_eq!(p.now.labels, ["manual", "chat"]);
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(

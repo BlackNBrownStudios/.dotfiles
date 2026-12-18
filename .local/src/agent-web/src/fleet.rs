@@ -17,8 +17,9 @@ use crate::cache::{self, failed, off, within, EventCache, Keep};
 use crate::infra::{paged, with_tables, ViewQuery};
 use crate::Shared;
 
-/// The files that reach the page as a `fleet` event (main.rs `classify`): the run ledger and
-/// dispatch's verdicts and log.
+/// The files that reach the page as a `fleet` event (watcher.rs `classify`): the run ledger and
+/// dispatch's verdicts. The chain record is an `outbox` event, which Runners re-reads on but
+/// judge-eval does not read.
 const KINDS: [&str; 1] = ["fleet"];
 /// Not every ledger judge-eval scores pushes an event, and a verdict a minute late changes no
 /// decision, so its answer is not kept past this.
@@ -289,6 +290,7 @@ fn page(r: &fleet::runner::Runner, q: &ViewQuery) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hub_core::display::Shown;
 
     fn row(tier: u8, who: &str, state: &str) -> Who {
         Who {
@@ -299,9 +301,9 @@ mod tests {
             since: None,
             cost_24h: None,
             cost_estimated: false,
-            purpose: String::new(),
-            doing: String::new(),
-            under: String::new(),
+            purpose: Shown::default(),
+            doing: Shown::default(),
+            under: Shown::default(),
         }
     }
 
@@ -339,7 +341,7 @@ mod tests {
             axum::extract::Query::<FleetQuery>::try_from_uri(&uri).unwrap();
         assert_eq!((q.rq.as_str(), q.verdicts.vs.as_str()), ("lab", "wrong"));
         let wrong = |question: &str| AskVerdict {
-            question: question.into(),
+            question: Shown::note(question),
             score: "wrong".into(),
             ..Default::default()
         };
@@ -456,7 +458,7 @@ mod tests {
     #[test]
     fn a_runner_page_sends_each_list_as_a_table_under_its_own_keys() {
         let line = |i: usize| fleet::Outcome {
-            word: if i.is_multiple_of(4) {
+            verdict: if i.is_multiple_of(4) {
                 "FAILED"
             } else {
                 "WORKED"
@@ -464,10 +466,10 @@ mod tests {
             .into(),
             ok: Some(!i.is_multiple_of(4)),
             at: Some(i as i64),
-            text: String::new(),
+            text: Shown::default(),
         };
         let r = fleet::runner::Runner {
-            name: "inbox-triage".into(),
+            runner: "inbox-triage".into(),
             activity: (0..20).map(line).collect(),
             calls: fleet::runner::PageCalls {
                 recent: vec![Default::default(); 5],
