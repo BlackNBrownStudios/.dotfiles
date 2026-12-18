@@ -6,12 +6,10 @@
 
 load 'common'
 
-@test "park keeps the ask pending but out of --pending and count; --parked and --open list it; unpark brings it back" {
+@test "a parked ask stays pending but out of --pending and count; --parked and --open list it; unpark brings it back" {
   local id; id="$(post demo 'wear the headset?')"
   post demo 'other?' >/dev/null
-  run "$AGENT_ASK" park "$id" --until '+2 days'
-  assert_success
-  assert_output --partial "parked $id until"
+  park_ask "$id" '+2 days'
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
   assert_line --regexp '^parked_until: 20[0-9-]{8}T[0-9:]{8}Z$'
@@ -47,37 +45,10 @@ load 'common'
   assert_equal "$("$AGENT_ASK" count demo)" 0
 }
 
-@test "park with no --until takes PARK_DAYS for the held item's priority, normal when no item holds it" {
-  export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$BATS_TEST_TMPDIR/park.conf"
-  export AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
-  local held free
-  held="$("$AGENT_ASK" post --project demo --kind gate 'go?')"
-  free="$("$AGENT_ASK" post --project other --kind gate 'go too?')"
-  AQ="$AGENT_ASK_QUEUE_CMD" legacy held "tags: ask:$held=approve" --project demo --priority high "the next phase" >/dev/null
-  "$AGENT_ASK" park "$held" 2>/dev/null
-  "$AGENT_ASK" park "$free" 2>/dev/null
-  assert_equal "$(days_ahead "$("$AGENT_ASK" show "$held" | sed -n 's/^parked_until: //p')")" 3
-  assert_equal "$(days_ahead "$("$AGENT_ASK" show "$free" | sed -n 's/^parked_until: //p')")" 7
-}
-
-@test "park refuses a past date, a bad date and an ask that is not pending" {
-  local id done; id="$(post demo 'a?')"; done="$(post other 'b?')"
-  "$AGENT_ASK" answer "$done" yes 2>/dev/null
-  run "$AGENT_ASK" park "$id" --until '-1 day'
-  assert_failure 2
-  run "$AGENT_ASK" park "$id" --until 'not a date at all'
-  assert_failure 2
-  run "$AGENT_ASK" park "$id" --until
-  assert_failure 2
-  assert_output --partial '--until needs a date'
-  printf 'PARK_DAYS="normal=abc"\n' > "$BATS_TEST_TMPDIR/bad.conf"
-  AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/bad.conf" run "$AGENT_ASK" park "$id"
-  assert_failure 2
-  assert_output --partial 'not a whole number of days'
-  run "$AGENT_ASK" park "$done" --until '+1 day'
-  assert_failure 1
-  assert_output --partial 'only a pending ask parks'
+@test "agent-ask has no park verb: the human's Park button on agent-web is the one park" {
+  local id; id="$(post demo 'wear the headset?')"
+  run "$AGENT_ASK" park "$id" --until '+2 days'
+  assert_failure
   run "$AGENT_ASK" show "$id"
   refute_line --partial 'parked_until:'
 }
@@ -85,7 +56,7 @@ load 'common'
 @test "settle-session leaves a parked ask on other talk in its session, and a named option still answers it" {
   local id other
   id="$(CLAUDE_CODE_SESSION_ID=sid-p "$AGENT_ASK" post --project demo --options 'worn=it is on|later=not yet' 'wear the headset?')"
-  "$AGENT_ASK" park "$id" --until '+2 days' 2>/dev/null
+  park_ask "$id" '+2 days'
   "$AGENT_ASK" settle-session sid-p answered "can you also fix the lint?"
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
@@ -99,16 +70,12 @@ load 'common'
   assert_line 'status: answered'; assert_line 'answer: worn'
 }
 
-@test "park drops a judge arm, sweep passes a parked ask by, and answering it still closes it" {
+@test "sweep passes a parked ask by, and answering it still closes it" {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   local parked open
   parked="$("$AGENT_ASK" post --project demo --options 'fix=fix it|wait=wait' --recommend fix 'fix the flake?')"
   open="$("$AGENT_ASK" post --project other --options 'fix=fix it|wait=wait' --recommend fix 'fix the other flake?')"
-  printf 'assume_answer: fix\nassume_at: 2099-01-01T00:00:00-0800\n' >> "$HOME/.agent/asks/demo/$parked.md"
-  "$AGENT_ASK" park "$parked" --until '+1 day' 2>/dev/null
-  run "$AGENT_ASK" show "$parked"
-  refute_line --partial 'assume_answer:'
-  refute_line --partial 'assume_at:'
+  park_ask "$parked" '+1 day'
   fake_judge "$(score ship_deploy "" "rules say fix failing CI yourself.")"
   export AGENT_ASK_JUDGE_CMD="$BATS_TEST_TMPDIR/judge"
   : > "$BATS_TEST_TMPDIR/judge.calls"

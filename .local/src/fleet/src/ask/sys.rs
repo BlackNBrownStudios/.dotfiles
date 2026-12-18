@@ -473,6 +473,21 @@ impl Env {
         })
     }
 
+    /// An env over `root` with exactly `vars` set, for a unit test.
+    #[cfg(test)]
+    pub fn for_test(root: PathBuf, vars: &[(&str, &str)]) -> Env {
+        Env {
+            ctx: Ctx {
+                vars: vars
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            },
+            root,
+            queue: OnceCell::new(),
+        }
+    }
+
     /// The clock, read each time: a judge call between two reads takes minutes.
     pub fn now(&self) -> i64 {
         clock::now()
