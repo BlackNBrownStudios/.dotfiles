@@ -576,7 +576,7 @@ await_pr() {
 # --partial) hands off the same way: reap's settle_partial parks it on that PR (awaits_checks) instead of requeueing it.
 cmd_handoff() {
   local usage="usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]"
-  local slug="${1:?$usage}" note="" dir="$PWD" f n max="${AGENT_HANDOFF_MAX:-2}" br sha trunk rem rc remote sv="" await="" to=queued
+  local slug="${1:?$usage}" note="" dir="$PWD" f n max="${AGENT_HANDOFF_MAX:-2}" br sha trunk remote sv="" await="" to=queued MERGE_PROOF_REMOTE=origin
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -596,25 +596,13 @@ cmd_handoff() {
   [ -z "$(git -C "$dir" status --porcelain 2>/dev/null)" ] ||
     die "$dir has uncommitted changes: commit and push them first, so the next session starts from them"
   sha="$(git -C "$dir" rev-parse HEAD)"
-  # The trunk and the pushed branch are on the remote the checkout lands on, by so_forge_remote, the rule
-  # agent-land lands by: its Forgejo remote, else origin. A home-config worktree has only `forgejo`, and every
-  # handoff from one was refused for want of an origin (ar-10310).
-  rc=0; rem="$(so_forge_remote "$dir")" || rc=$?
-  case "$rc" in
-    0) rem="${rem%% *}" ;;
-    1) rem=origin ;;
-    *) die "$dir: so_forge_remote exited $rc, so the remote it lands on is unknown (2: Forgejo-canonical with no remote on a listed host)" ;;
-  esac
-  trunk="$(MERGE_PROOF_REMOTE="$rem" merge_proof_ref "$dir")" ||
-    die "$dir has no $rem default branch (merge_proof_ref) to tell its work from the trunk's: git fetch $rem"
+  proof_remote "$dir" || [ $? = 1 ] || die "$dir: so_forge_remote cannot name the remote it lands on (2: Forgejo-canonical with no remote on a listed host)"
+  trunk="$(merge_proof_ref "$dir")" || die "$dir has no $MERGE_PROOF_REMOTE default branch (merge_proof_ref) to tell its work from the trunk's"
   # A head the trunk already holds has no work to carry: the next session starts from the trunk.
   if ! git -C "$dir" merge-base --is-ancestor "$sha" "$trunk" 2>/dev/null; then
     br="$(git -C "$dir" symbolic-ref --short -q HEAD)" || die "$dir is on a detached head: put the work on a branch and push it first"
-    # With agent-land's credentials (host_creds: a worker's Forgejo bot token), and a read that fails says so
-    # rather than reading as a branch to push.
-    remote="$(host_creds git -C "$dir" ls-remote "$rem" "refs/heads/$br" 2>&1)" || die "$dir cannot read $rem: ${remote##*$'\n'}"
-    remote="$(awk -F'\t' -v r="refs/heads/$br" '$2 == r { print $1 }' <<<"$remote")"
-    [ "$remote" = "$sha" ] || die "$br at ${sha:0:12} is not on $rem${remote:+ ($rem has ${remote:0:12})}: push it first (git push $rem $br), so the next session starts from it"
+    remote="$(host_creds git -C "$dir" ls-remote "$MERGE_PROOF_REMOTE" "refs/heads/$br" | cut -f1)" || die "$dir cannot read $MERGE_PROOF_REMOTE: its error is above"
+    [ "$remote" = "$sha" ] || die "$br at ${sha:0:12} is not on $MERGE_PROOF_REMOTE${remote:+ ($MERGE_PROOF_REMOTE has ${remote:0:12})}: push it first (git push $MERGE_PROOF_REMOTE $br), so the next session starts from it"
     sv="$br@$sha"
   fi
   lock

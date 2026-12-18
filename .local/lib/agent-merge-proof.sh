@@ -120,6 +120,13 @@ merge_proof_ref() {
   return 1
 }
 
+# proof_remote <dir> -- sets the caller's MERGE_PROOF_REMOTE to the remote <dir> lands on, as agent-land proves a
+# merge, and returns so_forge_remote's rc (origin-repo.sh, which the caller sources): 1 GitHub or no dir, 2
+# Forgejo-canonical with no listed host, past 2 a forge it cannot read (an unbuilt fleet-forge). fleet-dispatch's
+# close_row, takeover_branch and stranded-PR promote share it with agent-queue's handoff, which a home-config
+# worktree (only a `forgejo` remote) needs to find its trunk (ar-10310).
+proof_remote() { local r rc=0; [ -n "$1" ] || return 1; r=$(so_forge_remote "$1") || rc=$?; [ "$rc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; return "$rc"; }
+
 # ── the proof itself ──────────────────────────────────────────────────────────
 
 # merge_proof REPO_DIR REF BRANCH [EVIDENCE_SHA]
