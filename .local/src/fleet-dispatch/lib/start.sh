@@ -909,13 +909,14 @@ resume_brief() {
   no_human "$slug"
 }
 
-# fix_ci_brief <item json> <harness> -- the brief of an item own_parked_pr requeued red: its work is already
-# its open PR, red at the head `fix_tries:` names, so the session owns that red through the fix-ci skill on
+# fix_ci_brief <item json> <harness> -- the brief of an item own_parked_pr requeued red, or in conflict when the
+# human merges it (`fix_tries: <n> <head> conflict`): its work is already its open PR at the head `fix_tries:`
+# names, so the session owns that red or conflict through the fix-ci skill on
 # the PR's own branch. It never merges: the PR goes back to where it was parked, and a green one gets
 # a lander (own_parked_pr, land_brief).
 fix_ci_brief() {
-  local slug pr n head fj co frc
-  IFS=$'\x1f' read -r slug pr n head < <(jq -r '(.fix_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // "")] | join("\u001f")' <<<"$1")
+  local slug pr n head cfl fj co frc
+  IFS=$'\x1f' read -r slug pr n head cfl < <(jq -r '(.fix_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // ""), (if $t[2] == "conflict" then "conflict" else "" end)] | join("\u001f")' <<<"$1")
   fj=$(pr_fj "$1" "$pr"); frc=$?
   if [ -n "$fj" ]; then co="it is on Forgejo ($fj), so use no gh for it (fix-ci, \"A Forgejo repo\"): $(fj_pr_checkout "$fj" "${pr##*#}")"
   elif [ "$frc" != 0 ]; then co=$(pr_fj_unread "$frc")
@@ -923,7 +924,8 @@ fix_ci_brief() {
   if headless "$2"; then printf 'Read ~/.claude/skills/fix-ci/SKILL.md and follow it for PR %s.\n' "$pr"
   else printf '/fix-ci %s\n' "$pr"; fi
   echo
-  echo "This is agent-queue item $slug. Its PR $pr is red${head:+ at ${head:0:12}} and the session that opened it has ended, so this session owns the red: fix-ci try $n of $DISPATCH_FIX_TRIES."
+  # cfl is "conflict" or empty: ${cfl:+in }${cfl:-red}${cfl:+ with its base} reads "in conflict with its base" or "red".
+  echo "This is agent-queue item $slug. Its PR $pr is ${cfl:+in }${cfl:-red}${cfl:+ with its base}${head:+ at ${head:0:12}}${cfl:+, the human merges it,} and the session that opened it has ended, so this session owns the ${cfl:-red}: fix-ci try $n of $DISPATCH_FIX_TRIES.${cfl:+ Merge its base into its branch and resolve the conflicts first, then fix any red.}"
   echo "Work on the PR's own branch, never a new one: $co (when git says another worktree has the branch, work in that one: git worktree list), fix the red checks at their cause as /fix-ci says, and push to that branch. Never open a second PR."
   echo "Do not merge, and touch no board or sheet row: when the checks are green, or fix-ci stops on a red it cannot fix and files its row, run agent-queue move $slug review and end. Once its checks are green, the next pass gives it a lander (own_parked_pr)."
   if headless "$2"; then no_human "$slug"; else ask_rule; fi
@@ -935,7 +937,7 @@ fix_ci_brief() {
 # agent-land, close it with the reason, or ask the human, and only that.
 land_brief() {
   local slug pr n head why repo='' land_repo='' fj how co close='' frc
-  IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // ""), ($t[2] // "")] | join("\u001f")' <<<"$1")
+  IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, (.own_pr // .pr), $t[0], ($t[1] // ""), (if $t[2] == "conflict" then "conflict" else "" end)] | join("\u001f")' <<<"$1")
   [[ "$pr" != */*#* ]] || { repo=" -R ${pr%#*}"; land_repo=" --repo ${pr%#*}"; }
   fj=$(pr_fj "$1" "$pr"); frc=$?
   if [ -n "$fj" ]; then

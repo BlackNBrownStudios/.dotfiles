@@ -238,6 +238,7 @@ key open_key
 key opened
 key order
 key origin
+key outcome # a pass outcome word, WORKED, NOOP, BLOCKED, FAILED (pass_health.rs)
 key oversees
 key owner
 key owner_href
