@@ -596,7 +596,7 @@ impl Grade {
         let empty = Value::Obj(Vec::new());
         let c = self.live.or(k, &empty);
         let mut v = row(number(c.at("7d")), number(c.at("28d")), false);
-        for x in ["n", "bad_rate", "claude_rate"] {
+        for x in ["n", "unserved", "bad_rate", "claude_rate"] {
             if c.at(x) != &Value::Null {
                 v.push((x.into(), c.at(x).clone()));
             }
@@ -1019,7 +1019,7 @@ mod tests {
     fn grade(limits: &str, counts: &str) -> Grade {
         Grade {
             live: v(
-                r#"{"buzzes":{"7d":3,"28d":"x","n":4},"owner_debt":2,"parity_bad_gap_a":{"7d":0.2}}"#,
+                r#"{"buzzes":{"7d":3,"28d":"x","n":4,"unserved":1},"owner_debt":2,"parity_bad_gap_a":{"7d":0.2}}"#,
             ),
             limits: v(limits),
             counts: v(counts),
@@ -1053,7 +1053,7 @@ mod tests {
         );
         assert_eq!(
             r.at("buzzes").to_json(),
-            r#"{"7d":3,"28d":null,"now":false,"n":4,"threshold":2.0,"bound":"max","status":"past"}"#
+            r#"{"7d":3,"28d":null,"now":false,"n":4,"unserved":1,"threshold":2.0,"bound":"max","status":"past"}"#
         );
         assert_eq!(
             r.at("parity_bad_gap_a").to_json(),
