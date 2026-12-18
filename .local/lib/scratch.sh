@@ -44,16 +44,16 @@ exit_trap_add() {
   for sig in HUP INT TERM; do [ -n "$(trap -p "$sig")" ] || signal_exit "$sig"; done
 }
 
-# scratch_sweep <tool> -- remove the scratch dirs of <tool> that a SIGKILL left, no EXIT trap having run. Only this
-# user's dirs: a dir's pid file names the process that made it, and a live one (a concurrent run) keeps its dir. A dir
-# with no pid file yet is kept for its first minute, the gap between another run's mktemp and its pid write.
+# scratch_sweep <tool> -- remove the scratch dirs of <tool> that a SIGKILL left, no EXIT trap having run: this user's
+# dirs whose pid file names a process that is gone. A dir with no pid file is kept: a run inside scratch_open, or one
+# started before scratch_open wrote pids. kill -0, not /proc, so it holds on the mac-mini too.
 scratch_sweep() {
   local d pid
   for d in "${TMPDIR:-/tmp}/$1."??????; do
     [ -d "$d" ] && [ -O "$d" ] && [ "$d" != "${SCRATCH:-}" ] || continue
     { read -r pid <"$d/pid"; } 2>/dev/null || pid=''
-    if [ -n "$pid" ]; then [ -d "/proc/$pid" ] && continue
-    elif [ -n "$(find "$d" -maxdepth 0 -mmin -1)" ]; then continue; fi
+    [ -n "$pid" ] || continue
+    kill -0 "$pid" 2>/dev/null && continue
     rm -rf -- "$d" || :
   done
 }
@@ -64,7 +64,7 @@ scratch_sweep() {
 # It also removes the dirs a SIGKILL left this tool (scratch_sweep).
 scratch_open() {
   SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX") || return 1
-  printf '%s\n' "$$" >"$SCRATCH/pid"
+  printf '%s\n' "$$" 2>/dev/null >"$SCRATCH/pid" || { rm -rf -- "$SCRATCH"; SCRATCH=''; return 1; }
   scratch_sweep "$1"
   exit_trap_add "(trap '' TERM INT HUP; exec rm -rf -- $(printf %q "$SCRATCH"))"
 }

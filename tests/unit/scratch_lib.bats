@@ -83,14 +83,13 @@ setup() {
   [ ! -e "$stale" ]
 }
 
-# A concurrent run keeps its dir: a live pid, or no pid file yet in the dir's first minute (mktemp before the pid write).
-@test "the sweep keeps a live run's dir and a new dir with no pid file yet (ar-10210)" {
-  mkdir "$TMPDIR/sweep.live01" "$TMPDIR/sweep.fresh1" "$TMPDIR/sweep.olddir"
+# A concurrent run keeps its dir: a live pid, or no pid file (a run inside scratch_open, or one from before the pid file).
+@test "the sweep keeps a live run's dir and a dir with no pid file (ar-10210)" {
+  mkdir "$TMPDIR/sweep.live01" "$TMPDIR/sweep.nopid1"
   echo "$$" > "$TMPDIR/sweep.live01/pid"
-  touch -d '-5 minutes' "$TMPDIR/sweep.olddir"
+  touch -d '-5 minutes' "$TMPDIR/sweep.nopid1"
   run bash -c '. "$1"; scratch_open sweep || exit 9; ls "$TMPDIR"' _ "$LIB"
   assert_success
   assert_line sweep.live01
-  assert_line sweep.fresh1
-  refute_line sweep.olddir
+  assert_line sweep.nopid1
 }
