@@ -192,39 +192,24 @@ fn dispatch(c: &Call) -> Result<i32, String> {
 /// The check a pass starts with and what the pass reads of it: the check, routed or not, a skip,
 /// the routing table, the keys, the debounce and the handing.
 fn gate_op(c: &Call, ctx: &Ctx) -> Result<i32, String> {
-    let words = &c.words;
-    let word = |c: &Call| exactly(c, 1, 1).map(|()| words[0].as_str());
+    let word = || exactly(c, 1, 1).map(|()| c.words[0].as_str());
+    let ledger = || need(c, "--ledger");
+    let state = || ledger().and(exactly(c, 0, 0)).and(need(c, "--state"));
     Ok(match c.op.as_str() {
-        "route" => routes::route_op(ctx, word(c)?),
-        "pass-roles" => routes::pass_roles_op(ctx, word(c)?),
-        "due-keys" => {
-            exactly(c, 0, 0)?;
-            receipts::due_keys_op()
-        }
-        "require-table" => {
-            exactly(c, 0, 0)?;
-            routes::require(ctx).map_or_else(|rc| rc, |_| 0)
-        }
-        op => {
-            need(c, "--ledger")?;
-            match op {
-                "skip" => check::skip_op(ctx, words),
-                "no-pass-why" => check::no_pass_why_op(ctx, word(c)?),
-                "hand-keys" => {
-                    receipts::hand_keys(ctx, word(c)?);
-                    0
-                }
-                _ => {
-                    exactly(c, 0, 0)?;
-                    need(c, "--state")?;
-                    if op == "check" {
-                        check::check_op(ctx)
-                    } else {
-                        check::check_routed_op(ctx)
-                    }
-                }
-            }
-        }
+        "route" => routes::route_op(ctx, word()?),
+        "pass-roles" => routes::pass_roles_op(ctx, word()?),
+        "due-keys" => exactly(c, 0, 0).map(|()| receipts::due_keys_op())?,
+        "require-table" => exactly(c, 0, 0).map(|()| routes::require(ctx).err().unwrap_or(0))?,
+        "skip" => ledger().map(|_| check::skip_op(ctx, &c.words))?,
+        "no-pass-why" => ledger()
+            .and(word())
+            .map(|w| check::no_pass_why_op(ctx, w))?,
+        "hand-keys" => ledger().and(word()).map(|w| {
+            receipts::hand_keys(ctx, w);
+            0
+        })?,
+        "check" => state().map(|_| check::check_op(ctx))?,
+        _ => state().map(|_| check::check_routed_op(ctx))?,
     })
 }
 

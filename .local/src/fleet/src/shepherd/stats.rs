@@ -396,7 +396,7 @@ fn last_line(text: &str) -> &str {
 }
 
 /// `cut -f4`: the fourth tab field, the whole line when it has no tab.
-fn cut4(l: &str) -> &str {
+pub(super) fn cut4(l: &str) -> &str {
     if l.contains('\t') {
         l.split('\t').nth(3).unwrap_or("")
     } else {

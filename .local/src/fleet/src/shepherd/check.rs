@@ -6,14 +6,13 @@
 //! in its prompt). `skip` answers a due line by leaving it, with the reason.
 
 use super::receipts::{self, Keyer};
-use super::routes::{self, Route};
-use super::{budget, close, due, infra, ledger, shared, sys, takeover, Ctx};
+use super::routes::{self, Route, Table};
+use super::{budget, close, due, infra, ledger, shared, stats, sys, takeover, Ctx};
 use crate::acct::accounts::env_set;
 
 /// The due lines a pass owes, or the exit code: 1 for none (the fleet settles), 2 for a table or a
 /// state document it cannot use.
-pub fn check_lines(ctx: &Ctx) -> Result<Vec<String>, i32> {
-    let table = routes::require(ctx)?;
+pub fn check_lines(ctx: &Ctx, table: &Table) -> Result<Vec<String>, i32> {
     ledger::mkdir_ledger(ctx).map_err(|e| ledger::die(&e))?;
     if !sys::state_refresh(ctx, 0) {
         let name = env_set("AGENTCTL_NAME").unwrap_or_else(|| "shepherd".into());
@@ -38,7 +37,7 @@ pub fn check_lines(ctx: &Ctx) -> Result<Vec<String>, i32> {
             sample(ctx);
         }
     }
-    let lines = receipts::receipts(ctx, &table, &due::due_lines(ctx)?);
+    let lines = receipts::receipts(ctx, table, &due::due_lines(ctx)?);
     let settled = ctx.ledger.join(".settled");
     if lines.is_empty() {
         ledger::settle(ctx);
@@ -50,7 +49,7 @@ pub fn check_lines(ctx: &Ctx) -> Result<Vec<String>, i32> {
 
 /// `check`: the lines, exit 0, else 1 or 2.
 pub fn check_op(ctx: &Ctx) -> i32 {
-    match check_lines(ctx) {
+    match routes::require(ctx).and_then(|t| check_lines(ctx, &t)) {
         Ok(lines) => {
             println!("{}", lines.join("\n"));
             0
@@ -65,15 +64,15 @@ pub fn check_routed_op(ctx: &Ctx) -> i32 {
         Ok(t) => t,
         Err(rc) => return rc,
     };
-    let (rc, lines) = match check_lines(ctx) {
-        Ok(l) => (0, l),
-        Err(rc) => (rc, Vec::new()),
+    let lines = match check_lines(ctx, &table) {
+        Ok(l) => l,
+        Err(rc) => return rc,
     };
     for l in lines {
         let (skill, section): Route = table.route(&l).unwrap_or_default();
         println!("{l}\n  -> {skill} (~/.claude/skills/{skill}/SKILL.md), \"{section}\"");
     }
-    rc
+    0
 }
 
 /// Whether `key` is a line due now, else why not. Anything else is refused with the nearest due
@@ -91,19 +90,9 @@ fn known(ctx: &Ctx, k: &Keyer, key: &str) -> Result<(), String> {
     let skipped = sys::slurp(&ctx.ledger.join(".skipped"));
     let lines = due
         .lines()
-        .map(|r| {
-            if r.contains('\t') {
-                r.splitn(4, '\t').nth(3).unwrap_or("")
-            } else {
-                r
-            }
-        })
-        .chain(skipped.lines().map(|r| r.split('\t').next().unwrap_or("")));
-    let keys: Vec<String> = lines
-        .filter(|l| !l.is_empty())
-        .map(|l| k.key(l))
-        .filter(|k| !k.is_empty())
-        .collect();
+        .map(stats::cut4)
+        .chain(skipped.lines().map(|r| receipts::field(r, 0)));
+    let keys: Vec<String> = lines.filter(|l| !l.is_empty()).map(|l| k.key(l)).collect();
     if keys.iter().any(|k| k == key) {
         return Ok(());
     }
@@ -144,16 +133,18 @@ fn nearest(keys: &[String], key: &str) -> String {
     near
 }
 
+const SKIP_USAGE: &str = "usage: fleet-shepherd skip \"<due line>\" \"<why>\"";
+
 /// `skip LINE WHY`: leave a due line, with the reason, until it stops being due or `--skip-max-min`
 /// passes (the receipts expire it), whichever comes first. It logs the skip, so a pass whose only
 /// answer was a skip did something and is not STALLED. A line not due now is refused (exit 2,
 /// nothing stored).
 pub fn skip_op(ctx: &Ctx, words: &[String]) -> i32 {
     let (Some(line), Some(why)) = (words.first(), words.get(1)) else {
-        return ledger::die("usage: fleet-shepherd skip \"<due line>\" \"<why>\"");
+        return ledger::die(SKIP_USAGE);
     };
     if line.is_empty() || why.is_empty() {
-        return ledger::die("usage: fleet-shepherd skip \"<due line>\" \"<why>\"");
+        return ledger::die(SKIP_USAGE);
     }
     if let Err(e) = ledger::mkdir_ledger(ctx) {
         return ledger::die(&e);
@@ -181,7 +172,7 @@ pub fn skip_op(ctx: &Ctx, words: &[String]) -> i32 {
 
 /// `no-pass-why DUE`: why this run starts no pass, exit 0; exit 1 when it should start one.
 pub fn no_pass_why_op(ctx: &Ctx, due: &str) -> i32 {
-    match receipts::no_pass_why(ctx, due) {
+    match receipts::no_pass_why(ctx, &crate::ere::Ere::new(&stats::urgent_re()), due) {
         Some(why) => {
             println!("{why}");
             0

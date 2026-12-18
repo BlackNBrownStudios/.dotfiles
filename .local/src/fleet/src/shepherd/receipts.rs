@@ -34,6 +34,7 @@ pub struct Keyer {
     critical: Ere,
     basis: Ere,
     minutes: Ere,
+    page_target: Ere,
 }
 
 impl Keyer {
@@ -45,73 +46,30 @@ impl Keyer {
             critical: Ere::new("^(critical: [^ ]+ PR #[0-9]+) .*"),
             basis: Ere::new(r"(, expected [0-9]+m) \(([^()]|\([^()]*\))*\)"),
             minutes: Ere::new("[0-9]+m"),
+            page_target: Ere::new(r"^(nudge|escalate) [A-Z]+: ([^ /]+/[^ ]+:[0-9]+)"),
         }
     }
 
-    /// The key of each line of `text`, a line each: no `unhandled:` lead, no ledger call, the
+    /// The key of a due line: no `unhandled:` lead, no ledger call, the
     /// target's window index replaced by its pane id (`hub/dotfiles:6 [%37]` -> `hub/%37`; every
     /// line that names a target carries the tag: nudge, escalate, overdue, limit, pace: parked),
     /// minute counts as Nm, and an overdue line's basis dropped: its `(project-median(274) x1.06
     /// (n=1019))` moves whenever a phase closes, so a skip stored under it stopped matching. A
     /// landing line keeps its project alone, a critical line its target and PR.
-    pub fn key(&self, text: &str) -> String {
-        text.lines()
-            .map(|l| self.key_line(l))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    fn key_line(&self, line: &str) -> String {
+    pub fn key(&self, line: &str) -> String {
         let mut l = line.strip_prefix("unhandled: ").unwrap_or(line).to_string();
         if let Some(i) = l.find("; then: ") {
             l.truncate(i);
         }
-        l = sub(&self.target, &l, r"\1\4\5", false);
+        l = self.target.substitute(&l, r"\1\4\5", false);
         if l.starts_with("pace: parked ") {
-            l = sub(&self.pace_target, &l, r"\1\2", true);
+            l = self.pace_target.substitute(&l, r"\1\2", true);
         }
-        l = sub(&self.landing, &l, r"\1", false);
-        l = sub(&self.critical, &l, r"\1", false);
-        l = sub(&self.basis, &l, r"\1", false);
+        l = self.landing.substitute(&l, r"\1", false);
+        l = self.critical.substitute(&l, r"\1", false);
+        l = self.basis.substitute(&l, r"\1", false);
         self.minutes.replace(&l, "Nm", true)
     }
-}
-
-/// sed's `s/<re>/<with>/` (`all`: `/g`) with `\1` to `\9` in `with` standing for the groups. A `/g`
-/// pattern must not open on `^`: each match after the first is searched for from its own start.
-fn sub(re: &Ere, text: &str, with: &str, all: bool) -> String {
-    let mut out = String::new();
-    let mut at = 0;
-    while let Some(g) = re.captures(&text[at..]) {
-        let rest = &text[at..];
-        let Some((a, b)) = g[0] else { break };
-        out.push_str(&rest[..a]);
-        let mut w = with.chars();
-        while let Some(c) = w.next() {
-            match (c, w.clone().next().and_then(|d| d.to_digit(10))) {
-                ('\\', Some(d)) => {
-                    w.next();
-                    if let Some(Some((x, y))) = g.get(d as usize) {
-                        out.push_str(&rest[*x..*y]);
-                    }
-                }
-                _ => out.push(c),
-            }
-        }
-        at += b;
-        if a == b {
-            let Some(c) = text[at..].chars().next() else {
-                break;
-            };
-            out.push(c);
-            at += c.len_utf8();
-        }
-        if !all {
-            break;
-        }
-    }
-    out.push_str(text.get(at..).unwrap_or_default());
-    out
 }
 
 fn file(ctx: &Ctx, name: &str) -> PathBuf {
@@ -119,7 +77,7 @@ fn file(ctx: &Ctx, name: &str) -> PathBuf {
 }
 
 /// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
-fn field(row: &str, i: usize) -> &str {
+pub(super) fn field(row: &str, i: usize) -> &str {
     row.split('\t').nth(i).unwrap_or("")
 }
 
@@ -166,11 +124,10 @@ pub fn unhandled_min(ctx: &Ctx, urgent: &Ere, line: &str) -> i64 {
 /// Why this run starts no pass (`None`: start one). Nothing due starts none; something due starts
 /// one once `--debounce-min` (less the tick slack) has passed since the last pass started, or at
 /// once for a line the urgent pattern matches.
-pub fn no_pass_why(ctx: &Ctx, due: &str) -> Option<String> {
+pub fn no_pass_why(ctx: &Ctx, urgent: &Ere, due: &str) -> Option<String> {
     if due.is_empty() {
         return Some("nothing due".into());
     }
-    let urgent = Ere::new(&stats::urgent_re());
     if due.lines().any(|l| urgent.is_match(l)) {
         return None;
     }
@@ -256,11 +213,11 @@ struct Tally {
 /// Page a line owed past its unhandled minutes, once while it stays due. A session's due line is
 /// due's `<verb> <BUCKET>: <server>/<session>:<window> ...`, so its target is where the page
 /// points; other lines (pace, infra) point nowhere.
-fn page_owed(ctx: &Ctx, line: &str, key: &str, mins: i64, paged: &mut HashSet<String>) {
+fn page_owed(ctx: &Ctx, k: &Keyer, line: &str, key: &str, mins: i64, paged: &mut HashSet<String>) {
     if paged.contains(key) {
         return;
     }
-    let target = Ere::new(r"^(nudge|escalate) [A-Z]+: ([^ /]+/[^ ]+:[0-9]+)").group(line, 2);
+    let target = k.page_target.group(line, 2);
     let shown = line.find("; then: ").map_or(line, |i| &line[..i]);
     let text = format!("unhandled {mins}m: {shown}");
     let r = format!("tmux:{target}");
@@ -282,7 +239,8 @@ pub fn receipts(ctx: &Ctx, table: &Table, due: &[String]) -> Vec<String> {
     let now = sys::now();
     let early = last_working(ctx);
     expire_skips(ctx, now);
-    let t = tally(ctx, table, due, now, early);
+    let urgent = Ere::new(&stats::urgent_re());
+    let t = tally(ctx, table, &urgent, due, now, early);
     let keys: HashSet<&str> = t
         .keys
         .iter()
@@ -299,7 +257,7 @@ pub fn receipts(ctx: &Ctx, table: &Table, due: &[String]) -> Vec<String> {
     }
     // a rename, because skip reads it too
     let _ = sys::replace(&file(ctx, ".due"), &t.rows);
-    count_unhandled(ctx, &t, early);
+    count_unhandled(ctx, &urgent, &t, early);
     t.owed
         .into_iter()
         .chain(t.out)
@@ -309,9 +267,8 @@ pub fn receipts(ctx: &Ctx, table: &Table, due: &[String]) -> Vec<String> {
 
 /// Each due line keyed, skipped ones left out, and the handed ones a finished pass left owed (paged
 /// once past their minutes); the `.due` rows for them all.
-fn tally(ctx: &Ctx, table: &Table, due: &[String], now: i64, early: bool) -> Tally {
+fn tally(ctx: &Ctx, table: &Table, urgent: &Ere, due: &[String], now: i64, early: bool) -> Tally {
     let k = Keyer::new();
-    let urgent = Ere::new(&stats::urgent_re());
     let skipped_text = sys::slurp(&file(ctx, ".skipped"));
     let skipped: HashSet<&str> = skipped_text.lines().map(|r| field(r, 0)).collect();
     let last = sys::slurp(&file(ctx, ".due"));
@@ -320,6 +277,7 @@ fn tally(ctx: &Ctx, table: &Table, due: &[String], now: i64, early: bool) -> Tal
         .lines()
         .map(str::to_string)
         .collect();
+    let now_s = now.to_string();
     let mut t = Tally::default();
     for line in due.iter().filter(|l| !l.is_empty()) {
         let key = k.key(line);
@@ -335,17 +293,13 @@ fn tally(ctx: &Ctx, table: &Table, due: &[String], now: i64, early: bool) -> Tal
             t.owed.push(format!("unhandled: {line}"));
             t.owed_keys.push(key.clone());
             let mins = (now - handed.parse::<i64>().unwrap_or(0)) / 60;
-            if mins >= unhandled_min(ctx, &urgent, line) {
-                page_owed(ctx, line, &key, mins, &mut paged);
+            if mins >= unhandled_min(ctx, urgent, line) {
+                page_owed(ctx, &k, line, &key, mins, &mut paged);
             }
         } else {
             t.out.push(line.clone());
         }
-        let seen = if seen.is_empty() {
-            now.to_string()
-        } else {
-            seen.to_string()
-        };
+        let seen = if seen.is_empty() { &now_s } else { seen };
         let lead = if owe { "unhandled: " } else { "" };
         t.rows += &format!("{key}\t{}\t{seen}\t{lead}{line}\n", table.role(line));
     }
@@ -356,7 +310,7 @@ fn tally(ctx: &Ctx, table: &Table, due: &[String], now: i64, early: bool) -> Tal
 /// that check is not one more in the streak. Each owed line carries its own count, so two passes
 /// that each leave a different line are no streak; only the same line left again is (2026-11-11:
 /// disjoint lines read as stuck). Nothing owed, and no pass still working, ends every streak.
-fn count_unhandled(ctx: &Ctx, t: &Tally, early: bool) {
+fn count_unhandled(ctx: &Ctx, urgent: &Ere, t: &Tally, early: bool) {
     let p = file(ctx, ".unhandled");
     if t.owed.is_empty() {
         if !early {
@@ -365,7 +319,7 @@ fn count_unhandled(ctx: &Ctx, t: &Tally, early: bool) {
         return;
     }
     let all: Vec<&str> = t.owed.iter().chain(&t.out).map(String::as_str).collect();
-    if no_pass_why(ctx, &(all.join("\n") + "\n")).is_some() {
+    if no_pass_why(ctx, urgent, &(all.join("\n") + "\n")).is_some() {
         return;
     }
     sys::touch(&p);
@@ -422,14 +376,6 @@ mod tests {
             cases[0].1,
             "a key is its own key"
         );
-    }
-
-    #[test]
-    fn sub_reads_group_references_and_keeps_the_rest() {
-        let re = Ere::new("(a+)(b)");
-        assert_eq!(sub(&re, "xaabyab", r"\2\1", false), "xbaayab");
-        assert_eq!(sub(&re, "xaabyab", r"\2\1", true), "xbaayba");
-        assert_eq!(sub(&re, "none", r"\1", true), "none");
     }
 
     #[test]
@@ -495,17 +441,18 @@ mod tests {
         let s = Scratch::new("shep-nopass");
         let c = ctx(&s.0);
         std::fs::create_dir_all(&c.ledger).unwrap();
-        assert_eq!(no_pass_why(&c, "").as_deref(), Some("nothing due"));
-        assert_eq!(no_pass_why(&c, "finding: a\n"), None, "no pass has run");
+        let u = Ere::new(&stats::urgent_re());
+        assert_eq!(no_pass_why(&c, &u, "").as_deref(), Some("nothing due"));
+        assert_eq!(no_pass_why(&c, &u, "finding: a\n"), None, "no pass has run");
         std::fs::write(
             c.ledger.join(".pass"),
             format!("id\t{}\t1\t%1\n", sys::now() - 300),
         )
         .unwrap();
         assert_eq!(
-            no_pass_why(&c, "finding: a\nfinding: b\n").as_deref(),
+            no_pass_why(&c, &u, "finding: a\nfinding: b\n").as_deref(),
             Some("2 due, none urgent, last pass 5m ago")
         );
-        assert_eq!(no_pass_why(&c, "watch: a\n"), None, "urgent");
+        assert_eq!(no_pass_why(&c, &u, "watch: a\n"), None, "urgent");
     }
 }
