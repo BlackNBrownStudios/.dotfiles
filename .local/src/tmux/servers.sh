@@ -581,7 +581,7 @@ _hop_client() {
   info="$(tmux display-message -p "#{client_pid}"$'\t'"#{client_tty}" 2>/dev/null)" || return 1
   IFS=$'\t' read -r pid tty <<<"$info"
   [ -n "$pid" ] && [ -n "$tty" ] && [ -r "/proc/$pid/environ" ] || return 1
-  tok="$(tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | sed -n 's/^TMX_HOP_TOKEN=//p')"
+  tok="$(tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | sed -n 's/^TMX_HOP_TOKEN=//p')"
   tok="${tok%%$'\n'*}"
   _hop_token_ok "$tok" || return 1
   printf '%s\t%s\n' "$tty" "$tok"
@@ -1164,9 +1164,10 @@ cmd_pick() {
   command -v fzf >/dev/null 2>&1 || die "fzf not installed"
   local dir q choice srv sess win
   dir="$(mktemp -d)" || die "no temp dir"
-  trap 'rm -rf "$dir"' EXIT        # a killed picker (fzf's Ctrl-C, a closed popup) still frees it
+  # A kill or a closed popup skips the rm below; exec (the hop) skips this trap, so that rm stays.
+  trap "rm -rf $(printf '%q' "$dir")" EXIT; trap 'exit 143' TERM HUP INT
   _all_rows > "$dir/rows"
-  [ -s "$dir/rows" ] || die "no tmux servers are running"
+  [ -s "$dir/rows" ] || { rm -rf "$dir"; die "no tmux servers are running"; }
   : > "$dir/open"
   q="$(printf '%q' "$SELF")"
   export TMX_PICK_DIR="$dir"
@@ -1182,7 +1183,7 @@ cmd_pick() {
     --bind "right-click:transform:$q tree-fold {5}" \
     --bind 'double-click:ignore' \
     --bind "change:reload:$q tree-rows {q}")"
-  rm -rf "$dir"; trap - EXIT      # before the hop: _enter may exec tmux, which skips the trap
+  rm -rf "$dir"                    # before the hop: _enter may exec tmux
   [ -n "$choice" ] || return 0
 
   # Cut by hand, not `IFS=$'\t' read`: a tab is IFS whitespace, so read folds a world row's

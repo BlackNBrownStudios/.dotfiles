@@ -5,6 +5,7 @@ use crate::queue::{Item, Stats, LIST_FAILED};
 use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
+mod held;
 mod promote;
 pub(crate) mod rail;
 mod snapshot_counts;
@@ -94,7 +95,7 @@ fn stuck() -> Pipeline {
     d.moves_24h = Some(1068);
     (d.score, d.measure, d.measure_bound) = (Some(1.06), Some(64.0), Some(60.0));
     d.held = Some(Shown::note("slots, 41 live sessions over the target of 40"));
-    d.held_kind = Some("slots".into());
+    d.held_kind = Some("pace".into());
     d.clears = Some(Shown::next("Clears when a session ends"));
     d.why = vec![
         Reason {
@@ -1301,9 +1302,10 @@ fn gate_facts(gates: Option<Vec<crate::pipeline::GateWait>>, key: &str) -> Vec<S
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), key).facts)
 }
 
-/// P4: the dispatch link says what each gate holds now and how long its ended waits took.
+/// P4: the dispatch link says how long each gate's ended waits took; what is held now is the
+/// pass's own count (ar-10156), so the snapshot's held column says nothing here.
 #[test]
-fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
+fn dispatch_says_how_long_each_gates_waits_took() {
     use crate::pipeline::GateWait;
     let gate = |gate: &str, held, oldest, ended, p50, p90| GateWait {
         gate: gate.into(),
@@ -1321,14 +1323,12 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
         ]),
         "dispatch",
     );
-    let has = |f: &str| facts.iter().any(|x| x == f);
-    assert!(
-        has("Held at gates now: judge 2 (oldest 3h00m), load 1 (oldest 20m)"),
-        "{facts:?}"
-    );
-    assert!(
-        has("Gate waits, 24h: hold 5 (p50 30m, p90 40m), load 3 (p50 12m, p90 1h05m)"),
-        "{facts:?}"
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|f| f.starts_with("Held at gates") || f.starts_with("Gate waits"))
+            .collect::<Vec<_>>(),
+        ["Gate waits, 24h: hold 5 (p50 30m, p90 40m), load 3 (p50 12m, p90 1h05m)"]
     );
     // An unread log says so; NEGATIVE CONTROL: an empty gate list says nothing.
     let facts = gate_facts(None, "dispatch");

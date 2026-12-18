@@ -124,13 +124,13 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   # ar-9811: it parks in review, where its after: item or the rest of its PRs release it, and asks only once it
   # has sat DISPATCH_ORPHAN_HOURS unreleased: then it files no row, asks keyed by its cause and waits on that ask
-  # in waiting/, where the answer requeues it (agent-ask requeue_waiting).
+  # in queued/, held by its ask: tag until the answer releases it (ar-10131).
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
   refute_output --partial '(ask '
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id, waiting on ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
   assert_not_called 'ptask game --agent add'
   grep -q 'o/game#12 merged as a partial and two runs ended without the final landing' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
   # ar-2897: parked, it is settled. NEGATIVE CONTROL: before reap_stuck every later pass logged it again
@@ -139,7 +139,7 @@ load 'fleet_dispatch_reap_ended'
   refute_output --partial 'fix-crash'
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   assert_equal "$(grep -c 'its requeued run ended without it' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(cat "$HOME"/.agent/asks/*/*.md | grep -c '^blocker: fleet-dispatch/game:')" 1
 }

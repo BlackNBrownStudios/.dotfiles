@@ -75,3 +75,24 @@ ask() {
   mkdir -p "$SANDBOX/$m/asks/p"
   { printf 'id: A1\nproject: p\nstatus: %s\nquestion: ship it?\n' "$st"; printf '%s\n' "$@"; } > "$SANDBOX/$m/asks/p/A1.md"
 }
+
+# Helpers the clone and backup files share.
+tip() { git -C "$1" rev-parse master; }
+
+# snap <remote>: the tree of backup's snapshot branch; on_snap <remote> <path> prints a file of it.
+snap() { git -C "$1" rev-parse -q --verify 'snapshot^{tree}'; }
+on_snap() { git -C "$1" show "snapshot:$2"; }
+
+# master_tree <remote>: the tree of its master, which a snapshot of the same HEAD matches.
+master_tree() { git -C "$1" rev-parse 'master^{tree}'; }
+
+# notes_clone <name>: a ~/.notes clone with both remotes, as notes-sync-bootstrap.sh leaves it.
+notes_clone() {
+  git clone -q "$ORIGIN" "$SANDBOX/$1"
+  git -C "$SANDBOX/$1" remote add backup "$BACKUP"
+}
+
+# notes_on <name> <args...>: run the notes store's sync as that machine, with its own state dir.
+notes_on() { local m="$1"; shift; HOME="$SANDBOX/home-$m" NOTES_DIR="$SANDBOX/$m" "$BIN" --store notes "$@"; }
+
+pages() { grep -c '^agent-notify' "$NOTES_FIXTURE/calls.log" 2>/dev/null || true; }

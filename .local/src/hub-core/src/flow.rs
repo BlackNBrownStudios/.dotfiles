@@ -27,6 +27,7 @@ use std::collections::BTreeMap;
 
 pub use crate::display::Fact;
 use crate::display::Shown;
+use crate::pass_health::Held;
 use crate::pipeline::{Pipeline, Problem, Step};
 use crate::queue::{Queue, Recent, State, Stats};
 use crate::reading::NOT_READ;
@@ -113,6 +114,9 @@ fn stop_text(s: &Step) -> String {
 
 /// How old the snapshot may be before the line says so: three missed 10-minute ticks.
 const STALE_SECS: i64 = 30 * 60;
+
+/// How many held causes the up-next node shows as sublines; the panel lists them all.
+const HELD_SUBS: usize = 3; // mechanism: the node's shape on the rail, as cards' ROWS_SHOWN, not a per-host choice
 
 /// The snapshot's age in words: minutes, then hours, then days; a fresh one is `under 1m`.
 fn snapshot_age(secs: i64) -> Shown {
@@ -693,7 +697,7 @@ fn clears(s: &Step) -> Option<Fact> {
 
 /// A link's panel lines: what binds it against its bound, why its passes went as they did, and
 /// what clears it. A line that says zero says nothing.
-fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<Fact> {
+fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>, held: &[Held]) -> Vec<Fact> {
     let mut facts = vec![];
     let dur = agent_core::fmt::age_min;
     if let Some(s) = s {
@@ -709,7 +713,7 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<Fact> {
         }
         facts.extend(why_line(key, s));
         match key {
-            "dispatch" => facts.extend(gate_lines(s)),
+            "dispatch" => facts.extend(gate_lines(s, held)),
             "promote" => facts.extend(promote_lines(s)),
             _ => {}
         }
@@ -722,24 +726,24 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<Fact> {
     facts
 }
 
-/// The dispatch gates in words, from the snapshot's `gates`: what each holds now and how long the
-/// waits that ended took. `Held at gates now` / `judge 12 (oldest 3h00m), load 4 (oldest 20m)` and
-/// `Gate waits, 24h` / `load 30 (p50 12m, p90 1h05m)`; a list with nothing held or ended says
-/// nothing, and an unread one says so, never a quiet gate.
-fn gate_lines(s: &Step) -> Vec<Fact> {
+/// The dispatch gates in words. `Held at gates now` / `core-only 9, memory on razer-laptop 3` is
+/// what the newest pass held by cause (`Verdict::held_by`, the pass's own count), and
+/// `Gate waits, 24h` / `load 30 (p50 12m, p90 1h05m)` is how long the waits that ended took, from
+/// the snapshot's `gates`. Nothing held or ended says nothing; an unread log says so.
+fn gate_lines(s: &Step, held: &[Held]) -> Vec<Fact> {
+    let mut out = vec![];
+    if !held.is_empty() {
+        out.push(fact("Held at gates now", held_words(held, held.len())));
+    }
     let dur = agent_core::fmt::age_min;
     let opt = |m: Option<f64>| m.map_or("-".to_string(), dur);
     let Some(gates) = s.gates.as_deref() else {
-        return vec![fact(
+        out.push(fact(
             "Gate waits",
             format!("{NOT_READ} (the chain event log)"),
-        )];
+        ));
+        return out;
     };
-    let held: Vec<String> = gates
-        .iter()
-        .filter(|g| g.held > 0)
-        .map(|g| format!("{} {} (oldest {})", g.gate, g.held, opt(g.oldest_min)))
-        .collect();
     let mut ended: Vec<_> = gates.iter().filter(|g| g.ended_24h > 0).collect();
     ended.sort_by(|a, b| {
         (std::cmp::Reverse(a.ended_24h), &a.gate).cmp(&(std::cmp::Reverse(b.ended_24h), &b.gate))
@@ -751,14 +755,20 @@ fn gate_lines(s: &Step) -> Vec<Fact> {
             format!("{} {} (p50 {p50}, p90 {p90})", g.gate, g.ended_24h)
         })
         .collect();
-    let mut out = vec![];
-    if !held.is_empty() {
-        out.push(fact("Held at gates now", held.join(", ")));
-    }
     if !ended.is_empty() {
         out.push(fact("Gate waits, 24h", ended.join(", ")));
     }
     out
+}
+
+/// The first `top` causes the pass held, `core-only 9`, in the pass's order (most first).
+fn held_words(held: &[Held], top: usize) -> String {
+    let words: Vec<String> = held
+        .iter()
+        .take(top)
+        .map(|h| format!("{} {}", h.cause.full(), h.n))
+        .collect();
+    words.join(", ")
 }
 
 /// The promote stage over 24h, from the snapshot's `promote_24h`: what it promoted, the rows it held
@@ -1094,6 +1104,13 @@ impl Ctx<'_> {
         self.queue.filter(|q| q.list_read())
     }
 
+    /// What the newest pass held by cause, from the flow verdict; none when it was not read.
+    fn held_by(&self) -> &[Held] {
+        self.queue
+            .and_then(|q| q.verdict.as_ref())
+            .map_or(&[], |v| &v.held_by)
+    }
+
     fn node(&self, st: &StateDef, is_first: bool) -> Node {
         let s = self.step(&st.id);
         let (count, to, table) = self.sourced(&st.id);
@@ -1127,7 +1144,8 @@ impl Ctx<'_> {
         }
     }
 
-    /// A state's sublines: past bound (and the growth while it grows), then its own part.
+    /// A state's sublines: past bound (and the growth while it grows), then its own part; up
+    /// next adds the top 3 causes the newest pass held its work by (`core-only 9`).
     fn subs(&self, n: &mut Node) {
         if n.hot {
             let grew = (self.step(&n.key))
@@ -1157,6 +1175,15 @@ impl Ctx<'_> {
                 to: None,
                 hot,
             });
+        }
+        if n.key == "queued" {
+            for h in self.held_by().iter().take(HELD_SUBS) {
+                n.subs.push(Sub {
+                    text: Shown::note(&held_words(std::slice::from_ref(h), 1)),
+                    to: None,
+                    hot: false,
+                });
+            }
         }
     }
 
@@ -1278,7 +1305,7 @@ impl Ctx<'_> {
             held: r.held.clone(),
             hot: s.is_some_and(past_bound),
             question: r.question.clone(),
-            facts: link_facts(&r.stage, s, self.step("review")),
+            facts: link_facts(&r.stage, s, self.step("review"), self.held_by()),
             problems_n,
             problems,
             said: vec![],
