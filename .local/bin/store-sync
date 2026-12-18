@@ -89,7 +89,7 @@ BRANCH=master
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/scratch.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # scratch_mktemp: every temp under one dir the EXIT trap removes
 # shellcheck source=../lib/chain-event.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins turn; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
@@ -135,7 +135,7 @@ rotate_log() {
   # tr: a NUL run from an unclean shutdown makes grep read the log as binary and find no line.
   local last
   last=$(tr -d '\0' < "$LOG" | grep -E '^\[[^]]*\] \[[^]]*\] COMPLETE:' | tail -n 1)
-  { [ -z "$last" ] || tr -d '\0' < "$LOG" | tail -n 1000 | grep -qxF -- "$last" || printf '%s\n' "$last"
+  { [ -z "$last" ] || grep -qxF -- "$last" <<<"$(tr -d '\0' < "$LOG" | tail -n 1000)" || printf '%s\n' "$last"
     tr -d '\0' < "$LOG" | tail -n 1000; } > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
 }
 
@@ -820,13 +820,14 @@ lease_theirs() {
 # every dispatch start, until a hand merge (2026-12-17 13:00, ar-10158). rc 1, nothing printed, when no conflict is
 # on a lease path, or one is a directory on a side (a file/directory clash is a person's call).
 settle_lease() {
-  local ref="$1" tree p win idx t rc=0 paths=() lease=() rest=()
+  local ref="$1" tree p win idx t rc=0 leased paths=() lease=() rest=()
   tree=$(head -n 1 <<<"$2")
   mapfile -t paths < <(tail -n +2 <<<"$2" | sed '/^$/d' | sort -u)
   [ "${#paths[@]}" -gt 0 ] || return 1
   mapfile -t lease < <(printf '%s\n' "${paths[@]}" | g check-attr --stdin merge | awk -F': merge: ' '$2 == "lease" { print $1 }')
   [ "${#lease[@]}" -gt 0 ] || return 1
-  for p in "${paths[@]}"; do printf '%s\n' "${lease[@]}" | grep -qxF -- "$p" || rest+=("$p"); done
+  leased=$(printf '%s\n' "${lease[@]}")
+  for p in "${paths[@]}"; do grep -qxF -- "$p" <<<"$leased" || rest+=("$p"); done
   for p in "${lease[@]}"; do
     for t in HEAD "$ref"; do
       [ "$(g cat-file -t "$t:$p" 2>/dev/null || echo blob)" = blob ] || return 1
@@ -1403,8 +1404,7 @@ cmd_sync() {
   fi
 }
 
-# Each verb's temps live in this run's SCRATCH, removed however the run ends (tests/lint.sh rule 10).
-scratch_open store-sync || exit 1
+scratch_open store-sync || SCRATCH=''   # no scratch dir: scratch_mktemp falls back to the system temp dir
 case "${1:-}" in
   join | fresh | merge-hold | merge-ask) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
   merge-derived) shift; cmd_merge_derived "$@" ;;

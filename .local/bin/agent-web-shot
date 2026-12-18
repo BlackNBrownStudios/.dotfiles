@@ -270,7 +270,7 @@ printf 'existing %s\n' "$k"
 """
 DROP_KEY = r"""
 IFS= read -r k; f="${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/login.key"
-[ "$(tr -d '[:space:]' <"$f" 2>/dev/null)" = "$k" ] && rm -f "$f"
+[ "$(tr -d '[:space:]' 2>/dev/null <"$f")" = "$k" ] && rm -f "$f"
 exit 0
 """
 # The site list copy agent-web keeps on its own host (sites.rs), read there, not here; nothing when there is none.

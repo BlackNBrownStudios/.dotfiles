@@ -1355,25 +1355,34 @@ test("a failed read of the projects says so in the add dialog, and Add says it t
   assert.doesNotMatch(run("qFields()"), /not read/);
 });
 
-test("the rail's head says its verdict line once, with that line's links; a stage's question heads its panel", () => {
+test("the rail's head is its own sentence; a verdict line is said under its entry with its links; a stage's question heads its panel", () => {
   const LINE = "An urgent item sat ready too long.";
   const said = [{ line: sh("note", LINE), tone: "bad", to: "#fleet/dispatch", run: "fleet-dispatch" }, { line: sh("note", "22 more could start."), tone: "warn", to: "", run: "" }];
-  const r = rail({ links: { dispatch: { said, question: sh("note", "What starts a session on a ready item?") } }, head: { text: sh("note", `Bottleneck: dispatch, ${LINE}`), tone: "bad", key: "dispatch", said: 0 } });
+  const HEAD = "Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land.";
+  const r = rail({ links: { dispatch: { said, question: sh("note", "What starts a session on a ready item?") } }, head: { text: sh("note", HEAD), tone: "warn", key: "review" } });
   const h = drawStrip(r, null, "dispatch");
-  assert.equal(h.split(LINE).length - 1, 1, "the head's line is said once");
-  assert.match(h, /Bottleneck: dispatch, An urgent item sat ready too long\. <a class="glink" href="#fleet\/dispatch">open<\/a>/, "the head carries the line's open link");
+  assert.match(h, /<div class="cline warn">Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier \(19\)\. Owner: agent-land\.<\/div>/, "the head, in its tone, with no links");
+  assert.equal(h.split(LINE).length - 1, 1, "the verdict line is said once");
+  assert.match(h, /<b>dispatch<\/b> An urgent item sat ready too long\. <a class="glink" href="#fleet\/dispatch">open<\/a>/, "under its entry, with its open link");
   assert.equal((h.match(/data-abar="flow:fleet-dispatch"/g) || []).length, 1, "and its Run now, once");
   assert.match(h, /<b>dispatch<\/b> 22 more could start\./, "the other lines stay");
   assert.match(h, /<div class="muted fq">What starts a session on a ready item\?<\/div>/);
-  // NEGATIVE CONTROL: the same head text with no said index matches nothing, so both lines show
-  // and the head has no links: the match is hub-core's index, never the sentence.
-  const bare = drawStrip(rail({ links: { dispatch: { said } }, head: { text: sh("note", `Bottleneck: dispatch, ${LINE}`), tone: "bad", key: "dispatch" } }), null, "dispatch");
-  assert.equal(bare.split(LINE).length - 1, 2);
-  // NEGATIVE CONTROL: a head built from no said line (a held link) leaves every said line in place.
-  const held = drawStrip(rail({ links: { dispatch: { said } } }), null, "dispatch");
-  assert.equal(held.split(LINE).length - 1, 1);
-  assert.match(held, /<b>dispatch<\/b> An urgent item/);
+  // NEGATIVE CONTROL: with no head every said line is still in place, and no head line is drawn.
+  const bare = drawStrip(rail({ links: { dispatch: { said } }, head: null }), null, "dispatch");
+  assert.equal(bare.split(LINE).length - 1, 1);
+  assert.doesNotMatch(bare, /Bottleneck/);
   assert.doesNotMatch(drawStrip(rail(), null, "dispatch"), /class="muted fq"/, "no question, no empty line");
+});
+
+test("on a PR's panel links its oldest PR off the page and leaves its land failures as sublines", () => {
+  const URL = "https://github.com/o/r/pull/7";
+  const subs = [{ text: sh("note", "failed checks: fast tier 19"), to: null, hot: false },
+    { text: sh("note", "oldest r#7, 2.0d"), to: null, href: URL, hot: false }];
+  const h = drawStrip(rail({ nodes: { review: { subs } } }), null, "review");
+  assert.match(h, /<span class="rsub">failed checks: fast tier 19<\/span><span class="rsub">oldest r#7, 2\.0d<\/span>/, "both under the node");
+  assert.match(h, /<div class="ract"><a class="glink" href="https:\/\/github\.com\/o\/r\/pull\/7">oldest r#7, 2\.0d<\/a>/, "the oldest PR is a link in the panel");
+  // NEGATIVE CONTROL: a subline with no href and no view is no link.
+  assert.doesNotMatch(h, /<a class="glink"[^>]*>failed checks/);
 });
 
 // agent-web-shot waits on #main's data-drawn. A page opened on `#flow/inbox` learns the inbox is the

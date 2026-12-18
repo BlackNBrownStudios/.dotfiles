@@ -27,10 +27,9 @@
 # which links a crate link the pull added (the deploy keeps a home link into one that dangles until
 # its crate is built, so a failed build loses no command), and restarts a running unit named after
 # one whose binary is newer than the unit (agent-web), then runs the crate's deploy-check when it
-# ships one (deploy_check: agent-web times every tab); notes, a published copy, is rebuilt in the
-# checkout and republished through notes-bootstrap --build-only. A
-# persistent agentctl runner is one long-lived process that keeps the code it parsed at start, so
-# every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
+# ships one (deploy_check: agent-web times every tab); notes, a published copy, builds the same way
+# and goes over that copy (notes_live). A persistent agentctl runner is one long-lived process that
+# keeps the code it parsed at start, so every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
 # scheduled runner fires only once `agentctl reload` writes its timer, so every pass runs one when a
 # timer lags its conf (missing, older, or left with no scheduled conf).
 # `git merge --ff-only` refuses rather than overwrite a dirty or untracked file, so local work is
@@ -76,6 +75,9 @@ BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agen
 # use. Why: at cargo's default (every CPU) a cold build held ctl-hel1 at load 8.78 on 4 CPUs (hc-2223);
 # nice does not lower the load average, the job count does.
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
+# What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
+# (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).
+BUILD_JOB_MB=2800 # mechanism: a measured peak of agent-web's rustc, not an operator choice
 # One deadline for every build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
 BUILD_DEADLINE=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
@@ -103,20 +105,55 @@ capped() {
   if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift && "$@"; fi
 }
 
-# building <secs> <cmd...>: a build under the pass's time cap, at most BUILD_JOBS jobs (default half of
-# nproc, which counts only the CPUs of this process's cpuset, at least 1), at nice 19 and in the idle IO
+# build_mem_mb -> the memory a build may hold, in MiB: DOTFILES_AUTOPULL_BUILD_MEM_MB, else half of
+# MemTotal; empty where /proc/meminfo is missing (macOS), and the build then runs unbounded.
+build_mem_mb() {
+  local m=${DOTFILES_AUTOPULL_BUILD_MEM_MB:-}
+  case $m in '' | *[!0-9]* | 0)
+    m=$(awk '/^MemTotal:/ {print int($2 / 2048)}' /proc/meminfo 2>/dev/null) ;;
+  esac
+  case $m in *[!0-9]*) m='' ;; esac
+  echo "$m"
+}
+
+# building <secs> <cmd...>: a build under the pass's time cap, in its own transient scope with a MemoryMax,
+# at most BUILD_JOBS jobs (default half of nproc, which counts only the CPUs of this process's cpuset, at
+# least 1, and no more than the memory budget holds at BUILD_JOB_MB each), at nice 19 and in the idle IO
 # class, so it yields to the control units and the sessions sharing the host. ionice -t runs the build
-# even where the class cannot be set; macOS has no ionice and no nproc.
+# even where the class cannot be set; macOS has no ionice, nproc, systemd-run or /proc/meminfo.
+# Why the scope: the build ran in the caller's session scope of the user slice, so rustc of agent-web at
+# 2.8 GB and 1.9 GB (two jobs) filled ctl-hel1's 6 GB user@1000 and the kernel killed hub, a bystander
+# (2026-12-17 21:15, hc-2246). In a scope of its own the kill is the build's (choom 1000 makes it the
+# victim), and a failed build is retried by the next pass.
+# scope_ok: a scope with these properties can start here (a user manager without memory delegation
+# refuses it); probed once per pass, so a refusing host builds unbounded instead of never building.
+scope_ok() {
+  [ -n "${SCOPE_OK:-}" ] || {
+    if capped 10 systemd-run --user --scope --quiet --collect -p MemorySwapMax=0 true >/dev/null 2>&1; then SCOPE_OK=yes; else SCOPE_OK=no; fi
+  }
+  [ "$SCOPE_OK" = yes ]
+}
+
 building() {
-  local secs=$1 jobs=$BUILD_JOBS n
+  local secs=$1 jobs=$BUILD_JOBS n mem cap return_unscoped=''
   shift
+  mem=$(build_mem_mb)
   case $jobs in
     '' | *[!0-9]* | 0)
       n=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
       case $n in '' | *[!0-9]*) n=2 ;; esac
-      jobs=$((n / 2 < 1 ? 1 : n / 2)) ;;
+      jobs=$((n / 2 < 1 ? 1 : n / 2))
+      if [ -n "$mem" ]; then
+        cap=$((mem / BUILD_JOB_MB < 1 ? 1 : mem / BUILD_JOB_MB))
+        [ "$jobs" -le "$cap" ] || jobs=$cap
+      fi ;;
   esac
+  if command -v choom >/dev/null 2>&1; then set -- choom -n 1000 -- "$@"; fi
   if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
+  if [ -n "$mem" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && command -v systemd-run >/dev/null 2>&1; then
+    scope_ok || return_unscoped=1
+    [ -n "${return_unscoped:-}" ] || set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "$@"
+  fi
   capped "$secs" env CARGO_BUILD_JOBS="$jobs" nice -n 19 "$@"
 }
 
@@ -169,7 +206,7 @@ attach_missing() {
 attach_manager() {
   local why stale
   command -v systemctl >/dev/null 2>&1 || return 0
-  if printf '%s\n' "$1" | grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/'; then
+  if grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/' <<<"$1"; then
     why="linked a user unit or environment.d file"
   else
     stale=$(stale_units)
@@ -297,7 +334,7 @@ deploy_check() {
 # rust_targets <rev> -> the built binary path of each Rust tool at <rev>, once: each crate link <rev>
 # tracks (agent-queue) first, since it dangles until its crate is built and the build budget is
 # shared, then a link in ~/.local/bin into <public checkout>/.local/src/<crate>/target/release/<bin>
-# (build_local_rust_tools writes them).
+# (build_local_rust_tools writes them), then notes when notes_live finds its published copy.
 rust_targets() {
   local link target
   {
@@ -307,7 +344,25 @@ rust_targets() {
       target=$(readlink "$link")
       case $target in "${REPOS[0]}"/.local/src/*/target/release/*) printf '%s\n' "$target" ;; esac
     done
+    ! notes_live >/dev/null || printf '%s\n' "$NOTES_TARGET"
   } | awk '!seen[$0]++'
+}
+
+# notes_live -> the published copy ~/.local/bin/notes links (~/.local/lib/notes/notes, notes-bootstrap's
+# install), so a branch build in the checkout never redeploys it. No link into target/release marks it,
+# so rust_targets lists notes by this, and install_built copies the build over this copy. notes is
+# staged like every other tool: built at the incoming head and put in place right after the
+# fast-forward. Built in the checkout after it, #6158's flag rename (`ptask --agent` to `--owner agent`)
+# reached agent-land's bash minutes before the notes it calls, and its board and prs steps died on a
+# clap error (ar-10323).
+NOTES_TARGET="${REPOS[0]}/.local/src/notes-cli/target/release/notes"
+notes_live() {
+  local live
+  [ -L "$BIN_DIR/notes" ] && live=$(readlink -f "$BIN_DIR/notes") && [ -n "$live" ] || return 1
+  # readlink -f is physical: an older install links into the checkout's target/release, a link
+  # rust_targets already lists, so it is no published copy
+  case $live in "$(phys "${REPOS[0]}")"/.local/src/*/target/release/*) return 1 ;; esac
+  printf '%s\n' "$live"
 }
 
 # rust_crates <rev> -> "<crate dir in the checkout><TAB><its binaries, space-separated>" per crate of
@@ -380,27 +435,30 @@ build_at() {
 # build_at just built, each binary that differs from the checkout's copy (cmp: a build that wrote the
 # same bytes changes nothing) is copied in beside it and renamed over it, so a running process keeps
 # its old file and a reader never sees half a binary. A copy, never a link: a fleet front finds its
-# bash from its own canonical path, the checkout's. pull runs it right after the fast-forward, so the
-# checkout's bash and its binaries move together.
+# bash from its own canonical path, the checkout's. notes goes over its published copy instead
+# (notes_live). pull runs it right after the fast-forward, so the checkout's bash and its binaries
+# move together.
 install_built() {
-  local target crate bin built tmp
+  local target crate bin built into tmp
   while IFS= read -r target; do
     crate=${target%/target/release/*}
     bin=${target##*/}
     grep -qxF "$crate" <<<"$BUILT" || continue
     built="$BUILD_DIR/target/${crate#"${REPOS[0]}"/}/release/$bin"
     [ -f "$built" ] && [ -d "$crate" ] || continue
-    ! cmp -s "$built" "$target" || continue
-    tmp="$target.new.$$"
+    into=$target
+    [ "$target" != "$NOTES_TARGET" ] || into=$(notes_live) || into=$target
+    ! cmp -s "$built" "$into" || continue
+    tmp="$into.new.$$"
     # The tag keeps a target/ this makes a cache to dotfiles-deploy's unfold (is_cache), as cargo's own is.
-    [ -f "$crate/target/CACHEDIR.TAG" ] || { mkdir -p "$crate/target" &&
+    [ "$into" != "$target" ] || [ -f "$crate/target/CACHEDIR.TAG" ] || { mkdir -p "$crate/target" &&
       printf 'Signature: 8a477f597d28d172789f06886806bc55\n# dotfiles-autopull installs its builds here\n' >"$crate/target/CACHEDIR.TAG"; }
-    if mkdir -p "${target%/*}" && cp "$built" "$tmp" && mv -f "$tmp" "$target"; then
+    if mkdir -p "${into%/*}" && cp "$built" "$tmp" && mv -f "$tmp" "$into"; then
       REBUILT=1
       announce "~: rebuilt $bin (cargo build --release)"
     else
       rm -f "$tmp"
-      announce "~: the new $bin could not be put in ${target/#"$HOME"/\~}, the binary on disk stays"
+      announce "~: the new $bin could not be put in ${into/#"$HOME"/\~}, the binary on disk stays"
     fi
   done < <(rust_targets "$1")
 }
@@ -429,47 +487,6 @@ attach_rust() {
       BUILD_DEADLINE=$((BUILD_DEADLINE + $(date +%s) - at))
     fi
   done < <(rust_targets HEAD)
-  attach_notes "$BUILD_DEADLINE"
-}
-
-# attach_notes <deadline> -> one line when it published a new notes binary or could not. notes is the
-# one Rust tool installed as a copy (~/.local/lib/notes/notes, so a branch build never redeploys it),
-# so no link into target/release marks it and attach_rust's loop never sees it: #2740 went live for
-# hub and agent-web and not for notes, and window.locked stayed off the bar until notes-bootstrap
-# ran by hand (ar-3815). It is a notes install when ~/.local/bin links notes and notes-bootstrap,
-# which owns the publish step, is there. cargo is a no-op when nothing changed.
-attach_notes() {
-  local crate="${REPOS[0]}/.local/src/notes-cli" live out rc left
-  [ -f "$crate/Cargo.toml" ] && [ -L "$BIN_DIR/notes" ] && [ -x "$BIN_DIR/notes-bootstrap" ] || return 0
-  if ! command -v cargo >/dev/null 2>&1; then
-    announce "~: cargo not found, notes not rebuilt"
-    return 0
-  fi
-  left=$(($1 - $(date +%s)))
-  if [ "$left" -le 0 ]; then
-    announce "~: build budget of ${BUILD_SECS}s spent, notes not rebuilt"
-    return 0
-  fi
-  out=$(cd "$crate" && building "$left" cargo build --release --quiet 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    log_report "cargo build --release (notes)" "$rc" "$out"
-    announce "~: cargo build of notes failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
-    return 0
-  fi
-  live=$(readlink -f "$BIN_DIR/notes")
-  cmp -s "$crate/target/release/notes" "$live" && return 0
-  left=$(($1 - $(date +%s)))
-  [ "$left" -gt 0 ] || left=1
-  out=$(building "$left" "$BIN_DIR/notes-bootstrap" --build-only 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then log_report "notes-bootstrap --build-only" "$rc" "$out"; fi
-  if cmp -s "$crate/target/release/notes" "$live"; then
-    announce "~: rebuilt notes (cargo build --release, notes-bootstrap --build-only)"
-  else
-    [ "$rc" -ne 0 ] || log_report "notes-bootstrap --build-only" "$rc" "$out"
-    announce "~: notes was built but not published (notes-bootstrap --build-only exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
-  fi
 }
 
 # attach_runners -> one line per persistent agentctl runner it restarted. A KIND=persistent conf's
@@ -485,7 +502,7 @@ attach_runners() {
   local conf cmd script
   for conf in "$AGENTCTL_CONF_DIR"/*.conf; do
     [ -f "$conf" ] || continue
-    sed -n 's/^KIND=//p' "$conf" | tail -n 1 | grep -qE '^["'\'']?persistent["'\'']?([[:space:]]|$)' || continue
+    grep -qE '^["'\'']?persistent["'\'']?([[:space:]]|$)' <<<"$(sed -n 's/^KIND=//p' "$conf" | tail -n 1)" || continue
     cmd=$(sed -n 's/^COMMAND=//p' "$conf" | tail -n 1)
     # The first word before $HOME is expanded, so a $HOME with a space in it stays one path.
     cmd=${cmd#[\"\']}
@@ -652,11 +669,12 @@ unbare() {
 # skips the build of <rev>: attach_rust builds HEAD after a refusal, and building both heads in the
 # one build tree would rebuild every crate the move touches twice a pass, from the shared budget.
 in_the_way() {
-  local moved
+  local moved both
   moved=$(git -C "$1" diff --name-only HEAD "$2" 2>/dev/null | sort -u)
   [ -n "$moved" ] || return 1
-  { git -C "$1" diff --name-only HEAD; git -C "$1" ls-files --others --exclude-standard; } 2>/dev/null |
-    sort -u | comm -12 - <(printf '%s\n' "$moved") | grep -q .
+  both=$({ git -C "$1" diff --name-only HEAD; git -C "$1" ls-files --others --exclude-standard; } 2>/dev/null |
+    sort -u | comm -12 - <(printf '%s\n' "$moved"))
+  [ -n "$both" ]
 }
 
 # pull <checkout> -> one line on stdout saying what happened, after build_at's and install_built's
@@ -741,7 +759,18 @@ if [ "${1:-}" = --now ]; then
       exit 0
     fi
     set -- --now "$2"
+    # A detached pass waiting for the lock is the only one that waits for its repo: the pass after it pulls the
+    # head that is current when it takes the lock, so a further landing needs no pass of its own (7 stacked
+    # at 2026-12-17 21:15 on ctl-hel1, hc-2246). It gives the waiting place up (fd 8) the moment it holds the lock.
+    if [ -n "${DOTFILES_AUTOPULL_BG:-}" ] && [ -z "${DOTFILES_AUTOPULL_LOCKED:-}" ] && command -v flock >/dev/null 2>&1; then
+      mkdir -p "$CACHE_DIR" 2>/dev/null
+      if { exec 8>>"$CACHE_DIR/waiting-${main##*/}.lock"; } 2>/dev/null && ! flock -n 8; then
+        log "--now ${2} (background): merged into the pass already waiting"
+        exit 0
+      fi
+    fi
     run_locked -w "$LOCK_SECS" -- "$@"
+    [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || flock -u 8 2>/dev/null
     pass_start
     line=$(pull "$repo")
     echo "$line"

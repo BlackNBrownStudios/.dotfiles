@@ -751,8 +751,8 @@ died() {
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-6-2-t2,verify-gm-7-4-t2,verify-gm-8-1-t2'
 }
 
-@test "epic_gaps_live finds a gap early in a large outbox with SIGPIPE ignored, as the unit runs it, and logs nothing (ar-9637)" {
-  # systemd starts the runner with SIGPIPE ignored: a writer piped into grep -q got EPIPE once grep left on its
+@test "epic_gaps_live finds a gap early in a large outbox with SIGPIPE ignored and logs nothing (ar-9637)" {
+  # With SIGPIPE ignored (the agentctl unit did so until ar-10085) a writer piped into grep -q got EPIPE once grep left on its
   # match, logged "Broken pipe", and pipefail read the live gap as none.
   local -A seen=([inboxes]='' [inbox]='' [asks]='')
   seen["outbox "]=$'7\tfix(ui): lobby join button #p:game #of/gm-6\n'"$(seq -f 'filler line %06g' 1 20000)"

@@ -731,6 +731,66 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
     let _ = fs::remove_dir_all(&root);
 }
 
+// On one sheet an agent row archived before the merge carries no `#owner/` tag: reopened, it comes
+// back owned by the agent lane, or fleet-triage's read of that lane misses it and files a twin
+// the board refuses on every pass (ar-10266).
+#[test]
+fn reopen_from_the_archive_on_one_sheet_keeps_the_rows_lane() {
+    let root = std::env::temp_dir().join(format!("ptask-reopen-one-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let mut p = crate::config::test_profile(&root.to_string_lossy());
+    let projects = root.join("lab/projects/current");
+    let dir = projects.join("demo");
+    fs::create_dir_all(dir.join("agent/versions")).unwrap();
+    let index = root.join("lab/projects/index.md");
+    fs::write(
+        &index,
+        "## Current\n- [[lab/projects/current/demo/summary|demo]]\n",
+    )
+    .unwrap();
+    fs::write(dir.join("summary.md"), "# demo\n").unwrap();
+    fs::write(dir.join("README.md"), "# demo\n\n## Tasks\n").unwrap();
+    fs::write(
+            dir.join("agent/versions/v0.1.0.md"),
+            "# demo v0.1.0\n\n## Done rows\n- [x] fix(d): wrong #size/m <!-- id:dm-4 done:2026-11-07 pr:9 -->\n  goal: g\n  check: c\n\n## Sheet done rows\n- [x] mine #size/s <!-- id:dm-6 done:2026-11-07 -->\n",
+        )
+        .unwrap();
+    p.projects = Some(projects);
+    p.project_index = Some(index);
+    let log = Logger::new(root.join(".state/log"), false);
+
+    assert_eq!(
+        reopen(&p, &log, "demo", "dm-4", "wrong PR", Lane::Human).unwrap(),
+        0
+    );
+    // NEGATIVE CONTROL: a human row from the sheet's archive comes back with no owner tag.
+    assert_eq!(
+        reopen(&p, &log, "demo", "dm-6", "not done", Lane::Human).unwrap(),
+        0
+    );
+    let sheet = fs::read_to_string(dir.join("README.md")).unwrap();
+    let row = |id: &str| {
+        sheet
+            .lines()
+            .find(|l| l.contains(&format!("id:{id} ")))
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(
+        row("dm-4").starts_with("- [ ] fix(d): wrong #size/m #owner/agent <!--"),
+        "{sheet}"
+    );
+    assert!(
+        row("dm-6").starts_with("- [ ] mine #size/s <!--"),
+        "{sheet}"
+    );
+    assert_eq!(
+        crate::agent_sheet::owner_of(&row("dm-4")),
+        Some(Lane::Agent)
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
 // `board` with the `reopened:` tokens off, once each row in `ids`, and only those, carries one to
 // the UTC second: a host whose chain event log lacks the reopen reads it there (ar-6521).
 fn unstamped(board: &str, ids: &[&str]) -> String {

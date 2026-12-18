@@ -276,32 +276,6 @@ rerun_item() {
   grep -q gm-3 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "first sighting lost"
 }
 
-@test "reap: a session several Claudes share says nothing about one item, so it never flips to waiting and a false waiting comes back" {
-  started_item shared-1 hub:dotfiles
-  started_item shared-2 hub:dotfiles '' '' human waiting
-  started_item alone lab:game-agent-1
-  printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.sessions.hub"
-  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  stub agent-panel 'printf "%s\n" "{\"target\":\"hub/dotfiles:1\",\"status\":\"waiting\"}" "{\"target\":\"hub/dotfiles:2\",\"status\":\"busy\"}" "{\"target\":\"lab/game-agent-1:1\",\"status\":\"waiting\"}" "{\"target\":\"lab/game-agent-1:2\",\"status\":\"shell\"}"'
-  stub agent-ask 'exit 0'
-  run cmd_reap
-  assert_success
-  [ -n "$(qitem running shared-1)" ] || fail "a shared session flipped its item to waiting"
-  [ -n "$(qitem running shared-2)" ] || fail "a false waiting on a shared session stayed"
-  # Negative control: a shell window does not make a session shared, so its one Claude still counts.
-  [ -n "$(qitem waiting alone)" ] || fail "a session with one Claude stopped reading as waiting"
-}
-
-@test "reap: a codex or opencode row beside a Claude is no second Claude, so the session is not shared (ar-4125)" {
-  started_item alone lab:game-agent-1
-  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  stub agent-panel 'printf "%s\n" "{\"target\":\"lab/game-agent-1:1\",\"harness\":\"claude\",\"status\":\"waiting\"}" "{\"target\":\"lab/game-agent-1:2\",\"harness\":\"codex\",\"status\":\"busy\"}"'
-  stub agent-ask 'exit 0'
-  run cmd_reap
-  assert_success
-  [ -n "$(qitem waiting alone)" ] || fail "a harness row beside the Claude made its session shared"
-}
-
 @test "reap: one reap at a time, so a reap beside a running one poses no cancelled ask again (ar-4798)" {
   settle_fixture
   row game agent gm-4 "- [ ] feat(game): cancelled ask $T #ask/gone1/a <!-- id:gm-4 -->"

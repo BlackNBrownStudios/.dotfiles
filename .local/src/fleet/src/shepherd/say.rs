@@ -33,7 +33,7 @@ pub fn pane_takes_keys(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool 
         if host != "-" || st.shown || !sys::leave_mode(ctx, server, pane) {
             return false;
         }
-        // Not the verb "takeover": shepherd_stats counts that verb, and this line is no takeover (ar-4619).
+        // Not the verb "takeover": stats.rs counts that verb, and this line is no takeover (ar-4619).
         note(
             ctx,
             &format!("mode-left: {server}/{pane}: left its tmux mode on an unwatched pane"),

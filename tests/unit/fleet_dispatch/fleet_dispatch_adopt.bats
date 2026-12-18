@@ -1,16 +1,16 @@
 #!/usr/bin/env bats
-# fleet-dispatch, adopt-prs: a stranded PR that no queue item names gets an owner item (ar-4011), reap settles
+# fleet-dispatch, adopt-prs: a stranded or blocked PR that no queue item names gets an owner item (ar-4011), reap settles
 # an owner item whose PR closed unmerged by decision as done, dropping its row (ar-7876), and promoting its row once the PR merged closes it (ar-9574).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in
 # fleet_dispatch/common.bash.
 
 load 'common'
 
-# stranded <ref> <checks> <mergeable> [url] -- one PR fleet-bench prs lists as stranded with no owner
+# stranded <ref> <checks> <mergeable> [url] [class] -- one PR fleet-bench prs lists as stranded (or class) with no owner
 stranded() {
   local url=${4:-https://github.com/${1%#*}/pull/${1##*#}}
-  jq -nc --arg r "$1" --arg c "$2" --arg m "$3" --arg u "$url" \
-    '{ref: $r, url: $u, checks: $c, mergeable: $m, title: "fix(x): work", class: "stranded", owner: null}' >> "$SANDBOX/prs.jsonl"
+  jq -nc --arg r "$1" --arg c "$2" --arg m "$3" --arg u "$url" --arg k "${5:-stranded}" \
+    '{ref: $r, url: $u, checks: $c, mergeable: $m, title: "fix(x): work", class: $k, owner: null}' >> "$SANDBOX/prs.jsonl"
 }
 
 # prs_stub -- fleet-bench prs --json answers with the PRs stranded() wrote
@@ -150,6 +150,34 @@ prs_stub() {
   touch -d '+1 min' "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
   run adopt_due
   assert_success
+}
+
+@test "adopt-prs: due on a probe of the blocked-PR watch too, and it adopts a blocked PR nobody owns, never a blocked PR with an item or one only aged (ar-9893)" {
+  export ADOPT_WATCH_DIR="$SANDBOX/watch"
+  mkdir -p "$ADOPT_WATCH_DIR" "$FLEET_DISPATCH_DIR"
+  echo OK > "$ADOPT_WATCH_DIR/pr-stranded.state"; touch "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
+  echo OK > "$ADOPT_WATCH_DIR/pr-blocked.state"; touch "$ADOPT_WATCH_DIR/pr-blocked.lastrun"
+  run adopt_due
+  assert_failure
+  echo TRIP > "$ADOPT_WATCH_DIR/pr-blocked.state"
+  run adopt_due
+  assert_success
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#31 SUCCESS CONFLICTING '' blocked
+  stranded o/game#32 FAILURE MERGEABLE '' blocked
+  stranded o/game#33 FAILURE MERGEABLE '' aged
+  jq -c '.ref = "o/game#34" | .class = "blocked" | .owner = {slug: "x", state: "review"}' <<<"$(tail -n 1 "$SANDBOX/prs.jsonl")" >> "$SANDBOX/prs.jsonl"
+  prs_stub
+  run cmd_adopt_prs
+  assert_success
+  assert_output "$(printf '%s\n' 'adopted o/game#31 as pr-o-game-31 (land)' 'adopted o/game#32 as pr-o-game-32 (fix-ci)')"
+  assert_equal "$(agent-queue show pr-o-game-31 --json | jq -r '[.state, .pr_owner, .land_tries] | join("|")')" "queued|land|1 0123456789abcdef0123456789abcdef01234567 conflict"
+  run agent-queue show pr-o-game-31 --json
+  assert_output --partial 'PR o/game#31 blocked with no item'
+  # Adopted once a probe: the same TRIP with no newer probe is not due again.
+  run adopt_due
+  assert_failure
 }
 
 @test "adopt-prs: one PR number in two repos gets two items, and a title with a newline stays one record" {

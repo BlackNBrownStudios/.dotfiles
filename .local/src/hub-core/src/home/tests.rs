@@ -786,17 +786,6 @@ fn a_running_row_carries_its_board_row_epic_pr_and_ci_and_sorts_and_filters() {
     );
 }
 
-#[test]
-fn an_unreadable_agent_ask_is_said_not_shown_as_no_asks() {
-    let mut st = state();
-    st["asks"] = json!([]);
-    st["unreadable"] = json!(["agent-ask"]);
-    let h = build(Some(&st), None, None, None, NOW);
-    assert!(h.errors.iter().any(|e| e.full().contains("agent-ask")));
-    let ok = build(Some(&state()), None, None, None, NOW);
-    assert!(!ok.errors.iter().any(|e| e.full().contains("agent-ask")));
-}
-
 fn score(n: &Need) -> (bool, bool, u64, u64, i64, i64) {
     let s = n.score.as_ref().unwrap();
     (

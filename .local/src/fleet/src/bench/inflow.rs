@@ -12,6 +12,7 @@ use super::churn::{day, set};
 use super::events::{id_num, row_source, LINE_ID};
 use super::kpi::{median, round_to};
 use super::live::epoch;
+use super::vals::cnt;
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -75,10 +76,6 @@ fn ended(evs: &[&Value]) -> Option<&'static str> {
         Some("settled") => "closed by PR",
         _ => close_kind(last),
     })
-}
-
-fn num(n: usize) -> Value {
-    Value::Num(n as f64)
 }
 
 /// An open row as the census saw it: its source and, in days, how long it has been open.
@@ -252,14 +249,14 @@ fn sources_of(
 
 /// A source's row of the census as JSON.
 fn source_json(s: &Source) -> Value {
-    let ends = |e: &str| num(s.arrived.iter().filter(|x| x.end == e).count());
+    let ends = |e: &str| cnt(s.arrived.iter().filter(|x| x.end == e).count());
     Value::obj(vec![
         ("source", s.name.clone()),
-        ("open", num(s.open.len())),
+        ("open", cnt(s.open.len())),
         ("open_ids", Value::Arr(s.open.clone())),
         ("open_age_p50_d", s.age_p50.clone()),
         ("open_age_max_d", s.age_max.clone()),
-        ("arrived", num(s.arrived.len())),
+        ("arrived", cnt(s.arrived.len())),
         ("arrived_per_day", s.per_day.clone()),
         (
             "daily",
@@ -316,8 +313,8 @@ pub fn census(i: &Input) -> Result<Value, String> {
             "dates",
             Value::Arr(dates.into_iter().map(Value::Str).collect()),
         ),
-        ("open_rows", num(open.len())),
-        ("attributed", num(attributed)),
+        ("open_rows", cnt(open.len())),
+        ("attributed", cnt(attributed)),
         (
             "sources",
             Value::Arr(sources.iter().map(source_json).collect()),

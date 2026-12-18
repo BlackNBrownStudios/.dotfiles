@@ -733,7 +733,7 @@ plan_loose_phase_text() {
 # the plan's last phase. A row already on it is left as is. Written in place, so a link stays a link.
 plan_rows_add() {
   [ -f "$1" ] || return 1
-  ! plan_rows "$1" | grep -qxF -- "$2" || return 0
+  ! grep -qxF -- "$2" <<<"$(plan_rows "$1")" || return 0
   local out
   out="$(awk -v id="$2" -v has="$(grep -c '^rows:' "$1")" '
     has > 0 { if (!done && /^rows:/) { sub(/[[:space:]]*$/, ""); $0 = $0 " " id; done = 1 } print; next }

@@ -27,7 +27,7 @@ setup() {
   # The board: add files a row, refused as an open twin (exit 3) when that text is open already;
   # list prints the open rows.
   stub notes 'printf "notes %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; rows="$NOTES_FIXTURE/rows.$2"
-    case "$4" in add) grep -qxF -- "${@: -1}" "$rows" 2>/dev/null && exit 3; echo "${@: -1}" >> "$rows" ;; list) cat "$rows" 2>/dev/null ;; esac; exit 0'
+    case "$5" in add) grep -qxF -- "${@: -1}" "$rows" 2>/dev/null && exit 3; echo "${@: -1}" >> "$rows" ;; list) cat "$rows" 2>/dev/null ;; esac; exit 0'
   # agent-queue is only logged: ask-sweep files no plan (ar-5605).
   stub agent-queue 'printf "agent-queue %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 5'
 }

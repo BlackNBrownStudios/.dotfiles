@@ -106,6 +106,19 @@ pub mod front {
         PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
     }
 
+    /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/fleet/target/release/<bin>`:
+    /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
+    pub fn local() -> Result<PathBuf, String> {
+        let exe = own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+        match exe.ancestors().nth(5) {
+            Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
+            _ => Err(format!(
+                "{} is not under <checkout>/.local/src/fleet/target/release, so no shared lib can be found",
+                exe.display()
+            )),
+        }
+    }
+
     /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
     /// `<root>/.local/src/<tool>`. Resolved from the binary itself, never from a path baked in at
     /// build time, so a CI artifact built in one checkout runs in another. `exe` is canonical.
@@ -148,6 +161,24 @@ pub mod front {
         std::process::exit(code)
     }
 
+    /// Arguments as text, any bytes that are not UTF-8 replaced.
+    fn text(args: &[std::ffi::OsString]) -> Vec<String> {
+        args.iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// The `main` of a tool with no bash behind it: `--version` prints the version line (`bash
+    /// none`), and every other call is `run`'s, with the arguments as text.
+    pub fn main_native(tool: &str, run: fn(&[String]) -> i32) -> ! {
+        let args = text(&std::env::args_os().skip(1).collect::<Vec<_>>());
+        if args.len() == 1 && args[0] == "--version" {
+            println!("{}", version_line(tool));
+            std::process::exit(0);
+        }
+        std::process::exit(run(&args))
+    }
+
     /// A native verb: its arguments after the verb's name, and its exit code.
     pub type Verb = fn(&[String]) -> i32;
 
@@ -166,14 +197,8 @@ pub mod front {
     pub fn main_with(tool: &str, store: fn(&[String]) -> i32, verbs: &[(&str, Verb)]) -> ! {
         use std::os::unix::process::CommandExt;
         let args: Vec<_> = std::env::args_os().skip(1).collect();
-        let text = |from: usize| -> Vec<String> {
-            args[from..]
-                .iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect()
-        };
         if args.first().is_some_and(|a| a == "store") {
-            std::process::exit(store(&text(1)));
+            std::process::exit(store(&text(&args[1..])));
         }
 
         let exe = own_exe().unwrap_or_else(|e| {
@@ -210,7 +235,7 @@ pub mod front {
             .and_then(|a| verbs.iter().find(|(name, _)| a == name))
         {
             match skew(&dir) {
-                Ok(None) => std::process::exit(verb(&text(1))),
+                Ok(None) => std::process::exit(verb(&text(&args[1..]))),
                 Ok(Some(now)) => stale(now),
                 Err(e) => die(tool, EX_CONFIG, &e),
             }

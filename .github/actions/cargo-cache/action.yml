@@ -1,6 +1,6 @@
 name: cargo cache
 description: >-
-  The cargo cache of tests.yml's rust and notes jobs (.cargo-ci's registry and git, every crate's
+  The cargo cache of tests.yml's rust job and the notes-bin action (.cargo-ci's registry and git, every crate's
   target): restore it, save it, or look up whether it exists. On a home-pool runner it lives in the
   LAN registry (cargo-cache.sh), elsewhere (GitHub-hosted, a fork) in the Actions cache, and one
   never stands in for the other. The registry is used only when both inputs registry (host:port, a

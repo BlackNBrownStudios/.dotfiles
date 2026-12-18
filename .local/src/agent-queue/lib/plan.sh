@@ -55,13 +55,16 @@ plan_items_live() {
   cut -f1 <<<"$out" | paste -sd' '
 }
 
-# plan_takes_rank <rows> <plan priority> <plan> -> "<slug><TAB><taken row ids><TAB><priority>" for each phase item
-# of add_plan's rows (its 6th column holds the phase names) that `takes <row-id>`: the higher of the plan's
-# priority and each taken row's, the board being the one place a row's priority lives. phase_takes reads the
-# marker, and agent-land reads it again to close the rows. The board is read once, before anything is written;
-# a read that fails dies, and a taken row that is not open is warned about and gives no priority.
+# plan_takes_rank <rows> <plan priority> <plan> -> "<slug><TAB><taken row ids><TAB><priority><TAB><needs tags>" for
+# each phase item of add_plan's rows (its 6th column holds the phase names) that `takes <row-id>`: the higher of the
+# plan's priority and each taken row's, the board being the one place a row's priority lives, and the item tag
+# needs:<x> of each #needs/<x> on a taken row (the inverse of storyfile.rs needs_tags): a phase that takes a
+# #needs/cluster row starts only where the cluster login is, as the row promoted alone would (row_item_tags;
+# hc-2240's phase ran on hp-victus, ar-10314). phase_takes reads the marker, and agent-land reads it again to close
+# the rows. The board is read once, before anything is written; a read that fails dies, and a taken row that is not
+# open is warned about and gives no priority and no tag. A tag two rows share is kept once by add_plan_queue's merge.
 plan_takes_rank() {
-  local s0 nm tk board="" rid rp p0 i slugs=() ids=()
+  local s0 nm tk board="" rid ro rp rn p0 needs i slugs=() ids=()
   while IFS=$'\t' read -r s0 _ _ _ _ nm _; do
     tk="$(phase_takes "$nm" | paste -sd' ')"
     [ -z "$tk" ] || { slugs+=("$s0"); ids+=("$tk"); }
@@ -69,14 +72,13 @@ plan_takes_rank() {
   [ "${#slugs[@]}" -gt 0 ] || return 0
   board="$(notes board --json 2>/dev/null)" && [ -n "$board" ] || die "--plan $3: a phase takes a board row and notes board --json failed, so its priority is unknown (nothing was added)"
   for i in "${!slugs[@]}"; do
-    p0="$2"
+    p0="$2" needs=''
     for rid in ${ids[$i]}; do
-      rp="$(jq -r --arg id "$rid" '[.rows[]? | select(.id == $id and (.state == "open" or .state == "doing"))] | first | .priority // empty' <<<"$board")" ||
-        die "--plan $3: notes board --json was not JSON (nothing was added)"
-      if [ -z "$rp" ]; then echo "agent-queue: ${slugs[$i]} takes $rid, which is not an open row on any board: no priority to inherit from it" >&2
-      elif [ "$(prio_rank "$rp" || echo 9)" -lt "$(prio_rank "$p0" || echo 9)" ]; then p0="$rp"; fi
+      IFS='|' read -r ro rp rn < <(jq -r --arg id "$rid" "$ROW_TAGS_JQ"'[.rows[]? | select(.id == $id and (.state == "open" or .state == "doing"))] | first | if . == null then "|" else ["open", .priority // "", (row_tags | map(select(startswith("needs/")) | "needs:" + .[6:]) | join(" "))] | join("|") end' <<<"$board") || die "--plan $3: notes board --json was not JSON (nothing was added)"
+      if [ -z "$ro" ]; then echo "agent-queue: ${slugs[$i]} takes $rid, which is not an open row on any board: no priority or tag to inherit from it" >&2; continue; fi
+      needs+="${rn:+ $rn}"; [ -z "$rp" ] || [ "$(prio_rank "$rp" || echo 9)" -ge "$(prio_rank "$p0" || echo 9)" ] || p0="$rp"
     done
-    printf '%s\t%s\t%s\n' "${slugs[$i]}" "${ids[$i]}" "$p0"
+    printf '%s\t%s\t%s\t%s\n' "${slugs[$i]}" "${ids[$i]}" "$p0" "${needs# }"
   done
 }
 
@@ -251,7 +253,7 @@ add_plan_load() {
 }
 
 # add_plan's second step: the phases an earlier add left on a board row or in the queue, checked against the chain, and --after
-# read as add reads it (add_gates: an item slug, a finished item or an open board row id; a subshell, as it sets globals add_plan has no use for).
+# read as add reads it (add_gates: an item slug, a finished item or an open board row id).
 add_plan_scan() {
   # A phase an earlier add filed on its board row behind a gate (plan_gated_rows) waits there: a second add keeps
   # it on that row (rowof: its slug -> row id) and files only the phases on no row and in no item, so a line
@@ -398,7 +400,8 @@ add_plan_queue() {
   key=() landed_as=()
   total="$(wc -l <<<"$rows")"
   while IFS=$'\t' read -r s dep ph text ttl _ at; do
-    IFS=$'\t' read -r pprio ptags < <(phase_hold "$(takes_field "$ranked" "$s" 3 "$priority")" "$tags" "$at")
+    ptags="$tags"; for nt in $(takes_field "$ranked" "$s" 4); do [[ " $ptags " == *" $nt "* ]] || ptags="${ptags:+$ptags }$nt"; done
+    IFS=$'\t' read -r pprio ptags < <(phase_hold "$(takes_field "$ranked" "$s" 3 "$priority")" "$ptags" "$at")
     case "$dep" in
       chain) wait="$prev" ;;
       base) wait="$after" ;;

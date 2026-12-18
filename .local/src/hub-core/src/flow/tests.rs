@@ -5,6 +5,8 @@ use crate::queue::{Item, Stats, LIST_FAILED};
 use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
+mod held;
+mod pile;
 mod promote;
 pub(crate) mod rail;
 mod snapshot_counts;
@@ -94,7 +96,7 @@ fn stuck() -> Pipeline {
     d.moves_24h = Some(1068);
     (d.score, d.measure, d.measure_bound) = (Some(1.06), Some(64.0), Some(60.0));
     d.held = Some(Shown::note("slots, 41 live sessions over the target of 40"));
-    d.held_kind = Some("slots".into());
+    d.held_kind = Some("pace".into());
     d.clears = Some(Shown::next("Clears when a session ends"));
     d.why = vec![
         Reason {
@@ -701,8 +703,10 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     );
 }
 
+/// ar-10157: a red verdict line ("sat ready too long") headed the rail while the work piled up
+/// elsewhere. A verdict line is said under its entry and a bound on its node; neither heads it.
 #[test]
-fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
+fn a_verdict_line_or_a_bound_is_said_on_its_entry_never_as_the_head() {
     let line = |level, text: &str, node: &'static str| Line {
         level,
         text: Shown::note(text),
@@ -714,106 +718,34 @@ fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
     let mut p = pipe(0.5);
     let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
     (i.age_p90_min, i.bound, i.score) = (Some(3024.0), Some(2880.0), Some(1.05));
-    let calm = build(Some(&queue()), Some(p.clone()), &stages());
-    assert_eq!(
-        calm.head.as_ref().map(|h| (h.text.full(), h.tone)),
-        Some((
-            "Bottleneck: inbox, 4 items, the slowest 10% over 2.1d (limit 2.0d).",
-            Level::Warn
-        ))
-    );
     let mut q = queue();
     q.verdict = Some(Verdict {
         exceptions: vec![line(crate::home::Level::Red, "No pass in 40m", "dispatch")],
         ..Verdict::default()
     });
+    let r = build(Some(&q), Some(p.clone()), &stages());
+    assert_eq!(r.head, None);
+    assert!(node_at(&r, "inbox").hot);
+    assert_eq!(link_at(&r, "dispatch").said[0].line, "No pass in 40m.");
+    // NEGATIVE CONTROL: work that piles up still heads the rail over both.
+    p.steps.push(Step {
+        stage: "review".into(),
+        in_24h: Some(20),
+        out_24h: Some(2),
+        score: Some(2.0),
+        ..Step::default()
+    });
     let r = build(Some(&q), Some(p), &stages());
-    let h = r.head.as_ref().unwrap();
-    assert_eq!(
-        (h.text.full(), h.tone, h.key.as_str()),
-        (
-            "Bottleneck: dispatch, No pass in 40m.",
-            Level::Bad,
-            "dispatch"
-        )
-    );
-    // The head names the verdict line it repeats, so a surface draws it once.
-    let said = &link_at(&r, "dispatch").said;
-    assert_eq!(said[h.said.unwrap()].line, "No pass in 40m.");
-    // NEGATIVE CONTROL: a head from a bound, not a verdict line, names none.
-    assert_eq!(calm.head.as_ref().unwrap().said, None);
+    assert_eq!(r.head.map(|h| h.key), Some("review".into()));
 }
 
 #[test]
-fn a_head_past_its_bound_says_its_first_reason_as_the_snapshot_does() {
-    let mut p = pipe(0.5);
-    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
-    (i.age_p90_min, i.bound, i.score) = (Some(5472.0), Some(2880.0), Some(1.9));
-    i.why = vec![
-        Reason {
-            reason: Shown::note("dropped"),
-            n: 32,
-        },
-        Reason {
-            reason: Shown::note("dup"),
-            n: 5,
-        },
-    ];
-    let r = build(Some(&queue()), Some(p.clone()), &stages());
-    assert_eq!(
-        r.head.as_ref().map(|h| h.text.full()),
-        Some("Bottleneck: inbox, 4 items, the slowest 10% over 3.8d (limit 2.0d): dropped (32).")
-    );
-    // A link past its bound says its reason too: with no hold, dispatch's first.
-    let mut p = pipe(0.5);
-    let a = p.stages.iter_mut().find(|s| s.stage == "dispatch").unwrap();
-    (a.measure, a.measure_bound, a.score) = (Some(70.0), Some(50.0), Some(1.4));
-    a.why = vec![Reason {
-        reason: Shown::note("a start failed"),
-        n: 3,
-    }];
-    let r = build(Some(&queue()), Some(p), &stages());
-    assert_eq!(
-        r.head.as_ref().map(|h| h.text.full()),
-        Some("Bottleneck: dispatch, past its bound: a start failed (3).")
-    );
-    // Dispatch's reason is its hold, as the snapshot's.
-    let mut p = pipe(0.5);
-    let d = p.stages.iter_mut().find(|s| s.stage == "dispatch").unwrap();
-    (d.score, d.held) = (Some(1.2), Some(Shown::note("slots, 41 live over 40")));
-    let r = build(Some(&queue()), Some(p), &stages());
-    assert_eq!(
-        r.head.as_ref().map(|h| h.text.full()),
-        Some("Bottleneck: dispatch, past its bound: slots, 41 live over 40.")
-    );
-    // NEGATIVE CONTROL: a runnable item is no reason, and a step with none ends at its age.
-    let mut p = pipe(0.5);
-    let i = p.steps.iter_mut().find(|s| s.stage == "inbox").unwrap();
-    (i.age_p90_min, i.bound, i.score) = (Some(5472.0), Some(2880.0), Some(1.9));
-    i.why = vec![Reason {
-        reason: Shown::note("runnable"),
-        n: 8,
-    }];
-    let r = build(Some(&queue()), Some(p), &stages());
-    assert_eq!(
-        r.head.as_ref().map(|h| h.text.full()),
-        Some("Bottleneck: inbox, 4 items, the slowest 10% over 3.8d (limit 2.0d).")
-    );
-}
-
-#[test]
-fn waiting_past_its_bound_heads_the_rail_under_running() {
+fn waiting_past_its_bound_is_a_hot_part_of_running_and_no_head() {
     let r = build(Some(&queue()), Some(pipe(2.25)), &stages());
     let running = node_at(&r, "running");
     assert_eq!(subs(running), ["1 waiting"]);
     assert!(running.subs[0].hot);
-    let h = r.head.as_ref().unwrap();
-    assert_eq!(h.key, "running");
-    assert!(
-        h.text.full().starts_with("Bottleneck: waiting, "),
-        "{}",
-        h.text
-    );
+    assert_eq!(r.head, None);
 }
 
 #[test]
@@ -1301,9 +1233,10 @@ fn gate_facts(gates: Option<Vec<crate::pipeline::GateWait>>, key: &str) -> Vec<S
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), key).facts)
 }
 
-/// P4: the dispatch link says what each gate holds now and how long its ended waits took.
+/// P4: the dispatch link says how long each gate's ended waits took; what is held now is the
+/// pass's own count (ar-10156), so the snapshot's held column says nothing here.
 #[test]
-fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
+fn dispatch_says_how_long_each_gates_waits_took() {
     use crate::pipeline::GateWait;
     let gate = |gate: &str, held, oldest, ended, p50, p90| GateWait {
         gate: gate.into(),
@@ -1321,14 +1254,12 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
         ]),
         "dispatch",
     );
-    let has = |f: &str| facts.iter().any(|x| x == f);
-    assert!(
-        has("Held at gates now: judge 2 (oldest 3h00m), load 1 (oldest 20m)"),
-        "{facts:?}"
-    );
-    assert!(
-        has("Gate waits, 24h: hold 5 (p50 30m, p90 40m), load 3 (p50 12m, p90 1h05m)"),
-        "{facts:?}"
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|f| f.starts_with("Held at gates") || f.starts_with("Gate waits"))
+            .collect::<Vec<_>>(),
+        ["Gate waits, 24h: hold 5 (p50 30m, p90 40m), load 3 (p50 12m, p90 1h05m)"]
     );
     // An unread log says so; NEGATIVE CONTROL: an empty gate list says nothing.
     let facts = gate_facts(None, "dispatch");

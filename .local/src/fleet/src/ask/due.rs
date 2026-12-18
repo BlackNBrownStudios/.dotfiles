@@ -5,7 +5,8 @@
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, board, check, delay, floor, judge, learn, list, options, relay, route, session, set,
+    answer, board, check, delay, err, floor, judge, learn, list, options, relay, route, session,
+    set, Say,
 };
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
@@ -16,13 +17,6 @@ use std::path::{Path, PathBuf};
 pub type Out = (String, i32);
 
 const DAY: i64 = 86_400; // mechanism: seconds
-
-/// Where an op's stderr lines go; `expire` and `batch` run the park with them dropped.
-type Say<'a> = &'a mut dyn FnMut(String);
-
-fn err(s: String) {
-    eprintln!("{s}");
-}
 
 /// The first non-empty line of `key`: what the awk readers took, which let a later line replace an
 /// empty first one.
@@ -571,7 +565,7 @@ fn park_end(env: &Env, ask: &Ask, until: Option<String>) -> Result<String, (Stri
 }
 
 /// Park the pending ask for its PARK_DAYS, or until a date; the exit.
-fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
+pub(crate) fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
     let (id, until) = match park_args(words) {
         Ok(a) => a,
         Err((m, rc)) => {
@@ -615,18 +609,27 @@ pub fn park(env: &Env, words: &[String]) -> Out {
 }
 
 pub fn unpark(env: &Env, words: &[String]) -> Out {
+    (String::new(), unpark_to(env, words, &mut err))
+}
+
+/// Unpark ask `words[0]`, each line said through `say`; the exit.
+pub(crate) fn unpark_to(env: &Env, words: &[String], say: Say) -> i32 {
     let Some(id) = words.first().filter(|s| !s.is_empty()) else {
-        eprintln!("usage: agent-ask unpark <id>");
-        return (String::new(), 2);
+        say("usage: agent-ask unpark <id>".into());
+        return 2;
     };
     let Some(f) = env.find(id) else {
-        eprintln!("agent-ask: no ask '{id}'");
-        return (String::new(), 1);
+        say(format!("agent-ask: no ask '{id}'"));
+        return 1;
     };
-    fm_drop(&f, &["parked_until", "parked_at", "parked_by"]);
+    unpark_file(env, &f);
+    say(format!("unparked {id}"));
+    0
+}
+
+fn unpark_file(env: &Env, f: &Path) {
+    fm_drop(f, &["parked_until", "parked_at", "parked_by"]);
     env.changed();
-    eprintln!("unparked {id}");
-    (String::new(), 0)
 }
 
 /// The one board row `text` names, `<code>-<n>` with a tracker code, as a whole word. None for no
@@ -796,10 +799,12 @@ fn dated_word(question: &str) -> Option<String> {
 ///   - An ask that says today or tonight is cancelled once that day has ended and DATED_HOURS have
 ///     passed since it was posted, unless a live session waits on it or it has a resume of its own.
 ///   - An audit unreviewed after AUDIT_HOURS is cancelled: it ends as silence.
-///   - An ask past IDLE_DAYS that no live session and no queue item waits on is parked, marked
-///     `parked_by: idle`; back from that park and still idle, it is cancelled.
+///   - An ask past IDLE_DAYS that no live session, no queue item and no open board row waits on is
+///     parked, marked `parked_by: idle`; back from that park and still idle, it is cancelled.
+///   - An ask the system parked (`parked_by: idle` or `batch`) that an open board row is now gated on
+///     is unparked; a hand park, which drops the mark, is left.
 ///
-/// A parked ask is left until it is back and an ask with a check is left to check_settle, unless its
+/// A parked ask is otherwise left until it is back and an ask with a check is left to check_settle, unless its
 /// task row was dropped; one with a resume command of its own is never idle: the answer starts work.
 pub fn expire(env: &Env, dry: bool) -> Out {
     let mut rules = match Expiry::load(env) {
@@ -817,6 +822,9 @@ pub fn expire(env: &Env, dry: bool) -> Out {
             continue;
         };
         let id = ask.get("id").to_string();
+        if parked && rules.unpark_gated(env, &ask, &f, dry, &mut out) {
+            continue;
+        }
         // unheld: no queue item waits on it, read from a queue that answered. free: unheld with no
         // check, which is check_settle's. A dropped task row settles a parked ask and one with a
         // check too: no check passes and no park ends for work no one will do (aL02rA waited on a
@@ -1012,16 +1020,49 @@ impl Expiry {
             .entry(row.clone())
             .or_insert_with(|| board::row_dropped(notes, codes, &row))
             .clone()?;
-        let gated = self
+        (!self.gated(env, ask)?).then_some((row, why))
+    }
+
+    /// Unparks an ask the system parked that an open board row is now gated on, with its line in
+    /// `out`: the row waits on an answer the park hides (vsxdd9, batch-parked to 12-20 under a gated
+    /// row, ar-10221). A system park carries `parked_by` (idle or batch); a hand park, the human's
+    /// own, drops it and is left.
+    fn unpark_gated(
+        &mut self,
+        env: &Env,
+        ask: &Ask,
+        f: &Path,
+        dry: bool,
+        out: &mut String,
+    ) -> bool {
+        if ask.get("parked_by").is_empty() || self.gated(env, ask) != Some(true) {
+            return false;
+        }
+        *out += &format!(
+            "{}\t{}\tunpark\tan open board row is gated on it, so the park would hide that row's blocker\n",
+            ask.get("project"),
+            ask.get("id")
+        );
+        if !dry {
+            unpark_file(env, f);
+        }
+        true
+    }
+
+    /// Whether an open board row is gated on the ask; None when the board could not be read. The
+    /// board is read once a pass, and only when some ask needs it.
+    fn gated(&mut self, env: &Env, ask: &Ask) -> Option<bool> {
+        let notes = env.ctx.s("AGENT_ASK_NOTES_CMD");
+        let gates = self
             .open_gates
             .get_or_insert_with(|| board::open_gates(notes))
             .as_ref()?;
-        (!gated.contains(&ask.get("id").to_lowercase())).then_some((row, why))
+        Some(gates.contains(&ask.get("id").to_lowercase()))
     }
 
     /// What to do with the ask, and why: `cancel` or `park`; None to leave it. `(born, now)`.
     fn action(
-        &self,
+        &mut self,
         env: &Env,
         ask: &Ask,
         moot: Moot,
@@ -1049,6 +1090,11 @@ impl Expiry {
         // A resume command of its own is work the answer starts, whether or not a session waits.
         let resume = ask.get("resume");
         if !(resume.is_empty() || resume == self.reopen) || !free || any_session(env, ask) {
+            return None;
+        }
+        // A row gated on it waits on the answer: a park would hide the row's blocker and a cancel
+        // leave the row waiting on nothing. A board that cannot be read parks and closes nothing.
+        if self.gated(env, ask) != Some(false) {
             return None;
         }
         Some(if ask.get("parked_by") == "idle" {
@@ -1297,12 +1343,12 @@ fn batch_park_left(env: &Env, file: &str) {
             continue;
         }
         // The board is read once, and only when some ask is left to park.
-        match gates.get_or_insert_with(board_gates) {
+        match gates.get_or_insert_with(|| board::open_gates(env.ctx.s("AGENT_ASK_NOTES_CMD"))) {
             None => {
                 eprintln!("agent-ask batch: the board could not be read; parked nothing, so no ask a row waits on is hidden");
                 return;
             }
-            Some(g) if g.contains(&id) => continue,
+            Some(g) if g.contains(&id.to_lowercase()) => continue,
             Some(_) => {}
         }
         // The stamp goes first, so a run cut off between the two writes leaves it listed, never
@@ -1316,40 +1362,16 @@ fn batch_park_left(env: &Env, file: &str) {
         if !parked {
             fm_drop(&f, &["batch_parked"]);
             eprintln!("agent-ask batch: could not park {id}; it stays in the batch");
+            continue;
         }
+        // The park drops `parked_by` as a hand park's would; the mark says the system parked it.
+        fm_set(&f, &[("parked_by", "batch")]);
     }
 }
 
 /// How a decision sheet's question opens: fleet-dispatch's `SHEET_Q` (lib/verdicts.sh) writes it.
 /// The batch's bats case posts its sheet with the question verdicts.sh sets, so it fails when the two drift.
 pub(crate) const SHEET_Q: &str = "Decision sheet:";
-
-/// The asks an open board row is gated on: `notes board --json --later` (both owners, every
-/// profile, a later release's rows too). None when the board cannot be read.
-fn board_gates() -> Option<HashSet<String>> {
-    let r = sys::run(&["notes", "board", "--json", "--later"], &Opt::quiet());
-    if !r.ok() {
-        return None;
-    }
-    gates_of(&r.out)
-}
-
-/// The ask id of each `#ask/<id>[/<option>...]` gate on a row of the feed's `rows` and `later`;
-/// None when the text is no feed (no `rows` array).
-fn gates_of(feed: &str) -> Option<HashSet<String>> {
-    let v = json::parse(feed)?;
-    if !matches!(v.at("rows"), json::Value::Arr(_)) {
-        return None;
-    }
-    let rows = v.at("rows").items().iter().chain(v.at("later").items());
-    Some(
-        rows.flat_map(|r| r.at("tags_cased").items())
-            .filter_map(|t| t.as_str()?.strip_prefix("ask/"))
-            .map(|rest| rest.split('/').next().unwrap_or(rest).to_string())
-            .filter(|id| !id.is_empty())
-            .collect(),
-    )
-}
 
 /// Today's batch rows, `<day> TAB id TAB project TAB recommend TAB question`: each pending ask the
 /// judge levelled below critical, that is no audit. An approval is listed but never answered.
@@ -1451,19 +1473,6 @@ mod tests {
                 "status: pending\njudge: human\njudge_rule: t\njudge_level: repo\nrecommend: a\n"
             )
         ));
-    }
-
-    #[test]
-    fn a_rows_ask_gate_names_its_ask_whatever_option_follows() {
-        let feed = r#"{"rows":[{"tags_cased":["of/al-14","ask/vu0t9L/project"]},{"tags_cased":["ask/Ab1"]},{"tags_cased":["askew/x","after/ask-1"]}],"later":[{"tags_cased":["ask/LaT3r/a/b"]}]}"#;
-        let g = gates_of(feed).unwrap();
-        let mut ids: Vec<&str> = g.iter().map(String::as_str).collect();
-        ids.sort_unstable();
-        assert_eq!(ids, ["Ab1", "LaT3r", "vu0t9L"]);
-        assert_eq!(gates_of(r#"{"rows":[]}"#).map(|g| g.len()), Some(0));
-        // No feed is no proof that no row waits: the caller parks nothing.
-        assert!(gates_of("").is_none());
-        assert!(gates_of(r#"{"today":"x"}"#).is_none());
     }
 
     #[test]

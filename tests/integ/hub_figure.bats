@@ -34,7 +34,7 @@ STUB
 serve() { printf '{"needs":[],"errors":%s,"figures":%s}' "$2" "$1" > "$T/hub.json"; }
 # web <figures>: what the stub agent-web's /widget.json?figures=true answers
 web() { printf '{"version":0,"state":"ok","sections":[],"figures":%s}' "$1" > "$T/web.json"; }
-calls() { wc -l < "$T/calls" 2>/dev/null || echo 0; }
+calls() { wc -l 2>/dev/null < "$T/calls" || echo 0; }
 age() { touch -d "$1 seconds ago" "$HUB_FIGURE_CACHE"; }
 
 @test "the headline is the default, and a named figure reads its own number" {

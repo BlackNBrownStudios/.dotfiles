@@ -235,7 +235,7 @@ propose() {
   sheet '- [ ] fix(ui): the pause menu flickers #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "skip"}'
   rm -f "$SANDBOX/bin/notes"
-  printf '#!/usr/bin/env bash\n[ "$3" = similar ] && exit 2\n[ "$4" = similar ] && exit 2\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\n[ "$3" = similar ] && exit 2\n[ "$5" = similar ] && exit 2\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   run "$TRIAGE"
   assert_failure
