@@ -118,7 +118,7 @@ for f in "${files[@]}"; do
   if [ -L "$f" ]; then t=$(readlink -f "$f"); [ -n "${tracked[${t#"$root"/}]:-}" ] || continue; fi
 
   first=""
-  IFS= read -r first < "$f" 2>/dev/null || true
+  IFS= read -r first 2>/dev/null < "$f" || true
 
   # An explicit non-shellcheck shebang wins over the extension, so a `.sh` file that is
   # really zsh still gets skipped rather than failing the gate with SC1071.

@@ -2,6 +2,7 @@
 //! `cli` adds what its ops read (the flags it refuses, the values it needs) as methods of its own.
 
 pub const EX_USAGE: i32 = 64; // mechanism: sysexits
+pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 
 /// A call's flags and words. Every flag but the switches takes one value; a repeated flag keeps
 /// its last.

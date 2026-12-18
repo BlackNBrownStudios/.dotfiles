@@ -352,7 +352,7 @@ fn held_queue() -> crate::queue::Queue {
             mqtt("summary_dispatch", "runnable", 2.0),
             mqtt("summary_dispatch", "last_pass_epoch", 990.0),
             mqtt("summary_dispatch", "held_s", 600.0),
-            mqtt("summary_dispatch", "room_held_load", 1.0),
+            mqtt("summary_dispatch", "room_held_machine", 1.0),
             mqtt("summary_dispatch", "room_load", 11.0),
             mqtt("summary_dispatch", "room_load_at_hold", 30.0),
             mqtt("summary_dispatch", "room_load_cap", 25.0),

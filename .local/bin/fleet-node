@@ -16,8 +16,9 @@
 #       a dotfiles checkout behind origin/main or one that is shallow or fetches only some
 #       branches, a fleet-agent image older than its pin's cadence, a store remote it cannot
 #       reach, a home-k3s call the lanes make that its kubeconfig may not, agent-web, another lease
-#       home it cannot log in to), exit 1; nothing and exit 0 when it lacks none. It fetches both
-#       dotfiles checkouts and asks the store remotes, the cluster and each other lease home over ssh,
+#       home or a placed worker it cannot log in to or whose roster address it does not resolve), exit 1; nothing
+#       and exit 0 when it lacks none. It fetches both dotfiles checkouts and asks the store remotes, the cluster
+#       and each other lease home and placed worker over ssh,
 #       so it takes seconds. It also names each gateway key a fleet-lease lane reads that is missing or
 #       blank here (`files`), and a Forgejo token forgejo-token cannot find: a lane without one degrades and
 #       still reports WORKED (razer-laptop, 2026-12-02 to 12-07: no model-lane key, so every dispatch routed to Opus).
@@ -51,7 +52,8 @@
 #       --tools counts only the machines that are also tools-ready (the tools lease's candidates), and
 #       exits 1 when there are none. --homes prints only each lease home (fleet-lease homes) and exits 1 when
 #       any is not lease-ready or published nothing: the Sentinel watch fleet-homes-ready, so a home that lacks a
-#       need pages now rather than when the human pins the lease to it. Under a Sentinel fix watermark
+#       need pages now rather than when the human pins the lease to it. Each home's line starts `OK  ` or `RED `,
+#       so fleet-bench triage keys each failing home and need as its own cause. Under a Sentinel fix watermark
 #       (SENTINEL_SINCE, set by `watch-companion-loop resolve`) both drop an OOM need whose kills all predate it.
 #
 # Logins are never copied by this script (Auth-State Safety): the human pushes each token.
@@ -470,20 +472,28 @@ file_needs() {
   return 0
 }
 
-# home_logins -> one line per other lease home (fleet-lease homes) this machine cannot log in to: the holder
-# reads every machine's sessions over ssh, so one the other homes refuse counts none of theirs (hp-victus,
-# 2026-12-02: 3 of 34). Only the homes count: a worker that refuses is named on the Sessions card, and must
-# not make every home unready at once. A home that is down or slow is no need, for the same reason. Readiness
-# never moves the lease: it stays where the human pinned it (fleet-lease pin).
-home_logins() {
-  local h err why rc
+# peer_reach -> one line per other lease home (fleet-lease homes) or placed worker (roster fleet_place) this machine
+# cannot reach over ssh by a fault on its side: a refused login, an unknown host key, or a roster address it does not
+# resolve (fleet_ssh_why rc 0). Holding the lease, it reads every machine's sessions and places and reaps on every
+# placed worker over ssh, so one it cannot reach counts none of its sessions (hp-victus, 2026-12-02: 3 of 34), takes
+# no work, and its live items read as lost (ctl-hel1 and the workstation's house-only .lan name, 2026-12-17). A
+# machine that is down or slow is no need: every home sees it alike, so it must not make every home unready at once.
+# A worker placed nowhere is not dialed. Readiness never moves the lease: it stays where the human pinned it (fleet-lease pin).
+peer_reach() {
+  local h err why rc placed
   fleet_hosts >/dev/null
-  for h in $("$LEASE" homes 2>/dev/null); do
+  placed=$(fleet_hosts | jq -r 'select(.place) | .name')
+  for h in $({ "$LEASE" homes 2>/dev/null; printf '%s\n' "$placed"; } | awk 'NF && !seen[$0]++'); do
     [ "$h" != "$FLEET_HOST" ] || continue
-    # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT); only a login fault (fleet_ssh_why rc 0) is named.
+    # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT); only a fault on this side (fleet_ssh_why rc 0) is named.
     rc=0; err=$(fleet_host_run "$h" true 2>&1) || rc=$?
     [ "$rc" = 255 ] || continue
-    why=$(fleet_ssh_why "$h" "$err") && echo "$why, so its sessions go uncounted here"
+    why=$(fleet_ssh_why "$h" "$err") || continue
+    if grep -qxF "$h" <<<"$placed"; then
+      echo "$why, so holding the lease this machine places nothing there and counts none of its sessions"
+    else
+      echo "$why, so its sessions go uncounted here"
+    fi
   done
   return 0
 }
@@ -545,7 +555,7 @@ lease_needs() {
   kube_needs
   web_needs
   owner_needs
-  home_logins
+  peer_reach
   file_needs
 }
 
@@ -645,7 +655,11 @@ peers() {
 
 # peers_homes -> peers' line for each lease home (fleet-lease homes), every need of one that is not ready
 # after it; rc 1 when any home is not lease-ready or never published. A record's own needs, less an OOM need
-# the fix watermark answered (live_needs), so this reads the same from any machine.
+# the fix watermark answered (live_needs), so this reads the same from any machine. Each home's line is a
+# stage line, `OK  ` for a lease-ready home and `RED ` for any other: fleet-bench triage keys a watch's cause on
+# its first RED line (watch_red_sig), so faults on different homes are different causes. Unprefixed, every trip
+# on any home was one cause, and three unrelated faults on three homes, each fixed, read as one red coming back
+# and asked the human (ar-10035, ar-10222).
 peers_homes() {
   local h f lines line from bad=0 n=0 since
   need_ready_dir || return 2
@@ -656,8 +670,8 @@ peers_homes() {
     line=''
     while IFS= read -r f; do [[ "$f" != "$h: "* ]] || { line=$f; break; }; done <<<"$lines"
     [ -n "$line" ] || line="$h: has published no lease readiness (fleet-node publish there)"
-    echo "$line"
-    [ "$line" = "$h: lease-ready" ] && continue
+    [ "$line" = "$h: lease-ready" ] && { echo "OK  $line"; continue; }
+    echo "RED $line"
     bad=1
     # Only a "not ready:" line already shows needs[0]; a stale or no-lease line shows none.
     from=0; [[ "$line" != "$h: not ready: "* ]] || from=1

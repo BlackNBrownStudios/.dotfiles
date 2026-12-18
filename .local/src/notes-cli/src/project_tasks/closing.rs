@@ -856,7 +856,10 @@ pub fn reopen(
 }
 
 /// The first closed row `closed` matches in an agent note of `name`, under `lane`'s archive
-/// section: the note, its text without the row, and the row reopened with its detail lines.
+/// section: the note, its text without the row, and the row reopened with its detail lines,
+/// owned by `lane` on a one-sheet project ([`crate::agent_sheet::stamp_lane`]): an agent row
+/// archived before the merge carries no `#owner/` tag, so it reopened onto the human lane, where
+/// fleet-triage's read of the agent lane missed it and every pass failed its add (ar-10266).
 /// Err when the board's [`door`] refuses the reopened row.
 fn archived(
     p: &Profile,
@@ -870,7 +873,11 @@ fn archived(
         if let Some((kept, row, detail)) =
             md::cut_first_block_in_section(&text, archive_section(lane), closed)
         {
-            let block = [vec![unclose_now(&row)], detail].concat();
+            let block = crate::agent_sheet::stamp_lane(
+                [vec![unclose_now(&row)], detail].concat(),
+                lane,
+                &dir,
+            );
             let lines: Vec<&str> = block.iter().map(String::as_str).collect();
             door(
                 p,
