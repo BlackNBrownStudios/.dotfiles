@@ -17,10 +17,12 @@
 //!   when the list is not the store's).
 //! - `train-of --key K --dir DIR PR OID`, `queued-in --key K PR`, `queue-place --key K PR`,
 //!   `landing --key K`, `merge-queued --key K PR`, `pr-item --key K PR`, `refused-wait --key K
-//!   PR`: the reads over a pass's PR-store files (K is `prs_key`, may be empty).
+//!   PR`: the reads over a pass's PR-store files (K is `prs_key`, may be empty); `head-row --key K
+//!   --dir DIR -- HEAD [N...]`: the row of the owned PR N holding HEAD, else of the PR whose head is HEAD.
 //! - `merged-prs`, `prs-cell`: the cells of the `session_prs` JSON on stdin.
 //! - `landed-named -- LIST PLAN...`, `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]`
-//!   (exit 1 for no).
+//!   (exit 1 for no), `own-prs --dir DIR --prs JSON SLUGS`: the session's PR numbers in DIR's repo
+//!   from its items (queue lines on stdin) and its `session_prs` JSON.
 //! - The landing reads (landing): `train-lapse --key K --drivers D -- WAIT LAND HOST QWAIT JOB
 //!   DIR`, `critical-of --cache C --key K -- LAND IROW PR`, and over the queue lines on stdin
 //!   `pr-owner --fields F -- REF OWN SID ME`, `pr-wait --key K --queue-label L --cache C
@@ -121,10 +123,10 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "browsers-reap" => browsers_op(c),
         "repo-slug" | "forge-of" | "canonical-remote" | "default-base" | "fetch-once" => git_op(c),
-        "train-of" | "queued-in" | "queue-place" | "landing" | "merge-queued" | "pr-item"
-        | "refused-wait" => prs_op(c),
+        "train-of" | "head-row" | "queued-in" | "queue-place" | "landing" | "merge-queued"
+        | "pr-item" | "refused-wait" => prs_op(c),
         "prs-files" | "merged-prs" | "prs-cell" => store_op(c),
-        "landed-named" | "pr-made-here" => proof_op(c),
+        "landed-named" | "pr-made-here" | "own-prs" => proof_op(c),
         "train-lapse" | "critical-of" | "pr-owner" | "pr-wait" | "pr-not-here" => landing_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
         | "release-left" | "labels-of" | "resolve-sid" | "label" | "prune-labels" => ledger_op(c),
@@ -219,6 +221,14 @@ fn prs_op(c: &Call) -> Result<i32, String> {
         let (key, dir) = (need(c, "--key")?, need(c, "--dir")?);
         if let Some(n) = prs::train_of(key, dir, &c.words[0], &c.words[1]) {
             emit(&n);
+        }
+        return Ok(0);
+    }
+    if c.op == "head-row" {
+        only(c, &["--key", "--dir"])?;
+        let (head, own) = c.words.split_first().ok_or("head-row takes HEAD [N...]")?;
+        if let Some(r) = prs::head_row(need(c, "--key")?, need(c, "--dir")?, head, own) {
+            emit(&r);
         }
         return Ok(0);
     }
@@ -326,6 +336,17 @@ fn proof_op(c: &Call) -> Result<i32, String> {
                 .split_first()
                 .ok_or("landed-named takes LIST PLAN...")?;
             emit(proof::landed_named(list, plans));
+            Ok(0)
+        }
+        "own-prs" => {
+            only(c, &["--dir", "--prs"])?;
+            exactly(c, 1)?;
+            let repo = git::origin_repo(need(c, "--dir")?);
+            let n = proof::own_prs(&stdin_text(c)?, &c.words[0], need(c, "--prs")?, &repo);
+            let n: Vec<String> = n.iter().map(u64::to_string).collect();
+            if !n.is_empty() {
+                emit(n.join(" "));
+            }
             Ok(0)
         }
         "pr-made-here" => {

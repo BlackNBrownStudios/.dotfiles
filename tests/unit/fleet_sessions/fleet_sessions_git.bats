@@ -1228,12 +1228,12 @@ SS
   # newest first: session 1's #11 on its head, session 2's older #10 on its own; both stack on the shared commit
   printf 'agent-22\t11\tOPEN\tFAIL\t%s\t-\nagent-15\t10\tOPEN\tFAIL\t%s\t-\n' "$one" "$two" > "$LEDGER_DIR/prs_o_c.tsv"
   q="$(printf '%s\n' '{"slug":"s1","pr":"O/C#11"}' '{"slug":"s2","open_pr":"o/c#10","pr":"other/r#11"}' '{"slug":"x","pr":"o/c#12"}')"
-  # own_prs: the clone's repo only, case-blind, from the session's own items and its transcript
-  run own_prs "$SANDBOX/c" "$q" s1 '[]'
+  # own-prs: the clone's repo only, case-blind, from the session's own items and its transcript
+  run sess_store own-prs --dir "$SANDBOX/c" --prs '[]' -- s1 <<<"$q"
   assert_output '11'
-  run own_prs "$SANDBOX/c" "$q" s2 '[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]'
+  run sess_store own-prs --dir "$SANDBOX/c" --prs '[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]' -- s2 <<<"$q"
   assert_output '10 13'
-  run own_prs "$SANDBOX/c" "$q" - '[]'
+  run sess_store own-prs --dir "$SANDBOX/c" --prs '[]' -- - <<<"$q"
   assert_output ''
   # each session reads its own PR, and its STALLED verdict names that PR
   run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" '' 11

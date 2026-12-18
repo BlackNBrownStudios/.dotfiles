@@ -326,6 +326,43 @@ fn merges_clean(h: &Head, sha: &str) -> bool {
     })
 }
 
+/// The numbers of the PRs of `repo` (`owner/repo`, case-blind) a session owns, ascending and once
+/// each: recorded on one of its items, comma list `own`, as `pr:` or `open_pr:` (queue lines `q`),
+/// or opened by its transcript (`session_prs`, collect's JSON array of `{repo, number}`). Stacked
+/// PRs of two sessions share commits, so a HEAD on the shared part is held by both, and only this
+/// says whose it is: pr_of_head reads a PR from these first (ar-10315: dotfiles-agent-20 at
+/// 52577d3b, under its own #6164 and agent-31's older #6145, read #6145's red and conflicts and
+/// was nudged for them).
+pub fn own_prs(q: &str, own: &str, session_prs: &str, repo: &str) -> Vec<u64> {
+    let (own, repo) = (format!(",{own},"), repo.to_lowercase());
+    let mut refs: Vec<String> = Vec::new();
+    for v in super::facts::values(q) {
+        let slug = v.at("slug").as_str().unwrap_or("");
+        if slug.is_empty() || !own.contains(&format!(",{slug},")) {
+            continue;
+        }
+        for k in ["open_pr", "pr"] {
+            if !matches!(v.at(k), Value::Null) {
+                refs.extend(v.at(k).text().split(' ').map(str::to_string));
+            }
+        }
+    }
+    for v in super::facts::values(session_prs) {
+        for p in v.items() {
+            refs.push(format!("{}#{}", p.at("repo").text(), p.at("number").text()));
+        }
+    }
+    let mut out: Vec<u64> = refs
+        .iter()
+        .filter_map(|r| r.rsplit_once('#'))
+        .filter(|(r, _)| r.to_lowercase() == repo)
+        .filter_map(|(_, n)| n.parse().ok())
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,5 +499,29 @@ mod tests {
             "unreadable lines"
         );
         assert_eq!(validate_hold(q, "-", &h("abc123")), None);
+    }
+
+    #[test]
+    fn own_prs_reads_the_rows_items_and_transcript_in_the_clones_repo_only() {
+        let q = concat!(
+            r#"{"slug":"s1","pr":"O/C#11"}"#,
+            "\n",
+            r#"{"slug":"s2","open_pr":"o/c#10","pr":"other/r#11 o/c#9"}"#,
+            "\n",
+            r#"{"slug":"x","pr":"o/c#12"}"#,
+            "\n",
+        );
+        assert_eq!(own_prs(q, "s1", "[]", "o/c"), [11]);
+        let t = r#"[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]"#;
+        assert_eq!(own_prs(q, "s2", t, "O/C"), [9, 10, 13]);
+        assert_eq!(own_prs(q, "s1,s2", "", "o/c"), [9, 10, 11]);
+        assert!(
+            own_prs(q, "-", "[]", "o/c").is_empty(),
+            "no item, no transcript PR"
+        );
+        assert!(
+            own_prs(q, "s1", "[]", "").is_empty(),
+            "no origin repo owns nothing"
+        );
     }
 }
