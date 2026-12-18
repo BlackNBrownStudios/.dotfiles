@@ -184,15 +184,18 @@ land_home() {
 # enter that worktree, so HEAD is the PR head (own_head). A fork head, a merged PR or a branch no worktree holds
 # stays in the clone, where own_head names what is wrong.
 land_head_wt() {
-  local here wt
-  [ -n "$home_dir" ] && [ "$state" != MERGED ] && [ "$cross" != true ] || return 0
-  here=$(git rev-parse HEAD 2>/dev/null) || return 0
-  [ "$here" != "$head_oid" ] || return 0
-  # awk reads to EOF: an early exit SIGPIPEs git and pipefail turns that into 141
-  wt=$(git worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$head_ref" '/^worktree /{p = substr($0, 10)} $0 == b && !f { print p; f = 1 }')
+  local wt
+  [ -n "$home_dir" ] && [ "$state" != MERGED ] && [ "$cross" != true ] && [ "$(git rev-parse HEAD 2>/dev/null)" != "$head_oid" ] || return 0
+  wt=$(branch_worktree "$head_ref")
   [ -n "$wt" ] || return 0
   cd "$wt" || die "the worktree on $head_ref, $wt, cannot be entered"
   echo "home: entered $wt, the worktree on $head_ref"
+}
+
+# branch_worktree BRANCH -> the first worktree of this repo on BRANCH; nothing when none is (own_head, land_head_wt).
+# awk reads to EOF: an early exit SIGPIPEs git and pipefail turns that into 141 with no line.
+branch_worktree() {
+  git worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$1" '/^worktree /{p = substr($0, 10)} $0 == b && !f { print p; f = 1 }'
 }
 
 # land_clone_reap: remove the clone land_clone made, once the PR is landed and recorded.
