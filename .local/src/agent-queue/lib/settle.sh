@@ -133,6 +133,8 @@ cancel_close() {
   # A session on a fleet worker is closed there: here the same name is some other session.
   host="$(fm_get "$f" host)"
   was="$(state_of "$f")" origin="$(fm_get "$f" origin)" trainee="$(fm_get "$f" trainee)"
+  # trainee: outlives a reject (ladder_back sets agent=claude and keeps it), so it names a trainee run only while agent: is not claude.
+  [ "$(fm_get "$f" agent)" != claude ] || trainee=
   fm_set "$f" status cancelled
   fm_set "$f" finished "$(now_utc)"
   header_del "$f" end_reason

@@ -1005,16 +1005,24 @@ EOF
   gh_script "cat \"$SANDBOX/pr-\$3\""
   echo MERGED > "$SANDBOX/pr-8"
   "$AQ" add --project game --running --session lab:game-agent-6 --slug tr "trainee row"
-  "$AQ" set tr origin=run trainee=agy:hydrogen
+  "$AQ" set tr origin=run trainee=agy:hydrogen agent=agy
   "$AQ" move tr review
   run "$AQ" drop tr --done-by Org/game#8 --why "landed another way"
   assert_success
   assert_output --partial "left lab:game-agent-6 open"
   run grep -c kill-session "$NOTES_FIXTURE/calls.log"
   assert_output 0
+  # a rejected trainee row went back to claude (trainee: stays): its claude run in review owns its session
+  "$AQ" add --project game --running --session lab:game-agent-8 --slug tr3 "redo"
+  "$AQ" set tr3 origin=run trainee=agy:hydrogen agent=claude
+  "$AQ" move tr3 review
+  run "$AQ" drop tr3 --done-by Org/game#8 --why "landed another way"
+  assert_success
+  run grep -- "-L lab kill-session -t =game-agent-8" "$NOTES_FIXTURE/calls.log"
+  assert_success
   # negative control: the same row still running owns its session
   "$AQ" add --project game --running --session lab:game-agent-7 --slug tr2 "trainee row"
-  "$AQ" set tr2 origin=run trainee=agy:hydrogen
+  "$AQ" set tr2 origin=run trainee=agy:hydrogen agent=agy
   run "$AQ" drop tr2 --done-by Org/game#8 --why "landed another way"
   assert_success
   run grep -- "-L lab kill-session -t =game-agent-7" "$NOTES_FIXTURE/calls.log"
