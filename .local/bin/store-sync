@@ -1404,6 +1404,7 @@ cmd_sync() {
   fi
 }
 
+case "${1:-}" in -h | --help) usage; exit 0 ;; esac   # help needs no scratch dir
 scratch_open store-sync || { echo "store-sync: no scratch dir in ${TMPDIR:-/tmp}, so nothing was synced" >&2; exit 1; }
 case "${1:-}" in
   join | fresh | merge-hold | merge-ask) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
@@ -1417,6 +1418,5 @@ case "${1:-}" in
   merge-ids) shift; cmd_merge_ids "$@" ;;
   merge-lease) shift; cmd_merge_lease "$@" ;;
   follow-renumbered) shift; follow_renumbered "$@" ;;
-  -h | --help) usage ;;
   *) cmd_sync "$@" ;;
 esac
