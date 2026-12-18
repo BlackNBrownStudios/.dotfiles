@@ -132,7 +132,7 @@ fi
 
 # RULE 3: no command piped into head in a pipefail script. head exits after its count, the
 # producer's next write hits a closed pipe, and under pipefail its death is the pipeline's status:
-# jq prints "writing output failed: Broken pipe", and under systemd's IgnoreSIGPIPE=yes grep and
+# jq prints "writing output failed: Broken pipe", and where a launcher leaves SIGPIPE ignored (agentctl runners did until ar-10085) grep and
 # sed print "write error: Broken pipe" per write (ar-1795: 311 lines from one release-state grep).
 # Any producer can do it, a builtin (printf, compgen), git, rbw or a shell function alike, so the
 # match names none (ar-2499). Cap inside the producer when it can: jq `first(...)` or
