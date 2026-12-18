@@ -214,7 +214,9 @@ pub(super) fn twins(slug: &str, copies: &[PathBuf]) -> String {
     )
 }
 
-/// `find <slug> [any] [--held]`: the active item, or with `any` the latest done one. Two active
+/// `find <slug> [any [--sid <id>]] [--held]`: the active item, or with `any` the latest done one.
+/// With `--sid`, an active copy that does not name `<id>` on `sessions:` gives way to the latest done
+/// copy that does: the session's run landed and the item was promoted again (ar-10353). Two active
 /// copies seen with no lock held may be one move caught mid-rename, so it looks again under the
 /// shared lock before it calls them twins.
 fn op_find(c: &Call) -> Result<i32, String> {
@@ -228,7 +230,18 @@ fn op_find(c: &Call) -> Result<i32, String> {
         eprintln!("agent-queue: {}", twins(slug, &copies));
         return Ok(EX_DATAERR);
     }
-    if copies.is_empty() && c.words.get(1).map(String::as_str) == Some("any") {
+    let any = c.words.get(1).map(String::as_str) == Some("any");
+    if let Some(sid) = c.flag("--sid") {
+        if !any {
+            return Err("find: --sid is for find <slug> any".into());
+        }
+        if !copies.first().is_some_and(|f| store::names_sid(f, sid)) {
+            if let Some(f) = store::latest_done_of(&dir, slug, sid) {
+                return Ok(paths([f]));
+            }
+        }
+    }
+    if copies.is_empty() && any {
         return Ok(paths(store::latest_done(&dir, slug)));
     }
     Ok(paths(copies))
@@ -563,7 +576,7 @@ fn op_stack_pr(c: &Call) -> Result<i32, String> {
 fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
         "lock" => &["--fd", "--shared"],
-        "find" => &["--held"],
+        "find" => &["--held", "--sid"],
         "ask-pending" => &["--asks", "--ask-bin"],
         "ask-options" | "gate-queue-tag" => &["--asks"],
         "gate-board-tag" => &["--day"],

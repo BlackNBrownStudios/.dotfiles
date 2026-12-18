@@ -216,6 +216,27 @@ STUB
   blocks
 }
 
+# ar-9893 (2026-12-18): this session's run landed, then the item was promoted again. show --sid read the
+# re-promoted copy, which does not name the session, and exited 3, so the hook blocked a finished session.
+@test "a re-promoted queued copy with an older done copy naming this session: show --sid reads the done copy and the hook passes" {
+  real_queue
+  sed -i "s/^sessions: old-sid$/sessions: old-sid $S/" "$AGENT_QUEUE_DIR/done/2026-12-11/20261211-045959-item-1.md"
+  printf 'slug: item-1\nproject: game\nmode: oneshot\npriority: high\nfrom: board:agent-runtime:ar-1\nagent: claude\nqueued: 2026-12-11T17:50:00Z\n---\nfix the menu again\n' \
+    > "$AGENT_QUEUE_DIR/queued/20261211-175000-item-1.md"
+  export AGENT_QUEUE_SID="$S"
+  run --separate-stderr "$AGENT_QUEUE_BIN" show item-1 --json --sid "$S"
+  assert_success
+  [ "$(jq -r .state <<<"$output")" = done ]
+  run bash "$CHECK" <<<"$(stop_payload)"
+  passes
+  # negative control: with the session off the done copy, the re-promoted copy names no run of it (exit 3 blocks)
+  sed -i "s/^sessions: old-sid $S$/sessions: old-sid/" "$AGENT_QUEUE_DIR/done/2026-12-11/20261211-045959-item-1.md"
+  run --separate-stderr "$AGENT_QUEUE_BIN" show item-1 --json --sid "$S"
+  assert_failure 3
+  run bash "$CHECK" <<<"$(stop_payload)"
+  blocks
+}
+
 # The post phase end to end: pre-stop-checks.sh runs a stop-post.d holding whichever *-item-open.sh this
 # tree has, so the case reads the block the model gets, and hook.item-open.MODE report turns it into a log line.
 @test "pre-stop-checks prints the block for a running item left open, and MODE report logs it instead" {

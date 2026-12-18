@@ -98,7 +98,7 @@ cmd_next() {
 
 # show <slug> [--json [--points]] [--sid <id>]: the item's active copy, else its latest done one.
 # --sid <id> asks for the copy a session works (the Stop hooks 91-item-open and 94-self-close): one that does
-# not name <id> on sessions: also reads origin, and when neither names it and <id> is the run fleet-dispatch
+# not name <id> on sessions: also reads origin, then the latest done copy that names <id>; when none names it and <id> is the run fleet-dispatch
 # started for this item ($AGENT_QUEUE_SID with $AGENT_QUEUE_ITEM), it exits 3 (SHOW_UNSEEN): dispatch claims
 # that id as it starts the run, so a copy without it is an older run's, and this run's start has reached
 # neither this clone nor origin yet. It still prints that older copy, if any, for the keys an item keeps
@@ -128,12 +128,13 @@ cmd_show() {
   # 2026-12-06, ar-8035). A copy that does not name the --sid session is the same case for a run whose item
   # this clone held from an earlier run: the workstation read ar-9019's first, done run while the dispatcher
   # had started a second (2026-12-11, ar-9389). A hit never reads origin; a miss costs one fetch, and a sync
-  # only when origin changed that slug, when the local answer was stale.
+  # only when origin changed that slug, when the local answer was stale. Still unnamed, an older done copy
+  # that names the session answers: its run landed and the item was promoted again (ar-9893, ar-10353).
   if [ -z "$f" ] || { [ -n "$sid" ] && ! names_sid "$f" "$sid"; }; then
     unlock_read
     fresh_item "$slug"
     lock_read
-    f="$(find_item "$slug" any)"
+    f="$(find_item "$slug" any "$sid")"
   fi
   local rc=0
   if [ -n "$sid" ] && [ "$sid" = "${AGENT_QUEUE_SID:-}" ] && [ "$slug" = "${AGENT_QUEUE_ITEM:-}" ] &&
