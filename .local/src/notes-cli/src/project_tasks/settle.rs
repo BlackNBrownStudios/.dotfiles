@@ -421,24 +421,7 @@ pub(super) fn rows_elsewhere(
         if !seen.insert(canon(d.clone())) {
             continue;
         }
-        let sheets = Lane::sheets(&d).iter().filter_map(|&lane| {
-            let at = format!("{proj} {}", lane.name());
-            Some((task_sheet(&lane.dir(&d))?, at, true))
-        });
-        let notes = [d.clone(), projects::agent_dir(&d)]
-            .into_iter()
-            .flat_map(|l| {
-                projects::version_notes(&l.join("versions"))
-                    .into_iter()
-                    .map(|(_, path)| {
-                        let at = format!(
-                            "{proj} {}",
-                            path.file_name().unwrap_or_default().to_string_lossy()
-                        );
-                        (path, at, false)
-                    })
-            });
-        for (path, at, live) in sheets.chain(notes) {
+        for (path, at, live) in row_files(&proj, &d) {
             let Ok(content) = fs::read_to_string(&path) else {
                 continue;
             };
@@ -462,6 +445,26 @@ pub(super) fn rows_elsewhere(
         }
     }
     Ok(out)
+}
+
+/// The files a project's rows sit in, each as (path, `<project> <lane or note>`, live): each
+/// lane's sheet, then every `versions/` note, where a row goes once it closes.
+fn row_files(proj: &str, d: &Path) -> Vec<(PathBuf, String, bool)> {
+    let sheets = Lane::sheets(d).iter().filter_map(|&lane| {
+        let at = format!("{proj} {}", lane.name());
+        Some((task_sheet(&lane.dir(d))?, at, true))
+    });
+    let notes = [d.to_path_buf(), projects::agent_dir(d)]
+        .into_iter()
+        .flat_map(|l| projects::version_notes(&l.join("versions")))
+        .map(|(_, path)| {
+            let at = format!(
+                "{proj} {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            );
+            (path, at, false)
+        });
+    sheets.chain(notes).collect()
 }
 
 /// The live sheets a project's tree is read from ([`crate::epics::Index::of`]): its two lanes (one
