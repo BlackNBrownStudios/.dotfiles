@@ -1421,3 +1421,51 @@ fn a_parent_closes_when_its_last_child_in_another_project_closes() {
     let sc6 = row_of(&v, "sc-6");
     assert!(sc6.contains("children: sc-7 ot-3"), "{sc6}");
 }
+
+// ar-10233: the cross-project climb's other verdicts. A parent whose only children, in another
+// project, were all dropped closes as dropped; a child whose parent no project holds closes with
+// no climb and no error.
+#[test]
+fn a_parent_drops_when_its_children_in_another_project_all_drop() {
+    let v = vault(
+        "dropped-elsewhere",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-0 -->\n",
+    );
+    let other = v.root.join("projects/other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("summary.md"), "# other\n").unwrap();
+    fs::write(
+        other.join("README.md"),
+        "# other\nVersion: v0.1.0\n\n## Tasks\n\
+         - [ ] fix(net): the menu's server half #of/sc-0 <!-- id:ot-1 -->\n\
+         - [ ] fix(net): the menu's client half #of/sc-0 <!-- id:ot-2 -->\n\
+         - [ ] fix(net): a lost half #of/zz-9 <!-- id:ot-3 -->\n",
+    )
+    .unwrap();
+    let go = |i: &str| {
+        let pick = Pick::Id(i.to_string());
+        drop(
+            &v.p,
+            &v.log,
+            "other",
+            &pick,
+            Some("not needed"),
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap()
+    };
+    go("ot-1");
+    assert!(row_of(&v, "sc-0").starts_with("- [ ]"), "ot-2 is open");
+    go("ot-2");
+    let sc0 = row_of(&v, "sc-0");
+    assert!(
+        sc0.contains("dropped: every child was dropped or moved"),
+        "{sc0}"
+    );
+    go("ot-3");
+    let sheet = fs::read_to_string(other.join("README.md")).unwrap();
+    assert!(!sheet.contains("a lost half"), "{sheet}");
+}

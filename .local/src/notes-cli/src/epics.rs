@@ -124,12 +124,14 @@ impl Parents {
 }
 
 /// The project dirs a row of another project is looked for in, by name: `p`'s, then every
-/// profile's (a row id is unique across them), the second list read only when the first runs out.
+/// profile's (a row id is unique across them), the second list read only when the first runs out;
+/// a test reads only `p`'s, so it never reaches the machine's real profiles.
 fn project_dirs(p: &crate::config::Profile) -> impl Iterator<Item = (String, PathBuf)> {
     let own = crate::daily::discover_project_dirs(p)
         .into_iter()
         .filter_map(|(n, s)| Some((n, s.parent()?.to_path_buf())));
-    own.chain(std::iter::once(()).flat_map(|()| crate::daily::all_project_dirs()))
+    let every = std::iter::once(()).filter(|()| cfg!(not(test)));
+    own.chain(every.flat_map(|()| crate::daily::all_project_dirs()))
 }
 
 /// The project holding row `id`, other than the one at `from`, as (name, dir, its tree naming
@@ -142,8 +144,9 @@ pub(crate) fn holder(
     id: &str,
 ) -> Option<(String, PathBuf, Index)> {
     let want = [id.to_string()];
+    let mut seen = HashSet::from([from.to_path_buf()]);
     project_dirs(p)
-        .filter(|(_, d)| d != from)
+        .filter(|(_, d)| seen.insert(d.clone()))
         .find_map(|(n, d)| {
             let ix = Index::naming(&d, projects::open_version(&d), &want);
             ix.holds(id).then_some((n, d, ix))
@@ -503,6 +506,11 @@ impl Index {
     /// Whether row `id` is in this tree.
     pub(crate) fn holds(&self, id: &str) -> bool {
         self.by_id.contains_key(id)
+    }
+
+    /// Whether an open child of `id` in this tree keeps it open, whatever other trees hold.
+    pub(crate) fn has_open_child(&self, id: &str) -> bool {
+        self.children(id).iter().any(|&i| self.nodes[i].open)
     }
 
     /// Add rows of other projects' live sheets, each as (where it sits, line), so a parent here

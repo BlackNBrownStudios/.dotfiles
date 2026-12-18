@@ -332,9 +332,11 @@ pub(super) fn close_spent_parents(
 }
 
 /// The project holding `id` from `name` on (`dir` first, then [`crate::epics::holder`]), with
-/// its tree, the other projects' rows under `id` added; None when no project holds it or the
-/// other projects cannot be read. Fails closed: a parent left open costs a hand close, one closed
-/// over an open child reports open work as done.
+/// its tree, the other projects' rows under `id` added; None when no project holds it, an open
+/// child there already keeps it open (the other projects go unread), `name` resolves to another
+/// profile's project of that name (a write by name would miss the row), or the other projects
+/// cannot be read. Fails closed: a parent left open costs a hand close, one closed over an open
+/// child reports open work as done.
 fn tree_holding(
     p: &Profile,
     name: &str,
@@ -348,6 +350,14 @@ fn tree_holding(
     } else {
         crate::epics::holder(p, dir, id)?
     };
+    if ix.has_open_child(id) {
+        return None;
+    }
+    let canon = |d: &Path| fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+    if projects::project_dir(p, &name).map(|d| canon(&d)).ok() != Some(canon(&dir)) {
+        eprintln!("{id} stays open: two profiles have a project named {name}, so a write by name could miss its row");
+        return None;
+    }
     match rows_elsewhere(p, &name, &HashSet::from(want)) {
         Ok(rows) => ix.adopt(rows),
         Err(e) => {
@@ -378,19 +388,21 @@ pub(super) fn open_elsewhere(
         .collect())
 }
 
-/// The rows, open or closed, of other projects' live sheets whose `#of/` names one of `ids`, an
-/// epic's verify row left out, each as (`<project> <lane> line N`, line). Read from the live
-/// sheets of `p`'s projects, then every profile's (a row id is unique across them); a test reads
-/// only `p`'s. A row already moved to a version note is not read.
+/// The rows, open or closed, of other projects whose `#of/` names one of `ids`, an epic's verify
+/// row left out, each as (`<project> <lane or note> line N`, line). Read from the `## Tasks` of
+/// each live sheet and from every `versions/` note, where a row goes once it closes (the files
+/// [`crate::epics::Index`] reads for its own project), of `p`'s projects, then every profile's (a
+/// row id is unique across them); a test reads only `p`'s.
 pub(super) fn rows_elsewhere(
     p: &Profile,
     name: &str,
     ids: &HashSet<String>,
 ) -> Result<Vec<(String, String)>> {
     let canon = |s: PathBuf| fs::canonicalize(&s).unwrap_or(s);
-    let mut seen: HashSet<PathBuf> = live_sheets(p, name)?
-        .into_iter()
-        .map(|(s, ..)| canon(s))
+    let own = projects::project_dir(p, name)?;
+    let mut seen: HashSet<PathBuf> = std::iter::once(own.clone())
+        .chain(projects::version_child_dirs(&own))
+        .map(canon)
         .collect();
     let mut dirs: Vec<(String, PathBuf)> = crate::daily::discover_project_dirs(p)
         .into_iter()
@@ -399,30 +411,53 @@ pub(super) fn rows_elsewhere(
     if cfg!(not(test)) {
         dirs.extend(crate::daily::all_project_dirs());
     }
+    let named = |l: &str| {
+        md::is_task(l)
+            && !crate::epics::is_epic_check(l)
+            && crate::epics::parent_of(l).is_some_and(|q| ids.contains(&q))
+    };
     let mut out = Vec::new();
     for (proj, d) in dirs {
-        for &lane in Lane::sheets(&d) {
-            let Some(path) = task_sheet(&lane.dir(&d)) else {
-                continue;
-            };
-            if !seen.insert(canon(path.clone())) {
-                continue;
-            }
+        if !seen.insert(canon(d.clone())) {
+            continue;
+        }
+        let sheets = Lane::sheets(&d).iter().filter_map(|&lane| {
+            let at = format!("{proj} {}", lane.name());
+            Some((task_sheet(&lane.dir(&d))?, at, true))
+        });
+        let notes = [d.clone(), projects::agent_dir(&d)]
+            .into_iter()
+            .flat_map(|l| {
+                projects::version_notes(&l.join("versions"))
+                    .into_iter()
+                    .map(|(_, path)| {
+                        let at = format!(
+                            "{proj} {}",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        );
+                        (path, at, false)
+                    })
+            });
+        for (path, at, live) in sheets.chain(notes) {
             let Ok(content) = fs::read_to_string(&path) else {
                 continue;
             };
             if !ids.iter().any(|id| content.contains(&format!("#of/{id}"))) {
                 continue;
             }
-            out.extend(
+            let rows = if live {
                 md::section_numbered(&content, sheet::TASKS)
-                    .into_iter()
-                    .filter(|(_, l)| {
-                        md::is_task(l)
-                            && !crate::epics::is_epic_check(l)
-                            && crate::epics::parent_of(l).is_some_and(|q| ids.contains(&q))
-                    })
-                    .map(|(n, l)| (format!("{proj} {} line {n}", lane.name()), l.to_string())),
+            } else {
+                content
+                    .lines()
+                    .enumerate()
+                    .map(|(i, l)| (i + 1, l))
+                    .collect()
+            };
+            out.extend(
+                rows.into_iter()
+                    .filter(|(_, l)| named(l))
+                    .map(|(n, l)| (format!("{at} line {n}"), l.to_string())),
             );
         }
     }
