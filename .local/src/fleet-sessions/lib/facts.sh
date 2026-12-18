@@ -477,93 +477,14 @@ activity_line() {
 # whose place no live claude holds again, unless its tmux pane is gone (park_pane_gone in facts.rs).
 parked_lines() { sess_store parked-lines --dir "$PARKED_DIR" <<<"$1"; }
 
-# item_of <qitems> <session id> <server:tmux session> <claudes in that tmux session> <claude start epoch|->
-# -> the queue item this session worked: own:<slug>[,<slug>...] while any runs here (every one,
-# so a merged side item never hides the one still open), moved:<slug> moved on
-# (<where>) once it is done, requeued or running elsewhere, or -; a done item cancelled or failed reads (cancelled[ pr <n>])
-# or (failed[ pr <n>]), and any other match outranks it. sessions: (Claude session ids)
-# is the match for an item that records them. session: (the tmux session) counts only for one that
-# records none, when one claude lives there, and a done item by it only when it finished after this
-# claude started: worktree names are recycled (fleet-dispatch claude_gone reads the same rule).
-# A fleet worker's row is <host>@<server>:<session>, while its item records the bare <server>:<session>: with its
-# sessions: id it is here too (ar-5878: every razer row read moved:, so its item's asks and plan went unread).
-# An item still running here wins over one that moved on; an item that recorded no
-# session: (added by hand, `add --running`) is here when it names this Claude session. An item whose host: names
-# another machine than the row's (the <host>@ prefix of a worker's row, else FLEET_HOST) is that machine's unless this
-# session is the newest in its sessions:: joined by the tmux name alone it is no match (worktree and tmux names repeat
-# on every machine), and joined by an older session id it moved on, never here (ar-8936).
-# review:<slug> is one this session parked in review/: its open PR is the item's, and
-# fleet-dispatch's reap owns it once the session ends (own_parked_pr gives a red one a fix-ci session and a green one a lander),
-# so the session is finished. 2026-11-11 such sessions read "PR open" as unfinished, wind-down
-# refused, and the reap, which waits for the session to end, never took over. A - or moved: answer whose
-# open PR another open item names in its pr: is handed to that item instead (collect's handed:, ar-5184), and any
-# answer but review: whose open PR a live land step names, to that step (handed_item, ar-9523).
-item_of() {
-  awk -F'\t' -v sid="$2" -v me="$3" -v solo="$4" -v start="$5" -v local_host="${FLEET_HOST:-}" '
-    function mine_sid(list,   n, a, i) { n = split(list, a, " "); for (i = 1; i <= n; i++) if (a[i] == sid) return 1; return 0 }
-    function last_sid(list,   n, a) { n = split(list, a, " "); return n ? a[n] : "" }
-    BEGIN { bare = me; sub(/^[^@:]*@/, "", bare); rhost = (bare != me) ? substr(me, 1, index(me, "@") - 1) : local_host }
-    {
-      bysid = (sid != "" && mine_sid($3)); bysess = (solo == 1 && $2 == me && $3 == "-")
-      if (!bysid && !bysess) next
-      onhost = ($8 == "" || $8 == "-" || rhost == "" || $8 == rhost || (sid != "" && last_sid($3) == sid))
-      if (!bysid && !onhost) next
-      if (($1 == "running" || $1 == "review") && onhost && ($2 == me || (bysid && ($2 == "-" || $2 == bare)))) {
-        if ($1 == "running") own = own (own == "" ? "" : ",") $4
-        else if (rev == "") rev = $4 " pr " ($6 == "" ? "-" : $6)
-        next
-      }
-      if ($1 == "done" && !bysid && !(start ~ /^[0-9]+$/ && $5 + 0 >= start + 0)) next
-      # A done item that gave its work up (cancelled or failed) says so, with the PR it recorded: its open PR then stays
-      # with the item (pr_left). Any other match outranks it, so a retry queued or running elsewhere is never hidden.
-      if (moved != "" && !gaveup) next
-      gaveup = ($1 == "done" && ($7 == "cancelled" || $7 == "failed"))
-      where = gaveup ? $7 ($6 != "-" && $6 != "" ? " pr " $6 : "") : ($1 == "done" || $1 == "queued") ? $1 : $1 " in " $2
-      moved = $4 " moved on (" where ")"
-    }
-    END {
-      if (own != "") print "own:" own
-      else if (rev != "") print "review:" rev
-      else if (moved != "") print "moved:" moved
-      else print "-"
-    }' <<<"$1"
-}
+# The row's item reads are store ops (src/sessions/items.rs, where each rule and its why live).
+# item_of <qitems> <session id> <[host@]server:tmux session> <claudes in that tmux session> <claude start epoch|-> ->
+# own:<slug>[,<slug>...], review:<slug> pr <n|->, moved:<slug> moved on (<where>), or - (ar-5878, ar-8936).
+item_of() { sess_store item-of --host "${FLEET_HOST:-}" -- "$2" "$3" "$4" "$5" <<<"$1"; }
 
-# item_plan <islugs: the comma list of this session's item slugs, or -> <started epoch> <fallback plan> -> the plan this
-# session wrote for its item (one-shot step 1: ~/.claude/plans/<slug>.md), the first slug's that exists, else the fallback.
-# A file older than this claude is an earlier run's of a reused slug. It outranks the plan the transcript last landed against
-# or ticked (collect), so a session that ticked a phase in another plan reads its own (ar-379).
-item_plan() {
-  local sl f
-  if [[ "${2:-}" =~ ^[0-9]+$ ]]; then
-    while IFS= read -r sl; do
-      f="$HOME/.claude/plans/$sl.md"
-      [ -f "$f" ] && [ "$(stat -c %Y "$f")" -ge "$2" ] && { printf '%s\n' "$f"; return 0; }
-    done < <(tr ',' '\n' <<<"${1#-}" | grep .)
-  fi
-  printf '%s\n' "${3:--}"
-}
-
-# canonical_plan <plan file|-> -> the plan phases are read from: the one home of the plan, ~/.agent/plans, never a
-# plan-mode copy. A file under ~/.claude*/plans that is a real file (an account whose plans dir claude-acct has
-# not linked to _live, a peer store-sync has not reached) is a copy that goes stale: 2026-11-18 the tilecast
-# coordinator read 0/5 overdue from one while 2/5 had landed in the canonical plan (ar-3465). A link into
-# ~/.agent/plans already is the canonical file. The copy's canonical is _live/<same name>, else the one live
-# project dir (not _archive, _unscoped) that holds a file of that name, links followed; with neither, or when the
-# candidate is older than the copy (an earlier run's plan of a reused slug, as item_plan rejects), the copy is all
-# there is.
-canonical_plan() {
-  local f="$1" b="${1##*/}" home="$PLANS_STORE" c r
-  [[ "$f" == "$HOME"/.claude*/plans/*.md && -f "$f" ]] || { printf '%s\n' "$f"; return 0; }
-  r="$(realpath -q -- "$f" 2>/dev/null)" || r="$f"
-  [[ "$r" == "$home"/* ]] && { printf '%s\n' "$f"; return 0; }
-  if [ -f "$home/_live/$b" ]; then c="$home/_live/$b"
-  else
-    c="$(find -L "$home" -mindepth 2 -maxdepth 2 -name "$b" -type f -not -path "$home/_*" 2>/dev/null)"
-    [ -n "$c" ] && [ "$(wc -l <<<"$c")" -eq 1 ] || c=
-  fi
-  if [ -n "$c" ] && [ "$(stat -L -c %Y "$c")" -ge "$(stat -c %Y "$f")" ]; then printf '%s\n' "$c"; else printf '%s\n' "$f"; fi
-}
+# row_plan <islugs: comma list or -> <started epoch> <fallback plan|-> -> the plan the row's phases are read from:
+# the item's own ~/.claude/plans/<slug>.md, then that plan's one home in PLANS_STORE (ar-379, ar-3465).
+row_plan() { sess_store row-plan --store "$PLANS_STORE" -- "$1" "$2" "${3:--}"; }
 
 # own_slugs <item_of's answer> -> the comma list of slugs it joined to this session (own:a,b running here), else
 # nothing. They are the session's own work, not a phase handed off, so they hold no
@@ -573,44 +494,15 @@ own_slugs() {
   case "$1" in own:*) local s="${1#*:}"; printf '%s' "${s%% *}" ;; esac
 }
 
-# chain_hold <queue lines: q_row> <comma list of a session's item slugs> <item_of's relation> -> the slug of another session's item
-# that one of the session's live items is `after:` and that is not done, else nothing. agent-land's stack_gate refuses to
-# merge (exit 4) while any `after:` item has not closed ok, before any gate runs: a red Merge gate line is that refusal,
-# not the PR's own red (ar-4314: unity-core-playground #3076 and #3083 read STALLED CI red, 2026-11-21), and a green PR
-# is held, not stalled (ar-4420: %305 and %312 read STALLED green, not merged, 2026-11-21). A queued dependency holds it
-# too. A dependency that is done, ok or not, is no wait: ok releases it, and any other close never does, which is the
-# session's to resolve. One of the session's own slugs is no wait either: it holds nothing back that the session is not
-# itself doing.
-chain_hold() {
-  case "${3:-}" in own | review) ;; *) return 0 ;; esac
-  [ -n "${2:-}" ] && [ "${2:--}" != - ] || return 0
-  jq -rn --arg own ",$2," '[inputs] as $all
-    | [$all[] | select(.state != "done" and (.slug as $s | $own | contains("," + $s + ",")))
-        | (.after // "") | split(" ")[] | select(. != "" and (. as $d | $own | contains("," + $d + ",") | not))] as $deps
-    | first($all[] | select(.state != "done" and (.slug as $s | $deps | any(. == $s))) | .slug) // empty' <<<"$1" 2>/dev/null
-}
+# chain_hold <queue lines: q_row> <comma list of item slugs> <item_of's relation> -> the open `after:` item of
+# another session that holds the row's PR, else nothing (ar-4314, ar-4420).
+chain_hold() { sess_store chain-hold -- "${2:-}" "${3:-}" <<<"$1"; }
 
-# dispatch_tag <collect's items: "<slug>\t<project>: <slug>" lines> <item_of's relation> <its comma list of slugs>
-# -> the row's [dispatch: <project>: <slug>] tag, else -. It is the row's own item by item_of's join (own,
-# review), never its tmux lane: a recycled lane would show the previous Claude's item (ar-860).
-dispatch_tag() {
-  local d=
-  case "$2" in own | review) d="$(awk -F'\t' -v sl=",$3," 'index(sl, "," $1 ",") { print $2; exit }' <<<"$1")" ;; esac
-  printf '%s' "${d:--}"
-}
+# dispatch_tag <collect's items> <item_of's relation> <its comma list of slugs> -> [dispatch:] tag, else - (ar-860).
+dispatch_tag() { sess_store dispatch-tag -- "$2" "$3" <<<"$1"; }
 
-# handoff_of <items: collect's qhand, the jsonl of doc+ask items with a report and an ask> <item_of's answer> -> "<ask id>\t<doc>"
-# when the item is of a doc+ask kind (kinds.json `exit`, by the item's `type`) and has handed its work
-# over: its `report` doc exists and its `ask` is filed. That ask is the deliverable, so it is not the
-# session's open question, and the item has moved on. Else nothing.
-handoff_of() {
-  local slug="${2#*:}" ask doc
-  case "$2" in own:* | moved:*) ;; *) return 0 ;; esac
-  [ -n "$1" ] || return 0
-  IFS=$'\t' read -r ask doc < <(jq -r --arg s "${slug%% *}" 'select(.slug == $s) | [.ask, .report] | @tsv' <<<"$1" 2>/dev/null)
-  [ -n "${ask:-}" ] && [ -f "${doc/#\~/$HOME}" ] && compgen -G "$ASK_ROOT/*/$ask.md" >/dev/null && printf '%s\t%s\n' "$ask" "$doc"
-  return 0
-}
+# handoff_of <collect's qhand> <item_of's answer> -> "<ask id>\t<doc>" when a doc+ask item handed its work over, else nothing.
+handoff_of() { sess_store handoff-of --asks "$ASK_ROOT" -- "$2" <<<"$1"; }
 
 remote_panel_lines() {
   local name out rc why all='' quiet=() d="$CACHE/remote.d" i

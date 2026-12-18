@@ -53,6 +53,10 @@
 //!   stdin), `wake-facts --idle-min N -- TX SINCE NOW IDLE PHASES DONE TOTAL PQ`.
 //! - The handoffs (handoffs), queue lines on stdin: `carried-by -- SID ANSWER ME`,
 //!   `item-landers -- OWN`.
+//! - A row's item reads (items): `item-of [--host H] -- SID ME SOLO START` (collect's qitems on
+//!   stdin), `chain-hold -- SLUGS REL` (the row's queue lines on stdin), `dispatch-tag -- REL
+//!   SLUGS` (collect's items on stdin), `handoff-of --asks R -- ANSWER` (qhand on stdin) and
+//!   `row-plan --store S -- SLUGS STARTED FALLBACK`.
 //! - The pass ops, each taking every flag of `PASS_FLAGS` (the bash `pass_store` passes the
 //!   entry's caches, settings and lib paths; `pass::Pass` says which is which):
 //!   - the run ledger reads (runs): `runs-all -- DIR` (the runs file's path, exit 1 for no
@@ -78,8 +82,8 @@ use super::ledger::{Ledger, Live, Refused};
 use super::pass::Pass;
 use super::runs::{self, OpenCi};
 use super::views::{self, Shown};
-use super::{browsers, facts, fills, git, handed, handoffs, own_prs, proof, prs, prs_store};
-use super::{tasks, waits, wakes};
+use super::{browsers, facts, fills, git, handed, handoffs, items, own_prs, proof, prs};
+use super::{prs_store, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
 use std::io::Write;
 use std::path::Path;
@@ -147,6 +151,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "open-tasks" | "open-outputs" | "resume-killed-gate" => tasks_op(c),
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" | "item-landers" => handoffs_op(c),
+        "item-of" | "chain-hold" | "dispatch-tag" | "handoff-of" | "row-plan" => items_op(c),
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs"
@@ -992,6 +997,47 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
         "item-landers" => {
             exactly(c, 1)?;
             emit(handoffs::item_landers(&stdin_text(c)?, w(0)));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+/// A row's item reads (items), each over its input on stdin but `row-plan`.
+fn items_op(c: &Call) -> Result<i32, String> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    match c.op.as_str() {
+        "item-of" => {
+            only(c, &["--host"])?;
+            let [sid, me, solo, start] = words::<4>(c)?;
+            let host = c.flag("--host").unwrap_or("");
+            emit(items::item_of(&stdin_text(c)?, sid, me, solo, start, host));
+        }
+        "chain-hold" => {
+            only(c, &[])?;
+            let [own, rel] = words::<2>(c)?;
+            if let Some(slug) = items::chain_hold(&stdin_text(c)?, own, rel) {
+                emit(slug);
+            }
+        }
+        "dispatch-tag" => {
+            only(c, &[])?;
+            let [rel, slugs] = words::<2>(c)?;
+            emit(items::dispatch_tag(&stdin_text(c)?, rel, slugs));
+        }
+        "handoff-of" => {
+            only(c, &["--asks"])?;
+            let [answer] = words::<1>(c)?;
+            let asks = Path::new(need(c, "--asks")?);
+            if let Some(line) = items::handoff_of(&stdin_text(c)?, answer, asks, &home) {
+                emit(line);
+            }
+        }
+        "row-plan" => {
+            only(c, &["--store"])?;
+            let [slugs, started, fallback] = words::<3>(c)?;
+            let store = need(c, "--store")?;
+            emit(items::row_plan(slugs, started, fallback, &home, store));
         }
         op => return Err(format!("no op {op}")),
     }
