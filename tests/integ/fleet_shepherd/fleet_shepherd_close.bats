@@ -713,6 +713,33 @@ hrow() { trow "ses_eval$1" "$(jq -c -n --arg n "$1" --argjson x "${2:-{\}}" \
   grep -q 'lab/2:1 has sat STALLED 400m past its nudge and no fresh agent can take it over: it holds no branch of its own' "$HOME/pages"
 }
 
+@test "a pane left at Claude Code's 'Autocompact is thrashing' placeholder takes its nudge, marked, and takeover closes it once that nudge is old (ar-10309)" {
+  # hp-victus lab %181, canary-tags-vocab-tests-2026w51-haiku-ma, 2026-12-18: say read the placeholder as a draft
+  # and exited 75 busy on every pass, so the nudge was never marked and takeover_sample never closed the pane.
+  # capture-pane -e drew the box text dim with the cursor on its first letter: Claude Code's, not typed.
+  THRASH=$'\xe2\x88\xb7 Autocompact is thrashing: the context refilled to the limit within 3\n  turns of the previous compact, 3 times in a row.\n\n─────────────────\n\xe2\x9d\xaf\xc2\xa0Once fixed, send a message\n─────────────────\n  bypass permissions on (shift+tab to cycle)              auto-compact next'
+  # Pass 1: say types the nudge and marks it.
+  worker_ssh
+  doc "[$(wrow 12 STALLED)]"
+  STUB_PANE="$THRASH" run "$SH" say razer-laptop@lab/%12 "Run /clear, then carry on with your plan."
+  assert_success
+  assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
+  grep -qx 'mark 12 STALLED f-12' "$HOME/sessions.calls"
+  # Pass 2: the row reads nudged, its nudge 120m old and still on the placeholder: takeover closes its window.
+  mkdir -p "$HOME/wt"; nudge_ago 120 1
+  doc "[$(trow 1 '{"branch":"HEAD","dirty":2,"item":{"slug":"ar-2","is":"own","canary":"canary-x-2026w51-haiku-ma"}}')]"
+  STUB_PANE="$THRASH" "$SH" check >/dev/null || true
+  run closes
+  assert_output 'close --server lab --pane %1 --sid 1'
+  grep -q 'takeover: lab/1:1: closed its window, quiet 400m past its nudge; canary canary-x-2026w51-haiku-ma has no work to save' "$FLEET_SHEPHERD_DIR/log.md"
+  # Negative control: a draft that holds the placeholder's words among others is still a draft, so say sends nothing.
+  : > "$HOME/sessions.calls"; : > "$HOME/panel.calls"
+  doc "[$(wrow 12 STALLED)]"
+  STUB_PANE="${THRASH/send a message/send a message about the PR}" run "$SH" say razer-laptop@lab/%12 "Open the PR."
+  assert_equal "$status" 75
+  run grep -q '^mark' "$HOME/sessions.calls"; assert_failure
+}
+
 @test "takeover pages instead of closing a third time, and instead of closing when the close fails, once each" {
   takeover_checkout "$HOME/wt"; nudge_ago 120 1
   printf 'close\tagent-9-x\t1\told1\nclose\tagent-9-x\t2\told2\n' > "$FLEET_SHEPHERD_DIR/.takeover"

@@ -12,11 +12,19 @@ pub fn working_footer(screen: &str) -> bool {
     lines[from..].iter().any(|l| l.contains("esc to inter"))
 }
 
+/// The placeholders Claude Code itself puts in an empty input box after an error, drawn dim with the
+/// cursor on their first letter, which a plain capture cannot tell from typed text: after an API
+/// Error (ar-8599), and after "Autocompact is thrashing" (ar-10309: hp-victus lab %181, a canary,
+/// read busy on every pass, so its nudge was never marked and takeover_sample never closed it).
+const BOX_HINTS: [&str; 2] = [
+    "Resend your message to try again",
+    "Once fixed, send a message",
+];
+
 /// Claude's input box (the lines between the screen's last two rules, the top one may carry the
 /// session's name) holds nothing but the prompt glyph, and no turn runs. A draft, a ghost
-/// suggestion, a dialog or a screen it cannot read all fail. "Resend your message to try again",
-/// the one text Claude Code itself puts in the box after an API Error, is a hint, not a draft: the
-/// box holding only it is idle (ar-8599). A draft that merely contains the words is still a draft.
+/// suggestion, a dialog or a screen it cannot read all fail. The box holding only one of
+/// `BOX_HINTS` is idle; a draft that merely contains a hint's words is still a draft.
 pub fn idle_prompt(screen: &str) -> bool {
     if working_footer(screen) {
         return false;
@@ -39,7 +47,7 @@ pub fn idle_prompt(screen: &str) -> bool {
         .map(|l| l.replace('❯', "").replace('\u{a0}', " "))
         .collect();
     let mut inside = boxed.trim_matches([' ', '\t']);
-    if inside == "Resend your message to try again" {
+    if BOX_HINTS.contains(&inside) {
         inside = "";
     }
     inside.chars().all(|c| c == ' ' || c == '\t')
@@ -68,6 +76,11 @@ mod tests {
             "❯ Resend your message to try again now",
             ""
         )));
+        assert!(idle_prompt(&screen(
+            "❯\u{a0}Once fixed, send a message",
+            "  ⏵⏵ bypass permissions on (shift+tab to cycle)   auto-compact next"
+        )));
+        assert!(!idle_prompt(&screen("❯ Once fixed, send a message to me", "")));
     }
 
     #[test]
