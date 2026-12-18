@@ -22,7 +22,7 @@ change adds of code that already exists: a function name it defines that another
 where namesakes in two modules mostly do other jobs, only one whose body is 85% alike, the stock's rule, and
 that was not already that alike at <base>); an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
-significant lines, one or more of them added, that stands in another file, or, every one added, that stands elsewhere in its own (blank, comment, import and keyword-only lines do
+significant lines it adds whole that stands elsewhere, or adds part of that stands in another file the change leaves that run alone in (an edit made alike in two files that shared a block adds no copy; blank, comment, import and keyword-only lines do
 not count; a constant a changed file stops defining was moved, and the constants in the `# >>> tool libs` block each tool entry carries are no copy; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
 history before it has one; CI and pre-push never pass it.
 
@@ -677,8 +677,9 @@ def block_windows(sig, n):
 
 
 def block_copies(files, tree, added, base, cwd, conf):
-    """A run of `block-lines` significant lines, one or more added by the change, that also stands in
-    another file at <head>, or, when it adds every line, that repeats in its own file. A run that stands in the
+    """A run of `block-lines` significant lines the change adds whole that also stands anywhere else at
+    <head>, or adds part of that stands in another file where the change adds no line to it (the same
+    edit to a block two files shared keeps one copy, it adds none). A run that stands in the
     files the change touches no more often than at <base> was moved or re-indented there, so it adds
     no copy: a file split in two, its own repeated block now in the new file, adds none, and a block
     that already stood in a file the change leaves alone stood there before too."""
@@ -703,14 +704,15 @@ def block_copies(files, tree, added, base, cwd, conf):
     if not wanted:
         return []
     keys = {max((t for s in w for t in s.split()), key=len) for w in wanted}  # a file without a window's longest word lacks the window
-    index = {}  # window -> [(path, first line, last line)]
+    index = {}  # window -> [(path, first line, last line, the change adds a line to it)]
     for p, (lang, text) in tree.items():
         if p not in news and keys.isdisjoint(text.split()):
             continue
         sig = news[p][0] if p in news else significant(lang, text)
+        edited = {i for i, *_ in news[p][1]} if p in news else set()
         for i, w in block_windows(sig, n):
             if w in wanted:
-                index.setdefault(w, []).append((p, sig[i][0], sig[i + n - 1][0]))
+                index.setdefault(w, []).append((p, sig[i][0], sig[i + n - 1][0], i in edited))
     hits = []
     for path in sorted(news):
         sig, starts = news[path]
@@ -719,7 +721,8 @@ def block_copies(files, tree, added, base, cwd, conf):
             m = None
             if i is not None and not moved:
                 first, last = sig[i][0], sig[i + n - 1][0]
-                m = next(((p, a) for p, a, b in sorted(index[w]) if p != path or (whole and (b < first or a > last))), None)
+                m = next(((p, a) for p, a, b, ed in sorted(index[w])
+                          if ((p != path or b < first or a > last) if whole else (p != path and not ed))), None)
             if m and run_start is not None and i == prev + 1:
                 prev = i
                 continue

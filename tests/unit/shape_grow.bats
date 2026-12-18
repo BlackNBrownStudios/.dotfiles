@@ -309,6 +309,15 @@ EOF
   assert_output 'b.sh:2 copy block of 6 lines, also a.sh:2'
 }
 
+@test "copy: one edit made alike in two files that shared a block adds no copy (negative control)" {
+  cnf 'block-lines 6'
+  for f in a b; do { echo '#!/usr/bin/env bash'; blk; } >"$R/$f.sh"; done; a=$(commit)
+  for f in a b; do { echo '#!/usr/bin/env bash'; blk | sed 's/fetch -q origin/fetch -q --prune origin/'; } >"$R/$f.sh"; done; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
 @test "copy: a function and block moved to another file, or re-indented in place, is no copy (negative control)" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'lookup() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/a.sh"; a=$(commit)
