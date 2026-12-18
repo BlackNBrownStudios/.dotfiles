@@ -6,17 +6,15 @@
 //! in its prompt). `skip` answers a due line by leaving it, with the reason.
 
 use super::receipts::{self, Keyer};
-use super::routes::{self, Route, Table};
+use super::routes::{Route, Table};
 use super::{budget, close, due, infra, ledger, shared, stats, sys, takeover, Ctx};
-use crate::acct::accounts::env_set;
 
 /// The due lines a pass owes, or the exit code: 1 for none (the fleet settles), 2 for a table or a
-/// state document it cannot use.
-pub fn check_lines(ctx: &Ctx, table: &Table) -> Result<Vec<String>, i32> {
+/// state document it cannot use. `hand` hands them to the caller (receipts).
+pub fn check_lines(ctx: &Ctx, table: &Table, hand: bool) -> Result<Vec<String>, i32> {
     ledger::mkdir_ledger(ctx).map_err(|e| ledger::die(&e))?;
     if !sys::state_refresh(ctx, 0) {
-        let name = env_set("AGENTCTL_NAME").unwrap_or_else(|| "shepherd".into());
-        eprintln!("{name}: could not refresh the state document");
+        eprintln!("{}: could not refresh the state document", ctx.name);
         return Err(2);
     }
     infra::blocked_sample(ctx);
@@ -37,7 +35,7 @@ pub fn check_lines(ctx: &Ctx, table: &Table) -> Result<Vec<String>, i32> {
             sample(ctx);
         }
     }
-    let lines = receipts::receipts(ctx, table, &due::due_lines(ctx)?);
+    let lines = receipts::receipts(ctx, table, &due::due_lines(ctx)?, hand);
     let settled = ctx.ledger.join(".settled");
     if lines.is_empty() {
         ledger::settle(ctx);
@@ -47,24 +45,10 @@ pub fn check_lines(ctx: &Ctx, table: &Table) -> Result<Vec<String>, i32> {
     Ok(lines)
 }
 
-/// `check`: the lines, exit 0, else 1 or 2.
-pub fn check_op(ctx: &Ctx) -> i32 {
-    match routes::require(ctx).and_then(|t| check_lines(ctx, &t)) {
-        Ok(lines) => {
-            println!("{}", lines.join("\n"));
-            0
-        }
-        Err(rc) => rc,
-    }
-}
-
-/// `check-routed`: each line, then `  -> <skill> (<its SKILL.md>), "<section>"`.
-pub fn check_routed_op(ctx: &Ctx) -> i32 {
-    let table = match routes::require(ctx) {
-        Ok(t) => t,
-        Err(rc) => return rc,
-    };
-    let lines = match check_lines(ctx, &table) {
+/// `check`, under the run lock: each line, then `  -> <skill> (<its SKILL.md>), "<section>"`; exit
+/// 0, else 1 or 2.
+pub fn check_routed(ctx: &Ctx, table: &Table) -> i32 {
+    let lines = match check_lines(ctx, table, true) {
         Ok(l) => l,
         Err(rc) => return rc,
     };
@@ -167,17 +151,6 @@ pub fn skip_op(ctx: &Ctx, words: &[String]) -> i32 {
     match ledger::log(ctx, &format!("skipped: {key}: {why}")) {
         Ok(()) => 0,
         Err(e) => ledger::die(&e),
-    }
-}
-
-/// `no-pass-why DUE`: why this run starts no pass, exit 0; exit 1 when it should start one.
-pub fn no_pass_why_op(ctx: &Ctx, due: &str) -> i32 {
-    match receipts::no_pass_why(ctx, &crate::ere::Ere::new(&stats::urgent_re()), due) {
-        Some(why) => {
-            println!("{why}");
-            0
-        }
-        None => 1,
     }
 }
 
