@@ -242,7 +242,8 @@ stack_held() {
 # red by name at that branch's tip too: its latest check runs that failed or timed out, and its failed
 # commit statuses. One read of the PR (baseRefName and its rollup, CI_JQ checks) and one of the base tip; a PR
 # with a red of its own, a Forgejo PR, a pr: of several PRs, or a read that fails is no verdict (1), so the red
-# gets its fix-ci try as before.
+# gets its fix-ci try as before. Checks match by name, so a new failure inside a job the base fails too waits with them;
+# that wait ends with the after: item and spends no try, and until then no try could show that check green anyway.
 base_red_only() {
   local pr project dir repo rc=0 out base names red
   IFS=$'\x1f' read -r pr project < <(jq -r '[.pr // "", .project // ""] | join("\u001f")' <<<"$1")
