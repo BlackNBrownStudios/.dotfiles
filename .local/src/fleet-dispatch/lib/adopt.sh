@@ -180,15 +180,22 @@ pr_twin_owner() {
   agent-queue list --json 2>/dev/null | pr_twin_pick "$1" "$refs" "$2"
 }
 
-# pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items.
+# pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items. A land step in review whose
+# session is gone (session_live) and that holds no PR of its own owns nothing, so its parked item's second lander starts
+# (ar-9850: ar-8863's step sat in review with no pr: and held its land try 2).
 pr_twin_pick() {
-  jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" "${LAND_STEP_JQ:?land-step.jq not loaded}"'
+  local snap s sess host gone=''
+  snap=$(cat)
+  while IFS=$'\t' read -r s sess host; do session_live "${sess#*:}" "${sess%%:*}" "$host" || gone+=" $s"; done < <(jq -rs --slurpfile refs <(printf '%s\n' "$2") "${LAND_STEP_JQ:?land-step.jq not loaded}"'
+    .[] | select(.state == "review" and (.pr // "") == "" and (.open_pr // "") == "" and (. as $i | any($refs[0][]; . as $r | $i | lands_pr($r))))
+    | [.slug, .session // "", .host // ""] | @tsv' <<<"$snap")
+  jq -rs --arg s "$1" --arg gone "$gone " --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" "$LAND_STEP_JQ"'
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
-    [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
+    [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not) and (.slug as $x | $gone | contains(" " + $x + " ") | not))
       | select(. as $i | any(words[]; . as $w | $refs[0] | any(. == $w)) or any($refs[0][]; . as $r | $i | lands_pr($r)))] as $on
     | (($on | map(select(.state | test("^(queued|running)$"))) | first)
        // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
-    | .slug // empty'
+    | .slug // empty' <<<"$snap"
 }
 
 # fix_human_escalated <stamp> <owner> <head> -- whether the `fix_human: <head> <owner>...` stamp (own_parked_pr
