@@ -101,9 +101,7 @@ use super::ledger::{Ledger, Live, Refused};
 use super::pass::Pass;
 use super::runs::{self, OpenCi};
 use super::views::{self, Shown};
-use super::{
-    browsers, facts, fills, git, gitfacts, handed, handoffs, items, own_prs, plan_items, proof, prs,
-};
+use super::{browsers, facts, fills, git, gitfacts, handed, handoffs, items, own_prs, proof, prs};
 use super::{prs_store, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
 use std::io::Write;
@@ -112,6 +110,7 @@ use std::path::Path;
 pub use crate::call::EX_USAGE;
 
 mod health_cmd;
+mod plan_cmd;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
 const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no answer"
@@ -191,9 +190,10 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "open-tasks" | "open-outputs" | "resume-killed-gate" => tasks_op(c),
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" | "item-landers" => handoffs_op(c),
-        "item-of" | "chain-hold" | "dispatch-tag" | "handoff-of" | "row-plan" | "plan-facts"
-        | "plan-pointer" => items_op(c),
-        "plan-items" => plan_items_op(c),
+        "item-of" | "chain-hold" | "dispatch-tag" | "handoff-of" | "row-plan" | "plan-facts" => {
+            items_op(c)
+        }
+        "plan-pointer" | "plan-items" => plan_cmd::op(c),
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs"
@@ -1158,8 +1158,7 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// A row's item reads (items), each over its input on stdin but `row-plan`, `plan-facts` and
-/// `plan-pointer`.
+/// A row's item reads (items), each over its input on stdin but `row-plan` and `plan-facts`.
 fn items_op(c: &Call) -> Result<i32, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     match c.op.as_str() {
@@ -1200,13 +1199,6 @@ fn items_op(c: &Call) -> Result<i32, String> {
             let w = words::<5>(c)?;
             let (store, cache) = (need(c, "--store")?, path(c, "--cache")?);
             emit(items::plan_facts(w, &home, store, cache));
-        }
-        "plan-pointer" => {
-            only(c, &[])?;
-            let [file] = words::<1>(c)?;
-            if let Some((plan, n)) = crate::plans::pointer(file, &home) {
-                emit(format!("{plan}\t{n}"));
-            }
         }
         op => return Err(format!("no op {op}")),
     }
@@ -1290,26 +1282,6 @@ fn own_prs_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The open phases of a row's plan its queue's items hold (plan_items), the phase list on stdin.
-fn plan_items_op(c: &Call) -> Result<i32, String> {
-    let p = pass_of(c)?;
-    let [plan, list, own, mine, sid, target] = words(c)?;
-    let row = plan_items::Row {
-        plan,
-        list,
-        own,
-        mine,
-        sid,
-        target,
-    };
-    let home = std::env::var("HOME").unwrap_or_default();
-    let cell = plan_items::plan_items(&p, &row, &stdin_text(c)?, &home);
-    if !cell.is_empty() {
-        emit(cell);
-    }
-    Ok(0)
-}
-
 fn handed_op(c: &Call) -> Result<i32, String> {
     let p = pass_of(c)?;
     let yes = |b: bool| if b { 0 } else { NO_ANSWER };
@@ -1364,27 +1336,6 @@ mod tests {
 
     fn run_args(a: &[&str]) -> i32 {
         run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-    }
-
-    #[test]
-    fn the_plan_reads_take_their_words_and_refuse_a_short_row() {
-        assert_eq!(run_args(&["plan-pointer", "--", "/no/such.md"]), 0);
-        assert_eq!(
-            run_args(&["plan-pointer", "--cache", "c", "--", "/x.md"]),
-            EX_USAGE
-        );
-        let short = [
-            "plan-items",
-            "--cache",
-            "/no/cache",
-            "--",
-            "p",
-            "l",
-            "o",
-            "m",
-            "s",
-        ];
-        assert_eq!(run_args(&short), EX_USAGE, "five words, not six");
     }
 
     #[test]
