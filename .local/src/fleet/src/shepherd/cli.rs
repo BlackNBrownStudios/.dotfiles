@@ -143,28 +143,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             ledger_set()?;
             ledger::holds(&ctx)
         }
-        "urgent-re" => {
-            none(c)?;
-            println!("{}", stats::URGENT_RE);
-            0
-        }
-        "pass-status" => {
-            exactly(c, 1, 1)?;
-            println!("{}", pass_reader(&ctx)?.status(&words[0]));
-            0
-        }
-        "pass-place" => {
-            exactly(c, 1, 2)?;
-            let server = need(c, "--server")?;
-            let pane = words.get(1).map_or("", String::as_str);
-            match pass_reader(&ctx)?.place_row(server, &words[0], pane) {
-                Some(row) => {
-                    println!("{}", row.join("\t"));
-                    0
-                }
-                None => 1,
-            }
-        }
+        "urgent-re" | "pass-status" | "pass-place" => stats_op(c, &ctx)?,
         "say" => {
             ledger_set()?;
             state_set()?;
@@ -186,9 +165,29 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     })
 }
 
-/// The reader of a running pass: the shared libs beside this binary.
-fn pass_reader(ctx: &Ctx) -> Result<stats::Reader, String> {
-    Ok(stats::Reader::new(crate::ask::sys::local()?, ctx.ledger.clone()))
+/// The ops stats.rs serves the bash: the default urgent regex, and a running pass's status and
+/// pane row on `--server` (exit 1 with no pane), read through the shared libs beside this binary.
+fn stats_op(c: &Call, ctx: &Ctx) -> Result<i32, String> {
+    if c.op == "urgent-re" {
+        exactly(c, 0, 0)?;
+        println!("{}", stats::URGENT_RE);
+        return Ok(0);
+    }
+    exactly(c, 1, if c.op == "pass-place" { 2 } else { 1 })?;
+    let r = stats::Reader::new(crate::ask::sys::local()?, ctx.ledger.clone());
+    let id = &c.words[0];
+    if c.op == "pass-status" {
+        println!("{}", r.status(id));
+        return Ok(0);
+    }
+    let pane = c.words.get(1).map_or("", String::as_str);
+    Ok(match r.place_row(need(c, "--server")?, id, pane) {
+        Some(row) => {
+            println!("{}", row.join("\t"));
+            0
+        }
+        None => 1,
+    })
 }
 
 /// The ops that read the state document and act on its rows, each taking no word.

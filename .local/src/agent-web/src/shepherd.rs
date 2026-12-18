@@ -44,7 +44,11 @@ impl Cache {
     pub async fn stats(&self) -> Result<Value, String> {
         let kept = self
             .0
-            .get_if((), || stats_of::read(&boards::shepherd_dir()), Result::is_ok)
+            .get_if(
+                (),
+                || stats_of::read(&boards::shepherd_dir()),
+                Result::is_ok,
+            )
             .await?;
         Result::clone(&kept)
     }

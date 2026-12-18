@@ -6,7 +6,7 @@ fn read_sessions_now_fills_everything_the_tab_draws() {
     let mut a = app(Tab::Sessions);
     let fake = Arc::new(Fake::default());
     a.runner = fake.clone();
-    a.gather = fixture_sessions;
+    a.seams.gather = fixture_sessions;
     a.read_sessions_now();
     assert!(a.controls.capacity.is_some(), "the header has its parts");
     assert!(
@@ -945,7 +945,7 @@ fn a_confirmed_move_runs_claude_acct_through_hub_core() {
     let mut a = with_tx(Tab::Sessions, tx);
     let fake = Arc::new(Fake::default());
     a.runner = fake.clone();
-    a.gather = fixture_sessions;
+    a.seams.gather = fixture_sessions;
     a.controls.set(crate::controls::tests::fixture());
     a.handle(key('m'));
     assert!(fake.0.lock().unwrap().is_empty(), "nothing runs before y");
@@ -1268,7 +1268,7 @@ fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_t
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Sessions, tx);
-    a.stats = counted;
+    a.seams.stats = counted;
     a.sessions_inner = "shepherd";
     let stats = || READS.load(Ordering::SeqCst);
     // The worker sends Shepherd when the read ends: wait for that message, not a timer.

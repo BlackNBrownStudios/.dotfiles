@@ -498,7 +498,11 @@ mod tests {
             .text
             .full()
             .contains("run units unknown"));
-        let c = read(Err("no such thing".into()), &sessions(), &d.join("none.json"));
+        let c = read(
+            Err("no such thing".into()),
+            &sessions(),
+            &d.join("none.json"),
+        );
         std::fs::remove_dir_all(&d).unwrap();
         assert!(c.parts[0].text.full().contains("run units unknown"));
         assert!(c

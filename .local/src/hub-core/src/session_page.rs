@@ -20,8 +20,8 @@ use crate::outcomes;
 use crate::queue::{self, Item};
 use crate::reds;
 use crate::session_actions::Runner;
-use crate::shepherd::Reader;
 use crate::session_table::{self, SessionRow, Source};
+use crate::shepherd::Reader;
 use crate::tasks;
 use crate::text::{cap, headline, TITLE_MAX};
 use agent_core::transcript::{self, Uses};
@@ -727,7 +727,11 @@ mod tests {
             .get_or_init(|| {
                 let d = std::env::temp_dir().join(format!("hub-page-local-{}", std::process::id()));
                 std::fs::create_dir_all(d.join("lib")).unwrap();
-                std::fs::write(d.join("lib/settings.sh"), "settings_require() { echo 25; }\n").unwrap();
+                std::fs::write(
+                    d.join("lib/settings.sh"),
+                    "settings_require() { echo 25; }\n",
+                )
+                .unwrap();
                 d
             })
             .clone()

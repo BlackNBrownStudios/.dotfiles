@@ -75,9 +75,9 @@ impl Reader {
 
     fn minutes(&self, key: &str) -> Result<i64, String> {
         let v = self.setting(key)?;
-        v.trim()
-            .parse()
-            .map_err(|_| format!("runner.shepherd.FLEET_SHEPHERD_{key} is {v:?}, not whole minutes"))
+        v.trim().parse().map_err(|_| {
+            format!("runner.shepherd.FLEET_SHEPHERD_{key} is {v:?}, not whole minutes")
+        })
     }
 
     fn pass(&self) -> Pass {
@@ -162,38 +162,26 @@ impl Reader {
     pub fn stats(&self) -> Result<Value, String> {
         let now = sys::now();
         let pass = self.pass();
-        let pstart = match pass.start.as_str() {
-            "" => None,
-            s => Some(
-                s.parse::<f64>()
-                    .ok()
-                    .filter(|n| n.is_finite())
-                    .ok_or_else(|| format!("{}: start {s:?} is not an epoch", self.file(".pass").display()))?,
-            ),
-        };
+        let pstart = self.pass_start(&pass)?;
         let passes = sys::slurp(&self.file("passes.tsv"));
         let last = last_line(&passes);
         let mut lf = last.split('\t');
         let lstart = lf.next().and_then(tsv_epoch).map(|t| t as f64);
         let lid = lf.next().unwrap_or("");
         let lverdict = lf.next().unwrap_or("");
-        let (mut st, mut attach) = (String::new(), Value::Null);
-        if !pass.id.is_empty() {
-            st = self.status(&pass.id);
-            let session = env_set("FLEET_SHEPHERD_SESSION").unwrap_or_else(|| "hub".into());
-            let window = env_set("FLEET_SHEPHERD_WINDOW").unwrap_or_else(|| "shepherd".into());
-            let server = env_set("FLEET_SHEPHERD_SERVER")
-                .unwrap_or_else(|| sys::run(cmd(&["tmux-world", "session", &session])).out);
-            let place = self.place(&server, &pass.id, &pass.pane);
-            let target = place.unwrap_or_else(|| format!("{session}:{window}"));
-            attach = Value::Str(format!("tmux -L {server} attach -t {target}"));
-        }
+        let (st, attach) = match pass.id.as_str() {
+            "" => (String::new(), Value::Null),
+            id => (self.status(id), Value::Str(self.attach(&pass))),
+        };
         let verbs = log_verbs(&sys::slurp(&self.file("log.md")), now);
         let n = |w: &str| num(verbs.iter().filter(|v| *v == w).count());
         let due_text = sys::slurp(&self.file(".due"));
         let due = lines(&due_text);
         let due_lines: Vec<&str> = split_lines(&due_text).map(cut4).collect();
-        let unhandled = due_lines.iter().filter(|l| l.starts_with("unhandled: ")).count();
+        let unhandled = due_lines
+            .iter()
+            .filter(|l| l.starts_with("unhandled: "))
+            .count();
         let streak = split_lines(&sys::slurp(&self.file(".unhandled")))
             .map(|l| awk_num(l.split('\t').nth(1).unwrap_or("")))
             .fold(0.0, f64::max);
@@ -203,33 +191,7 @@ impl Reader {
             .count();
         let start = pstart.or(lstart);
         let age = start.map(|s| now as f64 - s);
-        // The minutes are read only here: nothing due, or no pass on record, needs no setting.
-        let late = match age {
-            _ if due == 0 => false,
-            None => true,
-            Some(a) => a > self.stuck_min(&due_lines)? as f64 * 60.0,
-        };
-        let stuck_why = if late {
-            let when = match age {
-                None => "the ledger".to_string(),
-                Some(a) => format!("{}m", crate::json::num((a / 60.0).floor())),
-            };
-            Some(format!("{due} due and no pass started in {when}"))
-        } else if streak >= 2.0 {
-            Some(format!(
-                "an unhandled due line at {} checks in a row",
-                crate::json::num(streak)
-            ))
-        } else {
-            None
-        };
-        let opt = |s: &str| {
-            if s.is_empty() {
-                Value::Null
-            } else {
-                Value::Str(s.into())
-            }
-        };
+        let stuck_why = self.stuck_why(due, &due_lines, age, streak)?;
         let fnum = |v: Option<f64>| v.map_or(Value::Null, Value::Num);
         Ok(Value::obj(vec![
             ("state", num(due)),
@@ -258,6 +220,66 @@ impl Reader {
         ]))
     }
 
+    /// The running pass's start epoch, None with no pass on record.
+    fn pass_start(&self, pass: &Pass) -> Result<Option<f64>, String> {
+        match pass.start.as_str() {
+            "" => Ok(None),
+            s => s
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .map(Some)
+                .ok_or_else(|| {
+                    format!(
+                        "{}: start {s:?} is not an epoch",
+                        self.file(".pass").display()
+                    )
+                }),
+        }
+    }
+
+    /// The command that attaches to the running pass: its pane's window, else the shepherd window.
+    fn attach(&self, pass: &Pass) -> String {
+        let session = env_set("FLEET_SHEPHERD_SESSION").unwrap_or_else(|| "hub".into());
+        let window = env_set("FLEET_SHEPHERD_WINDOW").unwrap_or_else(|| "shepherd".into());
+        let server = env_set("FLEET_SHEPHERD_SERVER")
+            .unwrap_or_else(|| sys::run(cmd(&["tmux-world", "session", &session])).out);
+        let place = self.place(&server, &pass.id, &pass.pane);
+        let target = place.unwrap_or_else(|| format!("{session}:{window}"));
+        format!("tmux -L {server} attach -t {target}")
+    }
+
+    /// Why the shepherd reads as stuck: lines due with no pass started for longer than the stuck
+    /// minutes, or an unhandled due line at two checks in a row. The minutes are read only here:
+    /// nothing due, or no pass on record, needs no setting.
+    fn stuck_why(
+        &self,
+        due: usize,
+        due_lines: &[&str],
+        age: Option<f64>,
+        streak: f64,
+    ) -> Result<Option<String>, String> {
+        let late = match age {
+            _ if due == 0 => false,
+            None => true,
+            Some(a) => a > self.stuck_min(due_lines)? as f64 * 60.0,
+        };
+        Ok(if late {
+            let when = match age {
+                None => "the ledger".to_string(),
+                Some(a) => format!("{}m", crate::json::num((a / 60.0).floor())),
+            };
+            Some(format!("{due} due and no pass started in {when}"))
+        } else if streak >= 2.0 {
+            Some(format!(
+                "an unhandled due line at {} checks in a row",
+                crate::json::num(streak)
+            ))
+        } else {
+            None
+        })
+    }
+
     /// Minutes with lines due and no pass before the shepherd reads as stuck: STUCK_MIN when a
     /// due line is urgent, else DEBOUNCE_MIN on top, the wait a debounced line may get.
     fn stuck_min(&self, due_lines: &[&str]) -> Result<i64, String> {
@@ -279,7 +301,10 @@ impl Reader {
                 Some(a) => format!("{}m ago", crate::json::num((a / 60.0).floor())),
                 None => "none on record".into(),
             };
-            return Ok((0, format!("passing: {} due, last pass {last}\n", show(s.at("due")))));
+            return Ok((
+                0,
+                format!("passing: {} due, last pass {last}\n", show(s.at("due"))),
+            ));
         }
         let mut out = format!("stuck: {}\n", show(s.at("stuck_why")));
         let lid = s.at("last_pass_id").as_str().unwrap_or("none");
@@ -309,7 +334,12 @@ impl Reader {
         let mut out = String::new();
         if !pass.id.is_empty() {
             let at = pass.start.parse::<i64>().map(f_hm).unwrap_or_default();
-            out += &format!("{at}\t{}\tnow\t{} due, {}\n", pass.id, pass.due, self.status(&pass.id));
+            out += &format!(
+                "{at}\t{}\tnow\t{} due, {}\n",
+                pass.id,
+                pass.due,
+                self.status(&pass.id)
+            );
         } else if tsv.is_empty() {
             return "no passes yet: the runner starts one when something is due (agentctl status shepherd)\n".into();
         }
@@ -344,7 +374,10 @@ fn head8(s: &str) -> String {
 
 /// The text's lines, as a line-reading tool sees them: a last line without its newline counts.
 fn split_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.strip_suffix('\n').unwrap_or(text).split('\n').filter(move |_| !text.is_empty())
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .filter(move |_| !text.is_empty())
 }
 
 /// `grep -c .`: the lines with anything on them.
@@ -470,8 +503,19 @@ fn log_verbs(log: &str, now: i64) -> Vec<String> {
         .collect()
 }
 
+/// `s` as a JSON string, null when empty.
+fn opt(s: &str) -> Value {
+    if s.is_empty() {
+        Value::Null
+    } else {
+        Value::Str(s.into())
+    }
+}
+
 fn reader() -> Result<Reader, i32> {
-    crate::ask::sys::local().map(Reader::at).map_err(|e| die(&e))
+    crate::ask::sys::local()
+        .map(Reader::at)
+        .map_err(|e| die(&e))
 }
 
 /// `fleet-shepherd stats`.

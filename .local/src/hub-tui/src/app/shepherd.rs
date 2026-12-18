@@ -1,5 +1,5 @@
 //! Sessions' Shepherd inner tab: `fleet-shepherd`'s ledger, a file read on every refresh while it
-//! shows, and its pass card, the shepherd's stats (`App::stats`, in process), read at most every
+//! shows, and its pass card, the shepherd's stats (`Seams::stats`, in process), read at most every
 //! `SHEPHERD_STATS_REFRESH` from the end of the last run, a failed one too, as agent-web keeps it.
 use super::*;
 
@@ -17,7 +17,7 @@ impl App {
     pub fn read_shepherd(&mut self) {
         let stats = self.shepherd_pass.due(SHEPHERD_STATS_REFRESH);
         if self.shepherd_pass.read.want() {
-            let (tx, read) = (self.tx.clone(), self.stats);
+            let (tx, read) = (self.tx.clone(), self.seams.stats);
             let dir = self.files.shepherd.clone();
             std::thread::spawn(move || {
                 let stats = stats.then_some(read);
@@ -38,7 +38,7 @@ impl App {
 
     /// `--once`: both read now.
     pub(super) fn shepherd_once(&mut self) {
-        let read = shepherd_read(&self.files.shepherd, Some(self.stats));
+        let read = shepherd_read(&self.files.shepherd, Some(self.seams.stats));
         self.took_shepherd(read);
     }
 

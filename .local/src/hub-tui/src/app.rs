@@ -77,8 +77,9 @@ pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
 /// The Trader card's Prometheus read: the paper league marks every few minutes and the broker read
 /// runs hourly, so the tick re-reads it this often while a card page is shown, as agent-web keeps it.
 pub const TRADER_REFRESH: Duration = Duration::from_secs(300);
-/// Shepherd's pass card reads the shepherd's stats (its ledger plus tmux and the registry about a
-/// running pass) at most this often; the ledger's due list, a file, is read on every refresh. agent-web keeps the same stats as long (`STATS_SECS`).
+/// Shepherd's pass card reads the shepherd's stats (its ledger, plus tmux and the registry about a
+/// running pass) at most this often; the ledger's due list, a file, is read on every refresh.
+/// agent-web keeps the same stats as long (`STATS_SECS`).
 pub const SHEPHERD_STATS_REFRESH: Duration = Duration::from_secs(30);
 /// A Coverage read probes every product's URLs and VictoriaMetrics, and a department's row moves
 /// in days, so showing it again re-reads it only this often; `r` still reads it at once.
@@ -756,10 +757,8 @@ pub struct App {
     pub controls: Controls,
     /// Runs a session action's commands; tests swap in a fake.
     pub runner: Arc<dyn Runner + Send + Sync>,
-    /// Reads the sessions an action may target; tests swap in a fixture.
-    pub gather: fn(&dyn Runner) -> Snapshot,
-    /// Reads the shepherd's stats from its ledger, in process; tests swap in a fixture.
-    pub stats: fn(&Path) -> Result<serde_json::Value, String>,
+    /// The reads tests swap for fixtures.
+    pub seams: Seams,
     /// The day Log shows; None follows the newest record.
     pub day: Option<String>,
     /// Log's day list (`h`) is open in place of the day.
@@ -892,6 +891,24 @@ impl Default for InnerOn {
     }
 }
 
+/// The reads a test swaps for a fixture, so none runs the real tools or reads the real ledger.
+#[derive(Clone, Copy)]
+pub struct Seams {
+    /// Reads the sessions an action may target.
+    pub gather: fn(&dyn Runner) -> Snapshot,
+    /// Reads the shepherd's stats from its ledger, in process.
+    pub stats: fn(&Path) -> Result<serde_json::Value, String>,
+}
+
+impl Default for Seams {
+    fn default() -> Self {
+        Seams {
+            gather: actions::gather,
+            stats: hub_core::shepherd::read,
+        }
+    }
+}
+
 impl App {
     /// The Flow tab's rail over the queue `q` at `now`.
     pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
@@ -968,8 +985,7 @@ impl App {
             pv: ProjView::default(),
             controls: Controls::default(),
             runner: Arc::new(actions::System),
-            gather: actions::gather,
-            stats: hub_core::shepherd::read,
+            seams: Seams::default(),
             day: None,
             log_days: false,
             hist_sel: 0,

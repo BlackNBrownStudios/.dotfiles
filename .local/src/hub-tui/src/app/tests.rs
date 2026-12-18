@@ -15,9 +15,7 @@ impl Runner for Fake {
     fn run(&self, argv: &[String]) -> Result<String, String> {
         self.0.lock().unwrap().push(argv.join(" "));
         // Every other reader takes empty output as nothing found; JSON has no empty document.
-        let object = argv
-            .first()
-            .is_some_and(|c| c == "release-state");
+        let object = argv.first().is_some_and(|c| c == "release-state");
         Ok(if object { "{}" } else { "" }.to_string())
     }
 }
@@ -98,8 +96,8 @@ fn with_tx(tab: Tab, tx: Sender<Msg>) -> App {
     let mut a = App::new(tab, tx);
     a.p = Palette { no_color: true };
     a.runner = Arc::new(Fake::default());
-    a.gather = no_sessions;
-    a.stats = no_stats;
+    a.seams.gather = no_sessions;
+    a.seams.stats = no_stats;
     // No test reaches Prometheus: a read in flight is never started again.
     a.pipeline_read.busy = true;
     a.night_read.busy = true;
