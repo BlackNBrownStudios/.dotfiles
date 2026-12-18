@@ -202,11 +202,11 @@ STUB
   assert_called 'systemctl --user daemon-reload'
 }
 
-# wanted <timer> <ActiveState> <InactiveExitTimestampMonotonic> -> a link in timers.target.wants that
-# the systemctl stub serves as a loaded timer in that state
+# wanted <unit> <ActiveState> <InactiveExitTimestampMonotonic> [target] -> a link in <target>.wants
+# (timers.target by default) that the systemctl stub serves as a loaded unit in that state
 wanted() {
-  mkdir -p "$HOME/.config/systemd/user/timers.target.wants"
-  : >"$HOME/.config/systemd/user/timers.target.wants/$1"
+  mkdir -p "$HOME/.config/systemd/user/${4:-timers.target}.wants"
+  : >"$HOME/.config/systemd/user/${4:-timers.target}.wants/$1"
   printf 'loaded\n' >"$NOTES_FIXTURE/systemctl.show.$1.LoadState"
   printf '%s\n' "$2" >"$NOTES_FIXTURE/systemctl.show.$1.ActiveState"
   printf '%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.InactiveExitTimestampMonotonic"
@@ -237,6 +237,24 @@ wanted() {
   assert_success
   refute_line --partial 'timers.target.wants'
   assert_not_called 'systemctl --user start'
+}
+
+@test "a pass starts a path unit linked into default.target.wants after boot, never a wanted service there" {
+  printf '#!/bin/sh\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  wanted fleet-promote.path inactive 0 default.target
+  wanted fleet-dispatch-kick.path active 5632982 default.target
+  wanted llama-server.service inactive 0 default.target
+  # Before default.target is up the pass starts nothing.
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_not_called 'systemctl --user start'
+  : >"$NOTES_FIXTURE/systemctl.active.default.target"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: started fleet-promote.path, linked into default.target.wants after this user manager started'
+  assert_called 'systemctl --user start -- fleet-promote.path'
+  refute_line --partial 'llama-server'
 }
 
 @test "a wanted timer that will not start is named with the command to run" {
