@@ -438,7 +438,8 @@ fn router(state: Shared) -> Router {
         .route("/widget/push-send", post(push::send))
         // Behind the session sign-in, which each handler checks: never the widget key.
         .route("/widget/setup", get(setup::page))
-        .merge(api.merge(phone_routes(&state)));
+        .merge(api.merge(phone_routes(&state)))
+        .layer(middleware::from_fn_with_state(state.clone(), reads_only));
     hosts::mount(guard_writes(app, state.oauth.base()), &state)
         .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
         .layer(middleware::map_response(assets::headers))
@@ -525,6 +526,20 @@ async fn require_auth(
         Some(_) => next.run(req).await,
         None => (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
     }
+}
+
+/// A viewer session (`AGENT_WEB_VIEWERS`) reads and signs out, nothing else: any other method on
+/// any route is a 403, typing into a pane (`/api/send`) included. Layered over every route, so a
+/// route added later is covered. A request with no viewer session passes to its own checks.
+async fn reads_only(State(s): State<Shared>, req: Request, next: Next) -> Response {
+    let viewer = auth::cookie(cookie_header(req.headers()), auth::SESSION_COOKIE)
+        .and_then(|id| s.sessions.get(id))
+        .is_some_and(|(_, role)| role == auth::Role::Viewer);
+    let read = [Method::GET, Method::HEAD].contains(req.method()) || req.uri().path() == "/logout";
+    if viewer && !read {
+        return (StatusCode::FORBIDDEN, "this sign-in is read-only").into_response();
+    }
+    next.run(req).await
 }
 
 /// The write guards every route sits behind: `same_origin`, and a body limit pinned to the

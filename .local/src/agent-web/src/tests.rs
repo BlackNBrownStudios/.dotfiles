@@ -808,7 +808,7 @@ mod phone_routes {
         let cookie = format!(
             "{}={}",
             auth::SESSION_COOKIE,
-            sessions.create("kblack0610").unwrap()
+            sessions.create("kblack0610", auth::Role::Full).unwrap()
         );
         let state = Arc::new(state(
             sessions,
@@ -987,6 +987,44 @@ mod phone_routes {
         )
         .await;
         assert_eq!(code, StatusCode::FORBIDDEN, "a cookie write with no Origin");
+    }
+
+    /// AGENT_WEB_VIEWERS: a viewer session reads and signs out, and every write on any route is a
+    /// 403; a full session's same write still goes through.
+    #[tokio::test]
+    async fn a_viewer_session_reads_and_every_write_it_sends_is_refused() {
+        let sessions =
+            auth::Sessions::at(stubs().join(format!("sessions-{}", auth::random_hex(6).unwrap())));
+        let as_cookie = |id: String| format!("{}={id}", auth::SESSION_COOKIE);
+        let viewer = as_cookie(sessions.create("carol", auth::Role::Viewer).unwrap());
+        let full = as_cookie(sessions.create("kblack0610", auth::Role::Full).unwrap());
+        let phone = phone::Config::new(None, &stubs().join("ok").to_string_lossy());
+        let app = router(Arc::new(state(
+            sessions,
+            Arc::new(sites::Sites::none()),
+            phone,
+        )));
+        let body = r#"{"text":"x"}"#;
+
+        let (code, _) = call(&app, "GET", "/api/phone", &[("cookie", &viewer)], None, "").await;
+        assert_eq!(code, StatusCode::OK, "a viewer's GET");
+        let own = [("cookie", viewer.as_str()), ("origin", BASE)];
+        for (method, path) in [
+            ("POST", "/api/phone/add"),
+            ("POST", "/api/send"),
+            ("POST", "/api/projects/prio"),
+            ("PUT", "/api/focus"),
+            ("DELETE", "/widget/push-register"),
+        ] {
+            let (code, _) = call(&app, method, path, &own, None, body).await;
+            assert_eq!(code, StatusCode::FORBIDDEN, "a viewer's {method} {path}");
+        }
+        let (code, _) = call(&app, "POST", "/logout", &own, None, "").await;
+        assert_eq!(code, StatusCode::SEE_OTHER, "a viewer signs out");
+
+        let own = [("cookie", full.as_str()), ("origin", BASE)];
+        let (code, out) = call(&app, "POST", "/api/phone/add", &own, None, body).await;
+        assert_eq!(code, StatusCode::OK, "a full session's POST: {out}");
     }
 
     pub(super) fn app_without_token() -> (Router, String) {

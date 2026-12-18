@@ -221,7 +221,7 @@ pub(crate) async fn redeem(
         let why = if nonce.is_none() { NO_COOKIE } else { SPENT };
         return denied(&s, &here, StatusCode::BAD_REQUEST, why, next);
     };
-    match s.sessions.create_from(&user, Some(&from)) {
+    match s.sessions.create_from(&user, &from) {
         Ok(id) => {
             record_signin(&user, "signin.started", Some("handoff"));
             signed_in_to(&id, next)
@@ -402,7 +402,7 @@ pub(crate) async fn callback(
             );
         }
     };
-    if !s.oauth.is_allowed(&login) {
+    let Some(role) = s.oauth.role(&login) else {
         eprintln!("agent-web: rejected Forgejo user {login}");
         record_signin(&login, "signin.refused", None);
         return denied(
@@ -412,8 +412,8 @@ pub(crate) async fn callback(
             "That Forgejo account is not allowed here.",
             next,
         );
-    }
-    start_session(&s, &here, &login, None, next)
+    };
+    start_session(&s, &here, &login, role, None, next)
 }
 
 /// Both ways in end here: a session for `user`, recorded with its `method`, and the browser back
@@ -422,10 +422,11 @@ fn start_session(
     s: &AppState,
     here: &Here,
     user: &str,
+    role: auth::Role,
     method: Option<&str>,
     next: &str,
 ) -> Response {
-    match s.sessions.create(user) {
+    match s.sessions.create(user, role) {
         Ok(id) => {
             record_signin(user, "signin.started", method);
             signed_in_to(&id, next)
@@ -478,7 +479,7 @@ pub(crate) async fn login_key(
             next,
         );
     }
-    start_session(&s, &here, user, Some("key"), next)
+    start_session(&s, &here, user, auth::Role::Full, Some("key"), next)
 }
 
 pub(crate) async fn logout(State(s): State<Shared>, headers: HeaderMap) -> Response {
