@@ -55,7 +55,7 @@ impl App {
     pub(super) fn got_inbox(&mut self, r: hub_core::intake_review::Review) {
         self.qv.read_inbox(r);
         if let Some(q) = &self.queue {
-            let now = jobs::now();
+            let now = self.now();
             let was = self.qv.selected(q, now).map(|i| i.slug.clone());
             self.qv.reselect(was, q, cands_of(&self.candidates), now);
         }

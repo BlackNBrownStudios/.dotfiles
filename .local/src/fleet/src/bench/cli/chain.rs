@@ -16,14 +16,17 @@
 //!   [--oldest FILE] [--links FILE] [--plans-old FILE] [--loose FILE] [--prio FILE] [--release FILE]
 //!   [--held TEXT] [--lead FILE] [--stats FILE]`: the lines under the chain table; a source with no
 //!   flag is one that could not be read.
+//! - `pipeline --check`'s hold checks over the queue items on stdin (pipeline/holds.rs): `queue-held`
+//!   and `ask-hold --asks FILE` (FILE: `agent-ask list --all`), each the check's line, or nothing.
 
-use super::{flags_only, need, print, stdin_value, whole, Fail};
-use crate::bench::{board, chain, notes, orphans};
+use super::{flags_only, need, print, stdin_value, stdin_values, whole, Fail};
+use crate::bench::pipeline::holds;
+use crate::bench::{board, chain, notes, orphans, outcomes};
 use crate::call::Call;
 use crate::json;
 use std::path::Path;
 
-/// The chain ops (orphans.rs, notes.rs); false for an op that is none of them.
+/// The chain ops (orphans.rs, notes.rs, pipeline/holds.rs); false for an op that is none of them.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "chain-links" => links_cmd(c)?,
@@ -34,6 +37,17 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         "row-last" => row_last_cmd(c)?,
         "orphan-held" => orphan_cmd(c)?,
         "chain-notes" => notes_cmd(c)?,
+        "queue-held" => {
+            flags_only(c, &[])?;
+            let l = holds::gate_held(&stdin_values()?).map_err(Fail::Read)?;
+            print_strs(&Vec::from_iter(l))?;
+        }
+        "ask-hold" => {
+            flags_only(c, &["--asks"])?;
+            let asks = outcomes::read(Path::new(need(c, "--asks")?)).map_err(Fail::Read)?;
+            let l = holds::ask_unheld(&stdin_values()?, &asks).map_err(Fail::Read)?;
+            print_strs(&Vec::from_iter(l))?;
+        }
         _ => return Ok(false),
     }
     Ok(true)
