@@ -265,7 +265,7 @@ impl Shared<'_> {
                 let key = format!("{p}:{id}");
                 let text = s(r.at("text"));
                 (p == self.proj()
-                    && s(r.at("lane")) == "agent"
+                    && s(r.at("owner")) == "agent"
                     && s(r.at("type")) == "fix"
                     && s(r.at("priority")) != "low"
                     && !worked.contains(&key.as_str())

@@ -1312,7 +1312,7 @@ fn the_board_card_ranks_only_the_rows_open_counts() {
     let row = |id: &str| Row {
         profile: "personal".into(),
         project: Some("db".into()),
-        lane: "agent".into(),
+        owner: Some("agent".into()),
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),

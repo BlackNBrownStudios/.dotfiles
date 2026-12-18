@@ -175,7 +175,7 @@ fn an_id_lookup_finds_a_row_in_any_version_open_or_closed_and_names_its_dup() {
             (
                 r.id.clone().unwrap(),
                 r.state,
-                r.lane,
+                r.owner.unwrap(),
                 r.version.clone().unwrap(),
                 r.dup.clone(),
             )
@@ -452,7 +452,7 @@ fn the_feed_reads_both_owners_into_one_count() {
     assert_eq!(proj.wire.stage, None, "no stage tag on the sheet");
     let mut with_focus = rows.clone();
     with_focus.push(FeedRow {
-        lane: "focus",
+        owner: None,
         ..rows[0].clone()
     });
     assert_eq!(
@@ -471,11 +471,11 @@ fn the_feed_reads_both_owners_into_one_count() {
         },
         "the board's count: every open row of the sheet, never a Focus or closed row"
     );
-    let lanes: Vec<&str> = rows.iter().map(|r| r.lane).collect();
-    assert_eq!(lanes, ["human", "human", "agent"]);
+    let owners: Vec<Option<&str>> = rows.iter().map(|r| r.owner).collect();
+    assert_eq!(owners, [Some("human"), Some("human"), Some("agent")]);
     let open_agent: Vec<Option<&str>> = rows
         .iter()
-        .filter(|r| r.lane == "agent" && r.state == "open")
+        .filter(|r| r.owner == Some("agent") && r.state == "open")
         .map(|r| r.section)
         .collect();
     assert_eq!(
@@ -541,10 +541,9 @@ fn the_feed_parses_each_row_into_one_row_shape() {
 }
 
 // The serialized names of a feed row: the contract the UIs read.
-const FEED_KEYS: [&str; 34] = [
+const FEED_KEYS: [&str; 33] = [
     "profile",
     "project",
-    "lane",
     "version",
     "state",
     "priority",
@@ -587,7 +586,7 @@ fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
         let o = Origin {
             profile: "p",
             project: Some("demo"),
-            lane: "agent",
+            owner: Some(Lane::Agent),
             version: Some("v0.3.0"),
             sheet,
             sheet_row: true,
@@ -625,7 +624,7 @@ fn a_row_carries_the_rank_fault_bit() {
         let o = Origin {
             profile: "p",
             project: Some("demo"),
-            lane: "agent",
+            owner: Some(Lane::Agent),
             version: Some("v0.3.0"),
             sheet,
             sheet_row: true,
@@ -656,11 +655,11 @@ fn a_row_carries_the_rank_fault_bit() {
 #[test]
 fn an_open_agent_row_with_no_brief_is_unbriefed() {
     let sheet = std::path::Path::new("README.md");
-    let row = |lane: &'static str, line: &str, details: &[&str]| {
+    let row = |owner: &'static str, line: &str, details: &[&str]| {
         let o = Origin {
             profile: "p",
             project: Some("demo"),
-            lane,
+            owner: Lane::parse(owner),
             version: Some("v0.3.0"),
             sheet,
             sheet_row: true,
@@ -751,7 +750,7 @@ fn urgent_findings_flag_a_pile_or_an_aged_row_per_board() {
         let o = Origin {
             profile: "p",
             project: Some(project),
-            lane: "agent",
+            owner: Some(Lane::Agent),
             version: Some("v1"),
             sheet: std::path::Path::new("x.md"),
             sheet_row: true,
@@ -902,7 +901,7 @@ fn done_reads_the_sheets_and_with_a_window_the_rolled_rows() {
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
     let ids = |rows: Vec<FeedRow>| -> Vec<(String, &'static str)> {
         rows.into_iter()
-            .map(|r| (r.id.unwrap_or_default(), r.lane))
+            .map(|r| (r.id.unwrap_or_default(), r.owner.unwrap()))
             .collect()
     };
     let sheet_only = done_for_dir("bnb", "demo", &dir, today, Closed::Sheet);
@@ -989,13 +988,13 @@ fn focus_rows_are_the_open_focus_tasks_with_no_project() {
     .unwrap();
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let rows = focus_rows("personal", &note, today);
-    let got: Vec<(&str, &str, Option<&str>, usize)> = rows
+    let got: Vec<(Option<&str>, &str, Option<&str>, usize)> = rows
         .iter()
-        .map(|r| (r.lane, r.text.as_str(), r.project.as_deref(), r.line))
+        .map(|r| (r.owner, r.text.as_str(), r.project.as_deref(), r.line))
         .collect();
     assert_eq!(
         got,
-        [("focus", "board ui", None, 4), ("focus", "going", None, 6)]
+        [(None, "board ui", None, 4), (None, "going", None, 6)]
     );
     assert_eq!(rows[0].priority, "urgent");
     assert!(focus_rows("personal", &dir.join("absent.md"), today).is_empty());

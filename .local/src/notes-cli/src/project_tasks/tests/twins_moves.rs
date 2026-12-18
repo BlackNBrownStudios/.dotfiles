@@ -924,7 +924,7 @@ fn an_id_shaped_query_picks_that_row_and_no_other() {
 }
 
 /// ar-5938: a moved row's queue item is re-pointed by `agent-queue rehome`, handed the id,
-/// the board, the lane and the org; a bin that fails or is missing only warns.
+/// the board, the owner and the org; a bin that fails or is missing only warns.
 #[test]
 fn a_move_hands_the_row_id_and_its_new_board_to_agent_queue_rehome() {
     use std::os::unix::fs::PermissionsExt;
@@ -950,7 +950,7 @@ fn a_move_hands_the_row_id_and_its_new_board_to_agent_queue_rehome() {
     );
     assert_eq!(
         fs::read_to_string(&log).unwrap().trim(),
-        "rehome ar-9 --from src --board trader --lane agent --profile work"
+        "rehome ar-9 --from src --board trader --owner agent --profile work"
     );
     fs::remove_file(&log).unwrap();
     rehome_items(
@@ -963,7 +963,7 @@ fn a_move_hands_the_row_id_and_its_new_board_to_agent_queue_rehome() {
     );
     assert_eq!(
         fs::read_to_string(&log).unwrap().trim(),
-        "rehome ar-9 --from src --board trader --lane human"
+        "rehome ar-9 --from src --board trader --owner human"
     );
     // A missing bin and a failing one warn and return: the move already landed.
     rehome_items(

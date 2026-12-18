@@ -384,17 +384,17 @@ restoring() {
   fi
 }
 
-# cmd_row_tries <project> <lane> <key> [<item>] -> the failed runs one row has left before its failures hold
+# cmd_row_tries <project> <owner> <key> [<item>] -> the failed runs one row has left before its failures hold
 # it (in_force): DISPATCH_FIX_TRIES less the `failed` records since its last `cleared`, 0 once one with
 # hold: true is among them. The records <item> left (settle_row's "queue item <item> ended") are not
 # counted, so the caller counts that item's failure itself whether reap has recorded it yet or not.
 # agent-queue settle-after reads it to tell a failed phase that runs again from one that asks (ar-6144).
 cmd_row_tries() {
-  [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <lane> <key> [<item>]"; return 2; }
+  [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <owner> <key> [<item>]"; return 2; }
   [ -f "$VERDICTS" ] || { echo "$DISPATCH_FIX_TRIES"; return 0; }
   # bounded: a numeric setting
   jq -rRn --arg p "$1" --arg l "$2" --arg k "$3" --arg it "${4:-}" --argjson tries "$DISPATCH_FIX_TRIES" '
-    [inputs | fromjson? | objects | select(.project == $p and .lane == $l and .key == $k)
+    [inputs | fromjson? | objects | select(.project == $p and .owner == $l and .key == $k)
       | select(.verdict == "failed" or .verdict == "cleared")]
     | ([to_entries[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
     | [to_entries[] | select(.key > $c and .value.verdict == "failed") | .value
@@ -527,7 +527,7 @@ settle_row() {
   unrated_end "$end" || [ -n "$gated" ] ||
     jq -cn --arg p "$project" --arg l "$lane" --arg k "$key" --arg at "$(date -Iseconds)" --arg st "$(jq -r .status <<<"$it")" \
       --arg s "$1" --arg e "$end" \
-      '{project: $p, lane: $l, key: $k, verdict: "failed", reason: "queue item \($s) ended \($st)\(if $e != "" then ", \($e)" else "" end)", at: $at}' >> "$VERDICTS"
+      '{project: $p, owner: $l, key: $k, verdict: "failed", reason: "queue item \($s) ended \($st)\(if $e != "" then ", \($e)" else "" end)", at: $at}' >> "$VERDICTS"
   logline "settled queue item $1: $project $lane row un-started: $key"
   settle_event "$project" "row un-started: item ended $(jq -r .status <<<"$it")" --item "$1" --id "$key"
   echo "un-started $project: $key (queue item $1 ended $(jq -r .status <<<"$it")${end:+, $end})"

@@ -23,7 +23,7 @@ use crate::queue::{Candidate, Item, State};
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
 pub const LABELS: [&str; 12] = [
-    "project", "lane", "stage", "type", "area", "priority", "tier", "size", "epic", "source",
+    "project", "owner", "stage", "type", "area", "priority", "tier", "size", "epic", "source",
     "worker", "account",
 ];
 
@@ -169,7 +169,7 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
             .cloned()
             .unwrap_or_default(),
         project: Some(i.project.clone()).filter(|p| !p.is_empty()),
-        lane: "agent".into(),
+        owner: Some("agent".into()),
         // The item's own type, else the one its task led with (`fix(hub): ...`).
         r#type: i
             .kind
@@ -204,7 +204,7 @@ fn line_row(l: &Line) -> Row {
         .map(|t| t.format("%Y-%m-%d").to_string());
     Row {
         project: Some(l.from.clone()).filter(|p| p != "outbox"),
-        lane: l.lane.clone().unwrap_or_default(),
+        owner: l.owner.clone(),
         state: "open".into(),
         row_text: l.text.full().to_string(),
         raw_line: l.raw_line.clone(),
@@ -301,7 +301,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
     Some(match stage {
         // The open agent rows nothing has picked up: notes' `totals.backlog`, never a held or parked
         // row, nor one a `run:` marker says is doing with no live item behind it.
-        "backlog" => "stage:backlog lane:agent state:open".to_string(),
+        "backlog" => "stage:backlog owner:agent state:open".to_string(),
         "done" => format!("stage:done closed:{today}"),
         "active" => ACTIVE.map(|s| format!("stage:{}", stage_of(s))).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
@@ -363,7 +363,7 @@ mod tests {
         Row {
             profile: "bnb".into(),
             project: Some("dotfiles".into()),
-            lane: "agent".into(),
+            owner: Some("agent".into()),
             state: state.into(),
             id: Some(id.into()),
             row_text: format!("fix(x): {id}"),
@@ -386,7 +386,7 @@ mod tests {
     fn line(raw: &str) -> Line {
         Line {
             from: "outbox".into(),
-            lane: None,
+            owner: None,
             raw_line: raw.into(),
             text: Shown::note(raw),
             source: "capture".into(),
@@ -445,7 +445,7 @@ mod tests {
         assert_eq!(r.pr.as_deref(), Some("12"));
         assert_eq!(r.account.as_deref(), Some("bnb"));
         assert_eq!(r.source.as_deref(), Some("board"));
-        assert_eq!(r.lane, "agent", "the board's labels stay");
+        assert_eq!(r.who(), "agent", "the board's labels stay");
     }
 
     #[test]
@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn an_item_wired_to_its_task_and_a_task_sent_to_the_ai_lane_read_back() {
         let human = Row {
-            lane: "human".into(),
+            owner: Some("human".into()),
             ..board("hm-1", "open")
         };
         let backlog = |rows: &[Row]| -> Vec<String> {
@@ -535,7 +535,7 @@ mod tests {
             ..solo
         };
         let sent = Row {
-            lane: "agent".into(),
+            owner: Some("agent".into()),
             ..human
         };
         let after = run(
@@ -553,7 +553,7 @@ mod tests {
             (task.queue_item.as_deref(), task.stage.as_str()),
             (Some("solo"), "running")
         );
-        assert_eq!(stage(&after, "hm-1").lane, "agent");
+        assert_eq!(stage(&after, "hm-1").who(), "agent");
         assert_eq!(
             backlog(&after),
             ["hm-1"],
@@ -571,7 +571,7 @@ mod tests {
         let rows = run(&f, &[running], &[], &[]);
         let r = stage(&rows, "solo");
         assert_eq!(r.stage, "running");
-        assert_eq!((r.state.as_str(), r.lane.as_str()), ("doing", "agent"));
+        assert_eq!((r.state.as_str(), r.who()), ("doing", "agent"));
         assert_eq!(r.profile, "bnb", "the profile its project is listed under");
         assert_eq!(
             (r.r#type.as_deref(), r.area.as_deref(), r.priority.as_str()),
@@ -630,7 +630,7 @@ mod tests {
         assert!(Window::parse("", today).keeps_at(true, Some("2026-12-04T00:00")));
         assert!(!Window::parse("", today).keeps_at(true, Some("2026-12-01T00:00")));
         assert!(Window::parse("30d", today).keeps_at(true, Some("2026-12-01T00:00")));
-        let view = View::new::<Row>("stage:done lane:agent status:failed", "", "", "");
+        let view = View::new::<Row>("stage:done owner:agent status:failed", "", "", "");
         assert_eq!(view.apply(&all_done).len(), 1);
     }
 
@@ -674,12 +674,12 @@ mod tests {
         let f = feed(vec![], vec![]);
         let mut l = line("- fix the thing");
         l.from = "dotfiles".into();
-        l.lane = Some("human".into());
+        l.owner = Some("human".into());
         let rows = run(&f, &[], &[l, line("- from the outbox")], &[]);
         let a = stage(&rows, "dotfiles:- fix the thing");
         assert_eq!(a.stage, "inbox");
         assert_eq!(a.project.as_deref(), Some("dotfiles"));
-        assert_eq!(a.lane, "human");
+        assert_eq!(a.who(), "human");
         assert_eq!(a.source.as_deref(), Some("capture"));
         assert_eq!(a.since.as_deref(), Some("2026-12-07"));
         assert_eq!(stage(&rows, "outbox:- from the outbox").project, None);

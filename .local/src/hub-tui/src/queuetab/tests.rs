@@ -81,15 +81,15 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
     .join("\n")
 }
 
-/// Three ranked rows: an auto one with a verdict, a held auto one, a human-lane manual one. The
+/// Three ranked rows: an auto one with a verdict, a held auto one, a human-owned manual one. The
 /// heading and the fold hold the two agent rows, the agent backlog (`Candidates::backlog`).
 pub fn cands() -> Candidates {
     hub_core::queue::parse_candidates(concat!(
-        r##"{"profile":"bnb","project":"shape-city","lane":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high <!-- id:bar-17 -->","why":"due today, #high, beta","auto":true,"verdict":"dispatch","held":false}"##,
+        r##"{"profile":"bnb","project":"shape-city","owner":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high <!-- id:bar-17 -->","why":"due today, #high, beta","auto":true,"verdict":"dispatch","held":false}"##,
         "\n",
-        r##"{"profile":"bnb","project":"unity-core-playground","lane":"agent","key":"ucp-408","text":"- [ ] fix(cutscene): smooth the blend #requested <!-- id:ucp-408 -->","why":"requested, #high, beta, 5d old","auto":true,"verdict":"unjudged","held":true,"area":"unity"}"##,
+        r##"{"profile":"bnb","project":"unity-core-playground","owner":"agent","key":"ucp-408","text":"- [ ] fix(cutscene): smooth the blend #requested <!-- id:ucp-408 -->","why":"requested, #high, beta, 5d old","auto":true,"verdict":"unjudged","held":true,"area":"unity"}"##,
         "\n",
-        r##"{"profile":"personal","project":"trader","lane":"human","key":"tr-41","text":"- [ ] backtest report <!-- id:tr-41 -->","why":"#high, alpha, 9d old","auto":false,"verdict":"unjudged","held":false}"##,
+        r##"{"profile":"personal","project":"trader","owner":"human","key":"tr-41","text":"- [ ] backtest report <!-- id:tr-41 -->","why":"#high, alpha, 9d old","auto":false,"verdict":"unjudged","held":false}"##,
         "\n",
     ))
 }
@@ -877,7 +877,7 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     assert!(b.contains("auto held") && !b.contains("unjudged"), "{b}");
 
     let many: Vec<String> = (0..hub_core::queue::CANDIDATES_SHOWN + 5)
-        .map(|i| format!(r#"{{"key":"k-{i}","lane":"agent"}}"#))
+        .map(|i| format!(r#"{{"key":"k-{i}","owner":"agent"}}"#))
         .collect();
     let many = hub_core::queue::parse_candidates(&many.join("\n"));
     let s = text_with(&q, &v, Some(&Ok(many)), 200);
@@ -932,7 +932,7 @@ fn p_promotes_the_selected_candidate_through_the_boards_start() {
             "- [ ] fix the jump arc #high <!-- id:bar-17 -->"
         ]
     );
-    // NEGATIVE CONTROL: the human-lane row is promoted with no --agent.
+    // NEGATIVE CONTROL: the human-owned row is promoted with no --agent.
     press(&mut v, &q, &c, 'j');
     press(&mut v, &q, &c, 'j');
     let Ask::Promote(_, w) = press(&mut v, &q, &c, 'p') else {

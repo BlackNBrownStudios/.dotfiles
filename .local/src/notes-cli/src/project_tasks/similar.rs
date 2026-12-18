@@ -320,7 +320,7 @@ pub(super) fn shortlist(
     hits
 }
 
-/// The shortlist as `ptask similar --epic` prints it: `id<TAB>percent<TAB>lane<TAB>text`, `-` for a row
+/// The shortlist as `ptask similar --epic` prints it: `id<TAB>percent<TAB>owner<TAB>text`, `-` for a row
 /// with no id yet.
 pub(super) fn print_hits(hits: &[Hit]) {
     for h in hits {
@@ -511,7 +511,7 @@ pub(super) fn similar_where<'a>(
 
 /// `notes ptask <name> similar <text> [--top N] [--json]`: the open rows closest to `text`, TSV
 /// `id<TAB>percent<TAB>row text` (`-` for a row with no id yet), or one JSON array of
-/// `{id, percent, text, kind, lane}`. Reads only: the triager shows a model these few rows, not
+/// `{id, percent, text, kind, owner}`. Reads only: the triager shows a model these few rows, not
 /// the board. With `epic` it is the [`shortlist`], on both lanes whatever `lane` is, printed by
 /// [`print_hits`]: for an epic, the
 /// open epics and live plans most like it too, which plan-standard.sh holds an `epic: new` to.
@@ -521,7 +521,7 @@ pub struct SimilarArgs {
     /// How many rows at most
     #[arg(long, default_value_t = 10)]
     pub(super) top: usize,
-    /// One JSON array of `{id, percent, text, kind, lane}` instead
+    /// One JSON array of `{id, percent, text, kind, owner}` instead
     #[arg(long)]
     pub(super) json: bool,
     /// The shortlist `add` checks a session's row against instead: the rows of both lanes,
@@ -557,7 +557,7 @@ pub fn similar_rows(p: &Profile, name: &str, a: &SimilarArgs) -> Result<i32> {
                     "percent": h.pct,
                     "text": h.text,
                     "kind": h.kind.name(),
-                    "lane": h.lane.name(),
+                    "owner": h.lane.name(),
                 })
             })
             .collect();

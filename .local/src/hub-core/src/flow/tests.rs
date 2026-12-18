@@ -1237,7 +1237,7 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
         let board = if id == "backlog" {
             crate::tasks::Row {
                 state: "open".into(),
-                lane: "agents".into(),
+                owner: Some("agent".into()),
                 id: Some("ar-1".into()),
                 ..Default::default()
             }
@@ -1364,9 +1364,9 @@ fn intake_says_nothing_about_a_daily_cap() {
 /// Two agent backlog rows, a human one, one closed today and an item in each live queue state.
 fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     use crate::tasks::{self, Feed, Row, Sources};
-    let row = |id: &str, lane: &str, state: &str| Row {
+    let row = |id: &str, owner: &str, state: &str| Row {
         project: Some("dotfiles".into()),
-        lane: lane.into(),
+        owner: Some(owner.into()),
         state: state.into(),
         id: Some(id.into()),
         closed: (state == "done").then(|| today.to_string()),

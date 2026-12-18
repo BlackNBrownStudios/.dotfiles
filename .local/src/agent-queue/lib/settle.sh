@@ -370,7 +370,7 @@ return_chain() {
   by="$(cancel_who)"
   local -a rows=() profs=() lanes=() taken=()
   for i in "${!chain[@]}"; do
-    rows+=("$(item_row "${files[i]}")") profs+=("$(fm_get "${files[i]}" profile)") lanes+=("$(fm_get "${files[i]}" lane)")
+    rows+=("$(item_row "${files[i]}")") profs+=("$(fm_get "${files[i]}" profile)") lanes+=("$(fm_get "${files[i]}" owner)")
     taken+=("$(item_takes "${files[i]}" | paste -sd' ')")
   done
   # An item with a board row goes back to it with its brief, so a plain return of it is not held. The
@@ -593,7 +593,7 @@ settle_chain() {
 # (unrated_end) or it was a return, as settle_row records it.
 settle_tries() {
   local row lane end n
-  row="$(item_row "$1")" lane="$(fm_get "$1" lane)" end="$(fm_get "$1" end_reason)"
+  row="$(item_row "$1")" lane="$(fm_get "$1" owner)" end="$(fm_get "$1" end_reason)"
   n="$(fleet-dispatch row-tries "${row%%:*}" "${lane:-agent}" "${row#*:}" "$(fm_get "$1" slug)" </dev/null 2>/dev/null 9>&-)"
   [[ "$n" =~ ^[0-9]+$ ]] || return 0
   unrated_end "$end" || [ "$end" = returned ] || [ "$n" -eq 0 ] || n=$((n - 1))

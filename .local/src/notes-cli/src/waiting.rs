@@ -50,8 +50,9 @@ pub(crate) struct Line {
     /// The project whose sheet holds it; none for an outbox line, which no project has yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// Who the sheet's inbox belongs to; none for an outbox line.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub lane: Option<&'static str>,
+    pub owner: Option<&'static str>,
     pub text: String,
     /// The line byte for byte, which `notes outbox move|drop` and the triager's kept answers name
     /// it by.
@@ -63,7 +64,7 @@ pub(crate) struct Line {
 pub(crate) struct Sheet {
     pub profile: String,
     pub project: String,
-    pub lane: &'static str,
+    pub owner: &'static str,
     pub count: usize,
 }
 
@@ -94,7 +95,7 @@ impl Waiting {
             source: Source::Outbox,
             profile: profile.to_string(),
             project: None,
-            lane: None,
+            owner: None,
             text: l.text,
             raw: l.raw,
         }));
@@ -104,7 +105,7 @@ impl Waiting {
     pub(crate) fn add_sheet(
         &mut self,
         (profile, project): (&str, &str),
-        lane: Lane,
+        owner: Lane,
         lines: Vec<InboxLine>,
     ) {
         if lines.is_empty() {
@@ -115,14 +116,14 @@ impl Waiting {
         self.projects.push(Sheet {
             profile: profile.to_string(),
             project: project.to_string(),
-            lane: lane.name(),
+            owner: owner.name(),
             count: lines.len(),
         });
         self.lines.extend(lines.into_iter().map(|l| Line {
             source: Source::Sheet,
             profile: profile.to_string(),
             project: Some(project.to_string()),
-            lane: Some(lane.name()),
+            owner: Some(owner.name()),
             text: l.text,
             raw: l.raw,
         }));

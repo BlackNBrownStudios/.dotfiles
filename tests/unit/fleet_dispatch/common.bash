@@ -225,7 +225,7 @@ started_item() {
     printf 'started: 2026-11-03T10:00:00Z\nsession: %s\n' "$2"
     [ -z "${3:-}" ] || printf 'origin: %s\n' "$3"
     [ -z "${4:-}" ] || printf 'area: %s\n' "$4"
-    [[ "${5:-}" != board:* ]] || printf 'lane: human\nprofile: bnb\n'
+    [[ "${5:-}" != board:* ]] || printf 'owner: human\nprofile: bnb\n'
     printf -- '---\n%s\n' "$1"
   } > "$d/20261103-100000-$1.md"
 }
@@ -286,12 +286,12 @@ case "${args[0]}" in
         p=${f#"$F/rows."}; lane=${p##*.}; p=${p%.*}
         # profile.<project> names the project's profile (bnb when there is none)
         jq -Rn --arg p "$p" --arg l "$lane" --arg pf "$(cat "$F/profile.$p" 2>/dev/null || echo bnb)" '
-          inputs | split("\t") | {profile: $pf, project: $p, lane: $l, id: ((.[1] | capture("<!-- id:(?<i>[^ ]+)") | .i) // .[0]), raw: .[1],
+          inputs | split("\t") | {profile: $pf, project: $p, id: ((.[1] | capture("<!-- id:(?<i>[^ ]+)") | .i) // .[0]), raw: .[1],
             # As notes gives them: tags lower-cased for grouping, tags_cased as written (a gate value is data).
             tags_cased: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0]],
             tags: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0] | ascii_downcase],
             since: ((.[1] | capture("since:(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})") | .d) // null),
-            marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""), owner: ((.[1] | split("<!--")[0] | capture("(?:^|\\s)#owner/(?<o>human|agent)(?:\\s|$)"; "i") | .o | ascii_downcase) // null),
+            marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""), owner: ((.[1] | split("<!--")[0] | capture("(?:^|\\s)#owner/(?<o>human|agent)(?:\\s|$)"; "i") | .o | ascii_downcase) // $l),
             # the row a dup close folded it into, as notes reads `dup:<id>` from the marker
             dup: ((.[1] | capture("<!--.* dup:(?<d>[^ ]+)") | .d) // null),
             state: (if (.[1] | startswith("- [/]")) then "doing" elif (.[1] | startswith("- [x]")) then "done" else "open" end)}' < "$f"
@@ -373,7 +373,7 @@ case "${args[0]}" in
         printf '%s\n' "$hit" | sed -E "s,#owner/(human|agent),#owner/$to," >> "$F/rows.$p.$to"
         Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src"
         # as notes does (rehome_items), an active queue item on the row follows it to the new owner
-        agent-queue rehome "$Q" --from "$p" --board "$p" --lane "$to" >/dev/null 2>&1 || true ;;
+        agent-queue rehome "$Q" --from "$p" --board "$p" --owner "$to" >/dev/null 2>&1 || true ;;
       retire) exec "${0%/*}/notes-retire" "$f" "${args[@]:3}" ;;   # stub_notes_retire
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
         [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
@@ -519,7 +519,7 @@ board_row() {
   # bounded: a test fixture value
   jq -cn --arg p "$1" --arg l "$2" --arg i "$3" --argjson t "$4" --argjson d "$5" --argjson r "${6:-null}" \
     --arg raw "$(awk -F'\t' -v k="$3" '$1 == k { print $2; exit }' "$NOTES_FIXTURE/rows.$1.$2")" \
-    '{profile: "bnb", project: $p, lane: $l, id: $i, state: "open", tags: $t, details: $d, raw: $raw, text: $raw, rank: $r}' \
+    '{profile: "bnb", project: $p, owner: $l, id: $i, state: "open", tags: $t, details: $d, raw: $raw, text: $raw, rank: $r}' \
     >> "$NOTES_FIXTURE/board.rows"
 }
 
@@ -551,7 +551,7 @@ verdict() {
   # bounded: a test fixture value
   jq -cn --arg p "$1" --arg l "$2" --arg k "$3" --arg v "$4" --arg s "${5:-S}" --argjson t "${6:-1}" \
     --arg sig "$(policy_sig)" --arg line "$(line_of "$1" "$2" "$3")" --arg a "${7-$3}" \
-    '{project: $p, lane: $l, key: $k, verdict: $v, size: $s, tier: $t, area: $a, clear: true, agent_only: true, capability: "",
+    '{project: $p, owner: $l, key: $k, verdict: $v, size: $s, tier: $t, area: $a, clear: true, agent_only: true, capability: "",
       rule: "fits", reason: "r", policy: $sig, line: $line}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
 
@@ -593,7 +593,7 @@ board_workers() {
 
 # c_area <key> <feed rank>: a candidate on project game
 # bounded: a test fixture value
-c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", lane: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
+c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", owner: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
 
 # kinds_match <kinds.json> -- its keys are notes-cli's ROW_TYPES, no more and no fewer, and every
 # entry carries the fields dispatch and shepherd read
@@ -777,7 +777,7 @@ pr_lane_verdict() {
   # bounded: a test fixture value
   jq -cn --arg p "${5:-agent-runtime}" --arg k "$1" --arg a "${2-$1}" --argjson fits "${3:-true}" --arg s "${4:-S}" --arg sig "$(policy_sig)" \
     --arg line "$(line_of "${5:-agent-runtime}" agent "$1")" \
-    '{project: $p, lane: "agent", key: $k, verdict: (if $fits then "dispatch" else "skip" end), size: $s, tier: 3, area: $a,
+    '{project: $p, owner: "agent", key: $k, verdict: (if $fits then "dispatch" else "skip" end), size: $s, tier: 3, area: $a,
       clear: $fits, agent_only: true, rule: (if $fits then "fits" else "unclear" end), reason: "tier 3", policy: $sig, line: $line}' \
     >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
@@ -811,7 +811,7 @@ pr_item() {
   project game beta "$SANDBOX/repos/game"
   row game agent 'fix crash' '- [/] fix crash'
   started_item fix-crash lab:game-agent-1 run '' 'board:game:fix crash'
-  agent-queue set fix-crash pr=o/game#12 lane=agent >/dev/null
+  agent-queue set fix-crash pr=o/game#12 owner=agent >/dev/null
   printf '%s %s\n' "$1" "${2:-$OID}" > "$NOTES_FIXTURE/pr.state"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
 }

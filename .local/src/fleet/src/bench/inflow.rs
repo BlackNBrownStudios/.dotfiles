@@ -1,4 +1,4 @@
-//! fleet-bench inflow (lib/kpi.sh): every open agent-lane row of a project attributed to the
+//! fleet-bench inflow (lib/kpi.sh): every open agent-owned row of a project attributed to the
 //! source that filed it, and each source's arrivals per day, how its arrivals ended and the age
 //! of its open rows, over the events `events::read` returns and the board feed's rows. Prints
 //! what the jq it replaced printed, byte for byte, except the total row of a project with no rows
@@ -280,7 +280,7 @@ pub fn census(i: &Input) -> Result<Value, String> {
     let open: Vec<&Value> = (i.rows.iter())
         .filter(|r| {
             r.at("project").as_str() == Some(i.project)
-                && r.at("lane").as_str() == Some("agent")
+                && r.at("owner").as_str() == Some("agent")
                 && matches!(r.at("state").as_str(), Some("open" | "doing"))
         })
         .collect();
@@ -466,10 +466,10 @@ mod tests {
         let now = 1_765_022_400;
         let today = clock::local_day(now);
         let rows = vals(&[
-            r#"{"project":"g","lane":"agent","state":"open","id":"g-5000","since":"2025-12-05"}"#,
-            r#"{"project":"g","lane":"agent","state":"open","id":"g-100","since":""}"#,
-            r#"{"project":"g","lane":"human","state":"open","id":"g-1"}"#,
-            r#"{"project":"o","lane":"agent","state":"open","id":"o-1"}"#,
+            r#"{"project":"g","owner":"agent","state":"open","id":"g-5000","since":"2025-12-05"}"#,
+            r#"{"project":"g","owner":"agent","state":"open","id":"g-100","since":""}"#,
+            r#"{"project":"g","owner":"human","state":"open","id":"g-1"}"#,
+            r#"{"project":"o","owner":"agent","state":"open","id":"o-1"}"#,
         ]);
         let t = format!("{today}T10:00:00-08:00");
         let events = vals(&[

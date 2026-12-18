@@ -305,7 +305,7 @@ impl Item<'_> {
             ("sessions", self.sid, sid),
             ("account", self.account, sid),
             ("row", self.row, row),
-            ("lane", "agent", row),
+            ("owner", "agent", row),
             ("profile", self.profile, row),
             ("takes", self.takes, has(self.takes)),
             ("shape_sig", self.shape_sig, has(self.shape_sig)),
@@ -590,7 +590,7 @@ mod tests {
             .collect();
         assert_eq!(
             keys.join(" "),
-            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases phase_keys from agent queued started session window host sessions account row lane profile takes shape_sig"
+            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases phase_keys from agent queued started session window host sessions account row owner profile takes shape_sig"
         );
         assert!(
             t.contains("\narea: \n") && t.contains("\nphases: \n"),

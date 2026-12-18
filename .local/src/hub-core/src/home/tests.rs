@@ -1018,10 +1018,10 @@ fn needs_you_lists_only_what_the_human_owns_and_ranks_from_one() {
     );
 }
 
-fn sheet(id: &str, lane: &str, ty: &str, priority: &str, since: &str) -> Row {
+fn sheet(id: &str, owner: &str, ty: &str, priority: &str, since: &str) -> Row {
     Row {
         project: Some("trader".into()),
-        lane: lane.into(),
+        owner: Some(owner.into()),
         r#type: Some(ty.into()),
         state: "open".into(),
         priority: priority.into(),

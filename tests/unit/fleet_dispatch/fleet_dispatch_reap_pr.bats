@@ -276,7 +276,7 @@ OUT
   rm -rf "$SANDBOX/repos/game/.forgejo"
   git -C "$SANDBOX/repos/game" remote set-url forgejo https://git.example.test/f/game.git
   started_item fix-two lab:game-agent-2 run '' 'board:game:fix crash'
-  agent-queue set fix-two pr=f/game#12 lane=agent >/dev/null
+  agent-queue set fix-two pr=f/game#12 owner=agent >/dev/null
   run cmd_reap
   grep -qx 'https://git.example.test/api/v1/repos/f/game/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked for a Forgejo ref"
   run grep -c '^gh pr view 12 -R f/game' "$NOTES_FIXTURE/calls.log"
@@ -292,7 +292,7 @@ OUT
   grep -qx 'https://git.example.test/api/v1/repos/o/game/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked"
   rm -f "$NOTES_FIXTURE/fj.urls"
   started_item fix-two lab:game-agent-2 run '' 'board:game:fix crash'
-  agent-queue set fix-two pr=O/Game#12 lane=agent >/dev/null
+  agent-queue set fix-two pr=O/Game#12 owner=agent >/dev/null
   run cmd_reap
   grep -qx 'https://git.example.test/api/v1/repos/o/game/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked for a case-blind ref"
   run grep -c '^gh pr view' "$NOTES_FIXTURE/calls.log"

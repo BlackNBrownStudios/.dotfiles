@@ -249,7 +249,7 @@ adopt_closed() {
   pr_item CLOSED
   printf 'gm-7\t- [/] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
   f=$(qitem running fix-crash)
-  sed -i "s/^from: .*/from: ${3:-auto:adopt}\nrow: game:gm-7\ntags: $1/; /^lane: human/d; /^profile: /d" "$f"
+  sed -i "s/^from: .*/from: ${3:-auto:adopt}\nrow: game:gm-7\ntags: $1/; /^owner: human/d; /^profile: /d" "$f"
   sheet_asks
   printf 'id: ywriLY\nstatus: answered\nanswered_by: judge\nanswer: close\nquestion: close #12?\n' > "$HOME/.agent/asks/game/ywriLY.md"
   printf 'id: keepIT\nstatus: answered\nanswered_by: judge\nanswer: keep: it still lands\nquestion: close #12?\n' > "$HOME/.agent/asks/game/keepIT.md"

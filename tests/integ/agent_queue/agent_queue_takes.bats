@@ -7,9 +7,9 @@ load 'common'
 
 # The board: a human-lane row on the arena sheet, an agent-lane one, and a closed one.
 taken_board() {
-  jq -n '{rows: [{project: "arena", id: "ar-5324", state: "open", lane: "human", profile: "bnb", priority: "high"},
-                 {project: "arena", id: "ar-5325", state: "open", lane: "agent", profile: "bnb", priority: "low"},
-                 {project: "arena", id: "ar-5326", state: "done", lane: "agent", profile: "bnb"}]}' > "$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{project: "arena", id: "ar-5324", state: "open", owner: "human", profile: "bnb", priority: "high"},
+                 {project: "arena", id: "ar-5325", state: "open", owner: "agent", profile: "bnb", priority: "low"},
+                 {project: "arena", id: "ar-5326", state: "done", owner: "agent", profile: "bnb"}]}' > "$NOTES_FIXTURE/board.json"
   jq '.trackers.arena.lab = "bnb"' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m.json" && mv "$SANDBOX/m.json" "$AGENT_QUEUE_PROJECT_MAP"
   : > "$NOTES_FIXTURE/calls.log"
 }

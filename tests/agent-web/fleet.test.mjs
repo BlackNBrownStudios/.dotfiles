@@ -76,7 +76,7 @@ const judge = { agree: 0, disagree: 0, deferred: 0, pending: 0, unscored: 0, pre
 // hub_core::fleet::Dispatch::view's summary over the dispatch verdicts, `shown` of `total` kept.
 const dispatchTable = (total, shown, pager) => ({ q: "", state: "", sort: "", dir: "desc", total, shown, facets: [], pager,
   states: [{ name: "all", n: total }, { name: "dispatch", n: 2 }, { name: "skip", n: total - 2 }],
-  columns: ["when", "project", "lane", "row", "verdict", "tier", "defined", "reason"].map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc", role: key === "row" ? "lead" : ["when", "verdict", "reason"].includes(key) ? "glance" : "" })) });
+  columns: ["when", "project", "owner", "row", "verdict", "tier", "defined", "reason"].map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc", role: key === "row" ? "lead" : ["when", "verdict", "reason"].includes(key) ? "glance" : "" })) });
 const data = {
   at: 1793942659, errors: [], judge,
   dispatch: { counts_24h: {}, counts_7d: {}, log_24h: {}, recent: [], partial: false, table: dispatchTable(0, 0) },
@@ -561,14 +561,14 @@ test("an unknown runner shows the server's words, and a judge page carries the m
   const miss = await openPage("nope", {});
   assert.match(miss, /<div class="kb-card err">Could not read fleet \(HTTP 404\): no runner named nope/);
   const disp = { counts_24h: { dispatch: 2, skip: 5 }, counts_7d: { dispatch: 9, skip: 30 }, log_24h: { started: 2, reaped: 1, filled: 4 }, partial: false,
-    recent: [{ ts: 1793942000, project: "dotfiles", lane: "human", key: "fix the thing", verdict: "skip", tier: 2, clear: true, reason: shown("note", "clear and small") },
-      { ts: 1793941000, project: "dotfiles", key: "an old record", verdict: "dispatch", tier: 2, clear: true, reason: shown("note", "before lane") }], table: dispatchTable(2, 2) };
+    recent: [{ ts: 1793942000, project: "dotfiles", owner: "human", key: "fix the thing", verdict: "skip", tier: 2, clear: true, reason: shown("note", "clear and small") },
+      { ts: 1793941000, project: "dotfiles", key: "an old record", verdict: "dispatch", tier: 2, clear: true, reason: shown("note", "before owner") }], table: dispatchTable(2, 2) };
   const h = await openPage("dispatch-judge", { "dispatch-judge": runnerPage("dispatch-judge", { extras: { kind: "dispatch-verdicts", dispatch: disp } }) });
   assert.match(h, /<h2 class="sec">Dispatch judge<\/h2>/);
   assert.match(h, /<span class="tl">started<\/span><span class="tv">2<\/span>/);
   assert.match(h, /<span class="tl">filled<\/span><span class="tv">4<\/span>/);
   assert.match(h, /clear and small/);
-  // A human-lane skip shows its lane; a record from before lane reads "-".
+  // A human-owned skip shows its owner; a record with no owner reads "-".
   assert.match(h, /<td>human<\/td><td>fix the thing<\/td><td><span class="chip sm"[^>]*>skip<\/span><\/td><td class="n">2<\/td>/);
   assert.match(h, /<td>-<\/td><td>an old record<\/td><td><span class="chip sm"[^>]*>dispatch<\/span><\/td><td class="n">2<\/td>/);
   const j = await openPage("ask-judge", { "ask-judge": runnerPage("ask-judge", { extras: { kind: "ask-judge", judge } }) });

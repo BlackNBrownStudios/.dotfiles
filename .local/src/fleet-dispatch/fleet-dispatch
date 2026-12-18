@@ -705,7 +705,7 @@ IN_FORCE_JQ="$JQ_EPOCH"'
     | if ($n | length) > 0 and (($n | length) >= $tries or any($n[]; .value.hold == true)) then [$f[-1].value]
       else ([$f[] | .key] | max // -1) as $lf
         | [$e[] | select(.key > $lf and .value.verdict != "failed" and .value.verdict != "cleared")
-            | select(.value.verdict != "skip" or $skip_cut == "" or .value.lane == "human" or .value.at == null
+            | select(.value.verdict != "skip" or $skip_cut == "" or .value.owner == "human" or .value.at == null
                 or ((.value.at | epoch) // 0) >= ($skip_cut | tonumber)) | .value]
       end;'
 

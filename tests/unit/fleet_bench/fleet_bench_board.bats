@@ -10,18 +10,18 @@ board_fixture() {
   today=$(date -d "@$T0" +%F)
   d3=$(date -d "$today - 3 days" +%F); d20=$(date -d "$today - 20 days" +%F); d40=$(date -d "$today - 40 days" +%F)
   jq -c --argjson g2 "$1" '.rows = [
-    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-1", priority: "urgent", untriaged: false, points: 3, parent: "g-100",
+    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-1", priority: "urgent", untriaged: false, points: 3, parent: "g-100",
      details: ["goal: x", "check: y"], since: "'"$d3"'", text: "fix(a): newest #pts/3"},
-    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-2", priority: "low", untriaged: true, points: null, parent: null,
+    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-2", priority: "low", untriaged: true, points: null, parent: null,
      details: $g2, since: "'"$d40"'", text: "feat(b): oldest #low"},
-    {profile: "personal", project: "game", lane: "agent", state: "doing", id: "g-3", priority: "high", untriaged: false, points: 5, parent: "g-100",
+    {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-3", priority: "high", untriaged: false, points: 5, parent: "g-100",
      details: ["goal: x"], since: "'"$d20"'", text: "fix(c): live item"},
-    {profile: "personal", project: "game", lane: "agent", state: "doing", id: "g-4", priority: "high", untriaged: false, points: 5, parent: "g-100",
+    {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-4", priority: "high", untriaged: false, points: 5, parent: "g-100",
      details: ["check: y"], since: "'"$d3"'", text: "fix(d): no live item"},
-    {profile: "bnb", project: "other", lane: "agent", state: "open", id: "o-1", priority: "normal", untriaged: false, points: 1, parent: "o-9",
+    {profile: "bnb", project: "other", owner: "agent", state: "open", id: "o-1", priority: "normal", untriaged: false, points: 1, parent: "o-9",
      details: ["goal: x", "check: y"], since: "'"$d3"'", text: "chore(e): other board"},
-    {profile: "personal", project: "game", lane: "human", state: "open", id: "g-5", priority: "high", since: "'"$d40"'", text: "a human row"},
-    {profile: "personal", project: "game", lane: "agent", state: "done", id: "g-6", priority: "high", since: "'"$d40"'", text: "a closed row"}]' <<<'{}' > "$SANDBOX/board.json"
+    {profile: "personal", project: "game", owner: "human", state: "open", id: "g-5", priority: "high", since: "'"$d40"'", text: "a human row"},
+    {profile: "personal", project: "game", owner: "agent", state: "done", id: "g-6", priority: "high", since: "'"$d40"'", text: "a closed row"}]' <<<'{}' > "$SANDBOX/board.json"
 }
 
 setup_board() {
@@ -133,18 +133,18 @@ setup_board() {
 # parents loop; a closed row and a focus-lane line
 tree_fixture() {
   jq -c '.rows = [
-    {profile: "personal", project: "game", lane: "human", state: "open", id: "g-100", type: "epic", priority: "high", text: "epic(a): the epic"},
-    {profile: "personal", project: "game", lane: "agent", state: "doing", id: "g-3", type: "fix", priority: "high", prio_why: "fault", parent: "g-100", text: "fix(c): live item #high"},
-    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-7", type: "feat", priority: "low", prio_why: "upkeep", parent: "g-3", text: "feat(g): sub | row <!-- id:g-7 -->"},
-    {profile: "personal", project: "game", lane: "human", state: "open", id: "g-5", type: "run", priority: "normal", requested: true, prio_why: "feature", parent: "g-100",
+    {profile: "personal", project: "game", owner: "human", state: "open", id: "g-100", type: "epic", priority: "high", text: "epic(a): the epic"},
+    {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-3", type: "fix", priority: "high", prio_why: "fault", parent: "g-100", text: "fix(c): live item #high"},
+    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-7", type: "feat", priority: "low", prio_why: "upkeep", parent: "g-3", text: "feat(g): sub | row <!-- id:g-7 -->"},
+    {profile: "personal", project: "game", owner: "human", state: "open", id: "g-5", type: "run", priority: "normal", requested: true, prio_why: "feature", parent: "g-100",
      details: ["capability: physical ; step: press it"], text: "run(r): a human row"},
-    {profile: "bnb", project: "other", lane: "agent", state: "open", id: "o-2", type: "fix", priority: "normal", parent: "g-100", text: "fix(o): other board row"},
-    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-10", type: "fix", priority: "high", parent: "g-11", text: "fix(l): loop a"},
-    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-11", type: "fix", priority: "high", parent: "g-10", text: "fix(l): loop b"},
-    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-1", type: "fix", priority: "urgent", parent: "g-999", text: "fix(a): epic closed"},
-    {profile: "personal", project: "game", lane: "human", state: "open", id: "g-200", type: "epic", priority: "normal", text: "epic(b): empty epic"},
-    {profile: "personal", project: "game", lane: "agent", state: "done", id: "g-6", type: "fix", priority: "high", parent: "g-100", text: "a closed row"},
-    {profile: "personal", project: "journal", lane: "focus", state: "open", id: "", text: "a focus line"}]' <<<'{}' > "$SANDBOX/board.json"
+    {profile: "bnb", project: "other", owner: "agent", state: "open", id: "o-2", type: "fix", priority: "normal", parent: "g-100", text: "fix(o): other board row"},
+    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-10", type: "fix", priority: "high", parent: "g-11", text: "fix(l): loop a"},
+    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-11", type: "fix", priority: "high", parent: "g-10", text: "fix(l): loop b"},
+    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-1", type: "fix", priority: "urgent", parent: "g-999", text: "fix(a): epic closed"},
+    {profile: "personal", project: "game", owner: "human", state: "open", id: "g-200", type: "epic", priority: "normal", text: "epic(b): empty epic"},
+    {profile: "personal", project: "game", owner: "agent", state: "done", id: "g-6", type: "fix", priority: "high", parent: "g-100", text: "a closed row"},
+    {profile: "personal", project: "journal", owner: null, state: "open", id: "", text: "a focus line"}]' <<<'{}' > "$SANDBOX/board.json"
 }
 
 @test "board --tree: every open row of both lanes under its epic, with who acts and why" {

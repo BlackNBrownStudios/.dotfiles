@@ -681,25 +681,25 @@ bats_require_minimum_version 1.5.0
   project game beta "$SANDBOX/repos/game"
   row game human 'urgent one' '- [ ] urgent one #urgent <!-- id:gm-7 -->'
   mkdir -p "${CANDIDATES%/*}"
-  printf '%s\n' '{"project":"game","lane":"human","key":"gm-7"}' '{"project":"game","lane":"agent","key":"gm-7"}' \
-    '{"project":"game","lane":"human","key":"gm-8"}' > "$CANDIDATES"
+  printf '%s\n' '{"project":"game","owner":"human","key":"gm-7"}' '{"project":"game","owner":"agent","key":"gm-7"}' \
+    '{"project":"game","owner":"human","key":"gm-8"}' > "$CANDIDATES"
   touch -d '2026-11-09 08:07' "$CANDIDATES"
-  run promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human", key: "gm-7"}')" "" task
+  run promote "$(jq -cn '{profile: "bnb", project: "game", owner: "human", key: "gm-7"}')" "" task
   assert_success
-  assert_equal "$(jq -r '.lane + ":" + .key' "$CANDIDATES" | paste -sd' ')" "agent:gm-7 human:gm-8"
+  assert_equal "$(jq -r '.owner + ":" + .key' "$CANDIDATES" | paste -sd' ')" "agent:gm-7 human:gm-8"
   assert_equal "$(date -r "$CANDIDATES" +%H:%M)" 08:07   # `as of` stays the pass's time
 }
 
 @test "stats: Board is the agent board from notes board totals, whatever else the totals carry; an unreadable or older board leaves them out, never 0" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"
-  notes() { echo '{"rows":[{"lane":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'; }
+  notes() { echo '{"rows":[{"owner":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'; }
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[.board_agent, has("board_backlog")]' <<<"$output")" '[2,false]'
   # Sprints are per project (the projects chip), and all-lane totals live on the hub: not on the feed.
   assert_equal "$(jq -c '[has("board_total"), has("board_sprint_open")]' <<<"$output")" '[false,false]'
-  notes() { echo '{"rows":[{"lane":"agent","state":"open"}]}'; }
+  notes() { echo '{"rows":[{"owner":"agent","state":"open"}]}'; }
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
@@ -714,27 +714,27 @@ bats_require_minimum_version 1.5.0
   mkdir -p "$FLEET_DISPATCH_DIR"
   notes() {
     echo '{"today":"2026-11-30","totals":{"open":5,"agent":4},
-      "rows":[{"lane":"agent","project":"ops","state":"open","filed":"2026-11-30","since":null},
-              {"lane":"agent","project":"ops","state":"doing","filed":null,"since":"2026-11-20"},
-              {"lane":"agent","project":"game","state":"open","filed":null,"since":"2026-11-01"},
-              {"lane":"agent","project":null,"state":"open"},
-              {"lane":"human","project":"ops","state":"open","filed":"2026-11-30"}],
-      "done":[{"lane":"agent","project":"ops","state":"done","filed":"2026-11-30","closed":"2026-11-30","prs":["o/r#1"]},
-              {"lane":"agent","project":"ops","state":"done","filed":null,"since":"2026-11-10","closed":"2026-11-24","prs":["o/r#2"]},
-              {"lane":"agent","project":"ops","state":"done","closed":"2026-11-30","prs":[],"dup":"ops-1"},
-              {"lane":"human","project":"game","state":"done","closed":"2026-11-30","prs":["o/r#3"]}]}'
+      "rows":[{"owner":"agent","project":"ops","state":"open","filed":"2026-11-30","since":null},
+              {"owner":"agent","project":"ops","state":"doing","filed":null,"since":"2026-11-20"},
+              {"owner":"agent","project":"game","state":"open","filed":null,"since":"2026-11-01"},
+              {"owner":"agent","project":null,"state":"open"},
+              {"owner":"human","project":"ops","state":"open","filed":"2026-11-30"}],
+      "done":[{"owner":"agent","project":"ops","state":"done","filed":"2026-11-30","closed":"2026-11-30","prs":["o/r#1"]},
+              {"owner":"agent","project":"ops","state":"done","filed":null,"since":"2026-11-10","closed":"2026-11-24","prs":["o/r#2"]},
+              {"owner":"agent","project":"ops","state":"done","closed":"2026-11-30","prs":[],"dup":"ops-1"},
+              {"owner":"human","project":"game","state":"done","closed":"2026-11-30","prs":["o/r#3"]}]}'
   }
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '.board_projects' <<<"$output")" '{"-":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"game":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"ops":{"open":2,"filed_today":2,"closed_today":1,"closed_7d":2,"days_left":7}}'
   assert_equal "$(jq -c '(.board_projects | map(.open) | add) == .board_agent' <<<"$output")" true
   # No row shipped in the window: days_left is null, the counts stay.
-  notes() { echo '{"today":"2026-11-30","totals":{"open":1,"agent":1},"rows":[{"lane":"agent","project":"ops","state":"open"}],"done":[{"lane":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}'; }
+  notes() { echo '{"today":"2026-11-30","totals":{"open":1,"agent":1},"rows":[{"owner":"agent","project":"ops","state":"open"}],"done":[{"owner":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}'; }
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '.board_projects.ops' <<<"$output")" '{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null}'
   # No `today` (an older notes) leaves the key out, so a reader shows -, never 0.
-  notes() { echo '{"totals":{"open":1,"agent":1},"rows":[{"lane":"agent","project":"ops","state":"open"}]}'; }
+  notes() { echo '{"totals":{"open":1,"agent":1},"rows":[{"owner":"agent","project":"ops","state":"open"}]}'; }
   run dispatch_stats
   assert_success
   assert_equal "$(jq -c '[has("board_agent"), has("board_projects")]' <<<"$output")" '[true,false]'

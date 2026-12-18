@@ -117,7 +117,7 @@ if [ "$event" = UserPromptSubmit ]; then
     near=''
     [ -z "${q// /}" ] || near=$(timeout "$NEAR_TIMEOUT" notes ptask "$board" similar --epic --json -- "$q" 2>/dev/null |
       jq -r '[.[]? | select(.id | type == "string" and . != "")] | .[:8][]
-        | "- \(.id) (\(.lane // .kind), \(.percent // 0)%)" + ((.text // "") | tostring | gsub("\\s+"; " ") | if . == "" then "" else ": " + .[:100] end)' 2>/dev/null)
+        | "- \(.id) (\(.owner // .kind), \(.percent // 0)%)" + ((.text // "") | tostring | gsub("\\s+"; " ") | if . == "" then "" else ": " + .[:100] end)' 2>/dev/null)
     [ -z "$near" ] || rules+=$'\n'"The $board rows, epics and plans closest to this prompt (the top 8; the check names every id of the shortlist for your epic title, on the board your plan's rows name, so for an epic: new run notes ptask <board> similar --epic -- \"<your epic title>\" first):"$'\n'"$near"
   fi
   jq -nc --arg c "Plan standard for $label. $verb
@@ -259,7 +259,7 @@ epic_new_gaps() {
   # Each missing row inline, its first hit in the CLI's order, so writing Overlap: needs no lookup.
   rows=$(jq -r --arg m "$missing" '($m | split("\n")) as $want | [.[] | select(.id as $i | $want | any(. == $i))]
     | reduce .[] as $h ([]; if any(.[]; .id == $h.id) then . else . + [$h] end)
-    | map("\(.id) (\(.lane // .kind), \(.percent)%)" + ((.text // "") | tostring | gsub("\\s+"; " ") | gsub("^ | $"; "")
+    | map("\(.id) (\(.owner // .kind), \(.percent)%)" + ((.text // "") | tostring | gsub("\\s+"; " ") | gsub("^ | $"; "")
       | if . == "" then "" elif length > 100 then ": " + .[:100] + "..." else ": " + . end))
     | join("; ")' <<<"$sim" 2>/dev/null) || rows=$(paste -sd' ' <<<"$missing")
   echo "epic: new: Overlap: under ## Reviewed does not name these rows most like it on $board; give each its id there with why it is other work, or put the one that is this work on the epic: line: $rows"

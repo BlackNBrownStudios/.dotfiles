@@ -529,6 +529,17 @@ hold_stubs() {
   grep -q WORKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
 }
 
+@test "hold: an agent-owned line's plan session starts with fleet-dispatch start's own --agent flag, not notes' --owner agent" {
+  hold_stubs
+  sheet '' '- brand kit for the studio #plan\n'
+  leave 'brand kit' agent
+  run "$PLAN"
+  assert_success
+  id="$(planned_id)"
+  run cat "$NOTES_FIXTURE/dispatch.log"
+  assert_output --regexp "^start --profile personal --project scratch --agent --row $id --brief .* --mode plan$"
+}
+
 @test "hold: a #go line and a line a session wrote are planned here, with no session and no #plan (negative control)" {
   hold_stubs
   answers '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}' \

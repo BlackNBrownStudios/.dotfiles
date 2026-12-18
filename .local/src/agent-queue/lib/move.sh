@@ -401,7 +401,7 @@ close_done_rows() { close_row_on_item "$@"; close_plan_rows_on_item "$@"; }
 # active item works (its row or takes) closes with that item. Prints "<slug>: board row <id> closed" a row, as
 # close_row_on_item does, which reclose reads.
 close_plan_rows_on_item() {
-  local slug=$1 plan pr proof ids feed active id hit prof proj lane rc flag=()
+  local slug=$1 plan pr proof ids feed active id hit prof proj owner rc flag=()
   IFS=$'\x1f' read -r plan pr < <(item_json "$2" | jq -r '[.plan // "", (.pr // "" | tostring | split(" ")[0])] | join("\u001f")')
   [ -z "$plan" ] || plan=$(plan_canon "$plan")
   [ -n "$plan" ] && ids=$(plan_rows_due "$plan") || return 0
@@ -411,9 +411,9 @@ close_plan_rows_on_item() {
     return 0
   fi
   while IFS= read -r id; do
-    hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project, .lane] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null)
+    hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project, .owner] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null)
     [ -n "$hit" ] || continue
-    IFS=$'\x1f' read -r prof proj lane <<<"$hit"
+    IFS=$'\x1f' read -r prof proj owner <<<"$hit"
     # Left open when another active item works it, or the queue reads wrong (rc 1 is the only "nobody").
     rc=0; jq -e --arg r "$proj:$id" --arg k "$id" 'any(.[]; ((.row // "") | ascii_downcase) == $r
       or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k))' <<<"$active" >/dev/null || rc=$?
@@ -421,7 +421,7 @@ close_plan_rows_on_item() {
     # A row reopened since the plan's last tick (the plan file's mtime) is new work, not this plan's (row_reopened).
     rc=0; row_reopened "$proj:$id" "$(date -Iseconds -r "$plan")" "$prof" || rc=$?
     [ "$rc" = 1 ] || continue
-    flag=(); [ "$lane" = agent ] && flag=(--owner agent)
+    flag=(); [ "$owner" = agent ] && flag=(--owner agent)
     if notes ${prof:+--profile "$prof"} ptask "$proj" "${flag[@]}" done "$id" --proof "$proof" >/dev/null 2>&1; then
       echo "$slug: board row $id closed"
     else
@@ -430,9 +430,9 @@ close_plan_rows_on_item() {
   done <<<"$ids"
 }
 
-# row_live_lane <board> <id> [<profile>] -> the lane ("agent" or "human") of the open or started row <id> on <board> in the
+# row_live_owner <board> <id> [<profile>] -> the owner ("agent" or "human") of the open or started row <id> on <board> in the
 # board feed now; nothing when the feed holds no such row (the caller then acts as before), "unread" when notes failed.
-row_live_lane() {
+row_live_owner() {
   local feed hit
   feed="$(notes ${3:+--profile "$3"} board --json --id "$2" 2>/dev/null)" || { echo unread; return 0; }
   hit="$(takes_feed "$1" "$2" "$feed")"
@@ -449,12 +449,12 @@ row_live_lane() {
 # With `linked` (cmd_link gave the done item this row after it closed), an item with a PR closes it too: done ok
 # with a PR means merged (cmd_move), and its landing found no row to close.
 close_row_on_item() {
-  local slug=$1 row prof lane pr flag=() out key board other
-  IFS=$'\x1f' read -r row prof lane pr < <(item_json "$2" |
-    jq -r '[.row // "", .profile // "", .lane // "", .pr // ""] | join("\u001f")')
+  local slug=$1 row prof owner pr flag=() out key board other
+  IFS=$'\x1f' read -r row prof owner pr < <(item_json "$2" |
+    jq -r '[.row // "", .profile // "", .owner // "", .pr // ""] | join("\u001f")')
   [ "${3-}" != linked ] || pr=""
   [ -n "$row" ] && [ -z "$pr" ] || return 0
-  case "$lane" in '' | agent) flag=(--owner agent) ;; esac
+  case "$owner" in '' | agent) flag=(--owner agent) ;; esac
   key="${row#*:}"
   # The item is in done/ by now, so every active item naming the row is another one, a --repeat rerun under
   # the same slug included (fleet-dispatch close_row tells that by file).
@@ -467,10 +467,10 @@ close_row_on_item() {
   fi
   # A row handed back to the human since the item started (ptask owner <id> human) is the human's now: `done` by id
   # finds it whoever owns it, so closing it would tick the human's row on an agent item's say-so (ar-8755). A feed
-  # that does not read leaves the row open too: the lane is unknown, and the hint below closes it by hand.
+  # that does not read leaves the row open too: the owner is unknown, and the hint below closes it by hand.
   if [ "${flag[*]-}" = "--owner agent" ]; then
-    case "$(row_live_lane "${row%%:*}" "$key" "$prof")" in
-      human) echo "$slug: board row $key left open, it moved to the human lane"; return 0 ;;
+    case "$(row_live_owner "${row%%:*}" "$key" "$prof")" in
+      human) echo "$slug: board row $key left open, the human owns it now"; return 0 ;;
       unread) echo "agent-queue: $slug is done, but notes board --json did not read, so board row $key on ${row%%:*} is left open: notes ${prof:+--profile $prof }ptask ${row%%:*} --owner agent done $key --proof item:$slug" >&2; return 0 ;;
     esac
   fi
@@ -683,10 +683,10 @@ cmd_reopen() {
   item_event item-moved "$dest" --to "$to" --why "done ($status) -> $to: reopened${why:+: $why}"
   echo "$slug: done -> $to (reopened, was $status)"
   # The row, through notes, the rows' one writer (it leaves a row already started as it is), read as
-  # fleet-dispatch's settle_row un-started it: no profile is notes' default, no lane is the agent lane.
+  # fleet-dispatch's settle_row un-started it: no profile is notes' default, no owner is the agent.
   row="$(item_row "$dest")" prof="$(fm_get "$dest" profile)"
   [ -n "$row" ] || return 0
-  case "$(fm_get "$dest" lane)" in '' | agent) flag=(--owner agent) ;; esac
+  case "$(fm_get "$dest" owner)" in '' | agent) flag=(--owner agent) ;; esac
   unlock
   # An ok close closed the row too: it opens again, its proof off, before it is started. A row
   # that is not closed (the close never reached it) has nothing to reopen, so start still runs.

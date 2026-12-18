@@ -169,10 +169,10 @@ cmd_set() {
   lock
   f="$(set_item "$slug" "$file")" || exit 1
   [[ "$f" == "$AQ_DIR"/done/* ]] || set_owners "$slug" "$f" "$@"
-  # The row it works before the set, with the profile and lane that row is on (item_row).
-  local left_row="" left_prof="" left_lane="" set_kv=()
+  # The row it works before the set, with the profile and owner that row is on (item_row).
+  local left_row="" left_prof="" left_owner="" set_kv=()
   case " $* " in *" row="* | *" from="*)
-    left_row="$(item_row "$f")" left_prof="$(fm_get "$f" profile)" left_lane="$(fm_get "$f" lane)" ;;
+    left_row="$(item_row "$f")" left_prof="$(fm_get "$f" profile)" left_owner="$(fm_get "$f" owner)" ;;
   esac
   # merged: is the merge of each PR in pr:, so a new pr: drops an old merged: unless this set names
   # one too (agent-land sets both), or done ok would pass on the last PR's merge (cmd_move). A done ok
@@ -219,7 +219,7 @@ cmd_set() {
     [ "${kv%%=*}" = priority ] && [ "$(state_of "$f")" != done ] || continue
     row_prio_write "$f" "${kv#*=}"
   done
-  [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
+  [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_owner"
   case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
 }
 
@@ -316,7 +316,7 @@ set_owners() {
   case " $* " in *" plan="* | *" phases="*) plan_phase_owner "$slug" "$plan" $ph ;; esac
 }
 
-# link <slug> <board>:<id> [profile=<p>] [lane=<l>] [--free] -- give an item with no board row the row filed for
+# link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free] -- give an item with no board row the row filed for
 # it or named for it (inbox-triage, when a line from the outbox lands, ar-7103; agent-land, the row its PR body's
 # Task: line names), and mark that row by the item's state as a move to it would: started for a queued item,
 # running for an active one (mark_row), closed for one done ok (close_row_on_item, a PR's item too: done ok with
@@ -324,16 +324,16 @@ set_owners() {
 # works but left open read free, and a promote queued a second item on it (ucp-3386 beside #3553, ar-6521). A
 # failed or dropped item's row stands. An item that already has a row is refused: that row is the item's, and
 # `set row=` is how it moves. `set row=` itself stays a record and marks nothing, since its other callers
-# (agent-land after a close, credit-backfill) write the row's state themselves. The lane is agent unless named.
+# (agent-land after a close, credit-backfill) write the row's state themselves. The owner is agent unless named.
 # --free also refuses a row another active item works: fleet-dispatch route links from a record a kick may have
 # overtaken (ar-6518). Without it the row is linked as before, since agent-land's Task: link names its row on purpose.
 cmd_link() {
-  local usage="usage: agent-queue link <slug> <board>:<id> [profile=<p>] [lane=<l>] [--free]"
-  local slug="${1:?$usage}" to="${2:-}" f had lane=agent kv kept=() free=''
+  local usage="usage: agent-queue link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free]"
+  local slug="${1:?$usage}" to="${2:-}" f had owner=agent kv kept=() free=''
   shift 2 || true
   [[ "$to" =~ ^[a-z0-9][a-z0-9._-]*:[a-z][a-z0-9]*-[0-9]+$ ]] || die "$usage"
   for kv in "$@"; do
-    case "$kv" in profile=?*) kept+=("$kv") ;; lane=?*) lane=${kv#lane=} ;; --free) free=1 ;; *) die "$usage" ;; esac
+    case "$kv" in profile=?*) kept+=("$kv") ;; owner=?*) owner=${kv#owner=} ;; --free) free=1 ;; *) die "$usage" ;; esac
   done
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
   had="$(item_row "$f")"
@@ -341,7 +341,7 @@ cmd_link() {
   [ -z "$free" ] || had="$(collect_rows $ACTIVE | jq -r --arg r "$to" --arg s "$slug" 'first(.[] | select(.row == $r and .slug != $s) | .slug) // empty')" ||
     die "could not read the queue to link $slug to $to"
   [ -z "$free" ] || [ -z "$had" ] || die "row $to is worked by active item $had, not linked to $slug"
-  cmd_set "$slug" "row=$to" "lane=$lane" ${kept[@]+"${kept[@]}"} || return
+  cmd_set "$slug" "row=$to" "owner=$owner" ${kept[@]+"${kept[@]}"} || return
   f="$(find_item "$slug" any)" || return 0
   command -v notes >/dev/null || return 0
   case "$(state_of "$f")" in
@@ -351,8 +351,8 @@ cmd_link() {
   esac
 }
 
-# repoint_row <slug> <file> <row> <profile> <lane> -- an active item re-pointed to another row
-# (`set row=` or `from=board:`) no longer works <row> (on <profile> and <lane>, as it was before the
+# repoint_row <slug> <file> <row> <profile> <owner> -- an active item re-pointed to another row
+# (`set row=` or `from=board:`) no longer works <row> (on <profile> and <owner>, as it was before the
 # set), so that row is un-started now instead of reading as board_orphan_started until reap's orphan
 # pass, and the row it works now is marked as a move to its state would mark it (mark_row). A row
 # another active item names is that item's, and a done item's rows are its close's business.
@@ -370,9 +370,9 @@ repoint_row() {
   case "$(state_of "$f")" in queued) mark_row "$f" start ;; *) mark_row "$f" run ;; esac
 }
 
-# cmd_rehome <row-id> --from <project> --board <project> [--profile <p>] [--lane agent|human] -- every
+# cmd_rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] -- every
 # active item working board row <row-id> on the board <from> left now works it on <board> (row:, and
-# profile:/lane: when given; a `from: board:` naming the old row follows it). `notes ptask move --project`
+# profile:/owner: when given; a `from: board:` naming the old row follows it). `notes ptask move --project`
 # calls it after a move: the row keeps its id and its started mark, so the item's row: named a board that
 # no longer held it, and close_row_on_item, mark_row and fleet-dispatch's close_row acted on that board
 # (ar-5938; agent-land found the row by id since ar-2751). Ids are minted per board prefix, so an item on
@@ -381,22 +381,22 @@ repoint_row() {
 # `--to <new-id> --slug <slug>`: the row kept its board and took a new id (store-sync's board driver on a
 # clash, ar-6517), and only that item was its; the old id is the other host's row, left as it stands.
 cmd_rehome() {
-  local id="${1:-}" from="" board="" prof="" lane="" to="" only="" slug f rb rows n=0 old
-  [[ "$id" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$ ]] || die "usage: agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--lane agent|human] [--to <new-id> --slug <slug>]"
+  local id="${1:-}" from="" board="" prof="" owner="" to="" only="" slug f rb rows n=0 old
+  [[ "$id" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$ ]] || die "usage: agent-queue rehome <row-id> --from <project> --board <project> [--profile <p>] [--owner agent|human] [--to <new-id> --slug <slug>]"
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --from) from="${2:?--from needs a project}"; shift 2 ;;
       --board) board="${2:?--board needs a project}"; shift 2 ;;
       --profile) prof="${2:?--profile needs a name}"; shift 2 ;;
-      --lane) lane="${2:?--lane needs agent or human}"; shift 2 ;;
+      --owner) owner="${2:?--owner needs agent or human}"; shift 2 ;;
       --to) to="${2:?--to needs a row id}"; shift 2 ;;
       --slug) only="${2:?--slug needs an item}"; shift 2 ;;
       *) die "rehome: unknown argument: $1" ;;
     esac
   done
   [ -n "$board" ] && [ -n "$from" ] || die "rehome needs --from <project> and --board <project>"
-  case "$lane" in '' | agent | human) ;; *) die "rehome --lane is agent or human, not $lane" ;; esac
+  case "$owner" in '' | agent | human) ;; *) die "rehome --owner is agent or human, not $owner" ;; esac
   # A new id is one item's: every item on the old id would take the other host's items with it.
   [ -z "$to" ] || { [[ "$to" =~ ^[A-Za-z][A-Za-z0-9_-]*-[0-9]+$ ]] && [ -n "$only" ] && [ "$to" != "$id" ]; } || die "rehome --to needs a row id and --slug <slug>"
   [ -z "$only" ] || [ -n "$to" ] || die "rehome --slug goes with --to: a row that moved boards takes every item on it"
@@ -412,15 +412,15 @@ cmd_rehome() {
     fm_set "$f" row "$board:$to"
     [ "$(fm_get "$f" from)" != "board:$old" ] || fm_set "$f" from "board:$board:$to"
     [ -z "$prof" ] || fm_set "$f" profile "$prof"
-    [ -z "$lane" ] || fm_set "$f" lane "$lane"
+    [ -z "$owner" ] || fm_set "$f" owner "$owner"
     item_event item-set "$f" --why "row=$board:$to (the row moved $([ "$to" = "$id" ] && echo boards || echo "from $id"))"
     echo "$slug: row $board:$to"
     n=$((n + 1))
   done < <(jq -r --arg id "${id,,}" '.[] | select((.row // "" | ascii_downcase) | endswith(":" + $id)) | [.slug, (.row | sub(":[^:]*$"; ""))] | @tsv' <<<"$rows")
 }
 
-# unstart_row <row> <profile> <lane> [<why>] -- un-start that board row through notes, the rows' one
-# writer (the agent lane's flag and the profile as mark_row gives them); given a why, drop it
+# unstart_row <row> <profile> <owner> [<why>] -- un-start that board row through notes, the rows' one
+# writer (the agent owner's flag and the profile as mark_row gives them); given a why, drop it
 # undelivered instead (return --drop). Fails when notes does, with the command to run by hand in
 # UNSTART_HINT. The caller has let the queue lock go. The row a shaped-in-place return hands back (AQ_SHAPED_ROW,
 # cmd_return) is cleaned first (clear_shaping_row), and one that cannot be stays started, so no pass reads it open with
@@ -435,26 +435,26 @@ unstart_row() {
     notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" "$verb" "${row#*:}" ${why[@]+"${why[@]}"} >/dev/null 2>&1
 }
 
-# takes_feed <board> <id> <feed> -> "<profile><US><lane>" of the open or started row <id> on <board> in a
+# takes_feed <board> <id> <feed> -> "<profile><US><owner>" of the open or started row <id> on <board> in a
 # `notes board --json` feed, nothing when no row matches; US is \x1f, so an empty profile keeps its place.
 takes_feed() {
   jq -r --arg p "$1" --arg k "$2" 'first(.rows[]? | select(.project == $p and .id == $k and (.state == "open" or .state == "doing"))
-    | [.profile // "", .lane // "agent"] | join("\u001f")) // empty' <<<"$3" 2>/dev/null
+    | [.profile // "", .owner // "agent"] | join("\u001f")) // empty' <<<"$3" 2>/dev/null
 }
 
-# unstart_takes <board>:<id>... -- each taken row un-started on its own sheet and lane, unless a live item still
+# unstart_takes <board>:<id>... -- each taken row un-started under its own profile and owner, unless a live item still
 # takes or works it (live_owner row). A row no longer open is left. Fails when notes does, naming the row.
 unstart_takes() {
-  local t feed hit prof lane flag rc=0
+  local t feed hit prof owner flag rc=0
   command -v notes >/dev/null || return 0
   feed="$(notes board --json 2>/dev/null)" || { echo "agent-queue: taken rows not un-started: notes board --json failed" >&2; return 1; }
   for t in "$@"; do
     [ -z "$(live_owner row "$t")" ] || continue
     hit="$(takes_feed "${t%%:*}" "${t#*:}" "$feed")"
     [ -n "$hit" ] || continue
-    IFS=$'\x1f' read -r prof lane <<<"$hit"
+    IFS=$'\x1f' read -r prof owner <<<"$hit"
     flag=()
-    [ "$lane" != agent ] || flag=(--owner agent)
+    [ "$owner" != agent ] || flag=(--owner agent)
     notes ${prof:+--profile "$prof"} ptask "${t%%:*}" "${flag[@]}" unstart "${t#*:}" >/dev/null 2>&1 ||
       { echo "agent-queue: taken row ${t#*:} on ${t%%:*} not un-started: notes ${prof:+--profile $prof }ptask ${t%%:*} ${flag[*]} unstart ${t#*:}" >&2; rc=1; }
   done
@@ -480,7 +480,7 @@ cmd_retask() {
   row="$(item_row "$f")"
   if [ -n "$row" ]; then
     prof="$(fm_get "$f" profile)"
-    case "$(fm_get "$f" lane)" in '' | agent) flag=(--owner agent) ;; esac
+    case "$(fm_get "$f" owner)" in '' | agent) flag=(--owner agent) ;; esac
     # notes writes the row and may call agent-queue: the lock goes first, as in cmd_move (ar-3025).
     unlock
     command -v notes >/dev/null || die "$slug: no notes on PATH to rewrite its board row ${row#*:}"

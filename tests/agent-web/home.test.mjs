@@ -768,7 +768,7 @@ test("an opened sheet row closes from its card: a refresh keeps the form, the ro
   assert.match(draw(home({ needs }), [], ["sheet:t-1"]), /value="done:proof" selected.*value="pr:9"/s);
   const sent = [];
   const reply = (body) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body });
-  const row = { id: "t-1", project: "p", state: "open", profile: "personal", lane: "human", raw: "- [ ] sheet row #urgent" };
+  const row = { id: "t-1", project: "p", state: "open", profile: "personal", owner: "human", raw: "- [ ] sheet row #urgent" };
   const before = ctx.fetch;
   let rows = [row, { ...row, project: "other" }];
   ctx.fetch = async (path, o) => {
@@ -785,7 +785,7 @@ test("an opened sheet row closes from its card: a refresh keeps the form, the ro
     vm.runInContext(`hst.close["t-1"] = { how: "drop:why", why: "stale" }`, ctx);
     await close();
     assert.deepEqual(sent, [["read", "/api/board?q=id%3A%3Dt-1"],
-      ["write", { verb: "drop", why: "stale", profile: "personal", project: "p", lane: "human", raw: "- [ ] sheet row #urgent" }]]);
+      ["write", { verb: "drop", why: "stale", profile: "personal", project: "p", owner: "human", raw: "- [ ] sheet row #urgent" }]]);
     assert.equal(vm.runInContext(`"t-1" in hst.close`, ctx), false);
     rows = [{ ...row, state: "done" }];
     vm.runInContext(`hst.close["t-1"] = { how: "done:proof", why: "pr:9" }`, ctx);

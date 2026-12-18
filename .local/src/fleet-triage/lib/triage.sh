@@ -363,7 +363,7 @@ triage_group() {
 }
 
 # key_row_id <rows> <key> -> the id of the open row fleet-bench filed with the key's cause, in board_key_rows
-# output (either lane); fails when there is none. A row is its key's by its marker, whatever its title says.
+# output (either owner); fails when there is none. A row is its key's by its marker, whatever its title says.
 key_row_id() {
   local c
   c=$(key_cause "$2") || return 1

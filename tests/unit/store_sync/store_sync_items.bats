@@ -53,7 +53,7 @@ set_key() {
 # is load-bearing: it keeps a requeued copy above git's 50% rename similarity, so the driver sees one item.
 run_item() {
   mkdir -p "$SANDBOX/$1/queue/running"
-  { printf 'slug: %s\nproject: p\nagent: ocfree\nqueued: 2026-11-23T21:19:07Z\nlane: agent\n' "$2"
+  { printf 'slug: %s\nproject: p\nagent: ocfree\nqueued: 2026-11-23T21:19:07Z\nowner: agent\n' "$2"
     printf 'session: lab:w-29\naccount: ocfree\norigin: run\nmodel: beam\nhost: b\nstarted: 2026-11-23T21:38:06Z\n'
     printf 'sessions: ses_1\nlane_run: caff\n---\nfix(x): a task title long enough to read as one item\n'
     printf 'The body of the item, so a requeue that drops the run header is still the same file to git rename detection.\n'; } > "$SANDBOX/$1/queue/running/$2.md"
@@ -78,7 +78,7 @@ route_item() {
 # keeps each moved copy above git's 50% rename similarity, so both moves read as one item.
 queued_item() {
   mkdir -p "$SANDBOX/$1/queue/queued"
-  { printf 'slug: %s\nproject: p\nagent: claude\nqueued: 2026-11-23T23:48:41Z\nlane: agent\naccount: agy\nmodel: \n' "$2"
+  { printf 'slug: %s\nproject: p\nagent: claude\nqueued: 2026-11-23T23:48:41Z\nowner: agent\naccount: agy\nmodel: \n' "$2"
     printf 'sessions: agy_1\nrequeued: 2026-11-23T23:50:01Z\n---\nfix(x): a task title long enough to read as one item\n'
     printf 'The body of the item, so a move that adds a run header is still the same file to git rename detection.\n'; } > "$SANDBOX/$1/queue/queued/$2.md"
   on "$1" --now >/dev/null

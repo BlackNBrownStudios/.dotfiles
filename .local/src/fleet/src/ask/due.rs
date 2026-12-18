@@ -1324,7 +1324,7 @@ fn batch_park_left(env: &Env, file: &str) {
 /// The batch's bats case posts its sheet with the question verdicts.sh sets, so it fails when the two drift.
 pub(crate) const SHEET_Q: &str = "Decision sheet:";
 
-/// The asks an open board row is gated on: `notes board --json --later` (both lanes, every
+/// The asks an open board row is gated on: `notes board --json --later` (both owners, every
 /// profile, a later release's rows too). None when the board cannot be read.
 fn board_gates() -> Option<HashSet<String>> {
     let r = sys::run(&["notes", "board", "--json", "--later"], &Opt::quiet());

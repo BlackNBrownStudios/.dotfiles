@@ -418,10 +418,10 @@ echo game-agent-1'
   row app human 'asked two' '- [ ] asked two #requested <!-- id:gm-9 -->'
   focus_on game
   for k in 7 8; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", lane: "human", key: $k}')" "" task
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "human", key: $k}')" "" task
     assert_success
   done
-  run promote "$(jq -cn '{profile: "bnb", project: "app", lane: "human", key: "gm-9"}')" requested task
+  run promote "$(jq -cn '{profile: "bnb", project: "app", owner: "human", key: "gm-9"}')" requested task
   assert_success
   assert_equal "$(qfield "$(qitem queued gm-7)" tags)" requested
   assert_equal "$(qfield "$(qitem queued gm-8)" tags)" ''
@@ -436,13 +436,13 @@ echo game-agent-1'
   row app agent 'login one' '- [ ] login one #needs/cluster <!-- id:gm-7 -->'
   row app agent 'plain one' '- [ ] plain one <!-- id:gm-8 note:#needs/cluster -->'
   for k in 7 8; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", lane: "agent", key: $k}')" "" task
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
     assert_success
   done
   assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
   assert_equal "$(qfield "$(qitem queued gm-8)" tags)" ''
   row app agent 'tagged one' '- [ ] tagged one #needs/cluster <!-- id:gm-9 -->'
-  run promote "$(jq -cn '{profile: "bnb", project: "app", lane: "agent", key: "gm-9"}')" needs:cluster task
+  run promote "$(jq -cn '{profile: "bnb", project: "app", owner: "agent", key: "gm-9"}')" needs:cluster task
   assert_success
   assert_equal "$(qfield "$(qitem queued gm-9)" tags)" needs:cluster
 }
@@ -455,7 +455,7 @@ echo game-agent-1'
   row app agent 'scoped one' '- [ ] scoped one #high #needs/workflow-scope <!-- id:gm-7 -->'
   row app agent 'lease one' '- [ ] lease one #needs/lease <!-- id:gm-8 -->'
   for k in 7 8; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", lane: "agent", key: $k}')" "" task
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
     assert_success
   done
   assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:workflow-scope
@@ -470,7 +470,7 @@ echo game-agent-1'
   row app agent 'Run kubectl on the workstation' '- [ ] Run kubectl on the workstation <!-- id:gm-8 -->'
   row app agent 'plain one' '- [ ] plain one <!-- id:gm-9 -->'
   for k in 7 8 9; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", lane: "agent", key: $k}')" "" task
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
     assert_success
   done
   assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
