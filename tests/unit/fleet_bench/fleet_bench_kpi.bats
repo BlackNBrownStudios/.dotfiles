@@ -717,7 +717,7 @@ churn_fixture() {
   churn_fixture
   {
     ev added a1 "$(day 1)" s1 '{"origin": "plan"}'
-    ev added a2 "$(day 1)" 3e2471be '{}'
+    ev added a2 "$(day 1)" 3e2471be '{"session_id": "3e2471be-0000"}'
     ev added a3 "$(day 1)" inbox-triage '{"origin": "inbox-triage"}'
     ev done a1 "$(day 1)" s1 '{"pr": "o/r#1"}'
     ev done a2 "$(day 1)" s1 '{}'
