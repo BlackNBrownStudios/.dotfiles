@@ -17,7 +17,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// The lines of `text` as awk reads them: a last line with no newline counts, an empty text has none.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn lines(text: &str) -> impl Iterator<Item = &str> {
     text.strip_suffix('\n')
         .unwrap_or(text)
         .split('\n')
@@ -26,7 +26,7 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
 
 /// Each value of a JSON-lines text, as jq's `inputs` reads them: the first text that does not
 /// parse ends the stream, as jq stops there.
-fn values(text: &str) -> Vec<Value> {
+pub(super) fn values(text: &str) -> Vec<Value> {
     json::stream(text)
         .map_while(Result::ok)
         .map(|(v, _)| v)

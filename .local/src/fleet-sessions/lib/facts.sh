@@ -659,3 +659,84 @@ phases_word() {
   elif [ "$4" = - ]; then echo none
   else echo "$3/$4"; fi
 }
+
+# session_bucket <status> <plan: 1 when status is waiting on an ExitPlanMode approval, else 0> <asks> <heavy 0|1> <idle_min> <git 0|1> \
+#                <dirty> <ahead> <pr#|-> <pr_state|-> <ci PASS|FAIL|NOSTART|PENDING|NONE|-> <head_in_pr 0|1> \
+#                <main_red: workflows this session's merged PR is a suspect for, or -> \
+#                <phases: - (no plan file) | missing (a recorded plan file that is nowhere) | none (no checklist) | done/total> <next phase|-> \
+#                <conflicts: yes|no|- (merging the default branch in would conflict)> \
+#                <open job: gate|queue|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
+#                <dirty names: the first dirty paths, shown beside the count, or -> \
+#                <landed: this session's own PRs ("#N,#M") when its transcript names a merged one,
+#                 none open and every state known (a closed one was replaced or dropped), else
+#                 the merged PR its done queue item recorded (a landing train's), or -;
+#                 a session in the main checkout lands from worktrees, so its branch never has
+#                 a PR of its own>
+#                <item: the queue item this session worked, by its sessions: or session:, as
+#                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
+#                 requeued or running in another session, here:<slug> waiting here,
+#                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
+#                 handed:<slug> pr <n> when another open item names the open PR in its pr: or is its land step (handed_item), handed:row:<id> pr <n>
+#                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
+#                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
+#                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
+#                 that train (train_landing), the item's validate wait or "failed <validate slug>" (validate_hold), or ->]
+#                [<cron: yes when a recurring cron the session scheduled is still live (wake_facts), or ->]
+#                [<merged PRs: work_blockers' 23rd, - here>]
+#                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
+#                [<detached: an idle session's gate, test or queue process (detached_gate) runs detached: the session's next
+#                 wake-up (wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
+#                [<landers: its own running items own_parked_pr stamped pr_owner: land (item_landers), comma-separated, or ->]
+#   -> "BUCKET reason"
+# <git> is 1 in a repo, 0 outside one, gone when the cwd itself no longer exists (a reaped worktree).
+# Who must act decides before whether the session is active: an ask waits on the human, and
+# a PR that is otherwise ready but cannot merge wastes the wait, however busy the session is.
+# Ready is green checks, or no checks and the session idle. A conflict on a red or running PR
+# only rides along in the reason of its other bucket: resolving it before the PR is ready
+# invites the next conflict and a fresh gate. On 2026-11-02 main's submodule pin moved
+# several times and ~30 open PRs drew 55 conflict nudges in 6h, most of them not ready.
+session_bucket() { bucket_store bucket "$@"; }
+
+# The classifier is fleet-sessions' `store` bucket ops (src/sessions/bucket.rs), over session_bucket's arguments:
+# session_finished <session_bucket's arguments> -> exit 0 when the work half of DONE holds; work_blockers <open ask ids,
+# comma-separated> <session_bucket's arguments> -> every reason it does not, "; "-separated; handed_off <item> <pr>
+# <dirty> <in_pr> [<job>] -> exit 0 when the open PR is another item's and nothing here is outside it; canary_open
+# <item> -> the slug of a canary item still running for this session, else nothing.
+bucket_store() {
+  local op="$1"; shift
+  sess_store "$op" --idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" --hung "$HUNG_REASON" \
+    --ended "$ENDED_REASON" --canary "${CANARY_SLUG_RE:-}" -- "$@"
+}
+session_finished() { bucket_store finished "$@"; }
+work_blockers() { bucket_store blockers "$@"; }
+handed_off() { bucket_store handed-off "$@"; }
+canary_open() { bucket_store canary-open "$1"; }
+
+# The gate, wait, wake and handoff reads are fleet-sessions' `store` ops (src/sessions/waits.rs, tasks.rs, wakes.rs and
+# handoffs.rs document each); these wrappers pass this pass's settings.
+# proc_lines <cwd> [<claude pid>] [<worker wait>] -> wp_procs' pick from this pass's snapshot (collect sets PROC_SNAP, so a
+# pass reads /proc once), the processes the store's live-wait and queue-procs read; nothing for a worker's row, whose
+# procs come in <worker wait>. Callers capture it before the store starts: a live read in a pipe could list the store.
+proc_lines() { [ -n "${3:-}" ] || wp_procs "${PROC_SNAP:-}" "$1" "${2:-0}"; }
+# live_wait <cwd> [<claude pid>] [<worker wait>] -> queue, gate, test, build or checkout when such a process runs, else nothing.
+live_wait() { local p; p="$(proc_lines "$@")"; sess_store live-wait --gates "$FLEET_QUEUE_GATES" --conf "$FLEET_TIME_USE_CONF" --wait "${3:-}" <<<"$p"; }
+# watched_gate <transcript> [<cwd>] -> queue or ended for an open pgrep loop on a FLEET_QUEUE_GATES gate, else nothing.
+watched_gate() { sess_store watched-gate --gates "$FLEET_QUEUE_GATES" --cwd "${2:-}" -- "${1:--}"; }
+# self_wait <claude pid> -> hung or wait for a tail --pid or gh event listen under that claude, else nothing.
+self_wait() { sess_store self-wait -- "${1:-0}"; }
+# open_tasks <transcript> -> "<tool_use id><TAB><output file>" of each open background Bash task.
+open_tasks() { sess_store open-tasks -- "${1:--}"; }
+# open_outputs <transcript> -> the output file of each open background task that runs a time-use.conf gate or test.
+open_outputs() { sess_store open-outputs --conf "$FLEET_TIME_USE_CONF" -- "${1:--}"; }
+# resume_killed_gate <transcript> -> "<kind> <text>\t<minute>" when a resume killed a background gate or test.
+resume_killed_gate() { sess_store resume-killed-gate --conf "$FLEET_TIME_USE_CONF" -- "${1:--}"; }
+# pending_wakes <transcript> <claude start epoch|-> <now epoch> -> "<kind>\t<id>\t<at epoch|->" of each live wake, soonest first.
+pending_wakes() { sess_store pending-wakes -- "${1:--}" "${2:--}" "${3:-}"; }
+# wake_phrase: pending_wakes lines on stdin -> the soonest in words, or nothing.
+wake_phrase() { sess_store wake-phrase; }
+# wake_facts <transcript> <claude start epoch|-> <now epoch> <idle min> <phases> <done> <total> <phase queue> -> "<wake|->\t<cron yes|->".
+wake_facts() { sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "${1:--}" "${2:--}" "${3:-}" "${4:-0}" "${5:--}" "${6:-0}" "${7:-0}" "${8:--}"; }
+# carried_by <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> -> the live items its own running items filed, or -.
+carried_by() { sess_store carried-by -- "$2" "$3" "$4" <<<"$1"; }
+# item_landers <queue lines: q_row> <own item slugs, comma list> -> those running items stamped pr_owner: land, or -.
+item_landers() { sess_store item-landers -- "$2" <<<"$1"; }
