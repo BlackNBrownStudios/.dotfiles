@@ -973,6 +973,60 @@ fn a_parent_closes_itself_when_its_last_open_child_closes() {
     );
 }
 
+// ar-10338: `done ar-9193` also closed its parent ar-9091, read as a text match on the parent's
+// `children: ar-9193` stamp. An id query picks only its row; the parent closed because that was
+// its last open child. A child close closes a parent only once it is spent, and no other row.
+#[test]
+fn a_child_closed_by_id_closes_only_its_spent_parent() {
+    let v = vault(
+        "spent-only",
+        "",
+        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
+             - [ ] fix(ui): menu flicker #high #of/sc-1 <!-- id:sc-2 -->\n\
+             - [ ] fix(ui): menu sound #high #of/sc-1 <!-- id:sc-3 -->\n\
+             - [ ] chore(ui): recheck the menu, children: sc-2 #high <!-- id:sc-4 -->\n\
+             - [ ] feat(ui): the pause screen #high <!-- id:sc-5 -->\n\
+             - [ ] fix(ui): pause blinks #high #of/sc-5 <!-- id:sc-6 -->\n",
+    );
+    let close = |q: &str| {
+        let pick = Pick::new(q, false).unwrap();
+        assert_eq!(
+            pick,
+            Pick::Id(q.to_string()),
+            "an id-shaped query is an id pick"
+        );
+        done(
+            &v.p,
+            &v.log,
+            "scratch",
+            &pick,
+            Some("pr:7"),
+            None,
+            None,
+            Lane::Human,
+            None,
+        )
+        .unwrap()
+    };
+    let open = |ids: &[&str]| {
+        for id in ids {
+            let row = row_of(&v, id);
+            assert!(row.starts_with("- [ ]"), "{id} closed: {row}");
+        }
+    };
+    close("sc-2");
+    assert!(row_of(&v, "sc-2").starts_with("- [x]"));
+    open(&["sc-1", "sc-3", "sc-4", "sc-5", "sc-6"]);
+    close("sc-3");
+    let parent = row_of(&v, "sc-1");
+    assert!(
+        parent.starts_with("- [x]")
+            && (parent.contains("children: sc-2 sc-3") || parent.contains("children: sc-3 sc-2")),
+        "{parent}"
+    );
+    open(&["sc-4", "sc-5", "sc-6"]);
+}
+
 // ar-5834: a parent with work of its own stays open when its last child closes: a human's
 // `#requested` row, and rows naming a plan's open phases in title or brief (a brief's
 // paragraph break included). Prose that merely says "plan" is no such row.
