@@ -386,7 +386,7 @@ counted() {
   printf '#!/bin/bash\necho run >> "%s/%s.runs"\nexit %s\n' "$SANDBOX" "$1" "$2" > "$f"
   chmod +x "$f"
 }
-runs() { wc -l < "$SANDBOX/$1.runs" 2>/dev/null | tr -d ' ' || echo 0; }
+runs() { wc -l 2>/dev/null < "$SANDBOX/$1.runs" | tr -d ' ' || echo 0; }
 ci_result() { cat "$HOME"/.cache/claude-stop-hook/ci-result-alpha-*.txt; }
 
 @test "a dirty tree unchanged since a passing run skips the checks on the next Stop" {

@@ -905,7 +905,7 @@ fn exact_line(lines: &[sheet::InboxLine], whole: &str) -> Result<Option<usize>> 
 /// `notes ptask <name> file <query> (--as "<type(area): title>"... | --dup <id>)` - take the
 /// first inbox line matching `<query>` off `## Inbox` and onto a board, in one write per
 /// sheet. `--as` files it as typed rows ([`new_rows`] stamps them, plus `filed:<today>`),
-/// on `--project`'s board and in `--lane`'s sheet when given (an `#agent` word in the line picks
+/// on `--project`'s board and in `--owner`'s sheet when given (an `#agent` word in the line picks
 /// the agent sheet and stays off the rows); no `--as` files a line that is
 /// typed already as written; `--dup` adds it to an open row. The human's words stay as a
 /// `was: <words>` detail line (none when filed as written), with the line's own detail lines

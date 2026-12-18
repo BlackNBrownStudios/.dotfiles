@@ -41,7 +41,7 @@ EOF
   assert_line --index -1 'landed #42'
   run grep -E 'done (ucp-134|ar-9|ar-1)' "$LOG"
   assert_output - <<'EOF2'
-notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
+notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
 notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42 commit:fedcba987654
 EOF2
 }
@@ -117,7 +117,7 @@ EOF2
   item twin 'board:dotfiles:ship it' agent
   run "$LAND" 42 --item ship
   assert_success
-  assert_line 'board: left "ship it" open, twin still works it (its landing closes it; if it is dropped: notes ptask dotfiles --agent done ship it --proof pr:o/r#42 commit:fedcba987654)'
+  assert_line 'board: left "ship it" open, twin still works it (its landing closes it; if it is dropped: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654)'
   assert_line --index -1 'landed #42'
   run board_calls
   assert_output ''
@@ -127,7 +127,7 @@ EOF2
   assert_success
   assert_line 'board: closed "ship it" with pr:o/r#42 commit:fedcba987654'
   run board_calls
-  assert_output 'notes ptask dotfiles --agent done ship it --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "a plan or phase row another open item still works stays open; the rest close (ar-1793)" {
@@ -140,7 +140,7 @@ EOF2
   assert_line 'rows: ucp-134 left open, fixer still works it (if it is dropped: notes --profile bnb ptask game done ucp-134 --proof pr:o/r#42)'
   assert_line 'rows: closed ar-9 on agent-runtime'
   run grep -E 'done (ucp-134|ar-9)' "$LOG"
-  assert_output 'notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
@@ -151,7 +151,7 @@ EOF2
   chmod +x "$SANDBOX/bin/agent-queue"
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   assert_success
-  assert_line 'board: agent-queue list failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --agent done ship it --proof pr:o/r#42 commit:fedcba987654'
+  assert_line 'board: agent-queue list failed, so "ship it" is not known free of another open item; close by hand: notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654'
   assert_line 'plan: ticked "1. only"'
   assert_line 'rows: agent-queue list failed, so no row is known free of another open item; close by hand: ar-9'
   assert_line --index -1 'landed #42'
@@ -232,7 +232,7 @@ EOF2
   assert_line --index 18 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
   assert_line --index 19 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
   assert_line --index 20 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
-  assert_line --index 21 'board: notes ptask dotfiles --agent done ship it --proof pr:42'
+  assert_line --index 21 'board: notes ptask dotfiles --owner agent done ship it --proof pr:42'
   assert_line --index 22 --partial 'plan: tick'
   run ran
   assert_output ''
@@ -270,10 +270,10 @@ EOF2
   assert_line 'board: closed "ar-1" with pr:o/r#42 commit:fedcba987654'
   assert_line 'landed #42'
   run board_calls
-  assert_output --partial 'notes --profile personal ptask dotfiles --agent done ar-1 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output --partial 'notes --profile personal ptask dotfiles --owner agent done ar-1 --proof pr:o/r#42 commit:fedcba987654'
   # The link marks the row run first (agent-queue link), so a landing that stops short leaves it taken, not open
   # for a promote to queue a second item on (ar-6521).
-  assert_output --partial 'notes --profile personal ptask dotfiles --agent run ar-1'
+  assert_output --partial 'notes --profile personal ptask dotfiles --owner agent run ar-1'
   run jq -r .row <<<"$(agent-queue show tidy-loader --json)"
   assert_output 'dotfiles:ar-1'
 }
@@ -292,7 +292,7 @@ EOF
   assert_success
   assert_line 'board: closed "ar-9867" with pr:o/r#42 commit:fedcba987654'
   run board_calls
-  assert_output --partial 'notes ptask agent-runtime --agent done ar-9867 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output --partial 'notes ptask agent-runtime --owner agent done ar-9867 --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "an item with no row links the row on another project named by Task: in its PR body" {
@@ -304,7 +304,7 @@ EOF
   assert_line 'board: closed "ar-4306" with pr:o/r#42 commit:fedcba987654'
   assert_line 'landed #42'
   run board_calls
-  assert_output --partial 'notes --profile personal ptask agent-runtime --agent done ar-4306 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output --partial 'notes --profile personal ptask agent-runtime --owner agent done ar-4306 --proof pr:o/r#42 commit:fedcba987654'
   run jq -r .row <<<"$(agent-queue show foamy-nyg-p16 --json)"
   assert_output 'agent-runtime:ar-4306'
 }
@@ -384,7 +384,7 @@ EOF
   assert_success
   assert_line --index 9 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
   run board_calls
-  assert_output 'notes --profile bnb ptask db --agent done db-12 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes --profile bnb ptask db --owner agent done db-12 --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "a row moved to another project's board closes where it sits by id, and the item follows it (ar-2751)" {
@@ -401,7 +401,7 @@ EOF
   assert_line 'item: cyl row: shape-city:ucp-1594'
   assert_line --index -1 'landed #42'
   run board_calls
-  assert_output 'notes --profile personal ptask shape-city --agent done ucp-1594 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes --profile personal ptask shape-city --owner agent done ucp-1594 --proof pr:o/r#42 commit:fedcba987654'
   run agent-queue show cyl --json
   assert_equal "$(jq -r '"\(.state) \(.row) \(.lane) \(.profile)"' <<<"$output")" 'done shape-city:ucp-1594 agent personal'
 }
@@ -423,7 +423,7 @@ EOF
   assert_success
   refute_output --partial 'row:'
   run board_calls
-  assert_output 'notes --profile bnb ptask db --agent done db-13 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes --profile bnb ptask db --owner agent done db-13 --proof pr:o/r#42 commit:fedcba987654'
   # A row on a lane with no ptask flag of its own (focus) is not followed: the recorded board answers.
   jq -n '{rows: [{profile: "bnb", project: "db", lane: "focus", id: "db-15", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   item stock human agent bnb
@@ -433,7 +433,7 @@ EOF
   assert_success
   refute_output --partial 'row:'
   run board_calls
-  assert_output 'notes --profile bnb ptask db --agent done db-15 --proof pr:o/r#42 commit:fedcba987654'
+  assert_output 'notes --profile bnb ptask db --owner agent done db-15 --proof pr:o/r#42 commit:fedcba987654'
 }
 
 @test "a row moved to the human lane of its own board closes there, and the item takes the lane (ar-2751)" {
@@ -531,7 +531,7 @@ EOF
 
 @test "end to end: --row links a filed row, files no second one, and agent-land closes it" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
-  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
+  notes --profile personal ptask game --owner agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   run agent-queue add --running --project game --row gm-2 --slug back "work the filed row"
   assert_success
   grep -qE -- '^- \[/\] fix\(menu\): the back button .*id:gm-2' "$dir/agent/README.md" ||
@@ -555,7 +555,7 @@ EOF
 
 @test "end to end: a title naming a filed row works it, and the plan's rows: close with the last phase" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
-  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
+  notes --profile personal ptask game --owner agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   printf '%s\n' '- [ ] feat(menu): a settings page the human asked for #size/s <!-- id:gm-9 -->' >>"$dir/README.md"
   run agent-queue add --running --project game --slug back "gm-2: fix the back button"
   assert_success
@@ -896,8 +896,8 @@ hand_plan_fixture() {
   assert_line --index -1 'landed #42'
   run grep -E ' (done|unstart) ar-9' "$LOG"
   assert_output - <<'EOF2'
-notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
-notes --profile personal ptask agent-runtime --agent unstart ar-9
+notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42 commit:fedcba987654
+notes --profile personal ptask agent-runtime --owner agent unstart ar-9
 EOF2
 }
 
@@ -910,7 +910,7 @@ EOF2
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "1. only"
   mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
   assert_success
-  assert_line 'rows: ar-9 not closed (board locked): notes --profile personal ptask agent-runtime --agent done ar-9 --proof pr:o/r#42'
+  assert_line 'rows: ar-9 not closed (board locked): notes --profile personal ptask agent-runtime --owner agent done ar-9 --proof pr:o/r#42'
   run grep -c ' unstart ' "$LOG"
   assert_output 0
 }

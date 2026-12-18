@@ -644,7 +644,8 @@ mod tests {
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
             [
-                "--agent",
+                "--owner",
+                "agent",
                 "--exact",
                 "done",
                 "--proof=pr:3",
@@ -703,7 +704,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
-            ["--agent", "--exact", "edit", "--text=b", "--", "- [ ] a"]
+            ["--owner", "agent", "--exact", "edit", "--text=b", "--", "- [ ] a"]
         );
     }
 
@@ -712,7 +713,7 @@ mod tests {
         let argv = |json: &str| tasks::argv(&to_write(body(json)).unwrap());
         assert_eq!(
             argv(r#"{"verb":"move","profile":"bnb","project":"demo","lane":"agent","raw":"- [ ] a","dest":"other","children":"drop"}"#).unwrap()[5..],
-            ["--agent", "--exact", "move", "--project", "other", "--children", "drop", "--", "- [ ] a"]
+            ["--owner", "agent", "--exact", "move", "--project", "other", "--children", "drop", "--", "- [ ] a"]
         );
         assert_eq!(
             argv(r#"{"verb":"edit","profile":"bnb","project":"demo","lane":"human","raw":"- [ ] a","append":"more","detail":"why: x\n\nsee pr:2"}"#).unwrap()[5..],
@@ -720,7 +721,7 @@ mod tests {
         );
         assert_eq!(
             argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","lane":"agent","id":"ar-9","why":"reverted"}"#).unwrap()[5..],
-            ["--agent", "reopen", "--why=reverted", "--", "ar-9"]
+            ["--owner", "agent", "reopen", "--why=reverted", "--", "ar-9"]
         );
         assert!(
             argv(r#"{"verb":"reopen","profile":"bnb","project":"demo","lane":"agent","raw":"- [x] a","why":"reverted"}"#).is_err(),
@@ -745,7 +746,15 @@ mod tests {
         .unwrap();
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
-            ["--agent", "--exact", "tag", "--add=high", "--", "- [ ] a"]
+            [
+                "--owner",
+                "agent",
+                "--exact",
+                "tag",
+                "--add=high",
+                "--",
+                "- [ ] a"
+            ]
         );
         let refused = to_write(body(
             r#"{"verb":"priority","profile":"bnb","project":"demo","lane":"agent","raw":"- [ ] a","priority":"medium"}"#,
@@ -762,7 +771,8 @@ mod tests {
         assert_eq!(
             tasks::argv(&w).unwrap()[5..],
             [
-                "--agent",
+                "--owner",
+                "agent",
                 "--exact",
                 "tag",
                 "--add=size/s",

@@ -332,7 +332,7 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_equal "$(grep -c 'could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   # read again, it settles and its wait ends
   gh_script 'case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
   run cmd_reap

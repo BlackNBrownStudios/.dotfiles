@@ -639,7 +639,7 @@ pipeline_flow_fixture() {
   pipeline_fixture
   lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
   stop_stub "$((T0 - 3840))" 'pace target: 41 live sessions, the pace target is 40' 'Clears when a live session ends'
-  jq -cn '{runnable: 50, held: "pace target: 41 live sessions, the pace target is 40", held_kind: "slots", starved_min: 60}' > "$BENCH_HEADROOM"
+  jq -cn '{runnable: 50, held: "pace target: 41 live sessions, the pace target is 40", held_kind: "pace", starved_min: 60}' > "$BENCH_HEADROOM"
   {
     echo "{\"ts\":\"$(lt 5000)\",\"outcome\":\"WORKED\",\"gate\":\"\",\"started\":1,\"floor\":true}"
     for a in 3000 2400 1800; do echo "{\"ts\":\"$(lt $a)\",\"outcome\":\"BLOCKED\",\"gate\":\"pace target\",\"started\":0,\"floor\":false}"; done
@@ -647,7 +647,7 @@ pipeline_flow_fixture() {
   run "$SUBJECT" pipeline --json
   assert_success
   run jq -c '.stages[] | select(.stage == "dispatch") | [.wip, .measure, .measure_bound, .score, .verdict, .held_kind, .clears, .why, has("floor_starts")]' <<<"$output"
-  assert_output '[50,64,60,1.07,"stopped","slots","Clears when a live session ends",[{"reason":"pace target","n":3}],false]'
+  assert_output '[50,64,60,1.07,"stopped","pace","Clears when a live session ends",[{"reason":"pace target","n":3}],false]'
   run "$SUBJECT" pipeline --json
   run jq -r '.headline.text' <<<"$output"
   assert_output 'dispatch, stopped 1h04m (107% of 1h00m): pace target: 41 live sessions, the pace target is 40. Clears when a live session ends.'
@@ -716,7 +716,7 @@ pipeline_flow_fixture() {
   assert_output 'intake, stopped 2h36m (43% of 6h00m): inbox-triage is held (stopped at its budget).'
   # Of two stopped stages the headline names the one furthest past its bound: dispatch at 107% over intake at 43%
   stop_stub "$((T0 - 3840))" 'pace target' 'Clears when a live session ends'
-  jq -cn '{runnable: 5, held: "pace target", held_kind: "slots", starved_min: 60}' > "$BENCH_HEADROOM"
+  jq -cn '{runnable: 5, held: "pace target", held_kind: "pace", starved_min: 60}' > "$BENCH_HEADROOM"
   run "$SUBJECT" pipeline --json
   run jq -r '.headline.step' <<<"$output"
   assert_output 'dispatch'

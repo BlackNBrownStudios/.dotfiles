@@ -131,7 +131,7 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
   assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   grep -q 'o/game#12 merged as a partial and two runs ended without the final landing' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
   # ar-2897: parked, it is settled. NEGATIVE CONTROL: before reap_stuck every later pass logged it again
   # (526 lines in two days) and nothing ever filed a row.

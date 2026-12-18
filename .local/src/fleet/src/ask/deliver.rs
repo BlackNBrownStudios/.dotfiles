@@ -111,7 +111,8 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     }
     w.extend([
         board.as_str(),
-        "--agent",
+        "--owner",
+        "agent",
         "add",
         &row,
         "--origin",

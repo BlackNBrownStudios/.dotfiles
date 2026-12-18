@@ -95,7 +95,7 @@ _fault_load() {
     local f="$STATE_DIR/$1/fault_streak"
     FAULT_KEY=""; FAULT_N=0; FAULT_T=0
     [ "$LIVENESS_PEEK" != 1 ] && [ -e "$f" ] || return 0
-    read -r FAULT_KEY FAULT_N < "$f" 2>/dev/null || :
+    read -r FAULT_KEY FAULT_N 2>/dev/null < "$f" || :
     [[ "$FAULT_N" =~ ^[0-9]+$ ]] || FAULT_N=0
     FAULT_T=$(stat -c %Y "$f" 2>/dev/null) || FAULT_T=0
     rm -f "$f" 2>/dev/null || :

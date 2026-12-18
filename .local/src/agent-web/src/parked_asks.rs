@@ -36,7 +36,6 @@ fn shown(mut asks: Vec<Ask>, q: &HashMap<String, String>) -> Value {
 pub async fn get(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let asks = off(|| boards::ask_list(&System, boards::AskSet::Parked))
         .await
-        .and_then(|r| r)
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
     Ok(Json(shown(asks, &q)))
 }

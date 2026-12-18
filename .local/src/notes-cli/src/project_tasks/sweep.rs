@@ -501,7 +501,7 @@ pub(super) fn append_done_rows(content: &str, section: &str, rows: &[String]) ->
     format!("{}\n", out.join("\n"))
 }
 
-/// `notes ptask <name> --agent archive [--dry-run]` - move the agent board's done rows into
+/// `notes ptask <name> --owner agent archive [--dry-run]` - move the agent board's done rows into
 /// `agent/versions/<vX.Y.Z>.md` (the human sheet's open version), under `## Done rows`, verbatim
 /// and in board order, each with the proof stamp `done` put on it.
 ///
@@ -511,7 +511,7 @@ pub fn archive(p: &Profile, log: &Logger, name: &str, dry_run: bool, lane: Lane)
     let dir = projects::project_dir(p, name)?;
     if lane == Lane::Human || crate::agent_sheet::one_sheet(&dir) {
         bail!(
-            "archive moves an agent board's done rows (--agent); a sheet's done rows, a one-sheet project's agent rows too, roll off on each write and freeze with `notes projects --release`"
+            "archive moves an agent board's done rows (--owner agent); a sheet's done rows, a one-sheet project's agent rows too, roll off on each write and freeze with `notes projects --release`"
         );
     }
     let board = crate::agent_sheet::sheet_path(&dir);
@@ -551,7 +551,7 @@ pub fn archive(p: &Profile, log: &Logger, name: &str, dry_run: bool, lane: Lane)
     Ok(0)
 }
 
-/// `notes ptask <name> --agent archive [--rehome] [--dry-run]`: [`archive`], or with `rehome`
+/// `notes ptask <name> --owner agent archive [--rehome] [--dry-run]`: [`archive`], or with `rehome`
 /// [`rehome`] (`misfiled`).
 pub fn archive_verb(
     p: &Profile,
@@ -568,13 +568,13 @@ pub fn archive_verb(
     }
 }
 
-/// `notes ptask <name> --agent archive --rehome [--dry-run]` - move the agent done rows closed since the
+/// `notes ptask <name> --owner agent archive --rehome [--dry-run]` - move the agent done rows closed since the
 /// open window opened out of `versions/v0.0.1.md`, where a roll-off filed them before
 /// [`sweep_ctx`] read the human sheet's version, into the open version's note, which is where
 /// the sprint count reads them.
 pub fn rehome(p: &Profile, log: &Logger, name: &str, dry_run: bool, lane: Lane) -> Result<i32> {
     if lane == Lane::Human {
-        bail!("rehome moves the agent board's archived done rows (--agent)");
+        bail!("rehome moves the agent board's archived done rows (--owner agent)");
     }
     let dir = projects::project_dir(p, name)?;
     let n = rehome_rows(&dir, name, dry_run)?;
@@ -641,7 +641,7 @@ pub(super) fn rehome_rows(dir: &Path, name: &str, dry_run: bool) -> Result<usize
 /// the board without them, plus how many moved. Writes the note only; the caller writes the
 /// board after, so a failure between the two leaves rows in both, never neither.
 ///
-/// Shared by `ptask --agent archive` and `notes projects --release`, which closes a version's
+/// Shared by `ptask --owner agent archive` and `notes projects --release`, which closes a version's
 /// agent board with it.
 pub(crate) fn archive_done_rows(
     dir: &Path,
