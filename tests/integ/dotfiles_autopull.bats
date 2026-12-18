@@ -667,6 +667,48 @@ unit() {
   assert_output "$(printf '%s\n' 'jobs=2 nice=19' 'jobs=1 nice=19' 'jobs=3 nice=19')"
 }
 
+@test "an autopull build runs in its own scope with a MemoryMax of half of MemTotal, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
+  rust_tool fleet agent-queue 500
+  printf '#!/bin/sh\nprintf "jobs=%%s\\n" "$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
+  printf '#!/bin/sh\nprintf "choom %%s\\n" "$*" >>"%s/scope.log"\nshift 3\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/choom"
+  printf '#!/bin/sh\nprintf "systemd-run %%s\\n" "$*" >>"%s/scope.log"\ncase "$1" in true) exit 0;; esac\nwhile :; do case "$1" in -p) shift 2;; --*) shift;; *) break;; esac; done\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/systemd-run"
+  chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc" "$SANDBOX/bin/choom" "$SANDBOX/bin/systemd-run"
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
+  # 8 CPUs would give 4 jobs; 6000 MiB of budget holds 2 jobs of 2800.
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=2
+  run grep -c 'systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
+  assert_output 1
+  run grep -c 'choom -n 1000 -- ' "$SANDBOX/scope.log"
+  assert_output --regexp '^[1-9]'
+  # A budget under one job still builds, with one job.
+  rm "$SANDBOX/cargo.env"
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=1000 run "$PULL" --now "$PUB"
+  assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=1
+}
+
+@test "a detached --now pass finding another one already waiting for the lock merges into it and pulls nothing (hc-2246)" {
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  merge pub v2
+  # The waiting place is held, as the one waiting pass holds it until it takes the pass lock.
+  exec 7>>"$c/waiting-$(basename "$PUB").lock"
+  flock -n 7
+  DOTFILES_AUTOPULL_BG=1 run "$PULL" --now "$PUB"
+  assert_success
+  assert_output ''
+  assert_equal "$(cat "$PUB/f")" v1
+  run grep -c 'background): merged into the pass already waiting' "$c/autopull.log"
+  assert_output 1
+  # With the place free the same pass runs, and it is the pass that pulls.
+  exec 7>&-
+  DOTFILES_AUTOPULL_BG=1 run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
 # deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run
 # and prints the line, then exits <exit>.
 deploy_check() {
