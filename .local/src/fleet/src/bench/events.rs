@@ -316,79 +316,84 @@ mod tests {
 
     #[test]
     fn a_line_triage_files_keeps_the_session_that_wrote_it_to_the_outbox() {
-        let line = |text: &str, by: &str, sid: bool| {
-            let s = if sid {
-                r#","session_id":"5dee01b6-0000""#
-            } else {
-                ""
-            };
-            format!(
-                r##"{{"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime {text}","by":"{by}"{s}}}"##
-            )
-        };
-        let filed = |text: &str, id: &str, by: &str, sid: bool| {
-            let s = if sid {
-                r#","session_id":"c4f3ea78-0000""#
-            } else {
-                ""
-            };
-            format!(
-                r##"{{"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"{id}","text":"#agent #p:agent-runtime {text}","by":"{by}"{s}}}"##
-            )
-        };
+        // (action, id, writer, session_id, text): a `filed` event is triage's or a hand session's.
         let log = [
-            line("#from/ar-7 fix(x): an item's line", "ar-7", true),
-            filed(
+            (
+                "added",
+                "",
+                "ar-7",
+                "5dee",
                 "#from/ar-7 fix(x): an item's line",
+            ),
+            (
+                "filed",
                 "ar-1",
                 "inbox-triage",
-                false,
+                "",
+                "#from/ar-7 fix(x): an item's line",
             ),
-            line(
-                "#from/5dee01b6 fix(x): a hand session's line",
+            (
+                "added",
+                "",
                 "5dee01b6",
-                true,
+                "5dee",
+                "#from/5dee01b6 fix(x): a hand session's",
             ),
-            filed(
-                "#from/5dee01b6 fix(x): a hand session's line",
+            (
+                "filed",
                 "ar-2",
                 "c4f3ea78",
-                true,
+                "c4f3",
+                "#from/5dee01b6 fix(x): a hand session's",
             ),
-            line(
-                "#from/fleet-bench fix(x): a runner's line",
+            (
+                "added",
+                "",
                 "fleet-bench",
-                false,
-            ),
-            filed(
+                "",
                 "#from/fleet-bench fix(x): a runner's line",
+            ),
+            (
+                "filed",
                 "ar-3",
                 "inbox-triage",
-                false,
+                "",
+                "#from/fleet-bench fix(x): a runner's line",
             ),
-            filed(
-                "fix(x): no outbox line in the record",
+            (
+                "filed",
                 "ar-4",
                 "c4f3ea78",
-                true,
+                "c4f3",
+                "fix(x): no outbox line in the record",
             ),
-            line("#from/ar-8 fix(x): still in the outbox", "ar-8", true),
-        ]
-        .join("\n");
-        let got: Vec<(String, String)> = parse(&log, "agent-runtime")
-            .iter()
-            .map(|v| (v.at("id").text(), v.at("session").text()))
+            (
+                "added",
+                "",
+                "ar-8",
+                "5dee",
+                "#from/ar-8 fix(x): still in the outbox",
+            ),
+        ];
+        let log: Vec<String> = (log.iter())
+            .map(|(a, id, by, sid, text)| {
+                let (to, lane) = if *a == "filed" { ("agent-runtime", "agent") } else { ("", "") };
+                let sid = if sid.is_empty() { String::new() } else { format!(r#","session_id":"{sid}""#) };
+                format!(
+                    r##"{{"action":"{a}","from":"outbox","to":"{to}","lane":"{lane}","id":"{id}","text":"#agent #p:agent-runtime {text}","by":"{by}"{sid}}}"##
+                )
+            })
+            .collect();
+        let got: Vec<String> = (parse(&log.join("\n"), "agent-runtime").iter())
+            .map(|v| format!("{} {}", v.at("id").text(), v.at("session").text()))
             .collect();
         let want = [
-            ("ar-1", "ar-7"),
-            ("ar-2", "5dee01b6"),
-            ("ar-3", "null"),
-            ("ar-4", "null"),
-            ("line:fix x still in the outbox", "ar-8"),
+            "ar-1 ar-7",
+            "ar-2 5dee01b6",
+            "ar-3 null",
+            "ar-4 null",
+            "line:fix x still in the outbox ar-8",
         ];
-        let want: Vec<(String, String)> = (want.iter())
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-            .collect();
         assert_eq!(got, want, "the outbox writer, never the triager");
     }
 
