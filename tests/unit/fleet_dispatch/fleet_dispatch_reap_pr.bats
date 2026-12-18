@@ -8,10 +8,9 @@
 load 'fleet_dispatch_reap_pr'
 
 
-@test "reap: a waiting item with no ask, PR or report goes back to queued once; one with an ask waits queued on it, one in review stays parked (ar-5661, ar-10131)" {
+@test "reap: a gone session's item on a pending ask is held queued on it, one in review with no PR stays parked, and the next pass leaves both (ar-5661, ar-10131)" {
   project game beta "$SANDBOX/repos/game"
-  started_item idle lab:game-agent-2 run '' auto:epics waiting
-  started_item blocked lab:game-agent-1 run '' human waiting
+  started_item blocked lab:game-agent-1 run '' human
   started_item parked lab:game-agent-3 run '' human review
   id=$(agent-ask post --project game --task blocked --options 'a=keep it|b=drop it' 'which API?')
   agent-queue set blocked "note=waiting for the human to answer ask $id" lane_run=trial-1 >/dev/null
@@ -20,10 +19,6 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_success
   refute_output --partial 'failed queue item'
-  assert_output --partial 'requeued queue item idle (game-agent-2 ended: waiting with no ask, PR or report)'
-  [ -n "$(qitem queued idle)" ] || fail "a waiting item with no ask was not requeued"
-  assert_equal "$(qfield "$(qitem queued idle)" note)" 'session game-agent-2 ended: waiting with no ask, PR or report; requeued'
-  grep -q 'reaped game-agent-2: session gone, queue item idle requeued: waiting with no ask, PR or report' "$FLEET_DISPATCH_JOURNAL"
   # A pending ask on an item with no row holds it in queued/ on that ask, which dispatch starts nothing on
   # until the answer (ar-10131); a review item with no PR stays in review.
   assert_output --partial "queue item blocked queued on ask $id (game-agent-1 ended)"
@@ -34,27 +29,49 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(grep '^model-lane ' "$NOTES_FIXTURE/calls.log")" 'model-lane outcome trial-1 unrated --cause blocked'
   mtime=$(stat -c %y "$(qitem queued blocked)")
   dispatch_event() { echo "$*" >> "$NOTES_FIXTURE/events.log"; }
-
-  # Its requeued run ends waiting again: it is held queued on one ask (ar-9811: no row; ar-10131), and is not requeued a second time.
-  agent-queue move idle running >/dev/null
-  agent-queue move idle waiting >/dev/null
-  # The requeue dropped its session: (cmd_move), and its next run records it again.
-  agent-queue set idle session=lab:game-agent-2 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
-  run cmd_reap
-  assert_success
-  assert_equal "$(grep -rl 'twice ended waiting with no ask, PR or report' "$HOME/.agent/asks" | wc -l)" 1
-  id=$(agent-queue show idle --json | jq -r '.ask // ""')
-  [ -n "$id" ] || fail "the item records no ask"
-  assert_equal "$(agent-queue show idle --json | jq -r '[.state, (.tags | contains("ask:" + $id))] | join("|")' --arg id "$id")" "queued|true"
   assert_not_called 'ptask game --owner agent add'
   assert [ ! -e "$NOTES_FIXTURE/events.log" ]
   assert_equal "$(stat -c %y "$(qitem queued blocked)")" "$mtime"
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
 }
 
+
+# ar-10133: waiting/ is no queue state any more. The first reap after the change moves what an older pass left there
+# to queued/ (agent-queue migrate-waiting) and parks each on its pending ask, so the answer still reaches it.
+@test "reap: an item left in the retired waiting/ moves to queued/ held on its pending ask, and the log names it (ar-10133)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item blocked lab:game-agent-1 run '' human waiting
+  id=$(agent-ask post --project game --task blocked --options 'a=keep it|b=drop it' 'which API?')
+  sed -i -e "/^---\$/i waiting: 2026-11-03T11:00:00Z" -e "/^---\$/i ask: $id" "$AGENT_QUEUE_DIR"/waiting/*-blocked.md
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
+
+  run cmd_reap
+  assert_success
+  assert_output --partial "reap: queue item blocked left the retired waiting/: "
+  assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join("|")')" "queued|ask:$id=a+b"
+  assert [ ! -e "$AGENT_QUEUE_DIR/waiting" ]
+  # The item holds no session of the old run, and a second pass has nothing left to move.
+  assert_equal "$(qfield "$(qitem queued blocked)" session)" ''
+  run cmd_reap
+  assert_success
+  refute_output --partial 'left the retired waiting/'
+  assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join("|")')" "queued|ask:$id=a+b"
+}
+
+@test "reap: an item left in the retired waiting/ with no pending ask moves to queued/ and the log says it had none (ar-10133)" {
+  project game beta "$SANDBOX/repos/game"
+  started_item idle lab:game-agent-1 run '' human waiting
+  sed -i "/^---\$/i waiting: 2026-11-03T11:00:00Z" "$AGENT_QUEUE_DIR"/waiting/*-idle.md
+
+  run cmd_reap
+  assert_success
+  assert_output --partial "reap: queue item idle left the retired waiting/ for queued/, on no pending ask"
+  assert_equal "$(agent-queue show idle --json | jq -r .state)" queued
+  assert [ ! -e "$AGENT_QUEUE_DIR/waiting" ]
+}
 
 # 2026-11-13 (ar-2267): consoles-p3 was closed status:failed while queued on an unanswered ask (OBAJTo);
 # an item already queued must stay queued, not fail when its former session ends.

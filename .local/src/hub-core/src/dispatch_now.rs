@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::display::Shown;
 use crate::pass_health::Pass;
-use crate::queue::{Queue, State, Wait};
+use crate::queue::{Queue, Wait};
 use crate::settings_page::ProjectRow;
 
 /// One limit the pass judges. `now` and `cap` are its figures (`6`, `6`; `12`, `12.6`; a gate's
@@ -186,7 +186,7 @@ pub fn counts(q: &Queue) -> Counts {
         asks: q
             .items
             .iter()
-            .filter(|i| i.state == State::Waiting && i.waits_on() == Some(Wait::Ask))
+            .filter(|i| i.waits_on() == Some(Wait::Ask))
             .count(),
     }
 }

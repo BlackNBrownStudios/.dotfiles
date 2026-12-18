@@ -529,7 +529,7 @@ reap_item() {
 
 # LIVE_STATES: the queue states an item is live in (live_validate, adopt.sh pr_twin_owner). VALIDATE_AFTER_JQ: the
 # first validate item queued after author $a, from a slurped queue list.
-LIVE_STATES='^(queued|running|waiting|review)$'
+LIVE_STATES='^(queued|running|review)$'
 VALIDATE_AFTER_JQ='map(select(((.tags // "") | split(" ") | index("validate")) and .after == $a)) | (first // {}).slug // empty'
 # live_validate <author slug> <author item json>: a live validate item of the author, printed. Its one validate:
 # field names the latest filed, and a split item (two PRs) files one per PR (agent-land own_validate), so the

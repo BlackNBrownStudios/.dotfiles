@@ -251,19 +251,16 @@ fn texts(p: &Phone, head: &str) -> Vec<String> {
 
 #[test]
 fn needs_count_the_rows_home_counts() {
-    let (s, mut q) = (state(), queue_of(vec![(State::Waiting, "w1")]));
-    // A report to read keeps it the human's with no live session (home's `stranded`).
-    q.items[0]
-        .extra
-        .insert("report".into(), json!("/r/report.md"));
+    // A queued item is no row of Needs you: its ask is.
+    let (s, q) = (state(), queue_of(vec![(State::Queued, "w1")]));
     let inf = infra(vec![]);
     let p = phone(&s, Some(&q), Some(&inf));
     let home = home::build(Some(&s), Some(&q), None, Some(&inf), NOW);
     let needs = texts(&p, "needs");
-    assert_eq!(home.waiting().count, 4);
+    assert_eq!(home.waiting().count, 3);
     assert_eq!(
         needs[0],
-        "Needs you: 4 (Question 2, Your turn 1, Blocked 1, Only you 4, Sessions 1, Decide 0, Parked 0)"
+        "Needs you: 3 (Question 2, Your turn 1, Only you 3, Sessions 1, Decide 0, Parked 0)"
     );
     assert!(needs[1].starts_with("dotfiles 1"), "{}", needs[1]);
 }
@@ -415,11 +412,13 @@ fn fixture_reaches(figs: &std::collections::BTreeMap<String, i64>) {
 fn every_card_figure_reads_the_same_on_every_surface() {
     let s = state();
     let mut q = queue_of(vec![
-        (State::Waiting, "w1"),
+        (State::Queued, "w1"),
         (State::Running, "r1"),
         (State::Queued, "q1"),
         (State::Queued, "q2"),
     ]);
+    // w1 is held on an ask: in flight on its project's card, no slot's work.
+    q.items[0].tags = "ask:a1".into();
     q.stats = Some(crate::queue::Stats {
         sitting: Some(crate::queue::Sitting {
             queued: 2,
@@ -572,7 +571,7 @@ fn the_system_and_red_figures_count_what_prometheus_and_the_watches_say() {
 
 #[test]
 fn the_needs_card_rides_the_document_with_the_state_age() {
-    let (s, q) = (state(), queue_of(vec![(State::Waiting, "w1")]));
+    let (s, q) = (state(), queue_of(vec![(State::Queued, "w1")]));
     let inf = infra(vec![]);
     let home = home::build(Some(&s), Some(&q), None, Some(&inf), NOW);
     let p = phone(&s, Some(&q), Some(&inf));

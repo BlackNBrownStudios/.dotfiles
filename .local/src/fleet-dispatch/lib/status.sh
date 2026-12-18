@@ -235,7 +235,7 @@ starved_run() {
 queue_twins() {
   local q f files=()
   q=${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)} || return 0
-  for f in "$q"/{queued,running,waiting,review}/*.md; do [ ! -e "$f" ] || files+=("$f"); done
+  for f in "$q"/{queued,running,review}/*.md; do [ ! -e "$f" ] || files+=("$f"); done
   [ "${#files[@]}" -gt 1 ] || return 0
   awk 'FNR == 1 { fm = 1 } fm && /^---$/ { fm = 0 }
     fm && sub(/^slug: */, "") { sub(/[ \t\r]+$/, ""); if ($0 != "") { n[$0]++; at[$0] = at[$0] " " FILENAME }; fm = 0 }
@@ -1370,7 +1370,7 @@ dispatch_stats() {
       + ($board // {}) + ($starve[0] // {})
       # The whole queue, as agent-queue counts it, and its flow by the hour from the chain record.
       + (if $aq == null then {} else
-          {queued: ($aq.active.queued // 0), running: ($aq.active.running // 0), waiting: ($aq.active.waiting // 0), review: ($aq.active.review // 0)} end) + $flow[0]
+          {queued: ($aq.active.queued // 0), running: ($aq.active.running // 0), review: ($aq.active.review // 0)} end) + $flow[0]
       # The room the last pass had, with its pass-wide hold as a 0/1 per gates.tsv id (headroom held_kind).
       + (if $hr == null then {} else
           {room_live_runs: $hr.live_runs, room_max_live: $hr.max_live, room_live_hand: ($hr.live_hand // null),

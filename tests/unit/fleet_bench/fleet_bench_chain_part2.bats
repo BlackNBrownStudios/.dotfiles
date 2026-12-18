@@ -260,7 +260,7 @@ LIB
   run "$SUBJECT" chain --check
   assert_success
   # so is one another item takes (row_worker reads takes: too), matched without case
-  restore; open_g2; item g9 waiting high human '{"row":"game:g-9","takes":"Game:G-2","session":"lab:s9"}' >> "$SANDBOX/items.jsonl"
+  restore; open_g2; item g9 running high human '{"row":"game:g-9","takes":"Game:G-2","session":"lab:s9"}' >> "$SANDBOX/items.jsonl"
   run "$SUBJECT" chain --check
   assert_success
   restore; open_g2
@@ -283,8 +283,8 @@ LIB
   # a running item no session owns
   item lost running high human '{"pr":"o/r#7"}' >> "$SANDBOX/items.jsonl"
   check 'ownerless_running 1 (max 0)'
-  # one parked in waiting/ on its open PR counts too, and the table names it (#909, #910)
-  item parked waiting high human '{"pr":"o/r#8"}' >> "$SANDBOX/items.jsonl"
+  # one in review/ on its open PR with no session counts too, and the table names it (#909, #910)
+  item parked review high human '{"pr":"o/r#8"}' >> "$SANDBOX/items.jsonl"
   run "$SUBJECT" chain
   assert_line 'ownerless_running: parked'
   check 'ownerless_running 1 (max 0)'
@@ -381,7 +381,7 @@ LIB
   run "$SUBJECT" chain
   assert_line 'orphan_request_rows: game:ga-3 (fin3 landed it)'
   # negative control: a row an active item works is that item's to move, no orphan (apo-119, 2026-11-11)
-  item ga3 waiting high human '{"row":"game:ga-3","session":"s1"}' >> "$SANDBOX/items.jsonl"
+  item ga3 running high human '{"row":"game:ga-3","session":"s1"}' >> "$SANDBOX/items.jsonl"
   run "$SUBJECT" chain --check
   assert_success
   restore

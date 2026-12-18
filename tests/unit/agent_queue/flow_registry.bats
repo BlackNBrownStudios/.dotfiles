@@ -114,11 +114,10 @@ check_schema() {
     def strs: type == "array" and all(.[]; type == "string" and length > 0);
     def fields($k): (has($k) | not) or ((.[$k] | type) == "object" and all(.[$k][]; strs and length > 0));
     (if .version == 1 then empty else "version is not 1" end),
-    (if [.states[]?.id] == ["inbox","backlog","queued","running","review","waiting","done"] then empty
-      else "states are not inbox backlog queued running review waiting done, in that order" end),
+    (if [.states[]?.id] == ["inbox","backlog","queued","running","review","done"] then empty
+      else "states are not inbox backlog queued running review done, in that order" end),
     (.states[]? | select((.label | type) != "string" or (.label | length) == 0) | "state \(.id // "?"): no label"),
-    (.states[]? | select(.id != "waiting" and ((.chip | type) != "string" or (.chip | length) == 0)) | "state \(.id // "?"): no chip"),
-    (.states[]? | select(.id == "waiting" and has("chip")) | "state waiting: has a chip, but waiting is Needs, not a stage of the chain"),
+    (.states[]? | select((.chip | type) != "string" or (.chip | length) == 0) | "state \(.id // "?"): no chip"),
     (.states[]? | select((.store | type) != "string" or (.store | length) == 0) | "state \(.id // "?"): no store"),
     (.states[]? | select((has("bound") | not) or ((.bound | type) != "string" and .bound != null)) | "state \(.id // "?"): bound is missing or neither a string nor null"),
     (if ((.points // []) | all(type == "string")) then empty else "points is not a list of strings" end),
@@ -272,11 +271,10 @@ check_schema() {
   assert_output ''
 }
 
-@test "negative control: a state with no chip, and a chip on waiting, are reported" {
-  jq '.states[0] |= del(.chip) | .states[5].chip = "W"' "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
+@test "negative control: a state with no chip is reported" {
+  jq '.states[0] |= del(.chip)' "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
   run check_schema "$BATS_TEST_TMPDIR/t.json"
   assert_output --partial 'state inbox: no chip'
-  assert_output --partial 'state waiting: has a chip'
 }
 
 @test "negative control: a step with no doc, a table and actions out of shape, a state switch on an arrow tag, an arrow switch, a bad governed_by, an empty passes or question are reported" {

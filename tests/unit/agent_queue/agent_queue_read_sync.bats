@@ -17,7 +17,7 @@ setup() {
   SYNC_LOG="$SANDBOX/sync.log"
   printf '#!/usr/bin/env bash\necho "store-sync $*" >> "%s"\n' "$SYNC_LOG" > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
-  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,waiting,review,done}
+  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review,done}
   printf 'slug: one\nproject: game\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-05T10:00:00Z\n---\nfix the menu\n' \
     > "$AGENT_QUEUE_DIR/queued/20261205-100000-one.md"
   : > "$SYNC_LOG"

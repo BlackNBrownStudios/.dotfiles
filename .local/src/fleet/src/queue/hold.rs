@@ -488,7 +488,7 @@ impl<'a> Eval<'a> {
         self.memo(&format!("pr:{r}"), |e| e.pr_state(r)) == "OPEN"
     }
 
-    /// stack_pr: the open PR of the live item `slug` (running, waiting or review): one it recorded
+    /// stack_pr: the open PR of the live item `slug` (running or review): one it recorded
     /// while open (open_pr:, else a --pr-only run's pr:) that its forge still reads OPEN. Asked
     /// once a slug per evaluation.
     pub fn stack_pr(&mut self, slug: &str) -> String {
@@ -503,7 +503,7 @@ impl<'a> Eval<'a> {
         let fs_ = f.display().to_string();
         if !matches!(
             store::state_of(&self.w.dir, &fs_).as_str(),
-            "running" | "waiting" | "review"
+            "running" | "review"
         ) {
             return String::new();
         }

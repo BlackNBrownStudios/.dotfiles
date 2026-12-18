@@ -41,32 +41,6 @@ load 'common'
   for s in soon norow owned redi step shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
 }
 
-# ar-10197: on 2026-12-17 five of 13 waiting items had asked over a week before, each holding a session.
-# NEGATIVE CONTROLS: a fresh ask, an item the human started (no origin), one with a PR and one with only an
-# open_pr: (row_carries reads pr: alone) stay open.
-@test "reap: a waiting item whose ask is over 48h old goes back to its row gated #ask/; a fresh ask, a hand-started item or a PR keeps it (ar-10197)" {
-  project game beta "$SANDBOX/repos/game"
-  # Each runs on a live session, so only the ask's age moves one (a gone session settles by its own path).
-  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
-  # w <slug> <row id> <origin or ''> -> posts its ask and prints the id
-  w() {
-    started_item "$1" lab:game-agent-1 "$3" '' human waiting
-    agent-queue set "$1" "row=game:$2" >/dev/null
-    agent-ask post --project game --task "$1" --options 'a=go|b=stop' "which way for $1?"
-  }
-  old=$(w aged gm-20 run) fresh=$(w newer gm-21 run) mine=$(w hand gm-22 '') prd=$(w withpr gm-23 run) opr=$(w withopen gm-24 run)
-  agent-queue set withpr pr=o/game#9 >/dev/null
-  agent-queue set withopen open_pr=o/game#10 >/dev/null
-  for id in "$old" "$mine" "$prd" "$opr"; do sed -i 's/^created: .*/created: 2026-11-01T10:00:00-0800/' "$HOME"/.agent/asks/*/"$id".md; done
-  : > "$NOTES_FIXTURE/calls.log"
-  run cmd_reap
-  assert_success
-  grep -q "reap: waiting item aged returned to its board row behind ask $old, its session closed" "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the aged ask"
-  grep -q "tag --add ask/$old.* gm-20" "$NOTES_FIXTURE/calls.log" || fail "the row was not gated #ask/"
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-aged.md)" end_reason)" returned
-  # Their live session reads them back to running/ (reap_sessions); none was returned.
-  for s in newer hand withpr withopen; do [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md 2>/dev/null)" ] || fail "$s was returned"; done
-}
 
 # ar-10197: the queue holds only work that can start now, so starved trips on a held item a row could carry.
 @test "starved: a queued item with a row held over the window trips the held branch; a near at:, a wait on a PR or no row does not (ar-10197)" {

@@ -36,11 +36,8 @@ pub fn fix_owner<'a>(fixes: &'a [Red], filed: impl Fn(&Red) -> bool, now: i64) -
             ..FixOwner::default()
         };
     };
-    // A waiting item waits on an ask or another item and one in review on a merge: either may
-    // be waiting on the human.
-    let on_time = in_hand(r)
-        && !matches!(r.state.as_str(), "waiting" | "review")
-        && r.due.is_some_and(|d| now <= d);
+    // An item in review waits on a merge, which may be waiting on the human.
+    let on_time = in_hand(r) && r.state != "review" && r.due.is_some_and(|d| now <= d);
     FixOwner {
         fix,
         owner: format!("{} {}", r.slug, r.result),
@@ -98,7 +95,7 @@ mod tests {
         let by = |r: &Red, now| fix_owner(std::slice::from_ref(r), |_| true, now).fixer;
         assert_eq!(by(&r, 100), crate::home::tmux_name("lab:dotfiles-agent-9"));
         assert_eq!(by(&r, 101), "");
-        r.state = "waiting".into();
+        r.state = "review".into();
         assert_eq!(by(&r, 50), "");
     }
 }

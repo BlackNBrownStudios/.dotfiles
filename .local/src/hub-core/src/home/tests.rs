@@ -54,14 +54,6 @@ fn item(slug: &str, state: State, session: Option<&str>) -> Item {
     }
 }
 
-/// A waiting item that waits on the human's read of its report (`Wait::Report`), so it is the
-/// human's whether or not a session of it lives.
-fn reported(slug: &str) -> Item {
-    let mut i = item(slug, State::Waiting, None);
-    i.extra.insert("report".into(), json!("/r/report.md"));
-    i
-}
-
 /// `st` with `lab:repo-agent-9` as a live session that shows no question (WORKING).
 fn with_nine(mut st: Value) -> Value {
     let row = json!({"target": "lab/repo-agent-9:1", "bucket": "WORKING"});
@@ -195,12 +187,23 @@ fn an_unreadable_signal_source_is_said_not_shown_as_nothing() {
 }
 
 #[test]
-fn a_waiting_item_an_ask_holds_shows_once_under_the_ask() {
+fn a_queued_item_an_ask_holds_shows_once_under_the_ask() {
     // The asker ended: no live owner and no `task`, as an ask filed from a dispatched session.
-    // The item's tmux session lives on, so a later Claude session of it waits there.
+    // The item went back to queued with an `ask:<id>=<options>` tag.
     let mut st = with_nine(state());
     st["asks"][0]["claude_session"] = json!("sid-gone");
-    let mut by_session = item("held", State::Waiting, Some("lab:repo-agent-9"));
+    let mut by_tag = item("held", State::Queued, None);
+    by_tag.tags = "tier2 ask:a1=retry".into();
+    let q = Queue {
+        items: vec![by_tag],
+        ..Default::default()
+    };
+    let h = build(Some(&st), Some(&q), None, None, NOW);
+    assert!(!h.needs.iter().any(|n| n.id == "held"));
+    let ask = h.needs.iter().find(|n| n.id == "a1").unwrap();
+    assert_eq!(ask.holds_line(), "holds held");
+    // Its last session being the asker's holds it the same way, with no tag.
+    let mut by_session = item("held", State::Queued, Some("lab:repo-agent-9"));
     by_session
         .extra
         .insert("sessions".into(), json!("sid-old sid-gone"));
@@ -209,45 +212,31 @@ fn a_waiting_item_an_ask_holds_shows_once_under_the_ask() {
         ..Default::default()
     };
     let h = build(Some(&st), Some(&q), None, None, NOW);
-    assert!(!h.needs.iter().any(|n| n.kind == Kind::Queue));
     let ask = h.needs.iter().find(|n| n.id == "a1").unwrap();
     assert_eq!(ask.holds_line(), "holds held");
-    // Its `ask:<id>=<options>` tag holds it the same way, whatever sessions it ran in.
-    let mut by_tag = item("held", State::Waiting, None);
-    by_tag.tags = "tier2 ask:a1=retry".into();
-    let q = Queue {
-        items: vec![by_tag],
-        ..Default::default()
-    };
-    let h = build(Some(&st), Some(&q), None, None, NOW);
-    assert!(!h.needs.iter().any(|n| n.kind == Kind::Queue));
-    // Negative controls: an item resumed in a later session waits on that one, not the ask,
-    let mut resumed = by_session.clone();
-    resumed
-        .extra
-        .insert("sessions".into(), json!("sid-gone sid-later"));
-    let q = Queue {
-        items: vec![resumed],
-        ..Default::default()
-    };
-    let h = build(Some(&st), Some(&q), None, None, NOW);
-    assert!(h
-        .needs
-        .iter()
-        .any(|n| n.kind == Kind::Queue && n.id == "held"));
-    // and an item another session ran in is its own row.
+    // Negative controls: an item resumed in a later session is not the ask's, and no queue item
+    // is ever a Needs you row of its own.
     by_session
         .extra
-        .insert("sessions".into(), json!("sid-other"));
+        .insert("sessions".into(), json!("sid-gone sid-later"));
     let q = Queue {
         items: vec![by_session],
         ..Default::default()
     };
     let h = build(Some(&st), Some(&q), None, None, NOW);
-    assert!(h
-        .needs
-        .iter()
-        .any(|n| n.kind == Kind::Queue && n.id == "held"));
+    assert!(!h.needs.iter().any(|n| n.id == "held"));
+    assert_eq!(
+        h.needs.iter().find(|n| n.id == "a1").unwrap().holds_line(),
+        ""
+    );
+    // NEGATIVE CONTROL: a tag for another ask holds nothing here.
+    let mut other = item("held", State::Queued, None);
+    other.tags = "ask:a9".into();
+    let q = Queue {
+        items: vec![other],
+        ..Default::default()
+    };
+    let h = build(Some(&st), Some(&q), None, None, NOW);
     assert_eq!(
         h.needs.iter().find(|n| n.id == "a1").unwrap().holds_line(),
         ""
@@ -260,7 +249,7 @@ fn a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask() {
     // session is no longer the last id in `sessions`, but it is the last Claude one.
     let mut st = with_nine(state());
     st["asks"][0]["claude_session"] = json!("sid-gone");
-    let mut held = item("held", State::Waiting, Some("lab:repo-agent-9"));
+    let mut held = item("held", State::Queued, Some("lab:repo-agent-9"));
     held.extra
         .insert("sessions".into(), json!("sid-gone ses_eval123"));
     let q = Queue {
@@ -268,11 +257,10 @@ fn a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask() {
         ..Default::default()
     };
     let h = build(Some(&st), Some(&q), None, None, NOW);
-    assert!(!h.needs.iter().any(|n| n.kind == Kind::Queue));
     let asks: Vec<_> = h.needs.iter().filter(|n| n.kind == Kind::Ask).collect();
     assert_eq!(asks.len(), 1);
     assert_eq!(asks[0].holds_line(), "holds held");
-    // Negative control: a Claude session after the asker's is still its own row.
+    // Negative control: a Claude session after the asker's is not the ask's.
     held.extra
         .insert("sessions".into(), json!("sid-gone ses_eval123 sid-later"));
     let q = Queue {
@@ -280,181 +268,29 @@ fn a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask() {
         ..Default::default()
     };
     let h = build(Some(&st), Some(&q), None, None, NOW);
-    assert!(h
-        .needs
-        .iter()
-        .any(|n| n.kind == Kind::Queue && n.id == "held"));
+    assert_eq!(
+        h.needs.iter().find(|n| n.id == "a1").unwrap().holds_line(),
+        ""
+    );
 }
 
 #[test]
-fn an_audit_ask_lists_nothing_but_still_stands_for_its_item() {
+fn an_audit_ask_lists_nothing() {
     let mut st = with_nine(state());
     st["asks"][0]["audit_of"] = json!("q1");
     st["asks"][0]["claude_session"] = json!("sid-gone");
-    let mut held = item("held", State::Waiting, Some("lab:repo-agent-9"));
-    held.extra.insert("sessions".into(), json!("sid-gone"));
+    let mut held = item("held", State::Queued, None);
+    held.tags = "ask:a1".into();
     let q = Queue {
         items: vec![held],
         ..Default::default()
     };
     let h = build(Some(&st), Some(&q), None, None, NOW);
-    assert!(!h.needs.iter().any(|n| n.id == "a1"));
-    assert!(!h.needs.iter().any(|n| n.kind == Kind::Queue));
+    assert!(!h.needs.iter().any(|n| n.id == "a1" || n.id == "held"));
     // Negative control: the same ask without audit_of lists.
     st["asks"][0]["audit_of"] = json!("");
     let h = build(Some(&st), None, None, None, NOW);
     assert!(h.needs.iter().any(|n| n.id == "a1"));
-}
-
-/// A waiting item with `after:` and `session` as given.
-fn waiting_on(slug: &str, after: Option<&str>, session: Option<&str>) -> Item {
-    let mut i = item(slug, State::Waiting, session);
-    i.deps = after.map(String::from);
-    i
-}
-
-/// The ids of the queue rows Home lists for `items` under `st`, sorted.
-fn queue_ids(st: &Value, items: Vec<Item>) -> Vec<String> {
-    let q = Queue {
-        items,
-        ..Default::default()
-    };
-    let h = build(Some(st), Some(&q), None, None, NOW);
-    let mut ids: Vec<String> = (h.needs.iter())
-        .filter(|n| n.kind == Kind::Queue)
-        .map(|n| n.id.clone())
-        .collect();
-    ids.sort();
-    ids
-}
-
-#[test]
-fn a_waiting_item_held_on_an_unfinished_after_item_is_no_queue_need() {
-    let nine = Some("lab:repo-agent-9");
-    let items = vec![
-        item("p1", State::Running, None),
-        item("r1", State::Review, None),
-        item("done-1", State::Done, None),
-        // agent-queue's hold_for: an after: slug holds while it is a live item.
-        waiting_on("on-p1", Some("p1"), nine),
-        waiting_on("on-r1", Some("r1"), nine),
-        waiting_on("on-both", Some("done-1, p1"), nine),
-        // Negative controls: an after: item that finished, one no longer in the queue, and a
-        // look-alike slug.
-        waiting_on("after-done", Some("done-1"), nine),
-        waiting_on("after-gone", Some("long-gone"), nine),
-        waiting_on("after-look-alike", Some("p1-old"), nine),
-    ];
-    assert_eq!(
-        queue_ids(&with_nine(state()), items),
-        ["after-done", "after-gone", "after-look-alike"]
-    );
-}
-
-#[test]
-fn a_stranded_waiting_item_is_no_queue_need() {
-    // Session lab:repo-agent-8 is no live row, and no ask stands for any of these.
-    let gone = Some("lab:repo-agent-8");
-    // The live shapes of 2026-12-06: parked by a note (fin-8), and a partial whose PR merged
-    // (lets-harmonic-phoenix-p5).
-    let mut parked = waiting_on("parked", None, gone);
-    parked.note = Some(crate::display::Shown::note(
-        "session repo-agent-8 ended: waiting with no ask, PR or report",
-    ));
-    let mut partial = waiting_on("partial", None, gone);
-    partial.pr = Some("o/r#7".into());
-    // Negative controls: a report for the human to read, and a live session.
-    let mut read_me = reported("read-me");
-    read_me.session = gone.map(String::from);
-    let items = vec![
-        waiting_on("stranded", None, gone),
-        waiting_on("never-ran", None, None),
-        parked,
-        partial,
-        read_me,
-        waiting_on("live", None, Some("lab:repo-agent-9")),
-    ];
-    assert_eq!(
-        queue_ids(&with_nine(state()), items.clone()),
-        ["live", "read-me"]
-    );
-    // Negative control: a state with no session rows to read strands nothing.
-    let mut unread = state();
-    unread["sessions"] = Value::Null;
-    let all = [
-        "live",
-        "never-ran",
-        "parked",
-        "partial",
-        "read-me",
-        "stranded",
-    ];
-    assert_eq!(queue_ids(&unread, items), all);
-}
-
-#[test]
-fn a_trainee_runs_wait_lists_nothing_and_a_claude_wait_does() {
-    let mut trainee = reported("tr");
-    trainee.extra.insert("trainee".into(), json!("ocfree:beam"));
-    trainee
-        .extra
-        .insert("sessions".into(), json!("sid-a ses_x"));
-    // The header stays after a rejection: a Claude retry that ended waiting is its own row.
-    let mut retried = trainee.clone();
-    retried.slug = "retried".into();
-    retried
-        .extra
-        .insert("sessions".into(), json!("ses_x sid-b"));
-    let plain = reported("plain");
-    let q = Queue {
-        items: vec![trainee, retried, plain],
-        ..Default::default()
-    };
-    let h = build(Some(&state()), Some(&q), None, None, NOW);
-    let queued: Vec<_> = h
-        .needs
-        .iter()
-        .filter(|n| n.kind == Kind::Queue)
-        .map(|n| n.id.as_str())
-        .collect();
-    assert_eq!(queued, ["retried", "plain"]);
-}
-
-#[test]
-fn an_answered_asks_waiting_item_leaves_needs_you() {
-    let mut st = with_nine(state());
-    st["asks"] = json!([]);
-    st["answered_asks"] = json!([{"id": "x", "claude_session": "sid-x", "answered_at": NOW - 600}]);
-    let mut done = item("decided", State::Waiting, Some("lab:repo-agent-9"));
-    done.extra.insert("sessions".into(), json!("sid-x"));
-    // No `waiting:` stamp: it waits since it started, before the answer.
-    done.started = Some("2026-11-05T16:00:00Z".into()); // NOW - 3600
-    let shown = |q: Item, st: &Value| {
-        let q = Queue {
-            items: vec![q],
-            ..Default::default()
-        };
-        build(Some(st), Some(&q), None, None, NOW)
-            .needs
-            .iter()
-            .any(|n| n.id == "decided")
-    };
-    assert!(!shown(done.clone(), &st));
-    // Negative controls: an answer whose delivery failed decides nothing yet,
-    let mut failed = st.clone();
-    failed["answered_asks"][0]["delivery"] = json!("failed");
-    assert!(shown(done.clone(), &failed));
-    // and an item with no wait start at all is not taken as decided.
-    let mut unknown = done.clone();
-    unknown.started = None;
-    assert!(shown(unknown, &st));
-    // Negative control: it began waiting again after the answer, so it waits on something new.
-    let mut again = done.clone();
-    again.waiting = Some("2026-11-05T16:55:00Z".into()); // NOW - 300
-    assert!(shown(again, &st));
-    // And an answer to an earlier session of it decides nothing for the last one.
-    done.extra.insert("sessions".into(), json!("sid-x sid-y"));
-    assert!(shown(done, &st));
 }
 
 #[test]
@@ -472,17 +308,6 @@ fn an_ask_finds_its_session_by_claude_session_never_by_name() {
         .needs
         .iter()
         .any(|n| n.kind == Kind::Session && n.id == "lab/repo-agent-1:1"));
-    // The queue item waiting on the dead asker is still the ask's own, so it is no second row.
-    st["asks"][0]["task"] = json!("asked");
-    let q = Queue {
-        items: vec![item("asked", State::Waiting, Some("lab:repo-agent-1"))],
-        ..Default::default()
-    };
-    let h = build(Some(&st), Some(&q), None, None, NOW);
-    assert!(!h
-        .needs
-        .iter()
-        .any(|n| n.kind == Kind::Queue && n.id == "asked"));
     // An ask with no owner (headless) blocks no session either.
     st["asks"][0]["claude_session"] = Value::Null;
     let h = build(Some(&st), None, None, None, NOW);
@@ -595,13 +420,12 @@ fn a_dialog_is_tagged_with_the_kind_and_label_a_row_of_it_has() {
     assert_eq!(NeedKind::of_dialog("text").tag().kind, NeedKind::Turn);
 }
 
-/// Three waiting items (one asked, one alone, one with a dialog open) and a running one.
+/// An item an ask holds, one with a dialog open, and a busy one.
 fn asked_queue() -> Queue {
     Queue {
         items: vec![
-            item("asked", State::Waiting, Some("lab:repo-agent-1")),
-            reported("lone"),
-            item("dialog", State::Waiting, Some("hub:dotfiles")),
+            item("asked", State::Running, Some("lab:repo-agent-1")),
+            item("dialog", State::Running, Some("hub:dotfiles")),
             item("busy", State::Running, Some("lab:repo-agent-2")),
         ],
         ..Default::default()
@@ -618,7 +442,6 @@ fn an_ask_stands_for_its_session_and_its_queue_item_once() {
         [
             (Kind::Ask, "a1"),
             (Kind::Session, "hub/dotfiles:2"),
-            (Kind::Queue, "lone"),
             (Kind::Nightly, "repo"),
         ]
     );
@@ -629,17 +452,17 @@ fn an_ask_stands_for_its_session_and_its_queue_item_once() {
     assert_eq!(h.needs[1].text, "Do dialog");
     assert_eq!(h.needs[1].since, Some(NOW - 180));
     let run = running(&state(), &q, None);
-    assert_eq!(run.len(), 1);
-    let p = run[0].phases.as_ref().unwrap();
+    assert_eq!(run.len(), 3);
+    let busy = run.iter().find(|r| r.slug == "busy").unwrap();
+    let p = busy.phases.as_ref().unwrap();
     assert_eq!((p.done, p.total), (2, 4));
     assert_eq!(h.errors, ["Prometheus: reading"]);
 }
 
 #[test]
-fn each_waiting_item_finds_the_needs_rows_that_stand_for_it() {
+fn each_item_finds_the_needs_rows_that_stand_for_it() {
     let h = build_all(Some(&state()), Some(&asked_queue()), None, None, NOW);
-    // Each waiting item finds the rows that stand for it, as the pages receive a row (the Flow
-    // tab's waiting part draws a card from each).
+    // Each item finds the rows that stand for it, as the pages receive a row.
     let rows_for = |slug| {
         (h.needs_for(slug).iter())
             .map(|v| (v["kind"].clone(), v["id"].clone(), v["label"].is_string()))
@@ -650,7 +473,6 @@ fn each_waiting_item_finds_the_needs_rows_that_stand_for_it() {
         rows_for("dialog"),
         [(json!("session"), json!("hub/dotfiles:2"), true)]
     );
-    assert_eq!(rows_for("lone"), [(json!("queue"), json!("lone"), true)]);
     // An item with two pending asks finds both, in the list's order.
     let mut two = h.clone();
     two.needs.push(Need {
@@ -820,7 +642,8 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
         {"id": "undated", "question": "q"},
     ]);
     st["main"] = json!([]);
-    let mut parent = reported("parent");
+    let mut parent = item("parent", State::Queued, None);
+    parent.tags = "ask:old".into();
     parent.started = Some("2026-11-05T08:40:00-0800".into());
     let kid = |slug: &str, after: &str| {
         let mut i = item(slug, State::Queued, None);
@@ -842,34 +665,33 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
     assert_eq!(
         ids,
         [
-            "lab/big-agent-1:1",
             "old",
-            "parent",
+            "lab/big-agent-1:1",
             "appr",
             "undated",
             "auto",
             "gate"
-        ]
+        ],
+        "the held item is no row of its own: its ask carries what it holds"
     );
-    // Only you is the part the shepherd's settle page reads: the 7 rows less the 2 the judge
+    // Only you is the part the shepherd's settle page reads: the 6 rows less the 2 the judge
     // left to a machine, so no reader filters the rows itself.
-    assert_eq!((h.waiting().count, h.waiting().human), (7, 5));
-    assert!(h.parts().contains(&(ONLY_YOU, 5)));
+    assert_eq!((h.waiting().count, h.waiting().human), (6, 4));
+    assert!(h.parts().contains(&(ONLY_YOU, 4)));
+    // (1 + 2 queued after the item it holds) * 60 min.
+    assert_eq!(score(&h.needs[0]), (true, false, 0, 2, 60, 180));
+    assert_eq!(h.needs[0].score.as_ref().unwrap().holds, "parent, 2 queued");
     // The project is the one the row carries: a freqtrade_trading_attempt worktree is trader.
-    assert_eq!(h.needs[0].project, "trader");
+    assert_eq!(h.needs[1].project, "trader");
     // (1 + session + 3 phases left) * 30 min.
-    assert_eq!(score(&h.needs[0]), (true, true, 3, 0, 30, 150));
+    assert_eq!(score(&h.needs[1]), (true, true, 3, 0, 30, 150));
     assert_eq!(
-        h.needs[0].score.as_ref().unwrap().holds,
+        h.needs[1].score.as_ref().unwrap().holds,
         "session, 3 phases"
     );
-    assert_eq!(score(&h.needs[1]), (true, false, 0, 0, 60, 60));
-    // (1 + 2 queued after it) * 20 min.
-    assert_eq!(score(&h.needs[2]), (true, false, 0, 2, 20, 60));
-    assert_eq!(h.needs[2].score.as_ref().unwrap().holds, "2 queued");
-    assert_eq!(score(&h.needs[3]), (true, false, 0, 0, 10, 10));
-    assert_eq!(score(&h.needs[4]).5, 0);
-    let auto = &h.needs[5];
+    assert_eq!(score(&h.needs[2]), (true, false, 0, 0, 10, 10));
+    assert_eq!(score(&h.needs[3]).5, 0);
+    let auto = &h.needs[4];
     assert_eq!(score(auto), (false, false, 0, 0, 14_400, 14_400));
     assert_eq!(auto.recommend.as_ref().map(Shown::full), Some("yes"));
 }
@@ -935,7 +757,6 @@ fn every_kind_has_one_owner_and_the_agent_kinds_are_exactly_these() {
     let human = [
         Kind::Ask,
         Kind::Session,
-        Kind::Queue,
         Kind::Sheet,
         Kind::Budget,
         Kind::Janitor,
@@ -1046,7 +867,7 @@ fn board() -> Result<Feed, String> {
 
 #[test]
 fn live_waits_lead_then_sheet_to_dos_by_priority_then_their_wait() {
-    let mut asked = item("asked", State::Waiting, Some("lab:repo-agent-1"));
+    let mut asked = item("asked", State::Running, Some("lab:repo-agent-1"));
     asked.row_id = Some("trader:tr-51".into());
     let q = Queue {
         items: vec![asked],
@@ -1229,7 +1050,7 @@ fn a_rows_rank_and_kind_are_counted_here_and_the_chips_are_the_kinds() {
     let labels = NeedKind::ALL.map(NeedKind::label);
     assert_eq!(Need::STATES[1..], labels);
     let q = Queue {
-        items: vec![reported("lone")],
+        items: vec![],
         ..Default::default()
     };
     let mut s = state();
@@ -1243,8 +1064,7 @@ fn a_rows_rank_and_kind_are_counted_here_and_the_chips_are_the_kinds() {
             (1, NeedKind::Stopped),
             (2, NeedKind::Ask),
             (3, NeedKind::Perm),
-            (4, NeedKind::Blocked),
-            (5, NeedKind::Red),
+            (4, NeedKind::Red),
         ]
     );
     for (dialog, need) in [

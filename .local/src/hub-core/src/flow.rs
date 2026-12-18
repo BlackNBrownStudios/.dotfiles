@@ -2,12 +2,12 @@
 //! (`inbox`, `agent backlog`, `up next`, `running`, `on a PR`, `done today`) with a link per stage
 //! between them (`intake`, `promote`, `dispatch`, `land`). Both come from the stage registry
 //! (`stage_switch::Stages`): a state with a `chip` in `flow.json` is a main state, in registry order,
-//! and a state with none (`waiting`) is a part of the state the first loop into it leaves
-//! (`running`), said under it as `N waiting`. The Flow tab draws it on agent-web (`flow.js`) and the
+//! and a state with none is a part of the state the first loop into it leaves (else the main state
+//! before it), said under it as `N <label>`. The Flow tab draws it on agent-web (`flow.js`) and the
 //! hub TUI (`flowline.rs`), and the bar's chain (`chain.rs`) counts each state from it, so no two
 //! surfaces word or count a state differently (plan we-ned-to-sclen-lexical-rossum P1).
 //!
-//! Where each number comes from: up next, running, on a PR and waiting are the live queue; done is
+//! Where each number comes from: up next, running and on a PR are the live queue; done is
 //! the items shipped since local midnight (`Queue::done_today`); inbox and the agent backlog are
 //! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
 //! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
@@ -18,7 +18,7 @@
 //! listing every close, every live line and every open agent row.
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
-//! `N stuck`, `N waiting`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
+//! `N stuck`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
 //! stops it (`held`, red) or a gate paused it with no hold (`paused`, amber). Each loop and exit is
 //! seated on the state it leaves. The head names the one worst thing, red over amber.
 
@@ -40,15 +40,12 @@ use agent_core::stages::{MoveDef, StateDef};
 /// The tab a click opens, as a tab or `tab/inner` (`projects/all`, the agent backlog's Board),
 /// and the state chip it filters to (`""` for none: the Queue's on the hub TUI, Board's `agents`
 /// on agent-web) and the section agent-web opens it at (`state`, the Flow tab's one table under
-/// that chip; `candidates`; `""` for none), and the filter on that chip's table (`waiting`, the
-/// running state's waiting rows; `""` for none).
+/// that chip; `candidates`; `""` for none).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Target {
     pub tab: &'static str,
     pub state: &'static str,
     pub section: &'static str,
-    #[serde(skip_serializing_if = "str::is_empty")]
-    pub only: &'static str,
 }
 
 /// The tab the states open: the Flow tab, whose one table holds the queue's items.
@@ -70,7 +67,6 @@ fn target(tab: &'static str, state: &'static str, section: &'static str) -> Opti
         tab,
         state,
         section,
-        only: "",
     })
 }
 
@@ -89,8 +85,8 @@ pub fn drain(r: &Recent) -> String {
     format!("6h +{}/-{} {verdict}", r.added_6h, r.done_6h)
 }
 
-/// A pipeline step in the rail's own words, the registry's: the record's `queued` is "up next" and
-/// `waiting` "waiting". With no registry the step's own name.
+/// A pipeline step in the rail's own words, the registry's: the record's `queued` is "up next".
+/// With no registry the step's own name.
 pub fn step_label(step: &str) -> String {
     crate::stage_switch::registry().map_or(step.to_string(), |r| r.label(step).to_string())
 }
@@ -192,12 +188,11 @@ fn fact(label: impl AsRef<str>, value: impl AsRef<str>) -> Fact {
 }
 
 /// A line under a state's count that needs action: `past bound, +752 in 24h`, `23 ready`,
-/// `3 stuck`, `7 waiting`.
+/// `3 stuck`.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Sub {
     pub text: Shown,
-    /// Where it opens, when it has a place of its own: `N waiting` opens the running table's
-    /// WAITING filter.
+    /// Where it opens, when it has a place of its own: a part's count opens its own state's table.
     pub to: Option<Target>,
     /// A page off the Flow tab it links to: the oldest PR's on "on a PR".
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -228,7 +223,7 @@ pub struct Move {
     pub label: Shown,
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
-    /// `running -> up next`, or `leaves from up next or running or on a PR or waiting`.
+    /// `running -> up next`, or `leaves from up next or running or on a PR`.
     pub path: String,
     /// The main state a loop feeds, for its link; None for an exit.
     pub to: Option<String>,
@@ -403,7 +398,7 @@ pub struct Rail {
     /// Why the stage registry or the holds could not be read, or that no state has a chip.
     pub stages_error: Option<Shown>,
     /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
-    /// the Flow table's opened row draws. Every state with any, `waiting` too, which has no node.
+    /// the Flow table's opened row draws. Every state with any, a part with no node too.
     pub actions: BTreeMap<String, Vec<String>>,
     /// `human.in_loop` is `on`: every surface that draws the rail says so.
     pub human_in_loop: bool,
@@ -440,7 +435,7 @@ fn mains(stages: &Stages) -> Vec<&StateDef> {
 }
 
 /// The main state `id` is said under: itself when main; else the state the first loop into it
-/// leaves (waiting: ask, from running); else the main state before it. A point (`want`) is the
+/// leaves; else the main state before it. A point (`want`) is the
 /// first main state.
 fn seat(stages: &Stages, mains: &[&StateDef], id: &str) -> Option<String> {
     let is_main = |i: &str| mains.iter().any(|s| s.id == i);
@@ -647,16 +642,6 @@ fn sourced(
         "queued" => (n(State::Queued), queue_to("ready"), queue_to("ready")),
         "running" => (n(State::Running), queue_to("running"), queue_to("running")),
         "review" => (n(State::Review), queue_to("on a PR"), queue_to("on a PR")),
-        // A part of running: its rows are the running table's WAITING filter, each answered from
-        // its Home Needs you card, so the rail never sends it out to Home.
-        "waiting" => (
-            n(State::Waiting),
-            queue_to("running").map(|t| Target {
-                only: "waiting",
-                ..t
-            }),
-            None,
-        ),
         // Today's finished items are the queue table's `done` chip, where Reopen is; Log keeps the
         // days before. The count is the items shipped since local midnight (`Queue::done_today`),
         // never the runs agent-queue's rolling `done_24h` counts.
@@ -940,15 +925,6 @@ fn node_head(n: &Node) -> Option<Head> {
     Some(head(text, Level::Bad, &n.key))
 }
 
-/// The entry a step opens: waiting is a part of running (flow.json gives it no chip).
-fn entry_of(step: &str) -> &str {
-    if step == "waiting" {
-        "running"
-    } else {
-        step
-    }
-}
-
 /// Work time in whole hours, or whole minutes under an hour so a small pile never reads "0h".
 fn work_time(min: f64) -> String {
     if min < 60.0 {
@@ -1166,7 +1142,7 @@ impl Ctx<'_> {
         let (text, key) = match (gap, top) {
             (Some((k, s, i, o, g)), t) if t.is_none_or(|h| g > h.n) => {
                 let parts = format!("{}, 24h in {i}, out {o}", state_word(self.stages, k));
-                (bottleneck(&parts, first_reason(s), owner(k)), entry_of(k))
+                (bottleneck(&parts, first_reason(s), owner(k)), k)
             }
             (_, Some(h)) => {
                 let parts = format!("{}, {} held", state_word(self.stages, "queued"), h.n);

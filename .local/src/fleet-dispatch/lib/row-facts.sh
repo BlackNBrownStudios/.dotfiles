@@ -577,7 +577,7 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # ended without its final landing) whose every pr: and open_pr: is in landed_by, agent-land's record of each
 # merge (partial_waits_on's list, by its PARTIAL_REST_JQ, is empty), its marker again newer than started:. Why: ucp-4319 held
 # unity-core-playground/tests from 2026-12-07 with both PRs merged, and four rows waited on it (ar-9022).
-# Nor does one that sat past DISPATCH_ORPHAN_HOURS and waits on the ask reap_stuck posted (waiting, its marker gone; ar-9811).
+# Nor does one that sat past DISPATCH_ORPHAN_HOURS and waits on the ask reap_stuck posted (queued on it, its marker gone; ar-9811).
 # Either one whose rest the PR store reads closed unmerged (schedules-sync prs all --state closed) holds none either:
 # nothing of it is in flight, and its ask decides retry or close. A store that cannot be read keeps the hold. Why:
 # ar-9068's .dotfiles#5672 closed on 2026-12-15 after reap last read it, and it held agent-runtime/model against
@@ -632,7 +632,7 @@ area_holders() {
   m='def marked($k): ($ARGS.positional | [range(0; length; 3) as $i | {key: .[$i], value: {k: .[$i + 1], at: (.[$i + 2] | tonumber)}}]
       | from_entries)[.slug] as $t | $t != null and $t.k == $k and $t.at >= (.started // "" | tostring | try fromdateiso8601 catch 0);
     def partial: (.partial // "" | tostring) == "yes";
-    def parked_partial: partial and ((.state == "review" and marked("land")) or .state == "waiting");'
+    def parked_partial: partial and ((.state == "review" and marked("land")) or (.state == "queued" and (.tags // "" | test("(^| )ask:"))));'
   # The PR store is read only while a parked partial still waits on a PR: one read a call then, about 0.2 s beside
   # agent-queue list's 0.5 s (measured 2026-12-16), and none otherwise.
   rest=$(jq -r "$PARTIAL_REST_JQ$m"'select(parked_partial) | partial_rest[]' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null) || return 1

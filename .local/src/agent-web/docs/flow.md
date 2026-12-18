@@ -10,7 +10,7 @@ The page mixes four reads of different age, and its "as of" covers only the seco
 
 | Clock | What it feeds | How old it can be | Where |
 |---|---|---|---|
-| Live queue | the up next, running, on a PR, waiting and done counts, the tables below the rail | 60 s (the queue cache, 15 s floor on a `queue` event) | `agent-web/src/queue.rs:27 QUEUE_SECS` |
+| Live queue | the up next, running, on a PR and done counts, the tables below the rail | 60 s (the queue cache, 15 s floor on a `queue` event) | `agent-web/src/queue.rs:27 QUEUE_SECS` |
 | Snapshot `~/.local/state/agentctl/pipeline/pipeline.json` | inbox and backlog counts, every strip, facts grid, moves grid, problems fold, link counts | 10 min (`fleet-bench sample`), red past 30 min | `hub-core/src/flow.rs:116 STALE_SECS`, read uncached per request at `hub-core/src/pipeline.rs:233 read` |
 | The lease holder's MQTT feed | the head line and the verdict lines | 30 s cache over Prometheus; a pass is late after 45 min | `agent-web/src/queue.rs:239 VERDICT_SECS`, `hub-core/src/queue_verdict.rs:31 PASS_LATE_SECS` |
 | The synced dispatch store's `pass-steps.jsonl` | the pass line on the dispatch node and the Dispatch now block's last pass | as old as the holder's last pass plus a store sync; the same on every machine | `hub-core/src/pass_health.rs:197 read` |
@@ -32,7 +32,7 @@ Pain is the stall the element can show when it is working; "none" marks a remova
 
 ### Nodes (states)
 
-A node is a `flow.json` state with a `chip`: inbox, backlog, up next (`queued`), running, on a PR (`review`), done. Waiting has no chip and folds into running as "N waiting" (`hub-core/src/flow.rs:1117 fold_parts`). A node is built by `hub-core/src/flow.rs:1043 node` and drawn by `agent-web/static/flow.js:32 railNode`.
+A node is a `flow.json` state with a `chip`: inbox, backlog, up next (`queued`), running, on a PR (`review`), done. An item an ask holds is up next with an `ask:` hold (no waiting state since ar-10133); a state with no chip would fold into the one it is said under (`hub-core/src/flow.rs:1093 fold_parts`). A node is built by `hub-core/src/flow.rs:1019 node` and drawn by `agent-web/static/flow.js:32 railNode`.
 
 | Element | Question (flow.json) | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
@@ -42,7 +42,7 @@ A node is a `flow.json` state with a `chip`: inbox, backlog, up next (`queued`),
 | Running count | Which sessions are working now, and how old is the oldest? | `stage_counts` | 60 s | Volume only. ar-10121, 9 h with no PR, showed nowhere: no per-size run budget exists yet to call one past it (P4 left it to a follow-up) |
 | On a PR count | Which items wait for their PR to merge, and why do they fail to land? | `stage_counts`; the sublines below name the land failures by cause and link the oldest PR | 60 s | 20 waiting PRs with 19 fast-tier land failures now read as "failed checks: fast tier 19" |
 | Done count | What finished today, and how did each one end? | the queue's done today | 60 s | Output falling, if you know the usual |
-| Sublines | Is this stage past its bound, and what holds it? | `hub-core/src/flow.rs:1079 subs`: "past bound, +N in 24h", up next "N ready" and its held causes, running "N stuck", "N waiting", on a PR its land failures by cause (`hub-core/src/flow.rs:539 land_failed_subs`, top `CAUSE_SUBS`, "failed checks: fast tier 19") and its oldest item by its PR, linked, or by its slug with "no PR" (`hub-core/src/flow.rs:548 oldest_pr`, `Sub.href`); drawn by `agent-web/static/flow.js:23 railSub`, and in the panel as links | 60 s over the snapshot's `score` and the queue | A stage over its p90 bound; why PRs fail to land. "N ready" counts runnable items, which is more than a pass would start |
+| Sublines | Is this stage past its bound, and what holds it? | `hub-core/src/flow.rs:1055 subs`: "past bound, +N in 24h", up next "N ready" and its held causes, running "N stuck", on a PR its land failures by cause (`hub-core/src/flow.rs:534 land_failed_subs`, top `CAUSE_SUBS`, "failed checks: fast tier 19") and its oldest item by its PR, linked, or by its slug with "no PR" (`hub-core/src/flow.rs:543 oldest_pr`, `Sub.href`); drawn by `agent-web/static/flow.js:23 railSub`, and in the panel as links | 60 s over the snapshot's `score` and the queue | A stage over its p90 bound; why PRs fail to land. "N ready" counts runnable items, which is more than a pass would start |
 | Strip | What moved through this stage in 24h? | `hub-core/src/flow/strip.rs:61 strip`: "24h in X, out Y", "wait p50, p90", work held (`hub-core/src/flow/strip.rs:52 work_words`), then 2 reasons cut at 44 characters (`hub-core/src/flow/strip.rs:16 REASON_CHARS`), except a land failure, which on a PR says whole in its sublines (`hub-core/src/flow.rs:526 land_cause`); written by the `*_step` functions in `fleet/src/bench/pipeline/steps.rs` | 10 min | In against out shows a pile. The reasons are fragments: "no verdict yet 98" |
 | Tone | Is this stage stopped or past its bound? | `Node.hot` (the snapshot's `score` past its bound) draws it hot with a "past bound" subline; `hub-core/src/flow.rs:937 node_head` makes a stopped runner the head | 60 s | A stopped runner, a stage past its bound |
 

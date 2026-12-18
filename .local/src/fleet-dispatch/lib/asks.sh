@@ -92,12 +92,13 @@ ask_answered_requeue() {
 # to queued/ --if <state> (a queued one stays), keeping pr:, open_pr:, branch: and salvage:. The tag is the hold (agent-queue hold_for): dispatch starts
 # nothing held on a pending ask, and the answer releases it, its decision in the next brief (ask_decisions). Fails, the tag
 # taken off again, when the move was refused (the item left <state> meanwhile). Its cause is blocked, so the run
-# files unrated: a wait on the human is no model's redo (lib/end-reasons.sh).
+# files unrated: a wait on the human is no model's redo (lib/end-reasons.sh). Its ledger line reads `<state> -> queued: on ask
+# <id>`, the why flow.json's ask loop matches.
 queue_on_ask() {
   local tag="ask:$3" had=''
   case " $2 " in *" ask:${3%%=*} "* | *" ask:${3%%=*}="*) had=1 ;; esac
   [ -n "$had" ] || agent-queue set "$1" "tags=${2:+$2 }$tag" >/dev/null 2>&1 || return 1
-  agent-queue move "$1" queued --cause blocked --if "$4" >/dev/null 2>&1 && return 0
+  agent-queue move "$1" queued --cause blocked --if "$4" --why "on ask ${3%%=*}" >/dev/null 2>&1 && return 0
   [ -n "$had" ] || agent-queue set "$1" "tags=$2" >/dev/null 2>&1 || say "queue_on_ask: queue item $1 keeps a stray $tag tag"
   return 1
 }

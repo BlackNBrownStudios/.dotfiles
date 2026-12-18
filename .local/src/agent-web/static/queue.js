@@ -5,10 +5,10 @@
 // running, on a PR or done today (`/api/tasks/queued`, `running`, `review`, `done`), on the shared
 // table (table.js) with only the columns that state needs; hub-core filters, sorts and pages, and
 // the durations are its `timing` minutes. Running and on a PR carry `[all N] [stuck M]`, the stuck
-// rows amber, and running `[waiting K]` too: its waiting part, the items that wait on the human. A
+// rows amber; an up-next item an ask holds (`ask:<id>` tag) leads the up-next list as "needs you". A
 // row that is an item carries the item's view (`detail`); it opens in place with everything the
 // table cuts, with the row actions flow.json names for its state (actbar.js) and re-rank for an
-// active one; a waiting one draws the answer card of the Needs you row that stands for it
+// active one; one an ask holds draws the answer card of the Needs you row that stands for it
 // (waiting.js `needAnswer`), so Answer and Park work here and Home's Needs you stays the one list.
 // The done chip lists what finished today, and Log what came before. The page never writes the
 // store itself; every change goes through agent-queue, and the SSE `queue` event re-reads it.
@@ -27,9 +27,9 @@ const FLOW_REFRESH_MS = 60e3;
 // The queue form's modes in the human's words; the option values stay what agent-queue takes.
 const Q_MODE = { oneshot: "Run to PR", plan: "Plan first" };
 // table: the one table's summary; items: its page of rows, each an item's view (`qOf`); state: the
-// chip of the stage the server served (`ready`, `running`, `on a PR`, `done`); all, stuck, waiting, only: the `[all N] [stuck M]
-// [waiting K]` counts (waiting null off running) and the filter on ("", `stuck`, `waiting`);
-// needs: every item waiting on the human, whatever the view; sel: the opened row's slug and selRow
+// chip of the stage the server served (`ready`, `running`, `on a PR`, `done`); all, stuck, only: the `[all N] [stuck M]`
+// counts and the filter on ("", `stuck`);
+// needs: every item an ask holds, whatever the view; sel: the opened row's slug and selRow
 // its row when it is one the table does not hold. The read is the tab's own (refreshQueue): it
 // also follows an item's link.
 const qst = tblTab({
@@ -38,11 +38,11 @@ const qst = tblTab({
   table: (t) => t.table && { ...t.table, columns: qCols(t.table) },
   hint: "search, or project:dotfiles kind:fix -acct:k1",
   state: {
-    table: null, items: [], state: "", all: 0, stuck: 0, waiting: null, only: "", selRow: null, needs: 0, sel: "",
+    table: null, items: [], state: "", all: 0, stuck: 0, only: "", selRow: null, needs: 0, sel: "",
     projects: [], projectsErr: null, msg: "", bad: false, draft: null, fieldsKey: null,
     // hist: an opened row's History fold, by slug: {} while reading, then {data} or {err}.
     hist: {},
-    // need: an opened waiting row's Needs you rows, by slug: {rows} once read (empty when none
+    // need: an opened ask-held row's Needs you rows, by slug: {rows} once read (empty when none
     // stands for it), {rows: [], err} when the read failed.
     need: {},
     open: {},
@@ -65,7 +65,7 @@ const qst = tblTab({
 // names an item.
 const Q_SECS = ["flow", "state", "inbox", "candidates", "gates", "controls"];
 // The states the one table lists, by their chip, each with the stage its read is under
-// (`/api/tasks/<stage>`), and back. Waiting is running's part (`only=waiting`); the keys are one per
+// (`/api/tasks/<stage>`), and back. The keys are one per
 // stage, since query.js keys a read by its path. Active is every in-progress stage together
 // (hub-core `tasks::ACTIVE`), no flow.json state, so no rail node: its chip sits under the rail.
 const Q_STAGE = { ready: "queued", running: "running", "on a PR": "review", done: "done", active: "active" };
@@ -117,7 +117,7 @@ const qcd = tblTab({
 const LANES_K = "lanes";
 const LANES_API = "/api/flow/lanes";
 // The stage columns' labels come with the read (`cols`, in IN_FLIGHT order).
-const LANE_STEPS = ["queued", "running", "review", "waiting"];
+const LANE_STEPS = ["queued", "running", "review"];
 const laneLabels = (d) => ({
   title: ["item"], project: ["project"], step: ["now"], here: ["here", "n"],
   ...Object.fromEntries(LANE_STEPS.map((k, i) => [k, [shownFull(d?.cols?.[i]) || k, "n"]])),
@@ -232,7 +232,7 @@ function qTake(p, path) {
   qst.err = p.err || (rowless ? `Queue ${NOT_READ}: the answer has no rows` : null);
   if (d && !rowless && d !== qGotData) {
     qGotData = d;
-    Object.assign(qst, { table: d.table, items: d.rows.map(qOf), state: Q_CHIP[d.stage] || "ready", all: d.all, stuck: d.stuck, waiting: d.waiting ?? null, only: d.only || "", needs: d.needs_you });
+    Object.assign(qst, { table: d.table, items: d.rows.map(qOf), state: Q_CHIP[d.stage] || "ready", all: d.all, stuck: d.stuck, only: d.only || "", needs: d.needs_you });
     if (d.sel) qst.selRow = d.sel;
   }
   renderQueueBadge();
@@ -270,12 +270,13 @@ function qAgent(i) {
   return p.length === 1 ? p[0] : null;
 }
 
-// A waiting item's answer card: the one its Needs you row draws (waiting.js `needAnswer`, the
+// An ask-held item's answer card (hub-core `QueueRow::needs`, state_word "needs"): the one its Needs you row draws (waiting.js `needAnswer`, the
 // row from /api/home/need), so it answers and parks here through the routes Home uses. A row with
 // nothing to answer in place, none read yet, or a failed read says it waits and links the count
 // of what waits on the human (Home::waiting, the badge's number).
+const qHeld = (i) => i.state_word === "needs";
 function qNeeds(i) {
-  if (i.state !== "waiting") return "";
+  if (!qHeld(i)) return "";
   const n = qst.need[i.slug], cards = (n?.rows || []).map(needAnswer).filter(Boolean).join("");
   if (cards) return cards;
   const w = st.waiting;
@@ -313,17 +314,16 @@ function qMin(m) {
 // items (`QueueRow::start`), so sorting on it reads what starts next; `in` is the time in the
 // state: waited, or age; `status` is how a done one closed.
 const Q_COLS = {
-  ready: { order: ["#", "n"], title: ["title"], project: ["project"], priority: ["priority"], in: ["waited", "n"] },
+  ready: { order: ["#", "n"], title: ["title"], project: ["project"], priority: ["priority"], hold: ["waiting on"], in: ["waited", "n"] },
   running: { title: ["title"], project: ["project"], run: ["run", "n"], pr: ["pr"], ci: ["ci"] },
-  waiting: { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["waited", "n"] },
   "on a PR": { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["age", "n"], pr: ["pr"], ci: ["ci"] },
   done: { title: ["title"], project: ["project"], status: ["closed"], pr: ["pr"], run: ["run", "n"] },
   active: { title: ["title"], project: ["project"], stage: ["stage"], run: ["run", "n"], hold: ["waiting on"], in: ["in state", "n"], pr: ["pr"], ci: ["ci"] },
 };
 // The stage cell's words: the rail node's label (flow.json's), a stage with no node by its id.
 const qStageWord = (s) => shownFull(qfl.data?.line?.nodes.find((n) => n.key === s)?.label) || s;
-// The columns the picked state draws; running's waiting part draws its own.
-const qColSet = () => Q_COLS[qst.only === "waiting" ? "waiting" : qst.state] || Q_COLS.ready;
+// The columns the picked state draws.
+const qColSet = () => Q_COLS[qst.state] || Q_COLS.ready;
 const qCols = (t) => t.columns.filter((c) => qColSet()[c.key]);
 
 // The CI cell: fleet-sessions' word for the row's own session's PR, in hub-core's hue for it.
@@ -337,7 +337,7 @@ function qPrCell(i) {
   return `<td>${link}${flag}</td>`;
 }
 
-// What a waiting or review item waits on (hub-core `Item::waits_for`): an ask, a merge, a report.
+// What an up-next or review item waits on (hub-core `Item::waits_for`): an ask, a merge, a report.
 function qHoldCell(i) {
   if (!i.waits_for) return `<td class="muted">-</td>`;
   return `<td title="${esc(i.waits_for)}">${esc(i.waits_for)}</td>`;
@@ -399,8 +399,8 @@ function qRow(cols, t) {
 function qBody() {
   const t = qst.table, labels = qColSet();
   if (!qst.items.length) {
-    const q = (t.q || "").trim(), what = { stuck: "Nothing stuck", waiting: "Nothing waiting on you" }[qst.only] || "No item";
-    const where = qst.only === "waiting" ? "" : ` ${qst.state === "ready" ? "up next" : qst.state}`;
+    const q = (t.q || "").trim(), what = qst.only === "stuck" ? "Nothing stuck" : "No item";
+    const where = ` ${qst.state === "ready" ? "up next" : qst.state}`;
     return `<div class="kb-card muted">${esc(q ? `${what} matches "${q}".` : `${what}${where}.`)}` +
       (q ? ` <button type="button" class="btn sm" data-tqc="">Clear search</button>` : "") + `</div>`;
   }
@@ -448,8 +448,7 @@ function qDetail(i) {
     ]) + `<div class="q">${esc(i.task || "")}</div>`, qst.open) + qHist(i) + acts + `</div>`;
 }
 
-// The registry's row actions for a state (flow.json `actions`, served by state on the rail, so
-// waiting, which has no node of its own, carries its own).
+// The registry's row actions for a state (flow.json `actions`, served by state on the rail).
 const qActs = (state) => qfl.data?.line?.actions?.[state] || [];
 
 // An opened row's actions, each on its record: an item row on the slug, the repo hold on the
@@ -464,8 +463,8 @@ function qBars(i) {
   if (!names.length) return "";
   // Each bar keeps its own record's rows as they are read (actbar.js opts.on), so a detail drawn
   // before /api/action answers fills in when it does.
-  // A running or waiting item has a live session, which agent-queue cancel closes with it.
-  const label = i.state === "running" || i.state === "waiting" ? { label: { "item-cancel": "Stop and cancel" } } : {};
+  // A running item has a live session, which agent-queue cancel closes with it.
+  const label = i.state === "running" ? { label: { "item-cancel": "Stop and cancel" } } : {};
   return actBar(`item:${i.slug}`, names, { target: i.slug }, refreshQueue, { on: "item", ...label }) +
     (i.repo ? actBar(`repo:${i.slug}`, names, { target: i.repo, hours: "4" }, refreshQueue,
       { on: "hold", ask: `Hold ${i.repo} for 4 hours? Dispatch skips its rows and agent-land merges no PR into it.` }) : "");
@@ -497,12 +496,12 @@ async function readHist(slug) {
   if (qst.hist[slug] === h) qst.render();
 }
 
-// The opened row's Needs you rows, read when a waiting row opens and on each queue read while it
+// The opened row's Needs you rows, read when an ask-held row opens and on each queue read while it
 // is open (an answer here or on another surface moves them), so its cards are the list's rows as
 // they stand now. A failed read drops the cards, so none answers an ask that may have closed.
 async function readNeed() {
   const i = qst.items.find((x) => x.slug === qst.sel) || (qst.selRow?.slug === qst.sel ? qst.selRow : null);
-  if (!i || i.state !== "waiting") return;
+  if (!i || !qHeld(i)) return;
   const slug = i.slug;
   try { qst.need[slug] = { rows: await query(`/api/home/need?slug=${encodeURIComponent(slug)}`, { stale: 0 }) }; }
   catch (e) { qst.need[slug] = { rows: [], err: e.message }; }
@@ -586,17 +585,15 @@ function qActiveChip() {
 function qActiveHead() {
   const n = qst.state === Q_ACTIVE ? qst.all ?? "-" : "-";
   return `<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle">${secHead("", "active", n, "", "h3")}</div>` +
-    `<div class="muted fq">Every task in progress: up next, running, waiting and on a PR.</div></div></div>`;
+    `<div class="muted fq">Every task in progress: up next, running and on a PR.</div></div></div>`;
 }
 
-// Running and on a PR filter to their stuck rows, and running to its waiting part:
-// `[all N] [stuck M] [waiting K]`, the pick (`only`) in the URL.
+// Running and on a PR filter to their stuck rows: `[all N] [stuck M]`, the pick (`only`) in the URL.
 function qOnlyChips() {
   // `v` is the pick, "" for all; its label is TILE_WORD's.
   const pick = (v, n) => `<button class="kb-tile${qst.only === v ? " on" : ""}${n ? "" : " zero"}"${v && n ? ' data-tone="warn"' : ""} data-qonly="${v}" aria-pressed="${qst.only === v}">` +
     `<span class="tl">${TILE_WORD[v || "all"]}</span><span class="tv">${n}</span></button>`;
-  return `<div class="kb-tiles stiles kb-scroll">${pick("", qst.all)}${pick("stuck", qst.stuck)}` +
-    `${qst.waiting === null ? "" : pick("waiting", qst.waiting)}</div>`;
+  return `<div class="kb-tiles stiles kb-scroll">${pick("", qst.all)}${pick("stuck", qst.stuck)}</div>`;
 }
 
 // Under the panel head: the table (bar and rows, `h`) when the pick is a state it lists, the
@@ -807,7 +804,7 @@ $("flow").addEventListener("click", (e) => {
   if (point) { qRailPick(point.dataset.rail); return; }
   const only = t.closest("[data-qonly]");
   if (only) { setQuery(tblSet(st.views.flow, { s: qst.state, only: only.dataset.qonly })); refreshQueue(); return; }
-  // An opened waiting row's answer card (an ask's or a session's) answers as on Home, then reads
+  // An opened ask-held row's answer card (an ask's or a session's) answers as on Home, then reads
   // the row again: the answer or the park moves it.
   const card = t.closest(".kb-card[data-t], .kb-card[data-id]");
   if (card) { answerCard(card, e).then(readNeed); return; }

@@ -375,7 +375,6 @@ fn a_needs_line_leads_with_the_action_and_ends_with_the_id() {
     let mut ask = need(Kind::Ask, "dNreTJ", "Send the post on mastodon.");
     ask.recommend = Some(Shown::note("send"));
     let session = need(Kind::Session, "lab/dotfiles:3", "plan awaiting approval");
-    let queue = need(Kind::Queue, "ar-4381", "Pick the cap");
     let mut sheet = need(Kind::Sheet, "row", "Call the vet");
     sheet.project = "home".into();
     for (n, want) in [
@@ -387,7 +386,6 @@ fn a_needs_line_leads_with_the_action_and_ends_with_the_id() {
             session,
             "Unblock: plan awaiting approval (session dotfiles, 9h).",
         ),
-        (queue, "Decide this: Pick the cap (queue item ar-4381)."),
         (sheet, "Do: Call the vet (your sheet, home)."),
     ] {
         let got = need_line(&n, NOW);
@@ -445,7 +443,6 @@ fn the_briefing_fixture_passes_its_lint() {
         plan,
         need(Kind::Ask, "kLmNoP", "Second question?"),
         need(Kind::Session, "lab/dotfiles:3", "plan awaiting approval"),
-        need(Kind::Queue, "ar-4381", "Pick the cap"),
         sheet,
     ];
     i.sales = Some(vec![]);
@@ -526,14 +523,11 @@ fn the_daily_batch_lists_decisions_with_their_pick_and_leaves_them_out_of_needs_
         ),
         ask("bat002", "Rename the lane?", "fleet", None),
         plan,
-        need(Kind::Queue, "ar-1", "Pick the cap"),
+        need(Kind::Ask, "ar-1", "Pick the cap"),
     ];
     let b = build(&i);
     let waits = fulls(&b.needs).join("\n");
-    assert!(
-        waits.contains("crit01") && waits.contains("ar-1"),
-        "{waits}"
-    );
+    assert!(waits.contains("crit01"), "{waits}");
     assert!(
         !waits.contains("bat00") && !waits.contains("Plan: one batch"),
         "{waits}"
@@ -649,7 +643,7 @@ fn past_five_kinds_the_last_slot_points_at_home() {
         need(Kind::Stopped, "stopped:x", "Dispatch stopped 2h: hold."),
         need(Kind::Ask, "a1", "Q?"),
         need(Kind::Session, "lab/s:1", "Dialog"),
-        need(Kind::Queue, "q1", "Do q1"),
+        need(Kind::Sheet, "s1", "Do s1"),
         need(Kind::Budget, "budget:dream", "dream stopped."),
         need(Kind::Janitor, "janitor:pvc", "pvc stuck."),
     ];

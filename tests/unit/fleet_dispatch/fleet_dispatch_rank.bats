@@ -275,6 +275,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   review_item() {
     started_item "$1" "lab:game-$1" run "$2" '' "${7:-review}"
     sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i merged: $4" -e "/^---\$/i partial: ${5:-}" "$AGENT_QUEUE_DIR/${7:-review}"/*-"$1".md
+    [ "${7:-review}" != queued ] || sed -i '/^---$/i tags: ask:a1' "$AGENT_QUEUE_DIR/queued"/*-"$1".md
     [ -z "${6:-}" ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '1 0\n%s\n' "$6" > "$FLEET_DISPATCH_DIR/stuck/$1"; }
     [ -z "${8:-}" ] || touch -d "$8" "$FLEET_DISPATCH_DIR/stuck/$1"
   }
@@ -316,9 +317,9 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   # The parked-partial marker frees only a partial: a non-partial item it names still holds.
   parked whole-landed vfx 'o/game#20' '' 's1=o/game#20' "$land"
   sed -i 's/^partial: yes$/partial: /' "$AGENT_QUEUE_DIR"/review/*-whole-landed.md
-  # ar-9811: one that sat DISPATCH_ORPHAN_HOURS waits on reap's ask in waiting/, its marker gone; landed, it holds none.
-  parked asked-landed sfx 'o/game#21' '' 's1=o/game#21' '' waiting
-  parked asked-rest hud 'o/game#22 o/game#23' '' 's1=o/game#22' '' waiting
+  # ar-9811: one that sat DISPATCH_ORPHAN_HOURS is held queued on reap's ask (its ask: tag), its marker gone; landed, it holds none.
+  parked asked-landed sfx 'o/game#21' '' 's1=o/game#21' '' queued
+  parked asked-rest hud 'o/game#22 o/game#23' '' 's1=o/game#22' '' queued
   run busy_areas
   assert_success
   assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/fx","game/hud","game/net","game/perf","game/ui","game/vfx"]'
@@ -330,6 +331,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
     started_item "$1" "lab:game-$1" run "$2" '' "${6:-review}"
     sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i open_pr: $4" -e "/^---\$/i landed_by: $5" -e "/^---\$/i partial: yes" \
       "$AGENT_QUEUE_DIR/${6:-review}"/*-"$1".md
+    [ "${6:-review}" != queued ] || sed -i '/^---$/i tags: ask:a1' "$AGENT_QUEUE_DIR/queued"/*-"$1".md
     [ "${6:-review}" != review ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"
       printf '1 0\n%s\n' 'chore(land): o/core#3 merged as a partial and two runs ended without the final landing; land the rest or close it' \
         > "$FLEET_DISPATCH_DIR/stuck/$1"; }
@@ -337,7 +339,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   # ar-9068's shape: the private half landed, the public half (open_pr:) closed unmerged; refs in another case.
   parked closed-rest model 'o/core#3' 'O/Game#12' 's1=o/core#3'
   parked half-closed combat 'o/core#4 o/game#13 o/game#14' '' 's1=o/core#4'
-  parked asked-closed hud 'o/core#5 o/game#15' '' 's1=o/core#5' waiting
+  parked asked-closed hud 'o/core#5 o/game#15' '' 's1=o/core#5' queued
   ss_answer prs.all.out '[{"repo": "o/game", "number": 12, "state": "CLOSED"}, {"repo": "o/game", "number": 13, "state": "CLOSED"},
     {"repo": "o/game", "number": 15, "state": "CLOSED"}]'
   run busy_areas

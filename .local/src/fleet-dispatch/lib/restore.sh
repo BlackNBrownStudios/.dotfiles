@@ -319,7 +319,7 @@ tree_note() {
 }
 
 # restore_world <lost record> <dry run 0|1> -- reopen each conversation as a window of the session
-# it was in, through start, with the running or waiting queue item that lists its Claude session
+# it was in, through start, with the running queue item that lists its Claude session
 # (`agent-queue mine --sid --newest`: when several do, a running one, then the one updated last),
 # so the item records where it runs again. A claude conversation whose item is running gets
 # RESTORE_PROMPT as its first message and carries on; any other comes back at an empty prompt (the
