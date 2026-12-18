@@ -93,6 +93,8 @@ kubelet_job() {
   kubelet_job "$REPO_ROOT/tests/fixtures/ci-failures-kubelet-exec/ann.json"
   assert_equal "$(sig 'Unit tests' bucket)" "infra"
   assert_equal "$(sig 'Unit tests' why)" "kubelet exec failed (container hook)"
+  # its signature is the kubelet line, not the hook line GitHub lists first, which every hook failure shares
+  assert_equal "$(sig 'Unit tests' signature | grep -c 'error sending request')" "1"
 }
 
 @test "with only the generic exit-code annotation, the same job's log buckets it infra with the kubelet reason (ar-10238)" {

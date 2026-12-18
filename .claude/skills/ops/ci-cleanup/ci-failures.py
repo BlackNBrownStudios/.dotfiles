@@ -325,6 +325,9 @@ def record(src, run, attempt, job):
     else:
         hit = next(((p, w) for p, w in INFRA if re.search(p, probe, re.I)), None)
         bucket, why = ("infra", hit[1]) if hit else (None, "")
+        # The annotation that names the cause is the signature, not a generic one GitHub lists first
+        # ("Executing the custom container implementation failed" leads every hook failure, ar-10238).
+        line = next((n for n in said if hit and re.search(hit[0], n, re.I)), line)
     step = failed[0] if failed else "(no failed step)"
     return {
         "run": run["databaseId"], "attempt": attempt, "url": job.get("html_url") or run.get("url"),
