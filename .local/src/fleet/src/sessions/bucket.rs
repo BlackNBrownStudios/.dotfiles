@@ -524,13 +524,24 @@ fn conflicts(f: &Facts, rule: &Rule) -> ControlFlow<String, &'static str> {
     if f.state() != "OPEN" || f.or_dash(16) != "yes" {
         return Continue("");
     }
-    if conflict_ready(f, rule) {
+    if conflict_ready(f, rule) && !pr_owned_elsewhere(f) {
         return Break(format!(
             "STALLED PR #{} conflicts with the default branch",
             f.pr()
         ));
     }
     Continue(", conflicts with the default branch")
+}
+
+/// The open PR is handed to another item (`handed:`) or left with one that closed (`moved:`): that item's
+/// next start merges the base in, not this session, so its conflict is no STALLED here and open_bucket reads
+/// DONE (ar-10379). A `review:` PR stays this session's to merge up (ar-10282), and a wait reason outranks a
+/// left PR in open_bucket, so one waiting keeps its STALLED. Only the STALLED bucket yields: the conflict
+/// clause still rides on every other reason.
+fn pr_owned_elsewhere(f: &Facts) -> bool {
+    let (item, pr, dirty, in_pr, job) = (f.item(), f.pr(), f.dirty(), f.in_pr(), f.job());
+    (item.starts_with("handed:") && handed_off(item, pr, dirty, in_pr, job))
+        || (f.wait_on() == "-" && pr_left(item, pr, f.ci(), dirty, in_pr, job))
 }
 
 /// An open PR that conflicts with its base and is otherwise ready (its CI green, or unknown on a
@@ -878,6 +889,23 @@ mod tests {
         // NEGATIVE CONTROLS: a PR handed to another item, or left with an item that moved on, is not this
         // session's to merge up; clean, the handoff holds nothing here; a running PR's conflict only rides along.
         assert_eq!(work_blockers("", &row.with(20, "handed:x pr 6116"), &r), "");
+        // ... and its bucket agrees: DONE, not a STALLED conflict nobody here can act on (ar-10379).
+        assert!(session_bucket(&row.with(20, "handed:x pr 6116"), &r)
+            .starts_with("DONE PR #6116 handed to item x, which owns it"));
+        assert!(session_bucket(&row.with(20, "handed:row:ar-1 pr 6116"), &r).starts_with("DONE "));
+        assert!(
+            session_bucket(&row.with(20, "moved:s moved on (cancelled)"), &r)
+                .starts_with("DONE PR #6116 stays with its item s, which moved on (cancelled)")
+        );
+        // NEGATIVE CONTROLS: dirty files, or a live gate, keep the PR this session's.
+        assert!(
+            session_bucket(&row.with(20, "handed:x pr 6116").with(7, "2"), &r)
+                .starts_with("STALLED")
+        );
+        assert!(
+            session_bucket(&row.with(20, "handed:x pr 6116").with(17, "gate"), &r)
+                .starts_with("STALLED")
+        );
         assert_eq!(
             work_blockers("", &row.with(20, "moved:s moved on (cancelled)"), &r),
             ""
