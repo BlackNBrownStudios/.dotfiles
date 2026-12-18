@@ -462,10 +462,16 @@ build_at() {
     }
     # A crate <rev> does not track (a hand-built tool in an untracked dir) has no source to build.
     [ -f "$BUILD_DIR/src/$rel/Cargo.toml" ] || { log "$rel is not tracked at ${rev:0:8}, $bins not rebuilt"; continue; }
-    out=$(cd "$BUILD_DIR/src/$rel" && building "$left" env CARGO_TARGET_DIR="$BUILD_DIR/target/$rel" cargo build --release --quiet 2>&1)
+    # The host's one build slot (build_slot), so this build never runs beside an install's (ar-10550); its
+    # wait comes out of the budget, and rc 75 says the wait spent it.
+    out=$(cd "$BUILD_DIR/src/$rel" && build_slot "$left" && left=$((deadline - $(date +%s))) \
+      && { [ "$left" -gt 0 ] || exit 75; } \
+      && building "$left" env CARGO_TARGET_DIR="$BUILD_DIR/target/$rel" cargo build --release --quiet 2>&1 7>&-)
     rc=$?
     if [ "$rc" -eq 0 ]; then
       BUILT+="$crate"$'\n'
+    elif [ "$rc" -eq 75 ]; then
+      announce "~: build budget of ${BUILD_SECS}s spent waiting for the host's build slot, $bins not rebuilt"
     else
       printf '%s %s\n' "$rev" "$rel" >>"$BUILD_DIR/failed"
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"

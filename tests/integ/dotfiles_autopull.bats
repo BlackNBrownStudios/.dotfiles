@@ -1289,6 +1289,26 @@ hold_lock() {
   [ ! -e "$XDG_CACHE_HOME/dotfiles-autopull/last-pull" ] || fail 'a skipped shell pass wrote the stamp'
 }
 
+@test "a build holds the host's one build slot, and one an install holds spends the wait and builds nothing (ar-10550)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  rust_tool agent-web agent-web 500
+  local slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock"
+  # -E 9: a held slot exits 9, so a missing lock file cannot read as held.
+  sed -i '2i flock -n -E 9 "'"$slot"'" true; echo "cargo with slot rc=$?" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_called 'cargo with slot rc=9'
+  : >"$NOTES_FIXTURE/calls.log"
+  merge pub v2
+  exec {held}>>"$slot"
+  flock "$held"
+  DOTFILES_AUTOPULL_BUILD_SECS=1 run "$PULL" --now "$PUB"
+  exec {held}>&-
+  assert_success
+  assert_line '~: build budget of 1s spent waiting for the host'"'"'s build slot, agent-web not rebuilt'
+  assert_not_called 'cargo build'
+}
+
 # runner <name> <kind> <mtime> -> an agentctl conf for <name> whose COMMAND runs ~/.local/bin/<name>,
 # a link to a script in the public checkout dated @<mtime>, as stow links one
 runner() {

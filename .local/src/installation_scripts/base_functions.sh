@@ -501,7 +501,8 @@ build_local_rust_tools() {
     mkdir -p "$HOME/.local/bin"
 
     # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
-    # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035).
+    # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and
+    # in the host's one build slot, so it never runs beside another install's or autopull's (ar-10550).
     # shellcheck source=../../lib/build-scope.sh
     . "$HOME/.dotfiles/.local/lib/build-scope.sh"
     build_argv '' cargo build --release
@@ -512,7 +513,7 @@ build_local_rust_tools() {
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         src="$HOME/.dotfiles/${entry#*:}"
         log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && "${BUILD_ARGV[@]}" ); then
+        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" 7>&- ); then
             ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
             log_info "✓ Installed $name -> ~/.local/bin/$name"
         else
@@ -529,7 +530,7 @@ build_local_rust_tools() {
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         src="${bin%/target/release/*}"
         log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && "${BUILD_ARGV[@]}" ); then
+        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" 7>&- ); then
             log_info "Built $name, linked by stow as ~/.local/bin/$name"
         else
             log_warn "$name build failed; existing binary (if any) left in place."
