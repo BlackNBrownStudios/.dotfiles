@@ -35,7 +35,10 @@ fn plan_phases(plan: &str) -> Vec<String> {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&b);
-    phases_lines(&text).into_iter().map(str::to_string).collect()
+    phases_lines(&text)
+        .into_iter()
+        .map(str::to_string)
+        .collect()
 }
 
 /// The regex of `#n` named bare (not `<repo>#n`).

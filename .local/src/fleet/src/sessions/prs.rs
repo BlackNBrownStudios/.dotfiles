@@ -107,7 +107,10 @@ fn seconds(key: &str, ext: &str, pr: &str) -> Vec<String> {
 /// line), "-" for none or a PR of "-".
 pub fn pr_item(key: &str, pr: &str) -> String {
     let first = (pr != "-").then(|| seconds(key, "items", pr).into_iter().next());
-    first.flatten().filter(|s| !s.is_empty()).unwrap_or_else(|| "-".into())
+    first
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "-".into())
 }
 
 /// The slot holder the last `<key>.refused` line for PR `pr` names, None for none.
