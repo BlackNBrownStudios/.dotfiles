@@ -695,6 +695,41 @@ fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
 }
 
 #[test]
+fn a_project_page_left_for_tasks_is_there_on_the_way_back() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Projects, tx);
+    a.projects_read.busy = true;
+    a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
+    a.handle(Msg::Projects(Box::new(loaded())));
+    a.handle(arrow(KeyCode::Enter));
+    a.handle(arrow(KeyCode::Right));
+    a.tv.table.view.q = "mine".into();
+    let page = |a: &App| (a.tab, a.pv.open, a.tv.project.clone(), a.pv.inner);
+    let was = page(&a);
+    assert!(
+        was.2.is_some() && was.3 != "overview",
+        "a page on its second tab"
+    );
+    // Tasks is every project's rows, from a clean view, and a row's link searches them.
+    a.go(Tab::Tasks);
+    assert_eq!(
+        (a.tv.project.is_none(), a.tv.table.view.q.as_str()),
+        (true, "")
+    );
+    a.follow(&Link::to(Kind::Row, "ar-2"));
+    assert_eq!(a.tv.table.view.q, "id:=ar-2");
+    // Projects is the page it left: the project, its inner tab and its rows' search.
+    a.go(Tab::Projects);
+    assert_eq!(page(&a), (Tab::Projects, true, was.2, was.3));
+    assert_eq!(a.tv.table.view.q, "mine");
+    // The list leaves nothing to come back to.
+    a.handle(arrow(KeyCode::Backspace));
+    a.go(Tab::Tasks);
+    a.go(Tab::Projects);
+    assert_eq!((a.pv.open, a.pv.top()), (false, Some("list")));
+}
+
+#[test]
 fn deliverables_read_only_while_they_show_and_the_tick_rereads_them_there() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Projects, tx);

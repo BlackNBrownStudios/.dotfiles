@@ -72,13 +72,13 @@ impl App {
             && !self.pv.lfocus
     }
 
-    /// Every project's rows are Tasks', so entering Projects closes them and entering Tasks
-    /// opens them; either reads the projects.
+    /// Every project's rows are Tasks', so entering Tasks opens them and entering Projects
+    /// goes back to the page or list it left; either reads the projects.
     fn rows_for(&mut self, t: Tab) {
         let every = self.pv.open && self.tv.project.is_none();
         match t {
-            Tab::Projects if every => self.pv.close(&mut self.tv),
-            Tab::Tasks if !every => self.pv.open(&mut self.tv, None),
+            Tab::Projects if every => self.pv.back(&mut self.tv),
+            Tab::Tasks if !every => self.pv.every(&mut self.tv),
             Tab::Projects | Tab::Tasks => {}
             _ => return,
         }

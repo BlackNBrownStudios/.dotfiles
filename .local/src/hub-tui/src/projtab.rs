@@ -99,6 +99,8 @@ pub struct ProjView {
     pub sprint: Option<SprintOpen>,
     /// The opened project's By area across sprints table, read once per opening in a worker.
     pub across: Option<AcrossRead>,
+    /// The project page's rows Tasks left (`every`), for Projects to come back to (`back`).
+    pub left: Option<TaskView>,
 }
 
 /// A project's By area across sprints read (`hub_core::sprint_page::read_across`): asked for
@@ -145,6 +147,7 @@ impl Default for ProjView {
             ssel: 0,
             sprint: None,
             across: None,
+            left: None,
         }
     }
 }
@@ -166,19 +169,17 @@ impl ProjView {
         shown.get(self.at(shown.len())).copied()
     }
 
-    /// Open one project's page on Overview, or with None every project's rows.
-    pub fn open(&mut self, tv: &mut TaskView, c: Option<&Card>) {
-        tv.project = c.map(|c| (c.profile.clone(), c.project.clone()));
+    /// Open one project's page on Overview.
+    pub fn open(&mut self, tv: &mut TaskView, c: &Card) {
+        tv.project = Some((c.profile.clone(), c.project.clone()));
         tv.table.clear();
         tv.said = None;
         self.open = true;
         self.inner = OVERVIEW;
         // The card's tabs as layout's own ids, which the tab bar holds as `&'static str`.
-        self.tabs = c.map_or_else(Vec::new, |c| {
-            layout::dept_tab_ids()
-                .filter(|id| c.dept_tabs.iter().any(|t| t == id))
-                .collect()
-        });
+        self.tabs = layout::dept_tab_ids()
+            .filter(|id| c.dept_tabs.iter().any(|t| t == id))
+            .collect();
         self.dept = self.tabs.first().copied().unwrap_or("");
         self.needs = false;
         self.legacy = false;
@@ -216,6 +217,26 @@ impl ProjView {
         if !to.is_empty() {
             self.dept = to;
         }
+    }
+
+    /// Every project's rows (Tasks), from a clean view. A project page open on Projects keeps
+    /// its rows and inner tab for `back`; the list leaves nothing to come back to.
+    pub fn every(&mut self, tv: &mut TaskView) {
+        let mut was = std::mem::take(tv);
+        tv.running = was.running.take();
+        if !(self.open && was.project.is_none()) {
+            self.left = self.open.then_some(was);
+        }
+        self.open = true;
+    }
+
+    /// From every project's rows back to Projects: the page `every` left, else the list.
+    pub fn back(&mut self, tv: &mut TaskView) {
+        let Some(mut page) = self.left.take() else {
+            return self.close(tv);
+        };
+        page.running = tv.running.take();
+        *tv = page;
     }
 
     /// Back to the list, the selection on the row it was on.
@@ -256,7 +277,7 @@ impl ProjView {
         if q.is_empty() || q == "table" {
             return;
         }
-        self.open(tv, None);
+        self.every(tv);
         let chip = <hub_core::tasks::Row as hub_core::table::Row>::STATES
             .iter()
             .find(|s| s.eq_ignore_ascii_case(q));
@@ -473,7 +494,7 @@ impl ProjView {
                 if let Some(i) = self.shown(cards).iter().position(|s| named(s)) {
                     self.table.sel = i;
                 }
-                self.open(tv, Some(c));
+                self.open(tv, c);
                 // A department the card lacks opens its first chip.
                 if let Some((i, chip)) =
                     target.filter(|t| self.page_tabs().iter().any(|p| p.id == t.0))
@@ -492,7 +513,7 @@ impl ProjView {
                 }
             }
             None => {
-                self.open(tv, None);
+                self.every(tv);
                 tv.table.view.q = name.to_string();
             }
         }
@@ -558,7 +579,7 @@ impl ProjView {
         match k.code {
             KeyCode::Enter => {
                 if let Some(c) = self.selected(cards) {
-                    self.open(tv, Some(c));
+                    self.open(tv, c);
                 }
             }
             KeyCode::Char('d') => self.dfocus = true,

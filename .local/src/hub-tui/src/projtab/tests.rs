@@ -386,7 +386,7 @@ fn left_right_step_the_inner_tabs_and_enter_walks_overview_to_deliverables_to_ro
         deliverable("garden", "gm-2", "Pipelines", "ci", ""),
     ];
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
-    pv.open(&mut tv, Some(&pr.cards[0]));
+    pv.open(&mut tv, &pr.cards[0]);
     assert_eq!(pv.inner, OVERVIEW);
     assert!(
         !pv.rows_shown(&tv),
@@ -445,7 +445,7 @@ fn left_right_step_the_inner_tabs_and_enter_walks_overview_to_deliverables_to_ro
     assert!(pv.page_key(&mut tv, k(KeyCode::Char('F')), Some(&pg), None, 10));
     assert!(pv.needs);
     assert!(!pv.page_key(&mut tv, k(KeyCode::Char('F')), None, None, 10));
-    pv.open(&mut tv, Some(&pr.cards[1]));
+    pv.open(&mut tv, &pr.cards[1]);
     assert_eq!((pv.inner, pv.needs, pv.sys), (OVERVIEW, false, 0));
     pv.go(&mut tv, &pr.cards, "garden/stage");
     assert_eq!(pv.inner, "stage");
@@ -478,7 +478,7 @@ fn releases_draws_the_line_first_and_f_lists_the_legacy_fold() {
     pg.release_tab.legacy_says = Shown::note("1 versions, 1 apps");
     pg.release_tab.line_text = Shown::sub("line from v0.5.0");
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
-    pv.open(&mut tv, Some(&pr.cards[0]));
+    pv.open(&mut tv, &pr.cards[0]);
     pv.go(&mut tv, &pr.cards, "garden/releases");
     assert_eq!(pv.inner, "releases");
     let s = draw(&pr.cards[0], Some(&pg), &pv).join("\n");
@@ -496,7 +496,7 @@ fn releases_draws_the_line_first_and_f_lists_the_legacy_fold() {
     assert!(pv.page_key(&mut tv, k(KeyCode::Char('F')), Some(&pg), None, 10));
     let s = draw(&pr.cards[0], Some(&pg), &pv).join("\n");
     assert!(s.contains("v0.1.0") && s.contains("garden-old") && s.contains("F folds them"));
-    pv.open(&mut tv, Some(&pr.cards[0]));
+    pv.open(&mut tv, &pr.cards[0]);
     assert!(!pv.legacy, "a project opens with its fold shut");
 
     // Nothing legacy: no fold at all.
@@ -1022,7 +1022,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     pr.cards[0].dept_tabs = projects::card_tabs(Some("game"));
     pr.cards[1].dept_tabs = projects::card_tabs(Some("infra"));
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
-    pv.open(&mut tv, Some(&pr.cards[0]));
+    pv.open(&mut tv, &pr.cards[0]);
     assert_eq!(pv.tabs.len(), 9);
     let (l, _) = open_lines(&pr.cards[0], None, None, None, &pv, p, 80);
     let t = lines(&l);
@@ -1130,7 +1130,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
 
     // An infra project: only engineering and ops; a department word it lacks opens the first chip, as the web does.
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
-    pv.open(&mut tv, Some(&pr.cards[1]));
+    pv.open(&mut tv, &pr.cards[1]);
     assert_eq!(pv.tabs, ["engineering", "ops"]);
     let t = lines(&open_lines(&pr.cards[1], None, None, None, &pv, p, 80).0);
     let s = t.iter().position(|s| s.starts_with("[Overview]")).unwrap();
@@ -1379,7 +1379,7 @@ fn enter_on_a_window_opens_its_page_with_the_rollup_and_every_row() {
     let pg = past_pg();
     let f = windowed();
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
-    pv.open(&mut tv, Some(&pr.cards[0]));
+    pv.open(&mut tv, &pr.cards[0]);
     tv.project = Some(("personal".into(), "garden".into()));
     pv.inner = SPRINT;
     let k = |c| KeyEvent::from(c);

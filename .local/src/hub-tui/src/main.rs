@@ -938,7 +938,7 @@ fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
     a.tasks = Some(tasks);
     if tab == Tab::Tasks {
         a.tab = Tab::Tasks;
-        a.pv.open(&mut a.tv, None);
+        a.pv.every(&mut a.tv);
         a.pv.open_rows(&mut a.tv, section.as_deref().unwrap_or(""));
         return;
     }
