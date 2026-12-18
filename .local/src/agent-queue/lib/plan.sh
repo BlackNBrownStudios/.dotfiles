@@ -282,10 +282,7 @@ add_plan_scan() {
   fresh=()
   while IFS=$'\t' read -r s dep ph text _; do
     by="$(phases_holder "$ph")" || exit $?
-    r="${rowof[$s]:-${rowup[$s]:-}}" r="${r##*:}"
-    # gate: none
-    [ -n "$by" ] || [ -z "$r" ] || [ "${rowph[$r]}" = "$ph" ] || die "row $r holds phases ${rowph[$r]} of $planf, which gives $s phases $ph now (nothing was added; keep each filed phase's P<N> label)"
-    [ -n "$by" ] || [ -z "${rowup[$s]:-}" ] || by="$(promoted_holder "${rowup[$s]}" "$ph")" || exit $?
+    [ -n "$by" ] || by="$(phase_row_holder "$s" "$ph")" || exit $?
     if [ -n "$by" ]; then holder[$s]="$by"
     elif [ -n "${rowof[$s]:-}" ]; then :
     elif [[ " $taken " == *" $s "* ]]; then
@@ -322,6 +319,17 @@ plan_phase_rows() {
       then first(.text // "" | capture("\\(P(?<n>[0-9]+([+][0-9]+)*), (?<h>[^)]+)\\)") | select(.h as $t | $h | startswith($t)) | .n | gsub("[+]"; " "))
       else empty end) as $ph
     | [.id, .state, (if gated then "1" else "" end), $ph, (.project // "")] | join("\u001f")' <<<"$1" 2>/dev/null || true
+}
+
+# phase_row_holder <slug> <phases> -> the item of the started row add_plan_scan read as <phases> (promoted_holder), or
+# nothing for a phase on an open row or on none. Refuses the add when the row add_plan_scan read for <slug> holds other
+# phases than <phases>.
+phase_row_holder() {
+  local r="${rowof[$1]:-${rowup[$1]:-}}"
+  r="${r##*:}"
+  # gate: none
+  [ -z "$r" ] || [ "${rowph[$r]}" = "$2" ] || die "row $r holds phases ${rowph[$r]} of $planf, which gives $1 phases $2 now (nothing was added; keep each filed phase's P<N> label)"
+  [ -z "${rowup[$1]:-}" ] || promoted_holder "${rowup[$1]}" "$2"
 }
 
 # promoted_holder <project>:<row id> <phases> -> the item that works the started board row add_plan_scan read as <phases>
@@ -492,7 +500,7 @@ add_plan_start() {
 
 # add_plan: add --plan (cmd_add_plan), reading its locals (the markers: plan_groups, above).
 add_plan() {
-  local groups taken subs prefix rows ranked board plain r s d dep ph text wait fresh ln lsl s0 ph0 open
+  local groups taken subs prefix rows ranked board plain s d dep ph text wait fresh ln lsl s0 ph0 open
   local n total why by skipped added out rc held pend filed at ptags pprio pwhy f pepic
   # each starts empty, not unset: `local -A x` leaves x unset, and bash 5.3 under set -u calls ${#x[@]} of it unbound (add_plan_scan's refusal reads ${#holder[@]})
   local -A rowof=() rowph=() rowup=() landed=() key=() landed_as=() holder=() unpicked=()
