@@ -992,10 +992,7 @@ fn focus_rows_are_the_open_focus_tasks_with_no_project() {
         .iter()
         .map(|r| (r.owner, r.text.as_str(), r.project.as_deref(), r.line))
         .collect();
-    assert_eq!(
-        got,
-        [(None, "board ui", None, 4), (None, "going", None, 6)]
-    );
+    assert_eq!(got, [(None, "board ui", None, 4), (None, "going", None, 6)]);
     assert_eq!(rows[0].priority, "urgent");
     assert!(focus_rows("personal", &dir.join("absent.md"), today).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
