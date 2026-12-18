@@ -200,7 +200,6 @@ fn state_rank(s: &str) -> usize {
 
 fn state_word(s: State) -> &'static str {
     match s {
-        State::Waiting => "waiting",
         State::Running => "running",
         State::Review => "review",
         State::Queued => "queued",
@@ -212,7 +211,7 @@ fn state_word(s: State) -> &'static str {
 /// a done one.
 fn worker<'a>(items: &'a [Item], project: &str, id: &str) -> Option<&'a Item> {
     let rank = |s: State| match s {
-        State::Running | State::Waiting => 0,
+        State::Running => 0,
         State::Review => 1,
         State::Queued => 2,
         State::Done => 3,
@@ -257,7 +256,7 @@ fn row(r: &FeedRow, project: &str, items: &[Item], home: &str, prs: &[Pr]) -> Ro
             cells.push(c);
         }
     }
-    let live = item.is_some_and(|i| matches!(i.state, State::Running | State::Waiting));
+    let live = item.is_some_and(|i| i.state == State::Running);
     let assignee = item.map_or_else(String::new, |i| match (&i.session, live) {
         (Some(s), true) => crate::home::tmux_name(s).to_string(),
         _ => i.slug.clone(),

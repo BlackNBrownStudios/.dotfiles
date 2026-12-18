@@ -175,7 +175,8 @@ fn list_types_each_item_and_skips_a_line_that_is_not_one() {
     let slugs: Vec<&str> = items.iter().map(|i| i.slug.as_str()).collect();
     assert_eq!(slugs, ["w", "q", "d"], "no state is not an item");
     let (w, q, d) = (&items[0], &items[1], &items[2]);
-    assert_eq!(w.state, State::Waiting);
+    // A legacy `waiting` item from an older host reads as queued, never fails the list.
+    assert_eq!(w.state, State::Queued);
     assert_eq!(w.session.as_deref(), Some("lab:game-agent-2"));
     assert_eq!(w.title(), "Pick a side");
     assert_eq!(q.tag_list().collect::<Vec<_>>(), ["night", "at:02:30"]);
@@ -443,6 +444,8 @@ fn an_item_hands_on_every_key_agent_queue_printed() {
     let back = serde_json::to_value(&items[0]).unwrap();
     let mut orig: Value = serde_json::from_str(LIST.lines().next().unwrap()).unwrap();
     orig["title"] = serde_json::to_value(&items[0].title).unwrap();
+    // The retired `waiting` state reads, and writes back, as queued.
+    orig["state"] = "queued".into();
     assert_eq!(items[0].title.full(), "Pick a side");
     assert_eq!(
         back, orig,
@@ -470,7 +473,8 @@ fn read_keeps_what_it_could_and_says_what_it_could_not() {
     };
     let q = Queue::read(&fake);
     assert!(q.errors.is_empty(), "{:?}", q.errors);
-    assert_eq!(q.count(State::Queued), 1);
+    // The legacy `waiting` item counts as queued.
+    assert_eq!(q.count(State::Queued), 2);
     let s = q.stats.unwrap();
     assert_eq!(s.to_pr_minutes_median, Some(95));
     assert_eq!(s.run_minutes_median, None);

@@ -29,7 +29,7 @@ cmd_validate() {
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "validate: no queue item $slug"; return 1; }
   vslug=$(validate_item_slug "$slug" "$head")
   # A live one is filed already; one closed with no verdict (its session died) is filed again.
-  [[ ! "$(item_state "$vslug")" =~ ^(queued|running|waiting|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
+  [[ ! "$(item_state "$vslug")" =~ ^(queued|running|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
   out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" "$part" | AGENT_QUEUE_START=0 agent-queue add \
     --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --pr "$ref" --priority high --tags validate --from auto:validate \
     --title "check(validate): $slug, ${ref##*/}" 2>&1) || rc=$?
@@ -158,8 +158,8 @@ queue_stall_held() {
   return 1
 }
 
-# pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR: one queued, running
-# or waiting that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
+# pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR: one queued or running
+# that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
 # first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
 # (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
 # ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title,
@@ -186,7 +186,7 @@ pr_twin_pick() {
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
     [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
       | select(. as $i | any(words[]; . as $w | $refs[0] | any(. == $w)) or any($refs[0][]; . as $r | $i | lands_pr($r)))] as $on
-    | (($on | map(select(.state | test("^(queued|running|waiting)$"))) | first)
+    | (($on | map(select(.state | test("^(queued|running)$"))) | first)
        // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
     | .slug // empty'
 }
@@ -215,13 +215,13 @@ human_merges_pr() {
 }
 
 # stack_held <slug> <item json> <color> -- own_parked_pr's lander waits: the item is after: a live item
-# (queued, running, waiting, review), and agent-land's stack_gate exits 4 until that item closes ok, so a
+# (queued, running, review), and agent-land's stack_gate exits 4 until that item closes ok, so a
 # lander now spends a try for nothing. Its session wound down on that exit 4; the first pass after the
 # after: item closes ok starts the lander. Says it once on the item's note. Fails when no after: item is live.
 stack_held() {
   local a on='' note
   for a in $(jq -r '.after // ""' <<<"$2"); do
-    [[ ! "$(item_state "$a")" =~ ^(queued|running|waiting|review)$ ]] || { on=$a; break; }
+    [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { on=$a; break; }
   done
   [ -n "$on" ] || return 1
   note="PR $(jq -r '.pr // ""' <<<"$2") $3, stacked: its lander starts once $on closes ok"

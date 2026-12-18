@@ -148,7 +148,7 @@ fn owned<'a>(items: &'a [Value], own: &'a str) -> impl Iterator<Item = &'a Value
     })
 }
 
-/// The pending asks an item running here (`own:`, never a waiting `here:`) holds through an
+/// The pending asks an item running here (`own:`) holds through an
 /// `ask:<id>[=<option>]` tag, one id per line. They are this session's to wait on, whoever posted
 /// them: the qheld hand-over (ar-764) takes such an ask from its poster, and gave it to nobody, so
 /// the holder read STALLED (ar-5878: agent-39, OtPvmy, 9h).
@@ -178,9 +178,9 @@ pub fn held_asks(pending: &str, items: &str, rel: &str) -> String {
 
 /// The pending asks the item's earlier sessions filed (its `sessions:`, in order, before `me`), one
 /// id per line, skipping a session a panel row shows live: it owns its ask (ar-4650). `rel` is
-/// item_of's answer (`own:` or `here:`), `panel` the agent-panel rows (JSON lines).
+/// item_of's answer (`own:`), `panel` the agent-panel rows (JSON lines).
 pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -> String {
-    let Some(own) = own_list(rel, &["own", "here"]) else {
+    let Some(own) = own_list(rel, &["own"]) else {
         return String::new();
     };
     let live: HashSet<String> = values(panel)
@@ -493,11 +493,6 @@ mod tests {
             "Tag1\n",
             "a closed ask holds nothing"
         );
-        assert_eq!(
-            held_asks(p, items, "here:a"),
-            "",
-            "a waiting item holds no ask"
-        );
         assert_eq!(held_asks(p, items, "-"), "");
         let panel = r#"{"session_id":"sid-live"}"#;
         assert_eq!(
@@ -506,7 +501,7 @@ mod tests {
             "only sessions before this one, a live one owns its own"
         );
         assert_eq!(
-            item_asks(p, items, "here:a", "sid-other", ""),
+            item_asks(p, items, "own:a", "sid-other", ""),
             "Live1\nNew1\nOld1\n",
             "not in the list: every session"
         );

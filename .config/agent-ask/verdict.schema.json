@@ -42,6 +42,7 @@
           "taste",
           "unclear-ask",
           "against-precedent",
+          "fleet-scope",
           "reversible",
           "grounded",
           "impact"
@@ -140,6 +141,24 @@
               }
             },
             "description": "A listed past disagreement covers this same decision"
+          },
+          "fleet-scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "evidence",
+              "met"
+            ],
+            "properties": {
+              "evidence": {
+                "type": "string",
+                "description": "The words of the ask that show it, quoted, written before met; empty when there are none"
+              },
+              "met": {
+                "type": "boolean"
+              }
+            },
+            "description": "The answer adds a machine, host or role to the fleet, or breaks a rule the human set"
           },
           "reversible": {
             "type": "object",

@@ -143,17 +143,16 @@ pub fn route_op(ctx: &Ctx, line: &str) -> i32 {
     0
 }
 
-/// `pass-roles DUE`: a pass prompt's roles, `Roles due: <roles>` and, unless none, where to read
+/// A pass prompt's roles for its due lines: `Roles due: <roles>` and, unless none, where to read
 /// for each. A table that cannot be read routes nothing (run_locked required it first).
-pub fn pass_roles_op(ctx: &Ctx, due: &str) -> i32 {
+pub fn pass_roles(ctx: &Ctx, due: &str) -> String {
     let t = Table::read(&ctx.functions).unwrap_or(Table(Vec::new()));
     let routes = t.routes_for(&due.lines().collect::<Vec<_>>());
     let roles = roles(&routes);
-    println!("Roles due: {roles}");
-    if roles != "none" {
-        println!("Read, per role:\n{}", block(&routes));
+    if roles == "none" {
+        return format!("Roles due: {roles}\n");
     }
-    0
+    format!("Roles due: {roles}\nRead, per role:\n{}\n", block(&routes))
 }
 
 #[cfg(test)]

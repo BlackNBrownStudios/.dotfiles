@@ -786,8 +786,8 @@ $LI"
   git -C "$REPO" init -q
   run "$CHECK" shooter --stage dev
   assert_line --regexp '^FAIL +dev +A build profile'
-  mkdir -p "$REPO/scripts/build/games" "$REPO/Assets/Playground/Tests/Runtime"
-  printf '{}\n' > "$REPO/scripts/build/games/shooter.json"
+  mkdir -p "$REPO/config/games" "$REPO/Assets/Playground/Tests/Runtime"
+  printf '{}\n' > "$REPO/config/games/shooter.json"
   run "$CHECK" shooter --stage dev
   assert_line --regexp '^FAIL +dev +A build profile'
   printf 'class ShooterArenaPlayTests {}\n' > "$REPO/Assets/Playground/Tests/Runtime/ShooterArenaPlayTests.cs"
@@ -795,7 +795,7 @@ $LI"
   run "$CHECK" shooter --stage dev
   assert_line --regexp '^PASS +dev +A build profile'
   # The playground project is the repo itself; its games carry the row on their own projects.
-  rm "$REPO/scripts/build/games/shooter.json"
+  rm "$REPO/config/games/shooter.json"
   jq --arg r "$REPO" '.trackers["games-canon"] += {lab: "personal", type: "game"}' "$PROJECT_MAP_FILE" > "$PROJECT_MAP_FILE.new" && mv "$PROJECT_MAP_FILE.new" "$PROJECT_MAP_FILE"
   mkdir -p "$ROOTS/games-canon"; printf '# games\nVersion: v0.1.0 #dev\n' > "$ROOTS/games-canon/README.md"; printf '# g\n' > "$ROOTS/games-canon/summary.md"
   run "$CHECK" games-canon --stage dev
@@ -842,9 +842,9 @@ $LI"
     run "$CHECK" shooter --stage beta
     assert_line --regexp "^FAIL +[a-z]+ +${r##*| }"
   done
-  mkdir -p "$root/Resources/Games" "$REPO/scripts/build/games" "$REPO/Assets/Br" "$REPO/docs/games" "$REPO/store/shooter"
+  mkdir -p "$root/Resources/Games" "$REPO/config/games" "$REPO/Assets/Br" "$REPO/docs/games" "$REPO/store/shooter"
   printf '{"standalone": true, "titleScreen": {"modes": [{"label": "Play", "game": "shooter"}]}}\n' > "$root/Resources/Games/shooter.json"
-  printf '{"branding": {"icon": "Assets/Br/icon.png", "splash": ["Assets/Br/splash.png", "Assets/Br/splash2.png"]}}\n' > "$REPO/scripts/build/games/shooter.json"
+  printf '{"branding": {"icon": "Assets/Br/icon.png", "splash": ["Assets/Br/splash.png", "Assets/Br/splash2.png"]}}\n' > "$REPO/config/games/shooter.json"
   touch "$REPO/Assets/Br/icon.png" "$REPO/Assets/Br/splash.png" "$REPO/Assets/Br/splash2.png"
   printf '# Shooter: look\n\n## Taste\n\nDraft\n' > "$REPO/docs/games/shooter-look.md"
   printf '{"rating": {"answers": {"violence": "fantasy"}}}\n' > "$REPO/store/shooter/game.json"
@@ -870,6 +870,36 @@ $LI"
   printf '{"rating": {"answers": {}}}\n' > "$REPO/store/shooter/game.json"
   real_row 'beta | game | Content rating done'; run "$CHECK" shooter --stage beta
   assert_line --regexp '^FAIL +beta +Content rating done'
+}
+
+# DodginBalls keeps its own game file standalone:false and boots its title from dodgeball-match, a
+# game in a shared stage folder that its build profile names as titleGame.
+@test "stages.md: the title screen row follows the build profile's titleGame anywhere under Assets" {
+  local own="$REPO/Assets/Games/Shooter/Resources/Games" title="$REPO/Assets/Stages/Arena/Resources/Games"
+  mkdir -p "$own" "$title" "$REPO/config/games"
+  printf '{"standalone": false}\n' > "$own/shooter.json"
+  printf '{"standalone": true, "titleScreen": {"modes": [{"label": "Play", "game": "shooter-match"}]}}\n' > "$title/shooter-match.json"
+  printf '{"standalone": true, "titleScreen": {"modes": []}}\n' > "$title/shooter-match.json.meta"
+  real_row 'alpha | game | A title screen'
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^FAIL +alpha +A title screen'
+  printf '{"titleGame": "shooter-match"}\n' > "$REPO/config/games/shooter.json"
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^PASS +alpha +A title screen'
+  # NEGATIVE CONTROLS: a title game with no modes, a second copy of it, a title game that is not there.
+  printf '{"standalone": true, "titleScreen": {"modes": []}}\n' > "$title/shooter-match.json"
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^FAIL +alpha +A title screen'
+  printf '{"standalone": true, "titleScreen": {"modes": [{"label": "Play"}]}}\n' > "$title/shooter-match.json"
+  mkdir -p "$REPO/Assets/Stages/Copy/Resources/Games" && cp "$title/shooter-match.json" "$REPO/Assets/Stages/Copy/Resources/Games/"
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^FAIL +alpha +A title screen'
+  rm -r "$REPO/Assets/Stages/Copy"
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^PASS +alpha +A title screen'
+  printf '{"titleGame": "shooter-gone"}\n' > "$REPO/config/games/shooter.json"
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^FAIL +alpha +A title screen'
 }
 
 @test "stages.md: the store listing row reads a game's listing.json or an app's metadata.yaml" {

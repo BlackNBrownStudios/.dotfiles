@@ -487,9 +487,8 @@ parked_lines() { sess_store parked-lines --dir "$PARKED_DIR" <<<"$1"; }
 # claude started: worktree names are recycled (fleet-dispatch claude_gone reads the same rule).
 # A fleet worker's row is <host>@<server>:<session>, while its item records the bare <server>:<session>: with its
 # sessions: id it is here too (ar-5878: every razer row read moved:, so its item's asks and plan went unread).
-# An item still running or waiting here wins over one that moved on; an item that recorded no
-# session: (added by hand, `add --running`) is here when it names this Claude session, and
-# here:<slug> is one waiting here, which decides no bucket but names the item on the row. An item whose host: names
+# An item still running here wins over one that moved on; an item that recorded no
+# session: (added by hand, `add --running`) is here when it names this Claude session. An item whose host: names
 # another machine than the row's (the <host>@ prefix of a worker's row, else FLEET_HOST) is that machine's unless this
 # session is the newest in its sessions:: joined by the tmux name alone it is no match (worktree and tmux names repeat
 # on every machine), and joined by an older session id it moved on, never here (ar-8936).
@@ -509,11 +508,10 @@ item_of() {
       if (!bysid && !bysess) next
       onhost = ($8 == "" || $8 == "-" || rhost == "" || $8 == rhost || (sid != "" && last_sid($3) == sid))
       if (!bysid && !onhost) next
-      if (($1 == "running" || $1 == "waiting" || $1 == "review") && onhost && ($2 == me || (bysid && ($2 == "-" || $2 == bare)))) {
+      if (($1 == "running" || $1 == "review") && onhost && ($2 == me || (bysid && ($2 == "-" || $2 == bare)))) {
         if ($1 == "running") own = own (own == "" ? "" : ",") $4
-        else if ($1 == "review") { if (rev == "") rev = $4 " pr " ($6 == "" ? "-" : $6); next }
-        if (hereslug == "") hereslug = $4
-        here = 1; next
+        else if (rev == "") rev = $4 " pr " ($6 == "" ? "-" : $6)
+        next
       }
       if ($1 == "done" && !bysid && !(start ~ /^[0-9]+$/ && $5 + 0 >= start + 0)) next
       # A done item that gave its work up (cancelled or failed) says so, with the PR it recorded: its open PR then stays
@@ -525,7 +523,6 @@ item_of() {
     }
     END {
       if (own != "") print "own:" own
-      else if (here) print "here:" hereslug
       else if (rev != "") print "review:" rev
       else if (moved != "") print "moved:" moved
       else print "-"
@@ -568,12 +565,12 @@ canonical_plan() {
   if [ -n "$c" ] && [ "$(stat -L -c %Y "$c")" -ge "$(stat -c %Y "$f")" ]; then printf '%s\n' "$c"; else printf '%s\n' "$f"; fi
 }
 
-# own_slugs <item_of's answer> -> the comma list of slugs it joined to this session (own:a,b running here, or
-# the one waiting here), else nothing. They are the session's own work, not a phase handed off, so they hold no
+# own_slugs <item_of's answer> -> the comma list of slugs it joined to this session (own:a,b running here), else
+# nothing. They are the session's own work, not a phase handed off, so they hold no
 # plan phase: the phase is this session's next one until it lands (ar-475: dotfiles-agent-4 read DONE while P4
 # was its own running item, joined by sessions: alone).
 own_slugs() {
-  case "$1" in own:* | here:*) local s="${1#*:}"; printf '%s' "${s%% *}" ;; esac
+  case "$1" in own:*) local s="${1#*:}"; printf '%s' "${s%% *}" ;; esac
 }
 
 # chain_hold <queue lines: q_row> <comma list of a session's item slugs> <item_of's relation> -> the slug of another session's item
@@ -585,7 +582,7 @@ own_slugs() {
 # session's to resolve. One of the session's own slugs is no wait either: it holds nothing back that the session is not
 # itself doing.
 chain_hold() {
-  case "${3:-}" in own | review | here) ;; *) return 0 ;; esac
+  case "${3:-}" in own | review) ;; *) return 0 ;; esac
   [ -n "${2:-}" ] && [ "${2:--}" != - ] || return 0
   jq -rn --arg own ",$2," '[inputs] as $all
     | [$all[] | select(.state != "done" and (.slug as $s | $own | contains("," + $s + ",")))
@@ -594,11 +591,11 @@ chain_hold() {
 }
 
 # dispatch_tag <collect's items: "<slug>\t<project>: <slug>" lines> <item_of's relation> <its comma list of slugs>
-# -> the row's [dispatch: <project>: <slug>] tag, else -. It is the row's own item by item_of's join (own, here,
+# -> the row's [dispatch: <project>: <slug>] tag, else -. It is the row's own item by item_of's join (own,
 # review), never its tmux lane: a recycled lane would show the previous Claude's item (ar-860).
 dispatch_tag() {
   local d=
-  case "$2" in own | here | review) d="$(awk -F'\t' -v sl=",$3," 'index(sl, "," $1 ",") { print $2; exit }' <<<"$1")" ;; esac
+  case "$2" in own | review) d="$(awk -F'\t' -v sl=",$3," 'index(sl, "," $1 ",") { print $2; exit }' <<<"$1")" ;; esac
   printf '%s' "${d:--}"
 }
 
@@ -674,7 +671,7 @@ phases_word() {
 #                 a PR of its own>
 #                <item: the queue item this session worked, by its sessions: or session:, as
 #                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
-#                 requeued or running in another session, here:<slug> waiting here,
+#                 requeued or running in another session,
 #                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
 #                 handed:<slug> pr <n> when another open item names the open PR in its pr: or is its land step (handed_item), handed:row:<id> pr <n>
 #                 when the item was returned to its gated board row and the row names the PR (handed back), or ->

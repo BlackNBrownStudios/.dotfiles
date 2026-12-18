@@ -230,7 +230,7 @@ fn kept<T: ?Sized, P: Deref<Target = T>>(r: &Option<Result<P, String>>) -> cards
 const VIEW_SECS: u64 = 30; // mechanism: how stale a drawn age may be
 
 /// The Home build over its reads, kept while each is the same one (`ViewCache`): `/api/home`, the
-/// badge, a waiting item's cards and the cards' Needs you each take this one build.
+/// badge, an ask-held item's cards and the cards' Needs you each take this one build.
 static HOME: ViewCache<Home, VIEW_SECS, HomeKey> = ViewCache::new("home-view");
 type HomeKey = (
     Same<crate::HomeParts>,

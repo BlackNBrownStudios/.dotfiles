@@ -123,12 +123,13 @@ Four dispatch lines stay conf-only: `DISPATCH_CLEANUP_PROJECTS`, `DISPATCH_PROFI
 
 ## Models
 
-The `model.*` rows are three lines of model-lane's `lanes.yaml` (private, `~/.claude/skills/model-lane/lanes.yaml`; `MODEL_LANE_YAML` moves it, for a test), each row's `path` naming its line. model-lane holds those lines as its defaults and runs `settings overrides model` once per call, laying each override at its path before its own checks; a failed read stops it with the reason, so a rollback the human set is never run past on the defaults.
+The `model.*` rows are four lines of model-lane's `lanes.yaml` (private, `~/.claude/skills/model-lane/lanes.yaml`; `MODEL_LANE_YAML` moves it, for a test), each row's `path` naming its line. model-lane holds those lines as its defaults and runs `settings overrides model` once per call, laying each override at its path before its own checks; a failed read stops it with the reason, so a rollback the human set is never run past on the defaults.
 
 | Key | Line | Who |
 | --- | --- | --- |
 | `model.LANE_MODE` | `mode`: `auto`, or `shadow`, the rollback that routes everything on opus | human |
 | `model.TRIAL_SHARE.<lane>` | `lanes.<lane>.trial_share`: one in N of the lane's classed LLM picks runs on a trial, 0 none | any |
+| `model.PROBATION_SHARE.<lane>` | `lanes.<lane>.probation_share`: one in N of a class's picks runs on a pair the bad-rate bar sent back for it, so it can earn its return; by default 4 times `trial_share`, 0 none | any |
 | `model.CODEX_FILL_TARGET` | `fill.codex:sol.target`: the percent of the week gone that codex:sol's used share keeps up with | any |
 
 `model.PROMOTE_BARS` and `model.TRAINEE_BARS` are locked: tuned numbers under provisional rules with revisit triggers, changed by a PR to `lanes.yaml`. `settings_registry.bats` checks every lane with a `trial_share` has its row. `settings promote` refuses the group, since it writes `NAME=value` lines only.

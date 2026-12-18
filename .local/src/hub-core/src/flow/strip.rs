@@ -7,7 +7,7 @@ use crate::pipeline::{Pipeline, Step};
 
 /// The steps past the board the head weighs by the work they held: the queue's states, so a
 /// board or inbox that is a store by design never heads the rail for its size alone.
-pub(super) const IN_FLIGHT: [&str; 4] = ["queued", "running", "review", "waiting"];
+pub(super) const IN_FLIGHT: [&str; 3] = ["queued", "running", "review"];
 
 /// How many reasons a strip names.
 const REASONS: usize = 2; // mechanism: a display limit, what fits under a state
@@ -27,16 +27,11 @@ pub(super) fn held_work(p: &Pipeline) -> Vec<(&'static str, &Step, f64)> {
 }
 
 /// The work a state's node held in 24h, with its share of the in-flight work in whole percent:
-/// waiting's counts toward running, the node it opens (`entry_of`). None for a store (inbox,
-/// backlog) or none reported; the share is None when a step did not report, since a partial
+/// None for a store (inbox, backlog) or none reported; the share is None when a step did not report, since a partial
 /// total would inflate it.
 fn node_work(p: &Pipeline, key: &str) -> Option<(f64, Option<f64>)> {
     let held = held_work(p);
-    let mine: Vec<f64> = held
-        .iter()
-        .filter(|h| super::entry_of(h.0) == key)
-        .map(|h| h.2)
-        .collect();
+    let mine: Vec<f64> = held.iter().filter(|h| h.0 == key).map(|h| h.2).collect();
     if mine.is_empty() {
         return None;
     }

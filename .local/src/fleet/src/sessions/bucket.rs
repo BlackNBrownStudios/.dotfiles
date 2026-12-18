@@ -524,18 +524,25 @@ fn conflicts(f: &Facts, rule: &Rule) -> ControlFlow<String, &'static str> {
     if f.state() != "OPEN" || f.or_dash(16) != "yes" {
         return Continue("");
     }
-    let ready = match f.ci() {
-        "PASS" => true,
-        "FAIL" | "NOSTART" | "PENDING" => false,
-        _ => f.status() == "idle" && ge(f.idle(), rule.idle_min),
-    };
-    if ready {
+    if conflict_ready(f, rule) {
         return Break(format!(
             "STALLED PR #{} conflicts with the default branch",
             f.pr()
         ));
     }
     Continue(", conflicts with the default branch")
+}
+
+/// An open PR that conflicts with its base and is otherwise ready (its CI green, or unknown on a
+/// quiet session): the one test of the STALLED-conflict bucket (conflicts) and of its blocker (open_blockers).
+fn conflict_ready(f: &Facts, rule: &Rule) -> bool {
+    f.state() == "OPEN"
+        && f.or_dash(16) == "yes"
+        && match f.ci() {
+            "PASS" => true,
+            "FAIL" | "NOSTART" | "PENDING" => false,
+            _ => f.status() == "idle" && ge(f.idle(), rule.idle_min),
+        }
 }
 
 /// An idle session's bucket when a subagent or a detached gate holds it, else the note its work
@@ -624,7 +631,7 @@ pub fn work_blockers(ids: &str, f: &Facts, rule: &Rule) -> String {
         "1" => {
             match f.state() {
                 "MERGED" => merged_blockers(f, &mut w),
-                "OPEN" => open_blockers(f, &mut w),
+                "OPEN" => open_blockers(f, rule, &mut w),
                 "CLOSED" if !w.merged => w.b.push(format!("PR #{} closed without merging", f.pr())),
                 "CLOSED" => {}
                 _ => no_pr_blockers(f, rule, &mut w),
@@ -670,10 +677,17 @@ fn merged_blockers(f: &Facts, w: &mut Blockers) {
     }
 }
 
-fn open_blockers(f: &Facts, w: &mut Blockers) {
+fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
     let (pr, dirty, in_pr, item, wait) = (f.pr(), f.dirty(), f.in_pr(), f.item(), f.wait_on());
     if handed_off(item, pr, dirty, in_pr, f.job()) {
         w.merged = true;
+        // Its own item parked in review leaves merging the base in to this session, so a conflict that reads
+        // STALLED (conflicts) keeps it: dotfiles-agent-14 read STALLED with PR #6116 conflicting and parked for
+        // review, and its close verdict read "now: quiet 60m, nothing to land" (ar-10282). A PR handed to another
+        // item is that item's to merge up.
+        if item.starts_with("review:") && conflict_ready(f, rule) {
+            w.b.push(format!("PR #{pr} open, conflicts with the default branch"));
+        }
     } else if let Some(v) = wait.strip_prefix("failed ") {
         if validate_failed_done(item, dirty, in_pr) {
             (w.merged, w.left) = (true, true);
@@ -842,6 +856,41 @@ mod tests {
         assert_eq!(
             session_bucket(&none, &r),
             "STALLED PR #9 conflicts with the default branch"
+        );
+    }
+
+    #[test]
+    fn a_conflicting_pr_handed_to_its_item_is_still_a_blocker() {
+        // dotfiles-agent-14, 2026-12-17 18:51: PR #6116 parked for review with its item, conflicting, quiet 60m (ar-10282).
+        let r = rule();
+        let row = at(
+            "idle 0 0 0 60 1 0 0 6116 OPEN PASS 1 - - - yes",
+            &[(20, "review:what-coudl-we-cut-tidy-fairy-p10 pr 6116")],
+        );
+        assert_eq!(
+            session_bucket(&row, &r),
+            "STALLED PR #6116 conflicts with the default branch"
+        );
+        assert_eq!(
+            work_blockers("", &row, &r),
+            "PR #6116 open, conflicts with the default branch"
+        );
+        // NEGATIVE CONTROLS: a PR handed to another item, or left with an item that moved on, is not this
+        // session's to merge up; clean, the handoff holds nothing here; a running PR's conflict only rides along.
+        assert_eq!(work_blockers("", &row.with(20, "handed:x pr 6116"), &r), "");
+        assert_eq!(
+            work_blockers("", &row.with(20, "moved:s moved on (cancelled)"), &r),
+            ""
+        );
+        assert_eq!(work_blockers("", &row.with(16, "no"), &r), "");
+        assert!(
+            session_bucket(&row.with(16, "no"), &r).starts_with("DONE PR #6116 parked for review")
+        );
+        assert_eq!(work_blockers("", &row.with(11, "PENDING"), &r), "");
+        // A PR still this session's names its CI, never a second conflict line.
+        assert_eq!(
+            work_blockers("", &row.with(20, "-"), &r),
+            "PR #6116 open, CI PASS; no plan file and nothing merged"
         );
     }
 

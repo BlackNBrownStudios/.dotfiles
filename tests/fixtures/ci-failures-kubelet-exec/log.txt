@@ -1,0 +1,64 @@
+fast tier (unit 35/59)	UNKNOWN STEP	﻿2026-12-16T00:32:55.2171294Z Current runner version: '2.339.0'
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2178147Z Runner name: 'arc-repo-dotfiles-pods-runner-86k5d'
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2179100Z Runner group name: 'Default'
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2180087Z Machine name: 'arc-repo-dotfiles-pods-runner-86k5d'
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2183684Z ##[group]GITHUB_TOKEN Permissions
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2186118Z Contents: read
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2186725Z Metadata: read
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2187395Z Packages: read
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2188017Z ##[endgroup]
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2190475Z Secret source: Actions
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2191548Z Cache mode: write
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2192382Z Prepare workflow directory
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2818359Z Prepare all required actions
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.2890982Z Getting action download info
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.6750443Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.7263784Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:55.9308658Z Complete job name: fast tier (unit 35/59)
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:56.0062598Z ##[group]Run '/home/runner/hook-template/hook.js'
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:56.0066378Z shell: /home/runner/externals/node24/bin/node {0}
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:32:56.0067343Z ##[endgroup]
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.7681613Z dotfiles-pods hook: resize requested, arc-repo-dotfiles-pods-runner-86k5d 50m, arc-repo-dotfiles-pods-runner-86k5d-workflow 950m
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8017192Z ##[group]Run rc=0
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8017664Z ^[[36;1mrc=0^[[0m
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8018305Z ^[[36;1mtimeout 30 git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$HEAD_REF" >/dev/null || rc=$?^[[0m
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8019373Z ^[[36;1m[ "$rc" != 2 ] || { echo "::error::$HEAD_REF is gone (the queue dropped or merged this group), so this run tests nothing it will merge"; exit 1; }^[[0m
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8020339Z ^[[36;1m[ "$rc" = 0 ] || echo "::warning::git ls-remote exited $rc reading $HEAD_REF; running the job"^[[0m
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8021320Z shell: bash -e {0}
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8021771Z env:
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8022142Z   SHARD_HOSTED_SPEED: 3
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8022478Z   SHARD_POOL_SECONDS: 175
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8022812Z   TEST_IMAGE_KIND: lean
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8023339Z   HEAD_REF: refs/heads/gh-readonly-queue/main/pr-5917-9c70e9be844cbe5a66beda766b4c42b4440ad2b4
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8023936Z ##[endgroup]
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8124850Z ##[group]Run '/home/runner/hook-template/hook.js'
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8127145Z shell: /home/runner/externals/node24/bin/node {0}
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:03.8127760Z ##[endgroup]
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.6531229Z ##[error]Error: failed to run script step: Internal error occurred: error sending request: Post "https://192.0.2.8:10250/exec/arc-runners/arc-repo-dotfiles-pods-runner-86k5d-workflow/job?command=sh&command=-e&command=%2F__w%2F_temp%2F41b10f60-f8e8-11f1-a61e-b34e8555ba77.sh&error=1&output=1": EOF
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.6625986Z ##[error]Process completed with exit code 1.
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.6725009Z ##[error]Executing the custom container implementation failed. Please contact your self hosted runner administrator.
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7054829Z ##[group]Run actions/upload-artifact@v4
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7055242Z with:
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7055499Z   name: junit-unit-34
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7055791Z   path: tests/artifacts/junit/
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7056094Z   if-no-files-found: ignore
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7056370Z   retention-days: 14
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7056636Z   compression-level: 6
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7056917Z   overwrite: false
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7057179Z   include-hidden-files: false
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7057461Z env:
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7057725Z   SHARD_HOSTED_SPEED: 3
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7058044Z   SHARD_POOL_SECONDS: 175
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7058342Z   TEST_IMAGE_KIND: lean
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7058613Z ##[endgroup]
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7124071Z ##[group]Run '/home/runner/hook-template/hook.js'
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7125968Z shell: /home/runner/externals/node24/bin/node {0}
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:04.7126541Z ##[endgroup]
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:05.7393724Z (node:22) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:05.7395048Z (Use `node --trace-deprecation ...` to show where the warning was created)
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:05.7401008Z No files were found with the provided path: tests/artifacts/junit/. No artifacts will be uploaded.
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:05.7664732Z ##[group]Run '/home/runner/hook-template/hook.js'
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:05.7666388Z shell: /home/runner/externals/node24/bin/node {0}
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:05.7666934Z ##[endgroup]
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:06.6979726Z dotfiles-pods hook: arc-repo-dotfiles-pods-runner-86k5d-workflow cpu back to 0 before its delete
+fast tier (unit 35/59)	UNKNOWN STEP	2026-12-16T00:33:10.2866467Z Cleaning up orphan processes

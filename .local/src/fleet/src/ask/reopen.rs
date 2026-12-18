@@ -293,7 +293,7 @@ fn answer_item(env: &Env, ask: &Ask, sid: &str) -> Item {
     let slug = slot(ask, sid);
     match item_field(env, &slug, "state").as_str() {
         "queued" => return Item::Queued(slug),
-        "running" | "waiting" | "review" => return Item::Active(Some(slug)),
+        "running" | "review" => return Item::Active(Some(slug)),
         _ => {}
     }
     let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");

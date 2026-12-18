@@ -190,9 +190,9 @@ EOF
   p 'fix(game): the menu crashes on resume again' fix game 'the menu crashes on resume again'
   p 'feat(game): leaderboard sounds' feat game 'leaderboard sounds'
   run judge "$(r gm-7 'fix(game): the menu crashes on resume'; r gm-8 'chore(docs): tidy the glossary')"
-  grep -qxF '## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  grep -qxF '## Queue items near each row (queued, running, in review, or landed in the last 14 days)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   run sed -n '/^## Queue items near each row/,/^## Answer/p' "$NOTES_FIXTURE/prompt"
-  assert_output $'## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): the menu crashes on resume\n- fix-landed (landed, o/game#5): menu crashes on resume from sleep\n\n## Answer'
+  assert_output $'## Queue items near each row (queued, running, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): the menu crashes on resume\n- fix-landed (landed, o/game#5): menu crashes on resume from sleep\n\n## Answer'
   # NEGATIVE CONTROL: with DISPATCH_TWIN_TOP 0 no row is shown the queue, and the rows still go
   DISPATCH_TWIN_TOP=0 run judge "$(r gm-7 'fix(game): the menu crashes on resume')"
   run grep -c 'Queue items near' "$NOTES_FIXTURE/prompt"
@@ -212,7 +212,7 @@ EOF
   refute_output --partial 'Argument list too long'
   refute_output --partial 'could not match the rows to the queue'
   run sed -n '/^## Queue items near each row/,/^## Answer/p' "$NOTES_FIXTURE/prompt"
-  assert_output $'## Queue items near each row (queued, running, waiting, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): the menu crashes on resume\n\n## Answer'
+  assert_output $'## Queue items near each row (queued, running, in review, or landed in the last 14 days)\n\nRow 1:\n- twin-open (queued): the menu crashes on resume\n\n## Answer'
 }
 
 @test "judge: the call's schema holds the reply to exactly as many verdicts as rows (ucp-469)" {

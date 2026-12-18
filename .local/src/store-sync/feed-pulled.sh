@@ -53,10 +53,10 @@ feed_pulled() {
   return 0
 }
 
-# path_state <path under queue/> -> the item's state dir: queued, running, waiting, review or done; rc 1 for
+# path_state <path under queue/> -> the item's state dir: queued, running, review or done; rc 1 for
 # any other path (a log, the queue's own files) or none.
 path_state() {
-  [[ "$1" =~ ^queue/(queued|running|waiting|review)/[^/]+\.md$ ]] && { echo "${BASH_REMATCH[1]}"; return 0; }
+  [[ "$1" =~ ^queue/(queued|running|review)/[^/]+\.md$ ]] && { echo "${BASH_REMATCH[1]}"; return 0; }
   [[ "$1" =~ ^queue/done/[^/]+/[^/]+\.md$ ]] && { echo "done"; return 0; }
   return 1
 }

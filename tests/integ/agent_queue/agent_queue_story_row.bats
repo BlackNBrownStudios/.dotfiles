@@ -83,14 +83,14 @@ load 'common'
 }
 
 # The row's section follows the item (Now while it runs, Next up once requeued), so every move to
-# running marks the row and a move back to queued unmarks it; waiting keeps the mark, and an item
+# running marks the row and a move back to queued unmarks it; review keeps the mark, and an item
 # with no row writes nothing (the negative control).
-@test "a move to running marks the item's row run, back to queued starts it again, waiting leaves it" {
+@test "a move to running marks the item's row run, back to queued starts it again, review leaves it" {
   story_notes
   "$AQ" add --project game --epic lv-3 --slug menus "feat(menu): live main menus" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" move menus running >/dev/null
-  "$AQ" move menus waiting >/dev/null
+  "$AQ" move menus review >/dev/null
   "$AQ" move menus queued >/dev/null
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 'notes --profile bnb ptask level --owner agent run lv-9
@@ -496,14 +496,14 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
     sed -i "0,/^from: .*/s//from: board:game:gm-8/" "$f"
     grep -q '^row: ' "$f" && sed -i 's/^row: .*/row: game:gm-8/' "$f" || sed -i '0,/^from: /s/^\(from: .*\)$/\1\nrow: game:gm-8/' "$f"
   done
-  "$AQ" move third-apply waiting >/dev/null
+  "$AQ" move third-apply review >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" move first-apply done --status ok
   assert_success
   assert_line 'first-apply: board row gm-8 left open, second-apply still works it'
   run grep -c ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # an item waiting on the human still works the row
+  # an item in review still works the row
   run "$AQ" move second-apply done --status ok
   assert_success
   assert_line 'second-apply: board row gm-8 left open, third-apply still works it'

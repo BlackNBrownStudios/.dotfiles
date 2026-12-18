@@ -3,7 +3,7 @@
 //! line stays out while it is still due, and a line the last pass was given and left as it was
 //! comes back first, as `unhandled:`. That is the proof the shepherd handled what it saw. Only a
 //! line handed to a pass (`.handed`) can be owed: a run that starts no pass ([`no_pass_why`])
-//! checks with FLEET_SHEPHERD_HAND=0, so a line it held back comes to the next pass plain. While
+//! checks without handing them over, so a line it held back comes to the next pass plain. While
 //! the last pass is still working it may yet reach a line, so its lines come back plain and nothing
 //! is counted against it. A line owed `--unhandled-min` after it was handed (not after it was first
 //! due: the debounce may hold it first) pages the human high, once: on 2026-11-04 the passes
@@ -21,7 +21,6 @@
 
 use super::routes::Table;
 use super::{ledger, stats, sys, Ctx};
-use crate::acct::accounts::env_set;
 use crate::ere::Ere;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -231,8 +230,9 @@ fn page_owed(ctx: &Ctx, k: &Keyer, line: &str, key: &str, mins: i64, paged: &mut
     paged.insert(key.to_string());
 }
 
-/// The due lines a pass still owes, owed (`unhandled: `) ones first; the ledger files updated.
-pub fn receipts(ctx: &Ctx, table: &Table, due: &[String]) -> Vec<String> {
+/// The due lines a pass still owes, owed (`unhandled: `) ones first; the ledger files updated. With
+/// `hand`, the lines are handed to the pass that runs the check; a run hands its new pass its own.
+pub fn receipts(ctx: &Ctx, table: &Table, due: &[String], hand: bool) -> Vec<String> {
     for f in [".due", ".skipped", ".paged", ".handed"] {
         sys::touch(&file(ctx, f));
     }
@@ -252,7 +252,7 @@ pub fn receipts(ctx: &Ctx, table: &Table, due: &[String]) -> Vec<String> {
     filter_rows(&file(ctx, ".paged"), |r| keys.contains(r));
     // what is handed stays handed while it is due; a check a pass runs hands it what it sees
     filter_rows(&file(ctx, ".handed"), |r| keys.contains(field(r, 0)));
-    if env_set("FLEET_SHEPHERD_HAND").as_deref() != Some("0") {
+    if hand {
         hand_keys(ctx, &t.given.join("\n"));
     }
     // a rename, because skip reads it too
@@ -338,17 +338,6 @@ fn count_unhandled(ctx: &Ctx, urgent: &Ere, t: &Tally, early: bool) {
     let _ = sys::replace(&p, &body);
 }
 
-/// `due-keys`: the key of each non-empty stdin line, a line each.
-pub fn due_keys_op() -> i32 {
-    let mut all = String::new();
-    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut all);
-    let k = Keyer::new();
-    for l in all.lines().filter(|l| !l.is_empty()) {
-        println!("{}", k.key(l));
-    }
-    0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,7 +386,7 @@ mod tests {
         )
         .unwrap();
         let due = ["watch: x", "finding: z", "pace: new"].map(String::from);
-        let out = receipts(&c, &t, &due);
+        let out = receipts(&c, &t, &due, true);
         assert_eq!(out, ["unhandled: watch: x", "pace: new"]);
         let handed = sys::slurp(&c.ledger.join(".handed"));
         assert!(

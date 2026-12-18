@@ -38,18 +38,6 @@ fn timing_reads_each_stage_from_the_stamps_at_an_injected_now() {
     );
     assert_eq!(
         timed(
-            r#"{"slug":"w","state":"waiting","queued":"2026-11-06T09:00:00Z","started":"2026-11-06T09:10:00Z","waiting":"2026-11-06T11:00:00Z","task":"t"}"#
-        ),
-        Timing {
-            in_state: Some(60),
-            wait: Some(10),
-            run: Some(110),
-            lead: Some(180)
-        },
-        "waiting: its run stops when it went to the human"
-    );
-    assert_eq!(
-        timed(
             r#"{"slug":"p","state":"review","queued":"2026-11-06T09:00:00Z","started":"2026-11-06T09:10:00Z","review":"2026-11-06T11:00:00Z","task":"t"}"#
         ),
         Timing {
@@ -366,7 +354,7 @@ fn an_unread_fleet_state_never_says_no_session() {
 }
 
 #[test]
-fn the_hold_cell_says_what_every_waiting_or_review_row_waits_on() {
+fn the_hold_cell_says_what_every_held_or_review_row_waits_on() {
     let item = |state: State, f: &dyn Fn(&mut Item)| {
         let mut i = Item {
             state,
@@ -376,26 +364,12 @@ fn the_hold_cell_says_what_every_waiting_or_review_row_waits_on() {
         i
     };
     let cell = |i: &Item| i.waits_for();
-    let waiting = |f: &dyn Fn(&mut Item)| cell(&item(State::Waiting, f));
     assert_eq!(
-        waiting(&|i| {
-            i.extra.insert("ask".into(), "OBAJTo=a".into());
-        })
-        .as_deref(),
+        cell(&item(State::Queued, &|i| i.tags = "night ask:OBAJTo=a".into())).as_deref(),
         Some("ask OBAJTo")
     );
-    assert_eq!(
-        waiting(&|i| {
-            i.extra.insert("report".into(), "docs/x.md".into());
-        })
-        .as_deref(),
-        Some("report")
-    );
-    assert_eq!(
-        waiting(&|i| i.note = Some(crate::display::Shown::note("no hardware arrived"))).as_deref(),
-        Some("parked")
-    );
-    assert_eq!(waiting(&|_| {}).as_deref(), Some("question"));
+    // NEGATIVE CONTROL: a queued item with no ask tag waits on nothing.
+    assert_eq!(cell(&item(State::Queued, &|_| {})), None);
     assert_eq!(
         cell(&item(State::Review, &|_| {})).as_deref(),
         Some("merge")
@@ -493,7 +467,7 @@ fn the_table_opens_in_exceptions_first_order() {
             "\n",
             r#"{"slug":"new","state":"done","finished":"2026-11-06T11:00:00Z","task":"t"}"#,
             "\n",
-            r#"{"slug":"need","state":"waiting","waiting":"2026-11-06T10:00:00Z","started":"2026-11-06T09:30:00Z","task":"t"}"#,
+            r#"{"slug":"need","state":"queued","tags":"ask:a1","started":"2026-11-06T09:30:00Z","task":"t"}"#,
         )),
         ..Queue::default()
     };
@@ -522,7 +496,7 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
             "\n",
             r#"{"slug":"second","state":"queued","priority":"low","from":"human","task":"Diversity p5"}"#,
             "\n",
-            r#"{"slug":"ask","state":"waiting","priority":"high","ask":"pHqQtl=a","from":"item:x","task":"t"}"#,
+            r#"{"slug":"ask","state":"queued","priority":"high","tags":"ask:pHqQtl=a","from":"item:x","task":"t"}"#,
             "\n",
             r#"{"slug":"run","state":"running","priority":"urgent","from":"human","task":"t"}"#,
         )),
@@ -595,8 +569,8 @@ fn hash_is_the_start_order_of_the_queued_items_and_every_field_filters() {
     assert_eq!(slugs("", "held"), slugs("", ""));
     assert_eq!(
         slugs("pHqQtl", ""),
-        Vec::<String>::new(),
-        "a bare word does not read an old hold line"
+        ["ask"],
+        "a bare word finds the ask tag, never the old hold line"
     );
     let facets = View::default().facets(&rows);
     let keys: Vec<&str> = facets.iter().map(|f| &*f.key).collect();
@@ -1005,7 +979,7 @@ fn a_list_reads_today_alone_and_not_the_earlier_days() {
     let old = days_ago(2);
     std::fs::create_dir_all(r.root.join("queue/done").join(&old)).unwrap();
     r.touch(&format!("queue/done/{old}/old.md"), "o", 0);
-    for state in ["all", "active", "queued", "running", "waiting", "review"] {
+    for state in ["all", "active", "queued", "running", "review"] {
         list(&r, state).unwrap();
     }
     assert_eq!(
@@ -1027,7 +1001,7 @@ fn a_one_state_list_comes_from_the_memo_with_only_that_states_items() {
     let r = Rig::new("one-state", true);
     for _ in 0..3 {
         assert_eq!(list(&r, "queued").unwrap().len(), 1);
-        for other in ["running", "waiting", "review"] {
+        for other in ["running", "review"] {
             assert!(list(&r, other).unwrap().is_empty(), "{other}");
         }
     }

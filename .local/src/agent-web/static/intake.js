@@ -8,7 +8,7 @@
 
 const INTAKE_WINDOWS = [["", "2d"], ["7", "7d"]];
 const INTAKE_COLS = { when: ["when", "n"], state: ["state"], reached: ["reached"], project: ["project"], line: ["line"] };
-const INTAKE_COLOR = { refused: "var(--b-needs)", left: "var(--b-stalled)", waiting: "var(--b-stalled)", landed: "var(--b-done)", done: "var(--b-done)", dropped: "var(--b-parked)", filed: "var(--b-chat)" };
+const INTAKE_COLOR = { refused: "var(--b-needs)", left: "var(--b-stalled)", landed: "var(--b-done)", done: "var(--b-done)", dropped: "var(--b-parked)", filed: "var(--b-chat)" };
 const INTAKE_STEP = { bad: "var(--b-needs)", warn: "var(--b-stalled)", ok: "var(--b-done)" };
 
 const intakeDays = () => new URLSearchParams(st.views.log || "").get("idays") || "";

@@ -296,7 +296,7 @@ apply_merge_drivers() {
 # the side with the earlier `finished:`, the item's real close (now_utc writes it fixed-width UTC, so the strings sort by time); the later close re-recorded a landing that had happened. Why: hc-1128 closed ok
 # 43s apart on two hosts (2026-11-26), then ucp-4472 6 minutes apart with its own landed_by (2026-12-08, ar-3439). Equal `finished:` stamps conflict.
 # An open item that neither side requeued or closed, where both sides set its state's move stamp differently
-# (`started:` in running/, `waiting:` in waiting/, `review:` in review/, each written by agent-queue's move with
+# (`started:` in running/, `review:` in review/, each written by agent-queue's move with
 # now_utc), takes every key set two ways from the later stamp, and sync.log names it: that move is the run now in
 # force, and its session-end keys (note:, end_reason:, handoffs:) go with it; an edit to the older run loses as a requeue's does.
 # Why: ar-9053 moved to review on two hosts 80 s apart and bnb-168 started twice, and 25 lost copies kept
@@ -326,7 +326,7 @@ cmd_merge_item() {
   grep -qx -- '---' "$2" && grep -qx -- '---' "$3" && { [ ! -s "$1" ] || grep -qx -- '---' "$1"; } ||
     { rm -rf "$tmp"; keep_ours "$3" "$4"; return; }
   for f in 1 2 3; do sed -n '/^---$/,$p' "${!f}" > "$tmp/rest$f"; done
-  case "$4" in queue/running/*) mk=started ;; queue/waiting/*) mk=waiting ;; queue/review/*) mk=review ;; esac
+  case "$4" in queue/running/*) mk=started ;; queue/review/*) mk=review ;; esac
   # An empty base has no lines, so each file is told by its name.
   if awk -v mk="$mk" -v won="$tmp/won" 'FILENAME == ARGV[1] {s = 1} FILENAME == ARGV[2] {s = 2} FILENAME == ARGV[3] {s = 3}
           end[s] { next }
@@ -860,7 +860,7 @@ remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 
 #   paired only one side's move (the other rewrote most of the item as it closed it). The copy in the
 #   furthest state wins (done > review > running > queued): a close whole, as above; an open copy through
 #   merge-item as ours, so the header keys only the nearer move set (dispatch's session:, sessions:) stay.
-#   A waiting copy or base, a move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
+#   A move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
 #   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188); and the
 #   review copy of ar-9215 won whole over dispatch's running one, so it sat in review with no session (ar-9075).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
@@ -873,7 +873,7 @@ settle_closes() {
   mapfile -t paths < <(tail -n +2 <<<"$2" | sed '/^$/d')
   [ "${#paths[@]}" -gt 0 ] || return 1
   for p in "${paths[@]}"; do
-    [[ "$p" =~ ^queue/(queued|running|waiting|review|done/[^/]+)/[^/]+\.md$ ]] || return 1
+    [[ "$p" =~ ^queue/(queued|running|review|done/[^/]+)/[^/]+\.md$ ]] || return 1
     [[ "$p" = queue/done/* ]] || continue
     for side in HEAD "$ref"; do
       g cat-file -e "$side:$p" 2>/dev/null || continue
@@ -946,7 +946,7 @@ move_winner() {
   if [ "$hp" = "$bp" ]; then echo "merge $ref $rp HEAD $hp $bp"
   elif [ "$rp" = "$bp" ]; then echo "merge HEAD $hp $ref $rp $bp"
   else
-    # Both moves go forward from the base (queued < running < review < done); a move back, or any waiting copy, is a decision.
+    # Both moves go forward from the base (queued < running < review < done); a move back is a decision.
     rh=$(state_rank "$hp") && rr=$(state_rank "$rp") && rb=$(state_rank "$bp") || return 1
     [ "$rh" != "$rr" ] && [ "$rb" -lt "$rh" ] && [ "$rb" -lt "$rr" ] || return 1
     how=merge; [ "$rh" != 3 ] && [ "$rr" != 3 ] || how=whole
@@ -959,12 +959,12 @@ move_winner() {
 item_path() {
   local hits
   hits=$(g ls-tree -r --name-only "$1" -- queue/ |
-    awk -F/ -v b="$2" '$NF == b && /^queue\/(queued|running|waiting|review|done\/[^\/]+)\/[^\/]+\.md$/')
+    awk -F/ -v b="$2" '$NF == b && /^queue\/(queued|running|review|done\/[^\/]+)\/[^\/]+\.md$/')
   [ -n "$hits" ] && [ "$(wc -l <<<"$hits")" = 1 ] && printf '%s\n' "$hits"
 }
 
 # state_rank <queue path> -> queued 0, running 1, review 2 (the worker's move past dispatch's, ar-3439),
-# done 3; rc 1 for waiting, which has no order against running.
+# done 3; rc 1 for any other path.
 state_rank() {
   case "$1" in
     queue/queued/*) echo 0 ;;
@@ -990,7 +990,7 @@ record_kept_closes() {
   while IFS= read -r p; do closes[${p##*/}]=$p; done < <(g ls-tree -r --name-only HEAD -- queue/done | sort)
   f=$(scratch_mktemp) || return 0
   while IFS= read -r p; do
-    [[ "$p" =~ ^queue/(queued|running|waiting|review)/([^/]+\.md)$ ]] || continue
+    [[ "$p" =~ ^queue/(queued|running|review)/([^/]+\.md)$ ]] || continue
     st=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
     # A rename/rename lists the base path too, which neither side holds: no copy was dropped there.
     g cat-file -e "HEAD^1:$p" 2>/dev/null || g cat-file -e "$1:$p" 2>/dev/null || continue

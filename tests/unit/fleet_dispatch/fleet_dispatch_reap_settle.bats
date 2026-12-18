@@ -72,58 +72,49 @@ load 'common'
 
 
 # ar-10131: a live session waiting on the human is a session status (fleet-sessions NEEDS), never a queue
-# move, so its item stays running/; one an older pass moved to waiting/ goes back.
-@test "reap leaves a live session's item running while it waits on the human or stopped on a pending ask, and moves a leftover waiting one back" {
+# move, so its item stays running/.
+@test "reap leaves a live session's item running while it waits on the human or stopped on a pending ask" {
   project game beta "$SANDBOX/repos/game"
   started_item p lab:game-agent-1
   started_item q lab:game-agent-2
   started_item r lab:game-agent-3
-  started_item o lab:game-agent-4 '' '' human waiting
-  printf 'game-agent-%s\n' 1 2 3 4 > "$NOTES_FIXTURE/tmux.sessions.lab"
-  stub agent-panel 'for x in 1:waiting 2:idle 3:busy 4:waiting; do echo "{\"target\":\"lab/game-agent-${x%:*}:1\",\"status\":\"${x#*:}\"}"; done'
-  stub agent-ask 'for n in 2 3 4; do printf "a$n\tgame\t\tpending\tquestion\tq?\ta|b\t\t\t\tb\t2026-11-03\tgame-agent-$n\n"; done'
+  printf 'game-agent-%s\n' 1 2 3 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub agent-panel 'for x in 1:waiting 2:idle 3:busy; do echo "{\"target\":\"lab/game-agent-${x%:*}:1\",\"status\":\"${x#*:}\"}"; done'
+  stub agent-ask 'for n in 2 3; do printf "a$n\tgame\t\tpending\tquestion\tq?\ta|b\t\t\t\tb\t2026-11-03\tgame-agent-$n\n"; done'
   run cmd_reap
   assert_success
   for s in p q r; do [ -n "$(qitem running "$s")" ] || fail "the live session's item $s left running/"; done
-  [ -n "$(qitem running o)" ] || fail "a live session's leftover waiting item did not go back to running"
-  grep -q 'queue item o waiting -> running' "$FLEET_DISPATCH_JOURNAL" || fail "the move back was not logged"
 }
 
 
-@test "reap leaves a live session's item in review while it works at its PR or asks the human, and a leftover waiting one asked from review goes back there" {
+@test "reap leaves a live session's item in review while it works at its PR or asks the human" {
   project game beta "$SANDBOX/repos/game"
   started_item v lab:game-agent-1 '' '' human review
   started_item w lab:game-agent-2 '' '' human review
-  started_item x lab:game-agent-3 '' '' human waiting
-  sed -i "s/^started: .*/&\nreview: 2026-11-03T11:00:00Z/" "$AGENT_QUEUE_DIR"/waiting/*-x.md
-  printf 'game-agent-%s\n' 1 2 3 > "$NOTES_FIXTURE/tmux.sessions.lab"
-  stub agent-panel 'for x in 1:idle 2:waiting 3:waiting; do echo "{\"target\":\"lab/game-agent-${x%:*}:1\",\"status\":\"${x#*:}\"}"; done'
+  printf 'game-agent-%s\n' 1 2 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  stub agent-panel 'for x in 1:idle 2:waiting; do echo "{\"target\":\"lab/game-agent-${x%:*}:1\",\"status\":\"${x#*:}\"}"; done'
   stub agent-ask 'exit 0'
   run cmd_reap
   assert_success
   [ -n "$(qitem review v)" ] || fail "a session idle at its PR left review"
   [ -n "$(qitem review w)" ] || fail "a session on a PR that asks the human left review"
-  [ -n "$(qitem review x)" ] || fail "a leftover waiting item stamped review: did not go back to review"
 }
 
 
 # 2026-11-21 (ar-4406): an ask a past Claude left pending on a recycled lane moved each agy trainee's
-# item review -> waiting, so reap_replays kept its replay open for hours and no batch review saw its diff.
-@test "reap never moves a headless harness's item to waiting on a stale ask from its lane, and puts a stuck one back in review" {
+# item out of review, so reap_replays kept its replay open for hours and no batch review saw its diff.
+@test "reap never moves a headless harness's item out of review on a stale ask from its lane" {
   project game beta "$SANDBOX/repos/game"
   jq -n '{harnesses: {agy: {launcher: "agy", headless: true, timeout_min: 30, models: {flash: "flash"}}}}' > "$SANDBOX/harnesses.json"
   HARNESSES="$SANDBOX/harnesses.json"
   started_item t lab:game-agent-1 run '' human review
-  started_item u lab:game-agent-2 run '' human waiting
-  sed -i 's/^agent: claude$/agent: agy/' "$AGENT_QUEUE_DIR"/review/*-t.md "$AGENT_QUEUE_DIR"/waiting/*-u.md
-  sed -i "s/^started: .*/&\nreview: 2026-11-03T11:00:00Z/" "$AGENT_QUEUE_DIR"/waiting/*-u.md
-  printf 'game-agent-%s\n' 1 2 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  sed -i 's/^agent: claude$/agent: agy/' "$AGENT_QUEUE_DIR"/review/*-t.md
+  printf 'game-agent-%s\n' 1 > "$NOTES_FIXTURE/tmux.sessions.lab"
   stub agent-panel 'exit 0'
-  stub agent-ask 'for n in 1 2; do printf "a$n\tgame\t\tpending\tquestion\tq?\ta|b\t\t\t\tb\t2026-11-02\tgame-agent-$n\t\t\told-sid-$n\n"; done'
+  stub agent-ask 'printf "a1\tgame\t\tpending\tquestion\tq?\ta|b\t\t\t\tb\t2026-11-02\tgame-agent-1\t\t\told-sid-1\n"'
   run cmd_reap
   assert_success
   [ -n "$(qitem review t)" ] || fail "a headless item left review on another session's ask"
-  [ -n "$(qitem review u)" ] || fail "a headless item stuck in waiting did not go back to review"
 }
 
 

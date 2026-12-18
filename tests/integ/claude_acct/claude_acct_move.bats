@@ -899,9 +899,9 @@ trust_prompt() {
     [ -e "$(PARKED_LEDGER ghost)" ]
   done
   cp "$(PARKED_LEDGER ghost)" "$SANDBOX/ghost.ledger"
-  echo waiting > "$FIX/state"
+  echo queued > "$FIX/state"
   run "$ACCT" unpark ghost
-  assert_success; assert_output --partial "its item land-1 is waiting, so nothing resumes session sid-4; dropped"
+  assert_success; assert_output --partial "its item land-1 is queued, so nothing resumes session sid-4; dropped"
   cp "$SANDBOX/ghost.ledger" "$(PARKED_LEDGER ghost)"
   echo review > "$FIX/state"
   run "$ACCT" unpark ghost

@@ -13,16 +13,16 @@
 # These tests pin the detachment itself. They are cheap and they are the control on every
 # other file in the suite.
 
-# runner_exports -> the names a fleet-shepherd pass writes into its .pass.sh (launch_pass: the
-# `for v in` loop and its `export X=` lines) and agentctl-run exports for its agent. Read from the
+# runner_exports -> the names a fleet-shepherd pass writes into its .pass.sh (launch.rs: its
+# CARRIED list and its `export X=` lines) and agentctl-run exports for its agent. Read from the
 # launchers, so a name added there is checked here without a second list. PATH is kept and
 # AGENTCTL_STATE_DIR re-pointed into the sandbox, so neither is a leak.
 runner_exports() {
   local root="${BATS_TEST_DIRNAME}/../.."
   {
-    awk '/^launch_pass\(\)/ {f = 1} f && /^}/ {exit} f' "$(tool_file fleet-shepherd)" > "$BATS_TEST_TMPDIR/pass"
-    awk '/for v in / {l = 1} l {print} l && /; do/ {l = 0}' "$BATS_TEST_TMPDIR/pass" | sed 's/.*for v in//; s/; do.*//; s/\\$//'
-    grep -oE "(echo|printf) 'export [A-Z_]+=" "$BATS_TEST_TMPDIR/pass" | grep -oE '[A-Z_]+=$' | tr -d =
+    local launch="$root/.local/src/fleet/src/shepherd/launch.rs"
+    awk '/^const CARRIED/ {l = 1; next} l && /^\];/ {exit} l' "$launch" | tr -d ' ",'
+    grep -oE '"export [A-Z_]+=' "$launch" | grep -oE '[A-Z_]+=$' | tr -d =
     awk '/^ *export [A-Z_]+/ {l = 1} l {print} l && !/\\$/ {l = 0}' "$root/.local/src/agent-run/agentctl-run" |
       grep -oE '\b[A-Z][A-Z_]+\b' | grep -v '^[A-Z]$'
   } | tr ' ' '\n' | grep -E '^[A-Z][A-Z_]+$' | grep -vxE 'PATH|AGENTCTL_STATE_DIR' | sort -u
@@ -31,7 +31,6 @@ runner_exports() {
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  load '../helpers/tool_text'
 
   # An inherited agentctl identity, exactly as a runner unit would present it. Set BEFORE
   # sandbox_init so the test observes what init does about it.

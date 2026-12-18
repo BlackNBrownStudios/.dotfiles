@@ -73,12 +73,14 @@ pub fn harness_of(said: &str, account: &str) -> String {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
-    /// The session needs the human: a plan, a dialog or an ask.
-    Waiting,
     Running,
     /// Parked on its open PR, its session ended or stopped there; reap closes it on the merge.
     Review,
+    /// Not started yet, or held: an item that waits on the human is queued with an `ask:<id>` tag.
+    /// `waiting` is the retired state's word, read as queued so one legacy item from a host not yet
+    /// migrated cannot fail a whole list.
     #[default]
+    #[serde(alias = "waiting")]
     Queued,
     Done,
 }
@@ -223,7 +225,7 @@ pub struct Item {
     /// `heavy` or `light`: the run units it holds; agent-queue derives one when the item has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weight: Option<String>,
-    /// When it moved to `waiting/`, the human's turn.
+    /// When it moved to the retired `waiting/` state: read only for an old item's timeline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<String>,
     /// When it moved to `review/`, parked on its open PR.
@@ -316,12 +318,12 @@ pub struct Queued {
 /// (the one place a view's durations come from). None where the item has not reached the stage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Timing {
-    /// In its current state: queued since `queued`, running since `started`, waiting since
-    /// `waiting`; None once done.
+    /// In its current state: queued since `queued`, running since `started`, review since
+    /// `review`; None once done.
     pub in_state: Option<i64>,
     /// From ready to started: the time it could have run and did not.
     pub wait: Option<i64>,
-    /// From started to finished, or to now while it runs; a waiting item's run stops at `waiting`.
+    /// From started to finished, or to now while it runs; a review item's run stops at `review`.
     pub run: Option<i64>,
     /// From queued to finished, or to now while it is active.
     pub lead: Option<i64>,
@@ -387,13 +389,18 @@ impl Item {
                 .is_some_and(|s| s.starts_with(TRAINEE_SESSION_PREFIX))
     }
 
-    /// Whether it is held on ask `id` (an `ask:<id>` or `ask:<id>=<options>` tag, agent-queue's hold).
+    /// The ids of the asks it is held on: its `ask:<id>` and `ask:<id>=<options>` tags,
+    /// agent-queue's hold.
+    pub fn ask_holds(&self) -> impl Iterator<Item = &str> {
+        self.tag_list()
+            .filter_map(|t| t.strip_prefix("ask:"))
+            .map(|a| a.split('=').next().unwrap_or(a))
+            .filter(|id| !id.is_empty())
+    }
+
+    /// Whether it is held on ask `id`.
     pub fn held_on(&self, id: &str) -> bool {
-        !id.is_empty()
-            && self.tag_list().any(|t| {
-                t.strip_prefix("ask:")
-                    .is_some_and(|a| a.split('=').next() == Some(id))
-            })
+        !id.is_empty() && self.ask_holds().any(|a| a == id)
     }
 
     /// The item's stages in order, each with the minutes since the one before it: queued, ready,
@@ -522,12 +529,10 @@ impl Item {
                 State::Done => None,
                 State::Queued => mins(queued, Some(now)),
                 State::Running => mins(started, Some(now)),
-                State::Waiting => mins(waiting.or(started), Some(now)),
                 State::Review => mins(at(&self.review).or(waiting).or(started), Some(now)),
             },
             wait: mins(at(&self.ready).or(queued), started),
             run: match self.state {
-                State::Waiting => mins(started, waiting.filter(|w| Some(*w) >= started).or(end)),
                 State::Review => {
                     let parked = at(&self.review).or(waiting);
                     mins(started, parked.filter(|w| Some(*w) >= started).or(end))
@@ -675,29 +680,22 @@ impl Item {
         )
     }
 
-    /// Why an item in review or waiting sits there, in the words of what its headers record:
-    /// review is a PR to merge; waiting is the human's turn, by an ask, a report, a note or the
-    /// question its live session shows. None in any other state.
+    /// Why an item in review or held in queued sits there: review is a PR to merge; a queued
+    /// item with an `ask:` tag waits on the human's answer. None in any other case.
     pub fn waits_on(&self) -> Option<Wait> {
         Some(match self.state {
             State::Review if self.partial_flag.as_deref() == Some("yes") => Wait::Landing,
             State::Review => Wait::Merge,
-            State::Waiting if self.extra_str("ask").is_some() => Wait::Ask,
-            State::Waiting if self.extra_str("report").is_some() => Wait::Report,
-            State::Waiting if self.note.as_ref().is_some_and(|n| !n.is_empty()) => Wait::Parked,
-            State::Waiting => Wait::Question,
+            State::Queued if self.ask_holds().next().is_some() => Wait::Ask,
             _ => return None,
         })
     }
 
-    /// The HOLD cell: what a waiting or review item waits on, its `Wait`, an ask with its id
-    /// (`ask PGpGsi`). A queued item waits on nothing: work with a gate is a board row.
+    /// The HOLD cell: what a held or review item waits on, its `Wait`, an ask with its id
+    /// (`ask PGpGsi`).
     pub fn waits_for(&self) -> Option<String> {
         let w = self.waits_on()?;
-        let id = self
-            .extra_str("ask")
-            .map(|a| a.split('=').next().unwrap_or(a));
-        Some(match (w, id) {
+        Some(match (w, self.ask_holds().next()) {
             (Wait::Ask, Some(id)) => format!("ask {id}"),
             _ => w.word().to_string(),
         })
@@ -720,21 +718,15 @@ impl Item {
     }
 }
 
-/// What a waiting or review item waits on (`Item::waits_on`).
+/// What a held or review item waits on (`Item::waits_on`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wait {
     /// A partial landing's last PR (`partial: yes`).
     Landing,
     /// Its PR's merge.
     Merge,
-    /// The human's answer to its ask (`ask`).
+    /// The human's answer to the ask its `ask:` tag holds it on.
     Ask,
-    /// The human's read of its report (`report`).
-    Report,
-    /// Parked with a note, which says what for.
-    Parked,
-    /// The question its live session shows.
-    Question,
 }
 
 impl Wait {
@@ -744,9 +736,6 @@ impl Wait {
             Wait::Landing => "landing",
             Wait::Merge => "merge",
             Wait::Ask => "ask",
-            Wait::Report => "report",
-            Wait::Parked => "parked",
-            Wait::Question => "question",
         }
     }
 
@@ -756,9 +745,6 @@ impl Wait {
             Wait::Landing => "on a final landing",
             Wait::Merge => "on its merge",
             Wait::Ask => "on an ask",
-            Wait::Report => "on a report",
-            Wait::Parked => "parked with a note",
-            Wait::Question => "on its session's question",
         }
     }
 }
@@ -1105,7 +1091,6 @@ pub fn list(runner: &dyn Runner, state: &str) -> Result<Vec<Item>, String> {
         match state {
             "all" => return memo.today(runner).map(|a| done_since(&a, &days_ago(0))),
             "active" => return memo.today(runner).map(|a| active(&a)),
-            "waiting" => return memo.today(runner).map(|a| in_state(&a, State::Waiting)),
             "running" => return memo.today(runner).map(|a| in_state(&a, State::Running)),
             "review" => return memo.today(runner).map(|a| in_state(&a, State::Review)),
             "queued" => return memo.today(runner).map(|a| in_state(&a, State::Queued)),

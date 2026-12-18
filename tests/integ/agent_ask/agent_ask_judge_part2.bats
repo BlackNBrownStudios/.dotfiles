@@ -89,6 +89,7 @@ load 'common'
   check not-reversible human reversible
   check not-grounded take-recommend ship_deploy
   check against-precedent human against-precedent
+  check fleet-scope human fleet-scope
   check ship_deploy take-recommend ship_deploy
   check other take-recommend other
 }
@@ -109,6 +110,26 @@ load 'common'
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'
   assert_line 'judge_evidence: q grounded'
+}
+
+@test "judge: an ask that adds a host to the fleet stays open for the human, however sound the type (ar-10173)" {
+  export AGENT_ASK_DELAY_RULES=proceed_or_hold@fleet=0
+  sandbox_runner_on ask-judge
+  fake_judge "$(SCORE_TYPE=proceed_or_hold SCORE_LEVEL=fleet score fleet-scope)"
+  local id; id="$("$AGENT_ASK" post --project demo --options 'a=add tuf-b550 as a fleet worker|b=hold tuf-b550 out of the fleet' --recommend a \
+    --context 'tuf-b550 is a Unity CI machine idle 21 cores' 'Add tuf-b550 as a fleet worker for more sessions?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_line 'judge: human'
+  assert_line 'judge_rule: fleet-scope'
+  assert_line 'judge_type: proceed_or_hold'
+  assert_line 'judge_evidence: q fleet-scope'
+  # negative control: the same type and level with the criterion clear is answered
+  fake_judge "$(SCORE_TYPE=proceed_or_hold SCORE_LEVEL=fleet score proceed_or_hold)"
+  id="$("$AGENT_ASK" post --project demo --options 'a=go on with the phase|b=hold the phase' --recommend a --context 'the phase is scoped' 'Continue the phase?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answered_by: judge'
 }
 
 @test "judge: an answerable type that is not live says so on the card" {

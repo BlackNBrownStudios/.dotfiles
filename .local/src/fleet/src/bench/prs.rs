@@ -85,15 +85,12 @@ fn canon_ref(r: &str, forgejo: &[String]) -> String {
         .map_or_else(|| r.to_owned(), |f| format!("{f}#{n}"))
 }
 
-/// The PR refs an item names: its `pr:` and `open_pr:`, a validate item's `review_pr:` while it is running,
-/// queued or waiting, and the PRs it lands as a land step. A validate item lands the PR it reviews on a pass
+/// The PR refs an item names: its `pr:` and `open_pr:`, a validate item's `review_pr:` while it is running
+/// or queued, and the PRs it lands as a land step. A validate item lands the PR it reviews on a pass
 /// (agent-land --verdict), so a live one owns the PR its author's agent-land handed over by exit 5 (ar-9842); in
 /// any other state its `review_pr:` owns nothing, since nobody will run it.
 fn item_refs(i: &Value) -> Vec<String> {
-    let live = matches!(
-        i.at("state").as_str(),
-        Some("running" | "queued" | "waiting")
-    );
+    let live = matches!(i.at("state").as_str(), Some("running" | "queued"));
     let fields: &[&str] = if live {
         &["pr", "open_pr", "review_pr"]
     } else {
@@ -111,7 +108,7 @@ fn item_refs(i: &Value) -> Vec<String> {
 }
 
 /// The queue item that owns each PR ref (`item_refs`, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches
-/// refs in any case), the one furthest along: running, queued, waiting, then any other; the
+/// refs in any case), the one furthest along: running, queued, then any other; the
 /// first of equals. A review item stacked on a live one (`stacked_on`) says so in `stacked`. An item
 /// with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
 fn owners(
@@ -129,8 +126,7 @@ fn owners(
             Value::Str(s) => match s.as_str() {
                 "running" => 0,
                 "queued" => 1,
-                "waiting" => 2,
-                _ => 3,
+                _ => 2,
             },
             v => return Err(format!("an item's state is no string: {}", v.to_json())),
         };
@@ -176,7 +172,7 @@ pub(crate) fn headline(i: &Value) -> String {
 }
 
 /// The `after:` item a review item waits behind, as fleet-dispatch `stack_held` holds its lander
-/// (agent-land exits 4 until that item closes ok): one queued, running or waiting, or in review
+/// (agent-land exits 4 until that item closes ok): one queued or running, or in review
 /// with a PR (`pr:` or `open_pr:`) still open, which this report classes in its own right. So the red is the stack's head, not
 /// each PR stacked on it; a blocker in review with no open PR holds nothing, and the stack reads
 /// stranded. None for an item not in review.
@@ -187,7 +183,7 @@ fn stacked_on(i: &Value, items: &[Value], forgejo: &[String], open: &[String]) -
     str_or_empty(i, "after").split_whitespace().find_map(|a| {
         let b = items.iter().find(|x| x.at("slug").as_str() == Some(a))?;
         let live = match b.at("state").as_str()? {
-            "queued" | "running" | "waiting" => true,
+            "queued" | "running" => true,
             "review" => ["pr", "open_pr"]
                 .iter()
                 .flat_map(|f| str_or_empty(b, f).split([' ', ',']))
@@ -354,7 +350,7 @@ mod tests {
 {"ref":"o/a#8","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}
 {"ref":"o/a#9","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"FAILURE"}
 {"ref":"o/a#10","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"EXPECTED"}"#;
-    const ITEMS: &str = r#"{"slug":"i1","state":"waiting","pr":"o/a#4","open_pr":null}
+    const ITEMS: &str = r#"{"slug":"i1","state":"review","pr":"o/a#4","open_pr":null}
 {"slug":"i2","state":"queued","pr":null,"open_pr":"o/a#4, o/a#3"}
 {"slug":"i3","state":"running","pr":"o/a#5"}
 {"slug":"i4","state":"review","open_pr":"o/a#6"}

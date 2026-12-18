@@ -1,14 +1,12 @@
 # shellcheck shell=bash
 # fleet-dispatch lib/held-rows.sh: the queue holds only work that can start now. Reap's steps that move a held queued
-# item back to its board row carrying its gate, and a waiting item whose ask has gone unanswered too long; and the
+# item back to its board row carrying its gate; and the
 # starved branch that names a held item still queued (reap_steps in settle.sh runs the steps, starved_side the check).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # The human's rule (plan pasted-content-id-65a2-ng-the-misty-pancake P4, 2026-12-17): an `at:` hold this many hours
 # out or less is work about to start and stays queued; one further out waits on its row gated #at/.
 HELD_AT_NEAR_H=24
-# A waiting item whose pending ask is older than this goes back to its row gated #ask/ and its session closes.
-ASK_AGED_H=48
 
 # HELD_JQ -- the jq defs reap_held_rows and held_queued share, on `agent-queue list --json --brief` items, with
 # --argjson h HELD_AT_NEAR_H; one home for what a board row can carry, so the check names only what the reap moves:
@@ -101,37 +99,6 @@ reap_held_rows() {
     mkdir -p "$d" && printf '%s\n' "${out##*$'\n'}" > "$stamp"
     logline "reap: held item $slug stays queued: agent-queue return failed: ${out##*$'\n'}"
   done <<<"$roots"
-}
-
-# reap_ask_aged -- a waiting item whose pending ask (item_ask) was posted over ASK_AGED_H ago, and whose row can carry
-# that wait (row_carries: a row, no PR, pushed branch, salvage or queued follower), goes where ask_home puts a wait on
-# the human: its row, gated #ask/<id>. The return closes the window dispatch opened for it (agent-queue cancel_close),
-# and the answer starts the row again, or reopens the item (agent-queue reopen, returned_open). Only an item dispatch
-# started (`origin:`): a session the human opened by hand is theirs to close. One with an `open_pr:` stays (row_carries
-# reads only `pr:`, and a return would strand it). One its row cannot carry stays in
-# waiting/, ask_home's rule: a return would strand its PR, and adopt-prs would land it past the ask (ar-7309, ar-8774).
-# Why: on 2026-12-17, 5 of the 13 waiting items had waited on an ask for over a week, each holding a session while
-# nothing could move it (ar-10197); those with a PR still wait in waiting/.
-reap_ask_aged() {
-  local it slug a id asks created t cut out stamp d="$DIR/ask-aged-failed"
-  cut=$(( $(date +%s) - ASK_AGED_H * 3600 ))
-  asks=$(open_asks) || { logline "reap: agent-ask was not read, so no waiting item on an old ask moved"; return 0; }
-  while IFS= read -r it; do
-    slug=$(jq -r '.slug // empty' <<<"$it"); [ -n "$slug" ] || continue
-    a=$(item_ask "$slug" "$it" "$asks") && [ -n "$a" ] || continue
-    id=${a%%=*}
-    created=$(awk -F'\t' -v id="$id" '$1 == id { print $12; exit }' <<<"$asks")
-    t=$(date -d "$created" +%s 2>/dev/null) && [ "$t" -lt "$cut" ] || continue
-    # Last: it lists the queue (queued_followers), so only an item whose ask is old pays for that read.
-    row_carries "$it" || continue
-    stamp="$d/$slug"
-    if out=$(ask_home "$slug" "$it" "$a" waiting "its ask $id has waited over ${ASK_AGED_H}h"); then
-      rm -f "$stamp"
-      logline "reap: waiting item $slug $out, its session closed: the ask has waited over ${ASK_AGED_H}h"
-      continue
-    fi
-    [ -e "$stamp" ] || { mkdir -p "$d" && : > "$stamp"; logline "reap: waiting item $slug stays in waiting/ on ask $id, over ${ASK_AGED_H}h old: its row did not take it"; }
-  done < <(agent-queue list --json --state waiting 2>/dev/null | jq -c 'select(.state == "waiting" and (.origin // "") != "" and (.open_pr // "") == "")' 2>/dev/null)
 }
 
 # held_queued <cut epoch> -> one line for each queued item reap_held_rows would return (returnable, keep), or one

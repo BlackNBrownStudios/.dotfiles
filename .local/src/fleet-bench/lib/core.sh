@@ -75,9 +75,9 @@ queue_view() {
     esac
   done
   case "$state" in
-    active) states="waiting review running queued" ;;
-    all) states="waiting review running queued done" ;;
-    queued | running | waiting | review | done) states=$state ;;
+    active) states="review running queued" ;;
+    all) states="review running queued done" ;;
+    queued | running | review | done) states=$state ;;
     *) states="" ;;
   esac
   if [ $# -gt 0 ] || [ -z "$states" ] || { [ -n "$since" ] && { [[ ! "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || [[ "$since" < "$share" ]]; }; }; then
