@@ -251,8 +251,8 @@ load 'fleet_dispatch_reap_ended'
   [ -n "$(qitem review parked)" ] || fail "a replay in review moved its item"
   [ -e "$(rec parked:parked)" ] && [ -e "$(rec taken:taken)" ] || fail "a kept replay lost its record"
   [ ! -e "$(rec ended:ended)" ] || fail "a gone session kept its record"
-  # An item waiting on its replay's session (an ask from the run) keeps it too.
-  started_item asked lab:game-agent-asked '' '' human waiting
+  # An item in review on its replay's session (a run that asked from review) keeps it too.
+  started_item asked lab:game-agent-asked '' '' human review
   printf 'lab\tgame-agent-asked\t\n' > "$(rec asked:asked)"; echo asked > "$NOTES_FIXTURE/tmux.option.game-agent-asked.@headless"
   echo game-agent-asked >> "$NOTES_FIXTURE/tmux.sessions.lab"
   run reap_replays

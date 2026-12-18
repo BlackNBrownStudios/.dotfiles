@@ -7,6 +7,7 @@ use crate::pipeline::Reason;
 #[test]
 fn a_state_strip_reads_its_flow_wait_work_and_top_reasons() {
     let mut p = pipe(0.5);
+    p.steps.retain(|s| s.stage != "running");
     for s in p.steps.iter_mut() {
         s.work_min_24h.get_or_insert(0.0);
     }
@@ -60,20 +61,15 @@ fn a_state_strip_reads_its_flow_wait_work_and_top_reasons() {
 }
 
 #[test]
-fn running_strip_carries_waiting_work_and_a_store_strip_has_none() {
+fn running_strip_carries_its_work_and_a_store_strip_has_none() {
     let mut p = pipe(0.5);
-    for (k, m) in [("queued", 0.0), ("waiting", 60.0), ("backlog", 9000.0)] {
+    for (k, m) in [("queued", 0.0), ("running", 180.0), ("backlog", 9000.0)] {
         p.steps
             .iter_mut()
             .find(|s| s.stage == k)
             .unwrap()
             .work_min_24h = Some(m);
     }
-    p.steps.push(Step {
-        stage: "running".into(),
-        work_min_24h: Some(120.0),
-        ..Step::default()
-    });
     p.steps.push(Step {
         stage: "review".into(),
         work_min_24h: Some(180.0),

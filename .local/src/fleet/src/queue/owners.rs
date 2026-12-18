@@ -204,7 +204,7 @@ fn plan_phase(line: &str, n: &str, b: &str) -> bool {
     })
 }
 
-/// The active items in `dir`, in listing order: by state (queued, running, waiting, review), then
+/// The active items in `dir`, in listing order: by state (queued, running, review), then
 /// by file name. A file gone or unreadable by the time it is read is no item; one with no `slug:`
 /// is none either, and is reported (skip_headerless).
 pub fn active_items(dir: &Path) -> Vec<Item> {

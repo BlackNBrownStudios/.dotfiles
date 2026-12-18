@@ -319,7 +319,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
 @test "classes min_live: a class matched by project and under its minimum of live items goes first in its bucket and is marked short; at the minimum, or with none set, the shares decide" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"
-  mkdir -p "$AGENT_QUEUE_DIR/running" "$AGENT_QUEUE_DIR/waiting"
+  mkdir -p "$AGENT_QUEUE_DIR/running"
   printf 'slug: gl1\nproject: game\npriority: high\nfrom: shepherd\nqueued: %sT00:00:00Z\nstarted: %sT00:30:00Z\n---\nrunning\n' "$today" "$today" \
     > "$AGENT_QUEUE_DIR/running/20261118-000000-gl1.md"
   for s in o1 o2; do "$AQ" add --project app --from shepherd --slug "$s" "other $s"; done
@@ -338,11 +338,8 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   # At the minimum (1 live): no class is short.
   classes 1; order
   assert_output 'o1:false,o2:false,g1:false,g2:false'
-  # A waiting item is live too; a review one holds no session.
-  mv "$AGENT_QUEUE_DIR/running/20261118-000000-gl1.md" "$AGENT_QUEUE_DIR/waiting/"
-  classes 2; order
-  assert_output 'g1:true,o1:false,o2:false,g2:false'
-  mkdir -p "$AGENT_QUEUE_DIR/review"; mv "$AGENT_QUEUE_DIR/waiting/20261118-000000-gl1.md" "$AGENT_QUEUE_DIR/review/"
+  # A review item holds no session.
+  mkdir -p "$AGENT_QUEUE_DIR/review"; mv "$AGENT_QUEUE_DIR/running/20261118-000000-gl1.md" "$AGENT_QUEUE_DIR/review/"
   classes 2; order
   assert_output 'g1:true,g2:true,o1:false,o2:false'
   run "$AQ" mix --json
@@ -679,14 +676,14 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.priority)\"'"
   assert_success
   assert_output $'red low\nretagged-up urgent\ncleanup high\ngone high\nretagged-down low'
-  # An item on a row by its from: board: alone, and a waiting one, rank by their rows among the 9,000.
+  # An item on a row by its from: board: alone, and a review one, rank by their rows among the 9,000.
   row_item boarded level:lv-x5 low
   sed -i -e '/^row: /d' -e 's/^from: session$/from: board:level:lv-x5/' "$(item queued boarded)"
   row_item parked level:lv-2 low
-  mkdir -p "$AGENT_QUEUE_DIR/waiting" && mv "$(item queued parked)" "$AGENT_QUEUE_DIR/waiting/"
+  mkdir -p "$AGENT_QUEUE_DIR/review" && mv "$(item queued parked)" "$AGENT_QUEUE_DIR/review/"
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"boarded\" or .slug == \"parked\") | \"\(.slug) \(.priority)\"' | sort"
   assert_output $'boarded high\nparked urgent'
-  rm "$(item queued boarded)" "$AGENT_QUEUE_DIR"/waiting/*parked.md
+  rm "$(item queued boarded)" "$AGENT_QUEUE_DIR"/review/*parked.md
   # NEGATIVE CONTROL: a board notes cannot read ranks every item by its own line, as before.
   rm "$NOTES_FIXTURE/board.json"
   run bash -c "'$AQ' list --json | jq -r '\"\(.slug) \(.priority)\"'"

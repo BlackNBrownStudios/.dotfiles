@@ -11,12 +11,12 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" pipeline --json
   assert_success
   run jq -c '[.steps[] | [.step, .wip, .age_p90_min, .in_1h, .out_24h, .ratio]], .drift, .bottleneck' <<<"$output"
-  assert_output "$(printf '%s\n' '[["inbox",3,null,2,4,null],["backlog",2,4560,0,1,null],["queued",1,120,1,1,0.67],["running",1,60,1,1,0.5],["review",1,30,1,0,null],["waiting",1,10,1,0,null],["done",1,null,1,0,null]]' 0 null)"
+  assert_output "$(printf '%s\n' '[["inbox",3,null,2,4,null],["backlog",2,4560,0,1,null],["queued",1,120,1,1,0.67],["running",1,60,1,1,0.5],["review",1,30,1,0,null],["done",1,null,1,0,null]]' 0 null)"
   run "$SUBJECT" pipeline
   assert_success
   assert_line 'queued       1        2h    2h      2h         1/0         2/1        16m   20m      3h'
   assert_line 'bottleneck: none, every step with a bound is inside it'
-  assert_line 'growing over 24h: inbox +1, backlog +2, queued +1, running +1, review +1, waiting +1'
+  assert_line 'growing over 24h: inbox +1, backlog +2, queued +1, running +1, review +1'
   assert_line "drift: 0 queue items the record and the queue folders place apart (it sees queue items from $(at 86400))"
   run "$SUBJECT" chain --check
   assert_success
@@ -180,7 +180,7 @@ SH
   run "$SUBJECT" pipeline --json
   assert_success
   run jq -c '[.drift, .since, (.steps[] | [.wip, .in_1h])]' <<<"$output"
-  assert_output '[null,null,[3,null],[2,null],[1,null],[1,null],[1,null],[1,null],[1,null]]'
+  assert_output '[null,null,[3,null],[2,null],[1,null],[1,null],[1,null],[1,null]]'
   # an unread drift is UNKNOWN to chain --check, not a trip (ar-5413)
   run "$SUBJECT" chain --check
   assert_failure 2
@@ -370,8 +370,7 @@ SH
   {
     mv 600 'running -> queued'; mv 700 'running -> queued: reaped'; mv 800 'queued -> running'
     mv 900 'review -> queued'
-    mv 1000 'running -> waiting'; mv 1100 'review -> waiting'
-    mv 1200 'waiting -> running'
+    mv 1000 'running -> queued: on ask'; mv 1100 'review -> queued: on ask'
     mv 1300 'done (a failed close reopened) -> running'
     ev 1400 '{stage: "intake", action: "added", from: "outbox", item: "i1", text: "a follow-up"}'
     ev 1450 '{stage: "intake", action: "added", from: "outbox", text: "a line with no item is no follow-up"}'
@@ -397,7 +396,7 @@ SH
   json=$output
   # every registry id, in its order, and nothing else
   assert_equal "$(jq -c '[.loops, .exits | keys_unsorted]' <<<"$json")" "$(jq -c '[[.loops[].id], [.exits[].id]]' "$AGENT_FLOW_FILE")"
-  assert_equal "$(jq -c '.loops' <<<"$json")" '{"requeue":2,"back-to-queue":1,"ask":2,"resume":1,"reopen":1,"follow-up":1,"return":1}'
+  assert_equal "$(jq -c '.loops' <<<"$json")" '{"requeue":2,"back-to-queue":1,"ask":2,"reopen":1,"follow-up":1,"return":1}'
   assert_equal "$(jq -c '.exits' <<<"$json")" '{"dropped":1,"dup":1,"refused":1,"capped":1,"to-sheet":1,"cancelled":2}'
   # an arrow counts its own forward moves only (its ledger forward): a capture that only reached the inbox (an added
   # with no item, a held promote, a settle) is none, and dispatch counts an item once however often it started
@@ -407,7 +406,7 @@ SH
   AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '.stages[2].moves_24h' <<<"$output")" 4
   run "$SUBJECT" pipeline
-  assert_line 'loops 24h: requeue 2, back-to-queue 1, ask 2, resume 1, reopen 1, follow-up 1, return 1'
+  assert_line 'loops 24h: requeue 2, back-to-queue 1, ask 2, reopen 1, follow-up 1, return 1'
   assert_line 'exits 24h: dropped 1, dup 1, refused 1, capped 1, to-sheet 1, cancelled 2'
   # NEGATIVE CONTROL: a loop planted in the registry is counted by its own ledger, so the list is the registry's
   jq '.loops += [{"id": "planted", "from": ["queued"], "to": ["queued"], "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["queued -> running"]}}}]' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
@@ -557,37 +556,30 @@ pipeline_flow_fixture() {
   run "$SUBJECT" pipeline --check owner
   assert_success
   assert_output ''
-  # NEGATIVE CONTROL: a running and a waiting item that lost their sessions
-  items_stub "$(item a queued high human)" "$(item d running high human)" "$(item e waiting high human '{"session":""}')"
+  # NEGATIVE CONTROL: a running and a review item that lost their sessions
+  items_stub "$(item a queued high human)" "$(item d running high human)" "$(item e review high human '{"session":""}')"
   run "$SUBJECT" pipeline --check owner
   assert_failure 1
-  assert_output '2 running, review or waiting with no session: d (running), e (waiting)'
+  assert_output '2 running or review with no session: d (running), e (review)'
   export BENCH_ITEMS_CMD=false
   run "$SUBJECT" pipeline --check owner
   assert_failure 2
 }
 
-@test "pipeline --check owner and chain: a waiting item gated on a pending ask is owned by it; no ask tag, an answered or a cancelled ask still trip (ar-9060)" {
+@test "pipeline --check owner and chain: a queued item held on an ask is no one's to own; an ask tag on a running item is no owner (ar-9060)" {
   export BENCH_ITEMS_CMD=items-stub
-  asks=$'ask1\tgame\tdefault\tpending\nask2\tgame\tdefault\tanswered\nask3\tgame\tdefault\tcancelled'
-  printf '%s\n' "$asks" > "$ASKSALL"
-  items_stub "$(item a waiting low human '{"tags":"cleanup ask:ask1=keep"}')"
+  items_stub "$(item a queued low human '{"tags":"cleanup ask:ask1=keep"}')"
   run "$SUBJECT" pipeline --check owner
   assert_success
   assert_output ''
-  # NEGATIVE CONTROL: no ask tag, an answered ask and a cancelled ask are no owner
-  items_stub "$(item a waiting low human '{"tags":"ask:ask1=keep"}')" "$(item b waiting low human)" \
-    "$(item c waiting low human '{"tags":"ask:ask2=keep"}')" "$(item d waiting low human '{"tags":"ask:ask3=keep"}')" \
-    "$(item e running low human '{"tags":"ask:ask1=keep"}')"
+  # NEGATIVE CONTROL: a running item with an ask tag and no session is ownerless, the tag owns nothing
+  items_stub "$(item a queued low human '{"tags":"ask:ask1=keep"}')" "$(item e running low human '{"tags":"ask:ask1=keep"}')"
   run "$SUBJECT" pipeline --check owner
   assert_failure 1
-  assert_output '4 running, review or waiting with no session: b (waiting), c (waiting), d (waiting), e (running)'
+  assert_output '1 running or review with no session: e (running)'
   # the chain KPI reads the same marks
   run "$SUBJECT" chain
-  assert_line 'ownerless_running: b, c, d, e'
-  # an unreadable ask list is unreadable, never a false ownerless count
-  BENCH_ASKS_ALL_CMD=false run "$SUBJECT" pipeline --check owner
-  assert_failure 2
+  assert_line 'ownerless_running: e'
 }
 
 @test "pipeline --check owner and chain: a review item whose validate item is active is owned by it; a closed or missing one still trips (ar-9895)" {
@@ -611,7 +603,7 @@ pipeline_flow_fixture() {
     "$(item x queued high human '{"tags":"validate","after":"other"}')"
   run "$SUBJECT" pipeline --check owner
   assert_failure 1
-  assert_output '3 running, review or waiting with no session: t (review), u (review), w (running)'
+  assert_output '3 running or review with no session: t (review), u (review), w (running)'
   run "$SUBJECT" chain
   assert_line 'ownerless_running: t, u, w'
 }
@@ -625,7 +617,7 @@ pipeline_flow_fixture() {
   run "$SUBJECT" pipeline --json
   assert_success
   run jq -c '[.steps[] | [.step, .problems_n, (.problems | length), .blocked]]' <<<"$output"
-  assert_output '[["inbox",null,0,null],["backlog",null,0,null],["queued",null,0,"Dispatch stopped"],["running",1,1,null],["review",null,0,null],["waiting",null,0,null],["done",null,0,null]]'
+  assert_output '[["inbox",null,0,null],["backlog",null,0,null],["queued",null,0,"Dispatch stopped"],["running",1,1,null],["review",null,0,null],["done",null,0,null]]'
   run "$SUBJECT" pipeline
   assert_line 'blocked at queued: Dispatch stopped'
   # the text view shows a stage's row and problems as it does a step's (P5 review)
@@ -808,7 +800,7 @@ pipeline_flow_fixture() {
   run chain_pipeline "$T0"
   assert_output --partial 'cannot be read'
   run --separate-stderr chain_pipeline "$T0"
-  assert_output "$(printf '%s\n' chain_drift=? chain_inbox_drift=? step_age_p90_{backlog,queued,running,review,waiting}=? queue_net_24h=?)"
+  assert_output "$(printf '%s\n' chain_drift=? chain_inbox_drift=? step_age_p90_{backlog,queued,running,review}=? queue_net_24h=?)"
 }
 
 @test "pipeline: a tick writes the snapshot before the gauges, even with no session progress" {
@@ -817,7 +809,7 @@ pipeline_flow_fixture() {
   [ ! -s "$PROGRESS" ]
   publish_window "$T0"
   run jq -c '[.as_of, (.steps | length)]' "$PIPELINE_SNAPSHOT"
-  assert_output "[$T0,7]"
+  assert_output "[$T0,6]"
 }
 
 @test "pipeline: no problems and no stop leave a clean snapshot, and a failed write keeps the last one" {

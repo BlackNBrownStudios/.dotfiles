@@ -241,7 +241,7 @@ pub struct Handed<'a> {
     pub row: &'a str,
 }
 
-/// The own slugs of an `own:` or `here:` answer (its text after the first `:`, to the first
+/// The own slugs of an `own:` answer (its text after the first `:`, to the first
 /// space), `-` for none: an empty list would read a slugless item as the session's own.
 fn own_of(answer: &str) -> &str {
     let rest = answer.split_once(':').map_or(answer, |(_, r)| r);
@@ -253,7 +253,7 @@ fn own_of(answer: &str) -> &str {
 
 /// The item the bucket reads: `handed:<slug> pr <n>` when the PR is open, pr_owner names an open
 /// item that owns it, and handed_off passes on it. With the relation - or moved, an item whose
-/// `pr:` lists it (a re-gate item, ar-5184) or a land step of it; with own or here, a land step
+/// `pr:` lists it (a re-gate item, ar-5184) or a land step of it; with own, a land step
 /// only (the follow-up the session filed to land its PR behind a blocker, ar-9523), and the
 /// session's own items never own it. `handed:row:<id> pr <n>` when no item does, the relation is
 /// moved and the item's own board row is gated and names the PR (gated_row_owner, ar-8167). Else
@@ -272,7 +272,7 @@ pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
     };
     let mut owner = match (open, h.rel) {
         (true, "-" | "moved") => pr_owner(q, &ask("pr", "-")),
-        (true, "own" | "here") => pr_owner(q, &ask("", own_slugs)),
+        (true, "own") => pr_owner(q, &ask("", own_slugs)),
         _ => None,
     };
     if owner.is_none() && open && h.rel == "moved" && !h.row.is_empty() && h.row != "-" {
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn an_answer_with_no_own_slugs_names_none() {
         assert_eq!(own_of("own:a,b moved on"), "a,b");
-        assert_eq!(own_of("here:land-a"), "land-a");
+        assert_eq!(own_of("own:land-a"), "land-a");
         assert_eq!(own_of("own:"), "-");
         assert_eq!(own_of("own: x"), "-");
     }

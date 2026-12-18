@@ -143,7 +143,7 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
     );
     // Promote is not held: the board node is not red for it.
     assert_ne!(node(&c, "backlog").tone, Level::Bad);
-    // pipe(2.0) puts waiting past its bound, which is Needs', so no chain node turns amber for it.
+    // pipe(2.0) puts running past its bound, an age and no hold, so no chain node turns red for it.
     let c = chain_of(&queue(), &Ok(Some(pipe(2.0))), &stages());
     assert!(
         c.nodes.iter().all(|n| n.tone != Level::Bad),

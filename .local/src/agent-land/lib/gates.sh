@@ -210,7 +210,7 @@ validate_gate() {
     echo "validate: pass from $vslug on ${vsha:0:8} ($why)"
     return 0
   fi
-  if [ -n "$vit" ] && [[ "$(jq -r .state <<<"$vit")" =~ ^(queued|running|waiting|review)$ ]]; then
+  if [ -n "$vit" ] && [[ "$(jq -r .state <<<"$vit")" =~ ^(queued|running|review)$ ]]; then
     if [ "$cov" = 1 ]; then
       validate_wait "$(printf '#%s needs a second agent'"'"'s review (%s), so it waits on %s; that session lands it on a pass' "$pr" "$why" "$vslug")"
     fi
@@ -289,7 +289,7 @@ repoint_validate() {
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && ! worked_item "$CLAUDE_CODE_SESSION_ID" >/dev/null || return 0
   vit=$(aq_retry show "$vs" --json 2>/dev/null) || { echo "validate: could not read $vs, so $item's validate: is not checked against it" >&2; return 0; }
   jq -e --arg i "$item" '((.tags // "") | split(" ") | index("validate")) != null and ((.after // "") | split(" ") | index($i)) != null
-    and (.state | test("^(queued|running|waiting|review)$"))' <<<"$vit" >/dev/null || return 0
+    and (.state | test("^(queued|running|review)$"))' <<<"$vit" >/dev/null || return 0
   echo "validate: $item's validate: named $(jq -r '.validate // "no item"' <<<"$it"), now $vs, the validate item filed for this head"
   aq_retry set "$item" "validate=$vs" >/dev/null 2>&1 || die "could not point $item's validate: at $vs, the item this verdict comes from"
   it=$(aq_retry show "$item" --json 2>/dev/null) || die "could not re-read $item"
@@ -344,8 +344,7 @@ review_verdict() {
 }
 
 # merge_failed <err>: the merge step failed (pr_merge, or the PR does not read MERGED after it). On a validate
-# pass (--verdict pass) whose author item waits on an unrelated ask (queued/ with an `ask:` hold, or a leftover in
-# waiting/), dispatch starts nothing on it until the answer, so nobody would re-land it (#5930 / ar-9054 idled 24h, ar-10109):
+# pass (--verdict pass) whose author item waits on an unrelated ask (queued/ with an `ask:` hold), dispatch starts nothing on it until the answer, so nobody would re-land it (#5930 / ar-9054 idled 24h, ar-10109):
 # first queue a high-priority land-step item (land-<item>-<head8>, admitted by caller_land and land-step,
 # recognized by land-step.jq and fleet-bench prs) to re-land it, without touching the author's wait. A closed
 # PR or an author not waiting on an ask (review/ gets own_parked_pr once the validate item closes) queues nothing.
@@ -362,9 +361,9 @@ validate_merge_handoff() {
     echo "validate: could not read $item's state after merge failed, so no re-land item was queued" >&2
     return 0
   }
-  IFS=$'\t' read -r st proj < <(jq -r '[if .state == "queued" and (.hold // "" | tostring | startswith("ask:")) then "waiting" else .state // "" end, .project // ""] | @tsv' <<<"$cur")
-  [ "$st" = waiting ] || return 0
-  [ -n "$proj" ] || { echo "validate: $item is waiting with no project, so no re-land item was queued" >&2; return 0; }
+  IFS=$'\t' read -r st proj < <(jq -r '[if .state == "queued" and (.hold // "" | tostring | startswith("ask:")) then "on_ask" else .state // "" end, .project // ""] | @tsv' <<<"$cur")
+  [ "$st" = on_ask ] || return 0
+  [ -n "$proj" ] || { echo "validate: $item is held on an ask with no project, so no re-land item was queued" >&2; return 0; }
   lslug="land-$item-${head:0:8}"
   title="Land $pr_ref: re-land after merge failure ($item)"
   # --repo only redirects gh (fail): a Forgejo PR is re-landed from a checkout of its repo.
@@ -385,10 +384,10 @@ EOF
   out=$(AGENT_QUEUE_START=0 aq_retry add --project "$proj" --priority high --from "auto:validate" --slug "$lslug" \
     --title "$title" -- "$body" 2>&1) || rc=$?
   case "$rc" in
-    0) echo "validate: $item is waiting, so queued $lslug to re-land $pr_ref" ;;
-    5) echo "validate: $item is waiting; $lslug filed on the $proj board to re-land $pr_ref" ;;
+    0) echo "validate: $item is held on an ask, so queued $lslug to re-land $pr_ref" ;;
+    5) echo "validate: $item is held on an ask; $lslug filed on the $proj board to re-land $pr_ref" ;;
     *) if [[ "$out" == *"already in the queue"* ]]; then echo "validate: $lslug already exists, so no second re-land item was queued for $pr_ref"
-       else echo "validate: $item is waiting, and could not queue $lslug to re-land $pr_ref ($(lastline "$out"))" >&2; fi ;;
+       else echo "validate: $item is held on an ask, and could not queue $lslug to re-land $pr_ref ($(lastline "$out"))" >&2; fi ;;
   esac
 }
 

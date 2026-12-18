@@ -32,8 +32,7 @@ const PHASES: [&str; 8] = [
 
 /// The record's states, in the order a line moves through them; the chips of the table.
 const STATES: &[&str] = &[
-    "all", "refused", "left", "dropped", "filed", "queued", "running", "review", "waiting", "done",
-    "landed",
+    "all", "refused", "left", "dropped", "filed", "queued", "running", "review", "done", "landed",
 ];
 
 /// One event of the record: the fields Daily's [`crate::outbox::Step`] reads (it derefs to
@@ -474,8 +473,8 @@ fn state_of(steps: &[Step], item_to: Option<&str>) -> &'static str {
         match to {
             "running" => return "running",
             "review" => return "review",
-            "waiting" => return "waiting",
-            "queued" => return "queued",
+            // An older host's move to `waiting` is a queued item an ask holds now.
+            "queued" | "waiting" => return "queued",
             "done" => return "done",
             _ => {}
         }
@@ -753,11 +752,8 @@ impl Row for Line {
     const PIN: &'static str = "id";
     const LEAD: &'static str = "line";
     const GLANCE: &'static [&'static str] = &["when", "state", "reached"];
-    const TONES: &'static [(&'static str, Level)] = &[
-        ("refused", Level::Bad),
-        ("left", Level::Warn),
-        ("waiting", Level::Warn),
-    ];
+    const TONES: &'static [(&'static str, Level)] =
+        &[("refused", Level::Bad), ("left", Level::Warn)];
 
     fn val(&self, col: &str) -> Val {
         let text = |s: &str| Val::Text(s.to_string());

@@ -914,7 +914,10 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         items: vec![
             item("a", State::Running, "dotfiles", Some("agent-runtime:ar-1")),
             item("b", State::Running, "trader", None),
-            item("c", State::Waiting, "freqtrade", Some("trader:tr-2")),
+            Item {
+                tags: "ask:a1".into(),
+                ..item("c", State::Queued, "freqtrade", Some("trader:tr-2"))
+            },
             item("d", State::Queued, "dotfiles", None),
             item("f", State::Queued, "freqtrade", None),
             item("e", State::Done, "trader", None),
@@ -945,13 +948,8 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         }),
         ..Feed::default()
     };
-    let p = build(
-        &stats,
-        Some(&feed),
-        &json!({}),
-        Some(&q),
-        chrono::Utc::now(),
-    );
+    let now = chrono::Utc::now();
+    let p = build(&stats, Some(&feed), &json!({}), Some(&q), now);
     let names: Vec<&str> = p.cards.iter().map(|c| c.project.as_str()).collect();
     // trader runs one and waits one; agent-runtime runs one; notes-cockpit closed most.
     assert_eq!(names, ["trader", "agent-runtime", "notes-cockpit"]);

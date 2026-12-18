@@ -87,7 +87,7 @@ def add_stats(sub):
     st.add_argument("--project", "-p", help="substring match on repo")
     st.add_argument("--json", action="store_true")
     st.add_argument("--warm", action="store_true",
-                    help="build the event cache for this shape if it has none, print nothing")
+                    help="bring the event cache for this shape up to date (build it, or add what transcripts grew), print nothing")
     st.set_defaults(func=cmd_stats)
 
 

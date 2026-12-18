@@ -454,7 +454,7 @@ markdown() {
       (if (.usage // []) == [] then "| - | - | - | the fleet cost was unreadable |" else empty end), "",
       ($u | if .burn then "- The fleet cost, about \(.cost | money): \(.cash | money) API cash, \(.burn | money) subscription burn (agent-usage fleet-cost).", "" else empty end),
       (if .work then "## Flow", "",
-        (.work.queue | if . then "- Queue: \(.queued // 0) queued, \(.started // 0) started, \(.waiting // 0) moved to waiting, \(.done // 0) done (\(.failed // 0) failed); lead p50 \(.lead_minutes.p50 // "-") min, wait p50 \(.wait_minutes.p50 // "-") min" else empty end),
+        (.work.queue | if . then "- Queue: \(.queued // 0) queued, \(.started // 0) started, \(.done // 0) done (\(.failed // 0) failed); lead p50 \(.lead_minutes.p50 // "-") min, wait p50 \(.wait_minutes.p50 // "-") min" else empty end),
         (.work.board | if . == null then empty
           # A record from before points were weighed (2026-11-24) has closed and no done.
           elif has("done") | not then "- Board: \(.opened // "-") rows opened, \(.closed // "-") closed, \(.open_end // "-") open"

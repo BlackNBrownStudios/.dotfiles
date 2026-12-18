@@ -68,7 +68,7 @@ EOF
   export DAYLOG_QUEUE_CMD=queue-stub
   printf '#!/usr/bin/env bash\n[ "$1" = list ] && exec cat "%s"\necho "$*" >> "%s"\nexec cat "%s"\n' "$SANDBOX/items" "$SANDBOX/queue-args" "$SANDBOX/queue" > "$SANDBOX/bin/queue-stub"
   : > "$SANDBOX/items"
-  echo '{"flow":{"2026-10-28":{"queued":4,"started":3,"waiting":1,"done":2,"failed":1,"lead_minutes":{"n":2,"p50":30,"p90":50},"wait_minutes":{"n":1,"p50":10,"p90":10},"run_minutes":{"n":2,"p50":20,"p90":40}}}}' > "$SANDBOX/queue"
+  echo '{"flow":{"2026-10-28":{"queued":4,"started":3,"done":2,"failed":1,"lead_minutes":{"n":2,"p50":30,"p90":50},"wait_minutes":{"n":1,"p50":10,"p90":10},"run_minutes":{"n":2,"p50":20,"p90":40}}}}' > "$SANDBOX/queue"
   # fleet-stub: fleet-sessions stages --json serves $SANDBOX/stages and logs its args
   export DAYLOG_FLEET_CMD=fleet-stub
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nexec cat "%s"\n' "$SANDBOX/fleet-args" "$SANDBOX/stages" > "$SANDBOX/bin/fleet-stub"
@@ -740,7 +740,7 @@ EOF
   run cat "$SANDBOX/fleet-args"
   assert_output "stages --from $(date -d 2026-10-28 +%s) --to $(date -d 2026-10-29 +%s) --json"
   run "$SUBJECT" show --date 2026-10-28
-  assert_output --partial '- Queue: 4 queued, 3 started, 1 moved to waiting, 2 done (1 failed); lead p50 30 min, wait p50 10 min'
+  assert_output --partial '- Queue: 4 queued, 3 started, 2 done (1 failed); lead p50 30 min, wait p50 10 min'
   assert_output --partial '- Plan phases: 5 ticked, 2 added'
 }
 

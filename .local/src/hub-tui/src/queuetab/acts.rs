@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn c_arms_cancel_even_where_flow_json_lists_none() {
-        let m = cancel(&item_in(State::Waiting, None, None), &[]).expect("a waiting item cancels");
+        let m = cancel(&item_in(State::Queued, None, None), &[]).expect("a queued item cancels");
         assert_eq!(names(&m), ["Cancel"]);
         let m = cancel(
             &item_in(State::Review, None, None),
