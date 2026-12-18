@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # fleet-bench lib/review.sh: CI history of merged PRs and open PRs: the review, sections and prs subcommands (failed runs before merge, per-section gate reds, the PR and branch store readers).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-# What these reads gather is counted in Rust: `fleet-bench store review-*` (src/fleet/src/bench/review.rs).
+# What these reads gather is counted in Rust: `fleet-bench store review-*` (src/fleet/src/bench/review.rs; the open PRs, src/fleet/src/bench/prs.rs).
 
 # section_cfg -> the `sections` block of every tracker that has one, keyed by repo: {repo, gate,
 # roots}. Roots decide a path's section, gate names the workflow that first-try means.
@@ -230,7 +230,7 @@ prs_search() {
 # prs_mergeable <owner/repo#N> -> true, false or null: one REST read of the PR's mergeable, which makes
 # GitHub compute the verdict the search only reports (the search never starts it: 21 dotfiles PRs read
 # UNKNOWN for hours on 2026-12-18 while this read answered at once). null is still computing; the next
-# probe reads it computed. review-prs --mergeable classes the PR by it (review.rs reread).
+# probe reads it computed. review-prs --mergeable classes the PR by it (prs.rs reread).
 prs_mergeable() { timeout 20 gh api "repos/${1%#*}/pulls/${1##*#}" --jq .mergeable; }
 
 # prs_forgejo -> prs_search's shape for every open PR of each Forgejo repo in the repo list, read from
@@ -239,7 +239,7 @@ prs_mergeable() { timeout 20 gh api "repos/${1%#*}/pulls/${1##*#}" --jq .mergeab
 # and mergeable is UNKNOWN, which never trips. Only the PRs the repo owner's login authored count, as
 # author:@me limits the GitHub side: a bot's (Renovate) are not the fleet's to land. ref keeps the host
 # (host/owner/repo#44), so the GitHub mirror's own #44 is a different PR; an item's
-# bare owner/repo#N names the Forgejo one (owners in review.rs, ar-9023). A repo whose store cannot be read fails the whole read: nothing is left silently out.
+# bare owner/repo#N names the Forgejo one (owners in prs.rs, ar-9023). A repo whose store cannot be read fails the whole read: nothing is left silently out.
 prs_forgejo() {
   local repos r
   repos=$(forgejo_repos) || return 1
@@ -340,13 +340,13 @@ prs_json() {
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
 # stranded (no running, queued or waiting item names it in pr:/open_pr:/review_pr: or lands it as a land step, and no review item
-# is stacked on a live one: review.rs owners), blocked (cannot land and nobody pushed, or green and its running item has not landed it), aged (a draft or a PR past the window
+# is stacked on a live one: prs.rs owners), blocked (cannot land and nobody pushed, or green and its running item has not landed it), aged (a draft or a PR past the window
 # that no live item works), off (its project is turned off, or a client's this machine hides), mirror (a GitHub mirror PR of a Forgejo repo), and the pushed branches no PR owns (salvage/* included): land, open a PR or
 # delete. --check prints one `RED <line>` per PR or branch in that class, so a Sentinel quarantine covers
 # each one, not only the last line (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any is (stranded and
 # blocked are Sentinel watches, pr-stranded and pr-blocked, so one that stays red masks no other); 2 when
 # GitHub, Forgejo or the queue cannot be read, or (blocked) GitHub has not yet computed whether a PR that would
-# be blocked on a conflict conflicts (mergeable still UNKNOWN after prs_json read it on its own: review.rs unread_conflict) and no PR is RED; with a RED it names them.
+# be blocked on a conflict conflicts (mergeable still UNKNOWN after prs_json read it on its own: prs.rs unread_conflict) and no PR is RED; with a RED it names them.
 cmd_prs() {
   local json out usage="usage: fleet-bench prs [--json | --check stranded|blocked|aged|branches]"
   [[ "${1:-}" =~ ^(--json)?$ || "${1:-} ${2:-}" =~ ^--check\ (stranded|blocked|aged|branches)$ ]] || { say "$usage"; return 2; }

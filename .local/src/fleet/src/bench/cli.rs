@@ -113,8 +113,8 @@
 mod eta;
 
 use super::{
-    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests,
-    review, routes, sample, startup,
+    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue,
+    requests, review, routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -677,7 +677,7 @@ fn review_prs(c: &Call) -> Result<String, Fail> {
             .collect()
     };
     let forgejo = text_of(Some(need(c, "--forgejo")?))?;
-    let r = review::PrsIn {
+    let r = prs::PrsIn {
         prs: values_of(c, "--prs")?,
         items: values_of(c, "--items")?,
         branches: values_of(c, "--branches")?,
@@ -689,7 +689,7 @@ fn review_prs(c: &Call) -> Result<String, Fail> {
             None => Vec::new(),
         },
     };
-    Ok(review::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
+    Ok(prs::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
 }
 
 /// The review ops: lib/review.sh's jq, its gh, Forgejo and ledger reads left to it.
@@ -723,7 +723,7 @@ fn review_op(c: &Call) -> Result<(), Fail> {
         }
         "review-pr-repos" => {
             flags_only(c, &[])?;
-            let names = review::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
+            let names = prs::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
             names.iter().map(|n| format!("{n}\n")).collect()
         }
         "review-prs" => review_prs(c)?,
