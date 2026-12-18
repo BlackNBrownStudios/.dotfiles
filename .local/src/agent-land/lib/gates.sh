@@ -41,11 +41,8 @@ hold_gate() {
   # shellcheck disable=SC2086 # a word list: one --for name each
   if out=$(STAGE_HOLD_BIN=$HOLD_BIN stage_held land ${names:+--for $names}); then
     hold_park "$out" "$names"
-    fail hold "land is held: ${out#held: }. Nothing merged: $(
-      case $out in
-        *'by human.in_loop:'*) echo "human.in_loop is on, so nothing lands until the human sets it off" ;;
-        *) hold_way_out land ;;
-      esac)"
+    case $out in *'by human.in_loop:'*) out+=". Nothing merged: human.in_loop is on, so nothing lands until the human sets it off" ;; *) out+=". Nothing merged: $(hold_way_out land)" ;; esac
+    fail hold "land is held: ${out#held: }"
   fi
   scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
   [ -n "$scopes" ] || return 0
@@ -65,14 +62,7 @@ hold_gate() {
 # run). The item waits behind the hold and its release starts it again, so the refusal names no grant ask: sessions
 # asked the human for a grant per PR under ar-8003-landings (hSxXoj, 12-09) and finished work waited on those asks
 # for a week (plan pasted-content-id-d0ae-no-rustling-anchor P4).
-hold_way_out() {
-  local res=${1:-<resource>}
-  if [ -n "${item:-}" ]; then
-    echo "put $item behind it (agent-queue requeue $item --hold $res) and end the session: the hold's release starts it again, so post no grant ask"
-  else
-    echo "wait for agent-hold release $res"
-  fi
-}
+hold_way_out() { echo "put ${item:-<item>} behind it (agent-queue requeue ${item:-<item>} --hold ${1:-<resource>}) and end the session: the hold's release starts it again, so post no grant ask"; }
 
 # hold_park OUT NAMES: hold_gate refused on OUT, its `held: <resource> since ...` lines, for the item's grant NAMES. No re-run in this session passes
 # while a hold stands, and an idle lander holds a dispatch slot and its area (plan plsea-look-at-all-composed-chipmunk
