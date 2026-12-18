@@ -58,9 +58,10 @@ SH
   peer a
   local before; before=$(tip "$ORIGIN")
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  TMPDIR="$SANDBOX/gone" run --separate-stderr on a
+  : > "$SANDBOX/notdir"   # a file, not a missing dir: base's mktemp then says "Not a directory", which fail-before counts as the bug
+  TMPDIR="$SANDBOX/notdir" run --separate-stderr on a
   assert_failure
-  [[ "$stderr" == *"store-sync: no scratch dir in $SANDBOX/gone, so nothing was synced"* ]]
+  [[ "$stderr" == *"store-sync: no scratch dir in $SANDBOX/notdir, so nothing was synced"* ]]
   assert_equal "$(tip "$ORIGIN")" "$before"
 }
 
