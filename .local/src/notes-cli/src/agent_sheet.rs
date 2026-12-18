@@ -211,7 +211,11 @@ pub(crate) fn with_owner(text: &str, who: Option<Lane>) -> Result<String> {
         return Ok(text.to_string());
     };
     match owner_words(text).first() {
-        None => Ok(md::add_tag(text, &who.owner_tag())),
+        // the row's own line takes the tag: a multi-line text's rest are its details
+        None => Ok(match text.split_once('\n') {
+            Some((row, rest)) => format!("{}\n{rest}", md::add_tag(row, &who.owner_tag())),
+            None => md::add_tag(text, &who.owner_tag()),
+        }),
         Some(w) if Lane::parse(w) == Some(who) => Ok(text.to_string()),
         Some(w) => anyhow::bail!(
             "the text says #{OWNER}{w} and --owner says {}: give one owner, so nothing was added",
