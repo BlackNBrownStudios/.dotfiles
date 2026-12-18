@@ -10,7 +10,7 @@ setup() {
   PICK="$REPO_ROOT/.local/bin/research-pick"
   export RESEARCH_DIR="$SANDBOX/research" RESEARCH_FACETS="$SANDBOX/facets.json" RESEARCH_MAP="$SANDBOX/map.json"
   # The board: add appends the row (exit 3 when its cause's row is open, like notes), retire logs its arguments.
-  stub notes 'b="$NOTES_FIXTURE/board.$2"; touch "$b"; case "$4" in
+  stub notes 'b="$NOTES_FIXTURE/board.$2"; touch "$b"; case "$5" in
     add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; grep -qxF "${@: -1}" "$b" && exit 3; printf "%s\n" "${@: -1}" >> "$b" ;;
     retire) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;;
   esac; exit 0'
@@ -73,7 +73,7 @@ repo() {
   printf '%s\n' '{"facet": "cold", "day": 1, "row": "agent-runtime:ar-7"}' '{"facet": "hot", "day": 2}' > "$RESEARCH_DIR/picks.jsonl"
   # The promoted item carries the row's slug and from, not research-cold: only the row says it is ours.
   echo '{"slug": "ar-7", "from": "board:agent-runtime:ar-7"}' > "$NOTES_FIXTURE/queue.jsonl"
-  stub notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$4" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
+  stub notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$5" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
   echo '{"rows": [{"project": "agent-runtime", "id": "ar-7", "state": "doing"}]}' > "$NOTES_FIXTURE/board.json"
   run "$PICK" run
   assert_success
@@ -89,7 +89,7 @@ repo() {
   mkdir -p "$RESEARCH_DIR"
   # hot would lead (stale since day 1, the busier repo); its row ar-7 is filed and not started.
   echo '{"facet": "hot", "day": 1, "row": "agent-runtime:ar-7"}' > "$RESEARCH_DIR/picks.jsonl"
-  stub notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$4" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
+  stub notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$5" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
   echo '{"rows": [{"project": "agent-runtime", "id": "ar-7", "state": "open"}]}' > "$NOTES_FIXTURE/board.json"
   run "$PICK" run
   assert_success
@@ -196,7 +196,7 @@ repo() {
 }
 
 @test "an open twin (notes exit 3) is said as already open, not as filed" {
-  stub notes 'case "$4" in add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 3 ;; esac; exit 0'
+  stub notes 'case "$5" in add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 3 ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: other uncovered, a roster row is already open'
@@ -212,7 +212,7 @@ repo() {
   assert_not_called 'retire'
   # negative control: a readable roster with a retire that fails
   jq -n --arg s "$SANDBOX" '{paths: {($s + "/hot"): "hot", ($s + "/cold"): "cold", ($s + "/other"): "other"}}' > "$RESEARCH_MAP"
-  stub notes 'case "$4" in retire) exit 2 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac; exit 0'
+  stub notes 'case "$5" in retire) exit 2 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: the roster rows of covered projects were not all retired'
@@ -220,7 +220,7 @@ repo() {
 }
 
 @test "an add that fails, even with exit 2, is said as failed" {
-  stub notes 'case "$4" in add) exit 2 ;; esac; exit 0'
+  stub notes 'case "$5" in add) exit 2 ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: other uncovered, notes ptask add failed (exit 2)'

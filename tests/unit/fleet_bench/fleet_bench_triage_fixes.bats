@@ -946,7 +946,7 @@ final_item() {
   lock_route
   watch links TRIP -25200 high
   route 'watch.: (links) tripped' agent fix-red 'fix the links'
-  printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && exit 1\nexec notes "$@"\n' > "$SANDBOX/bin/notes-flaky"
+  printf '#!/usr/bin/env bash\n[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && exit 1\nexec notes "$@"\n' > "$SANDBOX/bin/notes-flaky"
   chmod +x "$SANDBOX/bin/notes-flaky"
   BENCH_NOTES_CMD=notes-flaky run "$SUBJECT_TRIAGE" triage
   assert_failure
@@ -968,7 +968,7 @@ final_item() {
   lock_route
   watch links TRIP -25200 high
   route 'watch.: (links) tripped' agent fix-red 'fix the links'
-  printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && exit 6\nexec notes "$@"\n' > "$SANDBOX/bin/notes-capped"
+  printf '#!/usr/bin/env bash\n[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && exit 6\nexec notes "$@"\n' > "$SANDBOX/bin/notes-capped"
   chmod +x "$SANDBOX/bin/notes-capped"
   BENCH_NOTES_CMD=notes-capped run "$SUBJECT_TRIAGE" triage
   assert_output --partial "check(watch): links tripped since: the board's daily cap holds this row; the next pass tries it again"
@@ -988,7 +988,7 @@ final_item() {
   lock_route
   watch links TRIP -25200 high
   route 'watch.: (links) tripped' agent fix-red 'fix the links'
-  printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && exit 4\nexec notes "$@"\n' > "$SANDBOX/bin/notes-judged"
+  printf '#!/usr/bin/env bash\n[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && exit 4\nexec notes "$@"\n' > "$SANDBOX/bin/notes-judged"
   chmod +x "$SANDBOX/bin/notes-judged"
   BENCH_NOTES_CMD=notes-judged run "$SUBJECT_TRIAGE" triage
   assert_output --partial "check(watch): links tripped since: sent to the outbox, where inbox-triage files it"
@@ -1007,7 +1007,7 @@ final_item() {
   lock_route
   watch links TRIP -25200 high
   route 'watch.: (links) tripped' agent fix-red 'fix the links'
-  printf '#!/usr/bin/env bash\nif [ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]]; then echo "inboxed earlier: check(watch): links tripped since"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
+  printf '#!/usr/bin/env bash\nif [ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]]; then echo "inboxed earlier: check(watch): links tripped since"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
   chmod +x "$SANDBOX/bin/notes-held"
   BENCH_NOTES_CMD=notes-held run "$SUBJECT_TRIAGE" triage
   assert_output --partial "check(watch): links tripped since: held, notes says 'inboxed earlier: check(watch): links tripped since': it has no row until inbox-triage files it"
@@ -1024,7 +1024,7 @@ final_item() {
   lock_route
   watch links TRIP -25200 high
   route 'watch.: (links) tripped' agent fix-red 'fix the links'
-  printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
+  printf '#!/usr/bin/env bash\n[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
   chmod +x "$SANDBOX/bin/notes-twin"
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   assert_output --partial "check(watch): links tripped since: the board took it for a twin of another open row, so it has no row"
@@ -1082,7 +1082,7 @@ final_item() {
   lock_route
   watch links TRIP -25200 high
   route 'watch.: (links) tripped' agent fix-red 'fix the links'
-  printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
+  printf '#!/usr/bin/env bash\n[ "$5" = add ] && [[ "$6" == *"check(watch): links"* ]] && { echo "near-duplicate of an open row" >&2; exit 3; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-twin"
   chmod +x "$SANDBOX/bin/notes-twin"
   printf 'board.md\t9\tcheck(watch): links tripped since 2026-10-01, expected: old.\t- [ ] check(watch): links tripped since 2026-10-01, expected: old. <!-- id:ar-777 cause:check.watch:links+tripped+since origin:fleet-bench -->\tv9.9.9\n' > "$BOARD.later"
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
