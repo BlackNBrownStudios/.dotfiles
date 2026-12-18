@@ -679,9 +679,15 @@ fn merged_blockers(f: &Facts, w: &mut Blockers) {
 
 fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
     let (pr, dirty, in_pr, item, wait) = (f.pr(), f.dirty(), f.in_pr(), f.item(), f.wait_on());
-    let before = w.b.len();
     if handed_off(item, pr, dirty, in_pr, f.job()) {
         w.merged = true;
+        // Its own item parked in review leaves merging the base in to this session, so a conflict that reads
+        // STALLED (conflicts) keeps it: dotfiles-agent-14 read STALLED with PR #6116 conflicting and parked for
+        // review, and its close verdict read "now: quiet 60m, nothing to land" (ar-10282). A PR handed to another
+        // item is that item's to merge up.
+        if item.starts_with("review:") && conflict_ready(f, rule) {
+            w.b.push(format!("PR #{pr} open, conflicts with the default branch"));
+        }
     } else if let Some(v) = wait.strip_prefix("failed ") {
         if validate_failed_done(item, dirty, in_pr) {
             (w.merged, w.left) = (true, true);
@@ -700,12 +706,6 @@ fn open_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
             c => c,
         };
         w.b.push(format!("PR #{pr} open, CI {ci}"));
-    }
-    // A PR handed to an item, or left with one, that conflicts reads STALLED (conflicts): merging the base in is
-    // still this session's, so the close verdict keeps it. Without this blocker dotfiles-agent-14 read STALLED with
-    // PR #6116 conflicting and parked for review, and its close verdict read "now: quiet 60m, nothing to land" (ar-10282).
-    if w.b.len() == before && conflict_ready(f, rule) {
-        w.b.push(format!("PR #{pr} open, conflicts with the default branch"));
     }
 }
 
@@ -875,13 +875,13 @@ mod tests {
             work_blockers("", &row, &r),
             "PR #6116 open, conflicts with the default branch"
         );
-        // Left with an item that closed: the same.
-        let left = row.with(20, "moved:s moved on (cancelled)");
+        // NEGATIVE CONTROLS: a PR handed to another item, or left with an item that moved on, is not this
+        // session's to merge up; clean, the handoff holds nothing here; a running PR's conflict only rides along.
+        assert_eq!(work_blockers("", &row.with(20, "handed:x pr 6116"), &r), "");
         assert_eq!(
-            work_blockers("", &left, &r),
-            "PR #6116 open, conflicts with the default branch"
+            work_blockers("", &row.with(20, "moved:s moved on (cancelled)"), &r),
+            ""
         );
-        // NEGATIVE CONTROLS: clean, the handoff holds nothing here; a red or running PR's conflict only rides along.
         assert_eq!(work_blockers("", &row.with(16, "no"), &r), "");
         assert!(
             session_bucket(&row.with(16, "no"), &r).starts_with("DONE PR #6116 parked for review")
