@@ -4,9 +4,6 @@
 //! item it is seated by, and the slot holder that refused it. `prs_store::fill` writes the files;
 //! these only read them, so a missing file is "the store could not say".
 
-use std::path::Path;
-use std::process::{Command, Stdio};
-
 fn lines_of(key: &str, ext: &str) -> Option<Vec<String>> {
     if key.is_empty() {
         return None;
@@ -66,17 +63,11 @@ pub fn head_row(key: &str, dir: &str, head: &str, own: &[String]) -> Option<Stri
 /// GIT_NO_LAZY_FETCH=1: in a blob:none clone a missing commit reads absent instead of
 /// lazy-fetching a pack (facts.sh has_commit, ar-8487).
 pub(super) fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
-    crate::status(
-        Command::new("git")
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .arg("-C")
-            .arg(Path::new(dir))
-            .args(["merge-base", "--is-ancestor", oid, head])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
+    super::git::git_ok_env(
+        dir,
+        &["merge-base", "--is-ancestor", oid, head],
+        super::git::NO_LAZY_FETCH,
     )
-    .is_ok_and(|s| s.success())
 }
 
 /// `pr` is a line of `<key>.<ext>`.
@@ -167,6 +158,7 @@ pub fn re_quote(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
+    use std::process::Command;
 
     fn key(s: &Scratch) -> String {
         s.0.join("repo_origin").display().to_string()

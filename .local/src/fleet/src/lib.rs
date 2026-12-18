@@ -68,6 +68,11 @@ pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
+/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
+pub(crate) fn field(row: &str, i: usize) -> &str {
+    row.split('\t').nth(i).unwrap_or("")
+}
+
 /// What a front needs: its own path, its bash folder and the verb type for every build; the
 /// embedded hashes, the skew check and the `main`s only with the `front` feature (Cargo.toml).
 pub mod front {
