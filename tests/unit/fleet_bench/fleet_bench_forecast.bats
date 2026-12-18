@@ -873,7 +873,7 @@ epics_fixture() {
   assert_line --regexp '^  gm-1  Menus  \[landed\]  5/5  landed .*, ratio 0.11, ahead'
   assert_line --partial 'ETAs scored 1, median ratio 0.11, 1 on time'
   # the scorecard section: the project's score and the epic scored in the window
-  run bash -c '. "$1"; epics_section "$2"' _ "$SUBJECT_SRC" $((T0 + 3000))
+  run bash -c '. "$1"; scratch_open fleet-bench || exit 1; epics_section "$2"' _ "$SUBJECT_SRC" $((T0 + 3000))
   assert_line '- game: 1 scored, median ratio 0.11, 1 on time, 1 within the slow end, 0 open behind, 0 on track'
   assert_line --regexp '^  - game gm-1 Menus: landed .*, ratio 0.11, ahead$'
 }
@@ -884,7 +884,7 @@ epics_fixture() {
   BENCH_NOW=$((T0 + 4 * 3600)) run "$SUBJECT" epics --json
   run jq -c '.projects[0].epics[0].track' <<<"$output"
   assert_output '"behind"'
-  run bash -c '. "$1"; epics_section "$2"' _ "$SUBJECT_SRC" $((T0 + 4 * 3600))
+  run bash -c '. "$1"; scratch_open fleet-bench || exit 1; epics_section "$2"' _ "$SUBJECT_SRC" $((T0 + 4 * 3600))
   assert_line --partial '- game: 0 scored, 1 open behind, 0 on track'
   assert_line --regexp '^  - game gm-1 Menus: behind, frozen '
 }

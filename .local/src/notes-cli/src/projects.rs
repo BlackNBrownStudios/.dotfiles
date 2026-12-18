@@ -129,29 +129,19 @@ fn version_str(dir: &Path) -> String {
     open_version(dir).map(fmt_version).unwrap_or_default()
 }
 
-/// The agents' half of a project: `<project>/agent/`.
+/// A project's agent notes: `<project>/agent/versions/`, one note per version.
 ///
-/// ONE name for it, so no caller spells the directory itself. Named `agent` rather than `ai`
-/// because it holds the agents' WORK, not a category of technology, and because everything
-/// under it mirrors the human's side of the project one level down: a live sheet at
-/// `agent/README.md`, frozen versions in `agent/versions/`.
-pub fn agent_dir(dir: &Path) -> PathBuf {
-    dir.join("agent")
+/// ONE resolver, so no caller spells the directory itself. The agents' evidence for a version
+/// used to live only on the runtime axis (`~/.agent/plans/<app>/wave-<ver>-report.md`), where
+/// the human never sees it and where it is eventually archived; this puts it in the lab dir
+/// beside the frozen version notes it belongs to. Version-named, so a release moves nothing.
+pub(crate) fn agent_versions_dir(dir: &Path) -> PathBuf {
+    dir.join("agent").join("versions")
 }
 
-/// A project's frozen agent note for `ver`: `<project>/agent/versions/<vX.Y.Z>.md`.
-///
-/// ONE resolver, so no writer guesses the path. The agents' evidence for a version used to
-/// live only on the runtime axis (`~/.agent/plans/<app>/wave-<ver>-report.md`), where the
-/// human never sees it and where it is eventually archived; this puts it in the lab dir
-/// beside the frozen version note it belongs to. Version-named, so a release moves nothing.
-///
-/// Under `agent/versions/` rather than flat, because the live agent sheet moves in beside
-/// it next: a dir mixing one live file with N frozen ones can only tell them apart by
-/// parsing names. The human's side is already `README.md` beside `versions/`; this is that
-/// shape, not a second convention.
+/// A project's agent note for `ver`: `<vX.Y.Z>.md` in [`agent_versions_dir`].
 pub(crate) fn agent_note_path(dir: &Path, ver: &str) -> PathBuf {
-    agent_dir(dir).join("versions").join(format!("{ver}.md"))
+    agent_versions_dir(dir).join(format!("{ver}.md"))
 }
 
 /// The agent note for `ver`, created (with its `## Notes` log) if absent.
@@ -242,18 +232,12 @@ fn collect_project_files(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
         let path = entry.path();
         if path.is_dir() {
             // The version record lives in these. `changelog/` is the pre-consolidation
-            // location, listed while any project still has one; without `versions/` and
-            // `agent/` here the browser shows a project's whole version history as empty.
-            //
-            // `agent/` gets a second level because its frozen notes sit in
-            // `agent/versions/`, mirroring the human's side. Everything else is flat.
+            // location, listed while any project still has one; without `versions/` and the
+            // agent notes here the browser shows a project's whole version history as empty.
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
             match name {
                 "versions" | "changelog" | "sprints" => collect_md(&path, name, out),
-                "agent" => {
-                    collect_md(&path, name, out);
-                    collect_md(&path.join("versions"), "agent/versions", out);
-                }
+                "agent" => collect_md(&agent_versions_dir(dir), "agent/versions", out),
                 _ => {}
             }
         } else if path.extension().and_then(|x| x.to_str()) == Some("md") {

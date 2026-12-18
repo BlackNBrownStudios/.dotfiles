@@ -51,7 +51,7 @@ fn a_row_like_one_a_live_item_holds_records_the_overlap_and_still_files() {
     let phase = "feat(hub): old tables back in the chain dropdowns; Projects chip restored beside In (P2) #size/s";
     assert_eq!(add(&v, &plain, phase), 0);
     // The vault's project has no id code, so the phase row takes the id it would have on a board.
-    let sheet = v.root.join("projects/scratch/agent/README.md");
+    let sheet = v.root.join("projects/scratch/README.md");
     let text = fs::read_to_string(&sheet).unwrap();
     let row = text.lines().find(|l| l.contains("(P2)")).unwrap();
     fs::write(
@@ -91,6 +91,6 @@ fn a_row_like_one_a_live_item_holds_records_the_overlap_and_still_files() {
         0
     );
     assert_eq!(last_overlaps(&v), None);
-    let board = fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap();
+    let board = fs::read_to_string(v.root.join("projects/scratch/README.md")).unwrap();
     assert_eq!(board.matches("- [ ] feat(hub)").count(), 3, "{board}");
 }

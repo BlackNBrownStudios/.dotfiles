@@ -423,7 +423,7 @@ EOF
     [ -n "$f" ] || fail "no item for gm-${k%:*}"
     assert_equal "$(qfield "$f" priority) $(qfield "$f" from)" "${k#*:} board:game:gm-${k%:*}"
   done
-  # each queued human row moved to the agent board, id kept (ar-7495)
+  # each queued human row handed to the agent (ptask owner), id kept (ar-7495)
   assert_equal "$(grep -c 'id:gm-' "$NOTES_FIXTURE/rows.game.agent")" 5
   assert_equal "$(grep -c 'id:gm-' "$NOTES_FIXTURE/rows.game.human")" 0
 }

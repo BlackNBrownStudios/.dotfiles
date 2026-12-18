@@ -43,12 +43,12 @@ real_epic_board() {
   # A hand start: dispatch's pull is admitted, and the real notes files the rows as the person's (a runner's go to the outbox).
   export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}'
   local dir="$HOME/.notes/lab/projects/current/game"
-  board="$dir/agent/README.md"
-  mkdir -p "$dir/agent" "$HOME/.config/notes"
+  board="$dir/README.md"
+  mkdir -p "$dir" "$HOME/.config/notes"
   : >"$dir/summary.md"
   printf 'vault = "~/.notes"\n[profile.personal]\nroot = "~/.notes/lab"\n' >"$HOME/.config/notes/config.toml"
-  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' '- [ ] epic(menu): live menus #size/xl <!-- id:gm-1 -->' >"$dir/README.md"
-  printf '%s\n' '# game' '' '## Tasks' '' '- [x] feat(menu): the title screen #size/s #of/gm-1 <!-- id:gm-2 done:2026-11-12 pr:7 -->' >"$board"
+  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' '- [ ] epic(menu): live menus #size/xl <!-- id:gm-1 -->' \
+    '- [x] feat(menu): the title screen #size/s #of/gm-1 #owner/agent <!-- id:gm-2 done:2026-11-12 pr:7 -->' >"$board"
   export PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
   unset NOTES_PROFILE
   project game beta "$SANDBOX/repos/game"

@@ -83,9 +83,9 @@ fn similar_ranks_open_rows_by_shared_title_words_and_skips_closed_and_unrelated_
 
 #[test]
 fn an_epic_shortlist_shows_an_open_epic_that_five_rows_outrank_and_the_plan_serving_it() {
-    let (lanes, plans) = crowded();
+    let (sheet, plans) = crowded();
     let text = "epic(ui): a lobby the player can open with friends";
-    let hits = shortlist(&lanes, &plans, text);
+    let hits = shortlist(&sheet, &plans, text);
     let got = kinds(&hits);
     // five rows fill the row slots, so lb-9 ranks below them and shows in its own slot
     assert_eq!(
@@ -112,18 +112,17 @@ fn an_epic_shortlist_shows_an_open_epic_that_five_rows_outrank_and_the_plan_serv
     );
     assert!(plan.lane == Lane::Human);
     // with no plans, the epic still shows
-    assert!(kinds(&shortlist(&lanes, &[], text)).contains(&("lb-9".into(), Kind::Epic)));
+    assert!(kinds(&shortlist(&sheet, &[], text)).contains(&("lb-9".into(), Kind::Epic)));
 }
 
 #[test]
 fn a_shortlist_for_a_row_that_is_no_epic_is_the_top_rows_of_both_lanes_as_before() {
-    let (lanes, plans) = crowded();
+    let (sheet, plans) = crowded();
     let text = "feat(ui): a lobby the player can open with friends";
-    let hits = shortlist(&lanes, &plans, text);
+    let hits = shortlist(&sheet, &plans, text);
     // what the shortlist listed before epics had slots: each lane's top rows, merged best first
-    let mut before: Vec<(usize, String)> = lanes
-        .iter()
-        .flat_map(|(_, c)| similar(c, text, SHORTLIST_TOP))
+    let mut before: Vec<(usize, String)> = similar(&sheet, text, SHORTLIST_TOP)
+        .into_iter()
         .map(|(pct, r)| (pct, md::row_id(r).unwrap()))
         .collect();
     before.sort_by_key(|h| std::cmp::Reverse(h.0));
@@ -145,18 +144,10 @@ fn an_untyped_filing_and_a_dup_of_no_row_write_nothing() {
     );
     let before = v.read();
     let pick = Pick::new("gun", false).unwrap();
-    assert!(file(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
-        &rows(&["gun sound"]),
-        Lane::Human
-    )
-    .is_err());
+    assert!(file(&v.p, &v.log, "scratch", &pick, &rows(&["gun sound"])).is_err());
     // a retired priority, and no --as on a line that is not typed yet
     for bad in [&["fix(audio): gun sound #medium"][..], &[]] {
-        assert!(file(&v.p, &v.log, "scratch", &pick, &rows(bad), Lane::Human).is_err());
+        assert!(file(&v.p, &v.log, "scratch", &pick, &rows(bad)).is_err());
     }
     let dup = |id: &str| Filing {
         project: None,
@@ -165,10 +156,10 @@ fn an_untyped_filing_and_a_dup_of_no_row_write_nothing() {
         why: None,
         how: How::Dup(id.into()),
     };
-    assert!(file(&v.p, &v.log, "scratch", &pick, &dup("sc-9"), Lane::Human).is_err());
+    assert!(file(&v.p, &v.log, "scratch", &pick, &dup("sc-9")).is_err());
     assert_eq!(v.read(), before);
 
-    file(&v.p, &v.log, "scratch", &pick, &dup("sc-4"), Lane::Human).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &dup("sc-4")).unwrap();
     let s = v.read();
     assert!(
         s.contains("- [ ] fix(ui): menu <!-- id:sc-4 -->\n  was: the gun sound is off\n"),
@@ -197,7 +188,6 @@ fn a_filed_row_that_twins_an_open_row_joins_it_and_files_nothing() {
         "scratch",
         &pick,
         &rows(&["fix(audio): gun sound plays late on the second shot #low"]),
-        Lane::Human,
     )
     .unwrap();
     assert_eq!(rc, 0);
@@ -226,7 +216,6 @@ fn a_filed_row_that_twins_an_open_row_joins_it_and_files_nothing() {
         "scratch",
         &pick,
         &rows(&["feat(ui): a pause menu with resume and quit #low"]),
-        Lane::Human,
     )
     .unwrap();
     assert_eq!(open_rows(&v.read()), 2, "{}", v.read());
@@ -235,14 +224,12 @@ fn a_filed_row_that_twins_an_open_row_joins_it_and_files_nothing() {
 #[test]
 fn a_want_that_joins_an_open_twin_marks_the_twin_requested() {
     let v = vault("wanttwin", "", "");
-    fs::create_dir_all(v.root.join("projects/scratch/agent")).unwrap();
     fs::write(
-        v.root.join("projects/scratch/agent/README.md"),
-        "# scratch\n\n## Tasks\n- [ ] fix(audio): the gun sound is off #size/s <!-- id:sc-1 -->\n",
+        v.sheet(),
+        "# scratch\n\n## Tasks\n- [ ] fix(audio): the gun sound is off #size/s #owner/agent <!-- id:sc-1 -->\n",
     )
     .unwrap();
-    let agent =
-        || fs::read_to_string(task_sheet(&v.root.join("projects/scratch/agent")).unwrap()).unwrap();
+    let agent = || v.read();
     let add_as = |text: &str, want: Option<&str>| {
         add(
             &v.p,
@@ -280,8 +267,7 @@ fn a_want_that_joins_an_open_twin_marks_the_twin_requested() {
 #[test]
 fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     let v = vault("want", "- the gun sound is off #agent\n", "");
-    let agent =
-        || fs::read_to_string(task_sheet(&v.root.join("projects/scratch/agent")).unwrap()).unwrap();
+    let agent = || v.read();
     let ingest = || fs::read_to_string(crate::ingest::path(&v.p)).unwrap_or_default();
     let add_as = |text: &str, want: Option<&str>| {
         add(
@@ -340,7 +326,7 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     let pick = Pick::new("gun sound", false).unwrap();
     let mut how = briefed_rows(&["fix(audio): d #size/s", "fix(audio): e #size/s"]);
     how.want = Some("outbox");
-    file(&v.p, &v.log, "scratch", &pick, &how, Lane::Human).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &how).unwrap();
     let s = agent();
     for w in ["audio): d", "audio): e"] {
         assert!(
@@ -353,32 +339,23 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
 }
 
 #[test]
-fn an_agent_tag_files_on_the_agent_board_owned_by_the_agent_without_the_tag() {
+fn an_agent_tag_files_a_row_owned_by_the_agent_without_the_tag() {
     let v = vault(
         "agenttag",
         "- [ ] chore(build): drop the old cache #agent #low\n- ci is slow on mac #agent\n",
         "",
     );
     let pick = Pick::new("old cache", false).unwrap();
-    file(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
-        &briefed_rows(&[]),
-        Lane::Human,
-    )
-    .unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &briefed_rows(&[])).unwrap();
     let pick = Pick::new("ci is slow", false).unwrap();
     let as_rows = briefed_rows(&["perf(ci): the mac runs are slow #agent #size/s"]);
-    file(&v.p, &v.log, "scratch", &pick, &as_rows, Lane::Human).unwrap();
-    let human = v.read();
+    file(&v.p, &v.log, "scratch", &pick, &as_rows).unwrap();
+    let agent = v.read();
+    let inbox = agent.split("## Tasks").next().unwrap();
     assert!(
-        !human.contains("old cache") && !human.contains("slow"),
-        "{human}"
+        !inbox.contains("old cache") && !inbox.contains("slow"),
+        "{agent}"
     );
-    let agent =
-        fs::read_to_string(task_sheet(&v.root.join("projects/scratch/agent")).unwrap()).unwrap();
     let row = |w: &str| agent.lines().find(|l| l.contains(w)).unwrap().to_string();
     assert!(
         row("old cache").starts_with("- [ ] chore(build): drop the old cache "),
@@ -409,7 +386,7 @@ fn a_typed_line_with_no_as_is_filed_as_written() {
         "",
     );
     let pick = Pick::new("old cache", false).unwrap();
-    file(&v.p, &v.log, "scratch", &pick, &rows(&[]), Lane::Human).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &rows(&[])).unwrap();
     let s = v.read();
     let (inbox, tasks) = s.split_once("## Tasks").unwrap();
     assert!(!inbox.contains("old cache"), "{s}");
@@ -849,15 +826,7 @@ fn a_move_to_another_project_settles_the_children_it_leaves() {
     assert_eq!(v.read(), before, "a refusal writes nothing");
 
     let settle = |v: &Vault, kids: &Children| {
-        settle_left_children(
-            &v.p,
-            &v.log,
-            "scratch",
-            "other",
-            &two,
-            Lane::Human,
-            Some(kids),
-        )
+        settle_left_children(&v.p, &v.log, "scratch", "other", &two, Some(kids))
     };
     settle(&v, &onto).unwrap();
     let kid = row_of(&v, "sc-3");
