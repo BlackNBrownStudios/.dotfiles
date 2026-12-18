@@ -640,11 +640,13 @@ def rust_copies(files, tree, moved, base, cwd, conf):
         was = blob(base, was_path, cwd)
         old = top_bodies(was_path, 'rs', was, conf) if kind(was_path, was) == 'rs' else {}
         for name, (line, body) in sorted(top_bodies(path, 'rs', tree[path][1], conf).items(), key=lambda kv: kv[1][0]):
-            if name in moved or (name in old and old[name][1] == body):
+            prev = old.get(name, (None, None))[1]
+            if name in moved or prev == body:
                 continue
+            defines = re.compile(rf'\bfn\s+{re.escape(name)}\b')
             other = next(((p, o[0]) for p, (lg, t) in sorted(tree.items())
-                          if p != path and lg == 'rs' and name in t and (o := bodies_of(p, t).get(name))
-                          and alike(body, o[1]) and not (name in old and alike(old[name][1], o[1]))), None)
+                          if p != path and lg == 'rs' and defines.search(t) and (o := bodies_of(p, t).get(name))
+                          and alike(body, o[1]) and not (prev and alike(prev, o[1]))), None)
             if other:
                 hits.append(('Dup', name, f'{path}:{line} copy function {name}, also {other[0]}:{other[1]}'))
     return hits
@@ -676,9 +678,7 @@ def block_windows(sig, n):
 
 def block_copies(files, tree, added, base, cwd, conf):
     """A run of `block-lines` significant lines, one or more added by the change, that also stands in
-    another file at <head>; a run every line of which it adds also counts when it repeats in its own file.
-    (An edit that makes old lines and new ones a copy of another file's block adds that copy, as #6117
-    did; a run that is partly old and repeats in its own file is no copy the stock counts.) A run that stands in the
+    another file at <head>, or, when it adds every line, that repeats in its own file. A run that stands in the
     files the change touches no more often than at <base> was moved or re-indented there, so it adds
     no copy: a file split in two, its own repeated block now in the new file, adds none, and a block
     that already stood in a file the change leaves alone stood there before too."""
@@ -696,13 +696,17 @@ def block_copies(files, tree, added, base, cwd, conf):
         if not added.get(path):
             continue
         sig, adds = significant(*tree[path]), added[path]
-        news[path] = (sig, [(i, w, now[w] <= before.get(w, 0), all(sig[j][0] in adds for j in range(i, i + n)))
-                            for i, w in block_windows(sig, n) if any(sig[j][0] in adds for j in range(i, i + n))])
+        flags = [ln in adds for ln, _ in sig]
+        news[path] = (sig, [(i, w, now[w] <= before.get(w, 0), all(flags[i:i + n]))
+                            for i, w in block_windows(sig, n) if any(flags[i:i + n])])
     wanted = {w for _, starts in news.values() for _, w, _, _ in starts}
     if not wanted:
         return []
+    keys = {max((t for s in w for t in s.split()), key=len) for w in wanted}  # a file without a window's longest word lacks the window
     index = {}  # window -> [(path, first line, last line)]
     for p, (lang, text) in tree.items():
+        if p not in news and keys.isdisjoint(text.split()):
+            continue
         sig = news[p][0] if p in news else significant(lang, text)
         for i, w in block_windows(sig, n):
             if w in wanted:
