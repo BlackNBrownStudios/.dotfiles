@@ -200,19 +200,7 @@ dead_root() {
 # chain_of <slug> <file> -> "<slug><TAB><file>" for the item and every queued item after: it,
 # transitively, the item first: what a return takes with it. Only queued items wait on an item still
 # open, so only they follow.
-chain_of() {
-  local -a chain=("$1") files=("$2")
-  local i=0 s g
-  while [ "$i" -lt "${#chain[@]}" ]; do
-    s="${chain[i]}"; i=$((i + 1))
-    while IFS= read -r g; do
-      [ -n "$g" ] && waits_on "$g" "$s" || continue
-      case " ${chain[*]} " in *" $(fm_get "$g" slug) "*) continue ;; esac
-      chain+=("$(fm_get "$g" slug)") files+=("$g")
-    done < <(items_in "$AQ_DIR/queued")
-  done
-  for i in "${!chain[@]}"; do printf '%s\t%s\n' "${chain[i]}" "${files[i]}"; done
-}
+chain_of() { aq_store chain-of --slug "$1" --file "$2"; }
 
 # reclose <board>:<key> -- the close a done item's move lost, made from its record: fleet-dispatch's orphan pass
 # runs it on a started row no active item names, before the timer. A no-PR close is written on the host of the move,

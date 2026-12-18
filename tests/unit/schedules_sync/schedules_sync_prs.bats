@@ -404,6 +404,22 @@ label = "ubuntu-*"'
   [ ! -e "$wake" ] || fail "a green rerun woke dispatch: $(cat "$wake")"
 }
 
+@test "PR store: a fed run that finishes red wakes its PR though the repo's GitHub reads fail in that pass (ar-10373)" {
+  local wake="$HOME/.agent/dispatch/.wake"
+  game_files
+  prs_page o/game "$(gh_pr 9 open null feat-y 'pr 9' '' abc)"
+  # run 40, open on another head since before the feed's window, makes the next pass list open runs for o/game
+  runs "$(gh_run 40 .github/workflows/test.yml 2025-11-04T10:00:00Z in_progress null | jq -c '.head_sha = "def"')" \
+       "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z in_progress null 1 pull_request 9)" | page1
+  run "$SUBJECT"
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed failure 1 pull_request 9)" | page1
+  touch "$GHD/$(key 'repos/o/game/actions/runs?status=in_progress&per_page=100&page=1').fail"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_output --partial 'o/game: '
+  run cat "$wake"
+  assert_output --regexp '^[0-9]+ pr-event o/game #9 red$'
+}
+
 @test "PR store: a red head the run ledger never saw running (a cold or rebuilt ledger) wakes nothing (ar-5872)" {
   local wake="$HOME/.agent/dispatch/.wake"
   game_files
@@ -619,7 +635,13 @@ EOF
   run "$SUBJECT" prs o/work
   assert_success
   assert_equal "$(jq -c 'map(.number)' <<<"$output")" '[5]'
-  run "$SUBJECT" sync --local --fill-since 2025-11-06T00:00:00Z
+  # a machine off the lease refills its own ledger with both, in either order, still without the PR store (ar-10373)
+  : > "$GHD/calls"
+  run "$SUBJECT" sync --fill-since 2025-11-06T00:00:00Z --local
+  assert_success
+  run grep -c '/pulls?' "$GHD/calls"
+  assert_output 0
+  run "$SUBJECT" sync --local --local
   assert_failure 2
 }
 

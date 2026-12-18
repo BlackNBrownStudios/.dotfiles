@@ -417,8 +417,8 @@ lrow() {
   assert_output '{"github:o/game":true,"github:o/empty":false}'
   run jq -r '.repos["github:o/game"].error' "$XDG_STATE_HOME/ci/sync.json"
   assert_output --partial 'HTTP 403'
-  run jq -sc 'map([.repo, .id])' "$LEDGER"
-  assert_output '[["o/game",30],["o/empty",50]]'  # o/game's runs are the feed's, kept though gh refused it
+  run jq -sc 'map([.repo, .id]) | sort' "$LEDGER"   # the feed's runs are written before any repo's: order is not the loop's
+  assert_output '[["o/empty",50],["o/game",30]]'  # o/game's runs are the feed's, kept though gh refused it
 }
 
 @test "a rate limit is stored as one short line that reads the same for every repo" {
