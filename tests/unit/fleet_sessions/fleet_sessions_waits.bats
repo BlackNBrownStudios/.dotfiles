@@ -89,68 +89,19 @@ load 'common'
   assert_output 'WORKING subagent running'
 }
 
-@test "detached_gate names an idle session's detached gate only in a checkout no other live row shares (ar-1085 review)" {
-  mkdir -p "$SANDBOX/wt/scripts/test" "$SANDBOX/other"
-  git -C "$SANDBOX/wt" init -q
-  printf 'sleep 60\n' > "$SANDBOX/wt/scripts/test/ci-gate.sh"
-  printf 'gate ci-gate.sh\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  local gate me='{"target":"lab/s1:1","cwd":"'"$SANDBOX/wt"'"}'
-  (cd "$SANDBOX/wt" && exec -a x bash scripts/test/ci-gate.sh) >/dev/null 2>&1 3>&- &
-  gate=$!; LIVE_PIDS="$gate"
-  until grep -q ci-gate.sh "/proc/$gate/cmdline" 2>/dev/null; do :; done
-  run detached_gate - idle 25 none "$SANDBOX/wt" 0 lab/s1:1 "$me"
-  assert_output queue
-  # negative controls: another live row in the same checkout or in a subdirectory of it, a busy or shell
-  # session (the shell probes own those), under FLEET_IDLE_MIN, a worker's row, a subagent's wait, and no checkout
-  run detached_gate - idle 25 none "$SANDBOX/wt" 0 lab/s1:1 "$me"$'\n''{"target":"lab/s2:1","cwd":"'"$SANDBOX/wt"'"}'
-  assert_output ''
-  run detached_gate - idle 25 none "$SANDBOX/wt" 0 lab/s1:1 "$me"$'\n''{"target":"lab/s2:1","cwd":"'"$SANDBOX/wt/scripts"'"}'
-  assert_output ''
-  run detached_gate - shell 25 none "$SANDBOX/wt" 0 lab/s1:1 "$me"
-  assert_output ''
-  run detached_gate - idle 19 none "$SANDBOX/wt" 0 lab/s1:1 "$me"
-  assert_output ''
-  run detached_gate razer idle 25 none "$SANDBOX/wt" 0 lab/s1:1 "$me"
-  assert_output ''
-  run detached_gate - idle 25 agent "$SANDBOX/wt" 0 lab/s1:1 "$me"
-  assert_output ''
-  run detached_gate - idle 25 none "$SANDBOX/other" 0 lab/s1:1 "$me"
-  assert_output ''
-}
-
-@test "a worker row's gate reads from the processes its worker listed: detached, live, queued and its log (ar-7461)" {
+@test "a worker row's live wait reads from the processes its worker listed (ar-7461)" {
   # 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its gate-and-land.sh ran under a Monitor:
-  # every process check needed host = -. The worker reads its own /proc (wp_wait, tests/unit/fleet_hosts.bats).
+  # every process check needed host = -. The worker reads its own /proc (wp_wait, tests/unit/fleet_hosts.bats); its
+  # detached gate, queue wait and log are probes.rs tests (a_worker_rows_detached_gate_queue_wait_and_log_come_from_its_wait).
   printf 'gate ci-gate.sh\n' > "$SANDBOX/time-use.conf"
   export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  local w='{"procs":[[11,600,"bash /w/gate-and-land.sh 12"],[15,1260,"agent-land 77 --plan p"],[12,5,"claude --x"],[13,9,"zsh -c gate-and-land.sh"]],"alone":true,"log_min":3}'
   local ci='{"procs":[[14,60,"bash scripts/test/ci-gate.sh"]],"alone":true,"log_min":null}'
   # the cwd names a path on the worker: nothing here is read
-  run detached_gate razer idle 25 none /no/such/wt 0 razer@lab/s:1 '' "$w"
-  assert_output queue
   run live_wait /no/such/wt 0 "$ci"
   assert_output gate
-  run queue_wait_of /no/such/wt 0 - "$w"
-  assert_output "$(printf '21\t-\t77\t-')"
-  run gate_log_idle razer detached gate /no/such/wt 50 /no/such/transcript "$w"
-  assert_output 3
-  run gate_log_idle razer shell gate /no/such/wt 2 '' "$w"
-  assert_output 2
-  # negative controls: a checkout another row on the worker shares, a worker that sent no wait, only a claude and a -c
-  # line, no gate log, and a shell that is not a gate
-  run detached_gate razer idle 25 none /no/such/wt 0 razer@lab/s:1 '' "$(jq -c '.alone = false' <<<"$w")"
-  assert_output ''
-  run detached_gate razer idle 25 none /no/such/wt 0 razer@lab/s:1 ''
-  assert_output ''
+  # negative control: only a claude and a -c line
   run live_wait /no/such/wt 0 '{"procs":[[12,5,"claude --x"],[13,9,"zsh -c gate-and-land.sh"]],"alone":true,"log_min":null}'
   assert_output ''
-  run gate_log_idle razer shell gate /no/such/wt 50 '' "$ci"
-  assert_output 50
-  run gate_log_idle razer shell gate /no/such/wt 50 ''
-  assert_output 50
-  run gate_log_idle razer shell jobs /no/such/wt 50 '' "$w"
-  assert_output 50
 }
 
 @test "live_wait finds a gate the session's claude runs in another directory (ar-69)" {
@@ -495,103 +446,6 @@ load 'common'
   kill "$pid"; wait "$pid" 2>/dev/null || true
 }
 
-@test "queue_gate_of: the minutes the session's oldest queue gate has run, and nothing without one (ar-2525)" {
-  # 2026-11-15 unity-core-playground-agent-3's gate-and-land.sh sat 3.5h in the landing-slot queue, and no line named the wait.
-  mkdir -p "$SANDBOX/wt/scripts/test"
-  printf 'sleep 60\n' > "$SANDBOX/wt/scripts/test/gate-and-land.sh"
-  printf 'sleep 60\n' > "$SANDBOX/wt/waiter.sh"
-  printf 'gate gh-run-wait\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  local gate other
-  queue_gate_min() { queue_gate_of "$@" | cut -f1; }
-  # ps answers the age of the pids it is asked about: the gate 3.5h, anything else 5h
-  ps() {
-    if [ "${1:-}" = -o ] && [ "${2:-}" = etimes=,pid= ]; then
-      local p; for p in ${4//,/ }; do [ "$p" = "$gate" ] && echo " 12600 $p" || echo " 18000 $p"; done
-    else command ps "$@"; fi
-  }
-  # a gate that is not queue-shaped has no landing wait, however old
-  (cd "$SANDBOX/wt" && exec -a x bash waiter.sh gh-run-wait) >/dev/null 2>&1 3>&- &
-  other=$!
-  until grep -q gh-run-wait "/proc/$other/cmdline" 2>/dev/null; do :; done
-  LIVE_PIDS="$other"
-  run queue_gate_min "$SANDBOX/wt"
-  assert_output ''
-  (cd "$SANDBOX/wt" && exec -a x bash scripts/test/gate-and-land.sh) >/dev/null 2>&1 3>&- &
-  gate=$!
-  until grep -q gate-and-land.sh "/proc/$gate/cmdline" 2>/dev/null; do :; done
-  LIVE_PIDS="$other $gate"
-  run queue_gate_min "$SANDBOX/wt"
-  assert_output '210'
-  # negative controls: another worktree, and the knob naming no gate
-  mkdir -p "$SANDBOX/other"
-  run queue_gate_min "$SANDBOX/other"
-  assert_output ''
-  FLEET_QUEUE_GATES='nothing-like-it' run queue_gate_min "$SANDBOX/wt"
-  assert_output ''
-}
-
-@test "queue_gate_of: the oldest gate's minutes, the repo it lands in and the PR agent-land names (ar-4303)" {
-  # 2026-11-21 lab/dotfiles-agent-24 waited on a lander for unity-core-playground #2492 and its line read dotfiles #2492.
-  local qlive=""; local -a qline=() qvalid=(); local -A qidx=()  # collect declares the index q_index fills
-  mkdir -p "$SANDBOX/wt"
-  git -C "$SANDBOX/wt" init -q
-  git -C "$SANDBOX/wt" remote add origin https://github.com/o/ucp.git
-  printf 'sleep 60\n' > "$SANDBOX/wt/agent-land"
-  printf 'gate gh-run-wait\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  local gate
-  ps() {
-    if [ "${1:-}" = -o ] && [ "${2:-}" = etimes=,pid= ]; then
-      local p; for p in ${4//,/ }; do echo " 600 $p"; done
-    else command ps "$@"; fi
-  }
-  # the checkout's own origin and the number agent-land names
-  (cd "$SANDBOX/wt" && exec -a x bash agent-land 2492 --item x) >/dev/null 2>&1 3>&- &
-  gate=$!
-  until grep -q 'agent-land' "/proc/$gate/cmdline" 2>/dev/null; do :; done
-  LIVE_PIDS="$gate"
-  run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\to/ucp\t2492\t%s' "$(readlink -f "$SANDBOX/wt")")"
-  kill "$gate"; wait "$gate" 2>/dev/null || true
-  # --repo outranks the checkout, and a gate that names no number reads -
-  (cd "$SANDBOX/wt" && exec -a x bash agent-land --repo a/b) >/dev/null 2>&1 3>&- &
-  gate=$!
-  until grep -q 'a/b' "/proc/$gate/cmdline" 2>/dev/null; do :; done
-  LIVE_PIDS="$gate"
-  run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\ta/b\t-\t%s' "$(readlink -f "$SANDBOX/wt")")"
-  kill "$gate"; wait "$gate" 2>/dev/null || true
-  # flags before the number, and a number inside --phase text, are not the PR; the item's own pr: names the repo
-  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
-  printf '%s\n' '{"slug":"other","pr":"z/z#2492"}' '{"slug":"it","pr":"x/y#5 a/c#2492"}' > "$CACHE/qall"
-  q_index "$CACHE/qall"
-  (cd "$SANDBOX/wt" && exec -a x bash agent-land --item it 2492 --phase "Phase 3 of 4") >/dev/null 2>&1 3>&- &
-  gate=$!
-  until grep -q 'Phase' "/proc/$gate/cmdline" 2>/dev/null; do :; done
-  LIVE_PIDS="$gate"
-  run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\ta/c\t2492\t%s' "$(readlink -f "$SANDBOX/wt")")"
-  kill "$gate"; wait "$gate" 2>/dev/null || true
-  : > "$CACHE/qall"; q_index "$CACHE/qall"
-  (cd "$SANDBOX/wt" && exec -a x bash agent-land --item it --phase "Phase 3 of 4") >/dev/null 2>&1 3>&- &
-  gate=$!
-  until grep -q 'Phase' "/proc/$gate/cmdline" 2>/dev/null; do :; done
-  LIVE_PIDS="$gate"
-  run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\to/ucp\t-\t%s' "$(readlink -f "$SANDBOX/wt")")"
-  kill "$gate"; wait "$gate" 2>/dev/null || true
-  # a checkout with no origin has no repo
-  rm -rf "$SANDBOX/wt/.git"
-  (cd "$SANDBOX/wt" && exec -a x bash agent-land 7) >/dev/null 2>&1 3>&- &
-  gate=$!
-  until grep -q 'agent-land' "/proc/$gate/cmdline" 2>/dev/null; do :; done
-  LIVE_PIDS="$gate"
-  run queue_gate_of "$SANDBOX/wt"
-  assert_output "$(printf '10\t-\t7\t%s' "$(readlink -f "$SANDBOX/wt")")"
-  kill "$gate"; wait "$gate" 2>/dev/null || true
-}
-
 @test "wait_project names the project of the worktree a queue gate runs in, only when it is not the session's own (ar-9013)" {
   # 2026-12-11 hp-victus dotfiles-agent-6 gated a unity-core-playground PR and its landing: line read as a dotfiles wait.
   resolve_project_name() { case "$1" in */ucp-wt*) echo unity-core-playground ;; */dot-wt*) echo dotfiles ;; /tmp*) echo _unscoped ;; esac; }
@@ -691,45 +545,14 @@ load 'common'
 }
 
 @test "live checkout descendants keep a shell WORKING while an idle sleep loop stays STALLED (ar-1065)" {
-  # Deterministic /proc snapshot: pid 1 has a readable cmdline but is never in live_wait's
-  # ancestor exclusion (which stops at init). All process discovery is stubbed; no job starts.
-  mkdir -p "$SANDBOX/wt" "$SANDBOX/other"
-  printf 'gate ci-gate.sh\ntest bats\n' > "$SANDBOX/time-use.conf"
-  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
-  ls() { printf 'lrwx------ 1 user user 0 Nov 8 00:00 /proc/1/cwd -> %s\n' "$SANDBOX/other"; }
-  ps() { printf '1 4343\n4343 4242\n4242 0\n'; }
-  tr() { printf '%s ' "$PROCESS_CMD"; }
-  local PROCESS_CMD job
-  for PROCESS_CMD in 'git submodule update --init --recursive' \
-      '/usr/bin/git -c filter.lfs.required=true submodule update --init' \
-      'git submodule--helper update --recursive' 'git -C target checkout main' 'git clone repo target' \
-      'git lfs pull' 'git-lfs smudge -- path' 'git-lfs filter-process'; do
-    job="$(live_wait "$SANDBOX/wt" 4242)"
-    [ "$job" = checkout ]
-    run b shell 0 0 0 33 1 2 0 - - - 1 - 1/2 x - "$job"
-    assert_output 'WORKING shell'
-    # A still-live operation retains the same stale-shell limit as gates and tests.
-    run b shell 0 0 0 120 1 2 0 - - - 1 - 1/2 x - "$job"
-    assert_output 'STALLED 2 dirty file(s), no PR, background shell idle over 120m'
-    # Neither a missing root nor an unrelated session can claim the transfer.
-    run live_wait "$SANDBOX/wt" 9999
-    assert_output ''
-    run live_wait "$SANDBOX/wt"
-    assert_output ''
-  done
-  PROCESS_CMD='git-lfs filter-process'
-  run live_wait "$SANDBOX/other"
-  assert_output 'checkout'
-  FLEET_TIME_USE_CONF="$SANDBOX/missing" run live_wait "$SANDBOX/wt" 4242
-  assert_output 'checkout'
-  for PROCESS_CMD in 'sleep 60' 'bash -c while sleep 60; do git submodule update; done' \
-      'git status' 'git log --grep=checkout' 'echo git lfs smudge' \
-      'git-lfs version' 'claude prompt git submodule update'; do
-    job="$(live_wait "$SANDBOX/wt" 4242)"
-    [ -z "$job" ]
-    run b shell 0 0 0 33 1 2 0 - - - 1 - 1/2 x - "${job:-jobs}"
-    assert_output 'STALLED 2 dirty file(s), no PR, background shell is not a gate or test'
-  done
+  # Which processes read checkout is probes.rs a_live_checkout_below_the_claude_reads_checkout_and_a_sleep_loop_reads_nothing.
+  run b shell 0 0 0 33 1 2 0 - - - 1 - 1/2 x - checkout
+  assert_output 'WORKING shell'
+  # A still-live operation retains the same stale-shell limit as gates and tests.
+  run b shell 0 0 0 120 1 2 0 - - - 1 - 1/2 x - checkout
+  assert_output 'STALLED 2 dirty file(s), no PR, background shell idle over 120m'
+  run b shell 0 0 0 33 1 2 0 - - - 1 - 1/2 x - jobs
+  assert_output 'STALLED 2 dirty file(s), no PR, background shell is not a gate or test'
 }
 
 @test "a finished plan is DONE past FLEET_IDLE_MIN even with a background shell" {

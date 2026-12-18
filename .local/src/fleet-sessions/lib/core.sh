@@ -291,7 +291,7 @@ phases_word() { sess_store phases-word -- "$1" "$2" "$3" "$4"; }
 #                [<cron: yes when a recurring cron the session scheduled is still live (wake_facts), or ->]
 #                [<merged PRs: work_blockers' 23rd, - here>]
 #                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
-#                [<detached: an idle session's gate, test or queue process (detached_gate) runs detached: the session's next
+#                [<detached: an idle session's gate, test or queue process (probes.rs detached_gate) runs detached: the session's next
 #                 wake-up (wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
 #                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
 #   -> "BUCKET reason"
@@ -319,12 +319,9 @@ handed_off() { bucket_store handed-off "$@"; }
 
 # The gate, wait, wake and handoff reads are fleet-sessions' `store` ops (src/sessions/waits.rs, tasks.rs, wakes.rs and
 # handoffs.rs document each); these wrappers pass this pass's settings.
-# proc_lines <cwd> [<claude pid>] [<worker wait>] -> wp_procs' pick from this pass's snapshot (collect sets PROC_SNAP, so a
-# pass reads /proc once), the processes the store's live-wait and queue-procs read; nothing for a worker's row, whose
-# procs come in <worker wait>. Callers capture it before the store starts: a live read in a pipe could list the store.
-proc_lines() { [ -n "${3:-}" ] || wp_procs "${PROC_SNAP:-}" "$1" "${2:-0}"; }
-# live_wait <cwd> [<claude pid>] [<worker wait>] -> queue, gate, test, build or checkout when such a process runs, else nothing.
-live_wait() { local p; p="$(proc_lines "$@")"; sess_store live-wait --gates "$FLEET_QUEUE_GATES" --conf "$FLEET_TIME_USE_CONF" --wait "${3:-}" <<<"$p"; }
+# live_wait <cwd> [<claude pid>] [<worker wait>] -> queue, gate, test, build or checkout when such a process runs, else nothing;
+# the op reads the processes from this pass's /proc snapshot (collect sets PROC_SNAP) or the worker's wait (probes.rs).
+live_wait() { sess_store live-wait --gates "$FLEET_QUEUE_GATES" --conf "$FLEET_TIME_USE_CONF" --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
 # watched_gate <transcript> [<cwd>] -> queue or ended for an open pgrep loop on a FLEET_QUEUE_GATES gate, else nothing.
 watched_gate() { sess_store watched-gate --gates "$FLEET_QUEUE_GATES" --cwd "${2:-}" -- "${1:--}"; }
 # self_wait <claude pid> -> hung or wait for a tail --pid or gh event listen under that claude, else nothing.

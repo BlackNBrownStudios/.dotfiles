@@ -44,9 +44,11 @@
 //!   `finished -- ARGS` exits 1 when the work half of DONE does not hold, `blockers -- IDS ARGS`
 //!   prints every reason it does not (no newline, empty for none), `handed-off -- ITEM PR DIRTY
 //!   IN_PR [JOB]` exits 1 for no.
-//! - The wait reads (waits, tasks), a session's processes on stdin as `pid<TAB>args` lines (or with
-//!   `--wait J` a worker's wait): `live-wait --gates G --conf F` and `queue-procs --gates G`;
-//!   over transcript TX: `watched-gate --gates G [--cwd D] -- TX`, `open-tasks -- TX`,
+//! - The wait reads (waits, probes, tasks): over the processes of the session in CWD under claude
+//!   CPID (the pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait),
+//!   `live-wait --gates G --conf F --snap S --wait J -- CWD CPID` and `queue-wait --gates G
+//!   --snap S --queue Q --wait J -- CWD CPID GITDIR` (minutes, repo, PR and dir of its oldest
+//!   queue gate, Q the pass's queue lines); over transcript TX: `watched-gate --gates G [--cwd D] -- TX`, `open-tasks -- TX`,
 //!   `open-outputs --conf F -- TX`, `resume-killed-gate --conf F -- TX`; `self-wait -- PID`.
 //! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (pending-wakes lines on
 //!   stdin), `wake-facts --idle-min N -- TX SINCE NOW IDLE PHASES DONE TOTAL PQ`.
@@ -97,7 +99,7 @@ use super::pass::Pass;
 use super::runs::{self, OpenCi};
 use super::views::{self, Shown};
 use super::{browsers, facts, fills, git, gitfacts, handed, handoffs, items, own_prs, proof, prs};
-use super::{prs_store, tasks, waits, wakes};
+use super::{probes, prs_store, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
 use std::io::Write;
 use std::path::Path;
@@ -180,7 +182,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         }
         "explain" | "close-view" | "list-view" | "holder-row" | "worker-view" => view_op(c),
         "bucket" | "finished" | "blockers" | "handed-off" => bucket_op(c),
-        "live-wait" | "queue-procs" | "watched-gate" | "self-wait" => waits_op(c),
+        "live-wait" | "queue-wait" | "watched-gate" | "self-wait" => waits_op(c),
         "open-tasks" | "open-outputs" | "resume-killed-gate" => tasks_op(c),
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" => handoffs_op(c),
@@ -978,32 +980,37 @@ fn transcript(tx: &str) -> Option<String> {
         .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
-/// The process reads: the session's processes on stdin, or the worker's wait `--wait`.
+/// The process reads: the processes of the session in CWD (word 0) under claude CPID (word 1).
 fn waits_op(c: &Call) -> Result<i32, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     let procs = || -> Result<Vec<(String, String)>, String> {
-        let wait = c.flag("--wait").unwrap_or("");
-        let raw = if wait.is_empty() {
-            stdin_text(c)?
-        } else {
-            String::new()
-        };
-        Ok(waits::wait_procs(&raw, wait))
+        Ok(probes::session_procs(
+            need(c, "--snap")?,
+            w(0),
+            w(1),
+            need(c, "--wait")?,
+        ))
     };
     match c.op.as_str() {
         "live-wait" => {
-            only(c, &["--gates", "--conf", "--wait"])?;
-            exactly(c, 0)?;
+            only(c, &["--gates", "--conf", "--snap", "--wait"])?;
+            exactly(c, 2)?;
             let (gates, conf) = (need(c, "--gates")?, need(c, "--conf")?);
             if let Some(k) = waits::live_wait(&procs()?, gates, conf) {
                 emit(k);
             }
         }
-        "queue-procs" => {
-            only(c, &["--gates", "--wait"])?;
-            exactly(c, 0)?;
-            let gates = need(c, "--gates")?;
-            put(&waits::queue_procs(&procs()?, gates));
+        "queue-wait" => {
+            only(c, &["--gates", "--snap", "--queue", "--wait"])?;
+            exactly(c, 3)?;
+            let (gates, wait) = (need(c, "--gates")?, need(c, "--wait")?);
+            let g = probes::queue_gate_of(&procs()?, gates, wait, need(c, "--queue")?);
+            let own = || {
+                Some(w(2))
+                    .filter(|d| *d != "-")
+                    .map_or(String::new(), git::origin_repo)
+            };
+            emit(probes::queue_wait(g, own).join("\t"));
         }
         "watched-gate" => {
             only(c, &["--gates", "--cwd"])?;

@@ -4,7 +4,7 @@
 //! and the validate verdict on its head (proof), the shepherd ledger and session labels (mark, escalate, label), and
 //! the fact reads that call nothing back (the pending asks, heavy, restored and parked panes, the
 //! stores' roots), the views over the state document (explain, close, the list, a worker's copy),
-//! the wait reads over a session's processes (waits) and its transcript's background tasks (tasks),
+//! the wait reads over a session's processes (waits), the process probes that read them from /proc (probes) and its transcript's background tasks (tasks),
 //! the wakes it scheduled (wakes), the queue items that carry it (handoffs), a row's own item, its
 //! chain hold, dispatch tag, hand-over and plan (items), and the landing reads
 //! of its open PR: a lapsed train wait, the critical path, the PR's owner and its wait (landing),
@@ -32,6 +32,7 @@ pub mod ledger;
 pub mod own_prs;
 pub mod pass;
 pub mod plan_items;
+pub mod probes;
 pub mod proof;
 pub mod prs;
 pub mod prs_store;
