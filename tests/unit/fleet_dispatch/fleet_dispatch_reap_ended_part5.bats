@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 188 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test and 5 for the ar-10097 one; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 198 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one and 10 for the two ar-10186 ones; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -72,6 +72,33 @@ load 'fleet_dispatch_reap_ended'
   refute_output --partial 'requeued queue item fix-crash'
   [ -n "$(qitem running fix-crash)" ] || fail "a dispatcher cut off re-queued a worker's item"
   grep -q 'this machine has not synced the store in 30 minutes either' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the missing witness'
+}
+
+
+# The ctl-hel1-to-workstation shape (2026-12-17): the lease holder could not resolve the workstation's house-only .lan
+# name, so its reap read the workstation lost while every other home reached it and its sessions ran on.
+@test "reap re-queues no item of a worker only this machine cannot reach: a lease home that reaches it keeps it running (ar-10186)" {
+  lost_host_item
+  stub fleet-host-run 'exit 0'   # ctl-hel1's own ssh to razer-laptop answers
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  [ -n "$(qitem running fix-crash)" ] || fail "re-queued a live item its host's other lease home still reaches"
+  grep -q 'ssh .*kb@192.0.2.27' "$NOTES_FIXTURE/calls.log" || fail 'ctl-hel1 was never asked'
+  grep -q "razer-laptop has not answered here for 600s but answers ctl-hel1, so this machine's link to it is the fault" "$FLEET_DISPATCH_JOURNAL" || fail 'no log line naming the peer that reaches it'
+}
+
+
+@test "reap re-queues no item of a lost-looking worker while no other lease home answers to confirm it (ar-10186)" {
+  lost_host_item
+  rm "$NOTES_FIXTURE/ssh.up"   # ctl-hel1 does not answer this machine either
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  [ -n "$(qitem running fix-crash)" ] || fail "re-queued an item with no second witness that its host is down"
+  grep -q 'no other lease home answered to confirm it is down' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the missing second witness'
 }
 
 

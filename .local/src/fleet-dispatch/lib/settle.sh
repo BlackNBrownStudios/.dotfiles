@@ -348,11 +348,36 @@ host_lost() {
         logline "reap: fleet worker $h did not answer; a reap ${DISPATCH_HOST_DEAD}s or more from now re-queues its items if it still has not"
       else
         touch "$f"
-        [ $(( now - first )) -lt "$DISPATCH_HOST_DEAD" ] || REAP_HOST[$h]=1
+        [ $(( now - first )) -lt "$DISPATCH_HOST_DEAD" ] || ! peer_lost "$h" || REAP_HOST[$h]=1
       fi
     fi
   fi
   [ "${REAP_HOST[$h]}" = 1 ]
+}
+
+# peer_lost <host> -- exit 0 when a second lease home (fleet-lease homes, this machine and <host> skipped) answers
+# that it cannot reach that fleet worker either (its own fleet-host-run there exits 255): only then does host_lost
+# read the worker as lost. The first home that answers decides. One that reaches the worker means the fault is this
+# machine's own link to it, so its live items stay: ctl-hel1 holding the lease could not resolve the workstation's
+# house-only .lan name, and its reap would have re-queued every live workstation item to run twice (2026-12-17,
+# ar-10186). With no home answering there is no second witness, and nothing is re-queued: an item held running until
+# one answers costs less than a live one run twice.
+peer_lost() {
+  local p out
+  for p in $(fleet-lease homes 2>/dev/null); do
+    [ "$p" != "$FLEET_HOST" ] && [ "$p" != "$1" ] || continue
+    # shellcheck disable=SC2016 # $1 is the peer's shell's
+    out=$(fleet_host_run "$p" bash -c 'fleet-host-run "$1" true >/dev/null 2>&1; echo "reach $?"' peer-reach "$1" 2>/dev/null) || :
+    case ${out##*$'\n'} in
+      'reach 255') logline "reap: fleet worker $1 does not answer $p either"; return 0 ;;
+      'reach 12'[67]) ;;   # no fleet-host-run there: no witness
+      'reach '[0-9]*)
+        logline "reap: fleet worker $1 has not answered here for ${DISPATCH_HOST_DEAD}s but answers $p, so this machine's link to it is the fault (fleet-node ready names it): its items stay"
+        return 1 ;;
+    esac
+  done
+  logline "reap: fleet worker $1 has not answered for ${DISPATCH_HOST_DEAD}s, and no other lease home answered to confirm it is down: its items stay"
+  return 1
 }
 
 # restoring <server> <tmux session> <session id> -- exit 0 when a lost pane record (world_lost) still
