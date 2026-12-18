@@ -485,11 +485,7 @@ pub fn ask_trace(id: &str) -> Result<AskTrace, String> {
 /// A trace's JSON worded as an `AskTrace`.
 fn trace_of(json: &str) -> Result<AskTrace, String> {
     let t: Value = serde_json::from_str(json).map_err(|e| format!("agent-ask trace: {e}"))?;
-    let s = |v: &Value| match v {
-        Value::Null => String::new(),
-        Value::String(s) => s.clone(),
-        v => v.to_string(),
-    };
+    let s = trace_text;
     let timeline = t["events"]
         .as_array()
         .into_iter()
@@ -505,54 +501,66 @@ fn trace_of(json: &str) -> Result<AskTrace, String> {
         })
         .collect();
     let c = &t["call"];
-    let call = c.is_object().then(|| {
-        let model = if c["gen_ai.response.model"].is_null() {
-            &c["gen_ai.request.model"]
-        } else {
-            &c["gen_ai.response.model"]
-        };
-        let tokens = c["gen_ai.usage.output_tokens"]
-            .as_i64()
-            .map_or(String::new(), |out| {
-                format!(
-                    "{} in / {out} out",
-                    c["gen_ai.usage.input_tokens"].as_i64().unwrap_or(0)
-                )
-            });
-        let sha = s(&c["prompt_sha"]);
-        let prompt = if sha.is_empty() {
-            String::new()
-        } else {
-            format!("{} {}", s(&c["prompt"]), sha.get(..7).unwrap_or(&sha))
-        };
-        let time = c["duration_ms"]
-            .as_f64()
-            .map_or(String::new(), |ms| format!("{:.1}s", ms / 1000.0));
-        let cost = c["cost_usd"]
-            .as_f64()
-            .map_or(String::new(), |d| format!("${d:.2}"));
-        [
-            ("call", s(&c["id"])),
-            ("agent", s(&c["agent"])),
-            ("model", s(model)),
-            ("time", time),
-            ("cost", cost),
-            ("tokens", tokens),
-            ("prompt", prompt),
-            ("exit", s(&c["exit"])),
-        ]
-        .into_iter()
-        .filter(|(_, v)| !v.is_empty())
-        .map(|(k, v)| (k.to_string(), v))
-        .collect()
-    });
     Ok(AskTrace {
         timeline,
-        call,
+        call: c.is_object().then(|| call_rows(c)),
         langfuse: Some(s(&t["langfuse"]))
             .filter(|u| u.starts_with("http://") || u.starts_with("https://")),
         call_json: s(&c["raw"]),
     })
+}
+
+/// A trace value as text: a string as itself, null as nothing, anything else as its JSON.
+fn trace_text(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+
+/// The judge's call line `c` worded as (label, value) rows, an empty value left out.
+fn call_rows(c: &Value) -> Vec<(String, String)> {
+    let s = trace_text;
+    let model = if c["gen_ai.response.model"].is_null() {
+        &c["gen_ai.request.model"]
+    } else {
+        &c["gen_ai.response.model"]
+    };
+    let tokens = c["gen_ai.usage.output_tokens"]
+        .as_i64()
+        .map_or(String::new(), |out| {
+            format!(
+                "{} in / {out} out",
+                c["gen_ai.usage.input_tokens"].as_i64().unwrap_or(0)
+            )
+        });
+    let sha = s(&c["prompt_sha"]);
+    let prompt = if sha.is_empty() {
+        String::new()
+    } else {
+        format!("{} {}", s(&c["prompt"]), sha.get(..7).unwrap_or(&sha))
+    };
+    let time = c["duration_ms"]
+        .as_f64()
+        .map_or(String::new(), |ms| format!("{:.1}s", ms / 1000.0));
+    let cost = c["cost_usd"]
+        .as_f64()
+        .map_or(String::new(), |d| format!("${d:.2}"));
+    [
+        ("call", s(&c["id"])),
+        ("agent", s(&c["agent"])),
+        ("model", s(model)),
+        ("time", time),
+        ("cost", cost),
+        ("tokens", tokens),
+        ("prompt", prompt),
+        ("exit", s(&c["exit"])),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .map(|(k, v)| (k.to_string(), v))
+    .collect()
 }
 
 /// Where `fleet-sessions` keeps watch.log (`FLEET_SHEPHERD_DIR`).
@@ -1466,53 +1474,10 @@ pub fn due(dir: &Path) -> Due {
     }
 }
 
-/// A throwaway ask store for tests: each line of `tsv` (an `agent-ask list` row) is one ask file,
-/// its cells named by fleet's `list::COLUMNS`. Removed on drop.
 #[cfg(test)]
-pub(crate) struct TestAsks(pub std::path::PathBuf);
-
+mod test_asks;
 #[cfg(test)]
-impl TestAsks {
-    pub(crate) fn new(tag: &str, tsv: &str) -> Self {
-        // Tests run side by side in one process, so each store gets its own number.
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("hub-core-asks-{tag}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        for line in tsv.lines().filter(|l| !l.trim().is_empty()) {
-            let cells: Vec<&str> = line.split('\t').collect();
-            let cell = |k: &str| {
-                let i = fleet_tools::ask::list::COLUMNS
-                    .iter()
-                    .position(|c| *c == k)
-                    .unwrap();
-                cells.get(i).copied().unwrap_or("")
-            };
-            let project = match cell("project") {
-                "" => "none",
-                p => p,
-            };
-            let body: String = fleet_tools::ask::list::COLUMNS
-                .iter()
-                .zip(&cells)
-                .filter(|(_, v)| !v.is_empty())
-                .map(|(k, v)| format!("{k}: {v}\n"))
-                .collect();
-            std::fs::create_dir_all(root.join(project)).unwrap();
-            std::fs::write(root.join(project).join(format!("{}.md", cell("id"))), body).unwrap();
-        }
-        TestAsks(root)
-    }
-}
-
-#[cfg(test)]
-impl Drop for TestAsks {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+pub(crate) use test_asks::TestAsks;
 
 #[cfg(test)]
 mod tests;
