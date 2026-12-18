@@ -4,12 +4,11 @@
 //! `state.json`, `queue::Queue`, `infra::Infra`, read by `gather`), and `build` reads nothing
 //! itself, so it is pure and both surfaces get the same rows in the same order.
 //!
-//! One row per thing that waits: a session with a pending ask shows the ask, not the session as
-//! well, and a queue item waiting on a session already shown adds nothing. A waiting item an ask
-//! holds (its `ask:<id>` tag, or the ask's Claude session last among its Claude `sessions`, a
-//! trainee's opencode session after it skipped) shows on the ask's row after that session ends, and
-//! one whose last session's ask was answered leaves the list. An audit ask (`audit_of`) and a
-//! trainee run's wait list nothing: the fleet answers both, no human waits. Sessions are matched
+//! One row per thing that waits, read from the asks: a session with a pending ask shows the ask, not
+//! the session as well, and a queued item an ask holds (its `ask:<id>` tag, or the ask's Claude
+//! session last among its Claude `sessions`, a trainee's opencode session after it skipped) shows on
+//! the ask's row and nowhere else. An item no pending ask holds is no row of its own. An audit ask
+//! (`audit_of`) lists nothing: the fleet answers it, no human waits. Sessions are matched
 //! to a queue item by their tmux session name, the one name an item and a state row carry; an ask
 //! finds its session by `claude_session` alone (the state row's `session_id`), never by name.
 //!

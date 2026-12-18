@@ -258,6 +258,11 @@ load 'common'
   "$AQ" add --running --project game --from session --slug w6 "w6" >/dev/null
   run "$AQ" move w6 review --why "nope"
   assert_failure; assert_output --partial "--as and --ask record a cancel"
+  # A move back to queued takes one line of why for its item-moved event (queue_on_ask's "on ask <id>"), never --ask.
+  run "$AQ" move w6 queued --cause blocked --why "on ask A1" --ask A1
+  assert_failure; assert_output --partial "--as and --ask record a cancel"
+  run "$AQ" move w6 queued --cause blocked --why "on ask A1"
+  assert_success
 }
 
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {

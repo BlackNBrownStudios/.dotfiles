@@ -110,6 +110,7 @@
 #       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
 #       (list --json's .file), so an older run of a reused slug takes its own fields (backfill-end's end_reason)
 #       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does. --why also goes with --status failed (fail_stamp)
+#       and with a move to queued, one line, as the reason in its item-moved event (fleet-dispatch queue_on_ask's "on ask <id>"),
 #       and with --status ok, one line: a close that stamps no-pr records it as close_why: and in the item-moved event, and a session or script
 #       (CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM set, as cancel's who) closing ok with no PR is refused without it; the human at a terminal owes
 #       none (ar-9097). done --status ok --end landed_by_other --why "landed by <owner>/<repo>#N", the close of an item whose work another

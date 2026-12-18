@@ -146,9 +146,11 @@ landed_pr() {
 
 # close_flags <slug> <to:status:end> <why> <ask> <as> -- --why, --as and --ask record a cancel (cancel_check); --why
 # alone, one line, also says why a close failed (fail_stamp), why a close ok opened no PR (close_why_check), and names
-# the merged PR of a close ok as landed_by_other, which landed_pr asks the forge about outside the lock.
+# the merged PR of a close ok as landed_by_other, which landed_pr asks the forge about outside the lock. On a move back
+# to queued it is the reason in the item-moved event (fleet-dispatch queue_on_ask's "on ask <id>", which flow.json's ask loop reads).
 close_flags() {
   case "$2" in
+    queued:*) [ -n "$4$5" ] || { case "$3" in *$'\n'*) die "--why is one line" ;; esac; return 0; } ;;&
     done:cancelled:*) cancel_check "$3" "$5" ;;
     done:failed:* | done:ok:*) [ -n "$4$5" ] || { case "$3" in *$'\n'*) die "--why is one line" ;; esac
       [ "$2" != done:ok:landed_by_other ] || [ -z "$3" ] || [ -z "${AQ_LOCKED-}" ] || die "$1: a landed_by_other --why asks the forge, so run that move outside the queue lock"; return 0; } ;&

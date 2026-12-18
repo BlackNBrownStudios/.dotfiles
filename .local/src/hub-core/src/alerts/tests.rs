@@ -420,12 +420,12 @@ fn a_red_is_being_fixed_only_while_its_fix_is_in_hand_and_on_time() {
         fix("ar-8", "queued", "queued", "queued", None, Some(NOW + 60)),
         // Too few merged fixes for a due time: nothing says it is on time.
         fix("ar-2", "no-due", "queued", "queued", None, None),
-        // Waiting on an ask or another item: the human may be what it waits on.
+        // In review: it waits on a merge, and the human may be what it waits on.
         fix(
             "ar-3",
             "waits",
             "fixing",
-            "waiting",
+            "review",
             Some("lab:dotfiles-agent-8"),
             Some(NOW + 60),
         ),
