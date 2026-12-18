@@ -1,0 +1,213 @@
+//! ready_unstarted_h: how long the oldest row dispatch reads as ready (row-state `ready`) has sat
+//! unstarted while live sessions were under the pace target. It names no gate: any gate, hold or
+//! cap that keeps a ready row from starting while there is room shows up by its effect.
+//! The sightings are the orphan count's (orphans.rs), in `DIR/chain.ready.tsv`.
+
+use crate::bench::orphans::{self, Sight};
+use crate::clock::epoch;
+use crate::json::{self, Value};
+use std::fs;
+use std::path::Path;
+
+/// What one count reads. `None` is a source that could not be read.
+pub struct Inputs<'a> {
+    pub dir: &'a Path,
+    pub now: i64,
+    /// a room line or sightings file this long before `now` is stale (CHAIN_ORPHAN_GAP_S)
+    pub gap: i64,
+    /// fleet-dispatch's row-state.json, its last pass's state for each board row
+    pub state: Option<Value>,
+    /// the last line of room.jsonl, the pace's live sessions and target
+    pub room: Option<Value>,
+    /// candidates.jsonl, each row's reasons the last pass skipped it
+    pub candidates: Vec<Value>,
+}
+
+/// The newest JSON line of a file; `None` when it cannot be read or its last line is no object.
+pub fn last_line(p: &Path) -> Option<Value> {
+    let text = fs::read_to_string(p).ok()?;
+    let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
+    json::parse(line).filter(|v| matches!(v, Value::Obj(_)))
+}
+
+/// `(live, target)` of a room line written inside the gap.
+fn room(i: &Inputs) -> Option<(f64, f64)> {
+    let r = i.room.as_ref()?;
+    let at = r.at("ts").as_str().and_then(epoch)?;
+    let (live, target) = (r.at("live").as_f64()?, r.at("target").as_f64()?);
+    (i.now - at < i.gap).then_some((live, target))
+}
+
+/// The `project:key` of each ready row, or `None` when the row-state cannot be read.
+fn ready_rows(i: &Inputs) -> Option<Vec<String>> {
+    let rows = i.state.as_ref()?.at("rows");
+    if !matches!(rows, Value::Arr(_)) {
+        return None;
+    }
+    let ready = rows
+        .items()
+        .iter()
+        .filter(|r| r.at("state").as_str() == Some("ready"));
+    Some(
+        ready
+            .map(|r| format!("{}:{}", r.at("project").text(), r.at("key").text()))
+            .collect(),
+    )
+}
+
+/// Each ready row with the hours it has been ready under the target, oldest first; with `keep`
+/// the sightings are rewritten (the count), else only read (the reds). A row not under the target
+/// is held by nothing the KPI counts, so the sightings start over once live reaches it.
+fn aged(i: &Inputs, keep: Option<u64>) -> Result<Option<Vec<(String, f64)>>, String> {
+    let (Some(rows), Some((live, target))) = (ready_rows(i), room(i)) else {
+        return Ok(None);
+    };
+    let rows = if live < target { rows } else { Vec::new() };
+    let s = Sight {
+        dir: i.dir,
+        name: "ready",
+        now: i.now,
+        gap: i.gap,
+        grace: 0,
+    };
+    let mut out: Vec<(String, f64)> = orphans::seen(&s, &rows, keep)?
+        .into_iter()
+        .map(|(k, f)| (k, ((i.now as f64 - f) / 360.0).floor() / 10.0))
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Ok(Some(out))
+}
+
+/// The ready_unstarted_h line: the oldest ready row's hours, 0 with none, `?` when a source could
+/// not be read. It keeps the sightings, waiting `wait` seconds for their lock.
+pub fn chain_line(i: &Inputs, wait: u64) -> Result<String, String> {
+    Ok(match aged(i, Some(wait))? {
+        None => "ready_unstarted_h=?\n".into(),
+        Some(rows) => {
+            let most = rows.first().map_or(0.0, |r| r.1);
+            format!("ready_unstarted_h={}\n", json::num(most))
+        }
+    })
+}
+
+/// The reason the last pass gave for skipping the row: its first `blocked` reason in candidates.
+fn reason(i: &Inputs, row: &str) -> String {
+    let c = i
+        .candidates
+        .iter()
+        .find(|c| format!("{}:{}", c.at("project").text(), c.at("key").text()) == row);
+    match c.map(|c| c.at("blocked").items().first().map(Value::text)) {
+        None => "not in the last pass's candidates".into(),
+        Some(None) => "eligible but ranked out (area, rank or share)".into(),
+        Some(Some(why)) => why,
+    }
+}
+
+/// `RED ready <project>:<key>: ready under the target, dispatch: <reason>` for each ready row past
+/// `bound` hours, oldest first. The line keys a red (chain_check), so it holds no hours or counts.
+pub fn reds(i: &Inputs, bound: f64) -> Result<String, String> {
+    let Some(rows) = aged(i, None)? else {
+        return Ok(String::new());
+    };
+    Ok(rows
+        .iter()
+        .filter(|r| r.1 > bound)
+        .map(|(k, _)| {
+            format!(
+                "RED ready {k}: ready under the target, dispatch: {}\n",
+                reason(i, k)
+            )
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+
+    const T0: i64 = 1_797_600_000;
+
+    fn state(rows: &[(&str, &str)]) -> Option<Value> {
+        let r: Vec<String> = rows
+            .iter()
+            .map(|(k, st)| format!(r#"{{"project":"p","key":"{k}","state":"{st}"}}"#))
+            .collect();
+        json::parse(&format!(r#"{{"rows":[{}]}}"#, r.join(",")))
+    }
+
+    fn room_at(at: i64, live: u32, target: u32) -> Option<Value> {
+        let ts = crate::clock::utc_iso(at);
+        json::parse(&format!(
+            r#"{{"ts":"{ts}","live":{live},"target":{target}}}"#
+        ))
+    }
+
+    fn inputs(dir: &Path, now: i64, state: Option<Value>, room: Option<Value>) -> Inputs<'_> {
+        let c = r#"{"project":"p","key":"r-1","blocked":["fleet-bench triage queues it"]}"#;
+        let candidates = [c, r#"{"project":"p","key":"r-2","blocked":[]}"#];
+        Inputs {
+            dir,
+            now,
+            gap: 6600,
+            state,
+            room,
+            candidates: candidates.iter().filter_map(|l| json::parse(l)).collect(),
+        }
+    }
+
+    #[test]
+    fn a_ready_row_under_the_target_ages_and_trips_past_the_bound() {
+        let s = Scratch::new("ready-age");
+        let st = || state(&[("r-1", "ready"), ("r-2", "ready"), ("r-3", "live")]);
+        let first = inputs(&s.0, T0, st(), room_at(T0, 30, 60));
+        assert_eq!(chain_line(&first, 5).unwrap(), "ready_unstarted_h=0\n");
+        let later = T0 + 5400;
+        let next = inputs(&s.0, later, st(), room_at(later - 60, 30, 60));
+        assert_eq!(chain_line(&next, 5).unwrap(), "ready_unstarted_h=1.5\n");
+        assert_eq!(
+            reds(&next, 1.0).unwrap(),
+            "RED ready p:r-1: ready under the target, dispatch: fleet-bench triage queues it\n\
+             RED ready p:r-2: ready under the target, dispatch: eligible but ranked out (area, rank or share)\n"
+        );
+        assert_eq!(reds(&next, 2.0).unwrap(), "");
+    }
+
+    #[test]
+    fn live_at_the_target_counts_none_and_starts_the_sightings_over() {
+        let s = Scratch::new("ready-full");
+        let st = || state(&[("r-1", "ready")]);
+        chain_line(&inputs(&s.0, T0, st(), room_at(T0, 30, 60)), 5).unwrap();
+        let t1 = T0 + 3600;
+        let full = inputs(&s.0, t1, st(), room_at(t1, 60, 60));
+        assert_eq!(chain_line(&full, 5).unwrap(), "ready_unstarted_h=0\n");
+        assert_eq!(reds(&full, 0.0).unwrap(), "");
+        let t2 = T0 + 7200;
+        let back = inputs(&s.0, t2, st(), room_at(t2, 30, 60));
+        assert_eq!(chain_line(&back, 5).unwrap(), "ready_unstarted_h=0\n");
+    }
+
+    #[test]
+    fn an_unreadable_or_stale_source_is_unknown() {
+        let s = Scratch::new("ready-unknown");
+        let st = || state(&[("r-1", "ready")]);
+        let no_state = inputs(&s.0, T0, None, room_at(T0, 1, 2));
+        assert_eq!(chain_line(&no_state, 5).unwrap(), "ready_unstarted_h=?\n");
+        let no_room = inputs(&s.0, T0, st(), None);
+        assert_eq!(chain_line(&no_room, 5).unwrap(), "ready_unstarted_h=?\n");
+        let stale = inputs(&s.0, T0, st(), room_at(T0 - 6600, 1, 2));
+        assert_eq!(chain_line(&stale, 5).unwrap(), "ready_unstarted_h=?\n");
+        assert_eq!(reds(&stale, 0.0).unwrap(), "");
+    }
+
+    #[test]
+    fn last_line_reads_the_newest_object() {
+        let s = Scratch::new("ready-last");
+        let f = s.0.join("room.jsonl");
+        write(&f, "{\"live\":1}\n{\"live\":2}\n\n");
+        assert_eq!(last_line(&f).unwrap().at("live").as_f64(), Some(2.0));
+        write(&f, "{\"live\":1}\nnot json\n");
+        assert!(last_line(&f).is_none());
+        assert!(last_line(&s.0.join("none")).is_none());
+    }
+}

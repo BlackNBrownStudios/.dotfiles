@@ -28,6 +28,7 @@ pub mod pipeline;
 pub mod prom;
 pub mod prs;
 pub mod queue;
+pub mod ready;
 pub mod reds;
 pub mod reds_ops;
 pub mod requests;

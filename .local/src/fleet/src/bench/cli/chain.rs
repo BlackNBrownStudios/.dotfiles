@@ -25,10 +25,16 @@
 //!   `--reds` its RED lines past BOUND hours. A source with no flag is one that could not be
 //!   read: `--items` the queue items as one array, `--feed` the board feed, `--asks` `agent-ask list
 //!   --all`, `--ingest` the chain record.
+//! - `ready-unstarted --dir DIR --now EPOCH --gap SECS [--state FILE] [--room FILE] [--candidates
+//!   FILE] (--wait SECS --count | --reds BOUND)`: with `--count` the ready_unstarted_h line, keeping
+//!   the sightings in `DIR/chain.ready.tsv` under their lock; with `--reds` the RED lines of the ready
+//!   rows past BOUND hours (bench/ready.rs). `--state` is fleet-dispatch's row-state.json, `--room`
+//!   its room.jsonl (the last line is read), `--candidates` its candidates.jsonl; a source with no
+//!   flag or no readable file is one that could not be read.
 
 use super::{flags_only, need, print, stdin_value, stdin_values, whole, Fail};
 use crate::bench::pipeline::holds;
-use crate::bench::{board, chain, epic_idle, epics_view, notes, orphans, outcomes};
+use crate::bench::{board, chain, epic_idle, epics_view, notes, orphans, outcomes, ready};
 use crate::call::Call;
 use crate::json;
 use std::path::Path;
@@ -45,6 +51,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         "orphan-held" => orphan_cmd(c)?,
         "chain-notes" => notes_cmd(c)?,
         "epic-idle" => epic_idle_cmd(c)?,
+        "ready-unstarted" => ready_cmd(c)?,
         "queue-held" => {
             flags_only(c, &[])?;
             let l = holds::gate_held(&stdin_values()?).map_err(Fail::Read)?;
@@ -182,6 +189,7 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
     let rows = rows.ok_or_else(|| "orphan-held: --rows holds strings".to_string())?;
     let s = orphans::Sight {
         dir: Path::new(need(c, "--dir")?),
+        name: "orphans",
         now: whole(c, "--now")?,
         gap: whole(c, "--gap")?,
         grace: whole(c, "--grace")?,
@@ -195,6 +203,46 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
         return print(&format!("{}\n", held.len()));
     }
     print(&held.iter().map(|r| format!("{r}\n")).collect::<String>())
+}
+
+/// ready-unstarted: the ready_unstarted_h line, or its RED lines past a bound.
+fn ready_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &[
+            "--dir",
+            "--now",
+            "--gap",
+            "--state",
+            "--room",
+            "--candidates",
+            "--wait",
+            "--count",
+            "--reds",
+        ],
+    )?;
+    let at = |f: &str| c.flag(f).map(Path::new);
+    let i = ready::Inputs {
+        dir: Path::new(need(c, "--dir")?),
+        now: whole(c, "--now")?,
+        gap: whole(c, "--gap")?,
+        state: at("--state").and_then(|p| board::first(p).ok()),
+        room: at("--room").and_then(ready::last_line),
+        candidates: at("--candidates")
+            .and_then(|p| board::values(p).ok())
+            .unwrap_or_default(),
+    };
+    let out = match c.flag("--reds") {
+        Some(b) => {
+            let bound = b
+                .parse::<f64>()
+                .map_err(|_| format!("ready-unstarted: --reds {b}"))?;
+            ready::reds(&i, bound)
+        }
+        None if c.flag("--count").is_some() => ready::chain_line(&i, whole(c, "--wait")?),
+        None => return Err("ready-unstarted: --count or --reds".to_string().into()),
+    };
+    print(&out.map_err(Fail::Read)?)
 }
 
 /// chain-notes: the lines under the chain table, over the sources chain.sh gathered.

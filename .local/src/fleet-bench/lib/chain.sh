@@ -134,11 +134,20 @@ chain_counts() {
   par_go spent reds_spent
   par_go pipeline chain_pipeline "$t"
   par_go epics chain_epics "$t"
+  par_go ready chain_ready "$t" --wait "$CHAIN_LOCK_WAIT_S" --count
   par_wait
   cat "$PAR/links" "$PAR/epics" "$PAR/rel"
   if [ -n "$(lead_untrusted "$(cat "$PAR/links")")" ] || [ ! -s "$PAR/lead" ]; then echo "request_to_live_h=?"
   else jq -r '"request_to_live_h=\(.p50 // "-")"' "$PAR/lead"; fi
-  for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
+  for s in board prio local plans routes queue reds spent pipeline ready; do cat "$PAR/$s"; done
+}
+
+# chain_ready <now> <flags> -> `store ready-unstarted` over the last dispatch pass's row-state, its room line and its
+# candidates: the ready_unstarted_h line with --wait <s> --count (the first sightings in $DIR/chain.ready.tsv, kept as
+# orphan_held keeps its own), the RED lines of the rows past a bound with --reds <h> (chain_check).
+chain_ready() {
+  local t=$1 d=${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}; shift
+  bench_store ready-unstarted --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --state "$d/row-state.json" --room "$BENCH_ROOM_LOG" --candidates "$d/candidates.jsonl" "$@"
 }
 
 # reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
