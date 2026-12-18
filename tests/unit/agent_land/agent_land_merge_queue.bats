@@ -137,6 +137,23 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   assert_output 0
 }
 
+# ar-10351 (#6146): GitHub never enqueues a CONFLICTING PR, and its auto-merge stays set, so the wait must not sit out
+# CHECKS_WAIT_TIMEOUT: it returns on the second read and says to merge the base in, reading no merge_group run.
+@test "a CONFLICTING PR with auto-merge requested was never enqueued: pr_queue_wait returns at once and says merge main in (ar-10351)" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  conflicting='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"},"mergeable":"CONFLICTING","timelineItems":{"nodes":[]}}'
+  printf '%s\n' "$conflicting" "$conflicting" >"$NOTES_FIXTURE/queue.seq"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 never entered main's merge queue: its head conflicts with main (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/main in, resolve, push, then re-run agent-land"
+  refute_output --partial 'still in main'
+  refute_output --partial 'fix the red'
+  run grep -c '^gh run list.*merge_group' "$LOG"
+  assert_output 0
+}
+
 @test "a merge_conflict removal (#5743) says merge origin/main in and re-run, never 'fix the red', reading no merge_group run" {
   queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
@@ -513,7 +530,8 @@ reaped_run() (
   . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
   . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
   . "$REPO_ROOT/.local/src/agent-land/lib/checks.sh"
-  pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=60 QUEUE_POLL=0 LAND_T0=$SECONDS
+  . "$REPO_ROOT/.local/lib/scratch.sh"
+  pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=60 QUEUE_POLL=0 LAND_T0=$SECONDS SCRATCH=$BATS_TEST_TMPDIR
   mkdir "$BATS_TEST_TMPDIR/wt" && cd "$BATS_TEST_TMPDIR/wt" && rmdir "$BATS_TEST_TMPDIR/wt" || exit 9
   "$@" 3>/dev/null
 )

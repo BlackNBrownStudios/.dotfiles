@@ -209,6 +209,30 @@ contract_board() {
   refute_output --partial 'ga-4 '
 }
 
+# ar-10337: row-state's ahead must be built over the day_picks ranking, so tier-3 rows rank too;
+# of two tier-3 rows in one free area only the one day_picks starts reads ready, the other waits naming it ahead.
+@test "row-state: two tier-3 rows in one free area: only the one day_picks starts reads ready, the other waits naming it ahead (ar-10337)" {
+  kpi_bar 0
+  project game beta "$SANDBOX/repos/game"
+  stub agentctl 'exit 0'
+  row game agent t3-1 "- [ ] fix(game): tier three first #tier/3 $T <!-- id:t3-1 -->"
+  row game agent t3-2 "- [ ] fix(game): tier three second #tier/3 $T <!-- id:t3-2 -->"
+  verdict game agent t3-1 dispatch S 3 jump
+  verdict game agent t3-2 dispatch S 3 jump
+  run cmd_row_state --dry-run
+  assert_success
+  # day_picks starts the top-ranked tier-3 row of the free area; the other waits naming it ahead.
+  assert_line '  t3-2 (game): ready, owner dispatch'
+  assert_line '  t3-1 (game): waits, owner the row ahead in its area: t3-2 ranks ahead of it in area game/jump, and fill starts one row an area'
+  run cmd_row_state --json --dry-run
+  assert_success
+  assert_equal "$(jq -c '[.rows[] | select(.ahead != null) | [.key, .ahead]]' <<<"$output")" '[["t3-1","t3-2"]]'
+  run cmd_fill --dry-run
+  assert_success
+  assert_line --regexp '^ready +game \(beta\) agent, .*, jump, .*: t3-2 '
+  refute_output --partial 't3-1 '
+}
+
 @test "row-state: a row that needs shaping (size L, no brief, #plan with inbox-plan off) gets a shaping item by route; a briefed M row is ready" {
   kpi_bar 0
   project game beta "$SANDBOX/repos/game"

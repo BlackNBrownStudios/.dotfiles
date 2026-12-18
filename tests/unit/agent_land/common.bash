@@ -304,13 +304,13 @@ ran() { grep -v -x -E 'git( -C [^ ]+)? rev-parse --show-toplevel' "$LOG" || true
 # not_recorded -> the call log without the chain's record lines, which a stopped landing writes too
 not_recorded() { grep -v '^notes ingest record ' "$LOG" || true; }
 
-# item <slug> [from] [lane] [profile] -> a running queue item, on project $ITEM_PROJECT (dotfiles)
+# item <slug> [from] [owner] [profile] -> a running queue item, on project $ITEM_PROJECT (dotfiles)
 item() {
   mkdir -p "$AGENT_QUEUE_DIR/running"
   {
     printf 'slug: %s\nproject: %s\nmode: oneshot\npriority: high\nfrom: %s\nagent: claude\n' "$1" "${ITEM_PROJECT:-dotfiles}" "${2:-human}"
     printf 'queued: 2026-11-03T10:00:00Z\nstarted: 2026-11-03T10:00:00Z\n'
-    [ -z "${3:-}" ] || printf 'lane: %s\n' "$3"
+    [ -z "${3:-}" ] || printf 'owner: %s\n' "$3"
     [ -z "${4:-}" ] || printf 'profile: %s\n' "$4"
     [ -z "${5:-}" ] || printf 'takes: %s\n' "$5"
     printf -- '---\n%s\n' "$1"
@@ -414,12 +414,12 @@ loose_fixture() {
     {action: "added", id: "ar-81", lane: "agent", by: "ship", to: "agent-runtime", text: "closed already"},
     {action: "added", id: "ar-82", lane: "human", by: "ship", to: "agent-runtime", text: "the human'"'"'s"},
     {action: "added", lane: "agent", by: "ship", text: "an outbox add has no id"}' >"$NOTES_FIXTURE/log.jsonl"
-  jq -n '{rows: [{project: "agent-runtime", lane: "agent", id: "ar-77", state: "open"},
-    {project: "agent-runtime", lane: "agent", id: "ar-78", state: "open"},
-    {project: "agent-runtime", lane: "agent", id: "ar-79", state: "open"},
-    {project: "agent-runtime", lane: "agent", id: "ar-80", state: "open", details: ["Phase 3 of the plan /x/other.md: three."]},
-    {project: "agent-runtime", lane: "human", id: "ar-82", state: "open"}],
-    done: [{project: "agent-runtime", lane: "agent", id: "ar-81", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-77", state: "open"},
+    {project: "agent-runtime", owner: "agent", id: "ar-78", state: "open"},
+    {project: "agent-runtime", owner: "agent", id: "ar-79", state: "open"},
+    {project: "agent-runtime", owner: "agent", id: "ar-80", state: "open", details: ["Phase 3 of the plan /x/other.md: three."]},
+    {project: "agent-runtime", owner: "human", id: "ar-82", state: "open"}],
+    done: [{project: "agent-runtime", owner: "agent", id: "ar-81", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
 }
 
 # repo_map -> a registry where o/r's checkout is the project `tools` and `level` is a game inside repo `game`

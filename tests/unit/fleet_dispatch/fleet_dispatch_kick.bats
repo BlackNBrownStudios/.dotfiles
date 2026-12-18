@@ -133,7 +133,7 @@ load 'fleet_dispatch_kick'
   local d; d=$(date +%F)
   row game agent 'fix crash' '- [/] fix crash'
   started_item fix-crash lab:game-agent-9 run '' 'board:game:fix crash' "done/$d"
-  sed -i "s/^lane: human/lane: agent/; /^---$/i status: cancelled\nfinished: ${d}T10:00:00Z\ncancel_why: already fixed by #12\ncancel_as: done" \
+  sed -i "s/^owner: human/owner: agent/; /^---$/i status: cancelled\nfinished: ${d}T10:00:00Z\ncancel_why: already fixed by #12\ncancel_as: done" \
     "$AGENT_QUEUE_DIR/done/$d/20261103-100000-fix-crash.md"
   mkdir -p "$FLEET_DISPATCH_DIR"
   run flock "$FLEET_DISPATCH_DIR/.beside" "$REPO_ROOT/.local/bin/fleet-dispatch" run

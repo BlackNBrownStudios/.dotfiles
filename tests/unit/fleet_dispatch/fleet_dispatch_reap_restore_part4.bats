@@ -134,7 +134,7 @@ load 'common'
   row game agent gm-9 '- [/] fix w <!-- id:gm-9 -->'
   local d; d=$(date -d '-3 days' +%F)
   started_item fix-w lab:game-agent-1 run '' 'board:game:gm-9' "done/$d"
-  sed -i "s/^lane: human/lane: agent/; /^---$/i status: failed\nfinished: ${d}T10:00:00Z" "$AGENT_QUEUE_DIR/done/$d/20261103-100000-fix-w.md"
+  sed -i "s/^owner: human/owner: agent/; /^---$/i status: failed\nfinished: ${d}T10:00:00Z" "$AGENT_QUEUE_DIR/done/$d/20261103-100000-fix-w.md"
   agent-queue set fix-w row=game:gm-9 >/dev/null
   mkdir -p "$FLEET_DISPATCH_DIR"
   # first sight and inside the grace: the row keeps its start
@@ -161,7 +161,7 @@ load 'common'
 @test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-4 '- [/] outside dispatch <!-- id:gm-4 -->'
-  jq -cn '{rows: [{profile: "extra", project: "game", lane: "agent", id: "gm-4", state: "doing"}]}' > "$SANDBOX/board.json"
+  jq -cn '{rows: [{profile: "extra", project: "game", owner: "agent", id: "gm-4", state: "doing"}]}' > "$SANDBOX/board.json"
   notes() {
     if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
     else command notes "$@"; fi
@@ -182,7 +182,7 @@ load 'common'
   orphan_seen game 'legacy fix' 73
   notes() {
     if [ "$*" = 'board --json' ]; then
-      echo '{"rows":[{"profile":"bnb","project":"game","lane":"agent","id":null,"text":"Legacy fix","state":"doing"}]}'
+      echo '{"rows":[{"profile":"bnb","project":"game","owner":"agent","id":null,"text":"Legacy fix","state":"doing"}]}'
     else command notes "$@"; fi
   }
   run unstart_orphans

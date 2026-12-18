@@ -122,7 +122,7 @@ fn is_day(s: &str) -> bool {
 
 /// An open `#requested` agent row of the feed whose `since` is a day.
 fn is_request(row: &Value) -> Result<bool, String> {
-    if index(row, "lane")?.as_str() != Some("agent")
+    if index(row, "owner")?.as_str() != Some("agent")
         || !row.at("requested").truthy()
         || row.at("state").as_str() != Some("open")
     {
@@ -253,7 +253,7 @@ mod tests {
     fn the_oldest_open_requested_row_names_its_age_in_hours() {
         let row = |id: &str, since: &str, more: &str| {
             format!(
-                r#"{{"project":"p","id":"{id}","lane":"agent","requested":true,"state":"open","since":"{since}"{more}}}"#
+                r#"{{"project":"p","id":"{id}","owner":"agent","requested":true,"state":"open","since":"{since}"{more}}}"#
             )
         };
         let rows = format!(
@@ -264,7 +264,7 @@ mod tests {
                 row("c", "2026-12-07", ""),
                 row("d", "2026-12-01", r#","state":"doing""#),
                 row("e", "2026-12-01", r#","requested":false"#),
-                row("f", "2026-12-01", r#","lane":"human""#),
+                row("f", "2026-12-01", r#","owner":"human""#),
                 row("g", "bad", ""),
             ]
             .join(",")
@@ -281,7 +281,7 @@ mod tests {
             "rows // []"
         );
         assert!(oldest(
-            &feed(r#"[{"lane":"agent","requested":1,"state":"open","since":"2026-13-45"}]"#),
+            &feed(r#"[{"owner":"agent","requested":1,"state":"open","since":"2026-13-45"}]"#),
             t
         )
         .is_err());

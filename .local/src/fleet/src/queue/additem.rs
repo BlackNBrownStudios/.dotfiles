@@ -1,7 +1,7 @@
 //! The steps of an add that need no other bash: the guards the entry runs before it (a work
 //! machine queues nothing; a client's project is hidden off that client's machine), the project of
 //! the working directory, the priority an add files at, and the item file it writes. The ops that
-//! call them are in addops.rs; the add verb that calls every step in order is still lib/add.sh (plan P85).
+//! call them are in addops.rs; the add verb that calls every step in order is add.rs.
 
 use project_map::Registry;
 use std::io::Write;
@@ -305,7 +305,7 @@ impl Item<'_> {
             ("sessions", self.sid, sid),
             ("account", self.account, sid),
             ("row", self.row, row),
-            ("lane", "agent", row),
+            ("owner", "agent", row),
             ("profile", self.profile, row),
             ("takes", self.takes, has(self.takes)),
             ("shape_sig", self.shape_sig, has(self.shape_sig)),
@@ -590,7 +590,7 @@ mod tests {
             .collect();
         assert_eq!(
             keys.join(" "),
-            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases phase_keys from agent queued started session window host sessions account row lane profile takes shape_sig"
+            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases phase_keys from agent queued started session window host sessions account row owner profile takes shape_sig"
         );
         assert!(
             t.contains("\narea: \n") && t.contains("\nphases: \n"),

@@ -37,7 +37,8 @@ hook_payload || exit 0
 hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 
-# --sid: a copy not naming this session is read again from origin, and exit 3 (SHOW_UNSEEN) is this run's
+# --sid: a copy not naming this session is read again from origin, then a done copy naming it answers
+# (its run landed, the item promoted again: ar-10353), and exit 3 (SHOW_UNSEEN) is this run's
 # own start, recorded by dispatch but not yet on this clone or origin: running with no PR yet (ar-9389). It
 # still prints an earlier copy when there is one, whose from: and tags: are this run's too.
 rc=0

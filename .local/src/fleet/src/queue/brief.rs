@@ -293,8 +293,7 @@ fn row_key(r: &Value) -> String {
 
 /// A row the backfill may write: an agent's, with no detail but `full:`/`was:` lines.
 fn bare_row(r: &Value) -> bool {
-    r.at("lane").as_str() == Some("agent")
-        && r.or("owner", &Value::Str("agent".into())).as_str() == Some("agent")
+    r.at("owner").as_str() == Some("agent")
         && r.at("details").items().iter().all(|d| {
             let d = d.as_str().unwrap_or_default();
             d.starts_with("full:") || d.starts_with("was:")
@@ -612,7 +611,7 @@ mod tests {
 
     fn row(id: &str, raw: &str, details: &str) -> String {
         format!(
-            r#"{{"project":"game","id":"{id}","lane":"agent","profile":"lab","raw":{},"details":[{details}]}}"#,
+            r#"{{"project":"game","id":"{id}","owner":"agent","profile":"lab","raw":{},"details":[{details}]}}"#,
             json::quote(raw)
         )
     }
@@ -700,11 +699,11 @@ mod tests {
             records(&with("Fix the cache step\nCache the tests image so an outage stops redding PRs"), &b)[0].brief,
             "was: cache the image\nfrom item a (queued, queued 2026-11-10)\nCache the tests image so an outage stops redding PRs"
         );
-        // A row with a real detail, or another lane's or owner's, is not read.
+        // A row with a real detail, or the human's, is not read.
         let other = board(&format!(
             r#"{},{}"#,
             row("gm-2", "x", r#""a brief""#),
-            r#"{"project":"game","id":"gm-3","lane":"human","raw":"y","details":[]}"#
+            r#"{"project":"game","id":"gm-3","owner":"human","raw":"y","details":[]}"#
         ));
         assert!(records(&[], &other).is_empty());
     }

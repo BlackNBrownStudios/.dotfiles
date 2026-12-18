@@ -623,10 +623,10 @@ const qDispatchShown = () => st.tab === "flow" && qPick()?.[0]?.key === "dispatc
 const CAND_ACTS = { start: "Start", promote: "Sooner", demote: "Later", drop: "Drop" };
 // A verb finds its row by the board's address of it (two rows can share an id: one board row on
 // two sheets), so a re-read that re-ranks or pages the panel never points it at another row.
-const qCandId = (c) => [c.profile, c.lane, c.project, c.raw].join(":");
+const qCandId = (c) => [c.profile, c.owner, c.project, c.raw].join(":");
 // A control's pending id: its verb on the row's id, which a priority change leaves alone (the raw
 // text carries the priority); a row with no id falls back to its text.
-const qCandPend = (verb, c) => `cand:${verb}:${[c.profile, c.lane, c.project, c.id || c.raw].join(":")}`;
+const qCandPend = (verb, c) => `cand:${verb}:${[c.profile, c.owner, c.project, c.id || c.raw].join(":")}`;
 function qCandActs(c) {
   const k = esc(qCandId(c));
   if (qcd.dropping === qCandId(c)) {
@@ -698,7 +698,7 @@ async function qBoard(k, body, pending) {
   const at = (d, f) => { const x = d?.rows?.find((r) => qCandId(r) === k); return x ? (f(x), d) : undefined; };
   const prio = body.verb === "priority";
   const run = mutate({
-    route: "/api/board", params: { ...body, profile: c.profile, project: c.project, lane: c.lane, raw: c.raw }, pending,
+    route: "/api/board", params: { ...body, profile: c.profile, project: c.project, owner: c.owner, raw: c.raw }, pending,
     patch: prio ? { [Q_CANDS]: (d) => at(d, (x) => { x.priority = body.priority; }) } : null,
     into: prio ? { [Q_CANDS]: (d, a) => (a.row ? at(d, (x) => { x.raw = a.row; }) : undefined) } : null,
     invalidates: [Q_CANDS, ...Q_KEYS, "/api/board"], say: (m) => { qcd.msg = m; },

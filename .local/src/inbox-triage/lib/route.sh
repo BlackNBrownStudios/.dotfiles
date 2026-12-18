@@ -177,7 +177,7 @@ own_parent_dup() {
   [ -n "$parent" ] || return 1
   say "line $n names $id as its own parent: filed under it, not as its dup"
   [ -n "$dest" ] || dest="$(jq -r '.project // ""' <<<"$parent")"
-  [ -n "$lane" ] || { [[ " ${text,,} " == *" #agent "* ]] && lane=agent; } || lane="$(jq -r '.lane // ""' <<<"$parent")"
+  [ -n "$lane" ] || { [[ " ${text,,} " == *" #agent "* ]] && lane=agent; } || lane="$(jq -r '.owner // ""' <<<"$parent")"
   [ -n "${rows//$'\x1e'/}" ] || rows="$text"
   printf '%s\x1f%s\x1f%s\n' "$dest" "$lane" "$rows"
 }
@@ -243,7 +243,7 @@ route_ask() {
   open="$(jq -r --argjson wide "$wide" '
     [.rows[] | select($wide and .project != null and .state != "done" and .id != null)] | group_by(.project)[]
     | sort_by(.since // "") | reverse | .[:8][]
-    | "\(.id)\t\(.project)\t\(.lane)\t\(.text)"' <<<"$board" | cut -c1-160)"
+    | "\(.id)\t\(.project)\t\(.owner)\t\(.text)"' <<<"$board" | cut -c1-160)"
   # An inbox line's candidates for a dup: the rows closest to it by the writer's own twin scoring.
   local closest="" k
   for k in "${!froms[@]}"; do
@@ -342,14 +342,14 @@ route() {
           else
             [ -n "$filed_board" ] || filed_board="$(notes board --json 2>/dev/null | managed_board)" || filed_board='{"rows": []}'
             dest="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .project) // ""' <<<"$filed_board")"
-            args=(--dup "$id" --owner "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .lane) // "human"' <<<"$filed_board")")
+            args=(--dup "$id" --owner "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .owner) // "human"' <<<"$filed_board")")
           fi
         elif [ "$action" = dup ]; then
           id="$(clean 40 <<<"$id")"
           [ -n "$id" ] || { leave "dup of no row"; continue; }
           # A dup's project and lane are the open row's, never the model's word for them.
           dest="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .project) // ""' <<<"$board")"
-          args=(--dup "$id" --owner "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .lane) // "human"' <<<"$board")")
+          args=(--dup "$id" --owner "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .owner) // "human"' <<<"$board")")
         else
           # Work that needs a plan is planned before it reaches a board (QUEUE.md "Board contract"):
           # the model said so, wrote #plan into a row, or the person typed #plan. The line stays in

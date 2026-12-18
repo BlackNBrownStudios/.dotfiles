@@ -4,7 +4,7 @@
 //! (git, PRs, the queue, the transcript) are gathered by the pass before it.
 //!
 //! The arguments keep the bash positions, so the pass passes the same list it passed the bash
-//! function (`lib/bucket.sh` documents each position): `Facts` names them. A position read as a
+//! function (`lib/facts.sh` session_bucket documents each position): `Facts` names them. A position read as a
 //! number that is not one compares false both ways, as `[ x -gt 0 ]` does in bash.
 
 use crate::ere::Ere;

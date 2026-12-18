@@ -135,7 +135,7 @@ run_resume() { # $1=id $2=project $3=command
 }
 
 # asking_row <ask id>: the board row of the queue item that posted the ask, as `agent-queue set` words
-# (row=, and profile= and lane= when it has them), one a line; nothing when no item or no row, and a line on
+# (row=, and profile= and owner= when it has them), one a line; nothing when no item or no row, and a line on
 # stderr when the item has no row. The item is the ask's `task:` (agent-ask post records $AGENT_QUEUE_ITEM),
 # else the one its Claude session works; an ask no queue item posted (a runner's) has none, and says nothing.
 # The resume item shares that row, as a second item may (agent-land and reap close it with the last
@@ -150,7 +150,7 @@ asking_row() { # $1=id
     [ -n "$sid" ] && task="$(agent-queue mine --sid "$sid" --newest 2>/dev/null)" && [ -n "$task" ] || return 0
     it="$(agent-queue show "$task" --json 2>/dev/null)" || return 0
   fi
-  jq -r 'select((.row // "") != "") | "row=\(.row)", (.profile // empty | select(. != "") | "profile=\(.)"), (.lane // empty | select(. != "") | "lane=\(.)")' <<<"$it" |
+  jq -r 'select((.row // "") != "") | "row=\(.row)", (.profile // empty | select(. != "") | "profile=\(.)"), (.owner // empty | select(. != "") | "owner=\(.)")' <<<"$it" |
     grep . || echo "ask-resume: $1 was asked by queue item $task, which has no board row, so its resume item has none" >&2
 }
 

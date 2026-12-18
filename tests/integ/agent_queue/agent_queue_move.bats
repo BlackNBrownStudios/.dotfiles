@@ -138,7 +138,7 @@ load 'common'
   printf 'id: d1\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\n' > "$AGENT_ASK_ROOT/game/d1.md"
   "$AQ" add --project game --running --from shepherd --slug blk "blocked work" >/dev/null
   "$AQ" set blk row=game:gm-7 >/dev/null
-  waiting() { printf '{"inbox":{"lines":[{"source":"outbox","profile":"p","text":"x","raw":"- [ ] #agent #p:game #from/%s fix(game): the prerequisite #size/s"}]},"rows":[{"project":"game","lane":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' "$1" > "$NOTES_FIXTURE/board.json"; }
+  waiting() { printf '{"inbox":{"lines":[{"source":"outbox","profile":"p","text":"x","raw":"- [ ] #agent #p:game #from/%s fix(game): the prerequisite #size/s"}]},"rows":[{"project":"game","owner":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' "$1" > "$NOTES_FIXTURE/board.json"; }
   : > "$NOTES_FIXTURE/calls.log"
   # The answered ask is the bug's gate: it holds nothing. No line waits yet: nothing to wait for.
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: prerequisite untriaged" --ask d1 --gate ask/d1
@@ -167,7 +167,7 @@ load 'common'
   assert_called "--profile p ptask game --owner agent tag --add after/gm-9 gm-7"
   refute grep -q 'remove outbox/blk' "$NOTES_FIXTURE/calls.log"
   # The last line filed: the gate is swapped. The row itself is never gated on itself.
-  printf '{"inbox":{"lines":[]},"rows":[{"project":"game","lane":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' > "$NOTES_FIXTURE/board.json"
+  printf '{"inbox":{"lines":[]},"rows":[{"project":"game","owner":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' > "$NOTES_FIXTURE/board.json"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" outbox-filed blk game:gm-9 profile=p
   assert_success; assert_output "game:gm-7 after/gm-9"
@@ -412,7 +412,7 @@ load 'common'
   printf '#!/usr/bin/env bash\necho "notes $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   "$AQ" add --project game --running --slug cut "cut the beta" >/dev/null
-  "$AQ" set cut "session=lab:game-agent-1" "row=game:gm-7" "profile=bnb" "lane=human" >/dev/null
+  "$AQ" set cut "session=lab:game-agent-1" "row=game:gm-7" "profile=bnb" "owner=human" >/dev/null
   "$AQ" claim cut --sid e4347d61 >/dev/null
   run "$AQ" reopen cut
   assert_failure; assert_output --partial "still active"
@@ -436,7 +436,7 @@ notes --profile bnb ptask game run gm-7"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cut.md 2>/dev/null)" ] || fail "a done copy was left behind"
   # --to waiting stamps waiting:; no lane is the agent lane, and no profile is notes' default.
   "$AQ" move cut done --status failed >/dev/null
-  sed -i '/^lane: /d; /^profile: /d' "$AGENT_QUEUE_DIR"/done/*/*-cut.md
+  sed -i '/^owner: /d; /^profile: /d' "$AGENT_QUEUE_DIR"/done/*/*-cut.md
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" reopen cut --to waiting >/dev/null
   [ -n "$(field "$(item waiting cut)" waiting)" ] || fail "--to waiting did not stamp waiting:"

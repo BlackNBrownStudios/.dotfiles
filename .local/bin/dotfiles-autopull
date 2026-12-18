@@ -9,8 +9,10 @@
 #                                   repo holds <path> (a worktree of it counts), one line saying what
 #                                   happened; nothing for a repo that is not one of the checkouts
 #   dotfiles-autopull --now <path> --bg   the same pass detached, one line logged when it ends; the
-#                                   lease holder's `fleet-dispatch record` runs it on every host for any landing
-#   dotfiles-autopull --lock-secs   print how long a --now pass waits for the pass before it, the
+#                                   lease holder's `fleet-dispatch record` runs it on every host for any landing.
+#                                   It counts as done once a pass that fetched after it asked has pulled
+#   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
+#                                   the lock wait, then that pass's builds before its fast-forward; the
 #                                   grace dotfiles-drift gives a merge before it counts it as BEHIND
 #
 # Stow serves the main checkouts, so a merged change is live only once its checkout moves, and a
@@ -32,6 +34,8 @@
 # keeps the code it parsed at start, so every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
 # scheduled runner fires only once `agentctl reload` writes its timer, so every pass runs one when a
 # timer lags its conf (missing, older, or left with no scheduled conf).
+# Every pass also warms the reads whose first run is slow: claude-recall's event cache and one due fleet-bench kept
+# read (attach_recall, attach_bench).
 # `git merge --ff-only` refuses rather than overwrite a dirty or untracked file, so local work is
 # never touched; a refused or diverged checkout stays put and says why (logged too). A file whose
 # bytes already equal the upstream's, or that differs from HEAD only in JSON key order or spacing,
@@ -70,6 +74,8 @@ SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
 DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
 RECALL="${DOTFILES_RECALL:-${REPOS[0]}/.local/src/claude-recall/claude-recall}"
 RECALL_SECS="${DOTFILES_AUTOPULL_RECALL_SECS:-300}" # mechanism: a guard on a hung scan; a full rebuild measured 4.7 to 9.2s on razer-laptop
+BENCH="${DOTFILES_BENCH:-${REPOS[0]}/.local/bin/fleet-bench}"
+BENCH_SECS="${DOTFILES_AUTOPULL_BENCH_SECS:-300}" # mechanism: a guard on a hung read; rules --json measured 18s cold off the holder
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
 MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
@@ -89,7 +95,10 @@ BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
-[ "${1:-}" = --lock-secs ] && { echo "$LOCK_SECS"; exit 0; }
+# A merge fetched while a pass holds the lock waits up to LOCK_SECS for it, then up to BUILD_SECS for its own
+# pass's pre-merge builds (the deadline pass_start fixes). ctl-hel1, 2026-12-18: agent-web spent the budget
+# each pass, and merges reached the checkout 1150 to 1889s after they were fetched, past LOCK_SECS (ar-10035).
+[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + BUILD_SECS))"; exit 0; }
 
 command -v git >/dev/null 2>&1 || exit 0
 
@@ -251,6 +260,21 @@ attach_recall() {
   [ "$rc" -eq 0 ] && return 0
   log_report 'claude-recall stats --warm' "$rc" "$out"
   announce "~: claude-recall stats --warm failed (exit $rc), the next stats read rebuilds its cache; report in ${LOG/#"$HOME"/\~}"
+}
+
+# attach_bench -> one line when the step failed, nothing otherwise. fleet-bench's ledger and rules reads answer
+# from a kept result that only the sampler or a read refreshed, and the sampler runs on the lease holder alone,
+# so off it the first read of the day ran now: rules --json 17.9s, ledger 8.5s on cachyos-x8664-main at
+# 2026-12-17 20:49 (ar-10317). `fleet-bench kept-step` refreshes the one kept read most due, as each sample
+# does. It runs last, after attach_rust's build, so a due read (up to BENCH_SECS) holds up no link, runner or timer.
+attach_bench() {
+  local out rc
+  [ -x "$BENCH" ] || return 0
+  out=$(building "$BENCH_SECS" "$BENCH" kept-step 2>&1)
+  rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  log_report 'fleet-bench kept-step' "$rc" "$out"
+  announce "~: fleet-bench kept-step failed (exit $rc), the next ledger or rules read may run now; report in ${LOG/#"$HOME"/\~}"
 }
 
 # shellcheck source=../lib/stat.sh
@@ -521,6 +545,7 @@ attach_all() {
   attach_skills
   attach_runners
   attach_timers
+  attach_bench
 }
 
 # attach_work -> what work-deploy --apply --quiet printed: nothing unless it changed a link, met a
@@ -712,6 +737,21 @@ pull() {
   fi
 }
 
+# proved <checkout> <fetch start, ns> <pull's lines>: a --now pass that fast-forwarded its checkout or
+# found it current, then attached, has every landing before its fetch live, so it stamps
+# $CACHE_DIR/pulled-<checkout> with that start. pulled_since <checkout> <asked, ns> succeeds when the
+# stamp is later than the request, so a detached request that pass covered runs no pass of its own.
+proved() {
+  local f="$CACHE_DIR/pulled-${1##*/}"
+  case "$3" in *": fast-forwarded "* | *" already current at "*) ;; *) return 0 ;; esac
+  { printf '%s\n' "$2" >"$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
+}
+pulled_since() {
+  local at
+  [[ "$2" =~ ^[0-9]+$ ]] || return 1
+  at=$(cat "$CACHE_DIR/pulled-${1##*/}" 2>/dev/null) && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -gt "$2" ]
+}
+
 if [ "${1:-}" = --now ]; then
   set -- --now "${2:-.}" "${3:-}"
   main=$(main_checkout "$2") || exit 0
@@ -726,7 +766,7 @@ if [ "${1:-}" = --now ]; then
       mkdir -p "$CACHE_DIR" 2>/dev/null
       exec 9>>"$CACHE_DIR/bg.lock" && { flock -s 9 2>/dev/null || :; }
       ( for a in /dev/fd/*; do a="${a##*/}"; [ "$a" -gt 2 ] && [ "$a" != 9 ] && eval "exec $a>&-"; done
-        DOTFILES_AUTOPULL_BG=1 exec setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 ) 2>/dev/null
+        DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_ASKED=$(date +%s%N) exec setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 ) 2>/dev/null
       echo "~: the pass runs in the background; its result is logged to ${LOG/#"$HOME"/\~}"
       exit 0
     fi
@@ -734,19 +774,31 @@ if [ "${1:-}" = --now ]; then
     # A detached pass waiting for the lock is the only one that waits for its repo: the pass after it pulls the
     # head that is current when it takes the lock, so a further landing needs no pass of its own (7 stacked
     # at 2026-12-17 21:15 on ctl-hel1, hc-2246). It gives the waiting place up (fd 8) the moment it holds the lock.
+    # A request that finds the place taken merges into that pass, but the waiter can die before it pulls
+    # (razer-laptop 2026-12-18 00:02, ar-10344), so the request waits for the place itself and, holding the
+    # lock, runs no pass only when the pulled stamp proves a pass fetched after it asked.
     if [ -n "${DOTFILES_AUTOPULL_BG:-}" ] && [ -z "${DOTFILES_AUTOPULL_LOCKED:-}" ] && command -v flock >/dev/null 2>&1; then
       mkdir -p "$CACHE_DIR" 2>/dev/null
       if { exec 8>>"$CACHE_DIR/waiting-${main##*/}.lock"; } 2>/dev/null && ! flock -n 8; then
         log "--now ${2} (background): merged into the pass already waiting"
-        exit 0
+        flock -w "$LOCK_SECS" 8 || {
+          log "--now ${2} (background): the pass already waiting held its place past ${LOCK_SECS}s, nothing done; rerun: dotfiles-autopull --now $2"
+          exit 0
+        }
       fi
     fi
     run_locked -w "$LOCK_SECS" -- "$@"
     [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || flock -u 8 2>/dev/null
+    if pulled_since "$main" "${DOTFILES_AUTOPULL_ASKED:-}"; then
+      log "--now $2 (background): done; pulled by the pass before it, which fetched after this request"
+      exit 0
+    fi
     pass_start
+    fetched=$(date +%s%N)
     line=$(pull "$repo")
     echo "$line"
     attach_all
+    proved "$main" "$fetched" "$line"
     [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || log "--now $2 (background): done; ${line##*$'\n'}"
     exit 0
   done

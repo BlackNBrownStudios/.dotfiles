@@ -113,7 +113,7 @@ fn board(c: &Candidate, verb: Verb) -> Run {
     Run::Board(Write {
         profile: c.profile.clone(),
         project: c.project.clone(),
-        lane: c.lane.clone(),
+        owner: c.owner.clone(),
         verb,
     })
 }
@@ -189,9 +189,9 @@ pub fn candidate(c: &Candidate) -> Menu {
     )
 }
 
-/// An outbox line has no project and no lane.
+/// An outbox line has no project and no owner.
 fn outbox(l: &Line) -> bool {
-    l.lane.is_none()
+    l.owner.is_none()
 }
 
 /// Why a kept answer cannot be changed on `l`: no sweep reads it, or no dry run kept one yet.
@@ -297,11 +297,11 @@ fn line(r: &Review, l: &Line) -> Vec<Entry> {
         }));
         out.extend(row("outbox-drop", &[("target", &l.raw_line)]));
     } else {
-        let lane = l.lane.as_deref().unwrap_or_default();
+        let owner = l.owner.as_deref().unwrap_or_default();
         let at = [
             ("target", l.raw_line.as_str()),
             ("project", &l.from),
-            ("lane", lane),
+            ("owner", owner),
         ];
         out.extend(row("inbox-drop", &at));
     }
@@ -475,10 +475,10 @@ mod tests {
         assert_eq!(m.entries[4].fields[0].name, "why");
     }
 
-    fn waiting(from: &str, lane: Option<&str>, hash: Option<&str>, off: bool) -> Line {
+    fn waiting(from: &str, owner: Option<&str>, hash: Option<&str>, off: bool) -> Line {
         Line {
             from: from.into(),
-            lane: lane.map(Into::into),
+            owner: owner.map(Into::into),
             raw_line: "- a want".into(),
             text: hub_core::display::Shown::note("a want"),
             source: "human".into(),
@@ -541,7 +541,7 @@ mod tests {
             panic!("a table row");
         };
         assert_eq!(
-            (*name, args["project"].as_str(), args["lane"].as_str()),
+            (*name, args["project"].as_str(), args["owner"].as_str()),
             ("inbox-drop", "lab", "human")
         );
         assert!(m

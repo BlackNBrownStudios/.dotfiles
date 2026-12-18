@@ -13,7 +13,7 @@ use crate::clock;
 use std::path::{Path, PathBuf};
 
 /// The admission ops: each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 9] = [
+const OPS: [(&str, bool, &[&str]); 6] = [
     (
         "admission-log",
         false,
@@ -33,17 +33,6 @@ const OPS: [(&str, bool, &[&str]); 9] = [
         &["--days", "--log", "--runnable", "--json"],
     ),
     ("job-check", false, &["--run", "--running"]),
-    (
-        "job-admit",
-        false,
-        &["--mode", "--run", "--running", "--text"],
-    ),
-    ("row-guard", false, &["--row", "--shaped", "--from"]),
-    (
-        "row-door",
-        false,
-        &["--row", "--running", "--board", "--profile"],
-    ),
     ("story-refused", false, &["--story", "--slug"]),
     (
         "overflow-say",
@@ -160,26 +149,12 @@ fn op_admission(c: &Call) -> Result<i32, String> {
 }
 
 /// Where the agentctl runner confs live: AGENTCTL_CONF_DIR, else the stowed ones.
-fn conf_dir() -> PathBuf {
+pub(super) fn conf_dir() -> PathBuf {
     match std::env::var_os("AGENTCTL_CONF_DIR") {
         Some(d) if !d.is_empty() => d.into(),
         _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
             .join(".config/agentctl/agents"),
     }
-}
-
-fn op_job_admit(c: &Call) -> Result<i32, String> {
-    let text = admit::job_admit(
-        v(c, "--mode"),
-        v(c, "--run"),
-        v(c, "--running"),
-        v(c, "--text"),
-        &conf_dir(),
-    )?;
-    if let Some(t) = text {
-        println!("{t}");
-    }
-    Ok(0)
 }
 
 fn op_board_hold(c: &Call) -> Result<i32, String> {
@@ -217,18 +192,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
         "admission-log" => op_admission_log(c),
         "admission" => op_admission(c),
         "job-check" => admit::job_check(v(c, "--run"), v(c, "--running"), &conf_dir()).map(|()| 0),
-        "job-admit" => op_job_admit(c),
-        "row-guard" => {
-            admit::row_guard(v(c, "--row"), v(c, "--shaped"), v(c, "--from")).map(|()| 0)
-        }
-        "row-door" => {
-            let row = v(c, "--row");
-            let cmd = admit::promote_cmd(v(c, "--board"), v(c, "--profile"), row);
-            Ok(refuse(
-                admit::row_door(row, v(c, "--running"), &cmd),
-                admit::EX_HELD,
-            ))
-        }
         "story-refused" => Ok(refuse(
             admit::story_refused(v(c, "--story"), v(c, "--slug")),
             admit::EX_GATED,
@@ -304,30 +267,15 @@ mod tests {
     }
 
     #[test]
-    fn the_door_and_the_story_keep_their_exits() {
-        let door = |running| {
-            call(
-                "row-door",
-                &[
-                    ("--row", "ar-1"),
-                    ("--running", running),
-                    ("--board", "b"),
-                    ("--profile", ""),
-                ],
-            )
-        };
-        assert_eq!(door(""), admit::EX_HELD);
-        assert_eq!(door("1"), 0);
+    fn the_story_keeps_its_exits() {
         let story = |s| call("story-refused", &[("--story", s), ("--slug", "x")]);
         assert_eq!(story("gated"), admit::EX_GATED);
         assert_eq!(story(""), 0);
     }
 
     #[test]
-    fn the_guards_refuse_with_64() {
-        let guard = [("--row", "x"), ("--shaped", ""), ("--from", "")];
-        assert_eq!(call("row-guard", &guard), 64);
-        assert_eq!(run(&["row-guard", "--nope", "x"]), 64, "an unknown flag");
+    fn an_unknown_flag_is_refused_with_64() {
+        assert_eq!(run(&["job-check", "--nope", "x"]), 64);
     }
 
     #[test]

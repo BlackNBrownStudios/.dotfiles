@@ -121,14 +121,14 @@ PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
   def holds_any_plan: ((.plan // "") != "")
     or ((replay | not) and ((.task // "") | test("(?i)\\bphases? [^\\s:,]+(?: and [^\\s:,]+)* of (the plan )?[~/]")));'
 # A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
-# board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) on its lane
-# names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either lane); or it is a plan
+# board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) of its owner
+# names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either owner); or it is a plan
 # row (row_plan, the jq form of plan_row_plan) whose plan an item names, closed by agent-land with the last phase.
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array" then join(" ") else tostring end
   | capture("Run the open phases of the approved plan (?<p>/.+?[.]md) in order") | .p;
-  def row_owned($items): "\(.project):\(.id // (.text // "" | ascii_downcase))" as $k | .lane as $l | (first(row_plan) // null) as $p
-  | any($items[]; ((.lane // "agent") == $l and ((.row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"))) // "") == $k)
+  def row_owned($items): "\(.project):\(.id // (.text // "" | ascii_downcase))" as $k | .owner as $l | (first(row_plan) // null) as $p
+  | any($items[]; ((.owner // "agent") == $l and ((.row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"))) // "") == $k)
       or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k)
       or ($p != null and names_plan($p)));'
 # holds_plan (above): does the item hold phases of plan $p for a session reading its own plan's open
@@ -537,7 +537,7 @@ plan_loose_rows() {
   board="$(notes board --json "${ids[@]}" 2>/dev/null)" && [ -n "$board" ] || return 1
   taken="$(plan_taken_rows "$1" | jq -Rsc 'split("\n") | map(select(. != ""))')"
   jq -r --arg own "${3:-}" --arg phase_re "$_PLAN_PHASE_ROW_RE" --slurpfile taken <(printf '%s\n' "$taken") '.rows[]?
-    | select(.state == "open" and (.lane // "agent") == "agent" and .id != $own and (.id | IN($taken[0][]) | not))
+    | select(.state == "open" and .owner == "agent" and .id != $own and (.id | IN($taken[0][]) | not))
     | select((.details // []) | if type == "array" then join("\n") else tostring end
         | test($phase_re) | not)
     | .id' <<<"$board"
@@ -683,7 +683,7 @@ _plans_loose() {
   notes board --json > "$tmp/board" 2>/dev/null && [ -s "$tmp/board" ] && _board_standing_epics "$tmp/board" > "$tmp/standing" || return 1
   jq -c --arg phase_re "$_PLAN_PHASE_ROW_RE" '
     if (.rows | type) != "array" then error("no rows") else
-    [.rows[] | select(.state == "open" and (.lane // "agent") == "agent" and .type != "epic" and (.id // "") != "")
+    [.rows[] | select(.state == "open" and .owner == "agent" and .type != "epic" and (.id // "") != "")
       | select(((.text // "") | test("^(- \\[.\\] )?check\\(epics\\)")) | not)
       | select((.details // []) | if type == "array" then join("\n") else tostring end | test($phase_re) | not)
       | {id, project, parent: (.parent // ""),

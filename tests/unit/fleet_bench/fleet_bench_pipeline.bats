@@ -198,7 +198,7 @@ SH
   OUTBOX="$SANDBOX/outbox.txt"
   seq 1 2000 | awk '{ printf "%0120d %d\n", 0, $1 }' > "$OUTBOX"
   [ "$(wc -c < "$OUTBOX")" -gt 131072 ]
-  jq -c --rawfile out "$OUTBOX" '.inbox = {total: 2001, outbox: 2000, sheets: 1, projects: [{project: "game", lane: "human", count: 1}],
+  jq -c --rawfile out "$OUTBOX" '.inbox = {total: 2001, outbox: 2000, sheets: 1, projects: [{project: "game", owner: "human", count: 1}],
     lines: (($out | split("\n") | map(select(. != "") | {source: "outbox", text: .})) + [{source: "sheet", project: "game", text: "a project inbox line"}])}' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   # the intake record saw the first outbox line 2h ago and the ## Inbox line 1h ago, so oldest is 120 minutes
   ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1))" +%FT%T.123456789%:z)" "{ts: \$ts} + $2"; }

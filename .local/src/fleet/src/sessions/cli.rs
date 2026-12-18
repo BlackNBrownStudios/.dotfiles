@@ -37,11 +37,21 @@
 //!   `finished -- ARGS` exits 1 when the work half of DONE does not hold, `blockers -- IDS ARGS`
 //!   prints every reason it does not (no newline, empty for none), `handed-off -- ITEM PR DIRTY
 //!   IN_PR [JOB]` exits 1 for no, and `canary-open -- ITEM` prints the open canary's slug or nothing.
+//! - The wait reads (waits, tasks), a session's processes on stdin as `pid<TAB>args` lines (or with
+//!   `--wait J` a worker's wait): `live-wait --gates G --conf F` and `queue-procs --gates G`;
+//!   over transcript TX: `watched-gate --gates G [--cwd D] -- TX`, `open-tasks -- TX`,
+//!   `open-outputs --conf F -- TX`, `resume-killed-gate --conf F -- TX`; `self-wait -- PID`.
+//! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (pending-wakes lines on
+//!   stdin), `wake-facts --idle-min N -- TX SINCE NOW IDLE PHASES DONE TOTAL PQ`.
+//! - The handoffs (handoffs), queue lines on stdin: `carried-by -- SID ANSWER ME`,
+//!   `item-landers -- OWN`.
+//!
+//! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
 use super::bucket::{self, Facts, Rule};
 use super::ledger::{Ledger, Live, Refused};
 use super::views::{self, Shown};
-use super::{browsers, facts, git, prs};
+use super::{browsers, facts, git, handoffs, prs, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
 use std::io::Write;
 use std::path::Path;
@@ -101,6 +111,10 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         }
         "explain" | "close-view" | "list-view" | "holder-row" | "worker-view" => view_op(c),
         "bucket" | "finished" | "blockers" | "handed-off" | "canary-open" => bucket_op(c),
+        "live-wait" | "queue-procs" | "watched-gate" | "self-wait" => waits_op(c),
+        "open-tasks" | "open-outputs" | "resume-killed-gate" => tasks_op(c),
+        "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
+        "carried-by" | "item-landers" => handoffs_op(c),
         op => Err(format!("no op {op}")),
     }
 }
@@ -514,6 +528,170 @@ fn bucket_op(c: &Call) -> Result<i32, String> {
         }
         op => return Err(format!("no op {op}")),
     })
+}
+
+/// The text of transcript `tx`, or None for `-`, an empty name or a file that cannot be read.
+fn transcript(tx: &str) -> Option<String> {
+    (!tx.is_empty() && tx != "-")
+        .then(|| std::fs::read(tx).ok())
+        .flatten()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The process reads: the session's processes on stdin, or the worker's wait `--wait`.
+fn waits_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let procs = || -> Result<Vec<(String, String)>, String> {
+        let wait = c.flag("--wait").unwrap_or("");
+        let raw = if wait.is_empty() {
+            stdin_text(c)?
+        } else {
+            String::new()
+        };
+        Ok(waits::wait_procs(&raw, wait))
+    };
+    match c.op.as_str() {
+        "live-wait" => {
+            only(c, &["--gates", "--conf", "--wait"])?;
+            exactly(c, 0)?;
+            let (gates, conf) = (need(c, "--gates")?, need(c, "--conf")?);
+            if let Some(k) = waits::live_wait(&procs()?, gates, conf) {
+                emit(k);
+            }
+        }
+        "queue-procs" => {
+            only(c, &["--gates", "--wait"])?;
+            exactly(c, 0)?;
+            let gates = need(c, "--gates")?;
+            put(&waits::queue_procs(&procs()?, gates));
+        }
+        "watched-gate" => {
+            only(c, &["--gates", "--cwd"])?;
+            exactly(c, 1)?;
+            let cwd = c.flag("--cwd").filter(|d| !d.is_empty());
+            if let Some(k) = waits::watched_gate(w(0), need(c, "--gates")?, cwd) {
+                emit(k);
+            }
+        }
+        "self-wait" => {
+            only(c, &[])?;
+            exactly(c, 1)?;
+            if let Some(k) = waits::self_wait(w(0)) {
+                emit(k);
+            }
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+/// The background-task reads over a transcript; the conf is the time-use conf, unread when it
+/// cannot be read (no task is then a gate or test).
+fn tasks_op(c: &Call) -> Result<i32, String> {
+    exactly(c, 1)?;
+    let Some(tx) = transcript(&c.words[0]) else {
+        return Ok(0);
+    };
+    let conf = || -> Result<Option<String>, String> {
+        Ok(std::fs::read(need(c, "--conf")?)
+            .ok()
+            .map(|b| String::from_utf8_lossy(&b).into_owned()))
+    };
+    match c.op.as_str() {
+        "open-tasks" => {
+            only(c, &[])?;
+            for (id, p) in tasks::open_tasks(&tx) {
+                emit(format!("{id}\t{p}"));
+            }
+        }
+        "open-outputs" => {
+            only(c, &["--conf"])?;
+            for p in conf()?
+                .map(|f| tasks::open_outputs(&tx, &f))
+                .unwrap_or_default()
+            {
+                emit(&p);
+            }
+        }
+        "resume-killed-gate" => {
+            only(c, &["--conf"])?;
+            if let Some((g, at)) = conf()?.and_then(|f| tasks::resume_killed_gate(&tx, &f)) {
+                emit(format!("{g}\t{at}"));
+            }
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+/// The wake reads. NOW is an epoch; one that is not a number reads no wake.
+fn wakes_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let now = || w(2).trim().parse::<f64>().ok().filter(|n| n.is_finite());
+    match c.op.as_str() {
+        "pending-wakes" => {
+            only(c, &[])?;
+            exactly(c, 3)?;
+            if let (Some(tx), Some(now)) = (transcript(w(0)), now()) {
+                for l in wakes::pending_wakes(&tx, w(1), now) {
+                    emit(&l);
+                }
+            }
+        }
+        "wake-phrase" => {
+            only(c, &[])?;
+            exactly(c, 0)?;
+            if let Some(p) = wakes::wake_phrase(&stdin_text(c)?) {
+                emit(&p);
+            }
+        }
+        "wake-facts" => {
+            only(c, &["--idle-min"])?;
+            exactly(c, 8)?;
+            let idle_min = whole(c, "--idle-min")?;
+            let p = wakes::Plan {
+                idle: w(3),
+                phases: w(4),
+                done: w(5),
+                total: w(6),
+                pq: w(7),
+            };
+            let tx = transcript(w(0)).unwrap_or_default();
+            emit(wakes::wake_facts(
+                &tx,
+                w(1),
+                now().unwrap_or(0.0),
+                idle_min,
+                &p,
+            ));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+/// The queue reads of whether an item carries a session, the queue's lines on stdin.
+fn handoffs_op(c: &Call) -> Result<i32, String> {
+    only(c, &[])?;
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    match c.op.as_str() {
+        "carried-by" => {
+            exactly(c, 3)?;
+            emit(handoffs::carried_by(
+                &stdin_text(c)?,
+                w(0),
+                w(1),
+                w(2),
+                now(),
+            ));
+        }
+        "item-landers" => {
+            exactly(c, 1)?;
+            emit(handoffs::item_landers(&stdin_text(c)?, w(0)));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
 }
 
 #[cfg(test)]

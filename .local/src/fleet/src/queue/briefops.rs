@@ -298,7 +298,7 @@ fn link(s: &dyn Side, slug: &str, said: Said, t: &mut Tally, log: &mut Log) {
     let row = format!("{board}:{srow}");
     let pairs = [
         format!("row={row}"),
-        "lane=agent".into(),
+        "owner=agent".into(),
         format!("profile={prof}"),
     ];
     if s.set(slug, &pairs) {
@@ -590,7 +590,7 @@ mod tests {
             *s.calls.borrow(),
             [
                 "file game s2 low owed=true First line: First line\nmore",
-                "set s2 row=ar:ar-9 lane=agent profile=home"
+                "set s2 row=ar:ar-9 owner=agent profile=home"
             ]
         );
 

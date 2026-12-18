@@ -54,15 +54,15 @@ epic_fixture() {
   export PLAN_DIRS="$SANDBOX/plans"; mkdir -p "$PLAN_DIRS"
   row game human gm-20 '- [ ] epic(ui): players see their rank #size/l <!-- id:gm-20 -->'
   : > "$NOTES_FIXTURE/board.rows"
-  jq -cn '{profile: "bnb", project: "game", lane: "human", id: "gm-20", state: "open", type: "epic", size: "l", parent: null, tags: []}' >> "$NOTES_FIXTURE/board.rows"
+  jq -cn '{profile: "bnb", project: "game", owner: "human", id: "gm-20", state: "open", type: "epic", size: "l", parent: null, tags: []}' >> "$NOTES_FIXTURE/board.rows"
   for l in "$@"; do
     IFS=: read -r id type size <<<"$l"
     row game agent "$id" "- [ ] $type(ui): story $id #size/$size #of/gm-20 <!-- id:$id -->"
     jq -cn --arg i "$id" --arg t "$type" --arg s "$size" \
-      '{profile: "bnb", project: "game", lane: "agent", id: $i, state: "open", type: $t, size: $s, parent: "gm-20", requested: false, tags: ["of/gm-20"]}' >> "$NOTES_FIXTURE/board.rows"
+      '{profile: "bnb", project: "game", owner: "agent", id: $i, state: "open", type: $t, size: $s, parent: "gm-20", requested: false, tags: ["of/gm-20"]}' >> "$NOTES_FIXTURE/board.rows"
   done
 }
-epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", lane: "human", key: "gm-20"}')" "" "epic(ui): players see their rank" "$@"; }
+epic_take() { promote "$(jq -cn '{profile: "bnb", project: "game", owner: "human", key: "gm-20"}')" "" "epic(ui): players see their rank" "$@"; }
 
 # conf_keys <file>: the DISPATCH_* keys a conf sets, sorted; code_keys: fleet-dispatch's DISPATCH_CONF_KEYS
 conf_keys() { sed -n 's/^\(DISPATCH_[A-Z0-9_]*\)=.*/\1/p' "$1" | sort; }
