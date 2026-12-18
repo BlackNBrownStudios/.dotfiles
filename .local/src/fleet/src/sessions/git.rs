@@ -9,7 +9,8 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn git_ok(dir: &str, args: &[&str]) -> bool {
+/// `git -C dir <args>` succeeded, its output dropped.
+pub(super) fn git_ok(dir: &str, args: &[&str]) -> bool {
     crate::status(
         Command::new("git")
             .arg("-C")
@@ -145,7 +146,7 @@ pub struct Base<'a> {
     pub merge_proof_lib: &'a str,
 }
 
-fn age_secs(p: &Path) -> Option<u64> {
+pub(super) fn age_secs(p: &Path) -> Option<u64> {
     std::fs::metadata(p)
         .ok()?
         .modified()
@@ -257,6 +258,14 @@ fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
             .to_string()
     })
     .unwrap_or_default()
+}
+
+/// `dir`'s origin may be a GitHub repo (origin-repo.sh origin_on_github): its host is one
+/// `host_is_github` names. False for any other host, or no origin.
+pub fn origin_on_github(dir: &str) -> bool {
+    remote::git(dir, &["remote", "get-url", "origin"])
+        .filter(|u| !u.is_empty())
+        .is_some_and(|u| remote::host_is_github(&remote::url_host(&u)))
 }
 
 /// One fetch of `dir`'s canonical remote per pass (`fetched_<slug>` marks it), so behind and

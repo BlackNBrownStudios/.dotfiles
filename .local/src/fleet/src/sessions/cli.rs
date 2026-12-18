@@ -11,10 +11,6 @@
 //!   one answer per directory per pass, kept in C.
 //! - `default-base --cache C --main-cache M --ttl S --lib L DIR`: `<remote>/<default branch>`.
 //! - `fetch-once --cache C DIR`: one `git fetch` per repo per pass.
-//! - `prs-files --key K --train-branch P --queue-label L --urgent-label U --slot-label S
-//!   --repo R --unreadable F`: the rows of the PR-store list on stdin, its files written beside K,
-//!   and `PR store <file> (R)` appended to F for each it could not read (exit 1, nothing written,
-//!   when the list is not the store's).
 //! - `train-of --key K --dir DIR PR OID`, `queued-in --key K PR`, `queue-place --key K PR`,
 //!   `landing --key K`, `merge-queued --key K PR`, `pr-item --key K PR`, `refused-wait --key K
 //!   PR`: the reads over a pass's PR-store files (K is `prs_key`, may be empty); `head-row --key K
@@ -25,7 +21,7 @@
 //!   from its items (queue lines on stdin) and its `session_prs` JSON.
 //! - The landing reads (landing): `train-lapse --key K --drivers D -- WAIT LAND HOST QWAIT JOB
 //!   DIR`, `critical-of --cache C --key K -- LAND IROW PR`, and over the queue lines on stdin
-//!   `pr-owner --fields F -- REF OWN SID ME`, `pr-wait --key K --queue-label L --cache C
+//!   `pr-owner --fields F -- CLONE XR PR OWN SID ME`, `pr-wait --key K --queue-label L --cache C
 //!   --main-cache M --ttl S --lib LIB -- G STATE XR DIR CI PR OID CHAIN SLUGS HEALTH` (two lines:
 //!   the landing wait, then the wait) and `pr-not-here -- HOST STATE SLUGS DIR N BRANCH PRS
 //!   TRANSCRIPT PLAN [OTHERS]` (exit 1 for no). K is `prs_key`, empty for none.
@@ -59,22 +55,37 @@
 //!   stdin), `wake-facts --idle-min N -- TX SINCE NOW IDLE PHASES DONE TOTAL PQ`.
 //! - The handoffs (handoffs), queue lines on stdin: `carried-by -- SID ANSWER ME`,
 //!   `item-landers -- OWN`.
-//! - The run ledger reads (runs), each taking the pass flags `--cache C --main-cache M --shard S
-//!   --sync X --gate-workflows W --gate-steps T --slot-label L --queue-label Q --ci-lib F` (the
-//!   entry's CACHE, MAIN_CACHE, ROW_SHARD, SCHEDULES_SYNC, FLEET_GATE_WORKFLOWS,
-//!   FLEET_GATE_LINE_STEPS, FLEET_SLOT_LABEL, FLEET_QUEUE_LABEL and pr-ci.sh): `runs-all -- DIR`
-//!   (the runs file's path, exit 1 for no origin), `branch-runs -- DIR BRANCH` (exit 1 for a read
-//!   that failed, 4 for a ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]` and
-//!   `open-pr-ci -- DIR BRANCH PR OID CI RED SHELL [CHAIN]`.
+//! - A row's item reads (items): `item-of [--host H] -- SID ME SOLO START` (collect's qitems on
+//!   stdin), `chain-hold -- SLUGS REL` (the row's queue lines on stdin), `dispatch-tag -- REL
+//!   SLUGS` (collect's items on stdin), `handoff-of --asks R -- ANSWER` (qhand on stdin) and
+//!   `row-plan --store S -- SLUGS STARTED FALLBACK`.
+//! - The pass ops, each taking every flag of `PASS_FLAGS` (the bash `pass_store` passes the
+//!   entry's caches, settings and lib paths; `pass::Pass` says which is which):
+//!   - the run ledger reads (runs): `runs-all -- DIR` (the runs file's path, exit 1 for no
+//!     origin), `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a ledger down),
+//!     `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]` and `open-pr-ci -- DIR BRANCH PR OID CI RED
+//!     SHELL [CHAIN]`;
+//!   - the PR store fills (fills): `repo-prs -- KEY` (the list, exit the store's code),
+//!     `prs-prefetch`, `prs-fill -- DIR KEY`, `landing-of -- DIR REPO`, `board-feed`;
+//!   - the PRs a session or its items hold (own_prs): `pr-states -- REPO` (exit 1 for a repo the
+//!     store cannot answer for), `session-prs` (claims on stdin), `sibling-pr -- DIR PRS`,
+//!     `inflight-done`, and over the queue lines on stdin `item-open-prs -- OWN` and
+//!     `session-carried -- SID ANSWER ME OWN`;
+//!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines
+//!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
+//!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` and `handed-on -- HOST SLUG CWD CLONE ROW`
+//!     (each exit 1 for no).
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
 use super::bucket::{self, Facts, Rule};
-use super::landing::{self, Keep, OpenPr, TrainWait};
+use super::landing::{self, OpenPr, TrainWait};
 use super::ledger::{Ledger, Live, Refused};
-use super::runs::{self, OpenCi, Pass};
+use super::pass::Pass;
+use super::runs::{self, OpenCi};
 use super::views::{self, Shown};
-use super::{browsers, facts, git, handoffs, proof, prs, prs_store, tasks, waits, wakes};
+use super::{browsers, facts, fills, git, handed, handoffs, items, own_prs, proof, prs};
+use super::{prs_store, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
 use std::io::Write;
 use std::path::Path;
@@ -125,7 +136,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "repo-slug" | "forge-of" | "canonical-remote" | "default-base" | "fetch-once" => git_op(c),
         "train-of" | "head-row" | "queued-in" | "queue-place" | "landing" | "merge-queued"
         | "pr-item" | "refused-wait" => prs_op(c),
-        "prs-files" | "merged-prs" | "prs-cell" => store_op(c),
+        "merged-prs" | "prs-cell" => store_op(c),
         "landed-named" | "pr-made-here" | "own-prs" => proof_op(c),
         "train-lapse" | "critical-of" | "pr-owner" | "pr-wait" | "pr-not-here" => landing_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
@@ -142,7 +153,12 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "open-tasks" | "open-outputs" | "resume-killed-gate" => tasks_op(c),
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" | "item-landers" => handoffs_op(c),
+        "item-of" | "chain-hold" | "dispatch-tag" | "handoff-of" | "row-plan" => items_op(c),
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
+        "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
+        "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs"
+        | "session-carried" => own_prs_op(c),
+        "gated-row-owner" | "handed-item" | "superseded-here" | "handed-on" => handed_op(c),
         op => Err(format!("no op {op}")),
     }
 }
@@ -269,48 +285,6 @@ fn cells(c: &Call, (lines, err): (Vec<String>, Option<String>)) -> i32 {
 
 fn store_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "prs-files" => {
-            let flags = [
-                "--key",
-                "--train-branch",
-                "--queue-label",
-                "--urgent-label",
-                "--slot-label",
-                "--repo",
-                "--unreadable",
-            ];
-            only(c, &flags)?;
-            exactly(c, 0)?;
-            let labels = prs_store::Labels {
-                train: need(c, "--train-branch")?,
-                queue: need(c, "--queue-label")?,
-                urgent: need(c, "--urgent-label")?,
-                slot: need(c, "--slot-label")?,
-            };
-            let (repo, unreadable) = (need(c, "--repo")?, need(c, "--unreadable")?);
-            match prs_store::fill(need(c, "--key")?, &stdin_text(c)?, &labels) {
-                Ok((rows, unread)) => {
-                    put(&rows.iter().map(|r| format!("{r}\n")).collect::<String>());
-                    let lines: String = unread
-                        .iter()
-                        .map(|w| format!("PR store {w} ({repo})\n"))
-                        .collect();
-                    if !lines.is_empty() {
-                        std::fs::OpenOptions::new()
-                            .create(true)
-                            .append(true)
-                            .open(unreadable)
-                            .and_then(|mut f| f.write_all(lines.as_bytes()))
-                            .map_err(|e| format!("--unreadable: {e}"))?;
-                    }
-                    Ok(0)
-                }
-                Err(e) => {
-                    eprintln!("fleet-sessions store prs-files: {e}");
-                    Ok(NO_ANSWER)
-                }
-            }
-        }
         "merged-prs" | "prs-cell" => {
             only(c, &[])?;
             exactly(c, 0)?;
@@ -404,8 +378,10 @@ fn landing_op(c: &Call) -> Result<i32, String> {
         "critical-of" => {
             only(c, &["--cache", "--key"])?;
             exactly(c, 3)?;
+            let cache = need(c, "--cache")?;
+            fills::board_feed(cache);
             emit(landing::critical_of(
-                need(c, "--cache")?,
+                cache,
                 need(c, "--key")?,
                 w(0),
                 w(1),
@@ -414,17 +390,17 @@ fn landing_op(c: &Call) -> Result<i32, String> {
         }
         "pr-owner" => {
             only(c, &["--fields"])?;
-            exactly(c, 4)?;
-            let fields = need(c, "--fields")?;
-            let ask = landing::Ask {
-                pr: w(0),
-                keep: Keep::Live,
-                fields,
-                own: w(1),
-                sid: w(2),
-                me: w(3),
+            exactly(c, 6)?;
+            let o = handed::Owner {
+                clone: w(0),
+                xr: w(1),
+                pr: w(2),
+                fields: need(c, "--fields")?,
+                own: w(3),
+                sid: w(4),
+                me: w(5),
             };
-            if let Some(slug) = landing::open_pr_owner(&stdin_text(c)?, &ask) {
+            if let Some(slug) = handed::pr_owner(&stdin_text(c)?, &o) {
                 emit(slug);
             }
         }
@@ -479,32 +455,54 @@ fn pr_wait_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The flags every run ledger op takes, whichever it reads: `runs_store` passes them all.
-const RUNS_FLAGS: &[&str] = &[
+/// The flags every pass op takes, whichever it reads: the bash `pass_store` passes them all.
+const PASS_FLAGS: &[&str] = &[
     "--cache",
     "--main-cache",
     "--shard",
     "--sync",
+    "--close-self",
     "--gate-workflows",
     "--gate-steps",
+    "--train-branch",
     "--slot-label",
     "--queue-label",
+    "--urgent-label",
     "--ci-lib",
+    "--so-lib",
+    "--map",
+    "--merge-lib",
+    "--panel-lib",
+    "--ttl",
+    "--base-ttl",
+    "--idle-min",
+    "--gated-re",
 ];
 
-/// The pass a run ledger op reads, from its flags.
+/// The pass a pass op reads, from its flags.
 fn pass_of(c: &Call) -> Result<Pass<'_>, String> {
-    only(c, RUNS_FLAGS)?;
+    only(c, PASS_FLAGS)?;
     Ok(Pass {
         cache: need(c, "--cache")?,
         main_cache: need(c, "--main-cache")?,
         shard: need(c, "--shard")?,
         sync: need(c, "--sync")?,
+        close_self: !need(c, "--close-self")?.is_empty(),
         gate_workflows: need(c, "--gate-workflows")?,
         gate_steps: need(c, "--gate-steps")?,
+        train_branch: need(c, "--train-branch")?,
         slot_label: need(c, "--slot-label")?,
         queue_label: need(c, "--queue-label")?,
+        urgent_label: need(c, "--urgent-label")?,
         ci_lib: need(c, "--ci-lib")?,
+        so_lib: need(c, "--so-lib")?,
+        map: need(c, "--map")?,
+        merge_lib: need(c, "--merge-lib")?,
+        panel_lib: need(c, "--panel-lib")?,
+        ttl: whole(c, "--ttl")? as u64,
+        base_ttl: whole(c, "--base-ttl")? as u64,
+        idle_min: whole(c, "--idle-min")?,
+        gated_re: need(c, "--gated-re")?,
     })
 }
 
@@ -1020,6 +1018,172 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
         "item-landers" => {
             exactly(c, 1)?;
             emit(handoffs::item_landers(&stdin_text(c)?, w(0)));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+/// A row's item reads (items), each over its input on stdin but `row-plan`.
+fn items_op(c: &Call) -> Result<i32, String> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    match c.op.as_str() {
+        "item-of" => {
+            only(c, &["--host"])?;
+            let [sid, me, solo, start] = words::<4>(c)?;
+            let host = c.flag("--host").unwrap_or("");
+            emit(items::item_of(&stdin_text(c)?, sid, me, solo, start, host));
+        }
+        "chain-hold" => {
+            only(c, &[])?;
+            let [own, rel] = words::<2>(c)?;
+            if let Some(slug) = items::chain_hold(&stdin_text(c)?, own, rel) {
+                emit(slug);
+            }
+        }
+        "dispatch-tag" => {
+            only(c, &[])?;
+            let [rel, slugs] = words::<2>(c)?;
+            emit(items::dispatch_tag(&stdin_text(c)?, rel, slugs));
+        }
+        "handoff-of" => {
+            only(c, &["--asks"])?;
+            let [answer] = words::<1>(c)?;
+            let asks = Path::new(need(c, "--asks")?);
+            if let Some(line) = items::handoff_of(&stdin_text(c)?, answer, asks, &home) {
+                emit(line);
+            }
+        }
+        "row-plan" => {
+            only(c, &["--store"])?;
+            let [slugs, started, fallback] = words::<3>(c)?;
+            let store = need(c, "--store")?;
+            emit(items::row_plan(slugs, started, fallback, &home, store));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+/// Exactly `n` words, as an array.
+fn words<const N: usize>(c: &Call) -> Result<[&str; N], String> {
+    exactly(c, N)?;
+    Ok(std::array::from_fn(|i| c.words[i].as_str()))
+}
+
+fn fills_op(c: &Call) -> Result<i32, String> {
+    let p = pass_of(c)?;
+    match c.op.as_str() {
+        "repo-prs" => {
+            let [key] = words(c)?;
+            return Ok(match fills::repo_prs(&p, key) {
+                Ok(rows) => {
+                    put(&rows);
+                    0
+                }
+                Err(rc) => rc,
+            });
+        }
+        "prs-prefetch" => {
+            exactly(c, 0)?;
+            fills::prs_prefetch(&p);
+        }
+        "prs-fill" => {
+            let [dir, key] = words(c)?;
+            fills::prs_fill(&p, dir, key);
+        }
+        "landing-of" => {
+            let [dir, repo] = words(c)?;
+            emit(fills::landing_of(&p, dir, repo));
+        }
+        "board-feed" => {
+            exactly(c, 0)?;
+            put(&fills::board_feed(p.cache));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+fn own_prs_op(c: &Call) -> Result<i32, String> {
+    let p = pass_of(c)?;
+    match c.op.as_str() {
+        "pr-states" => {
+            let [repo] = words(c)?;
+            let Some(states) = own_prs::pr_states(&p, repo) else {
+                return Ok(NO_ANSWER);
+            };
+            emit(crate::json::Value::Arr(states).to_json());
+        }
+        "session-prs" => {
+            exactly(c, 0)?;
+            emit(own_prs::session_prs(&p, &stdin_text(c)?));
+        }
+        "sibling-pr" => {
+            let [dir, prs] = words(c)?;
+            if let Some(row) = own_prs::sibling_pr(&p, dir, prs) {
+                emit(row);
+            }
+        }
+        "inflight-done" => {
+            exactly(c, 0)?;
+            put(&own_prs::inflight_done(&p));
+        }
+        "item-open-prs" => {
+            let [own] = words(c)?;
+            emit(own_prs::item_open_prs(&p, &stdin_text(c)?, own, now()));
+        }
+        "session-carried" => {
+            let w = words::<4>(c)?;
+            emit(own_prs::session_carried(&p, &stdin_text(c)?, w, now()));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+fn handed_op(c: &Call) -> Result<i32, String> {
+    let p = pass_of(c)?;
+    let yes = |b: bool| if b { 0 } else { NO_ANSWER };
+    match c.op.as_str() {
+        "gated-row-owner" => {
+            let [row, repo, pr] = words(c)?;
+            if let Some(o) = handed::gated_row_owner(p.cache, p.gated_re, row, repo, pr) {
+                emit(o);
+            }
+        }
+        "handed-item" => {
+            if !(11..=12).contains(&c.words.len()) {
+                return Err(format!(
+                    "handed-item takes 11 or 12 words, got {}",
+                    c.words.len()
+                ));
+            }
+            let w = |i: usize| c.words.get(i).map_or("-", String::as_str);
+            let h = handed::Handed {
+                answer: w(0),
+                rel: w(1),
+                state: w(2),
+                clone: w(3),
+                xr: w(4),
+                pr: w(5),
+                dirty: w(6),
+                in_pr: w(7),
+                job: w(8),
+                sid: w(9),
+                me: w(10),
+                row: w(11),
+            };
+            emit(handed::handed_item(&p, &stdin_text(c)?, &h));
+        }
+        "superseded-here" => {
+            let [slug, dir, paths, head_at] = words(c)?;
+            let q = stdin_text(c)?;
+            return Ok(yes(handed::superseded_here(&q, slug, dir, paths, head_at)));
+        }
+        "handed-on" => {
+            let w = words::<5>(c)?;
+            return Ok(yes(handed::handed_on(&p, &stdin_text(c)?, w)));
         }
         op => return Err(format!("no op {op}")),
     }

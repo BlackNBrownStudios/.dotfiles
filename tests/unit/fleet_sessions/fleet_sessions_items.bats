@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions queue items (lib/facts.sh): the item a session runs, carried_by, item_of, the asks an item holds and
+# fleet-sessions queue items (lib/facts.sh): the item a session runs, carried_by, the asks an item holds and
 # the rows an item hands off, joined to a session by id.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 39 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -236,13 +236,6 @@ load 'common'
   assert_output 'STALLED PR #1922 merged, tree clean, its item a is running here'
   run work_blockers '' idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - - - - - - - 'own:a,b'
   assert_output 'its item a is running here; its item b is running here'
-  # item_of: the side item done, the release item running: own names the running one, and two
-  # running here are both named
-  local t=$'\t' start=1000
-  run item_of "done${t}lab:s1${t}sid-9${t}steam-untested-reason${t}1500"$'\n'"running${t}lab:s1${t}sid-9${t}steam-beta-cut-1106${t}0" sid-9 lab:s1 1 "$start"
-  assert_output 'own:steam-beta-cut-1106'
-  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0"$'\n'"running${t}lab:s1${t}sid-9${t}b${t}0" sid-9 lab:s1 1 "$start"
-  assert_output 'own:a,b'
 }
 
 @test "an item parked in review owns its open PR: the session is DONE and finished, a running one still blocks" {
@@ -460,68 +453,6 @@ load 'common'
   board 'land o/c#9' '["after/x"]'
   run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 2 1 - sid-9 lab:s1 dodginballs:db-527
   assert_output "$m"
-}
-
-@test "item_of: sessions: matches by Claude session, session: only for a lone claude, a done one only after it started" {
-  local start=1000 t=$'\t'
-  qi() { printf '%s\n' "$@"; }
-  # requeued under this tmux session, and done in another with this sid among its sessions
-  run item_of "$(qi "queued${t}lab:s1${t}-${t}a${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (queued)'
-  run item_of "$(qi "done${t}lab:s2${t}sid-1 sid-9${t}a${t}500")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (done)'
-  # a done item that gave its work up says how (pr_left reads it), a landed one stays done
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}-${t}cancelled")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (cancelled)'
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (failed pr 9)'
-  # any other match outranks a gave-up one, whatever the order: a retry running elsewhere is never hidden
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed" "running${t}lab:s3${t}sid-9${t}b${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:b moved on (running in lab:s3)'
-  run item_of "$(qi "running${t}lab:s3${t}sid-9${t}b${t}0" "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:b moved on (running in lab:s3)'
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}landed")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (done)'
-  run item_of "$(qi "running${t}lab:s2${t}sid-9${t}a${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (running in lab:s2)'
-  # running here is its own; a queued item (requeued, or held on an ask) is only named as moved on
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500" "running${t}lab:s1${t}-${t}b${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'own:b'
-  run item_of "$(qi "queued${t}lab:s1${t}-${t}b${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:b moved on (queued)'
-  # parked in review here is review:, below running here, above a queued item and one that moved on
-  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500" "review${t}lab:s1${t}-${t}b${t}0${t}42")" sid-9 lab:s1 1 "$start"
-  assert_output 'review:b pr 42'
-  run item_of "$(qi "review${t}lab:s1${t}-${t}b${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'review:b pr -'
-  run item_of "$(qi "review${t}lab:s1${t}-${t}b${t}0" "queued${t}lab:s1${t}-${t}c${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'review:b pr -'
-  run item_of "$(qi "review${t}lab:s1${t}-${t}b${t}0" "running${t}lab:s1${t}-${t}c${t}0")" sid-9 lab:s1 1 "$start"
-  assert_output 'own:c'
-  # an item added by hand records no session:, only this Claude session: it runs here, even in a
-  # tmux session shared by several claudes; one that names another Claude session is not this one's
-  run item_of "$(qi "running${t}-${t}sid-9${t}c${t}0")" sid-9 hub:dotfiles 4 "$start"
-  assert_output 'own:c'
-  run item_of "$(qi "queued${t}-${t}sid-9${t}c${t}0")" sid-9 hub:dotfiles 4 "$start"
-  assert_output 'moved:c moved on (queued)'
-  run item_of "$(qi "running${t}-${t}sid-8${t}c${t}0")" sid-9 hub:dotfiles 4 "$start"
-  [ "$output" = - ]
-  # session: alone: a done item counts only when it finished after this claude started (names recycle)
-  run item_of "$(qi "done${t}lab:s1${t}-${t}a${t}500")" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-  run item_of "$(qi "done${t}lab:s1${t}-${t}a${t}1500")" sid-9 lab:s1 1 "$start"
-  assert_output 'moved:a moved on (done)'
-  # a tmux session shared by several claudes (hub/dotfiles) is no one window's by session:
-  run item_of "$(qi "queued${t}lab:s1${t}-${t}a${t}0")" sid-9 lab:s1 2 "$start"
-  [ "$output" = - ]
-  run item_of "$(qi "queued${t}lab:s2${t}sid-8${t}a${t}0")" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-  # a recycled lane: an item that records its own Claude is not the next Claude's in that tmux
-  # session (2026-11-07 ar-255 read "its item is running here" on lab:dotfiles-agent-17)
-  run item_of "$(qi "running${t}lab:s1${t}sid-1${t}a${t}0")" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-  run item_of "$(qi "queued${t}lab:s1${t}sid-1${t}a${t}0" "done${t}lab:s1${t}sid-1${t}b${t}1500")" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
 }
 
 @test "end to end: a pending ask pages once across a branch switch and a push, and the next ask pages again (ar-233)" {
@@ -1070,27 +1001,3 @@ load 'common'
   refute_output --partial "running here"
 }
 
-@test "item_of: an item whose host: names another machine than the row's is never here (ar-8936)" {
-  local t=$'\t' start=1000
-  export FLEET_HOST=cachyos-x8664-main
-  # a worker's row joins its item on its own host, the holder's local row on FLEET_HOST
-  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 hp-victus@lab:s1 1 "$start"
-  assert_output 'own:a'
-  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}cachyos-x8664-main" sid-9 lab:s1 1 "$start"
-  assert_output 'own:a'
-  # a recycled tmux name on another machine, joined by the name alone, is no match, running or done
-  # (assert_output - reads its expected text from stdin, so the bare "-" answer is compared by hand)
-  run item_of "running${t}lab:s1${t}-${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-  run item_of "done${t}lab:s1${t}-${t}a${t}1500${t}-${t}ok${t}hp-victus" sid-9 lab:s1 1 "$start"
-  [ "$output" = - ]
-  # joined by an older session id while a newer session on the peer holds it: moved on
-  run item_of "queued${t}lab:s1${t}sid-9 sid-8${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 razer-laptop@lab:s1 1 "$start"
-  assert_output 'moved:a moved on (queued)'
-  # still the newest claimant: a host: that differs is a name, not a hand-off
-  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0${t}-${t}-${t}hp-victus" sid-9 razer-laptop@lab:s1 1 "$start"
-  assert_output 'own:a'
-  # an item that records no host keeps the old join
-  run item_of "running${t}lab:s1${t}sid-9${t}a${t}0" sid-9 lab:s1 1 "$start"
-  assert_output 'own:a'
-}

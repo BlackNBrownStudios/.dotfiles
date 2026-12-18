@@ -267,7 +267,7 @@ collect_git() {
 
 # collect_plan: the plan's phases and its copy under another file name.
 collect_plan() {
-  [ "$host" != - ] || planf="$(canonical_plan "$(item_plan "$islugs" "$started" "$planf")")"; IFS=$'\t' read -r pdone ptotal pnext < <(plan_phases "$planf")   # the item's own plan outranks the transcript's
+  [ "$host" != - ] || planf="$(row_plan "$islugs" "$started" "$planf")"; IFS=$'\t' read -r pdone ptotal pnext < <(plan_phases "$planf")   # the item's own plan outranks the transcript's
   phases="$(phases_word "$planf" "$inplan" "$pdone" "$ptotal")"
   plist="$planf"
   # A copy of a queued plan under another file name is that plan (plan_copy_of): the items name it and

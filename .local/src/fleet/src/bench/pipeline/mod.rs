@@ -5,6 +5,7 @@
 //! values, `//`, `group_by`'s stable sort and `max_by`'s last maximum.
 
 mod gates;
+pub mod holds;
 mod ingest;
 mod load;
 mod snapshot;
@@ -18,7 +19,7 @@ use std::cmp::Ordering;
 
 /// fmt.sh's `epoch` (live.rs) on a value: None for null or a non-string.
 pub(super) fn epoch(v: &Value) -> Option<i64> {
-    v.as_str().and_then(super::live::epoch)
+    v.as_str().and_then(crate::clock::epoch)
 }
 
 /// The whole minutes from `e` to `t`.
