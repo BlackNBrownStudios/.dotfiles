@@ -4,7 +4,7 @@
 //! the intake and queue settings (`hub_core::settings_page`'s intake groups) and each board paused
 //! or off.
 //! Dispatch (`#flow/controls`): the registry groups dispatch reads (`DISPATCH_GROUPS`), then each
-//! project with dispatch off, core or backfill, a share or a focus. Read-only here: agent-web's Flow sets them, or
+//! project with dispatch off, core or backfill, or a focus. Read-only here: agent-web's Flow sets them, or
 //! `settings` and `notes projects`.
 
 use hub_core::intake_trace::{self, Hour};
@@ -203,13 +203,13 @@ fn controls(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// One row per project with dispatch off, core or backfill, a share or a focus, so a quiet fleet is a short table;
+/// One row per project with dispatch off, core or backfill, or a focus, so a quiet fleet is a short table;
 /// the count says how many projects there are.
 fn dispatch_projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
     if let Some(why) = &g.error {
         return vec![failed(&format!("Projects: {}", why.full()), p, w)];
     }
-    let set = |r: &&ProjectRow| &*r.dispatch != "on" || r.share.is_some() || r.prio == "focus";
+    let set = |r: &&ProjectRow| &*r.dispatch != "on" || r.prio == "focus";
     let rows: Vec<_> = g.rows.iter().filter(set).collect();
     let mut out = vec![heading(
         format!(
@@ -222,14 +222,13 @@ fn dispatch_projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'stati
     )];
     out.extend(
         Table {
-            header: vec!["PROJECT", "DISPATCH", "SHARE", "FOCUS"],
+            header: vec!["PROJECT", "DISPATCH", "FOCUS"],
             rows: rows
                 .iter()
                 .map(|r| {
                     vec![
                         cell(r.label(), p.head()),
                         r.dispatch.to_string().into(),
-                        r.share.map_or("-".into(), |n| format!("{n}%")).into(),
                         if r.prio == "focus" {
                             format!("until {}", r.focus_until).into()
                         } else {
@@ -238,7 +237,7 @@ fn dispatch_projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'stati
                     ]
                 })
                 .collect(),
-            keep: vec![0, 1, 2, 3],
+            keep: vec![0, 1, 2],
             ..Default::default()
         }
         .fit(w, p.head()),
@@ -312,7 +311,6 @@ mod tests {
                     board("home", "quiet", "open"),
                     ProjectRow {
                         dispatch: "off".into(),
-                        share: Some(30),
                         prio: "focus".into(),
                         focus_until: "12-01 14:30".into(),
                         ..board("home", "finance", "open")
@@ -442,7 +440,7 @@ mod tests {
         );
         assert!(s.contains("4 projects, 1 with a switch set"), "{s}");
         assert!(
-            s.contains("home/finance") && s.contains("30%") && s.contains("until 12-01 14:30"),
+            s.contains("home/finance") && !s.contains("SHARE") && s.contains("until 12-01 14:30"),
             "{s}"
         );
         // the control: intake's parts and Fleet's group are not drawn here

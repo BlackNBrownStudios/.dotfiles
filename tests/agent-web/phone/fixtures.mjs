@@ -600,8 +600,8 @@ const setItem = (key, label, kind, value, def, source, extra = {}) => ({
   ...extra,
 });
 const PROJECT_SWITCHES = [
-  { profile: "personal", name: "dotfiles", stage: "build", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" },
-  { profile: "personal", name: "home-config", stage: "build", intake: "paused", inbox: "off", dispatch: "on", share: 30, prio: "focus", focus_until: "12-01 14:30" },
+  { profile: "personal", name: "dotfiles", stage: "build", intake: "open", inbox: "on", dispatch: "on", prio: "normal", focus_until: "" },
+  { profile: "personal", name: "home-config", stage: "build", intake: "paused", inbox: "off", dispatch: "on", prio: "focus", focus_until: "12-01 14:30" },
 ];
 // Fleet's and Bars' keys as settings.rs serves them: each one table of SettingRow rows (an item plus
 // its section), cut to its own view (hub_core::settings_rows).
@@ -632,7 +632,7 @@ const settings = {
   projects: {
     error: null,
     intake: { rows: PROJECT_SWITCHES, table: table(2, ["project", "intake", "inbox"], ["all", "paused", "inbox off"], { intake: ["open", "paused"], inbox: ["on", "off"] }) },
-    dispatch: { rows: PROJECT_SWITCHES, table: table(2, ["project", "stage", "dispatch", "share", "focus"], ["all", "capped", "focus"], { stage: ["build"], dispatch: ["on"], focus: ["normal", "focus"] }) },
+    dispatch: { rows: PROJECT_SWITCHES, table: table(2, ["project", "stage", "dispatch", "focus"], ["all", "focus"], { stage: ["build"], dispatch: ["on"], focus: ["normal", "focus"] }) },
     focus_hours: [2, 8, 24],
   },
 };
