@@ -89,11 +89,8 @@
 //!   `main-health -- DIR` and `main-blame -- DIR PR` (exit 1 for none); with them plus `--edit-re
 //!   RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN INPLAN DONE
 //!   TOTAL`, `own-slugs -- OWNER` (no newline).
-//! - The tick reads (tick): `transitions -- PREV CUR`, `keep-blind -- PREV CUR BLIND` (the cell
-//!   files), `eta-cells` (fleet-bench's `eta --json` lines on stdin), `overdue --now T --floor N --
-//!   ROWS ETA` (one compact line) and `state-doc --now T --host H --order O --finished F
-//!   --progress P --idle-min N -- UNREADABLE SILENT ASKS ROWS STOPPED ETA OVERDUE` (the state
-//!   document, pretty; a missing UNREADABLE or SILENT file is empty).
+//! - The tick reads (tick): `transitions`, `keep-blind`, `eta-cells`, `overdue` and `state-doc`,
+//!   whose words `cli/tick_cmd.rs` lists.
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
@@ -828,14 +825,7 @@ fn stdin_text(c: &Call) -> Result<String, String> {
 /// The text of the file a flag names (a bash process substitution, `/dev/fd/N`).
 fn file_text(c: &Call, name: &str) -> Result<String, String> {
     let f = need(c, name)?;
-    read_path(c, &format!("{name} {f}"), f)
-}
-
-/// A file's text, its error naming the op and `label`.
-fn read_path(c: &Call, label: &str, path: &str) -> Result<String, String> {
-    std::fs::read(path)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .map_err(|e| format!("{}: {label}: {e}", c.op))
+    c.read_file(&format!("{name} {f}"), f)
 }
 
 /// The ask reads of `facts`: the pending asks, then which of them a session waits on.

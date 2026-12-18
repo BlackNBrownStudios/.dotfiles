@@ -1,8 +1,14 @@
 //! The tick ops (`super::super::tick`): what moved since the last tick, the rows a blind source
 //! keeps, the eta cells, the overdue verdicts and the state document.
+//!
+//! `transitions -- PREV CUR`, `keep-blind -- PREV CUR BLIND` (the cell files), `eta-cells`
+//! (fleet-bench's `eta --json` lines on stdin), `overdue --now T --floor N -- ROWS ETA` (one
+//! compact line) and `state-doc --now T --host H --order O --finished F --progress P --idle-min N
+//! -- UNREADABLE SILENT ASKS ROWS STOPPED ETA OVERDUE` (the state document, pretty; a missing
+//! UNREADABLE or SILENT file is empty).
 
 use super::super::tick::{self, Doc};
-use super::{now, only, put, read_path, stdin_text, whole, words};
+use super::{now, only, put, stdin_text, whole, words};
 use crate::call::Call;
 use crate::clock;
 use crate::json;
@@ -20,7 +26,7 @@ fn write_whole(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()>
 
 /// A file the op reads, which must be there.
 fn read(c: &Call, path: &str) -> Result<String, String> {
-    read_path(c, path, path)
+    c.read_file(path, path)
 }
 
 /// A file a pass writes only when it has a line for it: missing is empty.
