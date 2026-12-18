@@ -408,6 +408,18 @@ fn fixture_reaches(figs: &std::collections::BTreeMap<String, i64>) {
 /// agent-web draw it as is), the widget document (`/widget.json`, Tilecast), `figures` (the
 /// publisher's summary/cards, so the waybar chips and Home Assistant) and the phone's heads
 /// (`hub phone --json`). The publisher sends the document unchanged (agent_mqtt_publish.bats).
+/// Queue stats with `queued` items sitting, `runnable` of them on deck.
+fn sitting(queued: u64, runnable: u64) -> Option<crate::queue::Stats> {
+    Some(crate::queue::Stats {
+        sitting: Some(crate::queue::Sitting {
+            queued,
+            runnable,
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+}
+
 #[test]
 fn every_card_figure_reads_the_same_on_every_surface() {
     let s = state();
@@ -419,14 +431,7 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     ]);
     // w1 is held on an ask: in flight on its project's card, no slot's work.
     q.items[0].tags = "ask:a1".into();
-    q.stats = Some(crate::queue::Stats {
-        sitting: Some(crate::queue::Sitting {
-            queued: 2,
-            runnable: 1,
-            ..Default::default()
-        }),
-        ..Default::default()
-    });
+    q.stats = sitting(2, 1);
     q.items[1].project = "agent-runtime".into();
     let mut shipped = done_item("a", "agent-runtime", NOW);
     shipped.merged = Some("abc123".into());

@@ -948,13 +948,8 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         }),
         ..Feed::default()
     };
-    let p = build(
-        &stats,
-        Some(&feed),
-        &json!({}),
-        Some(&q),
-        chrono::Utc::now(),
-    );
+    let now = chrono::Utc::now();
+    let p = build(&stats, Some(&feed), &json!({}), Some(&q), now);
     let names: Vec<&str> = p.cards.iter().map(|c| c.project.as_str()).collect();
     // trader runs one and waits one; agent-runtime runs one; notes-cockpit closed most.
     assert_eq!(names, ["trader", "agent-runtime", "notes-cockpit"]);
