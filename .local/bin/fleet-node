@@ -441,7 +441,8 @@ slice_needs() {
 # ulog <since> <unit...> -> the user journal's "Consumed ... CPU time" lines since <since>, then one line of the same
 # form for each listed unit running now (its CPUUsageNSec since it left inactive): a persistent unit logs Consumed only
 # when it stops, and Sentinel runs for days. A oneshot that exited but stays active logs its line when it stops, so it
-# is left to that line. FLEET_NODE_ULOG names a file that stands in for both (tests).
+# is left to that line. A unit with CPU accounting off reads [not set], or on an older systemd 2^64-1, which is no count
+# and is skipped. FLEET_NODE_ULOG names a file that stands in for both (tests).
 ulog() {
   local since=$1
   shift
@@ -451,7 +452,7 @@ ulog() {
   timeout 30 systemctl --user show -p Id -p ActiveState -p SubState -p CPUUsageNSec -p InactiveExitTimestamp --timestamp=unix "$@" 2>/dev/null |
     awk -F= -v now="$(date +%s)" '
       function live_line() {
-        if (id != "" && st ~ /^(active|activating|deactivating|reloading)$/ && ss != "exited" && ns ~ /^[0-9]+$/ && t > 0 && now > t)
+        if (id != "" && st ~ /^(active|activating|deactivating|reloading)$/ && ss != "exited" && ns ~ /^[0-9]+$/ && ns != "18446744073709551615" && t > 0 && now > t)
           printf "%d live systemd[0]: %s: Consumed %.3fs CPU time over %ds wall clock time\n", now, id, ns / 1e9, now - t
         id = st = ss = ns = ""; t = 0
       }

@@ -1024,6 +1024,19 @@ cpu_fixture() {
   assert_line 'tools lease holder: no machine has measured its singletons yet (fleet-node publish on the holder)'
 }
 
+@test "size counts a running singleton from its live CPUUsageNSec and skips one whose accounting is off" {
+  cpu_fixture 0 1800
+  unset FLEET_NODE_ULOG
+  t=$(($(date +%s) - 900))
+  printf '#!/bin/sh\n' >"$SANDBOX/bin/journalctl"
+  printf '#!/bin/sh\nprintf "Id=agentctl@sentinel.service\\nActiveState=active\\nSubState=running\\nCPUUsageNSec=450000000000\\nInactiveExitTimestamp=@%s\\n\\nId=fleet-state.service\\nActiveState=active\\nSubState=running\\nCPUUsageNSec=18446744073709551615\\nInactiveExitTimestamp=@%s\\n"\n' "$t" "$t" >"$SANDBOX/bin/systemctl"
+  chmod +x "$SANDBOX/bin/journalctl" "$SANDBOX/bin/systemctl"
+  run "$FLEET_NODE" size
+  assert_success
+  assert_line --partial 'measured on node1 over 24 h: 450 CPU-s'
+  refute_output --partial fleet-state.service
+}
+
 @test "ready refuses a machine with fewer cores than the largest published peak needs, and only then" {
   lease_ready_all
   cpu_fixture 900 1800
