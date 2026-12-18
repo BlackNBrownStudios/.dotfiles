@@ -128,9 +128,10 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       (DATED_HOURS), and each audit older than AUDIT_HOURS or on a
                                       row whose item landed since it was posted, and each ask whose
                                       task row was dropped with no hand-off (AGENT_ASK_NOTES_CMD); park
-                                      each ask older than IDLE_DAYS no live session or queue item
-                                      waits on (`parked_by: idle`), and cancel one back from that
-                                      park still idle (park.conf). One line per ask it acts on
+                                      each ask older than IDLE_DAYS no live session, queue item or
+                                      open board row waits on (`parked_by: idle`), and cancel one back
+                                      from that park still idle (park.conf); unpark an idle- or
+                                      batch-parked ask an open row is now gated on. One line per ask it acts on
   agent-ask precedents <before>       the human's latest disagreements answered before an ISO
                                       time, newest first: what the judge reads with an ask
   agent-ask standing [--propose]      the ask shapes the human answered the same way STANDING_BAR
