@@ -343,7 +343,7 @@ owned() {
 }
 
 @test "an Owners: line with a real row key, writer file or store passes, and so does none: rg <query>" {
-  run gate untyped "$(owned '`.local/bin/foo`.' '`kinds`, .local/src/agent-queue/lib/add.sh')"
+  run gate untyped "$(owned '`.local/bin/foo`.' '`kinds`, .local/src/agent-queue/lib/settle.sh')"
   assert_success
   assert_output ''
   run gate untyped "$(owned '`.local/bin/foo`.' 'none: rg -n "my_fact" .local/bin')"
@@ -380,7 +380,7 @@ owned() {
   run gate untyped "$(owned 'a helper in .local/bin (30 lines).' '')"
   assert_output --partial 'names .local/bin but'
   run gate untyped "$(owned '`.local/bin/foo`.' 'kinds
-  .local/src/agent-queue/lib/add.sh.')"
+  .local/src/agent-queue/lib/settle.sh.')"
   assert_output ''
   run gate untyped "$(owned '`.local/bin/foo`.' 'kinds landed
 ')"

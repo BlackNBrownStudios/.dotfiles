@@ -642,3 +642,35 @@ client_set_guard() {
     case "$a" in project=?*) aq_store client-refuse --map "$AQ_MAP" --project "${a#project=}" || exit 1 ;; esac
   done
 }
+
+# row_prio_write <file> <priority> -- put the item's new priority on its board row through notes (`ptask
+# tag --add`, which replaces the row's one priority tag), as gate_row writes a tag, so the row the
+# queue order reads (row_prios) says it too. An item with no row has only its own line. Says the
+# command to run by hand when notes fails.
+row_prio_write() {
+  aq_story row-prio-write --file "$1" --priority "$2" || store_rc $?
+}
+
+# row_brief <row words> <body> -> the brief a row holds for the task <body>: the body whole, markers
+# off (an unclosed one cut at its opener), less its first line when that line is the row's own
+# words, so a one-line task adds no brief and a long title the row was cut from stays whole. The
+# row is the task's one record (QUEUE.md); notes stores a brief line shaped like a task escaped, so
+# a checklist in it is never a child row.
+row_brief() { aq_store row-brief --words "$1" --body "$2" || store_rc $?; }
+
+# cause_owner <tags> [slug]: refuses when a live item other than <slug> already carries one of <tags>'
+# `cause:`, so one red has one owner: triage's red fixes, fix-red's hand-queued ones and a session's
+# own claim all come through add, and set and reopen check it too. A later phase of the same plan
+# (AQ_ITEM_PLAN, add --plan) is the same work. Under the lock, so two filers cannot both pass.
+# gate: aq-cause-owner
+cause_owner() { [[ " $1 " == *" cause:"?* ]] || return 0; owner_check --tags "$1" --self "${2:-}"; }
+
+# plan_phase_owner <slug> <plan file> <phase>...: refuses when a live item other than <slug> or the calling
+# session's own item already holds one of the phases, whatever its slug: ar-3247 was queued as a plan's P4
+# while ar-3228 built it under a row's slug, and both ran (2026-11-18).
+plan_phase_owner() {
+  local s="$1" file="$2"
+  shift 2
+  [ -n "$file" ] || return 0
+  owner_check --self "$s" --plan "$file" --phases "$*"
+}

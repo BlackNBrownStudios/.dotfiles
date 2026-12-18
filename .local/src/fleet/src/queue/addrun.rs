@@ -1,23 +1,22 @@
-//! `agent-queue store add-run`: one add, its steps in order, in one process: resolve, the row type,
-//! admit, the hold (under the queue lock), takes, the story row, shape_sig, the write (under the lock
-//! again, with its item_event) and mark_row. lib/add.sh's cmd_add parses the call and knows the caller
-//! (caller.sh: in a session, pulled, landing, at hand), then calls this op once; it starts the item at
-//! add and settles an overlap with what the op hands back on `--record-fd`.
+//! One add, its steps in order, in one process: resolve, the row type, admit, the hold (under the
+//! queue lock), takes, the story row, shape_sig, the write (under the lock again, with its item_event)
+//! and mark_row. The native verb (add.rs) parses the call and knows the caller, then runs these steps
+//! once; it starts the item at add and settles an overlap with the record they hand back.
 //!
 //! The lock is let go while notes writes the story row, which can be slow: held, a slow notes stalled
 //! every queue reader (ar-5606). Back under the lock, the slug and its owners are checked again, since
 //! another add may have come in meanwhile; a row this add filed stays for dispatch to promote.
 //!
-//! Exit: 0 written (`<state> <slug> -> <file>` on stdout); 1 a refusal as die said it (`agent-queue:
-//! <why>` on stderr); AQ_EX_FINISHED, admit::EX_HELD, admit::EX_GATED and addcheck::EX_OWNED an add the
-//! queue does not take; EX_TEMPFAIL a lock that stayed busy; 64 a call or a step's refusal.
+//! An add ends with: written (`<state> <slug> -> <file>` on stdout); a refusal as die said it
+//! (`agent-queue: <why>` on stderr, exit 1); AQ_EX_FINISHED, admit::EX_HELD, admit::EX_GATED and
+//! addcheck::EX_OWNED an add the queue does not take; EX_TEMPFAIL a lock that stayed busy; a failure.
 
 use super::addcheck::{self, Checks};
 use super::additem::{self, Item};
-use super::addops::{self, map, map_file, sh, stdin_text};
+use super::addops::{self, map, map_file, sh};
 use super::addsteps::{self, Admit, Resolve, Resolved};
 use super::admitops::{self, v};
-use super::cli::{hold_world, read_shared, take_exclusive, EX_NO};
+use super::cli::{hold_world, only_world, read_shared, take_exclusive, EX_NO};
 use super::hold::World;
 use super::itemevent::{self, Event};
 use super::storyfile::{self, Filing};
@@ -30,16 +29,14 @@ use crate::clock;
 use agent_core::admission::Table;
 use project_map::Registry;
 use std::fs::File;
-use std::io::Write;
-use std::os::fd::FromRawFd;
 use std::path::Path;
 
 /// AQ_EX_FINISHED: the slug's work already finished ok.
 const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
 
-/// The op's flags: the add's values after cmd_add's parse, the caller's identity, the settings the
-/// bash entry holds; with the hold world besides.
-pub const FLAGS: [&str; 44] = [
+/// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
+/// settings; with the hold world and the lock's common flags besides.
+pub const FLAGS: [&str; 43] = [
     "--map",
     "--project",
     "--mode",
@@ -83,11 +80,10 @@ pub const FLAGS: [&str; 44] = [
     "--sid",
     "--aq-by",
     "--wake-lib",
-    "--record-fd",
 ];
 
-/// How a step ends the add: with an exit it has said, or a failure the op reports (exit 64).
-enum End {
+/// How a step ends the add: with an exit it has said, or a failure the caller reports.
+pub(super) enum End {
     Exit(i32),
     Fail(String),
 }
@@ -99,7 +95,7 @@ impl From<String> for End {
 }
 
 /// A step's result: Err ends the add.
-type Step<T> = Result<T, End>;
+pub(super) type Step<T> = Result<T, End>;
 
 fn exit<T>(rc: i32) -> Step<T> {
     Err(End::Exit(rc))
@@ -826,8 +822,12 @@ impl Add<'_> {
 
 impl<'a> Add<'a> {
     /// add_resolve and add_row_type: the add as cmd_add's parse gave it, its project, slug and type.
-    fn new(c: &'a Call, dir: &'a Path, n: &'a dyn story::Notes) -> Result<Self, String> {
-        let text = stdin_text("add-run")?;
+    fn new(
+        c: &'a Call,
+        dir: &'a Path,
+        n: &'a dyn story::Notes,
+        text: String,
+    ) -> Result<Self, String> {
         let (file, reg) = (map_file(c), map(c));
         let r = Resolve {
             project: v(c, "--project"),
@@ -879,13 +879,22 @@ impl<'a> Add<'a> {
     }
 }
 
-/// `add-run`: the add, its steps in order; the record `<file>\x1f<slug>\x1f<priority>\x1f<from>\x1f<overlap>\x1e`
-/// on `--record-fd` once it is written.
-fn add_run(c: &Call, n: &dyn story::Notes) -> Step<()> {
-    let out = record_fd(c)?;
+/// What a written add hands back: the item file, its slug and priority, and the from and overlap
+/// the steps settled, which the start and the overlap settle read.
+pub(super) struct Record {
+    pub path: String,
+    pub slug: String,
+    pub priority: String,
+    pub from: String,
+    pub overlap: String,
+}
+
+/// The add `c` describes, with its task `text`, its steps in order.
+pub(super) fn run(c: &Call, text: String, n: &dyn story::Notes) -> Step<Record> {
+    only_world(c, &FLAGS)?;
     let dir = Path::new(c.need("--dir")?);
     let mut w = hold_world(c)?;
-    let mut a = Add::new(c, dir, n)?;
+    let mut a = Add::new(c, dir, n, text)?;
     // add_stacks: a --plan phase or a phase brief whose plan is a file may stack on its after: item's
     // open PR; a check never does.
     w.add_stacks = a.ctype != "check"
@@ -900,75 +909,11 @@ fn add_run(c: &Call, n: &dyn story::Notes) -> Step<()> {
     };
     a.admit(&w, &land_pull)?;
     let path = a.steps(&land_pull)?;
-    record(out, &[&path, &a.r.slug, &a.priority, &a.from, &a.overlap])?;
-    Ok(())
-}
-
-/// The descriptor `--record-fd` names, for the record the bash that starts the item reads; taken
-/// first, as a close-on-exec dup with the inherited one closed, so no child (notes, a wake, a
-/// background sync they start) holds the bash's `$(...)` open past this op.
-fn record_fd(c: &Call) -> Result<Option<File>, String> {
-    let fd: i32 = match v(c, "--record-fd") {
-        "" => return Ok(None),
-        n => n
-            .parse()
-            .map_err(|_| "--record-fd is a descriptor number")?,
-    };
-    // SAFETY: the bash wrapper opened fd N for this call (`N>&1` into its `$(...)`), and only this
-    // takes it; closing this process's copy leaves the bash's.
-    let inherited = unsafe { File::from_raw_fd(fd) };
-    inherited
-        .try_clone()
-        .map(Some)
-        .map_err(|e| format!("add-run: the record on fd {fd}: {e}"))
-}
-
-/// The record `<file>\x1f<slug>\x1f<priority>\x1f<from>\x1f<overlap>\x1e`.
-fn record(out: Option<File>, fields: &[&str]) -> Result<(), String> {
-    let Some(mut out) = out else {
-        return Ok(());
-    };
-    out.write_all(format!("{}\x1e", fields.join("\x1f")).as_bytes())
-        .map_err(|e| format!("add-run: the record: {e}"))
-}
-
-/// The op: it reads the hold world besides its own flags.
-const OPS: [(&str, bool, &[&str]); 1] = [("add-run", true, &FLAGS)];
-
-/// The op, on the real notes; None when the call is another op's. An add a step ended exits as it said.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    Some(
-        c.owned_world(&OPS)?
-            .and_then(|()| match add_run(c, &story::Real) {
-                Ok(()) => Ok(0),
-                Err(End::Exit(rc)) => Ok(rc),
-                Err(End::Fail(e)) => Err(e),
-            }),
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    /// Every flag lib/add.sh's add_run passes to add-run is one the op takes, so a rename on either
-    /// side fails here and not as an exit 64 on every add.
-    #[test]
-    fn add_run_passes_only_flags_the_op_takes() {
-        let sh = include_str!("../../../agent-queue/lib/add.sh");
-        let call = sh
-            .split("hold_run add-run ")
-            .nth(1)
-            .and_then(|r| r.split("3>&1").next())
-            .expect("add_run calls add-run");
-        let passed: Vec<&str> = call
-            .split_whitespace()
-            .filter(|w| w.starts_with("--"))
-            .collect();
-        assert!(passed.len() >= 40, "{passed:?}");
-        for f in passed {
-            assert!(
-                super::FLAGS.contains(&f) || super::super::cli::HOLD_WORLD.contains(&f),
-                "add_run passes {f}, add-run does not take it"
-            );
-        }
-    }
+    Ok(Record {
+        path,
+        slug: a.r.slug.clone(),
+        priority: a.priority.clone(),
+        from: a.from.clone(),
+        overlap: a.overlap.clone(),
+    })
 }

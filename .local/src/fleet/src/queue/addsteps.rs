@@ -1,9 +1,9 @@
-//! Two steps of an add (lib/add.sh cmd_add) as one call each: `resolve`, the project, credit, named row,
+//! Two steps of an add (add.rs) as one call each: `resolve`, the project, credit, named row,
 //! weight and slug of the add, and `admit`, whether it may be filed and on what it waits. Each composes
 //! the ops the bash steps used to call one by one (named_row, slugify, add_gates, board_gates, start_gate,
 //! check_after, land_step, job_keep_gates), with the project, weight and landing-after reads they made in
-//! bash. What stays in bash, read before the call and passed in: the caller (lib/caller.sh), the tmux and
-//! host probes of a hand start, and a plan's epic (plan_epic).
+//! bash. What add.rs reads from bash before the call and passes in: the caller (lib/caller.sh), the tmux
+//! and host probes of a hand start (glue hand-session), and from add --plan a plan's epic (plan_epic).
 
 use super::addcheck::named_row;
 use super::gate::find_item;
@@ -36,7 +36,7 @@ pub fn project_resolve(map: &Path, reg: Option<&Registry>, name: &str) -> Option
 }
 
 /// The project whose row ids carry `code` (`ar` -> agent-runtime).
-fn project_of_code<'a>(reg: &'a Registry, code: &str) -> Option<&'a str> {
+pub(super) fn project_of_code<'a>(reg: &'a Registry, code: &str) -> Option<&'a str> {
     reg.trackers()
         .map(|(k, _)| k)
         .find(|k| reg.code(k).as_deref() == Some(code))

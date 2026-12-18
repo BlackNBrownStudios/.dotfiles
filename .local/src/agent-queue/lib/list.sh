@@ -212,7 +212,7 @@ cmd_mine() {
 # Why: agent-ask asks this on every card and answer, and `list --json` builds every item's whole
 # record for it, 1.7 s against a few ms (2026-11-13). A board row gated #ask/<id>[/<option>...] is held
 # on it the same way, `<row id><TAB><ask id><TAB><options>`: the work waits there, not in the queue
-# (cmd_add), and agent-ask's guards (no closer cancels it, an answer starts a dispatch pass) read
+# (the add), and agent-ask's guards (no closer cancels it, an answer starts a dispatch pass) read
 # both. A board that cannot be read lists the items alone.
 cmd_ask_holds() {
   local id="${1:-}" FILES=()
@@ -944,4 +944,73 @@ cmd_admission() {
   case "${1:-}" in --json | '') ;; --exemptions) aq_store admission-rows || store_rc $?; return ;; *) die "unknown option: $1" ;; esac
   r="$(snap_json '[.[] | select(.hold == null)] | length' queued)" || die "the queue could not be read"
   admit_run admission --runnable "$r" --days "$(held_days_setting)" --log "$AQ_ADMISSION_LOG" ${1:+--json}
+}
+
+# row_prios <states...> -> {"<board>:<id>": priority} of each open board row an item in those states
+# (done aside) works (its row: or from: board: header, ITEM_JQ's .row), one board_ids read of those rows,
+# or nothing when no item works a row or notes cannot answer (each item then keeps its own line). The
+# row is where an item's priority lives (ar-3011): ORDER's row_prio reads it, so a retag re-ranks the
+# item. Only the rows items work: the map is bound into the jq program text, and the whole board's
+# (4,700 rows) was past the kernel's argument limit, so every ordered list failed. An untagged row reads
+# normal in the feed, as fleet-dispatch row_priority maps it. With AQ_ROW_FEED set (cmd_list) the board
+# read itself goes to that file too, for the listing's sizes (sizing_join).
+row_prios() {
+  aq_story row-prios --states "$*" ${AQ_ROW_FEED:+--feed "$AQ_ROW_FEED"} || store_rc $?
+}
+
+# cmd_overlaps [--self <slug>]... <row id>... -> `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an
+# active item works (`row:`, any board) or takes (`takes:`): what `notes ptask add` asks of the rows a new row is
+# like, to report the overlap (notes project_tasks/overlap.rs, ar-7421). Never an overlap: a --self item or
+# AQ_OVERLAP_SELF (the item filing, file_story), and any item of their plan or of AQ_OVERLAP_PLAN (the plan of an
+# add --plan phase filing, which file_story passes on, as this process unsets AQ_ITEM_PLAN): one plan's phases
+# share words by design. Reads only; a queue it cannot read exits non-zero, which notes warns on.
+cmd_overlaps() {
+  local self=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --self) [ -n "${2-}" ] || die "usage: agent-queue overlaps [--self <slug>]... <row id>..."; self+=("$2"); shift 2 ;;
+      *) break ;;
+    esac
+  done
+  [ $# -gt 0 ] || die "usage: agent-queue overlaps [--self <slug>]... <row id>..."
+  [ -z "${AQ_OVERLAP_SELF:-}" ] || self+=("$AQ_OVERLAP_SELF")
+  aq_store overlaps ${AQ_HELD:+--held} --self "${self[*]-}" --own-plan "${AQ_OVERLAP_PLAN:-}" "$@" || store_rc $?
+}
+
+# cmd_owner_check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]... -> the first live
+# item other than --self that owns the cause (its cause: tag), the PR or one of the rows, as
+# `<what><TAB><slug><TAB><state><TAB><session>`, exit 3; no owner, exit 0. The board door asks it for an automated
+# filing that carries a cause or a PR and refuses the filing on 3, so one red or one PR has one live item and no
+# second row (notes project_tasks/intake.rs, ar-9810). Reads only; a queue it cannot read exits 1, which notes warns on.
+cmd_owner_check() {
+  local usage="usage: agent-queue owner-check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]..."
+  local self='' asks=() i own
+  while [ $# -gt 0 ]; do
+    [ -n "${2-}" ] || die "$usage"
+    case "$1" in
+      --self) self="$2" ;;
+      --cause) asks+=(cause "cause:${2#cause:}") ;;
+      --pr) [[ "$2" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr takes <owner>/<repo>#<N>, not $2"; asks+=(pr "$2") ;;
+      --row) [[ "$2" == ?*:?* ]] || die "--row takes <board>:<id>, not $2"; asks+=(row "$2") ;;
+      *) die "$usage" ;;
+    esac
+    shift 2
+  done
+  [ ${#asks[@]} -gt 0 ] || die "$usage"
+  for ((i = 0; i < ${#asks[@]}; i += 2)); do
+    own="$(live_owner "${asks[i]}" "${asks[i + 1]}" "$self")" || exit 1
+    [ -n "$own" ] || continue
+    printf '%s\t%s\n' "${asks[i + 1]}" "${own%%$'\n'*}"
+    exit 3
+  done
+}
+
+# weight_of <project> <mode> <phases> -> sets WEIGHT, heavy or light, for a listed item with no weight line
+# (src/queue/addsteps.rs weight_of, which add_resolve's op asks too). The memo key holds only what the op
+# reads (two phases or more, not which), so a listing asks once per project and mode.
+weight_of() {
+  local MEMO_V words
+  read -ra words <<<"$3"
+  memo "weight:$1:$2:$((${#words[@]} >= 2))" aq_store add-weight --map "$AQ_MAP" --project "$1" --mode "$2" --phases "$3"
+  WEIGHT="$MEMO_V"
 }

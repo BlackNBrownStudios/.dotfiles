@@ -371,6 +371,36 @@ pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
         .then(|| format!("agent-queue: dispatch is held ({why}), so {slugs} stays queued for the next dispatch pass"))
 }
 
+/// Start a just-queued item now (`fleet-dispatch start --item`): a plan session, the human's urgent
+/// ask (it waited up to a dispatch pass, ar-2944), what the human adds from their own interactive
+/// session or with --want, and each queued phase of the human's urgent or high --plan. Not a normal
+/// or low one (waits_turn), not one a hold keeps (hold_reason: a free desk resource goes to its
+/// best-ranked waiter first), not under the dispatch hold. Every outcome but a start is said here;
+/// fleet-dispatch start records the start itself. The caller holds no queue lock: the starter writes
+/// the item back through agent-queue.
+pub fn start_at_add(w: &World, file: &str, slug: &str, priority: &str) {
+    if let Some(m) = waits_turn(slug, priority) {
+        println!("{m}");
+        return;
+    }
+    let h = hold_reason(w, file);
+    if !h.is_empty() {
+        println!("agent-queue: {slug} waits its turn ({h}), so a dispatch pass starts it");
+        return;
+    }
+    if let Some(m) = dispatch_held(w, slug) {
+        eprintln!("{m}");
+        return;
+    }
+    let started = Command::new("fleet-dispatch")
+        .args(["start", "--item", slug])
+        .status()
+        .is_ok_and(|s| s.success());
+    if !started {
+        eprintln!("agent-queue: {slug} could not start now, so it stays queued for the next dispatch pass");
+    }
+}
+
 /// `notes [--profile P] ptask <project> [--owner agent] tag <args>... <id>`, its output dropped.
 fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) -> bool {
     let mut c = Command::new(NOTES);

@@ -35,7 +35,7 @@
 #       --takes names further open rows, on either lane, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
 #       (takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
 #       --row names the open agent board row this --running item works on: see src/queue/storyfile.rs link_row. Without --running it queues
-#       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (row_door); the --running link
+#       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (admit.rs row_door); the --running link
 #       writes the promote ledger's step `promoted` with why door=self (src/queue/addrun.rs write). With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
 #       A story row notes reports overlaps a live item's row (`overlaps <slug>`, its overlaps verb) records overlaps: <slug>, a fact, never a hold:
@@ -164,7 +164,7 @@
 # the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 # A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 # clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
-# exits AQ_EX_HELD (cmd_add, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
+# exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
 # both have rows (fleet-dispatch reap_after_rows). An item that closes ok pulls the rows
 # gated #after/<its row> at once (pull_after, fleet-dispatch pull-after). A low one, or a machine
 # filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
@@ -185,7 +185,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
-lazy_lib "$SPLIT_DIR"/lib/{holds,glue,add,plan,list,move,settle,set,flow,row-parent}.sh
+lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,list,move,settle,set,flow,row-parent}.sh
 # <<< tool libs
 
 set -uo pipefail
@@ -712,7 +712,8 @@ esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
-  add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add "$@" ;;
+  # add is the native verb (fleet src/queue/add.rs), which execs this entry only for add --plan.
+  add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add_plan "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
   list | next | show | mine | claim | cancel | drop | return | reclose | bump | place | retask | comment | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence) shift; cmd_drop_evidence "$@" ;;

@@ -1,0 +1,949 @@
+//! `agent-queue add`, the native verb: the call parsed and checked, the caller read once, the add's
+//! steps run in this process (addrun.rs), then an overlap settled and the item started at add. Each
+//! refusal says what the bash add said (`agent-queue: <why>` on stderr, exit 1), and an add the queue
+//! does not take keeps its exit (finished 4, held 5, gated 6, owned 8, a busy lock 75).
+//!
+//! An add with `--plan` is the bash entry's (lib/plan.sh cmd_add_plan) until the plan path is ported:
+//! this verb execs the entry with the same arguments, and the plan queues each phase through this
+//! verb again. A phase's plan context comes in the environment (AQ_ITEM_PLAN, AQ_ITEM_PHASES,
+//! AQ_ITEM_PHASE_KEYS, AQ_ROWS_FILED, AQ_ITEM_TAKES), which counts only when the bash entry is this
+//! process's parent: the context is a pull signal (`plan`), so no other caller can claim it.
+//!
+//! The tmux and host probes of a --running add and the PR check of --pr are still bash, run as
+//! `agent-queue glue hand-session` and `glue pr-known` (lib/glue.sh).
+
+use super::addrun::{self, End, Record};
+use super::cli::{self, COMMON, HOLD_WORLD, SWITCHES};
+use super::{addcheck, additem, addops, addsteps, admission, admit, admitops, gate, store, story};
+use super::{takes, writers};
+use crate::ask::relay::Caller;
+use crate::call::{Call, EX_TEMPFAIL};
+use crate::front;
+use agent_core::admission::Table;
+use project_map::Registry;
+use std::io::{IsTerminal, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// A refusal: the add printed why and wrote nothing.
+const EX_NO: i32 = 1; // mechanism: the exit contract agent-queue add's callers read
+/// AQ_EX_FINISHED: the slug's work already finished ok.
+const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
+/// The lock-wait default, seconds (the bash entry's LOCK_WAIT).
+const LOCK_WAIT_S: &str = "10"; // mechanism: the bash entry's default, AGENT_QUEUE_LOCK_WAIT overrides it
+/// The PR cache's freshness default, seconds (the bash entry's AQ_PR_TTL).
+const PR_TTL_S: &str = "120"; // mechanism: the bash entry's default, AGENT_QUEUE_PR_TTL overrides it
+/// Minutes a free desk resource waits for its best-ranked waiter (the bash entry's AQ_DESK_START_MIN).
+const DESK_START_MIN: &str = "10"; // mechanism: the bash entry's value
+
+/// A --running add with this caller: whose kind, item, session and tool decide its pulls.
+impl Caller {
+    /// The human, in an interactive Claude session (not a terminal).
+    fn human_session(&self) -> bool {
+        self.human() && self.claude && !self.headless
+    }
+
+    /// agent-land's own add, or the human running agent-land by hand.
+    fn land(&self) -> bool {
+        self.kind == "land" || (self.human() && self.tool == "agent-land")
+    }
+
+    /// The human running the dispatcher by hand (`fleet-dispatch start`, `promote`).
+    fn start(&self) -> bool {
+        self.human() && self.tool == "fleet-dispatch"
+    }
+
+    /// The board's own pull: dispatch's adds, agent-land's steps, the human's hand start.
+    fn pull(&self) -> bool {
+        self.kind == "dispatch" || self.land() || self.start()
+    }
+
+    /// The human's hand: a human kind, and no --from but `human` named.
+    fn hand(&self, from: &str, from_given: bool) -> bool {
+        self.human() && (!from_given || from == "human")
+    }
+
+    /// The human filed this at once, with no queue item of their own session between.
+    fn at_hand(&self, from: &str) -> bool {
+        from == "human" && self.human() && self.item.is_empty()
+    }
+
+    /// The `from` of a --running record that names no --from or --want (ar-4154).
+    fn running_from(&self) -> String {
+        if !self.item.is_empty() {
+            format!("item:{}", self.item)
+        } else if !self.session.is_empty() {
+            "session".into()
+        } else {
+            "human".into()
+        }
+    }
+}
+
+/// The call as given: its flags and task words.
+#[derive(Default)]
+struct Args {
+    project: String,
+    mode: String,
+    run: String,
+    priority: String,
+    priority_given: bool,
+    weight: String,
+    tags: String,
+    after: String,
+    from: String,
+    from_given: bool,
+    agent: String,
+    slug: String,
+    title: String,
+    epic: String,
+    want: String,
+    row: String,
+    why: String,
+    takes: String,
+    pr: String,
+    running: bool,
+    session: String,
+    phase: bool,
+    keep: bool,
+    dry: bool,
+    repeat: bool,
+    task: Vec<String>,
+}
+
+/// What the add reads besides its call: the queue's settings, as the bash entry sets them.
+struct Setting {
+    dir: PathBuf,
+    entry: PathBuf,
+    bin: PathBuf,
+    map: PathBuf,
+}
+
+/// A refusal as die said it.
+fn die(why: impl std::fmt::Display) -> i32 {
+    eprintln!("agent-queue: {why}");
+    EX_NO
+}
+
+fn env(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.is_empty())
+}
+
+fn flag(b: bool) -> String {
+    if b { "1" } else { "" }.into()
+}
+
+/// A bash probe's stdout, its trailing newlines cut as `$(...)` cuts them; its stderr is the
+/// caller's, so a refusal it prints reaches the human.
+fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
+    match Command::new(prog)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output()
+    {
+        Ok(o) => (
+            o.status.code().unwrap_or(EX_NO),
+            String::from_utf8_lossy(&o.stdout)
+                .trim_end_matches('\n')
+                .to_string(),
+        ),
+        Err(_) => (127, String::new()),
+    }
+}
+
+/// `--plan` given as a flag, before any `--`.
+fn plan_given(args: &[String]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--" => return false,
+            "--plan" => return true,
+            "--running" | "--dry-run" | "--check" | "--repeat" => i += 1,
+            a if a.starts_with('-') => i += 2,
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+/// The call's flags and task words, refused as add_parse_args refused them, in order: the --want
+/// of a headless run and an unknown --pr are refused here too.
+fn parse(args: &[String], caller: &Caller, entry: &Path) -> Result<Args, String> {
+    let mut a = Args {
+        mode: "oneshot".into(),
+        priority: "high".into(),
+        from: "human".into(),
+        agent: "claude".into(),
+        ..Args::default()
+    };
+    let mut it = args.iter();
+    while let Some(f) = it.next() {
+        let mut val = || {
+            it.next()
+                .filter(|v| !v.is_empty())
+                .cloned()
+                .ok_or_else(|| format!("{f}: parameter null or not set"))
+        };
+        match f.as_str() {
+            "--project" => a.project = val()?,
+            "--mode" => a.mode = val()?,
+            "--run" => a.run = crate::ask::reply::oneline(&val()?),
+            "--priority" => {
+                a.priority = val()?;
+                a.priority_given = true;
+            }
+            "--weight" => a.weight = val()?,
+            "--tags" => a.tags = takes::word_list(&val()?).join(" "),
+            "--after" => a.after = format!("{} {}", a.after, val()?),
+            "--from" => {
+                a.from = val()?;
+                a.from_given = true;
+            }
+            "--agent" => a.agent = val()?,
+            "--slug" => a.slug = val()?,
+            "--title" => a.title = crate::ask::reply::oneline(&val()?),
+            "--epic" => a.epic = val()?,
+            "--want" => {
+                a.want = val()?;
+                if caller.headless {
+                    return Err("--want names a human's channel; a headless Claude run has no human at hand, so its add carries none".into());
+                }
+            }
+            "--row" => a.row = val()?,
+            "--why" => a.why = val()?,
+            "--takes" => a.takes = format!("{} {}", a.takes, val()?),
+            "--pr" => {
+                let given = val()?;
+                a.pr = admit::pr_list(&given).join(" ");
+                if !pr_shaped(&a.pr) {
+                    return Err(format!(
+                        "--pr is <owner>/<repo>#<N> or its PR URL, not {given}"
+                    ));
+                }
+                if probe(entry, &["glue", "pr-known", &a.pr]).0 != 0 {
+                    return Err(String::new());
+                }
+            }
+            "--running" => a.running = true,
+            "--session" => a.session = val()?,
+            "--phase" => {
+                val()?;
+                a.phase = true;
+            }
+            "--keep" => {
+                let k = val()?;
+                if cli::whole(&k).is_none() {
+                    return Err(format!("--keep is a phase number, not {k}"));
+                }
+                a.keep = true;
+            }
+            "--dry-run" | "--check" => a.dry = true,
+            "--repeat" => a.repeat = true,
+            "--" => {
+                a.task.extend(it.by_ref().cloned());
+                break;
+            }
+            o if o.starts_with('-') => return Err(format!("unknown option: {o}")),
+            w => a.task.push(w.to_string()),
+        }
+    }
+    Ok(a)
+}
+
+/// One PR ref, `<owner>/<repo>#<N>`, as `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$` reads one.
+fn pr_shaped(pr: &str) -> bool {
+    let Some((owner, rest)) = pr.split_once('/') else {
+        return false;
+    };
+    let Some((repo, n)) = rest.split_once('#') else {
+        return false;
+    };
+    let word = |s: &str, no: &[char]| {
+        !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || no.contains(&c))
+    };
+    word(owner, &['/']) && word(repo, &['/', '#']) && cli::whole(n).is_some()
+}
+
+/// A `from` the queue knows (add_check_args).
+fn from_known(from: &str) -> bool {
+    let after = |p: &str| from.strip_prefix(p).is_some_and(|r| !r.is_empty());
+    let board = from
+        .strip_prefix("board:")
+        .and_then(|r| r.split_once(':'))
+        .is_some_and(|(p, k)| !p.is_empty() && !k.is_empty());
+    matches!(
+        from,
+        "human" | "session" | "shepherd" | "canary" | "trainee"
+    ) || ["research:", "auto:", "item:", "ask:"]
+        .iter()
+        .any(|p| after(p))
+        || board
+}
+
+/// The priority words as a message reads them: `urgent, high, normal or low`.
+fn prio_list() -> String {
+    let w = agent_core::priority::words();
+    match w.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        Some((last, _)) => last.to_string(),
+        None => String::new(),
+    }
+}
+
+/// The plan context of a phase add: honoured only when the bash entry runs this add (its plan path),
+/// and removed from the environment otherwise, so no notes call this add makes sees a claimed one.
+struct Phase {
+    plan: String,
+    phases: String,
+    keys: String,
+    rows: String,
+    takes: String,
+}
+
+const PHASE_ENV: [&str; 5] = [
+    "AQ_ITEM_PLAN",
+    "AQ_ITEM_PHASES",
+    "AQ_ITEM_PHASE_KEYS",
+    "AQ_ROWS_FILED",
+    "AQ_ITEM_TAKES",
+];
+
+fn phase_context(entry: &Path) -> Phase {
+    let get = |k| std::env::var(k).unwrap_or_default();
+    let p = Phase {
+        plan: get("AQ_ITEM_PLAN"),
+        phases: get("AQ_ITEM_PHASES"),
+        keys: get("AQ_ITEM_PHASE_KEYS"),
+        rows: get("AQ_ROWS_FILED"),
+        takes: get("AQ_ITEM_TAKES"),
+    };
+    if p.plan.is_empty() || parent_runs(entry) {
+        return p;
+    }
+    for k in PHASE_ENV {
+        std::env::remove_var(k);
+    }
+    Phase {
+        plan: String::new(),
+        phases: String::new(),
+        keys: String::new(),
+        rows: String::new(),
+        takes: String::new(),
+    }
+}
+
+/// This process's parent runs the script `entry` (its argv names it, as bash's does).
+fn parent_runs(entry: &Path) -> bool {
+    let ppid = std::os::unix::process::parent_id();
+    let Ok(raw) = std::fs::read(format!("/proc/{ppid}/cmdline")) else {
+        return false;
+    };
+    raw.split(|b| *b == 0)
+        .take(3)
+        .filter_map(|a| std::fs::canonicalize(String::from_utf8_lossy(a).as_ref()).ok())
+        .any(|p| p == entry)
+}
+
+/// The settings the bash entry sets, from the same environment and defaults.
+fn settings(exe: &Path) -> Result<Setting, String> {
+    let dir = match env("AGENT_QUEUE_DIR") {
+        Some(d) => PathBuf::from(d),
+        None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string())?,
+    };
+    let tool = front::bash_dir(exe, "agent-queue")?;
+    let bin = tool.join("../../bin");
+    let map = env("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
+    Ok(Setting {
+        dir,
+        entry: tool.join("agent-queue"),
+        bin,
+        map,
+    })
+}
+
+/// The hold world's flags and the lock's, as hold_run and aq_store pass them.
+fn world_args(s: &Setting) -> Vec<String> {
+    let home = agent_core::session::home();
+    let cache = env("XDG_CACHE_HOME").map_or_else(|| home.join(".cache"), PathBuf::from);
+    let path = |p: PathBuf| p.to_string_lossy().into_owned();
+    let mut v: Vec<(&str, String)> = vec![
+        ("--dir", path(s.dir.clone())),
+        (
+            "--wait",
+            env("AGENT_QUEUE_LOCK_WAIT").unwrap_or_else(|| LOCK_WAIT_S.into()),
+        ),
+        ("--miss-log", path(s.dir.join("lock-miss.jsonl"))),
+        (
+            "--proc-locks",
+            env("AQ_PROC_LOCKS").unwrap_or_else(|| "/proc/locks".into()),
+        ),
+        ("--cmd-pid", std::process::id().to_string()),
+        (
+            "--caller-pid",
+            std::os::unix::process::parent_id().to_string(),
+        ),
+        ("--asks", path(agent_core::asks::root())),
+        (
+            "--ask-bin",
+            env("AGENT_ASK").unwrap_or_else(|| path(s.bin.join("agent-ask"))),
+        ),
+        ("--hold-bin", path(s.bin.join("agent-hold"))),
+        (
+            "--presence",
+            env("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
+        ),
+        ("--schedules", path(s.bin.join("schedules-sync"))),
+        (
+            "--pr-cache",
+            env("AGENT_QUEUE_PR_CACHE").unwrap_or_else(|| path(cache.join("agent-queue/pr"))),
+        ),
+        (
+            "--pr-ttl",
+            env("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into()),
+        ),
+        ("--desk-start-min", DESK_START_MIN.into()),
+        ("--prio-words", agent_core::priority::words().join(" ")),
+        ("--glue", path(s.entry.clone())),
+        ("--map", path(s.map.clone())),
+    ];
+    if let Some(now) = env("AGENT_QUEUE_NOW") {
+        v.push(("--now", now));
+    }
+    debug_assert!(v
+        .iter()
+        .all(|(k, _)| COMMON.contains(k) || HOLD_WORLD.contains(k)));
+    v.into_iter()
+        .flat_map(|(k, x)| [k.to_string(), x])
+        .collect()
+}
+
+/// A store call of `op` over the world and the lock's flags, with `more` after them.
+fn call(op: &str, world: &[String], more: Vec<String>) -> Result<Call, String> {
+    let mut argv = vec![op.to_string()];
+    argv.extend_from_slice(world);
+    argv.extend(more);
+    Call::parse(&argv, &SWITCHES)
+}
+
+/// `agent-queue add <args>`: the verb front::main_with runs.
+pub fn verb(args: &[String]) -> i32 {
+    let exe = match front::own_exe() {
+        Ok(e) => e,
+        Err(e) => return die(format!("cannot resolve its own path: {e}")),
+    };
+    let s = match settings(&exe) {
+        Ok(s) => s,
+        Err(e) => return die(e),
+    };
+    if plan_given(args) {
+        use std::os::unix::process::CommandExt;
+        let err = Command::new(&s.entry).arg("add").args(args).exec();
+        return die(format!("exec {}: {err}", s.entry.display()));
+    }
+    let rc = add(args, &s);
+    store_hook(&s.dir);
+    rc
+}
+
+/// store-sync after a write to a synced store, as the bash entry's store_hook does on exit.
+fn store_hook(dir: &Path) {
+    if env("AGENT_STORE_HOOK").is_some() || !dir.starts_with(agent_core::store::root()) {
+        return;
+    }
+    let _ = Command::new("store-sync")
+        .args(["--now", "--bg"])
+        .env("AGENT_STORE_HOOK", "1")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn add(args: &[String], s: &Setting) -> i32 {
+    let reg = Registry::from_path(&s.map);
+    if let Err(why) = additem::add_guard(reg.as_ref(), args, &mut addops::machine(), || {
+        additem::cwd_project(reg.as_ref(), &addops::sh)
+    }) {
+        return die(why);
+    }
+    let aq_by = std::env::var("AGENT_QUEUE_BY").unwrap_or_default();
+    std::env::remove_var("AGENT_QUEUE_BY");
+    let phase = phase_context(&s.entry);
+    let caller = Caller::load();
+    let mut a = match parse(args, &caller, &s.entry) {
+        Ok(a) => a,
+        Err(e) if e.is_empty() => return EX_NO,
+        Err(e) => return die(e),
+    };
+    a.after = takes::word_list(&a.after).join(" ");
+    let named = a.priority_given || a.running || !a.want.is_empty() || a.dry;
+    let ask = additem::Ask {
+        given: &a.priority,
+        named,
+        plan: false,
+        tags: &a.tags,
+        from: &a.from,
+        in_session: caller.in_session(),
+    };
+    match additem::priority(&ask) {
+        Ok((p, warn)) => {
+            if let Some(w) = warn {
+                eprintln!("agent-queue: {w}");
+            }
+            a.priority = p;
+        }
+        Err(e) => return die(e),
+    }
+    // A session's --running add with no priority files its new story at normal (ar-4374).
+    if a.running && !a.priority_given && caller.in_session() {
+        a.priority = "normal".into();
+    }
+    if !a.why.is_empty() {
+        match addops::why_reasons()
+            .and_then(|tsv| additem::why_priority(&tsv, &a.why, &a.priority, a.priority_given))
+        {
+            Ok(p) => a.priority = p,
+            Err(e) => return die(e),
+        }
+    }
+    if a.keep {
+        return die("--keep goes with --plan");
+    }
+    let world = world_args(s);
+    let text = match check(&mut a, &caller, reg.as_ref(), &world) {
+        Ok(t) => t,
+        Err(rc) => return rc,
+    };
+    let (window, host) = match session(&mut a, s) {
+        Ok(wh) => wh,
+        Err(rc) => return rc,
+    };
+    let pull_ok = match pulls(&a, &caller, &phase) {
+        Ok(p) => p,
+        Err(e) => return die(e),
+    };
+    let held_days = env("AGENT_QUEUE_HELD_DAYS")
+        .unwrap_or_else(|| probe(&s.bin.join("settings"), &["get", "queue.AQ_HELD_DAYS"]).1);
+    let ctx = Ctx {
+        window,
+        host,
+        pull_ok,
+        aq_by,
+        held_days,
+    };
+    let more = run_flags(&a, &caller, &phase, &ctx, s);
+    let c = match call("add-run", &world, more) {
+        Ok(c) => c,
+        Err(e) => return die(e),
+    };
+    let rec = match addrun::run(&c, text, &story::Real) {
+        Ok(r) => r,
+        Err(End::Exit(rc)) => {
+            return match rc {
+                EX_FINISHED
+                | admit::EX_HELD
+                | admit::EX_GATED
+                | addcheck::EX_OWNED
+                | EX_TEMPFAIL => rc,
+                _ => EX_NO,
+            }
+        }
+        Err(End::Fail(e)) => return die(e),
+    };
+    overlap_settle(&rec, &a, s);
+    let start = a.mode == "plan"
+        || (caller.at_hand(&rec.from)
+            && (rec.priority == "urgent" || !a.want.is_empty() || caller.human_session()));
+    if !a.running
+        && env("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
+        && phase.plan.is_empty()
+        && start
+    {
+        match cli::hold_world(&c) {
+            Ok(w) => writers::start_at_add(&w, &rec.path, &rec.slug, &rec.priority),
+            Err(e) => return die(e),
+        }
+    }
+    0
+}
+
+/// The task text and every flag checked, before anything is looked up or written (add_check_args).
+/// Err is the exit, its why already said.
+fn check(
+    a: &mut Args,
+    caller: &Caller,
+    reg: Option<&Registry>,
+    world: &[String],
+) -> Result<String, i32> {
+    let no = |why: String| Err(die(why));
+    if a.dry {
+        return no("--dry-run and --check go with --plan".into());
+    }
+    if a.phase {
+        return no("--phase goes with --plan".into());
+    }
+    let mut text = if !a.task.is_empty() {
+        a.task.join(" ")
+    } else if a.run.is_empty() && !std::io::stdin().is_terminal() {
+        let mut t = String::new();
+        if let Err(e) = std::io::stdin().read_to_string(&mut t) {
+            return no(format!("the task text on stdin: {e}"));
+        }
+        t.trim_end_matches('\n').to_string()
+    } else {
+        String::new()
+    };
+    // A row's `item: <slug>` detail is for triage: only a promote's brief (--from board:) drops it.
+    if a.from.starts_with("board:") {
+        text = text
+            .split('\n')
+            .filter(|l| !item_line(l))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim_end_matches('\n')
+            .to_string();
+    }
+    if !(matches!(a.mode.as_str(), "oneshot" | "plan") && a.run.is_empty()) {
+        match admit::job_admit(
+            &a.mode,
+            &a.run,
+            &flag(a.running),
+            &text,
+            &admitops::conf_dir(),
+        ) {
+            Ok(Some(t)) => text = t.trim_end_matches('\n').to_string(),
+            Ok(None) => {}
+            Err(e) => return no(e),
+        }
+    }
+    if text.trim().is_empty() {
+        return no("no task: pass it as arguments or on stdin".into());
+    }
+    if agent_core::priority::rank(&a.priority).is_none() {
+        return no(format!("--priority is {}, not {}", prio_list(), a.priority));
+    }
+    if !matches!(a.weight.as_str(), "" | "heavy" | "light") {
+        return no(format!("--weight is heavy or light, not {}", a.weight));
+    }
+    if a.running && !a.from_given && a.want.is_empty() {
+        a.from = caller.running_from();
+    }
+    if !from_known(&a.from) {
+        return no(format!("--from is human, session, shepherd, canary, trainee, research:<facet>, auto:<filer>, item:<slug>, ask:<id> or board:<project>:<key>, not {}", a.from));
+    }
+    if a.agent.is_empty()
+        || a.agent
+            .bytes()
+            .any(|b| !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+    {
+        return no(format!("--agent is one word, not {}", a.agent));
+    }
+    if !a.epic.is_empty() && !writers::row_shaped(&a.epic) {
+        return no(format!("--epic is a row id, <code>-<N>, not {}", a.epic));
+    }
+    if let Err(e) = admit::row_guard(&a.row, &format!("{}{}", a.epic, a.want), &a.from) {
+        return no(e);
+    }
+    let promote = row_promote(&a.row, &a.project, reg);
+    if let Some(m) = admit::row_door(&a.row, &flag(a.running), &promote) {
+        eprintln!("{m}");
+        return Err(admit::EX_HELD);
+    }
+    if a.tags.chars().any(|c| !c.is_whitespace()) {
+        let w = call("check-tags", world, Vec::new()).and_then(|c| cli::hold_world(&c));
+        match w.and_then(|w| gate::check_tags(&w, &a.tags, None, "", false)) {
+            Ok(()) => {}
+            Err(e) => return no(e),
+        }
+    }
+    Ok(text)
+}
+
+/// A line `item: <slug>`, as `^item: [a-z0-9][a-z0-9.-]*$` reads one.
+fn item_line(l: &str) -> bool {
+    l.strip_prefix("item: ").is_some_and(|s| {
+        s.bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+    })
+}
+
+/// The promote command a --row add names: on the agent board the row's code names, else the
+/// project's, with that board's notes profile (row_door).
+fn row_promote(row: &str, project: &str, reg: Option<&Registry>) -> String {
+    let code = row.rsplit_once('-').map_or(row, |(c, _)| c);
+    let (board, prof) = reg.map_or_else(
+        || (String::new(), String::new()),
+        |r| {
+            let p = addsteps::project_of_code(r, code).unwrap_or(project);
+            let (b, l, _) = story::project_board(r, p);
+            (b, l)
+        },
+    );
+    let board = if board.is_empty() { project } else { &board };
+    admit::promote_cmd(board, &prof, row)
+}
+
+/// A hand-started session records itself and its window, and host: on a worker; a session given
+/// bare is qualified with its world (add_session). Ok is the window and host; Err the exit.
+fn session(a: &mut Args, s: &Setting) -> Result<(String, String), i32> {
+    let ask: Option<Vec<&str>> = if a.running && a.session.is_empty() {
+        Some(vec!["glue", "hand-session"])
+    } else if !a.session.is_empty() && !a.session.contains(':') {
+        Some(vec!["glue", "hand-session", &a.session])
+    } else {
+        None
+    };
+    let Some(argv) = ask else {
+        return Ok((String::new(), String::new()));
+    };
+    let (rc, out) = probe(&s.entry, &argv);
+    if rc != 0 {
+        return Err(EX_NO);
+    }
+    let mut f = out.splitn(3, '\t').map(str::to_string);
+    a.session = f.next().unwrap_or_default();
+    Ok((f.next().unwrap_or_default(), f.next().unwrap_or_default()))
+}
+
+/// Whether the admission table lets this add pull from the board: pull_ok over the caller's
+/// signals (the steps add `land-step` themselves), false when it has none.
+fn pulls(a: &Args, caller: &Caller, phase: &Phase) -> Result<bool, String> {
+    let sig: Vec<&str> = [
+        (a.running, "running"),
+        (!phase.plan.is_empty(), "plan"),
+        (caller.kind == "dispatch", "dispatch"),
+        (caller.land(), "land"),
+        (caller.start(), "start"),
+        (caller.hand(&a.from, a.from_given), "human"),
+    ]
+    .into_iter()
+    .filter_map(|(on, s)| on.then_some(s))
+    .collect();
+    if sig.is_empty() {
+        return Ok(false);
+    }
+    admission::pull_ok(&Table::load_or_none(), &sig)
+        .ok_or_else(|| format!("pull-ok: no such signal in {}", sig.join(",")))
+}
+
+/// What the add settled besides its call: the session's window and host, the pull, the by-line
+/// (AGENT_QUEUE_BY) and the held-days setting.
+#[derive(Default)]
+struct Ctx {
+    window: String,
+    host: String,
+    pull_ok: bool,
+    aq_by: String,
+    held_days: String,
+}
+
+/// The add-run flags (addrun::FLAGS) of this add: its values, the caller and the queue's settings.
+fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
+    let v: Vec<(&str, String)> = vec![
+        ("--project", a.project.clone()),
+        ("--mode", a.mode.clone()),
+        ("--priority", a.priority.clone()),
+        ("--priority-given", flag(a.priority_given)),
+        ("--tags", a.tags.clone()),
+        ("--after", a.after.clone()),
+        ("--from", a.from.clone()),
+        ("--from-given", flag(a.from_given)),
+        ("--agent", a.agent.clone()),
+        ("--slug", a.slug.clone()),
+        ("--running", flag(a.running)),
+        ("--session", a.session.clone()),
+        ("--window", x.window.clone()),
+        ("--host", x.host.clone()),
+        ("--title", a.title.clone()),
+        ("--epic", a.epic.clone()),
+        ("--want", a.want.clone()),
+        ("--row", a.row.clone()),
+        ("--takes", a.takes.clone()),
+        ("--pr", a.pr.clone()),
+        ("--run", a.run.clone()),
+        ("--weight", a.weight.clone()),
+        ("--repeat", flag(a.repeat)),
+        ("--in-session", flag(caller.in_session())),
+        ("--land", flag(caller.land())),
+        ("--pull", flag(caller.pull())),
+        ("--pull-ok", flag(x.pull_ok)),
+        ("--caller-item", caller.item.clone()),
+        ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
+        ("--plan", phase.plan.clone()),
+        ("--phases", phase.phases.clone()),
+        ("--phase-keys", phase.keys.clone()),
+        ("--item-takes", phase.takes.clone()),
+        ("--why", a.why.clone()),
+        ("--rows-filed", phase.rows.clone()),
+        ("--keep-after", String::new()),
+        ("--own-pr-set", String::new()),
+        ("--held-days", x.held_days.clone()),
+        (
+            "--admission-log",
+            s.dir.join("admission.jsonl").to_string_lossy().into_owned(),
+        ),
+        ("--sid", env("CLAUDE_CODE_SESSION_ID").unwrap_or_default()),
+        ("--aq-by", x.aq_by.clone()),
+        (
+            "--wake-lib",
+            s.bin
+                .join("../lib/dispatch-wake.sh")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+    ];
+    v.into_iter()
+        .flat_map(|(k, x)| [k.to_string(), x])
+        .collect()
+}
+
+/// A --running add that overlaps a live item: a queued one records `overlaps:` this item, so
+/// dispatch skips it while this one runs, and a running one's session is told. Best effort: a
+/// failure is a stderr line, never a failed add.
+fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
+    if rec.overlap.is_empty() || !a.running {
+        return;
+    }
+    let Ok(Some(f)) = gate::find_item(&s.dir, &rec.overlap) else {
+        return;
+    };
+    let file = f.to_string_lossy();
+    let (o, slug) = (&rec.overlap, &rec.slug);
+    if store::state_of(&s.dir, &file) == "queued" {
+        // One it already records keeps it: a second slug would let it start when the first is still live.
+        if store::header(&f, "overlaps").is_some_and(|v| !v.is_empty()) {
+            return;
+        }
+        let set = Command::new(&s.entry)
+            .args(["set", o, &format!("overlaps={slug}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|st| st.success());
+        if !set {
+            eprintln!("agent-queue: {o} did not take overlaps: {slug}; mark it with agent-queue set {o} overlaps={slug}");
+        }
+        return;
+    }
+    let sid = store::header(&f, "sessions").unwrap_or_default();
+    let Some(sid) = sid.split_whitespace().last() else {
+        return;
+    };
+    // A session in a dialog would take the text as its answer (fleet ask/deliver.rs, in_dialog).
+    let Some(pane) = pane_of(sid) else {
+        return;
+    };
+    let msg = format!("agent-queue: {slug} (a session started by hand) works a row like this item's ({o}): agent-queue show {slug}. Check its work before you build the same thing.");
+    let sent = Command::new("agent-panel")
+        .args(["send", "--wait", "0", "--pane", &pane, &msg])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|st| st.success());
+    if !sent {
+        eprintln!("agent-queue: could not tell {o}'s session about the overlap");
+    }
+}
+
+/// The pane of session `sid` on this machine, when it is not waiting on a dialog.
+fn pane_of(sid: &str) -> Option<String> {
+    let o = Command::new("agent-panel")
+        .args(["list", "--json"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&o.stdout).lines().find_map(|l| {
+        let v = crate::json::parse(l)?;
+        let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
+        (s("session_id") == sid && s("status") != "waiting" && s("host").is_empty())
+            .then(|| s("pane"))
+            .filter(|p| !p.is_empty())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(s: &[&str]) -> Vec<String> {
+        s.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn the_add_run_call_holds_every_flag_the_steps_read() {
+        let s = Setting {
+            dir: "/q".into(),
+            entry: "/src/agent-queue/agent-queue".into(),
+            bin: "/bin".into(),
+            map: "/map.json".into(),
+        };
+        let a = Args {
+            mode: "oneshot".into(),
+            priority: "high".into(),
+            from: "human".into(),
+            agent: "claude".into(),
+            ..Args::default()
+        };
+        let caller = Caller::parse(r#"{"kind":"human"}"#);
+        let phase = Phase {
+            plan: String::new(),
+            phases: String::new(),
+            keys: String::new(),
+            rows: String::new(),
+            takes: String::new(),
+        };
+        let x = Ctx {
+            held_days: "7".into(),
+            ..Ctx::default()
+        };
+        let more = run_flags(&a, &caller, &phase, &x, &s);
+        let c = call("add-run", &world_args(&s), more).unwrap();
+        assert!(cli::only_world(&c, &addrun::FLAGS).is_ok());
+        assert!(cli::hold_world(&c).is_ok());
+    }
+
+    #[test]
+    fn the_plan_flag_is_found_before_the_task_words_only() {
+        assert!(plan_given(&words(&["--project", "x", "--plan", "p.md"])));
+        assert!(!plan_given(&words(&["--project", "--plan", "fix it"])));
+        assert!(!plan_given(&words(&["--", "--plan"])));
+        assert!(!plan_given(&words(&["--running", "fix", "it"])));
+    }
+
+    #[test]
+    fn a_pr_ref_and_a_from_are_read_as_the_bash_patterns_read_them() {
+        assert!(pr_shaped("o/r#12"));
+        assert!(!pr_shaped("o/r#12 o/r#13"));
+        assert!(!pr_shaped("o/r/x#1"));
+        assert!(!pr_shaped("o/r#"));
+        assert!(from_known("board:agent-runtime:ar-1"));
+        assert!(from_known("auto:land"));
+        assert!(!from_known("board:x"));
+        assert!(!from_known("auto:"));
+        assert!(!from_known("bot"));
+        assert!(item_line("item: ar-1.p2"));
+        assert!(!item_line("item: Ar-1"));
+    }
+
+    #[test]
+    fn the_caller_predicates_match_lib_caller() {
+        let c = |j: &str| Caller::parse(j);
+        let human = c(r#"{"kind":"human","claude":true}"#);
+        assert!(human.human_session() && human.at_hand("human") && !human.pull());
+        assert!(!c(r#"{"kind":"human","claude":true,"headless":true}"#).human_session());
+        assert!(c(r#"{"kind":"human","tool":"agent-land"}"#).land());
+        assert!(c(r#"{"kind":"human","tool":"fleet-dispatch"}"#).pull());
+        assert!(c(r#"{"kind":"dispatch"}"#).pull());
+        assert!(!c(r#"{"kind":"human","item":"ar-1"}"#).at_hand("human"));
+        assert_eq!(
+            c(r#"{"kind":"dispatch","item":"ar-1"}"#).running_from(),
+            "item:ar-1"
+        );
+        assert!(human.hand("human", true) && !human.hand("session", true));
+    }
+}

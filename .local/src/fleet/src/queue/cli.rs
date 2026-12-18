@@ -10,8 +10,8 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, addrun, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent,
-    lock, miss, owners, store, story, storyops, tags, takesops,
+    addops, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent, lock, miss,
+    owners, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -27,9 +27,9 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-const SWITCHES: [&str; 5] = ["--shared", "--held", "--board-gate", "--json", "--all"];
+pub(crate) const SWITCHES: [&str; 5] = ["--shared", "--held", "--board-gate", "--json", "--all"];
 /// The flags every wrapper passes, whatever the op reads of them.
-const COMMON: [&str; 6] = [
+pub(crate) const COMMON: [&str; 6] = [
     "--dir",
     "--wait",
     "--miss-log",
@@ -668,7 +668,6 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
             .or_else(|| addstepops::op(&c))
-            .or_else(|| addrun::op(&c))
             .or_else(|| itemevent::op(&c))
             .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))

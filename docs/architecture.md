@@ -102,7 +102,6 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 
 | Tool | Libs | Verdict | Carried by | System |
 | --- | --- | --- | --- | --- |
-| `agent-queue` | `add.sh` | Rust, `fleet` crate `src/queue/` (its steps are `addrun.rs`) | ar-8627 (P85) | dispatch |
 | `agent-queue` | `holds.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |
 | `agent-queue` | `plan.sh`, `row-parent.sh` | Rust, `src/queue/` | ar-8027 (P7) | dispatch |
 | `agent-queue` | `set.sh`, `settle.sh` | Rust, `src/queue/` | ar-8028 (P8) | dispatch |

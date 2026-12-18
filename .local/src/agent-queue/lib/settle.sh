@@ -981,3 +981,7 @@ cancel_opt() {
       case "$as" in done | duplicate | moot) ;; *) die "--as is done, duplicate or moot, not $as" ;; esac ;;
   esac
 }
+
+# row_last_done <board>:<key> -> the newest done item naming the row (`row:`, or `from: board:`, as
+# item_row reads it), as latest_done orders a slug's.
+row_last_done() { aq_store row-last-done --row "$1" || store_rc $? || return 0; }
