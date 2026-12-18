@@ -169,9 +169,7 @@ cmd_ensure() {
           grep -qxF -- "$win"; then
         kept=$((kept + 1)); continue
       fi
-      if [ "$ondemand" = 1 ] && [ "$name" != "$want" ]; then
-        deferred=$((deferred + 1)); continue
-      fi
+      [ "$ondemand" = 1 ] && [ "$name" != "$want" ] && { deferred=$((deferred + 1)); continue; }
       local wid
       wid="$(tmux -L "$srv" new-window -d -P -F '#{window_id}' -t "$sess:" -n "$win" -c "$dir" 2>/dev/null)" || continue
       # Before the startup command, so the shell's first prompt already sees it and the
@@ -185,9 +183,7 @@ cmd_ensure() {
       kept=$((kept + 1))
       continue
     fi
-    if [ "$ondemand" = 1 ] && [ "$name" != "${want%%:*}" ]; then
-      deferred=$((deferred + 1)); continue
-    fi
+    [ "$ondemand" = 1 ] && [ "$name" != "${want%%:*}" ] && { deferred=$((deferred + 1)); continue; }
     # A declared dir that does not exist means "this session does not belong on this
     # machine": e.g. lab.conf names ~/dev/bnb/platform,
     # which is Linux-only, so a manifest can stay identical on every machine.
@@ -661,9 +657,8 @@ cmd_land() {
     cmd_land "${back%%/*}" "${back#*/}"
   fi
 
-  # An explicit session (and window) is passed through so ensure wakes it if it is on demand
-  # (`?name`, `?session:window`): that is how `goto`, Prefix+f and Prefix+i reach one that is
-  # not running.
+  # An explicit session (and window) is passed through so ensure wakes an on-demand one (`?name`,
+  # `?session:window`): that is how `goto`, Prefix+f and Prefix+i reach one that is not running.
   case "$mode" in
     last|root|page) ;;
     *)         want="$mode" ;;
