@@ -252,7 +252,8 @@ attach_skills() {
 # attach_recall -> one line when the warm-up failed, nothing otherwise. A pull that changed claude-recall's
 # code or the prefix confs it reads gives `claude-recall stats` a new event cache, and the first read
 # then scans the whole 30-day window: 9.2s on the lease holder at 2026-12-17 20:48, the first read after
-# #6150 (ar-10316). --warm builds that cache here, as a build, and returns at once when it exists.
+# #6150 (ar-10316). --warm builds that cache here, as a build; with the file there it adds what transcripts grew
+# since, which the recall-warm runner also does every 15 minutes (ar-10360).
 attach_recall() {
   local out rc
   [ -x "$RECALL" ] || return 0

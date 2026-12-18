@@ -228,22 +228,55 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   assert_output --partial '"calls":1,"sessions":1'
 }
 
-@test "--warm: builds the event cache a stats read then uses, silently; a cache already there is left alone (ar-10316)" {
+@test "--warm: builds the event cache a stats read then uses, silently; a failed write is exit 1 (ar-10316)" {
   run "$RECALL" stats --since 2026-10-01 --warm
   assert_success
   assert_output ""
   [ -s "$CLAUDE_RECALL_CACHE"/stats-*.json ]
-  before="$(cat "$CLAUDE_RECALL_CACHE"/stats-*.json)"
-  echo '{"type":"user","entrypoint":"sdk-cli","cwd":"/home/u/other","timestamp":"2026-10-20T10:00:00Z","message":{"role":"user","content":"<command-name>/one-shot</command-name>"}}' >> "$P/s2.jsonl"
-  run "$RECALL" stats --since 2026-10-01 --warm
-  assert_success
-  [ "$before" = "$(cat "$CLAUDE_RECALL_CACHE"/stats-*.json)" ]
-  run row slash one-shot <<<"$(stats)"
-  assert_output --partial '"calls":3,"sessions":2'
   [ "$(ls "$CLAUDE_RECALL_CACHE" | wc -l)" -eq 1 ]
   rm "$CLAUDE_RECALL_CACHE"/stats-*.json && chmod 500 "$CLAUDE_RECALL_CACHE"
   run "$RECALL" stats --since 2026-10-01 --warm
   chmod 700 "$CLAUDE_RECALL_CACHE"
   assert_failure 1
+  assert_output --partial 'cache not written'
+}
+
+@test "--warm: a cache already there takes what transcripts grew since, so the next read fills nothing; no growth writes nothing (ar-10360)" {
+  run "$RECALL" stats --since 2026-10-01 --warm
+  assert_success
+  cache=$(echo "$CLAUDE_RECALL_CACHE"/stats-*.json)
+  before="$(cat "$cache")"
+  echo '{"type":"user","entrypoint":"sdk-cli","cwd":"/home/u/other","timestamp":"2026-10-20T10:00:00Z","message":{"role":"user","content":"<command-name>/one-shot</command-name>"}}' >> "$P/s2.jsonl"
+  run "$RECALL" stats --since 2026-10-01 --warm
+  assert_success
+  assert_output ""
+  [ "$before" != "$(cat "$cache")" ]
+  # an older mtime than any write this test could make: a read or warm that writes moves it
+  touch -d '2 hours ago' "$cache"
+  stamp=$(stat -c %Y "$cache")
+  run row slash one-shot <<<"$(stats)"
+  assert_output --partial '"calls":3,"sessions":2'
+  [ "$(stat -c %Y "$cache")" = "$stamp" ]
+  run "$RECALL" stats --since 2026-10-01 --warm
+  assert_success
+  [ "$(stat -c %Y "$cache")" = "$stamp" ]
+  [ "$(ls "$CLAUDE_RECALL_CACHE" | wc -l)" -eq 1 ]
+}
+
+@test "warm.sh, the recall-warm runner: warms the cache and declares WORKED; a failed warm is FAILED with its reason (ar-10360)" {
+  local warm="$REPO_ROOT/.local/src/claude-recall/warm.sh" state="$AGENTCTL_STATE_DIR/recall-warm/last-outcome"
+  AGENTCTL_NAME=recall-warm run "$warm"
+  assert_success
+  [ -s "$CLAUDE_RECALL_CACHE"/stats-*.json ]
+  run cat "$state"
+  assert_output --partial WORKED
+  rm "$CLAUDE_RECALL_CACHE"/stats-*.json && chmod 500 "$CLAUDE_RECALL_CACHE"
+  AGENTCTL_NAME=recall-warm run "$warm"
+  chmod 700 "$CLAUDE_RECALL_CACHE"
+  assert_failure 1
+  run cat "$state"
+  assert_output FAILED
+  run tail -n 1 "$AGENTCTL_STATE_DIR/recall-warm/activity.log"
+  assert_output --partial 'outcome=FAILED'
   assert_output --partial 'cache not written'
 }

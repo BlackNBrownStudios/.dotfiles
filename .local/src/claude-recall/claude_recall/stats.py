@@ -374,13 +374,13 @@ def stats_kinds(a):
 
 
 def warm(cache, since_epoch):
-    """stats --warm: build the event cache when this scan shape has none, and print nothing. A
-    change to the package or its rules is a new shape, whose first read scans the whole window
-    (9.2 s on the lease holder, ar-10316), so dotfiles-autopull runs this at deploy. Exit 1 when
-    there was something to write and the file is still missing (save said why)."""
-    if not cache.path.exists():
-        cache.save(transcripts(cache, since_epoch)[1])
-    return 1 if cache.dirty and not cache.path.exists() else 0
+    """stats --warm: bring this scan shape's event cache up to date, and print nothing. A change
+    to the package or its rules is a new shape, whose first read scans the whole window (9.2 s on
+    the lease holder, ar-10316), so dotfiles-autopull runs this at deploy; a current file still
+    goes stale as transcripts grow (2 h of growth read 10.5 s at load 17.8, ar-10360), so the
+    recall-warm runner runs it every 15 minutes. Nothing grew: nothing is written. Exit 1 when
+    the write failed (save said why)."""
+    return 0 if cache.save(transcripts(cache, since_epoch)[1]) else 1
 
 
 def cmd_stats(a):

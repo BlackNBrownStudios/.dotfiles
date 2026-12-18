@@ -143,10 +143,11 @@ class EventCache:
         return self.files.get(str(path), (0, 0, None, []))[3]
 
     def save(self, live):
-        """Write the cache, less the transcripts that are gone, when a run changed it."""
+        """Write the cache, less the transcripts that are gone, when a run changed it. False when
+        that write failed (it says why), True otherwise."""
         gone = [k for k in self.files if k not in live]
         if not self.dirty and not gone:
-            return
+            return True
         for k in gone:
             del self.files[k]
         try:
@@ -158,7 +159,7 @@ class EventCache:
             os.replace(tmp, self.path)
         except OSError as e:
             print(f"claude-recall stats: cache not written ({e})", file=sys.stderr)
-            return
+            return False
         now = time.time()
         for old in self.path.parent.glob("stats-*"):
             try:
@@ -166,3 +167,4 @@ class EventCache:
                     old.unlink()
             except OSError:
                 pass   # a concurrent run removed it first
+        return True
