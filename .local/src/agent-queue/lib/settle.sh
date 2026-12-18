@@ -901,20 +901,17 @@ cancel_row_check() {
   die "$(fm_get "$1" slug) works board row $row, and a plain cancel hands that row back to run again: --as done|duplicate|moot --why \"<what did it, what it duplicates, or why it is no longer needed>\" drops the row; to hand it back behind what holds it, agent-queue return $(fm_get "$1" slug) --why \"<why>\" --gate <tag> (owned by another item: --gate after/<that item's row id>)"
 }
 
-# ask_offers_cancel <id> -> whether the ask offers a cancel or drop option (AQ_CANCEL_ANSWERS), the only
-# answer that takes the human's work off the queue (cancel_guard, human-work).
-ask_offers_cancel() {
-  local opts
-  opts="$(ask_options "$1" | sed 's/[=[:space:]].*//; s/[.,;:!]$//' | tr '[:upper:]' '[:lower:]')"
-  grep -qxE "$AQ_CANCEL_ANSWERS" <<<"$opts"
-}
-
-# ask_names <ask file> <slug> -> whether the ask names the item's whole slug: grep -w took fix-ci from an
-# ask about fix-ci-2 (ar-2717). A period ends it only at a sentence end, so mkt-17.2 is not mkt-17.
-ask_names() {
-  local sl; sl="$(printf '%s' "$2" | sed 's/[.+]/\\&/g')"
-  grep -qE -- "(^|[^A-Za-z0-9_.-])$sl([^A-Za-z0-9_.-]|\$|\.([^A-Za-z0-9_-]|\$))" "$1"
-}
+# The cancel_guard matchers are store ops (fleet src/queue/cancel.rs), the same engine the greps were:
+# ask_offers_cancel <id> -> whether the ask offers a cancel or drop option, the only answer that takes the
+# human's work off the queue (cancel_guard, human-work); ask_names <ask file> <slug> -> whether the ask names
+# the item's whole slug (grep -w took fix-ci from an ask about fix-ci-2, ar-2717); cancel_answer, cancel_word
+# and cancel_not read their one argument (an answer is cancel or drop; a quote says cancel or drop; a quote
+# says not, don't, never or keep).
+ask_offers_cancel() { aq_store ask-offers-cancel "$1" --asks "$AQ_ASKS" || store_rc $?; }
+ask_names() { aq_store ask-names "$2" --file "$1" || store_rc $?; }
+cancel_answer() { aq_store cancel-answer <<<"$1" || store_rc $?; }
+cancel_word() { aq_store cancel-word <<<"$1" || store_rc $?; }
+cancel_not() { aq_store cancel-not <<<"$1" || store_rc $?; }
 
 # cancel_guard <file> <ask> -> die when a session or script cancels work the human asked for (human_work)
 # without an answered ask that names the item: an answer about other work is not one about this. Any
@@ -939,10 +936,10 @@ cancel_guard() {
     # gate: aq-cancel-guard
     [ -z "$pend" ] || die "$slug: ask $2 is $pend: --ask names an ask answered cancel or drop"
     ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"; ans="${ans,,}"
-    if ! grep -qxE "$AQ_CANCEL_ANSWERS" <<<"$ans"; then
+    if ! cancel_answer "$ans"; then
       # A worded answer counts when agent-ask reads exactly one option in it, and that one cancels.
       names="$(AGENT_ASK_ROOT="$AQ_ASKS" "$AQ_ASK" answer-names "$2" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
-      grep -qxE "$AQ_CANCEL_ANSWERS" <<<"$names" && [ "$(grep -c . <<<"$names")" = 1 ] \
+      cancel_answer "$names" && [ "$(grep -c . <<<"$names")" = 1 ] \
         || die "$slug: ask $2 is answered ${ans:-nothing}, not cancel or drop: --ask names an ask answered cancel or drop"
     fi
     # An empty by is legacy (before answered_by), when every answer was the human's. Kept 2026-12-05
@@ -964,7 +961,7 @@ cancel_guard() {
 }
 
 # quote_check <slug> <quote> -> die unless the quote is the human's words asking for a cancel: two words or
-# more, a cancel word (AQ_CANCEL_WORD, misspellings included), no not, don't, never or keep, and agent-ask
+# more, a cancel word (cancel_word, misspellings included), no not, don't, never or keep, and agent-ask
 # said finds them typed in this attended session in the last hour. Its proof is the words, not their
 # meaning: which item they are about is the session's reading, as it is for agent-ask answer --quote.
 # 2026-12-05: the human said "cancel it now" three times and each needed an ask posted first that
@@ -972,8 +969,8 @@ cancel_guard() {
 quote_check() {
   local said
   [ "$(wc -w <<<"$2")" -ge 2 ] || die "$1: --quote '$2' is one word: quote the human's sentence that asks for the cancel"
-  grep -qiE "$AQ_CANCEL_WORD" <<<"$2" || die "$1: --quote '$2' does not say cancel or drop: quote the human's words that ask for it"
-  ! grep -qiE "$AQ_CANCEL_NOT" <<<"$2" || die "$1: --quote '$2' says not, don't, never or keep: that is no ask to cancel"
+  cancel_word "$2" || die "$1: --quote '$2' does not say cancel or drop: quote the human's words that ask for it"
+  ! cancel_not "$2" || die "$1: --quote '$2' says not, don't, never or keep: that is no ask to cancel"
   said="$("$AQ_ASK" said --since "@$(( $(date +%s) - AQ_HUMAN_QUOTE_SECS ))" "$2" 2>&1)" \
     || die "$1: --quote is not the human's words in this session in the last hour: ${said:-agent-ask said failed}"
 }

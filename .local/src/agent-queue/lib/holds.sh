@@ -135,9 +135,6 @@ dead_ask_tag() {
   return 0
 }
 
-# ask_options <id> -> the ask's answer vocabulary, one option per line; nothing when it has none.
-ask_options() { aq_store ask-options "$1" --asks "$AQ_ASKS" || store_rc $?; }
-
 # pr_state <owner/repo#N> [now] -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
 # cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds). With `now`, for a proof that
 # it merged (landed_pr, drop --done-by), only a cached MERGED answers and any other state is read from its forge now

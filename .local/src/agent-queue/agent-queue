@@ -261,14 +261,7 @@ unset AGENT_QUEUE_BY
 AQ_ASK="${AGENT_ASK:-$AQ_BIN/agent-ask}"
 # How far back cancel --quote takes the human's words: agent-hold's HUMAN_QUOTE_SECS, the same hour.
 AQ_HUMAN_QUOTE_SECS=3600
-# A word of the human's that asks for a cancel (cancel_guard --quote), case-blind: cancel or drop, and the
-# misspellings typed in a hurry (cancle, ccancle, cnacle). 2026-12-05: the human typed 'yes ccancle it' and
-# then 'CANCLE IT NOW', and both read as no answer.
-AQ_CANCEL_WORD='(^|[^a-z])(c+a*n+a*c+[a-z]*l[a-z]*|drop(ped|s)?)([^a-z]|$)'
-# Words in a quote that say the human did not ask for the cancel (quote_check).
-AQ_CANCEL_NOT="(^|[^a-z])(not|don'?t|never|keep)([^a-z]|\$)"
-# The answers that cancel the human's work (cancel_guard): an ask's option of this name, answered with it.
-AQ_CANCEL_ANSWERS='cancel|drop'
+# The cancel words (cancel_guard, quote_check) are the matchers in fleet src/queue/cancel.rs.
 # review: its session ended or stopped at an open PR, which reap closes on the merge. A wait on the human
 # is no state: a live session in a dialog is a session status (fleet-sessions NEEDS), and an item whose run
 # stopped on an ask waits in queued/ held on its ask:<id> tag (holds.sh), so Needs you reads the asks.
@@ -682,7 +675,7 @@ OUTCOME_JQ='def outcome($exits; $unrated):
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="list next show stats mix gate admission plan-drift drop-evidence credit-of overlaps owner-check grant-names human-work glue"
+AQ_READ_VERBS="list next show stats mix gate admission plan-drift drop-evidence credit-of overlaps owner-check grant-names glue"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -713,7 +706,6 @@ case "${1:-}" in
   owner-check) shift; cmd_owner_check "$@" ;;
   grant-names) shift; cmd_grant_names "$@" ;;
   glue) shift; cmd_glue "$@" ;;
-  human-work) shift; cmd_human_work "$@" ;;
   outbox-filed) shift; cmd_outbox_filed "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;
   phases-resolve) shift; cmd_phases_resolve "$@" ;;
