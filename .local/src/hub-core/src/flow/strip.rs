@@ -1,6 +1,7 @@
 //! A state's strip on the rail: what came in and left in 24h, how long its items have waited,
-//! the work it held and its share of the in-flight work, and why work stops there. All of it is
-//! the snapshot's step (fleet-bench `pipeline_json`); a number it lacks is left out, never a 0.
+//! the work it held and its share of the in-flight work, and why work stops there (a land
+//! failure is said whole in on a PR's sublines instead). All of it is the snapshot's step
+//! (fleet-bench `pipeline_json`); a number it lacks is left out, never a 0.
 
 use crate::pipeline::{Pipeline, Step};
 
@@ -76,7 +77,9 @@ pub(super) fn strip(p: Option<&Pipeline>, step: &str) -> Vec<String> {
     if let Some((m, pct)) = p.and_then(|p| node_work(p, step)).filter(|w| w.0 > 0.0) {
         out.push(work_words(m, pct));
     }
-    let reasons = s.why.iter().filter(|r| r.reason != "runnable" && r.n > 0);
+    let reasons = (s.why.iter())
+        .filter(|r| r.reason != "runnable" && r.n > 0)
+        .filter(|r| super::land_cause(r.reason.full()).is_none());
     out.extend(reasons.take(REASONS).map(|r| {
         let reason = r.reason.full();
         let mut w: String = reason.chars().take(REASON_CHARS).collect();
