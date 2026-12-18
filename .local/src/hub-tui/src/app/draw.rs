@@ -48,8 +48,7 @@ impl App {
             // kept in view on it.
             let max = lines.len().saturating_sub(body.height as usize);
             self.scroll = self.scroll.min(max);
-            // The Projects, Tasks and Flow tabs' one section is the selected card or row, kept in
-            // view.
+            // Projects', Tasks' and Flow's one section is the selected card or row, kept in view.
             if let (Tab::Projects | Tab::Tasks | Tab::Flow, Some(&(_, at))) =
                 (self.tab, sections.first())
             {
