@@ -1,7 +1,8 @@
 //! fleet-shepherd's core in Rust: the lease, the log, the say verb and the acting samples a check
-//! runs (budget, PR park, takeover, close, shared reds, settle). The bash entry and its unported
-//! libs (check.sh, pass.sh) reach them through `fleet-shepherd store <op>` (cli), one-line
-//! wrappers in the entry, until the check and the pass are ported.
+//! runs (budget, PR park, takeover, close, shared reds, settle), and the read verbs (stats, stuck,
+//! passes, budget) the front runs and hub-core calls in process (stats). The bash entry and its
+//! unported libs (check.sh, pass.sh) reach the core through `fleet-shepherd store <op>` (cli),
+//! one-line wrappers in the entry, until the check and the pass are ported.
 
 mod budget;
 pub mod cli;
@@ -11,6 +12,7 @@ mod rows;
 mod say;
 mod screen;
 mod shared;
+pub mod stats;
 mod sys;
 mod takeover;
 

@@ -203,11 +203,11 @@ HEADER=$(
       names_ours=0 names_other=0
       for hn in "${HOLD_NAMES[@]}"; do
         [ "${#hn}" -ge 4 ] || continue
-        printf '%s %s\n' "$res" "$reason" | grep -qiwF -- "$hn" && names_ours=1
+        grep -qiwF -- "$hn" <<<"$res $reason" && names_ours=1
       done
       for hn in "${HOLD_ALL[@]}"; do
         [ "${#hn}" -ge 4 ] || continue
-        printf '%s %s\n' "$res" "$reason" | grep -qiwF -- "$hn" && names_other=1
+        grep -qiwF -- "$hn" <<<"$res $reason" && names_other=1
       done
       bind=0
       if [ "$kind" = load ] || [ "$names_ours" -eq 1 ]; then bind=1

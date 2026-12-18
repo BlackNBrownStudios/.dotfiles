@@ -932,8 +932,13 @@ jobs:
           [ "$cut" = 0 ] || note+="; stopped at the deadline with $cut files unfinished"
           echo "- $(sed -n 's/^shard.sh: //p' "$RUNNER_TEMP/split" | tail -1); image ${{ matrix.kind }}; actual ${actual}s of test time in $((SECONDS - start))s wall$note" >>"$GITHUB_STEP_SUMMARY"
           exit $rc
+      # The JUnit is a diagnostic: the shard's result is its tests, so an artifact service timeout must
+      # not red a green shard (ar-8383). The gate's draw takes a missing one as a gap, and a full run
+      # missing one saves no weights table. The function trace below stays fatal: it is the sweep's
+      # whole input to the trace map. tests/unit/ci_tier_uploads.bats pins both.
       - name: Upload JUnit
         if: ${{ !cancelled() }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: junit-${{ matrix.tier }}-${{ strategy.job-index }}
@@ -1003,6 +1008,7 @@ jobs:
         run: tests/docker.sh test-ui-inner
       - name: Upload JUnit
         if: ${{ !cancelled() }}
+        continue-on-error: true  # a diagnostic, as in the fast job (ar-8383)
         uses: actions/upload-artifact@v4
         with:
           name: junit-ui-tmux-${{ matrix.tmux }}
@@ -1011,6 +1017,7 @@ jobs:
           retention-days: 14
       - name: Upload failure screens
         if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: screens-tmux-${{ matrix.tmux }}
@@ -1113,11 +1120,16 @@ jobs:
         continue-on-error: true
         env:
           SAVED: ${{ steps.find.outputs.run || steps.bridge.outputs.cache-matched-key }}
+          SHARDS: ${{ needs.weights.outputs.matrix }}
         run: |
           for t in unit integ editors; do
             ! compgen -G "junit/junit-$t-*" >/dev/null || tests/shard.sh --junit "$t" junit/junit-$t-*
           done >"$RUNNER_TEMP/run.tsv"
           grep -qv '^#' "$RUNNER_TEMP/run.tsv" || { echo "::warning::no fast JUnit in this run, so main's shard weights table stays as it was"; exit 1; }
+          # A full run starts the table over, so a green shard whose JUnit upload failed (it does not
+          # gate, ar-8383) would drop its files from the table: such a run saves nothing.
+          want=$(grep -o '"tier":' <<<"$SHARDS" | wc -l) got=$(find junit -mindepth 1 -maxdepth 1 -name 'junit-*' ! -name 'junit-ui-*' | wc -l)
+          [ "$FULL" != true ] || [ "$got" -ge "$want" ] || { echo "::warning::$got of $want fast shards uploaded JUnit, so this full run leaves main's shard weights table as it was"; exit 1; }
           old=()
           [ "$FULL" = true ] || [ ! -s .shard-weights.tsv ] || old=(.shard-weights.tsv)
           tests/shard.sh --merge "${old[@]}" "$RUNNER_TEMP/run.tsv" >"$RUNNER_TEMP/table.tsv"

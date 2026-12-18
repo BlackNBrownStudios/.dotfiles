@@ -7,7 +7,9 @@
 //! --session --window`.
 //! - `log [--rundown T | --heading] -- TEXT | -`, `lease`, `write-lease HOLDER SID`,
 //!   `tag-pane EXPIRES [PANE]`, `holds`: the lease and the shepherd log.
-//! - `budget -- TEXT`: the size and dollars an item's text is held to.
+//! - `urgent-re`: the default FLEET_SHEPHERD_URGENT_RE (stats.rs, its one home).
+//! - `pass-status ID`, `pass-place ID [PANE]`: a pass session's claude status and its pane's tmux
+//!   row on `--server` (stats.rs's `Reader`, their one home); `pass-place` exits 1 with no pane.
 //! - `budget-sample`, `pr-park-sample`, `takeover-sample`, `close-sample`, `shared-sample`,
 //!   `settle`: the acting samples a check runs.
 //! - `say -- REF [--fact F] TEXT`: a pass's nudge.
@@ -15,7 +17,7 @@
 //!
 //! Exit codes are the bash functions' own; EX_USAGE is a call the op does not know.
 
-use super::{budget, close, ledger, say, shared, sys, takeover, Ctx};
+use super::{budget, close, ledger, say, shared, stats, sys, takeover, Ctx};
 use crate::call::Call;
 use std::io::Write;
 use std::path::PathBuf;
@@ -141,7 +143,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             ledger_set()?;
             ledger::holds(&ctx)
         }
-        "budget" => budget::budget_op(&ctx, words),
+        "urgent-re" | "pass-status" | "pass-place" => stats_op(c, &ctx)?,
         "say" => {
             ledger_set()?;
             state_set()?;
@@ -160,6 +162,31 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             state_set()?;
             sample(&ctx)
         }
+    })
+}
+
+/// The ops stats.rs serves the bash: the default urgent regex, and a running pass's status and
+/// pane row on `--server` (exit 1 with no pane), read through the shared libs beside this binary.
+fn stats_op(c: &Call, ctx: &Ctx) -> Result<i32, String> {
+    if c.op == "urgent-re" {
+        exactly(c, 0, 0)?;
+        println!("{}", stats::URGENT_RE);
+        return Ok(0);
+    }
+    exactly(c, 1, if c.op == "pass-place" { 2 } else { 1 })?;
+    let r = stats::Reader::new(crate::front::local()?, ctx.ledger.clone());
+    let id = &c.words[0];
+    if c.op == "pass-status" {
+        println!("{}", r.status(id));
+        return Ok(0);
+    }
+    let pane = c.words.get(1).map_or("", String::as_str);
+    Ok(match r.place_row(need(c, "--server")?, id, pane) {
+        Some(row) => {
+            println!("{}", row.join("\t"));
+            0
+        }
+        None => 1,
     })
 }
 
