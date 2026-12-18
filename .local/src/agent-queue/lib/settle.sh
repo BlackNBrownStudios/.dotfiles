@@ -481,7 +481,7 @@ cmd_settle_after() {
   local err rc=0
   # A return files no ask, and settle_chain re-reads the chain under the queue lock: the settle lock goes.
   exec 9>&-
-  err="$(scratch_mktemp)"
+  err="$(scratch_mktemp)" || { echo "agent-queue: no scratch dir for the return of $slug's chain, so it is left queued" >&2; return 1; }
   ( lock; settle_chain "$slug" || { unlock; exit 0; }
     return_chain "$slug" "$slug failed" "" "" "$slug" "$(settle_cause "$slug" "$end")" ) 2>"$err" || rc=$?
   why="$(grep -m1 . "$err")"; cat "$err" >&2; rm -f "$err"
@@ -636,7 +636,7 @@ settle_ask() {
 settle_post() {
   local prof err aid
   prof="$(fm_get "$2" profile)"
-  err="$(scratch_mktemp)"
+  err="$(scratch_mktemp)" || { echo "no scratch dir for agent-ask's stderr"; return 1; }
   aid="$(env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u TMUX -u TMUX_PANE -u AGENTCTL_NAME \
     AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP" "$AQ_ASK" post --kind gate --project "$(fm_get "$2" project)" \
     ${prof:+--profile "$prof"} \
@@ -737,7 +737,7 @@ settle_dead_ask() {
   fi
   [ -z "$rowless" ] || { dead_ask_post "$slug" "${rowless# } has no board row to carry the gate"; return; }
   exec 9>&-
-  err="$(scratch_mktemp)"
+  err="$(scratch_mktemp)" || { echo "agent-queue: no scratch dir for the return of $slug's chain, so it is left queued" >&2; return 1; }
   ( lock; dead_ask_chain "$slug" || { unlock; exit 0; }
     return_chain "$slug" "its $da hold never releases" "" "" ) 2>"$err" || rc=$?
   why="$(grep -m1 . "$err")"; cat "$err" >&2; rm -f "$err"

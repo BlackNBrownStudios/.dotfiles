@@ -26,7 +26,7 @@ fn day_stamp(t: i64) -> String {
     format!("{} {} UTC", &iso[..10], &iso[11..16])
 }
 
-fn mkdir_ledger(ctx: &Ctx) -> Result<(), String> {
+pub(super) fn mkdir_ledger(ctx: &Ctx) -> Result<(), String> {
     std::fs::create_dir_all(&ctx.ledger)
         .map_err(|_| format!("cannot create {}", ctx.ledger.display()))
 }

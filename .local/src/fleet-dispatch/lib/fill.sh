@@ -697,25 +697,19 @@ promote() {
   fi
   [ "${#rm[@]}" = 0 ] || np "$prof" ptask "$project" "${flag[@]}" tag "${rm[@]}" "$id" >/dev/null 2>&1 ||
     say "promote $id: queued, but its cleared gates (${gates[*]}) are still on its row"
-  ! to_agent_lane "$prof" "$project" "$id" "promote $id: queued" "$lane" "$line" || lane=agent
+  ! to_agent_lane "$prof" "$project" "$id" "promote $id: queued" "$lane" || lane=agent
   promoted_log "$project" "$lane" "$id" "$slug" "${title:-$key}" "$tags" "$plan"; echo "queued $project: $id"
 }
 
-# to_agent_lane <profile> <project> <id> <what> <sheet> <row line> -- a human-owned row that is now agent work (queued by
-# promote, or answered by the human) becomes the agent's, its id kept. On the human sheet it moves to the project's
-# agent board (notes re-points an active item's lane, agent-queue rehome, and retags an #owner/ tag), so no agent
-# works a row on the human sheet and the H count holds only what waits on the human (ar-7495). On the agent board
-# (tagged #owner/human) it moves nowhere, so its tag flips in place (ptask owner, ar-7683); one already the agent's
-# there is left as it is. A row notes will not move or retag stays as it is, said as "<what>, but ..."; exit 1.
+# to_agent_lane <profile> <project> <id> <what> <owner> -- a human-owned row that is now agent work (queued by promote, or
+# answered by the human) becomes the agent's, its id kept: `ptask owner` retags it #owner/agent in place on the project's one
+# sheet and re-points an active item's lane (agent-queue rehome), so no agent works a human row and the H count holds only
+# what waits on the human (ar-7495, ar-7683). <owner> is the row's lane as `notes board --json` reads it; a row the agent
+# owns already is left as it is. A row notes will not retag stays as it is, said as "<what>, but ..."; exit 1.
 to_agent_lane() {
-  if [ "$5" = human ]; then
-    np "$1" ptask "$2" lane agent "$3" >/dev/null 2>&1 </dev/null && return 0
-    say "$4, but notes would not move $3 to the $2 agent board"
-  elif row_human_owned "$6"; then
-    np "$1" ptask "$2" owner "$3" agent >/dev/null 2>&1 </dev/null && return 0
-    say "$4, but notes would not retag $3 #owner/agent"
-  else return 0
-  fi
+  [ "$5" = human ] || return 0
+  np "$1" ptask "$2" owner "$3" agent >/dev/null 2>&1 </dev/null && return 0
+  say "$4, but notes would not retag $3 #owner/agent"
   return 1
 }
 
@@ -838,12 +832,12 @@ pull_closed_after() {
   printf '%s' "$now" >"$AFTER_PENDING.tmp" && mv "$AFTER_PENDING.tmp" "$AFTER_PENDING"
 }
 
-# take_approved_rows -- an open human-owned row (its #owner/ tag, else the human sheet; not an epic or a parent) whose gates all read clear and that
+# take_approved_rows -- an open human-owned row (its #owner/ tag, else the human's; not an epic or a parent) whose gates all read clear and that
 # carries one naming its answer, #ask/<id>/<option>, is agent work now: the human picked that option, so it
-# moves to the agent board on the pass that sees it (`notes ptask <p> lane agent <id>`, same id, its #ask gate
+# becomes the agent's on the pass that sees it (`notes ptask <p> owner <id> agent`, same id, its #ask gate
 # kept), whatever the queue's room, and picks starts it there as the committed work a cleared gate makes it. A
 # bare #ask/<id> clears on any answer, so it approves nothing. A current skip naming a capabilities.md key
-# (physical, pay, ...) keeps it on the sheet: an answer settles a decision, not an act only the human can do. So
+# (physical, pay, ...) keeps it the human's: an answer settles a decision, not an act only the human can do. So
 # does a row on the human-merge list (t3_skip_into), whose merge is the human's, and a row of a project
 # before dev or off (exits_eligible), as its agent rows would. On 2026-12-03 nine rows of one app the human
 # answered take-all on 12-01 still sat on their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
@@ -874,8 +868,8 @@ take_approved_rows() {
     why=$(jq -r --slurpfile keys <(printf '%s\n' "$keys") 'if .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys[0] | index($c)) != null)
       then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
     if [ -n "$why" ]; then logline "take_approved_rows: human row $id stays on the sheet: $why"; continue; fi
-    ! to_agent_lane "$prof" "$pj" "$id" "take_approved_rows: human row $id is answered" "$sh" "$raw" ||
-      logline "take_approved_rows: human row $id is answered, moved to the $pj agent board"
+    ! to_agent_lane "$prof" "$pj" "$id" "take_approved_rows: human row $id is answered" "$sh" ||
+      logline "take_approved_rows: human row $id is answered, now #owner/agent on $pj"
   done 3<<<"$rows"
 }
 

@@ -153,7 +153,7 @@ The list draws from data one pass can read; anything heavier loads on select, in
 of them should draw, and making it the *script* is the better half of the choice here, because
 a panel can also run as a **window** command, where there is no popup border at all. A surface
 that renders identically in a popup, in a window, and from a bare shell is one fewer thing to
-reason about. `bind S` + `agent-panel` has
+reason about. `bind g` + `agent-panel` has
 shipped this pairing all along.
 
 ## Dispatch: always reject an unknown verb

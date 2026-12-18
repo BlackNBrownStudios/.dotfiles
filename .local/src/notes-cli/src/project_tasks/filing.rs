@@ -801,8 +801,8 @@ pub(crate) fn filed_on(line: &str) -> Option<String> {
 
 /// Turn the lists waiting in this sheet's `## Inbox` into one line per ask
 /// (`sheet::split_lists`), the first step of a triage sweep.
-pub fn inbox_split(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
-    let Some((path, content)) = sheet_and_content(p, name, lane)? else {
+pub fn inbox_split(p: &Profile, name: &str) -> Result<i32> {
+    let Some((path, content)) = sheet_and_content(p, name)? else {
         return Ok(0);
     };
     let (out, lists) = sheet::split_lists(&content, sheet::INBOX);
@@ -816,8 +816,8 @@ pub fn inbox_split(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
 /// `notes ptask <name> inbox [--json]` - the lines waiting in `## Inbox`, oldest first:
 /// TSV `path<TAB>line<TAB>text`, or one JSON array of `{line, raw, text, details, typed}`,
 /// `typed` when the text already reads `type(area): title`.
-pub fn inbox(p: &Profile, name: &str, json: bool, lane: Lane) -> Result<i32> {
-    let (path, lines) = match sheet_and_content(p, name, lane)? {
+pub fn inbox(p: &Profile, name: &str, json: bool) -> Result<i32> {
+    let (path, lines) = match sheet_and_content(p, name)? {
         Some((path, content)) => (path, sheet::inbox_lines(&content)),
         None => (PathBuf::new(), Vec::new()),
     };
@@ -905,8 +905,8 @@ fn exact_line(lines: &[sheet::InboxLine], whole: &str) -> Result<Option<usize>> 
 /// `notes ptask <name> file <query> (--as "<type(area): title>"... | --dup <id>)` - take the
 /// first inbox line matching `<query>` off `## Inbox` and onto a board, in one write per
 /// sheet. `--as` files it as typed rows ([`new_rows`] stamps them, plus `filed:<today>`),
-/// on `--project`'s board and in `--owner`'s sheet when given (an `#agent` word in the line picks
-/// the agent sheet and stays off the rows); no `--as` files a line that is
+/// on `--project`'s sheet, owned by `--owner` when given (an `#agent` word in the line makes the
+/// rows the agent's and stays off them); no `--as` files a line that is
 /// typed already as written; `--dup` adds it to an open row. The human's words stay as a
 /// `was: <words>` detail line (none when filed as written), with the line's own detail lines
 /// after it. A row the grammar flags (a retired priority, two priorities, a retired tag) is
@@ -922,7 +922,6 @@ pub(crate) fn file(
     name: &str,
     pick: &Pick,
     how: &Filing,
-    lane: Lane,
 ) -> Result<i32> {
     file_via(
         p,
@@ -930,7 +929,6 @@ pub(crate) fn file(
         name,
         pick,
         how,
-        lane,
         FilePass::Fresh(crate::standing::SYSTEMS_BIN),
     )
 }
@@ -961,10 +959,9 @@ pub(super) fn file_via(
     name: &str,
     pick: &Pick,
     how: &Filing,
-    lane: Lane,
     pass: FilePass,
 ) -> Result<i32> {
-    let Some((src, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((src, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet, so no inbox");
     };
     let at = inbox_line(pick, &content)?;
@@ -985,9 +982,7 @@ pub(super) fn file_via(
         (Some(id), _) => join_row(&dest.base, &dest.path, id, &details)?,
         (None, Some(spec)) => match build_rows(p, log, &dest, &line, how, spec, &pass)? {
             Step::Ready { new_dest, written } => (new_dest, written),
-            Step::Relink(rows) => {
-                return file_via(p, log, name, pick, how, lane, FilePass::Linked(rows))
-            }
+            Step::Relink(rows) => return file_via(p, log, name, pick, how, FilePass::Linked(rows)),
             Step::Gated(why) => {
                 eprintln!("{why}");
                 return Ok(crate::gate::EXIT_GATED);
@@ -1043,8 +1038,8 @@ pub(super) fn filing_details(line: &sheet::InboxLine, as_is: bool) -> Vec<String
         .collect()
 }
 
-/// The sheet a filing of `line` goes to: an `#agent` word files its rows on the agent board (and
-/// stays off them), else the lane the caller named.
+/// The owner a filing of `line` gives its rows: an `#agent` word makes them the agent's (and
+/// stays off them), else the owner the caller named.
 pub(super) fn dest_lane(how: &Filing, line: &str) -> Lane {
     if matches!(how.how, How::Rows { .. }) && md::agent_tag(line) {
         Lane::Agent
@@ -1079,7 +1074,7 @@ fn resolve_dest(
     let lane = dest_lane(how, line);
     let name = how.project.as_deref().unwrap_or(name).to_string();
     let proj = projects::project_dir(p, &name)?;
-    let path = ensure_lane_sheet(p, &proj, &name, lane)?;
+    let path = ensure_task_sheet(&proj, &name)?;
     let same = same_sheet(src, &path);
     let base = if same {
         rest.to_string()
@@ -1154,7 +1149,7 @@ fn build_rows(
     let text = md::before_marker(&line.text);
     let texts = filing_texts(pass.linked(), spec.as_is, text, spec.texts)?;
     let to = spec.to.map(parse_to).transpose()?;
-    let cur = version_in(&dest.lane.dir(&dest.proj), &dest.base);
+    let cur = version_in(&dest.proj, &dest.base);
     if let Some(v) = to {
         refuse_behind(v, cur)?;
     }
@@ -1212,7 +1207,7 @@ fn rows_block(
         details,
     )?;
     let block = stamp_wants(block, want, dest.lane);
-    let block = crate::agent_sheet::stamp_lane(block, dest.lane, &dest.proj);
+    let block = crate::agent_sheet::stamp_owner(block, dest.lane);
     if let Some(why) = projects::row_findings(&block.join("\n"), false).first() {
         bail!("{why}, so nothing was filed");
     }
@@ -1370,7 +1365,7 @@ pub(super) fn link_standing(
         else {
             continue;
         };
-        let sheet = ensure_lane_sheet(p, proj_dir, name, Lane::Human)?;
+        let sheet = ensure_task_sheet(proj_dir, name)?;
         let content = fs::read_to_string(&sheet)?;
         let id = match crate::standing::find(&content, system) {
             Some(id) => id,

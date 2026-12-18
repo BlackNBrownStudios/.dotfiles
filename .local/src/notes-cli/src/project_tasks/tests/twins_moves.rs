@@ -346,63 +346,15 @@ fn done_rows_join_the_end_of_their_section() {
     );
 }
 
+// A sheet's roll-off files the closed row in the open version's agent note, the note the
+// window reads, whoever owns the row.
 #[test]
-fn archive_moves_done_rows_to_the_versions_note_the_proof_is_in() {
-    let root = std::env::temp_dir().join(format!("ptask-archive-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
-    let mut p = crate::config::test_profile(&root.to_string_lossy());
-    let projects = root.join("lab/projects/current");
-    let dir = projects.join("demo");
-    fs::create_dir_all(dir.join("agent")).unwrap();
-    let index = root.join("lab/projects/index.md");
-    fs::write(
-        &index,
-        "## Current\n- [[lab/projects/current/demo/summary|demo]]\n",
-    )
-    .unwrap();
-    fs::write(dir.join("summary.md"), "# demo\n").unwrap();
-    fs::write(
-        dir.join("README.md"),
-        "# demo\nVersion: v0.3.0 #beta\n\n## Tasks\n- [ ] human row\n",
-    )
-    .unwrap();
-    let board = BOARD.to_string();
-    fs::write(dir.join("agent/README.md"), &board).unwrap();
-    p.projects = Some(projects);
-    p.project_index = Some(index);
-    let log = Logger::new(root.join(".state/log"), false);
-
-    assert!(archive(&p, &log, "demo", false, Lane::Human).is_err());
-    archive(&p, &log, "demo", true, Lane::Agent).unwrap();
-    assert_eq!(
-        fs::read_to_string(dir.join("agent/README.md")).unwrap(),
-        board
-    );
-
-    archive(&p, &log, "demo", false, Lane::Agent).unwrap();
-    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
-    assert_eq!(
-            board,
-            "# demo - agent board\nVersion: v0.0.1\n\n## Tasks\n### Board\n- [ ] open row #high\n- [ ] open parent\n  - [x] a done subtask stays with its parent\n\n---\n### Done\n"
-        );
-    let note = fs::read_to_string(dir.join("agent/versions/v0.3.0.md")).unwrap();
-    assert!(
-            note.ends_with("## Done rows\n- [x] shipped row #high <!-- pr:12 -->\n  - with a note under it\n- [x] second shipped row\n"),
-            "{note}"
-        );
-    // nothing left to move is not an error
-    assert_eq!(archive(&p, &log, "demo", false, Lane::Agent).unwrap(), 0);
-    let _ = fs::remove_dir_all(&root);
-}
-
-// The roll-off of the agent board files the closed row in the human sheet's open version,
-// the note the window reads, not in v0.0.1 because the board has no Version line.
-#[test]
-fn an_agent_board_roll_off_lands_in_the_open_versions_note() {
-    let (root, dir) = board_project("rolloff", "v0.3.0");
-    let ctx = sweep_ctx(&dir, Lane::Agent, OLD_DONE_BOARD, false);
+fn a_sheet_roll_off_lands_in_the_open_versions_note() {
+    let (root, dir) = sheet_project("rolloff");
+    let sheet = old_done_sheet("v0.3.0");
+    let ctx = sweep_ctx(&dir, &sheet, false);
     assert_eq!(ctx.open, Some((0, 3, 0)));
-    let t = tidy(&dir, "demo", Lane::Agent, OLD_DONE_BOARD, &ctx, None, false).unwrap();
+    let t = tidy(&dir, "demo", &sheet, &ctx, None, false).unwrap();
     assert_eq!(t.archived, 1);
     let note = fs::read_to_string(dir.join("agent/versions/v0.3.0.md")).unwrap();
     assert!(note.contains("id:d-1"), "{note}");
@@ -413,14 +365,16 @@ fn an_agent_board_roll_off_lands_in_the_open_versions_note() {
     let _ = fs::remove_dir_all(&root);
 }
 
-// A done row aimed at a later version waits on the board for it, as on the human sheet.
+// A done row aimed at a later version waits on the sheet for it.
 #[test]
-fn an_agent_board_keeps_a_done_row_aimed_at_a_later_version() {
-    let (root, dir) = board_project("later", "v0.3.0");
-    let board =
-        format!("{OLD_DONE_BOARD}- [x] later one #v0.4.0 <!-- id:d-2 done:2020-01-01 -->\n");
-    let ctx = sweep_ctx(&dir, Lane::Agent, &board, false);
-    let t = tidy(&dir, "demo", Lane::Agent, &board, &ctx, None, false).unwrap();
+fn a_sheet_keeps_a_done_row_aimed_at_a_later_version() {
+    let (root, dir) = sheet_project("later");
+    let sheet = format!(
+        "{}- [x] later one #v0.4.0 <!-- id:d-2 done:2020-01-01 -->\n",
+        old_done_sheet("v0.3.0")
+    );
+    let ctx = sweep_ctx(&dir, &sheet, false);
+    let t = tidy(&dir, "demo", &sheet, &ctx, None, false).unwrap();
     assert_eq!(t.archived, 1);
     assert!(t.content.contains("id:d-2") && !t.content.contains("id:d-1"));
     let _ = fs::remove_dir_all(&root);
@@ -429,51 +383,13 @@ fn an_agent_board_keeps_a_done_row_aimed_at_a_later_version() {
 // Negative control: a project whose open version is v0.0.1 still archives into v0.0.1.
 #[test]
 fn a_project_at_v0_0_1_still_archives_into_v0_0_1() {
-    let (root, dir) = board_project("v001", "v0.0.1");
-    let ctx = sweep_ctx(&dir, Lane::Agent, OLD_DONE_BOARD, false);
+    let (root, dir) = sheet_project("v001");
+    let sheet = old_done_sheet("v0.0.1");
+    let ctx = sweep_ctx(&dir, &sheet, false);
     assert_eq!(ctx.open, Some((0, 0, 1)));
-    tidy(&dir, "demo", Lane::Agent, OLD_DONE_BOARD, &ctx, None, false).unwrap();
+    tidy(&dir, "demo", &sheet, &ctx, None, false).unwrap();
     let note = fs::read_to_string(dir.join("agent/versions/v0.0.1.md")).unwrap();
     assert!(note.contains("id:d-1"), "{note}");
-    let _ = fs::remove_dir_all(&root);
-}
-
-// The rows misfiled into v0.0.1 since the window opened move to the open note; older ones,
-// rows with no day, and a project at v0.0.1 stay.
-#[test]
-fn rehome_moves_only_the_rows_closed_since_the_window_opened() {
-    let (root, dir) = board_project("rehome", "v0.3.0");
-    let versions = dir.join("agent/versions");
-    fs::create_dir_all(&versions).unwrap();
-    fs::create_dir_all(dir.join("sprints")).unwrap();
-    fs::write(
-            dir.join("sprints/v0.3.0.md"),
-            "# demo v0.3.0 sprint\n\n## Committed\n<!-- window: opened=2026-11-19 due=2026-11-19 -->\n- a row <!-- id:c-1 -->\n<!-- /window -->\n",
-        )
-        .unwrap();
-    fs::write(
-            versions.join("v0.0.1.md"),
-            "# demo v0.0.1 - agent notes\n\n## Notes\n\n## Done rows\n- [x] old <!-- id:o-1 done:2026-11-01 -->\n- [x] new <!-- id:n-1 done:2026-11-19 -->\n  - a child line\n- [x] undated <!-- id:u-1 -->\n",
-        )
-        .unwrap();
-    assert_eq!(rehome_rows(&dir, "demo", true).unwrap(), 1);
-    assert!(fs::read_to_string(versions.join("v0.0.1.md"))
-        .unwrap()
-        .contains("id:n-1"));
-    assert_eq!(rehome_rows(&dir, "demo", false).unwrap(), 1);
-    let from = fs::read_to_string(versions.join("v0.0.1.md")).unwrap();
-    assert!(from.contains("id:o-1") && from.contains("id:u-1"), "{from}");
-    assert!(
-        !from.contains("id:n-1") && !from.contains("a child line"),
-        "{from}"
-    );
-    let to = fs::read_to_string(versions.join("v0.3.0.md")).unwrap();
-    assert!(
-        to.contains("id:n-1") && to.contains("  - a child line"),
-        "{to}"
-    );
-    // a second run has nothing left to move
-    assert_eq!(rehome_rows(&dir, "demo", false).unwrap(), 0);
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -486,7 +402,7 @@ fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
     let mut p = crate::config::test_profile(&root.to_string_lossy());
     let projects = root.join("lab/projects/current");
     let dir = projects.join("demo");
-    fs::create_dir_all(dir.join("agent")).unwrap();
+    fs::create_dir_all(&dir).unwrap();
     let index = root.join("lab/projects/index.md");
     fs::write(
         &index,
@@ -499,9 +415,9 @@ fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
         "# demo\n\n## Tasks\n- [ ] epic(core): the epic <!-- id:dm-1 -->\n",
     )
     .unwrap();
-    fs::write(
-            dir.join("agent/README.md"),
-            "# demo - agent board\n\n## Tasks\n\
+    crate::agent_sheet::fixture::add_agent_rows(
+            &dir,
+            "## Tasks\n\
              - [x] feat(a): split parent #size/m #of/dm-1 <!-- id:dm-2 dropped: split into dm-6 -->\n\
              - [x] chore(a): pin bump #size/s #of/dm-2 <!-- id:dm-3 dropped: on the sheet -->\n  goal: g\n  check: c\n\
              - [x] feat(b): lone parent #size/m <!-- id:dm-4 dropped: stale -->\n\
@@ -511,8 +427,7 @@ fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
              - [x] chore(d): under another project #size/s #of/zz-9 <!-- id:dm-8 dropped: x -->\n  goal: g\n  check: c\n\
              - [x] feat(e): closed, under another project #size/m #of/zz-9 <!-- id:dm-9 dropped: x -->\n\
              - [x] chore(e): under it #size/s #of/dm-9 <!-- id:dm-10 dropped: x -->\n  goal: g\n  check: c\n",
-        )
-        .unwrap();
+        );
     p.projects = Some(projects);
     p.project_index = Some(index);
     let log = Logger::new(root.join(".state/log"), false);
@@ -523,7 +438,7 @@ fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
             "{id}"
         );
     }
-    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let board = fs::read_to_string(dir.join("README.md")).unwrap();
     let row = |id: &str| {
         board
             .lines()
@@ -572,29 +487,28 @@ fn closed_parent_fixture(tag: &str) -> (PathBuf, Profile, PathBuf) {
     let dir = projects.join("demo");
     let other = projects.join("other");
     fs::create_dir_all(dir.join("agent/versions")).unwrap();
-    fs::create_dir_all(other.join("agent")).unwrap();
+    fs::create_dir_all(&other).unwrap();
     let index = root.join("lab/projects/index.md");
     let files = [
         (other.join("summary.md"), "# other\n"),
         (
-            other.join("agent/README.md"),
-            "# other - agent board\n\n## Tasks\n\
-             - [ ] feat(x): an open row in another project #size/s <!-- id:ot-1 -->\n\
-             - [x] feat(y): closed under ot-1 #size/s #of/ot-1 <!-- id:ot-2 done:2026-11-30 pr:x#4 -->\n\
-             - [x] feat(z): closed and lone #size/s <!-- id:ot-3 dropped: x -->\n",
+            other.join("README.md"),
+            "# other\n\n## Tasks\n\
+             - [ ] feat(x): an open row in another project #size/s #owner/agent <!-- id:ot-1 -->\n\
+             - [x] feat(y): closed under ot-1 #size/s #of/ot-1 #owner/agent <!-- id:ot-2 done:2026-11-30 pr:x#4 -->\n\
+             - [x] feat(z): closed and lone #size/s #owner/agent <!-- id:ot-3 dropped: x -->\n",
         ),
         (index.clone(), "## Current\n- [[lab/projects/current/demo/summary|demo]]\n"),
         (dir.join("summary.md"), "# demo\n"),
-        (dir.join("README.md"), "# demo\n\n## Tasks\n- [ ] epic(core): the epic <!-- id:dm-1 -->\n"),
         (
-            dir.join("agent/README.md"),
-            "# demo - agent board\n\n## Tasks\n\
-             - [ ] feat(a): an open row #size/s #of/dm-1 <!-- id:dm-6 -->\n\
-             - [ ] feat(b): another open row #size/s <!-- id:dm-7 -->\n\
-             - [x] feat(c): lone and closed #size/m <!-- id:dm-4 done:2026-11-30 pr:x#1 -->\n\
-             - [x] feat(f): closed under dm-7 #size/s #of/dm-7 <!-- id:dm-8 done:2026-11-30 pr:x#3 -->\n\
-             - [ ] feat(g): left under the closed plan row #size/s #of/dm-2 <!-- id:dm-11 -->\n\
-             - [ ] feat(h): left under the lone closed one #size/s #of/dm-4 <!-- id:dm-12 -->\n",
+            dir.join("README.md"),
+            "# demo\n\n## Tasks\n- [ ] epic(core): the epic <!-- id:dm-1 -->\n\
+             - [ ] feat(a): an open row #size/s #of/dm-1 #owner/agent <!-- id:dm-6 -->\n\
+             - [ ] feat(b): another open row #size/s #owner/agent <!-- id:dm-7 -->\n\
+             - [x] feat(c): lone and closed #size/m #owner/agent <!-- id:dm-4 done:2026-11-30 pr:x#1 -->\n\
+             - [x] feat(f): closed under dm-7 #size/s #of/dm-7 #owner/agent <!-- id:dm-8 done:2026-11-30 pr:x#3 -->\n\
+             - [ ] feat(g): left under the closed plan row #size/s #of/dm-2 #owner/agent <!-- id:dm-11 -->\n\
+             - [ ] feat(h): left under the lone closed one #size/s #of/dm-4 #owner/agent <!-- id:dm-12 -->\n",
         ),
         (
             dir.join("agent/versions/v0.1.0.md"),
@@ -682,7 +596,7 @@ fn tag_never_links_a_row_under_a_closed_parent() {
         .unwrap()
     };
     assert_eq!(tag_row("dm-7", "of/dm-2"), 0);
-    let sheet = || fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let sheet = || fs::read_to_string(dir.join("README.md")).unwrap();
     let before = sheet();
     assert_eq!(tag_row("dm-6", "of/dm-4"), 1, "nothing to tag");
     assert_eq!(sheet(), before, "a refused tag writes nothing");
@@ -691,7 +605,7 @@ fn tag_never_links_a_row_under_a_closed_parent() {
         0,
         "dm-8's open row above is dm-7 itself"
     );
-    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let board = fs::read_to_string(dir.join("README.md")).unwrap();
     let row = |id: &str| {
         board
             .lines()
@@ -725,7 +639,7 @@ fn tag_moves_a_row_off_the_closed_parent_it_already_names() {
     };
     assert_eq!(tag_row("dm-11", &["of/dm-2"]), 0);
     assert_eq!(tag_row("dm-12", &["of/dm-4", "go"]), 0, "beside a tag");
-    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let board = fs::read_to_string(dir.join("README.md")).unwrap();
     let row = |id: &str| {
         board
             .lines()
@@ -761,13 +675,13 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
     .unwrap();
     fs::write(dir.join("summary.md"), "# demo\n").unwrap();
     fs::write(
-            dir.join("agent/README.md"),
-            "# demo - agent board\n\n## Tasks\n- [ ] fix(a): open #size/s <!-- id:dm-1 -->\n- [x] fix(b): closed done:2026 #size/s <!-- id:dm-2 done:2026-11-07 pr:652 commit:24d818eb99fc -->\n  goal: g\n  check: c\n",
+            dir.join("README.md"),
+            "# demo\n\n## Tasks\n- [ ] fix(a): open #size/s #owner/agent <!-- id:dm-1 -->\n- [x] fix(b): closed done:2026 #size/s #owner/agent <!-- id:dm-2 done:2026-11-07 pr:652 commit:24d818eb99fc -->\n  goal: g\n  check: c\n",
         )
         .unwrap();
     fs::write(
             dir.join("agent/versions/v0.1.0.md"),
-            "# demo v0.1.0\n\n## Done rows\n- [x] fix(c): kept #size/s <!-- id:dm-3 done:2026-11-06 pr:9 -->\n- [x] fix(d): wrong #size/m <!-- id:dm-4 done:2026-11-07 unverified: no pr -->\n  goal: g\n  check: c\n  - a detail under it\n- [x] fix(e): dropped #size/s <!-- id:dm-5 dropped: stale -->\n",
+            "# demo v0.1.0\n\n## Done rows\n- [x] fix(c): kept #size/s <!-- id:dm-3 done:2026-11-06 pr:9 -->\n- [x] fix(d): wrong #size/m #owner/agent <!-- id:dm-4 done:2026-11-07 unverified: no pr -->\n  goal: g\n  check: c\n  - a detail under it\n- [x] fix(e): dropped #size/s <!-- id:dm-5 dropped: stale -->\n",
         )
         .unwrap();
     p.projects = Some(projects);
@@ -790,7 +704,7 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
     assert_eq!(
         reopen(&p, &log, "demo", "dm-2", "wrong PR", Lane::Human).unwrap(),
         0,
-        "an agent board row reopens without --owner: the id names one row in either lane"
+        "an agent row reopens without --owner: the id names one row on the sheet"
     );
     assert_eq!(
         reopen(&p, &log, "demo", "dm-4", "wrong PR", Lane::Agent).unwrap(),
@@ -804,10 +718,10 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
             && l.contains("\"why\":\"wrong PR\"")),
         "the reopen event keeps its why for `notes log --id`: {events}"
     );
-    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let board = fs::read_to_string(dir.join("README.md")).unwrap();
     assert_eq!(
             unstamped(&board, &["dm-2", "dm-4"]),
-            "# demo - agent board\n\n## Tasks\n### Board\n- [ ] fix(d): wrong #size/m <!-- id:dm-4 -->\n  goal: g\n  check: c\n  - a detail under it\n- [ ] fix(a): open #size/s <!-- id:dm-1 -->\n- [ ] fix(b): closed done:2026 #size/s <!-- id:dm-2 -->\n  goal: g\n  check: c\n\n---\n### Done\n"
+            "# demo\n\n## Tasks\n### Backlog\n- [ ] fix(d): wrong #size/m #owner/agent <!-- id:dm-4 -->\n  goal: g\n  check: c\n  - a detail under it\n- [ ] fix(a): open #size/s #owner/agent <!-- id:dm-1 -->\n- [ ] fix(b): closed done:2026 #size/s #owner/agent <!-- id:dm-2 -->\n  goal: g\n  check: c\n- [ ] \n\n---\n### Done\n"
         );
     let note = fs::read_to_string(dir.join("agent/versions/v0.1.0.md")).unwrap();
     assert_eq!(
@@ -835,7 +749,7 @@ fn reopen_from_the_archive_on_one_sheet_keeps_the_rows_lane() {
     )
     .unwrap();
     fs::write(dir.join("summary.md"), "# demo\n").unwrap();
-    fs::write(dir.join("README.md"), "# demo\nSheet: one\n\n## Tasks\n").unwrap();
+    fs::write(dir.join("README.md"), "# demo\n\n## Tasks\n").unwrap();
     fs::write(
             dir.join("agent/versions/v0.1.0.md"),
             "# demo v0.1.0\n\n## Done rows\n- [x] fix(d): wrong #size/m <!-- id:dm-4 done:2026-11-07 pr:9 -->\n  goal: g\n  check: c\n\n## Sheet done rows\n- [x] mine #size/s <!-- id:dm-6 done:2026-11-07 -->\n",
@@ -871,8 +785,8 @@ fn reopen_from_the_archive_on_one_sheet_keeps_the_rows_lane() {
         "{sheet}"
     );
     assert_eq!(
-        crate::agent_sheet::row_lane(&row("dm-4"), Lane::Human, true),
-        Lane::Agent
+        crate::agent_sheet::owner_of(&row("dm-4")),
+        Some(Lane::Agent)
     );
     let _ = fs::remove_dir_all(&root);
 }
@@ -939,8 +853,8 @@ fn done_closes_the_started_board_row_not_its_copy_in_a_version_note() {
     .unwrap();
     fs::write(dir.join("summary.md"), "# demo\n").unwrap();
     fs::write(
-            dir.join("agent/README.md"),
-            "# demo - agent board\n\n## Tasks\n- [/] fix(a): started #size/s <!-- id:dm-1 run:1124 -->\n",
+            dir.join("README.md"),
+            "# demo\n\n## Tasks\n- [/] fix(a): started #size/s #owner/agent <!-- id:dm-1 run:1124 -->\n",
         )
         .unwrap();
     let note = "# demo v0.1.0\n\n## Committed\n<!-- window: opened=2026-11-18 due=- -->\n- fix(a): started, as committed #size/s <!-- id:dm-1 -->\n<!-- /window -->\n\n## Done rows\n- [x] fix(a): an earlier close #size/s <!-- id:dm-1 done:2026-11-20 pr:9 -->\n";
@@ -965,7 +879,7 @@ fn done_closes_the_started_board_row_not_its_copy_in_a_version_note() {
         .unwrap(),
         0
     );
-    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
+    let board = fs::read_to_string(dir.join("README.md")).unwrap();
     assert!(
         !board.contains("- [/]") && board.contains("- [x] fix(a): started"),
         "the started row closed: {board}"
@@ -981,11 +895,7 @@ fn done_closes_the_started_board_row_not_its_copy_in_a_version_note() {
     );
     // Negative control: with no open board row, the note's copies are all there is, and
     // `done` finds nothing to close.
-    fs::write(
-        dir.join("agent/README.md"),
-        "# demo - agent board\n\n## Tasks\n",
-    )
-    .unwrap();
+    fs::write(dir.join("README.md"), "# demo\n\n## Tasks\n").unwrap();
     assert_eq!(
         done(
             &p,
@@ -1008,19 +918,17 @@ fn done_closes_the_started_board_row_not_its_copy_in_a_version_note() {
     let _ = fs::remove_dir_all(&root);
 }
 
-// An id is never reused: the max is taken over both lanes and the archive, and a dropped
+// An id is never reused: the max is taken over the sheet and the archive, and a dropped
 // row keeps its id on the sheet.
 #[test]
 fn next_id_is_one_past_the_highest_id_anywhere_in_the_project() {
     let dir = std::env::temp_dir().join(format!("ptask-ids-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("agent")).unwrap();
     fs::create_dir_all(dir.join("versions")).unwrap();
     assert_eq!(next_id(&dir, "ar"), "ar-1", "an empty project starts at 1");
-    fs::write(dir.join("README.md"), "- [ ] a <!-- id:ar-3 -->\n").unwrap();
     fs::write(
-        dir.join("agent/README.md"),
-        "- [x] b <!-- id:ar-9 dropped: stale -->\n",
+        dir.join("README.md"),
+        "- [ ] a <!-- id:ar-3 -->\n- [x] b #owner/agent <!-- id:ar-9 dropped: stale -->\n",
     )
     .unwrap();
     fs::write(

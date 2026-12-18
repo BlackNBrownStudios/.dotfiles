@@ -28,8 +28,12 @@ setup() {
   chmod +x "$SANDBOX/bin/model-stub"
 }
 
-# sheet <task lines> [<inbox lines>]: scratch's sheet, its `## Inbox` holding <inbox lines>.
-sheet() { printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "${2:-}" "$1" >"$SHEET"; }
+# sheet <task lines> [<inbox lines>]: scratch's sheet, its `## Inbox` holding <inbox lines>, the agent's rows
+# (agent_sheet) after its tasks.
+sheet() {
+  printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "${2:-}" "$1" >"$SHEET"
+  [ -z "${AGENT_SHEET:-}" ] || printf '%s\n' "$AGENT_SHEET" >>"$SHEET"
+}
 answer() { { echo INBOX-PLAN-START; echo "$1"; echo INBOX-PLAN-END; } >"$NOTES_FIXTURE/model.out"; }
 # answers <json>...: one answer per model call, in order; a call past the list gets answer's.
 answers() { local i=0 a; for a; do i=$((i + 1)); { echo INBOX-PLAN-START; echo "$a"; echo INBOX-PLAN-END; } >"$NOTES_FIXTURE/model.out.$i"; done; }
@@ -134,7 +138,7 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_success
   assert_output --partial 'planned 1, split into 2 rows, refused 0'
   # Line by line: a regexp's . matches a newline, so a whole-output match would run into the next row.
-  run cat "$PROJ/scratch/agent/README.md"
+  run cat "$SHEET"
   assert_line --regexp '^- \[ \] fix\(brand\): the guide exports .*#why/runtime-fault .*#of/sc-1'
   assert_line --regexp '^- \[ \] fix\(brand\): the logo set exports .*#why/red-main .*#of/sc-1'
   refute_line --regexp 'the logo set exports .*#why/runtime-fault'
@@ -200,8 +204,12 @@ gated() {
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
 }
 
-# agent_sheet <task lines>: scratch's agent board, the lane a machine's new rows go to.
-agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\n## Inbox\n\n## Tasks\n%b' "$1" >"$PROJ/scratch/agent/README.md"; }
+# agent_sheet <task lines>: scratch's sheet holding only these rows, each the agent's (`#owner/agent` ahead of
+# its marker); a later `sheet` keeps them.
+agent_sheet() {
+  AGENT_SHEET=$(printf '%b' "$1" | sed -E '/^- \[.\] /{ /#owner\//!{ / <!--/s/ <!--/ #owner\/agent <!--/; / <!--/!s/$/ #owner\/agent/; }; }')
+  sheet ''
+}
 
 # No inbox-plan code reads the daily cap (ar-8271): notes refuses a row, the plan records it.
 @test "a split row the board's intake refuses stays on the plan as a held line, and the next line is still planned (ar-6670)" {
@@ -221,11 +229,11 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   assert_output --partial "split row not taken by the board's intake now: feat(brand): the logo set #size/s"
   assert_output --partial 'planned 1, split into 1 rows, refused 0'
   id="$(planned_id)"
-  run cat "$PROJ/scratch/agent/README.md"
+  run cat "$SHEET"
   assert_output --regexp "docs\(brand\): the brand guide #size/m .*#of/$id"
   refute_output --regexp '^- \[ \] feat\(brand\): the logo set'
   # The lines sit under the planned row itself, not under the child whose text names its #of/.
-  run awk "/id:$id[[:space:]]/ { f = 1; next } /^- \[/ { f = 0 } f" "$PROJ/scratch/agent/README.md"
+  run awk "/id:$id[[:space:]]/ { f = 1; next } /^- \[/ { f = 0 } f" "$SHEET"
   assert_output --partial "  split: 1 rows under $id"
   assert_output --partial '  held split: feat(brand): the logo set #size/s'
   run record
@@ -743,8 +751,8 @@ hold_stubs() {
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
   grep -q 'write the brief for one open task' "$NOTES_FIXTURE/args.txt" || fail "the backfill prompt never reached the model"
   ! grep -q 'Open rows on this board' "$NOTES_FIXTURE/args.txt" || fail "a backfill prompt carried the board's rows"
-  run awk '/id:sc-1 -->/ { f = 1; print; next } /^- \[/ { f = 0 } f' "$PROJ/scratch/agent/README.md"
-  assert_output --regexp '^- \[ \] fix\(ui\): the menu flickers #low <!--'
+  run awk '/id:sc-1 -->/ { f = 1; print; next } /^- \[/ { f = 0 } f' "$SHEET"
+  assert_output --regexp '^- \[ \] fix\(ui\): the menu flickers #low #owner/agent <!--'
   refute_output --partial '#size/'
   refute_output --partial '#of/'
   assert_output --partial '  goal: the menu draws once a frame'
@@ -754,14 +762,14 @@ hold_stubs() {
   assert_output --partial '  out: no new menu'
   assert_output --partial "  src: inbox-plan $(date +%m%d)"
   # sc-2 had a goal: it gains checks and keeps its one goal.
-  run awk '/id:sc-2 -->/ { f = 1; next } /^- \[/ { f = 0 } f' "$PROJ/scratch/agent/README.md"
+  run awk '/id:sc-2 -->/ { f = 1; next } /^- \[/ { f = 0 } f' "$SHEET"
   assert_output --partial '  goal: the menu stays put'
   refute_output --partial 'once a frame'
   assert_output --partial '  check: one'
   # ... and its own ctx, never a second.
   assert_output --partial '  ctx: MenuStack.push'
   refute_output --partial 'MenuView.redraw'
-  run grep -c 'never written' "$PROJ/scratch/agent/README.md"
+  run grep -c 'never written' "$SHEET"
   assert_output 0
   run record
   assert_output --regexp '"action":"planned".*"id":"sc-1".*backfill: '
@@ -772,14 +780,13 @@ hold_stubs() {
 
 @test "--backfill also briefs a row aimed at a later release, which doctor counts and the feed holds in later" {
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}'
-  mkdir -p "$PROJ/scratch/agent"
-  printf '# scratch agent board\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] fix(ui): aimed later #low #v0.2.0 <!-- id:sc-1 -->\n' >"$PROJ/scratch/agent/README.md"
+  agent_sheet '- [ ] fix(ui): aimed later #low #v0.2.0 <!-- id:sc-1 -->\n'
   notes board --json | jq -e '[.rows[] | select(.id == "sc-1")] | length == 0' >/dev/null || fail "sc-1 is in the open version's rows"
   answer '{"goal": "the menu draws once a frame", "checks": ["one"]}'
   run "$PLAN" --backfill
   assert_success
   assert_output --partial 'briefed 1, refused 0'
-  run awk '/id:sc-1 -->/ { f = 1; next } /^- \[/ { f = 0 } f' "$PROJ/scratch/agent/README.md"
+  run awk '/id:sc-1 -->/ { f = 1; next } /^- \[/ { f = 0 } f' "$SHEET"
   assert_output --partial '  goal: the menu draws once a frame'
   assert_output --partial '  check: one'
 }
@@ -787,13 +794,13 @@ hold_stubs() {
 @test "--backfill: a row the model cannot brief is refused as needs info and not asked again" {
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}'
   agent_sheet '- [ ] fix(ui): the thing #low <!-- id:sc-1 -->\n'
-  before="$(cat "$PROJ/scratch/agent/README.md")"
+  before="$(cat "$SHEET")"
   answer '{"goal": "", "checks": [], "refuse": "which thing is broken"}'
   run "$PLAN" --backfill
   # A refusal is a row to drop or ask about, not a failed pass.
   assert_success
   assert_output --partial 'briefed 0, refused 1'
-  [ "$(cat "$PROJ/scratch/agent/README.md")" = "$before" ] || fail "a refused row was written"
+  [ "$(cat "$SHEET")" = "$before" ] || fail "a refused row was written"
   run record
   assert_output --regexp '"action":"refused".*needs info: which thing is broken'
   run "$PLAN" --backfill
@@ -814,7 +821,7 @@ hold_stubs() {
 @test "--backfill --max caps the calls, --dry-run writes nothing, and --max alone or with --kick is refused" {
   agent_sheet '- [ ] fix(ui): one #low <!-- id:sc-1 -->\n- [ ] fix(ui): two #low <!-- id:sc-2 -->\n- [ ] fix(ui): three #low <!-- id:sc-3 -->\n'
   answer '{"goal": "g", "checks": ["c"]}'
-  before="$(cat "$PROJ/scratch/agent/README.md")"
+  before="$(cat "$SHEET")"
   run "$PLAN" --backfill --max 2 --dry-run
   assert_success
   assert_output --partial 'would brief [scratch] sc-1:'
@@ -822,7 +829,7 @@ hold_stubs() {
   refute_output --partial 'sc-3'
   assert_output --partial 'would brief 2, refused 0'
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
-  [ "$(cat "$PROJ/scratch/agent/README.md")" = "$before" ] || fail "a dry run wrote the sheet"
+  [ "$(cat "$SHEET")" = "$before" ] || fail "a dry run wrote the sheet"
   [ -z "$(record)" ] || fail "a dry run wrote the record"
   run "$PLAN" --max 2
   assert_failure 2
