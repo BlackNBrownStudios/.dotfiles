@@ -1126,14 +1126,15 @@ row_state_facts() {
 
 # held_areas <candidate lines file> -> {"<project>\t<key>": "<area>"}: each candidate a day worker takes whose area an
 # active item holds, by picks' own test (ROW_JQ area_held, on the area row_area gives it from its latest verdict). Only
-# a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area. row_state
-# (held_area) and requested-stalled read it, so the two name the same hold.
+# a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area. A tier-3 row
+# (nobody "tier3 only:") is held too, as t3_picks holds it (#5857): before, row-state read 22 such rows ready on
+# 2026-12-17 while fill promoted none. row_state (held_area) and requested-stalled read it, so the two name the same hold.
 held_areas() {
   # bounded: each project's game names and the active items' areas
   jq -sc --argjson games "$(game_areas < "$1")" --argjson busy "$(busy_areas)" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | map($by[[.project, .lane, .key] | tostring] as $d | . + {area: row_area($d; $games)}
-      | select((.nobody // "") == "" and (.gated == true or $d != null) and area_held($busy))
+      | select(((.nobody // "") == "" or (.nobody | startswith("tier3 only:"))) and (.gated == true or $d != null) and area_held($busy))
       | {key: "\(.project)\t\(.key)", value: .area})
     | from_entries' "$1"
 }

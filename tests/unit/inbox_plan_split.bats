@@ -24,7 +24,7 @@ setup() {
 plan() {
   { echo INBOX-PLAN-START; jq -c '{row: "feat(brand): a brand kit"} + .' <<<"$1"; echo INBOX-PLAN-END; } >"$MODEL_OUT"
   run bash -c '
-    . "$1"
+    . "$1"; scratch_open inbox-plan || exit 1
     refused() { echo "REFUSED: $2"; FAILED=$((FAILED + 1)); }
     DRY=1 TYPES="feat fix docs"
     plan_row "$2" "$3"; echo "rc=$? declined=$DECLINED"' _ "$REPO_ROOT/.local/bin/agentctl-inbox-plan" "$ROW" "$BOARD"
@@ -113,7 +113,7 @@ file_exit() {
     echo INBOX-PLAN-END
   } >"$MODEL_OUT"
   run bash -c '
-    . "$1"
+    . "$1"; scratch_open inbox-plan || exit 1
     refused() { echo "REFUSED: $2 [from=$1 text=$3]"; FAILED=$((FAILED + 1)); }
     say() { echo "SAY: $*"; }
     proof_why() { :; }

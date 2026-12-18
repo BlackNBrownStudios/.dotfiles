@@ -5,6 +5,7 @@
 pub mod acct;
 pub mod ask;
 pub mod bench;
+pub mod board_keys;
 pub mod call;
 pub mod clock;
 pub mod ere;
