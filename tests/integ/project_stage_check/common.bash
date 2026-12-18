@@ -74,7 +74,7 @@ EOF
   printf '# shooter\n' > "$LAB/summary.md"
   declare_stage dev
   export STAGE_GATE_TODAY=2026-11-01
-  # The row a --file run adds on the agent sheet, as `notes ptask --agent add` prints it.
+  # The row a --file run adds on the agent sheet, as `notes ptask --owner agent add` prints it.
   printf -- '- [ ] chore(stage): meet the beta stage standard <!-- id:sh-7 -->\n' > "$NOTES_FIXTURE/ptask.agent.added"
 }
 

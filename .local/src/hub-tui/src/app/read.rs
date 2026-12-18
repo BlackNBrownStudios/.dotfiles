@@ -974,7 +974,7 @@ impl App {
     pub fn read_sessions(&mut self) {
         if self.sessions_read.want() {
             let tx = self.tx.clone();
-            let (runner, gather) = (self.runner.clone(), self.gather);
+            let (runner, gather) = (self.runner.clone(), self.seams.gather);
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Sessions(Box::new(gather(runner.as_ref()))));
             });
@@ -982,11 +982,12 @@ impl App {
         if self.feed_read.want() {
             let tx = self.tx.clone();
             let runner = self.runner.clone();
+            let (stats, ledger) = (self.seams.stats, self.files.shepherd.clone());
             std::thread::spawn(move || {
                 use hub_core::{capacity, session_table as table};
                 let feed = table::feed(runner.as_ref(), &table::registry());
                 let _ = tx.send(Msg::SessionFeed(Box::new(feed)));
-                let cap = capacity::read_fleet(runner.as_ref());
+                let cap = capacity::read_fleet(stats(&ledger));
                 let _ = tx.send(Msg::Capacity(Box::new(cap)));
             });
         }
@@ -999,12 +1000,12 @@ impl App {
         };
         let tx = self.tx.clone();
         let runner = self.runner.clone();
+        let ledger = self.files.shepherd.clone();
         std::thread::spawn(move || {
-            use hub_core::{boards, session_page};
-            let ledger = boards::shepherd_dir();
+            use hub_core::{session_page, shepherd};
             let page = session_page::read(
                 runner.as_ref(),
-                &ledger,
+                &shepherd::reader(ledger),
                 &id,
                 &rows,
                 &state,
@@ -1031,10 +1032,12 @@ impl App {
     pub fn read_sessions_now(&mut self) {
         use hub_core::{capacity, session_table as table};
         let runner = self.runner.clone();
-        self.controls.set((self.gather)(runner.as_ref()));
+        self.controls.set((self.seams.gather)(runner.as_ref()));
         self.controls
             .read_feed(table::feed(runner.as_ref(), &table::registry()));
-        self.controls.capacity = Some(capacity::read_fleet(runner.as_ref()));
+        self.controls.capacity = Some(capacity::read_fleet((self.seams.stats)(
+            &self.files.shepherd,
+        )));
     }
 
     /// Run the action-table row a stopped timer's part offers (its Reload), confirmed; the
@@ -1043,7 +1046,7 @@ impl App {
         self.controls.running = Some(name.clone());
         self.controls.said = None;
         let tx = self.tx.clone();
-        let (runner, gather) = (self.runner.clone(), self.gather);
+        let (runner, gather) = (self.runner.clone(), self.seams.gather);
         std::thread::spawn(move || {
             let ctx = action_table::Ctx {
                 gather,
@@ -1073,7 +1076,7 @@ impl App {
         self.controls.running = Some(label.clone());
         self.controls.said = None;
         let tx = self.tx.clone();
-        let (runner, gather) = (self.runner.clone(), self.gather);
+        let (runner, gather) = (self.runner.clone(), self.seams.gather);
         std::thread::spawn(move || {
             let ctx = action_table::Ctx {
                 gather,

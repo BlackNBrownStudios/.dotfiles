@@ -171,7 +171,7 @@ fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line
     .unwrap();
     let file = |pick: &str, row: &str, want: bool| {
         let mut args = vec![
-            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row, "--detail", GOAL,
+            "ptask", "demo", "file", pick, "--owner", "agent", "--as", row, "--detail", GOAL,
             "--detail", CHECK,
         ];
         if want {
@@ -231,7 +231,7 @@ fn a_health_line_filed_as_one_row_passes_the_gate_though_its_row_dropped_the_num
     .unwrap();
     let file = |pick: &str, row: &str| {
         h.run(&[
-            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row, "--detail", GOAL,
+            "ptask", "demo", "file", pick, "--owner", "agent", "--as", row, "--detail", GOAL,
             "--detail", CHECK,
         ])
     };
@@ -273,7 +273,7 @@ fn a_health_line_split_into_rows_files_every_row_judged_on_the_line() {
     .unwrap();
     let file = |pick: &str, a: &str, b: &str| {
         h.run(&[
-            "ptask", "demo", "file", pick, "--lane", "agent", "--as", a, "--as", b, "--detail",
+            "ptask", "demo", "file", pick, "--owner", "agent", "--as", a, "--as", b, "--detail",
             GOAL, "--detail", CHECK,
         ])
     };
@@ -315,7 +315,7 @@ fn with_triage_off_a_verify_pass_files_its_own_gap_under_its_epic_and_the_gate_h
     ]));
     h.verify_item();
     let add = |item: &str, row: &str| {
-        let mut c = h.cmd(&["ptask", "demo", "--agent", "add", row]);
+        let mut c = h.cmd(&["ptask", "demo", "--owner", "agent", "add", row]);
         as_writer(&mut c, &[("AGENT_QUEUE_ITEM", item), TRIAGE_OFF]);
         c.output().unwrap()
     };

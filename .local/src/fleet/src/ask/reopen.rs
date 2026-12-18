@@ -377,7 +377,7 @@ fn claim_item(env: &Env, id: &str, slug: &str, sid: &str) {
 
 /// The sessions the queue items holding ask `id` record: Err when one records none (a board row, a
 /// next phase), the asker's continuation, which the queue restarts. One that records sessions (a
-/// waiting item the answer requeued, requeue_waiting) covers only those.
+/// run that stopped on the ask, queued on it by fleet-dispatch queue_on_ask) covers only those.
 fn covered(env: &Env, id: &str) -> Result<Vec<String>, ()> {
     let mut covered = Vec::new();
     for (slug, _, _) in env.queue().holds.iter().filter(|(_, a, _)| a == id) {

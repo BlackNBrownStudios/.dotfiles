@@ -179,7 +179,7 @@ pub(crate) fn verdicts_elsewhere(
 mod tests {
     use super::*;
 
-    /// An `added` agent row on `board`, stamped `ts`, as a session's `notes ptask --agent add` records it.
+    /// An `added` agent row on `board`, stamped `ts`, as a session's `notes ptask --owner agent add` records it.
     fn added(board: &str, text: &str, ts: &str) -> Event {
         let mut e = Event::new("added", board, "", text);
         e.lane = "agent".into();

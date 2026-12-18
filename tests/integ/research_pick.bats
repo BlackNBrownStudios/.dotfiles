@@ -10,7 +10,7 @@ setup() {
   PICK="$REPO_ROOT/.local/bin/research-pick"
   export RESEARCH_DIR="$SANDBOX/research" RESEARCH_FACETS="$SANDBOX/facets.json" RESEARCH_MAP="$SANDBOX/map.json"
   # The board: add appends the row (exit 3 when its cause's row is open, like notes), retire logs its arguments.
-  stub notes 'b="$NOTES_FIXTURE/board.$2"; touch "$b"; case "$4" in
+  stub notes 'b="$NOTES_FIXTURE/board.$2"; touch "$b"; case "$5" in
     add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; grep -qxF "${@: -1}" "$b" && exit 3; printf "%s\n" "${@: -1}" >> "$b" ;;
     retire) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;;
   esac; exit 0'
@@ -73,7 +73,7 @@ repo() {
   printf '%s\n' '{"facet": "cold", "day": 1, "row": "agent-runtime:ar-7"}' '{"facet": "hot", "day": 2}' > "$RESEARCH_DIR/picks.jsonl"
   # The promoted item carries the row's slug and from, not research-cold: only the row says it is ours.
   echo '{"slug": "ar-7", "from": "board:agent-runtime:ar-7"}' > "$NOTES_FIXTURE/queue.jsonl"
-  stub notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$4" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
+  stub notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$5" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
   echo '{"rows": [{"project": "agent-runtime", "id": "ar-7", "state": "doing"}]}' > "$NOTES_FIXTURE/board.json"
   run "$PICK" run
   assert_success
@@ -89,7 +89,7 @@ repo() {
   mkdir -p "$RESEARCH_DIR"
   # hot would lead (stale since day 1, the busier repo); its row ar-7 is filed and not started.
   echo '{"facet": "hot", "day": 1, "row": "agent-runtime:ar-7"}' > "$RESEARCH_DIR/picks.jsonl"
-  stub notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$4" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
+  stub notes 'case "$1" in board) cat "$NOTES_FIXTURE/board.json" ;; *) case "$5" in list) exit 0 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac ;; esac; exit 0'
   echo '{"rows": [{"project": "agent-runtime", "id": "ar-7", "state": "open"}]}' > "$NOTES_FIXTURE/board.json"
   run "$PICK" run
   assert_success
@@ -163,7 +163,7 @@ repo() {
 @test "one roster row for the first uncovered project; excluded, covered and missing ones never" {
   run "$PICK" run
   assert_success
-  assert_called "ptask agent-runtime --agent add research(roster): add a facet for other ($SANDBOX/other)"
+  assert_called "ptask agent-runtime --owner agent add research(roster): add a facet for other ($SANDBOX/other)"
   assert_not_called 'facet for excluded'
   assert_not_called 'facet for gone'
   assert_not_called 'facet for hot'
@@ -176,14 +176,14 @@ repo() {
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: other uncovered, a roster row is already open'
-  assert_called 'ptask agent-runtime --agent retire --origin research-pick --within roster: --keep roster:other'
+  assert_called 'ptask agent-runtime --owner agent retire --origin research-pick --within roster: --keep roster:other'
   jq '.exclude += ["other"]' "$RESEARCH_FACETS" > "$SANDBOX/f" && mv "$SANDBOX/f" "$RESEARCH_FACETS"
   jq --arg s "$SANDBOX" '.paths[$s + "/new"] = "new"' "$RESEARCH_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$RESEARCH_MAP"
   mkdir -p "$SANDBOX/new"
   : > "$NOTES_FIXTURE/calls.log"
   run "$PICK" run
   assert_success
-  assert_called 'ptask agent-runtime --agent retire --origin research-pick --within roster: --keep roster:new'
+  assert_called 'ptask agent-runtime --owner agent retire --origin research-pick --within roster: --keep roster:new'
   assert_output --partial 'coverage: filed a roster row for new'
   assert_not_called 'facet for other'
 }
@@ -196,7 +196,7 @@ repo() {
 }
 
 @test "an open twin (notes exit 3) is said as already open, not as filed" {
-  stub notes 'case "$4" in add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 3 ;; esac; exit 0'
+  stub notes 'case "$5" in add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 3 ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: other uncovered, a roster row is already open'
@@ -212,7 +212,7 @@ repo() {
   assert_not_called 'retire'
   # negative control: a readable roster with a retire that fails
   jq -n --arg s "$SANDBOX" '{paths: {($s + "/hot"): "hot", ($s + "/cold"): "cold", ($s + "/other"): "other"}}' > "$RESEARCH_MAP"
-  stub notes 'case "$4" in retire) exit 2 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac; exit 0'
+  stub notes 'case "$5" in retire) exit 2 ;; add) printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log" ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: the roster rows of covered projects were not all retired'
@@ -220,7 +220,7 @@ repo() {
 }
 
 @test "an add that fails, even with exit 2, is said as failed" {
-  stub notes 'case "$4" in add) exit 2 ;; esac; exit 0'
+  stub notes 'case "$5" in add) exit 2 ;; esac; exit 0'
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: other uncovered, notes ptask add failed (exit 2)'
@@ -291,9 +291,9 @@ repo() {
   # door asks (notes-cli ready.rs).
   local brief=(--detail "goal: the core is fixed" --detail "check: the core test passes")
   ( unset AGENTCTL_NAME AGENT_QUEUE_ITEM CLAUDE_CODE_SESSION_ID
-    notes --profile personal ptask hot --agent add "${brief[@]}" -- "fix(core): shipped this week #size/m" >/dev/null
-    notes --profile personal ptask hot --agent done ht-1 --proof pr:9 >/dev/null
-    notes --profile personal ptask hot --agent add "${brief[@]}" -- "fix(core): the committed row #high #size/s" >/dev/null
+    notes --profile personal ptask hot --owner agent add "${brief[@]}" -- "fix(core): shipped this week #size/m" >/dev/null
+    notes --profile personal ptask hot --owner agent done ht-1 --proof pr:9 >/dev/null
+    notes --profile personal ptask hot --owner agent add "${brief[@]}" -- "fix(core): the committed row #high #size/s" >/dev/null
     notes --profile personal projects --commit hot --hours 24 ) || fail "the sprint did not lock"
   # row <id>: the board line of row <id>, as the sheet holds it.
   row() { grep -E "id:$1( |-->)" "$dir/agent/README.md"; }
@@ -306,7 +306,7 @@ repo() {
   # inbox-triage files the line as it stands, with the brief the board's door asks for.
   local triage='{"kind":"machine","unit":"agentctl@inbox-triage.service"}'
   text="$(sed -E 's/^- (\[ \] )?//; s, ?#(from/research-pick|p:hot),,g' <<<"$line")"
-  AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run notes --profile personal ptask hot --agent add "${brief[@]}" -- "$text"
+  AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run notes --profile personal ptask hot --owner agent add "${brief[@]}" -- "$text"
   assert_success
   id="$(sed -n 's/.*<!-- id:\(ht-[0-9]*\).*/\1/p' <<<"$output" | head -n 1)"
   r="$(row "$id")"

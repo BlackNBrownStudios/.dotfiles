@@ -210,12 +210,12 @@ EOF
   assert_line 'item: ship done with pr:o/r#43, beside old/r#41'
 }
 
-@test "an agent-lane board item closes its row with --agent" {
+@test "an agent-lane board item closes its row with --owner agent" {
   item tidy 'board:dotfiles:tidy it' agent
   run "$LAND" 42 --item tidy --dry-run
   assert_success
-  assert_line --index 19 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
-  assert_line --index 20 'board: notes ptask dotfiles --agent done tidy it --proof pr:42'
+  assert_line --index 20 'item: agent-queue set tidy pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute tidy && agent-queue move tidy done --status ok'
+  assert_line --index 21 'board: notes ptask dotfiles --owner agent done tidy it --proof pr:42'
   run agent-queue show tidy --json
   assert_equal "$(jq -r .state <<<"$output")" running
 }
@@ -269,8 +269,8 @@ EOF
   run bash -c "agent-queue show park --json | jq -r '[.state, .status, .outcome, .pr] | join(\" \")'"
   assert_output 'done ok landed o/r#42'
   run board_calls
-  assert_line 'notes ptask agent-runtime --agent start ar-77'
-  assert_line --partial 'ptask agent-runtime --agent done ar-77 --proof pr:o/r#42'
+  assert_line 'notes ptask agent-runtime --owner agent start ar-77'
+  assert_line --partial 'ptask agent-runtime --owner agent done ar-77 --proof pr:o/r#42'
   # NEGATIVE CONTROL: a cancel that is no return stays a closed decision.
   item gone 'board:agent-runtime:ar-78' agent
   agent-queue cancel gone >/dev/null

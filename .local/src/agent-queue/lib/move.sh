@@ -226,7 +226,7 @@ phase_close_check() {
        | select(if $k != null then (.name | phase_key) as $nk | any($k[]; . == $nk) else (.n | tostring) as $n | any($w[]; . == $n) end)
        | .n | tostring] | join(" ")' 2>/dev/null)" || return 0
   [ -n "$open" ] || return 0
-  echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-queue move $slug waiting, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
+  echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-ask post --task $slug, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
   # gate: aq-phase-close
   exit "$AQ_EX_PHASE_OPEN"
 }
@@ -421,7 +421,7 @@ close_plan_rows_on_item() {
     # A row reopened since the plan's last tick (the plan file's mtime) is new work, not this plan's (row_reopened).
     rc=0; row_reopened "$proj:$id" "$(date -Iseconds -r "$plan")" "$prof" || rc=$?
     [ "$rc" = 1 ] || continue
-    flag=(); [ "$lane" = agent ] && flag=(--agent)
+    flag=(); [ "$lane" = agent ] && flag=(--owner agent)
     if notes ${prof:+--profile "$prof"} ptask "$proj" "${flag[@]}" done "$id" --proof "$proof" >/dev/null 2>&1; then
       echo "$slug: board row $id closed"
     else
@@ -454,7 +454,7 @@ close_row_on_item() {
     jq -r '[.row // "", .profile // "", .lane // "", .pr // ""] | join("\u001f")')
   [ "${3-}" != linked ] || pr=""
   [ -n "$row" ] && [ -z "$pr" ] || return 0
-  case "$lane" in '' | agent) flag=(--agent) ;; esac
+  case "$lane" in '' | agent) flag=(--owner agent) ;; esac
   key="${row#*:}"
   # The item is in done/ by now, so every active item naming the row is another one, a --repeat rerun under
   # the same slug included (fleet-dispatch close_row tells that by file).
@@ -468,10 +468,10 @@ close_row_on_item() {
   # A row handed back to the human lane since the item started (ptask lane human) is the human's now: `done` by id
   # finds it on either sheet, so closing it would tick the human's row on an agent item's say-so (ar-8755). A feed
   # that does not read leaves the row open too: the lane is unknown, and the hint below closes it by hand.
-  if [ "${flag[*]-}" = --agent ]; then
+  if [ "${flag[*]-}" = "--owner agent" ]; then
     case "$(row_live_lane "${row%%:*}" "$key" "$prof")" in
       human) echo "$slug: board row $key left open, it moved to the human lane"; return 0 ;;
-      unread) echo "agent-queue: $slug is done, but notes board --json did not read, so board row $key on ${row%%:*} is left open: notes ${prof:+--profile $prof }ptask ${row%%:*} --agent done $key --proof item:$slug" >&2; return 0 ;;
+      unread) echo "agent-queue: $slug is done, but notes board --json did not read, so board row $key on ${row%%:*} is left open: notes ${prof:+--profile $prof }ptask ${row%%:*} --owner agent done $key --proof item:$slug" >&2; return 0 ;;
     esac
   fi
   if out="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" done "$key" --proof "item:$slug" 2>&1)"; then
@@ -491,8 +491,8 @@ close_row_on_item() {
 # requeue <slug> --hold <resource> -- put an active item back in the queue, held on an agent-hold resource: the
 # item gains `hold:<resource>` and waits in queued/ (hold_for), and dispatch starts it once the resource frees. For a
 # session that finds a resource it needs held by another (`agent-hold claim` said busy). A wait on the human is no
-# queue hold (ar-7309): a run posts its ask (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts
-# the item on its board row behind the ask, or in waiting/ (ask_home).
+# requeue (ar-7309): a run posts its ask (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts
+# the item on its board row behind the ask, or holds it in queued/ on the ask (ask_home, an `ask:<id>` tag).
 # Not a redo: the model did nothing wrong, so its lane run is dropped, not reported to model-lane, as a cancel is.
 cmd_requeue() {
   local usage="usage: agent-queue requeue <slug> --hold <resource> [--class <class>]"
@@ -576,7 +576,7 @@ await_pr() {
 # --partial) hands off the same way: reap's settle_partial parks it on that PR (awaits_checks) instead of requeueing it.
 cmd_handoff() {
   local usage="usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]"
-  local slug="${1:?$usage}" note="" dir="$PWD" f n max="${AGENT_HANDOFF_MAX:-2}" br sha trunk remote sv="" await="" to=queued
+  local slug="${1:?$usage}" note="" dir="$PWD" f n max="${AGENT_HANDOFF_MAX:-2}" br sha trunk remote sv="" await="" to=queued MERGE_PROOF_REMOTE=origin
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -596,13 +596,13 @@ cmd_handoff() {
   [ -z "$(git -C "$dir" status --porcelain 2>/dev/null)" ] ||
     die "$dir has uncommitted changes: commit and push them first, so the next session starts from them"
   sha="$(git -C "$dir" rev-parse HEAD)"
-  trunk="$(merge_proof_ref "$dir")" ||
-    die "$dir has no origin default branch (merge_proof_ref) to tell its work from the trunk's"
+  proof_remote "$dir" || [ $? = 1 ] || die "$dir: so_forge_remote cannot name the remote it lands on (2: Forgejo-canonical with no remote on a listed host)"
+  trunk="$(merge_proof_ref "$dir")" || die "$dir has no $MERGE_PROOF_REMOTE default branch (merge_proof_ref) to tell its work from the trunk's"
   # A head the trunk already holds has no work to carry: the next session starts from the trunk.
   if ! git -C "$dir" merge-base --is-ancestor "$sha" "$trunk" 2>/dev/null; then
     br="$(git -C "$dir" symbolic-ref --short -q HEAD)" || die "$dir is on a detached head: put the work on a branch and push it first"
-    remote="$(git -C "$dir" ls-remote origin "refs/heads/$br" 2>/dev/null | cut -f1)"
-    [ "$remote" = "$sha" ] || die "$br at ${sha:0:12} is not on origin${remote:+ (origin has ${remote:0:12})}: push it first (git push origin $br), so the next session starts from it"
+    remote="$(host_creds git -C "$dir" ls-remote "$MERGE_PROOF_REMOTE" "refs/heads/$br" | cut -f1)" || die "$dir cannot read $MERGE_PROOF_REMOTE: its error is above"
+    [ "$remote" = "$sha" ] || die "$br at ${sha:0:12} is not on $MERGE_PROOF_REMOTE${remote:+ ($MERGE_PROOF_REMOTE has ${remote:0:12})}: push it first (git push $MERGE_PROOF_REMOTE $br), so the next session starts from it"
     sv="$br@$sha"
   fi
   lock
@@ -686,7 +686,7 @@ cmd_reopen() {
   # fleet-dispatch's settle_row un-started it: no profile is notes' default, no lane is the agent lane.
   row="$(item_row "$dest")" prof="$(fm_get "$dest" profile)"
   [ -n "$row" ] || return 0
-  case "$(fm_get "$dest" lane)" in '' | agent) flag=(--agent) ;; esac
+  case "$(fm_get "$dest" lane)" in '' | agent) flag=(--owner agent) ;; esac
   unlock
   # An ok close closed the row too: it opens again, its proof off, before it is started. A row
   # that is not closed (the close never reached it) has nothing to reopen, so start still runs.

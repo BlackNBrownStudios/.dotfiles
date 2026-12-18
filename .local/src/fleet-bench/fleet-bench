@@ -163,9 +163,12 @@
 #                                TRIP or ERROR on its worst live watch, TRIP/Q when its worst is a
 #                                red a live quarantine covers (a warning: the verdict reads GAPS),
 #                                OK when each is, UNCOVERED
-#                                when no watch probes it. Exit 1 on any TRIP or ERROR; --coverage
+#                                when no watch probes it, PENDING when its watches have no reading
+#                                yet and Sentinel's state is younger than their stale window (a fresh
+#                                lease holder's first sweep). Exit 1 on any TRIP or ERROR; --coverage
 #                                prints only the UNCOVERED parts and any `flows:` name that is no
-#                                part, and exits 1 on any
+#                                part, and exits 1 on any; with none, an `unreadable:` line per
+#                                PENDING part, exit 1, which Sentinel reads as UNKNOWN, not TRIP
 #   fleet-bench reds [--json] [--days N]
 #                                each red fix queued in the last N days (REDS_DAYS) and what came
 #                                of it: fixing, needs merge, fixed (merged, not red now), still red,

@@ -507,9 +507,9 @@ load 'common'
   printf '%s\n' '{"trackers":{"dotfiles":{"owner":"agent-runtime"},"agent-runtime":{"repo":"dotfiles","lab":"x"}}}' > "$PROJECT_MAP_FILE"
   local id; id="$("$AGENT_ASK" post --project dotfiles --options 'go=run it|later=wait' 'free?')"
   "$AGENT_ASK" answer "$id" later 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
-  assert_called 'notes ptask agent-runtime --agent add'
+  assert_called 'notes ptask agent-runtime --owner agent add'
   assert_called "chore(ask): free? -> answered: later (ask $id)"
-  refute grep -q 'ptask dotfiles --agent add' "$NOTES_FIXTURE/calls.log"
+  refute grep -q 'ptask dotfiles --owner agent add' "$NOTES_FIXTURE/calls.log"
 }
 
 @test "answer: the judge's answer to an ask queue items hold releases them like the human's" {
@@ -524,121 +524,50 @@ load 'common'
 }
 
 # ar-6242: VZtnyM's answer ran its reopen resume, which deferred to a board row held on the ask, and
-# the asker's own waiting item ar-5519 sat 11 hours unstarted until a session requeued it by hand.
-@test "answer: each waiting item the ask names goes back to the queue with the decision; a live or still-asking one stays" {
+# the asker's own item ar-5519 sat 11 hours unstarted. A run that stops on an ask now leaves its item queued
+# on the ask's tag (fleet-dispatch queue_on_ask), and the answer is its release (ar-10132).
+@test "answer: an item queued on its ask: tag is released by the answer, with no row; one held on another pending ask stays" {
   sandbox_runner_on ask-resume
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  local AQ="$AGENT_ASK_QUEUE_CMD" id task s
-  waiting_item() {
-    local slug="$1" sid; shift
-    "$AQ" add --project demo --slug "$slug" "work $slug" >/dev/null || return
-    for sid; do "$AQ" claim "$slug" --sid "$sid" >/dev/null || return; done
-    "$AQ" move "$slug" running >/dev/null && "$AQ" move "$slug" waiting >/dev/null
-  }
-  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\necho "{\\"session_id\\":\\"sid-6\\",\\"pane\\":\\"%%1\\"}"\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
-  chmod +x "$SANDBOX/bin/agent-panel"
+  local AQ="$AGENT_ASK_QUEUE_CMD" id other s slug ask sid
   id="$(CLAUDE_CODE_SESSION_ID=sid-8 post demo 'ship it?')"
-  task="$(CLAUDE_CODE_SESSION_ID=sid-5 "$AGENT_ASK" post --project demo --task named 'which way?')"
-  CLAUDE_CODE_SESSION_ID=sid-9 post demo 'and the docs?' >/dev/null
-  # Named by its latest session, and by the ask's task.
-  waiting_item asker sid-1 sid-8
-  waiting_item named sid-2
-  # Negative controls: one the asks do not name, one another pending ask still names, one with a live
-  # session, one the asking session worked before another, and the asker's of an ask that names a task.
-  waiting_item stranger sid-3
-  waiting_item asking sid-9 sid-8
-  waiting_item live sid-6 sid-8
-  waiting_item history sid-8 sid-4
-  waiting_item tasked sid-5
-  # A session a shared blocker attached to the task ask goes back with it (join_blocker's line).
-  printf 'claude_session: sid-10\n' >> "$(ask_file "$task")"
-  waiting_item joined sid-10
-  # Named by the item itself: its ask: field, or the ask: tag a requeue --ask hold kept when reap parked it (ar-7309).
-  waiting_item fielded sid-11; "$AQ" set fielded ask="$id" >/dev/null
-  waiting_item swept sid-12; "$AQ" set swept "tags=ask:$id" >/dev/null
-  "$AGENT_ASK" answer "$id" go 2>/dev/null; "$AGENT_ASK" answer "$task" left 2>/dev/null
+  other="$(CLAUDE_CODE_SESSION_ID=sid-9 post demo 'and the docs?')"
+  for s in asker:"$id":sid-8 asking:"$other":sid-9; do
+    IFS=: read -r slug ask sid <<<"$s"
+    "$AQ" add --project demo --slug "$slug" --tags "ask:$ask" "work $slug" >/dev/null
+    "$AQ" claim "$slug" --sid "$sid" >/dev/null
+    [ -n "$("$AQ" show "$slug" --json | jq -r '.hold // empty')" ] || fail "$slug is not held on its pending ask"
+  done
+  "$AGENT_ASK" answer "$id" go 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
-  for s in asker:"$id" named:"$task" joined:"$task" fielded:"$id" swept:"$id"; do
-    run "$AQ" show "${s%%:*}" --json
-    assert_equal "${s%%:*} $(jq -r .state <<<"$output")" "${s%%:*} queued"
-    [[ " $(jq -r .tags <<<"$output") " == *" ask:${s#*:} "* ]] || fail "${s%%:*} went back without the ask:${s#*:} tag its brief reads the decision from"
-  done
-  for s in stranger asking live history tasked; do
-    assert_equal "$s $("$AQ" show "$s" --json | jq -r .state)" "$s waiting"
-  done
-  # The requeued item covers its own session only: reopen leaves sid-8 to the queue, not every session.
+  [ -z "$("$AQ" show asker --json | jq -r '.hold // empty')" ] || fail "the answer left asker held"
+  # Negative control: an item held on another ask, still pending, stays held.
+  [ -n "$("$AQ" show asking --json | jq -r '.hold // empty')" ] || fail "another ask's answer released asking"
+  # The released item covers its own session only: reopen leaves sid-8 to the queue, not every session.
   run "$AGENT_ASK" reopen "$id"
   assert_success
   assert_output --partial "session sid-8's queue item holds it"
   run "$AGENT_ASK" show "$id"
-  assert_line --partial 'back in the queue'
+  assert_line --partial 'queue item(s) held on it'
   assert_not_called 'chore(ask)'
-  [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the requeue wrote no dispatch wake"
+  [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the release wrote no dispatch wake"
 }
 
-# ar-8356: live_row read a failed `agent-panel list` as a dead session, so an item whose worker was only unseen went back to the queue.
-@test "answer: a waiting item whose session the panel could not show stays waiting; one it showed gone goes back" {
+# ar-8356 (validate-ar-8356-b1874139): live_row read a failed `agent-panel list` as a dead session, so a
+# delivery whose session was only unseen ended done, the answer spent.
+@test "answer: a delivery whose session the panel could not show waits, says why, and fails on the board past the cap" {
   sandbox_runner_on ask-resume
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
-  export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  local AQ="$AGENT_ASK_QUEUE_CMD" unseen gone
+  local id capped f
   printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\n[ "${1:-}" = list ] && [ -f "$NOTES_FIXTURE/unread" ] && exit 3\nexit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
   chmod +x "$SANDBOX/bin/agent-panel"
-  unseen="$(CLAUDE_CODE_SESSION_ID=sid-8 post demo 'ship it?')"
-  gone="$(CLAUDE_CODE_SESSION_ID=sid-9 post demo 'and the docs?')"
-  local slug sid
-  for slug in unseen-item:sid-1:"$unseen" gone-item:sid-2:"$gone"; do
-    IFS=: read -r name sid ask <<<"$slug"
-    "$AQ" add --project demo --slug "$name" "work $name" >/dev/null
-    "$AQ" claim "$name" --sid "$sid" >/dev/null
-    "$AQ" move "$name" running >/dev/null; "$AQ" move "$name" waiting >/dev/null
-    "$AQ" set "$name" ask="$ask" >/dev/null
-  done
-  : >"$NOTES_FIXTURE/unread"
-  "$AGENT_ASK" answer "$unseen" go 2>/dev/null
-  "$AGENT_ASK" deliver --all 2>/dev/null
-  assert_equal "$("$AQ" show unseen-item --json | jq -r .state)" waiting
-  # The whole delivery waits: no board row and no resume for a session that may be live.
-  grep -qx 'delivery: queued' "$(ask_file "$unseen")"
-  assert_not_called 'chore(ask)'
-  # Positive control: with a panel that reads, both items whose sessions are gone go back.
-  rm "$NOTES_FIXTURE/unread"
-  "$AGENT_ASK" answer "$gone" go 2>/dev/null
-  "$AGENT_ASK" deliver --all 2>/dev/null
-  assert_equal "$("$AQ" show gone-item --json | jq -r .state)" queued
-  assert_equal "$("$AQ" show unseen-item --json | jq -r .state)" queued
-  grep -qx 'delivery: done' "$(ask_file "$unseen")"
-}
-
-# ar-8356 (validate-ar-8356-b1874139): an ask naming its item by task, with no session of its own, had no
-# session to wait on, so its delivery ended done while requeue_waiting left the item waiting, the answer spent.
-@test "answer: a task ask whose item's session the panel could not show waits, says why, and fails on the board past the cap" {
-  sandbox_runner_on ask-resume
-  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
-  export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
-  local AQ="$AGENT_ASK_QUEUE_CMD" id capped f s
-  printf '#!/usr/bin/env bash\n[ "${1:-}" != caller ] || exec bash "%s/tests/helpers/stubs/agent-panel" "$@"\n[ "${1:-}" = list ] && [ -f "$NOTES_FIXTURE/unread" ] && exit 3\nexit 0\n' "$REPO_ROOT" >"$SANDBOX/bin/agent-panel"
-  chmod +x "$SANDBOX/bin/agent-panel"
-  for s in tasked:sid-1 capped-item:sid-2; do
-    "$AQ" add --project demo --slug "${s%%:*}" "work ${s%%:*}" >/dev/null
-    "$AQ" claim "${s%%:*}" --sid "${s#*:}" >/dev/null
-    "$AQ" move "${s%%:*}" running >/dev/null; "$AQ" move "${s%%:*}" waiting >/dev/null
-  done
-  id="$("$AGENT_ASK" post --project demo --task tasked 'which way?')"
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 post demo 'which way?')"
   f="$(ask_file "$id")"
-  ! grep -q '^claude_session: .' "$f" || fail "the task ask recorded a session"
-  # An item with no session, named by its ask: field, would go back on its own: it waits with the unseen one,
-  # so a retry finds both and the delivery never forgets one it already requeued.
-  "$AQ" add --project demo --slug sessionless "work sessionless" >/dev/null
-  "$AQ" move sessionless running >/dev/null; "$AQ" move sessionless waiting >/dev/null
-  "$AQ" set sessionless ask="$id" >/dev/null
   : >"$NOTES_FIXTURE/unread"
   "$AGENT_ASK" answer "$id" left 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
-  assert_equal "$("$AQ" show tasked --json | jq -r .state)" waiting
-  assert_equal "$("$AQ" show sessionless --json | jq -r .state)" waiting
-  grep -qx 'delivery: queued' "$f" || fail "the delivery did not wait on the unseen item's session: $(grep '^delivery' "$f")"
+  grep -qx 'delivery: queued' "$f" || fail "the delivery did not wait on the unseen session: $(grep '^delivery' "$f")"
   grep -q '^delivery_wait: agent-panel list failed' "$f"
   run "$AGENT_ASK" deliver "$id"
   assert_output --partial "delivery waits: agent-panel list failed"
@@ -646,17 +575,14 @@ load 'common'
   run "$AGENT_ASK" trace "$id"
   assert_output --partial 'waits: agent-panel list failed'
   assert_not_called 'chore(ask)'
-  # Positive control: once the panel reads, the item goes back and the wait is cleared.
+  # Positive control: once the panel reads, the delivery goes (a row: nothing else takes it) and the wait is cleared.
   rm "$NOTES_FIXTURE/unread"
   "$AGENT_ASK" deliver --all 2>/dev/null
-  assert_equal "$("$AQ" show tasked --json | jq -r .state)" queued
-  assert_equal "$("$AQ" show sessionless --json | jq -r .state)" queued
   grep -qx 'delivery: done' "$f"
-  # the note names both requeued items, in the queue listing's order, which is no promise
-  grep -qE '^delivery_note: .*(tasked, sessionless|sessionless, tasked) back in the queue' "$f" || fail "the note lost a requeued item: $(grep '^delivery_note' "$f")"
+  assert_called 'chore(ask)'
   ! grep -q '^delivery_wait_since: .' "$f" || fail "a delivery that went kept its wait"
   # A panel unread past AGENT_ASK_UNSEEN_MAX ends the delivery failed, so a board shows it with the reason.
-  capped="$("$AGENT_ASK" post --project demo --task capped-item 'and the docs?')"
+  capped="$(CLAUDE_CODE_SESSION_ID=sid-2 post demo 'and the docs?')"
   : >"$NOTES_FIXTURE/unread"
   "$AGENT_ASK" answer "$capped" go 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
@@ -664,7 +590,6 @@ load 'common'
   AGENT_ASK_UNSEEN_MAX=0 "$AGENT_ASK" deliver --all 2>/dev/null
   grep -qx 'delivery: failed' "$(ask_file "$capped")"
   grep -q '^delivery_note: agent-panel list failed.*reached no session' "$(ask_file "$capped")"
-  assert_equal "$("$AQ" show capped-item --json | jq -r .state)" waiting
   # A human answer beside a judge answer whose delivery waits is refused: queued over it, the judge's
   # delivery would turn beside and its resume never run.
   local judged; judged="$(CLAUDE_CODE_SESSION_ID=sid-7 post demo 'judged?')"

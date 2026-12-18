@@ -298,6 +298,26 @@ EOF
   assert_output 'b.sh:3 copy block of 6 lines, also a.sh:2'
 }
 
+@test "copy: a block an edit completes around an old line is listed against another file, not its own (negative control)" {
+  cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"
+  { echo '#!/usr/bin/env bash'; blk | head -n 1; echo 'echo b'; } >"$R/b.sh"
+  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g' | head -n 1; } >"$R/c.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; blk; echo 'echo b'; } >"$R/b.sh"
+  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g'; } >"$R/c.sh"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'b.sh:2 copy block of 6 lines, also a.sh:2'
+}
+
+@test "copy: one edit made alike in two files that shared a block adds no copy (negative control)" {
+  cnf 'block-lines 6'
+  for f in a b; do { echo '#!/usr/bin/env bash'; blk; } >"$R/$f.sh"; done; a=$(commit)
+  for f in a b; do { echo '#!/usr/bin/env bash'; blk | sed 's/fetch -q origin/fetch -q --prune origin/'; } >"$R/$f.sh"; done; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
 @test "copy: a function and block moved to another file, or re-indented in place, is no copy (negative control)" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'lookup() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/a.sh"; a=$(commit)
@@ -395,7 +415,7 @@ EOF
   assert_output 'd.sh:2 copy function helper, also b.sh:2'
 }
 
-@test "copy: a conf name, a skipped path, a Rust fn, a Rust test module and a .bats file are not checked" {
+@test "copy: a conf name, a skipped path, a Rust namesake with another body, a Rust test module and a .bats file are not checked" {
   cnf 'name main cmd_*' 'skip vendor/*'
   shf a.sh main 1; shf b.sh cmd_go 1; shf lib.sh helper 1
   { printf 'fn parse() -> u8 {\n    1\n}\n#[cfg(test)]\nmod tests {\n'; blk | sed 's/^/    let _ = r#"/; s/$/"#;/'; printf '}\n'; } >"$R/a.rs"
@@ -406,6 +426,24 @@ EOF
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_success
   assert_output ''
+}
+
+# rsf <file> <name> <word>... -> a Rust fn with one `let _ = <word>;` line per word, then `0`
+rsf() { { printf 'fn %s() -> u32 {\n' "$2"; for w in "${@:3}"; do printf '    let _ = %s;\n' "$w"; done; printf '    0\n}\n'; } >"$R/$1"; }
+
+@test "copy: a Rust fn alike to a namesake in another file is listed, unless it was that alike at the base (negative control)" {
+  cnf 'block-lines 12'; rsf a.rs read_rows alpha beta gamma delta; rsf c.rs read_rows one two three four; a=$(commit)
+  rsf b.rs read_rows alpha beta gamma delta; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'b.rs:1 copy function read_rows, also a.rs:1'
+  rsf b.rs read_rows alpha beta gamma delta epsilon; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  rsf c.rs read_rows alpha beta gamma delta; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'c.rs:1 copy function read_rows, also a.rs:1'
 }
 
 @test "copy: a Rust test module split out of a src file adds no copy; a crate's tests/ file and a code file still do" {

@@ -168,7 +168,7 @@ app_store() {
          parsed "$name" "$basis" asc "$TMP/asc.tsv" ;;
     # Apple answers a day with no sales 404 "There were no sales for the date specified."; any
     # other 404 is a report not out yet until ASC_OUT_BY, and a fault after it.
-    404) if store_api_error "$TMP/asc.gz" | grep -qi 'no sales'; then
+    404) if grep -qi 'no sales' <<<"$(store_api_error "$TMP/asc.gz")"; then
            jq -nc --arg n "$name" --arg b "$basis" '{name: $n, basis: $b, made: [], sales: 0, titles: [], apps: []}'
          elif [ "$(now_epoch)" -lt "$(TZ=America/Los_Angeles date -d "$(date -d "$DAY + 1 day" +%F) $ASC_OUT_BY" +%s)" ]; then
            pending "$name" "$basis" "Apple publishes the $DAY report by 5am Pacific"

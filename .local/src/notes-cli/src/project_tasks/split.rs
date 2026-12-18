@@ -36,7 +36,7 @@ pub fn split(p: &Profile, log: &Logger, name: &str, a: &SplitArgs, lane: Lane) -
     }
 }
 
-/// `notes ptask <name> [--agent] split <id> --as "<row>" [--as ...] [--detail <line>]...`: the open
+/// `notes ptask <name> [--owner <who>] split <id> --as "<row>" [--as ...] [--detail <line>]...`: the open
 /// row `id` closed `dropped: split -> <ids>` and the `--as` rows written in its place, in one write
 /// of the sheet, so the work is never on the board twice or not at all. One `--as` is a rewrite in
 /// place under a new id. Each `--as` value is a typed row line, and any later lines of the value

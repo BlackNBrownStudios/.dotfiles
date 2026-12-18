@@ -11,7 +11,7 @@ use super::{one, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::intake_review::{self, TRIAGE};
 use crate::session_actions::{self as sa, Step};
 // The lanes a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
-// board (lib/route.sh files `--lane agent` only for `agent`).
+// board (lib/route.sh files `--owner agent` only for `agent`).
 use crate::tasks::LANES;
 
 /// The actions `--change` takes (lib/intake.sh `intake_change`).
@@ -140,7 +140,7 @@ fn inbox_drop(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     let mut argv = sa::argv(&["notes", "ptask", &a["project"]]);
     match a.get("lane").map(String::as_str) {
         None | Some("human") => {}
-        Some("agent") => argv.push("--agent".into()),
+        Some("agent") => argv.extend(sa::argv(&["--owner", "agent"])),
         Some(l) => return Err(format!("lane is one of {}, not '{l}'", LANES.join(", "))),
     }
     argv.extend(sa::argv(&["--exact", "file", "--skip"]));
@@ -446,7 +446,8 @@ mod tests {
             )
             .unwrap(),
             [words(&[
-                "notes", "ptask", "game", "--agent", "--exact", "file", "--skip", "--", "- a note"
+                "notes", "ptask", "game", "--owner", "agent", "--exact", "file", "--skip", "--",
+                "- a note"
             ])]
         );
         assert!(

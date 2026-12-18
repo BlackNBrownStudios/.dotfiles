@@ -30,7 +30,7 @@ pub(super) fn waiter_notes(name: &str, id: &str, rows: &[(String, Lane)]) -> Vec
         .filter(|(l, _)| md::find_hashtags(l).contains(&gate))
         .map(|(l, lane)| {
             let wid = md::row_id(l).unwrap_or_else(|| md::task_text(l));
-            let flag = if *lane == Lane::Agent { " --agent" } else { "" };
+            let flag = lane.flag();
             format!(
                 "{wid} waits on {id} with #{gate}, which never clears now that {id} is dropped: \
                  notes ptask {name}{flag} tag --remove {gate} {wid}, or drop {wid} if its work went with {id}"
@@ -269,11 +269,13 @@ fn started_refusal(row: &str, parent: &str) -> Option<String> {
 /// Close each open parent, from `parent` up, whose last open child just closed: a parent whose
 /// children carry its work is done when they are, so it is never the reason a finished or
 /// unneeded row stays open. Done (`children: <ids>`) when any child was done, dropped when every
-/// one was. An epic never closes this way ([`crate::epics::Index::spent`]), nor does a row a
-/// live queue item holds, queued or running (its session closes it), nor one with an open child
-/// in another project ([`open_elsewhere`]), nor `dup` when the climb reaches it, the row a drop
-/// folded its work into. Why: `drop ar-9487 --dup ar-9066` closed its parent ar-9066 while an
-/// item was queued on it (ar-9515).
+/// one was. A parent may sit in another project than `name` ([`crate::epics::holder`]), and its
+/// children in any project ([`rows_elsewhere`]): each is judged in the tree of the project holding
+/// it, with the other projects' rows under it added, so the climb crosses projects (ar-10233). An
+/// epic never closes this way ([`crate::epics::Index::spent`]), nor does a row a live queue item
+/// holds, queued or running (its session closes it), nor one with an open child anywhere, nor
+/// `dup` when the climb reaches it, the row a drop folded its work into. Why: `drop ar-9487 --dup
+/// ar-9066` closed its parent ar-9066 while an item was queued on it (ar-9515).
 pub(super) fn close_spent_parents(
     p: &Profile,
     log: &Logger,
@@ -282,23 +284,30 @@ pub(super) fn close_spent_parents(
     day: chrono::NaiveDate,
     dup: Option<&str>,
 ) -> Result<()> {
-    let dir = projects::project_dir(p, name)?;
+    let mut name = name.to_string();
+    let mut dir = projects::project_dir(p, &name)?;
     let mut seen = HashSet::new();
     while let Some(id) = parent.take() {
         if !seen.insert(id.clone()) || dup == Some(id.as_str()) {
             break;
         }
-        let ix = crate::epics::Index::of(&dir, projects::open_version(&dir));
+        let Some((n, d, ix)) = tree_holding(p, &name, &dir, &id) else {
+            break;
+        };
+        (name, dir) = (n, d);
         let Some(spent) = ix.spent(&id) else {
             break;
         };
-        if kept_open(p, name, &id) {
+        if held(&id, &queue_bin()).unwrap_or_else(|e| {
+            eprintln!("{id} stays open: could not ask the queue whether a live item works it: {e}");
+            true
+        }) {
             break;
         }
         let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str()) && !is_running(l);
         let rows = if spent.done == 0 {
             let stamp = "dropped: every child was dropped or moved";
-            rewrite_rows(p, log, name, "dropped", stamp, hit, |l| {
+            rewrite_rows(p, log, &name, "dropped", stamp, hit, |l| {
                 md::add_marker(&closed(l), stamp)
             })?
         } else {
@@ -313,7 +322,7 @@ pub(super) fn close_spent_parents(
                 format!("children: {ids}")
             };
             let on = done_token(day);
-            rewrite_rows(p, log, name, "done", &stamp, hit, |l| {
+            rewrite_rows(p, log, &name, "done", &stamp, hit, |l| {
                 md::add_marker(&md::add_marker(&closed(l), &on), &stamp)
             })?
         };
@@ -322,39 +331,78 @@ pub(super) fn close_spent_parents(
     Ok(())
 }
 
-/// Whether a spent parent stays open anyway: an open child in another project (its tree holds only
-/// this project's), or a live queue item working it. Fails closed: a parent left open costs a hand
-/// close, one closed under an item loses its work.
-fn kept_open(p: &Profile, name: &str, id: &str) -> bool {
-    match open_elsewhere(p, name, &HashSet::from([id.to_string()])) {
-        Ok(o) if o.is_empty() => {}
-        Ok(_) => return true,
+/// The project holding `id` from `name` on (`dir` first, then [`crate::epics::holder`]), with
+/// its tree, the other projects' rows under `id` added; None when no project holds it, an open
+/// child there already keeps it open (the other projects go unread), `name` resolves to another
+/// profile's project of that name (a write by name would miss the row), or the other projects
+/// cannot be read. Fails closed: a parent left open costs a hand close, one closed over an open
+/// child reports open work as done.
+fn tree_holding(
+    p: &Profile,
+    name: &str,
+    dir: &Path,
+    id: &str,
+) -> Option<(String, PathBuf, crate::epics::Index)> {
+    let want = [id.to_string()];
+    let ix = crate::epics::Index::naming(dir, projects::open_version(dir), &want);
+    let (name, dir, mut ix) = if ix.holds(id) {
+        (name.to_string(), dir.to_path_buf(), ix)
+    } else {
+        crate::epics::holder(p, dir, id)?
+    };
+    if ix.has_open_child(id) {
+        return None;
+    }
+    let canon = |d: &Path| fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+    if projects::project_dir(p, &name).map(|d| canon(&d)).ok() != Some(canon(&dir)) {
+        eprintln!("{id} stays open: two profiles have a project named {name}, so a write by name could miss its row");
+        return None;
+    }
+    match rows_elsewhere(p, &name, &HashSet::from(want)) {
+        Ok(rows) => ix.adopt(rows),
         Err(e) => {
             eprintln!("{id} stays open: could not read the other projects for its children: {e}");
-            return true;
+            return None;
         }
     }
-    held(id, &queue_bin()).unwrap_or_else(|e| {
-        eprintln!("{id} stays open: could not ask the queue whether a live item works it: {e}");
-        true
-    })
+    Some((name, dir, ix))
 }
 
 /// The open rows of other projects whose `#of/` names one of `ids`, each as `<id> at <project>
 /// <lane> line N` (no parentheses: agent-queue's row_parent_unstart cuts the id list at the first
 /// `)`). A row may sit under another project's row ([`crate::epics::Parents`]), which the project's
 /// own tree ([`crate::epics::Index::open_under`]) never reads, so a close of its parent left it
-/// open under a closed row. Read from the live sheets of `p`'s projects, then every profile's (a
-/// row id is unique across them); a test reads only `p`'s.
+/// open under a closed row.
 pub(super) fn open_elsewhere(
     p: &Profile,
     name: &str,
     ids: &HashSet<String>,
 ) -> Result<Vec<String>> {
-    let canon = |s: PathBuf| fs::canonicalize(&s).unwrap_or(s);
-    let mut seen: HashSet<PathBuf> = live_sheets(p, name)?
+    Ok(rows_elsewhere(p, name, ids)?
         .into_iter()
-        .map(|(s, ..)| canon(s))
+        .filter(|(_, l)| md::is_open_task(l))
+        .map(|(at, l)| {
+            let who = md::row_id(&l).unwrap_or_else(|| md::task_text(&l));
+            format!("{who} at {at}")
+        })
+        .collect())
+}
+
+/// The rows, open or closed, of other projects whose `#of/` names one of `ids`, an epic's verify
+/// row left out, each as (`<project> <lane or note> line N`, line). Read from the `## Tasks` of
+/// each live sheet and from every `versions/` note, where a row goes once it closes (the files
+/// [`crate::epics::Index`] reads for its own project), of `p`'s projects, then every profile's (a
+/// row id is unique across them); a test reads only `p`'s.
+pub(super) fn rows_elsewhere(
+    p: &Profile,
+    name: &str,
+    ids: &HashSet<String>,
+) -> Result<Vec<(String, String)>> {
+    let canon = |s: PathBuf| fs::canonicalize(&s).unwrap_or(s);
+    let own = projects::project_dir(p, name)?;
+    let mut seen: HashSet<PathBuf> = std::iter::once(own.clone())
+        .chain(projects::version_child_dirs(&own))
+        .map(canon)
         .collect();
     let mut dirs: Vec<(String, PathBuf)> = crate::daily::discover_project_dirs(p)
         .into_iter()
@@ -363,37 +411,60 @@ pub(super) fn open_elsewhere(
     if cfg!(not(test)) {
         dirs.extend(crate::daily::all_project_dirs());
     }
+    let named = |l: &str| {
+        md::is_task(l)
+            && !crate::epics::is_epic_check(l)
+            && crate::epics::parent_of(l).is_some_and(|q| ids.contains(&q))
+    };
     let mut out = Vec::new();
     for (proj, d) in dirs {
-        for &lane in Lane::sheets(&d) {
-            let Some(path) = task_sheet(&lane.dir(&d)) else {
-                continue;
-            };
-            if !seen.insert(canon(path.clone())) {
-                continue;
-            }
+        if !seen.insert(canon(d.clone())) {
+            continue;
+        }
+        for (path, at, live) in row_files(&proj, &d) {
             let Ok(content) = fs::read_to_string(&path) else {
                 continue;
             };
             if !ids.iter().any(|id| content.contains(&format!("#of/{id}"))) {
                 continue;
             }
-            out.extend(
+            let rows = if live {
                 md::section_numbered(&content, sheet::TASKS)
-                    .into_iter()
-                    .filter(|(_, l)| {
-                        md::is_open_task(l)
-                            && !crate::epics::is_epic_check(l)
-                            && crate::epics::parent_of(l).is_some_and(|q| ids.contains(&q))
-                    })
-                    .map(|(n, l)| {
-                        let who = md::row_id(l).unwrap_or_else(|| md::task_text(l));
-                        format!("{who} at {proj} {} line {n}", lane.name())
-                    }),
+            } else {
+                content
+                    .lines()
+                    .enumerate()
+                    .map(|(i, l)| (i + 1, l))
+                    .collect()
+            };
+            out.extend(
+                rows.into_iter()
+                    .filter(|(_, l)| named(l))
+                    .map(|(n, l)| (format!("{at} line {n}"), l.to_string())),
             );
         }
     }
     Ok(out)
+}
+
+/// The files a project's rows sit in, each as (path, `<project> <lane or note>`, live): each
+/// lane's sheet, then every `versions/` note, where a row goes once it closes.
+fn row_files(proj: &str, d: &Path) -> Vec<(PathBuf, String, bool)> {
+    let sheets = Lane::sheets(d).iter().filter_map(|&lane| {
+        let at = format!("{proj} {}", lane.name());
+        Some((task_sheet(&lane.dir(d))?, at, true))
+    });
+    let notes = [d.to_path_buf(), projects::agent_dir(d)]
+        .into_iter()
+        .flat_map(|l| projects::version_notes(&l.join("versions")))
+        .map(|(_, path)| {
+            let at = format!(
+                "{proj} {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            );
+            (path, at, false)
+        });
+    sheets.chain(notes).collect()
 }
 
 /// The live sheets a project's tree is read from ([`crate::epics::Index::of`]): its two lanes (one

@@ -57,5 +57,5 @@ setup() {
   file_typed scratch '- [ ] #agent #from/fleet-bench check(alert): X y firing' '#agent #from/fleet-bench check(alert): X y firing'
   file_typed scratch '- [ ] chore(build): drop the old cache #low' 'chore(build): drop the old cache #low'
   run cat "$LOG/filed"
-  assert_output $'--lane agent --why typed\n--want human --why typed'
+  assert_output $'--owner agent --why typed\n--want human --why typed'
 }

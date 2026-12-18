@@ -67,7 +67,7 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   run grep -nE 'ptask game (lane human|tag --remove worker/razer gc-2)' "$NOTES_FIXTURE/calls.log"
   [[ ${lines[0]} == *'lane human'* && ${lines[1]} == *'tag --remove worker/razer gc-2' ]] || fail "order: $output"
   grep -q 'id:gc-2 ' "$NOTES_FIXTURE/rows.game.human" || fail "gc-2 not on the human lane"
-  run grep -E 'ptask game (add|--agent drop|--agent unfile)' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'ptask game (add|--owner agent drop|--owner agent unfile)' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
