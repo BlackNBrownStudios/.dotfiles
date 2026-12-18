@@ -438,14 +438,16 @@ fn router(state: Shared) -> Router {
         .route("/widget/push-send", post(push::send))
         // Behind the session sign-in, which each handler checks: never the widget key.
         .route("/widget/setup", get(setup::page))
-        .merge(api.merge(phone_routes(&state)))
-        .layer(middleware::from_fn_with_state(state.clone(), reads_only));
-    hosts::mount(guard_writes(app, state.oauth.base()), &state)
-        .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
-        .layer(middleware::map_response(assets::headers))
-        .layer(middleware::from_fn(reqlog::log))
-        .layer(compression())
-        .with_state(state)
+        .merge(api.merge(phone_routes(&state)));
+    hosts::mount(
+        guard_writes(reads_only(app, &state), state.oauth.base()),
+        &state,
+    )
+    .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
+    .layer(middleware::map_response(assets::headers))
+    .layer(middleware::from_fn(reqlog::log))
+    .layer(compression())
+    .with_state(state)
 }
 
 /// How long a stop waits for the requests in flight: a cold project page reads for about 10s.
@@ -513,7 +515,12 @@ fn cookie_header(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn signed_in(s: &AppState, headers: &HeaderMap) -> Option<String> {
-    auth::cookie(cookie_header(headers), auth::SESSION_COOKIE).and_then(|id| s.sessions.user(id))
+    session(s, headers).map(|(user, _)| user)
+}
+
+/// The signed-in user and role of the request's session cookie.
+fn session(s: &AppState, headers: &HeaderMap) -> Option<(String, auth::Role)> {
+    auth::cookie(cookie_header(headers), auth::SESSION_COOKIE).and_then(|id| s.sessions.get(id))
 }
 
 async fn require_auth(
@@ -529,12 +536,15 @@ async fn require_auth(
 }
 
 /// A viewer session (`AGENT_WEB_VIEWERS`) reads and signs out, nothing else: any other method on
-/// any route is a 403, typing into a pane (`/api/send`) included. Layered over every route, so a
+/// any route is a 403, typing into a pane (`/api/send`) included. It reads all a full session
+/// reads (pane screens and transcripts too), apart from `/widget/setup`, whose widget key writes. Layered over every route, so a
 /// route added later is covered. A request with no viewer session passes to its own checks.
-async fn reads_only(State(s): State<Shared>, req: Request, next: Next) -> Response {
-    let viewer = auth::cookie(cookie_header(req.headers()), auth::SESSION_COOKIE)
-        .and_then(|id| s.sessions.get(id))
-        .is_some_and(|(_, role)| role == auth::Role::Viewer);
+fn reads_only(app: Router<Shared>, state: &Shared) -> Router<Shared> {
+    app.layer(middleware::from_fn_with_state(state.clone(), viewer_reads))
+}
+
+async fn viewer_reads(State(s): State<Shared>, req: Request, next: Next) -> Response {
+    let viewer = session(&s, req.headers()).is_some_and(|(_, role)| role == auth::Role::Viewer);
     let read = [Method::GET, Method::HEAD].contains(req.method()) || req.uri().path() == "/logout";
     if viewer && !read {
         return (StatusCode::FORBIDDEN, "this sign-in is read-only").into_response();
