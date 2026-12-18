@@ -218,7 +218,7 @@ canary_lane_queue() {
 }
 
 # canary_ablation_due -> one line a due cell of the context ablation (BENCH_CANARY_ABLATION, plan
-# pasted-content-id-454e-post-lauren-memoized-sky P4), "claude|||<condition>|<rep><TAB><id,id>" (rep 1 is empty: it has no rep
+# pasted-content-id-454e-post-lauren-memoized-sky P4), "<condition>|<rep><TAB><id,id>" (rep 1 is empty: it has no rep
 # in its slug), rep 1 of every condition first: rep r
 # of a task under full, domain or minimal is due while it has fewer than r graded runs there, the runs `fleet-bench canary
 # ablate` scores, so a cell faulted or retired in its week is queued again the next and a scored one never. Nothing with no
@@ -231,21 +231,20 @@ canary_ablation_due() {
         and ($cfg.reps | type == "number" and . >= 1 and . == floor) then . else "" | halt_error(5) end
     | [$k | canary_graded | .[] | select((.harness // "claude") == "claude" and canary_ran)] as $ran
     | range(1; $cfg.reps + 1) as $r | ("full", "domain", "minimal") as $c
-    | [$cfg.tasks[] as $t | select([$ran[] | select(.id == $t and .context == $c)] | length < $r) | $t]
-    | select(length > 0) | "claude|||\($c)|\(if $r == 1 then "" else $r end)\t\(join(","))"' 2>/dev/null ||
+    | [$cfg.tasks[] as $t | select([$ran[] | select(.id == $t and .context == $c)] | length < $r) | $t] | select(length > 0) | "\($c)|\(if $r == 1 then "" else $r end)\t\(join(","))"' 2>/dev/null ||
     { [ $? = 5 ] && echo "the ablation set $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)" || echo "the canary scores are unreadable"; return 1; }
 }
 
-# canary_ablation_take -> queues the first due ablation cell that has a task left and leaves the count in got (cells, due,
-# dead and queued are canary_queue_top_up's, by dynamic scope); a cell that cannot queue is said by canary_lane_queue and skipped.
+# canary_ablation_take -> queues a task of the first due ablation cell that has one left, as a claude lane of its condition and
+# rep, and leaves the count in got (cells, due and dead are canary_queue_top_up's, by dynamic scope); a cell that cannot queue
+# is said by canary_lane_queue and skipped.
 canary_ablation_take() {
-  local cell h m e c r; got=0
+  local cell; got=0
   for cell in "${cells[@]}"; do
     [ -z "${dead[$cell]:-}" ] || continue
-    IFS='|' read -r h m e c r <<<"$cell"
-    only_ids=${due[$cell]} CANARY_QUIET=1 canary_lane_queue "$h" "$m" "$e" 1 "$c" "$r" && got=$CANARY_ADDED
-    [ "$got" -gt 0 ] || { dead[$cell]=1; continue; }   # failed, or the cell's week is all queued
-    queued[$cell]=$(( ${queued[$cell]:-0} + got )); return 0
+    only_ids=${due[$cell]} CANARY_QUIET=1 canary_lane_queue claude "" "" 1 "${cell%|*}" "${cell#*|}" && got=$CANARY_ADDED
+    [ "$got" = 0 ] || return 0
+    dead[$cell]=1   # failed, or the cell's week is all queued
   done
 }
 
@@ -261,7 +260,7 @@ canary_ablation_take() {
 # when a lane could not be queued; an ablation set or cell that cannot be queued is said but fails nothing, since a failed top-up
 # is asked again every pass (fleet-dispatch canary_idle) and one bad registered set would hold that for the whole experiment.
 canary_queue_top_up() {
-  local left=$1 h m e c r why label lane entry got rc=0 round cell ids
+  local left=$1 h m e why label lane entry got rc=0 round cell ids
   local -A lanes=() queued=() dead=() due=()
   local -a active=("||") cells=()
   # An earlier week's queued items go first: they hold floor slots for lanes that no longer replay them.
@@ -272,8 +271,7 @@ canary_queue_top_up() {
   # bounded: one line a condition and rep of the registered ablation (3 x reps)
   if ! cell=$(canary_ablation_due); then say "canary: $cell, so no ablation cell is queued"
   elif [ -n "$cell" ] && ! why=$($BENCH_ROOM_CMD 2>&1); then say "canary: the ablation not queued, no Claude account has room${why:+: $why}"
-  elif [ -n "$cell" ]; then active+=(ablation)
-    while IFS=$'\t' read -r entry ids; do due[$entry]=$ids; cells+=("$entry"); done <<<"$cell"; fi
+  elif [ -n "$cell" ]; then active+=(ablation); while IFS=$'\t' read -r entry ids; do due[$entry]=$ids; cells+=("$entry"); done <<<"$cell"; fi
   if [ -r "$BENCH_CANARY_LANES" ]; then
     CANARY_HOLDS=$($BENCH_HOLDS_CMD 2>/dev/null | jq -ce 'objects' 2>/dev/null) || CANARY_HOLDS=null   # the provider holds canary_source_why reads, once a top-up
     while read -r h m e _ <&3 || [ -n "$h" ]; do
@@ -302,10 +300,10 @@ canary_queue_top_up() {
     done
     [ "$round" = 1 ] || break
   done
-  for entry in ${active[@]+"${active[@]}"} ${cells[@]+"${cells[@]}"}; do
-    [ -n "${queued[$entry]:-}" ] && [ "$entry" != ablation ] || continue
-    IFS='|' read -r h m e c r <<<"$entry"
-    say "canary: ${queued[$entry]} queued for $(canary_week)${h:+ ($(canary_lane_label "$h" "$m" "$e" "$c" "$r"))}"
+  for entry in ${active[@]+"${active[@]}"}; do
+    [ -n "${queued[$entry]:-}" ] || continue
+    IFS='|' read -r h m e <<<"$entry"
+    say "canary: ${queued[$entry]} queued for $(canary_week)${h:+ ($(canary_lane_label "$h" "$m" "$e"))}"
   done
   CANARY_KNOWN='' CANARY_KNOWN_ON=''
   return "$rc"
