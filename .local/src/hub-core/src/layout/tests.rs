@@ -363,7 +363,11 @@ fn a_retired_name_that_became_a_section_opens_that_section() {
     );
     assert_eq!(moved("log", ""), None, "a bare tab moved nowhere");
     assert_eq!(section("outbox"), Some("outbox"));
-    assert_eq!(section("board"), None, "the old Board tab is the Tasks table");
+    assert_eq!(
+        section("board"),
+        None,
+        "the old Board tab is the Tasks table"
+    );
     assert_eq!(section("focus"), None, "Daily has no focus section");
     assert_eq!(section("infra"), None, "a live tab is not a section");
     assert_eq!(section("waiting"), None, "Home has no waiting section");

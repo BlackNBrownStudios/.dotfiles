@@ -481,7 +481,6 @@ mod tests {
         assert_eq!(all[all.len() - 2..], ["result", "repo"]);
     }
 
-
     #[test]
     fn the_release_lists_prefixes_are_the_servers() {
         // The page sends each list's view keys under its REL_TABLES prefix; the server reads them

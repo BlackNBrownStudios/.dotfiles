@@ -4,9 +4,7 @@ use std::io::Write;
 
 use crate::app::{self, App, Msg, Tab};
 use crate::fit::plain;
-use crate::{
-    forecast, print_releases, read_projects_once, read_runs, reportstab, settingstab,
-};
+use crate::{forecast, print_releases, read_projects_once, read_runs, reportstab, settingstab};
 
 /// What `hub --once` was asked for: the tab, its section and the columns to print at.
 #[derive(Clone, Copy)]

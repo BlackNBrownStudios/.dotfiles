@@ -50,7 +50,9 @@ impl App {
             self.scroll = self.scroll.min(max);
             // The Projects, Tasks and Flow tabs' one section is the selected card or row, kept in
             // view.
-            if let (Tab::Projects | Tab::Tasks | Tab::Flow, Some(&(_, at))) = (self.tab, sections.first()) {
+            if let (Tab::Projects | Tab::Tasks | Tab::Flow, Some(&(_, at))) =
+                (self.tab, sections.first())
+            {
                 let h = (body.height as usize).max(1);
                 if at < self.scroll {
                     self.scroll = at.saturating_sub(2);

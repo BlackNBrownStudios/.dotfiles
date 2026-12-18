@@ -529,7 +529,10 @@ fn enter_opens_the_selected_project_a_search_opens_every_row_and_a_name_opens_it
     pv.close(&mut tv);
     assert!(!pv.open);
     assert_eq!(pv.table.sel, 1, "back on the row it opened");
-    assert!(!pv.key(&mut tv, key('a'), &pr.cards, 10), "every row is Tasks'");
+    assert!(
+        !pv.key(&mut tv, key('a'), &pr.cards, 10),
+        "every row is Tasks'"
+    );
     pv.open_rows(&mut tv, "table");
     assert!(!pv.open, "the bare tab is no search");
     pv.open_rows(&mut tv, "id:=ar-1");
@@ -538,7 +541,10 @@ fn enter_opens_the_selected_project_a_search_opens_every_row_and_a_name_opens_it
         (tv.table.view.state.as_str(), tv.table.view.q.as_str()),
         ("", "id:=ar-1")
     );
-    assert_eq!(pv.table.sel, 1, "every row leaves the selection where it was");
+    assert_eq!(
+        pv.table.sel, 1,
+        "every row leaves the selection where it was"
+    );
     pv.open_rows(&mut tv, "Agents");
     assert_eq!(
         (tv.table.view.state.as_str(), tv.table.view.q.as_str()),

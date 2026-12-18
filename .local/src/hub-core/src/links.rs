@@ -462,7 +462,13 @@ mod tests {
     fn the_cut_and_section_kinds_have_one_address_on_each_surface() {
         let rows = [
             (Kind::Section, "infra/runs", "#infra/runs", "infra", "runs"),
-            (Kind::Section, "stack/skills", "#stack/skills", "flow", "skills"),
+            (
+                Kind::Section,
+                "stack/skills",
+                "#stack/skills",
+                "flow",
+                "skills",
+            ),
             (
                 Kind::Note,
                 "kb/2026-11-29",
@@ -555,10 +561,7 @@ mod tests {
         );
         assert_eq!(
             both(Kind::Row, "ar-455"),
-            (
-                "#tasks?q=id:=ar-455".into(),
-                a("tasks", "id:=ar-455")
-            )
+            ("#tasks?q=id:=ar-455".into(), a("tasks", "id:=ar-455"))
         );
         assert_eq!(
             both(Kind::Children, "ar-1282"),
@@ -576,10 +579,7 @@ mod tests {
         );
         assert_eq!(both(Kind::Tab, "home"), ("#home".into(), a("home", "")));
         // A retired name opens the section it became on both surfaces: Home's Board card.
-        assert_eq!(
-            both(Kind::Tab, "board"),
-            ("#board".into(), a("tasks", ""))
-        );
+        assert_eq!(both(Kind::Tab, "board"), ("#board".into(), a("tasks", "")));
         assert_eq!(
             both(Kind::Alert, "w-1"),
             ("#alerts/w-1".into(), a("alerts", ""))
