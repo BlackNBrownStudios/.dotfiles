@@ -819,6 +819,50 @@ EOF
   assert_output 0
 }
 
+# A row filed for phases joined by (with N) holds them all; once the plan splits them and a partner gets its own
+# row, the next add narrows the joined row instead of refusing the whole plan (ar-10460 held P124-127, ar-10497).
+@test "add --plan narrows a row filed for joined phases once the plan splits them and a partner has its own row; a dropped phase on no row refuses, naming the row and its fix (ar-10497)" {
+  story_notes
+  echo 20 > "$NOTES_FIXTURE/story.seq"
+  P="$SANDBOX/split.md"
+  printf '# Split\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P3 three\n- [ ] P4 four\n' > "$P"
+  board() {
+    jq -n --arg p "$P" '{rows: ([{project: "level", owner: "agent", id: "lv-9", state: "open", tags: ["after/lv-5"],
+      text: "two; three (P2+3, Split) #after/lv-5", details: ["Phases 2 and 3 of the plan \($p): two; three. Read the plan whole.", "item: split-p2"]}] + $ARGS.positional), done: []}' \
+      --jsonargs "$@" > "$NOTES_FIXTURE/board.json"
+  }
+  # Phase 3 left the joined row and is on no other row or item: it may be a renumbered line, so nothing is written.
+  board
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_failure
+  assert_output --partial "row lv-9 holds phases 2 3 of $P, which gives split-p2 phases 2 now, and phase(s) 3 it would drop are on no other row or item"
+  assert_output --partial "narrow it: notes ptask level --owner agent edit lv-9 --allow-unbriefed --brief"
+  run grep -cE ' (add|edit) ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # Phase 3 has its own row now: the joined row is narrowed to phase 2, both rows are kept, and phase 4 is queued.
+  board "$(jq -nc --arg p "$P" '{project: "level", owner: "agent", id: "lv-10", state: "open", tags: ["after/lv-9"], text: "three (P3, Split) #after/lv-9", details: ["Phase 3 of the plan \($p): three."]}')"
+  run "$AQ" add --plan "$P" --project level --priority normal --dry-run
+  assert_success
+  assert_line "would narrow row lv-9 (split-p2) from phases 2 and 3 to 2 of $P"
+  assert_line --partial 'would queue split-p4	phases 4'
+  run grep -c ' edit ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_success
+  assert_output --partial "narrowed row lv-9 (split-p2) from phases 2 and 3 to 2 of $P"
+  assert_output --partial "kept split-p2 on its board row lv-9"
+  assert_output --partial "kept split-p3 on its board row lv-10"
+  refute_output --partial "holds phases"
+  [ "$("$AQ" show split-p4 --json | jq -r .state)" = queued ]
+  # The brief the plan gives phase 2 alone replaces the joined one, its other lines stay, and the P label follows.
+  run grep -F "edit lv-9 --allow-unbriefed --brief=Phase 2 of the plan $P: two. Read the plan whole, then do ONLY this phase" "$NOTES_FIXTURE/calls.log"
+  assert_success
+  run grep -Fx "item: split-p2" "$NOTES_FIXTURE/calls.log"
+  assert_success
+  run grep -Fx "notes ptask level --owner agent edit lv-9 --text=two; three (P2, Split) #after/lv-5" "$NOTES_FIXTURE/calls.log"
+  assert_success
+}
+
 @test "a plan phase after a live item with an open PR waits for it to close ok, a check or build phase alike; closed failed it is a dead hold (ar-10426)" {
   stack_gh
   printf '# P\n' > "$SANDBOX/p.md"
