@@ -656,10 +656,12 @@ cmd_tokens() {
 # own history from before the window: without it (a fresh TSDB, as when Prometheus moved node
 # on 2026-11-12 and the hourly check read $448 for an hour that cost $123), it counts each live
 # session's lifetime cost as window spend. So the cost metric must have a sample in the
-# SPEND_BASELINE_SPAN before the window starts, or it exits 2 too. The TSDB's lowest timestamp
-# is no proof: on 2026-12-18 it read 3.5h while every cost series began at 04:16, after a
-# Prometheus restart at 04:14, and the hourly check read $282 for an hour that cost $21.77.
-# A live claude re-exports its counter every interval, idle or not, so no sample means a gap.
+# SPEND_BASELINE_SPAN before the window starts, or it exits 2 too. Prometheus's own history is
+# no proof: on 2026-12-18 the TSDB held 3.5h and every scrape job reported, but the cost metric
+# (pushed over OTLP, no `up`) had no series from 23:00 until 04:16, and at 04:21 the hourly
+# check read $282 for an hour that cost $21.77. A live claude re-exports its counter every
+# interval, idle or not (150 to 220 series that night), so no sample means the cost path was
+# down, or no claude ran at all (a full spin-down); either holds the watch at UNKNOWN.
 SPEND_BASELINE_SPAN=300s  # a few scrape and OTel export intervals
 cmd_spend() {
   local verb="${1:-}" win="${2:-}" max="${3:-}" v base

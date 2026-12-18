@@ -738,8 +738,8 @@ spend_curl() {
 }
 
 @test "spend check: the cost metric with no sample at now-<win> exits 2, never a lifetime total read as window spend" {
-  # 2026-12-18: Prometheus restarted at 04:14, every cost series began at 04:16, and at 04:21 the
-  # hourly check read $282 for an hour that cost $21.77 while the TSDB itself held 3.5h of history.
+  # 2026-12-18: the cost metric had no series from 23:00 to 04:16 while the TSDB held 3.5h of
+  # history, and at 04:21 the hourly check read $282 for an hour that cost $21.77.
   spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"282.0"]}]}}' '{"status":"success","data":{"result":[]}}'
   run "$AU" spend check 1h 250
   assert_failure 2
