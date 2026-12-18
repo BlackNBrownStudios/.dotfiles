@@ -12,8 +12,9 @@ setup() {
   ACT="$BATS_TEST_DIRNAME/../../.github/actions/notes-bin/action.yml"
 }
 
-# cargo_keys <file>...: the cargo cache key each restore uses, one a line
+# cargo_keys <file>...: the cargo cache key each restore uses, one a line; cargo_restore_keys the same for restore-keys
 cargo_keys() { grep -hE '^ +key: cargo-target-' "$@" | sed 's/^ *//'; }
+cargo_restore_keys() { grep -hE '^ +restore-keys: cargo-target-' "$@" | sed 's/^ *//'; }
 
 @test "the rust job and the notes-bin action restore the same cargo cache key" {
   run cargo_keys "$WF" "$ACT"
@@ -23,6 +24,19 @@ cargo_keys() { grep -hE '^ +key: cargo-target-' "$@" | sed 's/^ *//'; }
   # Negative control: an action key that drifted is named.
   sed 's/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$ACT" >"$BATS_TEST_TMPDIR/drift.yml"
   run cargo_keys "$WF" "$BATS_TEST_TMPDIR/drift.yml"
+  [ "$(sort -u <<<"$output" | wc -l)" -gt 1 ]
+}
+
+@test "the rust job and the notes-bin action fall back to the same cargo cache prefix" {
+  # A miss on the full key restores the newest cache under this prefix; a drifted one makes the
+  # action's cold build compile every crate from scratch.
+  run cargo_restore_keys "$WF" "$ACT"
+  assert_success
+  [ "$(wc -l <<<"$output")" -eq 2 ] || fail "want the rust job's and the notes-bin action's restore-keys: $output"
+  [ "$(sort -u <<<"$output" | wc -l)" -eq 1 ] || fail "the cargo cache restore-keys differ: $output"
+  # Negative control: an action restore-keys that drifted is named.
+  sed '/restore-keys:/ s/cargo-target-\${{ runner.os }}/cargo-target-x-${{ runner.os }}/' "$ACT" >"$BATS_TEST_TMPDIR/rdrift.yml"
+  run cargo_restore_keys "$WF" "$BATS_TEST_TMPDIR/rdrift.yml"
   [ "$(sort -u <<<"$output" | wc -l)" -gt 1 ]
 }
 

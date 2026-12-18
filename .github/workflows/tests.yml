@@ -808,7 +808,7 @@ jobs:
       # left, or the group passed the ruleset's check timeout and was rebuilt under a new ref): the ref
       # is deleted and the run's queued jobs still take the pool (ci.md, the merge queue; ar-9105).
       # queue-guard fails a run already dead when it starts; this step, first in each job that starts
-      # late (fast, ui, rust, notes, lint), fails one that died since. git ls-remote, not REST: no rate
+      # late (fast, ui, rust, notes-bin, notes, lint), fails one that died since. git ls-remote, not REST: no rate
       # limit and no token on this public repo. Exit 2 (no such ref) fails the job at once; any other
       # answer, a timeout included, runs it, so a git or network fault never fails a live group.
       - &group-alive
@@ -1254,8 +1254,8 @@ jobs:
       # scratch: 248 s of a 292 s job (43014231625). Keyed on the toolchain, the lockfiles
       # (rust.sh passes --locked) and tests/cargo-prune.sh (what a save keeps), and a fresh
       # checkout's mtimes make cargo rebuild this repo's own crates, so a cache never serves stale
-      # code. Only main saves it; a pull request restores main's. The notes job restores the same
-      # key (tests/unit/ci_gate.bats). A change to the prune means one cold main run, about 5 min.
+      # code. Only main saves it; a pull request restores main's. The notes-bin action restores the
+      # same key and restore-keys (tests/unit/ci_cargo_cache.bats). A change to the prune means one cold main run, about 5 min.
       # A pool pod keeps it in the LAN registry, a hosted runner in the Actions cache (the action).
       - name: Restore cargo
         id: cargo
@@ -1507,6 +1507,7 @@ jobs:
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
     steps:
+      - *group-alive
       - uses: actions/checkout@v4
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
