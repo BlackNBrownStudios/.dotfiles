@@ -325,8 +325,7 @@ add_plan_landed() {
 # plan_dep_wait <dep>: sets wait, what a phase of dep (plan_groups: base, or the phases its line names) waits on,
 # and pend, the named phases this add filed, which a phase kept on a row or an item waits on too.
 plan_dep_wait() {
-  pend=() wait=''
-  [ "$1" != base ] || { wait="$after"; return 0; }
+  pend=() wait=''; [ "$1" != base ] || { wait="$after"; return 0; }
   for d in ${1//,/ }; do
     wait+="${wait:+,}${key[$prefix-p$d]:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"
     [[ " ${filed[*]} " != *" $prefix-p$d "* ]] || pend+=("$prefix-p$d")
@@ -367,8 +366,7 @@ add_plan_queue() {
     if [ -n "${rowof[$s]:-}" ]; then
       echo "agent-queue: kept $s on its board row ${rowof[$s]}, filed by an earlier add of $planf" >&2
       key[$s]="${rowof[$s]}"
-      plan_gate_kept "$s" "${rowof[$s]}" "${pend[@]}"
-      n=$((n + 1)); continue
+      plan_gate_kept "$s" "${rowof[$s]}" "${pend[@]}"; n=$((n + 1)); continue
     fi
     # An open phase --phase does not name, which no item holds: not queued, and nothing picked waits on it (add_plan_scan).
     if [ -n "${unpicked[$s]:-}" ]; then n=$((n + 1)); continue; fi
