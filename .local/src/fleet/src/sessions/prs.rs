@@ -285,9 +285,8 @@ mod tests {
         assert_eq!(re_quote("feature-x_1"), "feature-x_1");
     }
 
-    #[test]
-    fn head_row_takes_the_owned_pr_holding_head_before_any_other() {
-        let s = Scratch::new("head-row");
+    /// A clone with a shared commit and two stacked heads on it: (dir, shared, one, two).
+    fn stacked(s: &Scratch) -> (String, String, String, String) {
         let d = s.0.display().to_string();
         let g = |a: &[&str]| {
             let o = crate::output(
@@ -306,6 +305,13 @@ mod tests {
         let tree = format!("{shared}^{{tree}}");
         let one = g(&["commit-tree", &tree, "-p", &shared, "-m", "one"]);
         let two = g(&["commit-tree", &tree, "-p", &shared, "-m", "two"]);
+        (d, shared, one, two)
+    }
+
+    #[test]
+    fn head_row_takes_the_owned_pr_holding_head_before_any_other() {
+        let s = Scratch::new("head-row");
+        let (d, shared, one, two) = stacked(&s);
         let key = s.0.join("prs").display().to_string();
         let rows = format!(
             "b12\t12\tMERGED\tPASS\t{one}\t-\nb11\t11\tOPEN\tFAIL\t{one}\t-\nb10\t10\tOPEN\tFAIL\t{two}\t-\nbh\t9\tCLOSED\tPASS\t{shared}\t-\n"
