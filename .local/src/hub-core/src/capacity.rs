@@ -336,7 +336,10 @@ mod tests {
         let dispatch = c.parts[1].text.full();
         assert!(dispatch.starts_with("dispatch on, next ") && dispatch.ends_with(", held: HOLD"));
         assert!(!c.parts[1].quiet, "a hold is something to read");
-        assert!(c.parts[2].quiet, "an on timer that holds nothing says nothing");
+        assert!(
+            c.parts[2].quiet,
+            "an on timer that holds nothing says nothing"
+        );
     }
 
     #[test]
