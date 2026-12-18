@@ -241,27 +241,30 @@ canary_ablation_due() {
 # set first. A lane has room when the source its harness spends from (harnesses.json `source`) does by
 # BENCH_ROOM_CMD and no provider hold holds it (canary_source_why), as a claude lane does when any Claude account does; a lane with none, no source or a
 # repeated slug is said and skipped. fleet-dispatch calls it (canary_top_up) to keep DISPATCH_CANARY_KEEP canaries queued; the
-# weekly retro queues none. The context ablation's due cells (canary_ablation_due) are lanes too, right after the baseline, since
-# its report has a date; only dispatch's pull may add a canary (QUEUE.md "Admission"), so this top-up is the ablation's one door.
-# Says one line a lane that queued, and returns 1 when a lane could not be queued.
+# weekly retro queues none. The context ablation's due cells (canary_ablation_due) are one lane of it, right after the baseline
+# since its report has a date, taking one cell a round so the other lanes keep their share; only dispatch's pull may add a
+# canary (QUEUE.md "Admission"), so this top-up is the ablation's one door. Says one line a lane or cell that queued, and returns 1
+# when a lane could not be queued; an ablation set or cell that cannot be queued is said but fails nothing, since a failed top-up
+# is asked again every pass (fleet-dispatch canary_idle) and one bad registered set would hold that for the whole experiment.
 canary_queue_top_up() {
   local left=$1 h m e c r why label lane entry got rc=0 round cell
   local -A lanes=() queued=() dead=() due=()
-  local -a active=("||")
+  local -a active=("||") cells=()
   # An earlier week's queued items go first: they hold floor slots for lanes that no longer replay them.
   canary_retire || say "canary: could not retire every earlier week's run"
   # Every title of the week's window in one read, held for the whole pass.
   CANARY_KNOWN='' CANARY_KNOWN_ON=''
   canary_known_load || { say "canary: the queue is unreadable, so no lane is topped up"; return 1; }
   # bounded: one line a condition and rep of the registered ablation (3 x reps)
-  if ! cell=$(canary_ablation_due); then say "canary: $cell, so no ablation cell is queued"; rc=1
+  if ! cell=$(canary_ablation_due); then say "canary: $cell, so no ablation cell is queued"
   elif [ -n "$cell" ]; then
     if ! why=$($BENCH_ROOM_CMD 2>&1); then say "canary: the ablation not queued, no Claude account has room${why:+: $why}"
     else
       while read -r c r ids; do
         [ "$r" != 1 ] || r=''   # rep 1 has no rep in its slug, as the baseline lane's run has none
-        entry="claude|||$c|$r"; due[$entry]=$ids; active+=("$entry")
+        entry="claude|||$c|$r"; due[$entry]=$ids; cells+=("$entry")
       done <<<"$cell"
+      active+=(ablation)
     fi
   fi
   if [ -r "$BENCH_CANARY_LANES" ]; then
@@ -284,15 +287,29 @@ canary_queue_top_up() {
     for entry in ${active[@]+"${active[@]}"}; do
       [ "$left" -gt 0 ] || break
       [ -z "${dead[$entry]:-}" ] || continue
+      if [ "$entry" = ablation ]; then
+        got=0
+        for cell in "${cells[@]}"; do   # the first due cell that queues, one a round
+          [ -z "${dead[$cell]:-}" ] || continue
+          IFS='|' read -r h m e c r <<<"$cell"
+          only_ids=${due[$cell]} CANARY_QUIET=1 canary_lane_queue "$h" "$m" "$e" 1 "$c" "$r" ||
+            { dead[$cell]=1; say "canary: ablation cell $(canary_lane_label "$h" "$m" "$e" "$c" "$r") not queued"; continue; }
+          got=$CANARY_ADDED
+          [ "$got" -gt 0 ] || { dead[$cell]=1; continue; }   # the cell's week is all queued
+          queued[$cell]=$(( ${queued[$cell]:-0} + got )); break
+        done
+        [ "$got" -gt 0 ] || { dead[$entry]=1; continue; }
+        left=$(( left - got )); round=1; continue
+      fi
       IFS='|' read -r h m e c r <<<"$entry"
-      only_ids=${due[$entry]:-} CANARY_QUIET=1 canary_lane_queue "$h" "$m" "$e" 1 "$c" "$r" || { dead[$entry]=1; rc=1; continue; }
+      CANARY_QUIET=1 canary_lane_queue "$h" "$m" "$e" 1 || { dead[$entry]=1; rc=1; continue; }
       got=$CANARY_ADDED
       [ "$got" -gt 0 ] || { dead[$entry]=1; continue; }   # the lane's week is all queued
       queued[$entry]=$(( ${queued[$entry]:-0} + got )); left=$(( left - got )); round=1
     done
     [ "$round" = 1 ] || break
   done
-  for entry in ${active[@]+"${active[@]}"}; do
+  for entry in ${active[@]+"${active[@]}"} ${cells[@]+"${cells[@]}"}; do
     [ -n "${queued[$entry]:-}" ] || continue
     IFS='|' read -r h m e c r <<<"$entry"
     say "canary: ${queued[$entry]} queued for $(canary_week)${h:+ ($(canary_lane_label "$h" "$m" "$e" "$c" "$r"))}"

@@ -799,7 +799,7 @@ echo "$2: room"; exit 0
 }
 
 # The after-deploy run of #5869's queue verb (a session) was sent to the board: only dispatch's pull adds a canary, so its top-up is the ablation's door.
-@test "canary ablate: dispatch's top-up queues each due cell under full, domain and minimal right after the baseline, at low priority; a cell with its graded runs is not due" {
+@test "canary ablate: dispatch's top-up queues each due cell under full, domain and minimal as one lane after the baseline, a cell a round, at low priority; a cell with its graded runs is not due" {
   kpi_setup; kpi_fixture; canary_fixture
   week=$(date -d "@$T0" +%Gw%V)
   export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json" BENCH_CANARY_LANES="$SANDBOX/no-lanes" BENCH_ROOM_CMD=room-stub
@@ -826,7 +826,16 @@ echo "$2: room"; exit 0
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
   assert_equal "$(cd "$CQ" && ls *.json | LC_ALL=C sort | tr '\n' ' ')" "canary-greet-$week-claude-ful-r2.json canary-greet-$week-claude-ful.json canary-greet-$week-claude-min-r2.json canary-greet-$week.json "
-  # No Claude room: the cells wait and the baseline still queues; a malformed set is said and fails the top-up.
+  # The ablation is one lane: a cell a round, so a configured lane still gets its share of a small top-up.
+  rm "$CQ"/*.json; : > "$FLEET_BENCH_DIR/canary.jsonl"
+  export BENCH_HARNESSES="$SANDBOX/harnesses.json"; printf 'codex sol\n' > "$BENCH_CANARY_LANES"
+  echo '{"harnesses":{"codex":{"source":"codex"}}}' > "$BENCH_HARNESSES"
+  run "$SUBJECT_TRIAGE" canary queue --max 3
+  assert_success
+  assert_equal "$(cd "$CQ" && ls *.json | LC_ALL=C sort | tr '\n' ' ')" "canary-greet-$week-claude-ful.json canary-greet-$week-codex-sol.json canary-greet-$week.json "
+  rm "$BENCH_CANARY_LANES"
+  # No Claude room: the cells wait and the baseline still queues; a malformed set is said and fails no other lane, so
+  # dispatch's idle stamp still holds (a failed top-up is asked again every pass).
   rm "$CQ"/*.json
   BENCH_ROOM_CMD=false run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
@@ -834,7 +843,7 @@ echo "$2: room"; exit 0
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
   echo '{"tasks":["a b"],"reps":2}' > "$BENCH_CANARY_ABLATION"
   run "$SUBJECT_TRIAGE" canary queue --max 9
-  assert_failure 1
+  assert_success
   assert_output --partial 'needs tasks (ids) and reps (a whole number), so no ablation cell is queued'
   # The queue verb is gone: a session's add would go to the board.
   run "$SUBJECT_TRIAGE" canary ablate
