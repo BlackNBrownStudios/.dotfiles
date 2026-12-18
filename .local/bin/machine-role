@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# machine-role - print this machine's role, `work` or `personal`, from ~/.config/dotfiles/machine.env
+# (.local/lib/machine-role.sh). Skills branch on it: on `work` the fleet steps run in job mode
+# (one-shot and wind-down references/job-mode.md).
+
+set -euo pipefail
+# shellcheck source=../lib/machine-role.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/machine-role.sh"
+
+if is_work_machine; then echo work; else echo personal; fi
