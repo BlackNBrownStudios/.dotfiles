@@ -750,6 +750,42 @@ unit() {
   assert_output "$(printf '%s\n' 'jobs=2 nice=19' 'jobs=1 nice=19' 'jobs=3 nice=19')"
 }
 
+@test "the deploy step runs at a build's priority, nice 19, as every build does (hc-2234)" {
+  printf '#!/bin/sh\nnice >"%s/deploy.nice"\n' "$SANDBOX" >"$SANDBOX/deploy"
+  chmod +x "$SANDBOX/deploy"
+  DOTFILES_DEPLOY="$SANDBOX/deploy" run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/deploy.nice")" 19
+}
+
+@test "a pass whose pre-merge build finds another pass waiting gives way, and the next pass never does: it builds and moves (hc-2234)" {
+  rust_tool fleet agent-queue 500
+  touch "$SANDBOX/cargo.builds"
+  merge pub v2
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 --regexp '^~/\.dotfiles: a newer pass is waiting, so main stays at [0-9a-f]{8} and that pass moves it past [0-9a-f]{8}$'
+  refute_output --partial 'rebuilt'
+  assert_not_called 'built fleet'
+  assert_equal "$(cat "$PUB/f")" v1
+  # Still a pass waiting, but this one follows a pass that gave way: it builds the head and moves.
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 '~: rebuilt agent-queue (cargo build --release)'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$(cat "$PUB/f")" v2
+  # Negative control: with no pass waiting, a moving pass builds and moves as it always did.
+  exec 7>&-
+  merge pub v3
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$(cat "$PUB/f")" v3
+}
+
 @test "an autopull build runs in its own scope with a MemoryMax of half of MemTotal, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
   rust_tool fleet agent-queue 500
   printf '#!/bin/sh\nprintf "jobs=%%s\\n" "$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"

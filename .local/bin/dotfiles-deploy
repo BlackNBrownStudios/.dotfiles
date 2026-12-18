@@ -178,27 +178,46 @@ load_ignore() {
   IGNORE_PATS=()
   if [ ! -f "$file" ]; then
     IGNORE_PATS=("${STOW_DEFAULT_IGNORE[@]}")
-    return 0
+  else
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line#"${line%%[![:space:]]*}"}"   # ltrim
+      line="${line%"${line##*[![:space:]]}"}"   # rtrim
+      [ -z "$line" ] && continue
+      case "$line" in '#'*) continue ;; esac
+      IGNORE_PATS+=("$line")
+    done < "$file"
   fi
-  while IFS= read -r line || [ -n "$line" ]; do
-    line="${line#"${line%%[![:space:]]*}"}"   # ltrim
-    line="${line%"${line##*[![:space:]]}"}"   # rtrim
-    [ -z "$line" ] && continue
-    case "$line" in '#'*) continue ;; esac
-    IGNORE_PATS+=("$line")
-  done < "$file"
+  compile_ignore
   return 0
 }
 
-# pat_matches <pattern> <string> - one pattern, implicitly anchored at both ends.
-# The explicit ^ and $ that stow's own lists carry are stripped before re-anchoring, so
-# `^/\.git$` and `/\.git` behave identically instead of depending on how ERE happens to
-# treat an anchor nested inside a group.
-pat_matches() {
-  local pat="$1" s="$2"
-  pat="${pat#^}"
-  pat="${pat%\$}"
-  [[ "$s" =~ ^(${pat})$ ]]
+# compile_ignore - IGNORE_PATS as the two alternations stow_ignored matches: IGNORE_RE_PATH for the
+# patterns with a slash (matched against "/<prefix>"), IGNORE_RE_COMP for the rest (matched against one
+# component). Each pattern is anchored at both ends: the explicit ^ and $ that stow's own lists carry
+# are stripped before re-anchoring, so `^/\.git$` and `/\.git` behave identically instead of depending
+# on how ERE treats an anchor nested inside a group. A string matches an alternation exactly when it
+# matches one of its patterns. A pattern ERE cannot compile matched nothing alone, so it is left
+# out rather than break the alternation. Clears the per-prefix memo (IGNORED_AT).
+# Why: matching ~150 patterns one by one on every component of 3861 tracked paths cost 29s of CPU per
+# `--missing` run on ctl-hel1, every autopull pass (2026-12-18, hc-2234).
+IGNORE_RE_PATH=''
+IGNORE_RE_COMP=''
+declare -gA IGNORED_AT=()
+compile_ignore() {
+  local pat path='' comp=''
+  IGNORED_AT=()
+  for pat in ${IGNORE_PATS[@]+"${IGNORE_PATS[@]}"}; do
+    pat="${pat#^}"
+    pat="${pat%\$}"
+    [[ '' =~ ^(${pat})$ ]]
+    [ $? -eq 2 ] && continue
+    case "$pat" in
+      */*) path="${path:+$path|}(${pat})" ;;
+      *)   comp="${comp:+$comp|}(${pat})" ;;
+    esac
+  done
+  IGNORE_RE_PATH="${path:+^($path)\$}"
+  IGNORE_RE_COMP="${comp:+^($comp)\$}"
 }
 
 # stow_ignored <path> - would stow skip this path, given the loaded IGNORE_PATS?
@@ -208,19 +227,26 @@ pat_matches() {
 # The components are walked with parameter expansion rather than by splitting on IFS,
 # because a filename here may legitimately contain a space (this repo's own test sandbox
 # lives under a path with one, on purpose) and an IFS split would quietly mangle it.
+#
+# Each prefix's verdict depends on the prefix alone, so it is kept in IGNORED_AT (load_ignore clears
+# it): the paths of one directory test their shared ancestors once.
 stow_ignored() {
-  local path="$1" rest="$1" prefix="" comp pat
+  local path="$1" rest="$1" prefix="" comp hit
   # Rule 4: the package's own ignore file never deploys.
   [ "$path" = ".stow-local-ignore" ] && return 0
   while [ -n "$rest" ]; do
     comp="${rest%%/*}"
     prefix="${prefix:+$prefix/}$comp"
-    for pat in "${IGNORE_PATS[@]}"; do
-      case "$pat" in
-        */*) pat_matches "$pat" "/$prefix" && return 0 ;;
-        *)   pat_matches "$pat" "$comp"    && return 0 ;;
-      esac
-    done
+    hit="${IGNORED_AT["/$prefix"]:-}"
+    if [ -z "$hit" ]; then
+      hit=0
+      if { [ -n "$IGNORE_RE_PATH" ] && [[ "/$prefix" =~ $IGNORE_RE_PATH ]]; } ||
+         { [ -n "$IGNORE_RE_COMP" ] && [[ "$comp" =~ $IGNORE_RE_COMP ]]; }; then
+        hit=1
+      fi
+      IGNORED_AT["/$prefix"]=$hit
+    fi
+    [ "$hit" = 1 ] && return 0
     if [ "$rest" = "$comp" ]; then rest=""; else rest="${rest#*/}"; fi
   done
   return 1
@@ -612,7 +638,6 @@ classify_all() {
     under_folded "$path" && continue
     src="$dir/$path"
     tgt="$HOME/$path"
-    real_src="$(readlink -f -- "$src" 2>/dev/null)"
 
     if [ ! -e "$tgt" ]; then
       fold="$(fold_point "$path" "$dir")"
@@ -627,6 +652,10 @@ classify_all() {
       fi
       continue
     fi
+    # Every finding below is ABSLINK or MIRROR, which classify drops under --missing: stop here, before
+    # the readlink forks. Run on every path, they cost ctl-hel1 about 35s a pass (2026-12-18, hc-2234).
+    [ "$ONLY_MISSING" = 1 ] && continue
+    real_src="$(readlink -f -- "$src" 2>/dev/null)"
     # git stores a symlink as a mode-120000 blob holding the link TARGET, so comparing it to the
     # resolved file on disk always reports a difference - 15 false positives from systemd .wants/
     # entries alone the last time someone tried. Skipped here, exactly as dotfiles-drift does.
