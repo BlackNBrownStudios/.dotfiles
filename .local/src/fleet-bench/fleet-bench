@@ -201,6 +201,10 @@
 #   fleet-bench throughput [--from T] [--to T]
 #                                runs/h, failures, merges/h, pool wait and load on every host, and a
 #                                `wait <pool>:` line for each exporter wait with no slots (unity-gate)
+#   fleet-bench throughput --check [--to T]
+#                                the fleet-throughput watch's probe: exit 1 when fewer than
+#                                finished_items_day_min (kpi-thresholds) queue items closed ok in the 24h
+#                                to T, 2 when the items or the bound are unreadable
 #   fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]
 #                                per run created in the window (default 2h), the jobs whose name starts with
 #                                PREFIX: per runner kind how many a runner took, the longest created->started
