@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A shell lib function nothing calls: tests/lint.sh rule 12.
+"""A shell lib function nothing calls: tests/lint.sh rule 15.
 
     lint-dead-fn.py [--root DIR] [--baseline FILE] [--write-baseline]
 
