@@ -1,12 +1,15 @@
 //! fleet-sessions' reads of a row's queue item: which item the session runs or left (`item_of`),
 //! the `after:` item that holds it (`chain_hold`), its [dispatch:] tag (`dispatch_tag`), the doc+ask
 //! hand-over it filed (`handoff_of`) and the plan its phases are read from (`row_plan`: the item's
-//! own plan, then that plan's one home). lib/core.sh keeps one-line wrappers under the old names,
-//! which collect calls per row.
+//! own plan, then that plan's one home) with its phases (`plan_facts`, over `crate::plans`). lib/core.sh
+//! keeps one-line wrappers under the old names, which collect calls per row.
 
 use super::facts::{lines, values};
-use super::handed::digits;
-use crate::json::Value;
+use super::{git, health};
+use crate::ere::digits;
+use crate::json::{self, Value};
+use crate::plans;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -317,6 +320,113 @@ pub fn row_plan(slugs: &str, started: &str, fallback: &str, home: &str, store: &
     canonical_plan(item_plan(slugs, started, fallback, home), home, store)
 }
 
+/// A plan's phase key as one cell: each name ended by `\x1f`, empty for a keyless plan.
+fn key_cell(file: &str) -> String {
+    plans::phase_key(file)
+        .iter()
+        .map(|k| format!("{k}\x1f"))
+        .collect()
+}
+
+/// `<phase key> TAB <plan file>` for each plan a queue item of this pass names (`qall`), read once a
+/// pass into `plan_keys`. A keyless plan still names its file, for `copy_of`'s own-name check.
+fn plan_keys(cache: &Path) -> String {
+    git::pass_fill(&cache.join("plan_keys"), || {
+        let q = fs::read_to_string(cache.join("qall")).unwrap_or_default();
+        let files: BTreeSet<String> = json::stream(&q)
+            .map_while(Result::ok)
+            .map(|(v, _)| v.at("plan").clone())
+            .filter(Value::truthy)
+            .map(|p| p.text())
+            .collect();
+        files
+            .iter()
+            .map(|f| format!("{}\t{f}\n", key_cell(f)))
+            .collect()
+    })
+}
+
+/// The one plan a queue item of this pass names that `plan` is a copy of under another file name,
+/// its phase names the same (`phase_key`), or nothing. Plan mode names a plan at random, and a
+/// planner chat that queues its phases often writes them to a named plan first, so the items name
+/// that one: 2026-11-14 hub/dotfiles:9, :10 and :13 read LANDED with a next phase while every phase
+/// was a queue item of the named plan. A plan an item names itself (by file name), or one whose
+/// phases match two named plans, is its own.
+fn copy_of(plan: &str, cache: &Path) -> Option<String> {
+    let keys = plan_keys(cache);
+    let rows: Vec<(&str, &str)> = keys
+        .split('\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| l.split_once('\t').unwrap_or((l, "")))
+        .map(|(k, rest)| (k, rest.split('\t').next().unwrap_or("")))
+        .collect();
+    let base = |f: &str| f.rsplit('/').next().unwrap_or("").to_string();
+    if rows.iter().any(|(_, f)| base(f) == base(plan)) {
+        return None;
+    }
+    let own = key_cell(plan);
+    let mut same = rows.iter().filter(|(k, _)| !own.is_empty() && *k == own);
+    match (same.next(), same.next()) {
+        (Some((_, f)), None) => Some(f.to_string()),
+        _ => None,
+    }
+}
+
+/// The copy's states over the plan's open phases, when both list as many phases.
+fn merged(list: &[Value], copy: &[Value]) -> Option<Vec<Value>> {
+    (list.len() == copy.len()).then(|| {
+        list.iter()
+            .zip(copy)
+            .map(|(p, c)| {
+                let mut p = p.clone();
+                if p.at("state").as_str() == Some("open") {
+                    p.put("state", c.at("state").clone());
+                }
+                p
+            })
+            .collect()
+    })
+}
+
+/// A row's plan facts, `\x1f` between them: its plan (`row_plan` for a row on this machine, HOST
+/// `-`, else PLAN), done, total, next phase, the PHASES cell, the plan its list is read from and
+/// that list (plan_phase_list's JSON). A copy of a queued plan under another file name with a
+/// phase open reads as that plan (`copy_of`): the items name it and record its phases.
+pub fn plan_facts(w: [&str; 5], home: &str, store: &str, cache: &Path) -> String {
+    let [host, slugs, started, planf, inplan] = w;
+    let fallback = if planf.is_empty() { "-" } else { planf };
+    let plan = match host {
+        "-" => row_plan(slugs, started, fallback, home, store),
+        _ => planf.to_string(),
+    };
+    let [mut done, mut total, mut next] = plans::counts(&plan);
+    let mut phases = health::phases_word(&plan, inplan, &done, &total);
+    let mut list = plans::phase_list(&plan);
+    let mut plist = plan.clone();
+    let open = done.parse::<u64>().ok() < total.parse::<u64>().ok();
+    if phases.contains('/') && open {
+        let copy = copy_of(&plan, cache);
+        if let Some((c, m)) =
+            copy.and_then(|c| merged(&list, &plans::phase_list(&c)).map(|m| (c, m)))
+        {
+            done = m
+                .iter()
+                .filter(|p| p.at("state").as_str() != Some("open"))
+                .count()
+                .to_string();
+            total = m.len().to_string();
+            next = m
+                .iter()
+                .find(|p| p.at("state").as_str() == Some("open"))
+                .map_or("-".into(), |p| p.at("name").text());
+            phases = format!("{done}/{total}");
+            (plist, list) = (c, m);
+        }
+    }
+    let plj = Value::Arr(list).to_json();
+    [plan, done, total, next, phases, plist, plj].join("\x1f")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,5 +692,58 @@ mod tests {
         fs::remove_file(&copy).unwrap();
         std::os::unix::fs::symlink(&live, &copy).unwrap();
         assert_eq!(row_plan("a", &started, "", &home, &store), copy);
+    }
+
+    /// plan_facts for a row on another host (so no row_plan), its fields split.
+    fn facts_of(plan: &Path, cache: &Path) -> Vec<String> {
+        let w = ["lab", "-", "-", &plan.to_string_lossy(), "0"];
+        let out = plan_facts(w, "/nohome", "/nostore", cache);
+        out.split('\x1f').map(String::from).collect()
+    }
+
+    #[test]
+    fn plan_facts_reads_a_copy_of_a_queued_plan_as_that_plan() {
+        let s = Scratch::new("items-plan-facts");
+        let (cache, own, named) = (s.0.join("c"), s.0.join("own.md"), s.0.join("named.md"));
+        let body = |a: char, b: char| {
+            format!("# P\n\n## Phases\n- [x] P1 one\n- [{a}] P2 two (#5)\n- [{b}] P3 three\n")
+        };
+        crate::test_util::write(&own, &body(' ', ' '));
+        crate::test_util::write(&named, &body('x', ' '));
+        let qall = |plans: &[&Path]| {
+            let lines: String = plans
+                .iter()
+                .map(|p| format!("{{\"plan\":\"{}\"}}\n", p.display()))
+                .collect();
+            crate::test_util::write(&cache.join("qall"), &format!("{lines}{{\"plan\":null}}\n"));
+            let _ = fs::remove_file(cache.join("plan_keys"));
+        };
+        // the one named plan with the same phase names lends its ticks and its file
+        qall(&[&named]);
+        let f = facts_of(&own, &cache);
+        assert_eq!(
+            &f[1..6],
+            ["2", "3", "P3 three", "2/3", &named.to_string_lossy()]
+        );
+        assert!(
+            f[6].contains(r#""state":"done","name":"P2 two (#5)""#),
+            "{}",
+            f[6]
+        );
+        // an item that names this plan itself, or two named copies, leave it its own
+        for plans in [vec![&named, &own], vec![&named, &s.0.join("x/named.md")]] {
+            if let Some(dup) = plans.get(1).filter(|p| p.ends_with("x/named.md")) {
+                crate::test_util::write(dup, &body('x', 'x'));
+            }
+            qall(&plans.iter().map(|p| p.as_path()).collect::<Vec<_>>());
+            let f = facts_of(&own, &cache);
+            assert_eq!(
+                &f[1..6],
+                ["1", "3", "P2 two (#5)", "1/3", &own.to_string_lossy()]
+            );
+        }
+        // a missing plan has no phases and no copy
+        let f = facts_of(&s.0.join("gone.md"), &cache);
+        assert_eq!(&f[1..5], ["-", "-", "-", "missing"]);
     }
 }

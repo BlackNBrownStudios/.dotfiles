@@ -95,7 +95,7 @@ plan_store_ready || exit 2
 # shellcheck source=../lib/ask-store.sh
 . "$LAND_BIN/../lib/ask-store.sh"
 # shellcheck source=../lib/pr-slug.sh
-. "$LAND_BIN/../lib/pr-slug.sh"   # validate_item_slug: the validate item validate_gate files and tells its session by
+. "$LAND_BIN/../lib/pr-slug.sh"   # validate_item_slug: the validate item validate_gate files and tells its session by; deploy_item_slug: an After deploy: step's item
 # Once its PR is merged (pr_landed, set past the refusals), a failure left only the record, and a
 # re-run on the merged PR finishes it: the line says so, or the item stays in running/ with its PR merged.
 pr_landed=''

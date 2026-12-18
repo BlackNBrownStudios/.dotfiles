@@ -418,8 +418,9 @@ return_chain() {
 # the row has tries left (settle_tries). Each closes returned, its cancel_cause naming the failed item, and
 # the record says "returned: <slug> failed". Otherwise one ask is filed for the chain (settle_ask): its id
 # goes on each item as dead_ask:, so a later call files none while it is pending and acts on its answer
-# once answered (return, drop, keep); the ask's resume runs this again with its id. Before any of that, a live
-# item that took over the failed one's PR takes the items waiting on it, with no return and no ask (settle_regate). A slug live again, closed
+# once answered (return, retry, drop); the ask's resume runs this again with its id. Before any of that, a live
+# item that took over the failed one's PR takes the items waiting on it, with no return and no ask (settle_regate),
+# and a chain of validate items closes cancelled with no ask (settle_validates). A slug live again, closed
 # other than failed, or with nothing after it, is left alone. --all runs it for each failed slug a queued
 # item's dead hold names: the tick's guard (fleet-dispatch reap) for a failed close that settled nothing.
 cmd_settle_after() {
@@ -436,8 +437,10 @@ cmd_settle_after() {
     { echo "agent-queue: another settle-after holds $AQ_DIR/.settle.lock, so $slug is left to it" >&2; return 0; }
   lock
   settle_chain "$slug" || { unlock; return 0; }
-  # Another live item took over the failed one's PR: the items waiting on it wait on that item now, with no return and no ask.
+  # No return and no ask: another live item took over the failed one's PR, so the items waiting on it wait on that item
+  # now (settle_regate), or the chain is validate items, which have nothing left to review (settle_validates_drop).
   if settle_regate "$slug"; then unlock; return 0; fi
+  ! settle_validates || { settle_validates_drop "$slug"; return; }
   have="$(settle_have)"
   row="$(item_row "$SF")" end="$(fm_get "$SF" end_reason)"
   for i in "${!files[@]}"; do
@@ -536,8 +539,37 @@ settle_regate() {
     item_event item-set "${files[i]}" --why "after=$new: $slug failed, $taker took over its PR" || true
     echo "re-gated ${chain[i]} onto $taker, which took over the PR of failed $slug"
   done
-  for i in "${!files[@]}"; do [ -z "$(fm_get "${files[i]}" dead_ask)" ] || header_del "${files[i]}" dead_ask || rc=1; done
+  settle_unstamp || rc=1
   return "$rc"
+}
+
+# settle_unstamp -- every item in the caller's chain loses its dead_ask:, so the next settle-after asks afresh. The
+# caller holds the lock and has settled the chain (settle_chain); returns 1 when a write did not take.
+settle_unstamp() {
+  local g rc=0
+  for g in "${files[@]}"; do [ -z "$(fm_get "$g" dead_ask)" ] || header_del "$g" dead_ask || rc=1; done
+  return "$rc"
+}
+
+# settle_validates -- every item in the caller's chain is a validate item (tag validate) that is not the human's work,
+# so a drop needs no ask: a validate item reviews one head of the PR of the item it waits on, which failed, and a later
+# landing of that PR files its own (fleet-dispatch validate files one again once the last closed with no verdict);
+# cancel_guard refuses to drop the human's work with no ask. The caller holds the lock and has settled the chain.
+settle_validates() {
+  local g
+  for g in "${files[@]}"; do
+    [[ " $(fm_get "$g" tags) " == *" validate "* ]] && ! human_work "$(fm_get "$g" from)" "$(fm_get "$g" tags)" || return 1
+  done
+}
+
+# settle_validates_drop <slug> -- drop the validate chain after the failed <slug> with no ask, each item's own row
+# with it (the row its add filed, not the failed item's): un-started instead, it would be judged and filed again
+# behind the same failed item. A keep answer held four of them for good from 12-07 (ar-10081). The caller holds
+# both locks (settle_validates); both go.
+settle_validates_drop() {
+  unlock; exec 9>&-
+  ( lock; settle_chain "$1" || { unlock; exit 0; }
+    return_chain "$1" "$1 failed, so there is nothing left to validate" "" 1 "$1" "$(settle_cause "$1" "$(fm_get "$SF" end_reason)")" )
 }
 
 # ask_created <id> -> when the ask was filed, as epoch seconds; 0 when that cannot be read.
@@ -589,9 +621,13 @@ settle_tries() {
 }
 
 # settle_ask <slug> <why> <row> <rowless> <end> -- file the chain's one ask: return (every item after it has a
-# row) or keep, and drop. Its resume runs settle-after with the ask id; settle_stamp marks the items.
+# row) or retry, and drop. Its resume runs settle-after with the ask id; settle_stamp marks the items. There is no
+# keep: an item kept behind a failed one waited until someone queued that one again, which nobody did, and the judge
+# answered keep because it was recommended (ar-10081). Retry queues the failed item again (reopen --queue), so the
+# items start once it lands; it is recommended once, while its row has tries left, and never after a retry that
+# failed again (settle_retry:), so a chain is not held on an item that keeps failing.
 settle_ask() {
-  local slug=$1 why=$2 row=$3 rowless=$4 end=$5 SF title note list n opts rec ctx q aid
+  local slug=$1 why=$2 row=$3 rowless=$4 end=$5 SF title note list n opts rec ctx q aid again
   local -a chain=() files=()
   lock_read
   settle_chain "$slug" || { unlock_read; return 0; }
@@ -606,8 +642,10 @@ settle_ask() {
     opts="return=send $list back to their board rows, $wait, to be judged and started again"
     rec=return
   else
-    opts="keep=leave $list queued behind $slug: they start only if $slug is queued again and lands"
-    rec=keep
+    again="$(fm_get "$SF" settle_retry)"
+    opts="retry=queue $slug again as it is, so $list start once it lands${again:+ (it failed again after the retry ask $again answered)}"
+    rec=drop
+    [ -n "$again" ] || { [ -n "$row" ] && [ "$(settle_tries "$SF")" = 0 ]; } || rec=retry
   fi
   opts+="|drop=drop $list from the queue and close their board rows undelivered"
   ctx="A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. $slug (${title:0:120}) closed failed${end:+ (end $end)}${note:+: ${note:0:200}}. The $n queued items after it ($list) start only once it lands, so as they are they never start. They were not sent back on their own because $why."
@@ -651,15 +689,26 @@ settle_stamp() {
 }
 
 # settle_answer <slug> <ask id> -- act on the answered ask of the chain after the failed <slug>: return sends
-# the items back to their rows, drop closes them and their rows (cancel_guard reads the ask), keep leaves
-# them. An answer that picks no option is said, and leaves them as well.
+# the items back to their rows, drop closes them and their rows (cancel_guard reads the ask), retry queues the failed
+# item again (reopen --queue), the items keeping their after: on it, then stamps it settle_retry: <ask id>
+# once it is queued, so a reopen that refused leaves no stamp for a retry that never ran. Each item loses its dead_ask:
+# first, so a retry that does not take, or fails again, is asked afresh. keep, the option asks
+# offered before ar-10081, which left them waiting for good, only takes their dead_ask: off, so the next settle-after
+# asks again with these options. An answer that picks no option is said, and leaves them.
 settle_answer() {
   local slug=$1 aid=$2 pick ans SF
   local -a chain=() files=()
   exec 9>&-
-  settle_pick "$aid" return drop keep
+  settle_pick "$aid" return drop retry keep
   case "$pick" in
-    keep) return 0 ;;
+    keep)
+      ( lock; settle_chain "$slug" || { unlock; exit 0; }; settle_unstamp; rc=$?; unlock; exit "$rc" ) ;;
+    retry)
+      ( lock; settle_chain "$slug" || { unlock; exit 0; }
+        settle_unstamp || { unlock; exit 1; }
+        unlock
+        ( cmd_reopen "$slug" --queue --why "retry: ask $aid on the ${#chain[@]} items after it" ); rc=$?
+        lock; f="$(find_item "$slug")"; [ -z "$f" ] || fm_set "$f" settle_retry "$aid" || rc=1; unlock; exit "$rc" ) ;;
     return | drop)
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
         return_chain "$slug" "$slug failed" "$aid" "$([ "$pick" = return ] || echo 1)" "$slug" "$(settle_cause "$slug" "$(fm_get "$SF" end_reason)")" ) ;;
