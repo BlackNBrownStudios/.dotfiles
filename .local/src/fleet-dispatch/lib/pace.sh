@@ -220,11 +220,11 @@ held_return() {
   return 0
 }
 
-# held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: area (another
-# item holds its area, or an earlier queued one of that area goes first) or live (a run of its own is live). item_skip
+# held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: files (another
+# item holds a file it names, or an earlier queued one naming it goes first) or live (a run of its own is live). item_skip
 # writes one an item a gate, so an item held pass after pass writes one. Run after the pass.
 # Why: those items never reached a pick, so nothing named them: validate-ar-9120-19fe819e sat queued 3h behind the
-# area rule on 2026-12-15 with no line saying why (ar-9880).
+# lock rule on 2026-12-15 with no line saying why (ar-9880).
 held_mark() {
   local it by project
   while IFS= read -r it; do
@@ -235,7 +235,7 @@ held_mark() {
     if [ -n "$project" ] && ! project_visible "$project"; then item_skip "$it" hidden "$(jq -r .slug <<<"$it")"; continue; fi
     by=$(jq -r '.held.by // ""' <<<"$it")
     case $(jq -r '.held.gate // ""' <<<"$it") in
-      area) item_skip "$it" area "$(item_headline "$it") (area $(jq -r '.held.area // ""' <<<"$it") is held by $by)" ;;
+      files) item_skip "$it" files "$(item_headline "$it") (lock $(jq -r '.held.lock // ""' <<<"$it") is held by $by)" ;;
       live) item_skip "$it" live "$(item_headline "$it") (session $by is still live)" ;;
     esac
   done < <(runnable_held 2>/dev/null)
@@ -283,7 +283,7 @@ outside_mark() {
 
 # active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`), or
 # the one read of them a step that moves no item took into its local ACTIVE_SNAP (each agent-queue start is about
-# 50 ms, ar-9956), unset again when that read failed. item_sessions, live_where and area_holders read through it.
+# 50 ms, ar-9956), unset again when that read failed. item_sessions, live_where and lock_holders read through it.
 active_items() {
   if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"
   else agent-queue list --json --state active 2>/dev/null; fi

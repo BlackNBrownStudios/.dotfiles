@@ -30,13 +30,7 @@ cmd_bump() {
 place_step_target() {
   local snap
   snap="$(collect queued)" || die "could not read the queue"
-  jq -e --arg s "$1" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $1"
-  jq -r --arg x "$1" --arg m "$2" '
-    [.[] | select(((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) == null) | .slug] as $o
-    | ($o | index($x)) as $i
-    | if $i == null then "@red"
-      elif $m == "--up" then (if $i == 0 then "@stay" elif $i == 1 then "@first" else $o[$i - 2] end)
-      else (if $i == ($o | length) - 1 then "@stay" else $o[$i + 1] end) end' <<<"$snap" || die "could not work out the place"
+  aq_store place-step --slug "$1" --mode "$2" <<<"$snap" || exit 1
 }
 
 # place <slug> (--after <slug> | --first | --up | --down | --clear): the human's place in the queue, a `pos:` number on a queued item.
@@ -79,20 +73,7 @@ cmd_place() {
     return 0
   fi
   snap="$(collect queued)" || die "could not read the queue"
-  jq -e --arg s "$slug" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $slug"
-  jq -e --arg s "$slug" 'any(.[]; .slug == $s and ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) == null)' <<<"$snap" >/dev/null || die "$slug is red: a red item keeps its own place"
-  [ "$mode" = --first ] || jq -e --arg s "$target" 'any(.[]; .slug == $s)' <<<"$snap" >/dev/null || die "nothing queued with slug $target"
-  plan="$(jq -r --arg x "$slug" --arg a "$target" '
-    def red: ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index(["red"])) != null;
-    def placed: ((.pos // "") | tostring | test("^[0-9]+$"));
-    def num: if placed then (.pos | tonumber) else 0 end;
-    . as $all | [.[] | select(.slug != $x)] as $rest
-    | (if $a == "" then -1 else ($rest | map(.slug) | index($a)) end) as $i
-    | [$rest | to_entries[] | select((.value | red | not) and ((.value | placed) or .key <= $i))] as $keep
-    | ($keep | map(select(.key <= $i)) | length) as $k
-    | ([$keep[:$k][].value.slug] + [$x] + [$keep[$k:][].value.slug]) as $order
-    | ($all | map({(.slug): num}) | add) as $cur
-    | $order | to_entries[] | select(.value as $sl | $cur[$sl] != (.key + 1)) | "\(.value) \(.key + 1)"' <<<"$snap")" || die "could not work out the place"
+  plan="$(aq_store place-plan --slug "$slug" --after "$target" <<<"$snap")" || exit 1
   lock
   while read -r s p; do
     [ -n "$s" ] || continue
@@ -104,21 +85,11 @@ cmd_place() {
   echo "$slug -> place $(fm_get "$(find_item "$slug")" pos)"
 }
 
-# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= a queue item's
+# check_set_enum <key> <value> <slug>: a pr= or open_pr= a queue item's
 # session adds (check_pr_claim, before cmd_set's lock since it reads the forge); any other key passes.
 check_set_enum() {
   case "$1" in
     pr | open_pr) check_pr_claim "$3" "$(pr_list "$2")"; [ -n "${AGENT_QUEUE_ITEM:-}" ] || check_pr_known "$(pr_list "$2")" "$3" ;;
-    # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
-    review_fix) [[ "$2" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not $2" ;;
-    # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
-    verdict) [[ "$2" =~ ^(pass|fail)?$ ]] || die "verdict is pass or fail, not $2" ;;
-    verdict_head) [[ "$2" =~ ^([0-9a-f]{7,40})?$ ]] || die "verdict_head is the commit sha the verdict reviewed, not $2" ;;
-    # owner: a board item's row owner (ar-7683), which fleet-dispatch and agent-land read as agent work or the human's.
-    owner) [[ "$2" =~ ^(agent|human)?$ ]] || die "owner is agent or human, not $2" ;;
-    effort) [[ "$2" =~ ^[a-z]*$ ]] || die "effort is a word such as medium or high, not $2" ;;
-    # overlaps: the live item whose row this one's is like (add_overlap), which dispatch skips it behind; empty clears it.
-    overlaps) [[ "$2" =~ ^([a-z0-9][a-z0-9.-]*)?$ ]] || die "overlaps is one item slug, or empty to clear it, not $2" ;;
   esac
 }
 
@@ -153,17 +124,10 @@ cmd_set() {
     [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
     [ "$k" != priority ] || prio_rank "${kv#*=}" >/dev/null || die "priority is $PRIO_LIST, not ${kv#*=}"
     [ "$k" != after ] || set_after_check "$slug" "$file" "${kv#*=}" "$@"
-    # phases: the plan checklist numbers the item holds, as add --plan writes them (ar-2905).
-    [ "$k" != phases ] || [[ "$(word_list "${kv#*=}")" =~ ^([0-9]+( [0-9]+)*)?$ ]] || die "phases is plan checklist numbers such as 3 4, not ${kv#*=}"
-    # merged: the merge commit of each PR in pr:, in step; a PR ref here (fix-ci-ghw, 2026-11-13) failed merge proof every reap.
-    [ "$k" != merged ] || [[ "$(word_list "${kv#*=}")" =~ ^([0-9a-f]+( [0-9a-f]+)*)?$ ]] || die "merged is the merge commit sha of each PR in pr:, not ${kv#*=}"
-    # landed_by: "<session id>=<owner>/<repo>#<N>" per PR a session landed, read by the nightly outcomes pass (ar-2779).
-    [ "$k" != landed_by ] || [[ "$(word_list "${kv#*=}")" =~ ^($LANDED_PAIR(\ $LANDED_PAIR)*)?$ ]] || die "landed_by is <session id>=<owner>/<repo>#<N> per PR, not ${kv#*=}"
+    # phases, merged, landed_by, proves_at and the enum fields: the shapes src/queue/setops.rs check_field says.
+    aq_store set-check -- "$kv" || exit 1
     [ "$k" != end_reason ] || [ -z "${kv#*=}" ] || check_end "${kv#*=}"
     check_set_enum "$k" "${kv#*=}" "$slug"
-    # proves_at: when a red fix's probe can first read it (the next run of a CronJob), read by fleet-triage triage (cause_tries).
-    # The round trip refuses a time of the right shape that is no date (2026-11-31), which triage would read as none.
-    [ "$k" != proves_at ] || [ -z "${kv#*=}" ] || [ "$(date -u -d "${kv#*=}" +%FT%TZ 2>/dev/null)" = "${kv#*=}" ] || die "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not ${kv#*=}"
     if [ "$k" = project ] && [ "$(project_resolve "${kv#*=}")" != "${kv#*=}" ]; then
       die "unknown project: ${kv#*=} (not a canonical project in $AQ_MAP)"
     fi
@@ -577,20 +541,7 @@ cmd_attribute() {
 # it, for credit-backfill) and session-outcomes. A path is an app's when it is under the app's tracker
 # `path`, else when one of its directories is named after the app (infra/flux/apps/prod/<app>/,
 # store/<app>/). The winner owns the most paths, and is empty on a tie.
-credit_of() {
-  jq -nRr --slurpfile m "$AQ_MAP" --arg p "$1" '
-    ($m[0].trackers // {}) as $t
-    | (($t[$p] | objects | .repo) // $p) as $repo
-    | [$t | to_entries[] | select((.value | objects | .repo) == $repo and (.value.path // "") != "")
-       | {key, dir: (.value.path | rtrimstr("/") + "/")}] as $cands
-    | [inputs | select(. != "") | . as $f
-       | [$cands[] | .dir as $d | select($f | startswith($d)) | .key] as $in
-       | if $in != [] then $in[] else ($f | split("/") | .[0:-1]) as $ds | $cands[] | select(.key as $k | $ds | index($k)) | .key end]
-    | group_by(.) | map({key: .[0], n: length})
-    | sort_by(-.n, .key)
-    | select(length > 0)
-    | (if length > 1 and .[0].n == .[1].n then "" else .[0].key end) + "\t" + (map(.key) | sort | join(" "))'
-}
+credit_of() { aq_store credit-of --map "$AQ_MAP" --project "$1"; }
 
 # grant-names <slug> -> the names an agent-hold grant can give that item (src/queue/hold.rs item_grant_names), space-separated: what agent-land asks
 # agent-hold covers --for, so a hold's grant reads the same names for a PR as for its item's start.

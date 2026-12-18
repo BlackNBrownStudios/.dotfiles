@@ -353,10 +353,10 @@ start_resumed() {
   fi
   if [ -n "$joined" ]; then
     target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
-      { say "could not open window $window in $session on $server"; return 1; }
+      { start_srt_drop; say "could not open window $window in $session on $server"; return 1; }
   else
     START_PANE=$(new_session "$server" "$session" "$window" "$cwd" "$cmd") ||
-      { say "could not create session $session on $server"; return 1; }
+      { start_srt_drop; say "could not create session $session on $server"; return 1; }
   fi
   # A window joined into a live session is one Claude among others there, so the item does not
   # take that session: reap goes by its `sessions:` ids instead (claude_gone).
@@ -463,6 +463,11 @@ start_wt_new() {
   { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit "${lim[@]}" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1
 }
 
+# start_srt_drop [wt exit] -- remove the srt settings gateway_launch wrote (srt_out) for a start that opens no pane, here or on
+# its host: only the pane's trap removes them otherwise, so each failed sandboxed start left one (ar-10061). A wt new cut off
+# (124 or 137 here, 255 a worker past its ssh deadline) may still open the pane, so its settings stay for that pane's trap.
+start_srt_drop() { case "${1:-0}:$srt_out" in 124:* | 137:* | 255:* | *:) ;; *) ${host:+fleet_host_run "$host"} rm -f -- "$srt_out" >/dev/null 2>&1 || say "start: could not remove $srt_out${host:+ on $host}" ;; esac; }
+
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
   [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
@@ -495,10 +500,10 @@ start_fresh() {
   # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A round's start
   # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
   [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
-  [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
+  [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; start_srt_drop; return 1; }
   local wrc=0
   session=$(start_wt_new) || wrc=$?
-  [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
+  [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_srt_drop "$wrc"; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
@@ -558,7 +563,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           It leaves the pane it opened in START_PANE, which its caller clears (restore_world tags it).
 cmd_start() {
   local base='' start_now='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 key='' server='' model='' brief_file='' trn='' drc='' \
-    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' carm='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' ctx='' hold='' brief cmd label origin acct mode rec size
+    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' srt_out='' carm='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' ctx='' hold='' brief cmd label origin acct mode rec size
   local st_times='' st_mark=$SECONDS st_t0=$SECONDS
   start_parse_args "$@" || return
   START_NOW=$start_now   # the parse sets the lowercase local: START_NOW is a global others read

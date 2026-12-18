@@ -45,7 +45,8 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           so no wake): the ledger, job archive, state and quarantine are this
                           machine's files, the PR store is the shared store's. The unit runs it on a
                           machine another holds the fleet lease from, so its readers never read a
-                          ledger frozen at the last handover (ar-7618)
+                          ledger frozen at the last handover (ar-7618). With --fill-since too, such
+                          a machine refills its own ledger
   schedules-sync repos    the repo list, a JSON array of {forge, repo, base, host, clone}: the
                           exporter feed's `repos` (github) and `forgejo_repos` (forgejo), and each
                           project-map tracker with `prsOnly` (forge prs-only: its PR store alone).
@@ -172,7 +173,7 @@ changes feed, read through the API server's Service proxy with SCHEDULES_KUBECTL
 the cursor, epoch, repos and last error are in sync.json's "exporter", and a new epoch reads the exporter's
 24h window again. A feed that fails is recorded there and those repos wait; it is never
 covered by asking GitHub. The feed's `runs` (each of its repos' runs each time its state moves)
-go to the run ledger, and are the GitHub run source with one exception: a repo whose last pass on
+go to the run ledger with its records, before any repo is read and so before the cursor past them is saved, and are the GitHub run source with one exception: a repo whose last pass on
 this machine is older than the feed's window (its passes failed for a day, or this one
 was off) missed every run that ended in between, so that pass first reads the runs created from
 an hour before its last pass to an hour into the window from actions/runs?created=<from>..<to>,
@@ -345,6 +346,23 @@ def _sync_one_repo(forge, repo, base, host, entry, p, rows, last, jlast, jn, jto
         return jn, jtorn, e_bad
 
 
+def write_feed(classes, exporter, last, n, torn, jlast, jn, jtorn, t, redo):
+    """The exporter feed's records into the job archive and its runs into the run ledger, now, before
+    any repo is read: the cursor past them is saved once the loop finishes its first repo, so the runs
+    of a repo it never reached (the pass budget, a kill) or whose GitHub reads failed first were never
+    served again (ar-10373). A run goes under its repo's spelling in the feed's list, the one the loop
+    writes. -> ({lowered repo: [GitHub run]}, n, torn, jn, jtorn, {run key: its status before}, which
+    the loop's red-head wake reads)."""
+    fed_jobs, fed_runs = import_feed(exporter, t)
+    slug = {r.lower(): r for r in exporter.get("repos") or []}
+    rows = [gh_row(slug.get(repo, repo), r) for repo, rs in fed_runs.items() for r in rs]
+    jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *rows], job_key, jlast)), t,
+                      JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=redo)
+    was = {run_key(r): (last.get(run_key(r)) or {}).get("status") for r in rows}
+    n = write_ledger(last, n, torn, classes.price_runs([r for r in rows if r["repo"].lower() in slug], jlast, job_key), t, rewrite=redo)
+    return fed_runs, n, False, jn, False, was
+
+
 def pass_repos(exporter, sync, t):
     """The repos this pass reads, or None once it printed why and wrote the sync state it holds."""
     try:
@@ -356,20 +374,26 @@ def pass_repos(exporter, sync, t):
 
 
 def sync_opts(argv):
-    """The pass's options from `[sync [--fill-since <ISO> | --local]]` -> {"fill_since": datetime or None}
-    plus what pr_writes returns, else None after printing the usage error."""
+    """The pass's options from `[sync [--fill-since <ISO>] [--local]]` -> {"fill_since": datetime or None}
+    plus what pr_writes returns, else None after printing the usage error. Both may go together, so a
+    machine that does not hold the fleet lease can refill its own ledger (ar-10373)."""
     if argv and argv[0] != "sync":
         print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
         return None
+    rest, local, fill = list(argv[1:]), False, None
     try:
-        if argv[1:] == ["--local"]:
-            return {"fill_since": None, **pr_writes(False)}
-        if argv[1:] and (len(argv) != 3 or argv[1] != "--fill-since"):
-            raise ValueError
-        return {"fill_since": parse_iso(argv[2]) if argv[1:] else None, **pr_writes(True)}
+        while rest:
+            a = rest.pop(0)
+            if a == "--local" and not local:
+                local = True
+            elif a == "--fill-since" and fill is None and rest:
+                fill = parse_iso(rest.pop(0))
+            else:
+                raise ValueError
     except ValueError:
-        print("usage: schedules-sync sync [--fill-since <YYYY-MM-DDTHH:MM:SSZ> | --local]", file=sys.stderr)
+        print("usage: schedules-sync sync [--fill-since <YYYY-MM-DDTHH:MM:SSZ>] [--local]", file=sys.stderr)
         return None
+    return {"fill_since": fill, **pr_writes(not local)}
 
 
 def main(argv):
@@ -438,10 +462,8 @@ def main(argv):
     jlast, jn, jtorn, redo = read_archive(classes, last)  # redo: rows older than the rules, or an edit of them
     exporter = read_sync("exporter") if jlast is not None else {}  # no archive: read the window again
     jlast = jlast or {}
-    fed_jobs, fed_runs = import_feed(exporter, t)
-    fed_rows = [gh_row(repo, r) for repo, rs in fed_runs.items() for r in rs]
-    jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *fed_rows], job_key, jlast)), t,
-                             JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=redo), False
+    fed_runs, n, torn, jn, jtorn, was = write_feed(classes, exporter, last, n, torn, jlast, jn, jtorn, t, redo)
+    redo = False
     repos = pass_repos(exporter, sync, t)
     if repos is None:
         return 1
@@ -478,8 +500,10 @@ def main(argv):
         sync[key] = entry
         # The heads of the runs seen running before that finished this pass, for the PR store's red-head wake (sync_prs).
         # A run the ledger did not hold yet (a cold or rebuilt ledger) finished before this pass saw it: no wake.
-        finished = {r.get("sha") for r in rows if r.get("status") == "completed"
-                    and last.get(run_key(r), {}).get("status") not in (None, "completed")} - {None}
+        # The feed's runs count though the repo failed before it took them into `rows`: write_feed holds them already.
+        fed = [gh_row(repo, r) for r in fed_runs.get(repo.lower(), [])] if forge == "github" else []
+        finished = {r.get("sha") for r in [*rows, *fed] if r.get("status") == "completed"
+                    and was.get(run_key(r), last.get(run_key(r), {}).get("status")) not in (None, "completed")} - {None}
         # Per repo, so a cold pass the service timeout cuts keeps the repos it finished. The
         # ledger goes first: a crash between the two re-reads the repo, it never skips it.
         n, torn = write_ledger(last, n, torn, repo_run_costs(classes, last, rows, forge, repo, jlast), t, rewrite=redo), False

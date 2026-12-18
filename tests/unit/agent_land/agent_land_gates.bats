@@ -905,6 +905,8 @@ EOF
   assert_failure 1
   assert_output --partial 'agent-land: hold failed: held: lock since'
   assert_output --partial '(scope R:apps/gov covers apps/gov/main.go)'
+  assert_output --partial 'Nothing merged: put ship behind it (agent-queue requeue ship --hold lock) and end the session'
+  refute_output --partial 'agent-hold grant'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
   # Negative control: the same PR lands once the hold grants the item by a name grant-names gives it.
@@ -924,7 +926,9 @@ EOF
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'agent-land: hold failed: land is held: land since'
-  assert_output --partial 'by coordinator: release freeze. Nothing merged: wait for agent-hold release land'
+  assert_output --partial 'by coordinator: release freeze. Nothing merged: put ship behind it (agent-queue requeue ship --hold land) and end the session'
+  # NEGATIVE CONTROL: before plan P4 (no-rustling-anchor) this line sent the session to ask for a grant (hSxXoj).
+  refute_output --partial 'grant land'
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
   # Negative control: the same PR lands once the hold grants the item by a name grant-names gives it.

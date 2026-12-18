@@ -2,27 +2,79 @@
 # agent-queue lib/plan.sh: add --plan: turning a plan's phases into items with their ranks and takes, the epic and kept gates, phase holds, and phases_resolve (also used by show, set, move and phases-resolve --all, which fleet-dispatch reap runs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# plan_landed <plan> -> "<phase>\t<slug>" for each phase of <plan> a done item closed ok, whatever its slug:
-# an item with a plan: field names its phases:, and one queued by hand (no --plan) names the phase in the
-# task (task_plan_phases in lib/plan-phases.sh: a phase promoted from its row, owners.rs holds_phase, too). The plan is the
-# same file by realpath, never by name alone. finished_ok reads only the chain slug, so a phase landed
-# under another slug with its box left unticked ran again (ar-1613: snuggly-hamster P6, landed by
-# dup-flaky-p6-vocabulary in #1267, queued again by auto:plans on 2026-11-10).
-plan_landed() {
-  local canon f p path ph
-  canon="$(realpath -m -- "$1")"
-  grep -lF -- "/$(basename "$1")" "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r f; do
-    [ "$(fm_get "$f" status)" = ok ] || continue
-    p="$(fm_get "$f" plan)" ph=''
-    if [ -n "$p" ]; then
-      [ "$(realpath -m -- "$p")" = "$canon" ] && ph="$(fm_get "$f" phases)"
-    else
-      while IFS=$'\t' read -r path p; do
-        [ "$(realpath -m -- "${path/#\~/$HOME}")" != "$canon" ] || ph="$ph $p"
-      done < <(task_plan_phases "$(fm_body "$f")")
+# landed_phase_rows <done item>... -> "<plan>\t<phase>\t<slug>\t<pr>" for each phase each item closed ok landed,
+# whatever its slug: an item with a plan: field names its phases:, and one queued by hand (no plan:) names the
+# phase in its task (task_plan_phases in lib/plan-phases.sh: a phase promoted from its row, owners.rs holds_phase,
+# too). <plan> is the realpath, so a plan is the same file by path, never by name alone; <pr> is the item's pr:,
+# "-" with none. One awk reads every item (its first task line and each "Phases N of the plan" line are all
+# task_plan_phases reads), so plan_landed and plan-drift read an item the same way.
+LANDED_ITEMS_AWK='function flush() { if (f && V["status"] == "ok") printf "%s\037%s\037%s\037%s\037%s\036", V["slug"], V["plan"], V["phases"], V["pr"], tk }
+  FNR == 1 { flush(); delete V; f = 1; body = 0; tk = ""; n = 0 }
+  !body && $0 == "---" { body = 1; next }
+  !body { k = $0; sub(/:.*/, "", k); if (!(k in V) && index($0, k ":") == 1) { v = substr($0, length(k) + 2); sub(/^ +/, "", v); V[k] = v }; next }
+  !n++ { tk = $0; next }
+  /^Phases? [0-9]/ { tk = tk "\n" $0 }
+  END { flush() }'
+landed_phase_rows() {
+  [ $# -gt 0 ] || return 0
+  local slug plan phases pr task path p src srcs=()
+  local -A canon=()
+  while IFS=$'\037' read -r -d $'\036' slug plan phases pr task; do
+    if [ -n "$plan" ]; then srcs=("$plan"$'\t'"$phases")
+    else mapfile -t srcs < <(task_plan_phases "$task")
     fi
-    for p in ${ph//,/ }; do [[ "$p" =~ ^[0-9]+$ ]] && printf '%s\t%s\n' "$p" "$(fm_get "$f" slug)"; done
-  done
+    for src in "${srcs[@]}"; do
+      path=${src%%$'\t'*}; path=${path/#\~/$HOME}
+      [ -n "${canon[$path]+x}" ] || canon[$path]=$(realpath -m -- "$path")
+      phases=${src#*$'\t'}
+      for p in ${phases//,/ }; do
+        [[ "$p" =~ ^[0-9]+$ ]] && printf '%s\t%s\t%s\t%s\n' "${canon[$path]}" "$((10#$p))" "$slug" "${pr:--}"
+      done
+    done
+  done < <(awk "$LANDED_ITEMS_AWK" "$@" 2>/dev/null)
+}
+
+# plan_landed <plan> -> "<phase>\t<slug>" for each phase of <plan> a done item closed ok (landed_phase_rows).
+# finished_ok reads only the chain slug, so a phase landed under another slug with its box left unticked ran
+# again (ar-1613: snuggly-hamster P6, landed by dup-flaky-p6-vocabulary in #1267, queued again by auto:plans on 2026-11-10).
+plan_landed() {
+  local canon pl ph sl fs=()
+  canon="$(realpath -m -- "$1")"
+  mapfile -t fs < <(grep -rlF --include='*.md' -- "/$(basename "$1")" "$AQ_DIR/done" 2>/dev/null)
+  while IFS=$'\t' read -r pl ph sl _; do
+    [ "$pl" != "$canon" ] || printf '%s\t%s\n' "$ph" "$sl"
+  done < <(landed_phase_rows "${fs[@]}")
+}
+
+# cmd_plan_drift -> "<plan>\tP<n>\t<slug>\t<pr>" for each phase a done item landed ok (landed_phase_rows, the
+# read plan_landed makes) whose box in its plan is still open, and exit 1 with any. It ticks nothing: a silent
+# fixer would hide the next landing that skipped agent-land's tick (yes-it-s-moving-zippy-wilkes P3). fleet-dispatch
+# reap logs it beside phases-resolve, and the Sentinel watch queue-plan-drift goes red on it. A superseded plan's
+# open phase is another plan's (plan_superseded), so it is no drift; a plan file gone is not read.
+cmd_plan_drift() {
+  [ $# = 0 ] || die "usage: agent-queue plan-drift"
+  [ -d "$AQ_DIR/done" ] || return 0
+  local fs=() plans=() rows out p
+  # the items that name a plan at all: plan:, or a task line task_plan_phases reads
+  mapfile -t fs < <(grep -rlZ --include='*.md' '^status: ok' "$AQ_DIR/done" 2>/dev/null \
+    | xargs -0 -r grep -lE '^plan: .|^(Phase |P)[0-9]+ of |^Phases? [0-9]+.* of the plan |Plan: .*\.md phase' 2>/dev/null)
+  rows=$(landed_phase_rows "${fs[@]}" | sort -u)
+  [ -n "$rows" ] || return 0
+  # only a plan with a box still open can drift: one grep keeps those
+  mapfile -t plans < <(cut -f1 <<<"$rows" | sort -u | while IFS= read -r p; do [ -f "$p" ] && printf '%s\n' "$p"; done \
+    | xargs -r -d '\n' grep -l -- '^[-*] \[ \] ' 2>/dev/null)
+  [ "${#plans[@]}" -gt 0 ] || return 0
+  out=$(jq -rRn --rawfile ph <(awk -v mode=list -v multi=1 -v supf=<(awk "$_PLAN_SUP_AWK" "${plans[@]}") "$_PLAN_PHASES_AWK" "${plans[@]}") \
+    "$PHASE_LIST_JQ"'
+    def tsv2: index("\t") as $i | [.[:$i], .[$i + 1:]];
+    (reduce ($ph | split("\n")[] | select(. != "") | tsv2) as $l ({}; .[$l[0]] += [$l[1]])
+      | map_values(phase_list | map(select(.state == "open") | .n | tostring))) as $O
+    | inputs | split("\t") as $r
+    | select(any(($O[$r[0]] // [])[]; . == $r[1]))
+    | "\($r[0])\tP\($r[1])\t\($r[2])\t\($r[3])"' <<<"$rows") || die "plan-drift: the plans' phase lists could not be read"
+  [ -n "$out" ] || return 0
+  printf '%s\n' "$out"
+  return 1
 }
 
 # phases_landed_by <phases>: the item that landed every one of <phases> (space-separated), from add_plan's

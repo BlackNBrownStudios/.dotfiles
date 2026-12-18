@@ -596,6 +596,17 @@ board_workers() {
 # bounded: a test fixture value
 c_area() { jq -cn --arg k "$1" --argjson fr "$2" '{profile: "bnb", project: "game", stage: "beta", owner: "agent", key: $k, frank: $fr, tier: 2, line: ""}'; }
 
+# task_item <slug> <session> <state> <project> <task text> -- a queue item whose task text names paths.
+# worktree_changing <name> <file>... -- a git worktree under $HOME/.worktrees that differs from its origin in those files, as its PR will list them.
+task_item() { started_item "$1" "${2:-}" '' '' '' "${3:-queued}" "${4:-agent-runtime}"; sed -i "\$s|.*|$5|" "$AGENT_QUEUE_DIR/${3:-queued}"/*-"$1".md; }
+worktree_changing() {
+  local wt="$HOME/.worktrees/$1" f; shift
+  git init -q -b main "$SANDBOX/origin-$$" 2>/dev/null || true
+  git -C "$SANDBOX/origin-$$" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base 2>/dev/null || true
+  git clone -q "$SANDBOX/origin-$$" "$wt" 2>/dev/null
+  for f in "$@"; do mkdir -p "$wt/${f%/*}"; echo x > "$wt/$f"; done
+}
+
 # kinds_match <kinds.json> -- its keys are notes-cli's ROW_TYPES, no more and no fewer, and every
 # entry carries the fields dispatch and shepherd read
 kinds_match() {
