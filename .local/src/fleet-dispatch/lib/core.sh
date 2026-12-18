@@ -544,7 +544,7 @@ live_validate() {
     [ -n "$v" ] || return 0
     if [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi
   fi
-  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
+  active_items | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
 }
 
 # note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept
@@ -740,6 +740,9 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
+      # The pass's one active-queue read, shared by every step and re-read only after an item write (active_items).
+      ACTIVE_QDIR=${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)} || ACTIVE_QDIR=''
+      ACTIVE_SHARE=''; [ -z "$ACTIVE_QDIR" ] || ACTIVE_SHARE=$(scratch_mktemp) || ACTIVE_SHARE=''
       shift; local room_line='' room_picks=0; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"

@@ -220,3 +220,41 @@ load 'run'
   [[ " $(qfield "$f" tags) " == *" requested "* ]] || fail "the item lost its requested tag: $(qfield "$f" tags)"
   [ -z "$(qitem queued gm-2)" ] || fail "the floor promoted a row nobody requested"
 }
+
+
+# A pass lists the active queue once and shares it, re-reading only after an item write (active_items, ar-10255:
+# one pass listed it 3 times, each read 0.6 to 0.85 s).
+@test "active_items: a pass's share answers from one read until an item write, a failed read keeps nothing" {
+  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review}
+  touch -d '2026-01-01' "$AGENT_QUEUE_DIR"/{queued,running,review}   # so the write below moves the stamp whatever the clock's grain
+  ACTIVE_QDIR=$AGENT_QUEUE_DIR ACTIVE_SHARE=$BATS_TEST_TMPDIR/active
+  : >"$ACTIVE_SHARE"
+  agent-queue() { echo read >>"$BATS_TEST_TMPDIR/reads"; [ ! -e "$BATS_TEST_TMPDIR/down" ] || return 1; echo '{"slug":"a"}'; }
+  reads() { wc -l <"$BATS_TEST_TMPDIR/reads"; }
+  assert_equal "$(active_items)" '{"slug":"a"}'
+  assert_equal "$(active_items)" '{"slug":"a"}'
+  assert_equal "$(reads)" 1
+  touch "$AGENT_QUEUE_DIR/running/x.md"
+  touch "$BATS_TEST_TMPDIR/down"
+  run active_items
+  assert_failure
+  run active_items
+  assert_failure
+  assert_equal "$(reads)" 3
+  rm "$BATS_TEST_TMPDIR/down"
+  assert_equal "$(active_items)" '{"slug":"a"}'
+  assert_equal "$(reads)" 4
+  ACTIVE_SHARE=''
+  active_items >/dev/null
+  assert_equal "$(reads)" 5
+}
+
+@test "run: a pass that moves no item lists the active queue once" {
+  game_ready
+  agent-queue add --project game --slug one "one"
+  agent-queue() { [ "$*" != 'list --json --state active' ] || echo read >>"$BATS_TEST_TMPDIR/reads"; command agent-queue "$@"; }
+  export -f agent-queue
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_equal "$(wc -l <"$BATS_TEST_TMPDIR/reads")" 1
+}

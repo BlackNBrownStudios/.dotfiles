@@ -283,7 +283,7 @@ trainee_empty_why() {
 # new diff). A run on a fleet worker left its patch in the worker's TRAINEE_DIR, so it is fetched here
 # first (trainee_fetch).
 trainee_waiting() {
-  agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "review" and (.trainee // "") != "" and ((.pr // "") == ""))' |
+  active_items | jq -c 'select(.state == "review" and (.trainee // "") != "" and ((.pr // "") == ""))' |
     while IFS= read -r it; do
       [ -s "$TRAINEE_DIR/$(jq -r .slug <<<"$it").patch" ] || trainee_fetch "$it" || continue
       echo "$it"

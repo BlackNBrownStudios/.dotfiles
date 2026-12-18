@@ -146,7 +146,7 @@ share_state() {
   local s
   [ -n "${DISPATCH_PROJECT_SHARE// }" ] || return 0
   s=$({ agent-queue list --json --state done --since "$(( (DISPATCH_PROJECT_SHARE_H + 23) / 24 ))d" &&
-    agent-queue list --json --state active; } 2>/dev/null |
+    active_items; } 2>/dev/null |
     # bounded: arithmetic, one number
     jq -sc --argjson cut "$(( $(date +%s) - DISPATCH_PROJECT_SHARE_H * 3600 ))" --arg t "$DISPATCH_PROJECT_SHARE" "$SHARE_JQ"'
       [$t | splits("\\s+") | select(. != "") | split(":") | {key: .[0], value: (.[1] | tonumber)} | select(.value > 0)] as $caps
@@ -281,12 +281,26 @@ outside_mark() {
   return 0
 }
 
-# active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`), or
-# the one read of them a step that moves no item took into its local ACTIVE_SNAP (each agent-queue start is about
-# 50 ms, ar-9956), unset again when that read failed. item_sessions, live_where and lock_holders read through it.
+# active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`); rc the
+# read's. Every read of them in fleet-dispatch goes through it. A step that moves no item may keep its one read in a
+# local ACTIVE_SNAP (each agent-queue start is about 50 ms, ar-9956), unset again when that read failed. Otherwise a
+# run pass keeps its read in ACTIVE_SHARE (main), a file so a $( ) step shares it too, under a stamp of the
+# mtimes of the queue dir and its active state dirs taken before the read: every item write is a rename into or out of one
+# of them, so a start, a move or another session's add makes the next read live, and a pass with none lists the
+# queue once (ar-10255; a read is 0.6 to 0.85 s, and one pass listed 3 times). With no stamp it reads live.
 active_items() {
-  if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"
-  else agent-queue list --json --state active 2>/dev/null; fi
+  if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"; return 0; fi
+  local q=${ACTIVE_QDIR:-} stamp kept='' out
+  # The root too: a state dir not made yet (a fresh store has no review/) is no stat, and making it moves the root.
+  [ -z "${ACTIVE_SHARE:-}" ] || stamp=$(stat -c %y "$q" "$q/queued" "$q/running" "$q/review" 2>/dev/null)
+  [ -n "${stamp:-}" ] || { agent-queue list --json --state active 2>/dev/null; return; }
+  stamp=${stamp//$'\n'/ }
+  [ ! -s "$ACTIVE_SHARE" ] || IFS= read -r kept <"$ACTIVE_SHARE"
+  [ "$kept" != "$stamp" ] || { tail -n +2 "$ACTIVE_SHARE"; return 0; }
+  out=$(agent-queue list --json --state active 2>/dev/null) || return
+  { printf '%s\n' "$stamp"; [ -z "$out" ] || printf '%s\n' "$out"; } >"$ACTIVE_SHARE.$BASHPID" &&
+    mv -f "$ACTIVE_SHARE.$BASHPID" "$ACTIVE_SHARE" || rm -f "$ACTIVE_SHARE.$BASHPID"
+  [ -z "$out" ] || printf '%s\n' "$out"
 }
 
 # room_sessions <active items> -> "<host>|<server>|<session> <rc>" for each worker session the items name, rc
