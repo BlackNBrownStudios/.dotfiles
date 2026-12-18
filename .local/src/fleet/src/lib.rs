@@ -106,6 +106,19 @@ pub mod front {
         PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
     }
 
+    /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/fleet/target/release/<bin>`:
+    /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
+    pub fn local() -> Result<PathBuf, String> {
+        let exe = own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+        match exe.ancestors().nth(5) {
+            Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
+            _ => Err(format!(
+                "{} is not under <checkout>/.local/src/fleet/target/release, so no shared lib can be found",
+                exe.display()
+            )),
+        }
+    }
+
     /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
     /// `<root>/.local/src/<tool>`. Resolved from the binary itself, never from a path baked in at
     /// build time, so a CI artifact built in one checkout runs in another. `exe` is canonical.

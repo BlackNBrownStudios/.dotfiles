@@ -174,7 +174,7 @@ fn stats_op(c: &Call, ctx: &Ctx) -> Result<i32, String> {
         return Ok(0);
     }
     exactly(c, 1, if c.op == "pass-place" { 2 } else { 1 })?;
-    let r = stats::Reader::new(crate::ask::sys::local()?, ctx.ledger.clone());
+    let r = stats::Reader::new(crate::front::local()?, ctx.ledger.clone());
     let id = &c.words[0];
     if c.op == "pass-status" {
         println!("{}", r.status(id));

@@ -513,9 +513,7 @@ fn opt(s: &str) -> Value {
 }
 
 fn reader() -> Result<Reader, i32> {
-    crate::ask::sys::local()
-        .map(Reader::at)
-        .map_err(|e| die(&e))
+    crate::front::local().map(Reader::at).map_err(|e| die(&e))
 }
 
 /// `fleet-shepherd stats`.
