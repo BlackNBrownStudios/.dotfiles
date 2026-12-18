@@ -1143,7 +1143,8 @@ const coverage = () => ({
 test("Coverage, under the Ladder's tables, is one row per typed project, a cell its department's word linked to that tab, infra with only its own cells, the head red when one is", async () => {
   ctx.answers = { "/api/coverage": coverage(), "/api/stages": ladder(), "/api/stages/requirements": reqs(), "/api/projects": list() };
   ctx.sent = [];
-  vm.runInContext(`st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; covst.data = null; renderProjects(); pRead();`, ctx);
+  // The Ladder tests above read Coverage too: mark that kept read stale so this show reads again.
+  vm.runInContext(`st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; covst.data = null; queryStale("/api/coverage"); renderProjects(); pRead();`, ctx);
   await settle(); await settle();
   const cov = box("p-cov").innerHTML;
   assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while the Ladder shows");
