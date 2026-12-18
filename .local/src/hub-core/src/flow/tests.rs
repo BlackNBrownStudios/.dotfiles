@@ -94,7 +94,7 @@ fn stuck() -> Pipeline {
     d.moves_24h = Some(1068);
     (d.score, d.measure, d.measure_bound) = (Some(1.06), Some(64.0), Some(60.0));
     d.held = Some(Shown::note("slots, 41 live sessions over the target of 40"));
-    d.held_kind = Some("slots".into());
+    d.held_kind = Some("pace".into());
     d.clears = Some(Shown::next("Clears when a session ends"));
     d.why = vec![
         Reason {
@@ -1301,9 +1301,10 @@ fn gate_facts(gates: Option<Vec<crate::pipeline::GateWait>>, key: &str) -> Vec<S
     lines(&link_at(&build(Some(&queue()), Some(p), &stages()), key).facts)
 }
 
-/// P4: the dispatch link says what each gate holds now and how long its ended waits took.
+/// P4: the dispatch link says how long each gate's ended waits took; what is held now is the
+/// pass's own count (ar-10156), so the snapshot's held column says nothing here.
 #[test]
-fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
+fn dispatch_says_how_long_each_gates_waits_took() {
     use crate::pipeline::GateWait;
     let gate = |gate: &str, held, oldest, ended, p50, p90| GateWait {
         gate: gate.into(),
@@ -1321,14 +1322,12 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
         ]),
         "dispatch",
     );
-    let has = |f: &str| facts.iter().any(|x| x == f);
-    assert!(
-        has("Held at gates now: judge 2 (oldest 3h00m), load 1 (oldest 20m)"),
-        "{facts:?}"
-    );
-    assert!(
-        has("Gate waits, 24h: hold 5 (p50 30m, p90 40m), load 3 (p50 12m, p90 1h05m)"),
-        "{facts:?}"
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|f| f.starts_with("Held at gates") || f.starts_with("Gate waits"))
+            .collect::<Vec<_>>(),
+        ["Gate waits, 24h: hold 5 (p50 30m, p90 40m), load 3 (p50 12m, p90 1h05m)"]
     );
     // An unread log says so; NEGATIVE CONTROL: an empty gate list says nothing.
     let facts = gate_facts(None, "dispatch");
@@ -1347,6 +1346,50 @@ fn dispatch_says_what_each_gate_holds_and_how_long_its_waits_took() {
             "{facts:?}"
         );
     }
+}
+
+/// ar-10156, from 2026-12-17's facts: razer-laptop's pass held 9 items core-only and 3 on its
+/// memory, then ctl-hel1's passes were stopped at 1800 s. Up next names those causes as its
+/// sublines and the dispatch panel lists them; no line says a limit holds them or room is left.
+#[test]
+fn up_next_and_the_panel_name_what_the_pass_held_by_cause() {
+    let p = crate::pass_health::last(&crate::pass_health::tests::held_on_razer()).unwrap();
+    let now = p.epoch.unwrap() + 60;
+    let feed = [
+        "runner_fleet_dispatch.blocked=1",
+        "summary_dispatch.passes_cut=4",
+        "summary_dispatch.could_start=11",
+        "summary_dispatch.runnable=12",
+    ];
+    let mut q = queue();
+    q.verdict = Some(crate::queue_verdict::tests::judge(&feed).with_pass(Ok(Some(p.at(now))), now));
+    let r = build(Some(&q), Some(pipe(0.5)), &stages());
+    let up = subs(node_at(&r, "queued"));
+    assert!(
+        up.ends_with(&["core-only 9", "memory on razer-laptop 3"]),
+        "{up:?}"
+    );
+    let facts = lines(&link_at(&r, "dispatch").facts);
+    assert!(
+        facts
+            .iter()
+            .any(|f| f == "Held at gates now: core-only 9, memory on razer-laptop 3"),
+        "{facts:?}"
+    );
+    let drawn = serde_json::to_string(&r).unwrap();
+    for never in ["a limit holds them", "more fit the room", "could start"] {
+        assert!(!drawn.contains(never), "{never}: {drawn}");
+    }
+    // NEGATIVE CONTROL: passes that never carried a count draw no held line.
+    let mut bare = queue();
+    let p = crate::pass_health::last(crate::pass_health::tests::STOPPED_ON_HEL1).unwrap();
+    bare.verdict =
+        Some(crate::queue_verdict::tests::judge(&feed).with_pass(Ok(Some(p.at(now))), now));
+    let r = build(Some(&bare), Some(pipe(0.5)), &stages());
+    assert!(!subs(node_at(&r, "queued")).contains(&"core-only 9"));
+    assert!(!lines(&link_at(&r, "dispatch").facts)
+        .iter()
+        .any(|f| f.starts_with("Held at gates now")));
 }
 
 /// P2 (no daily cap): the intake link says nothing about a cap, read or not.
