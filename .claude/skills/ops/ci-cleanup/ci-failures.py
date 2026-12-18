@@ -62,6 +62,9 @@ INFRA = [
     (r"\b50[234]\b.{0,20}(Bad Gateway|Service Unavailable|Gateway Time)|HTTP.{0,12}\b50[234]\b|Internal Server Error", "server 5xx"),
     (r"Could not resolve host|Temporary failure in name resolution", "dns"),
     (r"early EOF|RPC failed|unexpected disconnect|Connection reset by peer", "network dropped mid-transfer"),
+    # The container hook's exec into the job pod, a POST to the node's kubelet (port 10250), got no
+    # answer: dotfiles job 153041639363 died on it before its first step ran (ar-10238).
+    (r"error sending request: Post \"https?://[^\s\"/]+:10250/exec/", "kubelet exec failed (container hook)"),
 ]
 # Steps that are red until something else finishes, by design (unity-core-playground's Checks fails
 # "Merge gate line" until the PR body names a green gate for its tree): the [pending] steps of the run
@@ -322,6 +325,9 @@ def record(src, run, attempt, job):
     else:
         hit = next(((p, w) for p, w in INFRA if re.search(p, probe, re.I)), None)
         bucket, why = ("infra", hit[1]) if hit else (None, "")
+        # The annotation that names the cause is the signature, not a generic one GitHub lists first
+        # ("Executing the custom container implementation failed" leads every hook failure, ar-10238).
+        line = next((n for n in said if hit and re.search(hit[0], n, re.I)), line)
     step = failed[0] if failed else "(no failed step)"
     return {
         "run": run["databaseId"], "attempt": attempt, "url": job.get("html_url") or run.get("url"),
