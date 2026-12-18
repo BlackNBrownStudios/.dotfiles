@@ -7,7 +7,7 @@
 
 use crate::acct::park::sys::tmux_read;
 pub(super) use crate::json::values;
-use crate::json::{self, Value};
+use crate::json::Value;
 use agent_core::cmd::stdout_of;
 use agent_core::parked::{self, Parked};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -394,6 +394,7 @@ pub fn store_tops(stores: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
     use crate::test_util::Scratch;
 
     const NOW: u64 = 1_800_000_000;
