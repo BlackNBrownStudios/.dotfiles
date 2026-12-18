@@ -127,7 +127,7 @@ fn machine() -> Machine<'static> {
 }
 
 /// A refusal as die said it: on stderr, exit 1.
-fn refuse(r: Result<(), String>) -> i32 {
+pub(super) fn refuse(r: Result<(), String>) -> i32 {
     r.map_or_else(
         |why| {
             eprintln!("agent-queue: {why}");
@@ -194,18 +194,24 @@ fn op_add_item(c: &Call) -> Result<i32, String> {
     add_item(c, &stdin_text("add-item")?)
 }
 
-/// `add-item` with its task text in hand.
-fn add_item(c: &Call, text: &str) -> Result<i32, String> {
-    let dir = Path::new(c.need("--dir")?);
-    let (state, slug) = (c.need("--state")?, c.need("--slug")?);
-    let sid = v(c, "--sid");
-    let account = match v(c, "--account") {
+/// The account an item records: the one given, else for an item with a session id the caller's,
+/// from CLAUDE_CONFIG_DIR (claude_account).
+pub(super) fn account(given: &str, sid: &str) -> String {
+    match given {
         "" if !sid.is_empty() => agent_core::account::name_of(
             &std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default(),
             &agent_core::account::load(),
         ),
         a => a.to_string(),
-    };
+    }
+}
+
+/// `add-item` with its task text in hand.
+fn add_item(c: &Call, text: &str) -> Result<i32, String> {
+    let dir = Path::new(c.need("--dir")?);
+    let (state, slug) = (c.need("--state")?, c.need("--slug")?);
+    let sid = v(c, "--sid");
+    let account = account(v(c, "--account"), sid);
     let (row, profile) = (v(c, "--row"), v(c, "--profile"));
     let item = Item {
         slug,
@@ -253,7 +259,7 @@ fn add_item(c: &Call, text: &str) -> Result<i32, String> {
 }
 
 /// row_reopened over the real notes log.
-fn reopened(row: &str, finished: &str, profile: &str) -> i32 {
+pub(super) fn reopened(row: &str, finished: &str, profile: &str) -> i32 {
     addcheck::reopened(row, finished, profile, clock::now(), |args| {
         hold::run("notes", args, &[])
     })
@@ -433,29 +439,6 @@ x
             std::fs::read_to_string(d.join("miss.jsonl")).is_ok(),
             "the miss is logged"
         );
-    }
-
-    /// Every flag lib/add.sh's add_write passes to add-item is one the op takes, so a rename on
-    /// either side fails here and not as an exit 64 after the story row is filed.
-    #[test]
-    fn add_write_passes_only_flags_add_item_takes() {
-        let sh = include_str!("../../../agent-queue/lib/add.sh");
-        let call = sh
-            .split("aq_store add-item ")
-            .nth(1)
-            .and_then(|r| r.split(")\" || exit 1").next())
-            .expect("add_write calls add-item");
-        let passed: Vec<&str> = call
-            .split_whitespace()
-            .filter(|w| w.starts_with("--"))
-            .collect();
-        assert!(passed.len() >= 25, "{passed:?}");
-        for f in passed {
-            assert!(
-                super::ITEM.contains(&f),
-                "add_write passes {f}, add-item does not take it"
-            );
-        }
     }
 
     #[test]

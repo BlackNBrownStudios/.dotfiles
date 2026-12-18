@@ -1,16 +1,23 @@
 //! fleet-shepherd's core in Rust: the lease, the log, the say verb and the acting samples a check
-//! runs (budget, PR park, takeover, close, shared reds, settle). The bash entry and its unported
-//! libs (check.sh, pass.sh) reach them through `fleet-shepherd store <op>` (cli), one-line
-//! wrappers in the entry, until the check and the pass are ported.
+//! runs (budget, PR park, takeover, close, shared reds, settle), and the read verbs (stats, stuck,
+//! passes, budget) the front runs and hub-core calls in process (stats), and the due lines a check
+//! raises (due, checks, infra, ghost). The bash entry and its unported libs (check.sh, pass.sh)
+//! reach the core through `fleet-shepherd store <op>` (cli), one-line wrappers in the entry, until
+//! the check and the pass are ported.
 
 mod budget;
+mod checks;
 pub mod cli;
 mod close;
+mod due;
+mod ghost;
+mod infra;
 mod ledger;
 mod rows;
 mod say;
 mod screen;
 mod shared;
+pub mod stats;
 mod sys;
 mod takeover;
 
@@ -38,6 +45,14 @@ pub struct Ctx {
     pub server: String,
     pub session: String,
     pub window: String,
+    /// The due lines' thresholds (minutes, the ghost age in hours) and claude-acct park's files.
+    pub needs_nudge_min: i64,
+    pub nudge_gap_min: i64,
+    pub limit_idle: i64,
+    pub landing_wait_min: i64,
+    pub critical_min: i64,
+    pub ghost_age_h: i64,
+    pub parked_dir: PathBuf,
     /// Whether fleet-hosts.sh loads and reads its roster, read once per call (pane_lib).
     hosts: std::cell::OnceCell<bool>,
 }

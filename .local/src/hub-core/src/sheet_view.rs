@@ -285,7 +285,7 @@ mod tests {
             section_id: Some(section.into()),
             rank,
             weight,
-            sheet: "/n/db/agent/README.md".into(),
+            sheet: "/n/db/README.md".into(),
             line: rank as usize,
             ..Row::default()
         }

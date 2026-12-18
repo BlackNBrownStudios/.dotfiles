@@ -223,16 +223,17 @@ EOF2
   assert_line --index 9 --partial 'fetch: git fetch origin'
   assert_line --index 10 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
   assert_line --index 11 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
-  assert_line --index 12 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
-  assert_line --index 13 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
-  assert_line --index 14 --partial 'proof: gh pr view 42 --json mergeCommit'
-  assert_line --index 15 --partial 'live: dotfiles-autopull --now .'
-  assert_line --index 16 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
-  assert_line --index 17 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
-  assert_line --index 18 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
-  assert_line --index 19 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
-  assert_line --index 20 'board: notes ptask dotfiles --owner agent done ship it --proof pr:42'
-  assert_line --index 21 --partial 'plan: tick'
+  assert_line --index 12 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, pr_files | hub-cases red-main'
+  assert_line --index 13 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
+  assert_line --index 14 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
+  assert_line --index 15 --partial 'proof: gh pr view 42 --json mergeCommit'
+  assert_line --index 16 --partial 'live: dotfiles-autopull --now .'
+  assert_line --index 17 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
+  assert_line --index 18 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
+  assert_line --index 19 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
+  assert_line --index 20 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
+  assert_line --index 21 'board: notes ptask dotfiles --owner agent done ship it --proof pr:42'
+  assert_line --index 22 --partial 'plan: tick'
   run ran
   assert_output ''
   run grep -c '^- \[x\] 6' "$PLAN"
@@ -518,14 +519,14 @@ EOF
   run agent-queue add --running --project game --epic gm-1 --slug title "feat(menu): the title screen"
   assert_success
   assert_line 'story gm-2 on the game agent board, under gm-1'
-  grep -qE -- '^- \[/\] feat\(menu\): the title screen #of/gm-1 .*id:gm-2' "$dir/agent/README.md" ||
-    fail "no started story: $(cat "$dir/agent/README.md")"
+  grep -qE -- '^- \[/\] feat\(menu\): the title screen #of/gm-1 .*id:gm-2' "$dir/README.md" ||
+    fail "no started story: $(cat "$dir/README.md")"
 
   run "$LAND" 42 --item title
   assert_success
   assert_output --partial 'board: closed "gm-2" with pr:o/r#42'
-  grep -qE -- '^- \[x\] feat\(menu\): the title screen .*gm-2' "$dir/agent/README.md" ||
-    fail "the story did not close: $(cat "$dir/agent/README.md")"
+  grep -qE -- '^- \[x\] feat\(menu\): the title screen .*gm-2' "$dir/README.md" ||
+    fail "the story did not close: $(cat "$dir/README.md")"
 }
 
 @test "end to end: --row links a filed row, files no second one, and agent-land closes it" {
@@ -533,16 +534,16 @@ EOF
   notes --profile personal ptask game --owner agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   run agent-queue add --running --project game --row gm-2 --slug back "work the filed row"
   assert_success
-  grep -qE -- '^- \[/\] fix\(menu\): the back button .*id:gm-2' "$dir/agent/README.md" ||
-    fail "the row was not started: $(cat "$dir/agent/README.md")"
+  grep -qE -- '^- \[/\] fix\(menu\): the back button .*id:gm-2' "$dir/README.md" ||
+    fail "the row was not started: $(cat "$dir/README.md")"
   # the item's task is on the row as a detail line, so a plain return would keep it (ar-3159)
-  grep -qF 'work the filed row' "$dir/agent/README.md" || fail "the task is not on the row: $(cat "$dir/agent/README.md")"
+  grep -qF 'work the filed row' "$dir/README.md" || fail "the task is not on the row: $(cat "$dir/README.md")"
   run "$LAND" 42 --item back
   assert_success
   assert_output --partial 'board: closed "gm-2" with pr:o/r#42'
-  grep -qE -- '^- \[x\] fix\(menu\): the back button .*gm-2' "$dir/agent/README.md" ||
-    fail "the linked row did not close: $(cat "$dir/agent/README.md")"
-  [ "$(grep -c 'back button' "$dir/agent/README.md")" = 1 ] || fail "a second row was filed"
+  grep -qE -- '^- \[x\] fix\(menu\): the back button .*gm-2' "$dir/README.md" ||
+    fail "the linked row did not close: $(cat "$dir/README.md")"
+  [ "$(grep -c 'back button' "$dir/README.md")" = 1 ] || fail "a second row was filed"
 
   # NEGATIVE CONTROL: the row is closed now, so the real notes refuses it and nothing is written.
   run agent-queue add --running --project game --row gm-2 --slug again "work it twice"
@@ -560,8 +561,8 @@ EOF
   assert_success
   assert_output --partial 'back works row gm-2, which its title names'
   # rows only: the item's task goes on the row as a detail line (brief_to_row, ar-3159), and it names the button too
-  [ "$(grep -c '^- \[.\] .*back button' "$dir/agent/README.md")" = 1 ] || fail "a second row was filed: $(cat "$dir/agent/README.md")"
-  grep -qxF '  gm-2: fix the back button' "$dir/agent/README.md" || fail "the task is not on the row: $(cat "$dir/agent/README.md")"
+  [ "$(grep -c '^- \[.\] .*back button' "$dir/README.md")" = 1 ] || fail "a second row was filed: $(cat "$dir/README.md")"
+  grep -qxF '  gm-2: fix the back button' "$dir/README.md" || fail "the task is not on the row: $(cat "$dir/README.md")"
   printf '%s\n' '# plan' 'rows: gm-9' '' '## Phases' '' '- [ ] 1. the back button' >"$PLAN"
   run "$LAND" 42 --item back --plan "$PLAN" --phase "1. the back button"
   assert_success

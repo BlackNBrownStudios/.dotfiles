@@ -1,4 +1,4 @@
-//! A claude session the human opened, on the agent board: its row takes the one intake path as any
+//! A claude session the human opened, filing an agent row: its row takes the one intake path as any
 //! session's does (ar-7422), waiting in the outbox while inbox-triage reads it and filed under
 //! triage's checks while it is off; and a game on its parent's version and a focus that ends.
 
@@ -26,14 +26,14 @@ fn a_hand_sessions_row_waits_for_triage_and_files_itself_while_triage_is_off() {
     let o = add_as(&h, &[HAND], &[], text);
     assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
     assert!(outbox(&h).contains("drops input"), "{}", outbox(&h));
-    assert_eq!(ids(&h.board()), ["dm-1"], "nothing filed yet");
+    assert_eq!(ids(&h.sheet()), ["dm-1"], "nothing filed yet");
     // No flag names a review that lets a session past intake: `--checked` is gone.
     let o = add_as(&h, &[HAND], &["--checked", "dm-1"], text);
     assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
     // With triage off the session files its own row at once: no shortlist, no exit 5.
     let text = "fix(ui): the pause menu loses focus on resume #low #size/s";
     ok(&add_as(&h, &[HAND, TRIAGE_OFF], &[], text));
-    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
+    assert_eq!(ids(&h.sheet()).len(), 2, "{}", h.sheet());
     let log = ingest(&h);
     let ev = log.lines().find(|l| l.contains("loses focus")).unwrap();
     assert!(
@@ -57,7 +57,7 @@ fn a_hand_session_files_no_row_without_a_priority_and_no_standing_epic() {
     let o = add_human(&h, &[HAND, TRIAGE_OFF], "epic(ui): ui to standard");
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("standing epic"), "{}", stderr(&o));
-    assert!(ids(&h.board()).is_empty() && ids(&h.sheet()).is_empty());
+    assert!(ids(&h.sheet()).is_empty() && ids(&h.sheet()).is_empty());
     // A person's terminal keeps its old freedom: no priority needed.
     ok(&add_as(&h, &[], &[], "fix(ui): typed by a person #size/s"));
 }
@@ -117,11 +117,11 @@ fn a_hand_sessions_want_and_plan_phase_take_the_one_path() {
         "fix(ui): asked for by hand #low #size/s",
     ));
     assert!(
-        h.board()
+        h.sheet()
             .lines()
             .any(|l| l.contains("asked for by hand") && l.contains("#requested")),
         "{}",
-        h.board()
+        h.sheet()
     );
     // The hand session's `agent-queue add --plan` phase takes the same path as a queue item's:
     // the outbox while triage reads it, filed at once while it is off. Never exit 5 or 6.
@@ -145,7 +145,7 @@ fn a_hand_sessions_want_and_plan_phase_take_the_one_path() {
         &[HAND, TRIAGE_OFF],
         "feat(ui): a plan's phase #size/s",
     ));
-    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
+    assert_eq!(ids(&h.sheet()).len(), 2, "{}", h.sheet());
 }
 
 /// This HOME with a second project, `game`, that the registry versions from `demo` (it has
@@ -153,7 +153,7 @@ fn a_hand_sessions_want_and_plan_phase_take_the_one_path() {
 /// sheet's own `Version:` line, or "" for none.
 fn with_game(h: &Home, own: &str) -> PathBuf {
     let game = h.0.join("notes/projects/current/game");
-    fs::create_dir_all(game.join("agent")).unwrap();
+    fs::create_dir_all(&game).unwrap();
     fs::write(
         h.0.join("notes/projects/index.md"),
         "## Current\n- [[projects/current/demo/summary|demo]]\n- [[projects/current/game/summary|game]]\n",
@@ -163,13 +163,9 @@ fn with_game(h: &Home, own: &str) -> PathBuf {
     fs::write(
         game.join("README.md"),
         format!(
-            "# game #alpha\n{own}\n## Tasks\n- [ ] feat(ui): a game row #size/s <!-- id:gm-1 -->\n"
+            "# game #alpha\n{own}\n## Tasks\n- [ ] feat(ui): a game row #size/s <!-- id:gm-1 -->\n\
+             - [ ] fix(ui): a game agent row #size/s #owner/agent <!-- id:gm-2 -->\n"
         ),
-    )
-    .unwrap();
-    fs::write(
-        game.join("agent/README.md"),
-        "# game - agent board\n\n## Tasks\n- [ ] fix(ui): a game agent row #size/s <!-- id:gm-2 -->\n",
     )
     .unwrap();
     fs::write(

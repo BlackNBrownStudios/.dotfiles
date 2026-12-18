@@ -103,7 +103,7 @@ cmd_down() {
   if [ -e "$MARKER" ]; then cmd_status; return 0; fi
   local set=() why="maintenance: $reason" r
   for r in "${LEVERS[@]}"; do
-    if agent-hold list 2>/dev/null | cut -f1 | grep -qxF "$r"; then   # a hold on it is in force
+    if grep -qxF "$r" <<<"$(agent-hold list 2>/dev/null | cut -f1)"; then   # a hold on it is in force
       say "$r already held, left as it is"
     elif [ "$dry" = 1 ]; then
       say "would hold $r: $why"

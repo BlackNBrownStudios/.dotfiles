@@ -31,10 +31,12 @@ setup() {
 }
 
 # The listing's last jq (items_json's) stops on a fifo once the records file is written, so the kill lands while the
-# temps exist; the stub says so on a second fifo. Both fifos are outside the run's TMPDIR.
-@test "a listing killed partway through leaves its TMPDIR empty" {
-  local real_jq reached="$SANDBOX/reached" go="$SANDBOX/go" pid fd line
+# temps exist; the stub says so on a second fifo. Both fifos are outside the run's TMPDIR. The listing runs in its own
+# process group (setsid), the way timeout runs it.
+list_stopped() {
+  local real_jq fd line
   real_jq="$(command -v jq)"
+  reached="$SANDBOX/reached" go="$SANDBOX/go"
   mkfifo "$reached" "$go"
   cat > "$SANDBOX/bin/jq" <<STUB
 #!/usr/bin/env bash
@@ -42,7 +44,7 @@ case " \$* " in *" -Rsc "*) echo stopped > "$reached"; read -r _ < "$go" ;; esac
 exec "$real_jq" "\$@"
 STUB
   chmod +x "$SANDBOX/bin/jq"
-  TMPDIR="$RUN_TMP" agent-queue list >/dev/null 2>&1 3>&- &
+  TMPDIR="$RUN_TMP" setsid agent-queue list >/dev/null 2>&1 3>&- &
   pid=$!
   exec {fd}<>"$reached"
   read -r -t 60 -u "$fd" line
@@ -51,14 +53,39 @@ STUB
   # The leak window: the records dump and the row feed exist now.
   run find "$RUN_TMP" -type f
   refute_output ''
-  kill -TERM "$pid"
-  wait "$pid" || true
-  run find "$RUN_TMP" -mindepth 1
-  assert_output ''
-  # Let the stopped jq go so nothing the listing started outlives the test.
+}
+
+# release_jq -> the stopped jq goes on, so nothing the listing started outlives the test.
+release_jq() {
+  local fd
   exec {fd}<>"$go"
   echo go >&"$fd"
   exec {fd}>&-
+}
+
+@test "a listing a TERM stops partway through leaves its TMPDIR empty once its child ends" {
+  local reached go pid rc=0
+  list_stopped
+  kill -TERM "$pid"
+  release_jq
+  wait "$pid" || rc=$?
+  assert_equal "$rc" 143
+  run find "$RUN_TMP" -mindepth 1
+  assert_output ''
+}
+
+# timeout sends TERM to the child and then to its whole group: the second TERM ended bash with no EXIT trap run until
+# scratch.sh trapped it to an exit (ar-10335).
+@test "a listing killed partway through by a TERM and then a TERM to its group leaves its TMPDIR empty" {
+  local reached go pid rc=0
+  list_stopped
+  kill -TERM "$pid"
+  kill -TERM -- "-$pid"
+  wait "$pid" || rc=$?
+  assert_equal "$rc" 143
+  run find "$RUN_TMP" -mindepth 1
+  assert_output ''
+  release_jq
 }
 
 # A TMPDIR that is gone stops only a verb that makes a temp: the rest warn and run.

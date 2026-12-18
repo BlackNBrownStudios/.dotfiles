@@ -729,7 +729,7 @@ mod tests {
         );
         assert_eq!(
             argv(r#"{"verb":"lane","profile":"bnb","project":"demo","lane":"human","raw":"- [ ] a","id":"dm-4"}"#).unwrap()[5..],
-            ["lane", "agent", "--", "dm-4"]
+            ["owner", "--", "dm-4", "agent"]
         );
         assert!(
             argv(r#"{"verb":"lane","profile":"bnb","project":"demo","lane":"agent","id":"dm-4"}"#)

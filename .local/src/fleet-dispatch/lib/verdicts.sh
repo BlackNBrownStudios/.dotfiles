@@ -102,7 +102,7 @@ judge_work() {
 # JUDGE_WHY to why and returns the call's code (EX_BUDGET for a budget stop). JUDGE_REPLY is the
 # reply's head, for the log line of a reply with no verdicts.
 judge_ask() {
-  local rows n prompt wd out rc err schema=()
+  local rows n prompt wd out rc err why="" schema=()
   JUDGE_VERDICTS='' JUDGE_REPLY=''
   # Rows are numbered and counted: on 2026-11-07 two 40-row passes came back with 39 verdicts,
   # each dropping one row whole (hc-122, ar-269), and a dropped row is asked for again.
@@ -121,14 +121,14 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   # The call runs in an empty directory: from inside a repo, that repo's Stop hook runs its
   # tests after the answer, and the model's last message becomes a reply to the hook instead
   # of the verdicts (2026-10-27, run from ~/.dotfiles: every pass failed on one row).
-  wd=$(scratch_mktemp -d)
+  wd=$(scratch_mktemp -d) || why="no scratch dir to run the call in"
   # Claude Code checks the reply against this schema and hands a short one back to the model in
   # the same call, so a dropped row is usually answered there; judge asks once more for the rest.
-  if [ -n "$DISPATCH_SCHEMA" ]; then
-    judge_schema "$n" "$3" "$4" > "$wd/schema.json" ||
-      { rm -rf -- "$wd"; JUDGE_WHY="could not read the schema at $DISPATCH_SCHEMA"; return 1; }
+  if [ -z "$why" ] && [ -n "$DISPATCH_SCHEMA" ]; then
+    judge_schema "$n" "$3" "$4" > "$wd/schema.json" || { rm -rf -- "$wd"; why="could not read the schema at $DISPATCH_SCHEMA"; }
     schema=(--schema "$wd/schema.json")
   fi
+  [ -z "$why" ] || { JUDGE_WHY=$why; return 1; }
   # shellcheck disable=SC2086 # the command is a word list by design (overridable in tests)
   out=$(cd "$wd" && AGENTCTL_CALL_ID="$2" $DISPATCH_JUDGE_CMD ${schema[@]+"${schema[@]}"} -p "$prompt" 2>"$wd/err")
   rc=$?
@@ -219,16 +219,16 @@ exits_eligible() {
   jq -Rsc 'split("\n") | map(select(length > 0))' <<<"$elig"
 }
 
-# sheet_row <profile> <project> <row id> <row body> [detail line]... -- move the agent row to the human lane, its id
-# kept (so a row gated #after/ on it still is), with each detail line (the capability that says why it is the
-# human's) and its #worker/ tags off, so no worker takes it there. The move files no copy and retags an #owner/ tag
-# to human (notes lift_lane), so the row's owner and sheet agree (ar-7683). rc 1 when notes would not move it.
+# sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human: `ptask owner`
+# retags it #owner/human in place, its id kept (so a row gated #after/ on it still is), with each detail line (the
+# capability that says why it is the human's) added to its brief, then its #worker/ tags come off, so no worker takes
+# it (ar-7683). rc 1 when notes would not retag it.
 sheet_row() {
   local prof=$1 p=$2 id=$3 body=$4 g
   local -a dargs=()
   shift 4
   for g in "$@"; do dargs+=(--detail "$g"); done
-  np "$prof" ptask "$p" lane human "${dargs[@]}" "$id" >/dev/null 2>&1 || return 1
+  np "$prof" ptask "$p" owner "$id" human "${dargs[@]}" >/dev/null 2>&1 || return 1
   for g in $(grep -oE '(^|[[:space:]])#worker/[^[:space:]]+' <<<"$body" | tr -d ' #'); do
     np "$prof" ptask "$p" tag --remove "$g" "$id" >/dev/null 2>&1 || true
   done

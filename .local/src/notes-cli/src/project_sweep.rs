@@ -1,7 +1,6 @@
 //! Sweep a project sheet's `## Tasks` section into the sections the sheet is read by:
-//! `### Epics` (the human sheet's epic rows), `### Now` (rows started, `[/]`), `### Next up`
-//! (the top of the rank), `### Backlog` (the rest; on the agent board `### Board`, every open
-//! row, since all of it is planned work), then `---` and `### Done` (the
+//! `### Epics` (the epic rows), `### Now` (rows started, `[/]`), `### Next up` (the top of the
+//! rank), `### Backlog` (the rest), then `---` and `### Done` (the
 //! rows closed in the last few days). Sections are a pure function of the rows and the day: nothing is
 //! placed by hand, and priority stays a tag, sorted within each section ([`crate::rank`]).
 //!
@@ -27,8 +26,7 @@ use crate::sheet::{self, V};
 use crate::sweep::{self, Block};
 
 /// What a sweep lays a sheet out against: the day, the section sizes, the project's open
-/// version (the human sheet's `Version:`, which an agent board has no line of its own for) and
-/// its systems.
+/// version (the sheet's `Version:`, else its version parent's) and its systems.
 #[derive(Clone)]
 pub(crate) struct Ctx {
     pub today: NaiveDate,
@@ -42,9 +40,6 @@ pub(crate) struct Ctx {
     /// The project's systems in their list's order (`project-stage-check --list`), which
     /// `### Epics` follows ([`epic_order`]); empty when the project has none.
     pub systems: Vec<crate::standing::System>,
-    /// The agent board, which lays every open row no item is behind under `### Board`. `false`
-    /// on the human sheet. It also drops the empty `- [ ] ` slot the human sheet keeps.
-    pub tiered: bool,
     /// The project's targeted version and the rows aimed at it ([`rank::Aim`]): such a row sorts
     /// as if due on the target day. It only orders; [`pinned`] reads the row's own rank.
     pub aim: Option<rank::Aim>,
@@ -76,7 +71,7 @@ fn at_soon(line: &str, today: NaiveDate) -> bool {
         })
 }
 
-/// A row the agent board never leaves to its backlog and a release window always commits:
+/// A row a release window always commits:
 /// started or queued (`[/]`), an epic, a parent another open row names with `#of/<id>`, a
 /// plan-chain phase whose `#after/<id>` gate is open (a chain's next phase waits for no other
 /// row), a row whose `#at/` gate opens within the soon window, or one the rank puts first
@@ -249,8 +244,8 @@ pub(crate) fn retag(line: &str, to: V, to_is_current: bool) -> (String, Option<S
 /// Pure core: reorganize a sheet's `## Tasks` section. Returns the new content and a report of
 /// everything it rewrote, or `None` when the sheet is already in this shape or has no section.
 ///
-/// Tags are checked against the sheet's own `Version:` line. An agent board has none, so its
-/// rows keep their tags as they are; its sections still use `ctx.open`.
+/// Tags are checked against the sheet's own `Version:` line. A sheet with none (a game the
+/// playground versions) keeps its rows' tags as they are; its sections still use `ctx.open`.
 pub(crate) fn sweep_sheet(content: &str, ctx: &Ctx) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = content.lines().collect();
     let span = md::section_span(&lines, sheet::TASKS)?;
@@ -332,15 +327,13 @@ pub(crate) fn sweep_sheet(content: &str, ctx: &Ctx) -> Option<(String, Vec<Strin
 
 /// The section an open row is laid out in, in sheet order. The sections follow the queue
 /// (human, 2026-11-09): Now is the rows whose item runs (`run:`), Next up every queued row,
-/// uncapped, and the rows no item is behind after them: on the agent board all in Board, which
-/// is all the work planned (human, 2026-11-23), on the human sheet all in Backlog. An epic row is in Epics
+/// uncapped, and the rows no item is behind after them all in Backlog. An epic row is in Epics
 /// whatever its box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Section {
     Epics,
     Now,
     Next,
-    Board,
     Backlog,
 }
 
@@ -351,34 +344,28 @@ impl Section {
             Section::Epics => "epics",
             Section::Now => "now",
             Section::Next => "next",
-            Section::Board => "board",
             Section::Backlog => "backlog",
         }
     }
 }
 
-/// [`Section`] of the open row `line` on a tiered sheet (`tiered`: the agent board) or not
-/// (the human sheet): the one rule the sweep lays a sheet out by and the
-/// feed reports, so a view grouping by it draws the sheet's order.
-pub(crate) fn section_of(line: &str, tiered: bool) -> Section {
+/// [`Section`] of the open row `line`: the one rule the sweep lays a sheet out by and the feed
+/// reports, so a view grouping by it draws the sheet's order.
+pub(crate) fn section_of(line: &str) -> Section {
     if epics::is_epic(line) {
         Section::Epics
     } else if crate::project_tasks::is_running(line) {
         Section::Now
     } else if line.trim_start().starts_with("- [/]") {
         Section::Next
-    } else if tiered {
-        Section::Board
     } else {
         Section::Backlog
     }
 }
 
 /// Lay one `## Tasks` body out in its sections. A heading is emitted only over rows, except
-/// `### Done`, which is always there. On the human sheet the empty `- [ ] ` slot closes the open
-/// sections, a line to type the next row on; the agent board gets none, since only tools write
-/// it. Why: the slot read as an ownerless open row to every verifier that grepped the board, and
-/// a hand delete came back on the next sweep (hc-1705, hc-1794, hc-1841).
+/// `### Done`, which is always there. The empty `- [ ] ` slot closes the open sections, a line to
+/// type the next row on.
 fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
     let tb = sweep::task_body(body, ctx.rewrite);
     let (mut open, mut done) = (tb.open, tb.done);
@@ -392,7 +379,7 @@ fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
     // One slot a [`Section`], in its order, which is `TASK_SECTIONS`'s.
     let mut by: [Vec<Block>; sweep::TASK_SECTIONS.len()] = Default::default();
     for b in open {
-        by[section_of(&b[0], ctx.tiered) as usize].push(b);
+        by[section_of(&b[0]) as usize].push(b);
     }
     by[Section::Epics as usize].sort_by_cached_key(|b| epic_order(&b[0], &ctx.systems));
     // Newest close first, undated last; equal days keep file order.
@@ -409,9 +396,7 @@ fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
         out.push(heading.to_string());
         out.extend(rows.iter().flatten().cloned());
     }
-    if !ctx.tiered {
-        out.push("- [ ] ".to_string());
-    }
+    out.push("- [ ] ".to_string());
     out.push(String::new());
     out.push("---".to_string());
     out.push("### Done".to_string());
@@ -463,7 +448,6 @@ pub(crate) fn old_done_at(
         open,
         rewrite: false,
         systems: Vec::new(),
-        tiered: false,
         aim: None,
     };
     old_done(content, &ctx).len()
@@ -561,7 +545,6 @@ Version: v0.12.1
             open: Some((0, 12, 1)),
             rewrite: true,
             systems: vec![],
-            tiered: false,
             aim: None,
         }
     }
@@ -897,84 +880,6 @@ Version: v0.12.1
         );
         assert!(out.contains("- [x] shipped <!-- pr:1"), "{out}");
         assert!(sweep_sheet(&out, &ctx()).is_none(), "idempotent:\n{out}");
-    }
-
-    /// The sweep every write to an agent board ends with.
-    fn agent() -> Ctx {
-        Ctx {
-            tiered: true,
-            rewrite: false,
-            ..ctx()
-        }
-    }
-
-    // The agent board is all the work planned: every open row no item is behind sits under
-    // `### Board`, `#low`, size L, tier 3, parents, asks and rows aimed later alike.
-    // Why: a one-day weight budget
-    // parked 586 of 976 playground rows behind rows nobody starts (2026-11-23), and `#low` is
-    // planned work too (909 of 973 playground rows): a nice-to-have goes to `improvements.md`.
-    #[test]
-    fn an_agent_board_lays_every_open_row_on_the_board() {
-        let s = "# d\nVersion: v0.12.1\n\n## Tasks\n\
-- [ ] c #low #c1003\n- [/] busy #low\n- [ ] a #high #c1001\n\
-- [/] run #low <!-- run:1109 -->\n- [ ] later #high #v0.13.0 #c1009\n\
-- [ ] b #size/l #c1002 <!-- id:d-2 -->\n\
-- [x] gone <!-- done:2026-11-08 -->\n";
-        let out = sweep_sheet(s, &agent()).unwrap().0;
-        assert_eq!(
-            out,
-            "# d\nVersion: v0.12.1\n\n## Tasks\n\
-### Now\n- [/] run #low <!-- run:1109 -->\n\n\
-### Next up\n- [/] busy #low\n\n\
-### Board\n- [ ] a #high #c1001\n- [ ] b #size/l #c1002 <!-- id:d-2 -->\n- [ ] c #low #c1003\n\
-- [ ] later #high #v0.13.0 #c1009\n\
-\n---\n### Done\n- [x] gone <!-- done:2026-11-08 -->\n"
-        );
-        assert_eq!(ids(&out), ids(s), "no row leaves the sheet");
-        assert!(sweep_sheet(&out, &agent()).is_none(), "settles:\n{out}");
-        // NEGATIVE CONTROL: the human sheet has no Board, and keeps its empty slot to type on.
-        let human = sweep(s);
-        assert!(!human.contains("### Board"), "{human}");
-        assert!(human.contains("\n- [ ] \n\n---\n"), "{human}");
-        assert!(
-            pos(&human, "### Backlog") < pos(&human, "- [ ] a "),
-            "{human}"
-        );
-    }
-
-    // The hc-1841 case: an empty board, fresh or carrying the old slot, settles with no slot.
-    #[test]
-    fn an_empty_board_settles_with_no_slot() {
-        for board in [
-            "# d\n\n## Inbox\n\n## Tasks\n",
-            "# d\n\n## Inbox\n\n## Tasks\n- [ ] \n\n---\n### Done\n",
-        ] {
-            let out = sweep_sheet(board, &agent()).map_or(board.to_string(), |r| r.0);
-            assert!(!out.lines().any(md::is_empty_unchecked), "{out}");
-            assert!(sweep_sheet(&out, &agent()).is_none(), "settles:\n{out}");
-        }
-    }
-
-    // The migration case: a sheet laid out under the old tier, a `### Backlog` heading of
-    // rows, is re-laid on its first sweep and settles.
-    #[test]
-    fn an_old_backlog_heading_is_re_laid_on_the_board() {
-        let old = "# d\n\n## Tasks\n### Next up\n- [/] busy #low\n\n\
-### Board\n- [ ] a #high #c1001\n\n\
-### Backlog\n- [ ] b #c1002\n- [ ] c #low #c1003\n\
-- [ ] \n\n---\n### Done\n";
-        let out = sweep_sheet(old, &agent()).unwrap().0;
-        assert_eq!(
-            out,
-            "# d\n\n## Tasks\n### Next up\n- [/] busy #low\n\n\
-### Board\n- [ ] a #high #c1001\n- [ ] b #c1002\n- [ ] c #low #c1003\n\
-\n---\n### Done\n"
-        );
-        assert!(sweep_sheet(&out, &agent()).is_none(), "settles:\n{out}");
-        // A `### Board` heading is scaffold on the human sheet too, never read as prose.
-        let human = sweep(&out);
-        assert!(!human.contains("### Board"), "{human}");
-        assert_eq!(human.matches("### Backlog").count(), 1, "{human}");
     }
 
     #[test]

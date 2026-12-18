@@ -22,7 +22,7 @@ ask() {
     proof_why "$3: its prompt did not render"
     return 1
   fi
-  wd="$(scratch_mktemp -d)"; err="$(scratch_mktemp)"
+  wd="$(scratch_mktemp -d)" && err="$(scratch_mktemp)" || { [ -z "$wd" ] || rm -rf -- "$wd"; say "$3: no scratch dir for the model call"; proof_why "$3: no scratch dir for the model call"; return 1; }
   # shellcheck disable=SC2086 # a word list by design, overridable in tests
   OUT="$(cd "$wd" && $cmd --rendered-prompt "$1" -p <<<"$prompt" 2>"$err")"; rc=$?
   [ -s "$err" ] && head -n 20 "$err" >&2
@@ -130,7 +130,7 @@ ask_project() {
   if [ "$DRY" = 1 ]; then printf 'would ask [%s] %s\n' "$*" "$q"; ASKED=$((ASKED + 1)); return 0; fi
   # Not this runner's session or pane: the ask is the line's, and the triage runner must not read
   # as blocked on it.
-  errf="$(scratch_mktemp)"
+  errf="$(scratch_mktemp)" || { say "outbox: the which-project ask did not post: no scratch file for its stderr"; left outbox "$text" "unclear which project (likeliest $1); the ask did not post"; return 1; }
   if id="$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind approval --project "$1" \
       --options "$opts" --recommend "$1" --why "${why:-the likeliest of the projects it could be}" --context "$context" \
       --resume 'run:agentctl-inbox-triage --answer' -- "$q" 2>"$errf" | tail -n 1)" && [ -n "$id" ]; then
@@ -164,7 +164,7 @@ file_line() {
   if [ "$DRY" = 1 ]; then
     printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1)); return 0
   fi
-  errf="$(scratch_mktemp)"
+  errf="$(scratch_mktemp)" || { say "$p: not filed, left in the inbox: no scratch file for notes ptask's stderr: $raw"; FAILED=$((FAILED + 1)); return 1; }
   if out="$(notes ptask "$p" --exact file "$@" -- "$raw" 2>"$errf")"; then
     rm -f -- "$errf"
     printf '%s\n' "$out"
@@ -264,7 +264,7 @@ move_out() {
   local p="$1" raw="$2" text="$3" why="$4" tagged="${5:-}" out err rc errf
   MOVED_RAW="$raw"
   if [ "$DRY" = 1 ]; then printf 'would move [outbox -> %s] %s\n' "$p" "$raw"; ROUTED=$((ROUTED + 1)); return 0; fi
-  errf="$(scratch_mktemp)"
+  errf="$(scratch_mktemp)" || { say "outbox: not moved to $p, left in the outbox: no scratch file for notes' stderr: $raw"; FAILED=$((FAILED + 1)); return 1; }
   if out="$(notes outbox move --project "$p" --why "$why" -- "$raw" 2>"$errf")"; then
     rm -f -- "$errf"
     printf '%s\n' "$out"
@@ -326,7 +326,7 @@ apply_proposal() {
     IFS=$'\x1e' read -r -a rowv <<<"$rows"
     epic=""
     for r in "${rowv[@]}"; do [[ "$(untagged "$r")" == epic\(* ]] && { epic="$r"; break; }; done
-    idf="$(scratch_mktemp)"
+    idf="$(scratch_mktemp)" || { say "$from: epic proposal not filed, left: $raw (no scratch file for its id)"; FAILED=$((FAILED + 1)); return 1; }
     # In this shell, not `$(...)`, so EPIC_TWIN and EPIC_WHY reach here.
     epic_new "$p" "$(clean 150 <<<"${epic:-$text}")" >"$idf"; rc=$?
     eid="$(<"$idf")"; rm -f -- "$idf"
@@ -350,21 +350,20 @@ apply_proposal() {
 }
 
 # similar_rows <n> <project> <text>: the open rows closest to a project's inbox line, as
-# `n<TAB>id<TAB>percent<TAB>lane<TAB>text`, best first, from both boards of the project (a line
-# may repeat a row on either lane). A failed read fails the call: a line shown no candidates
-# would be filed with no dedupe.
+# `n<TAB>id<TAB>percent<TAB>lane<TAB>text`, best first, from the project's sheet; the lane is the
+# row's owner (`#owner/agent` in its text, else the human). A failed read fails the call: a line
+# shown no candidates would be filed with no dedupe.
 similar_rows() {
-  local n="$1" p="$2" text="$3" out="" got lane
-  local -a on
-  for lane in human agent; do
-    on=(); [ "$lane" = agent ] && on=(--owner agent)
-    got="$(notes ptask "$p" "${on[@]}" similar --top "$INBOX_SIMILAR_TOP" -- "$text" 2>&1)" || {
-      say "$p: notes ptask similar failed (an old notes? notes-bootstrap --build-only): $(tail -n 1 <<<"$got")"
-      return 1
-    }
-    [ -z "$got" ] || out+="$(awk -F'\t' -v n="$n" -v l="$lane" '$1 != "-" { printf "%s\t%s\t%s\t%s\t%s\n", n, $1, $2, l, $3 }' <<<"$got")"$'\n'
-  done
-  sort -s -t $'\t' -k3,3nr <<<"$out" | awk -v top="$INBOX_SIMILAR_TOP" 'NF && ++k <= top'
+  local n="$1" p="$2" text="$3" got
+  got="$(notes ptask "$p" similar --top "$INBOX_SIMILAR_TOP" -- "$text" 2>&1)" || {
+    say "$p: notes ptask similar failed (an old notes? notes-bootstrap --build-only): $(tail -n 1 <<<"$got")"
+    return 1
+  }
+  [ -n "$got" ] || return 0
+  awk -F'\t' -v n="$n" '$1 != "-" {
+    l = ($3 ~ /(^| )#owner\/agent( |$)/) ? "agent" : "human"
+    printf "%s\t%s\t%s\t%s\t%s\n", n, $1, $2, l, $3 }' <<<"$got" |
+    sort -s -t $'\t' -k3,3nr | awk -v top="$INBOX_SIMILAR_TOP" 'NF && ++k <= top'
 }
 
 # remove_line <from> <raw> <text> <why>: a session line leaves its outbox or inbox, recorded

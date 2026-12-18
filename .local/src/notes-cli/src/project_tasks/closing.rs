@@ -17,8 +17,7 @@ pub fn move_task(
     lane: Lane,
     writer: &Writer,
 ) -> Result<i32> {
-    let proj = projects::project_dir(p, name)?;
-    let dir = lane.dir(&proj);
+    let dir = projects::project_dir(p, name)?;
     let Some(path) = task_sheet(&dir) else {
         bail!("'{name}' has no task sheet yet — add one with `notes ptask {name} add \"…\"`");
     };
@@ -35,9 +34,9 @@ pub fn move_task(
         return Ok(1);
     };
     if Some(to) != cur {
-        crate::window::refuse_held(&proj, cur, &was, writer, "moving")?;
+        crate::window::refuse_held(&dir, cur, &was, writer, "moving")?;
     }
-    crate::window::refuse_queued(&proj, &was, writer, "moving")?;
+    crate::window::refuse_queued(&dir, &was, writer, "moving")?;
     write_sheet(&path, &new)?;
     let to_s = projects::fmt_version(to);
     log.info(
@@ -92,8 +91,7 @@ pub(super) fn find_open(content: &str, pick: &Pick) -> Option<String> {
 /// How a catch-all sheet gets split into per-project ones without hand-editing.
 ///
 /// DEST resolves through `projects::project_dir` like every other name here, so it may live
-/// in another profile. `--owner agent` works because both ends go through the same `lane_dir`:
-/// agent sheet to agent sheet.
+/// in another profile. The row keeps its `#owner/` tag, so its owner moves with it.
 ///
 /// The row's open children (`#of/<its id>`) stay on SRC, where no row may name a parent on
 /// DEST, so they are settled first as `drop` settles them: refused, unless `children` moves
@@ -111,8 +109,8 @@ pub fn move_to_project(
     writer: &Writer,
     children: Option<&Children>,
 ) -> Result<i32> {
-    let src_dir = lane_dir(p, src, lane)?;
-    let dest_dir = lane_dir(p, dest, lane)?;
+    let src_dir = projects::project_dir(p, src)?;
+    let dest_dir = projects::project_dir(p, dest)?;
     let Some(src_sheet) = task_sheet(&src_dir) else {
         bail!("'{src}' has no task sheet yet - nothing to move");
     };
@@ -142,7 +140,7 @@ pub fn move_to_project(
     let lifted = || plan_move(&src_sheet, &dest_sheet, pick, to, &held);
     let mut moved = lifted()?;
     if moved.is_some() {
-        settle_left_children(p, log, src, dest, pick, lane, children)?;
+        settle_left_children(p, log, src, dest, pick, children)?;
         // Read again: settling the children may have rewritten the source sheet.
         moved = lifted()?;
     }
@@ -180,16 +178,14 @@ pub fn move_to_project(
     Ok(0)
 }
 
-/// `notes ptask <name> lane <agent|human> <id>` - move the open row with that id to the other
-/// lane of the same project: off the human sheet once it is agent work (an answered ask, a
-/// Board Start), or onto it when only the human can do it (dispatch's sheet exit). The row keeps
-/// its id, tags, details and children, since ids are per project across both lanes; only its
-/// `#v` tag stays too, since the release it aims at is the project's, not the lane's. It is not
-/// intake or a sprint change: the row is already filed and stays in its release, so the
-/// per-project pause, a frozen sprint and the twin check do not apply. An active queue item on the
-/// row is re-pointed to the new lane (`agent-queue rehome --lane`). Before it, a lane change was
-/// a copy plus a drop under a new id, and the copy was refused while intake was held (ar-7495).
-pub fn move_lane(
+/// `notes ptask <name> owner <id> <human|agent>` - who does the open row with that id, as its
+/// `#owner/` tag, with `details` added to its brief: to the agent once it is agent work (an
+/// answered ask, a Board Start), to the human when only the human can do it (dispatch's sheet
+/// exit). The row stays where it is and keeps its id, tags and children. It is not intake or a
+/// sprint change: the row is already filed and stays in its release, so the per-project pause, a
+/// frozen sprint and the twin check do not apply; the agent's ready door does. An active queue
+/// item on the row is re-pointed to its new owner (`agent-queue rehome --lane`).
+pub fn set_owner(
     p: &Profile,
     log: &Logger,
     name: &str,
@@ -198,60 +194,10 @@ pub fn move_lane(
     details: &[String],
 ) -> Result<i32> {
     if !md::is_row_id(id) {
-        bail!("lane takes a row id such as ar-142, not '{id}'");
+        bail!("owner takes a row id such as ar-142, not '{id}'");
     }
-    let from = to.other();
     let proj = projects::project_dir(p, name)?;
-    if crate::agent_sheet::one_sheet(&proj) {
-        return relane(p, log, name, (&proj, id), (from, to), details);
-    }
-    let (Some(src_sheet), Some(dest_sheet)) =
-        (task_sheet(&from.dir(&proj)), task_sheet(&to.dir(&proj)))
-    else {
-        bail!("'{name}' needs both a human sheet and an agent board to move a row between them");
-    };
-    let pick = Pick::new(id, false)?;
-    let src_content = fs::read_to_string(&src_sheet)?;
-    let Some(row) = find_open(&src_content, &pick) else {
-        let here = fs::read_to_string(&dest_sheet)?;
-        if find_open(&here, &pick).is_some() {
-            println!("{id} is already on the {} lane", to.name());
-            return Ok(0);
-        }
-        eprintln!("no open task {id} on {name}'s {} lane", from.name());
-        return Ok(1);
-    };
-    let brief = [brief_of(&src_content, &row), details.to_vec()].concat();
-    door(p, name, to, &row, &brief, "moved to the agent lane")?;
-    let dest_content = fs::read_to_string(&dest_sheet)?;
-    let Some(moved) = lift_lane(&src_content, &dest_content, &pick, to, details)? else {
-        eprintln!("no open task {id} on {name}'s {} lane", from.name());
-        return Ok(1);
-    };
-    transfer(&src_sheet, &dest_sheet, &moved)?;
-    log.info(
-        "ptask",
-        &format!(
-            "moved {id} from {} to {} ({name})",
-            src_sheet.display(),
-            dest_sheet.display()
-        ),
-    );
-    lane_moved(p, name, id, from, to, &moved.line);
-    Ok(0)
-}
-
-/// [`move_lane`] on a [`crate::agent_sheet::one_sheet`] project: both lanes are one file, so the
-/// row stays where it is and its `#owner/` becomes `to`'s, with `details` added to its brief.
-fn relane(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    (proj, id): (&Path, &str),
-    (from, to): (Lane, Lane),
-    details: &[String],
-) -> Result<i32> {
-    let Some(sheet) = task_sheet(proj) else {
+    let Some(sheet) = task_sheet(&proj) else {
         bail!("'{name}' has no task sheet");
     };
     let pick = Pick::new(id, false)?;
@@ -260,12 +206,13 @@ fn relane(
         eprintln!("no open task {id} on {name}'s sheet");
         return Ok(1);
     };
-    if crate::agent_sheet::owner_or(&row, Lane::Human) == to {
-        println!("{id} is already on the {} lane", to.name());
+    let from = crate::agent_sheet::owner(&row);
+    if from == to {
+        println!("{id} is already the {}'s", to.name());
         return Ok(0);
     }
     let brief = [brief_of(&content, &row), details.to_vec()].concat();
-    door(p, name, to, &row, &brief, "moved to the agent lane")?;
+    door(p, name, to, &row, &brief, "given to the agent")?;
     let Some((new, line)) = relane_in(&content, &pick, to, details) else {
         eprintln!("no open task {id} on {name}'s sheet");
         return Ok(1);
@@ -279,11 +226,17 @@ fn relane(
             sheet.display()
         ),
     );
-    lane_moved(p, name, id, from, to, &line);
+    crate::ingest::record(
+        p,
+        &crate::ingest::Event::row("rehomed", name, name, to.name(), &line),
+    );
+    println!("moved {}\n  {} -> {}", line.trim(), from.name(), to.name());
+    let org = projects::project_org(p, name);
+    rehome_items(REHOME_BIN, id, name, name, org.as_deref(), to);
     Ok(0)
 }
 
-/// Pure core of [`relane`]: `content` with the open row `pick` names owned by `to` and `details`
+/// Pure core of [`set_owner`]: `content` with the open row `pick` names owned by `to` and `details`
 /// added at the end of its brief, plus its new line. None when no open row matches.
 pub(crate) fn relane_in(
     content: &str,
@@ -313,82 +266,6 @@ pub(crate) fn relane_in(
     Some((joined, line.trim().to_string()))
 }
 
-/// After [`move_lane`] wrote both sheets: record the move, say it, and re-point the row's
-/// active queue item to the new lane.
-fn lane_moved(p: &Profile, name: &str, id: &str, from: Lane, to: Lane, line: &str) {
-    crate::ingest::record(
-        p,
-        &crate::ingest::Event::row("rehomed", name, name, to.name(), line),
-    );
-    println!("moved {}\n  {} -> {}", line.trim(), from.name(), to.name());
-    let org = projects::project_org(p, name);
-    rehome_items(REHOME_BIN, id, name, name, org.as_deref(), to);
-}
-
-/// Pure core of [`move_lane`]: the open row `pick` names, with its detail lines and child rows,
-/// cut from `src` and put under `dest`'s `## Tasks`, plus `details` as new detail lines. Its `#v`
-/// tag and `#of/` parent stay, since both lanes are one project. An `#owner/` tag it carries
-/// becomes `to`'s, so the row's owner never disagrees with the lane it was moved to.
-pub(super) fn lift_lane(
-    src: &str,
-    dest: &str,
-    pick: &Pick,
-    to: Lane,
-    details: &[String],
-) -> Result<Option<Lifted>> {
-    if !sheet::has_tasks(dest) {
-        bail!("no `## Tasks` section on the destination sheet");
-    }
-    let Some((cut, line, mut block)) =
-        md::cut_first_block_in_section(src, sheet::TASKS, |l| pick.hits(l))
-    else {
-        return Ok(None);
-    };
-    let line = line.trim();
-    let line = if crate::agent_sheet::owner_words(line).is_empty() {
-        line.to_string()
-    } else {
-        retag(line, &[to.owner_tag()], &[])
-    };
-    block.extend(md::detail_lines("", details));
-    let mut landed = vec![line.clone()];
-    landed.extend(block);
-    Ok(Some(Lifted {
-        src: cut,
-        dest: md::insert_under_heading(dest, sheet::TASKS, &landed),
-        line,
-        unlinked: None,
-    }))
-}
-
-/// `notes ptask <name> owner <id> <human|agent>`: who does the open row with this id, as its
-/// `#owner/` tag ([`tag`], which replaces the one it had), on whichever sheet holds it. Nothing
-/// moves between files: the feed's `lane` follows the tag (plan ar-7683).
-pub fn set_owner(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    id: &str,
-    who: Lane,
-    writer: &Writer,
-) -> Result<i32> {
-    if !md::is_row_id(id) {
-        bail!("owner takes a row id such as ar-142, not '{id}'");
-    }
-    let proj = projects::project_dir(p, name)?;
-    let pick = Pick::new(id, false)?;
-    let holds = |lane: Lane| {
-        task_sheet(&lane.dir(&proj))
-            .and_then(|s| fs::read_to_string(s).ok())
-            .is_some_and(|c| find_open(&c, &pick).is_some())
-    };
-    let Some(lane) = [Lane::Human, Lane::Agent].into_iter().find(|&l| holds(l)) else {
-        eprintln!("no open task {id} on {name}'s sheets");
-        return Ok(1);
-    };
-    tag(p, log, name, &pick, &[who.owner_tag()], &[], lane, writer)
-}
-
 /// Settle the open children of the row a move to `dest` takes off `src`, which stay on `src`
 /// (see [`move_to_project`]): with no `children`, any open one refuses the move.
 pub(super) fn settle_left_children(
@@ -397,7 +274,6 @@ pub(super) fn settle_left_children(
     src: &str,
     dest: &str,
     pick: &Pick,
-    lane: Lane,
     children: Option<&Children>,
 ) -> Result<()> {
     let stamp = format!("dropped: its parent moved to {dest}");
@@ -408,7 +284,6 @@ pub(super) fn settle_left_children(
         log,
         src,
         pick,
-        lane,
         children,
         ("dropped", &stamp, &close, &check),
         false,
@@ -461,18 +336,13 @@ pub(super) fn rehome_items(
     }
 }
 
-/// The ids of every row a project holds: its human sheet, its agent board and both lanes'
-/// `versions/` notes, the rows `notes doctor`'s tree (`epics::Index::of`) reads, so an `#of/`
+/// The ids of every row a project holds: its sheet, its frozen `versions/` notes and its agent
+/// notes, the rows `notes doctor`'s tree (`epics::Index::of`) reads, so an `#of/`
 /// naming one of them is never dangling there.
 pub(super) fn row_ids(dir: &Path) -> HashSet<String> {
-    let mut files = Vec::new();
-    for lane in [dir.to_path_buf(), projects::agent_dir(dir)] {
-        files.extend(task_sheet(&lane));
-        files.extend(
-            projects::version_notes(&lane.join("versions"))
-                .into_iter()
-                .map(|(_, p)| p),
-        );
+    let mut files: Vec<PathBuf> = task_sheet(dir).into_iter().collect();
+    for notes in [dir.join("versions"), projects::agent_versions_dir(dir)] {
+        files.extend(projects::version_notes(&notes).into_iter().map(|(_, p)| p));
     }
     files
         .iter()
@@ -599,12 +469,11 @@ pub fn step(
 ) -> Result<i32> {
     let dir_word = if dir < 0 { "promote" } else { "demote" };
     let proj = projects::project_dir(p, name)?;
-    let dir_proj = lane.dir(&proj);
-    let Some(path) = task_sheet(&dir_proj) else {
+    let Some(path) = task_sheet(&proj) else {
         bail!("'{name}' has no task sheet yet - add one with `notes ptask {name} add \"...\"`");
     };
     let content = fs::read_to_string(&path)?;
-    let cur = version_in(&dir_proj, &content)
+    let cur = version_in(&proj, &content)
         .ok_or_else(|| anyhow::anyhow!("{name}'s sheet has no `Version:` line"))?;
     let Some(line) = find_open(&content, pick) else {
         eprintln!("no open task matches '{pick}' in {name}");
@@ -680,7 +549,7 @@ pub fn done(
     let stamp = proof_stamp(proof, unverified)?;
     let day = close_day(on)?;
     if proof.is_some() {
-        refuse_landed_as_proof(p, name, pick, lane, &stamp)?;
+        refuse_landed_as_proof(p, name, pick, &stamp)?;
     }
     let on = done_token(day);
     let close = |l: &str| md::add_marker(&md::add_marker(&closed(l), &on), &stamp);
@@ -693,7 +562,6 @@ pub fn done(
         log,
         name,
         pick,
-        lane,
         children,
         ("done", &stamp, &close, &check),
         true,
@@ -736,13 +604,12 @@ pub fn redate(
     id: &str,
     on: &str,
     dry_run: bool,
-    lane: Lane,
 ) -> Result<i32> {
     let day = close_day(Some(on))?;
     if !md::is_row_id(id) {
         bail!("redate takes a row id such as ar-142, not '{id}'");
     }
-    let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet");
     };
     let hit = |l: &str| {
@@ -780,9 +647,8 @@ pub fn redate(
 /// proof that was never its work stops reading as delivery (2026-11-07: ucp-1207 kept pr:652,
 /// another repo's PR, after agent-land closed it from the wrong session). A row already archived
 /// into its version note moves back onto its sheet. The why goes to the log, and the row's marker
-/// takes a `reopened:<UTC second>` token ([`reopened_token`]). An id names one row
-/// across both lanes (`next_id` never reuses one), so a row the other lane holds reopens there:
-/// on 2026-11-12 `reopen ucp-1978` without `--owner agent` read only the human sheet and found nothing.
+/// takes a `reopened:<UTC second>` token ([`reopened_token`]). An id names one row on the sheet
+/// (`next_id` never reuses one), whoever owns it.
 pub fn reopen(
     p: &Profile,
     log: &Logger,
@@ -800,89 +666,89 @@ pub fn reopen(
     }
     let closed =
         |l: &str| l.starts_with("- [") && md::is_checked(l) && md::row_id(l).as_deref() == Some(id);
-    let mut sheets = 0;
-    for lane in [lane, lane.other()] {
-        let Some((sheet, content)) = sheet_and_content(p, name, lane)? else {
-            continue;
-        };
-        sheets += 1;
-        let done = |verb: &str, row: &str, from: &Path| {
-            log.info(
-                "ptask",
-                &format!("{verb} {id} in {} ({name}): {why}", from.display()),
-            );
-            let mut ev = crate::ingest::Event::row("reopened", name, "", lane.name(), row);
-            ev.why = crate::ingest::set(Some(why));
-            crate::ingest::record(p, &ev);
-            println!("reopened {}", row.trim());
-        };
-        if let Some((row, brief)) = row_with_brief(&content, id).filter(|(r, _)| closed(r)) {
-            let owner = crate::agent_sheet::lane_at(&row, lane, sheet.parent().unwrap_or(&sheet));
-            door(p, name, owner, &row, &brief, "reopened")?;
-        }
-        if let Some((new, _)) =
-            md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose_now(l)))
-        {
-            write_sheet(&sheet, &new)?;
-            let row = new
-                .lines()
-                .find(|l| md::row_id(l).as_deref() == Some(id))
-                .unwrap_or_default();
-            done("reopened", row, &sheet);
-            settle_parent_or_warn(p, log, name, row);
-            return Ok(0);
-        }
-        // A row rolled off its sheet is in an agent note, under its lane's section.
-        if let Some((note, kept, block)) = archived(p, name, lane, &closed)? {
-            // The board first: a failure between the two writes leaves the row in both, never
-            // neither. Untidied, since a tidy would archive into the note `kept` was cut from;
-            // the sheet is tidied once the note is written.
-            let reopened = md::insert_under_heading(&content, sheet::TASKS, &block);
-            md::write_atomic(&sheet, &reopened)?;
-            md::write_atomic(&note, &kept)?;
-            write_sheet(&sheet, &reopened)?;
-            done("reopened from the archive", &block[0], &note);
-            settle_parent_or_warn(p, log, name, &block[0]);
-            return Ok(0);
-        }
-    }
-    if sheets == 0 {
+    let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet");
+    };
+    let done = |verb: &str, row: &str, from: &Path| {
+        log.info(
+            "ptask",
+            &format!("{verb} {id} in {} ({name}): {why}", from.display()),
+        );
+        let mut ev = crate::ingest::Event::row("reopened", name, "", lane.name(), row);
+        ev.why = crate::ingest::set(Some(why));
+        crate::ingest::record(p, &ev);
+        println!("reopened {}", row.trim());
+    };
+    if let Some((row, brief)) = row_with_brief(&content, id).filter(|(r, _)| closed(r)) {
+        door(
+            p,
+            name,
+            crate::agent_sheet::owner(&row),
+            &row,
+            &brief,
+            "reopened",
+        )?;
     }
-    eprintln!(
-        "no closed task with id {id} in {name}, on its sheet, its agent board or their archives"
-    );
+    if let Some((new, _)) =
+        md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose_now(l)))
+    {
+        write_sheet(&sheet, &new)?;
+        let row = new
+            .lines()
+            .find(|l| md::row_id(l).as_deref() == Some(id))
+            .unwrap_or_default();
+        done("reopened", row, &sheet);
+        settle_parent_or_warn(p, log, name, row);
+        return Ok(0);
+    }
+    // A row rolled off its sheet is in an agent note.
+    if let Some((note, kept, block)) = archived(p, name, &closed)? {
+        // The board first: a failure between the two writes leaves the row in both, never
+        // neither. Untidied, since a tidy would archive into the note `kept` was cut from;
+        // the sheet is tidied once the note is written.
+        let reopened = md::insert_under_heading(&content, sheet::TASKS, &block);
+        md::write_atomic(&sheet, &reopened)?;
+        md::write_atomic(&note, &kept)?;
+        write_sheet(&sheet, &reopened)?;
+        done("reopened from the archive", &block[0], &note);
+        settle_parent_or_warn(p, log, name, &block[0]);
+        return Ok(0);
+    }
+    eprintln!("no closed task with id {id} in {name}, on its sheet or in its archive");
     Ok(1)
 }
 
-/// The first closed row `closed` matches in an agent note of `name`, under `lane`'s archive
-/// section: the note, its text without the row, and the row reopened with its detail lines,
-/// owned by `lane` on a one-sheet project ([`crate::agent_sheet::stamp_lane`]): an agent row
-/// archived before the merge carries no `#owner/` tag, so it reopened onto the human lane, where
-/// fleet-triage's read of the agent lane missed it and every pass failed its add (ar-10266).
+/// The first closed row `closed` matches in an agent note of `name`, under either archive
+/// section: the note, its text without the row, and the row reopened with its detail lines.
+/// Its owner is its `#owner/` tag, else the section's, which an untagged agent row takes as
+/// `#owner/agent`: archived before the boards merged, it carried none, so it reopened as the
+/// human's, where fleet-triage's read of the agent's rows missed it and every pass failed its add
+/// (ar-10266).
 /// Err when the board's [`door`] refuses the reopened row.
 fn archived(
     p: &Profile,
     name: &str,
-    lane: Lane,
     closed: &dyn Fn(&str) -> bool,
 ) -> Result<Option<(PathBuf, String, Vec<String>)>> {
     let dir = projects::project_dir(p, name)?;
-    for (_, note) in projects::version_notes(&projects::agent_dir(&dir).join("versions")) {
+    for (_, note) in projects::version_notes(&projects::agent_versions_dir(&dir)) {
         let text = fs::read_to_string(&note)?;
-        if let Some((kept, row, detail)) =
-            md::cut_first_block_in_section(&text, archive_section(lane), closed)
-        {
-            let block = crate::agent_sheet::stamp_lane(
-                [vec![unclose_now(&row)], detail].concat(),
-                lane,
-                &dir,
-            );
+        for lane in [Lane::Human, Lane::Agent] {
+            let Some((kept, row, detail)) =
+                md::cut_first_block_in_section(&text, archive_section(lane), closed)
+            else {
+                continue;
+            };
+            let mut row = unclose_now(&row);
+            if lane == Lane::Agent && crate::agent_sheet::owner_of(&row).is_none() {
+                row = md::add_tag(&row, &lane.owner_tag());
+            }
+            let block = [vec![row], detail].concat();
             let lines: Vec<&str> = block.iter().map(String::as_str).collect();
             door(
                 p,
                 name,
-                lane,
+                crate::agent_sheet::owner_of(&block[0]).unwrap_or(lane),
                 &block[0],
                 &md::brief_details(&lines, 0),
                 "reopened",
@@ -1023,7 +889,7 @@ pub fn tag(
         return Ok(1);
     }
     let row = |l: &str| relinked(&retag(l, &add, &remove), &moves);
-    refuse_rewrite(p, name, pick, lane, writer, row)?;
+    refuse_rewrite(p, name, pick, writer, row)?;
     let change = add
         .iter()
         .map(|t| format!("+{t}"))
@@ -1211,7 +1077,7 @@ pub fn drop(
 ) -> Result<i32> {
     let stamp = crate::board::id_rows::drop_stamp(p, why, dup)?;
     // Read before any write, so the report cannot fail once the row is closed.
-    let waiters = match (dup, sheet_and_content(p, name, lane)?) {
+    let waiters = match (dup, sheet_and_content(p, name)?) {
         (None, Some((_, content))) => {
             match find_open(&content, pick).and_then(|r| md::row_id(&r)) {
                 Some(id) => waiter_notes(name, &id, &live_rows_with_lane(p, name)?),
@@ -1231,7 +1097,6 @@ pub fn drop(
         log,
         name,
         pick,
-        lane,
         how,
         ("dropped", &stamp, &close, &check),
         true,

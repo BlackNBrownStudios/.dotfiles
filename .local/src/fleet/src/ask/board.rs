@@ -69,25 +69,58 @@ fn drop_words(marker: &str) -> Option<String> {
     Some(oneline(marker[at + "dropped:".len()..].trim()))
 }
 
-/// The asks an open board row is gated on (`#ask/<id>`, lower case, as the feed's tags read), from
-/// `notes board --json`; None when it could not be read.
+/// The asks an open board row is gated on (`#ask/<id>[/<option>...]`, lower case, as the feed's
+/// `tags` read), from `<notes> board --json --later`: both lanes, every profile, a later release's
+/// rows too. None when it could not be read.
 pub(super) fn open_gates(notes: &str) -> Option<HashSet<String>> {
-    let r = sys::run(&sys::with(notes, &["board", "--json"]), &Opt::quiet());
+    let r = sys::run(
+        &sys::with(notes, &["board", "--json", "--later"]),
+        &Opt::quiet(),
+    );
     if !r.ok() {
         return None;
     }
-    let v = json::parse(&r.out)?;
+    gates_of(&r.out)
+}
+
+/// `open_gates` of the feed's text; None when it is no feed (no `rows` array).
+fn gates_of(feed: &str) -> Option<HashSet<String>> {
+    let v = json::parse(feed)?;
+    if !matches!(v.at("rows"), json::Value::Arr(_)) {
+        return None;
+    }
     let mut gated = HashSet::new();
-    for row in v.get("rows")?.items() {
+    for row in v.at("rows").items().iter().chain(v.at("later").items()) {
         // The feed holds open and doing rows today; a closed row's leftover tag gates nothing.
         if row.get("state").and_then(json::Value::as_str) == Some("done") {
             continue;
         }
-        for t in row.get("tags").map_or(&[][..], json::Value::items) {
+        for t in row.at("tags").items() {
             if let Some(id) = t.as_str().and_then(|t| t.strip_prefix("ask/")) {
-                gated.insert(id.split('/').next().unwrap_or("").to_lowercase());
+                let id = id.split('/').next().unwrap_or("");
+                if !id.is_empty() {
+                    gated.insert(id.to_lowercase());
+                }
             }
         }
     }
     Some(gated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gates_of;
+
+    #[test]
+    fn a_rows_ask_gate_names_its_ask_whatever_option_follows() {
+        let feed = r#"{"rows":[{"tags":["of/al-14","ask/vu0t9l/project"]},{"tags":["ask/ab1"]},{"tags":["askew/x","after/ask-1"]},{"state":"done","tags":["ask/gone"]}],"later":[{"tags":["ask/LaT3r/a/b"]}]}"#;
+        let g = gates_of(feed).unwrap();
+        let mut ids: Vec<&str> = g.iter().map(String::as_str).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["ab1", "lat3r", "vu0t9l"]);
+        assert_eq!(gates_of(r#"{"rows":[]}"#).map(|g| g.len()), Some(0));
+        // No feed is no proof that no row waits: the caller parks and closes nothing.
+        assert!(gates_of("").is_none());
+        assert!(gates_of(r#"{"today":"x"}"#).is_none());
+    }
 }

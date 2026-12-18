@@ -599,13 +599,13 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
 @test "an open twin row is linked, and started only when no item has started it" {
   story_notes
   echo 3 > "$NOTES_FIXTURE/story.rc"
-  echo 'already open on /x/agent/README.md: - [ ] feat(menu): twin #size/s <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] feat(menu): twin #size/s <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
   run "$AQ" add --project level --slug twin "feat(menu): twin"
   assert_success
   [ "$(field "$(item queued twin)" row)" = level:lv-4 ]
   run grep -c -- '--owner agent start lv-4' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  echo 'already open on /x/agent/README.md: - [/] feat(menu): taken <!-- id:lv-5 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [/] feat(menu): taken <!-- id:lv-5 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug taken "feat(menu): taken"
   [ "$(field "$(item queued taken)" row)" = level:lv-5 ]
   run grep -c -- '--owner agent start lv-5' "$NOTES_FIXTURE/calls.log"
@@ -616,7 +616,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   # 2026-12-06: two verify adds for one epic both got the open twin bar-258 back from notes and both linked it.
   story_notes
   echo 3 > "$NOTES_FIXTURE/story.rc"
-  echo 'already open on /x/agent/README.md: - [ ] check(epics): verify gm-5 <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] check(epics): verify gm-5 <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug verify-gm-5-4 --from auto:epics "check(epics): verify gm-5" >/dev/null
   [ "$(field "$(item queued verify-gm-5-4)" row)" = level:lv-4 ]
   run "$AQ" add --project level --slug verify-gm-5-1 --from auto:epics "check(epics): verify gm-5"
@@ -643,7 +643,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   run grep -c -- '-- feat(menu): hot #high #interrupt$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   echo 3 > "$NOTES_FIXTURE/story.rc"
-  echo 'already open on /x/agent/README.md: - [ ] feat(menu): twin <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] feat(menu): twin <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug twin --tags "#interrupt" "feat(menu): twin" >/dev/null
   run grep -c -- '--owner agent tag --add interrupt lv-4' "$NOTES_FIXTURE/calls.log"
   assert_output 1
@@ -658,7 +658,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
 @test "a --repeat add that links an open twin brings its brief, priority and tags up to date; without --repeat it is left as it was (ar-5138)" {
   story_notes
   echo 3 > "$NOTES_FIXTURE/story.rc"
-  echo 'already open on /x/agent/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug pass --repeat --priority high --tags "cleanup cause:menu" -- $'feat(menu): nightly pass\ntonight: area docs' >/dev/null
   [ "$(field "$(item queued pass)" row)" = level:lv-4 ]
   run cat "$NOTES_FIXTURE/calls.log"
@@ -668,14 +668,14 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   refute_output --partial 'cause:menu'
   # NEGATIVE CONTROL: the same add without --repeat links its twin and leaves its brief and tags
   : > "$NOTES_FIXTURE/calls.log"
-  echo 'already open on /x/agent/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-5 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-5 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug pass2 --priority high --tags cleanup -- $'feat(menu): nightly pass\ntonight: area skills' >/dev/null
   [ "$(field "$(item queued pass2)" row)" = level:lv-5 ]
   run grep -c -e '--owner agent edit' -e '--owner agent tag' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # NEGATIVE CONTROL: a twin an item already started keeps its brief, since its session has it
   : > "$NOTES_FIXTURE/calls.log"
-  echo 'already open on /x/agent/README.md: - [/] feat(menu): nightly pass <!-- id:lv-6 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [/] feat(menu): nightly pass <!-- id:lv-6 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug pass3 --repeat --priority high --tags cleanup -- $'feat(menu): nightly pass\ntonight: area dups' >/dev/null
   [ "$(field "$(item queued pass3)" row)" = level:lv-6 ]
   run grep -c -e '--owner agent edit' -e '--owner agent tag' "$NOTES_FIXTURE/calls.log"
@@ -683,7 +683,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   # NEGATIVE CONTROL: a session's --repeat add leaves an untouched twin as it is, so its "low" never
   # demotes the human's row and its words never replace the human's brief (ar-2943)
   : > "$NOTES_FIXTURE/calls.log"
-  echo 'already open on /x/agent/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-7 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-7 -->' > "$NOTES_FIXTURE/story.out"
   CLAUDE_CODE_SESSION_ID=hand-sess "$AQ" add --project level --slug pass4 --repeat --priority low --tags cleanup -- $'feat(menu): nightly pass\ntonight: area chains' >/dev/null
   [ "$(field "$(item queued pass4)" row)" = level:lv-7 ]
   run grep -c -e '--owner agent edit' -e '--owner agent tag' "$NOTES_FIXTURE/calls.log"
@@ -1081,7 +1081,7 @@ OUT
   [ -n "$(item running sturdy)" ]
 }
 
-# real_notes_game -- the real notes (NOTES_BIN, built by CI's notes bats job) on a sandbox vault with an empty
+# real_notes_game -- the real notes (NOTES_BIN, built by CI's notes-bin job for the notes bats job) on a sandbox vault with an empty
 # game board (code gm, profile personal); skips when there is no built notes.
 real_notes_game() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
@@ -1104,7 +1104,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
 # The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
 # is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
 # and a retask rewrites the row first. NEGATIVE CONTROL: before ar-2927 the re-promoted body was the
-# row line alone. CI's notes bats job builds notes and sets NOTES_BIN (ci_gate.bats checks it is listed).
+# row line alone. CI's notes bats job runs the notes the notes-bin job built, as NOTES_BIN (ci_gate.bats checks it is listed).
 @test "end to end: a returned item's brief comes back from its row on the next promote, and retask rewrites the row" {
   real_notes_game
   tail=$'goal: one record per task\n\n- a list\n  - nested\n\n```sh\n    echo hi\n```\n## Phases\n- [ ] P1 one'
@@ -1130,7 +1130,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   run "$AQ" retask gm-1 $'feat(menu): the title screen\nnew brief'
   assert_success
   [ "$(notes board --json | jq -r '.rows[] | select(.id == "gm-1") | .details | join("\n")')" = "new brief" ] ||
-    fail "row not rewritten: $(cat "$dir/agent/README.md")"
+    fail "row not rewritten: $(cat "$dir/README.md")"
   [ "$(awk 'f { print } $0 == "---" { f = 1 }' "$f")" = $'feat(menu): the title screen\nnew brief' ]
 }
 

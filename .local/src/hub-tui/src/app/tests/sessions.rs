@@ -6,7 +6,7 @@ fn read_sessions_now_fills_everything_the_tab_draws() {
     let mut a = app(Tab::Sessions);
     let fake = Arc::new(Fake::default());
     a.runner = fake.clone();
-    a.gather = fixture_sessions;
+    a.seams.gather = fixture_sessions;
     a.read_sessions_now();
     assert!(a.controls.capacity.is_some(), "the header has its parts");
     assert!(
@@ -105,7 +105,8 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
         Ok(agent_core::stages::fixture()),
         &Default::default(),
     ))));
-    // The six states on one row, the links on theirs, the head's entry (dispatch) open.
+    // The six states on one row, the links on theirs. An amber verdict line heads nothing
+    // (ar-10157): it is said under the links, and the first state opens.
     let top = |a: &mut App| {
         a.page_lines(180)
             .iter()
@@ -116,14 +117,25 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
     let has = |t: &[String], s: &str| t.iter().any(|l| l.contains(s));
     let t = top(&mut a);
     assert!(t[0].starts_with("FLOW  reading"), "{t:?}");
-    assert!(t[1].starts_with("Bottleneck: dispatch, "), "{t:?}");
     assert!(
-        has(&t, "inbox -> agent backlog -> up next -> running"),
+        t[1].starts_with("INBOX -> agent backlog -> up next -> running"),
         "{t:?}"
     );
+    assert!(!has(&t, "Bottleneck"), "{t:?}");
+    // `]` walks entry by entry: intake, agent backlog (with dispatch's line), promote, up next.
+    for _ in 0..2 {
+        press(&mut a, KeyCode::Char(']'));
+    }
+    let t = top(&mut a);
+    assert!(has(&t, "-> AGENT BACKLOG ->"), "{t:?}");
+    assert!(has(&t, "dispatch: Dispatch paused 2h00m"), "{t:?}");
+    for _ in 0..3 {
+        press(&mut a, KeyCode::Char(']'));
+    }
     assert!(
-        has(&t, "links 24h  intake -  promote -  DISPATCH -"),
-        "{t:?}"
+        has(&top(&mut a), "links 24h  intake -  promote -  DISPATCH -"),
+        "{:?}",
+        top(&mut a)
     );
     a.handle(Msg::Pipeline(Ok(None)));
     assert!(has(&top(&mut a), "no snapshot"), "{:?}", top(&mut a));
@@ -945,7 +957,7 @@ fn a_confirmed_move_runs_claude_acct_through_hub_core() {
     let mut a = with_tx(Tab::Sessions, tx);
     let fake = Arc::new(Fake::default());
     a.runner = fake.clone();
-    a.gather = fixture_sessions;
+    a.seams.gather = fixture_sessions;
     a.controls.set(crate::controls::tests::fixture());
     a.handle(key('m'));
     assert!(fake.0.lock().unwrap().is_empty(), "nothing runs before y");
@@ -1260,18 +1272,17 @@ fn p_on_a_row_toggles_its_focus_through_the_cli_and_an_empty_view_writes_nothing
 
 #[test]
 fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    fn counted(_: &Path) -> Result<serde_json::Value, String> {
+        READS.fetch_add(1, Ordering::SeqCst);
+        Ok(serde_json::json!({}))
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Sessions, tx);
-    let fake = Arc::new(Fake::default());
-    a.runner = fake.clone();
+    a.seams.stats = counted;
     a.sessions_inner = "shepherd";
-    let stats = |f: &Fake| {
-        f.0.lock()
-            .unwrap()
-            .iter()
-            .filter(|c| *c == "fleet-shepherd stats")
-            .count()
-    };
+    let stats = || READS.load(Ordering::SeqCst);
     // The worker sends Shepherd when the read ends: wait for that message, not a timer.
     let refresh = |a: &mut App| {
         a.handle(Msg::ShepherdFiles);
@@ -1283,7 +1294,7 @@ fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_t
     refresh(&mut a);
     refresh(&mut a);
     assert_eq!(
-        stats(&fake),
+        stats(),
         1,
         "two refreshes inside the window run the stats once"
     );
@@ -1297,12 +1308,12 @@ fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_t
         .at
         .and_then(|t| t.checked_sub(SHEPHERD_STATS_REFRESH));
     refresh(&mut a);
-    assert_eq!(stats(&fake), 2);
+    assert_eq!(stats(), 2);
     // `r` runs them now, inside the window.
     a.reread_sessions_shown();
     let Ok(Msg::Shepherd(d)) = rx.recv() else {
         panic!("r reads the shepherd");
     };
     a.handle(Msg::Shepherd(d));
-    assert_eq!(stats(&fake), 3);
+    assert_eq!(stats(), 3);
 }

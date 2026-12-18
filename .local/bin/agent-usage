@@ -168,8 +168,12 @@ _session_peak() { # $1=metric $2=session id
 # so a series born in the window counts in full. Same form as the cc:claude_code_cost_24h_usd
 # rule in home-config.
 _spent() { # $1=metric $2=window
-  printf 'sum(max_over_time(%s[%s])) - (sum(last_over_time(%s[1d] offset %s) and max_over_time(%s[%s])) or vector(0))' \
-    "$1" "$2" "$1" "$2" "$1" "$2"
+  printf 'sum(max_over_time(%s[%s])) - (sum(%s) or vector(0))' "$1" "$2" "$(_spent_base "$1" "$2")"
+}
+# The baseline _spent subtracts: each series that ran in the window, at its last sample in the
+# day before it. A series with none counts in full, as a session born in the window should.
+_spent_base() { # $1=metric $2=window
+  printf 'last_over_time(%s[1d] offset %s) and max_over_time(%s[%s])' "$1" "$2" "$1" "$2"
 }
 
 # From Prometheus: tokens by type (all query_sources), models, real USD, and USD per model.
@@ -652,25 +656,30 @@ cmd_tokens() {
 # as $0. Every exit-2 line starts `unreadable: `, which the Sentinel companion reads as UNKNOWN:
 # it holds the watch's state, then pages ERROR (low) if the read stays down. Without it a read
 # failure paged as an over-budget day (claude-spend-daily, ar-1943).
-# _spent subtracts each series' last sample before the window, so it needs Prometheus history
-# from before the window: with less (a fresh TSDB, as when Prometheus moved node on 2026-11-12
-# and the hourly check read $448 for an hour that cost $123), it would count each live
-# session's lifetime cost as window spend. That exits 2 too, naming the short history.
-SPEND_HISTORY_MARGIN=300  # seconds of history past the window: a few scrape and OTel export intervals
+# _spent subtracts each series' last sample before the window, so it needs the cost series'
+# own history from before the window: without it it counts each live session's lifetime cost
+# as window spend. Neither Prometheus's own history nor any old sample is proof. On 2026-12-18
+# the TSDB held 3.5h, but the cost metric (pushed over OTLP, no `up`) had no series from 23:00
+# until 04:16, and at 04:21 the hourly check read $282 for an hour that cost $21.77; a series
+# that died before such a gap has old samples but is not in the window, so it is no baseline
+# either. So the guard asks _spent's own baseline: when cost series ran in the window and not
+# one has a sample in the day before it, the read exits 2 (2026-11-12, a fresh TSDB after a
+# node move, read $448 for $123). A baseline needs one claude alive at the window's start, not
+# across the window: each exports every interval, idle or not (130 to 220 series a night). So
+# it trips without a gap only after a full spin-down, for one window, held as UNKNOWN; a window
+# with no series at all is $0. A window past Prometheus's retention (about 52h) always trips.
 cmd_spend() {
-  local verb="${1:-}" win="${2:-}" max="${3:-}" v age need
-  if [ "$verb" != check ] || ! [[ "$max" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! [[ "$win" =~ ^([0-9]+)([smhdw])$ ]]; then
+  local verb="${1:-}" win="${2:-}" max="${3:-}" v base
+  if [ "$verb" != check ] || ! [[ "$max" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! [[ "$win" =~ ^[0-9]+[smhdw]$ ]]; then
     echo "usage: agent-usage spend check <window e.g. 1h> <max-usd>" >&2; return 64
   fi
-  case "${BASH_REMATCH[2]}" in s) need=1 ;; m) need=60 ;; h) need=3600 ;; d) need=86400 ;; w) need=604800 ;; esac
-  need=$(( 10#${BASH_REMATCH[1]} * need + SPEND_HISTORY_MARGIN ))
   [ -n "${CC_PROM_URL:-}" ] || { echo "unreadable: no CC_PROM_URL (set it in ~/.config/command-center/env)" >&2; return 2; }
   local PROM_TIMEOUT=20
-  age="$(prom_q 'time() - max(prometheus_tsdb_lowest_timestamp_seconds)' | jq -er '.data.result[0].value[1]' 2>/dev/null)" \
-    && [[ "$age" =~ ^[0-9]+(\.[0-9]+)?$ ]] \
-    || { echo "unreadable: Prometheus history age" >&2; return 2; }
-  if (( ${age%%.*} < need )); then
-    echo "unreadable: Prometheus history starts $(prom_dur "$age") ago, too short for a $win window (no baseline before it)" >&2; return 2
+  base="$(prom_q "count(max_over_time(claude_code_cost_usage_USD_total[$win])) unless count($(_spent_base claude_code_cost_usage_USD_total "$win"))" \
+       | jq -er '.data.result | if type != "array" then error("not a vector") else length end' 2>/dev/null)" \
+    || { echo "unreadable: Prometheus cost baseline (no answer, or not a vector)" >&2; return 2; }
+  if [ "$base" != 0 ]; then
+    echo "unreadable: claude_code_cost_usage_USD_total ran in the last $win but no series has a sample in the day before it, so no baseline for a $win window (a Prometheus gap or a fresh TSDB)" >&2; return 2
   fi
   v="$(prom_q "$(_spent claude_code_cost_usage_USD_total "$win")" \
        | jq -er '.data.result | if type != "array" then error("not a vector") elif length == 0 then "0" else .[0].value[1] end' 2>/dev/null)" \
@@ -776,7 +785,7 @@ cmd_langfuse() {
 # This month's cash, one line per bill in ~/.config/agentctl/budget, each read from the system
 # that bills it, beside the list-price work each subscription carries. Logic: ../lib/agent-usage-budget.py.
 cmd_budget() {
-  local lib out err rc=0
+  local lib out err w r rc=0
   lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib"
   case " $* " in
     " check "*) python3 "$lib/agent-usage-budget.py" "$@"; return ;;
@@ -787,19 +796,23 @@ cmd_budget() {
   # the run as STALLED. proof_runner_outcome does nothing outside agentctl ($AGENTCTL_NAME unset).
   # shellcheck source=../lib/agent-proof.sh
   . "$lib/agent-proof.sh"
+  # stderr goes to a temp unlinked once open, so a kill leaves no file behind (tests/lint.sh rule 10).
   err="$(mktemp)"
-  out="$(python3 "$lib/agent-usage-budget.py" "$@" 2>"$err")" || rc=$?
+  exec {w}>"$err" {r}<"$err"
+  rm -f -- "$err"
+  out="$(python3 "$lib/agent-usage-budget.py" "$@" 2>&"$w")" || rc=$?
+  err="$(cat <&"$r")"
+  exec {w}>&- {r}<&-
   [ -z "$out" ] || printf '%s\n' "$out"
-  cat "$err" >&2
+  [ -z "$err" ] || printf '%s\n' "$err" >&2
   if [ "$rc" -eq 0 ]; then
     case " $* " in
       *" --json "*) proof_runner_outcome WORKED "wrote budget.json" ;;   # stdout is the whole document
       *) proof_runner_outcome WORKED "${out##*$'\n'}" ;;
     esac
   else
-    proof_runner_outcome FAILED "$(tail -n 1 "$err")"
+    proof_runner_outcome FAILED "${err##*$'\n'}"
   fi
-  rm -f "$err"
   return "$rc"
 }
 

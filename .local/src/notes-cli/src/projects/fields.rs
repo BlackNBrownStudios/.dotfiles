@@ -889,9 +889,9 @@ pub(super) fn set_target_line(content: &str, target: Option<Target>) -> Result<S
 pub(super) fn set_head_line(content: &str, key: &str, value: Option<String>) -> Result<String> {
     let head_len = head_lines(content).count();
     let is_key = |i: usize, l: &str| i < head_len && l.trim_start().starts_with(key);
-    // A line already set keeps its slot: the board's `Agents:` and `Docs:` lines also go
-    // under `Version:` (`agent_sheet::with_head`), so re-inserting at `Version:`+1 would
-    // swap the two writers' lines on every call.
+    // A line already set keeps its slot: the `Docs:` list also goes under `Version:`
+    // (`agent_sheet::with_head`), so re-inserting at `Version:`+1 would swap the two
+    // writers' lines on every call.
     let kept = content.lines().enumerate().position(|(i, l)| is_key(i, l));
     let mut lines: Vec<String> = content
         .lines()

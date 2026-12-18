@@ -268,8 +268,9 @@ case "${args[0]}" in
     # adds print none, so a filed row has no id and is not linked. Read as `row parse`, every add linked one made-up
     # row, and two items on it are refused (story_owner, ar-8037).
     [ "${args[1]:-}" != id ] || { sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p'; exit 0; }
-    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json
-    while IFS= read -r l; do
+    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json.
+    # A last line with no newline is a line too, as notes-cli reads it (add-run sends one bare).
+    while IFS= read -r l || [ -n "$l" ]; do
       t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l")
       if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t-\t%s\t1\n' "$t" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
       else printf -- '-\t-\t%s\t0\n' "$l"; fi
@@ -319,7 +320,7 @@ case "${args[0]}" in
     [ "${args[2]}" != add ] || [ ! -f "$r" ] || { sed -n 2p "$r" >&2; exit "$(grep -m1 . "$r" || echo 1)"; }
     # `inbox --json`: $F/inbox.<project>, one line each (unfile appends there), as notes lists the `## Inbox`
     [ "${args[2]}" != inbox ] || { jq -Rnc '[inputs | select(length > 0) | sub("^- (\\[.\\] )?"; "") | {text: ., raw: ., details: []}]' "$F/inbox.$p" 2>/dev/null || echo '[]'; exit 0; }
-    [ -f "$f" ] || [ "${args[2]}" = lane ] || exit 0
+    [ -f "$f" ] || [ "${args[2]}" = owner ] || exit 0
     case "${args[2]}" in
       # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,
       # and --all lists it, each row with notes' fifth column, its version (v1.0.0 the open one)
@@ -365,13 +366,14 @@ case "${args[0]}" in
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      lane)   # lane <agent|human> [--detail LINE]... <id>: the open row moves to the other lane's rows, id kept (calls.log has the details)
-        to="${args[3]}"; Q="${args[-1]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
+      owner)   # owner <id> <agent|human> [--detail LINE]...: the open row goes to that owner's rows, id kept, an #owner/ tag it
+        # carries retagged (calls.log has the details); the stub keeps each owner's rows in its own file, as the feed's lane
+        Q="${args[3]}"; to="${args[4]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
         hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
         [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
-        printf '%s\n' "$hit" >> "$F/rows.$p.$to"
+        printf '%s\n' "$hit" | sed -E "s,#owner/(human|agent),#owner/$to," >> "$F/rows.$p.$to"
         Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src"
-        # as notes does (rehome_items), an active queue item on the row follows it to the new lane
+        # as notes does (rehome_items), an active queue item on the row follows it to the new owner
         agent-queue rehome "$Q" --from "$p" --board "$p" --lane "$to" >/dev/null 2>&1 || true ;;
       retire) exec "${0%/*}/notes-retire" "$f" "${args[@]:3}" ;;   # stub_notes_retire
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
@@ -1214,7 +1216,7 @@ EOF
   printf '%s\n' "${5-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
   { tr ' ' '\n' <<<"$1"; echo mem; printf '%s\n' "${WORKER_MEM-mem 67108864 62914560 - - - 0}"; echo kit; cat "$NOTES_FIXTURE/ssh.kit"; echo missing; } > "$NOTES_FIXTURE/ssh.probe"
   stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
-[ ! -e "$NOTES_FIXTURE/ssh.rc" ] || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
+[ ! -e "$NOTES_FIXTURE/ssh.rc" ] || { [ -e "$NOTES_FIXTURE/ssh.up" ] && [[ " $* " == *" $(cat "$NOTES_FIXTURE/ssh.up") "* ]]; } || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
 eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
 case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || :

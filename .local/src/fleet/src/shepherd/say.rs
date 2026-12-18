@@ -33,24 +33,13 @@ pub fn pane_takes_keys(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool 
         if host != "-" || st.shown || !sys::leave_mode(ctx, server, pane) {
             return false;
         }
-        // Not the verb "takeover": shepherd_stats counts that verb, and this line is no takeover (ar-4619).
+        // Not the verb "takeover": stats.rs counts that verb, and this line is no takeover (ar-4619).
         note(
             ctx,
             &format!("mode-left: {server}/{pane}: left its tmux mode on an unwatched pane"),
         );
     }
     idle_prompt(&sys::capture(ctx, host, server, pane).unwrap_or_default())
-}
-
-/// The pane form of a row's ref: `<target's head>/<pane>`, else its target.
-fn say_ref(r: &Value) -> String {
-    match r.at("pane").as_str().filter(|p| !p.is_empty()) {
-        Some(p) => format!(
-            "{}/{p}",
-            rows::s(r.at("target")).split('/').next().unwrap_or("")
-        ),
-        None => rows::s(r.at("target")).to_string(),
-    }
 }
 
 /// A row field as say reads it: its text, tabs and newlines as spaces, `-` when empty.
@@ -73,7 +62,7 @@ fn match_row(doc: &Doc, rf: &str) -> Result<[String; 4], usize> {
         .iter()
         .filter(|r| {
             r.at("target").as_str().is_some_and(|t| t == rf)
-                || (r.at("target").as_str().is_some() && say_ref(r) == rf)
+                || (r.at("target").as_str().is_some() && rows::say_ref(r) == rf)
         })
         .collect();
     match hits[..] {

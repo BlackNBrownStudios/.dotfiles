@@ -33,7 +33,7 @@ emit() {
 }
 
 # Resuming a session re-requests the same worktree; hand back the existing one.
-if git -C "$cwd" worktree list --porcelain | grep -qxF "worktree $path"; then
+if grep -qxF "worktree $path" <<<"$(git -C "$cwd" worktree list --porcelain)"; then
   emit
   exit 0
 fi

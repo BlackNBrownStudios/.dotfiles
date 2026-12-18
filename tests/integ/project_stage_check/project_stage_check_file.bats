@@ -11,9 +11,12 @@ epics() { jq -n --argjson e "$1" '[{name: "shooter", epics: $e}]' > "$NOTES_FIXT
 
 board_row() { board "$1"; parses "$1"; }
 
-# parses <row> [title] [area]: `notes row parse` answers it as chore(<area>): <title>, by default
-# chore(beta): A changelog (a lookup table, never the grammar: that lives in notes-cli alone)
-parses() { printf '%s\tchore\t%s\t%s\t1\n' "$1" "${3:-beta}" "${2:-A changelog}" >> "$NOTES_FIXTURE/row.parse"; }
+# parses <row> [title] [area]: `notes row parse` answers it, and its form `board` writes (`own`), as chore(<area>): <title>,
+# by default chore(beta): A changelog (a lookup table, never the grammar: that lives in notes-cli alone)
+parses() {
+  local l
+  for l in "$1" "$(own "$1")"; do printf '%s\tchore\t%s\t%s\t1\n' "$l" "${3:-beta}" "${2:-A changelog}" >> "$NOTES_FIXTURE/row.parse"; done
+}
 
 # license_row: a second beta row that fails until LICENSE exists.
 license_row() { sed -i 's/^| beta | base | A changelog .*/&\n| beta | base | A license | `[ -f LICENSE ]` | engineering |/' "$STAGES_DOC"; }
@@ -115,7 +118,7 @@ rs_stub() {
   assert_line 'file: shooter #beta: 2 failing, 2 listed on sh-7 (0 new), 0 held by their own row, 0 closed or dropped, 0 met and closed'
   assert_not_called 'ptask'
   # Trailing blanks the sheet keeps are no change either.
-  sed -i '/^  /s/$/  /' "$LAB/agent/README.md"
+  sed -i '/^  /s/$/  /' "$LAB/README.md"
   run "$CHECK" shooter --file
   assert_output --partial '2 listed on sh-7 (0 new)'
   assert_not_called 'ptask'
@@ -272,7 +275,7 @@ $LI"
   assert_line 'file: shooter #beta: 1 failing, 0 listed, 0 held by their own row, 1 closed or dropped, 0 met and closed'
   assert_not_called 'ptask'
   # A row archived into a version note counts as well.
-  rm "$LAB/agent/README.md"; mkdir -p "$LAB/agent/versions"
+  board ''; mkdir -p "$LAB/agent/versions"
   printf '## Done rows\n- [x] chore(beta): A changelog #size/s <!-- id:sh-2 done:2026-10-01 pr:9 -->\n' > "$LAB/agent/versions/v0.0.9.md"
   parses '- [x] chore(beta): A changelog #size/s <!-- id:sh-2 done:2026-10-01 pr:9 -->'
   run "$CHECK" shooter --file
@@ -410,7 +413,6 @@ notes ptask shooter --owner agent drop sh-8 --dup sh-7"
   assert_output '[0,0,1]'
   # NEGATIVE CONTROL: a human-sheet row and a closed row with the same title are never touched.
   : > "$NOTES_FIXTURE/calls.log"
-  rm "$LAB/agent/README.md"
   printf '# shooter\nVersion: v0.1.0 #dev\n\n## Tasks\n- [ ] chore(beta): A changelog <!-- id:sh-3 -->\n- [x] chore(beta): A changelog <!-- id:sh-4 -->\n' > "$LAB/README.md"
   parses '- [ ] chore(beta): A changelog <!-- id:sh-3 -->'
   parses '- [x] chore(beta): A changelog <!-- id:sh-4 -->'
@@ -419,28 +421,27 @@ notes ptask shooter --owner agent drop sh-8 --dup sh-7"
   assert_not_called 'done'
 }
 
-# one_sheet <rows>: the project on one sheet (plan ar-7683-p4): the marker in its head, every row
-# on its own sheet, and no agent sheet.
-one_sheet() { rm -rf "$LAB/agent"; printf '# shooter\nVersion: v0.1.0 #dev\nSheet: one\n\n## Tasks\n%s\n' "$1" > "$LAB/README.md"; }
+# sheet <rows>: the project's sheet with these rows as written, each owned by its own `#owner/` tag (else the human's).
+sheet() { printf '# shooter\nVersion: v0.1.0 #dev\n\n## Tasks\n%s\n' "$1" > "$LAB/README.md"; }
 
-@test "file: on one sheet an #owner/agent rollup is the agent's, its list read in place, so a rerun writes nothing (ar-8201)" {
+@test "file: an #owner/agent rollup is the agent's, its list read in place, so a rerun writes nothing (ar-8201)" {
   license_row
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
-  one_sheet "$(rollup sh-7 beta low "$CL" "$LI" | sed '1s/ <!--/ #owner\/agent <!--/')"
+  sheet "$(rollup sh-7 beta low "$CL" "$LI" | sed '1s/ <!--/ #owner\/agent <!--/')"
   run "$CHECK" shooter --file
   assert_success
   assert_line 'file: shooter #beta: 2 failing, 2 listed on sh-7 (0 new), 0 held by their own row, 0 closed or dropped, 0 met and closed'
   assert_not_called 'ptask'
   # NEGATIVE CONTROL: the same rollup untagged is the human's, so the agent files its own.
-  one_sheet "$(rollup sh-7 beta low "$CL" "$LI")"
+  sheet "$(rollup sh-7 beta low "$CL" "$LI")"
   run "$CHECK" shooter --file
   assert_called 'notes ptask shooter --owner agent add chore(stage): meet the beta stage standard'
 }
 
-@test "file: on one sheet a passing #owner/agent twin closes by its id, and the human's twin stays (ar-8201)" {
+@test "file: a passing #owner/agent twin closes by its id, and the human's twin stays (ar-8201)" {
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   printf '# log\n' > "$REPO/Assets/Games/Shooter/CHANGELOG.md"
-  one_sheet $'- [ ] chore(beta): A changelog #of/sh-1 #size/s #owner/agent <!-- id:sh-2 -->\n- [ ] chore(beta): A changelog #owner/human <!-- id:sh-3 -->'
+  sheet $'- [ ] chore(beta): A changelog #of/sh-1 #size/s #owner/agent <!-- id:sh-2 -->\n- [ ] chore(beta): A changelog #owner/human <!-- id:sh-3 -->'
   parses '- [ ] chore(beta): A changelog #of/sh-1 #size/s #owner/agent <!-- id:sh-2 -->'
   parses '- [ ] chore(beta): A changelog #owner/human <!-- id:sh-3 -->'
   run "$CHECK" shooter --file
@@ -454,8 +455,8 @@ one_sheet() { rm -rf "$LAB/agent"; printf '# shooter\nVersion: v0.1.0 #dev\nShee
 @test "file: --json reads a board past the kernel's 128 KB argument limit, not a quiet error" {
   epics '[{"id":"sh-1","system":"stage","title":"beta for shooter"}]'
   board_row '- [ ] chore(beta): A changelog #of/sh-1 #size/s <!-- id:sh-2 -->'
-  awk 'BEGIN { pad = sprintf("%600s", ""); gsub(/ /, "x", pad); for (i = 0; i < 300; i++) print "- [ ] feat(ui): filler " i " " pad " <!-- id:sh-" (i + 10) " -->" }' >> "$LAB/agent/README.md"
-  [ "$(wc -c < "$LAB/agent/README.md")" -gt 140000 ]
+  awk 'BEGIN { pad = sprintf("%600s", ""); gsub(/ /, "x", pad); for (i = 0; i < 300; i++) print "- [ ] feat(ui): filler " i " " pad " <!-- id:sh-" (i + 10) " -->" }' >> "$LAB/README.md"
+  [ "$(wc -c < "$LAB/README.md")" -gt 140000 ]
   run --separate-stderr "$CHECK" shooter --file --json
   assert_success
   run jq -c '[.fail, .filed_open, .filed_closed]' <<<"$output"

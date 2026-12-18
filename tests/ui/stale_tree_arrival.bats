@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Tier 3: a choose-tree left open on a pane (Prefix w, then leaving by a Prefix S jump) is gone
+# Tier 3: a choose-tree left open on a pane (Prefix w, then leaving by a Prefix g jump) is gone
 # when a client next lands there, against a REAL tmux server and a REAL attached client on a pty.
 # The hook lines come out of the real .tmux.conf, so this pins the config, not a copy of it.
 
@@ -37,7 +37,7 @@ attach_client() {
 
 mode() { t display-message -p -t "$1" '#{pane_mode}'; }
 
-# Leave a tree open on one:0 and walk away to another session, the way a Prefix S jump does.
+# Leave a tree open on one:0 and walk away to another session, the way a Prefix g jump does.
 leave_tree_on_one() {
   t choose-tree -t one:0.0 -Zw
   [ "$(mode one:0.0)" = tree-mode ]
