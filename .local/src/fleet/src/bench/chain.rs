@@ -5,6 +5,7 @@
 //! asks them and hands the answers in (`orphans`, `epics`, `canary`), so no second copy of a
 //! rule lives here. A source with no input reads `?`.
 
+use super::items::{landed, prkeys};
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{HashMap, HashSet};
@@ -67,10 +68,6 @@ fn finished_after(item: &Value, cut: i64) -> bool {
     stamp(item, "finished").unwrap_or(0) > cut
 }
 
-fn landed(item: &Value) -> bool {
-    item.at("outcome").as_str() == Some("landed")
-}
-
 /// jq's `rowkey`: the `<project>:<id>` board row an item works, its `row` or the `board:` it
 /// came from; only a string counts (`rowkey | strings`).
 fn rowkey(item: &Value) -> Option<String> {
@@ -82,74 +79,6 @@ fn rowkey(item: &Value) -> Option<String> {
         .as_str()
         .and_then(|f| f.strip_prefix("board:"))
         .map(String::from)
-}
-
-/// jq's `prkeys`: every `owner/repo#N` an item names in `pr` and `prs`, owner/repo#N or a pull
-/// URL, lowercase.
-fn prkeys(item: &Value) -> Vec<String> {
-    let text: Vec<&str> = ["pr", "prs"]
-        .iter()
-        .filter_map(|k| item.at(k).as_str())
-        .collect();
-    scan_prs(&text.join(" ").to_ascii_lowercase())
-}
-
-fn name_byte(c: u8) -> bool {
-    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'.' | b'-')
-}
-
-/// The run of `name_byte`s starting at `i`.
-fn run(b: &[u8], i: usize) -> usize {
-    b[i..].iter().take_while(|&&c| name_byte(c)).count()
-}
-
-/// One `([a-z0-9_.-]+/[a-z0-9_.-]+)(?:#|/pulls?/)([0-9]+)` match at `i`: its key and end.
-fn pr_at(b: &[u8], i: usize) -> Option<(String, usize)> {
-    let a = run(b, i);
-    let j = i + a;
-    if a == 0 || b.get(j) != Some(&b'/') {
-        return None;
-    }
-    let r = run(b, j + 1);
-    let k = j + 1 + r;
-    if r == 0 {
-        return None;
-    }
-    let sep = if b.get(k) == Some(&b'#') {
-        1
-    } else if b[k..].starts_with(b"/pull/") {
-        6
-    } else if b[k..].starts_with(b"/pulls/") {
-        7
-    } else {
-        return None;
-    };
-    let d = k + sep;
-    let n = b[d..].iter().take_while(|c| c.is_ascii_digit()).count();
-    if n == 0 {
-        return None;
-    }
-    let repo = String::from_utf8_lossy(&b[i..k]).into_owned();
-    Some((
-        format!("{repo}#{}", String::from_utf8_lossy(&b[d..d + n])),
-        d + n,
-    ))
-}
-
-/// jq's `scan` of that pattern: each leftmost match, the next search starting where it ended.
-fn scan_prs(s: &str) -> Vec<String> {
-    let b = s.as_bytes();
-    let (mut out, mut i) = (Vec::new(), 0);
-    while i < b.len() {
-        match pr_at(b, i) {
-            Some((key, end)) => {
-                out.push(key);
-                i = end;
-            }
-            None => i += 1,
-        }
-    }
-    out
 }
 
 /// jq's `itemkey` of a CI row: the lowercase `owner/repo#N` it names.
