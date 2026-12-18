@@ -14,6 +14,7 @@ pub mod deliver;
 pub mod drop;
 pub mod due;
 pub mod floor;
+pub mod hub;
 pub mod judge;
 pub mod learn;
 pub mod list;
@@ -35,6 +36,15 @@ pub mod unroute;
 pub mod view;
 
 use std::io;
+
+/// Where a verb's stderr lines go: stderr for the command, dropped for a quiet pass, kept for
+/// hub-core, which shows them on a board.
+pub(crate) type Say<'a> = &'a mut dyn FnMut(String);
+
+/// The command's sink: each line on stderr.
+pub(crate) fn err(s: String) {
+    eprintln!("{s}");
+}
 
 /// The exit a call with no id, or a field refused, gives (the bash verbs' before the port).
 pub(crate) const EX_BAD_CALL: i32 = 2; // mechanism: the bash verbs' usage exit
