@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# session-preflight.sh on UserPromptSubmit: the first prompt of a session gets the project's lessons
+# session-preflight.sh on UserPromptSubmit: a hand session's first prompt gets the project's lessons
 # that match it, less the ones turn 1 already carried, logged as delivered; a later prompt and a
 # prompt nothing matches get nothing.
 
@@ -74,12 +74,8 @@ prompt() { # SID PROMPT
 }
 
 @test "the preflight records its lessons for the session, and nothing once the first prompt is past" {
-  git -C "$REPO" init -q .
-  # The preflight hands out only the lessons that match the work, which for a dispatched session is its item's title.
-  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' \
-    "'{\"title\":\"x P2: waybar chip click target\"}'" > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
-  export AGENT_QUEUE_ITEM=x-p2
+  # The preflight hands out only the lessons that match the work, which for a hand session is its branch.
+  git -C "$REPO" init -q -b waybar-chip-click-target .
   bash "$HOOK" <<<'{"source":"startup","session_id":"s5"}' >/dev/null
   run cat "$SANDBOX/run/lessons-shown/s5"
   assert_success
@@ -87,6 +83,23 @@ prompt() { # SID PROMPT
   prompt s5 "set up the kubernetes ingress" >/dev/null
   bash "$HOOK" <<<'{"source":"resume","session_id":"s5"}' >/dev/null
   [ ! -e "$SANDBOX/run/lessons-shown/s5" ] || fail "a resume after the first prompt left a file"
+}
+
+@test "a dispatched session gets the lessons its item title matches at startup, and its brief adds none" {
+  git -C "$REPO" init -q .
+  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' \
+    "'{\"title\":\"x P2: waybar chip click target\"}'" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  export AGENT_QUEUE_ITEM=x-p2
+  run bash "$HOOK" <<<'{"source":"startup","session_id":"s9"}'
+  assert_success
+  [[ "$output" == *"click target"* ]] || fail "the item title's lesson: $output"
+  [[ "$output" != *"Nightly reds"* ]] || fail "a lesson the title does not match: $output"
+  [ ! -e "$SANDBOX/run/lessons-shown/s9" ] || fail "recorded lessons a dispatched first prompt never reads"
+  # The brief's boilerplate shares words with the other lessons; none of them comes in.
+  run prompt s9 "Phase 2 of the plan /home/x/waybar-chip.md: make the waybar chip width smaller, then fix the nightly test run"
+  assert_success
+  assert_output ""
 }
 
 @test "a prompt far past the argument size limit is cut, not dropped" {
@@ -99,11 +112,8 @@ prompt() { # SID PROMPT
 @test "a session id that is not a plain token writes nothing" {
   run prompt "../x" "make the waybar chip width smaller"
   assert_output ""
-  git -C "$REPO" init -q .
-  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' \
-    "'{\"title\":\"x P2: waybar chip click target\"}'" > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
-  AGENT_QUEUE_ITEM=x-p2 bash "$HOOK" <<<'{"source":"startup","session_id":"../x"}' >/dev/null
+  git -C "$REPO" init -q -b waybar-chip-click-target .
+  bash "$HOOK" <<<'{"source":"startup","session_id":"../x"}' >/dev/null
   [ ! -e "$SANDBOX/x" ] && [ ! -e "$SANDBOX/run/x" ]
   [ -z "$(ls -A "$SANDBOX/run/lessons-shown" 2>/dev/null)" ] || fail "an unsafe id wrote: $(ls "$SANDBOX/run/lessons-shown")"
 }

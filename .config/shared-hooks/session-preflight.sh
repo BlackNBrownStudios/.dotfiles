@@ -40,6 +40,11 @@ valid_sid() { [ -n "$1" ] && [ "${1//[^A-Za-z0-9_-]/}" = "$1" ]; }
 first_prompt_lessons() {
   local sid="$EVENT_SID" prompt project file pick
   [ -n "$SHOWN_DIR" ] || return 0
+  # Not for a dispatched session: its first prompt is the brief, and the ranker reads only its
+  # first words, the boilerplate and the plan path, so every lesson and plan it matched was chance
+  # (a preflight fix got the playground-cancel, Forgejo PR and git-login lessons, 2026-12-17,
+  # ar-10246). SessionStart already matched the lessons on the item's title.
+  [ -z "${AGENT_QUEUE_ITEM:-}" ] || return 0
   valid_sid "$sid" && [ ! -e "$SHOWN_DIR/$sid.done" ] || return 0
   # The ranker reads the first 12 distinct words, so 2000 chars is plenty and keeps a pasted log
   # under the argument size limit. A prompt under three words ("continue", "hi") says nothing
@@ -488,8 +493,9 @@ add_section "lessons digest" "$LESSONS_FILE" "$SEC_LESSONS"
 # A lesson counts as delivered only once it is in the context; the archive reads the log.
 if [ -n "$SEC_LESSONS" ] && [[ ", $OMITTED" != *", lessons digest ("* ]]; then
   [ -z "$PICK" ] || printf '%s\n' "$PICK" | lessons log "$PROJECT_NAME" "$LESSONS_FILE" 2>/dev/null || true
-  # What turn 1 carried, for the first prompt to leave out; nothing once that prompt is past.
-  [ -z "$PICK" ] || [ -z "$SHOWN_DIR" ] || ! valid_sid "$HOOK_SID" || [ -e "$SHOWN_DIR/$HOOK_SID.done" ] ||
+  # What turn 1 carried, for the first prompt to leave out; nothing once that prompt is past, or
+  # for a dispatched session, whose first prompt adds none.
+  [ -z "$PICK" ] || [ -z "$SHOWN_DIR" ] || [ -n "${AGENT_QUEUE_ITEM:-}" ] || ! valid_sid "$HOOK_SID" || [ -e "$SHOWN_DIR/$HOOK_SID.done" ] ||
     { mkdir -p "$SHOWN_DIR" && printf '%s\n' "$PICK" > "$SHOWN_DIR/$HOOK_SID"; } 2>/dev/null || true
   [ -z "$PARENT_PICK" ] || printf '%s\n' "$PARENT_PICK" | lessons log "$PARENT_NAME" "$PARENT_LESSONS" 2>/dev/null || true
 fi
