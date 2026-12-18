@@ -109,8 +109,8 @@ struct Args {
 }
 
 /// What the add reads besides its call: the queue's settings, as the bash entry sets them.
-struct Setting {
-    dir: PathBuf,
+pub(super) struct Setting {
+    pub(super) dir: PathBuf,
     entry: PathBuf,
     bin: PathBuf,
     map: PathBuf,
@@ -325,7 +325,7 @@ fn parent_runs(entry: &Path) -> bool {
 }
 
 /// The settings the bash entry sets, from the same environment and defaults.
-fn settings(exe: &Path) -> Result<Setting, String> {
+pub(super) fn settings(exe: &Path) -> Result<Setting, String> {
     let dir = match env("AGENT_QUEUE_DIR") {
         Some(d) => PathBuf::from(d),
         None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string())?,
@@ -342,7 +342,7 @@ fn settings(exe: &Path) -> Result<Setting, String> {
 }
 
 /// The hold world's flags and the lock's, as hold_run and aq_store pass them.
-fn world_args(s: &Setting) -> Vec<String> {
+pub(super) fn world_args(s: &Setting) -> Vec<String> {
     let home = agent_core::session::home();
     let cache = env("XDG_CACHE_HOME").map_or_else(|| home.join(".cache"), PathBuf::from);
     let path = |p: PathBuf| p.to_string_lossy().into_owned();
@@ -395,7 +395,7 @@ fn world_args(s: &Setting) -> Vec<String> {
 }
 
 /// A store call of `op` over the world and the lock's flags, with `more` after them.
-fn call(op: &str, world: &[String], more: Vec<String>) -> Result<Call, String> {
+pub(super) fn call(op: &str, world: &[String], more: Vec<String>) -> Result<Call, String> {
     let mut argv = vec![op.to_string()];
     argv.extend_from_slice(world);
     argv.extend(more);

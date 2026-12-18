@@ -91,11 +91,11 @@ canary_lane_why() {
   [ "$1" != claude ] || [ -z "$2" ] || [ -n "$3" ] || { echo "a claude lane needs --effort, which keeps its scores out of the claude baseline"; return 1; }
 }
 
-# canary_queue [--harness h [--model m [--effort e]] [--context c]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]]: the CLI. With a lane it queues that lane's
+# canary_queue [--harness h [--model m [--effort e]] [--context c]] [--max N] [--task id[,id]] [--pts n[,n]]: the CLI. With a lane it queues that lane's
 # missing tasks (at most N when given; only the named ids and sizes when --task or --pts is given); with --max alone it tops up across the claude lane and every lane
-# in BENCH_CANARY_LANES (canary_queue_top_up), one task a lane a round, so a few canaries run across lanes together. --off-claude (fleet-dispatch) names the projects whose share is full: a claude lane leaves out the tasks of those projects only (a Claude canary there would wait at the cap), every other task and lane queues.
+# in BENCH_CANARY_LANES (canary_queue_top_up), one task a lane a round, so a few canaries run across lanes together.
 canary_queue() {
-  local why harness="" model="" effort="" context="" max="" only_ids="" only_pts="" off_claude=""   # only_*: read by canary_lane_queue, off_claude by canary_queue_top_up (dynamic scope)
+  local why harness="" model="" effort="" context="" max="" only_ids="" only_pts=""   # only_*: read by canary_lane_queue (dynamic scope)
   while [ $# -gt 0 ]; do
     case "$1" in
       --harness) harness="${2:?canary queue: --harness needs a value}"; shift 2 ;;
@@ -105,15 +105,13 @@ canary_queue() {
       --max) max="${2:?canary queue: --max needs a number}"; shift 2 ;;
       --task) only_ids="${2:?canary queue: --task needs task ids, comma-separated}"; shift 2 ;;
       --pts) only_pts="${2:?canary queue: --pts needs sizes, comma-separated}"; shift 2 ;;
-      --off-claude) off_claude="${2:?canary queue: --off-claude needs projects, comma-separated}"; shift 2 ;;
-      *) say "usage: fleet-triage canary queue [--harness h [--model m [--effort e]] [--context full|domain|minimal]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]]"; return 2 ;;
+      *) say "usage: fleet-triage canary queue [--harness h [--model m [--effort e]] [--context full|domain|minimal]] [--max N] [--task id[,id]] [--pts n[,n]]"; return 2 ;;
     esac
   done
   [[ -z "$only_pts" || "$only_pts" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] || { say "canary queue: --pts needs whole sizes, comma-separated"; return 2; }
   [[ -z "$only_ids" || "$only_ids" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*(,[A-Za-z0-9][A-Za-z0-9_-]*)*$ ]] || { say "canary queue: --task needs task ids (letters, digits, - and _), comma-separated"; return 2; }
   [ -z "$only_ids$only_pts" ] || [ -n "$harness" ] || { say "canary queue: --task and --pts need --harness (the top-up fills every lane)"; return 2; }
   [[ -z "$max" || "$max" =~ ^[1-9][0-9]*$ ]] || { say "canary queue: --max needs a whole number above 0"; return 2; }
-  [ -z "$off_claude" ] || { [ -n "$max" ] && [ -z "$harness" ]; } || { say "canary queue: --off-claude goes with --max alone (the top-up)"; return 2; }
   [ "$context" != full ] || context=''
   why=$(canary_lane_why "$harness" "$model" "$effort" "$context") || { say "canary queue: $why"; return 2; }
   if [ -n "$max" ] && [ -z "$harness" ]; then canary_queue_top_up "$max"; return; fi
@@ -192,8 +190,6 @@ canary_lane_queue() {
   fi
   while IFS= read -r t; do
     { read -r id; read -r tproject; } < <(jq -r '.id, (.project // "")' <<<"$t")
-    # A claude lane (the baseline has no harness) leaves out a task of a project whose share is full (--off-claude).
-    if [ -n "${off_claude:-}" ] && { [ -z "$harness" ] || [ "$harness" = claude ]; } && [[ ",$off_claude," == *",$tproject,"* ]]; then continue; fi
     [ -z "$held" ] || harness_project_why "$BENCH_HARNESSES" "$harness" "$tproject" >/dev/null ||
       { off=$((off + 1)); continue; }
     slug=$(canary_slug "$id" "$week" "$lane") || { say "canary: lane '$lane' leaves no room for $id in a 40-char slug"; return 1; }
