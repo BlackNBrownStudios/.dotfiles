@@ -16,9 +16,9 @@ fn bench(cause: &str, triage: Triage) -> Writer {
         .unwrap()
 }
 
-/// The agent board of the `scratch` vault.
+/// The sheet of the `scratch` vault, where its agent rows sit.
 fn board(v: &Vault) -> String {
-    fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap_or_default()
+    fs::read_to_string(v.root.join("projects/scratch/README.md")).unwrap_or_default()
 }
 
 fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
@@ -59,7 +59,7 @@ fn a_caused_row_twins_by_its_cause_whatever_its_title_says() {
     assert_eq!(md::marker_token(row, "cause:"), Some("runner:gc"), "{b}");
     assert_eq!(md::marker_token(row, "origin:"), Some("fleet-bench"), "{b}");
     // The link pass retitles it (ar-9703): the marker is out of its reach.
-    let path = v.root.join("projects/scratch/agent/README.md");
+    let path = v.root.join("projects/scratch/README.md");
     let retitled = b.replace(
         "fix(red): the gc runner failed",
         "fix(telemetry): gc keeps dying",

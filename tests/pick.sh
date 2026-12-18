@@ -309,6 +309,29 @@ impl_edges() {
     } }' "$@" | sort -u
 }
 
+# rust_inputs_reached: status 0 when the change can break the rust-inputs guard of unit/pick_part3.bats,
+# which no read of test_picked reaches (the guard names rust-inputs.txt, never a crate source): an
+# added .rs line with a literal that climbs out by ../ (the guard's own ERE), or a deleted file a
+# rust-inputs.txt entry covers. A PICK_CHANGED list has no diff, so its sources are read whole, and a
+# diff that cannot be read counts as reaching. Why: #6029 added an unlisted include_str! path, picked
+# no part3, merged green and reddened #5361 (ar-10088).
+rust_inputs_reached() {
+  local f added
+  while read -r f; do
+    [ -n "$f" ] && [ ! -e "$ROOT/$f" ] || continue
+    awk -v f="$f" '!/^#/ && $2 != "" && index(f, $2) == 1 { hit = 1 } END { exit !hit }' "$DIR/rust-inputs.txt" && return 0
+  done <<<"$changed"
+  grep -qE '\.rs$' <<<"$changed" || return 1
+  if [ -n "${PICK_CHANGED+x}" ]; then
+    while read -r f; do
+      [ -f "$ROOT/$f" ] && grep -qE '"/?\.\./' "$ROOT/$f" && return 0
+    done < <(grep -E '\.rs$' <<<"$changed")
+    return 1
+  fi
+  added=$(git -C "$ROOT" diff -U0 --no-renames "$base" HEAD -- '*.rs') || return 0
+  grep -v '^+++ ' <<<"$added" | grep -qE '^\+.*"/?\.\./'
+}
+
 [ -n "$base" ] || full "not a pull request"
 # Seam: PICK_CHANGED (newline list of repo-relative paths) replaces the git read.
 if [ -n "${PICK_CHANGED+x}" ]; then
@@ -403,6 +426,8 @@ TEST_PICK_BASE=$base
 # fleet tool's bash picks the tests whose run called a function it reaches, and the read above judges
 # the rest of the change; a test the map cannot speak for is judged against the whole change. A
 # map that cannot speak for the change leaves all of it to the read (test_pick_trace says why).
+# Filled here, once: the `since` and `picked` subshells below would each fill their own copy.
+_test_pick_joined
 trace= since=
 if [ -n "${PICK_FN_MAP:-}" ] && [ -n "$base" ] && { [ "$tier" = unit ] || [ "$tier" = integ ]; }; then
   test_pick_trace "$changed" "$PICK_FN_MAP"
@@ -449,6 +474,10 @@ picked=$(
 )
 if [ -n "$trace" ]; then
   echo "$tier: the function trace map ($(sed -n '1s/^# fn-trace //p' "$PICK_FN_MAP" | cut -c1-12)) speaks for the change to $(grep -c . <<<"$_TEST_PICK_TRACE_COVERED") traced files: $(grep -cxFf <(printf '%s\n' $all) <<<"$_TEST_PICK_TRACE_HIT" || true) of the tier's files ran a function it reaches; $(grep -cxFf <(printf '%s\n' $all) <<<"$_TEST_PICK_TRACE_STALE" || true) of the tier's files changed since the trace or were not traced, judged by the read; $(grep -cxFf <(printf '%s\n' $all) <<<"$since" || true) run a file changed since it, judged by the read too" >&2
+fi
+if [ "$tier" = unit ] && rust_inputs_reached; then
+  echo "unit: the change adds a path a crate source names outside its crate, or deletes a listed one, so the rust-inputs guard (unit/pick_part3.bats) runs" >&2
+  picked+=$'\nunit/pick_part3.bats'
 fi
 picked=$(sort -u <<<"$picked" | grep . || true)
 if [ "$tier" = notes ]; then scope="any pick runs the whole job, $tests tests"; else scope="the tier has $tests tests"; fi

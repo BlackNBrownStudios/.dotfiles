@@ -227,30 +227,14 @@ item_row() {
   printf '%s' "$row"
 }
 
-# item_event <action> <file> [record flags...] -> the item's write on the chain log (stage queue),
-# naming the item, its project, its row's key (item_row), its PR and merge commit, and its writer as AQ_BY when
-# the caller set one and the flags name none.
+# item_event <action> <file> [--to <state>] [--why <why>] [--by <who>] -> the item's write on the chain log (stage queue),
+# naming the item, its project, its row's key, its PR and merge commit, and its writer as AQ_BY when the caller set
+# one and the flags name none; an add's queue and a close wake the fleet-dispatch kick (fleet src/queue/itemevent.rs).
+# Under the lock, the op holds it on a copy of fd 8 and lets 8 go, so notes is a child of a lock holder that inherits
+# no lock (agent_queue_lock.bats, ar-5532). Best effort: a record that fails is a stderr line.
 item_event() {
-  local action=$1 f=$2 row title to="" i by=${AQ_BY:-}
-  shift 2
-  # One wake for the fleet-dispatch kick (dispatch_wake) on the two transitions an event should act on:
-  # an item queued (an add) and an item closed (its slot is free). An item started, set or claimed
-  # is no event, so a kick's own starts never wake the next kick.
-  local -a rec=("$@")
-  for ((i = 0; i + 1 < ${#rec[@]}; i++)); do
-    case ${rec[i]} in --to) to=${rec[i + 1]} ;; --by) by='' ;; esac
-  done
-  case "$action:$to" in item-added:queued | *:done) dispatch_wake "$action $(fm_get "$f" slug)" ;; esac
-  local rc=0
-  row="$(item_row "$f")" title="$(fm_get "$f" title)"
-  chain_event queue "$action" "$(fm_get "$f" project)" "${title:-$(fm_body "$f" | awk 'NR==1')}" \
-    --item "$(fm_get "$f" slug)" --id "${row:+${row#*:}}" --pr "$(fm_get "$f" pr)" \
-    --sha "$(fm_get "$f" merged)" ${by:+--by "$by"} "$@" || rc=$?
-  # On a worker that wake reaches no kick; this one reaches the lease holder's, marked after the record line
-  # so the holder's minute import of that line wakes nothing more (dispatch_wake_worker). An add waits for the
-  # holder's store to pull it (store-sync's wake_on_pull), so only a close goes.
-  [ "$to" != done ] || dispatch_wake_holder "$action $(fm_get "$f" slug)"
-  return "$rc"
+  aq_store item-event --action "$1" --file "$2" --aq-by "${AQ_BY:-}" --wake-lib "$AQ_BIN/../lib/dispatch-wake.sh" \
+    ${AQ_HELD:+--fd 8} "${@:3}" || store_rc $?
 }
 
 # slugify <text> [max]: the first line of text as a slug, cut to max characters (default 40, the cap on a slug
@@ -335,7 +319,7 @@ mark_takes() { aq_story mark-takes --file "$1" --verb "$2" || store_rc $?; }
 item_takes() { aq_store item-takes --file "$1" || store_rc $?; }
 
 # takes_do <verb> <board>:<id>... -- `notes ptask <verb> <id>` on each taken row still open or started, on its
-# own sheet and lane (the human sheet for a human row: no --agent), found in one `notes board --json` read.
+# own sheet and lane (the human sheet for a human row: no --owner agent), found in one `notes board --json` read.
 takes_do() {
   local verb=$1
   shift

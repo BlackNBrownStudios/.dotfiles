@@ -438,18 +438,19 @@ pub fn main(args: &[String]) -> i32 {
 /// twice per board read, and each read's sync committed and merged the store it watches, whose
 /// merge started the next read (razer, 2026-12-07: about 1800 lists and 187 store-sync commits an
 /// hour). A read sees the store as of the last sync, the trade agent-queue made in ar-7705.
-fn sync_after() {
+pub(crate) fn sync_after() {
     if std::env::var_os("AGENT_STORE_HOOK").is_some_and(|v| !v.is_empty())
         || !asks::root().starts_with(agent_core::store::root())
     {
         return;
     }
-    let _ = std::process::Command::new("store-sync")
-        .args(["--now", "--bg"])
-        .env("AGENT_STORE_HOOK", "1")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    let _ = crate::status(
+        std::process::Command::new("store-sync")
+            .args(["--now", "--bg"])
+            .env("AGENT_STORE_HOOK", "1")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    );
 }
 
 /// The keys of capabilities.md's human-only table, one a line (fleet-bench triage reads them).

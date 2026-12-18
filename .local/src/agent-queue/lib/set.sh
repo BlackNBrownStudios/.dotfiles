@@ -245,7 +245,7 @@ check_pr_claim() {
     [[ "$ref" == */*#* ]] || die "pr=$ref: $me cannot add a PR to $slug without its <owner>/<repo>, so its body cannot be read"
     body="$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" body .body 2>/dev/null)" ||
       die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; check the <owner>/<repo> (gh repo view) and retry, or land it with agent-land --item $slug$drop"
-    tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//' | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
+    grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} <<<"$(tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//')" && continue
     [ "$me" != "$slug" ] ||
       die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. Your own PR: add the line to its body, then set it again. Another item's merged PR that did this work: agent-queue drop $slug --done-by $ref --why \"<what it did>\""
     die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. A PR that waits on $slug stays on its own item: queue its landing with agent-queue add --after $slug"
@@ -427,7 +427,7 @@ cmd_rehome() {
 # "Change no code" on it (ar-8899).
 unstart_row() {
   local row=$1 prof=$2 flag=() verb=unstart why=()
-  case "$3" in '' | agent) flag=(--agent) ;; esac
+  case "$3" in '' | agent) flag=(--owner agent) ;; esac
   [ -z "${4-}" ] || { verb=drop why=(--why "$4"); }
   UNSTART_HINT="notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $verb ${row#*:}${4:+ --why <why>}"
   [ "$row" != "${AQ_SHAPED_ROW:-}" ] || clear_shaping_row "$row" "$prof" "$3" || return 1
@@ -454,7 +454,7 @@ unstart_takes() {
     [ -n "$hit" ] || continue
     IFS=$'\x1f' read -r prof lane <<<"$hit"
     flag=()
-    [ "$lane" != agent ] || flag=(--agent)
+    [ "$lane" != agent ] || flag=(--owner agent)
     notes ${prof:+--profile "$prof"} ptask "${t%%:*}" "${flag[@]}" unstart "${t#*:}" >/dev/null 2>&1 ||
       { echo "agent-queue: taken row ${t#*:} on ${t%%:*} not un-started: notes ${prof:+--profile $prof }ptask ${t%%:*} ${flag[*]} unstart ${t#*:}" >&2; rc=1; }
   done
@@ -480,7 +480,7 @@ cmd_retask() {
   row="$(item_row "$f")"
   if [ -n "$row" ]; then
     prof="$(fm_get "$f" profile)"
-    case "$(fm_get "$f" lane)" in '' | agent) flag=(--agent) ;; esac
+    case "$(fm_get "$f" lane)" in '' | agent) flag=(--owner agent) ;; esac
     # notes writes the row and may call agent-queue: the lock goes first, as in cmd_move (ar-3025).
     unlock
     command -v notes >/dev/null || die "$slug: no notes on PATH to rewrite its board row ${row#*:}"

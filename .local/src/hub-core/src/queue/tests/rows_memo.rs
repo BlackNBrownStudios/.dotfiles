@@ -740,7 +740,7 @@ fn today_and_past_days(shared: bool) {
     );
     assert_eq!(r.runs(), 2);
     r.touch("queue/running/q.md", "y", 10);
-    r.touch("boards/game/agent/README.md", "- [ ] row", 20);
+    r.touch("boards/game/README.md", "- [ ] row", 20);
     window();
     assert_eq!(
         r.runs(),
@@ -851,10 +851,10 @@ fn a_board_change_reads_again_because_the_sizes_come_from_it() {
     let r = Rig::new("board", true);
     list(&r, "all").unwrap();
     assert_eq!(r.runs(), 1);
-    r.touch("boards/game/agent/README.md", "- [ ] row", 10);
+    r.touch("boards/game/README.md", "- [ ] row", 10);
     list(&r, "all").unwrap();
     assert_eq!(r.runs(), 2, "a new sheet is a miss");
-    r.touch("boards/game/agent/README.md", "- [x] row", 20);
+    r.touch("boards/game/README.md", "- [x] row", 20);
     list(&r, "all").unwrap();
     assert_eq!(r.runs(), 3, "an edited sheet is a miss");
     list(&r, "all").unwrap();
@@ -870,11 +870,7 @@ fn a_held_memo_lists_once_per_ttl_however_many_writes_come_in() {
     assert_eq!(r.runs(), 1);
     for n in 1..=5u64 {
         r.touch("queue/running/q.md", &format!("w{n}"), 10 * n);
-        r.touch(
-            "boards/game/agent/README.md",
-            &format!("- [ ] {n}"),
-            10 * n + 5,
-        );
+        r.touch("boards/game/README.md", &format!("- [ ] {n}"), 10 * n + 5);
         assert_eq!(list(&r, "active").unwrap().len(), 1);
     }
     assert_eq!(

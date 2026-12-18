@@ -31,12 +31,12 @@ pub struct SplitArgs {
 /// `notes ptask <name> split`: with no id the inbox lists ([`inbox_split`]), with one the row.
 pub fn split(p: &Profile, log: &Logger, name: &str, a: &SplitArgs, lane: Lane) -> Result<i32> {
     match &a.id {
-        None => inbox_split(p, name, lane),
+        None => inbox_split(p, name),
         Some(id) => split_row(p, log, name, id, &a.rows, &a.detail, lane),
     }
 }
 
-/// `notes ptask <name> [--agent] split <id> --as "<row>" [--as ...] [--detail <line>]...`: the open
+/// `notes ptask <name> [--owner <who>] split <id> --as "<row>" [--as ...] [--detail <line>]...`: the open
 /// row `id` closed `dropped: split -> <ids>` and the `--as` rows written in its place, in one write
 /// of the sheet, so the work is never on the board twice or not at all. One `--as` is a rewrite in
 /// place under a new id. Each `--as` value is a typed row line, and any later lines of the value
@@ -63,7 +63,7 @@ pub fn split_row(
     if !md::is_row_id(&id) {
         bail!("split takes the id of an open row (like ar-142), not '{id}'");
     }
-    let Some((path, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((path, content)) = sheet_and_content(p, name)? else {
         eprintln!("'{name}' has no {} sheet", lane.name());
         return Ok(1);
     };
@@ -172,9 +172,9 @@ fn checked_block(
     }
     // On one sheet a child is done by whoever does its parent.
     let parent = content.lines().nth(n.saturating_sub(1)).unwrap_or("");
-    let owner = crate::agent_sheet::owner_or(parent, Lane::Human);
+    let owner = crate::agent_sheet::owner(parent);
     let block =
-        crate::agent_sheet::stamp_lane(child_block(p, name, dir, content, children)?, owner, dir);
+        crate::agent_sheet::stamp_owner(child_block(p, name, dir, content, children)?, owner);
     if let Some(why) = projects::row_findings(&block.join("\n"), lane == Lane::Agent).first() {
         bail!("{why}, so nothing was split");
     }

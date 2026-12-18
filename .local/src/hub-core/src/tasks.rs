@@ -934,7 +934,7 @@ pub enum Verb {
     /// the close false. `notes` refuses an id whose row is not closed, so a stale click writes
     /// nothing.
     Reopen { id: String, why: String },
-    /// An open human-sheet row onto the agent board, keeping its id (`notes ptask lane agent`):
+    /// An open human-owned row handed to the agent, keeping its id (`notes ptask owner <id> agent`):
     /// the AI lane's backlog takes it, and nothing is queued (Start queues it as well). Picked by
     /// its id, as `notes` picks it; a row already on the agent board is refused here.
     Lane { id: String },
@@ -1174,9 +1174,10 @@ fn start_argv(w: &Write, raw: &str) -> Result<Vec<String>, String> {
     Ok(a)
 }
 
-/// `a` (the `notes ptask <project>` head) with the move of the open human row `id` onto the
-/// agent board. `ptask lane` finds the row by its id on either sheet, so the head's `--agent`
-/// would say nothing; a row the page read on the agent board is refused instead.
+/// `a` (the `notes ptask <project>` head) with the hand-over of the open human row `id` to the
+/// agent (`ptask owner`, which retags it `#owner/agent` in place). It finds the row by its id
+/// whoever owns it, so the head's `--owner agent` would say nothing; a row the page read as the
+/// agent's already is refused instead.
 fn lane_argv(mut a: Vec<String>, lane: &str, id: &str) -> Result<Vec<String>, String> {
     let id = id.trim();
     if lane != "human" {
@@ -1185,7 +1186,7 @@ fn lane_argv(mut a: Vec<String>, lane: &str, id: &str) -> Result<Vec<String>, St
     if !is_row_id(id) {
         return Err("sending a row to the AI lane needs its id (ar-142)".into());
     }
-    a.extend(["lane".into(), "agent".into(), "--".into(), id.into()]);
+    a.extend(["owner".into(), "--".into(), id.into(), "agent".into()]);
     Ok(a)
 }
 
@@ -1203,7 +1204,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
         .map(String::from)
         .collect();
     if w.lane == "agent" {
-        a.push("--agent".into());
+        a.extend(["--owner".into(), "agent".into()]);
     }
     let tail = match &w.verb {
         Verb::Add { text, priority, to } => {

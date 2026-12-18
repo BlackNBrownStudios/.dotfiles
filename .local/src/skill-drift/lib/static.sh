@@ -11,7 +11,7 @@ is_common() { case "$COMMON" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 check_frontmatter() {
   local skill="$1" f="$2" item key; shift 2
   item="$(basename "$f")"
-  head -1 "$f" | grep -q '^---$' || { add NOFRONTMATTER "$skill" "$item" "no YAML frontmatter"; return 0; }
+  grep -q '^---$' <<<"$(head -1 "$f")" || { add NOFRONTMATTER "$skill" "$item" "no YAML frontmatter"; return 0; }
   for key in "$@"; do
     fm_has "$f" "^$key:" || add NOFRONTMATTER "$skill" "$item" "frontmatter missing $key:"
   done
@@ -76,7 +76,7 @@ check_name() {
   local skill="$1" f="$2" name
   name=$(fm "$f" | awk '!n && /^name:/ {sub(/^name:[[:space:]]*/, ""); sub(/[[:space:]]*$/, ""); print; n=1}')
   [ -n "$name" ] || return 0
-  printf '%s' "$name" | grep -qE '^[a-z][a-z0-9]*(-[a-z0-9]+)*$' \
+  grep -qE '^[a-z][a-z0-9]*(-[a-z0-9]+)*$' <<<"$name" \
     || add BADNAME "$skill" "$name" "name is not kebab-case"
   [ "$name" = "$skill" ] \
     || add BADNAME "$skill" "$name" "frontmatter name does not match the directory"
@@ -116,7 +116,7 @@ check_meta() {
 
   if [ -z "$rev" ]; then
     add BADMETA "$skill" reviewed "missing metadata.reviewed"
-  elif ! printf '%s' "$rev" | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
+  elif ! grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' <<<"$rev"; then
     add BADMETA "$skill" "$rev" "reviewed must be a quoted YYYY-MM-DD date"
   fi
   return 0
@@ -151,7 +151,7 @@ check_system() {
     [ -n "${SYSTEM_IDS// /}" ] || continue   # no registry read: reported once, by run_static
     case "$SYSTEM_IDS$OWN_IDS" in *" $id "*) continue ;; esac
     # With no project map an own id cannot be told from a typo, so only its form is checked.
-    [ "$MAP_READ" = 0 ] && printf '%s' "$id" | grep -qE '^[a-z][a-z-]*$' && continue
+    [ "$MAP_READ" = 0 ] && grep -qE '^[a-z][a-z-]*$' <<<"$id" && continue
     add SYSTEM "$skill" "$id" "not a system id (systems.md Systems, a project's own systems in project-map.json, or any)"
   done
   [ "$any" = 0 ] || [ "${#ids[@]}" -eq 1 ] || add SYSTEM "$skill" any "any stands alone: a skill every system uses names no other"

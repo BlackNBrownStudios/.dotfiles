@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # session-preflight.sh on UserPromptSubmit: the first prompt of a session gets the project's lessons
-# that match it, less the ones turn 1 already carried, logged as delivered; a later prompt and a
-# prompt nothing matches get nothing.
+# that match it (a dispatched session's: its item title), less the ones turn 1 already carried,
+# logged as delivered; a later prompt and a prompt nothing matches get nothing.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -89,6 +89,47 @@ prompt() { # SID PROMPT
   [ ! -e "$SANDBOX/run/lessons-shown/s5" ] || fail "a resume after the first prompt left a file"
 }
 
+@test "a dispatched session's first prompt matches its item title, not its brief" {
+  git -C "$REPO" init -q .
+  # The queue answers once $SANDBOX/up exists, so a test can make the startup lookup miss.
+  printf '#!/usr/bin/env bash\n[ -e %q ] && [ "$1" = show ] && echo %s\n' "$SANDBOX/up" \
+    "'{\"title\":\"x P2: waybar chip click target\"}'" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  export AGENT_QUEUE_ITEM=x-p2
+  # The brief's words match the nightly lesson; the item title does not.
+  brief="Phase 2 of the plan /home/x/nightly.md: give the nightly test run one owner, then fix it"
+  # Startup got the title: what it matched is left out, and the brief adds nothing.
+  touch "$SANDBOX/up"
+  bash "$HOOK" <<<'{"source":"startup","session_id":"s9"}' >/dev/null
+  run cat "$SANDBOX/run/lessons-shown/s9"
+  [[ "$output" == *"click target"* ]] || fail "startup matched the title: $output"
+  run prompt s9 "$brief"
+  assert_success
+  assert_output ""
+  # Startup's lookup missed, and so did the first prompt's: that prompt adds nothing and the next
+  # one tries again, with the title's lessons and still none from the brief.
+  rm "$SANDBOX/up"
+  bash "$HOOK" <<<'{"source":"startup","session_id":"s10"}' >/dev/null
+  [ ! -e "$SANDBOX/run/lessons-shown/s10" ] || fail "a missed lookup recorded lessons"
+  run prompt s10 "$brief"
+  assert_success
+  assert_output ""
+  [ ! -e "$SANDBOX/run/lessons-shown/s10.done" ] || fail "a missed lookup spent the first prompt"
+  touch "$SANDBOX/up"
+  run prompt s10 "$brief"
+  assert_success
+  ctx=$(jq -r .hookSpecificOutput.additionalContext <<<"$output")
+  [[ "$ctx" == "## Lessons for this work ("*" matched on its queue item's title)"$'\n'* ]] || fail "header: $ctx"
+  [[ "$ctx" == *"click target"* && "$ctx" != *"Nightly reds"* ]] || fail "lessons: $ctx"
+  # An item that never resolves gets one retry, then the prompt is spent with no lessons.
+  rm "$SANDBOX/up"
+  run prompt s11 "$brief"
+  assert_output ""
+  run prompt s11 "$brief"
+  assert_output ""
+  [ -e "$SANDBOX/run/lessons-shown/s11.done" ] || fail "the retry never ended"
+}
+
 @test "a prompt far past the argument size limit is cut, not dropped" {
   { printf 'make the waybar chip width smaller '; head -c 300000 /dev/zero | tr '\0' x; } > "$SANDBOX/big"
   run bash -c 'jq -nc --rawfile p "$1" "{hook_event_name: \"UserPromptSubmit\", session_id: \"s6\", prompt: \$p}" | bash "$2"' _ "$SANDBOX/big" "$HOOK"
@@ -119,5 +160,9 @@ prompt() { # SID PROMPT
   [[ "$ctx" == "## Plans whose titles match the first prompt"* ]] || fail "header: $ctx"
   [[ "$ctx" == *"- Agent-runtime board ledger, then cut it to reds ("*"phases 0/1"*"pasted-content-id-d99b-delightful-leaf.md"* ]] || fail "plan: $ctx"
   run prompt s8 "set up the kubernetes ingress"
+  assert_output ""
+  # A dispatched session's first prompt is its brief, which names its own plan: no plans section.
+  AGENT_QUEUE_ITEM=x-p2 run prompt s9 "did we finish the agent-runtime board ledger cut"
+  assert_success
   assert_output ""
 }

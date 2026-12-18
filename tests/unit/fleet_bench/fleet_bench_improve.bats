@@ -68,7 +68,7 @@ bats_require_minimum_version 1.5.0
   assert_success
   assert_output 'ar-92 claims revert_rate from 0.25'
   run grep ' add ' "$NLOG"
-  assert_output 'ptask agent-runtime --agent add fix(ci): retry flaky steps once #kpi/revert_rate #size/s --detail check: kpi revert_rate from 0.25 (max 0.1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
+  assert_output 'ptask agent-runtime --owner agent add fix(ci): retry flaky steps once #kpi/revert_rate #size/s --detail check: kpi revert_rate from 0.25 (max 0.1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench'
   run jq -c 'del(.at)' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '{"type":"claim","kpi":"revert_rate","subject":"ar-92","from":0.25,"bound":"max","threshold":0.1}'
   # a size the text already carries is kept
@@ -207,7 +207,7 @@ check_fixture() {
   "$SUBJECT_TRIAGE" retro
   run grep ' add ' "$NLOG"
   # no done item landed ar-3, so the bare pr:983 names no repo
-  assert_output 'ptask agent-runtime --agent add fix(kpi): find why merged_prs went from 8 to 2 after PR 983 (repo unknown); revert it only if it is the cause #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench --cause kpi:merged_prs'
+  assert_output 'ptask agent-runtime --owner agent add fix(kpi): find why merged_prs went from 8 to 2 after PR 983 (repo unknown); revert it only if it is the cause #kpi/merged_prs #high #size/s --detail check: kpi merged_prs from 2 (min 1), read 14d after the PR lands; kpi-thresholds is not edited --why runtime-fault --origin fleet-bench --cause kpi:merged_prs'
   run jq -c 'select(.subject == "ar-92") | del(.at)' "$FLEET_BENCH_DIR/effect.jsonl"
   assert_output '{"type":"claim","kpi":"merged_prs","subject":"ar-92","from":2,"bound":"min","threshold":1}'
   : > "$NLOG"
@@ -257,7 +257,7 @@ check_fixture() {
   assert_success
   assert_line --partial 'started on the human sheet, left there'
   assert_line '0'
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 0
   # Negative control: an open, unstarted copy is no person's work, so the red is the agent board's again
   # (triage_twins then drops the copy).
@@ -265,7 +265,7 @@ check_fixture() {
   run up
   assert_success
   assert_line '1'
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 1
 }
 
@@ -325,9 +325,9 @@ check_fixture() {
   assert_success
   refute_output --partial 'board write failed'
   assert_output --partial '0 added, 1 refreshed, 1 twins dropped'
-  run grep -c -- '--agent drop ar-32 --dup ar-31$' "$NLOG"
+  run grep -c -- '--owner agent drop ar-32 --dup ar-31$' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent edit ar-31 --text check(watch): spend tripped since 2026-11-25 #size/s --detail z$' "$NLOG"
+  run grep -c -- '--owner agent edit ar-31 --text check(watch): spend tripped since 2026-11-25 #size/s --detail z$' "$NLOG"
   assert_output 1
   run grep -c 'spend tripped since' "$BOARD"
   assert_output 1
@@ -338,9 +338,9 @@ check_fixture() {
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): spend tripped since' 'check(watch): spend tripped since 2026-11-26, w' '#high')
   run up
   assert_success
-  run grep -c -- '--agent drop' "$NLOG"
+  run grep -c -- '--owner agent drop' "$NLOG"
   assert_output 0
-  run grep -c -- '--agent edit ar-31 --text ' "$NLOG"
+  run grep -c -- '--owner agent edit ar-31 --text ' "$NLOG"
   assert_output 1
   # A hand row with no id or cause ahead of a row being done: the key's row is the first with its cause (the one
   # being done), the open twin after it is dropped as its dup, and the hand row is left.
@@ -353,11 +353,11 @@ check_fixture() {
   run up
   assert_success
   refute_output --partial 'board write failed'
-  run grep -c -- '--agent drop' "$NLOG"
+  run grep -c -- '--owner agent drop' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent drop ar-31 --dup ar-33$' "$NLOG"
+  run grep -c -- '--owner agent drop ar-31 --dup ar-33$' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent edit ar-33 --text ' "$NLOG"
+  run grep -c -- '--owner agent edit ar-33 --text ' "$NLOG"
   assert_output 1
   run grep -c 'spend tripped since hand' "$BOARD"
   assert_output 1
@@ -371,20 +371,20 @@ check_fixture() {
   run up
   assert_success
   assert_output --partial '0 added'
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 0
   # twice more: still the one open row on the key
   run up
   run up
   run grep -c 'triage-coverage tripped since' "$BOARD"
   assert_output 1
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 0
   # Negative control: with no row on the key the same pass files exactly one
   : > "$NLOG"
   rows=$(printf '%s\t%s\t%s\n' 'check(watch): other-watch tripped since' 'check(watch): other-watch tripped since 2026-12-08' '#high')
   run up
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 1
 }
 
@@ -406,7 +406,7 @@ check_fixture() {
   assert_output --partial '1 added'
   run up
   assert_success
-  run grep -c -- '--agent add check(alert): NodeDown hp-victus firing' "$NLOG"
+  run grep -c -- '--owner agent add check(alert): NodeDown hp-victus firing' "$NLOG"
   assert_output 1
   run grep -c 'NodeDown hp-victus firing' "$BOARD"
   assert_output 1
@@ -543,7 +543,7 @@ check_fixture() {
   assert_output 0
   run grep -c 'guard 1b2c3d4e' "$BOARD"
   assert_output 1
-  run grep -c -- '--agent retire --origin fleet-bench --within check.lesson: --keep' "$NLOG"
+  run grep -c -- '--owner agent retire --origin fleet-bench --within check.lesson: --keep' "$NLOG"
   assert_output 1
   # NEGATIVE CONTROL: a retire the board refuses is said, and the row stays
   board_row ' ' 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'

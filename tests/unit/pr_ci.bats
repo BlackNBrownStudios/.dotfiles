@@ -209,6 +209,14 @@ $(idjob 'fix tests fail on the base' CANCELLED 48233639630 148065306541 2026-12-
   ann 148065306566 "not ok 3 a pane keeps its title"$'\n'"$reg"
   run stepped <<<"$pr"
   assert_output 'FAIL false 3,-'
+  # ar-10263: a fast shard's test step cut at its own timeout-minutes is a cut as the job guard's was; a
+  # test failure beside it is the code's
+  ann 148065306566 "The action 'Fast tier shard' has timed out after 10 minutes."
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 3,-'
+  ann 148065306566 "The action 'Fast tier shard' has timed out after 10 minutes." 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,-'
   # switched off, no annotation is read and the job is the code's
   ann 148065306566 "$reg"
   : > "$BATS_TEST_TMPDIR/calls.log"
@@ -221,6 +229,19 @@ $(idjob 'fix tests fail on the base' CANCELLED 48233639630 148065306541 2026-12-
   run pr_ci_steps o/r <<<"$pr"
   assert_failure 1
   assert_output ''
+}
+
+# The cut line is the runner's for tests.yml's fast shard step at its guard, and no other step's (ar-10263).
+@test "PR_CI_PULL_CUT names the fast shard step at its own timeout-minutes, and no other step" {
+  local min
+  min=$(python3 -I -c 'import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
+print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["timeout-minutes"])' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
+  run jq -rn --arg m "The action 'Fast tier shard' has timed out after $min minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
+  assert_output true
+  # NEGATIVE CONTROL: a checkout stall's timeout, kept beside a bats red that adds no line, is not a cut
+  run jq -rn --arg m "The action 'Run actions/checkout@v4' has timed out after 2 minutes." '$m | test($ENV.PR_CI_PULL_CUT)'
+  assert_output false
 }
 
 @test "pr_ci_steps: a Forgejo job, a status and not a PR's JSON pass through or fail, never a gh read" {

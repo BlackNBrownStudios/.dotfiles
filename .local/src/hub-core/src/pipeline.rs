@@ -134,7 +134,7 @@ pub struct Step {
     /// What ends a stop, in the words of the gate that holds (dispatch).
     #[serde(default, deserialize_with = "crate::display::read::next_opt")]
     pub clears: Option<Shown>,
-    /// The gate holding the main lane right now, and its kind (dispatch).
+    /// The gate holding the main lane right now, and its gates.tsv id (dispatch).
     #[serde(default, deserialize_with = "crate::display::read::note_opt")]
     pub held: Option<Shown>,
     pub held_kind: Option<String>,
@@ -360,8 +360,8 @@ pub(crate) mod tests {
         let p = parse(
             r#"{"as_of": 7, "steps": [{"step": "queued", "wip": 3}],
                 "stages": [{"stage": "dispatch", "from": "queued", "to": "running", "wip": 21, "score": 1.06, "verdict": "stopped",
-                "measure": 64, "measure_bound": 60, "held": "slots, 41 live", "held_kind": "slots",
-                "clears": "Clears when a session ends", "why": [{"reason": "held by slots", "n": 14}],
+                "measure": 64, "measure_bound": 60, "held": "pace target: 41 live", "held_kind": "pace",
+                "clears": "Clears when a session ends", "why": [{"reason": "held by pace", "n": 14}],
                 "problems_n": 1,
                 "problems": [{"ts": "t", "subject": "a", "kind": "failed", "why": "", "n": 2}]}]}"#,
         )
@@ -380,7 +380,7 @@ pub(crate) mod tests {
                 d.clears.as_ref().map(Shown::full),
                 d.why[0].n
             ),
-            (Some("slots"), Some("Clears when a session ends"), 14)
+            (Some("pace"), Some("Clears when a session ends"), 14)
         );
         assert_eq!(p.step("running"), None);
         // A step from before the fields existed reads None and no reasons, never ok.

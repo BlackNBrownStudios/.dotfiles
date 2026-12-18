@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 /// Directory names under a search root that hold machine-written logs, release notes or task
 /// boards rather than knowledge: `_log` is the knowledge engine's diary, `versions` and
-/// `agent` are lab release notes and agent boards (the largest files in lab/, and all rows).
+/// `agent` are lab release and agent notes (the largest files in lab/, and all rows).
 const SKIP_DIRS: [&str; 3] = ["_log", "versions", "agent"];
 /// Field weights for BM25F. Title, tags and path name the topic; the body only mentions it.
 const W_TITLE: f64 = 3.0;

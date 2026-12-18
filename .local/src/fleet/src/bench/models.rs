@@ -9,6 +9,7 @@
 //! still reads the log through that file until it is ported.
 
 use super::board;
+use super::items::sids;
 use super::kpi::{put, round_to, Obj};
 use super::live::epoch;
 use crate::json::{self, Value};
@@ -290,11 +291,6 @@ fn finished_since(v: &Value, t: i64) -> bool {
         Value::Str(s) => epoch(s).is_some_and(|e| e >= t),
         _ => false,
     }
-}
-
-pub(super) fn sids(v: &Value) -> Vec<&str> {
-    let s = v.at("sessions").as_str().unwrap_or("");
-    s.split(' ').filter(|x| !x.is_empty()).collect()
 }
 
 type Pair = (

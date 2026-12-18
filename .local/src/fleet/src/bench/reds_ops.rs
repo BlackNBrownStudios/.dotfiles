@@ -59,6 +59,10 @@
 //!   [LASTRUN [NOW]]`: stale past three intervals; `watch-paused W --watches DIR`.
 //! - `watch-uncovered STATE_DIR W --quarantine DIR`: each red line no quarantine cover has;
 //!   `watch-quarantined STATE_DIR W [NOW] --quarantine DIR`: an open quarantine covers every red.
+//! - `health-rows --parts FILE --tags FILE [--watches DIR --state DIR [--now EPOCH]]`: each part of
+//!   the fleet joined to the watches that probe it (findings.rs health_rows); with the dirs, a watch
+//!   not read yet on a fresh Sentinel state is PENDING. `health-coverage --rows FILE`:
+//!   `fleet-bench health --coverage`'s lines over those rows.
 //!
 //! The hold ops (hold_reds and hold_streak's math; every merge is `{slug, repo, n, sha, at}`):
 //!
@@ -82,7 +86,7 @@ use super::cli::{
     first_at, flags_only, known_flags, need, number, print, routes_ctx, stdin_bytes, stdin_value,
     stdin_values, text_of, whole, Fail,
 };
-use super::{board, holds, ledger, reds, routes, triage, watch};
+use super::{board, findings, holds, ledger, reds, routes, triage, watch};
 use crate::call::Call;
 use crate::json;
 use std::path::Path;
@@ -101,6 +105,8 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         "triage-watch-rows" | "triage-watch-keys" | "triage-watch-tripped" => watch_reds_op(c)?,
         "watch-level" | "watch-stale" | "watch-uncovered" | "watch-quarantined"
         | "watch-paused" => watch_op(c)?,
+        "health-rows" => op_health(c)?,
+        "health-coverage" => op_health_coverage(c)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -497,6 +503,27 @@ fn asks_op(c: &Call) -> Result<(), Fail> {
         op => return Err(Fail::Usage(format!("no op {op}"))),
     };
     print(&text.map_err(Fail::Read)?)
+}
+
+fn op_health(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--parts", "--tags", "--watches", "--state", "--now"])?;
+    let (parts, tags) = (need(c, "--parts")?, need(c, "--tags")?);
+    let (parts, mut tags) = (text_of(Some(parts))?, text_of(Some(tags))?);
+    if let (Some(w), Some(s)) = (c.flag("--watches"), c.flag("--state")) {
+        let now = match c.flag("--now") {
+            Some(_) => whole(c, "--now")?,
+            None => crate::clock::now(),
+        };
+        tags = findings::pending_tags(&tags, w, s, now);
+    }
+    print(&findings::health_rows(&parts, &tags))
+}
+
+fn op_health_coverage(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--rows"])?;
+    print(&findings::health_coverage(&text_of(Some(need(
+        c, "--rows",
+    )?))?))
 }
 
 #[cfg(test)]

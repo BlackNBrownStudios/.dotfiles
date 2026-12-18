@@ -159,7 +159,7 @@ else
     ok "updated GATUS_BASE=$GATUS (other settings preserved)"
 fi
 
-if [ ! -e "$CFG_DIR/token" ] || [ "$(tr -d '[:space:]' < "$CFG_DIR/token" 2>/dev/null)" != "$TOKEN" ]; then
+if [ ! -e "$CFG_DIR/token" ] || [ "$(tr -d '[:space:]' 2>/dev/null < "$CFG_DIR/token")" != "$TOKEN" ]; then
     printf '%s' "$TOKEN" > "$CFG_DIR/token"
     chmod 600 "$CFG_DIR/token"
     ok "token written (mode 600)"
@@ -198,7 +198,7 @@ BOOT_EOF
     # the phone shows last-seen on the board and is kept off the roster.
     CRON_LINE="*/15 * * * * FLEET_NAME=$NAME FLEET_GROUP=$GROUP $SRC_DIR/push.sh >/dev/null 2>&1"
     existing="$(crontab -l 2>/dev/null || true)"
-    if printf '%s\n' "$existing" | grep -Fq "$SRC_DIR/push.sh"; then
+    if grep -Fq "$SRC_DIR/push.sh" <<<"$existing"; then
         ok "crontab already runs push.sh - left untouched"
     else
         { printf '%s\n' "$existing" | sed '/^$/d'; printf '%s\n' "$CRON_LINE"; } | crontab -

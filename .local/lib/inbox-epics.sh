@@ -25,7 +25,7 @@ epics_open() {
 epics_of() { awk -F'\t' -v p="$1" '$2 == p' <<<"$2"; }
 
 # epic_known <id> <project> <epics>: is this an open epic of the project?
-epic_known() { [ -n "$1" ] && epics_of "$2" "$3" | cut -f1 | grep -qxF -- "$1"; }
+epic_known() { [ -n "$1" ] && grep -qxF -- "$1" <<<"$(epics_of "$2" "$3" | cut -f1)"; }
 
 # epic_checked <row> <project> <epics>: the row with any `#of/` off it that names no open epic of
 # the project. The row is the person's words, so a bad pick costs the tag and never the row.

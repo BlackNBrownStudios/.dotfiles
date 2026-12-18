@@ -1,4 +1,4 @@
-//! `notes projects --intake`: a paused board takes no new agent row but the person's own words,
+//! `notes projects --intake`: a paused project takes no new agent row but the person's own words,
 //! and one flip reopens it. Run as the real binary against a throwaway HOME.
 
 use std::fs;
@@ -26,7 +26,7 @@ impl Home {
         let root = std::env::temp_dir().join(format!("intake-pause-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let proj = root.join("notes/projects/current/demo");
-        fs::create_dir_all(proj.join("agent")).unwrap();
+        fs::create_dir_all(&proj).unwrap();
         fs::write(
             root.join("notes/projects/index.md"),
             "## Current\n- [[projects/current/demo/summary|demo]]\n",
@@ -36,11 +36,6 @@ impl Home {
         fs::write(
             proj.join("README.md"),
             "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n",
-        )
-        .unwrap();
-        fs::write(
-            proj.join("agent/README.md"),
-            "# demo - agent board\nVersion: v0.1.0\n\n## Tasks\n",
         )
         .unwrap();
         fs::write(
@@ -94,10 +89,10 @@ impl Home {
         c.output().unwrap()
     }
 
-    /// `ptask demo --agent add` of a ready row: its brief passes the board's door, so only the
+    /// `ptask demo --owner agent add` of a ready row: its brief passes the agent rows' door, so only the
     /// intake switch holds it.
     fn add(&self, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output {
-        let mut args = vec!["ptask", "demo", "--agent", "add"];
+        let mut args = vec!["ptask", "demo", "--owner", "agent", "add"];
         args.extend_from_slice(flags);
         args.extend([
             "--detail",
@@ -114,8 +109,11 @@ impl Home {
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     }
 
-    fn board(&self) -> String {
-        fs::read_to_string(self.0.join("notes/projects/current/demo/agent/README.md")).unwrap()
+    /// The sheet's rows: its text from `## Tasks` on, so a line waiting in its Inbox is not one.
+    fn tasks(&self) -> String {
+        let sheet = self.sheet();
+        let at = sheet.find("## Tasks").expect("a sheet with ## Tasks");
+        sheet[at..].to_string()
     }
 
     fn sheet(&self) -> String {
@@ -132,7 +130,7 @@ fn ok(o: &Output) {
     );
 }
 
-/// The intake runner: the one automated writer whose row reaches the board, so the pause is what holds it.
+/// The intake runner: the one automated writer whose row reaches the sheet, so the pause is what holds it.
 const MACHINE: [(&str, &str); 1] = [("AGENTCTL_NAME", "inbox-triage")];
 const ROW: &str = "fix(a1): the export stalls #size/s";
 /// The agentctl stub reads inbox-triage off, so a session files its own row (ar-7422).
@@ -153,7 +151,7 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
         err.contains("paused for intake") && err.contains("--set open"),
         "{err}"
     );
-    assert!(!h.board().contains("export stalls"), "{}", h.board());
+    assert!(!h.tasks().contains("export stalls"), "{}", h.tasks());
     // The person's own words still pass, from a session filing its own row while triage is off.
     ok(&h.add(
         &[("CLAUDE_CODE_SESSION_ID", "abcdef0123456789"), TRIAGE_OFF],
@@ -165,8 +163,8 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
     assert_eq!(h.intake(), "open");
     assert!(!h.sheet().contains("#intake/paused"), "{}", h.sheet());
     ok(&h.add(&MACHINE, &[], ROW));
-    assert!(h.board().contains("export stalls"), "{}", h.board());
-    assert!(h.board().contains("json flag"), "{}", h.board());
+    assert!(h.tasks().contains("export stalls"), "{}", h.tasks());
+    assert!(h.tasks().contains("json flag"), "{}", h.tasks());
     let bad = h.run(&["projects", "--intake", "demo", "--set", "stopped"], &[]);
     assert!(!bad.status.success());
 }
@@ -178,7 +176,7 @@ fn an_intake_hold_closes_no_board_and_a_paused_board_still_refuses() {
     h.hold();
     assert_eq!(h.intake(), "open");
     ok(&h.add(&MACHINE, &[], ROW));
-    assert!(h.board().contains("export stalls"), "{}", h.board());
+    assert!(h.tasks().contains("export stalls"), "{}", h.tasks());
     // NEGATIVE CONTROL: the per-project pause still refuses a new agent row, hold or not.
     h.pause();
     let o = h.add(
@@ -190,7 +188,7 @@ fn an_intake_hold_closes_no_board_and_a_paused_board_still_refuses() {
     assert_eq!(o.status.code(), Some(6), "{err}");
     assert!(err.contains("paused for intake"), "{err}");
     assert!(!err.contains("intake hold"), "{err}");
-    assert!(!h.board().contains("import drops"), "{}", h.board());
+    assert!(!h.tasks().contains("import drops"), "{}", h.tasks());
 }
 
 #[test]
@@ -335,23 +333,19 @@ impl Home {
         ok(&self.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
     }
 
-    /// An agent board holding one big open row, `dm-2`, under the epic `dm-1` on the human sheet.
+    /// One big open agent row, `dm-2`, under the human's epic `dm-1`.
     fn big_row(&self) {
         let proj = self.0.join("notes/projects/current/demo");
         fs::write(
             proj.join("README.md"),
-            "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] epic(a1): exports and the menu work <!-- id:dm-1 -->\n",
-        )
-        .unwrap();
-        fs::write(
-            proj.join("agent/README.md"),
-            "# demo - agent board\nVersion: v0.1.0\n\n## Tasks\n- [ ] fix(a1): the export stalls and the menu fails on resume #high #size/l #of/dm-1 <!-- id:dm-2 -->\n",
+            "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] epic(a1): exports and the menu work <!-- id:dm-1 -->\n\
+             - [ ] fix(a1): the export stalls and the menu fails on resume #high #size/l #of/dm-1 #owner/agent <!-- id:dm-2 -->\n",
         )
         .unwrap();
     }
 
     fn split(&self, env: &[(&str, &str)], rows: &[&str]) -> Output {
-        let mut args = vec!["ptask", "demo", "--agent", "split", "dm-2"];
+        let mut args = vec!["ptask", "demo", "--owner", "agent", "split", "dm-2"];
         for r in rows {
             args.extend(["--as", r]);
         }
@@ -372,7 +366,7 @@ fn on_a_paused_board_a_fault_happening_now_files_and_a_high_reason_still_waits()
         &[],
         "fix(a1): the board is down #urgent #why/outage #size/s",
     ));
-    assert!(h.board().contains("the board is down"), "{}", h.board());
+    assert!(h.tasks().contains("the board is down"), "{}", h.tasks());
     // NEGATIVE CONTROLS: a runtime fault at high still waits; a session's plain improvement is
     // refused by the evidence gate, which every board runs before the pause (gate.rs).
     for (held, why) in [
@@ -390,7 +384,7 @@ fn on_a_paused_board_a_fault_happening_now_files_and_a_high_reason_still_waits()
         assert_eq!(o.status.code(), Some(6), "{held}: {err}");
         assert!(err.contains(why), "{err}");
     }
-    let board = h.board();
+    let board = h.tasks();
     assert!(
         !board.contains("reaped item") && !board.contains("chip colours"),
         "{board}"
@@ -405,7 +399,7 @@ fn on_a_paused_board_a_split_files_its_children_and_closes_the_parent_in_one_wri
     // A `#from/` typed on a row is the caller's, and the split's own replaces it.
     let menu = MENU.replacen("#size/s", "#size/s #from/zz-9", 1);
     ok(&h.split(&SESSION, &[EXPORT, &menu]));
-    let board = h.board();
+    let board = h.tasks();
     let line = |needle: &str| {
         board
             .lines()
@@ -454,7 +448,7 @@ fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
     h.big_row();
     h.pause();
     assert!(!h.split(&SESSION, &[EXPORT, EXPORT]).status.success());
-    assert!(!h.board().contains("dm-3"), "{}", h.board());
+    assert!(!h.tasks().contains("dm-3"), "{}", h.tasks());
     // NEGATIVE CONTROL: a row with no brief is not ready, so nothing is written, the parent stays open.
     let h = Home::new();
     h.big_row();
@@ -464,7 +458,7 @@ fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
         &[EXPORT, "fix(a2): the menu fails on resume #high #size/s"],
     );
     assert!(!o.status.success());
-    let board = h.board();
+    let board = h.tasks();
     assert!(
         board.contains("- [ ] fix(a1): the export stalls and the menu fails")
             && !board.contains("dm-3"),
@@ -502,10 +496,10 @@ fn a_split_with_its_admission_row_off_waits_on_the_pause_like_any_new_row() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(6), "{err}");
     assert!(
-        h.board()
+        h.tasks()
             .contains("- [ ] fix(a1): the export stalls and the menu fails"),
         "{}",
-        h.board()
+        h.tasks()
     );
 }
 

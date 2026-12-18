@@ -36,7 +36,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 toolchain_ready() {
   local tc
   tc="$(<tests/rust-toolchain)"
-  command -v rustup >/dev/null 2>&1 && rustup toolchain list 2>/dev/null | grep -q "^$tc" || return 1
+  command -v rustup >/dev/null 2>&1 && grep -q "^$tc" <<<"$(rustup toolchain list 2>/dev/null)" || return 1
   RUSTUP_AUTO_INSTALL=0 RUSTUP_TOOLCHAIN="$tc" bash -c \
     'cargo --version && rustc --version && cargo clippy --version && cargo fmt --version' >/dev/null 2>&1
 }
