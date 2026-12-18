@@ -610,7 +610,10 @@ cmd_handoff() {
   # A head the trunk already holds has no work to carry: the next session starts from the trunk.
   if ! git -C "$dir" merge-base --is-ancestor "$sha" "$trunk" 2>/dev/null; then
     br="$(git -C "$dir" symbolic-ref --short -q HEAD)" || die "$dir is on a detached head: put the work on a branch and push it first"
-    remote="$(git -C "$dir" ls-remote "$rem" "refs/heads/$br" 2>/dev/null | cut -f1)"
+    # With agent-land's credentials (host_creds: a worker's Forgejo bot token), and a read that fails says so
+    # rather than reading as a branch to push.
+    remote="$(host_creds git -C "$dir" ls-remote "$rem" "refs/heads/$br" 2>&1)" || die "$dir cannot read $rem: ${remote##*$'\n'}"
+    remote="$(awk -F'\t' -v r="refs/heads/$br" '$2 == r { print $1 }' <<<"$remote")"
     [ "$remote" = "$sha" ] || die "$br at ${sha:0:12} is not on $rem${remote:+ ($rem has ${remote:0:12})}: push it first (git push $rem $br), so the next session starts from it"
     sv="$br@$sha"
   fi
