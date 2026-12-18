@@ -466,6 +466,11 @@ _outcome_promote() {
         proof_report "$1" FAILED
         return 0
     fi
+    if _sigpipe_kill; then
+        proof_why "killed by SIGPIPE: it wrote to a pipe whose reader had quit (result=${SERVICE_RESULT:-unknown} exit=PIPE)"
+        proof_report "$1" FAILED
+        return 0
+    fi
     proof_why "exited without reporting an outcome (result=${SERVICE_RESULT:-unknown} exit=${EXIT_STATUS:-?})"
     proof_report "$1" STALLED
 }
@@ -509,6 +514,10 @@ _ledger_stop() {
     rm -f "$d/run"
 }
 
+# A runner gets SIGPIPE at its default (agentctl@.service IgnoreSIGPIPE=no, ar-10085), and systemd counts a death
+# by it as a clean exit (result=success), so the stop hook names it from EXIT_CODE and EXIT_STATUS instead.
+_sigpipe_kill() { [ "${EXIT_CODE:-}" = killed ] && [ "${EXIT_STATUS:-}" = PIPE ]; }
+
 # _report_stop NAME: the stop lifecycle, appending to cmd_report's kvs.
 _report_stop() {
     local name="$1"
@@ -518,6 +527,8 @@ _report_stop() {
     # not hold the fleet lease (fleet-lease), which is no fault and writes no status (_skip_kvs).
     if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
         mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name")
+    elif _sigpipe_kill; then
+        kvs+=(state=error "detail=result=${SERVICE_RESULT:-success} exit=PIPE (killed by SIGPIPE)")
     elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
         kvs+=(state=error "detail=result=${SERVICE_RESULT} exit=${EXIT_STATUS:-?}")
     else
