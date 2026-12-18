@@ -73,7 +73,7 @@ covered_log() {
   assert_line --index 1 --partial "Nightly reds need one owner"
 }
 
-@test "pick --min-terms 3 needs three shared words from a longer query, still two from a short one" {
+@test "pick --min-terms 3 needs three shared terms from a query of four, still two from one of three" {
   run "$BIN" pick -n 1 --matched --min-terms 3 "$F" "nightly owner kubernetes ingress"
   assert_success
   assert_output ""
@@ -84,6 +84,8 @@ covered_log() {
   run "$BIN" pick -n 1 --matched --min-terms 3 "$F" "nightly"
   assert_line --index 1 --partial "Nightly reds need one owner"
   run "$BIN" pick --min-terms 0 "$F" nightly
+  assert_failure 2
+  run "$BIN" pick --min-terms 00 "$F" nightly
   assert_failure 2
 }
 

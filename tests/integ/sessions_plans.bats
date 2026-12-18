@@ -112,7 +112,7 @@ MD
   assert_failure 2
 }
 
-@test "a topic of more than three words needs three shared with a title, so a long prompt's chance pair matches nothing" {
+@test "a topic of more than three terms needs three shared with a title, so a long prompt's chance pair matches nothing" {
   run "$SUBJECT" plans --brief agent-runtime runner another pool
   assert_success
   assert_output ""
