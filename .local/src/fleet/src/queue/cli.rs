@@ -11,7 +11,7 @@
 
 use super::{
     addops, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent, lock, miss,
-    owners, planops, rowparent, store, story, storyops, tags, takesops,
+    owners, phaseresolve, planops, rowparent, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -27,7 +27,14 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-pub(crate) const SWITCHES: [&str; 5] = ["--shared", "--held", "--board-gate", "--json", "--all"];
+pub(crate) const SWITCHES: [&str; 6] = [
+    "--shared",
+    "--held",
+    "--board-gate",
+    "--json",
+    "--all",
+    "--quiet",
+];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
     "--dir",
@@ -695,6 +702,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
             .or_else(|| planops::op(&c))
+            .or_else(|| phaseresolve::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
         {
             return r;

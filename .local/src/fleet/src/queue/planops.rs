@@ -11,12 +11,10 @@ use super::plan::{self, Group};
 use crate::call::{emit, Call};
 use crate::json::{self, Value};
 
-pub(crate) const OPS: [(&str, &[&str]); 6] = [
+pub(crate) const OPS: [(&str, &[&str]); 4] = [
     ("plan-groups", &[]),
     ("plan-item-rows", &["--prefix", "--plan"]),
     ("plan-keys", &["--phases"]),
-    ("plan-resolve", &["--keys"]),
-    ("plan-labelled", &[]),
     ("plan-open", &["--phases", "--keys"]),
 ];
 
@@ -71,8 +69,6 @@ fn run(c: &Call) -> Result<i32, String> {
             plan::keys_of(&list, v(c, "--phases"))
                 .map(|ks| Value::Arr(ks.into_iter().map(Value::Str).collect()).to_json()),
         ),
-        "plan-resolve" => answer(plan::resolve(&list, &json_flag(c, "--keys")?)),
-        "plan-labelled" => answer(Some(plan::labelled(&list))),
         "plan-open" => answer(plan::open_of(
             &list,
             v(c, "--phases"),

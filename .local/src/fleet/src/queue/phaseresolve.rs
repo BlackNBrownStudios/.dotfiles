@@ -1,0 +1,610 @@
+//! `phases-resolve`: an item add --plan filed follows its plan's lines as they read now. Its
+//! `phase_keys:` finds each line again by its words (plan.rs phase_key), else by its P<N> label when
+//! exactly one line carries it; `phases:` takes the numbers those lines sit at, `phase_keys:` their
+//! words now, and a queued item's `after:` the wait its first line's marker gives ([`after_now`]),
+//! unless `keep-after` (a start, which judged the hold already). A line gone from the plan, or written
+//! twice, leaves the item as it is and says so. Why: `phases: 5` went on naming phase 5 after the plan
+//! gained lines above it (ar-3190), and a marker edited from (after P3; ...) to (independent; ...)
+//! read as the line gone, so the item went on waiting on P3 (ar-7789).
+//!
+//! `phases-resolve <file> [keep-after] --held [--quiet] --glue <entry>`: one item, the caller holding
+//! the exclusive lock (list, move: lib/plan.sh phases_resolve). `phases-resolve --all --glue <entry>`:
+//! every queued plan item, each under the lock taken here; fleet-dispatch reap runs it once a pass, and
+//! it says only what it changed, as a line it cannot follow is said by show and the start.
+//!
+//! The plan is read by `<entry> glue plan-phases <plan>` (plan_phase_list, the checklist's one
+//! reader), once per plan per call. The item's header is written in one rewrite (ask/set.rs
+//! write_header).
+//!
+//! Exit: 0 it wrote (the wrapper arms the store hook); 1 nothing to write; EX_DATAERR one item in two
+//! active files; EX_IOERR a write that failed; EX_TEMPFAIL the lock stayed busy (--all).
+
+use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
+use super::plan::{self, Phase};
+use super::store;
+use crate::ask::set::write_header;
+use crate::call::Call;
+use crate::json;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+pub(crate) const OPS: [(&str, &[&str]); 1] =
+    [("phases-resolve", &["--glue", "--held", "--quiet", "--all"])];
+
+pub fn op(c: &Call) -> Option<Result<i32, String>> {
+    if let Err(e) = c.owned(&OPS)? {
+        return Some(Err(e));
+    }
+    Some(run(c))
+}
+
+fn run(c: &Call) -> Result<i32, String> {
+    let mut r = Resolver {
+        dir: c.need("--dir")?.into(),
+        glue: c.need("--glue")?.to_string(),
+        quiet: c.flag("--quiet").is_some(),
+        lists: HashMap::new(),
+    };
+    if c.flag("--all").is_some() {
+        if !c.words.is_empty() || c.flag("--held").is_some() || r.quiet {
+            return Err("usage: agent-queue phases-resolve --all".into());
+        }
+        r.quiet = true;
+        return Ok(r.all(c).unwrap_or_else(|rc| rc));
+    }
+    let file = c.word(0, "an item file")?;
+    let keep_after = match c.words.get(1).map(String::as_str) {
+        None => false,
+        Some("keep-after") if c.words.len() == 2 => true,
+        _ => {
+            return Err(
+                "usage: phases-resolve <file> [keep-after] --held [--quiet] --glue <entry>".into(),
+            )
+        }
+    };
+    if c.flag("--held").is_none() {
+        return Err(
+            "phases-resolve: one item is resolved under the caller's exclusive lock (--held)"
+                .into(),
+        );
+    }
+    Ok(match r.item(Path::new(file), keep_after) {
+        Ok(true) => 0,
+        Ok(false) => EX_NO,
+        Err(rc) => rc,
+    })
+}
+
+struct Resolver {
+    dir: PathBuf,
+    glue: String,
+    quiet: bool,
+    /// Each plan's phase list, read once; None when it could not be read.
+    lists: HashMap<String, Option<Rc<Vec<Phase>>>>,
+}
+
+/// What the header gets: the pairs, the keys dropped, and what is said once it is written.
+#[derive(Default)]
+struct Edit {
+    pairs: Vec<(String, String)>,
+    drop: Vec<&'static str>,
+    said: Vec<String>,
+}
+
+impl Edit {
+    fn set(&mut self, k: &str, v: String) {
+        self.pairs.push((k.to_string(), v));
+    }
+}
+
+fn digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn head(f: &Path, k: &str) -> String {
+    store::header(f, k).unwrap_or_default()
+}
+
+impl Resolver {
+    fn list(&mut self, plan: &str) -> Option<Rc<Vec<Phase>>> {
+        let glue = &self.glue;
+        self.lists
+            .entry(plan.to_string())
+            .or_insert_with(|| {
+                let (rc, out) = super::hold::run(glue, &["glue", "plan-phases", plan], &[]);
+                (rc == 0)
+                    .then(|| plan::phases(&out).ok().map(Rc::new))
+                    .flatten()
+            })
+            .clone()
+    }
+
+    /// Say a refusal to follow a line, unless quiet (the sweep).
+    fn note(&self, e: &mut Edit, why: String) {
+        if !self.quiet {
+            e.said.push(why);
+        }
+    }
+
+    /// One item: Ok(true) when it wrote.
+    fn item(&mut self, f: &Path, keep_after: bool) -> Result<bool, i32> {
+        let (keys, plan) = (head(f, "phase_keys"), head(f, "plan"));
+        if keys.is_empty() || !Path::new(&plan).is_file() {
+            return Ok(false);
+        }
+        let (cur, slug) = (head(f, "phases"), head(f, "slug"));
+        let (Some(kv), Some(list)) = (json::parse(&keys), self.list(&plan)) else {
+            return Ok(false);
+        };
+        let Some(now) = plan::resolve(&list, &kv) else {
+            return Ok(false);
+        };
+        let mut e = Edit::default();
+        if now == "?" {
+            self.note(&mut e, format!("agent-queue: {slug}: a phase line it was filed for is gone from {plan}, or written twice, so phases: {cur} is kept (agent-queue set {slug} phases=<N>)"));
+            return self.write(f, e);
+        }
+        if now.is_empty() {
+            return Ok(false);
+        }
+        let (now, nkeys) = now.split_once('\t').unwrap_or((&now, &now));
+        if now != cur {
+            e.set("phases", now.to_string());
+            e.said.push(format!(
+                "agent-queue: {slug}: phases: {cur} -> {now}, where its lines sit in {plan} now"
+            ));
+        }
+        if nkeys != keys {
+            e.set("phase_keys", nkeys.to_string());
+            e.said.push(format!(
+                "agent-queue: {slug}: phase_keys: {nkeys}, as its lines read in {plan} now"
+            ));
+        }
+        let path = f.to_string_lossy();
+        if !keep_after && store::state_of(&self.dir, &path) == "queued" {
+            let first = now.split(' ').next().unwrap_or("");
+            self.after_now(f, &plan, &list, first, &slug, &mut e)?;
+        }
+        self.write(f, e)
+    }
+
+    /// The edit written, then said; Ok(true) when there was one.
+    fn write(&self, f: &Path, e: Edit) -> Result<bool, i32> {
+        let wrote = !e.pairs.is_empty() || !e.drop.is_empty();
+        if wrote {
+            if let Err(err) = write_header(f, &e.pairs, &e.drop) {
+                eprintln!("agent-queue: cannot write {}: {err}", f.display());
+                return Err(EX_IOERR);
+            }
+        }
+        for s in e.said {
+            eprintln!("{s}");
+        }
+        Ok(wrote)
+    }
+
+    /// A queued plan item's `after:` entries that name its plan's other phases (`<prefix>-p<N>`, the
+    /// slugs add --plan gave them) become the wait its line's marker gives now, read by plan::groups as
+    /// add --plan reads it: (independent) none, (after N; ...) phase N's item, no marker the open phase
+    /// before it. Entries outside the plan (--after, a board row) stay. A phase number names its slug
+    /// only on a P<N>-labelled line, since an unlabelled line's number moves when lines go in above it;
+    /// a named phase on an unlabelled line, or with no item (kept on its row, landed by another item),
+    /// leaves `after:` as it is, and so does an `after:` set by hand (`after_by_hand:`, set), which the
+    /// marker must not undo, and a plan copy that is not the one the item was filed from ([`behind`]).
+    fn after_now(
+        &self,
+        f: &Path,
+        plan: &str,
+        list: &[Phase],
+        first: &str,
+        slug: &str,
+        e: &mut Edit,
+    ) -> Result<(), i32> {
+        let Some((prefix, n)) = slug.rsplit_once("-p") else {
+            return Ok(());
+        };
+        if !digits(first) || !digits(n) || prefix.is_empty() || !head(f, "after_by_hand").is_empty()
+        {
+            return Ok(());
+        }
+        // A plan whose markers do not parse gives no wait to follow: after: stays, and a reader is told why.
+        let groups = match plan::groups(list) {
+            Ok(g) => g,
+            Err(why) => {
+                self.note(e, format!("agent-queue: {slug}: after: is kept, as the markers of {plan} do not parse: --plan {plan}: could not read its Phases checklist: {why}"));
+                return Ok(());
+            }
+        };
+        // Its first phase in no open group (ticked or deferred): there is no wait to follow.
+        let Some(i) = groups
+            .iter()
+            .position(|g| g.phases.iter().any(|p| p.to_string() == first))
+        else {
+            return Ok(());
+        };
+        let want: Vec<String> = match groups[i].dep.as_str() {
+            "base" => vec![],
+            "chain" if i == 0 => vec![],
+            "chain" => groups[i - 1]
+                .phases
+                .first()
+                .map(u64::to_string)
+                .into_iter()
+                .collect(),
+            dep => dep
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|w| !w.is_empty())
+                .map(str::to_string)
+                .collect(),
+        };
+        let cur = head(f, "after");
+        let sib_of = format!("{prefix}-p");
+        let (mut keep, mut sib) = (Vec::new(), Vec::new());
+        for s in cur.split_whitespace() {
+            match s.strip_prefix(&sib_of) {
+                Some(n) if digits(n) => sib.push(n),
+                _ => keep.push(s.to_string()),
+            }
+        }
+        // Already the wait its line gives: nothing to map, and nothing said on every reap pass.
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        let want_refs: Vec<&str> = want.iter().map(String::as_str).collect();
+        if set(&want_refs) == set(&sib) {
+            return Ok(());
+        }
+        let shown = if cur.is_empty() { "none" } else { cur.as_str() };
+        if let Some(why) = behind(f, plan, list, &sib) {
+            self.note(
+                e,
+                format!("agent-queue: {slug}: after: {cur} is kept, as {plan} here {why}"),
+            );
+            return Ok(());
+        }
+        let labelled = plan::labelled(list);
+        let labelled: BTreeSet<&str> = labelled.split(' ').collect();
+        let mut sibs = Vec::new();
+        for n in &want {
+            let s = format!("{sib_of}{n}");
+            if !labelled.contains(n.as_str()) || !self.has_item(&s)? {
+                self.note(e, format!("agent-queue: {slug}: its line in {plan} waits on phase {n}, which has no P{n} label or no item {s}, so after: {shown} is kept"));
+                return Ok(());
+            }
+            sibs.push(s);
+        }
+        keep.extend(sibs);
+        let new = keep.join(" ");
+        if new.is_empty() {
+            e.drop.push("after");
+        } else {
+            e.set("after", new.clone());
+        }
+        let new_shown = if new.is_empty() { "none" } else { new.as_str() };
+        e.said.push(format!(
+            "agent-queue: {slug}: after: {shown} -> {new_shown}, as its line in {plan} reads now"
+        ));
+        Ok(())
+    }
+
+    /// find_item <slug> any under the held lock: an active copy, else a done one. Two active copies
+    /// stop the call, as store_rc stopped the bash.
+    fn has_item(&self, slug: &str) -> Result<bool, i32> {
+        let copies = store::active_copies(&self.dir, slug);
+        match copies.len() {
+            0 => Ok(store::latest_done(&self.dir, slug).is_some()),
+            1 => Ok(true),
+            _ => {
+                eprintln!("agent-queue: {}", twins(slug, &copies));
+                Err(EX_DATAERR)
+            }
+        }
+    }
+
+    /// `--all`: every queued item with phase_keys:, each resolved under the exclusive lock.
+    fn all(&mut self, c: &Call) -> Result<i32, i32> {
+        let queued = self.dir.join("queued");
+        let Ok(rd) = std::fs::read_dir(&queued) else {
+            return Ok(0);
+        };
+        let mut files: Vec<PathBuf> = rd
+            .filter_map(|d| d.ok().map(|d| d.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "md"))
+            .collect();
+        files.sort();
+        let slugs: Vec<String> = files
+            .iter()
+            .filter(|f| !head(f, "phase_keys").is_empty())
+            .map(|f| head(f, "slug"))
+            .filter(|s| !s.is_empty())
+            .collect();
+        for slug in slugs {
+            let _held = match take_exclusive(c, &self.dir) {
+                Ok(Ok(held)) => held,
+                Ok(Err(busy)) => return Err(busy),
+                Err(why) => {
+                    eprintln!("agent-queue: store: {why}");
+                    return Err(EX_IOERR);
+                }
+            };
+            let copies = store::active_copies(&self.dir, &slug);
+            if copies.len() > 1 {
+                eprintln!("agent-queue: {}", twins(&slug, &copies));
+                return Err(EX_DATAERR);
+            }
+            if let Some(f) = copies
+                .first()
+                .filter(|f| f.parent() == Some(queued.as_path()))
+            {
+                self.item(f, false)?;
+            }
+        }
+        Ok(0)
+    }
+}
+
+/// Why this host's copy of `plan` is not the one the item `f` was filed from: older than its
+/// `queued:`, or with no line for a phase its `after:` names. The item syncs on store-sync's --now
+/// write and the plan on its timer (ar-7949).
+fn behind(f: &Path, plan: &str, list: &[Phase], sib: &[&str]) -> Option<String> {
+    let queued = head(f, "queued");
+    let mtime = std::fs::metadata(plan)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64);
+    if let (Some(qs), Some(m)) = (crate::clock::iso_epoch(&queued), mtime) {
+        if m < qs {
+            return Some(
+                "is older than the item, so it is not the copy the item was filed from".into(),
+            );
+        }
+    }
+    let have: BTreeSet<String> = list.iter().map(|p| plan::n_text(&p.n)).collect();
+    sib.iter()
+        .find(|n| !have.contains(**n))
+        .map(|n| format!("has no line for phase {n}, which after: waits on"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::cli::run;
+    use crate::test_util::{write, Scratch};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    const P4_OLD: &str = "P4: wire the inbox (after P3; needs the return path P3 adds)";
+
+    /// The queue at `<scratch>/q`, the plan at `<scratch>/mp.md`, and a glue entry whose
+    /// `glue plan-phases <plan>` prints `<plan>.json`, the list plan_phase_list would give.
+    struct World {
+        s: Scratch,
+        plan: String,
+        glue: String,
+    }
+
+    fn world(name: &str) -> World {
+        let s = Scratch::new(name);
+        let plan = s.0.join("mp.md");
+        write(&plan, "# mp\n");
+        let glue = s.0.join("bin/agent-queue");
+        write(&glue, "#!/bin/sh\ncat \"$3.json\"\n");
+        fs::set_permissions(&glue, fs::Permissions::from_mode(0o755)).unwrap();
+        World {
+            plan: plan.display().to_string(),
+            glue: glue.display().to_string(),
+            s,
+        }
+    }
+
+    impl World {
+        fn q(&self) -> PathBuf {
+            self.s.0.join("q")
+        }
+
+        /// The plan's open lines, each numbered by its P<N> label.
+        fn lines(&self, names: &[&str]) {
+            let list: Vec<String> = names
+                .iter()
+                .map(|n| {
+                    let num: String = n[1..].chars().take_while(char::is_ascii_digit).collect();
+                    let name = crate::json::quote(n);
+                    format!(r#"{{"state":"open","name":{name},"n":{num}}}"#)
+                })
+                .collect();
+            write(
+                Path::new(&format!("{}.json", self.plan)),
+                &format!("[{}]", list.join(",")),
+            );
+        }
+
+        /// An item add --plan filed, its key as add wrote it then.
+        fn item(&self, state: &str, slug: &str, phases: &str, key: &str, after: &str) -> PathBuf {
+            let after = if after.is_empty() {
+                String::new()
+            } else {
+                format!("after: {after}\n")
+            };
+            let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
+            write(
+                &f,
+                &format!(
+                    "slug: {slug}\nproject: game\n{after}plan: {}\nphases: {phases}\nphase_keys: [{}]\nqueued: 2026-12-06T10:00:00Z\n---\nphase\nafter: body\n",
+                    self.plan,
+                    crate::json::quote(key)
+                ),
+            );
+            f
+        }
+
+        fn field(&self, state: &str, slug: &str, k: &str) -> String {
+            let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
+            super::head(&f, k)
+        }
+
+        fn exit(&self, args: &[&str]) -> i32 {
+            let mut v: Vec<String> = vec!["phases-resolve".into()];
+            v.extend(args.iter().map(|a| a.to_string()));
+            v.extend([
+                "--dir".into(),
+                self.q().display().to_string(),
+                "--glue".into(),
+                self.glue.clone(),
+            ]);
+            run(&v)
+        }
+
+        /// `--all`, which takes the lock itself.
+        fn all(&self) -> i32 {
+            let (cmd, caller) = (
+                std::process::id().to_string(),
+                std::os::unix::process::parent_id().to_string(),
+            );
+            let (miss, procs) = (self.s.0.join("miss.jsonl"), self.s.0.join("no-table"));
+            self.exit(&[
+                "--all",
+                "--wait",
+                "1",
+                "--miss-log",
+                miss.to_str().unwrap(),
+                "--proc-locks",
+                procs.to_str().unwrap(),
+                "--cmd-pid",
+                &cmd,
+                "--caller-pid",
+                &caller,
+            ])
+        }
+    }
+
+    /// The bats setup: P3 open, P4 and P5 after P3, P5's item running.
+    fn mp(name: &str) -> World {
+        let w = world(name);
+        w.item("queued", "mp-p3", "3", "P3: the return path", "");
+        w.item("queued", "mp-p4", "4", P4_OLD, "ext-1 mp-p3");
+        w.item(
+            "running",
+            "mp-p5",
+            "5",
+            "P5: docs (after P3; needs the return path P3 adds)",
+            "mp-p3",
+        );
+        w
+    }
+
+    #[test]
+    fn a_marker_edit_moves_a_queued_items_after_and_key_and_back_and_leaves_a_running_one() {
+        let w = mp("pr-marker");
+        w.lines(&[
+            "P3: the return path",
+            "P4: wire the inbox (independent; the human wants it today)",
+            "P5: docs (independent)",
+        ]);
+        assert_eq!(w.all(), 0);
+        assert_eq!(w.field("queued", "mp-p4", "after"), "ext-1");
+        assert_eq!(
+            w.field("queued", "mp-p4", "phase_keys"),
+            r#"["P4: wire the inbox"]"#
+        );
+        assert_eq!(w.field("queued", "mp-p4", "phases"), "4");
+        assert_eq!(w.field("running", "mp-p5", "after"), "mp-p3");
+        let body = fs::read_to_string(w.q().join("queued/20261206-100000-mp-p4.md")).unwrap();
+        assert!(body.ends_with("---\nphase\nafter: body\n"), "{body}");
+        // A second pass has nothing to write.
+        let f = w.item("queued", "mp-p4", "4", "P4: wire the inbox", "ext-1");
+        assert_eq!(w.exit(&[f.to_str().unwrap(), "--held"]), super::EX_NO);
+        // And back: the marker names P3 again.
+        w.lines(&[
+            "P3: the return path",
+            "P4: wire the inbox (after P3; needs the return path P3 adds)",
+            "P5: docs",
+        ]);
+        assert_eq!(w.all(), 0);
+        assert_eq!(w.field("queued", "mp-p4", "after"), "ext-1 mp-p3");
+    }
+
+    #[test]
+    fn an_after_emptied_by_its_marker_is_dropped_and_keep_after_leaves_it() {
+        let w = world("pr-drop");
+        w.item("queued", "mp-p3", "3", "P3: the return path", "");
+        let f = w.item("queued", "mp-p4", "4", P4_OLD, "mp-p3");
+        w.lines(&["P3: the return path", "P4: wire the inbox (independent)"]);
+        let f = f.to_str().unwrap();
+        assert_eq!(w.exit(&[f, "keep-after", "--held"]), 0, "the key moved");
+        assert_eq!(w.field("queued", "mp-p4", "after"), "mp-p3");
+        assert_eq!(w.exit(&[f, "--held", "--quiet"]), 0);
+        let text = fs::read_to_string(f).unwrap();
+        assert!(
+            !text.split("---").next().unwrap().contains("after:"),
+            "{text}"
+        );
+        assert!(text.ends_with("after: body\n"), "{text}");
+    }
+
+    #[test]
+    fn an_after_set_by_hand_a_line_gone_and_an_older_copy_keep_the_item() {
+        let w = mp("pr-keep");
+        w.lines(&[
+            "P3: the return path",
+            "P4: wire the inbox (independent)",
+            "P5: docs",
+        ]);
+        let f = w.q().join("queued/20261206-100000-mp-p4.md");
+        let text = fs::read_to_string(&f).unwrap();
+        write(&f, &text.replace("---\n", "after_by_hand: 1\n---\n"));
+        assert_eq!(w.all(), 0);
+        assert_eq!(w.field("queued", "mp-p4", "after"), "ext-1 mp-p3");
+        assert_eq!(
+            w.field("queued", "mp-p4", "phase_keys"),
+            r#"["P4: wire the inbox"]"#
+        );
+
+        // A label gone: nothing written, said or not.
+        w.lines(&["P3: the return path", "P5: docs"]);
+        let g = w.item("queued", "mp-p4", "4", P4_OLD, "ext-1 mp-p3");
+        let g = g.to_str().unwrap();
+        assert_eq!(w.exit(&[g, "--held", "--quiet"]), super::EX_NO);
+        assert_eq!(w.exit(&[g, "--held"]), super::EX_NO);
+
+        // A plan copy older than the item: after: stays, the key still follows.
+        w.lines(&["P3: the return path", "P4: wire the inbox (independent)"]);
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_765_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&w.plan)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(w.exit(&[g, "--held"]), 0);
+        assert_eq!(w.field("queued", "mp-p4", "after"), "ext-1 mp-p3");
+    }
+
+    #[test]
+    fn a_wait_on_a_phase_with_no_item_or_twins_keeps_or_stops() {
+        let w = world("pr-noitem");
+        let f = w.item("queued", "mp-p4", "4", "P4: wire the inbox", "");
+        w.lines(&["P3: the return path", P4_OLD]);
+        let f = f.to_str().unwrap();
+        assert_eq!(w.exit(&[f, "--held"]), super::EX_NO, "no item mp-p3");
+        w.item("queued", "mp-p3", "3", "P3: the return path", "");
+        let twin = w.q().join("running/20261207-100000-mp-p3.md");
+        write(&twin, "slug: mp-p3\n---\n");
+        assert_eq!(w.exit(&[f, "--held"]), super::EX_DATAERR);
+        assert_eq!(w.field("queued", "mp-p4", "after"), "");
+        fs::remove_file(twin).unwrap();
+        assert_eq!(w.exit(&[f, "--held"]), 0);
+        assert_eq!(w.field("queued", "mp-p4", "after"), "mp-p3");
+    }
+
+    #[test]
+    fn the_op_refuses_a_call_it_cannot_make() {
+        let w = mp("pr-usage");
+        w.lines(&["P3: the return path"]);
+        let f = w.q().join("queued/20261206-100000-mp-p4.md");
+        let f = f.to_str().unwrap();
+        assert_ne!(w.exit(&[f]), 0, "one item needs --held");
+        assert_ne!(w.exit(&[f, "keep", "--held"]), 0);
+        assert_ne!(w.exit(&["--all", "--held"]), 0);
+        assert_eq!(w.exit(&[f, "--held"]), super::EX_NO);
+    }
+}
