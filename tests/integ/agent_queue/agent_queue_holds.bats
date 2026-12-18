@@ -157,6 +157,19 @@ load 'common'
   [ "$(field "$(item queued d)" after)" = "c b" ]
 }
 
+# ar-10417: p11 sat after p14 in a chain p11 <- p12 <- p13 <- p14, so none of the four could start.
+@test "set after= refuses a cycle through other items, and leaves the item as it was" {
+  "$AQ" add --project game --slug a --running "a" >/dev/null
+  "$AQ" add --project game --slug b --after a "b" >/dev/null
+  "$AQ" add --project game --slug c --after b "c" >/dev/null
+  run "$AQ" set a after=c
+  assert_failure
+  assert_output --partial "--after c: a would wait in a cycle (a -> c -> b -> a)"
+  [ -z "$(field "$(item running a)" after)" ]
+  run "$AQ" set c after=a,b
+  assert_success
+}
+
 # ar-10087: four validate items had after: cleared; each read free, was picked every pass, and start refused it.
 @test "set after= refuses to leave a validate item no author, and a validate item with none reads dead" {
   "$AQ" add --project game --slug a --running "a" >/dev/null

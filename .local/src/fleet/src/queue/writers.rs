@@ -305,8 +305,42 @@ pub fn check_after(dir: &Path, slugs: &str, own: &str) -> Result<(), String> {
         if find_item(dir, s)?.is_none() && store::done_status(dir, s).is_none_or(|d| d.is_empty()) {
             return Err(format!("--after {s}: no item has that slug"));
         }
+        if let Some(path) = after_path(dir, s, own) {
+            return Err(format!(
+                "--after {s}: {own} would wait in a cycle ({own} -> {path}), so none of them would ever start"
+            ));
+        }
     }
     Ok(())
+}
+
+/// The `after:` path from `from` back to `own` through the active items, as `a -> b -> own`; none
+/// when `from` does not wait on `own`, directly or through others. A finished item waits on nothing.
+/// An item file that cannot be found uniquely ends its branch: the walk only refuses a proven cycle.
+fn after_path(dir: &Path, from: &str, own: &str) -> Option<String> {
+    if own.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut stack = vec![vec![from.to_string()]];
+    while let Some(path) = stack.pop() {
+        let at = path.last()?.clone();
+        if !seen.insert(at.clone()) {
+            continue;
+        }
+        let Ok(Some(f)) = find_item(dir, &at) else {
+            continue;
+        };
+        for w in hold::head(&f.display().to_string(), "after").split_whitespace() {
+            let mut next = path.clone();
+            next.push(w.to_string());
+            if w == own {
+                return Some(next.join(" -> "));
+            }
+            stack.push(next);
+        }
+    }
+    None
 }
 
 /// A start by hand (add --running, move running of a queued item) waits on what holds the item, as the
@@ -683,6 +717,37 @@ mod tests {
             "--after blank: no item has that slug",
             "a done file with no status is no item"
         );
+    }
+
+    #[test]
+    fn check_after_refuses_a_cycle_through_other_items() {
+        let s = Scratch::new("check-after-cycle");
+        let w = world(&s);
+        // The what-coudl-we-cut-tidy-fairy shape: p12 -> p11, p13 -> p12, p14 -> p13, and p11 set after p14.
+        item(&w, "queued", "p11", "after: p10\n");
+        item(&w, "queued", "p12", "after: p11\n");
+        item(&w, "running", "p13", "after: p12\n");
+        item(&w, "queued", "p14", "after: p13\n");
+        done(&w, "p10", "ok", "");
+        assert_eq!(
+            check_after(&w.dir, "p14", "p11").unwrap_err(),
+            "--after p14: p11 would wait in a cycle (p11 -> p14 -> p13 -> p12 -> p11), so none of them would ever start"
+        );
+        assert!(
+            check_after(&w.dir, "p10", "p11").is_ok(),
+            "a finished item waits on nothing"
+        );
+        assert!(
+            check_after(&w.dir, "p11", "p14").is_ok(),
+            "the chain's own direction is no cycle"
+        );
+        // A diamond reaches p11 twice and is not a cycle.
+        item(&w, "queued", "d1", "after: p11\n");
+        item(&w, "queued", "d2", "after: p11 d1\n");
+        assert!(check_after(&w.dir, "d2", "new").is_ok());
+        // add_gates refuses it the same way.
+        let e = add_gates(&w, "p11", "p14", "", "").unwrap_err();
+        assert!(e.contains("would wait in a cycle"), "{e}");
     }
 
     #[test]
