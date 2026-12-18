@@ -85,6 +85,12 @@ def root_index(path):
     return len(ROOTS), s
 
 
+def root_of(path):
+    """The root in ROOTS that holds a transcript, or None."""
+    i = root_index(path)[0]
+    return ROOTS[i] if i < len(ROOTS) else None
+
+
 def first_copies(paths):
     """Drop a transcript whose path under its root an earlier root already has: a session left in
     a parked .pre-share copy as well as in main's dir is read once, from the earlier root."""
