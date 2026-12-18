@@ -1061,6 +1061,42 @@ job_ledger() {
     "$d/runs.jsonl" 2>/dev/null || :   # no ledger yet (jq exits 2) is no finished run
 }
 
+# job_run_output <runner> <since epoch> [lines] -> the last [lines] (40) of what that run (job_ledger's) wrote to stdout and
+# stderr, from the byte ranges its ledger line names in agentctl's appended logs; nothing when none reads.
+job_run_output() {
+  local d r so eo se ee
+  d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
+  # bounded: one since-epoch, as in job_ledger
+  r=$(jq -rn --arg n "$1" --argjson s "$2" \
+    'first(inputs | select(.name == $n and (.started // 0) >= $s) | [.out[0], .out[1], .err[0], .err[1]] | map(. // 0 | tostring) | join(" "))' \
+    "$d/runs.jsonl" 2>/dev/null) || return 0
+  read -r so eo se ee <<<"$r"
+  { [ "${eo:-0}" -le "${so:-0}" ] || dd if="$d/$1.stdout.log" iflag=skip_bytes,count_bytes skip="$so" count="$((eo - so))" status=none 2>/dev/null
+    [ "${ee:-0}" -le "${se:-0}" ] || dd if="$d/$1.stderr.log" iflag=skip_bytes,count_bytes skip="$se" count="$((ee - se))" status=none 2>/dev/null; } | tail -n "${3:-40}"
+}
+
+# job_fail_session <item json> <runner> <since epoch> <why> -- a failed job of a runner whose conf sets JOB_FAIL=session
+# files one oneshot item from it: the job's own title and task, its tags less at: (that hold was the job's), and the
+# run's output, queued for a session (AGENT_QUEUE_START=0: the pass starts it under its gates). Only a close that moved
+# the item calls it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and only
+# a failed one needs a model to read why (deploy-step, ar-10195).
+job_fail_session() {
+  local conf slug tags out task
+  conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
+  grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
+  slug=$(jq -r .slug <<<"$1")
+  tags=$(jq -r '.tags // "" | split(" ") | map(select(. != "" and (startswith("at:") | not))) | join(" ")' <<<"$1")
+  out=$(job_run_output "$2" "$3")
+  task=$(jq -r '.task // ""' <<<"$1")$'\n\n'"Its job item $slug (runner $2) ended $4, so it is yours: find why, fix it, run the step and prove what it changed."
+  [ -z "$out" ] || task+=$'\n'"The run's output, last 40 lines:"$'\n'"$out"
+  if AGENT_QUEUE_START=0 agent-queue add --project "$(jq -r .project <<<"$1")" --priority "$(jq -r '.priority // "high"' <<<"$1")" \
+    --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
+    logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
+  else
+    logline "reaped job $slug: failed, and filing its session item ${slug:0:36}-fix was refused; file it by hand"
+  fi
+}
+
 # job_unit_live <runner> -- the runner's unit is active, starting or stopping (its stop report still runs).
 job_unit_live() {
   case "$(systemctl --user show -p ActiveState --value "agentctl@$1.service" 2>/dev/null)" in active | activating | reloading | deactivating) return 0 ;; *) return 1 ;; esac
@@ -1159,6 +1195,7 @@ start_job_item() {
 # reap_jobs -- close each running job item whose runner has a finished run since the item started (job_ledger), by
 # that run's outcome word; one with none past DISPATCH_REAP_GRACE and no live unit is closed failed (the run
 # was skipped by a pause or the stop switch, or the unit failed before it wrote a record), never left running.
+# A failed one may file a session (job_fail_session).
 reap_jobs() {
   local it slug name started t word st
   while IFS= read -r it; do
@@ -1170,9 +1207,11 @@ reap_jobs() {
     word=$(job_ledger "$name" "$t")
     if [ -n "$word" ]; then
       case "$word" in WORKED | NOOP) st=ok ;; *) st=failed ;; esac
-      job_close "$slug" "$st" "runner $name ended $word" running "$name"
+      job_close "$slug" "$st" "runner $name ended $word" running "$name" &&
+        { [ "$st" = ok ] || job_fail_session "$it" "$name" "$t" "$word"; }
     elif past_reap_grace "$started" && ! job_unit_live "$name"; then
-      job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name"
+      job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name" &&
+        job_fail_session "$it" "$name" "$t" "with no run record"
     fi
   done < <(agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "running" and .mode == "job")')
   return 0

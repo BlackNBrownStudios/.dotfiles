@@ -165,6 +165,53 @@ job_running() {
   [ -n "$(qitem running live)" ] || fail "a live runner's item was closed"
 }
 
+@test "reap: a failed job of a JOB_FAIL=session runner files one session item with its run's output, once" {
+  job_fixture
+  echo 'JOB_FAIL="session"' >> "$SANDBOX/agents/game-build.conf"
+  . "$HOME/.local/lib/agent-proof.sh"
+  local d; d=$(proof_state_dir); mkdir -p "$d"
+  printf 'an earlier run\n' > "$d/game-build.stdout.log"
+  printf 'step one ran\n' >> "$d/game-build.stdout.log"
+  printf 'boom: exit 3\n' > "$d/game-build.stderr.log"
+  job_add broke "at:01:00 #size/s"; job_running broke 600
+  printf '{"name":"game-build","invocation":"x","started":%s,"finished":%s,"result":"failed","exit":"1","outcome":"FAILED","out":[15,28],"err":[0,13]}\n' \
+    "$(date -d '-300 seconds' +%s)" "$(date -d '-290 seconds' +%s)" >> "$d/runs.jsonl"
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "filed broke-fix for a session"
+  [ "$(agent-queue show broke --json | jq -r '.state + " " + .status')" = "done failed" ]
+  run agent-queue show broke-fix --json
+  assert_success
+  [ "$(jq -r .mode <<<"$output")" != job ] || fail "the session item is a job: $output"
+  [ "$(jq -r .run <<<"$output")" = null ] || [ -z "$(jq -r '.run // ""' <<<"$output")" ] || fail "the session item carries run:"
+  jq -r .task <<<"$output" | grep -qF 'step one ran' || fail "no stdout in the task: $output"
+  jq -r .task <<<"$output" | grep -qF 'boom: exit 3' || fail "no stderr in the task"
+  ! jq -r .task <<<"$output" | grep -qF 'an earlier run' || fail "an earlier run's output leaked in"
+  jq -r '.tags // ""' <<<"$output" | grep -qF 'at:' && fail "the job's at: hold carried over"
+  # A second reap of the closed item files no second session.
+  : > "$NOTES_FIXTURE/calls.log"
+  reap_jobs
+  assert_not_called "filed"
+}
+
+@test "negative control: an ok job, and a failed one whose runner conf has no JOB_FAIL=session, file no session item" {
+  job_fixture
+  job_add fine; job_running fine 600
+  job_run_line WORKED "$(date -d '-300 seconds' +%s)"
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  reap_jobs
+  run agent-queue show fine-fix --json
+  assert_failure
+  sed -i '/^JOB_FAIL=/d' "$SANDBOX/agents/game-build.conf"
+  rm -f "$HOME/.local/state/agentctl/runs.jsonl"
+  job_add plain; job_running plain 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  reap_jobs
+  [ "$(agent-queue show plain --json | jq -r '.state + " " + .status')" = "done failed" ]
+  run agent-queue show plain-fix --json
+  assert_failure
+}
+
 @test "a reap pass never settles a job item as a lost session" {
   job_fixture
   job_add sess; job_running sess 600
