@@ -96,12 +96,20 @@ const GATES: [&str; 8] = [
     "hold/", "ask/", "after/", "at/", "pr/", "rbw/", "nightly/", "outbox/",
 ];
 
-fn s<'v>(v: &'v Value, k: &str) -> &'v str {
+/// `.k // ""` of an object as a string.
+fn field<'v>(v: &'v Value, k: &str) -> &'v str {
     v.at(k).as_str().unwrap_or("")
 }
 
+/// The ask ids of a row's `ask/<id>/...` gate tags.
+fn tag_asks<'g>(g: &'g [&str]) -> impl Iterator<Item = String> + 'g {
+    g.iter()
+        .filter_map(|t| t.strip_prefix("ask/"))
+        .map(|t| t.split('/').next().unwrap_or("").to_string())
+}
+
 fn rank(i: &Value) -> u8 {
-    match s(i, "state") {
+    match field(i, "state") {
         "running" => 3,
         "review" => 2,
         "queued" => 1,
@@ -111,7 +119,7 @@ fn rank(i: &Value) -> u8 {
 
 /// The asks an item waits on: its `ask` field and each `ask:<id>` or `ask:<id>=...` tag.
 fn item_asks(i: &Value) -> Vec<String> {
-    let tags = s(i, "tags")
+    let tags = field(i, "tags")
         .split(' ')
         .filter_map(|t| t.strip_prefix("ask:"));
     let mut v: Vec<String> = tags
@@ -195,15 +203,15 @@ impl<'a> Ctx<'a> {
             );
         }
         for i in items {
-            c.all.insert(s(i, "slug"), i);
-            if s(i, "state") == "done" {
+            c.all.insert(field(i, "slug"), i);
+            if field(i, "state") == "done" {
                 continue;
             }
-            c.active.insert(s(i, "slug"), i);
-            if s(i, "state") == "queued" {
-                c.queued.push(s(i, "slug"));
+            c.active.insert(field(i, "slug"), i);
+            if field(i, "state") == "queued" {
+                c.queued.push(field(i, "slug"));
             }
-            let row = s(i, "row");
+            let row = field(i, "row");
             if row.contains(':') && c.on_row.get(row).is_none_or(|o| rank(i) > rank(o)) {
                 c.on_row.insert(row, i);
             }
@@ -238,44 +246,40 @@ impl<'a> Ctx<'a> {
         Some(format!("ask {id}{}", park.unwrap_or_default()))
     }
 
+    /// The open asks the row keyed `k` and its item wait on, by id.
+    fn waits(&self, k: &str, i: Option<&Value>) -> Vec<String> {
+        let mut ids: Vec<String> = tag_asks(&self.gates(k)).collect();
+        ids.extend(i.map(item_asks).unwrap_or_default());
+        ids.sort();
+        ids.dedup();
+        ids.iter().filter_map(|id| self.ask_open(id)).collect()
+    }
+
     /// The steps from the row keyed `<project>:<id>` to what holds it, none for a row that is not
-    /// open and has no item.
+    /// open and has no item: a running item, a hold, review, an open ask, or an after hop.
     fn cause(&self, k: &str, n: u32) -> Vec<String> {
-        let (r, i) = (self.rows.get(k), self.on_row.get(k).copied());
+        let (r, i) = (self.rows.get(k).copied(), self.on_row.get(k).copied());
         if r.is_none() && i.is_none() {
             return Vec::new();
         }
-        let p = k.split(':').next().unwrap_or("");
-        let g = self.gates(k);
+        let (p, g) = (k.split(':').next().unwrap_or(""), self.gates(k));
         let holds: Vec<String> = g
             .iter()
             .filter_map(|t| t.strip_prefix("hold/"))
             .map(|h| format!("hold {h}"))
             .collect();
-        let mut ids: Vec<String> = g
-            .iter()
-            .filter_map(|t| t.strip_prefix("ask/"))
-            .map(|t| t.split('/').next().unwrap_or("").into())
-            .collect();
-        ids.extend(i.map(item_asks).unwrap_or_default());
-        ids.sort();
-        ids.dedup();
-        let wait: Vec<String> = ids.iter().filter_map(|id| self.ask_open(id)).collect();
+        let wait = self.waits(k, i);
         let after = g
             .iter()
             .filter_map(|t| t.strip_prefix("after/"))
             .find(|x| self.rows.contains_key(&format!("{p}:{x}")));
         let (st, slug, hold) = i.map_or(("", "", ""), |i| {
-            (s(i, "state"), s(i, "slug"), s(i, "hold"))
+            (field(i, "state"), field(i, "slug"), field(i, "hold"))
         });
         let qafter = hold
             .strip_prefix("after ")
             .and_then(|h| h.split([' ', ',']).next())
             .filter(|x| !x.is_empty());
-        let owner = r
-            .map(|r| r.at("owner"))
-            .filter(|o| o.truthy())
-            .map_or("agent".into(), Value::text);
         let hop = |step: String, next: &str| {
             let rest = if n > 0 && next.contains(':') {
                 self.cause(next, n - 1)
@@ -299,29 +303,84 @@ impl<'a> Ctx<'a> {
         } else if let Some(q) = qafter {
             hop(
                 format!("after {q}"),
-                self.active.get(q).map_or("", |x| s(x, "row")),
+                self.active.get(q).map_or("", |x| field(x, "row")),
             )
         } else if let Some(a) = after {
             hop(format!("after {a}"), &format!("{p}:{a}"))
-        } else if !hold.is_empty() {
-            vec![hold.into()]
+        } else {
+            vec![self.rest(r, i, &g)]
+        }
+    }
+
+    /// The cause of a row nothing above holds: the queue's own hold, its queue position, a human
+    /// owner, a gate tag, or no owner.
+    fn rest(&self, r: Option<&Value>, i: Option<&Value>, g: &[&str]) -> String {
+        let (st, slug, hold) = i.map_or(("", "", ""), |i| {
+            (field(i, "state"), field(i, "slug"), field(i, "hold"))
+        });
+        let owner = r
+            .map(|r| r.at("owner"))
+            .filter(|o| o.truthy())
+            .map_or("agent".into(), Value::text);
+        let gate = g
+            .iter()
+            .find(|t| !t.starts_with("after/") && !t.starts_with("ask/"));
+        if !hold.is_empty() {
+            hold.into()
         } else if st == "queued" {
             let pos = self
                 .queued
                 .iter()
                 .position(|x| *x == slug)
                 .map_or(0, |x| x + 1);
-            vec![format!("queued {slug}, #{pos} of {}", self.queued.len())]
+            format!("queued {slug}, #{pos} of {}", self.queued.len())
         } else if owner != "agent" {
-            vec![format!("owner {owner}")]
-        } else if let Some(t) = g
-            .iter()
-            .find(|t| !t.starts_with("after/") && !t.starts_with("ask/"))
-        {
-            vec![t.to_string()]
+            format!("owner {owner}")
         } else {
-            vec!["no owner".into()]
+            gate.map_or("no owner".into(), |t| t.to_string())
         }
+    }
+
+    /// The newest move across an epic's rows and items: a row's start, merge or close, an item's
+    /// start, review or finish, an answer to an ask they wait on.
+    fn last_moved(
+        &self,
+        p: &str,
+        rows: &[String],
+        its: &[&Value],
+        moves: Option<&Moves>,
+    ) -> Option<i64> {
+        let key = |id: &String| format!("{p}:{id}");
+        let mut seen: Vec<i64> = rows
+            .iter()
+            .filter_map(|id| moves?.last.at(&key(id)).as_f64())
+            .map(|x| x as i64)
+            .collect();
+        let times = its.iter().flat_map(|i| {
+            ["started", "review", "finished"].map(|k| i.at(k).as_str().and_then(clock::epoch))
+        });
+        seen.extend(times.flatten());
+        let row_asks = rows
+            .iter()
+            .flat_map(|id| tag_asks(&self.gates(&key(id))).collect::<Vec<_>>());
+        let asks = its.iter().flat_map(|i| item_asks(i)).chain(row_asks);
+        seen.extend(asks.filter_map(|id| self.asks.get(&id)?.answered));
+        seen.into_iter().max()
+    }
+
+    /// When an epic with no move seen starts idling: the later of the day it was filed and the
+    /// day the chain record starts.
+    fn idle_from(&self, k: &str, moves: Option<&Moves>) -> Option<i64> {
+        let filed = self
+            .rows
+            .get(k)
+            .map(|r| field(r, "since"))
+            .filter(|d| !d.is_empty());
+        let filed = filed.and_then(|d| clock::epoch(&format!("{}T00:00:00", json::head(d, 10))));
+        [filed, moves.and_then(|m| m.start)]
+            .into_iter()
+            .flatten()
+            .max()
     }
 
     /// One epic's idle fields, in the order they are added.
@@ -337,74 +396,32 @@ impl<'a> Ctx<'a> {
             .at("rows")
             .items()
             .iter()
-            .filter(|r| s(r, "state") != "done")
-            .map(|r| r.at("id").text());
+            .filter(|r| field(r, "state") != "done");
         let agent: Vec<String> = open
+            .map(|r| r.at("id").text())
             .filter(|id| {
                 self.rows
                     .get(&key(id))
-                    .is_some_and(|r| s(r, "owner") == "agent")
+                    .is_some_and(|r| field(r, "owner") == "agent")
             })
             .collect();
         let its: Vec<&Value> = e
             .at("items")
             .items()
             .iter()
-            .filter_map(|x| self.all.get(s(x, "slug")).copied())
+            .filter_map(|x| self.all.get(field(x, "slug")).copied())
             .collect();
-        let mut seen: Vec<i64> = rows
-            .iter()
-            .filter_map(|id| moves?.last.at(&key(id)).as_f64())
-            .map(|x| x as i64)
-            .collect();
-        seen.extend(
-            its.iter()
-                .flat_map(|i| {
-                    ["started", "review", "finished"]
-                        .map(|k| i.at(k).as_str().and_then(clock::epoch))
-                })
-                .flatten(),
-        );
-        let row_asks = rows
-            .iter()
-            .flat_map(|id| self.gates(&key(id)))
-            .filter_map(|t| t.strip_prefix("ask/"))
-            .map(|t| t.split('/').next().unwrap_or("").to_string());
-        seen.extend(
-            its.iter()
-                .flat_map(|i| item_asks(i))
-                .chain(row_asks)
-                .filter_map(|id| self.asks.get(&id)?.answered),
-        );
-        let last = seen.into_iter().max();
-        let since = |id: &str| {
-            self.rows
-                .get(&key(id))
-                .map_or(String::new(), |r| s(r, "since").to_string())
-        };
+        let last = self.last_moved(p, &rows, &its, moves);
+        let since = |id: &str| self.rows.get(&key(id)).map_or("", |r| field(r, "since"));
         let head = agent.iter().min_by_key(|id| (since(id), id_order(id)));
-        let filed = self
-            .rows
-            .get(&key(&e.at("id").text()))
-            .map(|r| s(r, "since"))
-            .filter(|d| !d.is_empty());
-        let filed = filed.and_then(|d| {
-            clock::epoch(&format!(
-                "{}T00:00:00",
-                d.chars().take(10).collect::<String>()
-            ))
-        });
-        let from = last.or([filed, moves.and_then(|m| m.start)]
-            .into_iter()
-            .flatten()
-            .max());
+        let from = last.or_else(|| self.idle_from(&key(&e.at("id").text()), moves));
         let blocked = head.map_or(Vec::new(), |h| self.cause(&key(h), 5));
-        let step = s(e, "step");
-        let counts = s(e, "state") == "open"
+        let step = field(e, "step");
+        let counts = field(e, "state") == "open"
             && step != "landed"
             && step != "verified"
             && !agent.is_empty()
-            && !its.iter().any(|i| s(i, "state") == "running")
+            && !its.iter().any(|i| field(i, "state") == "running")
             && blocked.last().and_then(|l| at_ep(l)).unwrap_or(0) <= self.t;
         let num = |x: Option<i64>| x.map_or(Value::Null, |x| Value::Num(x as f64));
         vec![

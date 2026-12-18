@@ -604,33 +604,14 @@ epics_sample() {
 
 # cmd_epics [--json] [--project P]: each feature's chain and ETA, per project
 cmd_epics() {
-  local json=0 proj='' ej
+  local view=(--text) proj=''
   while [ $# -gt 0 ]; do
     case "$1" in
-      --json) json=1; shift ;;
+      --json) view=(); shift ;;
       --project) proj="${2:-}"; [ -n "$proj" ] || { say "--project needs a name"; return 2; }; shift 2 ;;
       *) say "usage: fleet-bench epics [--json] [--project P]"; return 2 ;;
     esac
   done
-  # --json streams the 1.4 MB, not held in a variable first (ar-10008)
-  if [ "$json" = 1 ]; then epics_idle_json "$(now)" "$proj"; return; fi
-  ej=$(epics_idle_json "$(now)" "$proj") || return 1
-  jq -r "$JQ_LIB"'
-    def cut($n): if length > $n then .[:$n - 3] + "..." else . end;
-    def when: if .eta == null then "no ETA: \(.no_eta // "-")"
-      else "ETA \(.eta.cal_p50 // .eta.p50 | hm) (slow \(.eta.slow | hm)) \(.eta.basis)\(if .eta.factor != null then " x\(.eta.factor)" else "" end)" end;
-    .made_epoch as $t
-    | (.projects | map(.epics[]) ) as $all
-    | "epics \($t | hm): \($all | map(select(.state == "open" and .step != "landed")) | length) open, \($all | map(select(.step == "landed")) | length) landed, \($all | map(select(.step == "verified")) | length) verified, \($all | map(select(.score != null)) | length) scored",
-      (.projects[] | select((.epics | length) > 0 or (.unlinked.plans | length) > 0)
-       | "",
-         "\(.project)  ideas \(.flow.ideas) | briefs \(.flow.briefs) | plans \(.flow.plans) | epics \(.flow.epics) | rows \(.flow.rows) | landed \(.flow.landed) | verified \(.flow.verified)"
-           + (if .accuracy.scored > 0 then "  ETAs scored \(.accuracy.scored), median ratio \(.accuracy.median_ratio), \(.accuracy.on_time) on time" else "" end),
-         (.epics | sort_by(.state != "open", .step == "landed", -(.eta.p50 // 0)) | .[]
-          | "  \(.id)  \(.title | cut(48))  [\(.step)]  \(.done)/\(.open + .done)"
-            + (if .state == "open" and .step != "landed" then "  \(when)\(if .track != null then ", \(.track)" else "" end)"
-               elif .score != null then "  landed \(.score.landed_epoch | hm), ratio \(.score.ratio // "-"), \(.score.verdict)" else "" end)
-            + (if .idle_counts then ", idle \(.idle_h // "-")h, blocked by \(.blocked_by | join(" -> "))" else "" end)),
-         (if (.unlinked.rows | length) > 0 then "  \(.unlinked.rows | length) open rows with no epic" else empty end),
-         (if (.unlinked.plans | length) > 0 then "  plans with no epic: " + (.unlinked.plans | map(split("/") | last) | join(", ")) else empty end))' <<<"$ej"
+  # --json streams the 1.4 MB, not held in a variable first (ar-10008); the text view is store epic-idle --text
+  epics_idle_json "$(now)" "$proj" "${view[@]}"
 }
