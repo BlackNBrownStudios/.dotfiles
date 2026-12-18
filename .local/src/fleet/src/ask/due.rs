@@ -822,17 +822,7 @@ pub fn expire(env: &Env, dry: bool) -> Out {
             continue;
         };
         let id = ask.get("id").to_string();
-        // A row gated on the ask after the system parked it waits on an answer the park hides
-        // (vsxdd9, batch-parked to 12-20 under a gated row, ar-10221). A hand park is the human's.
-        // A system park carries `parked_by` (idle or batch); a hand park drops it.
-        if parked && !ask.get("parked_by").is_empty() && rules.gated(env, &ask) == Some(true) {
-            out += &format!(
-                "{}\t{id}\tunpark\tan open board row is gated on it, so the park would hide that row's blocker\n",
-                ask.get("project")
-            );
-            if !dry {
-                unpark_file(env, &f);
-            }
+        if parked && rules.unpark_gated(env, &ask, &f, dry, &mut out) {
             continue;
         }
         // unheld: no queue item waits on it, read from a queue that answered. free: unheld with no
@@ -1031,6 +1021,32 @@ impl Expiry {
             .or_insert_with(|| board::row_dropped(notes, codes, &row))
             .clone()?;
         (!self.gated(env, ask)?).then_some((row, why))
+    }
+
+    /// Unparks an ask the system parked that an open board row is now gated on, with its line in
+    /// `out`: the row waits on an answer the park hides (vsxdd9, batch-parked to 12-20 under a gated
+    /// row, ar-10221). A system park carries `parked_by` (idle or batch); a hand park, the human's
+    /// own, drops it and is left.
+    fn unpark_gated(
+        &mut self,
+        env: &Env,
+        ask: &Ask,
+        f: &Path,
+        dry: bool,
+        out: &mut String,
+    ) -> bool {
+        if ask.get("parked_by").is_empty() || self.gated(env, ask) != Some(true) {
+            return false;
+        }
+        *out += &format!(
+            "{}\t{}\tunpark\tan open board row is gated on it, so the park would hide that row's blocker\n",
+            ask.get("project"),
+            ask.get("id")
+        );
+        if !dry {
+            unpark_file(env, f);
+        }
+        true
     }
 
     /// Whether an open board row is gated on the ask; None when the board could not be read. The
