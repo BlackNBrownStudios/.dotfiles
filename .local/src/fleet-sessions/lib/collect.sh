@@ -236,11 +236,12 @@ collect_item() {
 
 # collect_git: the clone's git facts (a worker's through its panel row), a checkout's, a handed-off item's and another session's PR dropped, and a sibling repo's PR.
 collect_git() {
-  if [ "$host" = - ]; then read -r g dirty ahead pr state ci inpr branch behind conflicts fork oid names < <(git_facts "$cwd" "$edited" "$sjob" "$chain")
+  # The PRs the session owns in the clone's repo: one of them holding HEAD is the row's PR, never another session's (own_prs).
+  if [ "$host" = - ]; then read -r g dirty ahead pr state ci inpr branch behind conflicts fork oid names < <(git_facts "$cwd" "$edited" "$sjob" "$chain" '' "$(own_prs "$cwd" "$qrow" "${islugs:--}" "$prs")")
   else
     IFS=$'\x1f' read -r wmain worigin whead < <(jq -r '.git // {} | [.main // "", .origin // "", .head // ""] | join("\u001f")' <<<"$line" 2>/dev/null)
     gd="$(worker_clone "${wmain:-}" "${worigin:-}")"; gd="${gd:--}"; whead="${whead:--}"
-    read -r g dirty ahead pr state ci inpr branch behind conflicts fork oid names < <(worker_git_facts "$line" "$gd" "$sjob" "$chain")
+    read -r g dirty ahead pr state ci inpr branch behind conflicts fork oid names < <(worker_git_facts "$line" "$gd" "$sjob" "$chain" "$([ "$gd" = - ] || own_prs "$gd" "$qrow" "${islugs:--}" "$prs")")
   fi
   # What a deployed checkout off its default branch holds is one fault, its CHECKOUT row, and no
   # session's work: 2026-11-06 it read 9 files ahead on all 16 sessions there, each one STALLED.

@@ -268,8 +268,23 @@ in_checkout() {
   return 1
 }
 
-# pr_of_head <dir> <branch> -> prs_for's row for the PR that holds this clone's HEAD, or nothing.
-# A PR whose head commit is HEAD wins whatever its head branch is: a slot branch is reused and its
+# own_prs <dir> <queue lines: q_row> <own item slugs, comma list|-> <session_prs JSON> -> the numbers, space-separated, of
+# the PRs of <dir>'s origin repo that the session owns: recorded on one of its items (`pr:`, `open_pr:`) or opened by
+# its transcript, or nothing. pr_of_head reads its PR from these first (ar-10315).
+own_prs() {
+  local repo
+  repo="$(origin_repo "$1")" || return 0
+  { jq -r --arg own ",$3," 'select((.slug // "") != "" and (.slug as $s | $own | contains("," + $s + ",")))
+      | ((.open_pr // "") + " " + (.pr // "" | tostring)) | split(" ")[]' <<<"$2"
+    jq -r '.[]? | "\(.repo)#\(.number)"' <<<"${4:-[]}"; } 2>/dev/null \
+    | PR_REPO="${repo,,}" awk -F'#' 'tolower($1) == ENVIRON["PR_REPO"] && $2 ~ /^[0-9]+$/ { print $2 }' | sort -un | paste -sd' ' -
+}
+
+# pr_of_head <dir> <branch> [<head> <upstream branch> <own PR numbers>] -> prs_for's row for the PR that holds this clone's HEAD, or nothing.
+# A PR the session owns (<own>, own_prs: its items record it or its transcript opened it) whose head holds HEAD wins
+# first, an open one before a finished one: stacked PRs of two sessions share commits, so a HEAD on the shared part is
+# held by both, and only ownership says whose it is (ar-10315: dotfiles-agent-20 at 52577d3b, under its own #6164 and
+# agent-31's older #6145, read #6145's red and conflicts and was nudged for them). Else a PR whose head commit is HEAD wins whatever its head branch is: a slot branch is reused and its
 # work can go out on another branch (2026-11-07: agent-20 landed as #1500 via all-sources-p5-scoring,
 # and the older closed #1490 of the same name was named the blocker). Else an open PR of the local or
 # upstream branch name whose head holds HEAD, else the newest of them, except a closed one that does not hold
@@ -278,7 +293,7 @@ in_checkout() {
 # A worker's checkout passes its <head> and <upstream branch> (worker_git_facts); <dir> is then this
 # machine's clone of its repo, which may not have that head.
 pr_of_head() {
-  local d="$1" branch="$2" head="${3:-}" up="${4:-}" row s o hit key named
+  local d="$1" branch="$2" head="${3:-}" up="${4:-}" own="${5:-}" row s o hit key named st
   if [ -z "$head" ]; then
     head="$(git -C "$d" rev-parse HEAD 2>/dev/null)" || return 0
     up="$(git -C "$d" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)"; up="${up#*/}"
@@ -289,6 +304,17 @@ pr_of_head() {
   key="$(prs_key "$d")" || return 0
   prs_fill "$d" "$key"
   [ -s "$key" ] || return 0
+  if [ -n "$own" ]; then
+    named="$(PR_OWN="$own" awk -F'\t' 'BEGIN { n = split(ENVIRON["PR_OWN"], a, " "); for (i = 1; i <= n; i++) own[a[i]] } $2 in own' "$key")"
+    for st in OPEN ''; do
+      while IFS= read -r row; do
+        [ -n "$row" ] || continue
+        IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
+        [ -z "$st" ] || [ "$s" = "$st" ] || continue
+        { [ "$o" = "$head" ] || is_ancestor "$d" "$head" "$o"; } && { printf '%s\n' "$row"; return; }
+      done <<<"$named"
+    done
+  fi
   hit="$(awk -F'\t' -v h="$head" '$5 == h { print; exit }' "$key")"
   [ -z "$hit" ] || { printf '%s\n' "$hit"; return; }
   # A branch cut from the default branch tracks it: that name is no PR of its own.
@@ -307,7 +333,7 @@ pr_of_head() {
   done <<<"$named"
 }
 
-# pr_for_head <dir> <branch> <ahead> [<head> <upstream branch>] -> the PR row git_facts reads: pr_of_head's,
+# pr_for_head <dir> <branch> <ahead> [<head> <upstream branch> <own PR numbers>] -> the PR row git_facts reads: pr_of_head's,
 # unless HEAD has files the base lacks and that PR is missing, or finished without holding HEAD; then the
 # open PR whose head holds HEAD (pr_holding_head) when there is one. Work that went out on another head
 # branch is found by HEAD, not by the slot name's old PR (ar-1582). A finished PR whose head this clone
@@ -315,7 +341,7 @@ pr_of_head() {
 # is held by no PR here, so it scans none. A worker's checkout passes <head> and <upstream>.
 pr_for_head() {
   local d="$1" branch="$2" ahead="$3" head="${4:-HEAD}" up="${5:-}" row s o held
-  row="$(pr_of_head "$d" "$branch" "${4:-}" "$up")"
+  row="$(pr_of_head "$d" "$branch" "${4:-}" "$up" "${6:-}")"
   IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
   [ "$ahead" -gt 0 ] && has_commit "$d" "$head" || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
   if [ -z "$row" ] || { [ "$s" != OPEN ] && has_commit "$d" "$o" \
@@ -362,9 +388,9 @@ merged_inpr() {
 # plus branch, sync, the PR head and the dirty names (last: they may hold spaces):
 # "git dirty ahead pr state ci in_pr branch behind conflicts fork oid names". <shell job> is the
 # open job of the session's background shell, for gate_ci (- when it has none); <chain> is chain_hold's answer;
-# <foreign> (1) marks a repo the session edited that is not its cwd (dirty_paths).
+# <foreign> (1) marks a repo the session edited that is not its cwd (dirty_paths); <own> is own_prs' answer (pr_of_head).
 git_facts() {
-  local d="$1" edited="${2:-}" shell="${3:--}" chain="${4:-}" foreign="${5:-}" branch dirty=0 paths ahead base prb pr state ci oid red inpr=1 head
+  local d="$1" edited="${2:-}" shell="${3:--}" chain="${4:-}" foreign="${5:-}" own="${6:-}" branch dirty=0 paths ahead base prb pr state ci oid red inpr=1 head
   [ -d "$d" ] || { echo "gone 0 0 - - - 1 - - - - - -"; return; }
   git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || { echo "0 0 0 - - - 1 - - - - - -"; return; }
   branch="$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)"
@@ -375,7 +401,7 @@ git_facts() {
   [ -n "$paths" ] && dirty="$(wc -l <<<"$paths")"
   base="$(default_base "$d")"
   ahead="$(unlanded_files "$d" "$base" pass_base)"
-  IFS=$'\t' read -r prb pr state ci oid red < <(pr_for_head "$d" "$branch" "$ahead")
+  IFS=$'\t' read -r prb pr state ci oid red < <(pr_for_head "$d" "$branch" "$ahead" '' '' "$own")
   [ "${state:-}" = OPEN ] && ci="$(open_pr_ci "$d" "$prb" "$pr" "$oid" "$ci" "$red" "$shell" "$chain")"
   if [ -n "${oid:-}" ]; then
     head="$(git -C "$d" rev-parse HEAD)"
@@ -404,7 +430,7 @@ worker_clone() {
   return 0
 }
 
-# worker_git_facts <worker row> <clone here|-> <shell job> [<chain>] -> git_facts' line for a session on a fleet worker,
+# worker_git_facts <worker row> <clone here|-> <shell job> [<chain> <own PR numbers>] -> git_facts' line for a session on a fleet worker,
 # from the `git` the worker read (fleet-worker-panel.sh), its PR looked up in <clone>'s PR store by its head
 # and branch as pr_of_head does; a checkout with no commit has no PR. HEAD is in the PR as git_facts reads
 # it when this clone has HEAD (it was pushed); a HEAD only the worker has is in it unless it carries
@@ -412,7 +438,7 @@ worker_clone() {
 # or a repo with no clone here, is a read with a gap: named unreadable and blind_row, so tick keeps the
 # row's last cells.
 worker_git_facts() {
-  local d="$2" shell="${3:--}" chain="${4:-}" f g branch head up unpushed ahead based paths dirty prb pr state ci oid red inpr=1
+  local d="$2" shell="${3:--}" chain="${4:-}" own="${5:-}" f g branch head up unpushed ahead based paths dirty prb pr state ci oid red inpr=1
   # One jq: host, in, origin, branch, head, upstream, unpushed, ahead, based, then each dirty path on its own line.
   mapfile -t f < <(jq -r '.host // "a worker", (.git // {} | (.in // "-"), .origin // "-", .branch // "-", .head // "",
     .upstream // "", .unpushed // 0, .ahead // 0, (if .based == true then 1 else 0 end), (.dirty // [])[])' <<<"$1" 2>/dev/null)
@@ -427,7 +453,7 @@ worker_git_facts() {
   if [ "$d" = - ]; then
     unreadable "PR store for ${f[2]} (no clone here)"; blind_row
   elif [ -n "$head" ]; then
-    IFS=$'\t' read -r prb pr state ci oid red < <(pr_for_head "$d" "$branch" "$ahead" "$head" "$up")
+    IFS=$'\t' read -r prb pr state ci oid red < <(pr_for_head "$d" "$branch" "$ahead" "$head" "$up" "$own")
     [ "${state:-}" = OPEN ] && ci="$(open_pr_ci "$d" "$prb" "$pr" "$oid" "$ci" "$red" "$shell" "$chain")"
   fi
   if [ "${oid:--}" != - ] && [ "$head" != "$oid" ]; then
