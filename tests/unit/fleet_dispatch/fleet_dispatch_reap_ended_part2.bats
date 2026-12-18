@@ -199,3 +199,21 @@ load 'fleet_dispatch_reap_ended'
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail 'a running item sharing its session with a later item was settled'
 }
+
+# Negative control: a later item that names the review item's Claude session is one that session filed itself, still live in its pane.
+@test "reap leaves a review item live in a tmux session its own Claude session filed a later item in (ar-9893)" {
+  local h1=1111111111111111111111111111111111111111 sid=0e56dc0f-0db2-412c-8be0-a150bcdf8cf6
+  pr_item OPEN
+  worker '2.0 16 1 50'
+  stub model-lane 'echo "{\"dispatch_model\":\"opus\"}"'
+  stub store-sync 'exit 0'
+  fix_ended "$h1" "NONE CONFLICTING"
+  sed -i "/^sessions: /d; s/^session: .*/&\nhost: razer-laptop\nsessions: $sid/" "$(qitem review fix-crash)"
+  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  started_item canary lab:game-agent-1 '' '' human running
+  sed -i "/^sessions: /d; s/^started: .*/started: $(date -u -d '+1 hour' +%FT%TZ)/; s/^session: .*/&\nhost: razer-laptop\nsessions: $sid/" "$(qitem running canary)"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .sessions] | join("|")')" "review|$sid"
+}

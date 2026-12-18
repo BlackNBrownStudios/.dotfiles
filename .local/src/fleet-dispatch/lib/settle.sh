@@ -1364,15 +1364,17 @@ reap_sweep() {
 # never as a prefix: a prefix exports it, and 600 KB in jq's environment fails its exec (E2BIG).
 reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
 
-# session_reused <state> <server> <tmux session> <host> <started> -- exit 0 for a review item whose tmux session an
-# active item started after it now holds (REAP_SNAP): a session name is a worktree slot's (dotfiles-agent-17), and a
-# later item reuses it once the slot is free, so its live pane is another item's and the item has ended. Read as
-# live, its PR got no owner: has-our-agent-dr-iridescent-spin-p3 and giggly-beaming-pixel-p12 parked .dotfiles#6148
-# and #6169 on hp-victus, a canary took lab:dotfiles-agent-17 there, and both PRs sat in conflict 6h (ar-9893).
-# Only a review item: a running one can share its session with a later item that session filed itself.
+# session_reused <state> <server> <tmux session> <host> <started> <claude sessions> -- exit 0 for a review item whose
+# tmux session an active item started after it now holds (REAP_SNAP), run by none of its Claude sessions: a session
+# name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot is free, so its live pane
+# is another item's and the item has ended. Read as live, its PR got no owner: has-our-agent-dr-iridescent-spin-p3
+# and giggly-beaming-pixel-p12 parked .dotfiles#6148 and #6169 on hp-victus, a canary took lab:dotfiles-agent-17
+# there, and both PRs sat in conflict 6h (ar-9893). A later item that names one of its Claude sessions (add records
+# the caller's) is one the same live session filed itself, and still owns the PR. Only a review item.
 session_reused() {
   [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && jq -n -e --arg s "$2:$3" --arg h "$4" --arg t "$5" --arg me "${FLEET_HOST:-}" \
-    'any(inputs; .session == $s and (.host // "" | if . == $me then "" else . end) == $h and (.started // "") > $t)' <<<"$REAP_SNAP" >/dev/null 2>&1
+    --arg ids "${6:-}" '($ids | [splits(" +")] - [""]) as $mine | any(inputs; .session == $s and (.host // "" | if . == $me then "" else . end) == $h
+      and (.started // "") > $t and ([(.sessions // "") | splits(" +")] | any(IN($mine[])) | not))' <<<"$REAP_SNAP" >/dev/null 2>&1
 }
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
@@ -1404,7 +1406,7 @@ reap_once() {
     # A conversation a lost pane record still holds (by the item's Claude first: restoring) is owed a
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
     # record (ar-2140). One whose tmux session is back is read as usual.
-    gone='' lost='' live=0; [ -z "$sess" ] || if session_reused "$state" "$server" "$sess" "$host" "$started"; then live=1; else host_session_live "$slug" "$sess" "$server" "$host"; live=$?; fi
+    gone='' lost='' live=0; [ -z "$sess" ] || if session_reused "$state" "$server" "$sess" "$host" "$started" "$sids"; then live=1; else host_session_live "$slug" "$sess" "$server" "$host"; live=$?; fi
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
