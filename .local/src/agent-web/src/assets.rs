@@ -783,7 +783,6 @@ mod tests {
         for (sec, key) in [
             ("ready", "ready"),
             ("running", "running"),
-            ("waiting", "waiting"),
             ("on a PR", "\"on a PR\""),
             ("done", "done"),
         ] {

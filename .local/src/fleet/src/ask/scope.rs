@@ -27,7 +27,7 @@ fn with_tag(tags: &str) -> Option<String> {
 }
 
 /// The item's tags with the scope tag added, when dispatch can move it to a worker: running (one
-/// waiting on an ask or in review has work in flight here), not tagged yet, and neither red nor
+/// held on an ask or in review has work in flight here), not tagged yet, and neither red nor
 /// stacked (`after`), which stay on this machine.
 fn movable(item: &Value) -> Option<String> {
     let state = item.at("state").as_str().unwrap_or_default();
@@ -134,7 +134,7 @@ mod tests {
             tags(r#"{"state":"running","tags":"","after":"ar-1"}"#),
             None
         );
-        for held in ["queued", "waiting", "review"] {
+        for held in ["queued", "review"] {
             let item = format!(r#"{{"state":"{held}","tags":"","after":null}}"#);
             assert_eq!(tags(&item), None, "{held}");
         }

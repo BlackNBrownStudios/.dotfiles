@@ -589,7 +589,7 @@ STUB
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
   assert_failure 1
   assert_line 'validate: posted review pass on 01234567 for validate-crit-01234567'
-  assert_line 'validate: crit is waiting, so queued land-crit-01234567 to re-land o/r#42'
+  assert_line 'validate: crit is held on an ask, so queued land-crit-01234567 to re-land o/r#42'
   assert_output --partial '#42 left main'"'"'s merge queue unmerged (failed status checks; run 9, failed: fast (unit, 3))'
   # The author item stays held on its unrelated ask, and land-crit-01234567 owns o/r#42 as a land step.
   assert_equal "$(agent-queue show crit --json | jq -r .state)" queued
@@ -616,8 +616,8 @@ STUB
   refute_output --partial 'queued land-crit-01234567'
   run agent-queue show land-crit-01234567 --json
   assert_equal "$(jq -r .state <<<"$output")" done
-  # NEGATIVE CONTROL: a PR closed while in the merge queue queues no re-land item even when the author is waiting (a leftover in waiting/).
-  agent-queue move crit waiting >/dev/null
+  # NEGATIVE CONTROL: a PR closed while in the merge queue queues no re-land item even when the author is held on an ask.
+  agent-queue move crit queued >/dev/null
   echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
   printf '%s\n' '{"state":"CLOSED"}' >"$NOTES_FIXTURE/queue.seq"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note 'read the diff'

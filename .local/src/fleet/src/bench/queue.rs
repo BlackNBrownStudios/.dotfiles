@@ -156,7 +156,7 @@ pub fn section(s: &Value, days: &Value) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    const STATS: &str = r#"{"since": "2026-10-20", "active": {"queued": 4, "running": 1, "waiting": 1},
+    const STATS: &str = r#"{"since": "2026-10-20", "active": {"queued": 4, "running": 1, "review": 1},
       "done": {"ok": 3, "failed": 1, "cancelled": 1},
       "wait_minutes_median": 12, "wait_minutes_p90": 150, "started_at_once": 3, "to_pr_minutes_median": 95,
       "sitting": {"queued": 4, "runnable": 2, "oldest_runnable": [{"slug": "q1", "project": "game", "minutes": 800}]},
@@ -227,7 +227,7 @@ mod tests {
     fn the_section_tables_the_outcomes_most_done_first() {
         assert_eq!(
             section(&stats(), &days("7")).unwrap(),
-            "- active now: queued 4, running 1, waiting 1
+            "- active now: queued 4, running 1, review 1
 - per day: 2026-10-26 2, 2026-10-27 3
 - queue 7d: 5 done (3 ok, 1 failed, 1 cancelled), 2 with a PR, 0.7/day, wait median 12m p90 2h (3 started at once), to PR median 95m; sitting: 2 can start, oldest 13h
 

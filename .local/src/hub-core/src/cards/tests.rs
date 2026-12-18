@@ -247,13 +247,13 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
     // Running and On a PR are the Home head's counts, so the card does not say them twice.
     assert_eq!(parts, [("On deck", "1"), ("Held", "1")]);
     let bar: Vec<_> = c.bar.iter().map(|s| (s.level, s.n)).collect();
-    // A waiting item is Needs you's fact (Blocked), so it is no red segment here: one reader.
+    // An item an ask holds is Needs you's fact (the ask), so it is no red segment here: one reader.
     assert_eq!(bar, [(Level::Ok, 3)]);
     // With no verdict read the bottleneck is the only row, after where the flow lines go.
     assert_eq!(c.lists.last().unwrap().head, "Flow");
     assert_eq!(
         (flow(&c)[0].text.full(), flow(&c)[0].sub.full()),
-        ("Bottleneck: waiting, age p90 9h00m (225% of 4h00m).", "")
+        ("Bottleneck: running, age p90 9h00m (225% of 4h00m).", "")
     );
     // A snapshot that could not be read is said on the card, never as no bottleneck.
     let c = queue(&held, Some(&Err("state.json: bad json".into())), 0);
@@ -262,17 +262,17 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
         c.error.as_ref().map(Shown::full),
         Some("pipeline: state.json: bad json")
     );
-    // No snapshot read: no rows, and the item that waits on the human (q() has one) is no
-    // segment or row of this card, since Needs you counts it as Blocked.
+    // No snapshot read: no rows, and the item held on an ask (q() has one) is no segment or
+    // row of this card, since Needs you counts its ask.
     let c = queue(&q(), None, 0);
     assert_eq!(c.error, None);
     assert!(flow(&c).is_empty());
     assert_eq!(c.level, Level::Ok);
     assert!(c.bar.iter().all(|s| s.level != Level::Red));
-    // Only an item that waits on the human: the card is read, never no data.
+    // Only an item held on an ask: the card is read, never no data.
     let mut only = q();
     only.items
-        .retain(|i| i.state == crate::queue::State::Waiting);
+        .retain(|i| i.waits_on() == Some(crate::queue::Wait::Ask));
     assert!(!only.items.is_empty());
     assert_eq!(queue(&only, None, 0).level, Level::Ok);
 }
@@ -377,7 +377,7 @@ fn the_card_wears_the_verdict_worst_and_its_flow_rows_are_the_headline_then_the_
     let rows: Vec<_> = flow(&c).iter().map(|r| (r.level, r.text.full())).collect();
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0].0, Level::Warn);
-    assert!(rows[0].1.starts_with("Bottleneck: waiting, "), "{rows:?}");
+    assert!(rows[0].1.starts_with("Bottleneck: running, "), "{rows:?}");
     assert_eq!(rows[1].0, Level::Red);
     assert!(
         rows[1].1.ends_with("exception(s), drawn on the Flow tab"),
@@ -968,7 +968,6 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
         needs: vec![
             need(Kind::Ask, "new ask", Some(9_000)),
             need(Kind::Session, "old session", Some(1_000)),
-            need(Kind::Queue, "held item", None),
             need(Kind::Budget, "budget", Some(5_000)),
         ],
         // Agent work Home routed off the list stays off this card.
@@ -976,7 +975,7 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
         ..Home::default()
     };
     let c = needs(&home);
-    assert_eq!((c.big.full(), c.level), ("4", Level::Warn));
+    assert_eq!((c.big.full(), c.level), ("3", Level::Warn));
     assert_eq!(c.big, home.waiting().count.to_string());
     // A bar of one segment would only repeat the big number.
     assert!(c.bar.is_empty());
@@ -989,8 +988,8 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
     assert_eq!(
         parts,
         [
-            ("Your turn", "4"),
-            ("Only you", "4"),
+            ("Your turn", "3"),
+            ("Only you", "3"),
             ("Sessions", "0"),
             ("Decide", "0"),
             ("Parked", "0")
@@ -1020,10 +1019,9 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
 #[test]
 fn a_need_opens_its_own_record_or_its_kinds_list() {
     use crate::home::Kind;
-    // A session and a queue item open their own record, anything else its kind's filtered list.
+    // A session opens its own record, anything else its kind's filtered list.
     let to = |k, id| need(k, id, None).link().href();
     assert_eq!(to(Kind::Session, "s1"), "#sessions/sessions/s1");
-    assert_eq!(to(Kind::Queue, "q1"), "#flow/q1");
     assert_eq!(to(Kind::Ask, "a1"), "#home/ask/a1");
     assert_eq!(to(Kind::Budget, "b1"), "#home?ns=Your%20turn");
 }

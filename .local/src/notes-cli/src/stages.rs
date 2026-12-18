@@ -208,7 +208,7 @@ mod tests {
     fn states_come_in_flow_order() {
         assert_eq!(
             Registry::fixture().states(),
-            ["inbox", "backlog", "queued", "running", "review", "waiting", "done"]
+            ["inbox", "backlog", "queued", "running", "review", "done"]
         );
     }
 

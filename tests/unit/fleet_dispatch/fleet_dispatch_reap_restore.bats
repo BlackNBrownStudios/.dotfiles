@@ -43,12 +43,12 @@ load 'common'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
 }
 
-# 2026-11-07: ar-255 sat waiting on its open PR, its lane got a new Claude, and reap read that one
+# 2026-11-07: ar-255 sat in review on its open PR, its lane got a new Claude, and reap read that one
 # as the item's: back to running, and fleet-sessions held the new session STALLED on it.
 @test "reap: a recycled lane is not the session of an item that records its own ids" {
   pr_item OPEN
-  agent-queue move fix-crash waiting >/dev/null
-  sed -i 's/^agent: claude$/agent: claude\nsessions: old-1/' "$AGENT_QUEUE_DIR"/waiting/*-fix-crash.md
+  agent-queue move fix-crash review >/dev/null
+  sed -i 's/^agent: claude$/agent: claude\nsessions: old-1/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
   started_item mine lab:game-agent-2
   sed -i 's/^agent: claude$/agent: claude\nsessions: s2/' "$AGENT_QUEUE_DIR"/running/*-mine.md
   started_item lane lab:game-agent-3
@@ -60,7 +60,7 @@ load 'common'
   stub agent-ask 'printf "a1\tgame\t\tpending\tquestion\tq?\ta|b\t\t\t\tb\t2026-11-07\tgame-agent-2\t\t\ts2\n"'
   run cmd_reap
   assert_success
-  [ -n "$(qitem waiting fix-crash)" ] || fail "a new Claude in the lane read as the item's and moved it"
+  [ -n "$(qitem review fix-crash)" ] || fail "a new Claude in the lane read as the item's and moved it"
   # A live session waiting on the human, or stopped on a pending ask, is a session status: its item stays running.
   [ -n "$(qitem running mine)" ] || fail "the item's own Claude on a pending ask moved its item"
   [ -n "$(qitem running lane)" ] || fail "an item with no ids lost its lane"
@@ -75,20 +75,6 @@ load 'common'
   stub agent-ask 'exit 0'
   run cmd_reap
   [ -n "$(qitem running fix-crash)" ] || fail "reaped an item whose own Claude is live"
-}
-
-@test "reap: an item an older pass parked waiting on its open PR moves to review, and closes ok with merged: once the PR merges" {
-  pr_item OPEN
-  agent-queue move fix-crash waiting >/dev/null
-  run cmd_reap
-  assert_output --partial 'review queue item fix-crash (PR o/game#12 open'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
-  run cmd_reap
-  assert_success
-  assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
-  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
-  assert_equal "$(qfield "$f" status) $(qfield "$f" merged)" "ok $OID"
 }
 
 # 2026-11-10 audit: 4 of 24 Codex runs that asked stopped with their item running; their items failed or
@@ -123,7 +109,7 @@ load 'common'
 
 @test "reap: a gone session's item held by the ask its ask: field names, with no PR, goes back to its board row gated on it; with no row or a pushed branch it waits queued on the ask" {
   project game beta "$SANDBOX/repos/game"
-  started_item p lab:game-agent-1 '' '' human waiting
+  started_item p lab:game-agent-1 '' '' human
   id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
   agent-queue set p ask="$id" row=game:gm-4 >/dev/null
   : > "$NOTES_FIXTURE/calls.log"

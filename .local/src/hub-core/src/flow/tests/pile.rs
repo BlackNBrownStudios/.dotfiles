@@ -149,15 +149,15 @@ fn the_oldest_on_a_pr_with_no_pr_is_said_by_its_slug() {
 }
 
 #[test]
-fn a_pile_in_waiting_opens_running_and_names_no_owner() {
+fn a_pile_in_running_names_no_owner() {
     let mut p = pipe(1.5);
-    let w = p.steps.iter_mut().find(|s| s.stage == "waiting").unwrap();
+    let w = p.steps.iter_mut().find(|s| s.stage == "running").unwrap();
     (w.in_24h, w.out_24h) = (Some(6), Some(1));
     let r = build(Some(&queue()), Some(p), &stages());
     let h = r.head.as_ref().unwrap();
     assert_eq!(
         (h.text.full(), h.key.as_str()),
-        ("Bottleneck: waiting, 24h in 6, out 1.", "running")
+        ("Bottleneck: running, 24h in 6, out 1.", "running")
     );
     // NEGATIVE CONTROL: a hold on a link still heads the rail over any pile, red.
     let hold = crate::settings_live::HoldRow {

@@ -221,7 +221,6 @@ fn next_line(words: &str, tail: &str) -> String {
 fn id_tail(n: &Need) -> String {
     match n.kind {
         Kind::Ask => format!(" (ask {})", n.id),
-        Kind::Queue => format!(" (queue item {})", n.id),
         Kind::Session => format!(" (session {})", cap(home::tmux_name(&n.id), 30)),
         Kind::Sheet if n.project.is_empty() => " (your sheet)".into(),
         Kind::Sheet => format!(" (your sheet, {})", cap(&n.project, 30)),
@@ -254,7 +253,6 @@ fn need_line(n: &Need, now: i64) -> String {
             let waited = waited.map_or_else(String::new, |w| format!(", {w}"));
             next_line(&format!("Unblock: {text}"), &format!("{tail}{waited})"))
         }
-        Kind::Queue => next_line(&format!("Decide this: {text}"), &id_tail(n)),
         Kind::Sheet => next_line(&format!("Do: {text}"), &id_tail(n)),
         _ => next_line(text, ""),
     }
@@ -273,7 +271,6 @@ fn group_line(kind: Kind, rows: &[&Need]) -> String {
             )
         }
         Kind::Session => format!("Unblock {n} sessions"),
-        Kind::Queue => format!("Decide on {n} queue items"),
         Kind::Sheet => format!("Do {n} rows of your sheet"),
         Kind::Budget => {
             let ids: Vec<String> = rows

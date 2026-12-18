@@ -9,16 +9,15 @@
 // until released, for a stage the human closes until they say so (ar-7723). The hub draws the same
 // builder (`flowline.rs`) and writes no hold.
 
-// A step's view: the Flow tab's one table under its state's chip and filter (`only`: running's
-// waiting part), or the tab it names on its chip. A tab can carry its section (`projects/all`), so
+// A step's view: the Flow tab's one table under its state's chip, or the tab it names on its chip. A tab can carry its section (`projects/all`), so
 // it takes the nested slot, which keeps the slash.
 function flowHref(to) {
-  const q = [["s", to.state], ["only", to.only]].filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
-  return hrefTo("section", to.section ? to.tab + "/" + to.section : to.tab) + (q ? "?" + q : "");
+  const q = to.state ? `?s=${encodeURIComponent(to.state)}` : "";
+  return hrefTo("section", to.section ? to.tab + "/" + to.section : to.tab) + q;
 }
 
-// A sub line under a state's count: `past bound, +752 in 24h`, `23 ready`, `7 waiting`. One with a
-// place of its own (`to`: `7 waiting`, running's waiting part; `href`: on a PR's oldest PR) links
+// A sub line under a state's count: `past bound, +752 in 24h`, `23 ready`. One with a
+// place of its own (`to`: a chipless part's own table; `href`: on a PR's oldest PR) links
 // there from the state's panel, since the point is a button.
 const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(shownFull(s.text))}</span>`;
 

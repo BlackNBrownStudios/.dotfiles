@@ -197,10 +197,10 @@ collect_asks() {
 # collect_item: the queue item's board row and starter, the session's carried asks, and a done item's merged PRs.
 # It sets qrow, the row's slice of the queue (q_row), which every later per-row queue reader takes.
 collect_item() {
-  case "$item" in own:* | moved:* | here:* | review:*) islugs="${item#*:}"; islugs="${islugs%% *}" ;; esac
+  case "$item" in own:* | moved:* | review:*) islugs="${item#*:}"; islugs="${islugs%% *}" ;; esac
   qrow="$(q_row "$islugs")"
   case "$item" in
-    own:* | moved:* | here:* | review:*)
+    own:* | moved:* | review:*)
       irel="${item%%:*}"; islug="${islugs%%,*}"
       IFS=$'\t' read -r irow iby < <(jq -rn --arg s "$islug" 'first(inputs | select(.slug == $s)
         | [(.row // (.from // "" | if startswith("board:") then sub("^board:"; "") else "" end)

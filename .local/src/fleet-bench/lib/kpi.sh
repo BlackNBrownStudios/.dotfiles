@@ -63,14 +63,17 @@ churn_reads() {
   "$@" "${no[@]}" --ingest "$(ingest_path)" --merges "$PAR/merges"
 }
 
-# close_start_kpi <now> -> {close_to_start_p90_s: {"7d", "28d", n}}: p90 seconds from a close that left a start
+# close_start_kpi <now> -> {close_to_start_p90_s: {"7d", "28d", n, unserved}}: p90 seconds from a close that left a start
 # owed to the next start (ar-8065, epic ar-4935). A close is a done item, not a job, whose run (started to
 # finished) passed 2 min. It owes a start when a room line (BENCH_ROOM_LOG, fleet-dispatch room_record) within
 # BENCH_CLOSE_LOOK_S after it shows a runnable item and room to start it (free units under the target); one line
 # owes at most min(runnable, room) closes, the earliest. The gap runs from when the room opened: the latest of the
 # close, the room line before that one (it showed none) and the wake that line's kick served. Closes take
 # starts one each, in order (a start is any item's started or first_started); a close no start serves before a
-# later line shows no room or no work is counted to that line, else to now. The log is the lease holder's, so
+# later line shows no room or no work is counted to that line, else to now; unserved counts the closes of the
+# 7d window that ended that way, at a line and not at a start (ar-9918). A line whose room is null (a serve read
+# beside its round's launches, which took all its room: pass_room) is no read of the room, so it ends no close and
+# owes none: the starts it left to land are the ones the earlier line owed. The log is the lease holder's, so
 # the KPI covers its tenure: lines and closes from before it began are a past tenure's, whose last line may still
 # owe a start the next holder made elsewhere (the 2026-12-15 razer -> cachyos handoff, ar-9899); {} when the log or
 # the queue is unreadable, or off the holder (close_tenure).
@@ -103,10 +106,10 @@ close_start_kpi() {
         (first(range($c.j + 1; $n) | select($rm[.] | open | not) | $re[.]) // $t) as $end
         | ([($st | lb($c.t0)), .p] | max) as $k
         | if $k < ($st | length) and $st[$k] <= $end then .p = $k + 1 | .out += [{f: $c.f, gap: ($st[$k] - $c.t0)}]
-          else .out += [{f: $c.f, gap: ($end - $c.t0)}] end)
+          else .out += [{f: $c.f, gap: ($end - $c.t0), u: ($end < $t)}] end)
     | .out as $g
-    | def w($x): [$g[] | select(.f > $t - $x * 86400) | .gap];
-      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | p90), "28d": (w(28) | p90), n: ($a | length)}}' 2>/dev/null || echo '{}'
+    | def w($x): [$g[] | select(.f > $t - $x * 86400)];
+      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | map(.gap) | p90), "28d": (w(28) | map(.gap) | p90), n: ($a | length), unserved: ($a | map(select(.u)) | length)}}' 2>/dev/null || echo '{}'
 }
 
 # close_tenure -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the

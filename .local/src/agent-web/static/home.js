@@ -226,7 +226,6 @@ function needCard(n) {
   const band = needBand(n.label, [esc(n.project), esc(n.what), id, n.since ? waited(n.since) : "", esc(n.holds_line)]);
   const live = n.target && st.agents.find((a) => a.target === n.target);
   const btn = live ? `<div class="opts"><button class="btn sm" data-open="${esc(n.target)}">Open session</button></div>`
-    : n.kind === "queue" ? `<div class="opts"><button class="btn sm" data-tab="flow">Open the queue</button></div>`
     : n.kind === "sheet" ? sheetClose(n)
     : NEED_ACTS[n.kind] ? needAction(n) : "";
   const close = n.kind === "sheet" && ROW_ID.test(n.id) ? ` data-close="${esc(n.id)}" data-closeproj="${esc(n.project)}"` : "";

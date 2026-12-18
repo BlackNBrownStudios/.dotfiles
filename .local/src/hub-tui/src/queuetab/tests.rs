@@ -7,7 +7,7 @@ use hub_core::table::Row;
 
 pub fn fixture() -> Queue {
     let jsonl = concat!(
-        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"waiting","task":"Pick a side\nmore"}"#,
+        r#"{"slug":"pick-sides","project":"game","mode":"plan","weight":"heavy","priority":"high","queued":"2026-11-03T10:00:00Z","started":"2026-11-03T10:05:00Z","session":"lab:game-agent-2","state":"queued","tags":"ask:a1","task":"Pick a side\nmore"}"#,
         "\n",
         r#"{"slug":"fix-menu","project":"game","mode":"oneshot","priority":"high","queued":"2026-11-03T10:10:00Z","started":"2026-11-03T10:20:00Z","session":"lab:game-agent-3","state":"running","task":"Fix the menu"}"#,
         "\n",
@@ -140,7 +140,7 @@ fn the_table_opens_exceptions_first_with_every_column() {
     let order = ["Pick a side", "Fix the menu", "Next", "Sweep", "Landed"];
     let pos: Vec<usize> = order.iter().map(|t| s.find(t).unwrap()).collect();
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{s}");
-    // A waiting row: needs you, in its state for 2h55 (since started), no PR.
+    // A row an ask holds: needs you, in its state for 2h55 (since started), no PR.
     let waiting = line(&s, "Pick a side");
     assert!(
         waiting.contains("needs you") && waiting.contains("2h55"),
@@ -284,7 +284,7 @@ fn at_80_columns_the_columns_drop_by_priority_and_the_title_stays() {
     // PLAN, MODE, ACCT, PTS, SIZE and KIND give way first (then WAIT, ROW, FROM, RUN, PR, IN; HOLD keeps its place); STATE and TITLE never do.
     assert_eq!(
         heads(80),
-        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD"],
+        ["#", "TITLE", "PROJECT", "PRIORITY", "STATE", "HOLD", "IN"],
         "{}",
         text(&q, &all(), 80)
     );
@@ -961,7 +961,7 @@ fn p_promotes_the_selected_candidate_through_the_boards_start() {
 #[test]
 fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
     let mut r = hub_core::flow::Rail {
-        nodes: ["queued", "running", "review", "backlog", "done", "waiting"]
+        nodes: ["queued", "running", "review", "backlog", "done"]
             .iter()
             .map(|k| hub_core::flow::Node {
                 key: k.to_string(),
@@ -976,14 +976,12 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                     "running" => Some(("flow", "running", "state")),
                     "review" => Some(("flow", "on a PR", "state")),
                     "backlog" => Some(("flow", "", "candidates")),
-                    "done" => Some(("flow", "done", "state")),
-                    _ => Some(("flow", "running", "state")),
+                    _ => Some(("flow", "done", "state")),
                 }
                 .map(|(tab, state, section)| hub_core::flow::Target {
                     tab,
                     state,
                     section,
-                    only: if *k == "waiting" { "waiting" } else { "" },
                 }),
                 ..hub_core::flow::Node::default()
             })
@@ -1006,12 +1004,10 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
     // Done today is the table's own done chip, where Reopen is.
     v.follow(hub_core::flow::Pick::Node(&r.nodes[4]));
     assert_eq!(v.table.view.state, "done");
-    v.follow(hub_core::flow::Pick::Node(&r.nodes[5]));
-    assert_eq!(v.table.view.state, "needs you", "waiting is a chip");
     // NEGATIVE CONTROL: a node with no view on this table leaves its state as it is.
     r.nodes[0].table = None;
     v.follow(hub_core::flow::Pick::Node(&r.nodes[0]));
-    assert_eq!(v.table.view.state, "needs you");
+    assert_eq!(v.table.view.state, "done");
 }
 
 #[test]

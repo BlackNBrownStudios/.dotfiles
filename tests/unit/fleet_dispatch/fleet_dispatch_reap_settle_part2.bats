@@ -54,22 +54,22 @@ load 'common'
 
 
 # PRs #909 and #910: their items recorded no session, so reap never read them. NEGATIVE CONTROL: with
-# item_sessions dropping such an item, the merged one stays waiting and nothing is flagged.
+# item_sessions dropping such an item, the merged one stays in review and nothing is flagged.
 @test "reap: an item with no session settles by its PR, and is flagged once when it cannot" {
   pr_item MERGED
-  agent-queue move fix-crash waiting >/dev/null
-  sed -i '/^session: /d' "$AGENT_QUEUE_DIR"/waiting/*-fix-crash.md
-  started_item nopr '' '' '' human waiting
-  sed -i '/^session: *$/d' "$AGENT_QUEUE_DIR"/waiting/*-nopr.md
+  agent-queue move fix-crash review >/dev/null
+  sed -i '/^session: /d' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
+  started_item nopr '' '' '' human review
+  sed -i '/^session: *$/d' "$AGENT_QUEUE_DIR"/review/*-nopr.md
   run cmd_reap
   assert_success
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status) $(qfield "$f" merged)" "ok $OID"
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
   # No PR: no witness says it ended, so it is never failed, and the flag says what to do.
-  [ -n "$(qitem waiting nopr)" ] || fail "moved an item nothing says has ended"
+  [ -n "$(qitem review nopr)" ] || fail "moved an item nothing says has ended"
   assert_output --partial 'flagged queue item nopr (no session recorded: nothing watches this item'
-  assert_equal "$(qfield "$(qitem waiting nopr)" note)" 'no session recorded: nothing watches this item; agent-queue claim it from a session, or close it'
+  assert_equal "$(qfield "$(qitem review nopr)" note)" 'no session recorded: nothing watches this item; agent-queue claim it from a session, or close it'
   run cmd_reap
   refute_output --partial 'flagged queue item nopr'
   run grep -c 'queue item nopr: no session recorded' "$FLEET_DISPATCH_JOURNAL"
@@ -81,7 +81,7 @@ load 'common'
   stub agent-panel 'echo "{\"target\":\"hub/d:1\",\"status\":\"busy\",\"session_id\":\"live-1\"}"'
   stub agent-ask 'exit 0'
   run cmd_reap
-  [ -n "$(qitem running nopr)$(qitem waiting nopr)" ] || fail "a claimed live item closed"
+  [ -n "$(qitem running nopr)$(qitem review nopr)" ] || fail "a claimed live item closed"
 }
 
 

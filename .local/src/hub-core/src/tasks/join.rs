@@ -47,7 +47,6 @@ pub fn stage_of(state: State) -> &'static str {
     match state {
         State::Queued => "queued",
         State::Running => "running",
-        State::Waiting => "waiting",
         State::Review => "review",
         State::Done => "done",
     }
@@ -280,13 +279,13 @@ pub fn finished(items: &[Item]) -> Vec<Row> {
 /// The `flow.json` states that list tasks, each with a [`preset`], plus `active`, the work in
 /// progress across them ([`ACTIVE`]): Flow's chip for it is no `flow.json` state, so no rail node
 /// reads its count (ar-8550).
-pub const PRESET_STAGES: [&str; 8] = [
-    "inbox", "backlog", "queued", "running", "waiting", "review", "done", "active",
+pub const PRESET_STAGES: [&str; 7] = [
+    "inbox", "backlog", "queued", "running", "review", "done", "active",
 ];
 
-/// The stages that are work in progress: up next, running, waiting and on a PR. The `active`
+/// The stages that are work in progress: up next, running and on a PR. The `active`
 /// preset lists them together, a repeated key being an OR (`table`).
-pub const ACTIVE: [State; 4] = [State::Queued, State::Running, State::Waiting, State::Review];
+pub const ACTIVE: [State; 3] = [State::Queued, State::Running, State::Review];
 
 /// The states whose rail count is one figure every surface reads, never their table's total: done
 /// (`Queue::done_today`) and the inbox and the agent backlog (fleet-bench's snapshot). Their lists
@@ -462,7 +461,7 @@ mod tests {
         );
         let items = [
             item("a", State::Queued, Some("ar-3")),
-            item("b", State::Waiting, Some("ar-4")),
+            item("b", State::Running, Some("ar-4")),
             item("c", State::Review, Some("ar-5")),
         ];
         let rows = run(&f, &items, &[], &[]);
@@ -470,7 +469,7 @@ mod tests {
         assert_eq!(at("ar-1"), "backlog");
         assert_eq!(at("ar-2"), "backlog", "started by hand, no item");
         assert_eq!(at("ar-3"), "queued");
-        assert_eq!(at("ar-4"), "waiting");
+        assert_eq!(at("ar-4"), "running");
         assert_eq!(at("ar-5"), "review");
     }
 
@@ -757,7 +756,6 @@ mod tests {
         let items = [
             item("q", State::Queued, None),
             item("r", State::Running, Some("ar-2")),
-            item("w", State::Waiting, None),
             item("v", State::Review, None),
             {
                 let mut d = item("d", State::Done, None);

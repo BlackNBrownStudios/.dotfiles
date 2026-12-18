@@ -546,26 +546,26 @@ bats_require_minimum_version 1.5.0
 
 @test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {
   mkdir -p "$FLEET_DISPATCH_DIR"
-  # 11-10: a hand session asked, was answered, asked again, was answered: reap followed it each time.
-  queue_moved "-50 min" asked running waiting
-  queue_moved "-40 min" asked waiting running
-  queue_moved "-30 min" asked running waiting
-  queue_moved "-20 min" asked waiting running
-  # Something put it back in running between reap's two moves to waiting.
-  queue_moved "-45 min" undone running waiting
-  queue_moved "-35 min" undone running waiting
-  queue_moved "-25 min" undone waiting running
+  # 11-10: a hand session asked, was answered, asked again, was answered: reap held it queued on the ask each time, and the answer started it again.
+  queue_moved "-50 min" asked running queued
+  dispatch_started "-40 min" asked resume
+  queue_moved "-30 min" asked running queued
+  dispatch_started "-20 min" asked resume
+  # Something other than a start put it back in running between reap's moves to queued.
+  queue_moved "-45 min" undone running queued
+  queue_moved "-35 min" undone running queued
+  queue_moved "-25 min" undone running queued
   # A redispatch start sets running, and the session parking itself in review is its own move.
-  queue_moved "-48 min" restarted running waiting
+  queue_moved "-48 min" restarted running queued
   dispatch_started "-44 min" restarted resume
-  queue_moved "-38 min" restarted running waiting
-  queue_moved "-33 min" restarted waiting running
-  queue_moved "-42 min" parked waiting running
-  queue_moved "-32 min" parked review waiting
-  queue_moved "-22 min" parked waiting review
+  queue_moved "-38 min" restarted running queued
+  dispatch_started "-33 min" restarted resume
+  queue_moved "-42 min" parked review running
+  queue_moved "-32 min" parked running review
+  queue_moved "-22 min" parked review running
   run dispatch_stats
   assert_success
-  assert_equal "$(jq -c '[.reaped_1h, .flapping_items, .flapping]' <<<"$output")" '[13,1,["undone"]]'
+  assert_equal "$(jq -c '[.reaped_1h, .flapping_items, .flapping]' <<<"$output")" '[10,1,["undone"]]'
 }
 
 @test "stats: runnable work and its age, reap moves in the last hour, flapping items" {
@@ -576,12 +576,12 @@ bats_require_minimum_version 1.5.0
   queued_item after-old urgent "$old" '' never-done   # held by its after:, so not runnable
   mkdir -p "$FLEET_DISPATCH_DIR"
   dispatch_started "-120 min" old run
-  queue_moved "-110 min" old running waiting
+  queue_moved "-110 min" old running queued
   dispatch_started "-40 min" a run
   dispatch_started "-30 min" b hand
   dispatch_started "-20 min" c resume
-  for m in 45 30 15; do queue_moved "-$m min" b running waiting; done
-  queue_moved "-10 min" a waiting running
+  for m in 45 30 15; do queue_moved "-$m min" b running queued; done
+  queue_moved "-10 min" a running queued
   queue_moved "-5 min" z running done
   run dispatch_stats
   assert_success
@@ -593,7 +593,7 @@ bats_require_minimum_version 1.5.0
   jq -e '.oldest_runnable_s >= 7190 and .oldest_runnable_s <= 7300 and .oldest_urgent_s == .oldest_runnable_s' <<<"$output"
   jq -e '.last_run_start_epoch != null' <<<"$output"
   # The whole queue rides along, as agent-queue counts it: 3 queued, and no hold count: gated work is a board row.
-  assert_equal "$(jq -c '[.queued, .running, .waiting, has("held"), has("held_after")]' <<<"$output")" '[3,0,0,false,false]'
+  assert_equal "$(jq -c '[.queued, .running, has("held"), has("held_after")]' <<<"$output")" '[3,0,false,false]'
   # Only numbers, booleans and the one list, so mqtt2prom keeps every fact it needs.
   assert_equal "$(jq -c '[to_entries[] | select(.value | type == "string")] | length' <<<"$output")" 0
 }

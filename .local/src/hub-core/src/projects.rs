@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use crate::display::{Fact, Shown};
 use crate::home::{self, Running};
 use crate::links::{Kind, Link};
-use crate::queue::{Item, Queue, State};
+use crate::queue::{Item, Queue, State, Wait};
 use crate::session_actions::Runner;
 use crate::table::Val;
 use crate::tasks::Feed;
@@ -457,8 +457,9 @@ pub struct Card {
     /// Rows tagged `#urgent` or `#high` among the ones `progress.open` counts.
     pub hot: usize,
     pub running: Vec<Running>,
+    /// Queued items held on an ask (an `ask:<id>` tag), the human's answer due.
     pub waiting: usize,
-    /// Every queued item; each can start, since work with a gate is a board row.
+    /// Every other queued item; each can start, since work with a gate is a board row.
     pub queued: usize,
     /// Queue items closed since local midnight, shipped and checks (`queue::done_today`).
     pub today: crate::queue::DoneToday,
@@ -1170,13 +1171,9 @@ pub fn build(
         for (k, items) in closed {
             cards[k].today = crate::queue::done_today(items, midnight);
         }
-        for i in q
-            .items
-            .iter()
-            .filter(|i| matches!(i.state, State::Waiting | State::Queued))
-        {
+        for i in q.items.iter().filter(|i| i.state == State::Queued) {
             match owner(i, &labs).and_then(|o| at(&mut cards, &o)) {
-                Some(k) if i.state == State::Waiting => cards[k].waiting += 1,
+                Some(k) if i.waits_on() == Some(Wait::Ask) => cards[k].waiting += 1,
                 Some(k) => {
                     let c = &mut cards[k];
                     c.queued += 1;

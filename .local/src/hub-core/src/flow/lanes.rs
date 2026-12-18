@@ -42,7 +42,7 @@ pub struct Lanes {
 
 impl Row for LaneRow {
     const COLUMNS: &'static [&'static str] = &[
-        "title", "project", "step", "here", "queued", "running", "review", "waiting",
+        "title", "project", "step", "here", "queued", "running", "review",
     ];
     const STATES: &'static [&'static str] = &["all"];
     const FACETS: &'static [&'static str] = &["project", "step"];
@@ -180,14 +180,14 @@ mod tests {
             .iter()
             .map(|r| (r.slug.as_str(), r.here_min, r.min.clone()))
             .collect();
-        // Columns are the in-flight steps: queued, running, review, waiting.
+        // Columns are the in-flight steps: queued, running, review.
         assert_eq!(
             got,
-            [("b", 240, vec![0, 0, 60, 0]), ("a", 30, vec![30, 30, 0, 0])]
+            [("b", 240, vec![0, 0, 60]), ("a", 30, vec![30, 30, 0])]
         );
         // A live item with no lane is counted, as skipped only when it predates the read; a
         // record lane with no live item is not drawn.
-        assert_eq!((l.cols.len(), l.unrecorded, l.newer), (4, 1, 1));
+        assert_eq!((l.cols.len(), l.unrecorded, l.newer), (3, 1, 1));
         // NEGATIVE CONTROL: an unread record is no table, never an empty one.
         assert_eq!(lanes(Some(&q), Some(&Pipeline::default())), None);
     }

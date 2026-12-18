@@ -241,8 +241,8 @@ fn prefix(stage: &str) -> &'static str {
 /// One stage's table on Flow: the list under that stage's preset (`tasks::preset`) and the
 /// search typed over it, sorted in the stage's own order (`in_order`) unless a column is picked,
 /// narrowed by `only` (`narrow`) and paged (`paged`). `sel` is an item a link opens: its stage is
-/// served. `all`, `stuck` and `waiting` count the tiles under the search; `needs_you` counts every
-/// waiting item, for the tab's badge.
+/// served. `all` and `stuck` count the tiles under the search; `needs_you` counts every queued item
+/// an ask holds (`QueueRow::needs`), for the tab's badge.
 fn staged(
     r: &Read,
     queue: &[QueueRow],
@@ -258,9 +258,7 @@ fn staged(
         .filter(|s| !s.is_empty())
         .and_then(|s| by_slug.get(s))
         .map(|&(_, x)| x);
-    // Flow lists waiting as running's waiting part.
     let (stage, only) = match sel_row.map_or(asked, |x| tasks::stage_of(x.item.state)) {
-        "waiting" => ("running", "waiting"),
         s if sel_row.is_some() => (s, ""),
         s => (s, arg("only")),
     };
@@ -275,17 +273,10 @@ fn staged(
     let (mut kept, mut table) = view.summary(&rows);
     let all = kept.len();
     let stuck = kept.iter().filter(|t| t.stuck.is_some()).count();
-    let waits = (stage == "running").then(|| {
-        let p = tasks::preset("waiting", today).unwrap_or_default();
-        View::new::<Row>(&typed(&p), "", keys.sort, keys.dir).apply(&rows)
-    });
-    let waiting = waits.as_ref().map(Vec::len);
-    let only = narrow(&mut kept, waits, stage, only);
+    let only = narrow(&mut kept, stage, only);
     let sel = sel_row.map(|x| x.item.slug.as_str()).unwrap_or_default();
     paged(&mut kept, &mut table, &keys, stage, sel);
-    let needs_you = (r.items.iter())
-        .filter(|i| i.state == hub_queue::State::Waiting)
-        .count();
+    let needs_you = queue.iter().filter(|x| x.needs()).count();
     Some(json!({
         "stage": stage,
         "preset": base,
@@ -295,7 +286,6 @@ fn staged(
         "rows": rows_out(r, &kept, &by_slug, now),
         "all": all,
         "stuck": stuck,
-        "waiting": waiting,
         "only": only,
         "needs_you": needs_you,
         "sel": sel_row.map(|x| crate::queue::row_view(x, now)),
@@ -315,22 +305,13 @@ fn in_order(rows: &mut [Row], stage: &str, by_slug: &Slugs) {
     });
 }
 
-/// Narrows a stage's rows by `only`: running, on a PR, done and active to their stuck rows, running
-/// to its waiting part (`waits`). Answers the narrowing it applied.
-fn narrow<'a>(
-    kept: &mut Vec<&'a Row>,
-    waits: Option<Vec<&'a Row>>,
-    stage: &str,
-    only: &str,
-) -> &'static str {
+/// Narrows a stage's rows by `only`: running, on a PR, done and active to their stuck rows. Answers
+/// the narrowing it applied.
+fn narrow(kept: &mut Vec<&Row>, stage: &str, only: &str) -> &'static str {
     match only {
         "stuck" if matches!(stage, "running" | "review" | "done" | "active") => {
             kept.retain(|t| t.stuck.is_some());
             "stuck"
-        }
-        "waiting" if stage == "running" => {
-            *kept = waits.unwrap_or_default();
-            "waiting"
         }
         _ => "",
     }
@@ -610,7 +591,7 @@ mod tests {
         "\n",
         r#"{"slug":"r1","state":"running","project":"dotfiles","started":"2026-12-07T10:00:00Z","task":"fix(d): run"}"#,
         "\n",
-        r#"{"slug":"w1","state":"waiting","project":"playground","waiting":"2026-12-07T11:00:00Z","task":"fix(c): ask"}"#,
+        r#"{"slug":"w1","state":"queued","tags":"ask:a1","project":"playground","queued":"2026-12-07T11:00:00Z","task":"fix(c): ask"}"#,
         "\n",
         r#"{"slug":"p1","state":"review","project":"dotfiles","started":"2026-12-07T08:30:00Z","pr":"o/r#4","task":"fix(e): pr"}"#,
         "\n",
@@ -696,12 +677,15 @@ mod tests {
             (v["stage"].as_str(), v["preset"].as_str()),
             (Some("queued"), Some("stage:queued"))
         );
-        assert_eq!(items(&v), ["q1"]);
+        assert_eq!(items(&v), ["w1", "q1"], "the row an ask holds leads");
         assert_eq!(
-            v["rows"][0]["detail"]["slug"], "q1",
+            v["rows"][1]["detail"]["slug"], "q1",
             "the item's queue view"
         );
-        assert_eq!(v["needs_you"], 1);
+        assert_eq!(v["needs_you"], 1, "w1 is held on ask a1");
+        // NEGATIVE CONTROL: with no ask tag, w1 is plain up next and the badge counts nothing.
+        let bare = STAGED_QUEUE.replace(r#""tags":"ask:a1","#, "");
+        assert_eq!(staged_over(&bare, "queued", &[])["needs_you"], 0);
         assert_eq!(items(&staged_answer("review", &[])), ["p1"]);
         let done = staged_answer("done", &[]);
         assert_eq!(done["preset"], "stage:done closed:2026-12-07");
@@ -735,23 +719,16 @@ mod tests {
     #[test]
     fn active_lists_every_in_progress_row_and_its_total_is_the_stages_sum() {
         // Flow's active chip (ar-8550): one preset over the list, so its total is up next plus
-        // running plus running's waiting part plus on a PR, and the backlog, inbox and done stay out.
+        // running plus on a PR, and the backlog, inbox and done stay out.
         let all = |v: &Value| v["all"].as_u64().unwrap();
         let active = staged_answer("active", &[]);
-        let running = staged_answer("running", &[]);
         let sum = all(&staged_answer("queued", &[]))
-            + all(&running)
-            + running["waiting"].as_u64().unwrap()
+            + all(&staged_answer("running", &[]))
             + all(&staged_answer("review", &[]));
         assert_eq!((all(&active), sum), (4, 4), "{active}");
         let mut got = items(&active);
         got.sort_unstable();
         assert_eq!(got, ["p1", "q1", "r1", "w1"]);
-        assert_eq!(
-            active["waiting"],
-            Value::Null,
-            "waiting is a row here, not a tile"
-        );
         // The stuck tile narrows it as it does running's: r1 runs two hours with no session.
         assert_eq!(
             items(&staged_answer("active", &[("only", "stuck")])),
@@ -777,49 +754,33 @@ mod tests {
     }
 
     #[test]
-    fn running_counts_its_stuck_and_waiting_rows_and_only_narrows_to_them() {
+    fn running_counts_its_stuck_rows_and_only_narrows_to_them() {
         let v = staged_answer("running", &[]);
         assert_eq!(
             items(&v),
             ["r1"],
             "the running rows, the rail's running count"
         );
-        assert_eq!(
-            (
-                v["all"].as_u64(),
-                v["stuck"].as_u64(),
-                v["waiting"].as_u64()
-            ),
-            (Some(1), Some(1), Some(1))
-        );
+        assert_eq!((v["all"].as_u64(), v["stuck"].as_u64()), (Some(1), Some(1)));
         let stuck = staged_answer("running", &[("only", "stuck")]);
         assert_eq!(
             (items(&stuck), stuck["only"].as_str()),
             (vec!["r1"], Some("stuck"))
         );
-        let waits = staged_answer("waiting", &[]);
-        assert_eq!(
-            (
-                waits["stage"].as_str(),
-                waits["only"].as_str(),
-                items(&waits)
-            ),
-            (Some("running"), Some("waiting"), vec!["w1"])
-        );
         let queued = staged_answer("queued", &[("only", "stuck")]);
         assert_eq!(
-            (queued["only"].as_str(), queued["waiting"].is_null()),
-            (Some(""), true),
+            queued["only"].as_str(),
+            Some(""),
             "no stuck tile on up next"
         );
     }
 
     #[test]
     fn a_linked_item_picks_its_stage_from_any_day() {
-        let v = staged_answer("queued", &[("sel", "w1")]);
+        let v = staged_answer("running", &[("sel", "w1")]);
         assert_eq!(
             (v["stage"].as_str(), v["only"].as_str()),
-            (Some("running"), Some("waiting"))
+            (Some("queued"), Some(""))
         );
         assert_eq!(v["sel"]["slug"], "w1");
         let old = staged_answer("queued", &[("sel", "old")]);
