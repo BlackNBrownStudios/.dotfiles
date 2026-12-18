@@ -994,6 +994,11 @@ notes --profile bnb ptask game --owner agent run gm-9"
   "$AQ" set rk pr=o/game#7 open_pr=o/private#8 >/dev/null
   "$AQ" move rk review >/dev/null
   assert_equal "$(jq -r .pr <<<"$("$AQ" show rk --json)")" o/game#7
+  # A list (one PR per repo) is recorded whole.
+  "$AQ" add --project game --running --slug rl "rl" >/dev/null
+  "$AQ" set rl "open_pr=o/game#8 o/app#1" >/dev/null
+  "$AQ" move rl review >/dev/null
+  assert_equal "$(jq -r .pr <<<"$("$AQ" show rl --json)")" "o/game#8 o/app#1"
   "$AQ" add --project game --running --slug rn "rn" >/dev/null
   "$AQ" move rn review >/dev/null
   assert_equal "$(jq -r '.pr // ""' <<<"$("$AQ" show rn --json)")" ""
