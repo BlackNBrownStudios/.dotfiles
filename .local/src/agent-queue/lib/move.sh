@@ -272,6 +272,18 @@ fail_stamp() {
 # writes for a close that gave no reason, which says nothing about the run.
 lane_note() { local n; n="$(fm_get "$1" note)"; case "$n" in "$AQ_NO_REASON"*) ;; *) printf '%s' "$n" ;; esac; }
 
+# review_pr_from_open <file>: in review the item waits on its PR, and reap reads that PR from pr: alone (reap_prs,
+# settle_item, own_parked_pr), so an item with no pr: takes what its landing set in open_pr: (agent-land, before the
+# checks; a list whole), as handoff --await sets pr: and reap's item_with_branch_pr records it once the session is gone,
+# now at the move, so a headless run's review replay (read live without a pr:, reap_once) settles too. A validate item
+# owns no PR. Why: agent-land's exit 5 parked p2, ar-10175 and ar-8095 in review with open_pr: alone, and each needed
+# pr= set by hand (2026-12-17, ar-10218).
+review_pr_from_open() {
+  local op; op="$(fm_get "$1" open_pr)"
+  [ -z "$(fm_get "$1" pr)" ] && [ -z "$(fm_get "$1" review_pr)" ] && [[ " $op" =~ ^( [^/[:space:]]+/[^/#[:space:]]+#[0-9]+)+$ ]] || return 0
+  fm_set "$1" pr "$op"
+}
+
 # move <slug> <state> [--status s] [--end reason] [--if <state>] -- --end records why the run ended
 # (end_reason:); --if is the compare in a compare-and-set: the
 # move happens only while the item is still in the state the caller read, so a pass that read it a
@@ -353,7 +365,7 @@ cmd_move() {
         tags="$(tr ' ' '\n' <<<"$tags" | grep -v '^hold:' | paste -sd' ')"
         if [ -n "$tags" ]; then fm_set "$f" tags "$tags"; else header_del "$f" tags; fi ;;
       esac ;;
-    review) fm_set "$f" review "$(now_utc)" ;;
+    review) fm_set "$f" review "$(now_utc)"; review_pr_from_open "$f" ;;
     # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed, or a session whose work another PR landed (ok_close_check).
     done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
       close_stamp "$f" "$status" "$why" "$as" "$end"; dflt="$(close_default "$status" "$end" "$f")"
