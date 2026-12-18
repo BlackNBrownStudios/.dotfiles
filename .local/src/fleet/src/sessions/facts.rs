@@ -6,6 +6,7 @@
 //! reads (`main_state`, `pr_stuck`) are health.rs's, over the one streak rule in src/streaks.rs.
 
 use crate::acct::park::sys::tmux_read;
+pub(super) use crate::json::values;
 use crate::json::{self, Value};
 use agent_core::cmd::stdout_of;
 use agent_core::parked::{self, Parked};
@@ -21,15 +22,6 @@ pub(super) fn lines(text: &str) -> impl Iterator<Item = &str> {
         .unwrap_or(text)
         .split('\n')
         .filter(move |_| !text.is_empty())
-}
-
-/// Each value of a JSON-lines text, as jq's `inputs` reads them: the first text that does not
-/// parse ends the stream, as jq stops there.
-pub(super) fn values(text: &str) -> Vec<Value> {
-    json::stream(text)
-        .map_while(Result::ok)
-        .map(|(v, _)| v)
-        .collect()
 }
 
 fn joined(set: BTreeSet<String>) -> String {
