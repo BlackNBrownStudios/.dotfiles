@@ -460,7 +460,7 @@ rules_states() {
       | .enforcer = (if .enforcer == "none" and .form == "mechanism" then "self" else .enforcer end)
       | .enforcer = (if .enforcer == "none" then "missing" else .enforcer end)
       | .limited = (.limited and .value == null)
-      | .dead = (.measure != null and .value == null and (.limited | not))
+      | .dead = (.measure != null and .value == null and .anchored != null and (.limited | not))
       | .err = (if .dead then .err else "" end)
       | ((.measure // "") | gsub("\\$\\{HOME\\}|\\$HOME"; "~") | gsub("~"; env.HOME)) as $reads
       | .restates = ($bounded and $raw != "" and .measure != null
