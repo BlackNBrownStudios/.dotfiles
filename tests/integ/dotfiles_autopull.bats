@@ -672,7 +672,7 @@ unit() {
   printf '#!/bin/sh\nprintf "jobs=%%s\\n" "$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
   printf '#!/bin/sh\nprintf "choom %%s\\n" "$*" >>"%s/scope.log"\nshift 3\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/choom"
-  printf '#!/bin/sh\nprintf "systemd-run %%s\\n" "$*" >>"%s/scope.log"\nwhile [ "$1" != env ]; do shift; done\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/systemd-run"
+  printf '#!/bin/sh\nprintf "systemd-run %%s\\n" "$*" >>"%s/scope.log"\ncase "$1" in true) exit 0;; esac\nwhile :; do case "$1" in -p) shift 2;; --*) shift;; *) break;; esac; done\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/systemd-run"
   chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc" "$SANDBOX/bin/choom" "$SANDBOX/bin/systemd-run"
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
   # 8 CPUs would give 4 jobs; 6000 MiB of budget holds 2 jobs of 2800.
@@ -694,7 +694,7 @@ unit() {
   mkdir -p "$c"
   merge pub v2
   # The waiting place is held, as the one waiting pass holds it until it takes the pass lock.
-  exec 7>>"$c/waiting.lock"
+  exec 7>>"$c/waiting-$(basename "$PUB").lock"
   flock -n 7
   DOTFILES_AUTOPULL_BG=1 run "$PULL" --now "$PUB"
   assert_success

@@ -78,7 +78,7 @@ BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agen
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
 # What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
 # (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).
-BUILD_JOB_MB="${DOTFILES_AUTOPULL_BUILD_JOB_MB:-2800}" # mechanism: a measured peak of agent-web's rustc, not an operator choice
+BUILD_JOB_MB=2800 # mechanism: a measured peak of agent-web's rustc, not an operator choice
 # One deadline for every build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
 BUILD_DEADLINE=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
@@ -126,8 +126,17 @@ build_mem_mb() {
 # 2.8 GB and 1.9 GB (two jobs) filled ctl-hel1's 6 GB user@1000 and the kernel killed hub, a bystander
 # (2026-12-17 21:15, hc-2246). In a scope of its own the kill is the build's (choom 1000 makes it the
 # victim), and a failed build is retried by the next pass.
+# scope_ok: a scope with these properties can start here (a user manager without memory delegation
+# refuses it); probed once per pass, so a refusing host builds unbounded instead of never building.
+scope_ok() {
+  [ -n "${SCOPE_OK:-}" ] || {
+    if capped 10 systemd-run --user --scope --quiet --collect -p MemorySwapMax=0 true >/dev/null 2>&1; then SCOPE_OK=yes; else SCOPE_OK=no; fi
+  }
+  [ "$SCOPE_OK" = yes ]
+}
+
 building() {
-  local secs=$1 jobs=$BUILD_JOBS n mem cap
+  local secs=$1 jobs=$BUILD_JOBS n mem cap return_unscoped=''
   shift
   mem=$(build_mem_mb)
   case $jobs in
@@ -143,7 +152,8 @@ building() {
   if command -v choom >/dev/null 2>&1; then set -- choom -n 1000 -- "$@"; fi
   if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
   if [ -n "$mem" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && command -v systemd-run >/dev/null 2>&1; then
-    set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "$@"
+    scope_ok || return_unscoped=1
+    [ -n "${return_unscoped:-}" ] || set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "$@"
   fi
   capped "$secs" env CARGO_BUILD_JOBS="$jobs" nice -n 19 "$@"
 }
@@ -770,12 +780,12 @@ if [ "${1:-}" = --now ]; then
       exit 0
     fi
     set -- --now "$2"
-    # A detached pass waiting for the lock is the only one that waits: the pass after it pulls the
+    # A detached pass waiting for the lock is the only one that waits for its repo: the pass after it pulls the
     # head that is current when it takes the lock, so a further landing needs no pass of its own (7 stacked
     # at 2026-12-17 21:15 on ctl-hel1, hc-2246). It gives the waiting place up (fd 8) the moment it holds the lock.
     if [ -n "${DOTFILES_AUTOPULL_BG:-}" ] && [ -z "${DOTFILES_AUTOPULL_LOCKED:-}" ] && command -v flock >/dev/null 2>&1; then
       mkdir -p "$CACHE_DIR" 2>/dev/null
-      if exec 8>>"$CACHE_DIR/waiting.lock" 2>/dev/null && ! flock -n 8; then
+      if { exec 8>>"$CACHE_DIR/waiting-${main##*/}.lock"; } 2>/dev/null && ! flock -n 8; then
         log "--now ${2} (background): merged into the pass already waiting"
         exit 0
       fi
