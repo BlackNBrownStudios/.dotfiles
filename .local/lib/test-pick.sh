@@ -106,9 +106,8 @@ _TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source|lazy_lib)[[:space:]]'
 _test_pick_srclines() {
   awk "$@" '{ if (sub(/\\$/, "")) { acc = acc $0 " "; next }; ch = acc != ""; $0 = acc $0; acc = ""
     while (match($0, /[A-Za-z0-9_.\/"$-]*\{[A-Za-z0-9_.\/-]*(,[A-Za-z0-9_.\/-]*)+\}[A-Za-z0-9_.\/"$-]*/)) {
-      w = substr($0, RSTART, RLENGTH); pre = w; sub(/\{.*/, "", pre); post = w; sub(/.*\}/, "", post)
-      sub(/^[^{]*\{/, "", w); sub(/\}.*/, "", w); n = split(w, alt, ","); o = ""
-      for (i = 1; i <= n; i++) o = o (i > 1 ? " " : "") pre alt[i] post
+      n = split(substr($0, RSTART, RLENGTH), p, /[{,}]/); o = ""
+      for (i = 2; i < n; i++) o = o (i > 2 ? " " : "") p[1] p[i] p[n]
       $0 = substr($0, 1, RSTART - 1) o substr($0, RSTART + RLENGTH); ch = 1
     }
     if (ch || !only) print } END { if (acc != "") print acc }'
@@ -372,8 +371,8 @@ _test_pick_sourcers() {
 _test_pick_joined() {
   [ -z "${_TEST_PICK_JOINED+x}" ] || return 0
   local f
-  _TEST_PICK_JOINED="$(git -C "$_TEST_PICK_REPO" grep -lIE -e "$_TEST_PICK_SOURCE_RE"'.*\\$' \
-    -e '\{[A-Za-z0-9_./-]*,[A-Za-z0-9_.,/-]*\}[A-Za-z0-9_./-]*\.sh' 2>/dev/null | while read -r f; do
+  _TEST_PICK_JOINED="$(git -C "$_TEST_PICK_REPO" grep -lIE \( -e '\\$' --and -e "$_TEST_PICK_SOURCE_RE" \) \
+    --or -e '\{[A-Za-z0-9_./-]*,[A-Za-z0-9_.,/-]*\}[A-Za-z0-9_./-]*\.sh' 2>/dev/null | while read -r f; do
     uncomment <"$_TEST_PICK_REPO/$f" | _test_pick_srclines -v only=1 | { grep -E "$_TEST_PICK_SOURCE_RE" || true; } | sed "s#^#$f:0:#"
   done)" || true
 }
