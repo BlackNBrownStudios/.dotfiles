@@ -872,6 +872,36 @@ $LI"
   assert_line --regexp '^FAIL +beta +Content rating done'
 }
 
+# DodginBalls keeps its own game file standalone:false and boots its title from dodgeball-match, a
+# game in a shared stage folder that its build profile names as titleGame.
+@test "stages.md: the title screen row follows the build profile's titleGame anywhere under Assets" {
+  local own="$REPO/Assets/Games/Shooter/Resources/Games" title="$REPO/Assets/Stages/Arena/Resources/Games"
+  mkdir -p "$own" "$title" "$REPO/config/games"
+  printf '{"standalone": false}\n' > "$own/shooter.json"
+  printf '{"standalone": true, "titleScreen": {"modes": [{"label": "Play", "game": "shooter-match"}]}}\n' > "$title/shooter-match.json"
+  printf '{"standalone": true, "titleScreen": {"modes": []}}\n' > "$title/shooter-match.json.meta"
+  real_row 'alpha | game | A title screen'
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^FAIL +alpha +A title screen'
+  printf '{"titleGame": "shooter-match"}\n' > "$REPO/config/games/shooter.json"
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^PASS +alpha +A title screen'
+  # NEGATIVE CONTROLS: a title game with no modes, a second copy of it, a title game that is not there.
+  printf '{"standalone": true, "titleScreen": {"modes": []}}\n' > "$title/shooter-match.json"
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^FAIL +alpha +A title screen'
+  printf '{"standalone": true, "titleScreen": {"modes": [{"label": "Play"}]}}\n' > "$title/shooter-match.json"
+  mkdir -p "$REPO/Assets/Stages/Copy/Resources/Games" && cp "$title/shooter-match.json" "$REPO/Assets/Stages/Copy/Resources/Games/"
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^FAIL +alpha +A title screen'
+  rm -r "$REPO/Assets/Stages/Copy"
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^PASS +alpha +A title screen'
+  printf '{"titleGame": "shooter-gone"}\n' > "$REPO/config/games/shooter.json"
+  run "$CHECK" shooter --stage alpha
+  assert_line --regexp '^FAIL +alpha +A title screen'
+}
+
 @test "stages.md: the store listing row reads a game's listing.json or an app's metadata.yaml" {
   export SYSTEMS_DOC="$REPO_ROOT/.local/src/docs/systems.md" PATH="$REPO_ROOT/.local/bin:$PATH"
   real_row 'alpha | store | Its store listing'
