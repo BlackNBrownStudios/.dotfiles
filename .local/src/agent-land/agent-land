@@ -695,10 +695,10 @@ elif [ "${#b[@]}" -gt 0 ]; then
       # The item follows its row, so each later reader of its row finds it. The row is closed by now, so a
       # record that fails is a line with the command, never a failed landing.
       if [ -n "$row_moved" ]; then
-        if out=$(aq_retry set "$item" "row=$row_board:$row_key" "lane=$row_lane" "profile=$row_prof" 2>&1); then
+        if out=$(aq_retry set "$item" "row=$row_board:$row_key" "owner=$row_lane" "profile=$row_prof" 2>&1); then
           echo "item: $item row: $row_board:$row_key"
         else
-          echo "item: $item row not re-pointed ($(lastline "$out")): agent-queue set $item row=$row_board:$row_key lane=$row_lane profile=$row_prof"
+          echo "item: $item row not re-pointed ($(lastline "$out")): agent-queue set $item row=$row_board:$row_key owner=$row_lane profile=$row_prof"
         fi
       fi
     elif [[ "$out" == *"no open task matches "* ]]; then

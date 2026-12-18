@@ -90,7 +90,7 @@ pub fn build(log: &str) -> History {
     }
 }
 
-/// The line one event reads as, or None for bookkeeping (lane, cost, minutes, claims, the
+/// The line one event reads as, or None for bookkeeping (owner, cost, minutes, claims, the
 /// board's own add and start of the item's row).
 fn text(e: &Event) -> Option<String> {
     let why = e.why.as_deref().unwrap_or("");
@@ -195,7 +195,7 @@ mod tests {
     fn steps_read_as_lines_and_bookkeeping_is_dropped() {
         let log = [
             ev("item-added", "queued", "", ""),
-            ev("item-set", "", "lane=agent", ""),
+            ev("item-set", "", "owner=agent", ""),
             ev("item-moved", "running", "queued -> running", ""),
             ev("item-claimed", "", "e0ac7d14", ""),
             ev("started", "lab:ucp-agent-10", "sol on codex", ""),

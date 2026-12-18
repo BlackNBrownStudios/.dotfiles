@@ -344,6 +344,23 @@ wanted() {
   assert_output --partial '    scan broke'
 }
 
+@test "a pass takes one fleet-bench kept step quietly, and a failed step is named and logged (ar-10317)" {
+  printf '#!/bin/sh\necho "$*" >>"$SANDBOX/bench.calls"\n' >"$SANDBOX/bench-stub" && chmod +x "$SANDBOX/bench-stub"
+  export SANDBOX DOTFILES_BENCH="$SANDBOX/bench-stub"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_output --regexp '^~/\.dotfiles: fast-forwarded main [0-9a-f]{8}\.\.[0-9a-f]{8}$'
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'kept-step'
+  printf '#!/bin/sh\necho read broke\nexit 3\n' >"$SANDBOX/bench-stub"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_output --partial 'fleet-bench kept-step failed (exit 3)'
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial 'fleet-bench kept-step exited 3, its report:'
+  assert_output --partial '    read broke'
+}
+
 @test "the shell pass links the skills both checkouts added in one skill-deploy run" {
   printf '#!/bin/sh\necho ran >>"$SANDBOX/skill-deploy.calls"\nexec "$REAL_SKILL_DEPLOY" "$@"\n' >"$SANDBOX/skill-stub" && chmod +x "$SANDBOX/skill-stub"
   export SANDBOX REAL_SKILL_DEPLOY="$REPO_ROOT/.local/bin/skill-deploy" DOTFILES_SKILL_DEPLOY="$SANDBOX/skill-stub"
@@ -706,24 +723,57 @@ unit() {
   assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=1
 }
 
-@test "a detached --now pass finding another one already waiting for the lock merges into it and pulls nothing (hc-2246)" {
-  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+# waiter_held -> the waiting place of the public checkout taken on fd 7, as a detached pass waiting for the
+# pass lock holds it, and the pass log turned into a pipe the test reads on fd 6, so the test sees each
+# logged line the moment it is written, with no timer
+waiter_held() {
+  c="$XDG_CACHE_HOME/dotfiles-autopull"
   mkdir -p "$c"
+  rm -f "$c/autopull.log" && mkfifo "$c/autopull.log" && exec 6<>"$c/autopull.log"
+  exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
+}
+
+# logged -> every line the pass log pipe holds now, its time stamp cut
+logged() {
+  local l
+  while read -r -t 0 -u 6 && read -r -u 6 l; do printf '%s\n' "${l#*] }"; done
+}
+
+@test "a detached request that finds a pass already waiting merges into it, and runs no pass once that waiter pulled after it asked (hc-2246, ar-10344)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
   merge pub v2
-  # The waiting place is held, as the one waiting pass holds it until it takes the pass lock.
-  exec 7>>"$c/waiting-$(basename "$PUB").lock"
-  flock -n 7
-  DOTFILES_AUTOPULL_BG=1 run "$PULL" --now "$PUB"
+  waiter_held
+  run "$PULL" --now "$PUB" --bg
   assert_success
-  assert_output ''
-  assert_equal "$(cat "$PUB/f")" v1
-  run grep -c 'background): merged into the pass already waiting' "$c/autopull.log"
-  assert_output 1
-  # With the place free the same pass runs, and it is the pass that pulls.
+  read -r -u 6 line
+  assert_equal "${line#*] }" "--now $PUB (background): merged into the pass already waiting"
+  # The waiter takes the lock and pulls, fetching after the request asked.
+  run "$PULL" --now "$PUB"
+  assert_line --partial 'fast-forwarded main'
   exec 7>&-
-  DOTFILES_AUTOPULL_BG=1 run "$PULL" --now "$PUB"
-  assert_success
+  # The request holds bg.lock shared until it ends, so taking it exclusive awaits it with no timer.
+  timeout 60 flock -x "$c/bg.lock" true
+  run logged
+  assert_line "--now $PUB (background): done; pulled by the pass before it, which fetched after this request"
+  refute_line --partial '(background): done; ~/'
   assert_equal "$(cat "$PUB/f")" v2
+}
+
+@test "a merged request whose waiter dies without pulling runs the pass itself, and the checkout reaches the requested commit (ar-10344)" {
+  # A pass before the request proves nothing for it: its fetch predates the landing.
+  run "$PULL" --now "$PUB"
+  assert_line --partial 'already current at'
+  merge pub v2
+  waiter_held
+  DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_ASKED=$(date +%s%N) DOTFILES_AUTOPULL_LOCK_SECS=60 "$PULL" --now "$PUB" 3>&- 6>&- 7>&- &
+  read -r -u 6 line
+  assert_equal "${line#*] }" "--now $PUB (background): merged into the pass already waiting"
+  # The waiter dies before it takes the lock: its place frees and no pass ran.
+  exec 7>&-
+  wait $!
+  assert_equal "$(cat "$PUB/f")" v2
+  run logged
+  assert_line --regexp "^--now $PUB \(background\): done; ~/\.dotfiles: fast-forwarded main "
 }
 
 # deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run

@@ -35,11 +35,24 @@ pub struct Reader {
 }
 
 /// `.pass`: `<id> <start epoch> <due count> <pane>`, split as `read -r` splits it.
-struct Pass {
-    id: String,
-    start: String,
+pub(super) struct Pass {
+    pub(super) id: String,
+    pub(super) start: String,
     due: String,
     pane: String,
+}
+
+/// The ledger's `.pass`, its fields empty when it has none.
+pub(super) fn read_pass(ledger: &Path) -> Pass {
+    let text = sys::slurp(&ledger.join(".pass"));
+    let mut w = text.lines().next().unwrap_or("").split_whitespace();
+    let mut next = || w.next().unwrap_or("").to_string();
+    Pass {
+        id: next(),
+        start: next(),
+        due: next(),
+        pane: next(),
+    }
 }
 
 impl Reader {
@@ -81,15 +94,7 @@ impl Reader {
     }
 
     fn pass(&self) -> Pass {
-        let text = sys::slurp(&self.file(".pass"));
-        let mut w = text.lines().next().unwrap_or("").split_whitespace();
-        let mut next = || w.next().unwrap_or("").to_string();
-        Pass {
-            id: next(),
-            start: next(),
-            due: next(),
-            pane: next(),
-        }
+        read_pass(&self.ledger)
     }
 
     /// The registry file of the live claude holding session `id`, in any account.
@@ -391,7 +396,7 @@ fn last_line(text: &str) -> &str {
 }
 
 /// `cut -f4`: the fourth tab field, the whole line when it has no tab.
-fn cut4(l: &str) -> &str {
+pub(super) fn cut4(l: &str) -> &str {
     if l.contains('\t') {
         l.split('\t').nth(3).unwrap_or("")
     } else {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-shepherd samples (src/shepherd/, lib/check.sh): the acting samples besides close: the shared-red owner item, budget, PR park, pace lines, sweep-cancel and ghost-runs.
+# fleet-shepherd samples (src/shepherd/): the acting samples besides close: the shared-red owner item, budget, PR park, pace lines, sweep-cancel and ghost-runs.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
 # shard-seconds: 59 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
@@ -234,7 +234,7 @@ case "$1" in
   list) if [ -n "${STUB_ACTIVE:-}" ]; then printf "%s\n" "$STUB_ACTIVE"; else echo "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"x\"}"; fi ;;
   add) t=""; while [ $# -gt 0 ]; do [ "$1" = --title ] && t="$2"; shift; done
        n=$(( $(grep -c "^add " "$HOME/aq.calls") + 70 ))
-       jq --arg id "ucp-$n" --arg t "$t" ".rows += [{project: \"unity-core-playground\", id: \$id, profile: \"bnb\", lane: \"agent\", type: \"fix\", priority: \"high\", text: \$t}]" \
+       jq --arg id "ucp-$n" --arg t "$t" ".rows += [{project: \"unity-core-playground\", id: \$id, profile: \"bnb\", owner: \"agent\", type: \"fix\", priority: \"high\", text: \$t}]" \
          "$HOME/board.json" > "$HOME/board.tmp" && mv "$HOME/board.tmp" "$HOME/board.json"
        echo "held shared-red -> unity-core-playground:ucp-$n"; exit 5 ;;
 esac'
@@ -279,7 +279,7 @@ esac'
 @test "a live fix item or open fix row whose title names the test's class owns a shared red, and gets its evidence (ar-5285)" {
   # 2026-11-23: ShapeCityTiersPlayTests got a shared-red item (ucp-3180) beside its class's running fix item (ucp-3170)
   class_stubs
-  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","lane":"agent","type":"fix","priority":"high","text":"fix(tests): FooTests tier gate fails on main"}]}' > "$HOME/board.json"
+  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","owner":"agent","type":"fix","priority":"high","text":"fix(tests): FooTests tier gate fails on main"}]}' > "$HOME/board.json"
   class_doc 'P.Tests.FooTests.Bar("x")'
   # class_round <active-json>: the red checked fresh against that queue
   class_round() { : > "$FLEET_SHEPHERD_DIR/.shared"; : > "$HOME/aq.calls"; : > "$HOME/notes.calls"; STUB_ACTIVE="$1" run checked; }
@@ -305,7 +305,7 @@ esac'
   # negative controls: a human-lane fix row (shared_fold edits the agent lane), a low fix item, a fix item
   # citing the class only in its brief, an item that is no fix, and one naming a longer class own nothing,
   # so one owner is filed
-  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-6","profile":"bnb","lane":"human","type":"fix","priority":"high","text":"fix(tests): FooTests tier gate"}]}' > "$HOME/board.json"
+  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-6","profile":"bnb","owner":"human","type":"fix","priority":"high","text":"fix(tests): FooTests tier gate"}]}' > "$HOME/board.json"
   class_round "$(printf '%s\n' '{"project":"unity-core-playground","slug":"low","type":"fix","state":"queued","priority":"low","title":"fix(tests): FooTests flake"}' \
     '{"project":"unity-core-playground","slug":"brief","type":"fix","state":"queued","priority":"high","title":"fix(ci): PR 9 is red","task":"see FooTests"}' \
     '{"project":"unity-core-playground","slug":"check","type":"check","state":"queued","priority":"high","title":"check(tests): FooTests runs slow"}' \
@@ -320,7 +320,7 @@ esac'
   # 2026-12-03: a NetProtocolTests red went to ucp-4209, "fix(ci): merge-main.sh exit-4 NetProtocolTests run tests
   # nothing", whose title named the class; this queue's own item, naming the test in its brief, matched it too
   class_stubs
-  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","lane":"agent","type":"fix","priority":"high","text":"fix(ci): gate-line.py drops FooTests results"}]}' > "$HOME/board.json"
+  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","owner":"agent","type":"fix","priority":"high","text":"fix(ci): gate-line.py drops FooTests results"}]}' > "$HOME/board.json"
   class_doc 'P.Tests.FooTests.Bar("x")'
   export STUB_ACTIVE="$(printf '%s\n' \
     '{"project":"unity-core-playground","slug":"tool","type":"fix","state":"queued","priority":"high","title":"fix(ci): merge-main.sh exit-4 FooTests run tests nothing","task":"P.Tests.FooTests.Bar red on 3 branches"}' \
@@ -342,7 +342,7 @@ esac'
   # the item names FooTests.Bar in its brief, not the class in its title: the keep loop must take the
   # sibling route the fold took, or it drops Qux each sample and appends it again
   class_stubs
-  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-8","profile":"bnb","lane":"agent","type":"fix","priority":"high","text":"fix(gameplay): court flake"}]}' > "$HOME/board.json"
+  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-8","profile":"bnb","owner":"agent","type":"fix","priority":"high","text":"fix(gameplay): court flake"}]}' > "$HOME/board.json"
   export STUB_ACTIVE='{"project":"unity-core-playground","slug":"court","type":"fix","state":"running","priority":"high","title":"fix(gameplay): court flake","task":"red on FooTests.Bar","row":"unity-core-playground:ucp-8"}'
   class_doc 'P.Tests.FooTests.Bar("x")' 'P.Tests.FooTests.Qux'
   run checked

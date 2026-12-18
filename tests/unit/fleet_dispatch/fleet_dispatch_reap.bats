@@ -29,7 +29,7 @@ loose_plan() {
 
 loose_row() {
   jq -cn --arg i "$1" --arg p "$2" --arg t "$3" --arg s "${4:-open}" --argjson d "${5:-[]}" \
-    '{project: "game", lane: "agent", id: $i, state: $s, type: "fix", parent: $p, text: $t, tags: [], details: $d}' >> "$NOTES_FIXTURE/board.rows"
+    '{project: "game", owner: "agent", id: $i, state: $s, type: "fix", parent: $p, text: $t, tags: [], details: $d}' >> "$NOTES_FIXTURE/board.rows"
 }
 
 # epics_fixture <json> -- what `notes projects --stats --json` prints (the notes stub reads it).

@@ -230,13 +230,13 @@ fn verdicts_count_by_window() {
     );
     assert_eq!(d.recent[1].verdict, "failed");
     assert_eq!(
-        d.recent[0].lane, "",
-        "a record from before lane reads as empty, not a failed line"
+        d.recent[0].owner, "",
+        "a record with no owner reads as empty, not a failed line"
     );
-    let held = r#"{"project":"p","lane":"human","key":"k","verdict":"skip","rule":"hold","at":"2025-11-03T11:40:00-08:00","exit":"hold"}"#;
+    let held = r#"{"project":"p","owner":"human","key":"k","verdict":"skip","rule":"hold","at":"2025-11-03T11:40:00-08:00","exit":"hold"}"#;
     let d2 = verdicts(held, false, T);
     assert_eq!(
-        d2.recent[0].lane, "human",
+        d2.recent[0].owner, "human",
         "an old record's `exit` stamp is ignored"
     );
     assert!(

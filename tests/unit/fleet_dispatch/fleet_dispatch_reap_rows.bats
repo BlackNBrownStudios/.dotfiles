@@ -121,7 +121,7 @@ rerun_item() {
   row game agent gm-2 '- [/] linked <!-- id:gm-2 -->'
   row game human 'mine' '- [/] the human is on it'
   started_item linked lab:game-agent-9 '' '' 'board:game:gm-2' queued
-  sed -i 's/^lane: human$/lane: agent/' "$AGENT_QUEUE_DIR"/queued/*-linked.md
+  sed -i 's/^owner: human$/owner: agent/' "$AGENT_QUEUE_DIR"/queued/*-linked.md
   orphan_seen game gm-2 96
   run cmd_reap
   assert_success
@@ -150,7 +150,7 @@ rerun_item() {
   assert_output --partial 'un-started game: gm-7'
   grep -qF -- '- [ ] fix y' "$NOTES_FIXTURE/rows.game.human" || fail "row still started"
   grep -qxF 'notes --profile bnb ptask game unstart gm-7' "$NOTES_FIXTURE/calls.log" || fail "not un-started on the human sheet: $(cat "$NOTES_FIXTURE/calls.log")"
-  assert_equal "$(jq -r 'select(.key == "gm-7") | .lane + " " + .verdict + ": " + .reason' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'human failed: started 24h with no queue item'
+  assert_equal "$(jq -r 'select(.key == "gm-7") | .owner + " " + .verdict + ": " + .reason' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'human failed: started 24h with no queue item'
   [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "un-started row still tracked: $(cat "$FLEET_DISPATCH_DIR/orphans.tsv")"
 }
 
@@ -186,7 +186,7 @@ rerun_item() {
   printf '# pp\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pp.md"
   row game agent 'plan pp' '- [/] plan pp: run its open phases'
   jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" \
-    '{rows: [{profile: "bnb", project: "game", lane: "agent", id: null, text: "plan pp", state: "doing", raw: "- [/] plan pp: run its open phases", details: [$d]}]}' > "$SANDBOX/board.json"
+    '{rows: [{profile: "bnb", project: "game", owner: "agent", id: null, text: "plan pp", state: "doing", raw: "- [/] plan pp: run its open phases", details: [$d]}]}' > "$SANDBOX/board.json"
   notes() {
     if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
     else command notes "$@"; fi
@@ -204,7 +204,7 @@ rerun_item() {
   project game beta "$SANDBOX/repos/game"
   row game human gm-7 '- [/] fix y <!-- id:gm-7 run:1109 -->'
   jq -cn --arg r '- [/] fix y <!-- id:gm-7 run:1109 -->' \
-    '{rows: [{profile: "work", project: "game", lane: "human", id: "gm-7", state: "doing", automation: false, raw: $r}]}' > "$SANDBOX/board.json"
+    '{rows: [{profile: "work", project: "game", owner: "human", id: "gm-7", state: "doing", automation: false, raw: $r}]}' > "$SANDBOX/board.json"
   notes() {
     if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
     else command notes "$@"; fi
@@ -225,7 +225,7 @@ rerun_item() {
   printf '# pp\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/pp.md"
   row game agent gm-9 '- [/] plan pp: run its open phases <!-- id:gm-9 -->'
   jq -cn --arg d "$(plan_row_task "$SANDBOX/pp.md")" \
-    '{rows: [{profile: "bnb", project: "game", lane: "agent", id: "gm-9", state: "doing", tags: [], details: [$d]}]}' > "$SANDBOX/board.json"
+    '{rows: [{profile: "bnb", project: "game", owner: "agent", id: "gm-9", state: "doing", tags: [], details: [$d]}]}' > "$SANDBOX/board.json"
   notes() {
     if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
     else command notes "$@"; fi
@@ -253,7 +253,7 @@ rerun_item() {
   # The real `ptask list` key is the row's text with its tags, not its id: rows() must read the id off the marker.
   row game agent 'fix(core): slots #tier/3 #size/m' '- [/] fix(core): slots #tier/3 #size/m #c1028 #low <!-- id:gm-4 run:1112 -->'
   started_item slots lab:game-agent-4 '' '' 'board:game:gm-4'
-  sed -i 's/^lane: human$/lane: agent/' "$AGENT_QUEUE_DIR"/running/*-slots.md
+  sed -i 's/^owner: human$/owner: agent/' "$AGENT_QUEUE_DIR"/running/*-slots.md
   printf 'game-agent-4\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   # Both keys seen past the grace, so a reap that read the text key would un-start now, not just record it.
   orphan_seen game gm-4 96
@@ -927,7 +927,7 @@ STUB
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
   printf 'fix crash\t- [/] fix crash\n' > "$NOTES_FIXTURE/rows.game.agent"   # the rerun started it again
   started_item fix-crash-2 lab:game-agent-2 run '' 'board:game:fix crash'
-  agent-queue set fix-crash-2 lane=agent >/dev/null
+  agent-queue set fix-crash-2 owner=agent >/dev/null
   run settle_row fix-crash
   assert_success
   assert_output ''
@@ -941,7 +941,7 @@ ended_on_row() {
   local slug=$1 fin=$2 st=$3 f; shift 3
   started_item "$slug" lab:game-agent-2 run '' 'board:game:fix crash' done/2026-11-03
   f="$AGENT_QUEUE_DIR/done/2026-11-03/20261103-100000-$slug.md"
-  sed -i "s/^lane: human/lane: agent/; /^---$/i status: $st\nfinished: $fin" "$f"
+  sed -i "s/^owner: human/owner: agent/; /^---$/i status: $st\nfinished: $fin" "$f"
   local kv; for kv in "$@"; do sed -i "/^---$/i $kv" "$f"; done
 }
 
@@ -955,7 +955,7 @@ ended_on_row() {
     case $k in a | b) row game agent "fix $k" "- [/] fix $k" ;; *) row game agent "fix $k" "- [ ] fix $k" ;; esac
     started_item "fix-$k" lab:game-agent-1 run '' "board:game:fix $k" "done/$d"
     f="$AGENT_QUEUE_DIR/done/$d/20261103-100000-fix-$k.md"
-    sed -i "s/^lane: human/lane: agent/; /^---$/i status: failed\nfinished: ${d}T10:00:00Z" "$f"
+    sed -i "s/^owner: human/owner: agent/; /^---$/i status: failed\nfinished: ${d}T10:00:00Z" "$f"
   done
   : > "$NOTES_FIXTURE/calls.log"
   run reap_done_rows
@@ -1065,7 +1065,7 @@ ended_on_row() {
 # shaping_item <slug> <row id> <state> [tags] -- an agent-lane item promoted from game row <row id>, tagged shaping unless <tags> says otherwise.
 shaping_item() {
   started_item "$1" lab:game-agent-5 '' '' "board:game:$2" "$3"
-  sed -i -e 's/^lane: human$/lane: agent/' -e "/^from: /a tags: ${4-shaping}" "$AGENT_QUEUE_DIR/$3"/*-"$1".md
+  sed -i -e 's/^owner: human$/owner: agent/' -e "/^from: /a tags: ${4-shaping}" "$AGENT_QUEUE_DIR/$3"/*-"$1".md
 }
 
 @test "reap: a queued shaping item whose row closed by a split is cancelled as moot; an open row's, a started one and a plain item stay (ar-10153)" {

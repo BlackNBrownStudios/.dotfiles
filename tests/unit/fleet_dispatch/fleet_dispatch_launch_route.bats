@@ -149,7 +149,7 @@ load 'main'
 
 @test "item_brief: a verify item starts on its own task and closes on proof, never a PR, whatever its title parses as" {
   project game beta "$SANDBOX/repos/game"
-  it='{"slug": "verify-gm-5-3", "mode": "oneshot", "project": "agent-runtime", "title": "check(ui): verify gm-5 ranked matches", "task": "Verify epic gm-5 on game.", "type": "check", "tags": "verify", "row": "game:gm-9", "lane": "agent"}'
+  it='{"slug": "verify-gm-5-3", "mode": "oneshot", "project": "agent-runtime", "title": "check(ui): verify gm-5 ranked matches", "task": "Verify epic gm-5 on game.", "type": "check", "tags": "verify", "row": "game:gm-9", "owner": "agent"}'
   run item_brief "$it"
   assert_line --index 0 'Verify epic gm-5 on game.'
   assert_output --partial 'a verify row: it ends on live proof, never a PR or agent-land'
@@ -169,18 +169,18 @@ load 'main'
 
 @test "item_brief: a measure-only item, by its measure tag or a headline opening with re-measure, closes on proof, never a PR (ar-1079)" {
   project game beta "$SANDBOX/repos/game"
-  it='{"slug": "ar-793", "mode": "oneshot", "project": "agent-runtime", "title": "perf(claude): re-measure Claude Code startup after the ar-491 fix", "task": "Re-measure startup.", "type": "perf", "row": "game:ar-793", "lane": "agent"}'
+  it='{"slug": "ar-793", "mode": "oneshot", "project": "agent-runtime", "title": "perf(claude): re-measure Claude Code startup after the ar-491 fix", "task": "Re-measure startup.", "type": "perf", "row": "game:ar-793", "owner": "agent"}'
   run item_brief "$it"
   assert_line --index 0 'Re-measure startup.'
   assert_output --partial 'a measure row: it ends on live proof, never a PR or agent-land'
   refute_output --partial '/one-shot'
   refute_output --partial 'red-fix gate'
-  tagged='{"slug": "m", "mode": "oneshot", "project": "agent-runtime", "title": "perf(ci): the 24h numbers after #812", "task": "Read the window.", "type": "perf", "tags": "measure", "lane": "agent"}'
+  tagged='{"slug": "m", "mode": "oneshot", "project": "agent-runtime", "title": "perf(ci): the 24h numbers after #812", "task": "Read the window.", "type": "perf", "tags": "measure", "owner": "agent"}'
   run item_brief "$tagged"
   assert_line --index 0 'Read the window.'
   assert_output --partial 'a measure row: it ends on live proof'
   # Negative control: a perf fix that only names a measured number is still a /one-shot that lands a PR.
-  run item_brief '{"slug": "p", "mode": "oneshot", "project": "agent-runtime", "title": "perf(ci): settle burst slots on measured load", "task": "Settle slots.", "type": "perf", "lane": "agent"}'
+  run item_brief '{"slug": "p", "mode": "oneshot", "project": "agent-runtime", "title": "perf(ci): settle burst slots on measured load", "task": "Settle slots.", "type": "perf", "owner": "agent"}'
   assert_line --index 0 --partial '/one-shot'
 }
 

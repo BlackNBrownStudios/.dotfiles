@@ -28,7 +28,7 @@ pub fn row_prio_write(n: &dyn Notes, file: &str, prio: &str) -> Option<String> {
     let (hint, ok) = n.gate(
         &row,
         &hold::head(file, "profile"),
-        &hold::head(file, "lane"),
+        &hold::head(file, "owner"),
         &[prio.to_string()],
     );
     (!ok).then(|| {
@@ -261,7 +261,7 @@ mod tests {
             &w,
             "queued",
             "a",
-            "row: ar:ar-7\nprofile: home\nlane: agent\n",
+            "row: ar:ar-7\nprofile: home\nowner: agent\n",
         );
         let none = item(&w, "queued", "b", "");
         let n = Fake::new(&[]);

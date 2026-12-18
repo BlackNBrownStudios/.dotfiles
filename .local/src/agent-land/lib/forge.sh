@@ -7,7 +7,7 @@
 gh_read() {
   local var=$1 errf rc=0 got
   shift
-  errf=$(mktemp) || fail checks "mktemp: no scratch for a gh read"
+  errf=$(scratch_mktemp) || fail checks "mktemp: no scratch for a gh read"
   got=$(gh "$@" 2>"$errf") || rc=$?
   gh_err=$(<"$errf")
   rm -f "$errf"
@@ -26,7 +26,7 @@ gh_read() {
 gh() {
   pwd -P >/dev/null 2>&1 || { (off_reaped gh "$@"); return; }
   local err rc=0
-  err=$(mktemp) || return
+  err=$(scratch_mktemp) || return
   command gh "$@" 2>"$err" || { rc=$?; cat "$err" >&2; }
   rm -f "$err"
   return "$rc"
@@ -155,7 +155,7 @@ pr_queued_id() {
 # 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
 # the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
-# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red (queue_removed words it); with no such event and no merge_group run since SINCE it says the PR never entered the queue, and a removal for a conflict (reason merge_conflict) reads no run and says to merge <base> in.
+# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red (queue_removed words it); with no such event and no merge_group run since SINCE it says the PR never entered the queue, and a removal for a conflict (reason merge_conflict) reads no run and says to merge <base> in. A PR whose mergeable reads CONFLICTING is never enqueued, though its auto-merge stays set (GitHub never enqueues a dirty PR, #6146 waited out CHECKS_WAIT_TIMEOUT on it): it reads as removed, and with no removal event it reads no run and says to merge <base> in (ar-10351).
 # That verdict needs a good read of the run list: a failed read (not the network's) exits 1 naming gh's error and the
 # removal reason if any, never "never entered".
 # A PR closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
@@ -167,9 +167,9 @@ pr_queue_wait() {
   echo "merge: #$pr is in $base's merge queue at ${1:0:8}; waiting for its merge_group run" >&3
   while [ "$SECONDS" -lt "$deadline" ]; do
     if out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
-        state isInMergeQueue autoMergeRequest { enabledAt }
+        state mergeable isInMergeQueue autoMergeRequest { enabledAt }
         timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt actor { login } } } } } } }' 2>&1); then
-      st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end' <<<"$out" 2>/dev/null) || st=''
+      st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue then "QUEUED" elif .autoMergeRequest and .mergeable != "CONFLICTING" then "QUEUED" else "REMOVED" end' <<<"$out" 2>/dev/null) || st=''
       case $st in
       MERGED) return 0 ;;
       CLOSED) echo "#$pr was closed while in $base's merge queue: reopen it and re-run agent-land, or drop the item" >&2; return 1 ;;
@@ -180,6 +180,7 @@ pr_queue_wait() {
         ev=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
           | if length == 0 then "" else (.[-1] | [.reason // "no reason given", .actor.login // ""] | @tsv) end' <<<"$out")
         why=${ev%%$'\t'*} who=${ev#*$'\t'}
+        [ -n "$why" ] || [ "$(jq -r .data.repository.pullRequest.mergeable <<<"$out")" != CONFLICTING ] || { echo "#$pr never entered $base's merge queue: its head conflicts with $base (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/$base in, resolve, push, then re-run agent-land" >&2; return 1; }
         jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel='' readerr=''
         if [ "$why" = merge_conflict ]; then :
         elif ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1); then
@@ -334,7 +335,7 @@ mirror_sync() {
   if ! so_forgejo_auth "$m"; then
     out=$SO_FORGEJO_ERR
   else
-    err=$(mktemp) || return 0
+    err=$(scratch_mktemp) || return 0
     if out=$(so_forgejo_get "$m" mirror-sync -X POST 2>"$err"); then
       rm -f "$err"
       until so_forgejo_get "$m" "git/commits/$merged" >/dev/null 2>&1; do

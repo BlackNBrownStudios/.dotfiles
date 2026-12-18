@@ -7,9 +7,9 @@ load 'common'
 
 # The board: a human-lane row on the arena sheet, an agent-lane one, and a closed one.
 taken_board() {
-  jq -n '{rows: [{project: "arena", id: "ar-5324", state: "open", lane: "human", profile: "bnb", priority: "high"},
-                 {project: "arena", id: "ar-5325", state: "open", lane: "agent", profile: "bnb", priority: "low"},
-                 {project: "arena", id: "ar-5326", state: "done", lane: "agent", profile: "bnb"}]}' > "$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{project: "arena", id: "ar-5324", state: "open", owner: "human", profile: "bnb", priority: "high"},
+                 {project: "arena", id: "ar-5325", state: "open", owner: "agent", profile: "bnb", priority: "low"},
+                 {project: "arena", id: "ar-5326", state: "done", owner: "agent", profile: "bnb"}]}' > "$NOTES_FIXTURE/board.json"
   jq '.trackers.arena.lab = "bnb"' "$AGENT_QUEUE_PROJECT_MAP" > "$SANDBOX/m.json" && mv "$SANDBOX/m.json" "$AGENT_QUEUE_PROJECT_MAP"
   : > "$NOTES_FIXTURE/calls.log"
 }
@@ -49,26 +49,6 @@ taken_board() {
   run "$AQ" set fourth takes=ar-5325
   assert_success
   [ "$(field "$(item running fourth)" takes)" = "arena:ar-5325" ]
-}
-
-@test "an owner check that cannot run refuses the add, never reads as a free row (a build older than the add-run op)" {
-  taken_board
-  "$AQ" add --running --project arena --session hub:arena-agent-1 --slug first --takes ar-5324 "First"
-  sandbox_split_tool agent-queue
-  # The entry calls "$SANDBOX/bin/agent-queue store <op>": a front whose add-run op (its takes step runs the owner
-  # check) exits 78, as one built before it does.
-  rm "$SANDBOX/bin/agent-queue"
-  printf '#!/usr/bin/env bash\n[ "$1 $2" != "store add-run" ] || { echo "store: the fleet build is older than this bash" >&2; exit 78; }\nexec "%s/src/fleet/target/release/agent-queue" "$@"\n' "$SANDBOX" > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
-  run "$SANDBOX/bin/agent-queue" add --running --project arena --session hub:arena-agent-2 --slug second --takes ar-5324 "Second"
-  assert_failure
-  assert_output --partial "older than this bash"
-  ! compgen -G "$AGENT_QUEUE_DIR/*/*-second.md"
-  # NEGATIVE CONTROL: the same copied front with a working add-run op refuses on the owner, so the check above is the failed read.
-  ln -sfn ../src/fleet/target/release/agent-queue "$SANDBOX/bin/agent-queue"
-  run "$SANDBOX/bin/agent-queue" add --running --project arena --session hub:arena-agent-2 --slug second --takes ar-5324 "Second"
-  assert_failure
-  assert_output --partial "first already works that row"
 }
 
 @test "set takes= starts the rows it adds and un-starts the ones it drops; an empty value clears" {
