@@ -772,7 +772,8 @@ bats_require_minimum_version 1.5.0
   stub agent-queue 'exit 1'
   run dispatch_stats
   assert_failure
-  assert_output '{"error":"agent-queue unreadable"}'
+  assert_line 'runnable: agent-queue list failed'
+  assert_line '{"error":"agent-queue unreadable"}'
 }
 
 @test "stats, starved, headroom, hosts and row-state off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
