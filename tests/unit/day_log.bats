@@ -31,7 +31,7 @@ echo "\$*" >> "$GHD/calls"
 case "\$*" in *"--state merged"*) f="$GHD/merged" st=MERGED ;; *"--state open"*) f="$GHD/open" st=OPEN ;; *) exit 2 ;; esac
 jq -c --arg st "\$st" 'map({forge: (.forge // "github"), repo: (.repo // .repository.nameWithOwner // "o/\(.repository.name)"), number, title, url,
   author: (.author // "kblack0610"), state: \$st, merged_at: (if \$st == "MERGED" then .closedAt else null end),
-  created_at: .createdAt, updated_at: .updatedAt, draft: (.isDraft // false)})' "\$f"
+  created_at: .createdAt, updated_at: .updatedAt, draft: (.isDraft // false), retires: (.retires // [])})' "\$f"
 [ ! -e "$GHD/stale" ] || { echo "\$(cat "$GHD/stale"): PRs last synced 2026-10-28T09:00:00Z, older than 30m" >&2; exit 1; }
 EOF
   cat > "$SANDBOX/bin/bench-stub" <<'EOF'
@@ -297,6 +297,23 @@ fleet_cost() {
   run rec -r '.merged[] | [.number, .scope, .group, .area] | @tsv' 2026-10-28
   assert_output "$(printf '%s\n' '6	other	other	tools' '5	raiders	Raiders	tools' '4	ci	Tests and CI	Games' \
     '3	hovercraft	hovercraft	Games' '2	story	Raiders	Games' '1	raiders	Raiders	Games')"
+}
+
+@test "the day's Retires guard: lines list under Done, each with the PR that carried it (ar-10452)" {
+  { pr game 1 'fix(a): x' 2026-10-28T17:00:00Z | jq -c '.retires = [{tag: "ar-3", why: "the shim it pinned is gone"}, {tag: "#4", why: "moved"}]'
+    pr game 2 'feat(b): y' 2026-10-28T18:00:00Z; } | merged
+  run "$SUBJECT" show
+  assert_success
+  assert_line '### Retired guards (2)'
+  assert_line '- (ar-3) the shim it pinned is gone, [game#1](https://example.test/game/1)'
+  assert_line '- (#4) moved, [game#1](https://example.test/game/1)'
+  run rec -c '[.merged[] | .retires]' 2026-10-28
+  assert_output '[[{"tag":"ar-3","why":"the shim it pinned is gone"},{"tag":"#4","why":"moved"}],null]'
+  # Negative control: a day with no Retires guard: line has no such section
+  { pr game 2 'feat(b): y' 2026-10-28T18:00:00Z; } | merged
+  run "$SUBJECT" show
+  assert_success
+  refute_line --partial 'Retired guards'
 }
 
 @test "a PR carries the project its repo is registered as, another spelling of it, or its name without the dot" {

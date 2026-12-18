@@ -93,6 +93,10 @@ def pr_row(forge, name, p, branch, merged):
             "url": p.get("html_url"),
             "links": sorted(set(re.findall(r"claude\.ai/code/(session_[A-Za-z0-9]+)", body))),
             "items": list(dict.fromkeys(re.findall(r"(?m)^Item: *([A-Za-z0-9][A-Za-z0-9._-]*)\s*$", body))),
+            # tests/fail-before.sh --still-pass reads the same line to let a guard go; day-log lists them.
+            # No PR_ROW bump: no PR before ar-10452 carries one, so an older row has none to reparse.
+            "retires": [{"tag": t, "why": w} for t, w in re.findall(
+                r"(?m)^Retires guard: *\(?(ar-[0-9]+|#[0-9]+)\)? *: *(\S[^\r\n]*?)\s*$", body)],
             "revert": revert_of(p.get("title"), body)}
 
 

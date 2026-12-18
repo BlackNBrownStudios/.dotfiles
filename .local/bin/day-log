@@ -129,7 +129,7 @@ store_prs() {
     [.[] | select(((.author // "") | ascii_downcase) as $u | $a | split("\n") | index($u))
      | select($to[0] == 0 or (((.merged_at // "") | fromdateiso8601? // -1) as $t | $t >= $from[0] and $t < $to[0]))
      | {number, title, url, repository: {name: (.repo | sub("^.*/"; ""))}, closedAt: .merged_at,
-        createdAt: .created_at, updatedAt: .updated_at, isDraft: .draft}]' "$out.raw" > "$out" || rm -f "$out"
+        createdAt: .created_at, updatedAt: .updated_at, isDraft: .draft, retires: (.retires // [])}]' "$out.raw" > "$out" || rm -f "$out"
   [ "$rc" != 1 ] || cut -d: -f1 "$out.err" > "$out.stale"   # one stale repo a line, its name first
 }
 
@@ -225,7 +225,8 @@ gather() (
            | [$m[] | .repository.name as $r | ($by["\($r)#\(.number)"] // {}) as $i
            | ($i.area // scope) as $sc
            | {repo: $r, project: project($r), number, title, url, merged_at: .closedAt, scope: $sc,
-              group: ($g.scopes[$sc] // $sc), area: ($g.repos[$r] // $r), by: $i.item}]
+              group: ($g.scopes[$sc] // $sc), area: ($g.repos[$r] // $r), by: $i.item}
+             + (if (.retires // []) == [] then {} else {retires} end)]
            + [($p.merged // [])[] | select(.repo as $r | $sb | index($r))]
            | unique_by("\(.repo)#\(.number)") | sort_by(.merged_at) end),
        open: (if $live[0] and $open[0] != null then
@@ -420,6 +421,10 @@ markdown() {
             | " (\(.merged_at | hm)\($a), \(.by // "" | clip(40)))\($l)" as $b
             | (if .by and ($b | length) <= 138 then $b else " (\(.merged_at | hm)\($a))\($l)" end) as $t
             | "- \(subject | cap | clip([198 - ($t | length), 60] | max))\($t)"), "")),
+      # each Retires guard: line a merged PR carried (tests/fail-before.sh --still-pass, ci.md)
+      ([.merged[] | . as $p | (.retires // [])[] | {tag, why, repo: $p.repo, number: $p.number, url: $p.url}] as $r
+        | if $r == [] then empty else "### Retired guards (\($r | length))", "",
+          ($r[] | "- (\(.tag)) \(.why | clip(140)), [\(.repo)#\(.number)](\(.url))"), "" end),
       (if .open then "## Doing", "",
         ([.open[] | select(recent($now; $days))] | group_by(.area // .repo)[] | "### \(.[0].area // .[0].repo)", "",
           (.[] | "\(if .draft then " (draft)" else "" end) [\(.repo)#\(.number)](\(.url))" as $t
