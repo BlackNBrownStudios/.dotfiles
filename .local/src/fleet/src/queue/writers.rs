@@ -392,9 +392,7 @@ pub fn start_at_add(w: &World, file: &str, slug: &str, priority: &str) {
         eprintln!("{m}");
         return;
     }
-    let started = Command::new("fleet-dispatch")
-        .args(["start", "--item", slug])
-        .status()
+    let started = crate::status(Command::new("fleet-dispatch").args(["start", "--item", slug]))
         .is_ok_and(|s| s.success());
     if !started {
         eprintln!("agent-queue: {slug} could not start now, so it stays queued for the next dispatch pass");

@@ -19,7 +19,7 @@ file_routed() {
   # Only when a row would go under it (a split's rows all carry their own parent).
   if [ -n "$epic" ] && unparented "${rows[@]}"; then
     # In this shell, not `$(...)`, so EPIC_TWIN reaches here.
-    idf="$(scratch_mktemp)"
+    idf="$(scratch_mktemp)" || { say "$p: not filed, left in the inbox: no scratch file for its epic's id: $raw"; FAILED=$((FAILED + 1)); return 1; }
     epic_new "$p" "$(clean 150 <<<"$epic")" >"$idf" && { eid="$(<"$idf")"; [ -n "$EPIC_TWIN" ] || made="$eid"; }
     rm -f -- "$idf"
   fi

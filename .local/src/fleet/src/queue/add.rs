@@ -127,12 +127,12 @@ fn flag(b: bool) -> String {
 /// A bash probe's stdout, its trailing newlines cut as `$(...)` cuts them; its stderr is the
 /// caller's, so a refusal it prints reaches the human.
 fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
-    match Command::new(prog)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
-    {
+    match crate::output(
+        Command::new(prog)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit()),
+    ) {
         Ok(o) => (
             o.status.code().unwrap_or(EX_NO),
             String::from_utf8_lossy(&o.stdout)
@@ -786,12 +786,13 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         if store::header(&f, "overlaps").is_some_and(|v| !v.is_empty()) {
             return;
         }
-        let set = Command::new(&s.entry)
-            .args(["set", o, &format!("overlaps={slug}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .status()
-            .is_ok_and(|st| st.success());
+        let set = crate::status(
+            Command::new(&s.entry)
+                .args(["set", o, &format!("overlaps={slug}")])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null()),
+        )
+        .is_ok_and(|st| st.success());
         if !set {
             eprintln!("agent-queue: {o} did not take overlaps: {slug}; mark it with agent-queue set {o} overlaps={slug}");
         }
@@ -806,13 +807,14 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         return;
     };
     let msg = format!("agent-queue: {slug} (a session started by hand) works a row like this item's ({o}): agent-queue show {slug}. Check its work before you build the same thing.");
-    let sent = Command::new("agent-panel")
-        .args(["send", "--wait", "0", "--pane", &pane, &msg])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|st| st.success());
+    let sent = crate::status(
+        Command::new("agent-panel")
+            .args(["send", "--wait", "0", "--pane", &pane, &msg])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .is_ok_and(|st| st.success());
     if !sent {
         eprintln!("agent-queue: could not tell {o}'s session about the overlap");
     }
@@ -820,12 +822,13 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
 
 /// The pane of session `sid` on this machine, when it is not waiting on a dialog.
 fn pane_of(sid: &str) -> Option<String> {
-    let o = Command::new("agent-panel")
-        .args(["list", "--json"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let o = crate::output(
+        Command::new("agent-panel")
+            .args(["list", "--json"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
     String::from_utf8_lossy(&o.stdout).lines().find_map(|l| {
         let v = crate::json::parse(l)?;
         let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();

@@ -724,11 +724,6 @@ runnable_read() {
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
 
-# proof_remote <dir> -- sets the caller's MERGE_PROOF_REMOTE to the remote <dir> lands on, as agent-land proves a
-# merge, and returns so_forge_remote's rc: 1 GitHub or no dir, 2 Forgejo-canonical with no listed host, past 2
-# a forge it cannot read (an unbuilt fleet-forge). close_row, takeover_branch and the stranded-PR promote share it.
-proof_remote() { local r rc=0; [ -n "$1" ] || return 1; r=$(so_forge_remote "$1") || rc=$?; [ "$rc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; return "$rc"; }
-
 # The verbs that start, brief and settle steer by forge answers (so_forge_remote, so_ref_forgejo: a brief's
 # checkout line, a merge's proof remote), so past the lease an unbuilt fleet-forge stops them (forge_ready, its
 # message on stderr) rather than reading every Forgejo repo as GitHub.
@@ -769,7 +764,7 @@ main() {
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       pass_steps_end "$ran" "$held"
       return "$rc" ;;
-    kick) local room_line='' room_picks=0 krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; trap - TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
+    kick) local room_line='' room_picks=0 krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; signal_exit TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     covered) cmd_covered ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;

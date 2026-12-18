@@ -16,7 +16,7 @@ setup() {
   AQ="$REPO_ROOT/.local/bin/agent-queue"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue"
   dir="$HOME/.notes/lab/projects/current/game"
-  mkdir -p "$dir/agent" "$HOME/.config/notes" "$AGENT_QUEUE_DIR/done/2026-11-10" "$AGENT_QUEUE_DIR/queued"
+  mkdir -p "$dir" "$HOME/.config/notes" "$AGENT_QUEUE_DIR/done/2026-11-10" "$AGENT_QUEUE_DIR/queued"
   : >"$dir/summary.md"
   printf 'vault = "~/.notes"\n[profile.personal]\nroot = "~/.notes/lab"\n' >"$HOME/.config/notes/config.toml"
   printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' >"$dir/README.md"
@@ -25,12 +25,12 @@ setup() {
   # brief drops, and carries a marker and a checklist. gm-5's item is a dispatch promotion: its brief is
   # the whole title the row was cut from, and the dispatch template after it is not; its `was:` line
   # stays.
-  printf '%s\n' '# game agent' '' '## Tasks' '' \
-    '- [ ] feat(menu): the title screen #size/s <!-- id:gm-1 -->' \
-    '- [ ] fix(menu): the back button #size/s <!-- id:gm-2 -->' \
-    '- [ ] feat(menu): sound <!-- id:gm-3 -->' '  keep this brief' \
-    '- [ ] chore(menu): tidy <!-- id:gm-4 -->' \
-    '- [ ] fix(ci): cache the tests image <!-- id:gm-5 -->' '  was: cache the image' >"$dir/agent/README.md"
+  printf '%s\n' \
+    '- [ ] feat(menu): the title screen #size/s #owner/agent <!-- id:gm-1 -->' \
+    '- [ ] fix(menu): the back button #size/s #owner/agent <!-- id:gm-2 -->' \
+    '- [ ] feat(menu): sound #owner/agent <!-- id:gm-3 -->' '  keep this brief' \
+    '- [ ] chore(menu): tidy #owner/agent <!-- id:gm-4 -->' \
+    '- [ ] fix(ci): cache the tests image #owner/agent <!-- id:gm-5 -->' '  was: cache the image' >>"$dir/README.md"
   export PROJECT_MAP_FILE="$SANDBOX/map.json" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
   export AGENT_QUEUE_PROJECT_MAP="$PROJECT_MAP_FILE"
   unset NOTES_PROFILE CLAUDE_CODE_SESSION_ID
@@ -60,14 +60,14 @@ item() {
 details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $id) | .details[]'; }
 
 @test "backfill-briefs: a bare row gets its item's brief verbatim, and a row with a brief, a repeat or no item is left alone" {
-  before="$(cat "$dir/agent/README.md")"
+  before="$(cat "$dir/README.md")"
   run "$AQ" backfill-briefs --dry-run
   assert_success
   assert_line 'game:gm-1 <- title (done, queued 2026-11-10): 11 lines'
   assert_line 'game:gm-5 <- gm-5 (done, queued 2026-11-10): 3 lines'
   assert_output --partial 'would fill 2 rows with a brief and file 0 rows for items with none;'
   assert_output --partial '1 linked only to items that repeat the row; 1 never worked by an item'
-  [ "$(cat "$dir/agent/README.md")" = "$before" ] || fail "the dry-run wrote the board"
+  [ "$(cat "$dir/README.md")" = "$before" ] || fail "the dry-run wrote the board"
   # --check is the nightly doctor's line: one FAIL while a row lacks its item's brief, no row listed.
   run "$AQ" backfill-briefs --check
   assert_failure
@@ -85,7 +85,7 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   [ -z "$(details gm-4)" ] || fail "a never-worked row got details"
   # The checklist line in gm-1's brief stays a brief line, not a sixth row.
   [ "$(notes board --json | jq '[.rows[] | select(.project == "game")] | length')" = 5 ] ||
-    fail "a brief line became a row: $(cat "$dir/agent/README.md")"
+    fail "a brief line became a row: $(cat "$dir/README.md")"
 
   run "$AQ" backfill-briefs
   assert_output --partial 'filled 0 rows with a brief, filed 0 rows'
@@ -110,17 +110,17 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   row="$(sed -n 's/^row: //p' "$AGENT_QUEUE_DIR/queued/20261110-000000-menu-art.md")"
   [ -n "$row" ] || fail "the item was not linked to a row"
   id="${row#game:}"
-  grep -qF 'feat(menu): new art' "$dir/agent/README.md" || fail "no story row: $(cat "$dir/agent/README.md")"
+  grep -qF 'feat(menu): new art' "$dir/README.md" || fail "no story row: $(cat "$dir/README.md")"
   run details "$id"
   # The last detail names the item for triage (file_story), as an outbox line would.
   assert_output "$(printf '%s\n' 'Paint the menu.' 'Use the house palette.' 'item: menu-art')"
   ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000000-probe.md" || fail "a canary item got a row"
-  ! grep -qF 'canary probe' "$dir/agent/README.md" || fail "a canary item got a row"
+  ! grep -qF 'canary probe' "$dir/README.md" || fail "a canary item got a row"
   grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000003-docs-pass.md" || fail "an auto:docs-cleanup item got no row"
   ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000001-verify-ep-3.md" || fail "a verify item got a row"
   ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000002-ask-abc.md" || fail "an ask item got a row"
-  ! grep -qF 'verify epic three' "$dir/agent/README.md" || fail "a verify item got a row"
-  ! grep -qF 'resume ask abc' "$dir/agent/README.md" || fail "an ask item got a row"
+  ! grep -qF 'verify epic three' "$dir/README.md" || fail "a verify item got a row"
+  ! grep -qF 'resume ask abc' "$dir/README.md" || fail "an ask item got a row"
 }
 
 # An add whose row went to the outbox records `intake:` (file_story exit 4): intake decides its row, so the item
@@ -136,7 +136,7 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   run "$AQ" backfill-briefs --check
   assert_output --partial ', 0 open items have no row'
   "$AQ" backfill-briefs >/dev/null 2>&1 || true
-  ! grep -qF 'feat(menu): new art' "$dir/agent/README.md" || fail "a second row for an intake item: $(cat "$dir/agent/README.md")"
+  ! grep -qF 'feat(menu): new art' "$dir/README.md" || fail "a second row for an intake item: $(cat "$dir/README.md")"
   ! grep -q '^row:' "$AGENT_QUEUE_DIR/queued/20261110-000000-menu-art.md" || fail "the intake item was linked to a row"
   # NEGATIVE CONTROL: with no intake: the item is owed a row, and --check fails on it.
   sed -i '/^intake: /d' "$AGENT_QUEUE_DIR/queued/20261110-000000-menu-art.md"
@@ -149,9 +149,9 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   # gm-7, gm-8 and gm-9 are dispatch promotions: the item's body is the row and its was: line (ar-5817).
   # gm-8's item adds one line the row lacks, after a blank. gm-9's adds an older was: line the row no
   # longer has and a stub of under 20 characters: neither is a brief.
-  printf '%s\n' '- [ ] fix(ci): the cache key <!-- id:gm-7 -->' '  was: fix(ci): the old cache key words the triager re-typed into this row' \
-    '- [ ] fix(ci): the lint step <!-- id:gm-8 -->' '  was: fix(ci): lint step words before the re-type' \
-    '- [ ] fix(ci): the build step <!-- id:gm-9 -->' '  was: fix(ci): build step words before the re-type' >>"$dir/agent/README.md"
+  printf '%s\n' '- [ ] fix(ci): the cache key #owner/agent <!-- id:gm-7 -->' '  was: fix(ci): the old cache key words the triager re-typed into this row' \
+    '- [ ] fix(ci): the lint step #owner/agent <!-- id:gm-8 -->' '  was: fix(ci): lint step words before the re-type' \
+    '- [ ] fix(ci): the build step #owner/agent <!-- id:gm-9 -->' '  was: fix(ci): build step words before the re-type' >>"$dir/README.md"
   item done/2026-11-10 gm-7 gm-7 'fix(ci): the cache key' 'fix(ci): the cache key #size/s <!-- id:gm-7 -->' \
     'was: fix(ci): the old cache key words the triager re-typed into this row' '' 'Promoted by fleet-dispatch fill from the game agent board, row "gm-7".'
   item done/2026-11-10 gm-8 gm-8 'fix(ci): the lint step' 'fix(ci): the lint step #size/s <!-- id:gm-8 -->' \

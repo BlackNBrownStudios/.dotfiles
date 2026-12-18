@@ -1015,7 +1015,7 @@ quietrun() {
   refute_output --partial 'retire: fix(logs)'
 }
 
-@test "triage: reading a run's stderr range writes no Broken pipe when SIGPIPE is ignored, as under systemd" {
+@test "triage: reading a run's stderr range writes no Broken pipe when SIGPIPE is ignored, as some launchers leave it" {
   log_triage_setup
   # a later run big enough that a reader stopping at the range end would cut a pipe mid-write
   errlog alpha -100 $(seq 1 60000)

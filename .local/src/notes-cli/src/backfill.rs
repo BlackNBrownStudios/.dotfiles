@@ -583,11 +583,11 @@ fn open_note(note: &Note, cur: V, open: V, left: &Bucket) -> String {
 /// epic rather than its id.
 fn epic_titles(dir: &Path) -> HashMap<String, String> {
     let mut texts: Vec<String> = Vec::new();
-    for lane in [dir.to_path_buf(), projects::agent_dir(dir)] {
-        for f in ["README.md", "tasks.md"] {
-            texts.extend(fs::read_to_string(lane.join(f)));
-        }
-        for (_, p) in projects::version_notes(&lane.join("versions")) {
+    for f in ["README.md", "tasks.md"] {
+        texts.extend(fs::read_to_string(dir.join(f)));
+    }
+    for notes in [dir.join("versions"), projects::agent_versions_dir(dir)] {
+        for (_, p) in projects::version_notes(&notes) {
             texts.extend(fs::read_to_string(p));
         }
     }

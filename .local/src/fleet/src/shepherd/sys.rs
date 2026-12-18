@@ -48,6 +48,34 @@ pub fn run(mut c: Command) -> Out {
     }
 }
 
+/// Its stderr alone, stdout dropped: `$(cmd 2>&1 >/dev/null)`, how a gh call's refusal is read.
+pub fn run_err(mut c: Command) -> Out {
+    c.stdin(Stdio::null()).stdout(Stdio::null());
+    match crate::output(&mut c) {
+        Ok(o) => Out {
+            rc: rc_of(o.status),
+            out: text(&o.stderr),
+        },
+        Err(_) => Out {
+            rc: 127,
+            out: String::new(),
+        },
+    }
+}
+
+/// prom.sh's `prom_q <query>`: Err("lib") when the reader cannot be read (PROM_LIB, else the
+/// stowed lib), Err("query") when the query fails.
+pub fn prom_q(query: &str) -> Result<String, &'static str> {
+    let lib = match std::env::var("PROM_LIB") {
+        Ok(l) if !l.is_empty() => PathBuf::from(l),
+        _ => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/lib/prom.sh"),
+    };
+    if std::fs::File::open(&lib).is_err() {
+        return Err("lib");
+    }
+    bridge_out(&lib, "prom_q", &[query], &[]).ok_or("query")
+}
+
 /// Its stdout and stderr as one text, in the order written: `$(cmd 2>&1)`.
 pub fn run_both(mut c: Command) -> Out {
     let fail = || Out {

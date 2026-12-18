@@ -7,7 +7,9 @@
 //! --session --window`.
 //! - `log [--rundown T | --heading] -- TEXT | -`, `lease`, `write-lease HOLDER SID`,
 //!   `tag-pane EXPIRES [PANE]`, `holds`: the lease and the shepherd log.
-//! - `budget -- TEXT`: the size and dollars an item's text is held to.
+//! - `urgent-re`: the default FLEET_SHEPHERD_URGENT_RE (stats.rs, its one home).
+//! - `pass-status ID`, `pass-place ID [PANE]`: a pass session's claude status and its pane's tmux
+//!   row on `--server` (stats.rs's `Reader`, their one home); `pass-place` exits 1 with no pane.
 //! - `budget-sample`, `pr-park-sample`, `takeover-sample`, `close-sample`, `shared-sample`,
 //!   `settle`: the acting samples a check runs.
 //! - `say -- REF [--fact F] TEXT`: a pass's nudge.
@@ -15,14 +17,14 @@
 //!
 //! Exit codes are the bash functions' own; EX_USAGE is a call the op does not know.
 
-use super::{budget, close, ledger, say, shared, sys, takeover, Ctx};
+use super::{budget, close, due, ghost, infra, ledger, say, shared, stats, sys, takeover, Ctx};
 use crate::call::Call;
 use std::io::Write;
 use std::path::PathBuf;
 
 pub use crate::call::EX_USAGE;
 
-const SHARED: [&str; 17] = [
+const SHARED: [&str; 24] = [
     "--ledger",
     "--state",
     "--bin",
@@ -40,6 +42,13 @@ const SHARED: [&str; 17] = [
     "--server",
     "--session",
     "--window",
+    "--needs-nudge-min",
+    "--nudge-gap-min",
+    "--limit-idle",
+    "--landing-wait-min",
+    "--critical-min",
+    "--ghost-age-h",
+    "--parked-dir",
 ];
 
 fn whole(c: &Call, name: &str, default: i64) -> Result<i64, String> {
@@ -80,6 +89,13 @@ fn ctx(c: &Call) -> Result<Ctx, String> {
         server: text(c, "--server", ""),
         session: text(c, "--session", "hub"),
         window: text(c, "--window", "shepherd"),
+        needs_nudge_min: whole(c, "--needs-nudge-min", 120)?,
+        nudge_gap_min: whole(c, "--nudge-gap-min", 60)?,
+        limit_idle: whole(c, "--limit-idle", 5)?,
+        landing_wait_min: whole(c, "--landing-wait-min", 120)?,
+        critical_min: whole(c, "--critical-min", 60)?,
+        ghost_age_h: whole(c, "--ghost-age-h", 24)?,
+        parked_dir: path(c, "--parked-dir"),
         hosts: Default::default(),
     })
 }
@@ -141,7 +157,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             ledger_set()?;
             ledger::holds(&ctx)
         }
-        "budget" => budget::budget_op(&ctx, words),
+        "urgent-re" | "pass-status" | "pass-place" => stats_op(c, &ctx)?,
         "say" => {
             ledger_set()?;
             state_set()?;
@@ -153,13 +169,63 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             let pane = need(c, "--pane")?;
             pane_capture(&ctx, target, pane)
         }
+        _ => check_op(c, &ctx)?,
+    })
+}
+
+/// The ops the check stage runs: the due lines, infra, ghost runs, sweep-cancel, the operator
+/// clock, then the state samples. Each takes no word but sweep-cancel's fact and the clock's two.
+fn check_op(c: &Call, ctx: &Ctx) -> Result<i32, String> {
+    let words = &c.words;
+    match c.op.as_str() {
+        "last-human-epoch" => exactly(c, 2, 2)?,
+        "sweep-cancel" => exactly(c, 1, 1)?,
+        _ => exactly(c, 0, 0)?,
+    }
+    if c.op != "infra" && c.op != "last-human-epoch" {
+        need(c, "--ledger")?;
+    }
+    Ok(match c.op.as_str() {
+        "last-human-epoch" => due::last_human_op(words),
+        "infra" => infra::infra_op(),
+        "infra-sample" => infra::infra_sample(ctx),
+        "blocked-sample" => infra::blocked_sample(ctx),
+        "ghost-runs" => ghost::ghost_runs(ctx),
+        "sweep-cancel" => ghost::sweep_cancel(ctx, &words[0]),
+        "due" => {
+            need(c, "--state")?;
+            due::due(ctx)
+        }
         op => {
             let sample = sample(op).ok_or_else(|| format!("no op {op}"))?;
-            none(c)?;
-            ledger_set()?;
-            state_set()?;
-            sample(&ctx)
+            need(c, "--state")?;
+            sample(ctx)
         }
+    })
+}
+
+/// The ops stats.rs serves the bash: the default urgent regex, and a running pass's status and
+/// pane row on `--server` (exit 1 with no pane), read through the shared libs beside this binary.
+fn stats_op(c: &Call, ctx: &Ctx) -> Result<i32, String> {
+    if c.op == "urgent-re" {
+        exactly(c, 0, 0)?;
+        println!("{}", stats::URGENT_RE);
+        return Ok(0);
+    }
+    exactly(c, 1, if c.op == "pass-place" { 2 } else { 1 })?;
+    let r = stats::Reader::new(crate::front::local()?, ctx.ledger.clone());
+    let id = &c.words[0];
+    if c.op == "pass-status" {
+        println!("{}", r.status(id));
+        return Ok(0);
+    }
+    let pane = c.words.get(1).map_or("", String::as_str);
+    Ok(match r.place_row(need(c, "--server")?, id, pane) {
+        Some(row) => {
+            println!("{}", row.join("\t"));
+            0
+        }
+        None => 1,
     })
 }
 
@@ -234,6 +300,13 @@ pub(crate) mod tests {
             server: "hub".into(),
             session: "hub".into(),
             window: "shepherd".into(),
+            needs_nudge_min: 120,
+            nudge_gap_min: 60,
+            limit_idle: 5,
+            landing_wait_min: 120,
+            critical_min: 60,
+            ghost_age_h: 24,
+            parked_dir: dir.join("parked"),
             hosts: Default::default(),
         }
     }

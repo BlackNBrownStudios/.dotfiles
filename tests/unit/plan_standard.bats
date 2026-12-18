@@ -229,9 +229,8 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
 labbed() {
   jq '.trackers.labbed = {"lab": "personal"}' "$HOME/.config/shared-hooks/project-map.json" > "$BATS_TEST_TMPDIR/m.json"
   mv "$BATS_TEST_TMPDIR/m.json" "$HOME/.config/shared-hooks/project-map.json"
-  mkdir -p "$HOME/work/labbed" "$HOME/.notes/lab/projects/current/labbed/agent"
-  printf -- '- [ ] epic(ci): ci to standard #high <!-- id:lb-1 -->\n' > "$HOME/.notes/lab/projects/current/labbed/README.md"
-  printf -- '- [ ] fix(ci): a story #of/lb-1 <!-- id:lb-2 -->\n' > "$HOME/.notes/lab/projects/current/labbed/agent/README.md"
+  mkdir -p "$HOME/work/labbed" "$HOME/.notes/lab/projects/current/labbed"
+  printf -- '- [ ] epic(ci): ci to standard #high <!-- id:lb-1 -->\n- [ ] fix(ci): a story #of/lb-1 #owner/agent <!-- id:lb-2 -->\n' > "$HOME/.notes/lab/projects/current/labbed/README.md"
 }
 
 @test "a project with a board needs an epic: line naming an epic row" {

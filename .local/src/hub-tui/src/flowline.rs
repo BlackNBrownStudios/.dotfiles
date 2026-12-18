@@ -665,6 +665,7 @@ mod tests {
         Sub {
             text: Shown::note(text),
             to: None,
+            href: None,
             hot,
         }
     }
@@ -743,7 +744,6 @@ mod tests {
                 text: Shown::note("Bottleneck: dispatch paused."),
                 tone: Level::Warn,
                 key: "dispatch".into(),
-                said: None,
             }),
             open_key: "dispatch".into(),
             as_of: Some("09:41".into()),

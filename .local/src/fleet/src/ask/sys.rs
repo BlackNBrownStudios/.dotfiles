@@ -115,7 +115,7 @@ pub fn run(words: &[&str], o: &Opt) -> Ran {
         } else {
             Stdio::inherit()
         });
-    let Ok(mut child) = cmd.spawn() else {
+    let Ok(mut child) = crate::spawn(&mut cmd) else {
         return Ran::none(EX_NO_RUN);
     };
     // A thread feeds stdin, so a child that answers before it has read all of it cannot stall.
@@ -160,19 +160,6 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// `<checkout>/.local`, from this binary at `<checkout>/.local/src/fleet/target/release/<bin>`:
-/// the shared bash libs sit in its `lib/`. Resolved from the binary, as the front resolves a tool.
-pub fn local() -> Result<PathBuf, String> {
-    let exe = crate::front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
-    match exe.ancestors().nth(5) {
-        Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
-        _ => Err(format!(
-            "{} is not under <checkout>/.local/src/fleet/target/release, so no shared lib can be found",
-            exe.display()
-        )),
-    }
-}
-
 /// The shared bash lib `name`: `.local/lib/<name>`, the two that live elsewhere by their own
 /// paths, and the override a test gives fleet-hosts.sh and project-name.sh.
 fn lib_path(name: &str) -> Result<PathBuf, String> {
@@ -184,7 +171,7 @@ fn lib_path(name: &str) -> Result<PathBuf, String> {
     if let Some(p) = std::env::var_os(over).filter(|p| !over.is_empty() && !p.is_empty()) {
         return Ok(PathBuf::from(p));
     }
-    let l = local()?;
+    let l = crate::front::local()?;
     Ok(match name {
         "project-name.sh" => l.join("../.config/shared-hooks/project-name.sh"),
         "panel-palette.sh" => l.join("src/tmux/panel-palette.sh"),
@@ -365,7 +352,7 @@ for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
 
     /// The settings, and ask-judge.conf's `conf` keys.
     pub fn load(conf: &[&str]) -> Result<Ctx, String> {
-        let bin = local()?.join("bin");
+        let bin = crate::front::local()?.join("bin");
         let r = bash(
             &["judge.sh", "panel-palette.sh", "fleet-hosts.sh"],
             Self::DUMP,

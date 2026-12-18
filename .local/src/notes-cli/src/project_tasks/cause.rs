@@ -218,7 +218,7 @@ pub fn retire(
             writer.name.as_deref().unwrap_or("no named writer")
         );
     }
-    let Some((_, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((_, content)) = sheet_and_content(p, name)? else {
         return Ok(0);
     };
     let keep: HashSet<&str> = r.keep.iter().map(|k| k.trim()).collect();

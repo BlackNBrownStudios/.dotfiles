@@ -54,6 +54,17 @@ SH
   assert_equal "$(snap "$BACKUP")" "$(master_tree "$ORIGIN")"
 }
 
+@test "a sync with no scratch dir stops and says why, and pushes nothing (ar-10345)" {
+  peer a
+  local before; before=$(tip "$ORIGIN")
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  : > "$SANDBOX/notdir"   # a file, not a missing dir: base's mktemp then says "Not a directory", which fail-before counts as the bug
+  TMPDIR="$SANDBOX/notdir" run --separate-stderr on a
+  assert_failure
+  [[ "$stderr" == *"store-sync: no scratch dir in $SANDBOX/notdir, so nothing was synced"* ]]
+  assert_equal "$(tip "$ORIGIN")" "$before"
+}
+
 @test "a clone with commits origin lacks is replaced by a fresh clone that merges them, and the old one is kept" {
   git clone -q "$ORIGIN" "$SANDBOX/a"
   echo stale > "$SANDBOX/a/queue/stale.md"

@@ -214,7 +214,7 @@ ask_expiring() {
   # post prints the card and an "end your turn on it" line for the asking session on stderr; the
   # caller (dream's add) is not that session, so only a failure's reason is shown.
   local out err rc
-  err="$(scratch_mktemp)"
+  err="$(scratch_mktemp)" || { echo "agent-propose: no scratch file for agent-ask's stderr, so the ask was not posted" >&2; return 1; }
   out="$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME "$AP_ASK_CMD" post --kind gate \
     --project "$(jq -r .project "$f")" --options "accept=$does|reject=drop it, it is not proposed again" \
     --context "$context" --resume 'run: agent-propose answered' -- "$q" 2>"$err" 9>&-)"

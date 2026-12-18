@@ -56,7 +56,7 @@ setup_k3d_local() {
     log_info "Setting up k3d local development cluster..."
 
     # Check if cluster already exists
-    if k3d cluster list | grep -q "k3d-local"; then
+    if grep -q "k3d-local" <<<"$(k3d cluster list)"; then
         log_warn "k3d-local cluster already exists"
         read -p "Delete and recreate? (y/N): " -n 1 -r
         echo

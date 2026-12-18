@@ -27,25 +27,27 @@ pub fn size_tag(text: &str) -> &str {
     ""
 }
 
-/// `<size> <usd>` of a task: by row_size_set's one size, and an xl or unsized item gets the
-/// unsized budget, having none of its own.
-pub fn item_budget<'a>(ctx: &'a Ctx, task: &str) -> (&'static str, &'a str) {
+/// A task's size and the `FLEET_SHEPHERD_BUDGET_<key>` its dollars come from: by row_size_set's
+/// one size, and an xl or unsized item gets the unsized budget, having none of its own.
+pub fn size_of(task: &str) -> (&'static str, &'static str) {
     match size_tag(task).to_ascii_lowercase().as_str() {
-        "s" => ("s", &ctx.budget_s),
-        "m" => ("m", &ctx.budget_m),
-        "l" => ("l", &ctx.budget_l),
-        _ => ("unsized", &ctx.budget_usd),
+        "s" => ("s", "S"),
+        "m" => ("m", "M"),
+        "l" => ("l", "L"),
+        _ => ("unsized", "USD"),
     }
 }
 
-/// `budget <task text>`: its size and budget, for the session page.
-pub fn budget_op(ctx: &Ctx, words: &[String]) -> i32 {
-    let [task] = words else {
-        return super::ledger::die("usage: fleet-shepherd budget <task text>");
+/// `<size> <usd>` of a task, from the budgets the entry passed.
+pub fn item_budget<'a>(ctx: &'a Ctx, task: &str) -> (&'static str, &'a str) {
+    let (size, key) = size_of(task);
+    let usd = match key {
+        "S" => &ctx.budget_s,
+        "M" => &ctx.budget_m,
+        "L" => &ctx.budget_l,
+        _ => &ctx.budget_usd,
     };
-    let (size, usd) = item_budget(ctx, task);
-    println!("{size} {usd}");
-    0
+    (size, usd)
 }
 
 fn show(slug: &str) -> Option<Value> {

@@ -16,10 +16,11 @@ red_causes() {
   timeout "$RED_CAUSES_TIMEOUT_S" fleet-triage triage --causes 2>/dev/null
 }
 
-# ADOPT_WATCH: the watch whose probe lists the stranded PRs (fleet-bench prs --check stranded). fleet-dispatch's
-# cmd_adopt_prs runs once for each probe while it reads TRIP (adopt_due), and agent-land rechecks it when it lands an
-# item adopt-prs filed (watch_gate_adopt), so the merge clears the red that minute, not at the next hourly probe.
-: "${ADOPT_WATCH:=pr-stranded}"
+# ADOPT_WATCHES: the watches whose probes list the PRs adopt-prs owns (fleet-bench prs --check stranded and --check
+# blocked). fleet-dispatch's cmd_adopt_prs runs once for each probe of any of them while it reads TRIP (adopt_due), and
+# agent-land rechecks each when it lands an item adopt-prs filed (watch_gate_adopt), so the merge clears the red that
+# minute, not at the next probe. pr-blocked is here since ar-9893: its ownerless conflicting and red PRs had no owner.
+: "${ADOPT_WATCHES:=pr-stranded pr-blocked}"
 
 # red_cause_needs <tags> <title> <merged> <proves_at> -> each cause: tag of a red item with no watch, merge or
 # proves_at, one a line: the causes red_close_check reads the list for. Nothing for any other item.

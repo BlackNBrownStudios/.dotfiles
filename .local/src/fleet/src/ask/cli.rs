@@ -444,12 +444,13 @@ pub(crate) fn sync_after(dir: &std::path::Path) {
     {
         return;
     }
-    let _ = std::process::Command::new("store-sync")
-        .args(["--now", "--bg"])
-        .env("AGENT_STORE_HOOK", "1")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    let _ = crate::status(
+        std::process::Command::new("store-sync")
+            .args(["--now", "--bg"])
+            .env("AGENT_STORE_HOOK", "1")
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    );
 }
 
 /// The keys of capabilities.md's human-only table, one a line (fleet-bench triage reads them).

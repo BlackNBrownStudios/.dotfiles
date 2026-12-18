@@ -90,7 +90,8 @@ fn cell(v: &Value) -> String {
     }
 }
 
-fn values(text: &str) -> Vec<Value> {
+/// The values of a JSON stream up to its first text that is not one, as jq reads them.
+pub(super) fn values(text: &str) -> Vec<Value> {
     crate::json::stream(text)
         .map_while(Result::ok)
         .map(|(v, _)| v)

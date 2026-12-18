@@ -115,8 +115,9 @@ fn stop_text(s: &Step) -> String {
 /// How old the snapshot may be before the line says so: three missed 10-minute ticks.
 const STALE_SECS: i64 = 30 * 60;
 
-/// How many held causes the up-next node shows as sublines; the panel lists them all.
-const HELD_SUBS: usize = 3; // mechanism: the node's shape on the rail, as cards' ROWS_SHOWN, not a per-host choice
+/// How many causes a node shows as sublines (up next's holds, on a PR's land failures); the panel
+/// lists them all.
+const CAUSE_SUBS: usize = 3; // mechanism: the node's shape on the rail, as cards' ROWS_SHOWN, not a per-host choice
 
 /// The snapshot's age in words: minutes, then hours, then days; a fresh one is `under 1m`.
 fn snapshot_age(secs: i64) -> Shown {
@@ -198,8 +199,23 @@ pub struct Sub {
     /// Where it opens, when it has a place of its own: `N waiting` opens the running table's
     /// WAITING filter.
     pub to: Option<Target>,
+    /// A page off the Flow tab it links to: the oldest PR's on "on a PR".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
     /// Amber: past a bound, or stuck.
     pub hot: bool,
+}
+
+impl Sub {
+    /// A subline that opens nothing.
+    fn note(text: &str, hot: bool) -> Self {
+        Sub {
+            text: Shown::note(text),
+            to: None,
+            href: None,
+            hot,
+        }
+    }
 }
 
 /// A loop or exit, seated on the state it leaves (the first of its `from`; a move from the point
@@ -343,20 +359,17 @@ pub struct Said {
     pub run: &'static str,
 }
 
-/// The one worst thing on the rail: a held link or a red verdict line over a paused link, a state
-/// past its bound or an amber line.
+/// Where work stops or piles up on the rail: a held link or a stopped state, then a paused link,
+/// then the pile ([`pile_rank`]). A verdict line or a bound is said on its entry, never here.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Head {
-    /// `Bottleneck: inbox, 1467 items, the slowest 10% over 2.1d (limit 2.0d): dropped (32).` A
-    /// held or paused link and a stopped state read `Bottleneck: intake held.`: their whole stop
+    /// `Bottleneck: up next, 9 held on core-only. Owner: fleet-dispatch run, kick, start.` A held
+    /// or paused link and a stopped state read `Bottleneck: intake held.`: their whole stop
     /// sentence is the open entry's panel line, so the head does not say it again.
     pub text: Shown,
     pub tone: Level,
     /// The state or link it names, which starts open.
     pub key: String,
-    /// The index in that entry's `said` of the verdict line it repeats, when it came from one:
-    /// a surface draws that line's links on the head and skips the line below it.
-    pub said: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -502,22 +515,51 @@ fn held_line(s: &Step) -> Option<Fact> {
     (!parts.is_empty()).then(|| fact("Held", parts.join(", ")))
 }
 
-/// Land's failures, from the review step's reasons (`land failed, checks: gate`):
-/// `Failed, 24h` / `80 (checks: gate 31, queue doc 25, fast tier 24)`.
+/// Land's failures by cause, the review step's reasons (`land failed, checks: gate`) with their
+/// counts, the most first: `(checks: gate, 31)`.
+fn land_causes(s: &Step) -> impl Iterator<Item = (&str, u64)> {
+    (s.why.iter().filter(|r| r.n > 0)).filter_map(|r| Some((land_cause(r.reason.full())?, r.n)))
+}
+
+/// A land failure's cause, `checks: gate` of `land failed, checks: gate` (fleet-bench
+/// `review_step`); None for any other reason, which the strip says instead.
+fn land_cause(reason: &str) -> Option<&str> {
+    reason.strip_prefix("land failed, ")
+}
+
+/// Land's failures: `Failed, 24h` / `80 (checks: gate 31, queue doc 25, fast tier 24)`.
 fn failed_line(s: &Step) -> Option<Fact> {
-    let parts: Vec<(String, u64)> = s
-        .why
-        .iter()
-        .filter(|r| r.n > 0)
-        .map(|r| {
-            let why = r.reason.full();
-            let why = why.strip_prefix("land failed, ").unwrap_or(why);
-            (why.to_string(), r.n)
-        })
-        .collect();
+    let parts: Vec<(&str, u64)> = land_causes(s).collect();
     let total: u64 = parts.iter().map(|(_, n)| n).sum();
     let each: Vec<String> = parts.iter().map(|(w, n)| format!("{w} {n}")).collect();
     (total > 0).then(|| fact("Failed, 24h", format!("{total} ({})", each.join(", "))))
+}
+
+/// On a PR's land failures over 24h by cause, each whole: `failed checks: gate 31`.
+fn land_failed_subs(s: &Step) -> Vec<Sub> {
+    (land_causes(s).take(CAUSE_SUBS))
+        .map(|(why, n)| Sub::note(&format!("failed {why} {n}"), false))
+        .collect()
+}
+
+/// The item that has sat on a PR longest, by its own PR (the first it names), linked when the ref
+/// names a repo: `oldest .dotfiles#6012, 2.3d`; one that names none is said by its slug,
+/// `oldest ar-1, 5.0d, no PR`. None with no item on a PR.
+fn oldest_pr(q: &Queue, at: chrono::DateTime<chrono::Utc>) -> Option<Sub> {
+    let (mins, i) = (q.in_state(State::Review))
+        .filter_map(|i| Some((i.timing(at).in_state?, i)))
+        .max_by_key(|(m, _)| *m)?;
+    let age = agent_core::fmt::age_min(mins as f64);
+    let Some((label, href)) = i.pr_refs().next().and_then(crate::queue::pr_link_of) else {
+        return Some(Sub::note(
+            &format!("oldest {}, {age}, no PR", i.slug),
+            false,
+        ));
+    };
+    Some(Sub {
+        href,
+        ..Sub::note(&format!("oldest {label}, {age}"), false)
+    })
 }
 
 /// Why the items in `state` sit there, most common first, under `head`. None when none does.
@@ -849,97 +891,53 @@ fn exit_counts(p: &Pipeline) -> Option<&BTreeMap<String, u64>> {
     p.exits.as_ref()
 }
 
-/// One candidate for the head: its rank (red 2, amber 1), its order within the rank, and the head.
-type Ranked = (u8, f64, Head);
-
 fn head(text: String, tone: Level, key: &str) -> Head {
     Head {
         text: Shown::note(&text),
         tone,
         key: key.to_string(),
-        said: None,
     }
 }
 
-/// Why a step past its bound is there, as the snapshot's headline says it (fleet-bench
-/// `lib/chain.sh`): dispatch's hold, else its first reason, `dropped (32)`. A runnable item is not
-/// held, so it is no reason.
-fn first_reason(key: &str, s: &Step) -> Option<String> {
-    let held = (s.held.as_ref())
-        .filter(|_| key == "dispatch")
-        .map(|h| h.full().to_string());
-    held.or_else(|| {
-        let r = s.why.iter().find(|r| r.reason != "runnable")?;
-        Some(format!("{} ({})", r.reason.full(), r.n))
-    })
+/// Why work piles at a step: its first reason, `land failed, checks: gate (31)`. A runnable item
+/// is not held, so it is no reason.
+fn first_reason(s: &Step) -> Option<String> {
+    let r = s.why.iter().find(|r| r.reason != "runnable")?;
+    Some(format!("{} ({})", r.reason.full(), r.n))
 }
 
-/// The head's sentence, its first reason after a colon: `Bottleneck: inbox, 3 items: dropped (32).`
-fn bottleneck(parts: &str, reason: Option<String>) -> String {
-    match reason {
+/// The head's sentence, its cause after a colon and its owner last, each when known:
+/// `Bottleneck: up next, 9 held: core-only. Owner: fleet-dispatch run, kick, start.`
+fn bottleneck(parts: &str, reason: Option<String>, owner: Option<&str>) -> String {
+    let mut out = match reason {
         Some(r) => format!("Bottleneck: {parts}: {r}."),
         None => format!("Bottleneck: {parts}."),
+    };
+    if let Some(o) = owner.filter(|o| !o.is_empty()) {
+        out.push_str(&format!(" Owner: {o}."));
     }
+    out
 }
 
-/// `Bottleneck: inbox, 1467 items, the slowest 10% over 2.1d (limit 2.0d): dropped (32).`
-fn past_line(key: &str, label: &str, count: Option<&str>, s: &Step) -> String {
-    let dur = agent_core::fmt::age_min;
-    let mut parts = vec![label.to_string()];
-    // `items`: the state is any of the six, and running's count is not a wait.
-    parts.extend(count.map(|n| format!("{n} items")));
-    match (s.age_p90_min, s.bound) {
-        (Some(p), Some(b)) => parts.push(format!(
-            "the slowest 10% over {} (limit {})",
-            dur(p),
-            dur(b)
-        )),
-        _ => parts.push("past its bound".to_string()),
-    }
-    bottleneck(&parts.join(", "), first_reason(key, s))
-}
-
-/// A link's own claim on the head: held is red, paused or past its bound amber. A held or paused
-/// head names the link and its state only: why is its `stop`, which its panel says, and the head's
-/// entry starts open, so the sentence is said once (dashboards.md rule 2).
-fn link_rank(l: &Link, s: Option<&Step>, score: f64) -> Option<Ranked> {
-    let (rank, order, text, tone) = match l.state {
-        LinkState::Held => (
-            2,
-            f64::MAX,
-            format!("Bottleneck: {} held.", l.label),
-            Level::Bad,
-        ),
-        LinkState::Paused => (
-            1,
-            f64::MAX,
-            format!("Bottleneck: {} paused.", l.label),
-            Level::Warn,
-        ),
-        _ if l.hot => (
-            1,
-            score,
-            bottleneck(
-                &format!("{}, past its bound", l.label),
-                s.and_then(|s| first_reason(&l.key, s)),
-            ),
-            Level::Warn,
-        ),
+/// A link's claim on the head when it is in `state`: held is red, paused amber. The head names
+/// the link and its state only: why is its `stop`, which its panel says, and the head's entry
+/// starts open, so the sentence is said once (dashboards.md rule 2).
+fn link_head(l: &Link, state: LinkState) -> Option<Head> {
+    let (word, tone) = match state {
+        LinkState::Held => ("held", Level::Bad),
+        LinkState::Paused => ("paused", Level::Warn),
         _ => return None,
     };
-    Some((rank, order, head(text, tone, &l.key)))
+    let text = format!("Bottleneck: {} {word}.", l.label);
+    (l.state == state).then(|| head(text, tone, &l.key))
 }
 
-/// A state's own claim: stopped is red, past its bound amber. A stopped head, like a held link's,
-/// leaves why to the state's panel.
-fn node_rank(n: &Node, p: Option<&Pipeline>, score: f64) -> Option<Ranked> {
-    if n.stop.is_some() {
-        let text = format!("Bottleneck: {} stopped.", n.label.full());
-        return Some((2, 5.0, head(text, Level::Bad, &n.key)));
-    }
-    let s = p.and_then(|p| p.step(&n.key)).filter(|_| n.hot)?;
-    let text = past_line(&n.key, n.label.full(), n.count.as_deref(), s);
-    Some((1, score, head(text, Level::Warn, &n.key)))
+/// A stopped state's claim, red under a held link: why is the state's panel line, as a held
+/// link's.
+fn node_head(n: &Node) -> Option<Head> {
+    n.stop.as_ref()?;
+    let text = format!("Bottleneck: {} stopped.", n.label.full());
+    Some(head(text, Level::Bad, &n.key))
 }
 
 /// The entry a step opens: waiting is a part of running (flow.json gives it no chip).
@@ -951,39 +949,6 @@ fn entry_of(step: &str) -> &str {
     }
 }
 
-/// The bottleneck by work held (the human, 2026-12-08: "most hours lost"): of the in-flight
-/// steps, the one whose items sat the most minutes in the last 24h (notes-cli `work_min_24h`,
-/// stock times wait), with its share and first reason. Under a red claim, over an amber bound.
-/// None when the snapshot carries no work minutes, so an older snapshot keeps the bound's head.
-/// `Bottleneck: on a PR, 60 items, 412h of work in 24h (41%): land failed, checks: gate (31).`
-fn work_rank(p: Option<&Pipeline>) -> Option<Ranked> {
-    let held = strip::held_work(p?);
-    let whole = held.len() == strip::IN_FLIGHT.len();
-    let total: f64 = held.iter().map(|h| h.2).sum();
-    let (key, s, min) =
-        held.into_iter()
-            .filter(|h| h.2 > 0.0)
-            .fold(None, |b: Option<(&str, &Step, f64)>, h| match b {
-                Some(b) if b.2 >= h.2 => Some(b),
-                _ => Some(h),
-            })?;
-    let mut parts = vec![step_label(key)];
-    parts.extend(s.wip.map(|n| format!("{n} items")));
-    let pct = whole.then(|| format!(" ({}%)", (min / total * 100.0).round()));
-    parts.push(format!(
-        "{} of work in 24h{}",
-        work_time(min),
-        pct.unwrap_or_default()
-    ));
-    let tone = if past_bound(s) {
-        Level::Warn
-    } else {
-        Level::Neutral
-    };
-    let text = bottleneck(&parts.join(", "), first_reason(key, s));
-    Some((1, f64::MAX / 2.0, head(text, tone, entry_of(key))))
-}
-
 /// Work time in whole hours, or whole minutes under an hour so a small pile never reads "0h".
 fn work_time(min: f64) -> String {
     if min < 60.0 {
@@ -993,64 +958,28 @@ fn work_time(min: f64) -> String {
     }
 }
 
-/// An entry's verdict lines: a red line after a held link and a stopped state, an amber one last.
-fn said_ranks<'a>(
-    key: &'a str,
-    label: &'a str,
-    said: &'a [Said],
-) -> impl Iterator<Item = Ranked> + 'a {
-    said.iter().enumerate().filter_map(move |(i, l)| {
-        let (rank, order) = match l.tone {
-            Level::Bad => (2, 3.0),
-            Level::Warn => (1, -1.0),
-            _ => return None,
-        };
-        let text = format!("Bottleneck: {label}, {}", l.line);
-        let h = Head {
-            said: Some(i),
-            ..head(text, l.tone, key)
-        };
-        Some((rank, order, h))
-    })
+/// The head: a held link or a stopped state (red), then a paused link, then where work piles up
+/// ([`Ctx::pile_rank`]); within a level the first in flow order. A verdict line is said under its
+/// entry and a bound on its node, never as the head (ar-10157: a fixed exception wording headed
+/// the rail while 9 items sat held core-only and 20 PRs failed to land).
+fn worst(nodes: &[Node], links: &[Link], pile: Option<Head>) -> Option<Head> {
+    let link_in = |state| links.iter().find_map(|l| link_head(l, state));
+    (link_in(LinkState::Held))
+        .or_else(|| nodes.iter().find_map(node_head))
+        .or_else(|| link_in(LinkState::Paused))
+        .or(pile)
 }
 
-/// The worst by level: red (a held link, a stopped state, a red verdict line) over amber. Within
-/// amber the in-flight step that held the most work in 24h (`work_rank`) comes first, whether or not
-/// it is past its bound, then a paused link, a state or link past its bound (furthest first), then
-/// an amber verdict line; within a level, in that order and then flow order.
-fn worst(nodes: &[Node], links: &[Link], parts: &[Ranked], p: Option<&Pipeline>) -> Option<Head> {
-    let score = |k: &str| {
-        p.and_then(|p| p.step(k))
-            .and_then(|s| s.score)
-            .unwrap_or(0.0)
-    };
-    let mut all: Vec<Ranked> = vec![];
-    for l in links {
-        all.extend(link_rank(l, p.and_then(|p| p.step(&l.key)), score(&l.key)));
-        all.extend(said_ranks(&l.key, l.label.full(), &l.said));
-    }
-    for n in nodes {
-        all.extend(node_rank(n, p, score(&n.key)));
-        all.extend(said_ranks(&n.key, n.label.full(), &n.said));
-    }
-    all.extend(parts.iter().cloned());
-    all.extend(work_rank(p));
-    // The first of the highest rank and order wins, so flow order breaks a tie.
-    let mut best: Option<Ranked> = None;
-    for c in all {
-        if best.as_ref().is_none_or(|b| {
-            (c.0, c.1).partial_cmp(&(b.0, b.1)) == Some(std::cmp::Ordering::Greater)
-        }) {
-            best = Some(c);
-        }
-    }
-    best.map(|b| b.2)
-}
-
-/// The entry that starts open: the head's, else the state with the most problems, else the first.
-fn open_key(head: Option<&Head>, nodes: &[Node]) -> String {
+/// The entry that starts open: the head's, else a link, then a state, with a red verdict line,
+/// else the state with the most problems, else the first.
+fn open_key(head: Option<&Head>, nodes: &[Node], links: &[Link]) -> String {
     if let Some(h) = head {
         return h.key.clone();
+    }
+    let red = |said: &[Said]| said.iter().any(|l| l.tone == Level::Bad);
+    let red_link = links.iter().find(|l| red(&l.said)).map(|l| &l.key);
+    if let Some(k) = red_link.or(nodes.iter().find(|n| red(&n.said)).map(|n| &n.key)) {
+        return k.clone();
     }
     let most = nodes
         .iter()
@@ -1145,7 +1074,8 @@ impl Ctx<'_> {
     }
 
     /// A state's sublines: past bound (and the growth while it grows), then its own part; up
-    /// next adds the top 3 causes the newest pass held its work by (`core-only 9`).
+    /// next adds the top 3 causes the newest pass held its work by (`core-only 9`), on a PR its
+    /// top 3 land failures by cause and its oldest PR, linked.
     fn subs(&self, n: &mut Node) {
         if n.hot {
             let grew = (self.step(&n.key))
@@ -1155,14 +1085,16 @@ impl Ctx<'_> {
                 Some(g) => format!("past bound, +{g} in 24h"),
                 None => "past bound".to_string(),
             };
-            n.subs.push(Sub {
-                text: Shown::note(&text),
-                to: None,
-                hot: true,
-            });
+            n.subs.push(Sub::note(&text, true));
+        }
+        if let Some(s) = self.step("review").filter(|_| n.key == "review") {
+            n.subs.extend(land_failed_subs(s));
         }
         let Some(q) = self.listed() else { return };
         let at_time = chrono::DateTime::from_timestamp(self.now, 0).unwrap_or_default();
+        if n.key == "review" {
+            n.subs.extend(oldest_pr(q, at_time));
+        }
         let part = match n.key.as_str() {
             "queued" => q.queued_counts().ready.map(|r| (r, "ready", false)),
             "running" => Some((q.stuck_running(at_time) as u64, "stuck", true)),
@@ -1170,27 +1102,19 @@ impl Ctx<'_> {
         };
         if let Some((c, word, hot)) = part.filter(|(c, ..)| *c > 0) {
             let text = format!("{c} {word}");
-            n.subs.push(Sub {
-                text: Shown::note(&text),
-                to: None,
-                hot,
-            });
+            n.subs.push(Sub::note(&text, hot));
         }
         if n.key == "queued" {
-            for h in self.held_by().iter().take(HELD_SUBS) {
-                n.subs.push(Sub {
-                    text: Shown::note(&held_words(std::slice::from_ref(h), 1)),
-                    to: None,
-                    hot: false,
-                });
+            for h in self.held_by().iter().take(CAUSE_SUBS) {
+                n.subs
+                    .push(Sub::note(&held_words(std::slice::from_ref(h), 1), false));
             }
         }
     }
 
     /// A state with no chip is a part of the state it is said under: its count is a subline
-    /// there, and its problems are that state's. Returns its claims on the head.
-    fn fold_parts(&self, nodes: &mut [Node]) -> Vec<Ranked> {
-        let mut parts = vec![];
+    /// there, and its problems are that state's.
+    fn fold_parts(&self, nodes: &mut [Node]) {
         let not_main = |s: &&StateDef| !self.mains.iter().any(|m| m.id == s.id);
         for st in self.stages.states.iter().filter(not_main) {
             let Some(n) = self
@@ -1205,20 +1129,53 @@ impl Ctx<'_> {
             if let Some(c) = count.filter(|c| c != "0") {
                 let text = format!("{c} {}", st.label);
                 n.subs.push(Sub {
-                    text: Shown::note(&text),
                     to,
-                    hot,
+                    ..Sub::note(&text, hot)
                 });
-            }
-            if let (true, Some(s)) = (hot, s) {
-                let text = past_line(&st.id, &st.label, None, s);
-                parts.push((1, s.score.unwrap_or(0.0), head(text, Level::Warn, &n.key)));
             }
             let (pn, pr) = problems(s);
             n.problems_n += pn;
             n.problems.extend(pr);
         }
-        parts
+    }
+
+    /// Where work piles up (ar-10157): the most items the newest pass held on one cause, on up
+    /// next, or the in-flight step past its bound whose 24h out fell furthest below its in, so a
+    /// day's ordinary growth is no pile; whichever is more items, a tie to the held cause, which
+    /// names its gate. Its owner is the `owner` of the arrow that drains the state (flow.json).
+    /// Amber, under a hold or a stop. None when no pass held an item and no step past its bound
+    /// let out less than came in.
+    /// `Bottleneck: up next, 9 held: core-only. Owner: fleet-dispatch run, kick, start.`
+    /// `Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land.`
+    fn pile_rank(&self, links: &[Link]) -> Option<Head> {
+        let owner = |k: &str| {
+            let at = self.at(k).unwrap_or_else(|| k.to_string());
+            (links.iter().find(|l| l.from == at)).map(|l| l.owner.as_str())
+        };
+        // The first of the most wins, so flow order (and the pass's own order) breaks a tie.
+        let held = self.held_by();
+        let top = (held.iter().filter(|h| h.n > 0)).reduce(|a, b| if b.n > a.n { b } else { a });
+        let gap = (strip::IN_FLIGHT.iter())
+            .filter_map(|k| {
+                let s = self.step(k)?;
+                let (i, o) = (s.in_24h?, s.out_24h?);
+                Some((*k, s, i, o, i.saturating_sub(o)))
+            })
+            .filter(|c| c.4 > 0 && past_bound(c.1))
+            .reduce(|a, b| if b.4 > a.4 { b } else { a });
+        let (text, key) = match (gap, top) {
+            (Some((k, s, i, o, g)), t) if t.is_none_or(|h| g > h.n) => {
+                let parts = format!("{}, 24h in {i}, out {o}", state_word(self.stages, k));
+                (bottleneck(&parts, first_reason(s), owner(k)), entry_of(k))
+            }
+            (_, Some(h)) => {
+                let parts = format!("{}, {} held", state_word(self.stages, "queued"), h.n);
+                let cause = Some(h.cause.full().to_string());
+                (bottleneck(&parts, cause, owner("queued")), "queued")
+            }
+            _ => return None,
+        };
+        Some(head(text, Level::Warn, key))
     }
 
     /// Each loop and exit on the state it leaves; one that names no state it leaves is not drawn,
@@ -1412,7 +1369,7 @@ impl Rail {
             .map(|(i, st)| cx.node(st, i == 0))
             .collect();
         nodes.iter_mut().for_each(|n| cx.subs(n));
-        let parts = cx.fold_parts(&mut nodes);
+        cx.fold_parts(&mut nodes);
         let unseated = cx.seat_moves(&mut nodes);
         let gate = queue
             .and_then(|q| q.verdict.as_ref())
@@ -1424,8 +1381,8 @@ impl Rail {
             .collect();
         let unplaced = cx.seat_said(&mut nodes, &mut links, gate.as_deref());
         let has_moves = !(stages.loops.is_empty() && stages.exits.is_empty());
-        let head = worst(&nodes, &links, &parts, p);
-        let open = open_key(head.as_ref(), &nodes);
+        let head = worst(&nodes, &links, cx.pile_rank(&links));
+        let open = open_key(head.as_ref(), &nodes, &links);
         let mut rail = Rail {
             nodes,
             links,

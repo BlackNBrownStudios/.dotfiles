@@ -3,6 +3,13 @@
 //! to the tools that own the data (curl for Prometheus, systemctl and journalctl, gh,
 //! claude-acct, agent-queue, tmux); an async caller wraps it in `spawn_blocking`.
 
+// fleet comes in without its `front` feature, whose build embeds a hash of every fleet bash tool:
+// with it, each bash edit rebuilds this crate, hub-tui and agent-web on every host (ar-10215).
+const _: () = assert!(
+    !fleet_tools::front::FRONT,
+    "fleet's `front` feature is on in hub-core's build: keep `default-features = false` on fleet-tools"
+);
+
 pub mod action_table;
 pub mod actions;
 pub mod alertmanager;
@@ -85,6 +92,7 @@ pub mod quarantine;
 pub mod queue;
 pub mod queue_verdict;
 pub mod reading;
+pub mod red_main;
 pub mod reds;
 pub mod release_graph;
 pub mod release_lists;

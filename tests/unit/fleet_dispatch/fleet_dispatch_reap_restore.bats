@@ -151,7 +151,7 @@ load 'common'
 
 # ar-8774: agent-queue return takes every queued item `after:` the returned one back to its own row, and a returned
 # root reads dead to a follower left behind, so an asking item with followers waits queued on its ask and moves alone.
-@test "reap: a gone session's item on its own ask with queued items after it waits queued on the ask and returns none of them" {
+@test "reap: a gone session's item on its own ask with queued items after it waits queued on the ask, and the ask path returns none of them" {
   project game beta "$SANDBOX/repos/game"
   started_item p lab:game-agent-1 '' '' human
   id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
@@ -164,10 +164,12 @@ load 'common'
   assert_success
   assert_output --partial "queue item p queued on ask $id (game-agent-1 ended)"
   assert_equal "$(agent-queue show p --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=yes+no"
-  # Only the asking item moved: every item that follows it, however deep, is still queued with its row untouched.
-  for s in f1 f2 g1 other; do [ -n "$(qitem queued "$s")" ] || fail "$s left queued/"; done
+  # The ask path moved only the asking item. f2, held only on p (a row and no PR), goes back to its own row gated
+  # #after/ on p's row by the held-rows step (reap_held_rows, ar-10197); f1 stays, since g1, with no row, follows it.
+  for s in f1 g1 other; do [ -n "$(qitem queued "$s")" ] || fail "$s left queued/"; done
   assert_not_called "tag --add ask/"
-  if grep -v '^notes board --json' "$NOTES_FIXTURE/calls.log" | grep -qE 'gm-(11|12)'; then fail "a follower's row was touched"; fi
+  assert_called 'tag --add after/gm-4 gm-12'
+  if grep -v '^notes board --json' "$NOTES_FIXTURE/calls.log" | grep -q 'gm-11'; then fail "f1's row was touched"; fi
   # The next pass leaves it held, its row untouched.
   run cmd_reap
   assert_equal "$(agent-queue show p --json | jq -r .state)" queued

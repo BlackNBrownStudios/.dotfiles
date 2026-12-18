@@ -617,15 +617,15 @@ watch_gate_taken() {
   done <<<"$hashes"
 }
 
-# watch_gate_adopt <item json> <its own watch>: an item adopt-prs filed for a stranded PR (tag adopt) rechecks ADOPT_WATCH once its PR
+# watch_gate_adopt <item json> <its own watch>: an item adopt-prs filed for a stranded or blocked PR (tag adopt) rechecks each of ADOPT_WATCHES once its PR
 # merges, so the watch drops that PR now. Why: #5885 merged at 20:45Z on its adopt item, pr-stranded kept the TRIP of
 # its 20:13Z probe, and triage at 20:48Z reopened ar-9842 for a PR already landed. A recheck, not a resolve: this merge
-# is no fix of the watch, so it sets no watermark. Skipped when ADOPT_WATCH is the item's own watch, which watch_gate
+# is no fix of the watch, so it sets no watermark. Skips the item's own watch, which watch_gate
 # probes. Never refuses: a watch still tripping on another PR, or a lock busy past the recheck's own wait, is triage's.
 watch_gate_adopt() {
-  local out
-  [ "$2" != "$ADOPT_WATCH" ] && [[ " $(jq -r '.tags // ""' <<<"$1") " == *" adopt "* ]] || return 0
-  if out=$(watch_probe recheck "$ADOPT_WATCH"); then echo "$out (this adopted PR's watch)"; else echo "agent-land: $out (this adopted PR's watch, left to triage)" >&2; fi
+  local out w
+  [[ " $(jq -r '.tags // ""' <<<"$1") " == *" adopt "* ]] || return 0
+  for w in $ADOPT_WATCHES; do [ "$w" = "$2" ] || if out=$(watch_probe recheck "$w"); then echo "$out (this adopted PR's watch)"; else echo "agent-land: $out (this adopted PR's watch, left to triage)" >&2; fi; done
 }
 
 # ledger_cause <store key> -> the fix(ledger) row's cause, ledger:<key>:unlisted, each byte notes' cause

@@ -1,4 +1,4 @@
-# What a lab project carries beyond the core shape (README.md, summary.md, agent/README.md,
+# What a lab project carries beyond the core shape (README.md, summary.md,
 # ideas.md), keyed by its `type` in project-map.json. `files` are extra files (root or docs/)
 # (`projects --new` writes them, `doctor --projects` reports one missing); `requires` are
 # registry facts the type needs (only "repo" is checked). Compiled into notes as the

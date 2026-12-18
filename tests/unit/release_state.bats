@@ -93,7 +93,7 @@ load 'release_state/common'
   assert_equal "$(jq -c '[.links.workflows.infra.files[] | [.path, .deploy]]' "$RELEASE_STATE_DIR/state.json")" '[[".github/workflows/bump.yml",true],[".github/workflows/checks.yml",false],[".github/workflows/roll.yml",true]]'
 }
 
-@test "link facts: a long deploy workflow writes no broken pipe when SIGPIPE is ignored, as under systemd" {
+@test "link facts: a long deploy workflow writes no broken pipe when SIGPIPE is ignored, as some launchers leave it" {
   mkdir -p "$CLONE/.github/workflows"
   { printf 'name: Ship\njobs:\n  t:\n    steps:\n      - run: kubectl apply -f k8s\n'
     for i in $(seq 1 6000); do printf '      - run: echo step %s padding padding\n' "$i"; done

@@ -116,14 +116,12 @@ pub(super) fn plan_renumber(
 }
 
 /// Why renumbering `from` as `to` would fold other work into it: a row on the sheet
-/// (`content`) or the agent board, or a window in `sprints/`, aimed at a version above `from`
+/// (`content`), or a window in `sprints/`, aimed at a version above `from`
 /// and at or below `to`. None when nothing is.
 fn folded(dir: &Path, content: &str, from: V, to: V) -> Option<String> {
     let between = |v: V| from < v && v <= to;
-    let board = fs::read_to_string(crate::agent_sheet::sheet_path(dir)).unwrap_or_default();
     let aimed = content
         .lines()
-        .chain(board.lines())
         .find(|l| l.trim_start().starts_with("- [") && sheet::target(l).is_some_and(between));
     if let Some(row) = aimed {
         return Some(format!("a row is aimed between them: {}", row.trim()));
