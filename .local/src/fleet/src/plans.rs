@@ -27,7 +27,7 @@ fn read(file: &str) -> Option<String> {
 }
 
 /// The file's lines as awk reads its records: split on `\n` alone, so a `\r` stays in the line.
-fn records(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn records(text: &str) -> impl Iterator<Item = &str> {
     let t = text.strip_suffix('\n').unwrap_or(text);
     t.split('\n').filter(move |_| !text.is_empty())
 }

@@ -7,13 +7,8 @@
 
 use crate::clock;
 use crate::json::{self, Value};
+use crate::plans::records;
 use std::collections::{HashMap, HashSet};
-
-/// The lines of a file as awk reads its records: a last newline ends a line, it opens none.
-fn records(text: &str) -> impl Iterator<Item = &str> {
-    let body = text.strip_suffix('\n').unwrap_or(text);
-    body.split('\n').filter(move |_| !text.is_empty())
-}
 
 /// awk's `$i` on a tab-split line: 1-based, empty past the last cell.
 fn cell<'a>(cells: &[&'a str], i: usize) -> &'a str {
@@ -248,30 +243,43 @@ fn verdict(
     if age < limit.f() {
         return None;
     }
+    Some((
+        at.at("session_id").clone(),
+        verdict_doc(e, o, at, age, limit, floor),
+    ))
+}
+
+/// The open phase's name: the runner's own first open phase when another session runs the row's
+/// plan, else the row's next phase.
+fn phase_name(o: &Value, at: &Value) -> Value {
     let first_open = o
         .at("phases")
         .items()
         .iter()
         .find(|p| p.at("state").as_str() == Some("open"));
-    let name = match first_open.map(|p| p.at("name")) {
+    match first_open.map(|p| p.at("name")) {
         Some(n) if at != o && n.truthy() => n.clone(),
         _ => o.or("next_phase", &Value::Str("-".into())).clone(),
-    };
+    }
+}
+
+/// The verdict's object, keys in jq's order.
+fn verdict_doc(e: &Value, o: &Value, at: &Value, age: f64, limit: Value, floor: &Value) -> Value {
+    let pm = e.at("phase_min");
     let done = json::num(e.at("phases_done").f() + 1.0);
-    let v = Value::obj(vec![
+    Value::obj(vec![
         (
             "phase",
             Value::Str(format!("phase {done}/{}", e.at("phases_total").text())),
         ),
-        ("name", name),
+        ("name", phase_name(o, at)),
         ("age_min", Value::Num(age)),
         ("expected_min", pm.clone()),
         ("limit_min", limit),
         ("escalate_min", larger(pm.clone(), floor.clone())),
         ("basis", e.or("basis", &Value::Null).clone()),
         ("plan_target", o.at("target").clone()),
-    ]);
-    Some((at.at("session_id").clone(), v))
+    ])
 }
 
 /// The overdue verdicts of fleet-bench's estimates (`eta`) over the rows (`rows`), one a session,
@@ -470,6 +478,27 @@ fn counts(order: &str, sessions: &[Value]) -> Value {
     Value::Obj(keys.iter().map(|k| (k.text(), count(k))).collect())
 }
 
+/// The machine that wrote this (fleet-hosts.sh FLEET_HOST): a row with no host runs here.
+fn host(h: &str) -> Value {
+    Some(h)
+        .filter(|h| !h.is_empty())
+        .map_or(Value::Null, |h| Value::Str(h.into()))
+}
+
+/// The bucket words readers take from the document, and the idle line (FLEET_IDLE_MIN) past which
+/// a session reads idle; fleet-dispatch's waits rule reads it (ar-4662).
+fn vocab(d: &Doc) -> Value {
+    let idle = json::parse(d.idle_min)
+        .filter(|v| v.as_f64().is_some())
+        .unwrap_or(Value::Null);
+    Value::obj(vec![
+        ("buckets", Value::Arr(split_words(d.order))),
+        ("finished", Value::Arr(split_words(d.finished))),
+        ("in_progress", Value::Arr(split_words(d.progress))),
+        ("idle_min", idle),
+    ])
+}
+
 /// The state document write_state renames into place (schema 2); a row, silent line or
 /// overdue file that is not JSON fails it.
 pub fn state_doc(d: &Doc) -> Result<Value, String> {
@@ -484,20 +513,6 @@ pub fn state_doc(d: &Doc) -> Result<Value, String> {
         .into_iter()
         .next()
         .unwrap_or(Value::Null);
-    // The machine that wrote this (fleet-hosts.sh FLEET_HOST): a row with no host runs here.
-    let host = Some(d.host)
-        .filter(|h| !h.is_empty())
-        .map_or(Value::Null, |h| Value::Str(h.into()));
-    // The idle line (FLEET_IDLE_MIN) past which a session reads idle; fleet-dispatch's waits rule reads it (ar-4662).
-    let idle = json::parse(d.idle_min)
-        .filter(|v| v.as_f64().is_some())
-        .unwrap_or(Value::Null);
-    let vocab = Value::obj(vec![
-        ("buckets", Value::Arr(split_words(d.order))),
-        ("finished", Value::Arr(split_words(d.finished))),
-        ("in_progress", Value::Arr(split_words(d.progress))),
-        ("idle_min", idle),
-    ]);
     let unread = sorted_lines(d.unreadable)
         .into_iter()
         .map(|l| Value::Str(l.into()))
@@ -513,8 +528,8 @@ pub fn state_doc(d: &Doc) -> Result<Value, String> {
         ("schema", Value::Num(2.0)),
         ("generated_epoch", Value::Num(d.now as f64)),
         ("generated_at", Value::Str(clock::utc_z(d.now))),
-        ("host", host),
-        ("vocab", vocab),
+        ("host", host(d.host)),
+        ("vocab", vocab(d)),
         ("unreadable", Value::Arr(unread)),
         (
             "silent",
@@ -778,15 +793,19 @@ mod tests {
         }
     }
 
-    #[test]
-    fn state_doc_carries_each_session_with_its_eta_and_overdue_and_counts_every_bucket() {
+    fn full_doc() -> Value {
         let rows = r#"{"session_id":"s1","target":"lab/a:1","bucket":"WORKING","labels":[]}
 {"session_id":"s2","target":"lab/b:1","bucket":"WORKING","labels":["shepherd"]}
 {"session_id":"m1","target":"dotfiles","bucket":"NIGHTLY","reason":"red","wait_until":5}
 {"session_id":"t1","target":"bats","bucket":"SHARED","owners":["x"]}
 "#;
         let od = r#"{"s1":{"phase":"phase 2/4"}}"#;
-        let v = state_doc(&doc(rows, "s1\t21:30 s3\t1800003600\n", od)).unwrap();
+        state_doc(&doc(rows, "s1\t21:30 s3\t1800003600\n", od)).unwrap()
+    }
+
+    #[test]
+    fn state_doc_writes_its_keys_in_order_with_the_header_and_vocab() {
+        let v = full_doc();
         let keys: Vec<&str> = match &v {
             Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).collect(),
             _ => panic!("not an object"),
@@ -820,6 +839,11 @@ mod tests {
             v.at("silent").to_json(),
             r#"[{"host":"mini","why":"down"}]"#
         );
+    }
+
+    #[test]
+    fn state_doc_carries_each_session_with_its_eta_and_overdue_and_counts_every_bucket() {
+        let v = full_doc();
         let s = v.at("sessions").items();
         assert_eq!(s.len(), 2);
         assert_eq!(
