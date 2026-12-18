@@ -1101,9 +1101,7 @@ pub fn drop(
         .filter(|_| dup.is_none())
         .and_then(md::row_id)
     {
-        for w in free_waiters(p, log, name, &id, &[])? {
-            eprintln!("{w}");
-        }
+        free_waiters(p, log, name, &id, &[]);
     }
     let day = chrono::Local::now().date_naive();
     close_spent_parents(

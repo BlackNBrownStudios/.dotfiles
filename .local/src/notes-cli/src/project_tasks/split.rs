@@ -98,9 +98,7 @@ pub fn split_row(
     ev.why = Some(why.clone());
     crate::ingest::record(p, &ev);
     log.info("ptask", &format!("{id} on {name}: {why}"));
-    for w in free_waiters(p, log, name, &id, &ids)? {
-        eprintln!("{w}");
-    }
+    free_waiters(p, log, name, &id, &ids);
     println!("{id}: {why}");
     for l in &block {
         println!("  {l}");
