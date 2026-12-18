@@ -147,7 +147,7 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
   # NEGATIVE CONTROL: 4 open phases, one unmarked, is denied, naming that phase.
   run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two\n- [ ] P3 three (after 1; needs the parser)\n- [ ] P4 four (independent)\n')"
   assert_output --partial 'plan-standard: 1 gap'
-  assert_output --partial '1 of 4 open phases declare no wait ("P2 two")'
+  assert_output --partial '1 of 4 open phases declare no wait (\"P2 two\")'
   # POSITIVE CONTROL: the same plan marked passes; (with N) counts, as it takes phase N's wait.
   run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (with 1)\n- [ ] P3 three (after 1; needs the parser)\n- [ ] P4 four (independent)\n')"
   assert_output ''
@@ -156,7 +156,7 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
   assert_output ''
   # Many unmarked: the count and the first three, then an ellipsis.
   run gate untyped "$(base; phases 5)"
-  assert_output --partial '5 of 5 open phases declare no wait ("P2 p", "P3 p", "P4 p", ...)'
+  assert_output --partial '5 of 5 open phases declare no wait (\"P2 p\", \"P3 p\", \"P4 p\", ...)'
 }
 
 edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
