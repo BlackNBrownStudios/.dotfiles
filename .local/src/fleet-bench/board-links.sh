@@ -21,7 +21,7 @@
 #     skipped for a split (plan: a DISPATCH_PLAN_RULES rule) over 24h ago, and that split never ran
 #   urgent (stale_urgent_d): the oldest triaged #urgent agent row not yet started (open, or Next up:
 #     its item queued), in whole days since it was filed; a row an #after/ or #at/ gate still holds
-#     (pending in BENCH_GATES_CMD, agent-queue gate, the one evaluator) cannot start, so its age is no
+#     (pending in BENCH_GATE_STATE_CMD, agent-queue gate, the one evaluator) cannot start, so its age is no
 #     fault and it is left out (dodginballs:db-972, #after/ a row held to #at/2026-12-19, ar-10528)
 #   urgent_boards (urgent_per_board): the triaged #urgent agent rows not yet started (as urgent), counted
 #     per board, most first; past the cap, urgent no longer says what starts first. Both are null when
@@ -43,7 +43,7 @@ board_links() {
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F)" 2>/dev/null | jq -sc .) || done=null
   verdicts=$($BENCH_VERDICTS_CMD 2>/dev/null | jq -sc .) || verdicts=null
   # exit 3 is a gate not clear, a read; the per-row grant lines (`row`) are no tag's own state
-  gates=$($BENCH_GATES_CMD 2>/dev/null) || [ $? = 3 ] && gates=$(jq -sc 'map(select(.row == null) | {key: .tag, value: .state}) | from_entries' <<<"$gates") || gates=null
+  gates=$($BENCH_GATE_STATE_CMD 2>/dev/null) || [ $? = 3 ] && gates=$(jq -sc 'map(select(.row == null) | {key: .tag, value: .state}) | from_entries' <<<"$gates") || gates=null
   # bounded: a number, flag or timestamp
   jq -c --argjson t "$t" --slurpfile d <(printf '%s' "$done") --slurpfile v <(printf '%s' "$verdicts") \
      --slurpfile a <(printf '%s' "$active") --slurpfile later <(printf '%s\n' "$later") --slurpfile g <(printf '%s\n' "$gates") "$JQ_LIB"'
