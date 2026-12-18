@@ -53,11 +53,15 @@ shown() { t display-message -p -t "$1" '#{E:@fleet_fmt}' | sed 's/#\[[^]]*\]//g'
   tmux_project "$DOC"
   export FLEET_STATE_FILE="$DOC"
   STATE_FILE="$DOC"
-  mkdir -p "$LABELS"
-  echo quality:x > "$LABELS/b"
-  tmux_labels b
+  # the live session `label` resolves b to
+  printf '#!/bin/sh\necho %s\n' "'{\"session_id\":\"b\",\"target\":\"$SRV/one:1\"}'" > "$SANDBOX/bin/panel-b"
+  chmod +x "$SANDBOX/bin/panel-b"
+  export AGENT_PANEL="$SANDBOX/bin/panel-b"
+  run label b +quality:x
+  assert_success
+  assert_output quality:x
   assert_equal "$(t show-options -wv -t '=one:1' @fleet_labels)" quality:x
-  rm "$LABELS/b"
-  tmux_labels b
+  run label b -quality:x
+  assert_equal "$output" -
   assert_equal "$(t show-options -wqv -t '=one:1' @fleet_labels)" ''
 }

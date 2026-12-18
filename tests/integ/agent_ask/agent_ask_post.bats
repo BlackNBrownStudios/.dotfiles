@@ -228,7 +228,6 @@ load 'common'
   assert_line 'status: cancelled'
   assert_line --regexp '^closed_reason: routed at post: an action, not a decision: sheet row sh-9$'
   assert_line "routed_row: $id"
-  refute_line --partial 'routed_hold'
   rm -rf "$HOME/.agent/asks/demo"
   : > "$NOTES_FIXTURE/calls.log"
   # human.in_loop off: the same ask routes, and nothing waits on it
@@ -607,7 +606,7 @@ load 'common'
   grep -qx 'status: pending' "$(ask_file "$id")"
 }
 
-@test "released: a legacy ask that carries only routed_hold is inert, and the retired <hold> word is refused (ar-8575)" {
+@test "released: the retired <hold> word is refused with the usage line (ar-8575, ar-8800)" {
   sandbox_runner_on ask-judge
   in_loop_stub on
   printf '%s\n' '- [ ] run(demo): plug in the drive <!-- id:sh-9 -->' > "$NOTES_FIXTURE/ptask.added"
@@ -615,10 +614,6 @@ load 'common'
   run "$AGENT_ASK" post --project demo --context $'the backup drive is in the drawer\ncapability: physical' 'plug in the drive?'
   assert_failure 2
   local f id; f="$(the_ask)"; id="$(basename "$f" .md)"
-  sed -i "s/^routed_row: .*/routed_hold: human-$id/" "$f"
-  run --separate-stderr "$AGENT_ASK" released "$id"
-  assert_failure 1
-  [[ "$stderr" == *"was not routed to a sheet row"* ]]
   run --separate-stderr "$AGENT_ASK" released "$id" "human-$id"
   assert_failure
   [[ "$stderr" == *"usage: agent-ask released <id>"* ]]

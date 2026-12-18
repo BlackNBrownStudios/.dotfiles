@@ -43,10 +43,30 @@
 
 set -uo pipefail
 
-# agent-ask's helpers (ask root) and AGENT_ASK_LIVE_BAR, the scored rows a
-# lane's score needs; judge.sh comes with it (judge_ask_docs, the calls.jsonl path).
-# shellcheck source=../src/agent-ask/agent-ask
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-ask/agent-ask"
+# judge.sh: judge_ask_docs, JUDGE_LEVELS and the calls.jsonl path; ask-store.sh: the ask root.
+# shellcheck source=../lib/judge.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/judge.sh"
+# shellcheck source=../lib/ask-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/ask-store.sh"
+ASKS_ROOT="$(ask_root)" || exit 2
+# agent-ask beside this script, and from it AGENT_ASK_LIVE_BAR, the scored rows a lane's score needs,
+# and AGENT_ASK_DEMOTED, the demote list (their defaults' one home is agent-ask's settings).
+ASK="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-ask"
+{ read -r AGENT_ASK_LIVE_BAR; read -r AGENT_ASK_DEMOTED; } < <("$ASK" store setting AGENT_ASK_LIVE_BAR AGENT_ASK_DEMOTED)
+[ -n "${AGENT_ASK_LIVE_BAR:-}" ] || { echo "judge-eval: could not read agent-ask's settings" >&2; exit 2; }
+
+# answer_picks <ask json lines>: {ask id: option} for each answer to an ask with options that names
+# exactly one of them: the option itself, one with a note ("a (human: ...)", "b: go with the recs")
+# or free text typed in a session (its "in session: " stamp dropped). The rest carry no label, and the
+# scoring treats such an ask as unscorable rather than comparing its text.
+answer_picks() {
+  "$ASK" store picks < <(jq -r 'select((.answer // "") != "" and (.options // "") != "")
+                  | [.id, .options, (.answer | gsub("[\t\n]"; " "))] | @tsv' <<<"$1") |
+    jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}'
+}
+
+# live_rules: the cells the judge answers now, `<type>@<level>`, one per line.
+live_rules() { "$ASK" store live-rules; }
 # shellcheck source=../lib/end-reasons.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/end-reasons.sh"
 # shellcheck source=../lib/prompt-render.sh
@@ -159,11 +179,9 @@ eval_jq() {
 
 # eval_json <agents> <any-prompt 0|1> <days or empty> -> the whole report as one JSON object
 eval_json() {
-  local tmp rc=0
-  tmp="$(mktemp -d)" || return 1
-  eval_collect "$tmp" && eval_jq "$tmp" "$1" "$2" "$3" 'report($days)' || rc=$?
-  rm -rf "$tmp"
-  return "$rc"
+  local tmp
+  tmp="$(mktemp -d "$JE_TMP/eval.XXXXXX")" || return 1
+  eval_collect "$tmp" && eval_jq "$tmp" "$1" "$2" "$3" 'report($days)'
 }
 
 # JQ_EVAL: the scoring, over the slurped sources above.
@@ -507,13 +525,11 @@ report() {
 # kpi_json: {kpi: {"7d": v, "28d": v}} for fleet-bench, as comms-lint kpi gives its own. Both windows
 # are scored from one read of the sources and one build of the verdicts, inside one jq.
 kpi_json() {
-  local tmp rc=0
-  tmp="$(mktemp -d)" || return 1
+  local tmp
+  tmp="$(mktemp -d "$JE_TMP/kpi.XXXXXX")" || return 1
   # -c: one line, as fleet-bench and comms-lint kpi print theirs.
   # bounded: one label per KPI; a numeric setting
-  eval_collect "$tmp" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR" || rc=$?
-  rm -rf "$tmp"
-  return "$rc"
+  eval_collect "$tmp" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR"
 }
 
 # JQ_KPI: the KPIs of both windows, appended to JQ_EVAL.
@@ -646,7 +662,7 @@ promote_ask() {
   fi
   ctx="DELAY_RULES is the table in ask-judge.conf (the private dotfiles) of the ask types the answer judge answers on its own, each up to an impact level (self: the asking session's own work; repo: one repo others rely on; a row at repo also answers self); $type is one of the policy's ask types. In shadow the judge only records what it would answer, and that cell's would-be answers matched yours on $tp of $n scored asks, a Wilson 95% lower bound of $lo%, past the $bar% bar for $level (the setting runner.ask-judge.PROMOTE_BAR_${level^^}).$([ "$demoted" = true ] && printf ' The cell was demoted after overrides: its line is in %s.' "$AGENT_ASK_DEMOTED") Once live, your overrides of its answers are its score, and enough of them demote it again. Every answer it would have given: judge-eval log."
   ( unset CLAUDE_CODE_SESSION_ID CLAUDE_CODE_SESSION_ATTENDED TMUX TMUX_PANE
-    ask_store post -- --project agent-runtime --agent judge-eval --kind approval \
+    "$ASK" post --project agent-runtime --agent judge-eval --kind approval \
       --task "promote ask-judge cell $type@$level" \
       --options "approve=$approve|hold=the cell stays shadow, asked again in $PROMOTE_QUIET_DAYS days if it still meets the bar" \
       --recommend approve --why "its would-be answers have a $lo% Wilson low bound over $n scored, past the $bar% bar for $level" \
@@ -842,4 +858,9 @@ main() {
   if [ "$json" = 1 ]; then printf '%s\n' "$out"; else report "$out"; fi
 }
 
+# JE_TMP: the run's one scratch dir, which eval_json and kpi_json collect under; the EXIT trap removes it however
+# the run ends (bash runs it on a fatal TERM, INT or HUP too). Per-call dirs a killed run never reached the rm of
+# stayed in /tmp (9 on hp-victus, ar-10138). No signal trap: one holds the signal until the foreground jq ends.
+JE_TMP="$(mktemp -d)" || exit 1
+trap 'rm -rf -- "$JE_TMP"' EXIT
 main "$@"

@@ -208,7 +208,7 @@ fix_human_escalated() {
 # human_merges_pr <item json> <owner> <color> -- rc 0 when own_parked_pr gives the PR no lander: a green one stamped
 # pr_owner human (a `legal-pr` or `auth-pr` item's start stamps it), or any one of such an item (a privacy or terms draft,
 # which the human approves before it merges, ask VrW5JU; an auth row of the human-merge list, hc-2205): its pr_owner reads fix after a fix-ci run, so the stamp alone would let a
-# lander merge it, green or in conflict. A red one still gets fix-ci, which merges nothing.
+# lander merge it, green or in conflict. A red one still gets fix-ci, which merges nothing, and so does one of such an item in conflict (own_parked_pr).
 human_merges_pr() {
   { [ "$3" = green ] && [ "$(jq -r '.pr_owner // ""' <<<"$1")" = human ]; } ||
     { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
@@ -368,14 +368,14 @@ own_parked_pr() {
   # cause: the requeue's cause on the run's outcome (MOVE_CAUSES): a green PR's lander merges the run's
   # diff unchanged, so that run is filed unrated (land); a red or conflicting PR rates as redo.
   case "${6:-}:$5" in
-  CONFLICTING:*) owner=land verb=land color='in conflict with its base' why=' conflict' cause=conflict ;;
+  CONFLICTING:*) owner=land verb=land color='in conflict with its base' why=' conflict' cause=conflict; ! human_merges_pr "$it" land "" || owner=fix verb=fix-ci ;;
   *:FAIL) owner=fix verb=fix-ci color=red cause=fix-ci ;;
   *:PASS) owner=land verb=land color=green cause=land ;;
   *) return 0 ;;
   esac
   # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (agent-land workflow_gate stamps
-  # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges
-  # the base in and parks it here again.
+  # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges the base in and parks it here again, except a
+  # legal-pr or auth-pr one, whose conflict fix-ci owns above: it lands nothing, and the human cannot merge a conflict either (ar-9893: platform#1896 sat with no owner).
   ! human_merges_pr "$it" "$owner" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
@@ -646,6 +646,30 @@ partial_own_open_pr() {
   partial_owned "$3" || agent-queue set "$1" "partial_parked=$refs" >/dev/null || return 0
   [ "$(jq -r '.own_pr // ""' <<<"$3")" = "$ref" ] || agent-queue set "$1" "own_pr=$ref" >/dev/null || return 0
   own_parked_pr "$1" "$2" "$view" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs" || :
+}
+
+# partial_validate_held <slug> <session> <item json> <state> <merged> -- settle_partial's wait on a live validate
+# item (agent-land validate_gate), whose session makes the final landing: a requeue starts a session with nothing
+# to do, and a second end files a stuck row (ar-5237, ar-5334). Succeeds when the item waits on it (moved to review
+# once). With the rest of its PRs merged (<merged>, partial_rest_merged's), a verdict has nothing left to merge and the
+# validate item, held on the author by its after:, never starts: it is cancelled as moot and this fails, so the
+# unpark runs; a refused cancel goes to reap_stuck's ask. Why: ar-8975 sat in review from 2026-12-15 on
+# validate-ar-8975-94ecfb67 after .dotfiles#5618 merged (ar-10202). Reads settle_item's st through <state>.
+partial_validate_held() {
+  local v; v=$(live_validate "$1" "$3")
+  [ -n "$v" ] || return 1
+  if [ -n "$5" ]; then
+    if agent-queue cancel "$v" --as moot --why "its author $1's PR $5 merged without its verdict" >/dev/null 2>&1; then
+      logline "reaped $2: cancelled validate item $v: $5 merged without its verdict"; return 1
+    fi
+    reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: its validate item $v, moot since $5 merged, did not cancel" \
+      "chore(land): validate item $v of a partial whose rest merged ($5) will not cancel, so the partial stays parked; cancel it or close the partial"
+    return 0
+  fi
+  [ "$4" != review ] || return 0
+  reap_move "$1" review --if "$4" >/dev/null || return 0
+  note_add "$1" "$3" "session $2 ended; $v lands its final landing"
+  logline "reaped $2: queue item $1 in review: $v lands its final landing"
 }
 
 # partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the PRs it

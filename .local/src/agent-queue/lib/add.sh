@@ -211,6 +211,7 @@ add_plan_cmd() {
   case "$from" in board:?*:?*) plan_row="${from##*:}" from=auto:plan-row ;; esac
   # The plan row is dispatch's to promote. Any caller's phases are queued (pull_ok): they chain by item
   # after:, which a board row cannot carry once it goes through intake, and each story row names its item.
+  # Once triage gives the rows ids, fleet-dispatch reap returns each held phase to its row gated #after/ (reap_after_rows).
   # No row stands for the whole plan. Why: 97 "run the open phases of plan X" rows sat beside their phase
   # rows or for plans nobody ran, and the ledger dropped 93 of them (ar-5605, plan delightful-leaf P4).
   if [ -z "$dry" ] && [ -n "$plan_row" ] && ! pull_ok "" "$from" "$from_given" && ! own_plan_item "$planf"; then

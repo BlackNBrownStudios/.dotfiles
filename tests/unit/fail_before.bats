@@ -204,7 +204,10 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 # STUB_CURL_FAIL set, so the step falls back to EVENT_TITLE), tests/fail-before.sh --files prints
 # <test files>, tests/pick.sh rust prints <crates>, tests/pick.sh notes prints [notes files]
 # (default: one file) and tests/pick.sh ui one file, and git diff exits STUB_DIFF_RC (default 0, the
-# fronts' inputs unchanged). Prints the outputs that decide the three jobs.
+# fronts' inputs unchanged) only for diff --quiet HEAD^1 HEAD -- and what fleet-bin.sh inputs prints;
+# any other args exit 2 (ar-10177). The args, one a line, are in $BATS_TEST_TMPDIR/git-args. JOBS_SED,
+# when set, is a sed script applied to the extracted step, which must change it. Prints the outputs
+# that decide the three jobs.
 jobs_step() {
   local w=$BATS_TEST_TMPDIR/w
   mkdir -p "$BATS_TEST_TMPDIR/bin" "$w/tests" "$w/.github/actions/fleet-bin"
@@ -212,10 +215,18 @@ jobs_step() {
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["picks"]["steps"]
 print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/workflows/tests.yml" >"$w/jobs.sh"
+  if [ -n "${JOBS_SED-}" ]; then
+    sed "$JOBS_SED" "$w/jobs.sh" >"$w/jobs.sed"
+    ! cmp -s "$w/jobs.sh" "$w/jobs.sed" || { echo "jobs_step: JOBS_SED changed nothing: $JOBS_SED" >&2; return 3; }
+    mv "$w/jobs.sed" "$w/jobs.sh"
+  fi
   printf '#!/bin/sh\n[ -z "$STUB_CURL_FAIL" ] || exit 22\nprintf "{\\"title\\": \\"%%s\\"}" "$STUB_TITLE"\n' >"$BATS_TEST_TMPDIR/bin/curl"
   printf '#!/bin/sh\necho "rust: the stub pick" >&2\ncase "$1" in notes) printf "%%s" "$STUB_NOTES";; ui) printf "%%s" ui/a.bats;; *) printf "%%s" "$STUB_CRATES";; esac\n' >"$w/tests/pick.sh"
   printf '#!/bin/sh\n[ "$1" = --files ] || exit 2\nprintf "%%s" "$STUB_FILES"\n' >"$w/tests/fail-before.sh"
-  printf '#!/bin/sh\n[ "$1" = diff ] || exit 2\nexit "${STUB_DIFF_RC:-0}"\n' >"$BATS_TEST_TMPDIR/bin/git"
+  { printf '%s\n' diff --quiet 'HEAD^1' HEAD --; "$SRC/../.github/actions/fleet-bin/fleet-bin.sh" inputs; } >"$BATS_TEST_TMPDIR/git-want"
+  rm -f "$BATS_TEST_TMPDIR/git-args"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/git-args"\ncmp -s "%s/git-args" "%s/git-want" || { echo "git stub: not the fronts diff: $*" >&2; exit 2; }\nexit "${STUB_DIFF_RC:-0}"\n' \
+    "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" >"$BATS_TEST_TMPDIR/bin/git"
   chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/git" "$w/tests/pick.sh" "$w/tests/fail-before.sh"
   : >"$BATS_TEST_TMPDIR/out"
   (cd "$w" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" GITHUB_EVENT_NAME=$1 STUB_TITLE=$2 STUB_FILES=$3 STUB_CRATES=$4 STUB_NOTES=${5-unit/n.bats} \
@@ -288,6 +299,17 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   export JOBS_OUT='^fail-before-base='
   STUB_DIFF_RC=1 run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
   assert_output 'fail-before-base=true'
+  # The step diffs the toolchain and the image the fronts build in, among fleet-bin.sh's inputs.
+  run grep -cxE 'tests/(rust-toolchain|Dockerfile)' "$BATS_TEST_TMPDIR/git-args"
+  assert_output 2
+  # A step that diffs another range, or drops one of the inputs, fails: the stub answers only the
+  # fronts' diff (ar-10177).
+  JOBS_SED='s/HEAD^1 HEAD --/HEAD~2 HEAD --/' STUB_DIFF_RC=1 run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
+  assert_failure
+  assert_output --partial 'git stub: not the fronts diff: diff --quiet HEAD~2 HEAD --'
+  JOBS_SED='s#fleet-bin.sh inputs)#fleet-bin.sh inputs | grep -vx tests/Dockerfile)#' STUB_DIFF_RC=1 run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
+  assert_failure
+  assert_output --partial 'git stub: not the fronts diff'
   # Negative controls: inputs unchanged, a fix with no test file, a title that is not a fix.
   run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
   assert_output 'fail-before-base='
@@ -331,13 +353,15 @@ print(" ".join(sorted(j for j, v in jobs.items() if "queue-bin-base" in (v.get("
   assert_output "$(printf '%s\n' rust= notes= fail-before= 'idle=["rust","notes","fail-before"]')"
   # The three jobs run on exactly those outputs: the gate passes their skip only because picks named
   # them idle, so any other skip condition on them would pass unseen. The bats ones also wait on
-  # queue-bin, whose failure the gate reads itself (it needs queue-bin); fail-before also waits on
-  # queue-bin-base, whose skip or failure leaves the base's links dangling, which its verdict names.
+  # queue-bin, whose failure the gate reads itself (it needs queue-bin); fail-before waits on its
+  # success only when it downloads fleet-bin, not on the fleet-bin-base path (ar-10176). It also
+  # needs queue-bin-base, whose skip or failure leaves the base's links dangling, which its verdict names.
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fail-before", "notes", "rust"):
     qb = j != "rust"
-    want = "${{ !cancelled() && needs.image.result == \x27success\x27%s && needs.picks.outputs.%s == \x27true\x27 }}" % (" && needs.queue-bin.result == \x27success\x27" if qb else "", j)
+    gate = {"fail-before": " && (needs.queue-bin.result == \x27success\x27 || needs.picks.outputs.fail-before-base == \x27true\x27)", "notes": " && needs.queue-bin.result == \x27success\x27"}.get(j, "")
+    want = "${{ !cancelled() && needs.image.result == \x27success\x27%s && needs.picks.outputs.%s == \x27true\x27 }}" % (gate, j)
     print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == ["image", "picks"] + (["queue-bin"] if qb else []) + (["queue-bin-base"] if j == "fail-before" else []))' "$SRC/../.github/workflows/tests.yml"
   assert_output "$(printf '%s\n' 'fail-before True True' 'notes True True' 'rust True True')"
 }
