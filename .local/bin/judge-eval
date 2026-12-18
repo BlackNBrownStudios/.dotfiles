@@ -234,8 +234,8 @@ JQ_EVAL="$JQ_EPOCH"'
        elif any($a.judge_type, $a.judge_rule; IN(($hard | splits(" +"))) and . != "") then "hard stop"
        elif ($a.judge_type // "") == "" then "untyped deferral"
        elif ($a.recommend // "") == "" then "no recommendation" else null end) as $why
-    # A grace answer (GRACE_RULES) is the judge's deferral answered with the asker's own
-    # recommendation after its wait, not a verdict: unscorable, "answered by the judge".
+    # A grace answer (GRACE_RULES) is a deferral the judge left to the human, answered after its
+    # wait with the recommendation of the asker: unscorable, "answered by the judge".
     | ($a.answered_by == "judge" and $kind == "answer") as $live
     | {agent: $by["ask-answers"], id: $a.id, project: $a.project, question: $a.question, rule: ($a.judge_rule // ""),
        # An ask judged before the human-only flag (ar-4352, 2026-11-21) recorded it as level
