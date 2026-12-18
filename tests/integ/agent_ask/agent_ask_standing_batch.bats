@@ -250,7 +250,7 @@ batch_ask() {
   printf 'judge_level: repo\n' >> "$(ask_file "$sheet")"
   gated="$(batch_ask demo repo 'gated?' yes)"
   plain="$(batch_ask demo repo 'plain?' yes)"
-  jq -cn --arg g "$gated" '{rows: [{id: "demo-1", tags_cased: ["ask/\($g)/line"]}], later: []}' > "$NOTES_FIXTURE/board.json"
+  jq -cn --arg g "${gated,,}" '{rows: [{id: "demo-1", tags: ["ask/\($g)/line"]}], later: []}' > "$NOTES_FIXTURE/board.json"
   printf '2000-01-01\t%s\tdemo\t\tsheet\n2000-01-01\t%s\tdemo\tyes\tgated?\n2000-01-01\t%s\tdemo\tyes\tplain?\n' "$sheet" "$gated" "$plain" > "$AGENT_ASK_BATCH"
   # a board that cannot be read parks nothing: no row's ask is hidden on a failed read
   rm "$NOTES_FIXTURE/board.json"
@@ -262,7 +262,7 @@ batch_ask() {
     assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^parked_until: //p')" ''
   done
   # read, it parks the plain ask and leaves the sheet and the gated ask in the batch
-  jq -cn --arg g "$gated" '{rows: [], later: [{id: "demo-1", tags_cased: ["ask/\($g)/line"]}]}' > "$NOTES_FIXTURE/board.json"
+  jq -cn --arg g "${gated,,}" '{rows: [], later: [{id: "demo-1", tags: ["ask/\($g)/line"]}]}' > "$NOTES_FIXTURE/board.json"
   printf '2000-01-01\t%s\tdemo\t\tsheet\n2000-01-01\t%s\tdemo\tyes\tgated?\n2000-01-01\t%s\tdemo\tyes\tplain?\n' "$sheet" "$gated" "$plain" > "$AGENT_ASK_BATCH"
   run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1 | sort'
   assert_success
