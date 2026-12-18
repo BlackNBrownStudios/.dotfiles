@@ -824,7 +824,7 @@ sys.exit(0 if "picks" in needs and "needs.picks.outputs.ui == '"'"'true'"'"'" in
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"]
 uses = [s.get("uses", "") for s in steps if s.get("id") != "bridge"]
 find = [s for s in steps if s.get("id") == "find"][0]
-dl = [s for s in steps if s.get("uses", "").startswith("actions/download-artifact@")][0]
+dl = [s for s in steps if s.get("uses") == "./.github/actions/artifact-download"][0]
 print(any(u.startswith("actions/cache") for u in uses), "tests/weights-run.sh" in find["run"], dl["with"]["name"], dl.get("continue-on-error", False), find.get("continue-on-error", False))' "$WF"
   assert_output 'False True shard-weights False False'
   # The one cache read left is the transition step, only while no artifact exists (ar-8047).

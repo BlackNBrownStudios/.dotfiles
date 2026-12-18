@@ -128,7 +128,7 @@ label = ["ubuntu-*"]
 
 # ---- a red that is only setup (ar-8046) ----
 # A failed run whose every failed step is named here says nothing about the code: schedules-sync stamps
-# it `setup_only`, and a reader of a branch's state (main-state.sh) passes over it as it does a
+# it `setup_only`, and a reader of a branch's state (the fleet crate's src/streaks.rs) passes over it as it does a
 # cancelled run, so it raises no NIGHTLY row and no "nightly red after PR" stall. `steps` is the
 # runner's and the checkout's work (a GnuTLS fetch on 2026-11-30, run 46504212196; a container-hook
 # TypeError in the post-checkout and artifact steps, run 46507473803; the bats-vendor composite step, whose

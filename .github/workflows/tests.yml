@@ -395,7 +395,8 @@ jobs:
       # API from any runner kind. It was an Actions cache entry, whose version hashes the compression
       # method: a pool pod (gzip) and a hosted runner (zstd) never saw each other's entry, and a hosted
       # weights job split by @test count (run 46734186680, ar-8047). A failed lookup or download
-      # fails this job; only a repo that never saved a table, or past its retention, has none.
+      # fails this job, after the one retry of .github/actions/artifact-download; only a repo that never
+      # saved a table, or past its retention, has none.
       - name: Find the run that saved main's shard weights table
         id: find
         env:
@@ -405,7 +406,7 @@ jobs:
           echo "run=$run" >>"$GITHUB_OUTPUT"
       - name: Download main's shard weights table
         if: ${{ steps.find.outputs.run != '' }}
-        uses: actions/download-artifact@v4
+        uses: ./.github/actions/artifact-download
         with:
           name: shard-weights
           run-id: ${{ steps.find.outputs.run }}
@@ -1618,10 +1619,10 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
       - uses: ./.github/actions/queue-bin
-      # The notes-bin job's build; an artifact drops the mode bits. NOTES_BIN is the binary's path
-      # from the checkout's root.
+      # The notes-bin job's build, retried once as queue-bin's is; an artifact drops the mode bits.
+      # NOTES_BIN is the binary's path from the checkout's root.
       - name: The notes binary
-        uses: actions/download-artifact@v4
+        uses: ./.github/actions/artifact-download
         with:
           name: notes-bin
           path: .local/src/notes-cli/target/debug

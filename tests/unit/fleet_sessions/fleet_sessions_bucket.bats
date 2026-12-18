@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions bucket (src/sessions/bucket.rs, wrapped by lib/facts.sh): session_bucket decides which sessions the shepherd messages, so each
+# fleet-sessions bucket (src/sessions/bucket.rs, wrapped by lib/core.sh): session_bucket decides which sessions the shepherd messages, so each
 # bucket is pinned from facts, and the close verdict that reads the bucket and its blockers.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
