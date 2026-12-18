@@ -416,7 +416,7 @@ plan_rows_due() {
 # closes. The one taken-row query: agent-land's loose_gate and the loose-row detector read it.
 plan_taken_rows() {
   [ -f "$1" ] || return 0
-  { awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$1" | cut -f2- | _pp_store phase-takes | tr ' ' '\n'; plan_rows "$1"; } | awk NF | sort -u
+  { awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$1" | _pp_store phase-takes | cut -f2 | tr ' ' '\n'; plan_rows "$1"; } | sort -u
 }
 
 # item_filed_rows <item> -> each agent-lane board row queue item <item> filed in the record's week (KEEP_DAYS in notes-cli ingest.rs), one id

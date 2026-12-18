@@ -104,14 +104,10 @@ plan_items_live() {
 # the rows. The board is read once, before anything is written; a read that fails dies, and a taken row that is not
 # open is warned about and gives no priority and no tag. A tag two rows share is kept once by add_plan_queue's merge.
 plan_takes_rank() {
-  local board="" rid ro rp rn p0 needs i tko all=() tks=() slugs=() ids=()
-  # one phase-takes read for every phase: a line a phase in, its taken ids space-joined a line out
-  mapfile -t all < <(cut -f1 <<<"$1")
-  tko="$(cut -f6 <<<"$1" | aq_store phase-takes)" || die "--plan $3: agent-queue store phase-takes failed (nothing was added)"
-  mapfile -t tks <<<"$tko"
-  for i in "${!all[@]}"; do
-    [ -z "${tks[i]:-}" ] || { slugs+=("${all[i]}"); ids+=("${tks[i]}"); }
-  done
+  local s0 tk board="" rid ro rp rn p0 needs i slugs=() ids=()
+  # one read for every phase: "slug \t names" in, "slug \t taken ids" out for each that takes a row
+  tk="$(cut -f1,6 <<<"$1" | aq_store phase-takes)" || die "--plan $3: agent-queue store phase-takes failed (nothing was added)"
+  while IFS=$'\t' read -r s0 rid; do [ -z "$s0" ] || { slugs+=("$s0"); ids+=("$rid"); }; done <<<"$tk"
   [ "${#slugs[@]}" -gt 0 ] || return 0
   board="$(notes board --json 2>/dev/null)" && [ -n "$board" ] || die "--plan $3: a phase takes a board row and notes board --json failed, so its priority is unknown (nothing was added)"
   for i in "${!slugs[@]}"; do
@@ -403,13 +399,9 @@ add_plan_queue() {
   # The epic the plan names goes on each phase (plan_epic): the add reads no plan file.
   pepic="$(plan_epic "$planf")"
   # Each phase row's title (phase_title in crate::plans), read for every phase in one call, by slug.
-  local -A ptitle=()
-  if [ -z "$dry" ]; then
-    local tto tt=() sl=() i
-    tto="$(cut -f3,5 <<<"$rows" | aq_store plan-phase-title --plan "$planf")" || die "--plan $planf: agent-queue store plan-phase-title failed (nothing was added)"
-    mapfile -t tt <<<"$tto"; mapfile -t sl < <(cut -f1 <<<"$rows")
-    for i in "${!sl[@]}"; do ptitle[${sl[i]}]=${tt[i]:-}; done
-  fi
+  local -A ptitle=(); local s0 t0
+  t0="$(cut -f1,3,5 <<<"$rows" | aq_store plan-phase-title --plan "$planf")" || die "--plan $planf: agent-queue store plan-phase-title failed (nothing was added)"
+  while IFS=$'\t' read -r s0 ttl; do [ -z "$s0" ] || ptitle[$s0]=$ttl; done <<<"$t0"
   while IFS=$'\t' read -r s dep ph text ttl _ at; do
     ptags="$tags"; for nt in $(takes_field "$ranked" "$s" 4); do [[ " $ptags " == *" $nt "* ]] || ptags="${ptags:+$ptags }$nt"; done
     IFS=$'\t' read -r pprio ptags < <(phase_hold "$(takes_field "$ranked" "$s" 3 "$priority")" "$ptags" "$at")
@@ -436,11 +428,10 @@ add_plan_queue() {
       filed+=("$s")
     else
       rc=0
-      ttl="${ptitle[$s]:-}"
       pwhy="$(phase_why "$pprio" "$priority" "$story_why")"
       out="$(AQ_ITEM_PLAN="$planf" AQ_ITEM_PHASES="$ph" AQ_ITEM_PHASE_KEYS="$(phase_keys_of "$planf" "$ph")" AQ_ROWS_FILED="${key[*]}" AQ_ITEM_TAKES="$(takes_field "$ranked" "$s" 2)" \
         cmd_add_one ${project:+--project "$project"} ${keep:+$([[ " $ph " == *" $keep "* ]] && echo --running)} --priority "$pprio" ${pwhy:+--why "$pwhy"} ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
-          --from "$from" --agent "$agent" --slug "$s" --title "$ttl" ${pepic:+--epic "$pepic"} ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
+          --from "$from" --agent "$agent" --slug "$s" --title "${ptitle[$s]:-}" ${pepic:+--epic "$pepic"} ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
       [ -z "$out" ] || printf '%s\n' "$out"
       if [ "$rc" = 0 ]; then [[ " $ph " == *" ${keep:-x} "* ]] || added+=("$s"); filed+=("$s")   # the kept phase runs already: start_at_add never starts it
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"held $s -> "[^:]+:([a-z0-9]+-[0-9]+) ]]; then

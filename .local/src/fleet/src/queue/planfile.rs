@@ -1,7 +1,8 @@
 //! The store ops of a plan file's own lines (plans.rs: its epic, rows, phase titles and taken rows),
 //! what plan-phases.sh's wrappers and lib/plan.sh call. A read that would run once a phase reads a line
-//! a phase on stdin, so `add --plan` calls it once a pass: phase-takes (a phase name a line, its rows
-//! space-separated a line out) and plan-phase-title (`<phases>\t<name>` a line, its title a line out).
+//! a phase on stdin, `<key>\t...` a line in and `<key>\t<answer>` a line out, so `add --plan` calls
+//! it once a pass: phase-takes (`<key>\t<phase name>` in, the rows it takes space-separated out, a
+//! line only for a phase that takes one) and plan-phase-title (`<key>\t<phases>\t<name>` in, its title out).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (plan-epic-settle's file or id, plan-rows-add's
 //! file, a plan-epic-propose that filed nothing: its sentence on stdout either way); 64 a bad call.
@@ -161,6 +162,30 @@ fn lines(out: impl IntoIterator<Item = String>) -> i32 {
     0
 }
 
+/// phase-takes' answer for one phase name: the rows it takes, space-separated, or none.
+fn takes(name: &str) -> Option<String> {
+    let ids = plans::phase_takes(name).concat();
+    (!ids.is_empty()).then(|| ids.join(" "))
+}
+
+/// plan-phase-title's answer for one `<phases>\t<name>`, under the plan's heading `h`.
+fn title(h: Option<&str>, l: &str) -> Option<String> {
+    let (ph, name) = l.split_once('\t').unwrap_or((l, ""));
+    Some(plans::phase_title(h, ph, name))
+}
+
+/// Each `<key>\t<rest>` line of `text` as `<key>\t<answer>`, a line with no answer or no key left out.
+fn keyed(text: &str, answer: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            let (k, rest) = l.split_once('\t')?;
+            answer(rest)
+                .filter(|_| !k.is_empty())
+                .map(|a| format!("{k}\t{a}"))
+        })
+        .collect()
+}
+
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let w = |i: usize, what: &str| c.word(i, what);
     Ok(match c.op.as_str() {
@@ -188,17 +213,9 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-rows-add" => i32::from(!rows_add(w(0, "a plan file")?, w(1, "a row id")?)),
         "plan-phase-title" => {
             let h = plans::read(c.need("--plan")?).and_then(|t| plans::heading(&t));
-            let text = stdin_text(&c.op)?;
-            lines(text.lines().map(|l| {
-                let (ph, name) = l.split_once('\t').unwrap_or((l, ""));
-                plans::phase_title(h.as_deref(), ph, name)
-            }))
+            lines(keyed(&stdin_text(&c.op)?, |l| title(h.as_deref(), l)))
         }
-        "phase-takes" => lines(
-            plans::phase_takes(&stdin_text(&c.op)?)
-                .into_iter()
-                .map(|ids| ids.join(" ")),
-        ),
+        "phase-takes" => lines(keyed(&stdin_text(&c.op)?, takes)),
         _ => unreachable!("OPS lists only the ops above"),
     })
 }
@@ -380,5 +397,14 @@ mod tests {
         assert!(rows_add(&f, "ar-7"));
         assert_eq!(plans::read(&f).unwrap(), "# p\nepic: ar-1\nrows: ar-7\n");
         assert!(!rows_add("/no/such/plan.md", "ar-7"));
+    }
+
+    #[test]
+    fn keyed_reads_answer_each_keyed_line_and_drops_one_with_none() {
+        let rows = "s-p1\tone takes ar-12\ns-p2\ttwo\n\tlone takes ar-3\nno tab\ns-p3\tthree takes row hc-9, takes ar-12\n";
+        assert_eq!(keyed(rows, takes), ["s-p1\tar-12", "s-p3\thc-9 ar-12"]);
+        let h = plans::heading("# My plan\n");
+        let t = keyed("s-p1\t1\tone\ns-p2\t2 3\ttwo\n", |l| title(h.as_deref(), l));
+        assert_eq!(t, ["s-p1\tone (P1, My plan)", "s-p2\ttwo (P2+3, My plan)"]);
     }
 }
