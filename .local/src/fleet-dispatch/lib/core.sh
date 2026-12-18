@@ -706,9 +706,10 @@ runnable_read() {
   local holders
   q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || return 1
   holders=$(lock_holders) || return 1
-  # bounded: one line per lock an active item holds
+  # The holders go to jq by --slurpfile, not one --argjson: the kernel caps one argument at 128 KB, and
+  # #6275's per-file lock keys grew the list past it ('jq: Argument list too long', ar-10457).
   jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " \
-    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], key: .[1]})' <<<"$holders")" "$RUNNABLE_JQ$LOCK_JQ"'
+    --slurpfile held <(jq -Rc 'select(length > 0) | split("\t") | {slug: .[0], key: .[1]}' <<<"$holders") "$RUNNABLE_JQ$LOCK_JQ"'
     def lock_bound: (lock_keys | length > 0) and (in_flight | not) and (.tags | words | index("red")) == null;
     def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;
     map(select(runnable))

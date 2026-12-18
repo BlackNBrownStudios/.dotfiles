@@ -137,6 +137,16 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'case,hit,nopath,other,red,sibling'
 }
 
+@test "runnable_read: any number of lock holders passes jq, from a file not one --argjson (ar-10457)" {
+  # A --argjson stuffs the whole holder list into a single argument: ARG_MAX/MAX_ARG_STRLEN ends the
+  # pass with 'jq: Argument list too long' and fleet-dispatch starves. jq reads the holders from a
+  # file instead, however many there are.
+  lock_holders() { awk 'BEGIN { for (i = 0; i < 6000; i++) printf "holder-%d\tgame:lib/a.%d.sh\n", i, i }'; }
+  run runnable_read kept
+  assert_success
+  refute_output --partial 'Argument list too long'
+}
+
 @test "runnable: of two queued items naming one file the first goes and the second waits on it; items on disjoint files both start (ar-10415)" {
   task_item first '' queued agent-runtime 'edit lib/a.sh'
   task_item second '' queued agent-runtime 'edit lib/a.sh and lib/b.sh'
