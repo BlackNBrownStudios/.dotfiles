@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # CI's binary caches, the notes-bin action's (the notes-bin job builds the notes binary through it) and
 # tests.yml's queue-bin job's: each key hashes every file outside its crates that the build reads, so a
-# change to one cannot restore a stale binary (ar-8588). The notes crate list: unit/ci_gate.bats.
+# change to one cannot restore a stale binary (ar-8588). The notes crate list: unit/ci_notes.bats.
 
 bats_require_minimum_version 1.5.0
 
