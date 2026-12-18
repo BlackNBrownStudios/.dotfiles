@@ -211,7 +211,7 @@ pass_held() {
   mkdir -p "${PASS_HELD%/*}" 2>/dev/null && printf '%s\t%s\t%s\n' "$1" "$2" "${3//$'\t'/ }" >> "$PASS_HELD" || true
 }
 # head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>. rc 1, said on stderr,
-# when the queue cannot be read: no head is marked, and the caller says the pass failed.
+# when the queue cannot be read: no head is marked.
 head_skip() {
   local q=${2:-}
   [ -n "$q" ] || { pass_queue && q=$NEXT_QUEUED; } || { echo "head_skip: the queue's runnable items could not be read, so no item is marked held on $1" >&2; return 1; }
