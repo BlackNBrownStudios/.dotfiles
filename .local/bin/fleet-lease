@@ -23,6 +23,9 @@
 #                                one a line: `units`, each oneshot singleton agentctl lane, and each unit in
 #                                UNIT_DIR whose ExecCondition or ExecStart asks `fleet-lease <lane>` of a lane on
 #                                this lease (fleet-node size sums their CPU time on the holder)
+#   fleet-lease log [--lease L]  each change of holder and each pin in the last LOG_DAYS, oldest first, read
+#                                from the lease branch on origin: who moved the lease and when ("pinned by
+#                                <host>" is a pin, "handed over by" a move by code, a bare line a take)
 #   fleet-lease homes            HOMES_FILE's machines, the hosts the human pins `fleet` to, the usual pin
 #                                first (fleet-node ready checks it can log in to each; peers --homes that
 #                                each is ready to be pinned)
@@ -102,6 +105,9 @@ PINNED="${FLEET_LEASE_PINNED-fleet}"
 # one renew, 7 min. A home outage takes ntfy down too; Sentinel's off-site dead-man covers that.
 # mechanism: one renew cadence past expiry, so a renew still in flight never pages; derived from the timer, not an operator choice
 LAPSE_PAGE_S="${FLEET_LEASE_LAPSE_PAGE_S:-60}"
+# How far back `fleet-lease log` reads the lease branch: two weeks covers any move someone still asks about.
+# mechanism: the window a diagnosis read prints, like a display width; FLEET_LEASE_LOG_DAYS=N widens one run
+LOG_DAYS="${FLEET_LEASE_LOG_DAYS:-14}"
 # Under systemd the login PATH is absent, hence the fallback (tests point it at a stub).
 NOTIFY="${FLEET_LEASE_NOTIFY:-$(command -v agent-notify 2>/dev/null || echo "$HOME/.local/bin/agent-notify")}"
 SYNC_DIR="$STORE/.sync"
@@ -615,6 +621,29 @@ cmd_pin() {
   exit 0
 }
 
+# cmd_log: each change of holder of the lease and each pin, oldest first, as "<local time> <subject> (written on
+# <machine>)", from the lease branch on origin (backup when origin does not answer) since LOG_DAYS ago. The
+# branch moves only by fast-forward, so it holds every write in order; this machine's lease.git does not: it
+# fetches each tip shallow, so a pin renewed over before its next fetch never reaches it (ar-10228).
+cmd_log() {
+  local r u tmp
+  load_conf
+  tmp=$(mktemp -d) || die "cannot make a scratch repo"
+  # shellcheck disable=SC2064 # the path now: tmp is local and gone by EXIT
+  trap "rm -rf $(printf %q "$tmp")" EXIT
+  git init -q --bare "$tmp" || die "cannot make a scratch repo"
+  for r in origin backup; do
+    u=$(url_of "$r") || continue
+    # bounded: LOG_DAYS of writes; the fleet branch's 14,696 commits came in 12 s, 5 MB (2026-12-18)
+    net "$r" -C "$tmp" fetch -q --no-write-fetch-head --shallow-since="$LOG_DAYS days ago" "$u" "+$REF:refs/log" 2>/dev/null && break
+  done
+  git -C "$tmp" rev-parse -q --verify refs/log >/dev/null ||
+    die "could not fetch the $NAME lease branch from origin or backup: fleet-lease status --lease $NAME"
+  git -C "$tmp" log --reverse --date=format-local:'%F %T' --format='%cd %ce %s' refs/log |
+    awk '{ s = $0; sub(/^[^ ]+ [^ ]+ [^ ]+ /, "", s); h = s; sub(/ .*/, "", h); w = $3; sub(/^fleet-lease@/, "", w) }
+      h != last || s ~ /, pinned by / { print $1, $2, s, "(written on " w ")"; last = h }'
+}
+
 # cmd_check: the lease as the remote that decides (the first that answers) holds it, read from any
 # machine, whether or not it holds the lease. A fault is no holder, the
 # expiry closing in (the holder's renewer stopped, a MARGIN_S before it lapses; the renewer writes with
@@ -649,8 +678,9 @@ case "${1:-}" in
   pin) shift; pick_lease "$@"; cmd_pin "${ARGS[@]}" ;;
   units) shift; pick_lease "$@"; [ "${#ARGS[@]}" = 0 ] || die "usage: fleet-lease units [--lease L]"; units ;;
   singletons) shift; pick_lease "$@"; [ "${#ARGS[@]}" = 0 ] || die "usage: fleet-lease singletons [--lease L]"; singletons ;;
+  log) shift; pick_lease "$@"; [ "${#ARGS[@]}" = 0 ] || die "usage: fleet-lease log [--lease L]"; cmd_log ;;
   homes) homes ;;
   -h | --help) awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0" ;;
-  "") die "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | units | singletons | homes | pin <host> (held, tenure, holder, status, check, units, singletons and pin take --lease <${LEASES// /|}>)" ;;
+  "") die "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | log | units | singletons | homes | pin <host> (held, tenure, holder, status, check, log, units, singletons and pin take --lease <${LEASES// /|}>)" ;;
   *) cmd_gate "$1" ;;
 esac
