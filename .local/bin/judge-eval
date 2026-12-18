@@ -234,6 +234,9 @@ JQ_EVAL="$JQ_EPOCH"'
        elif any($a.judge_type, $a.judge_rule; IN(($hard | splits(" +"))) and . != "") then "hard stop"
        elif ($a.judge_type // "") == "" then "untyped deferral"
        elif ($a.recommend // "") == "" then "no recommendation" else null end) as $why
+    # A grace answer (GRACE_RULES) is the judge's deferral answered with the asker's own
+    # recommendation after its wait, not a verdict: unscorable, "answered by the judge".
+    | ($a.answered_by == "judge" and $kind == "answer") as $live
     | {agent: $by["ask-answers"], id: $a.id, project: $a.project, question: $a.question, rule: ($a.judge_rule // ""),
        # An ask judged before the human-only flag (ar-4352, 2026-11-21) recorded it as level
        # `critical`, with the level the judge gave lost; it reads as human-only with no level. The clause
@@ -241,17 +244,15 @@ JQ_EVAL="$JQ_EPOCH"'
        type: ($a.judge_type // ""), level: (($a.judge_level // "") | if . == "critical" then "" else . end),
        level_raised: ($a.judge_level_raised == "true"),
        human_only: ($a.judge_human_only == "true" or $a.judge_level == "critical"),
-       # A grace answer (GRACE_RULES) is the judge's deferral answered with the asker's own
-       # recommendation after its wait, not a verdict: unscorable, "answered by the judge".
-       kind: $kind, live: ($a.answered_by == "judge" and $kind == "answer"),
-       assumed: ($a.answered_by == "judge" and $kind == "answer" and ($a.assume_at // "") != ""), want: $want,
+       kind: $kind, live: $live,
+       assumed: ($live and ($a.assume_at // "") != ""), want: $want,
        human: (if $a.answered_by == "judge" then $a.judge_override // "" else $human // $a.answer // "" end),
        reason: ($a.judge_reason // ""), evidence: ($a.judge_evidence // ""),
        at: $a.judged_at, answered_at: $a.answered_at, judge_call: ($a.judge_call // ""),
        outcome: (if $kind == "error" then null
          # A live answer is right only when the human named its option (`kept`): `none` is a
          # message that named no option, silence, which must never count as agreement.
-         elif $a.answered_by == "judge" and $kind == "answer" then
+         elif $live then
            ({"": "pending", kept: "tp", none: "unscorable"}[$a.judge_override // ""] // "fp")
          elif $a.status == "pending" then "pending"
          elif $why != null then "unscorable"

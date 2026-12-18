@@ -14,7 +14,7 @@ fn ex_budget(env: &Env) -> i32 {
     env.ctx.n("EX_BUDGET", 75) as i32
 }
 
-fn list(env: &Env, key: &str) -> Vec<String> {
+pub(crate) fn list(env: &Env, key: &str) -> Vec<String> {
     env.ctx
         .s(key)
         .split_whitespace()

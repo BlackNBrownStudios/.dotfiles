@@ -112,7 +112,9 @@ fn left_live(cells: &delay::Live, a: &Ask) -> bool {
     a.get("status") == "pending"
         && a.get("assume_at").is_empty()
         && delay::live_answer(cells, a).is_some()
-        && delay::delay_of(cells, a.get("judge_rule"), a.get("judge_level")).is_some_and(|w| w <= 0)
+        && cells
+            .wait(a.get("judge_rule"), a.get("judge_level"))
+            .is_some_and(|w| w <= 0)
 }
 
 /// The key `rejudge_missed` stamps on a left-live ask it judges again: one try an ask, as a timeout
@@ -287,6 +289,7 @@ pub fn assume_due(env: &Env) -> Out {
             check_settle(env, &f, &a, true);
         }
     }
+    let live = delay::live(env);
     for (f, _) in open_files(env) {
         let ask = env.ask(&f);
         let armed = first(&ask, "assume_at");
@@ -298,7 +301,7 @@ pub fn assume_due(env: &Env) -> Out {
             continue;
         }
         let id = ask.get("id").to_string();
-        let ans = delay::live_answer(&delay::live(env), &ask);
+        let ans = delay::live_answer(&live, &ask);
         if ans.as_deref() != Some(ask.get("assume_answer")) {
             drop_arm(&f, &[]);
             env.changed();
@@ -352,7 +355,7 @@ fn in_dialog_or_unknown(id: &str, sid: &str) -> bool {
 pub fn demote_check(env: &Env, file: &Path) {
     let ask = env.ask(file);
     let (rule, level, id) = (ask.get("judge_rule"), ask.get("judge_level"), ask.get("id"));
-    if rule.is_empty() || delay::delay_of(&delay::live(env), rule, level).is_none() {
+    if rule.is_empty() || delay::live(env).wait(rule, level).is_none() {
         return;
     }
     let (bar, min, precision) = (
@@ -1362,11 +1365,10 @@ mod tests {
             rule: "t".into(),
             level: level.into(),
             wait,
-            grace: false,
         };
         let cells = delay::Live {
-            cells: vec![cell("repo", 0), cell("fleet", 30)],
-            human: Vec::new(),
+            delay: vec![cell("repo", 0), cell("fleet", 30)],
+            ..delay::Live::default()
         };
         let ask = |extra: &str| {
             Ask::parse(&format!(

@@ -108,8 +108,8 @@ fn steps(c: &crate::call::Call) -> Result<Out, String> {
             let env = env()?;
             // judge-eval scores the delay cells: a grace answer is a deferral, never a live verdict.
             let out: Vec<String> = delay::live(&env)
+                .delay
                 .iter()
-                .filter(|cell| !cell.grace)
                 .map(|cell| format!("{}@{}", cell.rule, cell.level))
                 .collect();
             Ok((lines(out), 0))

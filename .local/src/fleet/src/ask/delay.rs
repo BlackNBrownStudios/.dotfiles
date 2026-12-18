@@ -8,31 +8,39 @@ use agent_core::asks::Ask;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// One live cell: the judge answers `rule` at `level` after `wait` minutes. A grace cell's rule is
-/// a human criterion (GRACE_RULES), a delay cell's an ask type (DELAY_RULES).
+/// One live cell: the judge answers `rule` at `level` after `wait` minutes.
 #[derive(Debug, PartialEq)]
 pub struct Cell {
     pub rule: String,
     pub level: String,
     pub wait: i64,
-    pub grace: bool,
 }
 
-/// The live cells, and the policy's human criteria a grace answer reads an ask's `judge_met` by.
+/// The live cells: `delay` (DELAY_RULES, an ask type each) answers a take-recommend or answer
+/// verdict, `grace` (GRACE_RULES, a human criterion each) a human one; `human` is the policy's
+/// human criteria a grace answer reads an ask's `judge_met` by.
 #[derive(Debug, Default)]
 pub struct Live {
-    pub cells: Vec<Cell>,
+    pub delay: Vec<Cell>,
+    pub grace: Vec<Cell>,
     pub human: Vec<String>,
 }
 
-impl std::ops::Deref for Live {
-    type Target = [Cell];
-    fn deref(&self) -> &[Cell] {
-        &self.cells
+impl Live {
+    /// The minutes `rule` waits at `level`, in either table (they never share a rule); None when
+    /// the judge does not answer it there.
+    pub fn wait(&self, rule: &str, level: &str) -> Option<i64> {
+        find(&self.delay, rule, level)
+            .or_else(|| find(&self.grace, rule, level))
+            .map(|c| c.wait)
     }
 }
 
-/// The table a row came from: its conf key, whether its cells are grace cells, and why a row's
+fn find<'a>(cells: &'a [Cell], rule: &str, level: &str) -> Option<&'a Cell> {
+    cells.iter().find(|c| c.rule == rule && c.level == level)
+}
+
+/// The table a row came from: its conf key, whether it is GRACE_RULES (no wait of 0), and why a row's
 /// rule is refused (None when the table takes it).
 struct Table<'a> {
     key: &'static str,
@@ -165,7 +173,6 @@ fn rows(
                     rule: kind.to_string(),
                     level: l.to_string(),
                     wait,
-                    grace: t.grace,
                 });
             }
         }
@@ -177,50 +184,35 @@ fn rows(
 /// settings; each refusal on stderr. The two never share a rule: a delay row refuses every human
 /// criterion (a hard stop) and a grace row takes only those.
 pub fn live(env: &Env) -> Live {
-    let words = |k: &str| {
-        env.ctx
-            .s(k)
-            .split_whitespace()
-            .map(str::to_string)
-            .collect::<Vec<_>>()
-    };
-    let (levels, stops) = (words("JUDGE_LEVELS"), words("JUDGE_HARD_STOPS"));
-    let human = words("JUDGE_HUMAN_CRITERIA");
+    use super::judge::{list, strs};
+    let (levels, stops) = (list(env, "JUDGE_LEVELS"), list(env, "JUDGE_HARD_STOPS"));
+    let human = list(env, "JUDGE_HUMAN_CRITERIA");
     let demoted: Vec<String> = std::fs::read_to_string(env.ctx.s("AGENT_ASK_DEMOTED"))
         .unwrap_or_default()
         .lines()
         .map(|l| l.split('\t').next().unwrap_or("").to_string())
         .collect();
-    let (lv, st, hu) = (
-        super::judge::strs(&levels),
-        super::judge::strs(&stops),
-        super::judge::strs(&human),
-    );
+    let lv = strs(&levels);
     let say = &mut |e| eprintln!("agent-ask: {e}");
-    let mut out = cells(&env.ctx.conf("DELAY_RULES", ""), &lv, &st, &demoted, say);
-    out.extend(grace_cells(
-        &env.ctx.conf("GRACE_RULES", ""),
+    let delay = cells(
+        &env.ctx.conf("DELAY_RULES", ""),
         &lv,
-        &hu,
+        &strs(&stops),
         &demoted,
         say,
-    ));
-    Live { cells: out, human }
-}
-
-/// The minutes `rule` waits at `level`; None when the judge does not answer it there.
-pub fn delay_of(cells: &[Cell], rule: &str, level: &str) -> Option<i64> {
-    cells
-        .iter()
-        .find(|c| c.rule == rule && c.level == level)
-        .map(|c| c.wait)
-}
-
-/// Whether `rule` at `level` is a live cell of the kind the verdict needs (grace or delay).
-fn cell_is(cells: &[Cell], rule: &str, level: &str, grace: bool) -> bool {
-    cells
-        .iter()
-        .any(|c| c.rule == rule && c.level == level && c.grace == grace)
+    );
+    let grace = grace_cells(
+        &env.ctx.conf("GRACE_RULES", ""),
+        &lv,
+        &strs(&human),
+        &demoted,
+        say,
+    );
+    Live {
+        delay,
+        grace,
+        human,
+    }
 }
 
 /// The answer the judge gives this ask when its rule is live. None on anything else: an
@@ -240,7 +232,7 @@ pub fn live_answer(live: &Live, ask: &Ask) -> Option<String> {
         _ => judge.strip_prefix("answer:")?,
     };
     let rule = ask.get("judge_rule");
-    if ans.is_empty() || rule.is_empty() || !cell_is(live, rule, ask.get("judge_level"), false) {
+    if ans.is_empty() || find(&live.delay, rule, ask.get("judge_level")).is_none() {
         return None;
     }
     Some(ans.to_string())
@@ -260,8 +252,8 @@ fn grace_answer(live: &Live, ask: &Ask) -> Option<String> {
         return None;
     }
     let met = ask.get("judge_met").split_whitespace();
-    let held = std::iter::once(rule).chain(met.filter(|m| live.human.iter().any(|h| h == m)));
-    if !held.into_iter().all(|c| cell_is(live, c, level, true)) {
+    let mut held = std::iter::once(rule).chain(met.filter(|m| live.human.iter().any(|h| h == m)));
+    if !held.all(|c| find(&live.grace, c, level).is_some()) {
         return None;
     }
     if super::judge::person_option_note(ask, rec).is_some() {
@@ -273,8 +265,10 @@ fn grace_answer(live: &Live, ask: &Ask) -> Option<String> {
 /// Whether a live answer goes out now. A wait of 0 does. Any other wait arms the ask and says no:
 /// `assume_answer`, then `assume_at`, the deadline. The same answer keeps its clock, a different
 /// one starts a full window. `assume_at` stays on a fired ask as its record.
-pub fn due(env: &Env, cells: &[Cell], file: &Path, ask: &Ask, ans: &str) -> bool {
-    let wait = delay_of(cells, ask.get("judge_rule"), ask.get("judge_level")).unwrap_or(0);
+pub fn due(env: &Env, live: &Live, file: &Path, ask: &Ask, ans: &str) -> bool {
+    let wait = live
+        .wait(ask.get("judge_rule"), ask.get("judge_level"))
+        .unwrap_or(0);
     if wait <= 0 {
         return true;
     }
@@ -410,16 +404,11 @@ mod tests {
     fn the_live_answer_is_the_recommendation_or_the_judges_text_in_a_live_cell() {
         let (c, _) = read("t@repo=0", &[]);
         let cells = Live {
-            cells: c
+            delay: c
                 .into_iter()
-                .map(|(rule, level, wait)| Cell {
-                    rule,
-                    level,
-                    wait,
-                    grace: false,
-                })
+                .map(|(rule, level, wait)| Cell { rule, level, wait })
                 .collect(),
-            human: Vec::new(),
+            ..Live::default()
         };
         let ask = |s: &str| Ask::parse(s);
         let live = |s: &str| live_answer(&cells, &ask(s));
@@ -457,14 +446,19 @@ mod tests {
 
     fn grace(rules: &str) -> (Live, Vec<String>) {
         let mut said = Vec::new();
-        let mut cells = cells("t@repo=0", LEVELS, &["external"], &[], &mut |e| {
+        let delay = cells("t@repo=0", LEVELS, &["external"], &[], &mut |e| {
             said.push(e)
         });
-        cells.extend(grace_cells(rules, LEVELS, HUMAN, &[], &mut |e| {
-            said.push(e)
-        }));
+        let grace = grace_cells(rules, LEVELS, HUMAN, &[], &mut |e| said.push(e));
         let human = HUMAN.iter().map(|s| s.to_string()).collect();
-        (Live { cells, human }, said)
+        (
+            Live {
+                delay,
+                grace,
+                human,
+            },
+            said,
+        )
     }
 
     #[test]
@@ -472,8 +466,8 @@ mod tests {
         let (live, said) =
             grace("knowledge@fleet=240 external@repo=5 t@repo=5 taste@self=0 taste@repo=60");
         let g: Vec<_> = live
+            .grace
             .iter()
-            .filter(|c| c.grace)
             .map(|c| (c.rule.as_str(), c.level.as_str(), c.wait))
             .collect();
         assert_eq!(
@@ -505,7 +499,7 @@ mod tests {
             ))
         };
         assert_eq!(live_answer(&live, &ask("")), Some("a".into()));
-        assert_eq!(delay_of(&live, "knowledge", "repo"), Some(240));
+        assert_eq!(live.wait("knowledge", "repo"), Some(240));
         // no recommendation, a criterion met with no grace row, human-only, an approval, a check
         for extra in [
             "judge_human_only: true\n",
