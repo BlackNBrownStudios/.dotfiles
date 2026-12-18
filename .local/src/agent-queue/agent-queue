@@ -213,7 +213,7 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # set so a later settings.sh load skips the registry read until a setting is asked for.
 _SETTINGS_LAZY=1
 lazy_lib "$AQ_BIN/../lib/settings.sh" "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}" \
-  "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}" "$AQ_BIN"/../lib/{dispatch-wake,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof}.sh
+  "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}" "$AQ_BIN"/../lib/{dispatch-wake,origin-repo,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof}.sh
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
 # shellcheck source=../lib/plan-phases.sh
 . "${PLAN_PHASES_LIB:-$AQ_BIN/../lib/plan-phases.sh}"
