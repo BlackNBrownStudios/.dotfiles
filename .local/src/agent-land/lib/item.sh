@@ -384,8 +384,7 @@ record_closed_row() {
 # its output only when it fails (QUEUE.md "Job items"). A step in prose stays one session: run as shell it
 # would do something nobody wrote. Only the two stowed repos: there the checkout moving is the deploy, so the
 # runner can see it is live; a service's step waits on a rollout no checkout shows, so it stays a session.
-# Why: each step was a full session, about half of them one command (ar-10195). An after-merge step with a
-# role-targets command is a job the same way (after_merge_add).
+# Why: each step was a full session, about half of them one command (ar-10195).
 deploy_steps() {
   local text step slug project tags at run steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
@@ -524,7 +523,10 @@ after_merge_steps() {
 after_merge_add() {
   local slug=$1 step=$2 task="$3 $2" run=''
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
-  [ -z "$5" ] || { task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"; run="deploy-step $slug"; }
+  if [ -n "$5" ]; then
+    task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
+    run="deploy-step $slug"
+  fi
   merge_step_add after-merge "$slug" needs:cluster "$step" '' \
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)." "$run"
 }

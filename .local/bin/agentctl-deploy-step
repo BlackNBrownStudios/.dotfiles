@@ -50,14 +50,20 @@ task=$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.task // empty') || 
 # runs: the command lines to run in order, each only once the one before exited 0.
 if line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) left this step for once its change is live: ' <<<"$task"); then
   [[ "$line" =~ ^([^ ]+)#([0-9]+)\ \(merge\ ([0-9a-f]+)\)\ left\ this\ step\ for\ once\ its\ change\ is\ live:\ (.+)$ ]] || step_fail "unreadable step line: $line"
-  repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[3]} step=${BASH_REMATCH[4]} tip=''
+  repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[3]} step=${BASH_REMATCH[4]}
   runs=("$step")
+  # A stowed checkout's own pull is the deploy, taken only when the checkout lacks the merge.
+  # shellcheck disable=SC2016 # the host's shell expands these
+  pull='git merge-base --is-ancestor "$2" HEAD 2>/dev/null || dotfiles-autopull --now "$1" >/dev/null'
 elif line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) changed .* leaves this step for every merge that changes ' <<<"$task"); then
   [[ "$line" =~ ^([^ ]+)#[0-9]+\ \(merge\ ([0-9a-f]+)\) ]] || step_fail "unreadable step line: $line"
-  repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[2]} tip=1
+  repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[2]}
   step=$(grep -m1 '^Command: ' <<<"$task") && step=${step#Command: }
   [ -n "$step" ] || step_fail "after-merge item $slug has no Command: line, so it needs a session to work out what to apply"
   runs=("$step --check --diff" "$step")
+  # Always to the base's tip, so the run carries every merge since; a checkout off its base or diverged is a session's.
+  # shellcheck disable=SC2016 # the host's shell expands these
+  pull='GIT_TERMINAL_PROMPT=0 git pull -q --ff-only 2>&1 || { echo "$1 does not fast-forward to its upstream"; exit 1; }'
 else
   step_fail "queue item $slug names no After deploy: or after-merge step (no '<repo>#<N> (merge <sha>) left this step' or '... leaves this step for every merge' line)"
 fi
@@ -66,25 +72,17 @@ host=$(fleet_tools_host) || step_fail "no tools lease holder is known, so there 
 host=${host:-$FLEET_HOST}
 dir=$(project_repo_path "$(project_canonical "${repo##*/}")")
 [ -n "$dir" ] || step_fail "${repo##*/} has no checkout in project-map.json"
-# The pull that makes the change live: a stowed checkout's own pull, or for an after-merge step a fast-forward to the
-# upstream, whose failure is said (a checkout off its base or with a diverged branch is a session's to sort out).
-if [ -n "$tip" ]; then
-  pull='GIT_TERMINAL_PROMPT=0 git pull -q --ff-only 2>&1 || { echo "$1 does not fast-forward to its upstream"; exit 1; }'
-else
-  pull="dotfiles-autopull --now $(printf '%q' "$dir") >/dev/null"
-fi
 mkdir -p "$INBOX" || step_fail "cannot create $INBOX"
 log="$INBOX/$slug.log"
 echo "deploy-step: $slug on $host in $dir: $step" | tee "$log"
 
-# Live first: the checkout holds the merge, after one pull of a stowed checkout, or after the fast-forward to the
-# base's tip an after-merge step always takes. Its own call, so the step's exit code is never mistaken for this check's.
+# Live first: the checkout holds the merge after its shape's pull. Its own call, so the step's exit code is never
+# mistaken for this check's.
 # shellcheck disable=SC2016 # the host's shell expands these
 live='cd "$1" || { echo "no checkout at $1"; exit 1; }
-[ -n "$4" ] || ! git merge-base --is-ancestor "$2" HEAD 2>/dev/null || exit 0
 eval "$3"
 git merge-base --is-ancestor "$2" HEAD 2>/dev/null || { echo "$1 is at $(git rev-parse --short HEAD 2>/dev/null), not at or past merge $2"; exit 1; }'
-out=$(fleet_host_run "$host" bash -c "$live" deploy-step "$dir" "$sha" "$pull" "$tip" 2>&1) || {
+out=$(fleet_host_run "$host" bash -c "$live" deploy-step "$dir" "$sha" "$pull" 2>&1) || {
   printf '%s\n' "$out" | tee -a "$log"
   step_fail "the change is not live on $host: ${out//$'\n'/ }"
 }
