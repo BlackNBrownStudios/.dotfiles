@@ -155,7 +155,7 @@ if [ -n "$NOTES_VAULT" ]; then
     [ ! -e "$NOTES_DIR" ] || [ -L "$NOTES_DIR" ] || die "$NOTES_DIR exists and is not a git clone; move it aside and re-run."
     # Shared storage has another owner and no exec bits or symlinks: without these, git refuses
     # the repo as "dubious ownership" or reports every file as changed.
-    git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$vault_real" \
+    grep -qxF "$vault_real" <<<"$(git config --global --get-all safe.directory 2>/dev/null)" \
         || git config --global --add safe.directory "$vault_real"
     git -C "$vault_real" config --replace-all core.fileMode false
     git -C "$vault_real" config --replace-all core.symlinks false
@@ -208,7 +208,7 @@ elif [ -n "${NOTES_HUB_HOST:-}" ]; then
     [ -f "$HOME/.ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519"
     if err="$(ssh -o ConnectTimeout=4 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "$NOTES_HUB_HOST" true </dev/null 2>&1 >/dev/null)"; then
         say "Hub: $NOTES_HUB_HOST answers; the icon opens its hub."
-    elif printf '%s' "$err" | grep -q 'Permission denied'; then
+    elif grep -q 'Permission denied' <<<"$err"; then
         warn "Hub: $NOTES_HUB_HOST refused this phone's key, so the icon opens the phone copy until you add this line to ~/.ssh/authorized_keys on the PC:"
         cat "$HOME/.ssh/id_ed25519.pub" >&2
     else

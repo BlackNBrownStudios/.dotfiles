@@ -93,7 +93,7 @@ _test_pick_depth() {
 _TEST_PICK_LIB_RE='\.sh$'
 # A tool's entry point, `.local/src/<tool>/<tool>`: read function by function too when it is a bash script.
 _TEST_PICK_ENTRY_RE='^\.local/src/([^/]+)/\1$'
-_test_pick_bash_entry() { [ -f "$_TEST_PICK_REPO/$1" ] && head -n 1 "$_TEST_PICK_REPO/$1" | grep -qE '^#!.*(bash|[/ ]sh)([[:space:]]|$)'; }
+_test_pick_bash_entry() { [ -f "$_TEST_PICK_REPO/$1" ] && grep -qE '^#!.*(bash|[/ ]sh)([[:space:]]|$)' <<<"$(head -n 1 "$_TEST_PICK_REPO/$1")"; }
 # More files than this source a lib, and a change to it is followed one file out (see _test_pick_close).
 _TEST_PICK_HOT=${_TEST_PICK_HOT:-40} # mechanism: the fan-out past which a full call closure picks most of the tier, set by measuring it
 # A line that sources a file: `. <path>` or `source <path>`, after a command separator.
