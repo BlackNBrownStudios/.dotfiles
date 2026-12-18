@@ -344,8 +344,8 @@ review_verdict() {
 }
 
 # merge_failed <err>: the merge step failed (pr_merge, or the PR does not read MERGED after it). On a validate
-# pass (--verdict pass) whose author item waits on an unrelated ask (held queued/ on an `ask:` hold, or a leftover
-# in waiting/), dispatch starts nothing on it until the answer, so nobody would re-land the PR (#5930 / ar-9054 idled 24h into a conflict, ar-10109):
+# pass (--verdict pass) whose author item waits on an unrelated ask (queued/ with an `ask:` hold, or a leftover in
+# waiting/), dispatch starts nothing on it until the answer, so nobody would re-land it (#5930 / ar-9054 idled 24h, ar-10109):
 # first queue a high-priority land-step item (land-<item>-<head8>, admitted by caller_land and land-step,
 # recognized by land-step.jq and fleet-bench prs) to re-land it, without touching the author's wait. A closed
 # PR or an author not waiting on an ask (review/ gets own_parked_pr once the validate item closes) queues nothing.
@@ -362,8 +362,7 @@ validate_merge_handoff() {
     echo "validate: could not read $item's state after merge failed, so no re-land item was queued" >&2
     return 0
   }
-  IFS=$'\t' read -r st proj < <(jq -r '[if .state == "queued" and ((.hold // "") | tostring | startswith("ask:")) then "waiting"
-    else .state // "" end, .project // ""] | @tsv' <<<"$cur")
+  IFS=$'\t' read -r st proj < <(jq -r '[if .state == "queued" and (.hold // "" | tostring | startswith("ask:")) then "waiting" else .state // "" end, .project // ""] | @tsv' <<<"$cur")
   [ "$st" = waiting ] || return 0
   [ -n "$proj" ] || { echo "validate: $item is waiting with no project, so no re-land item was queued" >&2; return 0; }
   lslug="land-$item-${head:0:8}"
