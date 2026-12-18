@@ -176,6 +176,24 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(wc -l < "$SANDBOX/prfiles.calls")" 2
 }
 
+@test "runnable: a PR whose file list is past the 128 KB argv cap still lists the queue, and a failed read fails next_items (2026-12-18)" {
+  so_gh_pr_files() { local i; for i in $(seq 1 2000); do printf 'Assets/Game/Some/Deep/Unity/Folder/Path/file_%05d_long_enough_name_to_pass_the_cap.cs\n' "$i"; done; }
+  started_item big '' '' '' '' running agent-runtime
+  sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-big.md
+  task_item free '' queued agent-runtime 'edit lib/free.sh'
+  task_item clash '' queued agent-runtime 'edit Assets/Game/Some/Deep/Unity/Folder/Path/file_00007_long_enough_name_to_pass_the_cap.cs'
+  run lock_holders
+  assert [ "${#output}" -gt 131072 ]
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output")" 'free'
+  run runnable_held
+  assert_equal "$(jq -r '"\(.slug) \(.held.by)"' <<<"$output")" 'clash big'
+  lock_holders() { return 1; }
+  run next_items
+  assert_failure
+}
+
 @test "runnable: the checks a merge leaves run one at a time on its own key, its steps after its apply, a project's applies one at a time, beside any code change (#6099)" {
   # merge 1: one step running, its second step waits on it
   started_item after-deploy-1-aaaaaaa-dotfiles '' '' deploy '' running agent-runtime
