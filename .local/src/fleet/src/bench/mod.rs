@@ -5,6 +5,7 @@ pub mod board;
 pub mod chain;
 pub mod churn;
 pub mod cli;
+pub mod epic_idle;
 pub mod events;
 pub mod findings;
 pub mod finished;

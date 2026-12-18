@@ -18,10 +18,16 @@
 //!   flag is one that could not be read.
 //! - `pipeline --check`'s hold checks over the queue items on stdin (pipeline/holds.rs): `queue-held`
 //!   and `ask-hold --asks FILE` (FILE: `agent-ask list --all`), each the check's line, or nothing.
+//! - `epic-idle --now EPOCH [--items FILE] [--feed FILE] [--asks FILE] [--ingest FILE] [--count |
+//!   --reds BOUND]`: epics_json's object on stdin with each epic's idle fields (bench/epic_idle.rs),
+//!   compact; with `--count` the epic_idle_h line (`?` when stdin or a source could not be read),
+//!   with `--reds` its RED lines past BOUND hours. A source with no flag is one that could not be
+//!   read: `--items` the queue items as one array, `--feed` the board feed, `--asks` `agent-ask list
+//!   --all`, `--ingest` the chain record.
 
 use super::{flags_only, need, print, stdin_value, stdin_values, whole, Fail};
 use crate::bench::pipeline::holds;
-use crate::bench::{board, chain, notes, orphans, outcomes};
+use crate::bench::{board, chain, epic_idle, notes, orphans, outcomes};
 use crate::call::Call;
 use crate::json;
 use std::path::Path;
@@ -37,6 +43,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         "row-last" => row_last_cmd(c)?,
         "orphan-held" => orphan_cmd(c)?,
         "chain-notes" => notes_cmd(c)?,
+        "epic-idle" => epic_idle_cmd(c)?,
         "queue-held" => {
             flags_only(c, &[])?;
             let l = holds::gate_held(&stdin_values()?).map_err(Fail::Read)?;
@@ -51,6 +58,51 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// epic-idle: the epics with their idle fields, or the epic_idle_h line, or its RED lines.
+fn epic_idle_cmd(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &[
+            "--now", "--items", "--feed", "--asks", "--ingest", "--count", "--reds",
+        ],
+    )?;
+    let at = |f: &str| c.flag(f).map(Path::new);
+    let read = |f: &str| at(f).map(board::first).transpose().map_err(Fail::Read);
+    let inp = epic_idle::Inputs {
+        t: whole(c, "--now")?,
+        items: read("--items")?.map(|v| v.items().to_vec()),
+        feed: read("--feed")?,
+        asks: at("--asks")
+            .map(outcomes::read)
+            .transpose()
+            .map_err(Fail::Read)?
+            .map(|t| epic_idle::asks(&t)),
+        moves: at("--ingest").and_then(epic_idle::moves),
+    };
+    let count = c.flag("--count").is_some();
+    let Some(mut ej) = json::stream(&super::text_of(None)?)
+        .next()
+        .and_then(Result::ok)
+        .map(|(v, _)| v)
+    else {
+        return if count {
+            print("epic_idle_h=?\n")
+        } else {
+            Err(Fail::Read("stdin holds no JSON".into()))
+        };
+    };
+    epic_idle::annotate(&mut ej, &inp);
+    match c.flag("--reds") {
+        _ if count => print(&epic_idle::chain_line(&ej)),
+        Some(b) => print(&epic_idle::reds(
+            &ej,
+            b.parse()
+                .map_err(|_| Fail::Usage("epic-idle: --reds is a number".into()))?,
+        )),
+        None => print(&(ej.to_json() + "\n")),
+    }
 }
 
 fn print_strs(lines: &[String]) -> Result<(), Fail> {
