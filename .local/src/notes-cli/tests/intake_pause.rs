@@ -553,6 +553,16 @@ fn a_split_child_with_no_phase_of_its_own_carries_no_phase_line() {
         &[&EXPORT.replacen("stalls", "stalls (P9)", 1), MENU],
     ));
     assert!(!h.tasks().contains("of the plan"), "{}", h.tasks());
+    // NEGATIVE CONTROL: two children with the same (P<N>) both get none, so neither ticks the
+    // phase with the other still open.
+    let h = Home::new();
+    h.phase_row();
+    let menu = MENU.replacen("resume", "resume (P9)", 1);
+    ok(&h.split(
+        &SESSION,
+        &[&EXPORT.replacen("stalls", "stalls (P9)", 1), &menu],
+    ));
+    assert!(!h.tasks().contains("of the plan"), "{}", h.tasks());
 }
 
 #[test]

@@ -75,16 +75,17 @@ pub fn split_row(
     refuse_parent(p, name, &dir, &id, &parent)?;
     let lines: Vec<&str> = content.lines().collect();
     let phase = plan_phase(&md::brief_details(&lines, n - 1));
-    let children = rows
+    let mut children = rows
         .iter()
-        .map(|r| {
-            let mut c = child_of(r, &parent, &id, details)?;
-            if let Some(ph) = &phase {
-                phase_line(&mut c, ph, rows.len() == 1);
-            }
-            Ok(c)
-        })
+        .map(|r| child_of(r, &parent, &id, details))
         .collect::<Result<Vec<_>>>()?;
+    if let Some(ph) = &phase {
+        let nums: Vec<Option<u32>> = children.iter().map(|c| title_phase(&c.text)).collect();
+        for (c, n) in children.iter_mut().zip(&nums) {
+            let twin = n.is_some() && nums.iter().filter(|m| *m == n).count() > 1;
+            phase_line(c, ph, rows.len() == 1, twin);
+        }
+    }
     let block = match checked_block(p, name, &dir, (&content, n), &children, lane)? {
         Ok(block) => block,
         Err(code) => return Ok(code),
@@ -310,14 +311,23 @@ fn title_phase(text: &str) -> Option<u32> {
 /// The canonical "Phase N of the plan <plan>" line first in `c`'s brief, when the parent's brief
 /// names a plan phase (`ph`) and `c`'s own names none: N is the `(P<N>)` of `c`'s title, else, when
 /// `c` is the one row of a rewrite in place (`alone`), the parent's phase head. A child of a
-/// split into several rows with no `(P<N>)` gets none, since the parent's phase is not its alone.
+/// split into several rows with no `(P<N>)` gets none, since the parent's phase is not its alone,
+/// and so does each child whose `(P<N>)` another child shares (`twin`): the first to close would
+/// tick the phase with the other still open.
 /// Why: split wrote only the session's "as phase 88 of <plan> says", which no reader parses, so
 /// the plan box stayed open when the row closed (2026-12-17, ar-10392).
-fn phase_line(c: &mut Child, ph: &PlanPhase, alone: bool) {
+fn phase_line(c: &mut Child, ph: &PlanPhase, alone: bool, twin: bool) {
     if plan_phase(&c.details).is_some() {
         return;
     }
     let head = match title_phase(&c.text) {
+        Some(n) if twin => {
+            eprintln!(
+                "'{}' shares (P{n}) with another row of the split, so it carries no line of {}'s phases",
+                c.text, ph.plan
+            );
+            return;
+        }
         Some(n) => format!("Phase {n}"),
         None if alone => ph.head.clone(),
         None => {
