@@ -29,28 +29,47 @@ const ctx = vm.createContext({
   location: { hash: "", pathname: "/", search: "" },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
   EventSource: function () { return el(); }, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0,
-  MutationObserver: function () { this.observe = () => {}; },
   requestAnimationFrame: (f) => f(),
 });
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "app.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 // docs/dashboards.md Sidebar: the sidebar lists the tabs and nothing under them; a tab's inner tabs
-// live in its page strip. The nav is the server's (assets.rs nav_html); a script only marks and wires
-// its buttons. A line that names a sidebar node and inserts DOM draws navigation twice (ar-10508
+// live in its page strip. The nav is the server's (assets.rs nav_html), and a script only marks and
+// wires its tab buttons. A source check, so a heuristic: no script names the sidebar's container at
+// all, and no line that names a tab button also inserts DOM or writes its innerHTML (ar-10508
 // removed the outline that did).
-const sidebarNode = /#tabs\b|kb-nav|kb-site|getElementById\(\s*["'`]tabs["'`]|["'`]tab-/;
-const inserts = /\.(after|before|append|appendChild|prepend|insertAdjacentHTML|insertAdjacentElement|insertBefore|replaceWith)\s*\(/;
-const drawsIntoSidebar = (src) => src.split("\n").filter((l) => sidebarNode.test(l) && inserts.test(l));
+const container = /#tabs\b|\.kb-nav\b|["'`]kb-nav["'`]|\.kb-site\b|(\$|getElementById)\(\s*["'`]tabs["'`]\s*\)/;
+const button = /["'`]tab-/;
+const inserts = /\.(after|before|append|appendChild|prepend|insertAdjacentHTML|insertAdjacentElement|insertBefore|replaceWith|replaceChildren)\s*\(|\.(inner|outer)HTML\s*\+?=/;
+const drawsIntoSidebar = (src) => src.split("\n").filter((l) => container.test(l) || (button.test(l) && inserts.test(l)));
 
 test("the sidebar lists tabs only: no script adds anything to it", () => {
   const hits = readdirSync(dir).filter((f) => f.endsWith(".js")).flatMap((f) => drawsIntoSidebar(readFileSync(new URL(f, dir), "utf8")).map((l) => `${f}: ${l.trim()}`));
   assert.deepEqual(hits, []);
 });
 
-test("the check catches the outline it replaced", () => {
-  assert.equal(drawsIntoSidebar('  (tab.hidden && document.querySelector("#tabs > .kb-site[aria-current]") || tab).after(outline);').length, 1);
-  assert.equal(drawsIntoSidebar('  $("tab-" + st.tab).after(outline);').length, 1);
-  assert.equal(drawsIntoSidebar('  $("tab-" + n).setAttribute("aria-current", "page");').length, 0);
+test("the check catches the outline it replaced, and a split reach for the nav", () => {
+  for (const l of [
+    '  (tab.hidden && document.querySelector("#tabs > .kb-site[aria-current]") || tab).after(outline);',
+    '  $("tab-" + st.tab).after(outline);',
+    '  const nav = $("tabs");',
+    '  const nav = document.querySelector(".kb-nav");',
+    '  $("tab-" + n).innerHTML += sub;',
+  ]) assert.equal(drawsIntoSidebar(l).length, 1, l);
+  for (const l of ['  $("tab-" + n).setAttribute("aria-current", "page");', '  document.querySelector(\'meta[name="kb-site"]\')?.content']) assert.equal(drawsIntoSidebar(l).length, 0, l);
+});
+
+// The outline's inner-tab click is gone; a `#tab/section` link is the one path left that opens a
+// section on another inner tab, through seekSection and innerGo.
+test("a section link to another inner tab opens that tab's strip entry first", () => {
+  const tests = anchor("sec-tests");
+  boards.infra = { scrollTop: 0, querySelectorAll: (q) => (q.startsWith("[id^=") ? [tests] : []) };
+  const home = JSON.parse(vm.runInContext('JSON.stringify(homeOf("infra", "tests"))', ctx));
+  assert.ok(home, "Infra has an inner tab holding the tests section");
+  const other = JSON.parse(vm.runInContext("JSON.stringify(INNER_TABS.infra.tabs.map((t) => t[0]))", ctx)).find((id) => id !== home[0]);
+  vm.runInContext(`st.tab = "infra"; st.arg = ${JSON.stringify(other)}; st.section = "tests"; seekSection()`, ctx);
+  assert.equal(vm.runInContext("st.arg", ctx), home[0]);
+  assert.equal(tests.scrolled, 1);
 });
 
 test("a section painted later above the sought one does not leave it off screen, until the reader scrolls", () => {
