@@ -529,20 +529,9 @@ pipeline_check() {
              then "queued age p90 \(.age_p90_min)m is past its bound of \(.bound)m" else "" end') ;;
     mix) out=$($BENCH_MIX_CMD 2>/dev/null | jq -er 'select(.starved | arrays) | .starve_days as $d | .on as $on
            | .starved | if length > 0 and $on then "starved: \(join(", ")) (runnable, none started in \($d)d)" else "" end') ;;
-    held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -sr '[.[] | select(.state == "queued" and (.hold // "") != ""
-           and (.hold | test("^hold:[^ ]+ \\((behind |desk:auth waits)") | not)) | "\(.slug) (\(.hold))"]
-           | if length == 0 then "" else "\(length) queued with a pending gate, which belongs on its board row: \(.[:5] | join(", "))" end' <<<"$out") ;;
-    ask-hold) local asks
-      asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo "unreadable: agent-ask list --all"; return 2; }
-      out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo "unreadable: the active queue items"; return 2; }
-      # agent-ask list columns, 1-based: 1 id, 4 status, 8 task
-      out=$(jq -sr --rawfile asks <(printf '%s\n' "$asks") '($asks | split("\n") | map(split("\t") | select(length >= 8 and .[3] == "pending" and .[7] != "")
-           | {id: .[0], task: .[7]})) as $a
-           | [.[] | select(.state == "queued") | . as $i | ((.tags // "") | split(" ")) as $t | $a[] as $k
-              | select($k.task == $i.slug and ([$t[] | select(. == "ask:\($k.id)" or startswith("ask:\($k.id)="))] | length == 0))
-              | "\($i.slug) (ask \($k.id))"]
-           | if length == 0 then "" else "\(length) queued that a pending ask names but no ask:<id> tag holds: \(.[:5] | join(", "))" end' <<<"$out") \
-        || { echo "unreadable: the active queue items"; return 2; } ;;
+    held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store queue-held <<<"$out") ;;
+    ask-hold) local asks; asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo "unreadable: agent-ask list --all"; return 2; }
+      out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store ask-hold --asks <(printf '%s\n' "$asks") <<<"$out") || { echo "unreadable: the active queue items"; return 2; } ;;
     owner) out=$(items_owned 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
            | if length == 0 then "" else "\(length) running or review with no session: \(.[:5] | join(", "))" end' <<<"$out") ;;
     chain-lag) local lim; lim=$(kpi_limits)

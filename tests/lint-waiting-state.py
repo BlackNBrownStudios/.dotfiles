@@ -11,8 +11,8 @@ the queue states brings back a state that no reader, dispatcher or reap pass see
 - waiting in a run of queue state names with review, or with both queued and running (`queued|running|waiting|review`).
 The bare word is everywhere in English and in CI-job names (a job waiting on a runner), so it is never flagged alone.
 
-Skipped: comment lines, a line marked `waiting-state: ok` (an old link or alias that only names the state), Markdown, tests/ (a test may plant or refuse a waiting write), Rust test modules (a tests.rs
-or *_test.rs file, and a file from its `#[cfg(test)]` line on), symlinks and binary files.
+Skipped: comment lines, a line marked `waiting-state: ok` (an old link or alias that only names the state), Markdown, tests/ (a test may plant or refuse a waiting write), Rust test modules (by
+.local/lib/rust_tests.py: a split-out tests.rs or *_tests.rs, and a file from the `#[cfg(test)]` heading its test mod), symlinks and binary files.
 
 Usage: lint-waiting-state.py [FILE...]   (no FILE: every tracked file under the scanned trees; prints file:line: text
 per hit; exit 1 when any)
@@ -21,6 +21,9 @@ import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
+from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 TREES = (".local/bin/", ".local/lib/", ".local/src/", ".config/", ".claude/", ".githooks/", ".github/")
 END = r"(?![\w-])"  # waiting-<name>.lock and waiting_x are other words
@@ -36,11 +39,9 @@ PATS = [re.compile(p) for p in (
     r"\bstate[\"']?\s*(?:==?=?|:|!=)\s*[\"']?waiting" + END,
 )]
 COMMENT = re.compile(r"^\s*(?:#(?!\[)|//|/?\*|--\s)")
-RUST_TESTS = re.compile(r"^\s*#\[cfg\(test\)\]")
-RUST_TEST_FILE = re.compile(r"(?:^|/|_)tests?\.rs$")
 
 
-def hit(line):
+def writes_waiting(line):
     if COMMENT.match(line) or "waiting-state: ok" in line:
         return False
     if any(p.search(line) for p in PATS):
@@ -53,11 +54,11 @@ def hit(line):
 
 
 def skipped(path):
-    return (path.endswith(".md") or path.startswith("tests/") or "/tests/" in path or RUST_TEST_FILE.search(path)
+    return (path.endswith(".md") or path.startswith("tests/") or "/tests/" in path or is_rust_test_file(path)
             or os.path.islink(path) or not os.path.isfile(path))
 
 
-def scan(path):
+def waiting_hits(path):
     try:
         with open(path, "rb") as fh:
             data = fh.read()
@@ -67,10 +68,11 @@ def scan(path):
     if b"\0" in data or b"waiting" not in data:
         return []
     out = []
-    for n, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
-        if path.endswith(".rs") and RUST_TESTS.match(line):
+    lines = data.decode("utf-8", "replace").split("\n")
+    for n, line in enumerate(lines, 1):
+        if path.endswith(".rs") and heads_test_module(lines, n - 1):
             break
-        if hit(line):
+        if writes_waiting(line):
             out.append(f"{path}:{n}: {line.strip()[:160]}")
     return out
 
@@ -79,7 +81,7 @@ def main(argv):
     files = argv or [f for f in subprocess.run(["git", "ls-files", "--", *TREES], capture_output=True, text=True,
                                                 check=True).stdout.splitlines()]
     # a FILE named on the command line that is missing is unreadable, never skipped: a lost plant passes nothing
-    hits = [h for f in files if not skipped(f) or (argv and not os.path.lexists(f)) for h in scan(f)]
+    hits = [h for f in files if not skipped(f) or (argv and not os.path.lexists(f)) for h in waiting_hits(f)]
     for h in hits:
         print(h)
     return 1 if hits else 0
