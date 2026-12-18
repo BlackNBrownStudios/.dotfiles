@@ -11,8 +11,8 @@ impl FeedRow {
     }
 }
 
-/// Fill `t.running` and `t.queued` over the rows `doing` counts (a task on the human or agent
-/// sheet, never an epic), and `agent_running` and `agent_queued` over the agent board, whose other
+/// Fill `t.running` and `t.queued` over the rows `doing` counts (a task either owner
+/// holds, never an epic), and `agent_running` and `agent_queued` over the agent board, whose other
 /// rows are open and wait.
 pub(super) fn count_running(t: &mut Totals, rows: &[FeedRow]) {
     let doing = |r: &&FeedRow| r.state == "doing" && r.on_board();
@@ -39,7 +39,7 @@ mod tests {
             "feed-profiles",
             "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] one\n- [x] closed\n",
         );
-        write_agent_sheet(&dir, "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
+        write_agent_sheet(&dir, "- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
         let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
         let t = totals_of(&rows, std::slice::from_ref(&proj));
@@ -64,8 +64,7 @@ mod tests {
         );
         write_agent_sheet(
             &dir,
-            "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [/] running now #high <!-- id:dm-2 run:1109 -->\n\
+            "- [/] running now #high <!-- id:dm-2 run:1109 -->\n\
              - [/] running too #high <!-- id:dm-3 run:1110 -->\n\
              - [/] item queued #low <!-- id:dm-4 -->\n\
              - [ ] waiting #low <!-- id:dm-5 run:1109 -->\n\

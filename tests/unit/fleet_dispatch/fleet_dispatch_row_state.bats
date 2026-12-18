@@ -393,7 +393,7 @@ route_board() {
   # gate: the row waits on the open row its skip named
   grep -qxF 'notes --profile bnb ptask game --owner agent tag --add after/gm-1 gr-3' "$NOTES_FIXTURE/calls.log"
   # NEGATIVE CONTROL: the ready row is untouched, no row goes to the human lane or an Inbox before the answer
-  run grep -E 'ptask .* gm-1$|lane human|unfile' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'ptask .* gm-1$|owner [^ ]+ human|unfile' "$NOTES_FIXTURE/calls.log"
   assert_failure
   # a second human row joins the open sheet as a line and posts no second ask
   row game agent gr-5 "- [ ] fix(game): a second device run $T <!-- id:gr-5 -->"; skipv gr-5 needs-person
@@ -475,7 +475,7 @@ lab_states() {
   grep -q '#ask/sheet1/project <!-- id:lb-1 -->' "$NOTES_FIXTURE/rows.lab.agent" || fail "$(cat "$NOTES_FIXTURE/rows.lab.agent")"
   grep -q '#ask/sheet1/project <!-- id:lb-2 -->' "$NOTES_FIXTURE/rows.lab.agent"
   # nothing moves before the human answers: no row leaves the agent board, and the left row keeps its gate alone
-  run grep -E '^notes .*(unfile|lane human|drop|lb-3)' "$NOTES_FIXTURE/calls.log"
+  run grep -E '^notes .*(unfile|owner [^ ]+ human|drop|lb-3)' "$NOTES_FIXTURE/calls.log"
   assert_failure
   # NEGATIVE CONTROL: the listed project's row is untouched
   run grep -E 'ptask game (--owner agent )?(tag|lane|drop|unfile|done) |gm-1' "$NOTES_FIXTURE/calls.log"
@@ -614,8 +614,8 @@ lab_states() {
   : > "$NOTES_FIXTURE/calls.log"
   run settle_answered_gates
   assert_success
-  grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gr-2' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
-  run grep -E 'lane human .*gd-[123]$' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game owner gr-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  run grep -E 'owner gd-[123] human' "$NOTES_FIXTURE/calls.log"
   assert_failure
   grep -q '#ask/sheet1/left <!-- id:gd-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
   grep -q '#ask/sheet1/left <!-- id:gd-2 -->' "$NOTES_FIXTURE/rows.game.agent"
@@ -703,7 +703,7 @@ lab_states() {
   assert_output 'fleet-dispatch: routed 1 unowned row(s) to their owner'
   [ -n "$(qitem queued gr-1)" ] || fail "gr-1 not shaped"
   # NEGATIVE CONTROL: the story row goes to no sheet, though its skip alone would send it there
-  run grep -E 'lane human .*gx-8' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'owner gx-8 human' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 

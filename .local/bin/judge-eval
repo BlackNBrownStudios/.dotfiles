@@ -130,10 +130,12 @@ SCORES="$({ "$JUDGE_EVAL_REVIEW_CMD" lanes 2>/dev/null | awk 'length { print $0 
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}')"
 AGENTS="$(jq -r 'keys | join(" ")' <<<"$SCORES")"
 
-# eval_collect <dir>: every source the scoring reads, one file each in <dir>, read once per run however
-# many windows it scores. The reads are independent, so they run side by side.
+# eval_collect <dir> <agents>: every source the scoring reads, one file each in <dir>, read once per run
+# however many windows it scores. The reads are independent, so they run side by side. <agents> are the
+# lanes the run scores: the review rows (git and PR store reads, up to 30s) are read only when one of
+# them is review-fixed.
 eval_collect() {
-  local d="$1" f
+  local d="$1" want="$2" f
   judge_ask_docs "$ASKS_ROOT" | jq -sc 'map(select((.judge // "") != ""))' > "$d/asks" &
   # A call keeps only the fields the scoring reads: its prompt and raw text are most of the file.
   zcat -f -- "$AGENTCTL_CALLS"* 2>/dev/null | jq -sc --arg a "$AGENTS" '[.[] | objects | select(.agent as $x | $a | split(" ") | index($x))
@@ -144,7 +146,7 @@ eval_collect() {
     "dropped", "rehomed", "tagged")) or (.action == "added" and ((.text // "") | contains("#of/") or test($sweepre))))
     | {ts, action, id, by, from, to, text, why}]' > "$d/ingest" 2>/dev/null &
   # The review lanes' verdict rows, labelled already: each finding against git and the PR store.
-  if jq -e 'any(.[]; . == "review-fixed")' <<<"$SCORES" >/dev/null; then
+  if jq -e --arg w "$want" '. as $s | $w | split(" ") | any(.[]; $s[.] == "review-fixed")' <<<"$SCORES" >/dev/null; then
     # label keeps to its own LABEL_S budget; the timeout is the backstop if it hangs anyway.
     # A killed run leaves no rows, and the lanes then show no verdicts.
     timeout -k 5 "$REVIEW_LABEL_KILL_S" "$JUDGE_EVAL_REVIEW_CMD" label 2>/dev/null > "$d/reviews" &
@@ -181,7 +183,7 @@ eval_jq() {
 eval_json() {
   local tmp
   tmp="$(mktemp -d "$JE_TMP/eval.XXXXXX")" || return 1
-  eval_collect "$tmp" && eval_jq "$tmp" "$1" "$2" "$3" 'report($days)'
+  eval_collect "$tmp" "$1" && eval_jq "$tmp" "$1" "$2" "$3" 'report($days)'
 }
 
 # JQ_EVAL: the scoring, over the slurped sources above.
@@ -529,7 +531,7 @@ kpi_json() {
   tmp="$(mktemp -d "$JE_TMP/kpi.XXXXXX")" || return 1
   # -c: one line, as fleet-bench and comms-lint kpi print theirs.
   # bounded: one label per KPI; a numeric setting
-  eval_collect "$tmp" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR"
+  eval_collect "$tmp" "$AGENTS" && VERDICTS=0 eval_jq "$tmp" "$AGENTS" 1 "" "$JQ_KPI" -c --argjson min "$KPI_LABELS" --argjson need "$AGENT_ASK_LIVE_BAR"
 }
 
 # JQ_KPI: the KPIs of both windows, appended to JQ_EVAL.

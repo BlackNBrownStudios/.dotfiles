@@ -126,6 +126,22 @@ taken_board() {
   ! grep -qE 'ptask level( --owner agent)? (run|start) lv-4' "$NOTES_FIXTURE/calls.log" || fail "a queued phase started its taken row: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
+@test "add --plan tags a phase needs:<x> for each #needs/<x> on an open row it takes, once, beside the plan's own tags (ar-10314)" {
+  story_notes; echo 7 > "$NOTES_FIXTURE/story.seq"
+  jq -n '{rows: [{project: "level", id: "lv-1", state: "open", priority: "low", tags: ["of/lv-0", "needs/cluster"], tags_cased: ["of/lv-0", "needs/cluster"]},
+                 {project: "level", id: "lv-2", state: "open", priority: "low", tags: ["needs/cluster", "needs/lease"]},
+                 {project: "level", id: "lv-3", state: "open", priority: "low", tags: ["of/lv-0"]},
+                 {project: "level", id: "lv-4", state: "done", priority: "low", tags: ["needs/workflow-scope"]},
+                 {project: "level", id: "lv-5", state: "open", priority: "low", tags: ["needs/cluster"]}]}' > "$NOTES_FIXTURE/board.json"
+  printf '## Phases\n\n- [ ] P1 First (independent): takes lv-1\n- [ ] P2 Second (independent), takes lv-5 and takes lv-2\n- [ ] P3 Third (independent), takes lv-3 and takes lv-4\n' > "$SANDBOX/nd.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/nd.md" --project level --priority high --tags extra
+  assert_success
+  [ "$(field "$(item queued nd-p1)" tags)" = "extra needs:cluster" ]
+  [ "$(field "$(item queued nd-p2)" tags)" = "extra needs:cluster needs:lease" ]
+  # NEGATIVE CONTROL: a taken row with no needs/ tag, and a closed one with one, add nothing to the plan's tags.
+  [ "$(field "$(item queued nd-p3)" tags)" = "extra" ]
+}
+
 @test "agent-land closes an item's takes: from the item, never from the plan line (item_taken_rows)" {
   it='{"slug":"x","row":"arena:ar-1","takes":"arena:ar-1 arena:ar-5324 level:lv-9"}'
   run bash -c 'it=$1; . "$2/.local/src/agent-land/lib/item.sh" 2>/dev/null; item_taken_rows' _ "$it" "$REPO_ROOT"

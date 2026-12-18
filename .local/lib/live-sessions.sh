@@ -28,7 +28,7 @@ live_pid_alive() {
 # live_session_rows -- one "<file><TAB><pid><TAB><session id>" per registry file whose process is running. The
 # file path is the real one, so an account dir that links to another's sessions/ lists each file once. The
 # pid is the file's own `pid` (else its name, which must be a number); the id may be empty.
-# A reader that closes the pipe early ends the listing at once and quietly: under systemd SIGPIPE is ignored, so a bare printf would log a
+# A reader that closes the pipe early ends the listing at once and quietly: where a launcher ignores SIGPIPE, a bare printf would log a
 # write error into the runner's stderr (ar-6991). Any write failure ends it the same way; every reader here is a pipe.
 live_session_rows() {
   local d f name body pid sid start

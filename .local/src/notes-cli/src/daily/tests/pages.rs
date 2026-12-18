@@ -544,33 +544,29 @@ fn sheet_actions_list_what_sessions_did_to_your_sheets_and_count_the_rest() {
 }
 
 #[test]
-fn the_inbox_page_lists_open_decisions_from_both_lanes_highest_first_and_counts_the_rest() {
+fn the_inbox_page_lists_open_decisions_of_both_owners_highest_first_and_counts_the_rest() {
     let root = std::env::temp_dir().join(format!("inbox-decide-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let p = crate::config::test_profile(&root.to_string_lossy());
     let demo = root.join("demo");
-    std::fs::create_dir_all(demo.join("agent")).unwrap();
+    std::fs::create_dir_all(&demo).unwrap();
     std::fs::write(
         demo.join("README.md"),
         "## Tasks\n\
              - [ ] decide(squad): followers that fight with you #low #size/m <!-- id:dm-1 -->\n\
              - [x] decide(old): a settled one <!-- id:dm-2 -->\n\
              - [ ] feat(ui): not a decision <!-- id:dm-3 -->\n\
-             - [ ] decide(server): run a home server or not #urgent <!-- id:dm-4 -->\n",
+             - [ ] decide(server): run a home server or not #urgent <!-- id:dm-4 -->\n\
+             - [ ] decide(lanes): which lane a game takes #owner/agent <!-- id:dm-9 -->\n",
     )
     .unwrap();
-    std::fs::write(
-        demo.join("agent").join("README.md"),
-        "## Tasks\n- [ ] decide(lanes): which lane a game takes <!-- id:dm-9 -->\n",
-    )
-    .unwrap();
-    let bare = |n: &str, _: &str| n.to_string();
+    let bare = |n: &str| n.to_string();
     let dirs = vec![("demo".to_string(), demo.clone())];
     assert_eq!(
         decisions(&dirs, &bare),
         vec![
             "dm-4 demo: run a home server or not (urgent, 0d)",
-            "dm-9 demo (agent board): which lane a game takes (normal, 0d)",
+            "dm-9 demo (agent): which lane a game takes (normal, 0d)",
             "dm-1 demo: followers that fight with you (low, 0d)",
         ]
     );

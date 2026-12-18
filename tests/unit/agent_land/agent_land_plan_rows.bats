@@ -519,14 +519,14 @@ EOF
   run agent-queue add --running --project game --epic gm-1 --slug title "feat(menu): the title screen"
   assert_success
   assert_line 'story gm-2 on the game agent board, under gm-1'
-  grep -qE -- '^- \[/\] feat\(menu\): the title screen #of/gm-1 .*id:gm-2' "$dir/agent/README.md" ||
-    fail "no started story: $(cat "$dir/agent/README.md")"
+  grep -qE -- '^- \[/\] feat\(menu\): the title screen #of/gm-1 .*id:gm-2' "$dir/README.md" ||
+    fail "no started story: $(cat "$dir/README.md")"
 
   run "$LAND" 42 --item title
   assert_success
   assert_output --partial 'board: closed "gm-2" with pr:o/r#42'
-  grep -qE -- '^- \[x\] feat\(menu\): the title screen .*gm-2' "$dir/agent/README.md" ||
-    fail "the story did not close: $(cat "$dir/agent/README.md")"
+  grep -qE -- '^- \[x\] feat\(menu\): the title screen .*gm-2' "$dir/README.md" ||
+    fail "the story did not close: $(cat "$dir/README.md")"
 }
 
 @test "end to end: --row links a filed row, files no second one, and agent-land closes it" {
@@ -534,16 +534,16 @@ EOF
   notes --profile personal ptask game --owner agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   run agent-queue add --running --project game --row gm-2 --slug back "work the filed row"
   assert_success
-  grep -qE -- '^- \[/\] fix\(menu\): the back button .*id:gm-2' "$dir/agent/README.md" ||
-    fail "the row was not started: $(cat "$dir/agent/README.md")"
+  grep -qE -- '^- \[/\] fix\(menu\): the back button .*id:gm-2' "$dir/README.md" ||
+    fail "the row was not started: $(cat "$dir/README.md")"
   # the item's task is on the row as a detail line, so a plain return would keep it (ar-3159)
-  grep -qF 'work the filed row' "$dir/agent/README.md" || fail "the task is not on the row: $(cat "$dir/agent/README.md")"
+  grep -qF 'work the filed row' "$dir/README.md" || fail "the task is not on the row: $(cat "$dir/README.md")"
   run "$LAND" 42 --item back
   assert_success
   assert_output --partial 'board: closed "gm-2" with pr:o/r#42'
-  grep -qE -- '^- \[x\] fix\(menu\): the back button .*gm-2' "$dir/agent/README.md" ||
-    fail "the linked row did not close: $(cat "$dir/agent/README.md")"
-  [ "$(grep -c 'back button' "$dir/agent/README.md")" = 1 ] || fail "a second row was filed"
+  grep -qE -- '^- \[x\] fix\(menu\): the back button .*gm-2' "$dir/README.md" ||
+    fail "the linked row did not close: $(cat "$dir/README.md")"
+  [ "$(grep -c 'back button' "$dir/README.md")" = 1 ] || fail "a second row was filed"
 
   # NEGATIVE CONTROL: the row is closed now, so the real notes refuses it and nothing is written.
   run agent-queue add --running --project game --row gm-2 --slug again "work it twice"
@@ -561,8 +561,8 @@ EOF
   assert_success
   assert_output --partial 'back works row gm-2, which its title names'
   # rows only: the item's task goes on the row as a detail line (brief_to_row, ar-3159), and it names the button too
-  [ "$(grep -c '^- \[.\] .*back button' "$dir/agent/README.md")" = 1 ] || fail "a second row was filed: $(cat "$dir/agent/README.md")"
-  grep -qxF '  gm-2: fix the back button' "$dir/agent/README.md" || fail "the task is not on the row: $(cat "$dir/agent/README.md")"
+  [ "$(grep -c '^- \[.\] .*back button' "$dir/README.md")" = 1 ] || fail "a second row was filed: $(cat "$dir/README.md")"
+  grep -qxF '  gm-2: fix the back button' "$dir/README.md" || fail "the task is not on the row: $(cat "$dir/README.md")"
   printf '%s\n' '# plan' 'rows: gm-9' '' '## Phases' '' '- [ ] 1. the back button' >"$PLAN"
   run "$LAND" 42 --item back --plan "$PLAN" --phase "1. the back button"
   assert_success

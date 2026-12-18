@@ -96,8 +96,22 @@ _TEST_PICK_ENTRY_RE='^\.local/src/([^/]+)/\1$'
 _test_pick_bash_entry() { [ -f "$_TEST_PICK_REPO/$1" ] && grep -qE '^#!.*(bash|[/ ]sh)([[:space:]]|$)' <<<"$(head -n 1 "$_TEST_PICK_REPO/$1")"; }
 # More files than this source a lib, and a change to it is followed one file out (see _test_pick_close).
 _TEST_PICK_HOT=${_TEST_PICK_HOT:-40} # mechanism: the fan-out past which a full call closure picks most of the tier, set by measuring it
-# A line that sources a file: `. <path>` or `source <path>`, after a command separator.
-_TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source)[[:space:]]'
+# A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (agent-queue's core.sh: it
+# sources each on first call), after a command separator. Why: #5967 made agent-queue load move.sh through
+# lazy_lib, and #6143's change to it picked no phase_close.bats (ar-10305).
+_TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source|lazy_lib)[[:space:]]'
+# _test_pick_srclines: stdin's lines as a source line is read, with each line ending in `\` joined to the next
+# and each `{a,b}` group expanded with the path and quoted-variable characters around it: `lazy_lib "$D"/lib/{add,move}.sh \`
+# names lib/add.sh and lib/move.sh, on one line with lazy_lib. With `-v only=1` it prints only the lines it changed.
+_test_pick_srclines() {
+  awk "$@" '{ if (sub(/\\$/, "")) { acc = acc $0 " "; next }; ch = acc != ""; $0 = acc $0; acc = ""
+    while (match($0, /[A-Za-z0-9_.\/"$-]*\{[A-Za-z0-9_.\/-]*(,[A-Za-z0-9_.\/-]*)+\}[A-Za-z0-9_.\/"$-]*/)) {
+      n = split(substr($0, RSTART, RLENGTH), p, /[{,}]/); o = ""
+      for (i = 2; i < n; i++) o = o (i > 2 ? " " : "") p[1] p[i] p[n]
+      $0 = substr($0, 1, RSTART - 1) o substr($0, RSTART + RLENGTH); ch = 1
+    }
+    if (ch || !only) print } END { if (acc != "") print acc }'
+}
 _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "${TEST_PICK_BASE-}:$1" ] && return 0
   _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1" _TEST_PICK_EXT="$1" _TEST_PICK_COND_WORDS="" _TEST_PICK_CALLS="" _TEST_PICK_OWN=""
@@ -119,6 +133,7 @@ _test_pick_expand() {
   # tests/ sources runs as a command, and a script that runs it by path runs all of it
   # (worktree-remove.sh runs .local/src/tmux/worktree.sh, ar-4309). Limit: a lib that one script
   # sources and another runs by path is judged as sourced.
+  _test_pick_joined
   _TEST_PICK_LIBS="$(while read -r l; do
     # Not grep -q: it would stop reading, and under pipefail the writer's SIGPIPE fails the pipe.
     [ -n "$l" ] && _test_pick_sourcers "$l" | grep -v '^tests/' >/dev/null && echo "$l"
@@ -227,6 +242,7 @@ _test_pick_verbs() {
 _test_pick_fanout() {
   local new seen="" libs out=""
   new="$(grep -v '^$' <<<"$1" | sort -u)" || true
+  _test_pick_joined
   while [ -n "$new" ]; do
     seen+="$new"$'\n'
     libs="$(_test_pick_sourcers "$new")"
@@ -299,7 +315,7 @@ _test_pick_edges() {
   local f
   while read -r f; do
     [ -f "$_TEST_PICK_REPO/$f" ] || continue
-    uncomment <"$_TEST_PICK_REPO/$f" | grep -E "$_TEST_PICK_SOURCE_RE" |
+    uncomment <"$_TEST_PICK_REPO/$f" | _test_pick_srclines | grep -E "$_TEST_PICK_SOURCE_RE" |
       PICK_F=$f awk "$_TEST_PICK_TAIL_AWK"'{
         u = " " $0 " "; off = 0
         while (match(substr(u, off + 1), /[A-Za-z0-9_.-]+\.sh/)) {
@@ -320,12 +336,13 @@ _test_pick_sourcers() {
   local f
   while read -r f; do [ -n "$f" ] && args+=(-e "${f##*/}"); done <<<"$1"
   [ "${#args[@]}" -gt 0 ] || return 0
+  _test_pick_joined
   {
     # `V <file>` for each file that sources the value of a variable, first, for the join below.
     git -C "$_TEST_PICK_REPO" grep -nIE '(\.|source)[[:space:]]+"?\$' 2>/dev/null | awk -F: '
       { t = substr($0, length($1) + length($2) + 3)
         if (t !~ /^[[:space:]]*#/ && t ~ /(^|[[:space:];&|({])(\.|source)[[:space:]]+"?\$\{?[A-Za-z_]/) print "V\t" $1 }'
-    git -C "$_TEST_PICK_REPO" grep -nIF "${args[@]}" 2>/dev/null |
+    { git -C "$_TEST_PICK_REPO" grep -nIF "${args[@]}" 2>/dev/null; [ -z "$_TEST_PICK_JOINED" ] || printf '%s\n' "$_TEST_PICK_JOINED"; } |
       PICK_SOURCE_RE=$_TEST_PICK_SOURCE_RE awk -F: -v names="$(sed 's#.*/##' <<<"$1" | sort -u | tr '\n' '|')" "$_TEST_PICK_TAIL_AWK"'
         BEGIN { n = split(names, nm, "|") }
         { f = $1; t = substr($0, length($1 ) + length($2) + 3); v = ""
@@ -346,6 +363,18 @@ _test_pick_sourcers() {
           } }'
   } | awk -F'\t' '$1 == "V" { src[$2]; next } $1 == "S" || $2 in src { print $2 "\t" $3 }' |
     _test_pick_resolve | awk -F'\t' 'NR == FNR { want[$0]; next } $2 in want { print $1 }' <(printf '%s\n' "$1") - | sort -u
+}
+
+# _test_pick_joined: sets _TEST_PICK_JOINED, once, to `<file>:0:<line>` for each source line (_test_pick_srclines)
+# of the tracked files that continue one with `\` or name a `{a,b}.sh` group, which a grep of a lib's basename cannot
+# find. A caller that runs _test_pick_sourcers in a loop of subshells calls it first, so the read runs once.
+_test_pick_joined() {
+  [ -z "${_TEST_PICK_JOINED+x}" ] || return 0
+  local f
+  _TEST_PICK_JOINED="$(git -C "$_TEST_PICK_REPO" grep -lIE \( -e '\\$' --and -e "$_TEST_PICK_SOURCE_RE" \) \
+    --or -e '\{[A-Za-z0-9_./-]*,[A-Za-z0-9_.,/-]*\}[A-Za-z0-9_./-]*\.sh' 2>/dev/null | while read -r f; do
+    uncomment <"$_TEST_PICK_REPO/$f" | _test_pick_srclines -v only=1 | { grep -E "$_TEST_PICK_SOURCE_RE" || true; } | sed "s#^#$f:0:#"
+  done)" || true
 }
 
 # The awk both readers below share: span(<file>, <line>, <text>) reads one line of a shell file into

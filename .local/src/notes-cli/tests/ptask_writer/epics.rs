@@ -37,7 +37,7 @@ fn list_is_tasks_and_epics_lists_the_epics() {
     assert!(
         !agent.status.success()
             && String::from_utf8_lossy(&agent.stderr).contains("human sheet only"),
-        "the agent board holds no epic, so --owner agent epics is refused, not the human's printed"
+        "no agent row is an epic, so --owner agent epics is refused, not the human's printed"
     );
 }
 
@@ -75,12 +75,15 @@ fn edit_and_move_never_make_an_epic() {
         "{}",
         h.sheet()
     );
-    // An epic written onto the board by hand cannot be moved onto another board.
-    let board = h.board_path();
-    let b = h.board();
+    // An epic written by hand as an agent row cannot be moved onto another sheet.
+    let sheet = h.sheet_path();
+    let b = h.sheet();
     fs::write(
-        &board,
-        b.replace("## Tasks\n", "## Tasks\n- [ ] epic(ui): hand-written\n"),
+        &sheet,
+        b.replace(
+            "## Tasks\n",
+            "## Tasks\n- [ ] epic(ui): hand-written #owner/agent\n",
+        ),
     )
     .unwrap();
     let o = h.run(&[
@@ -93,6 +96,7 @@ fn edit_and_move_never_make_an_epic() {
         "--project",
         "demo",
     ]);
-    assert!(!o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("an epic belongs on the human sheet"));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success(), "{err}");
+    assert!(err.contains("an epic belongs to the human"), "{err}");
 }
