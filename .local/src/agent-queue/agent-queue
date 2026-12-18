@@ -620,9 +620,6 @@ PLAN_LOCK_TRIES="${AGENT_QUEUE_PLAN_LOCK_TRIES:-6}" # mechanism: a retry bound a
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
 SETTABLE=" asked asker title project mode run priority tags type after agent started review finished session window account model effort context size lane_run end_reason salvage branch lost oom plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries headless_land partial_parked own_pr takeover_tries provider_tries rerun_tries regate_wait queue_stall queue_stall_given steps_read pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin owner profile from touches row takes host routed canary trainee direct review_fix proves_at validate review_pr verdict verdict_head share_door compact_window outside_hold outside_cleared overlaps intake "
 
-# One landed_by pair, <session id>=<owner>/<repo>#<N> (cmd_set).
-LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'
-
 # watch_close_check <slug>: a red item for a Sentinel watch (`check(watch): <w>`) closes ok only while
 # its watch reads OK, the check agent-land's watch_gate runs (lib/watch-item.sh), so a close by hand
 # cannot say a red is gone while it still trips (ar-2550 did, ar-5414). Run before the queue lock: a
