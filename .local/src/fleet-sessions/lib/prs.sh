@@ -240,208 +240,24 @@ critical_of() {
   sess_store critical-of --cache "$CACHE" --key "$key" -- "$1" "$2" "$4"
 }
 
-# ledger_repo <dir> -> the run ledger's key of the repo <dir> lands on (forge_of): `forgejo:owner/repo` for a clone
-# on a Forgejo host or a Forgejo-canonical one (home-config, whose origin is the GitHub mirror, which has no runs),
-# else origin's owner/repo. so_ledger_repo builds the Forgejo name; an answer not HOST/OWNER/REPO is rc 1.
-ledger_repo() {
-  local f
-  f="$(forge_of "$1")"
-  if [ "$f" != origin ]; then so_ledger_repo "${f#* }"; else origin_repo "$1"; fi
+# runs_store <op> <args...>: a run ledger read (src/sessions/runs.rs, its whys there) with the pass's caches and settings.
+runs_store() {
+  local op="$1"; shift
+  sess_store "$op" --cache "${CACHE:-}" --main-cache "${MAIN_CACHE:-}" --shard "${ROW_SHARD:-}" --sync "$SCHEDULES_SYNC" \
+    --gate-workflows "$FLEET_GATE_WORKFLOWS" --gate-steps "$FLEET_GATE_LINE_STEPS" --slot-label "$FLEET_SLOT_LABEL" \
+    --queue-label "$FLEET_QUEUE_LABEL" --ci-lib "$SESSIONS_BIN/../lib/pr-ci.sh" -- "$@"
 }
 
-# branch_runs <dir> <branch> -> <branch>'s main_runs in the repo <dir> lands on (ledger_repo): gate_ci, main_health
-# and activity_line all read it, from one ledger read per repo per pass ($CACHE). A repo the ledger
-# does not sync has no runs ([]); one it cannot answer for is named unreadable once, and is rc 1
-# with the row blind on every read. One it cannot answer for a cause every repo shares (main_runs rc 4:
-# a GitHub rate limit, no sync pass) is rc 4 on every read, its cause kept once a pass in
-# $CACHE/ledger_down and named unreadable once, as "run ledger: <cause>", so a rate-limited pass shows
-# one outage (ar-230). Read off origin, a Forgejo-canonical clone's mirror had no runs, so its main
-# read green and its gates read none (ar-2727, follow-up of ar-2587).
-branch_runs() {
-  local d="$1" b="$2" all one
-  all="$(runs_all "$d")" || return 1
-  one="${all}_${b//\//%2F}" # %2F: feat/x and feat_x are two branches
-  pass_fill "$one" branch_runs_one "$d" "$b" "$all"
-  [ -s "$one" ] || { blind_row; [ -e "$all.down" ] && return 4; return 1; }
-  cat "$one"
-}
+# runs_all <dir> -> the file holding every branch's runs of the repo <dir> lands on, filled once a pass; rc 1 for no origin.
+runs_all() { runs_store runs-all "$@"; }
 
-# runs_all <dir> -> the file holding every branch's runs of the repo <dir> lands on, filled once a pass (branch_runs, gate_line_only).
-runs_all() {
-  local d="$1" all slug
-  slug="$(repo_slug "$d")" || return 1
-  all="$CACHE/runs_${slug}_$(canonical_remote "$d")"
-  pass_fill "$all" branch_runs_all "$d" "$all"
-  printf '%s\n' "$all"
-}
+# branch_runs <dir> <branch> -> <branch>'s main_runs in the repo <dir> lands on, one ledger read per repo per pass: rc 1
+# (row blind) for a ledger that cannot answer for the repo, rc 4 for one down for every repo. The read: runs.rs branch_runs.
+branch_runs() { runs_store branch-runs "$@"; }
 
-# run_setup_only <runs_all file> <run id> <attempt> -> true when the run ledger stamped that attempt of the run setup_only (it
-# failed only in setup: ar-8046). A re-run is its own attempt, so an earlier attempt's setup red never covers a later real one.
-# A ledger the file does not hold is not: a red is never read as setup for want of it.
-run_setup_only() {
-  [ -s "$1" ] && jq -e --arg id "$2" --arg at "${3:-1}" 'any(.[]; (.id | tostring) == $id and ((.attempt // 1) | tostring) == $at and .setupOnly)' "$1" >/dev/null 2>&1
-}
-
-# branch_runs_all <dir> <file>: the repo's one ledger read a pass, under pass_fill, with its .down mark beside <file>.
-branch_runs_all() {
-  local d="$1" why="$2.$BASHPID.why" repo out rc=0
-  if repo="$(ledger_repo "$d")"; then out="$(main_runs "$repo" 2> "$why")" || rc=$?; else rc=1; fi
-  case $rc in
-    0) [ -z "$out" ] || printf '%s\n' "$out" ;;
-    3) echo '[]' ;;
-    4) : > "$2.down"
-       pass_fill "$CACHE/ledger_down" ledger_down_named "$why" ;;
-    *) unreadable "run ledger ($(basename "$d"))" ;;
-  esac
-  rm -f "$why"
-}
-
-# ledger_down_named <why file>: the first ledger outage of the pass, for $CACHE/ledger_down, named unreadable once.
-ledger_down_named() {
-  local l
-  l="$(head -n1 "$1")"
-  l="${l:-ledger down: no cause given}"
-  unreadable "run ledger: ${l#ledger down: }"
-  printf '%s\n' "$l"
-}
-
-# branch_runs_one <dir> <branch> <repo file>: one branch's runs of the repo's read, under pass_fill.
-branch_runs_one() {
-  [ -s "$3" ] || return 0
-  jq -c --arg b "$2" 'map(select(.headBranch == $b))' "$3" 2>/dev/null || { unreadable "run ledger ($(basename "$1"))"; return 1; }
-}
-
-# gate_ci <dir> <PR head branch> <head_oid> <ci> [<red job ids>] [<shell job>] -> <ci> with the branch's dispatched gate runs folded in.
-# A pool gate is a workflow_dispatch run, which never appears in a PR's statusCheckRollup, so a PR
-# whose Checks passed read green while its gate was queued or red (#1175, #1180). Each
-# FLEET_GATE_WORKFLOWS workflow's newest dispatched run on a commit the PR head holds (a reused
-# slot branch's old runs are on commits it does not) counts as a check, by CI_JQ's order: running
-# is PENDING, else a red is FAIL. A run decides by MAIN_STREAKS' conclusions, so a cancelled,
-# skipped or stale one decides nothing, as gate-line.py passes over a cancelled one, and so does a red the
-# ledger stamped setupOnly (a checkout fetch or runner hook failed, no test did: ar-8046). Whether an
-# older gate still covers the head is Checks' call (gate-line.py), so an older green adds nothing.
-# A workflow is its file (workflowPath), as in MAIN_STREAKS: its title follows run-name, so a newer
-# green `Tests (all)` supersedes an older red `Tests (affected)` (ar-1094).
-# Only a PASS or NONE can change, and a FAIL whose red jobs failed only in FLEET_GATE_LINE_STEPS, which
-# a gate running on the head itself makes PENDING: that red is the gate line waiting on it (ar-82, #1692
-# read CI red mid-gate). A gate still running on an older commit leaves it red: the head has none.
-# <shell job> gate (the session's background shell is a gate: its open job, or live_wait) makes it PENDING
-# too, unless a gate already finished red on the head: a ci-gate.sh queued for the landing slot has
-# dispatched nothing yet, and Checks refuses the head until it does (ar-2366: agent-15 #2546, agent-18 #2516 and agent-68 #2483, queued behind #2559 on
-# 2026-11-13, each read STALLED CI red and was nudged).
-# The run list is branch_runs', and one the ledger cannot answer keeps <ci> and is named unreadable.
-gate_ci() {
-  local d="$1" br="$2" oid="$3" ci="$4" jobs="${5:--}" shell="${6:--}" runs wf st c sha seen="" pend=0 fail=0 pass=0 pendhead=0 failhead=0
-  case "$ci" in
-    PASS|NONE) ;;
-    FAIL) [ "$jobs" != - ] && [ -n "$FLEET_GATE_LINE_STEPS" ] || { echo FAIL; return; } ;;
-    *) echo "$ci"; return ;;
-  esac
-  if ! runs="$(branch_runs "$d" "$br")"; then echo "$ci"; return; fi
-  while IFS=$'\t' read -r wf st c sha; do
-    case $'\n'"$seen" in *$'\n'"$wf"$'\n'*) continue ;; esac
-    [ "$sha" = "$oid" ] || git -C "$d" merge-base --is-ancestor "$sha" "$oid" 2>/dev/null || continue
-    seen+="$wf"$'\n'
-    if [ "$st" != completed ]; then pend=1; [ "$sha" = "$oid" ] && pendhead=1
-    elif [ "$c" = success ]; then pass=1
-    else fail=1; [ "$sha" = "$oid" ] && failhead=1; fi
-  done < <(jq -r --arg gates "$FLEET_GATE_WORKFLOWS" \
-             'map(select(.event == "workflow_dispatch" and (.workflowName | test($gates)) and ((.setupOnly // false) | not)
-                     and (.status != "completed"
-                          or ((.conclusion // "") | test("^(success|failure|timed_out|startup_failure)$")))))
-                  | sort_by(.createdAt) | reverse | .[]
-                  | [.workflowPath, .status, ((.conclusion // "") | if . == "" then "-" else . end), .headSha]
-                  | @tsv' <<<"$runs")  # "-": IFS tab would merge an empty field into the next
-  if [ "$ci" = FAIL ]; then
-    if { [ "$pendhead" = 1 ] || { { [ "$shell" = gate ] || [ "$shell" = queue ]; } && [ "$failhead" = 0 ]; }; } && gate_line_only "$d" "$jobs"; then echo PENDING; else echo FAIL; fi
-  elif [ "$pend" = 1 ]; then echo PENDING
-  elif [ "$fail" = 1 ]; then echo FAIL
-  elif [ "$pass" = 1 ]; then echo PASS
-  else echo "$ci"; fi
-}
-
-# job_facts <dir> <job id> -> one line of JSON, {conclusion, run_id, run_attempt, steps: [{name, conclusion}]}, for an Actions job.
-# A finished job never changes, so it is one gh call kept in MAIN_CACHE; one read serves gate_line_only and
-# jobs_unstarted. Returns 1 (and marks the row blind) when gh cannot read it.
-job_facts() {
-  local d="$1" id="$2" file="$MAIN_CACHE/job_facts_$2" out
-  if ! jq -e 'has("run_attempt")' "$file" >/dev/null 2>&1; then  # a record kept before run_id and run_attempt joined it is read again
-    out="$(cd "$d" && gh api "repos/{owner}/{repo}/actions/jobs/$id" \
-      -q '{conclusion, run_id, run_attempt, steps: [(.steps // [])[] | {name, conclusion}]} | tojson' 2>/dev/null)" && [ -n "$out" ] \
-      || { unreadable "gh api actions/jobs/$id ($(basename "$d"))"; blind_row; return 1; }
-    mkdir -p "$MAIN_CACHE"
-    printf '%s\n' "$out" > "$file.$BASHPID" && mv "$file.$BASHPID" "$file"
-  fi
-  cat "$file"
-}
-
-# jobs_unstarted <dir> <red job ids> -> true when every red check is an Actions job that failed having run no
-# steps: it never started (an Actions billing or spending-limit block, a runner outage), so no code of the
-# PR's is red and a fix cannot exist (2026-11-16 private#945 read STALLED "CI red" with 0 steps on every
-# job). A check that is not a job (-), a cancelled job, a job with a step, or one gh cannot read is a real red.
-jobs_unstarted() {
-  local id
-  [ "${2:--}" != - ] || return 1
-  for id in ${2//,/ }; do
-    [ "$id" != - ] || return 1
-    job_facts "$1" "$id" | jq -e "$CI_JQ"' job_unstarted' >/dev/null || return 1
-  done
-}
-
-# gate_line_only <dir> <red job ids> -> true when each job failed only in FLEET_GATE_LINE_STEPS steps, or in a run the
-# ledger stamped setup_only (every failed step a [setup] one, ar-8046), which is no code's red.
-# A cancelled job, a check that is not a job (-) or one gh cannot read is a real red.
-gate_line_only() {
-  local id facts run all steps n
-  all="$(runs_all "$1")" || all=
-  for id in ${2//,/ }; do
-    [ "$id" != - ] || return 1
-    facts="$(job_facts "$1" "$id")" || return 1
-    run="$(jq -r 'select((.conclusion // "") | test("^(failure|timed_out|startup_failure)$")) | select(.run_id != null) | "\(.run_id) \(.run_attempt // 1)"' <<<"$facts")"  # a cancelled job is no setup red
-    # shellcheck disable=SC2086  # run is "<id> <attempt>", or empty
-    [ -z "${run// /}" ] || ! run_setup_only "$all" $run || continue
-    steps="$(jq -r '[.steps[] | select((.conclusion // "skipped") | test("^(success|skipped)$") | not) | .name]
-            | if length == 0 then "-" else .[] end' <<<"$facts")" && [ -n "$steps" ] || return 1
-    while IFS= read -r n; do [[ "$n" =~ $FLEET_GATE_LINE_STEPS ]] || return 1; done <<<"$steps"
-  done
-}
-
-# refused_by <dir> <job id> -> the PR number a job's "landing slot: #N holds main" annotation names (gate-line.py
-# slot_problem, the text its --rerun-refused matches), or nothing. A refusal found is kept in MAIN_CACHE, since a
-# finished job's annotations never change; no refusal is kept for this pass only, so annotations not yet readable
-# when the job turned red are read again next pass. Returns 1 (and marks the row blind) when gh cannot read them.
-refused_by() {
-  local file="$MAIN_CACHE/job_refused_$2" pass="$CACHE/job_refused_$2" out
-  [ ! -s "$file" ] || { cat "$file"; return; }
-  [ ! -f "$pass" ] || { cat "$pass"; return; }
-  out="$(cd "$1" && gh api "repos/{owner}/{repo}/check-runs/$2/annotations" \
-    -q 'first(.[].message | capture("^landing slot: #(?<n>[0-9]+) holds main") | .n) // ""' 2>/dev/null)" \
-    || { unreadable "gh api check-runs/$2/annotations ($(basename "$1"))"; blind_row; return 1; }
-  if [ -n "$out" ]; then mkdir -p "$MAIN_CACHE"; printf '%s\n' "$out" > "$file.$BASHPID" && mv "$file.$BASHPID" "$file"
-  else : > "$pass"; fi
-  printf '%s\n' "$out"
-}
-
-# slot_refuser <dir> <pr> <red job ids> -> the number of the open PR holding the landing slot (FLEET_SLOT_LABEL in the PR store)
-# when PR #<pr>'s only red is the gate line, and each red job's annotation says that PR's slot refused it, else
-# nothing (rc 1). That red is no fault of the branch: gate-line.py's --rerun-refused runs its Checks again once the
-# holder lets go, so the PR waits on the holder with no gate of its own running and no landing-queue label (ar-3596:
-# 2026-11-19 agent-23 ucp#2913, refused by train #2918, read STALLED CI red). A holder the store no longer shows
-# holding is no wait: the red is the session's again.
-slot_refuser() {
-  local key red="${3:--}" id n h=""
-  [ -n "$FLEET_SLOT_LABEL" ] && [ -n "$FLEET_GATE_LINE_STEPS" ] || return 1
-  key="$(prs_key "$1")" || return 1
-  # Cheapest first: another PR holds the slot, then the steps (job_facts), then one annotations read a job.
-  [ "$red" != - ] && [ -f "$key.slot" ] && grep -vqxF "$2" "$key.slot" && gate_line_only "$1" "$red" || return 1
-  for id in ${red//,/ }; do
-    n="$(refused_by "$1" "$id")" && [ -n "$n" ] && [ "$n" != "$2" ] || return 1
-    [ -z "$h" ] || [ "$h" = "$n" ] || return 1
-    h="$n"
-  done
-  grep -qxF "$h" "$key.slot" || return 1
-  printf '%s\n' "$h"
-}
+# gate_ci <dir> <PR head branch> <head_oid> <ci> [<red job ids>] [<shell job>] -> <ci> with the branch's dispatched
+# gate runs folded in. The read: runs.rs gate_ci.
+gate_ci() { runs_store gate-ci "$@"; }
 
 # pr_made_here <dir> <N> <branch> <session_prs JSON> <transcript> <plan|-> [<other plans>] -> true
 # when this session made PR #N of <dir>'s repo: its plan's Phases name #N (bare, not <repo>#N), it
@@ -548,31 +364,9 @@ session_prs() {
 # unknown, or - with no PRs.
 prs_cell() { sess_store prs-cell; }
 
-# open_pr_ci <dir> <PR head branch> <pr> <head oid> <store ci> <red job ids> <shell job> [<chain>] -> an open PR's ci.
-# The gate runs are on the PR's head branch, which a reused slot or a stacked branch does not share.
-# A PR queued for the landing slot (queued_in) waits as a queued gate shell does: a red that is only the gate line is
-# the slot refusing it, and any other red is the PR's own (ar-1285). A PR whose item waits on an `after:` item that is not done
-# (<chain>, chain_hold) waits the same way: its gate is not dispatched until that item lands (ar-4314), and so does one
-# the slot holder refused (slot_refuser, ar-3596): when that refusal alone turns its FAIL to PENDING (no gate on its head
-# runs), the holder goes in <prs_key>.refused for pr_wait. A red whose jobs ran no steps is NOSTART.
-# A checkout that lands on Forgejo (forge_of) has Forgejo task ids in <red>, which are not Actions jobs: its red is a
-# check that is not a job (-), a real red, so no Actions read is tried and its gate-line and NOSTART readings, which need
-# a job's steps, are off. The mirror clone's gh reads GitHub, where the task id is no job, and that failed read made
-# close --self wait on "could not read" forever (home-config#2308, ar-8760). A forge that cannot be read
-# (forge_of fails: an unbuilt fleet-sessions front) keeps the red, so its Actions read says what it could not read.
-open_pr_ci() {
-  local d="$1" prb="$2" pr="$3" oid="$4" ci="$5" red="$6" shell="$7" chain="${8:-}" h key f
-  [ "${red:--}" = - ] || ! f="$(forge_of "$d")" || [ "$f" = origin ] || red=-
-  [ -z "$FLEET_QUEUE_LABEL" ] || ! queued_in "$d" "$pr" || shell=queue
-  [ -z "$chain" ] || [ "$shell" = gate ] || shell=queue
-  ci="$(gate_ci "$d" "$prb" "$oid" "$ci" "$red" "$shell")"
-  if [ "$ci" = FAIL ] && [ "$shell" != gate ] && [ "$shell" != queue ] && h="$(slot_refuser "$d" "$pr" "$red")"; then
-    ci="$(gate_ci "$d" "$prb" "$oid" FAIL "$red" queue)"
-    [ "$ci" != PENDING ] || ! key="$(prs_key "$d")" || printf '%s\t%s\n' "$pr" "$h" >> "$key.refused"
-  fi
-  [ "$ci" = FAIL ] && jobs_unstarted "$d" "$red" && ci=NOSTART
-  printf '%s\n' "$ci"
-}
+# open_pr_ci <dir> <PR head branch> <pr> <head oid> <store ci> <red job ids> <shell job> [<chain>] -> an open PR's ci,
+# with the slot holder that refused it in <prs_key>.refused for pr_wait. The read: runs.rs open_pr_ci.
+open_pr_ci() { runs_store open-pr-ci "$@"; }
 
 # refused_wait <dir> <pr> -> the slot holder open_pr_ci found PR #<pr> waiting on this pass, or nothing.
 refused_wait() {

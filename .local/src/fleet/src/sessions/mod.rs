@@ -6,7 +6,9 @@
 //! stores' roots), the views over the state document (explain, close, the list, a worker's copy),
 //! the wait reads over a session's processes (waits) and its transcript's background tasks (tasks),
 //! the wakes it scheduled (wakes), the queue items that carry it (handoffs), and the landing reads
-//! of its open PR: a lapsed train wait, the critical path, the PR's owner and its wait (landing).
+//! of its open PR: a lapsed train wait, the critical path, the PR's owner and its wait (landing),
+//! and the run ledger reads: a branch's runs, its gate runs folded into a PR's CI, the CI an open
+//! PR's row reads (runs).
 //! The bash reaches them through `fleet-sessions store <op>` (cli), one-line wrappers in its libs,
 //! until the passes that call them are ported.
 
@@ -21,6 +23,7 @@ pub mod ledger;
 pub mod proof;
 pub mod prs;
 pub mod prs_store;
+pub mod runs;
 pub mod tasks;
 pub mod views;
 pub mod waits;
