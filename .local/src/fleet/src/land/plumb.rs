@@ -42,11 +42,15 @@ fn push_noise(line: &str) -> bool {
     }
     if let Some(rest) = line.strip_prefix("To ") {
         let token = rest.split(' ').next().unwrap_or("");
-        if token.char_indices().any(|(i, c)| i > 0 && (c == ':' || c == '/')) {
+        if token
+            .char_indices()
+            .any(|(i, c)| i > 0 && (c == ':' || c == '/'))
+        {
             return true;
         }
     }
-    line.chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r'))
+    line.chars()
+        .all(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r'))
 }
 
 /// Why a `git push` was refused, from its whole output: past git's own summary and hints, the
@@ -56,7 +60,9 @@ pub fn push_why(out: &str) -> String {
     let rest: Vec<&str> = out.split('\n').filter(|l| !push_noise(l)).collect();
     let named = rest.iter().find(|l| {
         let l = l.to_ascii_lowercase();
-        ["error", "fatal", "rejected", "denied", "fail"].iter().any(|w| l.contains(w))
+        ["error", "fatal", "rejected", "denied", "fail"]
+            .iter()
+            .any(|w| l.contains(w))
     });
     match named.or(rest.last()) {
         Some(l) => l.to_string(),
@@ -157,7 +163,10 @@ mod tests {
             "forgejo: the proxy in front of Forgejo refused the call",
         ] {
             assert!(net_error(&format!("first line\n{e}")), "{e}");
-            assert!(net_error(&format!("first line\n{e}\n")), "{e} with its newline");
+            assert!(
+                net_error(&format!("first line\n{e}\n")),
+                "{e} with its newline"
+            );
         }
         for e in [
             "gh: Not Found (HTTP 404)",
@@ -173,7 +182,10 @@ mod tests {
     #[test]
     fn push_why_names_the_hooks_reason_not_gits_summary() {
         let out = "remote: checking\nremote: error: GH006: Protected branch update failed\nTo github.com:o/r.git\n ! [remote rejected] b -> b (protected branch hook declined)\nerror: failed to push some refs to 'github.com:o/r.git'\nhint: see docs\n";
-        assert_eq!(push_why(out), "remote: error: GH006: Protected branch update failed");
+        assert_eq!(
+            push_why(out),
+            "remote: error: GH006: Protected branch update failed"
+        );
         // NEGATIVE CONTROL: with no line naming a cause, the last line left, never git's summary
         let out = "remote: one\nremote: two\nTo https://example.com/o/r\nerror: failed to push some refs to 'x'\n";
         assert_eq!(push_why(out), "remote: two");
@@ -205,8 +217,14 @@ mod tests {
         let s = crate::test_util::Scratch::new("land-owner");
         let dir = s.0.to_str().unwrap();
         let git = |args: &[&str]| {
-            crate::status(Command::new("git").arg("-C").arg(dir).args(args).stdout(Stdio::null()))
-                .unwrap()
+            crate::status(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(dir)
+                    .args(args)
+                    .stdout(Stdio::null()),
+            )
+            .unwrap()
         };
         git(&["init", "-q"]);
         assert_eq!(origin_owner(dir, Forge::Any), None, "no origin");

@@ -58,6 +58,14 @@ impl Call {
             .map(String::as_str)
             .ok_or(format!("{} needs {what}", self.op))
     }
+
+    /// All of stdin as text, lossy on bad UTF-8; a read error names the op.
+    pub fn stdin_text(&self) -> Result<String, String> {
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::stdin(), &mut b)
+            .map_err(|e| format!("{}: stdin: {e}", self.op))?;
+        Ok(String::from_utf8_lossy(&b).into_owned())
+    }
 }
 
 /// A store front's run: parse `args` with its `switches`, hand the call to `dispatch`, and turn a

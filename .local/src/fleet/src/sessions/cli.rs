@@ -299,7 +299,7 @@ fn gitfacts_row_op(c: &Call) -> Result<i32, String> {
         "worker-git-facts" => {
             let p = pass_of(c)?;
             exactly(c, 5)?;
-            let text = stdin_text(c)?;
+            let text = c.stdin_text()?;
             emit(gitfacts::worker_git_facts(
                 &p,
                 text.trim_end_matches('\n'),
@@ -439,7 +439,7 @@ fn store_op(c: &Call) -> Result<i32, String> {
         "merged-prs" | "prs-cell" => {
             only(c, &[])?;
             exactly(c, 0)?;
-            let text = stdin_text(c)?;
+            let text = c.stdin_text()?;
             let read = if c.op == "prs-cell" {
                 prs_store::prs_cell(&text)
             } else {
@@ -467,7 +467,7 @@ fn proof_op(c: &Call) -> Result<i32, String> {
             only(c, &["--dir", "--prs"])?;
             exactly(c, 1)?;
             let repo = git::origin_repo(need(c, "--dir")?);
-            let n = proof::own_prs(&stdin_text(c)?, &c.words[0], need(c, "--prs")?, &repo);
+            let n = proof::own_prs(&c.stdin_text()?, &c.words[0], need(c, "--prs")?, &repo);
             let n: Vec<String> = n.iter().map(u64::to_string).collect();
             if !n.is_empty() {
                 emit(n.join(" "));
@@ -551,7 +551,7 @@ fn landing_op(c: &Call) -> Result<i32, String> {
                 sid: w(4),
                 me: w(5),
             };
-            if let Some(slug) = handed::pr_owner(&stdin_text(c)?, &o) {
+            if let Some(slug) = handed::pr_owner(&c.stdin_text()?, &o) {
                 emit(slug);
             }
         }
@@ -559,7 +559,7 @@ fn landing_op(c: &Call) -> Result<i32, String> {
         "pr-not-here" => {
             only(c, &[])?;
             let claim = claim_of(c, 3)?;
-            let no = !landing::pr_not_here(&stdin_text(c)?, w(0), w(1), w(2), &claim);
+            let no = !landing::pr_not_here(&c.stdin_text()?, w(0), w(1), w(2), &claim);
             return Ok(if no { NO_ANSWER } else { 0 });
         }
         op => return Err(format!("no op {op}")),
@@ -599,7 +599,7 @@ fn pr_wait_op(c: &Call) -> Result<i32, String> {
         islugs: w(8),
         health: w(9),
     };
-    let q = stdin_text(c)?;
+    let q = c.stdin_text()?;
     let [land, wait] =
         landing::pr_wait(&q, &p, need(c, "--key")?, need(c, "--queue-label")?, &base);
     emit(format!("{land}\n{wait}"));
@@ -807,13 +807,6 @@ fn put(text: &str) {
     let _ = std::io::stdout().lock().write_all(text.as_bytes());
 }
 
-fn stdin_text(c: &Call) -> Result<String, String> {
-    let mut b = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::stdin(), &mut b)
-        .map_err(|e| format!("{}: stdin: {e}", c.op))?;
-    Ok(String::from_utf8_lossy(&b).into_owned())
-}
-
 /// The text of the file a flag names (a bash process substitution, `/dev/fd/N`).
 fn file_text(c: &Call, name: &str) -> Result<String, String> {
     let f = need(c, name)?;
@@ -848,13 +841,13 @@ fn asks_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "asks-for" => put(&facts::asks_for(&pending, w(0))),
         "parked-of" => emit(facts::parked_of(&pending, w(0)).to_string()),
-        "handed-asks" => put(&facts::handed_asks(&pending, &stdin_text(c)?, w(0))),
-        "held-asks" => put(&facts::held_asks(&pending, &stdin_text(c)?, w(0))),
+        "handed-asks" => put(&facts::handed_asks(&pending, &c.stdin_text()?, w(0))),
+        "held-asks" => put(&facts::held_asks(&pending, &c.stdin_text()?, w(0))),
         "item-asks" => {
             let panel = file_text(c, "--panel")?;
             put(&facts::item_asks(
                 &pending,
-                &stdin_text(c)?,
+                &c.stdin_text()?,
                 w(0),
                 w(1),
                 &panel,
@@ -877,18 +870,18 @@ fn panes_op(c: &Call) -> Result<i32, String> {
         "restored-panes" => {
             only(c, &[])?;
             exactly(c, 0)?;
-            put(&facts::restored_panes(&stdin_text(c)?));
+            put(&facts::restored_panes(&c.stdin_text()?));
         }
         "quiet-before" => {
             only(c, &[])?;
             exactly(c, 3)?;
-            emit(facts::quiet_before(&stdin_text(c)?, w(0), w(1), w(2)));
+            emit(facts::quiet_before(&c.stdin_text()?, w(0), w(1), w(2)));
         }
         "parked-lines" => {
             only(c, &["--dir"])?;
             exactly(c, 0)?;
             let dir = need(c, "--dir")?;
-            put(&facts::parked_lines(&stdin_text(c)?, Path::new(dir)));
+            put(&facts::parked_lines(&c.stdin_text()?, Path::new(dir)));
         }
         "store-tops" => {
             only(c, &[])?;
@@ -1020,7 +1013,7 @@ fn waits_op(c: &Call) -> Result<i32, String> {
     let procs = || -> Result<Vec<(String, String)>, String> {
         let wait = c.flag("--wait").unwrap_or("");
         let raw = if wait.is_empty() {
-            stdin_text(c)?
+            c.stdin_text()?
         } else {
             String::new()
         };
@@ -1117,7 +1110,7 @@ fn wakes_op(c: &Call) -> Result<i32, String> {
         "wake-phrase" => {
             only(c, &[])?;
             exactly(c, 0)?;
-            if let Some(p) = wakes::wake_phrase(&stdin_text(c)?) {
+            if let Some(p) = wakes::wake_phrase(&c.stdin_text()?) {
                 emit(&p);
             }
         }
@@ -1154,7 +1147,7 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
         "carried-by" => {
             exactly(c, 3)?;
             emit(handoffs::carried_by(
-                &stdin_text(c)?,
+                &c.stdin_text()?,
                 w(0),
                 w(1),
                 w(2),
@@ -1163,7 +1156,7 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
         }
         "item-landers" => {
             exactly(c, 1)?;
-            emit(handoffs::item_landers(&stdin_text(c)?, w(0)));
+            emit(handoffs::item_landers(&c.stdin_text()?, w(0)));
         }
         op => return Err(format!("no op {op}")),
     }
@@ -1178,25 +1171,25 @@ fn items_op(c: &Call) -> Result<i32, String> {
             only(c, &["--host"])?;
             let [sid, me, solo, start] = words::<4>(c)?;
             let host = c.flag("--host").unwrap_or("");
-            emit(items::item_of(&stdin_text(c)?, sid, me, solo, start, host));
+            emit(items::item_of(&c.stdin_text()?, sid, me, solo, start, host));
         }
         "chain-hold" => {
             only(c, &[])?;
             let [own, rel] = words::<2>(c)?;
-            if let Some(slug) = items::chain_hold(&stdin_text(c)?, own, rel) {
+            if let Some(slug) = items::chain_hold(&c.stdin_text()?, own, rel) {
                 emit(slug);
             }
         }
         "dispatch-tag" => {
             only(c, &[])?;
             let [rel, slugs] = words::<2>(c)?;
-            emit(items::dispatch_tag(&stdin_text(c)?, rel, slugs));
+            emit(items::dispatch_tag(&c.stdin_text()?, rel, slugs));
         }
         "handoff-of" => {
             only(c, &["--asks"])?;
             let [answer] = words::<1>(c)?;
             let asks = Path::new(need(c, "--asks")?);
-            if let Some(line) = items::handoff_of(&stdin_text(c)?, answer, asks, &home) {
+            if let Some(line) = items::handoff_of(&c.stdin_text()?, answer, asks, &home) {
                 emit(line);
             }
         }
@@ -1263,7 +1256,7 @@ fn own_prs_op(c: &Call) -> Result<i32, String> {
         }
         "session-prs" => {
             exactly(c, 0)?;
-            emit(own_prs::session_prs(&p, &stdin_text(c)?));
+            emit(own_prs::session_prs(&p, &c.stdin_text()?));
         }
         "sibling-pr" => {
             let [dir, prs] = words(c)?;
@@ -1277,11 +1270,11 @@ fn own_prs_op(c: &Call) -> Result<i32, String> {
         }
         "item-open-prs" => {
             let [own] = words(c)?;
-            emit(own_prs::item_open_prs(&p, &stdin_text(c)?, own, now()));
+            emit(own_prs::item_open_prs(&p, &c.stdin_text()?, own, now()));
         }
         "session-carried" => {
             let w = words::<4>(c)?;
-            emit(own_prs::session_carried(&p, &stdin_text(c)?, w, now()));
+            emit(own_prs::session_carried(&p, &c.stdin_text()?, w, now()));
         }
         op => return Err(format!("no op {op}")),
     }
@@ -1320,16 +1313,16 @@ fn handed_op(c: &Call) -> Result<i32, String> {
                 me: w(10),
                 row: w(11),
             };
-            emit(handed::handed_item(&p, &stdin_text(c)?, &h));
+            emit(handed::handed_item(&p, &c.stdin_text()?, &h));
         }
         "superseded-here" => {
             let [slug, dir, paths, head_at] = words(c)?;
-            let q = stdin_text(c)?;
+            let q = c.stdin_text()?;
             return Ok(yes(handed::superseded_here(&q, slug, dir, paths, head_at)));
         }
         "handed-on" => {
             let w = words::<5>(c)?;
-            return Ok(yes(handed::handed_on(&p, &stdin_text(c)?, w)));
+            return Ok(yes(handed::handed_on(&p, &c.stdin_text()?, w)));
         }
         op => return Err(format!("no op {op}")),
     }

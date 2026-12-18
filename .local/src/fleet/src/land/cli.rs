@@ -24,13 +24,6 @@ fn words(c: &Call, n: usize) -> Result<(), String> {
     }
 }
 
-fn stdin_text(c: &Call) -> Result<String, String> {
-    let mut b = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::stdin(), &mut b)
-        .map_err(|e| format!("{}: stdin: {e}", c.op))?;
-    Ok(String::from_utf8_lossy(&b).into_owned())
-}
-
 fn forge(c: &Call) -> Result<Forge, String> {
     match c.flag("--forge") {
         None => Ok(Forge::Any),
@@ -45,11 +38,15 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "net-error" => {
             words(c, 0)?;
-            Ok(if plumb::net_error(&stdin_text(c)?) { 0 } else { NO_ANSWER })
+            Ok(if plumb::net_error(&c.stdin_text()?) {
+                0
+            } else {
+                NO_ANSWER
+            })
         }
         "push-why" => {
             words(c, 0)?;
-            emit(plumb::push_why(&stdin_text(c)?));
+            emit(plumb::push_why(&c.stdin_text()?));
             Ok(0)
         }
         "iso-epoch" => {
@@ -94,12 +91,20 @@ mod tests {
 
     #[test]
     fn iso_epoch_takes_each_offset_form_and_refuses_the_rest() {
-        for t in ["2026-11-11T03:00:00Z", "2026-11-11T04:30:00.123+01:30", "2026-11-10T22:00:00-05:00"] {
+        for t in [
+            "2026-11-11T03:00:00Z",
+            "2026-11-11T04:30:00.123+01:30",
+            "2026-11-10T22:00:00-05:00",
+        ] {
             assert_eq!(crate::clock::epoch(t), Some(1794366000), "{t}");
             assert_eq!(dispatch(&call(&["iso-epoch", "--", t])), Ok(0));
         }
         for t in ["junk", "2026-11-11", "2026-11-11T03:00", ""] {
-            assert_eq!(dispatch(&call(&["iso-epoch", "--", t])), Ok(NO_ANSWER), "{t:?}");
+            assert_eq!(
+                dispatch(&call(&["iso-epoch", "--", t])),
+                Ok(NO_ANSWER),
+                "{t:?}"
+            );
         }
     }
 
