@@ -353,8 +353,9 @@ agy_parts() {
 }
 
 # gateway_launch <harness> <model> <item json> <brief> [direct pair] -- past every refusal, set cmd to the launch
-# line, and sid to the session id an opencode or agy run takes. Refuses (rc 2, or 1 for the budget or room) before
-# anything starts. No default model: on this lane the pairing is the experiment, and the map is what
+# line, sid to the session id an opencode or agy run takes, and srt_out to the srt settings a sandboxed one wrote
+# (on --host's worker), which the pane's trap removes and a start that opens no pane removes itself (start_srt_drop).
+# Refuses (rc 2, or 1 for the budget or room) before anything starts. No default model: on this lane the pairing is the experiment, and the map is what
 # stops `--model opus` on claude-lazer, which pins every slot to Sonnet, from mislabelling the run.
 # A pane inherits its tmux server's environment, so each line drops the master key.
 # A direct pair (cmd_start, direct_why) is a run model-lane promoted the pair for: its tail lands the diff.
@@ -437,6 +438,7 @@ gateway_launch() {
         else prep=$(harness_prep "$harness" "$sid" "$cwd"); fi &&
           IFS=$'\t' read -r cfg run cdir <<<"$prep" && [ -n "$cdir" ] ||
           { say "start: lane sandbox '$sbx' cannot be applied to $harness${host:+ on $host}; nothing started"; return 1; }
+        srt_out="$run/srt-$sid.json"
         { read -r jail; read -r srtc; } < <(gateway_jail "$run" "$sid")
         runenv=$(gateway_runenv "$jail" "$slug" "$cfg" "$cdir" "$run" "$harness:$model")
         cmd="$runenv $srtc"
@@ -455,6 +457,7 @@ gateway_launch() {
       if [ -n "${host:-}" ]; then prep=$(fleet_host_run "$host" fleet-dispatch harness-prep "$harness" "$sid" "$cwd")
       else prep=$(harness_prep "$harness" "$sid" "$cwd"); fi && run=$prep && [ -n "$run" ] ||
         { say "start: lane sandbox '$sbx' cannot be applied to $harness${host:+ on $host}; nothing started"; return 1; }
+      srt_out="$run/srt-$sid.json"
       { read -r jail; read -r srtc; read -r runenv; read -r argv; read -r viewer; } < <(agy_parts "$run" "$sid" "$slug" "$harness:$model" "$id" "$brief")
       cmd="agent-agy run --log $(printf '%q' "$run/$sid.jsonl") -- $runenv $srtc"
       sandbox_wrap "$harness" "$it" "$sid" "$jail $srtc" "$drc" "$model"
