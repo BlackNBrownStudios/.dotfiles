@@ -242,7 +242,7 @@ plan_row_last_done() {
   local -A has=()
   grep -H '^plan: ' "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r l; do
     f=${l%%:plan: *} p=$(plan_canon "${l#*:plan: }")
-    [ -n "${has[$p]+x}" ] || { has[$p]=0; plan_rows "$p" | grep -qxF -- "$1" && has[$p]=1; }
+    [ -n "${has[$p]+x}" ] || { has[$p]=0; grep -qxF -- "$1" <<<"$(plan_rows "$p")" && has[$p]=1; }
     [ "${has[$p]}" = 0 ] || printf '%s\n' "$f"
   done | newest_done
 }
