@@ -44,18 +44,19 @@ pr_list_refresh_bg() {
 
 # cmd_glue <probe> <arg>... -- the shared bash the Rust side runs as a program: the hold evaluator (hold_run passes it as
 # --glue) until the forge client is ported (plan P43), and the native add verb (fleet src/queue/add.rs) until the tmux and host
-# probes are. `pr-state <ref>` prints OPEN and the list file on a second line when the PR is in its repo's open list
+# probes are. `pr-state <ref> [--now]` prints OPEN and the list file on a second line when the PR is in its repo's open list
 # (pr_listed_open; hold.rs dates its cache entry by that file, as old as the list), else the state so_pr_view reads (a
-# Forgejo-canonical repo from Forgejo's API, else gh), empty when it cannot say. `rbw-listing`: rbw_listing. `pr-known <refs>`:
+# Forgejo-canonical repo from Forgejo's API, else gh), empty when it cannot say. --now skips the list, which is as old as its
+# TTL: a proof of a merge (hold.rs pr_state_now) reads the PR itself (ar-10270). `rbw-listing`: rbw_listing. `pr-known <refs>`:
 # check_pr_known, refused as it dies. `hand-session [<session>]`: the session, window and host a --running add records, tab
 # separated: with no session, this process's own (hand_start, hand_host); the session qualified with its world (qualified).
 cmd_glue() {
   # gate: none
   local dir list session='' window='' host=''
   case "${1-}" in
-    pr-state) [ $# -eq 2 ] || die "usage: agent-queue glue pr-state <ref>"
+    pr-state) [ $# -eq 2 ] || [ "$#:${3-}" = 3:--now ] || die "usage: agent-queue glue pr-state <ref> [--now]"
       dir="$(so_pr_dir "$2")"
-      if list="$(pr_listed_open "$2" "$dir")"; then printf 'OPEN\n%s\n' "$list"
+      if [ -z "${3-}" ] && list="$(pr_listed_open "$2" "$dir")"; then printf 'OPEN\n%s\n' "$list"
       else so_pr_view "$2" "$dir" state .state; fi ;;
     rbw-listing) [ $# -eq 1 ] && rbw_listing ;;
     pr-known) [ $# -eq 2 ] || die "usage: agent-queue glue pr-known <refs>"
@@ -65,7 +66,7 @@ cmd_glue() {
       else IFS=$'\t' read -r session window < <(hand_start); host="$(hand_host)"; fi
       session="$(qualified "$session")" || exit 1
       printf '%s\t%s\t%s\n' "$session" "$window" "$host" ;;
-    *) die "usage: agent-queue glue pr-state <ref> | rbw-listing | pr-known <refs> | hand-session [<session>]" ;;
+    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>]" ;;
   esac
 }
 

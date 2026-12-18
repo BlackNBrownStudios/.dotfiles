@@ -9,9 +9,10 @@
 //! notes-cli md.rs `project_tag` and `agent_tag` read them, and its id is `line:` plus its line
 //! key, so the same line added twice counts once. A line whose key triage later files or joins to
 //! a row (a `filed` or `dup` with an id, to or from the project) arrives as that event under the
-//! row's id instead, and one dropped from the outbox (a triage verdict or a page edit) never
-//! arrived. The key is the join notes-cli steps.rs moves a line by: the event's key, else its
-//! text folded by agent_core `lines::fold_line` (a `filed` event logs no key).
+//! row's id instead, and one dropped from the outbox (a triage verdict or a page edit) or from
+//! the project's Inbox intake moved it to (the gate's verdict) never arrived. The key is the join
+//! notes-cli steps.rs moves a line by: the event's key, else its text folded by agent_core
+//! `lines::fold_line` (a `filed` event logs no key).
 
 use super::churn::{session_id, set};
 use crate::json::{self, Value};
@@ -91,12 +92,19 @@ fn kept<'a>(
 }
 
 /// A line that left the outbox: triage filed or joined it to a row of this project (a `filed` or
-/// `dup` with an id), or dropped it (an outbox `dropped` with no id).
+/// `dup` with an id), or dropped it, from the outbox or from the project's Inbox intake moved it
+/// to (a `dropped` with no id that is no row write, as notes-cli outbox.rs `turned_away` reads
+/// it; ar-10349: the gate's turn-aways counted as rows filed and never closed).
 fn left_outbox(v: &Value, project: &str) -> bool {
     let has_id = set(v.at("id"));
+    let from = v.at("from").as_str();
     match v.at("action").as_str() {
         Some("filed" | "dup") => ours(v, project) && has_id,
-        Some("dropped") => v.at("from").as_str() == Some("outbox") && !has_id,
+        Some("dropped") => {
+            !has_id
+                && v.at("stage").as_str() != Some("backlog")
+                && (from == Some("outbox") || from == Some(project))
+        }
         _ => false,
     }
 }
@@ -226,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn an_outbox_line_counts_by_its_tags_once_unless_triage_filed_or_dropped_it() {
+    fn an_outbox_line_counts_once_unless_triage_or_its_inbox_gate_filed_or_dropped_it() {
         let out = |text: &str, key: Option<&str>| {
             let k = key.map_or(String::new(), |k| format!(r#","key":"{k}""#));
             format!(
@@ -243,6 +251,11 @@ mod tests {
             r##"{"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-50","text":"#agent #p:agent-runtime fix(x): filed by triage #size/s"}"##.into(),
             out("#agent #p:agent-runtime fix(x): turned away", Some("fix x turned away")),
             r#"{"action":"dropped","from":"outbox","to":"","lane":"","key":"fix x turned away"}"#.into(),
+            out("#agent #p:agent-runtime fix(x): gate turned away", Some("fix x gate")),
+            r#"{"action":"moved","from":"outbox","to":"agent-runtime","lane":"","key":"fix x gate","stage":"intake"}"#.into(),
+            r#"{"action":"dropped","from":"agent-runtime","to":"","lane":"","key":"fix x gate","stage":"intake"}"#.into(),
+            out("#agent #p:agent-runtime fix(x): another's gate", Some("fix x theirs")),
+            r#"{"action":"dropped","from":"home-config","to":"","lane":"","key":"fix x theirs","stage":"intake"}"#.into(),
             out("#agent #p:agent-runtime fix(x): first keyless", Some("")),
             out("#agent #p:agent-runtime fix(x): second keyless", None),
         ]
@@ -257,6 +270,7 @@ mod tests {
                 "line:fix x line 1",
                 "line:fix x other",
                 "ar-50",
+                "line:fix x theirs",
                 "line:fix x first keyless",
                 "line:fix x second keyless",
             ]

@@ -5,7 +5,10 @@ description: >-
   bash entry through the front, as a node does. Every job that runs bats uses this after the
   checkout, and its job needs queue-bin. fail-before takes the merge base's build instead
   (fleet-bin-base) into a directory of its own, which tests/fail-before.sh copies into the base's
-  worktree. An artifact drops the mode bits, so the step sets them back.
+  worktree. An artifact drops the mode bits, so the step sets them back. The download runs a second
+  time when the first fails: a transient ECONNRESET listing the artifacts redded a shard before any
+  test ran (merge_group run 49479886951, ar-9753). The retry has no continue-on-error, so a download
+  that fails twice still fails the job.
 inputs:
   name:
     description: the artifact, fleet-bin (this checkout's build) or fleet-bin-base (the merge base's, a pull request only)
@@ -16,7 +19,14 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/download-artifact@v4
+    - id: download
+      uses: actions/download-artifact@v4
+      continue-on-error: true
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+    - if: steps.download.outcome == 'failure'
+      uses: actions/download-artifact@v4
       with:
         name: ${{ inputs.name }}
         path: ${{ inputs.path }}

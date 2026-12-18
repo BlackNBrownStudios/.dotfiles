@@ -129,7 +129,9 @@ EOF
 }
 
 @test "every NEEDS and STALLED reason fleet-sessions writes falls in a named class, never other" {
-  grep -oP 'echo "\K(NEEDS|STALLED) [^"]*' "$(tool_file fleet-sessions)" | sort -u > "$SANDBOX/reasons"
+  # the bash echoes (none left once the classifier moved) and the classifier's Rust strings (src/sessions/bucket.rs, ar-8094)
+  { grep -oP 'echo "\K(NEEDS|STALLED) [^"]*' "$(tool_file fleet-sessions)" || true
+    grep -oP '"\K(NEEDS|STALLED) [^"]*' "$(rust_text sessions/bucket.rs)"; } | sort -u > "$SANDBOX/reasons"
   [ "$(wc -l < "$SANDBOX/reasons")" -ge 10 ]
   run python3 -c '
 import importlib.util, sys

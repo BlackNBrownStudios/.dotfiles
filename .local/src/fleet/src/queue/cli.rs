@@ -506,10 +506,18 @@ fn op_hold_for(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `pr-state <ref>`: the PR's state (pr_state), empty when its forge cannot say.
-fn op_pr_state(c: &Call) -> Result<i32, String> {
+/// `pr-state <ref>`: the PR's state (pr_state), empty when its forge cannot say. `pr-state-now
+/// <ref>`: the same for a proof of a merge, read past a cached OPEN (pr_state_now).
+fn op_pr_state(c: &Call, now: bool) -> Result<i32, String> {
     let w = hold_world(c)?;
-    println!("{}", hold::Eval::new(&w).pr_state(c.word(0, "a PR ref")?));
+    let r = c.word(0, "a PR ref")?;
+    let mut e = hold::Eval::new(&w);
+    let state = if now {
+        e.pr_state_now(r)
+    } else {
+        e.pr_state(r)
+    };
+    println!("{state}");
     Ok(0)
 }
 
@@ -562,7 +570,7 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
         "overlaps" => &["--self", "--own-plan", "--held"],
-        "hold-for" | "pr-state" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
+        "hold-for" | "pr-state" | "pr-state-now" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
         "row-last-done" => &["--row"],
         _ => &[],
     }
@@ -629,7 +637,8 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
         "ask-pending" => op_ask_pending(c),
         "hold-for" => op_hold_for(c),
-        "pr-state" => op_pr_state(c),
+        "pr-state" => op_pr_state(c, false),
+        "pr-state-now" => op_pr_state(c, true),
         "hold-pending" => op_hold_pending(c),
         "grant-names" => op_grant_names(c),
         "stack-pr" => op_stack_pr(c),

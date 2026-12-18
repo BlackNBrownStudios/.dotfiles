@@ -15,7 +15,7 @@ hold_run() {
 }
 
 # hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
-# hold-pending, stack-pr). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
+# pr-state-now, hold-pending, stack-pr). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
 # read as no hold.
 hold_store() {
   hold_run "$@" || { local rc=$?; store_rc "$((rc == 1 ? 2 : rc))"; }
@@ -139,9 +139,11 @@ dead_ask_tag() {
 # ask_options <id> -> the ask's answer vocabulary, one option per line; nothing when it has none.
 ask_options() { aq_store ask-options "$1" --asks "$AQ_ASKS" || store_rc $?; }
 
-# pr_state <owner/repo#N> -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
-# cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds).
-pr_state() { hold_store pr-state "$1"; }
+# pr_state <owner/repo#N> [now] -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
+# cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds). With `now`, for a proof that
+# it merged (landed_pr, drop --done-by), only a cached MERGED answers and any other state is read from its forge now
+# (pr_state_now). Why: a cached OPEN from just before the merge refused every close for its TTL (ar-10270).
+pr_state() { hold_store "pr-state${2:+-now}" "$1"; }
 
 # gate_row <row> <profile> <lane> <tag>... -- add those gate tags to the board row through notes
 # (`ptask tag --add`), as unstart_row writes it. Fails when notes does, with the command in GATE_HINT.
