@@ -158,7 +158,7 @@ impl Cache {
         let read = off(move || {
             session_page::read(
                 &System,
-                &boards::shepherd_dir(),
+                &hub_core::shepherd::reader(boards::shepherd_dir()),
                 &id,
                 &table.rows,
                 &table.state,
@@ -169,7 +169,7 @@ impl Cache {
     }
 
     pub async fn capacity(&self) -> Result<Arc<Capacity>, String> {
-        let read = off(|| capacity::read_fleet(&System));
+        let read = off(|| capacity::read_fleet(hub_core::shepherd::read(&boards::shepherd_dir())));
         self.capacity.get((), read).await
     }
 

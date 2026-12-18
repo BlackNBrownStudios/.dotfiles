@@ -167,8 +167,8 @@ secondary convenience for an attended agent.
 
 ANSWERING IS STARTING. `answer` records the decision (no page: only the human answers) and
 queues its delivery, which `deliver` runs in the background (agent-ask-deliver.path): it types
-the answer into a live session, puts each waiting queue item the ask names whose session ended back
-in the queue with the decision in its next brief, and hands the id to `ask-resume`, which runs the ask's `resume`
+the answer into a live session, releases each queue item held on the ask (an `ask:<id>` tag: a run
+that stopped on the ask waits queued on one) with the decision in its next brief, and hands the id to `ask-resume`, which runs the ask's `resume`
 command (detached, through agentctl-run) and exits silently for an ask that has none. A prompt
 `resume` runs only when no live session has the answer (ask/deliver.rs start_resume): a live asker carries on. Every
 surface that answers - agent-web, fleet.sh, a bare CLI call - gets that for free, so no surface

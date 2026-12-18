@@ -736,6 +736,39 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ "$(field "$(item queued m)" handoffs)" = 1 ]
 }
 
+# 2026-12-17: a home-config worktree has only its `forgejo` remote, and agent-land's handoff past the cache
+# lifetime was refused there for want of an origin default branch (ar-10310).
+@test "handoff from a checkout whose only remote is its Forgejo one reads the trunk and the pushed branch there; refused naming forgejo while the branch is not pushed (ar-10310)" {
+  handoff_repo
+  # The forge: a bare repo on a host SO_FORGEJO_HOSTS lists, reached by ssh, which serves it from the sandbox.
+  git init -q --bare "$SANDBOX/forge/o/game.git"
+  printf '#!/usr/bin/env bash\ncd "%s/forge" && eval "git ${2#git-}"\n' "$SANDBOX" > "$SANDBOX/bin/ssh-forge"
+  chmod +x "$SANDBOX/bin/ssh-forge"
+  export GIT_SSH_COMMAND=ssh-forge GIT_SSH_VARIANT=simple SO_FORGEJO_HOSTS=git.example.test
+  git -C "$WT" remote remove origin
+  git -C "$WT" remote add forgejo git.example.test:o/game.git
+  # Forgejo-canonical, as home-config is: the trunk carries the mirror marker, the work is one commit past it.
+  git -C "$WT" checkout -q main
+  mkdir -p "$WT/.forgejo/workflows"
+  : > "$WT/.forgejo/workflows/mirror-to-github.yaml"
+  git -C "$WT" add .forgejo
+  git -C "$WT" -c user.email=t@t -c user.name=t commit -q -m marker
+  git -C "$WT" push -q forgejo main 2>/dev/null
+  git -C "$WT" checkout -q -B feat
+  git -C "$WT" -c user.email=t@t -c user.name=t commit -q --allow-empty -m work
+  "$AQ" add --project game --running --slug fj "fj" >/dev/null
+  # NEGATIVE CONTROL: the branch is not on the forge yet, and the refusal names the remote it must go to.
+  run "$AQ" handoff fj --note "$NOTE" --dir "$WT"
+  assert_failure
+  assert_output --partial "feat at $(git -C "$WT" rev-parse --short=12 HEAD) is not on forgejo: push it first (git push forgejo feat)"
+  [ -n "$(item running fj)" ]
+  git -C "$WT" push -q forgejo feat 2>/dev/null
+  run "$AQ" handoff fj --note "$NOTE" --dir "$WT"
+  assert_success
+  assert_output --partial "fj: handed off (1 of 2)"
+  assert_equal "$(jq -r '[.state, .salvage] | join("|")' <<<"$("$AQ" show fj --json)")" "queued|feat@$(git -C "$WT" rev-parse HEAD)"
+}
+
 @test "handoff --await parks the item in review on its own PR, no salvage, and a plain handoff clears it; AGENT_HANDOFF_MAX still refuses a third (ar-6496)" {
   handoff_repo
   git -C "$WT" push -q origin feat 2>/dev/null

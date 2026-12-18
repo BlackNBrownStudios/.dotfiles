@@ -10,7 +10,13 @@
 //! hub-cases causes [--repo NAME] [--since DAY] [--until DAY]
 //! hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]
 //! hub-cases check false-red|stale
+//! hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]
 //! ```
+//!
+//! `red-main` prints each test red on the base (main by default) that none of `--files` (one changed
+//! path a line, `-` for stdin) fixes and no passing pull_request run of the PR branch `--head` since
+//! the red began clears, one a line, and exits 1; with none it exits 0, and 2 when the
+//! ledger cannot be read (`hub_core::red_main`). agent-land asks it before a merge-queue enqueue.
 //!
 //! `check` is what Sentinel's `flake-false-red` and `flake-json-stale` watches run: it prints each
 //! problem with `flake.json` a line and exits 1, or prints nothing and exits 0
@@ -38,13 +44,14 @@ use hub_core::flake;
 use hub_core::flake_read;
 use hub_core::flake_watch;
 use hub_core::junit;
+use hub_core::red_main;
 use hub_core::session_actions::System;
 
 /// The wall time a pass keeps to when no `--budget-secs` is given: under the unit's 600 s start
 /// timeout, which `schedules-sync` has used some of.
 const BUDGET_SECS: u64 = 240;
 
-const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale";
+const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -360,6 +367,92 @@ fn check_main(args: &[String]) -> ExitCode {
     ExitCode::from(!problems.is_empty() as u8)
 }
 
+/// The flags of `hub-cases red-main`.
+struct RedMainArgs {
+    repo: String,
+    base: String,
+    hours: i64,
+    files: Option<String>,
+    head: String,
+}
+
+/// Parses `hub-cases red-main`'s flags; Err is the message to print before USAGE.
+fn red_main_args(args: &[String]) -> Result<RedMainArgs, String> {
+    let (mut repo, mut base, mut hours, mut files, mut head) = (
+        None,
+        "main".to_string(),
+        red_main::WINDOW_HOURS,
+        None,
+        String::new(),
+    );
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let v = it.next().ok_or(format!("{a} needs a value"))?;
+        match a.as_str() {
+            "--repo" => repo = Some(v.clone()),
+            "--base" => base = v.clone(),
+            "--hours" => hours = v.parse().map_err(|e| format!("--hours: {e}"))?,
+            "--files" => files = Some(v.clone()),
+            "--head" => head = v.clone(),
+            _ => return Err(format!("unknown argument {a}")),
+        }
+    }
+    let repo = repo.ok_or("red-main needs --repo")?;
+    Ok(RedMainArgs {
+        repo,
+        base,
+        hours,
+        files,
+        head,
+    })
+}
+
+/// The changed paths `--files` names, one a line: a file, `-` for stdin, or none.
+fn changed_files(files: Option<&str>) -> std::io::Result<std::collections::BTreeSet<String>> {
+    let text = match files {
+        None => String::new(),
+        Some("-") => std::io::read_to_string(std::io::stdin())?,
+        Some(f) => std::fs::read_to_string(f)?,
+    };
+    Ok(text
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// `hub-cases red-main`: the tests red on a repo's base branch that the given changed files do not
+/// fix, one a line; exit 1 when there is one, 2 on a bad argument or an unreadable ledger.
+fn red_main_main(args: &[String]) -> ExitCode {
+    let a = match red_main_args(args) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("hub-cases: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let changed = match changed_files(a.files.as_deref()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("hub-cases: --files: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let rows = match red_main::recent_rows(&cases::root(), &a.repo, a.hours) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("hub-cases: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let since = hub_core::jobs::now() - a.hours * 3600;
+    let held = red_main::held(&rows, &a.base, since, &changed, &a.head);
+    for red in &held {
+        println!("{}", red.line());
+    }
+    ExitCode::from(!held.is_empty() as u8)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
@@ -369,6 +462,7 @@ fn main() -> ExitCode {
         Some("causes") => return score_main(rest, true),
         Some("class-history") => return class_history_main(rest),
         Some("check") => return check_main(rest),
+        Some("red-main") => return red_main_main(rest),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
