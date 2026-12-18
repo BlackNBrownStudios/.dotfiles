@@ -481,8 +481,8 @@ hold_row() {
   prof="$(jq -r '.profile // ""' <<<"$row")"; text="$(jq -r .text <<<"$row")"
   details="$(jq -r '.details[]?' <<<"$row")"
   if [ "$DRY" = 1 ]; then printf 'would hold [%s] %s in a plan session: %s\n' "$p" "$id" "$text"; HELD=$((HELD + 1)); return 0; fi
-  local -a lanes=()
-  [ "$lane" = agent ] && lanes=(--owner agent)
+  local -a lanes=()   # fleet-dispatch start's own lane flag, not notes ptask's --owner
+  [ "$lane" = agent ] && lanes=(--agent)
   f="$(scratch_mktemp)"
   printf '%s\n' "Plan this board row before anything is built. The person asked for it and reviews the plan: $text" \
     ${details:+"Its detail lines:" "$details"} "" \
