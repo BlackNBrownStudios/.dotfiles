@@ -314,7 +314,7 @@ pub fn job_keep_gates(mode: &str, pulled: bool, after_rows: &str) -> Result<(), 
         return Ok(());
     }
     if !pulled {
-        return Err("--mode job goes straight into the queue only from a caller it takes (the human at a terminal, a session they opened or the hub; agent-land filing an After deploy: step): a board row cannot carry --run".into());
+        return Err("--mode job goes straight into the queue only from the human (a terminal, a session they opened, the hub) or agent-land (an After deploy: step): a board row cannot carry --run".into());
     }
     if !after_rows.is_empty() {
         return Err(format!(
