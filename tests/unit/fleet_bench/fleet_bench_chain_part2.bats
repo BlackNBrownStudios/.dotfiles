@@ -404,6 +404,29 @@ LIB
   run "$SUBJECT" chain
   assert_line --partial 'stale_urgent_d: oldest is tools:t-2, filed '
   check 'stale_urgent_d 5 (max 3)'
+  # an urgent row an #after/ or #at/ gate still holds cannot start, so its age is no fault (db-972, ar-10528)
+  GATES="$SANDBOX/gates.jsonl"
+  printf '#!/usr/bin/env bash\ncat %q\nexit 3\n' "$GATES" > "$SANDBOX/bin/gates-stub"; chmod +x "$SANDBOX/bin/gates-stub"
+  jq -cn '{tag: "after/t-9", state: "pending", why: "after t-9 (open)"}, {tag: "at/2026-12-19/0900", state: "pending", why: "at 2026-12-19 09:00"}' > "$GATES"
+  jq -c --arg d "$(date -u -d "@$((T0 - 5 * 86400))" +%F)" '.rows += [{project: "tools", owner: "agent", state: "open", id: "t-2", priority: "urgent", since: $d, tags: ["after/t-9"]},
+     {project: "tools", owner: "agent", state: "open", id: "t-4", priority: "urgent", since: $d, tags: ["at/2026-12-19/0900"]}]' "$BJSON.ok" > "$BJSON.gated"
+  cp "$BJSON.gated" "$BJSON"
+  BENCH_GATES_CMD=gates-stub run "$SUBJECT" chain --json
+  run jq -c '[.stale_urgent_d["7d"], .urgent_per_board["7d"]]' <<<"$output"
+  assert_output '[0,0]'
+  # negative control: once the gate clears the row counts, and a gate other than #after/ or #at/ (or a grant line) holds none out
+  jq -cn '{tag: "after/t-9", state: "clear", why: ""}, {tag: "at/2026-12-19/0900", state: "pending", why: "at 2026-12-19 09:00"},
+    {tag: "hold/x", state: "pending", why: "held"}, {tag: "after/t-8", state: "pending", why: "", row: "t-5"}' > "$GATES"
+  jq -c --arg d "$(date -u -d "@$((T0 - 5 * 86400))" +%F)" '.rows += [{project: "tools", owner: "agent", state: "open", id: "t-5", priority: "urgent", since: $d, tags: ["after/t-8", "hold/x"]}]' "$BJSON.gated" > "$BJSON"
+  BENCH_GATES_CMD=gates-stub run "$SUBJECT" chain --json
+  run jq -c '[.stale_urgent_d["7d"], .urgent_per_board["7d"]]' <<<"$output"
+  assert_output '[5,2]'
+  # and gates that cannot be read are ?, never 0
+  cp "$BJSON.gated" "$BJSON"
+  BENCH_GATES_CMD=false run "$SUBJECT" chain --json
+  run jq -c '[.stale_urgent_d["7d"], .urgent_per_board["7d"]]' <<<"$output"
+  assert_output '[null,null]'
+  restore
   # six triaged #urgent rows live on one board, past the cap of five (ar-2943)
   jq -c '.rows += [range(1; 7) | {project: "tools", owner: "agent", state: "open", id: "u-\(.)", priority: "urgent", tags: ["of/t-0"]}]
      + [{project: "game", owner: "agent", state: "open", id: "gu-1", priority: "urgent", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
