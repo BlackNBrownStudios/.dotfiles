@@ -367,7 +367,7 @@ fn hold_op(c: &Call) -> Result<(), Fail> {
             let reds = crate::streaks::streaks(&live);
             let green: Vec<_> = reds
                 .into_iter()
-                .filter(|s| !matches!(s.at("green"), json::Value::Null))
+                .filter(|s| s.at("green").truthy())
                 .collect();
             Ok(lines_of(&green))
         }

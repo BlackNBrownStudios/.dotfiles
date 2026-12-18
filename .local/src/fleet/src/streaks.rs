@@ -6,6 +6,7 @@
 
 use crate::clock;
 use crate::json::{self, Value};
+use std::collections::HashSet;
 
 /// The runs of each workflow that ran in the `stale_hours` before the newest run: a workflow
 /// deleted or renamed stops running, and its last red must not read red for ever. Runs with no
@@ -14,37 +15,45 @@ pub fn live(runs: Vec<Value>, stale_hours: f64) -> Result<Vec<Value>, String> {
     let newest = runs
         .iter()
         .map(|r| r.at("createdAt"))
-        .filter(|c| !matches!(c, Value::Null | Value::Bool(false)))
+        .filter(|c| c.truthy())
         .max_by(|a, b| json::cmp(a, b));
     let Some(newest) = newest else {
         return Ok(runs);
     };
     let t = clock::from_utc_iso(newest.as_str().ok_or("createdAt is not a string")?)?;
     let since = clock::utc_z((t as f64 - stale_hours * 3600.0).floor() as i64);
-    let stamp = |r: &Value| r.at("createdAt").as_str().unwrap_or("").to_string();
-    let live: Vec<Value> = runs
+    let path = |r: &Value| r.at("workflowPath").to_json();
+    let live: HashSet<String> = runs
         .iter()
-        .filter(|r| stamp(r).as_str() >= since.as_str())
-        .map(|r| r.at("workflowPath").clone())
+        .filter(|r| r.at("createdAt").as_str().unwrap_or("") >= since.as_str())
+        .map(path)
         .collect();
     Ok(runs
         .into_iter()
-        .filter(|r| {
-            live.iter()
-                .any(|p| json::cmp(p, r.at("workflowPath")).is_eq())
-        })
+        .filter(|r| live.contains(&path(r)))
         .collect())
 }
 
-/// A run that decided its workflow: completed, more than setup, and a success or a failure. A
-/// completed run with no conclusion is undecided.
-fn decided(r: &Value) -> bool {
+/// A run completed, more than setup, whose conclusion is one of `conclusions`.
+fn completed_as(r: &Value, conclusions: &[&str]) -> bool {
     r.at("status").as_str() == Some("completed")
         && !r.at("setupOnly").truthy()
-        && matches!(
-            r.at("conclusion").as_str(),
-            Some("success" | "failure" | "timed_out" | "startup_failure")
-        )
+        && r.at("conclusion")
+            .as_str()
+            .is_some_and(|c| conclusions.contains(&c))
+}
+
+const FAILED: &[&str] = &["failure", "timed_out", "startup_failure"];
+
+/// A run that failed its workflow: completed, more than setup, a failure, timeout or startup failure.
+pub fn failed(r: &Value) -> bool {
+    completed_as(r, FAILED)
+}
+
+/// A run that decided its workflow: a failure or a success. A completed run with no conclusion is
+/// undecided.
+fn decided(r: &Value) -> bool {
+    failed(r) || completed_as(r, &["success"])
 }
 
 /// Each workflow whose newest decided run is not a success: `{workflow, red, green}`, where `red`

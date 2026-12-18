@@ -42,15 +42,8 @@ fn plain_op(c: &Call) -> Result<i32, String> {
         "main-state" => {
             only(c, &["--partial", "--stale-hours"])?;
             exactly(c, 0)?;
-            let r = Rules {
-                partial: need(c, "--partial")?,
-                stale_hours: hours(c)?,
-                deploy_probes: "",
-                settle_min: 0,
-                suspects_max: 0,
-                stuck_runs: 0,
-            };
-            put(&health::main_state(&stdin_text(c)?, &r)?);
+            let (partial, h) = (need(c, "--partial")?, hours(c)?);
+            put(&health::main_state(&stdin_text(c)?, partial, h)?);
         }
         "pr-stuck" => {
             only(c, &["--runs", "--stale-hours"])?;

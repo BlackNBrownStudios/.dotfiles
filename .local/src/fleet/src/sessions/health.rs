@@ -47,25 +47,20 @@ fn rows(text: &str) -> Result<Vec<Value>, String> {
     }
 }
 
-fn unset(v: &Value) -> bool {
-    matches!(v, Value::Null | Value::Bool(false))
-}
-
 /// The red workflows of a branch's runs, partial runs (`partial`, an ERE over the run name) left
 /// out: they test part of a suite, so they neither clear nor raise a red.
-fn reds(text: &str, r: &Rules) -> Result<Vec<Red>, String> {
-    let partial = Ere::new(r.partial);
+fn reds(text: &str, partial_re: &str, stale_hours: f64) -> Result<Vec<Red>, String> {
+    let partial = Ere::new(partial_re);
     if !partial.ok() {
         return Err(format!(
-            "partial runs pattern does not compile: {}",
-            r.partial
+            "partial runs pattern does not compile: {partial_re}"
         ));
     }
     let all = rows(text)?
         .into_iter()
         .filter(|x| !partial.is_match(x.at("workflowName").as_str().unwrap_or("")))
         .collect();
-    let runs = streaks::live(all, r.stale_hours)?;
+    let runs = streaks::live(all, stale_hours)?;
     streaks::streaks(&runs)
         .iter()
         .map(|s| red_of(&runs, s))
@@ -80,14 +75,7 @@ fn red_of(runs: &[Value], s: &Value) -> Result<Red, String> {
         .filter(|x| json::cmp(x.at("workflowPath"), red.at("workflowPath")).is_eq())
         .filter(|x| x.at("createdAt").as_str().unwrap_or("") > since)
         .collect();
-    let failed_again = after.iter().any(|x| {
-        x.at("status").as_str() == Some("completed")
-            && !x.at("setupOnly").truthy()
-            && matches!(
-                x.at("conclusion").as_str(),
-                Some("failure" | "timed_out" | "startup_failure")
-            )
-    });
+    let failed_again = after.iter().any(|x| streaks::failed(x));
     let mut open = None;
     if !failed_again {
         for x in after
@@ -108,13 +96,13 @@ fn red_of(runs: &[Value], s: &Value) -> Result<Red, String> {
 }
 
 /// `workflow \t red sha \t green sha or - \t open epoch or -`, a line per red workflow.
-pub fn main_state(text: &str, r: &Rules) -> Result<String, String> {
+pub fn main_state(text: &str, partial: &str, stale_hours: f64) -> Result<String, String> {
     let mut out = String::new();
-    for x in reds(text, r)? {
-        let green = if unset(&x.green) {
-            "-".to_string()
-        } else {
+    for x in reds(text, partial, stale_hours)? {
+        let green = if x.green.truthy() {
             json::tsv_cell(&x.green)?
+        } else {
+            "-".to_string()
         };
         let open = x.open.map_or("-".to_string(), |t| t.to_string());
         let (wf, red) = (json::tsv_cell(&x.wf)?, json::tsv_cell(&x.red)?);
@@ -181,14 +169,17 @@ fn repo_name(url: &str) -> &str {
 /// suspects when there are `suspects_max` or fewer, kept in `blame_<slug>` for main_blame. An
 /// UNKNOWN marks the row blind.
 pub fn main_health(p: &Pass, dir: &str, r: &Rules) -> String {
-    let url = agent_core::forge::remote::git(dir, &["remote", "get-url", "origin"]);
-    let (Some(url), Some(slug)) = (url, git::repo_slug(dir, p.cache)) else {
+    let Some(slug) = git::repo_slug(dir, p.cache) else {
         return "OK".into();
     };
     let blame = p.file(&format!("blame_{slug}"));
-    let line = pass_fill(&p.file(&format!("main_{slug}")), || {
-        health_fill(p, dir, &url, &blame, r)
-    });
+    let line = pass_fill(
+        &p.file(&format!("main_{slug}")),
+        || match agent_core::forge::remote::git(dir, &["remote", "get-url", "origin"]) {
+            Some(url) => health_fill(p, dir, &url, &blame, r),
+            None => "OK\n".into(),
+        },
+    );
     let head: Vec<&str> = line
         .lines()
         .next()
@@ -213,11 +204,12 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
     let reds = match runs::branch_runs(p, dir, after_slash(&base)) {
         Err(4) => return format!("UNKNOWN\t-\t-\t{repo}\tledger\n"),
         Err(_) => return unknown,
-        Ok(text) => match reds(&text, r) {
+        Ok(text) => match reds(&text, r.partial, r.stale_hours) {
             Ok(x) => x,
             Err(_) => return unknown,
         },
     };
+    let probes = (!r.deploy_probes.is_empty()).then(|| Ere::new(r.deploy_probes));
     let (mut wfs, mut sha, mut settle, mut blamed) =
         (Vec::new(), String::new(), Some(0), String::new());
     for x in &reds {
@@ -232,8 +224,15 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
         settle = settle
             .zip(x.open)
             .map(|(s, o)| s.max(o + r.settle_min * 60));
-        let green = (!unset(&x.green)).then(|| json::join_cell(&x.green));
-        let (range, named) = range_of(dir, &wf, &red, green.as_deref(), r);
+        let green = x.green.truthy().then(|| json::join_cell(&x.green));
+        let (range, named) = range_of(
+            dir,
+            &wf,
+            &red,
+            green.as_deref(),
+            probes.as_ref(),
+            r.suspects_max,
+        );
         // No green: the oldest red in view slides as runs age out, so that fact names no sha.
         let one = match green {
             None => format!("{wf} ({range})"),
@@ -257,8 +256,15 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
 }
 
 /// A red workflow's range words and the PRs it names as suspects.
-fn range_of(dir: &str, wf: &str, red: &str, green: Option<&str>, r: &Rules) -> (String, Vec<u64>) {
-    if !r.deploy_probes.is_empty() && Ere::new(r.deploy_probes).is_match(wf) {
+fn range_of(
+    dir: &str,
+    wf: &str,
+    red: &str,
+    green: Option<&str>,
+    probes: Option<&Ere>,
+    suspects_max: usize,
+) -> (String, Vec<u64>) {
+    if probes.is_some_and(|e| e.is_match(wf)) {
         return ("probes a deployment".into(), Vec::new());
     }
     let Some(green) = green else {
@@ -280,7 +286,7 @@ fn range_of(dir: &str, wf: &str, red: &str, green: Option<&str>, r: &Rules) -> (
     prs.dedup();
     match prs.len() {
         0 => ("no PR in range".into(), prs),
-        n if n <= r.suspects_max => {
+        n if n <= suspects_max => {
             let words: Vec<String> = prs.iter().map(|n| format!("#{n}")).collect();
             (words.join(" "), prs)
         }
@@ -374,8 +380,9 @@ pub fn activity(p: &Pass, a: &Activity) -> String {
             "-" => agent_core::forge::remote::git(a.dir, &["rev-parse", "-q", "--verify", "HEAD"]),
             h => Some(h.to_string()),
         };
-        let runs = head.and_then(|h| Some((h, runs::branch_runs(p, a.dir, a.branch).ok()?)));
-        if let Some(ci) = runs.and_then(|(h, text)| ci_word(&text, &h, a.now)) {
+        let ci =
+            head.and_then(|h| ci_word(&runs::branch_runs(p, a.dir, a.branch).ok()?, &h, a.now));
+        if let Some(ci) = ci {
             return ci;
         }
     }
@@ -469,7 +476,7 @@ mod tests {
         ]);
         let t = clock::from_utc_iso("2026-12-01T10:03:00Z").unwrap();
         assert_eq!(
-            main_state(&runs, &RULES).unwrap(),
+            main_state(&runs, RULES.partial, 72.0).unwrap(),
             format!("Tests\tr2\tg1\t{t}\n")
         );
     }
@@ -481,14 +488,13 @@ mod tests {
             run("Tests", "completed", "timed_out", 3, "r3"),
             run("Tests", "queued", "", 4, "o4"),
         ]);
-        assert_eq!(main_state(&runs, &RULES).unwrap(), "Tests\tr2\t-\t-\n");
-        assert_eq!(main_state("", &RULES).unwrap(), "");
-        assert!(main_state("{}", &RULES).is_err());
-        let bad = Rules {
-            partial: "(",
-            ..RULES
-        };
-        assert!(main_state(&runs, &bad).is_err());
+        assert_eq!(
+            main_state(&runs, RULES.partial, 72.0).unwrap(),
+            "Tests\tr2\t-\t-\n"
+        );
+        assert_eq!(main_state("", RULES.partial, 72.0).unwrap(), "");
+        assert!(main_state("{}", RULES.partial, 72.0).is_err());
+        assert!(main_state(&runs, "(", 72.0).is_err());
     }
 
     #[test]
