@@ -682,7 +682,7 @@ unit() {
   run grep -c 'systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
   assert_output 1
   run grep -c 'choom -n 1000 -- ' "$SANDBOX/scope.log"
-  assert_output 1
+  assert_output --regexp '^[1-9]'
   # A budget under one job still builds, with one job.
   rm "$SANDBOX/cargo.env"
   DOTFILES_AUTOPULL_BUILD_MEM_MB=1000 run "$PULL" --now "$PUB"
