@@ -193,9 +193,7 @@ canary_lane_queue() {
   while IFS= read -r t; do
     { read -r id; read -r tproject; } < <(jq -r '.id, (.project // "")' <<<"$t")
     # A claude lane (the baseline has no harness) leaves out a task of a project whose share is full (--off-claude).
-    if [ -n "${off_claude:-}" ] && { [ -z "$harness" ] || [ "$harness" = claude ]; } && [[ ",$off_claude," == *",$tproject,"* ]]; then
-      continue
-    fi
+    if [ -n "${off_claude:-}" ] && { [ -z "$harness" ] || [ "$harness" = claude ]; } && [[ ",$off_claude," == *",$tproject,"* ]]; then continue; fi
     [ -z "$held" ] || harness_project_why "$BENCH_HARNESSES" "$harness" "$tproject" >/dev/null ||
       { off=$((off + 1)); continue; }
     slug=$(canary_slug "$id" "$week" "$lane") || { say "canary: lane '$lane' leaves no room for $id in a 40-char slug"; return 1; }
@@ -221,16 +219,17 @@ canary_lane_queue() {
 # pasted-content-id-454e-post-lauren-memoized-sky P4), "<condition>|<rep><TAB><id,id>" (rep 1 is empty: it has no rep
 # in its slug), rep 1 of every condition first: rep r
 # of a task under full, domain or minimal is due while it has fewer than r graded runs there, the runs `fleet-bench canary
-# ablate` scores, so a cell faulted or retired in its week is queued again the next and a scored one never. Nothing with no
-# set; says what is wrong and returns 1 with a malformed set (exit 5 from jq) or unreadable scores. The full arm runs the same brief as the two others (it ends the
+# ablate` scores, and no item of it in any week's titles (canary_known_load, 10d; canary_retire leaves a cell's item queued across
+# weeks), so a cell faulted in its week is queued again the next and a queued or scored one never. Nothing with no set; says what is wrong and returns 1 with a malformed set (exit 5 from jq) or unreadable scores. The full arm runs the same brief as the two others (it ends the
 # session, no wind-down) and pools into the baseline lane: a full-context run is the baseline condition.
 canary_ablation_due() {
   [ -r "$BENCH_CANARY_ABLATION" ] || return 0
-  jq -nr --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" "$JQ_LIB"'$a[0] as $cfg
+  jq -nr --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" --arg q "${CANARY_KNOWN:-}" "$JQ_LIB"'$a[0] as $cfg
     | if ($cfg.tasks | type == "array" and length > 0 and all(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]*$"))) and ($cfg.reps | type == "number" and . >= 1 and . == floor) then . else "" | halt_error(5) end
     | [$k | canary_graded | .[] | select((.harness // "claude") == "claude" and canary_ran)] as $ran
+    | [$q | splits("\n") | capture("^check\\(canary\\): (?<t>[^ ]+) [0-9]{4}w[0-9]{2} claude#(?<c>[a-z]+)(~(?<r>[0-9]+))?$") | "\(.t) \(.c) \(.r // "1")"] as $held
     | range(1; $cfg.reps + 1) as $r | ("full", "domain", "minimal") as $c
-    | [$cfg.tasks[] as $t | select([$ran[] | select(.id == $t and .context == $c)] | length < $r) | $t] | select(length > 0) | "\($c)|\(if $r == 1 then "" else $r end)\t\(join(","))"' 2>/dev/null || { [ $? = 5 ] && echo "the ablation set $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)" || echo "the canary scores are unreadable"; return 1; }
+    | [$cfg.tasks[] as $t | select(([$ran[] | select(.id == $t and .context == $c)] | length < $r) and ("\($t) \($c) \($r)" | IN($held[]) | not)) | $t] | select(length > 0) | "\($c)|\(if $r == 1 then "" else $r end)\t\(join(","))"' 2>/dev/null || { [ $? = 5 ] && echo "the ablation set $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)" || echo "the canary scores are unreadable"; return 1; }
 }
 
 # canary_ablation_take -> queues a task of the first due ablation cell that has one left, as a claude lane of its condition and

@@ -177,25 +177,17 @@ pending_gates() {
   gate_store pending-gates "$1" "$2" "$3" "$4" "$5" --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}"
 }
 
-# add_gates <slug> <after> <tags> -> sets AFTER_ITEMS to the item slugs of <after>, AFTER_ROWS to each
+# add_gates <slug> <after> <tags> -> sets AFTER_ROWS to each
 # <after> word that is an open row's id and no item's slug and whose gate is still pending, or an
 # outbox/<slug> whose line still waits for triage (ar-9763), and ADD_HOLD to
 # what the item's own after: and tags hold it on now, empty when it can start. An add the queue
 # takes waits on ADD_HOLD in queued/ (add_hold); a wait on a board row has no form on an item, so that add
-# is filed as its row gated #after/<id> (add_board_hold, board_gates). Dies on a hold that never releases.
+# is filed as its row gated #after/<id> (add_board_hold, writers.rs board_gates). Dies on a hold that never releases.
 # AQ_ROWS_FILED: the rows add --plan just filed, open with no board read to say so.
 add_gates() {
   local out
   out="$(gate_store add-gates "$1" "$2" "$3" --rows-filed "${AQ_ROWS_FILED-}")" || exit 1
-  IFS=$'\x1f' read -r -d $'\x1e' AFTER_ITEMS AFTER_ROWS ADD_HOLD <<<"$out"
-}
-
-# board_gates <slug> <tags> -> sets GATES to the board gate tags (no #, space-separated) of an add filed as
-# its board row (add_board_hold): pending_gates for ADD_HOLD, plus after/<id> for each AFTER_ROWS id and
-# each outbox/<slug> as given.
-board_gates() {
-  GATES="$(gate_store board-gates "$1" "$AFTER_ITEMS" "$2" --hold-why "$ADD_HOLD" --rows "$AFTER_ROWS" \
-    --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}")" || exit 1
+  IFS=$'\x1f' read -r -d $'\x1e' _ AFTER_ROWS ADD_HOLD <<<"$out"
 }
 
 # check_after <slugs> [<own slug>] -- die on an `after:` slug no item has, or one naming the item
@@ -233,7 +225,7 @@ dispatch_held() { gate_store dispatch-held "$1"; }
 
 # --- Intake admission (src/queue/admit.rs, its ops admitops.rs) ---------------------------------------
 
-# admit_run [hold_run] <op> <arg>... -- an admission op; one that reads the hold world (land-step) is named after hold_run.
+# admit_run [hold_run] <op> <arg>... -- an admission op; one that reads the hold world (add-admit) is named after hold_run.
 # Exit 0 is done and 1 the op's own no, each returned; AQ_EX_HELD, AQ_EX_GATED and AQ_EX_OWNED (a held add whose words
 # notes matched to a row already started, overflow_said `taken`) end the add with that exit; any
 # other exit is a refusal the op printed (`agent-queue: <why>`), which stops the whole command as `die` did, from
@@ -299,15 +291,6 @@ pull_ok() {
   aq_store pull-ok --signals "${sig#,}" || store_rc $?
 }
 
-# land_step <title> <first line> <pr> -> true when this add is a step of work under way: a queue item's session
-# files the landing of PRs that are still open (admit.rs land_step). cmd_add reads it once into under_way, which
-# pull_ok and story_owed pass: with intake closed, 20 such steps went to the board and notes refused each
-# (2026-12-05, ar-7743). An unread PR state (gh down) is not OPEN, so the add fails closed to the board.
-land_step() {
-  [ -n "$(caller_item)" ] && [[ "$1" =~ ^[Ll]and([^A-Za-z]|$) ]] || return 1
-  admit_run hold_run land-step --item "$(caller_item)" --title "$1" --line "$2" --pr "$3"
-}
-
 # overflow_row <project> <title> <priority> <epic> <want> <task> <gates> <name> [<tags>] -- an add the queue does
 # not take leaves its board row un-started, ranked as filed (`#requested` first) with the whole task under
 # it as its brief, carrying <gates> (board gate tags, no #) when it waits on any, and says so on stderr, and
@@ -349,15 +332,6 @@ job_admit() {
   case "$1" in oneshot | plan) [ -n "$2" ] || return 0 ;; esac   # the usual add: nothing to agree
   t="$(admit_run job-admit --mode "$1" --run "$2" --running "$3" --text "${text:-}")" || exit 1
   [ -z "$t" ] || text="$t"
-}
-
-# job_keep_gates <mode> <running> <from> <from_given> -- a job item is never filed as a board row: a row cannot carry
-# --run. It goes in only from a caller pull_ok takes, and waits on queue items, not a board row (admit.rs).
-job_keep_gates() {
-  local pulled=0
-  [ "$1" = job ] || return 0
-  ! pull_ok "$2" "$3" "$4" || pulled=1
-  admit_run job-keep-gates --mode "$1" --pulled "$pulled" --after-rows "${AFTER_ROWS:-}"
 }
 
 # row_door <row> <running> <project> -- --row is a session recording the row it works (--running), a link and

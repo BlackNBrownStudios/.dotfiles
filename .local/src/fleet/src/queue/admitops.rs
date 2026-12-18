@@ -1,19 +1,19 @@
 //! The store ops of intake admission (admit.rs): what the bash wrappers in lib/holds.sh call. Each
-//! takes its values as flags (a title or a command may start with `-`); land-step also reads the hold
-//! world its wrapper passes (`cli::HOLD_WORLD`).
+//! takes its values as flags (a title or a command may start with `-`). An add's land step and job
+//! gates are decided in its admit step (addsteps.rs, its op addstepops).
 //!
 //! Exit: 0 done (the answer on stdout); 1 the op's own no; admit::EX_HELD and admit::EX_GATED an add
 //! the queue does not take; 64 a call or a refusal the op prints as `agent-queue: <why>`.
 
 use super::admit::{self, Said};
-use super::cli::{hold_world, only_world, EX_NO};
-use super::{hold, writers};
+use super::cli::EX_NO;
+use super::writers;
 use crate::call::Call;
 use crate::clock;
 use std::path::{Path, PathBuf};
 
 /// The admission ops: each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 11] = [
+const OPS: [(&str, bool, &[&str]); 9] = [
     (
         "admission-log",
         false,
@@ -32,17 +32,11 @@ const OPS: [(&str, bool, &[&str]); 11] = [
         false,
         &["--days", "--log", "--runnable", "--json"],
     ),
-    ("land-step", true, &["--item", "--title", "--line", "--pr"]),
     ("job-check", false, &["--run", "--running"]),
     (
         "job-admit",
         false,
         &["--mode", "--run", "--running", "--text"],
-    ),
-    (
-        "job-keep-gates",
-        false,
-        &["--mode", "--pulled", "--after-rows"],
     ),
     ("row-guard", false, &["--row", "--shaped", "--from"]),
     (
@@ -143,19 +137,6 @@ fn op_admission(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-fn op_land_step(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let mut e = hold::Eval::new(&w);
-    let step = admit::land_step(
-        v(c, "--item"),
-        v(c, "--title"),
-        v(c, "--line"),
-        v(c, "--pr"),
-        |r| e.pr_state(r),
-    );
-    Ok(i32::from(!step))
-}
-
 /// Where the agentctl runner confs live: AGENTCTL_CONF_DIR, else the stowed ones.
 fn conf_dir() -> PathBuf {
     match std::env::var_os("AGENTCTL_CONF_DIR") {
@@ -207,27 +188,14 @@ fn refuse(msg: Option<String>, rc: i32) -> i32 {
 
 /// The op `c` names, none when it is not an admission op.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    let (_, world, own) = OPS.iter().find(|(o, _, _)| *o == c.op)?;
-    let flags = if *world {
-        only_world(c, own)
-    } else {
-        c.only(own)
-    };
-    if let Err(e) = flags {
+    if let Err(e) = c.owned_world(&OPS)? {
         return Some(Err(e));
     }
     Some(match c.op.as_str() {
         "admission-log" => op_admission_log(c),
         "admission" => op_admission(c),
-        "land-step" => op_land_step(c),
         "job-check" => admit::job_check(v(c, "--run"), v(c, "--running"), &conf_dir()).map(|()| 0),
         "job-admit" => op_job_admit(c),
-        "job-keep-gates" => admit::job_keep_gates(
-            v(c, "--mode"),
-            v(c, "--pulled") == "1",
-            v(c, "--after-rows"),
-        )
-        .map(|()| 0),
         "row-guard" => {
             admit::row_guard(v(c, "--row"), v(c, "--shaped"), v(c, "--from")).map(|()| 0)
         }
@@ -337,8 +305,6 @@ mod tests {
     fn the_guards_refuse_with_64() {
         let guard = [("--row", "x"), ("--shaped", ""), ("--from", "")];
         assert_eq!(call("row-guard", &guard), 64);
-        let keep = [("--mode", "job"), ("--pulled", "0"), ("--after-rows", "")];
-        assert_eq!(call("job-keep-gates", &keep), 64);
         assert_eq!(run(&["row-guard", "--nope", "x"]), 64, "an unknown flag");
     }
 

@@ -516,7 +516,7 @@ trainee_floor_start() {
   # A batch that could not be filed or started is logged, never the end of the pass (the queue may be locked).
   case "$rc" in 0 | "$FLOOR_SHUT") ;; *) say "trainee floor: the batch review did not file or start (rc $rc); the trainee slots still fill" ;; esac
   queued=${NEXT_QUEUED-$(next_items --points)}
-  local nb refused; refused=$(mktemp) || return 1
+  local nb refused; refused=$(scratch_mktemp) || return 1
   for h in "${hs[@]}"; do
     why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }
     it=$(trainee_queued_pick "$h" "$queued")
@@ -652,7 +652,7 @@ trainee_reason_key() {
 # A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
   local d prof w projects=() walks=() order
-  d=$(mktemp -d) || return 1
+  d=$(scratch_mktemp -d) || return 1
   # One board read: the projects' order, and each row's full brief (row_item), which a row's own
   # .details carries only up to DISPATCH_DETAIL_CHARS. Without it no row can be judged as promote
   # would queue it, so a failed read fails the walk.
@@ -752,7 +752,7 @@ cmd_trainee_pool() {
   local hs=() row why n ok lines dir w f i pids=() eligible nexts=() srcs rooms
   trainee_load; load_kinds
   mapfile -t hs < <(trainee_harnesses)
-  dir=$(mktemp -d) || return 1
+  dir=$(scratch_mktemp -d) || return 1
   trainee_rows >"$dir/rows" || { rm -rf "$dir"; return 1; }
   sed -i '/^$/d' "$dir/rows"
   n=$(wc -l <"$dir/rows")
