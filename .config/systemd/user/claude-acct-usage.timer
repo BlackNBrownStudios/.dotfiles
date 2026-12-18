@@ -1,5 +1,8 @@
 [Unit]
 Description=Publish Claude account usage every 15 minutes
+# Only an agent-store peer runs it: store-sync join writes this file and starts the timer. A CI-only
+# host never joined, and there each run failed or wrote a stray ~/.agent (ar-10533).
+ConditionPathExists=%h/.agent/.sync/peer
 
 # The usage endpoint has no event and rate-limits per token, so this samples, well above
 # claude-acct's own 5-minute cache.

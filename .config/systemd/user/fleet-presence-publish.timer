@@ -1,5 +1,8 @@
 [Unit]
 Description=Publish this machine's last human input to the store every 2 minutes
+# Only an agent-store peer runs it: store-sync join writes this file and starts the timer. A CI-only
+# host never joined, and there each run failed or wrote a stray ~/.agent (ar-10533).
+ConditionPathExists=%h/.agent/.sync/peer
 
 # A tmux keypress has no event to await, so this samples. 2 minutes is small against
 # fleet-presence's 30-minute away threshold and dispatch's pass cadence.

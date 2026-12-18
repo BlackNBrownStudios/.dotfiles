@@ -1,5 +1,8 @@
 [Unit]
 Description=Refresh the fleet state document every minute (the hub Sessions tab)
+# Only an agent-store peer runs it: store-sync join writes this file and starts the timer. A CI-only
+# host never joined, and there each run failed or wrote a stray ~/.agent (ar-10533).
+ConditionPathExists=%h/.agent/.sync/peer
 
 # git, gh and the transcripts have no change event to await, so this samples; fleet-state.path
 # adds a pass on each ask change. A pass is git and gh per session, which runs for much of that

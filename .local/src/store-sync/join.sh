@@ -21,6 +21,7 @@ cmd_join() {
       g merge -q --ff-only "refs/remotes/origin/$BRANCH" >/dev/null 2>&1 || die "the fast-forward to origin failed in $STORE"
       mkdir -p "$SYNC_DIR"; printf 'joined %s in place\n' "$(date -Is)" > "$(store_peer_file)"
       log "JOIN: $STORE is a peer clone in place at $(g rev-parse --short HEAD)"
+      start_skipped_timers
       return 0
     fi
   fi
@@ -49,6 +50,33 @@ cmd_join() {
   mkdir -p "$SYNC_DIR"; printf 'joined %s by a fresh clone\n' "$(date -Is)" > "$(store_peer_file)"
   [ -z "$moved" ] || carry_old "$moved"
   log "JOIN: $STORE is a fresh peer clone at $(g rev-parse --short HEAD)${moved:+; the old store is kept at $moved}"
+  start_skipped_timers
+}
+
+# start_skipped_timers -> one log line when it started a timer or failed to. A timer gated on the peer file
+# (ConditionPathExists=%h/.agent/.sync/peer: day-log, fleet-state, fleet-node-publish and the rest) was skipped
+# when this user manager came up unjoined, and systemd checks a condition only on a start, so it would wait for
+# the next boot (ar-10533). It starts each timer the stow wants that sits inactive on a failed condition; one
+# whose condition still fails is skipped again. A timer stopped on purpose passed its check, so it stays stopped.
+start_skipped_timers() {
+  local dir="$HOME/.config/systemd/user/timers.target.wants" units todo
+  command -v systemctl >/dev/null 2>&1 || return 0
+  [ -d "$dir" ] || return 0
+  mapfile -t units < <(find "$dir" -maxdepth 1 -name '*.timer' -printf '%f\n' | sort)
+  [ "${#units[@]}" -gt 0 ] || return 0
+  todo=$(systemctl --user show -p Id -p ActiveState -p ConditionResult -- "${units[@]}" 2>/dev/null | awk -F= '
+    function end_unit() { if (id != "" && p["ActiveState"] == "inactive" && p["ConditionResult"] == "no") print id; id = ""; split("", p) }
+    /^$/ { end_unit(); next }
+    $1 == "Id" { id = $2; next }
+    { p[$1] = $2 }
+    END { end_unit() }' | paste -sd ' ' -)
+  [ -n "$todo" ] || return 0
+  # shellcheck disable=SC2086 # unit names carry no spaces; one start for all of them
+  if systemctl --user start -- $todo 2>/dev/null; then
+    log "JOIN: started $todo, skipped until this machine joined"
+  else
+    log "JOIN: $todo did not start and wait for the next boot: systemctl --user start $todo"
+  fi
 }
 
 # carry_old <old dir>: merge the old store's own writes (its commits origin lacks, plus its dirty and untracked
