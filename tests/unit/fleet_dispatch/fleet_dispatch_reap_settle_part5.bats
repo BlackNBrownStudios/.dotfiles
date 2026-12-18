@@ -103,9 +103,9 @@ load 'common'
   assert_success
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md) || fail "the held item whose PR merged is still $(ls "$AGENT_QUEUE_DIR"/*/*-fix-crash.md)"
   assert_equal "$(qfield "$f" status)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok|o/game#12|$OID"
-  assert_output --partial 'closed queued item fix-crash (PR o/game#12 merged)'
+  assert_output --partial 'fix-crash not started: its PR o/game#12 already merged; closed done'
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
-  grep -qF 'reap: queue item fix-crash done: PR o/game#12 merged while it waited queued (held: core-only:' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the close"
+  grep -qF 'start: queue item fix-crash not started: its PR o/game#12 merged; closed done' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the close"
   for s in opn split part job; do
     [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"
     [ -z "$(qfield "$(qitem queued "$s")" merged)" ] || fail "$s recorded merged:"
@@ -113,5 +113,5 @@ load 'common'
   # A second pass closes nothing again.
   run cmd_reap
   assert_success
-  refute_output --partial 'closed queued item'
+  refute_output --partial 'already merged; closed done'
 }

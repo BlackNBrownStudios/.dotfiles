@@ -815,7 +815,8 @@ reap_ask_held() {
 # Every move is a compare-and-set on the state read here (`--if`), and a note is written only after
 # it: an item its session closed or a human requeued meanwhile is left as it is. So is one already queued
 # when read here: item_sessions lists none, so its session (on an ask) or a human requeued it after that
-# list, and it waits for its next start, PR or not, unless that PR merges first (settle_queued_merged closes it) (consoles-p3 failed so, 2026-11-13, ar-2267). merged: goes first,
+# list, and it waits for its next start, PR or not (consoles-p3 failed so, 2026-11-13, ar-2267), unless that PR merges
+# first: settle_queued_merged closes it then. merged: goes first,
 # since agent-queue closes an item with a PR ok only once it has one; it is the PR's fact either way.
 # A Codex or opencode run that ends without closing also records why (item_end, --end), named in the note; a failed close that read none records `stopped` (failed_end). A run that was blocked, not wrong, is not failed: one
 # with a pending ask for its item is held on it where ask_home puts it (its board row behind the ask,
@@ -1214,45 +1215,34 @@ settle_landed() {
   return 0
 }
 
-# settle_queued_merged -- a queued item whose own PRs all merged closes done ok, as settle_item closes one whose session
-# ended: merged: recorded first, then the close (reap_close_ok), then its row on merge proof (close_row open). Its PRs
-# are the union of pr: and open_pr:, each owner/repo#N, read REAP_PR_JOBS at a time (fan_out), and all must read MERGED:
-# ar-10195-settings-fixture kept an old merged pr: beside an open open_pr:. A job item, a partial (one PR of a split
-# landed) and one already recording merged: stay where they are. Why: item_sessions lists no queued item and reap_prs
-# reads only review ones, so an item requeued onto its PR and then held by a start gate never read the merge:
-# ucp-4534 sat behind core-only for 6 days after unity-core-playground#3821 merged (ar-10522).
+# settle_queued_merged -- a queued item whose own PRs all merged closes as a start would close it (start_merged). Its
+# PRs are the union of pr: and open_pr:, each owner/repo#N, read REAP_PR_JOBS at a time (fan_out), and all must read
+# MERGED: ar-10195-settings-fixture kept an old merged pr: beside an open open_pr:. A job item, a partial (one PR of a
+# split landed) and one already recording merged: stay where they are. Why: item_sessions lists no queued item, reap_prs
+# reads only review ones and start_merged runs only on a start, so an item requeued onto its PR and then held by a
+# start gate never read the merge: ucp-4534 sat behind core-only for 6 days after unity-core-playground#3821 merged
+# (ar-10522).
 settle_queued_merged() {
-  local items lines slug line st oid it pr held sess
+  local items lines line it
   local -a arr
   items=$(agent-queue list --json --state queued 2>/dev/null | jq -c 'select((.mode // "") != "job" and (.partial // "") != "yes" and (.merged // "") == "")
-    | ([.pr, .open_pr] | map(select((. // "") != "") | splits(" +")) | map(select(. != "")) | unique) as $p
+    | ([.pr, .open_pr | strings | splits(" +") | select(. != "")] | unique) as $p
     | select(($p | length) > 0 and all($p[]; test("^[^/ ]+/[^/# ]+#[0-9]+$"))) | .pr = ($p | join(" "))') || return 0
   [ -n "$items" ] || return 0
   mapfile -t arr <<<"$items"
   lines=$(fan_out "$REAP_PR_JOBS" queued_pr_line -- "${arr[@]}" 2>/dev/null) || :
-  # On fd 9: agent-queue and close_row below may read stdin.
-  while IFS=$'\t' read -r -u 9 slug line; do
-    read -r st oid _ <<<"$line"
-    [ "$st" = MERGED ] && [ -n "$oid" ] && [ "$oid" != - ] || continue
-    it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$items")
-    [ -n "$it" ] || continue
-    IFS=$'\x1f' read -r pr held sess < <(jq -r '[.pr, ((.hold // .outside_hold // "") | tostring), (.session // "-")] | join("\u001f")' <<<"$it")
-    oid=${oid//,/ }
-    AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=$pr" "merged=$oid" >/dev/null || { logline "reap: queue item $slug: PR $pr merged, but recording it failed"; continue; }
-    it=$(jq -c --arg m "$oid" '.merged = $m' <<<"$it")
-    reap_close_ok "$slug" "$it" "${sess:--}" queued "PR $pr merged while it was queued" || continue
-    logline "reap: queue item $slug done: PR $pr merged while it waited queued${held:+ (held: $held)}"
-    echo "closed queued item $slug (PR $pr merged)"
-    close_row "$slug" open
+  [ -n "$lines" ] || return 0
+  # On fd 9: agent-queue and close_row in start_merged may read stdin.
+  while IFS=$'\t' read -r -u 9 line it; do
+    start_merged "$(jq -r .slug <<<"$it")" "$it" "$line" || :
   done 9<<<"$lines"
   return 0
 }
-# queued_pr_line <item json> -> "<slug>\t<item_pr_state line>", one settle_queued_merged job; nothing when the read fails.
+# queued_pr_line <item json> -> "<item_pr_state line>\t<item json>" when its PRs all read MERGED, one settle_queued_merged job.
 queued_pr_line() {
-  local s line
-  s=$(jq -r .slug <<<"$1")
-  line=$(item_pr_state "$s" "$1") && [ -n "$line" ] || return 0
-  printf '%s\t%s\n' "$s" "$line"
+  local line
+  line=$(item_pr_state "$(jq -r .slug <<<"$1")" "$1") && [[ $line == 'MERGED '* ]] || return 0
+  printf '%s\t%s\n' "$line" "$1"
 }
 
 # reap -- settle the queue items whose session is gone (settle_item, then settle_row for an
