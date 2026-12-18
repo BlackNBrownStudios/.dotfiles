@@ -15,6 +15,7 @@ pub mod queue;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
+pub mod shepherd;
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
@@ -74,9 +75,9 @@ pub mod front {
         match tool {
             "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
             "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
-            "agent-ask" => Some(env!("FLEET_BASH_HASH_AGENT_ASK")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
+            "fleet-shepherd" => Some(env!("FLEET_BASH_HASH_FLEET_SHEPHERD")),
             _ => None,
         }
     }
@@ -103,6 +104,19 @@ pub mod front {
         let exe = std::env::current_exe()?;
         let text = exe.to_string_lossy();
         PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)).canonicalize()
+    }
+
+    /// `<checkout>/.local`, from this binary at `<checkout>/.local/src/fleet/target/release/<bin>`:
+    /// the shared bash libs sit in its `lib/`. Resolved from the binary, as `bash_dir` resolves a tool.
+    pub fn local() -> Result<PathBuf, String> {
+        let exe = own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+        match exe.ancestors().nth(5) {
+            Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
+            _ => Err(format!(
+                "{} is not under <checkout>/.local/src/fleet/target/release, so no shared lib can be found",
+                exe.display()
+            )),
+        }
     }
 
     /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
@@ -147,6 +161,24 @@ pub mod front {
         std::process::exit(code)
     }
 
+    /// Arguments as text, any bytes that are not UTF-8 replaced.
+    fn text(args: &[std::ffi::OsString]) -> Vec<String> {
+        args.iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// The `main` of a tool with no bash behind it: `--version` prints the version line (`bash
+    /// none`), and every other call is `run`'s, with the arguments as text.
+    pub fn main_native(tool: &str, run: fn(&[String]) -> i32) -> ! {
+        let args = text(&std::env::args_os().skip(1).collect::<Vec<_>>());
+        if args.len() == 1 && args[0] == "--version" {
+            println!("{}", version_line(tool));
+            std::process::exit(0);
+        }
+        std::process::exit(run(&args))
+    }
+
     /// A native verb: its arguments after the verb's name, and its exit code.
     pub type Verb = fn(&[String]) -> i32;
 
@@ -165,14 +197,8 @@ pub mod front {
     pub fn main_with(tool: &str, store: fn(&[String]) -> i32, verbs: &[(&str, Verb)]) -> ! {
         use std::os::unix::process::CommandExt;
         let args: Vec<_> = std::env::args_os().skip(1).collect();
-        let text = |from: usize| -> Vec<String> {
-            args[from..]
-                .iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect()
-        };
         if args.first().is_some_and(|a| a == "store") {
-            std::process::exit(store(&text(1)));
+            std::process::exit(store(&text(&args[1..])));
         }
 
         let exe = own_exe().unwrap_or_else(|e| {
@@ -209,7 +235,7 @@ pub mod front {
             .and_then(|a| verbs.iter().find(|(name, _)| a == name))
         {
             match skew(&dir) {
-                Ok(None) => std::process::exit(verb(&text(1))),
+                Ok(None) => std::process::exit(verb(&text(&args[1..]))),
                 Ok(Some(now)) => stale(now),
                 Err(e) => die(tool, EX_CONFIG, &e),
             }
@@ -258,6 +284,28 @@ pub(crate) mod test_util {
     pub fn write(p: &Path, body: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, body).unwrap();
+    }
+
+    /// A command at `<dir>/stub` that appends its words to `<dir>/stub.log`, prints `out` and exits
+    /// `rc`; its path, for a setting that names a command (`AGENT_ASK_QUEUE_CMD`).
+    pub fn logging_stub(dir: &Path, rc: i32, out: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let (cmd, log, body) = (dir.join("stub"), dir.join("stub.log"), dir.join("stub.out"));
+        write(&body, out);
+        let script = format!(
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >>'{}'\ncat '{}'\nexit {rc}\n",
+            log.display(),
+            body.display()
+        );
+        write(&cmd, &script);
+        fs::set_permissions(&cmd, fs::Permissions::from_mode(0o755)).unwrap();
+        cmd.to_string_lossy().into_owned()
+    }
+
+    /// The words of the last call to [`logging_stub`] in `dir`.
+    pub fn stub_last_call(dir: &Path) -> String {
+        let log = fs::read_to_string(dir.join("stub.log")).unwrap_or_default();
+        log.lines().last().unwrap_or_default().to_string()
     }
 }
 
@@ -420,14 +468,14 @@ mod tests {
     }
 
     #[test]
-    fn skew_is_none_for_the_agent_ask_it_was_built_against() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-ask");
+    fn skew_is_none_for_the_fleet_sessions_it_was_built_against() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-sessions");
         assert_eq!(front::skew(&here).unwrap(), None);
     }
 
     #[test]
-    fn skew_is_none_for_the_fleet_sessions_it_was_built_against() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-sessions");
+    fn skew_is_none_for_the_fleet_shepherd_it_was_built_against() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-shepherd");
         assert_eq!(front::skew(&here).unwrap(), None);
     }
 
@@ -440,9 +488,18 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["claude-acct", "agent-ask", "fleet-bench", "fleet-sessions"] {
+        for other in [
+            "claude-acct",
+            "fleet-bench",
+            "fleet-sessions",
+            "fleet-shepherd",
+        ] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("agent-land"), None);
+        assert!(
+            front::version_line("agent-ask").ends_with(" bash none"),
+            "agent-ask is all Rust: no bash to be stale against"
+        );
     }
 }

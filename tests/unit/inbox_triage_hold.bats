@@ -24,7 +24,7 @@ setup() {
 
 @test "a line a paused board refuses is left in its inbox as paused, never sent to improvements (ar-6777)" {
   file_line() { FILE_GATE_WHY="$PAUSE_WHY"; return 6; }
-  run file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --lane agent
+  run file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --owner agent
   assert_failure 2
   [ ! -e "$LOG/improve" ] || fail "sent to improvements: $(cat "$LOG/improve")"
   run cat "$LOG/left"
@@ -34,7 +34,7 @@ setup() {
 @test "any other exit 6 not in the gate's words is the board's refusal, left with its words; no cap is read" {
   file_line() { FILE_GATE_WHY="scratch has no room for a new agent row"; return 6; }
   notes() { echo "notes $*" >>"$LOG/notes"; return 0; }
-  run file_routed outbox 'fix(x): a line #agent' 'fix(x): a line #agent' scratch '' 0 --lane agent --want outbox
+  run file_routed outbox 'fix(x): a line #agent' 'fix(x): a line #agent' scratch '' 0 --owner agent --want outbox
   assert_failure 2
   [ ! -e "$LOG/improve" ] || fail "sent to improvements: $(cat "$LOG/improve")"
   run cat "$LOG/left"
@@ -44,7 +44,7 @@ setup() {
 
 @test "an exit 6 in the gate's words goes to improvements (negative control)" {
   file_line() { FILE_GATE_WHY="scratch takes a session's row only as an evidenced fault at urgent or high"; return 6; }
-  file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --lane agent || true
+  file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --owner agent || true
   run cat "$LOG/improve"
   assert_output --partial 'intake gate: no evidenced fault'
   [ ! -e "$LOG/left" ] || fail "left, though the gate refused it: $(cat "$LOG/left")"
@@ -53,34 +53,36 @@ setup() {
 @test "every line reaches notes and an epic is made for its rows; no count holds either back (the human, 2026-12-08)" {
   file_line() { printf '%s\n' "$*" >>"$LOG/filed"; return 0; }
   for t in 'fix(x): the board is down #urgent #why/outage #agent' 'chore(x): tidy #agent' 'fix(x): phase #origin/plan #agent'; do
-    file_routed outbox "$t" "$t" scratch '' 0 --lane agent --want outbox
+    file_routed outbox "$t" "$t" scratch '' 0 --owner agent --want outbox
   done
   [ ! -e "$LOG/left" ] || fail "left before notes ran: $(cat "$LOG/left")"
   run grep -c . "$LOG/filed"
   assert_output 3
   epic_new() { echo made >>"$LOG/epic"; echo sc-9; }
   EPIC_TWIN=""
-  file_routed outbox 'two faults' 'two faults' scratch 'feat(x): an epic' 2 'fix(x): down #why/outage #agent' 'fix(y): tidy #agent' --lane agent --want outbox
+  file_routed outbox 'two faults' 'two faults' scratch 'feat(x): an epic' 2 'fix(x): down #why/outage #agent' 'fix(y): tidy #agent' --owner agent --want outbox
   [ -e "$LOG/epic" ] || fail "no epic was made"
 }
 
 # A paused line waits while its board stays paused and is asked again once it reopens; one the board
-# refused in other words waits out its day; a line left for another reason is asked again once the
-# scripts change (ar-8223 counted the cap's held lines here).
-@test "record_seen keeps a paused line seen only while its board is paused, and a refused one only on its day" {
+# refused in other words waits out its day; a line left for another reason, or one notes refused, is
+# asked again once the scripts change (ar-8223 counted the cap's held lines here; ar-10096 the refused).
+@test "record_seen keeps a paused line seen only while its board is paused, a board-refused one only on its day, and a notes refusal until the scripts change" {
   RECORD="$LOG/ingest.jsonl"
   printf '%s\n' \
     '{"ts":"2026-11-29T01:00:00-08:00","action":"left","from":"scratch","why":"paused: scratch: scratch is paused for intake","text":"fix(x): one #agent"}' \
     '{"ts":"2026-11-29T01:00:01-08:00","action":"left","from":"scratch","why":"held: cap scratch: no room today for 1 new agent rows past the gate","text":"fix(x): two #agent"}' \
     '{"ts":"2099-01-01T00:00:00-08:00","action":"left","from":"scratch","why":"no new row","text":"fix(x): three #agent"}' \
-    '{"ts":"2099-01-02T23:00:00-08:00","action":"left","from":"scratch","why":"the board refused it: scratch is full","text":"fix(x): four #agent"}' >"$RECORD"
+    '{"ts":"2099-01-02T23:00:00-08:00","action":"left","from":"scratch","why":"the board refused it: scratch is full","text":"fix(x): four #agent"}' \
+    '{"ts":"2026-11-29T01:00:02-08:00","action":"refused","from":"scratch","why":"Error: #why/red-main is a #high reason, but the row is #normal","text":"fix(x): five #agent"}' \
+    '{"ts":"2099-01-01T00:00:01-08:00","action":"refused","from":"scratch","why":"Error: not type(area): title","text":"fix(x): six #agent"}' >"$RECORD"
   script="$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   PAUSED=$'other\nscratch' TODAY=2099-01-02
   rec="$(record_seen "$script")"
-  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): four #agent","scratch\tfix(x): one #agent","scratch\tfix(x): three #agent"]'
+  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): four #agent","scratch\tfix(x): one #agent","scratch\tfix(x): six #agent","scratch\tfix(x): three #agent"]'
   PAUSED="other" TODAY=2099-01-03
   rec="$(record_seen "$script")"
-  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): three #agent"]'
+  assert_equal "$(jq -c '.seen | keys' <<<"$rec")" '["scratch\tfix(x): six #agent","scratch\tfix(x): three #agent"]'
 }
 
 # An unfiled (was <id>) line left while its project's dispatch is core or off waits while the switch

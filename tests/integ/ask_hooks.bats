@@ -226,10 +226,10 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   assert_success
   assert_not_called 'ptask demo'
   "$AGENT_ASK" deliver --all 2>/dev/null
-  assert_called "ptask demo --agent add chore(ask): ship it? -> answered: now (ask $a) #size/s"
+  assert_called "ptask demo --owner agent add chore(ask): ship it? -> answered: now (ask $a) #size/s"
   # The human's answer files on the ask channel, which the daily intake cap never refuses.
   assert_called "(ask $a) #size/s --origin agent-ask --want ask"
-  [ "$(calls | grep -c 'ptask demo --agent add')" -eq 1 ]
+  [ "$(calls | grep -c 'ptask demo --owner agent add')" -eq 1 ]
   assert_not_called '#it'
 }
 
@@ -310,7 +310,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   assert_line 'status: answered'; assert_line 'delivery: failed'
   assert_line "delivery_note: it did not submit in dotfiles; the answer is in that session's input box; a board row carries it"
   # The session never read it, and no resume takes it, so it is filed as work (2026-11-20: fVKDIo).
-  assert_called "ptask demo --agent add chore(ask): one? -> answered: yes (ask $a) #size/s"
+  assert_called "ptask demo --owner agent add chore(ask): one? -> answered: yes (ask $a) #size/s"
 }
 
 @test "an answer whose pane another send holds (agent-panel send exit 75) records that nothing was typed" {
@@ -360,7 +360,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   b="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo 'two?')"
   "$AGENT_ASK" answer "$b" now 2>/dev/null
   SETTINGS_OVERRIDES=/dev/null "$AGENT_ASK" deliver "$b" 2>/dev/null
-  assert_called "ptask demo --agent add chore(ask): two? -> answered: now (ask $b)"
+  assert_called "ptask demo --owner agent add chore(ask): two? -> answered: now (ask $b)"
 }
 
 # -- delivery: the answer is recorded at once and delivered in the background --
@@ -392,7 +392,7 @@ delivery() { sed -n 's/^delivery: //p' "$HOME/.agent/asks/demo/$1.md"; }
   "$AGENT_ASK" deliver --all 2>/dev/null
   run --separate-stderr "$AGENT_ASK" deliver "$a"
   assert_success; [[ "$stderr" == *"$a has no delivery waiting"* ]]
-  [ "$(calls | grep -c 'ptask demo --agent add')" -eq 1 ]
+  [ "$(calls | grep -c 'ptask demo --owner agent add')" -eq 1 ]
   assert_not_called "(ask $old)"
 }
 
@@ -404,7 +404,7 @@ delivery() { sed -n 's/^delivery: //p' "$HOME/.agent/asks/demo/$1.md"; }
   assert_not_called 'ptask'
   AGENT_ASK_DELIVERY_STALE=0 "$AGENT_ASK" deliver --all 2>/dev/null
   assert_equal "$(delivery "$a")" done
-  [ "$(calls | grep -c 'ptask demo --agent add')" -eq 1 ]
+  [ "$(calls | grep -c 'ptask demo --owner agent add')" -eq 1 ]
   # An answer queued while a run delivers stays queued for the next pass, which --all runs.
   local real; real="$(command -v notes)"
   printf '#!/usr/bin/env bash\n[ -e %q ] || { : > %q; sed -i "s/^delivery: delivering/delivery: queued/" %q; }\nexec %q "$@"\n' \
@@ -412,7 +412,7 @@ delivery() { sed -n 's/^delivery: //p' "$HOME/.agent/asks/demo/$1.md"; }
   sed -i 's/^delivery: done/delivery: queued/' "$f"
   PATH="$SANDBOX:$PATH" "$AGENT_ASK" deliver --all 2>/dev/null
   assert_equal "$(delivery "$a")" done
-  [ "$(calls | grep -c 'ptask demo --agent add')" -eq 3 ]
+  [ "$(calls | grep -c 'ptask demo --owner agent add')" -eq 3 ]
 }
 
 @test "a failed delivery stays on the record until the human reads it" {

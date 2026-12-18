@@ -10,8 +10,8 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners, store, story,
-    storyops, tags, takesops,
+    addops, addrun, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent,
+    lock, miss, owners, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -25,16 +25,9 @@ pub const EX_NO: i32 = 1; // mechanism: the exit contract the bash wrappers read
 pub use crate::call::EX_USAGE;
 pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
-pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, LOCK_BUSY in the bash entry
+pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-const SWITCHES: [&str; 6] = [
-    "--shared",
-    "--held",
-    "--board-gate",
-    "--add-stacks",
-    "--json",
-    "--all",
-];
+const SWITCHES: [&str; 5] = ["--shared", "--held", "--board-gate", "--json", "--all"];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
     "--dir",
@@ -69,6 +62,16 @@ impl Call {
     pub(crate) fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>> {
         let (_, own) = ops.iter().find(|(o, _)| *o == self.op)?;
         Some(self.only(own))
+    }
+
+    /// `owned` for ops that each say whether they read the hold world: its flags allowed too.
+    pub(crate) fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>> {
+        let (_, world, own) = ops.iter().find(|(o, _, _)| *o == self.op)?;
+        Some(if *world {
+            only_world(self, own)
+        } else {
+            self.only(own)
+        })
     }
 
     pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
@@ -134,6 +137,23 @@ fn op_lock(c: &Call) -> Result<i32, String> {
         lock::Took::Held(_) => Ok(0),
         lock::Took::Busy => Ok(busy_named(&t)),
     }
+}
+
+/// lock(): the queue's exclusive lock, taken in this process on its own `.lock` open (close-on-exec,
+/// so no child keeps it), the dir made first. `Err(rc)` when the lock stayed busy, its miss written.
+pub(super) fn take_exclusive(c: &Call, dir: &Path) -> Result<Result<File, i32>, String> {
+    std::fs::create_dir_all(dir).map_err(|_| format!("cannot create {}", dir.display()))?;
+    let t = c.taker()?;
+    let f = File::create(dir.join(".lock"))
+        .map_err(|_| format!("cannot open the queue lock in {}", dir.display()))?;
+    Ok(
+        match lock::take(&t, f, lock::Mode::Exclusive)
+            .map_err(|e| format!("cannot take the queue lock in {}: {e}", dir.display()))?
+        {
+            lock::Took::Held(held) => Ok(held),
+            lock::Took::Busy => Err(busy_named(&t)),
+        },
+    )
 }
 
 fn busy_named(t: &lock::Taker) -> i32 {
@@ -423,7 +443,7 @@ fn op_overlaps(c: &Call) -> Result<i32, String> {
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by the bash `hold_store`.
-pub(crate) const HOLD_WORLD: [&str; 14] = [
+pub(crate) const HOLD_WORLD: [&str; 12] = [
     "--asks",
     "--ask-bin",
     "--hold-bin",
@@ -435,8 +455,6 @@ pub(crate) const HOLD_WORLD: [&str; 14] = [
     "--prio-words",
     "--glue",
     "--now",
-    "--add-stacks",
-    "--add-project",
     "--map",
 ];
 
@@ -462,8 +480,8 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
             .map(String::from)
             .collect(),
         now: c.flag("--now").map(String::from),
-        add_stacks: c.flag("--add-stacks").is_some(),
-        add_project: c.flag("--add-project").unwrap_or("").into(),
+        add_stacks: false,
+        add_project: String::new(),
         glue: c.need("--glue")?.into(),
         map: c.need("--map")?.into(),
     })
@@ -649,6 +667,9 @@ pub fn run(args: &[String]) -> i32 {
         if let Some(r) = gateops::op(&c)
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
+            .or_else(|| addstepops::op(&c))
+            .or_else(|| addrun::op(&c))
+            .or_else(|| itemevent::op(&c))
             .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))

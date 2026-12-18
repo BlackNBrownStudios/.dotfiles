@@ -191,8 +191,8 @@ load 'common'
   # nothing is left queued behind a closed item, and the unrelated item is untouched
   run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
   assert_output "rz "
-  assert_called "ptask game --agent unstart gm-1"
-  assert_called "ptask game --agent unstart gm-2"
+  assert_called "ptask game --owner agent unstart gm-1"
+  assert_called "ptask game --owner agent unstart gm-2"
   assert_called "--action item-cancelled"
   assert_called "--by sess-9 --why returned: out of focus"
 }
@@ -204,7 +204,7 @@ load 'common'
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" return ua --why "back"
   assert_failure
-  assert_output --partial "ua is returned, but its board row gm-5 on game was not un-started: notes ptask game --agent unstart gm-5"
+  assert_output --partial "ua is returned, but its board row gm-5 on game was not un-started: notes ptask game --owner agent unstart gm-5"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-ua.md)" end_reason)" = returned ]
 }
 
@@ -247,7 +247,7 @@ load 'common'
   assert_success
   [ -z "$(item queued ga)" ] && [ -z "$(item queued gb)" ]
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gb.md)" end_reason)" = returned ]
-  assert_called "ptask game --agent unstart gm-7"
+  assert_called "ptask game --owner agent unstart gm-7"
 }
 
 @test "a session drops the human's work only on an answered ask that names the whole chain, and closes nothing otherwise" {
@@ -268,7 +268,7 @@ load 'common'
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --why "out of focus" --ask h2 --drop
   assert_success
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gb.md)" cancel_why)" = "out of focus (ask h2)" ]
-  assert_called "ptask game --agent drop gm-8"
+  assert_called "ptask game --owner agent drop gm-8"
 }
 
 @test "return follows only the items that wait on it, and an item that waits on two returns with either" {
@@ -312,10 +312,10 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
     [ "$(field "$f" cancel_cause)" = "returned with fa, which closed failed (end timeout)" ]
   done
   # Each row waits again on the row before it, the failed one included, and goes back un-started.
-  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --agent tag --add after/gm-2 gm-3"
-  assert_called "ptask game --agent unstart gm-2"
-  assert_called "ptask game --agent unstart gm-3"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --owner agent tag --add after/gm-2 gm-3"
+  assert_called "ptask game --owner agent unstart gm-2"
+  assert_called "ptask game --owner agent unstart gm-3"
   assert_called "--by reaper --why returned: fa failed"
   [ -z "$(asks)" ]
   run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
@@ -343,7 +343,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   assert_called "--stage queue --action item-set --from game --item fb"
   assert_called "after=ft: fa failed, ft took over its PR"
   [ -z "$(asks)" ]
-  run grep -c "ptask game --agent unstart" "$NOTES_FIXTURE/calls.log"
+  run grep -c "ptask game --owner agent unstart" "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # It is held on ft now, and the hold clears when ft lands.
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"fb\") | .hold // \"\"'"
@@ -398,6 +398,32 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   # The old path ran: fb went back to its row.
   [ "$(field "$(done_item fb)" end_reason)" = returned ]
   [ -z "$(item queued fb 2>/dev/null)" ]
+}
+
+# ar-10204: settle-after --all held the exclusive lock past LOCK_WAIT while the taker search forked awk per active
+# item (~290 items, 187 lock misses on 2026-12-17). The awk calls made under the lock must not grow with the queue.
+@test "a failed blocker's settle runs as many awk calls under the queue lock with 20 more live items as without (ar-10204)" {
+  settle_fd 2
+  local real; real="$(command -v awk)"
+  printf '#!/usr/bin/env bash\nflock -n -x -E 75 "$AGENT_QUEUE_DIR/.lock" true 2>/dev/null; [ $? != 75 ] || echo awk >> "$NOTES_FIXTURE/awk-locked.log"\nexec %s "$@"\n' "$real" > "$SANDBOX/bin/awk"
+  chmod +x "$SANDBOX/bin/awk"
+  # settle <a> <b>: <b> waits on <a>, which closes failed; prints the awk calls made under the lock meanwhile.
+  settle() {
+    "$AQ" add --project game --from shepherd --slug "$1" "a" >/dev/null
+    legacy "$2" "after: $1" --project game --from shepherd "b" >/dev/null
+    "$AQ" set "$1" row=game:gm-1 >/dev/null; "$AQ" set "$2" row=game:gm-2 >/dev/null
+    "$AQ" move "$1" running >/dev/null
+    "$AQ" set "$1" pr=o/game#7 >/dev/null
+    : > "$NOTES_FIXTURE/awk-locked.log"
+    "$AQ" move "$1" done --status failed >/dev/null 2>&1
+    grep -c . "$NOTES_FIXTURE/awk-locked.log" || true
+  }
+  few="$(settle fa fb)"
+  for i in $(seq 1 20); do "$AQ" add --project game --running --slug "live$i" "live $i #of/x"; "$AQ" set "live$i" pr="o/game#$((100 + i))"; done
+  many="$(settle ga gb)"
+  [ "$(field "$(done_item gb)" end_reason)" = returned ]
+  [ "$few" -gt 0 ]
+  [ "$many" = "$few" ] || { echo "awk calls under the lock: $few with 0 more live items, $many with 20 more"; false; }
 }
 
 @test "re-gating a plan phase marks its after: by hand, and every item in the chain loses its dead_ask (ar-9661)" {
@@ -456,8 +482,8 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   assert_success
   [ "$(field "$(done_item hb)" end_reason)" = returned ]
   [ "$(field "$(done_item hb)" cancel_why)" = "ha failed (ask $id)" ]
-  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --agent unstart gm-2"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --owner agent unstart gm-2"
 }
 
 @test "a failed phase whose row has no tries left, or that has no row, asks instead of returning (ar-6144)" {
@@ -497,7 +523,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   run "$AQ" settle-after --all
   assert_success
   [ "$(field "$(done_item db)" end_reason)" = returned ]
-  assert_called "ptask game --agent unstart gm-2"
+  assert_called "ptask game --owner agent unstart gm-2"
   # NEGATIVE CONTROL: the item after an ok close is released and left alone.
   [ -n "$(item queued ob)" ]
   [ -z "$("$AQ" show ob --json | jq -r '.hold // ""')" ]
@@ -548,12 +574,12 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   for s in dc dd dm dj; do [ "$(field "$(done_item $s)" end_reason)" = returned ]; done
   [ "$(field "$(done_item dd)" cancel_cause)" = "returned with dc" ]
   # Each row takes the closed ask's gate, for the board to settle, and the row after it waits on it.
-  assert_called "ptask game --agent tag --add ask/c1/go gm-1"
-  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --agent tag --add ask/o1/go gm-4"
+  assert_called "ptask game --owner agent tag --add ask/c1/go gm-1"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --owner agent tag --add ask/o1/go gm-4"
   # A gate on an ask that does not exist goes nowhere: the row goes back with no gate.
   assert_not_called "ask/m1"
-  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --agent unstart $r"; done
+  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --owner agent unstart $r"; done
   assert_called "--why returned: its ask:c1=go hold never releases"
   [ -n "$(item queued dp)" ]
   assert_not_called "gm-5"
@@ -896,9 +922,9 @@ already"
   "$AQ" set hd row=game:gm-4
   : > "$NOTES_FIXTURE/calls.log"
   for s in ha hb gm-3 hd; do "$AQ" return "$s" --why "back" >/dev/null; done
-  run grep -cE ' ptask game --agent (edit|tag) ' "$NOTES_FIXTURE/calls.log"
+  run grep -cE ' ptask game --owner agent (edit|tag) ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --agent unstart $r"; done
+  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --owner agent unstart $r"; done
 }
 
 @test "a partial merge cannot close ok or release after items" {

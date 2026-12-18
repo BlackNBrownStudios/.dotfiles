@@ -93,13 +93,13 @@ git -C . merge-base --is-ancestor fedcba9876543210fedcba9876543210fedcba98 origi
 git -C . rev-parse --short fedcba9876543210fedcba9876543210fedcba98
 dotfiles-autopull --now . --bg
 schedules-sync sync-prs o/r
-notes ptask agent-runtime --agent retire --origin agent-land --within ledger:o/r:unlisted --keep
+notes ptask agent-runtime --owner agent retire --origin agent-land --within ledger:o/r:unlisted --keep
 notes ingest record --stage land --action merged --from dotfiles --item ship --id ship it --pr o/r#42 --sha fedcba9876543210fedcba9876543210fedcba98 -- ship
 gh pr view 42 --json body -q .body
 git show origin/main:.agent-land/after-merge
 notes ingest record --stage queue --action item-set --from dotfiles --item ship --id ship it --pr o/r#42 --sha fedcba9876543210fedcba9876543210fedcba98 --why pr=o/r#42 merged=fedcba9876543210fedcba9876543210fedcba98 partial= open_pr= closing_pr=o/r#42 -- ship
 notes ingest record --stage queue --action item-moved --from dotfiles --item ship --id ship it --pr o/r#42 --sha fedcba9876543210fedcba9876543210fedcba98 --to done --why running -> done (ok) -- ship
-notes ptask dotfiles --agent done ship it --proof pr:o/r#42 commit:fedcba987654
+notes ptask dotfiles --owner agent done ship it --proof pr:o/r#42 commit:fedcba987654
 EOF
 }
 
@@ -369,6 +369,20 @@ EOF
   assert_output --partial 'shape failed: Dup: hc-8 does not name run:'
   run grep -c 'pr merge' "$LOG"
   assert_output 0
+}
+
+@test "shape: a Bash: line is checked like a Dup: line, its row open and naming each tool it lists" {
+  : >"$NOTES_FIXTURE/ci.shape"
+  mkdir -p "$HOME/.notes/lab/projects/current/x"
+  printf -- '- [ ] refactor(fleet): carry fleet-bench pick to Rust <!-- id:ar-11 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
+  printf 'The change.\n\nBash: ar-11 fleet-bench fleet-dispatch\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'shape failed: Bash: ar-11 does not name fleet-dispatch:'
+  printf 'The change.\n\nBash: ar-11 fleet-bench\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'merge: #42 MERGED'
 }
 
 @test "shape: a Split: line is no escape and no row is checked for it (ar-6688 P11)" {

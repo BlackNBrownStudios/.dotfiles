@@ -15,9 +15,27 @@
 //!   `queue-place --key K PR`: the reads over a pass's PR-store files (K is `prs_key`, may be
 //!   empty).
 //! - `re-quote -- TEXT`: TEXT with the regex metacharacters escaped.
+//! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
+//!   --labels B --state S` (the entry's LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE) and reading the
+//!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
+//!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left` (rows on
+//!   stdin), `labels-of SID`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
+//!   `prune-labels --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
+//! - The fact reads (facts): `pending-asks --root R` (exit 1 when the store cannot be read), and
+//!   over its lines in the file P: `asks-for --pending P SID`, `parked-of --pending P IDS`,
+//!   `handed-asks --pending P SID` (qheld on stdin), `held-asks --pending P REL` and
+//!   `item-asks --pending P --panel F REL SID` (items on stdin); `heavy-panes --assess A`,
+//!   `restored-panes` and `parked-lines --dir D` (panel rows on stdin), `quiet-before HOST PANE
+//!   SINCE` (restored panes on stdin), `store-tops STORE...`.
+//! - The state-document views (views), each reading `--state S` (the entry's STATE_FILE) and
+//!   `--stale SECS` (state_stale_secs, -1 when unset): `explain -- WHO`, `close-view [--json]`,
+//!   `list-view --order BUCKETS [--worker]`, `holder-row -- SID`, and `worker-view --me HOST --
+//!   WORKER FILE` (no --state: FILE is the document pushed). Each exits with its view's code.
 
-use super::{browsers, git, prs};
-use crate::call::Call;
+use super::ledger::{Ledger, Live, Refused};
+use super::views::{self, Shown};
+use super::{browsers, facts, git, prs};
+use crate::call::{emit, front, Call};
 use std::io::Write;
 use std::path::Path;
 
@@ -54,12 +72,6 @@ fn exactly(c: &Call, n: usize) -> Result<(), String> {
     }
 }
 
-fn emit(text: &str) {
-    let mut out = std::io::stdout().lock();
-    let _ = out.write_all(text.as_bytes());
-    let _ = out.write_all(b"\n");
-}
-
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -72,6 +84,15 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "browsers-reap" => browsers_op(c),
         "repo-slug" | "forge-of" | "canonical-remote" | "default-base" | "fetch-once" => git_op(c),
         "train-of" | "queued-in" | "queue-depth" | "queue-place" | "re-quote" => prs_op(c),
+        "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
+        | "release-left" | "labels-of" | "resolve-sid" | "label" | "prune-labels" => ledger_op(c),
+        "pending-asks" | "asks-for" | "parked-of" | "handed-asks" | "held-asks" | "item-asks" => {
+            asks_op(c)
+        }
+        "heavy-panes" | "restored-panes" | "quiet-before" | "parked-lines" | "store-tops" => {
+            panes_op(c)
+        }
+        "explain" | "close-view" | "list-view" | "holder-row" | "worker-view" => view_op(c),
         op => Err(format!("no op {op}")),
     }
 }
@@ -115,12 +136,12 @@ fn git_op(c: &Call) -> Result<i32, String> {
         "forge-of" => {
             only(c, &["--cache"])?;
             exactly(c, 1)?;
-            emit(&git::forge_of(&c.words[0], cache));
+            emit(git::forge_of(&c.words[0], cache));
         }
         "canonical-remote" => {
             only(c, &["--cache"])?;
             exactly(c, 1)?;
-            emit(&git::canonical_remote(&c.words[0], cache));
+            emit(git::canonical_remote(&c.words[0], cache));
         }
         "default-base" => {
             only(c, &["--cache", "--main-cache", "--ttl", "--lib"])?;
@@ -168,32 +189,281 @@ fn prs_op(c: &Call) -> Result<i32, String> {
             only(c, &["--key"])?;
             exactly(c, 0)?;
             if let Some(n) = prs::queue_depth(need(c, "--key")?) {
-                emit(&n.to_string());
+                emit(n.to_string());
             }
         }
         "queue-place" => {
             only(c, &["--key"])?;
             exactly(c, 1)?;
-            emit(&prs::queue_place(need(c, "--key")?, &c.words[0]));
+            emit(prs::queue_place(need(c, "--key")?, &c.words[0]));
         }
         "re-quote" => {
             only(c, &[])?;
             exactly(c, 1)?;
-            emit(&prs::re_quote(&c.words[0]));
+            emit(prs::re_quote(&c.words[0]));
         }
         _ => return Err(format!("no op {}", c.op)),
     }
     Ok(0)
 }
 
-pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &[]).and_then(|c| dispatch(&c)) {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("fleet-sessions: store: {e}");
-            EX_USAGE
+/// The flags every ledger op takes, whichever it reads: `ledger_store` passes them all.
+const LEDGER_FLAGS: &[&str] = &[
+    "--ledger",
+    "--closed",
+    "--nudges",
+    "--labels",
+    "--state",
+    "--bench",
+    "--panel",
+    "--grace-h",
+];
+
+fn path<'a>(c: &'a Call, name: &str) -> Result<&'a Path, String> {
+    need(c, name).map(Path::new)
+}
+
+fn ledger_op(c: &Call) -> Result<i32, String> {
+    only(c, LEDGER_FLAGS)?;
+    let l = Ledger {
+        dir: path(c, "--ledger")?,
+        closed: path(c, "--closed")?,
+        nudges: path(c, "--nudges")?,
+        labels: path(c, "--labels")?,
+        state: path(c, "--state")?,
+    };
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let t = now();
+    let done = match c.op.as_str() {
+        "nudged" | "escalated" => {
+            exactly(c, 2)?;
+            let yes = match c.op.as_str() {
+                "nudged" => l.nudged(w(0), w(1)),
+                _ => l.escalated(w(0), w(1)),
+            };
+            return Ok(if yes { 0 } else { NO_ANSWER });
         }
+        "mark" if c.words.len() < 2 => {
+            Err(Refused(2, "usage: fleet-sessions mark <sid> <fact>".into()))
+        }
+        "mark" => l.mark(w(0), w(1), t),
+        "mark-close" => exactly(c, 1).map(|()| l.mark_close(w(0), t))?,
+        "mark-release" => exactly(c, 1).map(|()| l.mark_release(w(0), t))?,
+        "escalate" if c.words.len() < 2 => Err(Refused(
+            2,
+            "usage: fleet-sessions escalate <sid> <fact>".into(),
+        )),
+        "escalate" => l.escalate(w(0), w(1), need(c, "--bench")?, t),
+        "release-left" => {
+            exactly(c, 0)?;
+            let mut rows = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut rows)
+                .map_err(|e| format!("release-left: stdin: {e}"))?;
+            l.release_left(&rows);
+            Ok(())
+        }
+        _ => labels_op(c, &l, t)?,
+    };
+    Ok(match done {
+        Ok(()) => 0,
+        Err(Refused(code, msg)) => {
+            if !msg.is_empty() {
+                eprintln!("{msg}");
+            }
+            code
+        }
+    })
+}
+
+/// The label ops of `ledger_op`: `labels-of`, `resolve-sid`, `label`, `prune-labels`.
+fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    Ok(match c.op.as_str() {
+        "labels-of" => {
+            exactly(c, 1)?;
+            emit(l.labels_of(w(0)));
+            Ok(())
+        }
+        "resolve-sid" => {
+            exactly(c, 1)?;
+            Live::read(need(c, "--panel")?)
+                .resolve(w(0))
+                .map(|s| emit(&s))
+        }
+        "label" => {
+            let live = Live::read(need(c, "--panel")?);
+            let ops = c.words.get(1..).unwrap_or_default();
+            l.label(w(0), ops, &live).map(|s| emit(&s))
+        }
+        "prune-labels" => {
+            exactly(c, 1)?;
+            l.prune_labels(Path::new(w(0)), whole(c, "--grace-h")?, t);
+            Ok(())
+        }
+        op => return Err(format!("no op {op}")),
+    })
+}
+
+/// Output that is already whole lines, each with its newline (none for no answer).
+fn put(text: &str) {
+    let _ = std::io::stdout().lock().write_all(text.as_bytes());
+}
+
+fn stdin_text(c: &Call) -> Result<String, String> {
+    let mut b = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::stdin(), &mut b)
+        .map_err(|e| format!("{}: stdin: {e}", c.op))?;
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// The text of the file a flag names (a bash process substitution, `/dev/fd/N`).
+fn file_text(c: &Call, name: &str) -> Result<String, String> {
+    let f = need(c, name)?;
+    std::fs::read(f)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map_err(|e| format!("{}: {name} {f}: {e}", c.op))
+}
+
+/// The ask reads of `facts`: the pending asks, then which of them a session waits on.
+fn asks_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    if c.op == "pending-asks" {
+        only(c, &["--root"])?;
+        exactly(c, 0)?;
+        let Some(text) = facts::pending_asks(Path::new(need(c, "--root")?), now() as u64) else {
+            return Ok(NO_ANSWER);
+        };
+        put(&text);
+        return Ok(0);
     }
+    let item = c.op == "item-asks";
+    only(
+        c,
+        if item {
+            &["--pending", "--panel"]
+        } else {
+            &["--pending"]
+        },
+    )?;
+    exactly(c, if item { 2 } else { 1 })?;
+    let pending = file_text(c, "--pending")?;
+    match c.op.as_str() {
+        "asks-for" => put(&facts::asks_for(&pending, w(0))),
+        "parked-of" => emit(facts::parked_of(&pending, w(0)).to_string()),
+        "handed-asks" => put(&facts::handed_asks(&pending, &stdin_text(c)?, w(0))),
+        "held-asks" => put(&facts::held_asks(&pending, &stdin_text(c)?, w(0))),
+        "item-asks" => {
+            let panel = file_text(c, "--panel")?;
+            put(&facts::item_asks(
+                &pending,
+                &stdin_text(c)?,
+                w(0),
+                w(1),
+                &panel,
+            ))
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+/// The pane and store reads of `facts`.
+fn panes_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    match c.op.as_str() {
+        "heavy-panes" => {
+            only(c, &["--assess"])?;
+            exactly(c, 0)?;
+            put(&facts::heavy_panes(need(c, "--assess")?));
+        }
+        "restored-panes" => {
+            only(c, &[])?;
+            exactly(c, 0)?;
+            put(&facts::restored_panes(&stdin_text(c)?));
+        }
+        "quiet-before" => {
+            only(c, &[])?;
+            exactly(c, 3)?;
+            emit(facts::quiet_before(&stdin_text(c)?, w(0), w(1), w(2)));
+        }
+        "parked-lines" => {
+            only(c, &["--dir"])?;
+            exactly(c, 0)?;
+            let dir = need(c, "--dir")?;
+            put(&facts::parked_lines(&stdin_text(c)?, Path::new(dir)));
+        }
+        "store-tops" => {
+            only(c, &[])?;
+            emit(facts::store_tops(&c.words));
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+/// A number of seconds that may be negative: state_stale_secs prints -1 for an unset threshold.
+fn signed(c: &Call, name: &str) -> Result<i64, String> {
+    let v = need(c, name)?;
+    v.parse()
+        .map_err(|_| format!("{}: {name} {v:?} is not a number", c.op))
+}
+
+fn view_op(c: &Call) -> Result<i32, String> {
+    let shown = match c.op.as_str() {
+        "explain" => {
+            only(c, &["--state"])?;
+            let who = c.words.first().map_or("", String::as_str);
+            views::explain(path(c, "--state")?, who, now())
+        }
+        "close-view" => {
+            only(c, &["--state", "--stale", "--json"])?;
+            exactly(c, 0)?;
+            let json_out = c.flag("--json").is_some();
+            views::close_view(path(c, "--state")?, signed(c, "--stale")?, json_out, now())
+        }
+        "list-view" => {
+            only(c, &["--state", "--stale", "--order", "--worker"])?;
+            exactly(c, 0)?;
+            let (f, stale, order) = (
+                path(c, "--state")?,
+                signed(c, "--stale")?,
+                need(c, "--order")?,
+            );
+            views::list_view(f, stale, order, c.flag("--worker").is_some(), now())
+        }
+        "holder-row" => {
+            only(c, &["--state", "--stale"])?;
+            exactly(c, 1)?;
+            views::holder_row(
+                path(c, "--state")?,
+                &c.words[0],
+                signed(c, "--stale")?,
+                now(),
+            )
+        }
+        "worker-view" => {
+            only(c, &["--me"])?;
+            exactly(c, 2)?;
+            views::worker_view(Path::new(&c.words[1]), &c.words[0], need(c, "--me")?)
+        }
+        op => return Err(format!("no op {op}")),
+    };
+    Ok(shown_out(shown))
+}
+
+/// A view's stderr lines, then its stdout lines; its exit code.
+fn shown_out(s: Shown) -> i32 {
+    for line in &s.err {
+        eprintln!("{line}");
+    }
+    if !s.out.is_empty() {
+        emit(s.out.join("\n"));
+    }
+    s.code
+}
+
+pub fn run(args: &[String]) -> i32 {
+    front("fleet-sessions", args, &["--json", "--worker"], dispatch)
 }
 
 #[cfg(test)]
@@ -250,5 +520,84 @@ mod tests {
             run_args(&["repo-slug", "/nonexistent/fleet-sessions-test"]),
             NO_ANSWER
         );
+    }
+
+    #[test]
+    fn a_ledger_op_exits_with_the_bash_functions_code() {
+        let s = crate::test_util::Scratch::new("cli-ledger");
+        let d = s.0.join("shepherd");
+        let d = d.to_str().unwrap();
+        let (closed, nudges, labels) = (
+            format!("{d}/.closed"),
+            format!("{d}/nudges.jsonl"),
+            format!("{d}/labels"),
+        );
+        let state = s.0.join("state.json");
+        let paths = [
+            "--ledger",
+            d,
+            "--closed",
+            &closed,
+            "--nudges",
+            &nudges,
+            "--labels",
+            &labels,
+            "--state",
+            state.to_str().unwrap(),
+        ];
+        let call = |a: &[&str]| run_args(&[&a[..1], &paths[..], &a[1..]].concat());
+        assert_eq!(call(&["nudged", "--", "sid-1", "f"]), NO_ANSWER);
+        assert_eq!(call(&["mark", "--", "sid-1", "f"]), 0);
+        assert_eq!(call(&["nudged", "--", "sid-1", "f"]), 0);
+        assert_eq!(call(&["mark", "--", "sid-1", "f"]), 1, "already nudged");
+        assert_eq!(call(&["mark", "--", "sid-1"]), 2, "usage");
+        assert_eq!(call(&["mark-close", "--", ".."]), 2, "bad session id");
+        assert_eq!(call(&["escalate", "--", "sid-1"]), 2, "usage");
+        assert_eq!(
+            call(&["prune-labels", "--grace-h", "x", "--", "c"]),
+            EX_USAGE
+        );
+        assert_eq!(
+            call(&["labels-of", "--cache", "c", "--", "sid-1"]),
+            EX_USAGE,
+            "no such flag"
+        );
+        assert_eq!(run_args(&["labels-of", "sid-1"]), EX_USAGE, "no paths");
+    }
+
+    #[test]
+    fn a_view_op_refuses_stray_words_flags_and_numbers_and_passes_the_views_code() {
+        let s = crate::test_util::Scratch::new("cli-views");
+        let f = s.0.join("state.json");
+        crate::test_util::write(&f, r#"{"generated_epoch": 1, "sessions": []}"#);
+        let f = f.to_str().unwrap();
+        let close = ["close-view", "--state", f, "--stale", "-1"];
+        assert_eq!(
+            run_args(&close),
+            0,
+            "a stale document is named and still shown"
+        );
+        assert_eq!(run_args(&[&close[..], &["--json"]].concat()), 0);
+        assert_eq!(
+            run_args(&[&close[..], &["x"]].concat()),
+            EX_USAGE,
+            "no words"
+        );
+        let bad = ["close-view", "--state", f, "--stale", "soon"];
+        assert_eq!(run_args(&bad), EX_USAGE, "--stale is a number");
+        let list = ["list-view", "--state", f, "--stale", "-1", "--order", "A B"];
+        assert_eq!(run_args(&list), 1, "stale");
+        assert_eq!(run_args(&list[..5]), EX_USAGE, "--order is needed");
+        assert_eq!(run_args(&["explain", "--state", f]), 2, "usage");
+        assert_eq!(
+            run_args(&["explain", "--state", f, "--json", "x"]),
+            EX_USAGE
+        );
+        let held = ["holder-row", "--state", f, "--stale", "-1"];
+        assert_eq!(run_args(&held), EX_USAGE, "needs the session id");
+        assert_eq!(run_args(&[&held[..], &["--", "sid"]].concat()), 1, "stale");
+        let worker = ["worker-view", "--me", "h", "--", "w1", f];
+        assert_eq!(run_args(&worker), 0);
+        assert_eq!(run_args(&worker[..5]), EX_USAGE, "needs the file");
     }
 }

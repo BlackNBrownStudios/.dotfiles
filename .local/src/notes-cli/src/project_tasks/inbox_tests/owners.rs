@@ -35,7 +35,7 @@ fn bench(cause: &str, queue: Option<String>) -> Writer {
 }
 
 fn board(v: &Vault) -> String {
-    fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap_or_default()
+    fs::read_to_string(v.root.join("projects/scratch/README.md")).unwrap_or_default()
 }
 
 fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
@@ -61,7 +61,7 @@ fn a_filing_whose_cause_a_live_item_owns_is_refused_and_names_the_rows_of_that_c
     let v = vault("owner-cause", "", "");
     // A done row of the same cause, the one a promoted item names as its row.
     assert_eq!(add(&v, &bench("red:abc", None), RED), 0);
-    let path = v.root.join("projects/scratch/agent/README.md");
+    let path = v.root.join("projects/scratch/README.md");
     let done = board(&v)
         .replace("- [ ] fix(ci)", "- [x] fix(ci)")
         .replace("<!-- cause:", "<!-- id:sc-7 cause:");

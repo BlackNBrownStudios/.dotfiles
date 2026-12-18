@@ -82,7 +82,7 @@ key_watch() {
 }
 
 board_key_rows() {
-  local rows lane=(--agent list --all)
+  local rows lane=(--owner agent list --all)
   [ "${2:-}" != --sheet ] || lane=(list)
   rows=$(${BENCH_NOTES_CMD:-notes} ptask "$1" "${lane[@]}") || return
   # A writer's keyed row is filed as written, so its text opens with `#from/fleet-bench` (ar-8344):

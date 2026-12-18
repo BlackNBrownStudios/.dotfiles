@@ -9,7 +9,7 @@ Work enters at any step. A small fix is a row and never needs a brief. The table
 | idea | a row in `<lab>/ideas.md`, or an open `decide(` row | the task row, `~/.local/src/notes-cli/README.md` | `notes ptask <p> file` |
 | brief | a file in `<lab>/docs/briefs/`, with an `Epic:` line once its epic is filed | `~/.claude/skills/one-pager/SKILL.md` | its head lines are present |
 | plan | a plan whose `epic:` line names the epic | `~/.local/src/docs/planning.md` | `~/.claude/hooks/plan-standard.sh` |
-| epic | an `epic(<system>):` row on the human sheet | the task row, `~/.local/src/notes-cli/README.md` | `notes doctor --projects` |
+| epic | an `epic(<system>):` row on the project sheet | the task row, `~/.local/src/notes-cli/README.md` | `notes doctor --projects` |
 | rows | its `#of/` children, and their queue items | the task row, `~/.local/src/notes-cli/README.md` | `notes ptask` |
 | landed | every leaf closed with merge proof | `~/.local/bin/agent-land` | `~/.local/lib/agent-merge-proof.sh` |
 | verified | the epic closed on proof of its outcome | `notes ptask <p> done --proof` | `ptask done` refuses a PR alone |
@@ -25,7 +25,7 @@ These steps map onto the arrows of the work flow (`ARCHITECTURE.md` "Words", the
 
 ## Writing an epic's stories
 
-- A story is one PR in one area: `#size/s` or `#size/m`, filed on the agent board as `type(area): title #of/<epic>`, clear enough for dispatch to pick (the `fleet-dispatch` skill names what it skips). A leaf that would be `#size/l` needs a plan; that plan carries the epic's `epic:` line, and each of its phases is filed as one more story of the epic.
+- A story is one PR in one area: `#size/s` or `#size/m`, filed as an agent row (`--owner agent`) as `type(area): title #of/<epic>`, clear enough for dispatch to pick (the `fleet-dispatch` skill names what it skips). A leaf that would be `#size/l` needs a plan; that plan carries the epic's `epic:` line, and each of its phases is filed as one more story of the epic.
 - Its title is a checkable outcome, smaller than the epic's, and one detail line says what done looks like: the test, the run or the surface to look at.
 - Stories on the board are independent of each other: the board ranks rows by priority but has no dependency order. When one needs another first, the order goes in a plan's `## Phases` markers (`(after N; needs <result>)`, fleet-queue skill), never in prose on a row. A phase waits only for a result it consumes, never because both edit one file: that is a merge the second lander resolves, and `agent-queue add --plan` refuses it.
 - A feature epic usually has 3 to 15 stories; far past 15 it is usually two outcomes, so split it. A standing epic has no such bound. No "verify" story where automation is on for the profile: `reconcile_epics` queues that (below, "Merged is not done").

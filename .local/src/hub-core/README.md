@@ -1,6 +1,6 @@
 # hub-core
 
-What the hub boards read and the session actions they offer, as one Rust library that agent-web and the hub TUI (`hub-tui`) both call, so the two surfaces cannot disagree. Everything is synchronous and shells out to the tool that owns the data; an async caller wraps it in `spawn_blocking`. Two binaries: `hub-cases` (`src/bin/hub-cases.rs`) fills the per-case test ledger and reads its flake scores back; `agent-action` (`src/bin/agent-action.rs`) is the CLI reader of `action_table` (`agent-action list`, `agent-action <name> [k=v ...] [--yes]`), which `agentctl <action>` falls through to.
+What the hub boards read and the session actions they offer, as one Rust library that agent-web and the hub TUI (`hub-tui`) both call, so the two surfaces cannot disagree. Everything is synchronous and shells out to the tool that owns the data, except the ask store, which it reads and writes in process through the fleet crate's ask module (`fleet::ask::list` and `fleet::ask::hub`); an async caller wraps it in `spawn_blocking`. Two binaries: `hub-cases` (`src/bin/hub-cases.rs`) fills the per-case test ledger and reads its flake scores back; `agent-action` (`src/bin/agent-action.rs`) is the CLI reader of `action_table` (`agent-action list`, `agent-action <name> [k=v ...] [--yes]`), which `agentctl <action>` falls through to.
 
 - Build and test: `cargo test` here, or `make -C tests test-rust` for every crate (CI runs it).
 - The rules every view follows: `~/.local/src/docs/dashboards.md`. The tabs, inner tabs and section order that ship: `src/layout.rs`.
@@ -16,14 +16,14 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Home | `home`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `chain`, `briefing`, `parked_asks` |
 | Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `reports`, `proposals` |
 | Log | `actions`, `worklog`, `log_bench`, `intake_trace`, `outcomes`, `audit` |
-| Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `flow`, `pipeline`, `dispatch_now` |
+| Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `flow`, `pipeline`, `dispatch_now`, `pass_health` |
 | Sessions | `session_table`, `session_page`, `session_actions`, `action_table`, `capacity`, `shepherd`, `transcript`, `fleet` |
 | Projects | `projects`, `page`, `epics`, `timeline`, `deliverables`, `departments`, `stages`, `project_releases`, `project_lists`, `project_sprints`, `sprint_page`, `version_page`, `space`, `tasks`, `sheet_view`, `board_flow`, `boards` |
 | Releases | `releases`, `release_page`, `release_graph`, `release_lists`, `app_status`, `lanes`, `artifact_store` |
 | Alerts | `alerts`, `alertmanager`, `reds`, `fix_owner` |
 | Infra: machines and pools | `infra`, `machines`, `machine_page`, `host_now`, `host_history`, `unit_exits`, `pool_page`, `workload`, `jobpods`, `kube_proxy`, `prom` |
 | Infra: providers | `providers` |
-| Infra: CI | `ci`, `builds`, `run_detail`, `run_page`, `pipelines`, `junit`, `cases`, `class_history`, `flake`, `flake_read`, `flake_watch`, `quarantine` |
+| Infra: CI | `ci`, `builds`, `run_detail`, `run_page`, `pipelines`, `junit`, `cases`, `class_history`, `flake`, `flake_read`, `flake_watch`, `quarantine`, `red_main` |
 | Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `spend_history`, `spend_work`, `tokens`, `money`, `outbound` |
 | Schedules, Stack, Settings | `schedules`, `stack`, `settings`, `settings_page`, `settings_live`, `settings_rows`, `stage_switch`, `app_flags` |
 | Shared by every part | `layout`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `plans`, `areas`, `jsonl` |

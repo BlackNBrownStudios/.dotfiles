@@ -24,8 +24,10 @@ setup() {
   assert_equal "$(bind_for P)" 'display-popup -E -w 90% -h 85% "tmx pick"'
 }
 
-@test "hub.conf declares one board window running hub, and none of the old board windows" {
-  run awk '$1 == "hub:board" { $1 = ""; $2 = ""; sub(/^[[:space:]]+/, ""); print }' "$HUB_CONF"
+@test "hub.conf declares one on-demand board window running hub, and none of the old board windows" {
+  # On demand (`?`): the keys build it through `tmx goto hub hub:board`; a bare `tmx ensure hub`
+  # (fleet-shepherd's on a headless lease holder) must not start it (ar-10215).
+  run awk '$1 == "?hub:board" { $1 = ""; $2 = ""; sub(/^[[:space:]]+/, ""); print }' "$HUB_CONF"
   assert_success
   # exec: quitting the app closes the window, so tmux shows the window before it and the next
   # Prefix key rebuilds the board. A shell left behind would be kept by ensure and shown instead.

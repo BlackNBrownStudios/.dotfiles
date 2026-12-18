@@ -176,6 +176,55 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'fix,v1,v2'
 }
 
+@test "runnable: an item whose kind opens no PR works no area until it opens one; an untyped item keeps the rule (ar-10135)" {
+  started_item clive '' '' deploy '' running agent-runtime
+  started_item c1 '' '' deploy '' queued agent-runtime
+  started_item c2 '' '' deploy '' queued agent-runtime
+  sed -i '/^---$/i type: check' "$AGENT_QUEUE_DIR"/running/*-clive.md "$AGENT_QUEUE_DIR"/queued/*-c[12].md
+  started_item fix '' '' deploy '' queued agent-runtime
+  sed -i '/^---$/i type: fix' "$AGENT_QUEUE_DIR"/queued/*-fix.md
+  # A running check holds nothing, so the checks and a fix of its area all start.
+  run area_holders
+  assert_success
+  assert_output ''
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1,c2,fix'
+  # A check that opened a PR of its own changes code: it holds the area against the fix, never the other checks.
+  sed -i '/^---$/i pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-clive.md
+  run area_holders
+  assert_output "$(printf 'clive\tagent-runtime/deploy')"
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1,c2'
+  # An item with no type is held as before.
+  sed -i '/^type: check$/d' "$AGENT_QUEUE_DIR"/queued/*-c2.md
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1'
+}
+
+@test "runnable: the checks a merge leaves run one at a time on its own key, its steps after its apply, a project's applies one at a time, beside any code change (#6099)" {
+  # merge 1: one step running, its second step waits on it
+  started_item after-deploy-1-aaaaaaa-dotfiles '' '' deploy '' running agent-runtime
+  started_item after-deploy-1-bbbbbbb-dotfiles '' '' deploy '' queued agent-runtime
+  # merge 2: its step starts though a code change holds agent-runtime/deploy
+  started_item change '' '' deploy '' running agent-runtime
+  started_item after-deploy-2-ccccccc-dotfiles '' '' deploy '' queued agent-runtime
+  # merge 3: its apply runs, so its step waits, and merge 4's apply waits on the project's applies
+  started_item after-merge-abc1234-3-dotfiles '' '' deploy '' running agent-runtime
+  started_item after-deploy-3-ddddddd-dotfiles '' '' deploy '' queued agent-runtime
+  started_item after-merge-abc1234-4-dotfiles '' '' deploy '' queued agent-runtime
+  sed -i '/^---$/i type: check' "$AGENT_QUEUE_DIR"/{running,queued}/*-after-*.md
+  sed -i '/^---$/i type: fix' "$AGENT_QUEUE_DIR"/running/*-change.md
+  run area_holders
+  assert_success
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf '%s\t%s ' after-deploy-1-aaaaaaa-dotfiles agent-runtime/deploy-pr-1 after-merge-abc1234-3-dotfiles agent-runtime/after-merge after-merge-abc1234-3-dotfiles agent-runtime/deploy-pr-3 change agent-runtime/deploy | sed 's/ $//')"
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'after-deploy-2-ccccccc-dotfiles'
+  run runnable_held
+  assert_success
+  assert_equal "$(jq -r '"\(.slug) \(.held.area)"' <<<"$output" | sort | paste -sd,)" 'after-deploy-1-bbbbbbb-dotfiles agent-runtime/deploy-pr-1,after-deploy-3-ddddddd-dotfiles agent-runtime/deploy-pr-3,after-merge-abc1234-4-dotfiles agent-runtime/after-merge'
+}
+
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
@@ -701,7 +750,7 @@ game low: fleet, #low, beta, 4d old"
   echo '{"verdicts":[{"project":"game","lane":"agent","key":"gm-1","tier":1,"size":"S","clear":true,"agent_only":true,"area":"a","verdict":"dispatch","rule":"fits","reason":"r"},{"project":"game","lane":"agent","key":"gm-2","tier":1,"size":"S","clear":true,"agent_only":true,"area":"b","verdict":"dispatch","rule":"fits","reason":"r"},{"project":"game","lane":"agent","key":"no id","tier":1,"size":"M","clear":true,"agent_only":true,"area":"c","verdict":"dispatch","rule":"fits","reason":"r"}]}' > "$NOTES_FIXTURE/judge.out"
   judge "$(cmd_candidates)"
   run grep -F ' tag --add ' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial 'ptask game --agent tag --add size/s gm-1'
+  assert_output --partial 'ptask game --owner agent tag --add size/s gm-1'
   refute_output --partial 'gm-2'
   refute_output --partial 'no id'
   run awk -F'\t' '$1 == "gm-1" { print $2 }' "$NOTES_FIXTURE/rows.game.agent"
@@ -825,7 +874,7 @@ game low: fleet, #low, beta, 4d old"
   run item_brief "$it"
   assert_line --index 0 '/deep-research-code research(game): which engine'
   assert_output --partial 'a research row: it ends on a doc and an ask, never a PR'
-  assert_output --partial 'agent-queue set r report=<doc path> ask=<ask id>; notes ptask game --agent done "ar-9" --proof doc:<doc path>; agent-queue move r done --status ok'
+  assert_output --partial 'agent-queue set r report=<doc path> ask=<ask id>; notes ptask game --owner agent done "ar-9" --proof doc:<doc path>; agent-queue move r done --status ok'
   refute_output --partial 'Run agent-land in the foreground'
   refute_output --partial 'Item: r'
   # a code kind still lands a PR (negative control)
@@ -841,7 +890,7 @@ game low: fleet, #low, beta, 4d old"
   run item_brief "$it"
   assert_line --index 0 '/release release(steam): cut all 3pm, upload beta'
   assert_output --partial 'a release row: it ends on live proof, never a PR or agent-land'
-  assert_output --partial 'agent-queue set rel note="<proof>"; notes ptask game --agent done "ar-7" --proof "<proof>"; agent-queue move rel done --status ok'
+  assert_output --partial 'agent-queue set rel note="<proof>"; notes ptask game --owner agent done "ar-7" --proof "<proof>"; agent-queue move rel done --status ok'
   assert_output --partial 'If a step needs a decision from the human'
   refute_output --partial 'Merge with agent-land'
   refute_output --partial 'Item: rel'

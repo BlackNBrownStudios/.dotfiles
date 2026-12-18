@@ -1,0 +1,34 @@
+name: fleet fronts
+description: >-
+  Put the prebuilt fleet fronts (agent-queue, fleet-bench and the rest) into a checkout of this
+  repo, from the LAN registry where tests.yml's queue-bin saves them, keyed on the checkout HEAD's
+  git ids (fleet-bin.sh). For a job that cannot build them: the private repo's gate-guard and ledger
+  on light pods (ar-9054). It never builds; a key the registry lacks fails the step. The checkout
+  must hold .github/actions (this action and cargo-cache) and each named front's bash folder, which
+  --version hashes; a blob:none sparse checkout does.
+inputs:
+  path:
+    description: the checkout of this repo to fill, relative to the workspace
+    required: true
+  fronts:
+    description: the fronts to check after the restore, space separated (fleet-bench, agent-queue, ...)
+    required: true
+  registry:
+    description: host:port of the LAN registry (the caller's vars.CI_REGISTRY)
+    required: true
+  registry-password:
+    description: the registry login's password (the caller's secrets.CI_REGISTRY_PASSWORD)
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CHECKOUT: ${{ inputs.path }}
+        FRONTS: ${{ inputs.fronts }}
+        REGISTRY: ${{ inputs.registry }}
+        PASSWORD: ${{ inputs.registry-password }}
+      run: |
+        [ -n "$REGISTRY" ] && [ -n "$PASSWORD" ] || { echo "::error::fleet-bin: registry and registry-password are empty: the caller passes vars.CI_REGISTRY and secrets.CI_REGISTRY_PASSWORD"; exit 1; }
+        # shellcheck disable=SC2086  # FRONTS is a list
+        "$GITHUB_ACTION_PATH/fleet-bin.sh" fetch "$GITHUB_WORKSPACE/$CHECKOUT" $FRONTS

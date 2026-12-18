@@ -43,7 +43,6 @@ mod lab_refresh;
 mod live_plans;
 mod md;
 mod meeting;
-mod one_sheet;
 mod outbox;
 mod outbox_cmd;
 mod phone;
@@ -188,11 +187,12 @@ enum Cmd {
     Ptask {
         /// Project name (case-insensitive)
         name: String,
-        /// Act on the project's AGENT sheet (`agent/README.md`) - the working board where
-        /// subtasks and in-flight state live - instead of the queue on its own README. Goes
-        /// before or after the verb (`ptask <name> reopen --agent ...` parses too)
-        #[arg(long, global = true)]
-        agent: bool,
+        /// Whose rows the verb acts on: `agent` the rows agents own (`#owner/agent`), `human`
+        /// (the default) the human's.
+        /// `add` writes it as the row's `#owner/` tag, `file` files the line to it. Goes before
+        /// or after the verb (`ptask <name> reopen --owner agent ...` parses too)
+        #[arg(long, global = true, value_name = "WHO")]
+        owner: Option<agent_sheet::Lane>,
         /// The query is one whole open task line, byte for byte (the `raw` field of
         /// `notes board --json`), not words from it. For a UI: a row edited since it was
         /// read matches nothing, so nothing is written and the exit is 1. Pass the line
@@ -203,15 +203,15 @@ enum Cmd {
         #[command(subcommand)]
         sub: Option<PtaskCmd>,
     },
-    /// Regenerate the project/agent board - every project's `## Tasks`, agent lane
+    /// Regenerate the project/agent board - every project's `## Tasks`, agent-owned rows
     /// first, across every profile — and print its path. Also refreshed by `notes today`.
     /// The daily note LINKS this rather than rendering it: the note is the human's focus,
     /// the board is one click away.
     Board {
         /// Print every open row of every project as JSON instead of writing the board:
-        /// the human and agent sheets' open-version rows, across all profiles. READ-ONLY. The
+        /// every project sheet's open-version rows, across all profiles. READ-ONLY. The
         /// feed the board UIs read; the row shape is in the README
-        #[arg(long, conflicts_with = "agent")]
+        #[arg(long)]
         json: bool,
         /// With --json: the feed's `done` lists the rows closed in the last N days, the
         /// ones already rolled into `agent/versions/` included. Without it, `done` is each
@@ -223,44 +223,38 @@ enum Cmd {
         /// row filed into a later release is triaged before its release opens
         #[arg(long, requires = "json", conflicts_with_all = ["version", "ids"])]
         later: bool,
-        /// Print the agent-lane rows as `<project>\t<text>` instead of writing the board.
-        /// READ-ONLY: this path never touches board.md. Exits 0 even with no rows —
-        /// "nothing queued for the agent" is a valid answer, not an error, and the
-        /// session preflight that calls this must never be able to lose a turn over it.
-        #[arg(long)]
-        agent: bool,
         /// Print the release view instead of writing the board: every row aimed at
         /// vX.Y.Z, open and closed, both lanes, with the closed rows' PRs. A row's release
         /// is its `#vX.Y.Z` tag, or its sheet's `Version:` when untagged; rows already frozen
         /// into `versions/vX.Y.Z.md` are included. With --json, the same rows as JSON (id,
         /// state, priority, PRs) with each project's window days. READ-ONLY
-        #[arg(long, value_name = "vX.Y.Z", conflicts_with_all = ["agent", "done_days"])]
+        #[arg(long, value_name = "vX.Y.Z", conflicts_with_all = ["done_days"])]
         version: Option<String>,
         /// Limit to these projects (repeatable). Names are the LAB project names, which
         /// are not the same namespace as the agent-side project name: a session in
         /// ~/.dotfiles resolves to `dotfiles`, whose lab projects are `notes-cockpit` and
         /// `agent-runtime`. Callers join the two through project-map.json
         /// `trackers.<n>.repo` (see `project_lab_names` in project-name.sh) and pass the
-        /// results here. Ignored without --agent or --version.
+        /// results here. Ignored without --version.
         #[arg(long = "project")]
         projects: Vec<String>,
         /// With --json: print only the rows with this id (repeatable) as `{today, rows}`,
         /// wherever each sits: open in any version or closed (dropped and dup-closed too), on
         /// either lane's sheet or rolled into a version note. A dup-closed row's `dup` names
         /// the row it was folded into. READ-ONLY
-        #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["agent", "version", "done_days"])]
+        #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["version", "done_days"])]
         ids: Vec<String>,
         /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
         /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
         /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY
-        #[arg(long, requires = "json", conflicts_with_all = ["agent", "version", "done_days", "later", "ids"])]
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "done_days", "later", "ids"])]
         epics: bool,
         /// Read `git grep` lines of project sheets on stdin (`[<rev>:]<path>/[agent/]README.md:<line>`)
-        /// and print one JSON object per agent task row with an id (its `#owner/`, else its file's
-        /// lane): project, id, state (open, done, dropped) and weight by the rule every rollup
+        /// and print one JSON object per agent task row with an id (its `#owner/`, else agent for a
+        /// row of an `agent/README.md` from before the one-sheet move): project, id, state (open, done, dropped) and weight by the rule every rollup
         /// uses. READ-ONLY: day-log weighs the board at a past notes commit through this, so the
         /// points rule has one home
-        #[arg(long, conflicts_with_all = ["json", "agent", "version", "done_days"])]
+        #[arg(long, conflicts_with_all = ["json", "version", "done_days"])]
         weigh: bool,
     },
     /// Triage the dated-capture inbox (list / add / archive). No subcommand = list.
@@ -361,9 +355,9 @@ enum Cmd {
         #[command(subcommand)]
         sub: ClickupCmd,
     },
-    /// Sweep one sheet file by path into Now / Next up / Board (an agent board) / Backlog / Done (the editor's save hook)
+    /// Sweep one sheet file by path into Now / Next up / Backlog / Done (the editor's save hook)
     SheetSweep {
-        /// The sheet: a project README.md or its agent/README.md
+        /// The sheet: a project README.md
         path: std::path::PathBuf,
         /// Read the buffer from stdin and print the swept buffer; the file is not written
         #[arg(long)]
@@ -492,8 +486,8 @@ struct ProjectsArgs {
     /// With --move: the destination profile
     #[arg(long, value_name = "PROFILE", requires = "move_project")]
     to_profile: Option<String>,
-    /// Sweep every project sheet and agent board, in every profile, into Now / Next up /
-    /// Board (agent boards) / Backlog / Done, rolling closed rows past the `[sheet]` window into versions notes
+    /// Sweep every project sheet, in every profile, into Epics / Now / Next up / Backlog /
+    /// Done, rolling closed rows past the `[sheet]` window into versions notes
     #[arg(long)]
     sweep: bool,
     /// With --sweep or --backfill: report what would change and write nothing
@@ -566,7 +560,7 @@ struct ProjectsArgs {
     /// Every profile's indexed projects with their open work, for the projects popup
     /// (TSV: `profile<TAB>name<TAB>stage<TAB>version<TAB>open<TAB>urgent<TAB>high<TAB>
     /// low<TAB>planned<TAB>agent<TAB>sheet`; the counts are the open version's, planned
-    /// is the rows aimed at a later release, agent is the agent board's)
+    /// is the rows aimed at a later release, agent the part of open tagged `#owner/agent`)
     #[arg(long)]
     stats: bool,
     /// With --stats, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (README "The project page"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path
@@ -836,10 +830,6 @@ enum PtaskCmd {
         /// when a live item owns either
         #[arg(long, value_name = "PR")]
         pr: Option<String>,
-        /// Who does the row: writes its `#owner/<human|agent>` tag (README "The task row",
-        /// owner). The sheet it lands on is still the lane's
-        #[arg(long, value_name = "WHO")]
-        owner: Option<agent_sheet::Lane>,
         #[arg(required = true, num_args = 1..)]
         text: Vec<String>,
     },
@@ -849,8 +839,8 @@ enum PtaskCmd {
         /// The release to aim it at (`vX.Y.Z`). Optional with --project
         #[arg(long, value_name = "VERSION", required_unless_present = "project")]
         to: Option<String>,
-        /// Move the row to this project instead (any profile; with --agent, agent sheet to
-        /// agent sheet). Its old release tag goes unless --to names one
+        /// Move the row to this project's sheet instead (any profile; it keeps its owner tag).
+        /// Its old release tag goes unless --to names one
         #[arg(long, value_name = "PROJECT")]
         project: Option<String>,
         /// With --project: what happens to its open children, which stay behind. An id (like
@@ -898,41 +888,23 @@ enum PtaskCmd {
         /// The row's id, as `ar-142`
         id: String,
     },
-    /// Move the open row with this id to the other lane of the same project, keeping its id:
-    /// `agent` takes it off the human sheet (agent work), `human` puts it there (only the human
-    /// can do it). Not intake, so the pause does not gate it; `--agent` is not needed
-    Lane {
-        /// The lane it goes to
-        to: agent_sheet::Lane,
-        /// A detail line to add under the row as it moves (repeatable), such as the
-        /// `capability:` line saying why it is the human's
-        #[arg(long = "detail", value_name = "LINE")]
-        details: Vec<String>,
-        /// The row's id, as `ar-142`
-        id: String,
-    },
-    /// Set who does the open row with this id as its `#owner/` tag, replacing the one it had, on
-    /// whichever sheet holds it: nothing moves between files. The id finds the row on either
-    /// lane, so `--agent` is not needed
+    /// Set who does the open row with this id as its `#owner/` tag, replacing the one it had; the
+    /// row stays where it is and keeps its id. To `agent` it must pass the board's ready door, and
+    /// an active queue item working it is re-pointed (`agent-queue rehome`). Not intake, so the
+    /// pause does not gate it; `--owner` is not needed
     Owner {
         /// The row's id, as `ar-142`
         id: String,
         /// Who does it
         who: agent_sheet::Lane,
-    },
-    /// Move the project's agent board into its own sheet: each open row gets its `#owner/`,
-    /// each agent row lands under its parent, the agent inbox joins this one, and the head gets
-    /// `Sheet: one`. Prints what it would do; --apply writes the sheet and removes
-    /// `agent/README.md` (`agent/versions/` stays). Exit 1 when the agent sheet has lines with
-    /// no place on one sheet. Ignores `--agent`
-    OneSheet {
-        /// Write the merged sheet and remove the agent board
-        #[arg(long)]
-        apply: bool,
+        /// A detail line to add under the row (repeatable), such as the `capability:` line
+        /// saying why it is the human's
+        #[arg(long = "detail", value_name = "LINE")]
+        details: Vec<String>,
     },
     /// Undo a false close: the closed row with this id back to todo, its done or drop stamp
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in
-    /// either lane, so `--agent` is not needed
+    /// either lane, so `--owner` is not needed
     Reopen {
         /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps a week); the row keeps no trace of it
         #[arg(long, value_name = "WHY")]
@@ -990,8 +962,8 @@ enum PtaskCmd {
     /// Change the first matching open task's text in place: its place on the sheet,
     /// its checkbox state and its dates, priority, parent link (#of/) and sizing (#size, #pts)
     /// stay as they were, and so does its reason (#why/) unless --text types a reason or a
-    /// priority; a #c or #of/ tag typed in --text is dropped when the row has one; any other
-    /// tag is what --text types
+    /// priority, and its owner (#owner/) unless --text types one; a #c or #of/ tag typed in
+    /// --text is dropped when the row has one; any other tag is what --text types
     Edit {
         /// The task's new text
         #[arg(
@@ -1047,7 +1019,7 @@ enum PtaskCmd {
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },
-    /// Lay the sheet out in Epics, Now, Next up, Board (an agent board), Backlog and Done, roll closed rows past the
+    /// Lay the sheet out in Epics, Now, Next up, Backlog and Done, roll closed rows past the
     /// Done window into versions/, and drop release tags the sheet has passed
     Sweep {
         /// Print what would change and leave the sheet alone
@@ -1095,9 +1067,6 @@ enum PtaskCmd {
         /// File it on this project's board instead (any profile)
         #[arg(long, value_name = "PROJECT")]
         project: Option<String>,
-        /// The board lane it goes to: `human` (default) or `agent`
-        #[arg(long, value_name = "LANE", default_value = "human")]
-        lane: String,
         /// Aim the rows at this release (`vX.Y.Z`)
         #[arg(long, value_name = "VERSION")]
         to: Option<String>,
@@ -1112,17 +1081,6 @@ enum PtaskCmd {
         why: Option<String>,
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
-    },
-    /// With --agent: move the agent board's done rows into `agent/versions/<vX.Y.Z>.md`
-    /// (the note their proof is in), under `## Done rows`
-    Archive {
-        /// Print how many rows would move and leave both files alone
-        #[arg(long = "dry-run")]
-        dry_run: bool,
-        /// Instead move the done rows a roll-off filed under `versions/v0.0.1.md` since the open
-        /// window opened into the open version's note, where the sprint count reads them
-        #[arg(long)]
-        rehome: bool,
     },
 }
 
@@ -1431,10 +1389,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agent_parses_after_the_verb() {
+    fn owner_parses_after_the_verb() {
         let after = [
-            "notes", "ptask", "demo", "reopen", "--agent", "--why", "x", "dm-1",
+            "notes", "ptask", "demo", "reopen", "--owner", "agent", "--why", "x", "dm-1",
         ];
         assert!(Cli::try_parse_from(after).is_ok());
+    }
+
+    #[test]
+    fn the_agent_flag_is_gone() {
+        let old = ["notes", "ptask", "demo", "--agent", "list"];
+        assert!(Cli::try_parse_from(old).is_err());
     }
 }

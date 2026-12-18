@@ -230,7 +230,7 @@ start_units() {
 # the queue's ladder rows and each route's own room; the started events are the command's one record read (record_read).
 start_round_pick() {
   local PICK_SHARE rc
-  PICK_SHARE=$(mktemp -d -t fleet-dispatch-share.XXXXXX) || PICK_SHARE=''   # none made, each read runs live
+  PICK_SHARE=$(scratch_mktemp -d) || PICK_SHARE=''   # none made, each read runs live
   round_picks; rc=$?
   [ -z "$PICK_SHARE" ] || rm -rf "$PICK_SHARE"
   return "$rc"
@@ -312,7 +312,7 @@ start_round_run() {
   local d i a rc stop=0 h post='' rs_t=$SECONDS wave why served serve=1   # served, serve: round_wait's, kept across waves
   local -a pids rcs pre=() todo
   local -A pull=() left=() rs=()
-  if ! d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX"); then
+  if ! d=$(scratch_mktemp -d); then
     say "start: no temp dir for the round's launches"
     for i in "${!r_it[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1; done
     return 1
@@ -758,7 +758,7 @@ pick_item() {
       return 0
     fi
     [ "$DRY" = 0 ] || say "queue item $(jq -r .slug <<<"$it") waits: $why"
-    held+=("$(jq -r .slug <<<"$it") ($why)"); item_skip "$it" "$kind"
+    held+=("$(jq -r .slug <<<"$it") ($why)"); item_skip "$it" "$kind" '' "$([ "$uwait" = 2 ] && echo "memory on ${FLEET_HOST:-this machine}" || echo "$cause")"   # the held record's cause (pass_held): units held by this machine's memory name the machine
     causes+="$kind"$'\t'"${cause//[$'\t\n']/ }"$'\t'"$(jq -r '.project // ""' <<<"$it")"$'\n'; [ "$cause" = 'run units' ] || PICK_FULL=0   # units alone held them all, or not
   done <<<"$items"
   # The project share cap lets go when nothing else can start: the first item it held takes the place
@@ -929,7 +929,7 @@ unpark_preempted() {
 start_run() {
   local errf rc
   START_CAUSE=''
-  errf=$(mktemp "${TMPDIR:-/tmp}/fleet-dispatch-start.XXXXXX") || { START_CAUSE="no temp file for cmd_start's stderr"; say "start: $START_CAUSE"; return 1; }
+  errf=$(scratch_mktemp) || { START_CAUSE="no temp file for cmd_start's stderr"; say "start: $START_CAUSE"; return 1; }
   cmd_start "$@" 2>"$errf"; rc=$?
   cat "$errf" >&2
   START_CAUSE=$(grep -v '^[[:space:]]*$' "$errf" | tail -n 3 | sed 's/^fleet-dispatch: //' | paste -sd'|' | sed 's/|/ | /g' | cut -c1-400)

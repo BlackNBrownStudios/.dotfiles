@@ -293,7 +293,7 @@ done
 
 for STATE in "${STATES[@]}"; do
   STATE="${STATE##*=}"
-  if [[ -n $STATE ]] && ! systemctl --state=help | grep -q "^${STATE}$"; then
+  if [[ -n $STATE ]] && ! grep -q "^${STATE}$" <<<"$(systemctl --state=help)"; then
     echo "ERROR: Invalid state: $STATE" >&2
     exit 1
   fi

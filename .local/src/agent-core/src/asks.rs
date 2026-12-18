@@ -298,16 +298,24 @@ fn token_named(t: &[char], o: char) -> bool {
     (0..t.len()).any(|i| before_ok(i) && ((t[i] == o && tail_ok(i + 1)) || after_list_word(i)))
 }
 
-/// Every pending, unparked ask under `root` as (its id, the Claude session it names): the `id:`
-/// line, else the file name. A pending ask is parked while its `parked_until` is ahead
-/// ([`Ask::parked`]).
-fn pending(root: &Path) -> Vec<(String, Vec<String>)> {
-    let now = crate::now_secs();
-    files(root, Scope::All)
+/// One pending ask: its id (the `id:` line, else the file name), the Claude sessions it names (every
+/// non-empty `claude_session:` line; a blocker ask names every session it stops), and its
+/// `parked_until` while that is ahead ([`Ask::parked`]), else empty.
+pub struct Pending {
+    pub id: String,
+    pub sessions: Vec<String>,
+    pub parked_until: String,
+}
+
+/// Every pending ask under `root`, parked or not, by path.
+pub fn pending_all(root: &Path, now: u64) -> Vec<Pending> {
+    let mut paths = files(root, Scope::All);
+    paths.sort();
+    paths
         .into_iter()
         .filter_map(|path| {
             let ask = Ask::read(&path)?;
-            if ask.get("status") != "pending" || ask.parked(now) {
+            if ask.get("status") != "pending" {
                 return None;
             }
             let sessions = ask
@@ -316,8 +324,26 @@ fn pending(root: &Path) -> Vec<(String, Vec<String>)> {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .collect();
-            Some((ask.id_or(&path).to_string(), sessions))
+            let until = if ask.parked(now) {
+                ask.get("parked_until")
+            } else {
+                ""
+            };
+            Some(Pending {
+                id: ask.id_or(&path).to_string(),
+                sessions,
+                parked_until: until.to_string(),
+            })
         })
+        .collect()
+}
+
+/// Every pending, unparked ask under `root` as (its id, the Claude sessions it names).
+fn pending(root: &Path) -> Vec<(String, Vec<String>)> {
+    pending_all(root, crate::now_secs())
+        .into_iter()
+        .filter(|p| p.parked_until.is_empty())
+        .map(|p| (p.id, p.sessions))
         .collect()
 }
 

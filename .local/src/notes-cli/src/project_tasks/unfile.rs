@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// `notes ptask <name> [--agent] unfile --why <why> <query>`: the open row the query picks (its
+/// `notes ptask <name> [--owner <who>] unfile --why <why> <query>`: the open row the query picks (its
 /// id, as fleet-dispatch passes it, or words from it) back to the project sheet's `## Inbox` as an
 /// unfiled line, its text and detail lines kept and its id named as `(was <id>)`, then the row
 /// dropped `moved: inbox (<why>); reopen <id> to take it back`. The one way a row that needs
@@ -28,7 +28,7 @@ pub fn unfile(
     if why.contains(['\n', '\r']) || why.contains("-->") {
         bail!("unfile's --why goes in the row's marker: one line, no `-->`");
     }
-    let Some((_, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((_, content)) = sheet_and_content(p, name)? else {
         eprintln!("'{name}' has no {} sheet", lane.name());
         return Ok(1);
     };

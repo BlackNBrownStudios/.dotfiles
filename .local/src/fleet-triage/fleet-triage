@@ -33,9 +33,9 @@
 #                                finished), the earlier closes a cause item's brief lists, then
 #                                the watch's probe output file when given its watch; given an
 #                                alert key, the closes of that alert on every host
-#   fleet-triage canary queue [--harness h [--model m [--effort e]] [--context full|domain|minimal]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]] | retire | ablate [--dry-run]
+#   fleet-triage canary queue [--harness h [--model m [--effort e]] [--context full|domain|minimal]] [--max N] [--task id[,id]] [--pts n[,n]] [--off-claude p[,p]] | retire
 #                                queue adds one canary item per task a week (retro runs it), retire cancels an earlier week's queued ones;
-#                                ablate queues the context ablation (its task set is canary-ablation, scored by fleet-bench canary ablate);
+#                                --max (dispatch's top-up) also queues the context ablation's due cells (canary-ablation, scored by fleet-bench canary ablate);
 #                                the rest of the canary set (list, verify, score, release, matrix) is fleet-bench canary
 # State, config and the counting are fleet-bench's: this tool sources its entry, so every BENCH_* and TRIAGE_* setting reads the same.
 # Formulas, fields and outcomes: the fleet-bench skill.
@@ -59,5 +59,6 @@ TRIAGE_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
 # Sourceable for tests; runs main only when executed.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  scratch_open fleet-triage || exit 1   # scratch.sh, sourced with fleet-bench
   triage_main "$@"
 fi

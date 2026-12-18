@@ -201,8 +201,8 @@ cmd_starved() {
 # branches (starve_record), which stats publishes for the hub's starve line.
 starved_run() {
   local rc=0 out starve_marks
-  out=$(mktemp) || { echo "unreadable: no temp file for the probe's output"; return 2; }
-  starve_marks=$(mktemp) || { rm -f "$out"; echo "unreadable: no temp file for the probe's marks"; return 2; }
+  out=$(scratch_mktemp) || { echo "unreadable: no temp file for the probe's output"; return 2; }
+  starve_marks=$(scratch_mktemp) || { rm -f "$out"; echo "unreadable: no temp file for the probe's marks"; return 2; }
   cmd_starved >"$out" || rc=$?
   # A pass clears every branch; a probe that failed (rc 2 and up) leaves the last record as it was.
   [ "$rc" = 1 ] || : >"$starve_marks"
@@ -317,7 +317,7 @@ starved_side() {
   [ -z "${3:-}" ] || { starve_mark fill; echo "$3"; }
   [ -z "${starve_marks:-}" ] || { [ -z "$1" ] || awk '{print $1}' <<<"$1"; [ -z "${2:-}" ] || unowned_both; } | sed 's/^/row:/' >>"$starve_marks"
   if [ -n "$1" ]; then
-    echo "board rows gated on what can never clear, or that route did not move on two passes in a row: (fleet-dispatch row-state --dry-run says why; a dead gate: notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
+    echo "board rows gated on what can never clear, or that route did not move on two passes in a row: (fleet-dispatch row-state --dry-run says why; a dead gate: notes ptask <project> --owner agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
     sed 's/^/  /' <<<"$1"
   fi
   [ -z "${2:-}" ] || echo "$2"
@@ -599,7 +599,7 @@ cmd_requested_stalled() {
       | {project, key: .id, since, tags: ((.tags_cased // .tags // []) | join(" ")), h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
   [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
   # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
-  facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
+  facts=$(scratch_mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
   scratch_run "$facts" requested_stalled_rows
 }
 
@@ -916,7 +916,7 @@ cmd_row_state() {
   stall_reads linked board story items || return 2
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(unowned_bar) || { echo "$bar"; return 2; }
-  facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
+  facts=$(scratch_mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
   scratch_run "$facts" row_state_report
 }
 
@@ -1132,14 +1132,15 @@ row_state_facts() {
 
 # held_areas <candidate lines file> -> {"<project>\t<key>": "<area>"}: each candidate a day worker takes whose area an
 # active item holds, by picks' own test (ROW_JQ area_held, on the area row_area gives it from its latest verdict). Only
-# a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area. row_state
-# (held_area) and requested-stalled read it, so the two name the same hold.
+# a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area. A tier-3 row
+# (nobody "tier3 only:") is held too, as t3_picks holds it (#5857): before, row-state read 22 such rows ready on
+# 2026-12-17 while fill promoted none. row_state (held_area) and requested-stalled read it, so the two name the same hold.
 held_areas() {
   # bounded: each project's game names and the active items' areas
   jq -sc --argjson games "$(game_areas < "$1")" --argjson busy "$(busy_areas)" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | map($by[[.project, .lane, .key] | tostring] as $d | . + {area: row_area($d; $games)}
-      | select((.nobody // "") == "" and (.gated == true or $d != null) and area_held($busy))
+      | select(((.nobody // "") == "" or (.nobody | startswith("tier3 only:"))) and (.gated == true or $d != null) and area_held($busy))
       | {key: "\(.project)\t\(.key)", value: .area})
     | from_entries' "$1"
 }
@@ -1206,7 +1207,7 @@ kick_lag() {
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
   # shellcheck source=/dev/null
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
-  dir=$(mktemp -d) || return 1
+  dir=$(scratch_mktemp -d) || return 1
   scratch_run "$dir" kick_lag_read
 }
 
@@ -1301,7 +1302,9 @@ starve_fresh() {
 # (not queued) sprint: project, version, size (committed), rows_in (the unstarted agent rows it does
 # not hold, which dispatch ranks as its own), rows_out (done), opened, due, slots (`--slots`, null without) and days_left (due minus
 # the board's today, negative once overdue, null with no due day), left out with the totals; board_projects, the agent board per project (lib/board-projects.jq, ar-3461); held_s, how long a
-# hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s).
+# hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s);
+# passes_cut, the newest passes in a row systemd stopped having started nothing (pass_steps_cut), so the hub says
+# no pass is starting work rather than that a limit holds it (2026-12-17: four passes on ctl-hel1 ran out their 30 min in reap).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
 # last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_low, starve_fill, starve_failing, starve_stalled and starve_held as 0/1
@@ -1346,7 +1349,7 @@ dispatch_stats() {
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --slurpfile flow <(printf '%s\n' "$flow") --argjson board "${board:-null}" \
       --argjson low "$DISPATCH_LOW_WATER" \
       --slurpfile starve <(starve_fresh) \
-      --argjson held "${held_since:-null}" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
+      --argjson held "${held_since:-null}" --argjson cut "$(pass_steps_cut)" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
       | ($q | map(select(runs_now($now; $h)))) as $u
       | ($q | map(select(.priority == "high" and (runs_now($now; $h) | not)))) as $hi
@@ -1356,7 +1359,7 @@ dispatch_stats() {
           | map(select((map(select(.kind == "move")) | length) >= $flap and undone) | .[0].slug)) as $flapping
       | {state: ($q | length), runnable: ($q | length), runnable_urgent: ($u | length), runnable_high: ($hi | length),
          oldest_runnable_s: age($q), oldest_urgent_s: age($u), oldest_high_s: age($hi),
-         last_pass_epoch: $pass, last_run_start_epoch: $start,
+         last_pass_epoch: $pass, last_run_start_epoch: $start, passes_cut: $cut,
          record_unreadable: (if $evok then 0 else 1 end),
          could_start: ($hr.could_start // null),
          low_water: $low, under_low_water: (if ($q | length) < $low then 1 else 0 end),
@@ -1366,11 +1369,11 @@ dispatch_stats() {
       # The whole queue, as agent-queue counts it, and its flow by the hour from the chain record.
       + (if $aq == null then {} else
           {queued: ($aq.active.queued // 0), running: ($aq.active.running // 0), waiting: ($aq.active.waiting // 0), review: ($aq.active.review // 0)} end) + $flow[0]
-      # The room the last pass had, with why it was held as a 0/1 per kind.
+      # The room the last pass had, with its pass-wide hold as a 0/1 per gates.tsv id (headroom held_kind).
       + (if $hr == null then {} else
           {room_live_runs: $hr.live_runs, room_max_live: $hr.max_live, room_live_hand: ($hr.live_hand // null),
            room_load: $hr.load, room_load_cap: $hr.load_cap, room_load_at_hold: ($hr.load_at_hold // null), room_load1: ($hr.load1 // null), room_cpu_busy: ($hr.cpu_busy // null),
            room_total_live: ($hr.total_live // null)}
-          + (["slots", "load", "account", "assess", "other"]
+          + (["hold", "restore", "room", "usage", "github", "machine", "pace", "units", "state"]
              | map({key: "room_held_\(.)", value: (if $hr.held_kind == . then 1 else 0 end)}) | from_entries) end)'
 }

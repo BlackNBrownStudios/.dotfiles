@@ -7,8 +7,8 @@ load 'fleet_dispatch_reap_ended'
 
 
 # ar-9811: two runs ended without the final landing and it sat DISPATCH_ORPHAN_HOURS unreleased, so reap asks the human, and the partial waits on that
-# ask in waiting/ (settle_partial's pending-ask park); the answer sends it back with the partial kept.
-@test "reap: a partial whose second run ended without its final landing parks on one ask, and the answer requeues it" {
+# ask in queued/, held by its ask: tag (ar-10131); the answer releases it with the partial kept.
+@test "reap: a partial whose second run ended without its final landing is held on one ask, and the answer releases it" {
   pr_item MERGED
   agent-queue set fix-crash "merged=$OID" partial=yes 'pr=o/game#12 o/game#13' open_pr=o/game#13 landed_by=s1=o/game#12 >/dev/null
   run cmd_reap
@@ -18,14 +18,36 @@ load 'fleet_dispatch_reap_ended'
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id, waiting on ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
   grep -q 'merged as a partial and two runs ended without the final landing' "$HOME/.agent/asks/game/$id.md"
-  assert_not_called 'ptask game --agent add'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+  assert_not_called 'ptask game --owner agent add'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .open_pr, (.tags | test("(^| )ask:'"$id"'(=| |$)"))] | join(" ")')" 'queued yes o/game#13 true'
+  run agent-queue next --json
+  assert_failure
   run cmd_reap
   refute_output --partial 'fix-crash'
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
+  run agent-queue next --json
+  assert_equal "$(jq -r .slug <<<"$output")" fix-crash
+}
+
+# ar-10202: ucp-4319 landed every PR as a partial and parked in review on 2026-12-07; its stuck marker said asked
+# for the board row filed before ar-9811, the item recorded no ask, so no ask was posted and it sat there for good.
+@test "reap: a parked partial whose every PR landed, with an asked marker but no ask on record, is asked and parks on it" {
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes 'pr=o/game#12 o/game#13' 'landed_by=s1=o/game#12 s1=o/game#13' >/dev/null
+  run cmd_reap
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  sed -i "1s/^.*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 )) 1/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
+  run cmd_reap
+  local id; id=$(agent-queue show fix-crash --json | jq -r '.ask // ""')
+  [ -n "$id" ] || fail 'an asked marker with no ask on the item posted none'
+  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
 }
 
 # ar-7078: ar-4985 parked in review on 2026-11-24 01:46 with .dotfiles#3343 open; it merged at 03:02 and the
@@ -73,18 +95,19 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
-# Review of ar-6520: reap visits a waiting item each pass, so an ask closed without an answer (cancelled,
-# superseded) or answered before the move releases it there, not only through requeue_waiting.
-@test "reap: a partial waiting on an ask that closes with no delivered answer goes back for its final landing on the next pass" {
+# ar-6520 ran twice on ask KchbZD: a partial whose run ended on its own pending ask waits queued on that ask
+# (ar-10131), the partial kept, and dispatch starts it only once the answer releases it.
+@test "reap: a partial whose run ended on a pending ask waits queued on it, its partial kept" {
   pr_item MERGED
   agent-queue set fix-crash "merged=$OID" partial=yes >/dev/null
   id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
   run cmd_reap
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
-  agent-ask cancel "$id" test >/dev/null 2>&1
+  grep -q "queue item fix-crash queued on ask $id: its final landing waits on it" "$FLEET_DISPATCH_JOURNAL" || fail "the hold was not logged"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .pr, .tags] | join(" ")')" "queued yes o/game#12 ask:$id=a+b"
+  run agent-queue next --json
+  assert_failure
   run cmd_reap
-  assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial)'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
+  refute_output --partial 'fix-crash'
 }
 
 
@@ -102,17 +125,17 @@ load 'fleet_dispatch_reap_ended'
   sed -i "1s/^[0-9]*/$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))/" "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id, waiting on ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
   grep -q 'reap has not read PR o/game#12' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   assert_equal "$(grep -c 'agent-notify' "$NOTES_FIXTURE/calls.log")" 0
-  # read again, it waits on the human's answer, which requeues it onto its open PR
+  # read again, it waits on the human's answer, which releases it onto its open PR
   printf 'OPEN - 1111111111111111111111111111111111111111 PENDING\n' > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   [ ! -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ] || fail "a PR read again left its stuck marker"
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued

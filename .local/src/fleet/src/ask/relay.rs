@@ -7,7 +7,7 @@ use super::answer::{self, first, session_sets, BAD_BY, BY};
 use super::due::SHEET_Q;
 use super::reply::{oneline, quote_picks};
 use super::sys::{self, Env, Opt, EX_NO_RUN};
-use super::{EX_BAD_CALL, EX_MISSING};
+use super::{floor, session, EX_BAD_CALL, EX_MISSING};
 use crate::json;
 use agent_core::asks::named_options;
 use agent_core::lines::one_line;
@@ -92,10 +92,10 @@ pub fn human_words(c: &Caller, quote: &str, since: &str) -> Result<Vec<Hit>, Str
     if sid.is_empty() {
         return Err("no Claude session above this process to find the transcript by".into());
     }
-    let t = sys::ok("session_transcript \"$1\"", &[sid]).unwrap_or_default();
-    if t.is_empty() {
+    let Some(t) = session::transcript(sid) else {
         return Err(format!("no transcript for session {sid}"));
-    }
+    };
+    let t = t.to_string_lossy();
     let r = sys::run(
         &["agent-panel", "human", &t, "--since", since],
         &Opt::default(),
@@ -152,9 +152,8 @@ fn relay_proof(env: &Env, c: &Caller, id: &str, quote: &str, said: &str) -> Resu
     }
     // Only an ask at the human floor needs its id in what the human was shown or typed: an "okay,
     // do it" given before the session showed it is no yes to a decision the human reserved.
-    let path = f.to_string_lossy();
     let text = format!("{} {opts}", ask.get("question"));
-    let floor = sys::reads("human_floor \"$1\" \"$2\" \"$3\"", &[&text, &path, said])
+    let floor = floor::human_floor(env, &text, Some(&f), Some(said))
         .map_err(|rc| format!("ask {id} could not be checked against the human floor (exit {rc}), so it takes no relay"))?;
     if floor.is_some() {
         let n = norm(id);
@@ -405,7 +404,7 @@ pub fn cli_as(env: &Env, c: &Caller, args: &[String]) -> i32 {
         return EX_BAD_CALL;
     }
     if by == "human" {
-        if let Err(why) = answer::setting(env, id, words) {
+        if let Err(why) = answer::setting(env, id, words, false) {
             eprintln!("{why}");
             return EX_MISSING;
         }

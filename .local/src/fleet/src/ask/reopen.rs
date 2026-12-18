@@ -1,27 +1,17 @@
 //! Getting back to an ask's session: `target` (where the live asking session runs, for a board
 //! that jumps to it), `reopen-on-answer` (a closing session has the answer reopen it), and `reopen`
 //! (that resume: the ended conversation starts again with the answer, on a queue item that records
-//! the work). `fleet-dispatch start --resume` opens the session; the session readers (session.sh)
-//! and `is_linked_checkout` stay bash and run as children.
+//! the work). `fleet-dispatch start --resume` opens the session; the session readers are session.rs's,
+//! and origin-repo.sh's `is_linked_checkout` is called through the bridge.
 
 use super::deliver::{answer_row, answer_said, live_row};
 use super::route::{add_reopen, reopen_sessions};
 use super::set;
 use super::sys::{self, Env, Opt};
-use super::{EX_BAD_CALL, EX_MISSING};
+use super::{session, EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::Ask;
 use agent_core::tmux;
 use std::path::Path;
-
-/// A session reader from session.sh, by its exit.
-fn session_is(reader: &str, sid: &str) -> bool {
-    sys::bash(&format!("{reader} \"$1\""), &[sid], &Opt::quiet()).ok()
-}
-
-/// What a session reader from session.sh printed, empty when it failed.
-fn session_read(reader: &str, sid: &str) -> String {
-    sys::ok(&format!("{reader} \"$1\""), &[sid]).unwrap_or_default()
-}
 
 /// The last line a failed child printed, stderr first: the one that says why.
 fn last_line(r: &sys::Ran) -> String {
@@ -60,7 +50,7 @@ pub fn target(env: &Env, words: &[String]) -> (String, i32) {
         return (String::new(), EX_MISSING);
     };
     let Some(row) = row else {
-        if !session_is("session_resumable", sid) {
+        if !session::resumable(sid) {
             eprintln!("no Claude conversation {sid} to reopen; answer it here");
             return (String::new(), EX_MISSING);
         }
@@ -69,7 +59,7 @@ pub fn target(env: &Env, words: &[String]) -> (String, i32) {
             return (String::new(), EX_MISSING);
         }
         // A running process outside tmux has no pane to go to, and a second resume would fork it.
-        if session_is("session_alive", sid) {
+        if session::alive(sid).unwrap_or(true) {
             eprintln!("session {sid} still runs outside tmux; nothing to go to");
             return (String::new(), EX_MISSING);
         }
@@ -94,15 +84,23 @@ pub fn target(env: &Env, words: &[String]) -> (String, i32) {
 /// (its git dir is not the common dir): that puts the first back and refuses the second when wt new
 /// re-cut the slot for another session (it is on another branch than the conversation last ran on).
 fn session_dir(sid: &str) -> Result<String, String> {
-    let cwd = session_read("session_cwd", sid);
+    let cwd = session::cwd(sid);
     if cwd.is_empty() {
         return Err(format!(
             "session {sid} records no directory; resume with claude --resume {sid}"
         ));
     }
-    let linked = || sys::bash("is_linked_checkout \"$1\"", &[&cwd], &Opt::quiet()).ok();
+    let linked = || {
+        sys::bash(
+            &["origin-repo.sh"],
+            "is_linked_checkout \"$1\"",
+            &[&cwd],
+            &Opt::quiet(),
+        )
+        .ok()
+    };
     if !Path::new(&cwd).is_dir() || linked() {
-        let branch = session_read("session_branch", sid);
+        let branch = session::branch(sid);
         let o = Opt {
             capture_err: true,
             ..Opt::default()
@@ -379,7 +377,7 @@ fn claim_item(env: &Env, id: &str, slug: &str, sid: &str) {
 
 /// The sessions the queue items holding ask `id` record: Err when one records none (a board row, a
 /// next phase), the asker's continuation, which the queue restarts. One that records sessions (a
-/// waiting item the answer requeued, requeue_waiting) covers only those.
+/// run that stopped on the ask, queued on it by fleet-dispatch queue_on_ask) covers only those.
 fn covered(env: &Env, id: &str) -> Result<Vec<String>, ()> {
     let mut covered = Vec::new();
     for (slug, _, _) in env.queue().holds.iter().filter(|(_, a, _)| a == id) {
@@ -479,12 +477,12 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, Missed>
         }
         Ok(None) => {}
     }
-    if !session_is("session_resumable", sid) {
+    if !session::resumable(sid) {
         return Err(Missed::Ended);
     }
     // A process still holding it outside tmux cannot be reopened, and an item queued for it would
     // start a second worker.
-    if session_is("session_alive", sid) {
+    if session::alive(sid).unwrap_or(true) {
         eprintln!("{id}: session {sid} still runs outside tmux; nothing to go to");
         return Err(Missed::Ended);
     }

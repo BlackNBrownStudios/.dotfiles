@@ -1,6 +1,6 @@
 name: cargo cache
 description: >-
-  The cargo cache of tests.yml's rust and notes jobs (.cargo-ci's registry and git, every crate's
+  The cargo cache of tests.yml's rust job and the notes-bin action (.cargo-ci's registry and git, every crate's
   target): restore it, save it, or look up whether it exists. On a home-pool runner it lives in the
   LAN registry (cargo-cache.sh), elsewhere (GitHub-hosted, a fork) in the Actions cache, and one
   never stands in for the other. The registry is used only when both inputs registry (host:port, a
@@ -8,6 +8,7 @@ description: >-
   test-image. Why: on a pool pod the Actions cache came over the WAN, where 4 of 31 restores of the
   ~500 MB cache failed on one stalled 4 MiB GET after the Azure SDK's 100 s timeout, and the job
   compiled cold (ar-5867; home-config apps/actions-runner-controller README, Troubleshooting).
+  Inputs name and paths make it another cache: queue-bin keeps the fleet fronts under fleet-bin.
 inputs:
   mode:
     description: restore (the default), lookup (whether the exact key exists, nothing fetched) or save
@@ -17,6 +18,12 @@ inputs:
     required: true
   restore-keys:
     description: the prefix a restore falls back to when the key is missing, as actions/cache's restore-keys (one prefix)
+    default: ''
+  name:
+    description: the cache, the registry repo kblab-ci/dotfiles/<name>
+    default: cargo-target
+  paths:
+    description: the cached paths, one a line; empty takes the cargo cache's (cargo-cache.sh paths)
     default: ''
   registry:
     description: host:port of the LAN registry (tests.yml passes vars.CI_REGISTRY); empty turns the registry off
@@ -41,6 +48,8 @@ runs:
     # a restore or lookup must read the same list.
     - id: paths
       shell: bash
+      env:
+        CACHE_PATHS: ${{ inputs.paths }}
       run: |
         { echo 'list<<EOF'; "$GITHUB_ACTION_PATH/cargo-cache.sh" paths; echo EOF; } >>"$GITHUB_OUTPUT"
     - id: reg
@@ -48,6 +57,8 @@ runs:
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
+        CACHE_NAME: ${{ inputs.name }}
+        CACHE_PATHS: ${{ inputs.paths }}
         KEY: ${{ inputs.key }}
         RESTORE_KEYS: ${{ inputs.restore-keys }}
         REGISTRY: ${{ inputs.registry }}

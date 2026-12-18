@@ -4,12 +4,13 @@
 //! the relay are relay.rs's; `settle-session` and `return` are settle.rs's.
 
 use super::due;
+use super::floor;
 use super::reply::{oneline, picked_option};
 use super::route;
 use super::set::{pair, Pair};
 use super::state::{self, Said};
 use super::sys::{self, Env};
-use super::{EX_BAD_CALL, EX_MISSING};
+use super::{err, Say, EX_BAD_CALL, EX_MISSING, EX_REFUSED};
 use agent_core::asks::{named_options, pipe_fields, Ask};
 use std::path::Path;
 
@@ -89,16 +90,35 @@ pub(crate) fn pending_set(ask: &Ask) -> Option<String> {
 /// it as STALLED, its only ask answered. Err when the human floor could not be read: `answer`
 /// refuses on it and `return` reopens nothing on it.
 pub(crate) fn agent_refused(
+    env: &Env,
     ask: &Ask,
     file: &Path,
     answer: &str,
 ) -> Result<Option<String>, String> {
+    if let Some(why) = judges_word(ask) {
+        return Ok(Some(why));
+    }
+    let text = format!("{} {}", ask.get("question"), ask.get("options"));
+    // A floor that could not be read is an Err, never a no, so a broken bridge never lets an agent
+    // answer for the human.
+    match floor::human_floor(env, &text, Some(file), Some(answer)) {
+        Ok(Some(why)) => Ok(Some(format!("it {why}"))),
+        Ok(None) => Ok(floor::sets_words_of(file).map(|why| format!("it {why}"))),
+        Err(rc) => Err(format!(
+            "it could not be checked against the human floor (exit {rc})"
+        )),
+    }
+}
+
+/// What the ask itself and the judge's verdict say against an agent's answer: an approval, an ask
+/// the judge marked human-only, or one it sent to the human.
+fn judges_word(ask: &Ask) -> Option<String> {
     if ask.get("kind") == "approval" {
-        return Ok(Some("it is an approval".into()));
+        return Some("it is an approval".into());
     }
     // gate: aa-human-only
     if ask.get("judge_human_only") == "true" {
-        return Ok(Some("the judge marked it human-only".into()));
+        return Some("the judge marked it human-only".into());
     }
     // A verdict held only for the answer it would give (judge_held_answer) leaves other answers to
     // the human floor.
@@ -107,64 +127,52 @@ pub(crate) fn agent_refused(
         && ask.get("judge_held_answer").is_empty()
     {
         let why = ask.get("judge_reason");
-        return Ok(Some(if why.is_empty() {
+        return Some(if why.is_empty() {
             "the judge sent it to the human".into()
         } else {
             format!(
                 "the judge sent it to the human: {}",
                 why.strip_suffix('.').unwrap_or(why)
             )
-        }));
+        });
     }
-    let text = format!("{} {}", ask.get("question"), ask.get("options"));
-    let f = file.to_string_lossy();
-    // One shell for both readers: each sources the whole entry. A reader that could not answer is
-    // an Err, never a no, so a broken bridge never lets an agent answer for the human.
-    let both = r#"w=$(human_floor "$1" "$2" "$3"); r=$?
-[ "$r" -ne 0 ] || { printf '%s\n' "$w"; exit 0; }
-[ "$r" -eq 1 ] || exit "$r"
-ask_sets_words "$2""#;
-    match sys::reads(both, &[&text, &f, answer]) {
-        Ok(why) => Ok(why.map(|why| format!("it {why}"))),
-        Err(rc) => Err(format!(
-            "it could not be checked against the human floor (exit {rc})"
-        )),
-    }
+    None
 }
 
 /// Record `by`'s answer with `extra` fields in one locked rewrite (state.rs); whether it took. A
 /// store error is said on stderr.
 pub(crate) fn record(env: &Env, file: &Path, by: &str, answer: &str, extra: &[Pair]) -> bool {
+    record_to(env, file, by, answer, extra, &mut err)
+}
+
+/// `record`, with a store error said through `say`.
+fn record_to(env: &Env, file: &Path, by: &str, answer: &str, extra: &[Pair], say: Say) -> bool {
     match state::record_answer(&env.root, file, by, answer, extra, env.now()) {
         Ok(took) => took,
         Err(e) => {
-            eprintln!("agent-ask: store: record-answer: {e}");
+            say(format!("agent-ask: store: record-answer: {e}"));
             false
         }
     }
 }
 
-/// Say `msg` on stderr unless the caller runs this quietly (the due pass's own answers).
-fn say(quiet: bool, msg: &str) {
-    if !quiet {
-        eprintln!("{msg}");
-    }
-}
-
-/// Why an agent may not answer this ask, said whole, or None when it may: only a pending ask, and
-/// only one `agent_refused` lets through.
-fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<String> {
+/// Why an agent may not answer this ask, said whole, with the exit it gives, or None when it may:
+/// only a pending ask, and only one `agent_refused` lets through. A refusal exits EX_REFUSED, so a
+/// caller can tell it from a floor that could not be read (EX_MISSING): agent-hold cancels a
+/// refused grant ask as moot, and must never cancel one only because the check broke (ar-10142).
+fn agent_may_not(env: &Env, ask: &Ask, f: &Path, id: &str, said: &str) -> Option<(i32, String)> {
     let st = ask.get("status");
     if st != "pending" {
-        return Some(format!(
-            "agent-ask: {id} is {st}; an agent answer does not replace one"
+        return Some((
+            EX_MISSING,
+            format!("agent-ask: {id} is {st}; an agent answer does not replace one"),
         ));
     }
-    let mine = match agent_refused(ask, f, said) {
-        Ok(why) => why?,
-        Err(why) => why,
+    let (rc, mine) = match agent_refused(env, ask, f, said) {
+        Ok(why) => (EX_REFUSED, why?),
+        Err(why) => (EX_MISSING, why),
     };
-    Some(format!("agent-ask: {id} needs the human ({mine}); it stays pending for them (agent-ask recommend {id} <option> sets your pick; if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof)"))
+    Some((rc, format!("agent-ask: {id} needs the human ({mine}); it stays pending for them (agent-ask recommend {id} <option> sets your pick; if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof)")))
 }
 
 /// Queue a human answer beside the judge's or a hold's. One while the judge's own delivery still
@@ -173,7 +181,7 @@ fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<String> {
 /// (`defer_delivery`): this answer queued over it would turn it beside and its resume would never run,
 /// so it is refused, said on stderr, before the review records it. It goes, or fails past its cap,
 /// and then this one can.
-fn beside_blocked(env: &Env, f: &Path, id: &str) -> bool {
+fn beside_blocked(env: &Env, f: &Path, id: &str, say: Say) -> bool {
     if env.ask(f).get("delivery") != "queued" {
         return false;
     }
@@ -184,10 +192,10 @@ fn beside_blocked(env: &Env, f: &Path, id: &str) -> bool {
     if waiting.get("delivery") != "queued" {
         return false;
     }
-    eprintln!(
+    say(format!(
         "agent-ask: {id}: the earlier answer still waits to be delivered ({}); answer again once it went",
         waiting.get("delivery_wait")
-    );
+    ));
     true
 }
 
@@ -210,34 +218,43 @@ fn queue_beside(env: &Env, f: &Path, said: &str) {
 /// one stays what judge-eval and the precedents read, so the override is what counts. `quiet` drops
 /// what it says (the due pass answering as the judge).
 pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i32 {
+    answer_to(env, by, id, words, &mut |m| {
+        if !quiet {
+            err(m)
+        }
+    })
+}
+
+/// `answer`, each line said through `say` (hub-core's board shows them).
+pub(crate) fn answer_to(env: &Env, by: &str, id: &str, words: &[String], say: Say) -> i32 {
     if !BY.contains(&by) {
-        say(quiet, BAD_BY);
+        say(BAD_BY.into());
         return EX_BAD_CALL;
     }
     let said = oneline(&words.join(" "));
     if id.is_empty() || said.is_empty() {
-        say(quiet, USAGE);
+        say(USAGE.into());
         return EX_BAD_CALL;
     }
     let Some(f) = env.find(id) else {
-        say(quiet, &format!("agent-ask: no ask '{id}'"));
+        say(format!("agent-ask: no ask '{id}'"));
         return EX_MISSING;
     };
     let ask = env.ask(&f);
     let of = ask.get("audit_of");
     if !of.is_empty() {
-        return audit(env, &f, of, &said, by);
+        return audit(env, &f, of, &said, by, say);
     }
     if by == "agent" {
-        if let Some(why) = agent_may_not(&ask, &f, id, &said) {
-            say(quiet, &why);
-            return EX_MISSING;
+        if let Some((rc, why)) = agent_may_not(env, &ask, &f, id, &said) {
+            say(why);
+            return rc;
         }
     }
     let mut beside = false;
     if by == "human" {
         beside = matches!(env.ask(&f).get("answered_by"), "judge" | "hold");
-        if beside && beside_blocked(env, &f, id) {
+        if beside && beside_blocked(env, &f, id, say) {
             return EX_MISSING;
         }
         review(env, &f, &said, "from a board");
@@ -252,12 +269,12 @@ pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i
     }
     if beside {
         queue_beside(env, &f, &said);
-    } else if !record(env, &f, by, &said, &claim) {
+    } else if !record_to(env, &f, by, &said, &claim, say) {
         return EX_MISSING;
     }
     state::delivery_changed(&env.root);
     // No page: only the human answers, so "ask answered" told them what they just did.
-    say(quiet, &format!("answered {id}: {said}"));
+    say(format!("answered {id}: {said}"));
     0
 }
 
@@ -265,29 +282,31 @@ pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i
 /// board row or resume of its own. The judge's option records `kept`; another records the override
 /// (the demote check runs) and goes to the asker as the human's answer beside the judge's. Only the
 /// human reviews, and an answer naming no option scores nothing.
-fn audit(env: &Env, file: &Path, of: &str, said: &str, by: &str) -> i32 {
-    if !record(env, file, by, said, &[]) {
+fn audit(env: &Env, file: &Path, of: &str, said: &str, by: &str, say: Say) -> i32 {
+    if !record_to(env, file, by, said, &[], say) {
         return EX_MISSING;
     }
-    eprintln!("answered {}: {said}", env.ask(file).get("id"));
+    say(format!("answered {}: {said}", env.ask(file).get("id")));
     if by != "human" {
         return 0;
     }
     let Some(g) = env.find(of) else {
-        eprintln!("agent-ask: ask {of}, which this audits, is gone; nothing reviewed");
+        say(format!(
+            "agent-ask: ask {of}, which this audits, is gone; nothing reviewed"
+        ));
         return 0;
     };
     let audited = env.ask(&g);
     let before = audited.get("judge_override").to_string();
     if named_option(audited.get("options"), said).is_none() {
-        eprintln!("agent-ask: '{said}' names no option of ask {of}, so the audit reviewed nothing; answer it with one of them");
+        say(format!("agent-ask: '{said}' names no option of ask {of}, so the audit reviewed nothing; answer it with one of them"));
     }
     review(env, &g, said, "audit");
     let after = env.ask(&g).get("judge_override").to_string();
     if after == before || after == "kept" || after == "none" {
         return 0;
     }
-    answer(env, "human", of, &[after], false)
+    answer_to(env, "human", of, &[after], say)
 }
 
 /// A human message read as the review of what the judge answered, or is waiting to assume, on this
@@ -392,8 +411,8 @@ pub fn released(env: &Env, id: &str) -> Said {
     Ok(format!("answered {id}: done ({said})"))
 }
 
-/// Whether this process runs on agent-web's audited route: AGENT_AUDITED names its parent, which the
-/// bash entry set to itself when agent-web started it.
+/// Whether this process runs on agent-web's audited route: AGENT_AUDITED names its parent, which
+/// set it to itself when it started agent-ask (hub-core `audit::AUDITED_ENV`).
 fn audited() -> bool {
     std::env::var("AGENT_AUDITED")
         .is_ok_and(|v| v == std::os::unix::process::parent_id().to_string())
@@ -401,10 +420,12 @@ fn audited() -> bool {
 
 /// The human's own answer (agent-web, a board, their terminal) to an ask that carries `set:` applies
 /// the setting of the option it names before the answer is recorded, so a refused set leaves the
-/// ask pending and says why. On agent-web's audited route settings runs as agent-web, with this
-/// process passed on as its parent; else as hand. Only a pending ask applies one: a second click or
-/// a stale page on an ask already answered or closed is refused. Ok when it set or had nothing to set.
-pub(crate) fn setting(env: &Env, id: &str, words: &[String]) -> Result<(), String> {
+/// ask pending and says why. From a board (`board`, hub-core in agent-web's own process) settings
+/// runs as agent-web, AGENT_AUDITED naming it, and what settings said is kept for the refusal; on
+/// agent-web's audited route to the command the same, with this process passed on as its parent;
+/// else as hand. Only a pending ask applies one: a second click or a stale page on an ask already
+/// answered or closed is refused. Ok when it set or had nothing to set.
+pub(crate) fn setting(env: &Env, id: &str, words: &[String], board: bool) -> Result<(), String> {
     let Some(f) = env.find(id) else { return Ok(()) };
     let ask = env.ask(&f);
     if ask.get("set").is_empty() {
@@ -422,18 +443,39 @@ pub(crate) fn setting(env: &Env, id: &str, words: &[String]) -> Result<(), Strin
     if st != "pending" {
         return Err(format!("agent-ask: {id} is {st} already, so its option {opt} does not set {k} now; run 'settings set {k} {v}' to change it"));
     }
-    // As the bash ran it: stdin inherited and stdout on stderr live, so a prompt or a slow change
-    // shows as it happens.
     let mut run = std::process::Command::new(env.ctx.s("AGENT_ASK_SETTINGS_CMD"));
-    run.args(["set", k, v, "--ask", ask.get("id")])
-        .stdout(std::io::stderr());
-    if audited() {
+    run.args(["set", k, v, "--ask", ask.get("id")]);
+    if board || audited() {
         run.env("AGENT_AUDITED", std::process::id().to_string());
     }
-    if run.status().is_ok_and(|s| s.success()) {
+    let refused = format!("agent-ask: {id} is still pending: its option {opt} sets {k} to {v}, and settings refused that");
+    if board {
+        // A server has no terminal: what settings said goes back with the refusal.
+        return match run.stdin(std::process::Stdio::null()).output() {
+            Ok(o) if o.status.success() => Ok(()),
+            Ok(o) => {
+                let said = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                );
+                Err(format!("{}\n{refused}", said.trim_end())
+                    .trim_start()
+                    .to_string())
+            }
+            Err(e) => Err(format!("{refused} (it did not start: {e})")),
+        };
+    }
+    // As the bash ran it: stdin inherited and stdout on stderr live, so a prompt or a slow change
+    // shows as it happens.
+    if run
+        .stdout(std::io::stderr())
+        .status()
+        .is_ok_and(|s| s.success())
+    {
         return Ok(());
     }
-    Err(format!("agent-ask: {id} is still pending: its option {opt} sets {k} to {v}, and settings refused that (above)"))
+    Err(format!("{refused} (above)"))
 }
 
 #[cfg(test)]
@@ -467,29 +509,20 @@ mod tests {
 
     #[test]
     fn the_judges_word_refuses_an_agent_answer() {
-        let p = Path::new("/nonexistent");
         assert_eq!(
-            agent_refused(&ask("kind: approval\n"), p, "")
-                .unwrap()
-                .unwrap(),
+            judges_word(&ask("kind: approval\n")).unwrap(),
             "it is an approval"
         );
         assert_eq!(
-            agent_refused(&ask("judge_human_only: true\n"), p, "")
-                .unwrap()
-                .unwrap(),
+            judges_word(&ask("judge_human_only: true\n")).unwrap(),
             "the judge marked it human-only"
         );
         assert_eq!(
-            agent_refused(&ask("judge: human\njudge_reason: money.\n"), p, "")
-                .unwrap()
-                .unwrap(),
+            judges_word(&ask("judge: human\njudge_reason: money.\n")).unwrap(),
             "the judge sent it to the human: money"
         );
         assert_eq!(
-            agent_refused(&ask("judge: human\n"), p, "")
-                .unwrap()
-                .unwrap(),
+            judges_word(&ask("judge: human\n")).unwrap(),
             "the judge sent it to the human"
         );
     }

@@ -208,16 +208,23 @@ skip_event() {
   dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate${call:+ judge_call=$call}"
 }
 
-# item_skip <item json> <gate id> [text] -- the queued item waits on <gate id>: a skipped event when that is not the gate its
-# last one named (ITEM_SKIPS), so an item held pass after pass writes one event a gate. A dry run writes nothing.
+# item_skip <item json> <gate id> [text] [cause] -- the queued item waits on <gate id>: recorded in PASS_HELD with <cause>
+# (default the gate id) on every call, and a skipped event when that is not the gate its last one named (ITEM_SKIPS), so
+# an item held pass after pass writes one event a gate. A dry run writes nothing.
 # The file is read at each call, not cached: a start (item_skip_clear) runs in its own process.
 item_skip() {
   [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
   local slug; slug=$(jq -r '.slug // ""' <<<"$1")
   [ -n "$slug" ] || return 0
+  pass_held "$slug" "$2" "${4:-$2}"
   [ "$(awk -F'\t' -v s="$slug" '$1 == s { print $2 }' "$ITEM_SKIPS" 2>/dev/null)" != "$2" ] || return 0
   skip_event "$(jq -r '.project // ""' <<<"$1")" "${3:-$(item_headline "$1")}" --item "$slug" "$2" || return 0
   item_skips_put "$slug" "$2"
+}
+# pass_held <slug> <gate id> <cause> -- one line in PASS_HELD: the pass's own count of what it held and why, which headroom
+# reads as held_by. An append of one short line, so the round's launch subshells write beside each other.
+pass_held() {
+  mkdir -p "${PASS_HELD%/*}" 2>/dev/null && printf '%s\t%s\t%s\n' "$1" "$2" "${3//$'\t'/ }" >> "$PASS_HELD" || true
 }
 # head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>.
 head_skip() {
@@ -453,7 +460,7 @@ cmd_item_tier() {
 # edit to its text; a row with no id yet goes by its text until promote starts it, which stamps one.
 rows() {
   local flag=() all=()
-  [ "$3" = agent ] && flag=(--agent)
+  [ "$3" = agent ] && flag=(--owner agent)
   [ "${4:-}" != all ] || all=(--all)
   np "$1" ptask "$2" "${flag[@]}" list "${all[@]}" 2>/dev/null | cut -f3,4 |
     sed -E 's/^[^\t]*\t(.*<!--([^>]* )?id:([a-z]{2,4}-[0-9]+)( [^>]*)?-->[[:space:]]*)$/\3\t\1/'
@@ -680,7 +687,7 @@ item_pinned() {
 # One change an area at a time: an item with no work in flight (no branch:, pr: or open_pr:) and an area is left out
 # while another item holds that area (area_holders), and of several such items of one free area only the first in
 # agent-queue's order (the start order next_items keeps) is listed, as picks lists the first row of an area: one a
-# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it, and a validate item works no area (AREA_JQ, which area_holders reads too), so validate items never wait on each other (ar-9852). Each item it leaves out is named with its gate once a pass (runnable_held, held_mark; ar-9880).
+# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it, and a validate item works no area (AREA_JQ, which area_holders reads too), so validate items never wait on each other (ar-9852). Nor does an item whose kind opens no PR, a check, while it has none in flight (area_jq, ar-10135). Each item it leaves out is named with its gate once a pass (runnable_held, held_mark; ar-9880).
 # Why: items that enter the queue directly (plan phases, reds, triage) skipped the fill-time area rule, and 9 dispatch
 # fixes ran at once on 2026-12-14 (plan plsea-look-at-all-composed-chipmunk P4).
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
@@ -698,17 +705,17 @@ runnable_read() {
   holders=$(area_holders) || return 1
   # bounded: one line per active item that holds an area
   jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " \
-    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ$AREA_JQ"'
-    def area_bound: works_area and (in_flight | not) and (.tags | words | index("red")) == null;
-    def akey: "\(.project)/\(.area)" | ascii_downcase;
+    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ$(area_jq)"'
+    def area_bound: (area_keys | length > 0) and (in_flight | not) and (.tags | words | index("red")) == null;
     def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;
     map(select(runnable))
     | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: [], hold: []};
         ($i | live_run) as $s
         | if $s != null then .hold += [$i + {held: {gate: "live", by: $s}}]
-        elif ($i | area_bound) then ($i | akey) as $a
-          | if (.taken[$a] // $i.slug) != $i.slug then .hold += [$i + {held: {gate: "area", by: .taken[$a], area: $a}}]
-            else .taken[$a] = $i.slug | .out += [$i] end
+        elif ($i | area_bound) then ($i | area_keys) as $ks
+          | ([$ks[] as $k | select((.taken[$k] // $i.slug) != $i.slug) | $k][0]) as $a
+          | if $a != null then .hold += [$i + {held: {gate: "area", by: .taken[$a], area: $a}}]
+            else .taken += ($ks | map({key: ., value: $i.slug}) | from_entries) | .out += [$i] end
         else .out += [$i] end)
     | (if $want == "held" then .hold else .out end)[] | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
@@ -716,11 +723,6 @@ runnable_read() {
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
-
-# proof_remote <dir> -- sets the caller's MERGE_PROOF_REMOTE to the remote <dir> lands on, as agent-land proves a
-# merge, and returns so_forge_remote's rc: 1 GitHub or no dir, 2 Forgejo-canonical with no listed host, past 2
-# a forge it cannot read (an unbuilt fleet-forge). close_row, takeover_branch and the stranded-PR promote share it.
-proof_remote() { local r rc=0; [ -n "$1" ] || return 1; r=$(so_forge_remote "$1") || rc=$?; [ "$rc" != 0 ] || MERGE_PROOF_REMOTE=${r%% *}; return "$rc"; }
 
 # The verbs that start, brief and settle steer by forge answers (so_forge_remote, so_ref_forgejo: a brief's
 # checkout line, a merge's proof remote), so past the lease an unbuilt fleet-forge stops them (forge_ready, its
@@ -754,13 +756,13 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
-      [ "$DRY" = 1 ] || headroom_write
+      local held=''; [ "$DRY" = 1 ] || ! headroom_write || held=$(jq -c '.held_by // null' "$HEADROOM" 2>/dev/null)   # the pass steps line's held
       # The candidates (when its early write did not land or the judge wrote verdicts since) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
       # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_end_write || true; hosts_end_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
-      pass_steps_end "$ran"
+      pass_steps_end "$ran" "$held"
       return "$rc" ;;
     kick) local room_line='' room_picks=0 krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; trap - TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;

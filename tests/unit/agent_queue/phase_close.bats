@@ -35,7 +35,7 @@ plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''phase_keys: ["P5: ext
   run agent-queue move ucp-p5 done --status ok
   assert_failure 9
   assert_output --partial "ucp-p5 is phase 5 of $PLAN, still \"- [ ]\" there, and has no pr:"
-  assert_output --partial "agent-queue move ucp-p5 waiting"
+  assert_output --partial "agent-ask post --task ucp-p5"
   assert_output --partial 'done --status cancelled --why'
   [ -n "$(ls "$AGENT_QUEUE_DIR"/running/*-ucp-p5.md)" ] || fail "the refused item left running"
   # NEGATIVE CONTROL: a failed close is left alone
@@ -81,4 +81,22 @@ plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''phase_keys: ["P5: ext
   item word-p1 "plan: $PLAN"$'\n'"phases: 1"$'\n''phase_keys: ["the old words"]'$'\n' 'phase'
   run agent-queue move word-p1 done --status ok
   assert_success
+}
+
+@test "a failed close settles under its own scratch dir, never a bare temp a kill leaves in TMPDIR (#6089 review)" {
+  # move runs cmd_settle_after in a subshell with no SCRATCH: scratch_mktemp then fell back to $TMPDIR/tmp.XXXXXX,
+  # which only a trailing rm removed. A mktemp stub logs every template it is given.
+  local real
+  real="$(command -v mktemp)"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${@: -1}" >> "%s/mktemp.log"\nexec "%s" "$@"\n' "$SANDBOX" "$real" > "$SANDBOX/bin/mktemp"
+  chmod +x "$SANDBOX/bin/mktemp"
+  plan '- [ ] P5: extended readmit'
+  plan_item ucp-p5 ''
+  run agent-queue move ucp-p5 done --status failed
+  assert_success
+  run grep -c "/agent-queue\.XXXXXX$" "$SANDBOX/mktemp.log"
+  assert_output 1
+  run grep -cxF "${TMPDIR:-/tmp}/tmp.XXXXXX" "$SANDBOX/mktemp.log"
+  assert_output 0
+  assert_equal "$(compgen -G "${TMPDIR:-/tmp}/agent-queue.*" || :)" ''
 }

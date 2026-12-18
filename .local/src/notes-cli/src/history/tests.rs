@@ -87,7 +87,7 @@ fn a_rows_line_reads_as_its_stages_in_the_flows_words() {
 fn the_sheets_history_gives_each_stage_once_and_ignores_another_row() {
     let vault = repo("board");
     let scope = vault.join("lab/projects");
-    let sheet = scope.join("current/nc/agent/README.md");
+    let sheet = scope.join("current/nc/README.md");
     let other = "- [ ] fix(x): other <!-- id:nc-90 filed:2026-12-01 -->\n";
     let line = |mark: &str, extra: &str| {
         format!("- [{mark}] feat(x): y <!-- id:nc-9 filed:2026-12-01{extra} -->\n")

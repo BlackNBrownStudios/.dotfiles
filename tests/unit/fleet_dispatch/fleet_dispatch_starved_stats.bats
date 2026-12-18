@@ -598,6 +598,26 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c '[to_entries[] | select(.value | type == "string")] | length' <<<"$output")" 0
 }
 
+@test "stats: passes_cut counts the newest passes stopped having started nothing, and a pass that started one ends the run" {
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c .passes_cut <<<"$output")" 0
+  # 2026-12-17: passes on the failover host ran out their 30 min in reap and started nothing.
+  printf '%s\n' \
+    '{"ts":"t1","host":"a","secs":250,"stopped":false,"steps":"reap wait 0s, queue (0 started) 20s","started":0}' \
+    '{"ts":"t2","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, reap sessions 558s","started":0}' \
+    '{"ts":"t3","host":"b","secs":1800,"stopped":true,"steps":"reap wait 7s, reap rows 51s","started":0}' > "$PASS_STEPS_LOG"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c .passes_cut <<<"$output")" 2
+  # NEGATIVE CONTROL: a pass stopped inside its queue step, before the step's mark, that started 3 cuts nothing.
+  printf '%s\n' '{"ts":"t4","host":"b","secs":1800,"stopped":true,"steps":"reap wait 2s, floors 1s","started":3}' >> "$PASS_STEPS_LOG"
+  run dispatch_stats
+  assert_success
+  assert_equal "$(jq -c .passes_cut <<<"$output")" 0
+}
+
 # ar-5886: the flow by the hour is the chain record's (notes log --steps), not agent-queue's own replay.
 @test "stats: added, started and done by the hour and failed_24h come from notes log --steps; an unreadable record leaves them out, never 0" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
@@ -815,12 +835,14 @@ bats_require_minimum_version 1.5.0
   echo '{"ts":"2026-12-01T00:00:00.5+01:00","board_unowned_rows":9}' > "$FLEET_DISPATCH_DIR/unowned.jsonl"
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
   assert_line --index 2 --partial 'board_unowned_rows=9 at 2026-12-01T00:00:00.5+01:00, age unknown (the synced KPI log '
-  # A refused login is named as one (fleet_ssh_why), after ssh's own line.
+  # A refused login is named as one (fleet_ssh_why), after ssh's own line; with no ssh-agent answering
+  # (ssh-add -l rc 2) it names the agent, the workstation's fault on 2026-12-17 (ar-10105).
   printf '#!/usr/bin/env bash\necho "kb@razer-laptop: Permission denied (publickey)." >&2\nexit 255\n' > "$SANDBOX/bin/ssh"
+  printf '#!/bin/sh\nexit 2\n' > "$SANDBOX/bin/ssh-add" && chmod +x "$SANDBOX/bin/ssh-add"
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats
   assert_failure 2
   assert_line --index 0 'kb@razer-laptop: Permission denied (publickey).'
-  assert_line --index 1 "unreadable: stats answers on the fleet lease holder, and razer-laptop refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra) (rc 255)"
+  assert_line --index 1 "unreadable: stats answers on the fleet lease holder, and razer-laptop refuses this machine's ssh login, and this shell reaches no ssh-agent (SSH_AUTH_SOCK), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra (rc 255)"
   sandbox_fleet razer-laptop 1
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" row-state --dry-run --json
   assert_failure 1

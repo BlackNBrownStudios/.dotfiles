@@ -9,7 +9,9 @@ mod hash;
 
 use std::path::{Path, PathBuf};
 
-fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Every file under `dir`: the `.rs` files and the data they `include_str!` (ask/defaults.conf,
+/// ask/usage.txt), so an edit to either changes FLEET_SRC_HASH.
+fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -17,8 +19,8 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     entries.sort();
     for p in entries {
         if p.is_dir() {
-            rs_files(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") {
+            src_files(&p, out);
+        } else {
             out.push(p);
         }
     }
@@ -27,9 +29,9 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 const TOOLS: [&str; 5] = [
     "agent-queue",
     "claude-acct",
-    "agent-ask",
     "fleet-bench",
     "fleet-sessions",
+    "fleet-shepherd",
 ];
 
 /// FLEET_WATCH_KEY_ERE and FLEET_WATCH_ROW_RESERVED_ERE: board-keys.sh's two EREs as bash expands
@@ -58,7 +60,7 @@ fn watch_eres(keys: &Path) {
 fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let mut src = vec![crate_dir.join("Cargo.toml"), crate_dir.join("build.rs")];
-    rs_files(&crate_dir.join("src"), &mut src);
+    src_files(&crate_dir.join("src"), &mut src);
     let bash_dirs: Vec<(&str, PathBuf, Vec<PathBuf>)> = TOOLS
         .iter()
         .map(|t| {

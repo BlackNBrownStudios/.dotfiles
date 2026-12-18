@@ -160,7 +160,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_output --partial "load unknown: the chain record (notes log --days 2 --json) could not be read"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
-  jq -e '.could_start == 0 and (.held | startswith("load unknown: ")) and .held_kind == "load" and .starting == null and .load_room == null' <<<"$output" >/dev/null ||
+  jq -e '.could_start == 0 and (.held | startswith("load unknown: ")) and .held_kind == "machine" and .starting == null and .load_room == null' <<<"$output" >/dev/null ||
     fail "headroom did not hold on the unread record: $output"
   run dispatch_stats
   assert_success
@@ -199,7 +199,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_equal "$(reads)" 1
   # In one command's share: a start it writes changes the record, so its next gate reads it afresh and counts it.
   : > "$NOTES_FIXTURE/calls.log"
-  RECORD_SHARE=$(mktemp -d "$BATS_TEST_TMPDIR/record.XXXXXX")
+  SCRATCH=$(mktemp -d "$BATS_TEST_TMPDIR/scratch.XXXXXX")
   run pending_load 4
   assert_output "1 4.0"
   run pending_load 4
@@ -213,6 +213,9 @@ export DISPATCH_CPUS_ALLOWED=0-3
   run pending_load 4
   assert_output "3 12.0"
   assert_equal "$(reads)" 3
+  # Three record changes keep one copy, the newest, and no part file: a long kick never fills tmpfs /tmp.
+  run bash -c 'ls "$1" | wc -l' _ "$SCRATCH"
+  assert_output 1
   # A failed read is not kept: the next reader tries again and counts the starts once it reads.
   dispatch_started now d
   touch "$NOTES_FIXTURE/log.fail"

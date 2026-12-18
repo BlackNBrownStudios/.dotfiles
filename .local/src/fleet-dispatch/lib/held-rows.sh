@@ -23,6 +23,9 @@ ASK_AGED_H=48
 #   returnable($g): row_kind, and held after items $g gates, core-only, or far_at; returnable_why says which.
 #   keep($q): of a set of queued items, to a fixed point, those no queued item of $q outside the set waits after:
 #     agent-queue return takes an item's queued followers with it, so returning one would move that one too.
+#   ask_carried($q): held on a pending ask, and its row can carry that wait as row_carries reads it (a row, no PR,
+#     pushed branch or salvage, no item of $q after it): what reap_ask_held returns. Any other waits queued on its
+#     ask by design (settle_item, ar-10131), so it is no trip.
 HELD_JQ='
   def hold: (.hold // "") | tostring;
   def has_pr: ((.pr // "") + (.open_pr // "")) != "";
@@ -38,7 +41,11 @@ HELD_JQ='
     else "held until \(hold[3:])" end;
   def keep($q): . as $s | ($s | map(.slug)) as $in
     | ($s | map(select(.slug as $x | all($q[]; (.slug | IN($in[])) or ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null))))
-    | if length == ($s | length) then . else keep($q) end;'
+    | if length == ($s | length) then . else keep($q) end;
+  def ask_carried($q): .slug as $x | (hold | test("^ask:[^ ]+ \\(pending\\)"))
+    and ((.row // "") != "" or ((.from // "") | tostring | startswith("board:")))
+    and (has_pr | not) and (.branch // "") == "" and (.salvage // "") == ""
+    and all($q[]; ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null);'
 
 # reap_held_rows -- a queued item held on something its board row can carry goes back to that row with the gate
 # (agent-queue return, AQ_RETURN_QUEUED=1; return_gates writes them), so the queue holds only work that can start now:
@@ -60,7 +67,7 @@ HELD_JQ='
 # waited on an at: days out: work nothing could start, counted as the queue (ar-10197).
 reap_held_rows() {
   local slug why out roots err stamp d="$DIR/held-rows-failed"
-  err=$(mktemp) || return 0
+  err=$(scratch_mktemp) || return 0
   # A fresh read: reap_settle_after has just moved items. Brief: the steps read no item's task.
   # bounded: an hour count
   if ! roots=$(agent-queue list --json --brief --state active 2>/dev/null | jq -rs --argjson h "$HELD_AT_NEAR_H" "$HELD_JQ"'
@@ -123,7 +130,7 @@ reap_ask_aged() {
 }
 
 # held_queued <cut epoch> -> one line for each queued item reap_held_rows would return (returnable, keep), or one
-# held on a pending ask (reap_ask_held moves it to its row or waiting/), queued before <cut>: a reap step that failed
+# held on a pending ask that reap_ask_held would return to its row (ask_carried), queued before <cut>: a reap step that failed
 # (its log says why) or a path that queued a held item. Nothing when the queue cannot be read: starved names an
 # unreadable queue on its own lines. A hold no reap step moves (pr:, rbw:, an after: on an item with no row or a PR)
 # is no trip here: nothing would clear it.
@@ -131,7 +138,7 @@ held_queued() {
   # bounded: an epoch second; an hour count
   agent-queue list --json --brief --state active 2>/dev/null | jq -rs --argjson h "$HELD_AT_NEAR_H" --argjson cut "$1" "$HELD_JQ"'
     gates as $g | map(select(.state == "queued")) as $q
-    | ([$q[] | select(returnable($g))] | keep($q)) + [$q[] | select(hold | test("^ask:[^ ]+ \\(pending\\)"))]
+    | ([$q[] | select(returnable($g))] | keep($q)) + [$q[] | select(ask_carried($q))]
     | .[] | ([.queued, .requeued] | map(select(type == "string") | try fromdateiso8601 catch null) | max) as $t
     | select($t != null and $t < $cut)
     | "\(.slug) (\(if hold != "" then hold else .outside_hold | split(",")[0] end), queued \(.requeued // .queued))"' 2>/dev/null

@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
-# .github/workflows/tests.yml's FRONT_INPUTS (ar-8489): the paths the fleet fronts build from, which
-# decide whether a fix's fail-before job gets the merge base's own fronts (queue-bin-base) or this run's.
+# What the fleet fronts build from (ar-8489, ar-9054): .github/actions/fleet-bin/fleet-bin.sh inputs is
+# the one list. queue-bin keys its registry copy on it, and picks reads it to decide whether a fix's
+# fail-before job gets the merge base's own fronts (queue-bin-base) or this run's.
 
 bats_require_minimum_version 1.5.0
 
@@ -8,96 +9,193 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
+  FB="$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh"
 }
 
-# front_inputs <wf>: the picks jobs step's FRONT_INPUTS, then queue-bin's cache key inputs, each sorted on one line
-front_inputs() {
+# wiring <wf>: one line per way tests.yml fails to read the fronts' list from fleet-bin.sh
+wiring() {
   python3 -I - "$1" <<'PY'
-import re, sys, yaml
+import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-inputs = next(s for s in jobs["picks"]["steps"] if s.get("id") == "jobs")["env"]["FRONT_INPUTS"]
-key = next(s for s in jobs["queue-bin"]["steps"] if s.get("id") == "bin")["with"]["key"]
-globs = re.findall(r"'([^']+)'", key.split("hashFiles(")[-1])
-print(" ".join(sorted(inputs.split())))
-print(" ".join(sorted(g.removesuffix("/**") for g in globs if not g.startswith("!"))))
+pick = next(s for s in jobs["picks"]["steps"] if s.get("id") == "jobs")
+if "FRONT_INPUTS" in pick.get("env", {}):
+    print("picks keeps its own FRONT_INPUTS list")
+if ".github/actions/fleet-bin/fleet-bin.sh inputs" not in pick["run"]:
+    print("picks does not read fleet-bin.sh inputs")
+steps = jobs["queue-bin"]["steps"]
+key = next((s for s in steps if s.get("id") == "key"), {}).get("run", "")
+for m in ("key", "fronts"):
+    if f".github/actions/fleet-bin/fleet-bin.sh {m}" not in key:
+        print(f"queue-bin's key step does not run fleet-bin.sh {m}")
+cache = [s for s in steps if s.get("uses") == "./.github/actions/cargo-cache" and s.get("with", {}).get("name") == "fleet-bin"]
+if [s.get("with", {}).get("mode", "restore") for s in cache] != ["restore", "save"]:
+    print("queue-bin does not restore then save fleet-bin through cargo-cache")
+for s in cache:
+    w = s["with"]
+    if w.get("key") != "${{ steps.key.outputs.key }}" or w.get("paths") != "${{ steps.key.outputs.paths }}":
+        print(f"queue-bin's {w.get('mode', 'restore')} is not keyed by the key step: {w}")
 PY
 }
 
-# outside_inputs <wf> <rust-inputs>: each path tests/rust-inputs.txt lists for the fronts' crates that
-# FRONT_INPUTS does not cover, one a line. A glob covers a path at its own depth, as hashFiles reads it. That file is the one list of a crate's outside inputs
-# (unit/pick_part3.bats holds it to the sources). A tests/ fixture, and project-name.sh (read only by
-# project-map's project_for_path_matches_the_shell), reach a test alone, never the build.
+@test "picks and queue-bin read what the fronts build from off fleet-bin.sh, no copy (ar-8489, ar-9054)" {
+  run wiring "$WF"
+  assert_success
+  assert_output ''
+  # Negative controls: picks back on a list of its own, and the save keyed by hand.
+  sed 's#\$(\.github/actions/fleet-bin/fleet-bin\.sh inputs)#".local/src/fleet"#' "$WF" >"$BATS_TEST_TMPDIR/pick.yml"
+  run wiring "$BATS_TEST_TMPDIR/pick.yml"
+  assert_output --partial 'picks does not read fleet-bin.sh inputs'
+  awk '/name: Save the front binaries/ { s = 1 } s && /key: \$\{\{ steps.key.outputs.key \}\}/ { sub(/steps.key.outputs.key/, "github.sha"); s = 0 } 1' "$WF" >"$BATS_TEST_TMPDIR/save.yml"
+  run wiring "$BATS_TEST_TMPDIR/save.yml"
+  assert_output --partial "queue-bin's save is not keyed by the key step"
+}
+
+# outside_inputs <fleet-bin.sh> <rust-inputs>: each path tests/rust-inputs.txt lists for the fronts'
+# crates that fleet-bin.sh inputs does not cover, one a line. An input covers itself and, as a folder,
+# everything under it. That file is the one list of a crate's outside inputs (unit/pick_part3.bats
+# holds it to the sources). A tests/ fixture, and project-name.sh (read only by project-map's
+# project_for_path_matches_the_shell), reach a test alone, never the build.
 outside_inputs() {
-  python3 -I - "$1" "$2" <<'PY'
-import fnmatch, sys, yaml
-jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-inputs = next(s for s in jobs["picks"]["steps"] if s.get("id") == "jobs")["env"]["FRONT_INPUTS"].split()
+  python3 -I - "$2" <<<"$("$1" inputs)" 3<&0 <<'PY'
+import os, sys
+inputs = os.fdopen(3).read().split()
 crates = (".local/src/agent-core", ".local/src/project-map", ".local/src/fleet")
 out = set()
-for line in open(sys.argv[2]):
+for line in open(sys.argv[1]):
     f = line.split()
     if len(f) < 2 or f[0] not in crates:
         continue
     p = f[1].rstrip("/")
-    if p.startswith("tests/") or p == ".config/shared-hooks/project-name.sh" or any(p == i or p.startswith(i + "/") or (fnmatch.fnmatch(p, i) and p.count("/") == i.count("/")) for i in inputs):
+    if p.startswith("tests/") or p == ".config/shared-hooks/project-name.sh" or any(p == i or p.startswith(i + "/") for i in inputs):
         continue
     out.add(p)
 print("\n".join(sorted(out)))
 PY
 }
 
-@test "a fix touching what the fronts build from gets the base's own fronts, the same paths queue-bin's key reads (ar-8489)" {
-  run front_inputs "$WF"
-  assert_success
-  [ "${#lines[@]}" -eq 2 ] && [ -n "${lines[0]}" ] || fail "want two lists: $output"
-  [ "${lines[0]}" = "${lines[1]}" ] || fail "FRONT_INPUTS and the key differ: $output"
-  # Negative control: a path the key reads and FRONT_INPUTS lacks is caught.
-  sed "s# .local/src/project-map # #" "$WF" >"$BATS_TEST_TMPDIR/inputs.yml"
-  run front_inputs "$BATS_TEST_TMPDIR/inputs.yml"
-  [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped input went unseen: $output"
-  # The confs' glob dropped from FRONT_INPUTS alone (the key quotes it) is caught too.
-  sed 's# .config/agent-panel/[*].conf # #' "$WF" >"$BATS_TEST_TMPDIR/glob.yml"
-  run front_inputs "$BATS_TEST_TMPDIR/glob.yml"
-  [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped glob went unseen: $output"
-}
-
-@test "every outside path the fronts' crates build from is in FRONT_INPUTS (ar-8489)" {
-  run outside_inputs "$WF" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
+@test "every outside path the fronts' crates build from is in fleet-bin.sh inputs (ar-8489)" {
+  run outside_inputs "$FB" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
   assert_success
   assert_output ''
-  # Negative control: the confs' glob dropped from FRONT_INPUTS names each conf it covered.
-  sed 's# .config/agent-panel/[*].conf # #' "$WF" >"$BATS_TEST_TMPDIR/inputs.yml"
-  run outside_inputs "$BATS_TEST_TMPDIR/inputs.yml" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
+  # Negative control: the confs' folder dropped from the list names each conf it covered.
+  sed 's# \.config/agent-panel # #' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
+  chmod +x "$BATS_TEST_TMPDIR/fleet-bin.sh"
+  run outside_inputs "$BATS_TEST_TMPDIR/fleet-bin.sh" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
   assert_line '.config/agent-panel/edit-tools.conf'
   assert_line '.config/agent-panel/time-use.conf'
 }
 
-# fronts_named <wf> <action>: queue-bin's uploaded binaries, queue-bin-base's uploaded and --version-checked ones, and the action's chmod list, each sorted on one line
+# fronts_named <wf> <action> <fleet-bin.sh>: queue-bin's uploaded binaries (fleet-bin.sh fronts, by
+# its key step's output), queue-bin-base's uploaded and --version-checked ones (its match step reads
+# fleet-bin.sh fronts and the upload takes what that step copied), the action's chmod list and
+# fleet-bin.sh fronts, each sorted on one line
 fronts_named() {
-  python3 -I - "$1" "$2" <<'PY'
-import re, sys, yaml
+  python3 -I - "$1" "$2" <<<"$("$3" fronts)" 3<&0 <<'PY'
+import os, re, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+fronts = sorted(p.rsplit("/", 1)[-1] for p in os.fdopen(3).read().split())
+loop = next(s for s in jobs["queue-bin-base"]["steps"] if s.get("id") == "match")["run"]
+if "fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)" in loop:
+    checked = fronts
+else:
+    m = re.search(r"for b in ([^;]+); do", loop)
+    checked = sorted(m.group(1).split()) if m else []
 def up(job):
     s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
-    return sorted(l.strip().rsplit("/", 1)[-1] for l in s["with"]["path"].splitlines() if l.strip())
-loop = next(s for s in jobs["queue-bin-base"]["steps"] if s.get("id") == "match")["run"]
-checked = sorted(re.search(r"for b in ([^;]+); do", loop).group(1).split())
+    path = s["with"]["path"].strip()
+    if path == "${{ steps.key.outputs.paths }}":
+        return fronts
+    if path == "${{ steps.match.outputs.paths }}":
+        return checked
+    return sorted(l.strip().rsplit("/", 1)[-1] for l in path.splitlines() if l.strip())
 chmod = next(s for s in yaml.safe_load(open(sys.argv[2]))["runs"]["steps"] if "chmod" in s.get("run", ""))["run"]
-print(" ".join(up("queue-bin")))
-print(" ".join(up("queue-bin-base")))
-print(" ".join(checked))
-print(" ".join(sorted(re.findall(r'"\$DIR/([^"]+)"', chmod))))
+print(" ".join(up("queue-bin")) or "none")
+print(" ".join(up("queue-bin-base")) or "none")
+print(" ".join(checked) or "none")
+print(" ".join(sorted(re.findall(r'"\$DIR/([^"]+)"', chmod))) or "none")
+print(" ".join(fronts) or "none")
 PY
 }
 
-@test "queue-bin, queue-bin-base and the action's chmod name the same fronts (ar-9635)" {
-  run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml"
+@test "queue-bin, queue-bin-base, the action's chmod and fleet-bin.sh name the same fronts (ar-9635)" {
+  run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$FB"
   assert_success
+  [ "${#lines[@]}" -eq 5 ] || fail "want five lists: $output"
   [ "${lines[0]}" = "${lines[1]}" ] || fail "queue-bin-base uploads other fronts than queue-bin: $output"
   [ "${lines[0]}" = "${lines[2]}" ] || fail "queue-bin-base checks other fronts than queue-bin uploads: $output"
   [ "${lines[0]}" = "${lines[3]}" ] || fail "the action's chmod names other fronts than queue-bin uploads: $output"
-  # Negative control: a front dropped from the base's upload is seen.
-  sed 's#^ *base/.local/src/fleet/target/release/fleet-forge$##' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
-  run fronts_named "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml"
-  [ "${lines[0]}" != "${lines[1]}" ] || fail "a dropped front went unseen: $output"
+  [ "${lines[0]}" = "${lines[4]}" ] || fail "fleet-bin.sh fronts (the registry copy) names other fronts than queue-bin uploads: $output"
+  # Negative controls: the base's match step on a hand list, and a front dropped from fleet-bin.sh, are seen.
+  sed 's#fronts=\$(\.github/actions/fleet-bin/fleet-bin\.sh fronts)#fronts="agent-queue"#' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
+  run fronts_named "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$FB"
+  [ "${lines[0]}" != "${lines[2]}" ] || fail "a match step off fleet-bin.sh went unseen: $output"
+  sed 's# fleet-forge\([ ;]\)#\1#' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
+  chmod +x "$BATS_TEST_TMPDIR/fleet-bin.sh"
+  run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$BATS_TEST_TMPDIR/fleet-bin.sh"
+  [ "${lines[0]}" != "${lines[3]}" ] || fail "a front dropped from fleet-bin.sh went unseen: $output"
+}
+
+# base_step <wf> <id|warn>: the run of queue-bin-base's step with that id, or of the step that warns
+# when the match step did not succeed
+base_step() {
+  python3 -I - "$1" "$2" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin-base"]["steps"]
+if sys.argv[2] == "warn":
+    s = next(s for s in steps if s.get("if") == "steps.match.outcome != 'success'")
+else:
+    s = next(s for s in steps if s.get("id") == sys.argv[2])
+print(s["run"], end="")
+PY
+}
+
+# fake_fronts <dir> <missing> <bad>: a checkout in dir with fleet-bin.sh, a base Cargo.toml naming every
+# front, a tests/docker.sh that runs its command here, and each front built except <missing>, with
+# <bad>'s --version failing
+fake_fronts() {
+  local d=$1 p b
+  mkdir -p "$d/.github/actions/fleet-bin" "$d/tests" "$d/base/.local/src/fleet"
+  cp "$FB" "$d/.github/actions/fleet-bin/fleet-bin.sh"
+  printf '#!/bin/sh\n[ "$1" = --run ] && shift\nexec "$@"\n' >"$d/tests/docker.sh"
+  chmod +x "$d/tests/docker.sh"
+  for p in $("$FB" fronts); do
+    b=${p##*/}
+    echo "name = \"$b\"" >>"$d/base/.local/src/fleet/Cargo.toml"
+    [ "$b" = "$2" ] && continue
+    mkdir -p "$d/${p%/*}"
+    if [ "$b" = "$3" ]; then printf '#!/bin/sh\nexit 1\n' >"$d/$p"; else printf '#!/bin/sh\necho "$0 1.0"\n' >"$d/$p"; fi
+    chmod +x "$d/$p"
+  done
+}
+
+@test "queue-bin-base copies each front it can, and warns once naming every one it did not (ar-10175)" {
+  local d="$BATS_TEST_TMPDIR/co" rel=.local/src/fleet/target/release b
+  fake_fronts "$d" claude-acct fleet-bench
+  base_step "$WF" match >"$BATS_TEST_TMPDIR/match.sh"
+  cd "$d"
+  GITHUB_OUTPUT="$d/out" run bash -e "$BATS_TEST_TMPDIR/match.sh"
+  assert_success
+  assert_line '::warning::queue-bin-base did not copy: claude-acct'
+  assert_line "::warning::queue-bin-base copied, but --version refused the base's bash: fleet-bench"
+  [ "$(grep -c '^::warning::' <<<"$output")" -eq 2 ] || fail "want one warning for each kind: $output"
+  # A copy --version refused still goes up, as fail-before's crate_borrow runs its exec'd verbs.
+  for b in agent-queue agent-ask fleet-bench fleet-sessions fleet-forge; do
+    [ -x "base/$rel/$b" ] || fail "$b was not copied: $output"
+    grep -qx "base/$rel/$b" out || fail "$b is not in the upload list: $(cat out)"
+  done
+  [ ! -e "base/$rel/claude-acct" ] || fail "claude-acct was left in the base"
+  ! grep -q '/claude-acct$' out || fail "claude-acct is in the upload list: $(cat out)"
+  # Every front copied: no warning, each on the upload list.
+  rm -rf "$d"
+  fake_fronts "$d" none none
+  cd "$d"
+  GITHUB_OUTPUT="$d/out" run bash -e "$BATS_TEST_TMPDIR/match.sh"
+  assert_success
+  refute_output --partial '::warning::'
+  [ "$(grep -c "^base/$rel/" out)" -eq "$("$FB" fronts | wc -l)" ] || fail "want every front uploaded: $(cat out)"
+  # A failed build: the warning step names every front.
+  base_step "$WF" warn | sed 's/\${{ steps\.\([a-z]*\)\.outcome }}/\1-out/g' >"$BATS_TEST_TMPDIR/warn.sh"
+  run bash -e "$BATS_TEST_TMPDIR/warn.sh"
+  assert_success
+  assert_output "::warning::queue-bin-base did not copy: $("$FB" fronts | sed 's#.*/##' | paste -sd' ') (build build-out, match match-out)"
 }

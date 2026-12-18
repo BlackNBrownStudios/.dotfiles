@@ -139,14 +139,14 @@ requirements() {
   exit 0
 }
 
-# sheet_rows: one line per task row on both lanes' sheets and their frozen version notes, its
-# fields tab-separated: state, title, lane, id, mark, close, kids, prio, from, was. State is `open`,
-# or `closed` for a ticked row, done or dropped; the title is from `notes row parse` (the
-# grammar's home, so it reads as `projects::row_title` does: marker, stamps, `#` words and the
-# `type(area): ` prefix dropped, spaces collapsed); the lane is `agent` for the agent sheet and
-# its notes, else `human`, and on one sheet (no agent sheet: the agent lane of `notes ptask`
-# resolves to the project's own) a row's owner (`row_owner_set`), as `notes board --json` reads
-# it, so `ptask --agent` finds every row read as the agent's. Mark is `todo`, `doing` (`[/]`) or
+# sheet_rows: one line per task row on the project's sheet and its frozen version notes (`versions/`
+# and `agent/versions/`), its fields tab-separated: state, title, lane, id, mark, close, kids, prio,
+# from, was. State is `open`, or `closed` for a ticked row, done or dropped; the title is from
+# `notes row parse` (the grammar's home, so it reads as `projects::row_title` does: marker, stamps,
+# `#` words and the `type(area): ` prefix dropped, spaces collapsed); the lane is the row's owner
+# (`row_owner_set`), as `notes board --json` reads it, so `ptask --owner agent` finds every row read
+# as the agent's: its `#owner/` tag, else `agent` for an untagged row in `agent/versions/` (rolled off
+# the agent board the sheet replaced), else `human`. Mark is `todo`, `doing` (`[/]`) or
 # `done`; close says how a ticked row closed: `dup:<id>`, `dropped`, `met` (closed with this check's own PASS proof) or `done`. Kids
 # is 1 for a row with child rows (indented under it, or naming it in `#of/`), prio its `#urgent`,
 # `#high`, `#normal` or `#low`, and from the rest of its `from project-stage-check <name> --file` detail
@@ -157,7 +157,7 @@ requirements() {
 # when the verb does or answers short.
 sheet_rows() {
   local f files=() rows titles was
-  for f in "$FILE_LAB/README.md" "$FILE_LAB/agent/README.md" "$FILE_LAB"/versions/*.md "$FILE_LAB"/agent/versions/*.md; do
+  for f in "$FILE_LAB/README.md" "$FILE_LAB"/versions/*.md "$FILE_LAB"/agent/versions/*.md; do
     [ -f "$f" ] && files+=("$f")
   done
   [ "${#files[@]}" -gt 0 ] || return 0
@@ -196,8 +196,8 @@ sheet_rows() {
   [ -n "$rows" ] || return 0
   # Every field before the text is never empty (`-` when unset), so the split holds; the text, a
   # tab in it or not, is all of the last one.
-  [ -f "$FILE_LAB/agent/README.md" ] || rows="$(while IFS=$'\t' read -r st ln f3 f4 f5 f6 f7 f8 f9 txt; do
-    [ "$ln" = agent ] || { row_owner_set "$txt" "$ln"; ln=$OWNER; }
+  rows="$(while IFS=$'\t' read -r st ln f3 f4 f5 f6 f7 f8 f9 txt; do
+    row_owner_set "$txt" "$ln"; ln=$OWNER
     printf '%s\t' "$st" "$ln" "$f3" "$f4" "$f5" "$f6" "$f7" "$f8" "$f9"; printf '%s\n' "$txt"
   done <<<"$rows")"
   # Each `was:` line on a line of its own, after its row's number; it is row words without the
@@ -235,17 +235,14 @@ twins() {
     }' <<<"$have"
 }
 
-# brief_of <id>: the detail lines under the row with this id on either sheet (an agent row sits
-# on the human sheet in one-sheet mode), their indent and trailing blanks dropped, up to its first
-# child row.
+# brief_of <id>: the detail lines under the row with this id on the project's sheet, their indent
+# and trailing blanks dropped, up to its first child row.
 brief_of() {
-  local f files=()
-  for f in "$FILE_LAB/agent/README.md" "$FILE_LAB/README.md"; do [ -f "$f" ] && files+=("$f"); done
-  [ "${#files[@]}" -gt 0 ] || return 0
+  [ -f "$FILE_LAB/README.md" ] || return 0
   awk -v id="$1" '
     on && (/^[ \t]*- \[.\] / || /^[^ \t]/) { exit }
     on && /[^ \t]/ { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; next }
-    /^[ \t]*- \[.\] / && match($0, "id:" id "([^0-9]|$)") { on = 1 }' "${files[@]}"
+    /^[ \t]*- \[.\] / && match($0, "id:" id "([^0-9]|$)") { on = 1 }' "$FILE_LAB/README.md"
 }
 
 # title_of <text>: the title as the sheet stores it (`projects::row_title`): words that start
@@ -347,7 +344,7 @@ file_gaps() {
       [ "$lane" = agent ] || continue
       if [ "$state" = closed ]; then fclosed=$((fclosed + 1)); continue; fi
       [ "$id" != - ] || continue
-      if notes ptask "$BOARD" --agent "done" "$id" --proof "check:project-stage-check $NAME${SYSTEMS:+ --systems} ${res:-PASS} $today" >/dev/null; then
+      if notes ptask "$BOARD" --owner agent "done" "$id" --proof "check:project-stage-check $NAME${SYSTEMS:+ --systems} ${res:-PASS} $today" >/dev/null; then
         met=$((met + 1)) fclosed=$((fclosed + 1)); printf 'met     %-10s  %s\n' "$id" "$title"
       else
         failed=$((failed + 1)); printf 'error   %-10s  %s (ptask done failed)\n' "$id" "$title"
@@ -405,9 +402,9 @@ file_systems() {
     text="from project-stage-check $NAME --file, $key"
     # A cut title keeps the whole requirement on a detail line.
     if [ "$title" = "$full" ]; then
-      notes ptask "$BOARD" --agent add "$row" --detail "$text" --origin project-stage-check >/dev/null
+      notes ptask "$BOARD" --owner agent add "$row" --detail "$text" --origin project-stage-check >/dev/null
     else
-      notes ptask "$BOARD" --agent add "$row" --detail "$full" --detail "$text" --origin project-stage-check >/dev/null
+      notes ptask "$BOARD" --owner agent add "$row" --detail "$full" --detail "$text" --origin project-stage-check >/dev/null
     fi
     rc=$?
     case "$rc" in
@@ -453,11 +450,11 @@ retag_rollup() {
     [ -n "$retitled" ] && [ "$rprio" = high ] || return 0
     # A reason with no priority is refused, so the row's #why/ goes with its #high.
     args=(--remove high)
-    rlist="$(notes ptask "$BOARD" --agent list 2>/dev/null)" || return 1
+    rlist="$(notes ptask "$BOARD" --owner agent list 2>/dev/null)" || return 1
     rwhy="$(grep -F -- "id:$rid " <<<"$rlist" | grep -om1 '#why/[a-z0-9-]*' )"
     [ -z "$rwhy" ] || args+=(--remove "$rwhy")
   fi
-  terr="$(notes ptask "$BOARD" --agent tag "$rid" "${args[@]}" 2>&1 >/dev/null)" && return 0
+  terr="$(notes ptask "$BOARD" --owner agent tag "$rid" "${args[@]}" 2>&1 >/dev/null)" && return 0
   if grep -q 'sprint: the cut carries open rows' <<<"$terr"; then
     printf 'held    %-10s  meet the %s stage standard, #%s kept: the open sprint holds it\n' "$rid" "$TARGET" "$rprio"
     return 0
@@ -524,7 +521,7 @@ file_rollup() {
         printf 'open    %-10s  meet the %s stage standard, no gap left but in progress, left as it is\n' "$id" "$TARGET"
         [ "$id" != "$rid" ] || old=""; continue
       fi
-      if notes ptask "$BOARD" --agent "done" "$id" --proof "$proof" >/dev/null; then
+      if notes ptask "$BOARD" --owner agent "done" "$id" --proof "$proof" >/dev/null; then
         printf 'row     %-10s  meet the %s stage standard, closed: no gap left to list\n' "$id" "$TARGET"
         listed_says="0 listed, $id closed"
       else
@@ -544,7 +541,7 @@ file_rollup() {
       fi
       target_epic || { listed_says="0 listed"; return 0; }
       while IFS= read -r l; do args+=(--detail "$l"); done <<<"$brief"
-      out="$(notes ptask "$BOARD" --agent add "chore(stage): meet the $TARGET stage standard${epic:+ #of/$epic} #size/m${prio:+ #$prio}" ${prio:+--why "$STAGE_WHY"} "${args[@]}" --origin project-stage-check)"; rc=$?
+      out="$(notes ptask "$BOARD" --owner agent add "chore(stage): meet the $TARGET stage standard${epic:+ #of/$epic} #size/m${prio:+ #$prio}" ${prio:+--why "$STAGE_WHY"} "${args[@]}" --origin project-stage-check)"; rc=$?
       # 3 is add's twin check (a concurrent run filed the rollup first, and its list stands); 4 sent it to the outbox for inbox-triage.
       case "$rc" in
         3) printf 'open    %-10s  meet the %s stage standard, filed by another run\n' rollup "$TARGET"; listed_says="0 listed, the rollup held by another run"; return 0 ;;
@@ -562,14 +559,14 @@ file_rollup() {
       if [ "$rstage" != "$TARGET" ]; then
         if ! target_epic; then
           ok=0
-        elif notes ptask "$BOARD" --agent edit "$rid" --text "chore(stage): meet the $TARGET stage standard${epic:+ #of/$epic}" >/dev/null; then
+        elif notes ptask "$BOARD" --owner agent edit "$rid" --text "chore(stage): meet the $TARGET stage standard${epic:+ #of/$epic}" >/dev/null; then
           retitled=1; printf 'row     %-10s  meet the %s stage standard, retitled from #%s\n' "$rid" "$TARGET" "$rstage"
         else
           ok=0 failed=$((failed + 1)); printf 'error   %-10s  meet the %s stage standard (ptask edit --text failed)\n' "$rid" "$TARGET"
         fi
       fi
       old="$(brief_of "$rid")"
-      if [ "$ok" = 1 ] && [ "$old" != "$brief" ] && ! notes ptask "$BOARD" --agent edit "$rid" --brief "$brief" >/dev/null; then
+      if [ "$ok" = 1 ] && [ "$old" != "$brief" ] && ! notes ptask "$BOARD" --owner agent edit "$rid" --brief "$brief" >/dev/null; then
         failed=$((failed + 1)) ok=0; printf 'error   %-10s  meet the %s stage standard (ptask edit --brief failed)\n' "$rid" "$TARGET"
       fi
       old="$(grep '^#' <<<"$old")"
@@ -587,7 +584,7 @@ file_rollup() {
     listed_says="$(grep -c . <<<"$lines") listed on $rid ($news new)"
     while IFS=$'\t' read -r id title; do
       [ -n "$id" ] || continue
-      if notes ptask "$BOARD" --agent drop "$id" --dup "$rid" >/dev/null; then
+      if notes ptask "$BOARD" --owner agent drop "$id" --dup "$rid" >/dev/null; then
         folded=$((folded + 1)); printf 'folded  %-10s  %s (into %s)\n' "$id" "$title" "$rid"
       else
         failed=$((failed + 1)); printf 'error   %-10s  %s (ptask drop --dup %s failed)\n' "$id" "$title" "$rid"
@@ -596,7 +593,7 @@ file_rollup() {
     while IFS=$'\t' read -r id mark; do
       [ -n "$id" ] || continue
       if [ "$mark" = doing ]; then printf 'open    %-10s  another stage rollup, in progress, left as it is\n' "$id"; continue; fi
-      if notes ptask "$BOARD" --agent drop "$id" --dup "$rid" >/dev/null; then
+      if notes ptask "$BOARD" --owner agent drop "$id" --dup "$rid" >/dev/null; then
         folded=$((folded + 1)); printf 'folded  %-10s  another stage rollup (into %s)\n' "$id" "$rid"
       else
         failed=$((failed + 1)); printf 'error   %-10s  another stage rollup (ptask drop --dup %s failed)\n' "$id" "$rid"
@@ -629,7 +626,7 @@ DOC="$STAGES_DOC"; [ -z "$SYSTEMS$LIST" ] || DOC="$SYSTEMS_DOC"
 # shellcheck source=../lib/origin-repo.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh"   # so_forge_remote
 # shellcheck source=../lib/row-tags.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/row-tags.sh"   # row_owner_set: a row's owner on one sheet
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/row-tags.sh"   # row_owner_set: a row's owner
 # lab_roots lives in the private overlay; without it there is no lab dir and no declared stage.
 # shellcheck source=/dev/null
 [ -r "${LAB_ROOTS_LIB:-$HOME/.config/shared-hooks/lab-roots.sh}" ] && . "${LAB_ROOTS_LIB:-$HOME/.config/shared-hooks/lab-roots.sh}"
@@ -707,7 +704,8 @@ fi
 [ -n "$LIST" ] || [ -z "$REPO" ] || [ -d "$REPO" ] || { echo "project-stage-check: $REPO is not checked out here" >&2; exit 2; }
 [ -n "$LAB" ] || [ -n "$TYPE" ] || { echo "project-stage-check: no lab dir and no project-map type for \"$NAME\"" >&2; exit 2; }
 if [ -n "$FILE" ] && [ -n "$JSON" ]; then
-  JSON_OUT="$(mktemp)"; (file_gaps) >&2; rc=$?
+  JSON_OUT="$(mktemp)"; trap 'rm -f "$JSON_OUT"' EXIT
+  (file_gaps) >&2; rc=$?
   cat "$JSON_OUT"; rm -f "$JSON_OUT"; exit "$rc"
 fi
 [ -z "$FILE" ] || file_gaps

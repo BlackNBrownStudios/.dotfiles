@@ -602,19 +602,24 @@ descendants() {
 # work under it stayed on Needs (ar-6045). The answer is the human's only from their own shell (a
 # terminal on stdin, no agent session); a session's or an unattended caller's (fleet-dispatch
 # releases with stdin on /dev/null) is the agent's, and one agent-ask refuses an agent (a
-# human-only ask) is cancelled instead, since what it asked about is gone. The release stands
-# either way.
+# human-only ask) is cancelled instead, since what it asked about is gone, with a reason that opens
+# `moot:` so fleet-dispatch takes its row's gate off rather than posing it again (cancelled_moot;
+# hSxXoj was posed again as pNWnAJ and its row waited 7 days, ar-10142). Only that refusal
+# (ASK_REFUSED_EXIT) cancels: any other failure (a floor that could not be read, a store error)
+# leaves the ask pending, since a moot cancel takes its row's gate off. The release stands either way.
 GRANT_ASK_HOLD_SIDE="hold keep"
+ASK_REFUSED_EXIT=4 # mechanism: agent-ask answer's refusal exit (EX_REFUSED, .local/src/fleet/src/ask/mod.rs)
 settle_grant_asks() {
-  local resource="$1" id text h why by=agent answered="" cancelled="" others=()
+  local resource="$1" id text h why rc by=agent answered="" cancelled="" others=()
   [ -z "${CLAUDE_CODE_SESSION_ID:-}${AGENT_QUEUE_ITEM:-}" ] && [ -t 0 ] && by=human
   for h in "$HOLD_ROOT"/*; do [ -f "$h" ] && others+=("${h##*/}"); done
   while IFS=$'\t' read -r id text; do
     names_word "$resource" "$text" || continue
     for h in "${others[@]}"; do names_word "$h" "$text" && continue 2; done
-    if why="$("${AGENT_ASK:-agent-ask}" answer --by "$by" "$id" grant 2>&1 </dev/null)"; then
+    rc=0; why="$("${AGENT_ASK:-agent-ask}" answer --by "$by" "$id" grant 2>&1 </dev/null)" || rc=$?
+    if [ "$rc" -eq 0 ]; then
       answered="${answered:+$answered }$id"
-    elif "${AGENT_ASK:-agent-ask}" cancel "$id" "hold $resource released, so there is no hold left to grant under" </dev/null 2>/dev/null; then
+    elif [ "$rc" -eq "$ASK_REFUSED_EXIT" ] && "${AGENT_ASK:-agent-ask}" cancel "$id" "moot: hold $resource released, so there is no hold left to grant under" </dev/null 2>/dev/null; then
       cancelled="${cancelled:+$cancelled }$id"
     else
       echo "agent-hold release: grant ask $id stays pending: $(oneline "$why")" >&2
