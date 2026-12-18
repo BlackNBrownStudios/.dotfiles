@@ -82,15 +82,20 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_equal "$(sig 'operation was canceled' bucket)" "infra"
 }
 
-# kubelet_job <ann.json> [log.txt]: run 106's red job (1061) now says what that file says. The fixture is job
-# 153041639363 verbatim but for its node IP, redacted to 192.0.2.8 for the leak scan.
+# kubelet_job <ann.json> [log.txt]: run 106's red job (1061) now says what that file says. Job 153041639363's
+# annotations and its log (tests/fixtures/ci-failures-kubelet-exec/log.txt) are verbatim but for the node IP,
+# redacted to 192.0.2.8 for the leak scan. The annotations are written inline so the case meets the base's
+# code with its input in hand: fail-before reads a missing fixture file as structural, not the bug.
 kubelet_job() {
   cp "$1" "$CACHE/ann-1061.json"
   [ -z "${2:-}" ] || cp "$2" "$CACHE/log-1061.txt"
 }
 
 @test "a job whose container hook exec to the kubelet failed is infra with its own reason: the annotations of dotfiles job 153041639363 (ar-10238)" {
-  kubelet_job "$REPO_ROOT/tests/fixtures/ci-failures-kubelet-exec/ann.json"
+  cat > "$SANDBOX/kubelet.json" <<'JSON'
+[{"annotation_level":"failure","message":"Executing the custom container implementation failed. Please contact your self hosted runner administrator."},{"annotation_level":"failure","message":"Process completed with exit code 1."},{"annotation_level":"failure","message":"Error: failed to run script step: Internal error occurred: error sending request: Post \"https://192.0.2.8:10250/exec/arc-runners/arc-repo-dotfiles-pods-runner-86k5d-workflow/job?command=sh\u0026command=-e\u0026command=%2F__w%2F_temp%2F41b10f60-f8e8-11f1-a61e-b34e8555ba77.sh\u0026error=1\u0026output=1\": EOF"}]
+JSON
+  kubelet_job "$SANDBOX/kubelet.json"
   assert_equal "$(sig 'Unit tests' bucket)" "infra"
   assert_equal "$(sig 'Unit tests' why)" "kubelet exec failed (container hook)"
   # its signature is the kubelet line, not the hook line GitHub lists first, which every hook failure shares
