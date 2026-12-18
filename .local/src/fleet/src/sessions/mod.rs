@@ -11,7 +11,7 @@
 //! and the run ledger reads: a branch's runs, its gate runs folded into a PR's CI, the CI an open
 //! PR's row reads (runs), the pass they read through (pass), the PR-store fills once a pass
 //! (fills), the PRs a session or its items hold (own_prs) and whether its branch or PR was handed
-//! on (handed).
+//! on (handed), and the git facts a row reads (gitfacts).
 //! The bash reaches them through `fleet-sessions store <op>` (cli), one-line wrappers in its libs,
 //! until the passes that call them are ported.
 
@@ -21,6 +21,7 @@ pub mod cli;
 pub mod facts;
 pub mod fills;
 pub mod git;
+pub mod gitfacts;
 pub mod handed;
 pub mod handoffs;
 pub mod items;

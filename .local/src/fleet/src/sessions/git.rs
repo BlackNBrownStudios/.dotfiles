@@ -11,8 +11,18 @@ use std::process::{Command, Stdio};
 
 /// `git -C dir <args>` succeeded, its output dropped.
 pub(super) fn git_ok(dir: &str, args: &[&str]) -> bool {
+    git_ok_env(dir, args, &[])
+}
+
+/// The env that reads a commit a blob:none clone lacks as absent (see `git_ok_env`).
+pub(super) const NO_LAZY_FETCH: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
+
+/// `git_ok` with `env` set: `GIT_NO_LAZY_FETCH=1` reads a commit a blob:none clone lacks as
+/// absent instead of lazy-fetching a pack (ar-8487).
+pub(super) fn git_ok_env(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
     crate::status(
         Command::new("git")
+            .envs(env.iter().copied())
             .arg("-C")
             .arg(dir)
             .args(args)
@@ -237,7 +247,7 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path, lib: &str) -> String {
 /// `merge_proof_branch` of the shared bash lib `lib` for `dir` on remote `rem`: the HEAD symref of
 /// the remote, else its develop, main or master. A bridge until that lib is ported; the rule stays
 /// in the one place every bash tool reads it from.
-fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
+pub(super) fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
     crate::output(
         Command::new("bash")
             .args([
@@ -266,6 +276,14 @@ pub fn origin_on_github(dir: &str) -> bool {
     remote::git(dir, &["remote", "get-url", "origin"])
         .filter(|u| !u.is_empty())
         .is_some_and(|u| remote::host_is_github(&remote::url_host(&u)))
+}
+
+/// `fetch_once` for the facts a tick reads: only with `FLEET_FETCH=1` (tick sets it), so a
+/// hand-run `fleet-sessions` never reaches the network. The one home of that gate.
+pub fn tick_fetch(dir: &str, cache: &str) {
+    if std::env::var("FLEET_FETCH").as_deref() == Ok("1") {
+        fetch_once(dir, cache);
+    }
 }
 
 /// One fetch of `dir`'s canonical remote per pass (`fetched_<slug>` marks it), so behind and
