@@ -265,25 +265,10 @@ collect_git() {
   fi
 }
 
-# collect_plan: the plan's phases and its copy under another file name.
+# collect_plan: the plan's phases and its copy under another file name (items.rs plan_facts, where the rule and its why live).
 collect_plan() {
-  [ "$host" != - ] || planf="$(row_plan "$islugs" "$started" "$planf")"; IFS=$'\t' read -r pdone ptotal pnext < <(plan_phases "$planf")   # the item's own plan outranks the transcript's
-  phases="$(phases_word "$planf" "$inplan" "$pdone" "$ptotal")"
-  plist="$planf"
-  # A copy of a queued plan under another file name is that plan (plan_copy_of): the items name it and
-  # tick it, and the session may tick its own, so a phase is done when either plan says so.
-  plj="$(plan_phase_list "$planf")"
-  if [[ "$phases" == */* ]] && [ "$pdone" -lt "$ptotal" ]; then
-    pcopy="$(plan_copy_of "$planf")"
-    [ -z "$pcopy" ] || merged="$(jq -c --slurpfile b <(printf '%s\n' "$(plan_phase_list "$pcopy")") 'select(length == ($b[0] | length))
-      | [to_entries[] | .value + (if .value.state == "open" then {state: $b[0][.key].state} else {} end)]' <<<"$plj")"
-    if [ -n "$merged" ]; then
-      plist="$pcopy" plj="$merged"
-      IFS=$'\t' read -r pdone ptotal pnext < <(jq -r '[(map(select(.state != "open")) | length), length,
-        (map(select(.state == "open"))[0].name // "-")] | map(tostring) | join("\t")' <<<"$plj")
-      phases="$pdone/$ptotal"
-    fi
-  fi
+  IFS=$'\037' read -r planf pdone ptotal pnext phases plist plj \
+    < <(sess_store plan-facts --store "$PLANS_STORE" --cache "$CACHE" -- "$host" "$islugs" "$started" "$planf" "$inplan")
 }
 
 # collect_plan_items: which open phases the queue's items hold (the pq, prun and pwq the row shows) and the landed list a phase names.
@@ -587,7 +572,7 @@ collect_row() {
   local gd="$cwd" whead=- wmain worigin
   local xr=- xpr xci xoid
   prof git collect_git
-  local plist pcopy="" plj merged=""
+  local plist plj
   prof plan collect_plan
   local dsp=- n=0 e=0 prun=- pwq=- mine="$(own_slugs "$item")"
   prof plan_items collect_plan_items
@@ -652,7 +637,7 @@ nightly_item_owners() {
       | @tsv' <<<"${qjson:-}" 2>/dev/null)
 }
 
-# A repo's PR-only workflow that fails to start on every PR (pr_stuck, facts.sh) is a second NIGHTLY row, id prstuck-<repo slug>,
+# A repo's PR-only workflow that fails to start on every PR (pr_stuck, health.rs) is a second NIGHTLY row, id prstuck-<repo slug>,
 # due at once and ownerless: it is no base red, so no session's row reads it as main_red (ar-9632).
 # One NIGHTLY row per red repo seen this pass. Its ledger id is main-<repo slug>, so the shepherd
 # escalates a nightly red once per fact; owners are the live sessions whose merge is a suspect, nudged
@@ -954,25 +939,109 @@ stopped_bucket() {
   [ -z "${k:-}" ] || printf 'STALLED resume killed its background %s (%s) before it finished\t%s\n' "${k%% *}" "${k#* }" "$at"
 }
 
-# plan_keys_read -> "<phase key> TAB <plan file>" for each plan a queue item of this pass names, for plan_copy_of.
-plan_keys_read() {
-  local f
-  jq -r '.plan // empty' "$CACHE/qall" 2>/dev/null | sort -u | while IFS= read -r f; do
-    printf '%s\t%s\n' "$(plan_phase_key "$f" | tr '\n' '\037')" "$f"   # a keyless plan still names its file for the check below
-  done
+# --- bash facts ---------------------------------------------------------------------------
+# The fact reads that run outside programs (git, so_session_prs, the worker panels) or keep per-pass state in the shell.
+
+# store_landed <toplevel> -> exit 0 when <toplevel> is the root of the agent store or the notes vault, which
+# store-sync lands on its own (#2719, ar-3883).
+store_landed() {
+  [ -n "$1" ] || return 1
+  store_tops
+  [[ "$STORE_TOPS" == *":$1:"* ]]
 }
 
-# plan_copy_of <plan file> -> the one plan a queue item of this pass names ($CACHE/qall) that this plan is a
-# copy of under another file name, its phase names the same (plan_phase_key), or nothing. Plan mode
-# names a plan at random, and a planner chat that queues its phases often writes them to a named plan
-# first, so the items name that one: 2026-11-14 hub/dotfiles:9, :10 and :13 read LANDED with a next
-# phase while every phase was a queue item of the named plan, and were told to queue them again. A plan
-# an item names itself (by file name), or one whose phases match two named plans, is its own.
-plan_copy_of() {
-  local keys="$CACHE/plan_keys" own b="${1##*/}"
-  pass_fill "$keys" plan_keys_read
-  awk -F'\t' -v b="$b" '{ n = split($2, p, "/"); if (p[n] == b) { found = 1; exit } } END { exit !found }' "$keys" && return 0
-  own="$(plan_phase_key "$1" | tr '\n' '\037')"
-  [ -n "$own" ] || return 0
-  K="$own" awk -F'\t' '$1 == ENVIRON["K"] { n++; f = $2 } END { if (n == 1) print f }' "$keys"   # ENVIRON: -v would read a backslash in a name
+# store_tops: read the stores' roots (":<root>:<root>:") into STORE_TOPS once. collect calls it before its row
+# loop, since store_landed runs inside each row's subshells, where a value it set would be lost with the subshell.
+store_tops() { [ -z "$STORE_TOPS" ] || return 0; STORE_TOPS="$(sess_store store-tops -- "$AGENT_STORE" "$NOTES_STORE")"; }
+
+# edited_work_blockers <cwd> <edited paths>: unlanded work in other repositories this
+# session edited. Never scan unrelated sibling worktrees or count their work as ours, nor a
+# store store-sync lands (store_landed), nor a submodule pointer there it did not move (foreign_pin).
+edited_work_blockers() {
+  local cwd="$1" edited="$2" top path dir g dirty ahead pr state ci inpr branch behind conflicts fork oid names why bucket red health workflows kind=WORKING out=""
+  [ -n "$edited" ] || return 0
+  top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)"
+  while IFS= read -r dir; do
+    [ -n "$dir" ] && [ "$dir" != "$top" ] && ! store_landed "$dir" || continue
+    read -r g dirty ahead pr state ci inpr branch behind conflicts fork oid names < <(git_facts "$dir" "$edited" - "" 1)
+    red=-
+    if [ "$state" = MERGED ]; then
+      IFS=$'\t' read -r health _ < <(main_health "$dir")
+      if [ "$health" = RED ] && workflows="$(main_blame "$dir" "$pr")"; then
+        red="$workflows"
+        [ -z "${3:-}" ] || printf '%s\t%s\n' "$(repo_slug "$dir")" "$3" >> "$CACHE/owners"
+      fi
+    fi
+    # A completed checklist suppresses plan blockers: only this tree's git facts matter.
+    why="$(work_blockers '' idle 0 0 0 30 "$g" "$dirty" "$ahead" "$pr" "$state" "$ci" "$inpr" "$red" 1/1 - "$conflicts" - "$names")"
+    if [ -n "$why" ]; then
+      bucket="$(session_bucket idle 0 0 0 "$FLEET_IDLE_MIN" "$g" "$dirty" "$ahead" "$pr" "$state" "$ci" "$inpr" "$red" 1/1 - "$conflicts" - "$names")"
+      [ "${bucket%% *}" != STALLED ] || kind=STALLED
+      out="${out:+$out; }$dir: $why"
+    fi
+  done < <(
+    while IFS= read -r path; do
+      [[ "$path" = /* ]] || continue
+      dir="$(dirname -- "$path")"
+      while [ ! -d "$dir" ] && [ "$dir" != / ]; do dir="$(dirname -- "$dir")"; done
+      git -C "$dir" rev-parse --show-toplevel 2>/dev/null
+    done <<<"$edited" | sort -u
+  )
+  [ -z "$out" ] || printf '%s unlanded work in %s' "$kind" "$out"
+}
+
+# in_checkout <dir> <checkouts, one per line>: <dir> is one of them or inside one.
+in_checkout() {
+  local c
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    case "$1/" in "$c"/*) return 0 ;; esac
+  done <<<"$2"
+  return 1
+}
+
+remote_panel_lines() {
+  local name out rc why all='' quiet=() d="$CACHE/remote.d" i
+  local -a names=() pids=()
+  fleet_hosts >/dev/null
+  mkdir -p "$d"
+  # Every worker is read at once, each read timed as remote@<host>, and its rows printed in roster order as
+  # its read ends: a slow or hung worker costs its own read, never the sum (two at the 45 s guard were 90 s
+  # of a 120 s tick, ar-8456).
+  while IFS= read -r name; do
+    names+=("$name")
+    prof "remote@$name" fleet_host_panel "$name" > "$d/${#names[@]}" &
+    pids+=("$!")
+  done < <(fleet_peers)
+  for i in "${!names[@]}"; do
+    name="${names[i]}"
+    # Exit 3 is a read with a gap (agent-panel README): keep its rows, and name it so tick does
+    # not log the sessions it missed as gone.
+    rc=0; wait "${pids[i]}" || rc=$?
+    out="$(< "$d/$((i + 1))")"
+    [ "$rc" -eq 3 ] && { unreadable "agent-panel@$name"; echo + >> "$CACHE/blind"; }
+    [ "$rc" -eq 0 ] || quiet+=("$name")
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+      # ssh exits 255 when the host does not answer; 124 is fleet_host_panel's timeout; any other code is agent-panel's own failure.
+      why="did not answer"; [ "$rc" -eq 255 ] || why="ran agent-panel, which exited $rc"; [ "$rc" -ne 124 ] || why="ran past ${_FH_PANEL_SECS}s"
+      jq -cn --arg h "$name" --arg w "$why" '{host: $h, why: $w}' >> "$CACHE/silent"
+      continue
+    fi
+    [ -z "$out" ] || { printf '%s\n' "$out"; all+="$out"$'\n'; }
+  done
+  printf '%s' "$all" | fleet_panel_publish "$FLEET_PANEL_TTL" "${quiet[@]}" ||
+    echo "fleet-sessions: could not publish $(fleet_panel_file); readers ask the workers instead" >&2
+  return 0
+}
+
+# session_prs <transcript> -> the PRs this session opened or merged, as a JSON array of {repo, number, state,
+# merged_at}; a PR its repo's list does not reach has a null state. A Forgejo alias host is read as the store's
+# (so_canon_claims; collect runs so_canon_init once). The join: own_prs.rs session_prs.
+session_prs() {
+  local f="$1" prs
+  [ -f "$f" ] || { echo '[]'; return; }
+  prs="$(so_session_prs "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
+    || { unreadable "PR claims (project map or alias list)"; blind_row; echo '[]'; return; }
+  [ -n "$prs" ] || { echo '[]'; return; }
+  pass_store session-prs <<<"$prs"   # a pipe, never argv: a PR list outgrows an argument's 128 KB
 }

@@ -138,6 +138,31 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.dotfiles/.local/src/tmux/wind-down.sh disarm"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.claude/hooks/stop-post.d/95-wind-down.sh"
+          }
+        ]
+      }
     ]
+  },
+  "enabledPlugins": {
+    "slack@claude-plugins-official": true
   }
 }

@@ -13,8 +13,7 @@
 //! - `fetch-once --cache C DIR`: one `git fetch` per repo per pass.
 //! - `train-of --key K --dir DIR PR OID`, `queued-in --key K PR`, `queue-place --key K PR`,
 //!   `landing --key K`, `merge-queued --key K PR`, `pr-item --key K PR`, `refused-wait --key K
-//!   PR`: the reads over a pass's PR-store files (K is `prs_key`, may be empty); `head-row --key K
-//!   --dir DIR -- HEAD [N...]`: the row of the owned PR N holding HEAD, else of the PR whose head is HEAD.
+//!   PR`: the reads over a pass's PR-store files (K is `prs_key`, may be empty).
 //! - `merged-prs`, `prs-cell`: the cells of the `session_prs` JSON on stdin.
 //! - `landed-named -- LIST PLAN...`, `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]`
 //!   (exit 1 for no), `own-prs --dir DIR --prs JSON SLUGS`: the session's PR numbers in DIR's repo
@@ -58,7 +57,9 @@
 //! - A row's item reads (items): `item-of [--host H] -- SID ME SOLO START` (collect's qitems on
 //!   stdin), `chain-hold -- SLUGS REL` (the row's queue lines on stdin), `dispatch-tag -- REL
 //!   SLUGS` (collect's items on stdin), `handoff-of --asks R -- ANSWER` (qhand on stdin) and
-//!   `row-plan --store S -- SLUGS STARTED FALLBACK`.
+//!   `row-plan --store S -- SLUGS STARTED FALLBACK`, and `plan-facts --store S --cache C -- HOST SLUGS
+//!   STARTED PLAN INPLAN` (the row's plan, its counts, phases word and phase list, merged with a
+//!   queued copy; `\x1f`-separated).
 //! - The pass ops, each taking every flag of `PASS_FLAGS` (the bash `pass_store` passes the
 //!   entry's caches, settings and lib paths; `pass::Pass` says which is which):
 //!   - the run ledger reads (runs): `runs-all -- DIR` (the runs file's path, exit 1 for no
@@ -74,7 +75,20 @@
 //!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines
 //!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
 //!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` and `handed-on -- HOST SLUG CWD CLONE ROW`
-//!     (each exit 1 for no).
+//!     (each exit 1 for no);
+//!   - the git facts of a row (gitfacts): `git-facts -- DIR EDITED SHELL CHAIN FOREIGN TOPS NAMES`
+//!     and, with the worker's row on stdin, `worker-git-facts -- CLONE SHELL CHAIN NAMES` (each the
+//!     line git_facts printed), `pr-of-head -- DIR BRANCH [HEAD UP]`, `pr-for-head -- DIR BRANCH
+//!     AHEAD [HEAD UP]` and `pr-holding-head -- DIR [HEAD]` (a PR-store row, nothing for none), and
+//!     `off-default-checkouts -- PUB PRIV` (one path a line);
+//! - and the git facts that read no pass (gitfacts): `dirty-names -- K PATHS`, `merged-inpr --
+//!   STATE AHEAD BASED` (1 or 0) and `worker-clone -- DIR URL`.
+//! - The CI health reads (health): over run ledger rows on stdin `main-state --partial RE
+//!   --stale-hours H` and `pr-stuck --runs N --stale-hours H`; with every `PASS_FLAGS` flag plus
+//!   `--partial --stale-hours --deploy-probes RE --settle-min M --suspects-max N --pr-stuck-runs N`,
+//!   `main-health -- DIR` and `main-blame -- DIR PR` (exit 1 for none); with them plus `--edit-re
+//!   RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN INPLAN DONE
+//!   TOTAL`, `own-slugs -- OWNER` (no newline).
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
@@ -84,13 +98,15 @@ use super::ledger::{Ledger, Live, Refused};
 use super::pass::Pass;
 use super::runs::{self, OpenCi};
 use super::views::{self, Shown};
-use super::{browsers, facts, fills, git, handed, handoffs, items, own_prs, proof, prs};
+use super::{browsers, facts, fills, git, gitfacts, handed, handoffs, items, own_prs, proof, prs};
 use super::{prs_store, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
 use std::io::Write;
 use std::path::Path;
 
 pub use crate::call::EX_USAGE;
+
+mod health_cmd;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
 const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no answer"
@@ -123,6 +139,23 @@ fn exactly(c: &Call, n: usize) -> Result<(), String> {
     }
 }
 
+fn between(c: &Call, lo: usize, hi: usize) -> Result<(), String> {
+    if (lo..=hi).contains(&c.words.len()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} takes {lo} to {hi} words, got {}",
+            c.op,
+            c.words.len()
+        ))
+    }
+}
+
+fn names_of(c: &Call, word: &str) -> Result<usize, String> {
+    word.parse::<usize>()
+        .map_err(|_| format!("{}: {word:?} is not a whole number", c.op))
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -134,8 +167,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "browsers-reap" => browsers_op(c),
         "repo-slug" | "forge-of" | "canonical-remote" | "default-base" | "fetch-once" => git_op(c),
-        "train-of" | "head-row" | "queued-in" | "queue-place" | "landing" | "merge-queued"
-        | "pr-item" | "refused-wait" => prs_op(c),
+        "train-of" | "queued-in" | "queue-place" | "landing" | "merge-queued" | "pr-item"
+        | "refused-wait" => prs_op(c),
         "merged-prs" | "prs-cell" => store_op(c),
         "landed-named" | "pr-made-here" | "own-prs" => proof_op(c),
         "train-lapse" | "critical-of" | "pr-owner" | "pr-wait" | "pr-not-here" => landing_op(c),
@@ -153,14 +186,144 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "open-tasks" | "open-outputs" | "resume-killed-gate" => tasks_op(c),
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" | "item-landers" => handoffs_op(c),
-        "item-of" | "chain-hold" | "dispatch-tag" | "handoff-of" | "row-plan" => items_op(c),
+        "item-of" | "chain-hold" | "dispatch-tag" | "handoff-of" | "row-plan" | "plan-facts" => {
+            items_op(c)
+        }
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs"
         | "session-carried" => own_prs_op(c),
         "gated-row-owner" | "handed-item" | "superseded-here" | "handed-on" => handed_op(c),
+        "dirty-names"
+        | "merged-inpr"
+        | "worker-clone"
+        | "pr-of-head"
+        | "pr-for-head"
+        | "pr-holding-head"
+        | "git-facts"
+        | "worker-git-facts"
+        | "off-default-checkouts" => gitfacts_op(c),
+        "main-state" | "pr-stuck" | "main-health" | "main-blame" | "activity" | "phases-word"
+        | "own-slugs" => health_cmd::op(c),
         op => Err(format!("no op {op}")),
     }
+}
+
+/// The git facts a row reads (gitfacts): the ops over no pass, then those over a pass.
+fn gitfacts_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let names = |i: usize| names_of(c, w(i));
+    match c.op.as_str() {
+        "dirty-names" => {
+            only(c, &[])?;
+            exactly(c, 2)?;
+            emit(gitfacts::dirty_names(w(1), names(0)?));
+        }
+        "merged-inpr" => {
+            only(c, &[])?;
+            exactly(c, 3)?;
+            emit(if gitfacts::merged_inpr(w(0), w(1), w(2)) {
+                "1"
+            } else {
+                "0"
+            });
+        }
+        "worker-clone" => {
+            only(c, &[])?;
+            exactly(c, 2)?;
+            if let Some(d) = gitfacts::worker_clone(w(0), w(1)) {
+                emit(d);
+            }
+        }
+        _ => return gitfacts_pass_op(c),
+    }
+    Ok(0)
+}
+
+/// The git facts that read a pass (its flags, its fetch, its PR store).
+fn gitfacts_pass_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let row = |r: Option<String>| {
+        if let Some(r) = r {
+            emit(r);
+        }
+    };
+    match c.op.as_str() {
+        "pr-of-head" => {
+            let p = pass_of(c)?;
+            between(c, 2, 5)?;
+            row(gitfacts::pr_of_head(&p, w(0), w(1), w(2), w(3), w(4)));
+        }
+        "pr-for-head" => {
+            let p = pass_of(c)?;
+            between(c, 3, 6)?;
+            row(gitfacts::pr_for_head(
+                &p,
+                w(0),
+                w(1),
+                w(2),
+                w(3),
+                w(4),
+                w(5),
+            ));
+        }
+        "pr-holding-head" => {
+            let p = pass_of(c)?;
+            between(c, 1, 2)?;
+            let head = if w(1).is_empty() { "HEAD" } else { w(1) };
+            row(gitfacts::pr_holding_head(&p, w(0), head));
+        }
+        _ => return gitfacts_row_op(c),
+    }
+    Ok(0)
+}
+
+/// The git facts of one checkout or worker row, and the checkouts off their default branch.
+fn gitfacts_row_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let names = |i: usize| names_of(c, w(i));
+    match c.op.as_str() {
+        "git-facts" => {
+            let p = pass_of(c)?;
+            exactly(c, 8)?;
+            emit(gitfacts::git_facts(
+                &p,
+                &gitfacts::Checkout {
+                    dir: w(0),
+                    edited: w(1),
+                    shell: w(2),
+                    chain: w(3),
+                    foreign: w(4),
+                    own: w(5),
+                    tops: w(6),
+                    names: names(7)?,
+                },
+            ));
+        }
+        "worker-git-facts" => {
+            let p = pass_of(c)?;
+            exactly(c, 5)?;
+            let text = stdin_text(c)?;
+            emit(gitfacts::worker_git_facts(
+                &p,
+                text.trim_end_matches('\n'),
+                w(0),
+                w(1),
+                w(2),
+                w(3),
+                names(4)?,
+            ));
+        }
+        "off-default-checkouts" => {
+            let p = pass_of(c)?;
+            exactly(c, 2)?;
+            for d in gitfacts::off_default_checkouts(&p, &[w(0), w(1)]) {
+                emit(d);
+            }
+        }
+        _ => return Err(format!("no op {}", c.op)),
+    }
+    Ok(0)
 }
 
 fn browsers_op(c: &Call) -> Result<i32, String> {
@@ -223,7 +386,7 @@ fn git_op(c: &Call) -> Result<i32, String> {
         "fetch-once" => {
             only(c, &["--cache"])?;
             exactly(c, 1)?;
-            git::fetch_once(&c.words[0], cache);
+            git::tick_fetch(&c.words[0], cache);
         }
         _ => return Err(format!("no op {}", c.op)),
     }
@@ -237,14 +400,6 @@ fn prs_op(c: &Call) -> Result<i32, String> {
         let (key, dir) = (need(c, "--key")?, need(c, "--dir")?);
         if let Some(n) = prs::train_of(key, dir, &c.words[0], &c.words[1]) {
             emit(&n);
-        }
-        return Ok(0);
-    }
-    if c.op == "head-row" {
-        only(c, &["--key", "--dir"])?;
-        let (head, own) = c.words.split_first().ok_or("head-row takes HEAD [N...]")?;
-        if let Some(r) = prs::head_row(need(c, "--key")?, need(c, "--dir")?, head, own) {
-            emit(&r);
         }
         return Ok(0);
     }
@@ -481,7 +636,13 @@ const PASS_FLAGS: &[&str] = &[
 
 /// The pass a pass op reads, from its flags.
 fn pass_of(c: &Call) -> Result<Pass<'_>, String> {
-    only(c, PASS_FLAGS)?;
+    pass_with(c, &[])
+}
+
+/// The pass, for an op that also takes the `extra` flags.
+fn pass_with<'a>(c: &'a Call, extra: &[&str]) -> Result<Pass<'a>, String> {
+    let allowed: Vec<&str> = PASS_FLAGS.iter().chain(extra).copied().collect();
+    only(c, &allowed)?;
     Ok(Pass {
         cache: need(c, "--cache")?,
         main_cache: need(c, "--main-cache")?,
@@ -509,17 +670,6 @@ fn pass_of(c: &Call) -> Result<Pass<'_>, String> {
 fn runs_op(c: &Call) -> Result<i32, String> {
     let p = pass_of(c)?;
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let between = |lo: usize, hi: usize| {
-        if (lo..=hi).contains(&c.words.len()) {
-            Ok(())
-        } else {
-            Err(format!(
-                "{} takes {lo} to {hi} words, got {}",
-                c.op,
-                c.words.len()
-            ))
-        }
-    };
     match c.op.as_str() {
         "runs-all" => {
             exactly(c, 1)?;
@@ -536,12 +686,12 @@ fn runs_op(c: &Call) -> Result<i32, String> {
             }
         }
         "gate-ci" => {
-            between(4, 6)?;
+            between(c, 4, 6)?;
             let opt = |i: usize| c.words.get(i).map_or("-", String::as_str);
             emit(runs::gate_ci(&p, w(0), w(1), w(2), w(3), opt(4), opt(5)));
         }
         "open-pr-ci" => {
-            between(7, 8)?;
+            between(c, 7, 8)?;
             let o = OpenCi {
                 dir: w(0),
                 branch: w(1),
@@ -1024,7 +1174,7 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// A row's item reads (items), each over its input on stdin but `row-plan`.
+/// A row's item reads (items), each over its input on stdin but `row-plan` and `plan-facts`.
 fn items_op(c: &Call) -> Result<i32, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     match c.op.as_str() {
@@ -1059,6 +1209,12 @@ fn items_op(c: &Call) -> Result<i32, String> {
             let [slugs, started, fallback] = words::<3>(c)?;
             let store = need(c, "--store")?;
             emit(items::row_plan(slugs, started, fallback, &home, store));
+        }
+        "plan-facts" => {
+            only(c, &["--store", "--cache"])?;
+            let w = words::<5>(c)?;
+            let (store, cache) = (need(c, "--store")?, path(c, "--cache")?);
+            emit(items::plan_facts(w, &home, store, cache));
         }
         op => return Err(format!("no op {op}")),
     }

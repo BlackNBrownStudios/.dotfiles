@@ -181,7 +181,7 @@ patch_at() {
 
 # submodule_pin <dir> [<base reader>] -> the commit the superproject's default branch pins for <dir> (when
 # <dir> is a submodule and this clone has that commit), else nothing. <base reader> names that branch for
-# the superproject: wp_base by default, and fleet-sessions' pass_base in a pass. A submodule's own default
+# the superproject: wp_base by default, and the pass reader (fetch, then default_base) in a pass. A submodule's own default
 # branch says nothing about what landed: the pin may sit on a pin-merge commit another session owns, off
 # master by design (2026-11-16 unity-core-playground-agent-20 read STALLED "3 file(s) not on the default
 # branch" with a clean tree and HEAD the pin on origin/main).

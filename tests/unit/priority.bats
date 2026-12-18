@@ -34,8 +34,8 @@ in_lib() { bash -c '. "$1"; shift; eval "$1"' _ "$PRIO_LIB" "$1"; }
   assert_output $'3\n4\n4'
 }
 
-@test "prio_text_rank reads the tag: the first word by rank, no tag is normal, #normal is no tag" {
-  run in_lib 'prio_text_rank "- [ ] a row #high"; prio_text_rank "a row"; prio_text_rank "x #low #normal"; prio_text_rank "x #low #urgent"; prio_text_rank "x #normal"'
+@test "prio_text_rank_set reads the tag: the first word by rank, no tag is normal, #normal is no tag" {
+  run in_lib 'r() { prio_text_rank_set "$1"; echo "$PRIO"; }; r "- [ ] a row #high"; r "a row"; r "x #low #normal"; r "x #low #urgent"; r "x #normal"'
   assert_output $'1\n2\n3\n0\n2'
 }
 
@@ -44,8 +44,8 @@ in_lib() { bash -c '. "$1"; shift; eval "$1"' _ "$PRIO_LIB" "$1"; }
   assert_output $'urgent\n[]'
 }
 
-@test "prio_text_word agrees with prio_text_rank on a row tagged twice: the default word loses" {
-  run in_lib 'prio_text_word "a #low #normal"; prio_text_word "a #normal"; prio_text_rank "a #low #normal"'
+@test "prio_text_word agrees with prio_text_rank_set on a row tagged twice: the default word loses" {
+  run in_lib 'prio_text_word "a #low #normal"; prio_text_word "a #normal"; prio_text_rank_set "a #low #normal"; echo "$PRIO"'
   assert_output $'low\nnormal\n3'
 }
 
@@ -70,7 +70,7 @@ in_lib() { bash -c '. "$1"; shift; eval "$1"' _ "$PRIO_LIB" "$1"; }
 
 @test "a table with other words is what every function reads (a negative control for the real one)" {
   printf '{"words":["hot","cold"],"row_default":"cold"}\n' > "$BATS_TEST_TMPDIR/p.json"
-  run bash -c 'PRIORITIES_FILE=$2 . "$1"; prio_rank cold; prio_rank urgent || echo none; prio_text_rank "x #hot"; prio_text_rank "x"' _ "$PRIO_LIB" "$BATS_TEST_TMPDIR/p.json"
+  run bash -c 'PRIORITIES_FILE=$2 . "$1"; prio_rank cold; prio_rank urgent || echo none; prio_text_rank_set "x #hot"; echo "$PRIO"; prio_text_rank_set "x"; echo "$PRIO"' _ "$PRIO_LIB" "$BATS_TEST_TMPDIR/p.json"
   assert_output $'1\nnone\n0\n1'
 }
 

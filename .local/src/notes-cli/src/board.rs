@@ -569,6 +569,11 @@ struct FeedRow {
     /// The slug of the row's `#why/<slug>`: why it has its priority, one of
     /// `priority-reasons.tsv`. None for a row with no reason.
     prio_why: Option<String>,
+    /// `{prio, by}`: the priority `rank` carries in place of the row's own, from `by`, the most
+    /// urgent open row of the open version waiting on it through `#after/` ([`lifted`]). The queue
+    /// orders by `prio`; `priority` stays the row's tag, which triage and the counts read. `None`
+    /// when the row ranks by its own tag.
+    lifted: Option<LiftOut>,
     /// The sheet section the sweep lays the row out in: `epics`, `now`, `next`, `board` (an
     /// agent-board row inside the budget), `backlog`, or `done` for a closed row
     /// ([`project_sweep::section_of`]). `None` on a Focus row, which no sheet section
@@ -1004,7 +1009,6 @@ fn feed_row(
     let mode = all.iter().any(|t| t == "plan").then_some("plan");
     let go = all.iter().any(|t| t == "go");
     let ask = all.iter().any(|t| t.starts_with("ask/"));
-    let size = crate::projects::size_name(line);
     let (ty, area) = crate::projects::row_type_area(line).unzip();
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
@@ -1031,7 +1035,7 @@ fn feed_row(
         id: md::row_id(line),
         r#type: ty,
         area,
-        size,
+        size: crate::projects::size_name(line),
         points: crate::projects::points_of(line),
         text: md::task_text(line),
         tags,
@@ -1047,6 +1051,7 @@ fn feed_row(
         automation: true,
         untriaged: md::task_priority(line).is_none(),
         prio_why: crate::reasons::slug_of(line),
+        lifted: None,
         section: o.sheet_row.then(|| sheet_section(line)),
         rank: rank.key(),
         fault: rank.fault == 0,
@@ -1084,6 +1089,36 @@ fn epic_ranked(
     rank.prio = prio.unwrap_or(md::PRIORITIES.len() - 1) as u8;
     row.rank = rank.key();
     row.fault = rank.fault == 0;
+    row
+}
+
+/// A row's [`crate::rank::Lift`] as the feed prints it (`lifted`).
+#[derive(Clone, Debug, serde::Serialize, PartialEq)]
+struct LiftOut {
+    prio: &'static str,
+    by: String,
+}
+
+/// `row` ranked at its [`crate::rank::Lift`] when a more urgent open row of its sheet waits on it
+/// (`lifts`): its `rank` and `lifted`, never its `priority` or tag. A closed row has no lift, so
+/// it passes through as it came.
+fn lifted(
+    mut row: FeedRow,
+    lifts: &crate::rank::Lifts,
+    today: chrono::NaiveDate,
+    aim: Option<&crate::rank::Aim>,
+) -> FeedRow {
+    let Some(l) = row.id.as_deref().and_then(|id| lifts.get(id)) else {
+        return row;
+    };
+    let mut rank = crate::rank::aimed(&row.raw, today, aim);
+    let prio = md::PRIORITIES[usize::from(l.prio)].0;
+    row.lifted = Some(LiftOut {
+        prio,
+        by: l.by.clone(),
+    });
+    rank.prio = l.prio;
+    row.rank = rank.key();
     row
 }
 
@@ -1130,6 +1165,7 @@ fn open_rows_for_dir(
             sheet_row: true,
             aim: aim.as_ref(),
         };
+        let lifts = crate::rank::Lifts::of(w.rows.iter().map(|r| r.text.as_str()));
         for r in w.rows {
             if epics_only && !is_epic(&r.text) {
                 continue;
@@ -1137,7 +1173,7 @@ fn open_rows_for_dir(
             let o = o.owned(&r.text);
             let row = feed_row(&o, (r.line, &r.text), r.details, today);
             if row.r#type.as_deref() != Some("epic") {
-                out.rows.push(row);
+                out.rows.push(lifted(row, &lifts, today, o.aim));
                 continue;
             }
             let tree = tree

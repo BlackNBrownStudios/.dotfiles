@@ -278,21 +278,75 @@ stamp_item() {
 # dropped rows with no row, and `hub releases check` named each (ar-5591). An id that is no row
 # (mistyped, a text key) links nothing and says so. An item already done (done_as more or again)
 # links nothing: its board step leaves the row to its closing PR.
+# The stranded-PR sweep's item (adopt-prs, from: auto:adopt, with an outbox row of its own or none) never
+# links an open row whose last item was returned unfinished: the PR it lands is only part of that goal, so the
+# row goes back to open with the PR noted once it merges (part_row, reopen_part_row), not closed nor left
+# started (ar-10399). Any other item lands its Task: row as above: its session chose to finish that goal.
 link_task_row() {
-  local task_id feed hit prof proj lane out
-  [ -z "$row" ] && [ -z "$done_as" ] || return 0
+  local task_id feed hit prof proj lane noted back='' out sweep=''
+  [ -z "$done_as" ] || return 0
+  [ "$(jq -r '.from // ""' <<<"$it")" != auto:adopt ] || sweep=1
+  [ -z "$row" ] || [ -n "$sweep" ] || return 0
   task_id=$(tr -d '\r' <<<"$body" | sed -n '/^[[:space:]]*Task:/{s/^[[:space:]]*Task:[[:space:]]*\([^[:space:]]*\).*/\1/p;q;}')
   [ -n "$task_id" ] || return 0
-  feed=$(notes board --json 2>/dev/null) || { echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
-  hit=$(jq -r --arg id "$task_id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
-  [ -n "$hit" ] || { record_closed_row "$task_id"; return 0; }
-  IFS=$'\x1f' read -r prof proj lane <<<"$hit"
+  [ "$task_id" != "$(jq -r '.row // "" | sub("^[^:]*:"; "")' <<<"$it")" ] || return 0
+  feed=$(notes board --json 2>/dev/null) || { [ -n "$row" ] || echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
+  hit=$(jq -r --arg id "$task_id" --arg n "$(part_note)" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // "", (if any(.details[]?; . == $n) then "1" else "" end)] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
+  if [ -z "$hit" ]; then [ -n "$row" ] || record_closed_row "$task_id"; return 0; fi
+  IFS=$'\x1f' read -r prof proj lane noted <<<"$hit"
+  [ -z "$sweep" ] || back=$(returned_last "$proj:$task_id")
+  if [ -n "$back" ]; then
+    part_row=$(printf '%s\x1f' "$prof" "$proj" "$lane" "$task_id" "$back" "$noted")
+    echo "item-row: Task: $task_id is the row of $back, returned unfinished, so it is not linked: once #$pr merges it goes back to open with \"$(part_note)\""
+    return 0
+  fi
+  [ -z "$row" ] || return 0
   # link, not set row=: it marks the row taken now, so a landing that stops short (a conflict) leaves no open row
   # for a promote to queue a second item on (ar-6521).
   out=$(aq_retry link "$item" "$proj:$task_id" ${lane:+"owner=$lane"} ${prof:+"profile=$prof"} 2>&1) || fail item "linking row $proj:$task_id: $(lastline "$out")"
   it=$(land_item_json) || exit 1
   set_row
   echo "item-row: linked $proj:$task_id from the body's Task: line"
+}
+
+# part_note: the detail a returned row gets when this PR lands part of its goal (reopen_part_row).
+part_note() { echo "PR $pr_ref landed part of this; check the goal"; }
+
+# returned_last <board>:<id> -> the slug of the newest done item of the last RETURNED_DAYS naming that row
+# when it was returned unfinished (agent-queue return: cancelled, end_reason returned) and is not this item,
+# else nothing. A read that fails is nothing: the row is linked as before.
+returned_last() {
+  aq_retry list --json --keys slug,row,status,end_reason,finished --state done --since "${RETURNED_DAYS}d" 2>/dev/null |
+    jq -rs --arg r "${1,,}" --arg s "$item" '[.[] | select((.row // "" | ascii_downcase) == $r)] | sort_by(.finished // "") | last
+      | select(. != null and .slug != $s and .status == "cancelled" and .end_reason == "returned") | .slug' 2>/dev/null || true
+}
+
+# reopen_part_row: the post-merge half of link_task_row's returned case. The row is un-started ([/] -> [ ];
+# notes leaves an open row as it is) unless another open item works it now (row_worker), and gets the
+# part_note detail once, so dispatch takes it again for the rest of its goal and keeps its id (ar-10399).
+# The PR is merged, so a step that fails is a line with the command, never a failed landing.
+reopen_part_row() {
+  [ -n "$part_row" ] || return 0
+  local prof proj lane id back noted w out other
+  IFS=$'\x1f' read -r prof proj lane id back noted <<<"$part_row"
+  w=(); [ -z "$prof" ] || w=(--profile "$prof")
+  w+=(ptask "$proj"); [ "$lane" != agent ] || w+=(--owner agent)
+  if ! read_open; then
+    echo "board: agent-queue list failed, so \"$id\" is not known free of another open item; reopen by hand: notes ${w[*]} unstart $id"
+  elif other=$(row_worker "$proj:$id") && [ -n "$other" ]; then
+    echo "board: \"$id\" left as is, $other works it now"
+  elif out=$(notes "${w[@]}" unstart "$id" 2>&1); then
+    echo "board: \"$id\" back to open, its item $back was returned unfinished"
+  else
+    echo "board: \"$id\" not un-started ($(lastline "$out")); by hand: notes ${w[*]} unstart $id"
+  fi
+  if [ -n "$noted" ]; then
+    echo "board: \"$id\" already notes #$pr"
+  elif out=$(notes "${w[@]}" edit "$id" --detail "$(part_note)" 2>&1); then
+    echo "board: \"$id\" noted \"$(part_note)\""
+  else
+    echo "board: \"$id\" not noted ($(lastline "$out")); by hand: notes ${w[*]} edit $id --detail \"$(part_note)\""
+  fi
 }
 
 # record_closed_row <id>: link_task_row's closed case, a done or dropped row; a dup-closed one is a row nobody
@@ -325,8 +379,14 @@ record_closed_row() {
 # A step that leads with an at: tag (`After deploy: at:2026-12-10T09:00 <step>`) is held until then: the
 # tag goes on the item, not in its step. Why: #4923's `agent-usage burn --since 2026-12-09` step was
 # added ungated on 12-07, so a session started at once and found no data to read (ar-8144).
+# A step that is a command (deploy_step_is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
+# deploy-step runner runs it on the tools host with no Claude session, and reap_jobs files one session with
+# its output only when it fails (QUEUE.md "Job items"). A step in prose stays one session: run as shell it
+# would do something nobody wrote. Only the two stowed repos: there the checkout moving is the deploy, so the
+# runner can see it is live; a service's step waits on a rollout no checkout shows, so it stays a session.
+# Why: each step was a full session, about half of them one command (ar-10195).
 deploy_steps() {
-  local text step slug project tags at steps=() repo=${pr_ref%#*}
+  local text step slug project tags at run steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
   mapfile -t steps < <(tr -d '\r' <<<"$text" | awk '
     /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
@@ -343,10 +403,32 @@ deploy_steps() {
     if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
-    # the repo last: agent-queue cuts a slug at 40 characters; the hash is of the step alone, so moving its at: adds none twice
-    slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
+    slug=$(deploy_item_slug "$pr" "$step" "$repo")
+    run=''
+    case "${repo##*/}" in .dotfiles | .dotfiles-private) ! deploy_step_is_cmd "$step" || run="deploy-step $slug" ;; esac
     merge_step_add deploy "$slug" "$tags" "$step" '' \
-      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed."
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." "$run"
+  done
+}
+
+# deploy_step_is_cmd <step> -- the step is one shell command line, not prose: it parses as bash, its first word
+# after any NAME=VALUE is a builtin or a program on PATH, and no bare word outside quotes and comments is an
+# English one or ends a clause (a trailing , : or . on a word with no /). A miss stays a session, which runs
+# anything; a false hit would run a sentence as shell. Of 398 past steps 211 read as commands, every one a command.
+deploy_step_is_cmd() {
+  local s=$1 bare w i=0
+  local -a words
+  case "$s" in *'`'* | *$'\n'*) return 1 ;; esac
+  bash -n <<<"$s" 2>/dev/null || return 1
+  bare=$(sed -E "s/'[^']*'//g; s/\"([^\"\\\\]|\\\\.)*\"//g; s/(^|[[:space:]])#.*$//" <<<"$s")
+  read -ra words <<<"$bare"
+  while [[ "${words[i]:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do i=$((i + 1)); done
+  case "$(type -t "${words[i]:-}")" in file | builtin) ;; *) return 1 ;; esac
+  for w in "${words[@]}"; do
+    case "$w" in
+      the | a | an | and | then | shows | show | confirm | confirms | lists | returns | during | against | once | should | is | are | its | every | when | after | before | until | reads | prints | check | verify | it | no) return 1 ;;
+      *, | *: | *.) case "$w" in */* | .. | .) ;; *) return 1 ;; esac ;;
+    esac
   done
 }
 
@@ -441,22 +523,24 @@ after_merge_add() {
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)."
 }
 
-# merge_step_add <label> <slug> <tags> <step> <title> <body>: one item a merge leaves behind (an After deploy:
+# merge_step_add <label> <slug> <tags> <step> <title> <body> [<run>]: one item a merge leaves behind (an After deploy:
 # step, an after-merge step, --outage's tests.yml run), added at high priority from the landed item to its
 # project ($project), and one "<label>:" line saying what became of it; one that is not added names the add to run.
 # An empty <title> is a deploy step's: `check(deploy): <step> (left by <pr>)`. Its kind is check, whose kinds.json
 # exit is report, so a clean run reads unrated, not no-pr (OUTCOME_JQ; a chore title counted 159 clean runs as
 # misses in a week, ar-8836). Its area is deploy, not after-merge: `notes ptask` links a row to its area system's
-# standing epic, and after-merge is no system (hc-1842).
+# standing epic, and after-merge is no system (hc-1842). A <run> makes it a job item (`--mode job --run <run>`) that
+# dispatch runs with no Claude session, one a deploy-step command step carries (ar-10195).
 merge_step_add() {
-  local out rc=0 title=${5:-"check(deploy): $4 (left by $pr_ref)"}
-  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "$title"$'\n\n'"$6" 2>&1) || rc=$?
+  local out rc=0 title=${5:-"check(deploy): $4 (left by $pr_ref)"} job=()
+  [ -z "${7:-}" ] || job=(--mode job --run "$7")
+  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "${job[@]}" "$title"$'\n\n'"$6" 2>&1) || rc=$?
   case "$rc" in
-    0) echo "$1: added $2: $4" ;;
+    0) echo "$1: added $2${7:+ as a job ($7)}: $4" ;;
     5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
     4) echo "$1: $2 already ran: $4" ;;
     *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"
-       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3' '$title'" >&2; fi ;;
+       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3'${7:+ --mode job --run '$7'} '$title'" >&2; fi ;;
   esac
 }
 
@@ -584,7 +668,7 @@ row_closed() {
 
 # close_rows <id>...: each row still open on a board closes with this PR as proof, as the item's own row
 # does, unless another open item works it. A row notes refuses for open children is un-started, as the
-# item's own row is (row_parent_unstart). The PR is merged by now, so a row it cannot close is a line
+# item's own row is (`agent-queue store row-parent-unstart`). The PR is merged by now, so a row it cannot close is a line
 # with the command, never a failed landing.
 close_rows() {
   local ids feed id hit prof proj lane out flag other
@@ -604,7 +688,7 @@ close_rows() {
     fi
     if out=$(notes --profile "$prof" ptask "$proj" "${flag[@]}" done "$id" --proof "pr:${pr_ref:-$pr}${merged:+ commit:${merged:0:12}}" 2>&1); then
       echo "rows: closed $id on $proj"
-    elif row_parent_unstart "${item:-rows}" "$id" "$out" --profile "$prof" ptask "$proj" "${flag[@]}"; then
+    elif agent-queue store row-parent-unstart --slug "${item:-rows}" --key "$id" --error "$out" -- --profile "$prof" ptask "$proj" "${flag[@]}"; then
       :   # refused for open children: un-started, it closes with the last of them (ar-8343, as the board step since ar-7955)
     else
       echo "rows: $id not closed ($(lastline "$out")): notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"
@@ -648,7 +732,7 @@ hand_plan() {
 # to pass by hand, while plan_landed read it landed (2026-12-17, ar-10389).
 land_phases=''
 landed_phases() {
-  local p ph ids feed d n
+  local p ph ids feed d n canon_p stub_n
   [ -n "$it" ] && [ "$partial" -eq 0 ] && [ "$failing" -eq 0 ] || return 0
   p=$(jq -r '.plan // ""' <<<"$it") ph=$(jq -r '.phases // ""' <<<"$it")
   ids=$( { jq -r '.row // "" | split(":")[1:] | join(":")' <<<"$it"; jq -r '(.takes // "") | split(" ")[] | sub("^[^:]*:"; "")' <<<"$it"; } |
@@ -662,9 +746,11 @@ landed_phases() {
       [ -z "$feed" ] || while IFS= read -r -d '' d; do task_plan_phases "$d"; done < <(jq -j '.rows[]?
         | ((.details // []) | if type == "array" then join("\n") else tostring end) + "\u0000"' <<<"$feed" 2>/dev/null)
     } | while IFS=$'\t' read -r p ph; do
-      p=$(plan_canon "$(realpath -m -- "${p/#\~/$HOME}")")
+      # A pointer stub is one phase of its canonical plan: that plan and the stub's N, whatever number named the stub.
+      p=$(realpath -m -- "${p/#\~/$HOME}") stub_n=''
+      IFS=$'\t' read -r canon_p stub_n < <(plan_pointer "$p") && p=$canon_p ph=$stub_n
       for n in ${ph//,/ }; do printf '%s\t%s\n' "$p" "$n"; done
-    done | awk '!seen[$0]++')
+    done | awk '!seen[$0]++') || land_phases=''
 }
 
 # plan_tick <plan> <phase text> [<tmp>]: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan

@@ -72,6 +72,8 @@
 //! - `hold-trip-record --since EPOCH --watch W`: the trip's hold record over the merges on stdin.
 //! - `hold-streak-near --repo R --streak FILE --runs FILE --hold-s SECONDS`: of the merges on
 //!   stdin, the ones main's red streak in FILE counts against, each at its push run in `--runs`.
+//! - `hold-streaks --stale-hours H`: main's red streaks with a green in the runs array on stdin,
+//!   one a line, over the workflows that ran in the H hours before its newest run (`crate::streaks`).
 //! - `hold-streak-hits --streak FILE`: of the merges on stdin, those after the streak's last green.
 //! - `hold-streak-record --streak FILE --failed TEXT`: the streak's hold record over the merges
 //!   on stdin.
@@ -355,6 +357,20 @@ fn hold_op(c: &Call) -> Result<(), Fail> {
             let (streak, runs) = (first_at(c, "--streak")?, first_at(c, "--runs")?);
             holds::near_streak(&stdin_values()?, &streak, &runs, repo, h).map(|vs| lines_of(&vs))
         }
+        "hold-streaks" => {
+            flags_only(c, &["--stale-hours"])?;
+            let h = number(c, "--stale-hours")?;
+            let json::Value::Arr(runs) = stdin_value()? else {
+                return Err(Fail::Read("hold-streaks: stdin is no array of runs".into()));
+            };
+            let live = crate::streaks::live(runs, h).map_err(Fail::Read)?;
+            let reds = crate::streaks::streaks(&live);
+            let green: Vec<_> = reds
+                .into_iter()
+                .filter(|s| s.at("green").truthy())
+                .collect();
+            Ok(lines_of(&green))
+        }
         "hold-streak-hits" => {
             flags_only(c, &["--streak"])?;
             let streak = first_at(c, "--streak")?;
@@ -575,6 +591,7 @@ mod tests {
             "needs --repo"
         );
         assert_eq!(run_args(&["hold-streak-hits"]), EX_USAGE, "needs --streak");
+        assert_eq!(run_args(&["hold-streaks"]), EX_USAGE, "needs --stale-hours");
         assert_eq!(
             run_args(&["hold-streak-record", "--streak", "/s"]),
             EX_USAGE,

@@ -143,6 +143,14 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
   assert_output ''
 }
 
+@test "a chain of unmarked phases passes: a line's place is no wait, so it needs no marker (ar-10422)" {
+  # The denial #6252 added (4+ open phases, one unmarked) is gone with the serial default it guarded.
+  run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two\n- [ ] P3 three (after 1; needs the parser)\n- [ ] P4 four\n')"
+  assert_output ''
+  run gate untyped "$(base; phases 5)"
+  assert_output ''
+}
+
 edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   jq -nc --arg f "$1" --arg o "$2" --arg n "$3" \
     '{hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: {file_path: $f, old_string: $o, new_string: $n}}' \

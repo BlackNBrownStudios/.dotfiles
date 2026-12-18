@@ -32,9 +32,8 @@ picks() {
 # picks_ranked <candidates> -> one JSON array: every row picks may take, its area set, in RANK_JQ order, before
 # its one-row-an-area cut, so the first of an area is the one picks takes; day_ranked adds the tier-3 rows to it.
 picks_ranked() {
-  # bounded: each project's game names, the policy's rule names, one integer and the active items' areas
+  # bounded: each project's game names, the policy's rule names and one integer
   jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(game_areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
-    --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | map(select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
@@ -48,7 +47,6 @@ picks_ranked() {
               and ($d.tier | type) == "number" and $d.tier <= $c.tier and $c.tier <= $max
               and ($d.area | type) == "string" and ($d.area != "" or $red))
           | . + {area: row_area($d; $games)} end)
-    | map(select(area_held($busy) | not))
     | rank' <<<"$1"
 }
 
@@ -85,11 +83,16 @@ fill_now() { fill_day "$1"; }
 # judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A dry
 # run never judges: it names what the cache says, and verdicts.jsonl stays as it was. A budget stop
 # is not a failed fill: the cached verdicts still pick, and settle names the stop.
+# One judge at a time across the pass and a promote on a board save (fill_wake), under $DIR/.judge: the rows are read
+# after the wait, so a row the other just judged is not asked about twice.
 judge_once() {
+  local fd
   if [ -z "${JUDGE_RC:-}" ]; then
     JUDGE_RC=0
     if [ "$DRY" != 1 ]; then
+      mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"; flock "$fd"
       judge "$(OFF_SAY=1 unjudged_rows)"; JUDGE_RC=$?
+      exec {fd}>&-
     fi
   fi
   [ "$JUDGE_RC" = "$EX_BUDGET" ] || return "$JUDGE_RC"
@@ -881,17 +884,57 @@ take_approved_rows() {
   done 3<<<"$rows"
 }
 
-# cmd_fill [--dry-run] [--json] -- by hand: promote up to DISPATCH_LOW_WATER picks into the queue, no
+# fill_wake_mtime -> the mtime of DISPATCH_PROMOTE_WAKE, the board-save flag agentctl-inbox-triage --watch writes.
+fill_wake_mtime() { stat -c %y "$DISPATCH_PROMOTE_WAKE" 2>/dev/null; }
+
+# fill_wake -- `fill --wake`, run by agentctl@fleet-promote (fleet-promote.path) on each board save: the pass's
+# top-up (top_up_fill) on the event, so a row that turns ready is queued in about a minute, not at the next
+# timed pass; that pass stays as the resync. Never under the pass's .lock: a kick that finds it held stands
+# down (cmd_kick). Its own .promote keeps one at a time, judge_once's .judge keeps it off the pass's judge,
+# and agent-queue add refuses a second live item for a row. PathChanged= drops a save that lands while the
+# unit runs, so a save during a round gets one more, DISPATCH_PROMOTE_ROUNDS at most; the pass reads one later.
+fill_wake() {
+  local fd seen round=0 promoted=0
+  mkdir -p "$DIR"; exec {fd}>"$DIR/.promote"
+  if ! flock -n "$fd"; then
+    fill_wake_outcome NOOP "promote: another promote is running"; return 0
+  fi
+  while [ "$round" -lt "$DISPATCH_PROMOTE_ROUNDS" ]; do
+    round=$((round + 1)) seen=$(fill_wake_mtime)
+    local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
+    if ! top_up_fill; then fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1; fi
+    promoted=$((promoted + FILLED))
+    [ -z "$FILL_HELD" ] || { fill_wake_outcome NOOP "promote: $FILL_HELD"; return 0; }
+    [ "$(fill_wake_mtime)" != "$seen" ] || break
+  done
+  if [ "$promoted" -gt 0 ]; then fill_wake_outcome WORKED "promote: $promoted row(s) queued on a board save"
+  else fill_wake_outcome NOOP "promote: a board save queued no row"; fi
+}
+
+# fill_wake_outcome <verdict> <words> -- the fleet-promote unit's own outcome, never the pass's (settle, KICK); by hand
+# it publishes nothing (proof_runner_outcome).
+fill_wake_outcome() {
+  say "fill --wake: $2"
+  # shellcheck source=/dev/null
+  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0
+  proof_runner_outcome "$1" "$2" 2>/dev/null || true
+}
+
+# cmd_fill [--dry-run] [--json] [--wake] -- by hand: promote up to DISPATCH_LOW_WATER picks into the queue, no
 # gate. --dry-run is the order a pass would promote rows in, with no judge call and no write:
 # `ready` rows are day_picks (cached verdicts only, a live area skipped, tier-3 rows included), then
-# `unjudged` rows, which no current verdict covers and the next pass judges first.
+# `unjudged` rows, which no current verdict covers and the next pass judges first. --wake: fill_wake.
 cmd_fill() {
-  local ready unj dry=0 json=''
+  local ready unj dry=0 json='' wake=''
   while [ $# -gt 0 ]; do
-    case "$1" in --dry-run) dry=1 ;; --json) json=1 ;; *) say "fill: unknown argument: $1"; return 2 ;; esac
+    case "$1" in --dry-run) dry=1 ;; --json) json=1 ;; --wake) wake=1 ;; *) say "fill: unknown argument: $1"; return 2 ;; esac
     shift
   done
   load_gates; load_pool_idle   # once, so each subshell of the fill reads the same gates and pools
+  if [ -n "$wake" ]; then
+    [ "$dry" = 0 ] || { say "fill: --wake takes no --dry-run"; return 2; }
+    local DRY=0; fill_wake; return
+  fi
   if [ "$dry" = 0 ]; then
     DRY=0; mkdir -p "$DIR"; exec 9>"$DIR/.lock"
     flock -n 9 || { say "fill: another pass is running"; return 0; }
@@ -1026,10 +1069,9 @@ t3_ready() {
 # t3_picks <rows> -> the t3_ready rows a session may take, in RANK_JQ order, as picks ranks the day
 # rows they merge with (cleanup first). Each (worker
 # tier3) merges behind the red-fix gate (policy.md "Tier"), which item_brief names and agent-land
-# enforces. An area a queue item holds holds a tier-3 row too (area_held): one change an area at a time.
+# enforces.
 t3_picks() {
-  # bounded: the active items' areas
-  t3_ready "$1" | jq -sc --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson busy "$(busy_areas)" "$RANK_JQ$ROW_JQ"'
-    map(select(area_held($busy) | not) | . + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]} | rank_fields($today))
+  t3_ready "$1" | jq -sc --arg today "${DISPATCH_TODAY:-$(date +%F)}" "$RANK_JQ$ROW_JQ"'
+    map(. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]} | rank_fields($today))
     | rank | .[]'
 }

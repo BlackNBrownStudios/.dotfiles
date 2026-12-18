@@ -693,7 +693,7 @@ partial_unpark() {
 # partial_waits_on <item json> -> the PRs a parked partial's final landing waits on, space-joined: those its
 # pr: and open_pr: name that landed_by does not (agent-land records each landing there). partial_rest_merged
 # reads when they have merged, partial_own_open_pr and partial_owned read which one is open, so the three
-# agree on one list, and area_holders reads its partial_rest def (PARTIAL_REST_JQ) to free a parked partial
+# agree on one list, and lock_holders reads its partial_rest def (PARTIAL_REST_JQ) to free a parked partial
 # with none left. Fails when there are none.
 PARTIAL_REST_JQ='def partial_rest: ((.landed_by // "") | split(" ") | map(sub("^[^=]*="; "") | ascii_downcase)) as $landed
     | [((.pr // "") + " " + (.open_pr // "")) | split(" ")[] | select(. != "")] | reduce .[] as $x ([]; if index($x) then . else . + [$x] end)

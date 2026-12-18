@@ -60,6 +60,11 @@ fn locale() {
     });
 }
 
+/// Whether `s` is a non-empty run of ASCII digits, as a bash `[[ $s =~ ^[0-9]+$ ]]` reads it.
+pub fn digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// `a` against `b` in the locale's collation, ties (and a string holding a NUL) broken by bytes, as
 /// GNU sort orders lines; under C or POSIX this is byte order.
 pub fn collate(a: &str, b: &str) -> Ordering {
@@ -204,6 +209,11 @@ impl Ere {
                 .map(|g| (g.so >= 0).then_some((g.so as usize, g.eo as usize)))
                 .collect()
         })
+    }
+
+    /// The pattern compiled: `is_match` reads a refused one as matching nothing.
+    pub fn ok(&self) -> bool {
+        self.0.is_some()
     }
 
     pub fn is_match(&self, text: &str) -> bool {

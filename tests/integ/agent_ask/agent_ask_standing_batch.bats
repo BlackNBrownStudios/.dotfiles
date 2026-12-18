@@ -148,8 +148,7 @@ batch_ask() {
 }
 
 @test "batch lists only self, repo and fleet asks that are not audits: a levelled approval too" {
-  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
-  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
   local a b c d
   a="$(batch_ask demo repo 'pick a?' yes)"
   b="$(batch_ask demo critical 'pick b?' yes)"
@@ -174,8 +173,7 @@ batch_ask() {
 }
 
 @test "batch --take leaves a batched approval pending, as an agent or as the human, and answers the questions beside it" {
-  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
-  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
   local a q
   a="$("$AGENT_ASK" post --project demo --kind approval --recommend approve 'approve a?')"
   printf 'judge_level: fleet\n' >> "$(ask_file "$a")"
@@ -191,106 +189,37 @@ batch_ask() {
   assert_equal "$("$AGENT_ASK" show "$q" | sed -n 's/^status: //p')" answered
 }
 
-@test "batch parks what the last batch listed and nobody answered, and is idempotent within a day" {
-  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
-  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
+@test "batch parks nothing: an ask the last batch listed and nobody answered is in today's batch again, still pending" {
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
   local old new
   old="$(batch_ask demo repo 'old?' yes)"
   printf '2000-01-01\t%s\tdemo\tyes\told?\n' "$old" > "$AGENT_ASK_BATCH"
   new="$(batch_ask demo fleet 'new?' no)"
-  run "$AGENT_ASK" batch
-  assert_success
-  assert_equal "$("$AGENT_ASK" show "$old" | sed -n 's/^parked_until: //p' | cut -c1-1)" 2
-  run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1'
-  assert_output "$new"
-  assert_equal "$(cut -f1 "$AGENT_ASK_BATCH" | sort -u)" "$(date +%F)"
-  # a second pass the same day parks nothing more and prints the same batch
-  local late; late="$(batch_ask demo repo 'late?' yes)"
-  run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1'
-  assert_output "$new"
-  assert_equal "$("$AGENT_ASK" show "$late" | sed -n 's/^parked_until: //p')" ''
-}
-
-@test "batch parks a decision once: back from its batch park it stays in the batch; a hand park does not use up the batch's" {
-  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
-  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
-  local back hand
-  back="$(batch_ask demo repo 'back?' yes)"
-  printf '2000-01-01\t%s\tdemo\tyes\tback?\n' "$back" > "$AGENT_ASK_BATCH"
-  "$AGENT_ASK" batch >/dev/null 2>&1
-  local stamp; stamp="$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p')"
-  [ -n "$stamp" ]
-  # the batch marks its park, so expire can unpark it once a row is gated on it (ar-10221)
-  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^parked_by: //p')" batch
-  # an unpark and a park by hand leave the stamp: the batch's one park is spent
-  "$AGENT_ASK" unpark "$back" 2>/dev/null
-  "$AGENT_ASK" park "$back" 2>/dev/null
-  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p')" "$stamp"
-  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^parked_by: //p')" ''
-  # its park runs out, and a later batch still lists it from yesterday
-  sed -i 's/^parked_until: .*/parked_until: 2000-01-02T00:00:00Z/' "$(ask_file "$back")"
-  # negative control: an ask parked by hand, now back, has its one batch park still to come
-  hand="$(batch_ask demo repo 'hand?' yes)"
-  "$AGENT_ASK" park "$hand" 2>/dev/null
-  sed -i 's/^parked_until: .*/parked_until: 2000-01-02T00:00:00Z/' "$(ask_file "$hand")"
-  printf '2000-01-03\t%s\tdemo\tyes\tback?\n2000-01-03\t%s\tdemo\tyes\thand?\n' "$back" "$hand" > "$AGENT_ASK_BATCH"
-  run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1'
-  assert_success
-  assert_output "$back"
-  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^parked_until: //p')" 2000-01-02T00:00:00Z
-  [[ "$("$AGENT_ASK" show "$hand" | sed -n 's/^parked_until: //p')" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]
-  [ -n "$("$AGENT_ASK" show "$hand" | sed -n 's/^batch_parked: //p')" ]
-}
-
-@test "batch never parks a decision sheet or an ask a board row is gated on, and parks nothing when the board cannot be read (ar-10075)" {
-  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
-  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
-  local q sheet gated plain
-  # the question opens as fleet-dispatch writes a sheet's, so a drift between its SHEET_Q and agent-ask's fails here
-  q="$(sed -n "s/^SHEET_Q='\(.*\)'\$/\1/p" "$REPO_ROOT/.local/src/fleet-dispatch/lib/verdicts.sh")"
-  [ -n "$q" ] || fail "verdicts.sh sets no SHEET_Q"
-  sheet="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|leave-all=leave' "$q start or leave each demo agent row below?")"
-  printf 'judge_level: repo\n' >> "$(ask_file "$sheet")"
-  gated="$(batch_ask demo repo 'gated?' yes)"
-  plain="$(batch_ask demo repo 'plain?' yes)"
-  jq -cn --arg g "${gated,,}" '{rows: [{id: "demo-1", tags: ["ask/\($g)/line"]}], later: []}' > "$NOTES_FIXTURE/board.json"
-  printf '2000-01-01\t%s\tdemo\t\tsheet\n2000-01-01\t%s\tdemo\tyes\tgated?\n2000-01-01\t%s\tdemo\tyes\tplain?\n' "$sheet" "$gated" "$plain" > "$AGENT_ASK_BATCH"
-  # a board that cannot be read parks nothing: no row's ask is hidden on a failed read
-  rm "$NOTES_FIXTURE/board.json"
-  run bash -c '"$AGENT_ASK" batch 2>&1 >/dev/null'
-  assert_success
-  assert_output --partial 'the board could not be read'
-  local id
-  for id in "$sheet" "$gated" "$plain"; do
-    assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^parked_until: //p')" ''
-  done
-  # read, it parks the plain ask and leaves the sheet and the gated ask in the batch
-  jq -cn --arg g "${gated,,}" '{rows: [], later: [{id: "demo-1", tags: ["ask/\($g)/line"]}]}' > "$NOTES_FIXTURE/board.json"
-  printf '2000-01-01\t%s\tdemo\t\tsheet\n2000-01-01\t%s\tdemo\tyes\tgated?\n2000-01-01\t%s\tdemo\tyes\tplain?\n' "$sheet" "$gated" "$plain" > "$AGENT_ASK_BATCH"
   run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1 | sort'
   assert_success
-  assert_output "$(printf '%s\n' "$sheet" "$gated" | sort)"
-  [[ "$("$AGENT_ASK" show "$plain" | sed -n 's/^parked_until: //p')" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]
-  assert_equal "$("$AGENT_ASK" show "$sheet" | sed -n 's/^parked_until: //p')" ''
-  assert_equal "$("$AGENT_ASK" show "$gated" | sed -n 's/^parked_until: //p')" ''
-  assert_equal "$("$AGENT_ASK" show "$gated" | sed -n 's/^batch_parked: //p')" ''
+  assert_output "$(printf '%s\n' "$old" "$new" | sort)"
+  assert_equal "$(cut -f1 "$AGENT_ASK_BATCH" | sort -u)" "$(date +%F)"
+  for id in "$old" "$new"; do
+    assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^parked_until: //p')" ''
+    assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^batch_parked: //p')" ''
+  done
+  # a second pass the same day prints the same batch
+  local late; late="$(batch_ask demo repo 'late?' yes)"
+  run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1 | sort'
+  assert_output "$(printf '%s\n' "$old" "$new" | sort)"
+  refute_output --partial "$late"
 }
 
-@test "batch: a park that fails drops the stamp, so the next batch still has its one park" {
-  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
-  printf 'PARK_DAYS="urgent=x high=x normal=x low=x"\n' > "$AGENT_ASK_PARK_CONF"
-  local id; id="$(batch_ask demo repo 'fails?' yes)"
-  printf '2000-01-01\t%s\tdemo\tyes\tfails?\n' "$id" > "$AGENT_ASK_BATCH"
-  run bash -c '"$AGENT_ASK" batch 2>&1 >/dev/null'
-  assert_success
-  assert_output --partial "could not park $id"
-  assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^batch_parked: //p')" ''
-  assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^parked_until: //p')" ''
+@test "fleet-dispatch and agent-ask open a decision sheet's question with the same words" {
+  local q rs
+  q="$(sed -n "s/^SHEET_Q='\(.*\)'\$/\1/p" "$REPO_ROOT/.local/src/fleet-dispatch/lib/verdicts.sh")"
+  [ -n "$q" ] || fail "verdicts.sh sets no SHEET_Q"
+  rs="$(sed -n 's/^pub(crate) const SHEET_Q: &str = "\(.*\)";$/\1/p' "$REPO_ROOT/.local/src/fleet/src/ask/due.rs")"
+  assert_equal "$rs" "$q"
 }
 
 @test "batch --take answers each pending pick with its recommendation and skips an ask with none" {
-  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch" AGENT_ASK_PARK_CONF="$BATS_TEST_TMPDIR/park.conf"
-  printf 'PARK_DAYS="urgent=1 high=3 normal=7 low=14"\n' > "$AGENT_ASK_PARK_CONF"
+  export AGENT_ASK_BATCH="$BATS_TEST_TMPDIR/batch"
   local a b
   a="$(batch_ask demo repo 'pick a?' yes)"
   b="$(batch_ask demo repo 'pick b?')"

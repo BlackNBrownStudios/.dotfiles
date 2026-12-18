@@ -88,9 +88,6 @@ run_types_ok() {
   _RUN_TYPES_OK=$sig
 }
 
-# run_type_names -> each run type, one a line, in the file's order.
-run_type_names() { run_types_ok && jq -r '.run_types | keys_unsorted[]' "$DISPATCH_RUN_TYPES"; }
-
 # run_type_get <run type> [field] -> the profile as one JSON line, or its field (a list as JSON, text bare).
 run_type_get() {
   local t="${1:?run_type_get: no run type}" f="${2:-}"

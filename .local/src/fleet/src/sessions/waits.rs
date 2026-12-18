@@ -3,7 +3,7 @@
 //! names (`live_wait`), a live Git checkout (`git_checkout`), a `pgrep` loop watching a gate
 //! (`watched_gate`) or a `tail --pid` waiting on its own parent (`self_wait`). No event API names a
 //! gate's process, so these read `ps` and /proc; the pass reads the session's processes once
-//! (lib/facts.sh `wait_procs_raw`, from wp_procs' snapshot or a worker's wait) and hands them in.
+//! (once lib/facts.sh `wait_procs_raw`, from wp_procs' snapshot or a worker's wait) and hands them in.
 
 use super::facts::lines;
 use super::prs::re_quote;

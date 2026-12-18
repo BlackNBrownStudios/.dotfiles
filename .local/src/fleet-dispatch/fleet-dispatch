@@ -9,7 +9,7 @@
 #   fleet-dispatch report            latest verdict per row: picked or skipped, and why
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
 #   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (cmd_route; each run pass does)
-#   fleet-dispatch fill [--dry-run] [--json]  promote picked board rows into agent-queue; --dry-run lists them
+#   fleet-dispatch fill [--dry-run] [--json] [--wake]  promote picked board rows into agent-queue; --dry-run lists them; --wake is fleet-promote.path's top-up on a board save
 #   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
 #   fleet-dispatch row-tries P LANE KEY [ITEM]  the failed runs row KEY has left before its failures hold it (in_force), ITEM's own records left out
@@ -236,8 +236,6 @@ LAND_STEP_JQ="$(grep -v '^#' "$HERE/../lib/land-step.jq")" || exit 1
 . "$HERE/../lib/watch-item.sh"   # json_watch, watch_close_held: reap_close_ok's red item whose watch still trips
 # shellcheck source=../lib/triage-routes.sh
 . "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
-# shellcheck source=../agent-queue/lib/row-parent.sh
-. "$SPLIT_DIR/../agent-queue/lib/row-parent.sh"   # row_parent_unstart: close_row leaves a parent with open children to them (agent-queue's, outside the block: not this tool's lib)
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
 BOARD_TAGS_JQ=$(jq -rn --arg e "$BOARD_TAGS_ERE" '$e | tojson')   # a row's leading #tags, for ROW_JQ's row_key
 WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's key, either shape, for ROW_JQ's triage_red
@@ -479,7 +477,7 @@ ROW_US=$'\x1f' ROW_RS=$'\x1e'
 ROW_RECS_JQ='def rows_recs(f): split("\u001e")[:-1][] | split("\u001f") | . as $r | try f catch ("fleet-dispatch: board row \($r[0]) left out: \(.)\n" | stderr | empty);'
 
 # SIG_OF[<string>]: its sig, as sig prints it, for the strings a board read hashed in one batch
-# (sigs_load), so a walk's row_sig and detail_sig cost no fork; a string not in it is hashed on the spot.
+# (sigs_load), so a walk's row_sig and detail_sig_set cost no fork; a string not in it is hashed on the spot.
 declare -gA SIG_OF=()
 
 # Row facts from `notes board --json`, whose parser owns them. details_json: the row's detail lines
@@ -530,13 +528,7 @@ def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "")
 # row_area($d; $games): the area a row holds: the first game of its project ($games, game_areas) its text
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
-  | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));
-# area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one a started queue item holds
-# ($busy, busy_areas). picks, suggest, trainee_rows and row-state all read it, so fill promotes what row-state calls
-# ready (plan why-is-rest-of-floating-cascade P7, ar-7854). A tier-3 row is held too: 118 tasks changed fleet-dispatch in
-# the week of 2026-12-07 while tier-3 rows skipped this rule, and the guessed start deadline of #5454 failed 264 starts
-# (plan plsea-look-at-all-composed-chipmunk P4).
-def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null;'
+  | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));'
 
 # triage_queued_json <rows> -> the jq named arg triage_queued of ROW_JQ, a JSON array: the texts of the keyed
 # rows on KPI_BOARD among <rows> (JSON lines) that are not triage_red and that triage_promote queues by their
@@ -930,6 +922,10 @@ REAP_WATCH_WAIT_S=${REAP_WATCH_WAIT_S:-30}
 DISPATCH_LOCK_STALE_S=${DISPATCH_LOCK_STALE_S:-3000}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
+# The board-save flag `fill --wake` reads (agentctl-inbox-triage --watch writes it), and the most rounds one runs: a
+# save that lands during a round gets one more round (fill_wake).
+DISPATCH_PROMOTE_WAKE=${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}
+DISPATCH_PROMOTE_ROUNDS=${DISPATCH_PROMOTE_ROUNDS:-3}   # mechanism: a bound on rounds for saves systemd merged, as KICK_ROUNDS; the 15-min pass reads a save past it
 
 # --- tier 3 rows: one gate in every project, the red-fix gate ----------------------------
 

@@ -27,7 +27,7 @@ A run row also carries `setup_only`: true when the run failed and its complete j
 failed or cancelled step of every failed job in the file's `[setup]` lists, at least one of them a `steps` glob (a
 checkout fetch, a runner or container hook) and the rest `verdict` globs (a job that only restates
 other jobs' results). A cancelled step outside them (a test step a job timeout ended) keeps the run red. Such a run says nothing about the code, so a reader of a branch's state passes over
-it as it does a cancelled run (main-state.sh, ar-8046). A failed job with no failed step, a step no
+it as it does a cancelled run (the fleet crate's src/streaks.rs, ar-8046). A failed job with no failed step, a step no
 glob names, or a record that is not the whole run reads false: a real red is never hidden.
 
 A run row also carries `pending_only` by the same rule over the file's `[pending]` steps, with no

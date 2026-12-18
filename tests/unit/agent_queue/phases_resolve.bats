@@ -138,3 +138,17 @@ TWELVE=('- [ ] P12: fix 12 (independent)' '- [ ] P13: fix 13 (independent)' '- [
   assert_output --partial "mp-p7: after: mp-p12 mp-p13 mp-p14 -> mp-p13 mp-p14"
   [ "$(field queued after mp-p7)" = 'mp-p13 mp-p14' ]
 }
+
+@test "an unmarked line leaves after: as filed: a chain filed while unmarked lines waited on the line before keeps its wait (ar-10422)" {
+  plan '- [ ] P4: wire the inbox' '- [ ] P5: docs'
+  run agent-queue phases-resolve --all
+  assert_success
+  refute_output --partial "mp-p4: after:"
+  [ "$(field queued after mp-p4)" = 'ext-1 mp-p3' ]
+  [ "$(field queued phase_keys mp-p4)" = '["P4: wire the inbox"]' ]
+  # NEGATIVE CONTROL: the same line marked (independent) still clears the plan wait.
+  plan '- [ ] P4: wire the inbox (independent)' '- [ ] P5: docs'
+  run agent-queue phases-resolve --all
+  assert_success
+  assert_output --partial "mp-p4: after: ext-1 mp-p3 -> ext-1"
+}
