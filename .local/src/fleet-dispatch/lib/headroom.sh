@@ -90,6 +90,7 @@ could_start() {
 # first: what the pass held each for (pass_held_now), and those it never reached counted under the pass-wide hold
 # (held_kind). could_start plus these is every runnable item.
 held_by_join() {
+  # bounded: one {kind, cause, n} per gate id and cause, never one per item
   jq -c --argjson rec "$1" '.held_kind as $k | (.runnable - ([$rec[].n] | add // 0) - .could_start) as $rest
     | .held_by = ($rec + (if $k != null and $rest > 0 then [{kind: $k, cause: $k, n: $rest}] else [] end)
         | group_by([.kind, .cause]) | map(.[0] + {n: (map(.n) | add)}) | sort_by(-.n, .kind, .cause))'
