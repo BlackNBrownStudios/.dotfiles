@@ -1,8 +1,8 @@
 //! What a pass samples outside the sessions: the cluster and the Sentinel trips the shepherd hears
 //! (`.infra`), and the processes stuck on I/O (`.blocked`), each read by its due line.
 
-use super::checks::values;
 use super::rows::{s, tostring};
+use super::shared::values;
 use super::{sys, Ctx};
 use crate::bench::routes::{key_watch, WATCH_KEY_ERE};
 use crate::json::Value;

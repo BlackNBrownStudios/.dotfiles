@@ -206,20 +206,7 @@ pub fn ghost_runs(ctx: &Ctx) -> i32 {
     if let Err(e) = ledger::mkdir_ledger(ctx) {
         return ledger::die(&e);
     }
-    let setting = crate::acct::park::sys::bridge_out(
-        &ctx.lib("settings.sh"),
-        "settings_get",
-        &["runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL"],
-        &[],
-    );
-    let live = match setting.as_deref() {
-        Some("1") => true,
-        Some("0") => false,
-        _ => {
-            println!("ghost-runs: runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is unreadable (not 0 or 1), so this is a dry run");
-            false
-        }
-    };
+    let live = ghost_switch(ctx);
     let Ok(cand) = ghost_candidates(ctx) else {
         println!("ghost-runs: the runner exporter is unreadable, so no run was judged");
         return 1;
@@ -246,30 +233,55 @@ pub fn ghost_runs(ctx: &Ctx) -> i32 {
                 continue;
             }
         };
-        let refused = if matches!(verdict, "cancel-failed" | "undeletable") {
-            refusal(&out)
-        } else {
-            String::new()
-        };
-        let last = ghost_last(ctx, &url).map(|(_, v)| v).unwrap_or_default();
-        if let Some(line) = ghost_log(ctx, &url, verdict, &why, &refused, &last) {
-            ledger::note(ctx, &line);
-        }
-        let note = if refused.is_empty() {
-            why
-        } else {
-            format!("{why}; {refused}")
-        };
-        let _ = sys::append(
-            &ctx.ledger.join("ghost-runs.tsv"),
-            &format!("{}\t{verdict}\t{url}\t{note}", sys::now()),
-        );
-        println!("ghost-runs: {verdict} {url} ({note})");
+        ghost_record(ctx, &url, verdict, &why, &out);
     }
     if !unread.is_empty() {
         println!("ghost-runs: GitHub did not answer, asked again next run:{unread}");
     }
     0
+}
+
+/// Whether ghost-runs ends runs: the setting runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL, read
+/// through settings.sh; anything but 0 or 1 is a dry run, said once.
+fn ghost_switch(ctx: &Ctx) -> bool {
+    let setting = crate::acct::park::sys::bridge_out(
+        &ctx.lib("settings.sh"),
+        "settings_get",
+        &["runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL"],
+        &[],
+    );
+    match setting.as_deref() {
+        Some("1") => true,
+        Some("0") => false,
+        _ => {
+            println!("ghost-runs: runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is unreadable (not 0 or 1), so this is a dry run");
+            false
+        }
+    }
+}
+
+/// A judged run's verdict: the log line when it is news, the ledger's ghost-runs.tsv row and the
+/// stdout line, each carrying GitHub's refusal when it refused.
+fn ghost_record(ctx: &Ctx, url: &str, verdict: &str, why: &str, out: &str) {
+    let refused = if matches!(verdict, "cancel-failed" | "undeletable") {
+        refusal(out)
+    } else {
+        String::new()
+    };
+    let last = ghost_last(ctx, url).map(|(_, v)| v).unwrap_or_default();
+    if let Some(line) = ghost_log(ctx, url, verdict, why, &refused, &last) {
+        ledger::note(ctx, &line);
+    }
+    let note = if refused.is_empty() {
+        why.to_string()
+    } else {
+        format!("{why}; {refused}")
+    };
+    let _ = sys::append(
+        &ctx.ledger.join("ghost-runs.tsv"),
+        &format!("{}\t{verdict}\t{url}\t{note}", sys::now()),
+    );
+    println!("ghost-runs: {verdict} {url} ({note})");
 }
 
 /// A pool's holder: `(slug, id, branch, held, busy)`.

@@ -3,16 +3,10 @@
 
 use super::due::{epoch_of, or};
 use super::rows::{ask_wait, kept, move_cmd, or_empty, ptag, s, say_ref, tostring, tsv, Doc};
+use super::shared::values;
 use super::{sys, Ctx};
 use crate::json::{cmp, group_by, Value};
 use std::cmp::Ordering;
-
-/// The values of a JSON stream up to its first text that is not one, as jq reads them.
-pub fn values(text: &str) -> Vec<Value> {
-    crate::json::stream(text)
-        .map_while(|v| v.ok().map(|(v, _)| v))
-        .collect()
-}
 
 /// The `<field>: ` lines of the ledger's file for `id`, joined as `sed -n 's/^<field>: //p'` prints them.
 pub fn mark(ctx: &Ctx, id: &str, field: &str) -> String {
@@ -128,22 +122,8 @@ pub fn improve_due() -> Vec<String> {
 /// so it is nudged once, and once that nudge is the verdict's escalate_min old with the phase
 /// unmoved, it goes to the human, once.
 pub fn overdue_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
-    let gone: Vec<String> = doc
-        .doc
-        .at("unreadable")
-        .items()
-        .iter()
-        .filter_map(|u| {
-            u.as_str()
-                .filter(|u| matches!(*u, "fleet-bench eta" | "overdue verdicts"))
-                .map(str::to_string)
-        })
-        .collect();
-    if !gone.is_empty() {
-        return vec![format!(
-            "overdue: {} unreadable, so no phase is checked for overdue",
-            gone.join(" and ")
-        )];
+    if let Some(line) = overdue_unread(doc) {
+        return vec![line];
     }
     let now = sys::now();
     let mut out = Vec::new();
@@ -187,6 +167,27 @@ pub fn overdue_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
         }
     }
     out
+}
+
+/// The line that says no phase is checked, when a source the overdue verdict needs is unreadable.
+fn overdue_unread(doc: &Doc) -> Option<String> {
+    let gone: Vec<String> = doc
+        .doc
+        .at("unreadable")
+        .items()
+        .iter()
+        .filter_map(|u| {
+            u.as_str()
+                .filter(|u| matches!(*u, "fleet-bench eta" | "overdue verdicts"))
+                .map(str::to_string)
+        })
+        .collect();
+    (!gone.is_empty()).then(|| {
+        format!(
+            "overdue: {} unreadable, so no phase is checked for overdue",
+            gone.join(" and ")
+        )
+    })
 }
 
 fn overdue_row(r: &Value) -> bool {
