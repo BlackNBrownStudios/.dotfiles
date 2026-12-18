@@ -406,6 +406,12 @@ def cmd_stats(a):
     # its mtime is an upper bound on the root's reach; with none, the root's first event read.
     older, read = {}, {}
     cache = None if hand else stats_cache(kinds, names)
+    if a.warm:
+        # A code or rules change is a new cache shape, whose first read scans the whole window
+        # (9 s on the holder); autopull runs this on deploy so no reader pays for it.
+        if cache and not cache.path.exists():
+            cache.save(transcripts(cache, since_epoch)[1])
+        return 0
     found, live = transcripts(cache, since_epoch)
     for path, _, mtime in found:
         root = next((r for r in ROOTS if path.is_relative_to(r)), None)

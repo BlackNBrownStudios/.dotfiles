@@ -121,6 +121,8 @@ def main():
                     help="prompts shorter than this after masking are not counted")
     st.add_argument("--project", "-p", help="substring match on repo")
     st.add_argument("--json", action="store_true")
+    st.add_argument("--warm", action="store_true",
+                    help="build the event cache for this shape if it has none, print nothing")
     st.set_defaults(func=cmd_stats)
 
     to = sub.add_parser("tool-output", help="token use and the tool output behind it")

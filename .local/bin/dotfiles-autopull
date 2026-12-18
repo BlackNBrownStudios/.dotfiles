@@ -69,6 +69,8 @@ LOG="$CACHE_DIR/autopull.log"
 DEPLOY="${DOTFILES_DEPLOY:-${REPOS[0]}/.local/bin/dotfiles-deploy}"
 SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
 DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
+RECALL="${DOTFILES_RECALL:-${REPOS[0]}/.local/src/claude-recall/claude-recall}"
+RECALL_SECS="${DOTFILES_AUTOPULL_RECALL_SECS:-300}" # mechanism: a guard on a hung scan; a full rebuild measured 4.7 to 9.2s on razer-laptop
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
 MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
@@ -281,6 +283,20 @@ attach_skills() {
   elif [ "$n" -gt 0 ]; then
     announce "~: updated $n skill link(s) in ~/.claude/skills (skill-deploy)"
   fi
+}
+
+# attach_recall -> one line when the warm-up failed, nothing otherwise. A pull that changed claude-recall's
+# code or the prefix confs it reads gives `claude-recall stats` a new event cache, and the first read
+# then scans the whole 30-day window: 9.2s on the lease holder at 2026-12-17 20:48, the first read after
+# #6150 (ar-10316). --warm builds that cache here, as a build, and returns at once when it exists.
+attach_recall() {
+  local out rc
+  [ -x "$RECALL" ] || return 0
+  out=$(building "$RECALL_SECS" "$RECALL" stats --warm 2>&1)
+  rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  log_report 'claude-recall stats --warm' "$rc" "$out"
+  announce "~: claude-recall stats --warm failed (exit $rc), the next stats read rebuilds its cache; report in ${LOG/#"$HOME"/\~}"
 }
 
 # shellcheck source=../lib/stat.sh
@@ -564,6 +580,7 @@ attach_all() {
   fi
   local REBUILT=''
   attach_missing
+  attach_recall
   attach_rust
   [ -z "$REBUILT" ] || attach_missing
   attach_wanted_timers
