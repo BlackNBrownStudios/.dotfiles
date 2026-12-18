@@ -488,11 +488,9 @@ route_records() {
 # (ar-8441); empty when it filed none. A row that waits on the same gate is no follow-up of <slug> (a plan phase its
 # session added --after outbox/<itself> carries both tags; fleet src/queue/board.rs line_writers, ar-10402).
 outbox_copy() {
-  local slug; slug=$(tr '[:upper:]' '[:lower:]' <<<"$1")
-  to=$(jq -r --arg f "#from/$slug" --arg g "outbox/$slug" --arg self "$2" --arg prof "$3" '[.rows[]?
+  to=$(jq -r --arg f "#from/${1,,}" --arg g "outbox/${1,,}" --arg self "$2" --arg prof "$3" '[.rows[]?
     | select(.id != null and .id != $self and (.state | IN("open", "doing")) and (.profile // "") == $prof
-        and ((.tags_cased // .tags // []) | index(["after/\($self)"]) | not)
-        and ((.tags_cased // .tags // []) | map(ascii_downcase) | index([$g]) | not)
+        and ((.tags_cased // .tags // []) | map(ascii_downcase) | (index(["after/\($self)"]) or index([$g])) | not)
         and any((.raw // "") | ascii_downcase | splits("\\s+"); . == $f)) | .id] | unique | join(" ")' <<<"$board")
 }
 
