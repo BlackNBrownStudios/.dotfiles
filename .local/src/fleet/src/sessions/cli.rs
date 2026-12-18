@@ -257,6 +257,16 @@ fn gitfacts_pass_op(c: &Call) -> Result<i32, String> {
             let head = if w(1).is_empty() { "HEAD" } else { w(1) };
             row(gitfacts::pr_holding_head(&p, w(0), head));
         }
+        _ => return gitfacts_row_op(c),
+    }
+    Ok(0)
+}
+
+/// The git facts of one checkout or worker row, and the checkouts off their default branch.
+fn gitfacts_row_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let names = |i: usize| names_of(c, w(i));
+    match c.op.as_str() {
         "git-facts" => {
             let p = pass_of(c)?;
             exactly(c, 7)?;

@@ -127,6 +127,7 @@ pub fn re_quote(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
+    use std::process::Command;
 
     fn key(s: &Scratch) -> String {
         s.0.join("repo_origin").display().to_string()
