@@ -4,34 +4,22 @@
 
 # plan_landed <plan> -> "<phase>\t<slug>" for each phase of <plan> a done item closed ok, whatever its slug:
 # an item with a plan: field names its phases:, and one queued by hand (no --plan) names the phase in the
-# first line of its task, opening "P6 of <plan>" or "Phase 6 of the plan <plan>", or carrying "Plan:
-# <plan> phase P3", else a task line opening with add_plan's brief, "Phase 6 of the plan <plan>" (a phase
-# promoted from its row: owners.rs holds_phase); a follow-up that cites a phase inside a line is not that phase. The plan is the
+# task (task_plan_phases in lib/plan-phases.sh: a phase promoted from its row, owners.rs holds_phase, too). The plan is the
 # same file by realpath, never by name alone. finished_ok reads only the chain slug, so a phase landed
 # under another slug with its box left unticked ran again (ar-1613: snuggly-hamster P6, landed by
 # dup-flaky-p6-vocabulary in #1267, queued again by auto:plans on 2026-11-10).
 plan_landed() {
-  local canon f p line path ph bre re1 re2 re3
+  local canon f p path ph
   canon="$(realpath -m -- "$1")"
-  # The path runs up to the plan's own file name, so a directory with a space in it still reads.
-  bre="$(basename "$1")"; bre="${bre//./\\.}"
-  re1="^(Phase |P)([0-9]+) of (the plan )?((.*/)?$bre)([.,;:) ]|\$)" re2="Plan: ((.*/)?$bre) phase P?([0-9]+)"
-  re3="^Phases? ([0-9]+( and [0-9]+)*) of the plan ((.*/)?$bre)([.,;:) ]|\$)"
   grep -lF -- "/$(basename "$1")" "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r f; do
     [ "$(fm_get "$f" status)" = ok ] || continue
     p="$(fm_get "$f" plan)" ph=''
     if [ -n "$p" ]; then
       [ "$(realpath -m -- "$p")" = "$canon" ] && ph="$(fm_get "$f" phases)"
     else
-      line="$(fm_body "$f" | awk 'NR==1')" path=''
-      if [[ "$line" =~ $re1 ]]; then ph="${BASH_REMATCH[2]}" path="${BASH_REMATCH[4]}"
-      elif [[ "$line" =~ $re2 ]]; then ph="${BASH_REMATCH[3]}" path="${BASH_REMATCH[1]}"
-      else
-        while IFS= read -r line; do
-          [[ "$line" =~ $re3 ]] && { ph="${BASH_REMATCH[1]// and /,}" path="${BASH_REMATCH[3]}"; break; }
-        done < <(fm_body "$f")
-      fi
-      [ -n "$path" ] && [ "$(realpath -m -- "${path/#\~/$HOME}")" = "$canon" ] || ph=''
+      while IFS=$'\t' read -r path p; do
+        [ "$(realpath -m -- "${path/#\~/$HOME}")" != "$canon" ] || ph="$ph $p"
+      done < <(task_plan_phases "$(fm_body "$f")")
     fi
     for p in ${ph//,/ }; do [[ "$p" =~ ^[0-9]+$ ]] && printf '%s\t%s\n' "$p" "$(fm_get "$f" slug)"; done
   done
@@ -102,71 +90,21 @@ takes_raised() { awk -F'\t' -v p="$2" '$1 != "" && $3 != p { r = 1 } END { exit 
 # `needs`, one whose reason is a shared file, and one that does not parse are refused. A `(with N)` line
 # takes its item's wait, so a marker on it is refused. Every slug is checked before any item is written.
 #
-# plan_groups <plan> -> the plan's open phases grouped into items, one JSON array, or the marker error. It
+# plan_groups <plan> -> the plan's open phases grouped into items, one JSON array, or the marker error
+# (`store plan-groups`, the fleet crate's src/queue/plan.rs: the markers' one definition). It
 # depends on the file alone, so every caller reads the markers the same way: add_plan, a session's add
 # (which files only a board row, so it checks here before filing it) and `add --plan --check`, which
 # plan-standard.sh runs on a plan at ExitPlanMode.
 plan_groups() {
-  local planf="$1" groups
-  groups="$(plan_phase_list "$planf" | jq -c "$PHASE_KEY_JQ"'
-    # after_marker: the phase numbers its `(after N[, M]; needs <result>)` marker names, [] with none. A marker
-    # that gives no consumed result, names a shared file, or does not parse is an error: the wait must be a
-    # result the phase uses, never a file two phases edit (a shared file is a merge to resolve).
-    def after_marker:
-      . as $ph
-      | [.name | scan("\\(after [Pp]?[0-9][^)]*\\)")] as $m
-      | if ($m | length) == 0 then []
-        elif ($m | length) > 1 then error("phase \($ph.n): more than one (after ...) marker; list the phases in one: (after 1, 2; needs <result>)")
-        else ($m[0] | .[7:-1]) as $b
-          | if ($b | test("\\(")) then
-              error("phase \($ph.n): (after \($b)) has a parenthesis inside the marker; write the result without one: (after N; needs <result>)")
-            elif ($b | test("^[Pp]?[0-9]+(, *[Pp]?[0-9]+)*( *;( *needs)?)? *$")) then
-              error("phase \($ph.n): (after \($b)) names no result it consumes; write (after \($b | sub(" *;.*$"; "")); needs <the output this phase uses>)")
-            elif ($b | test("\\b(same file|shared file)\\b"; "i")) or ($b | sub("; *needs .*$"; "") | test("\\b(edits?|conflicts?)\\b"; "i")) then
-              error("phase \($ph.n): (after \($b)) waits on a shared file, which is a merge to resolve, not a wait; mark the phase (independent), or name the result it consumes: (after N; needs <result>)")
-            elif ($b | test("^[Pp]?[0-9]+(, *[Pp]?[0-9]+)*; *needs +[^ ]")) then
-              [$b | split(";")[0] | scan("[0-9]+") | tonumber]
-            else error("phase \($ph.n): (after \($b)) does not parse; write (after N; needs <result>) or (after N, M; needs <result>)") end
-        end;
-    to_entries | map(.value + {idx: .key,
-      with: ((.value.name | capture("\\(with (?<w>[0-9]+)([;,][^)]*)?\\)") | .w | tonumber) // null),
-      indep: (.value.name | test("\\(independent([;,][^)]*)?\\)")),
-      after: (if .value.state == "open" and (.value.n | type) == "number" then (.value | after_marker) else [] end),
-      at: ((.value.name | capture("\\(at (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}) (?<t>[0-9]{2}:[0-9]{2})([;,][^)]*)?\\)") | "at:\(.d)T\(.t)") // null)}) as $all
-    | def byn($k): if $k == null then null else ($all | map(select(.n == $k)) | first) end;
-      (if any($all[] | select(.state == "open"); . as $o | ($all | map(select(.n == $o.n)) | length) > 1)
-       then error("two phases carry the same number; label each phase once") else . end)
-    | reduce ($all[] | select(.state == "open" and (.n | type) == "number")) as $p ({of: {}, items: []};
-        byn($p.with) as $w
-        | ($p.after | join(", ")) as $al
-        | ([$p.after[] | . as $k | byn($k) as $t | select($t == null or $t.idx >= $p.idx) | $k]) as $none
-        | ([$p.after[] | . as $k | select(byn($k).state == "deferred")]) as $deferred
-        | (if $p.indep and ($p.after | length) > 0 then error("phase \($p.n): (independent) and (after \($al)) contradict")
-           elif ($none | length) > 0 then
-             error("phase \($p.n): (after \($none[0])) names no earlier phase")
-           elif ($deferred | length) > 0 then
-             error("phase \($p.n): (after \($deferred[0])) waits on a deferred phase; undefer it or drop the marker")
-           else . end)
-        | if $w != null and $w.idx < $p.idx and $w.state == "open" then
-            (if $p.indep or ($p.after | length) > 0 or $p.at != null then
-               error("phase \($p.n): a (with \($p.with)) line takes the wait of phase \($p.with)'"'"'s item; mark that line") else . end)
-            | .of[$p.n | tostring] = .of[$p.with | tostring]
-            | .items[.of[$p.n | tostring]] += [$p]
-          else
-            # dep: "chain" waits on the item before, "base" on --after alone (every named phase landed
-            # is no wait), else the comma list of the items it waits on, each by its first phase.
-            . as $st
-            | ([$p.after[] | . as $k | select(byn($k).state != "done") | $st.items[$st.of[$k | tostring]][0].n] | unique) as $deps
-            | (if $p.indep then "base"
-               elif ($p.after | length) == 0 then "chain"
-               elif ($deps | length) == 0 then "base"
-               else ($deps | map(tostring) | join(",")) end) as $dep
-            | .of[$p.n | tostring] = (.items | length) | .items += [[$p + {dep: $dep}]] end)
-    | .items | map({dep: .[0].dep, phases: map(.n), at: (.[0].at // ""),
-        names: map(.name | phase_unmarked | sub("^([0-9]+[.)]|[Pp][0-9]+[.:)]?) +"; ""))}
-      | .titles = (.names | map(sub("[.:] .*$"; "") | sub("[.:]$"; "") | .[0:80]))
-      | .full = (.names | map(sub("[.]$"; "")) | join("; ") | .[0:100]))' 2>&1)" ||
-    die "--plan $planf: could not read its Phases checklist: ${groups#jq: error (at *): }"
+  local planf="$1" groups rc=0
+  groups="$(plan_phase_list "$planf" | aq_store plan-groups 2>&1)" || rc=$?
+  # Exit 1 alone is a marker error; plan_fix_row and plan-standard.sh read this prefix as a broken plan,
+  # so a failed call (64: a binary without the op, a bad list) says so instead.
+  case $rc in
+    0) ;;
+    1) die "--plan $planf: could not read its Phases checklist: $groups" ;;
+    *) die "--plan $planf: store plan-groups failed (exit $rc): $groups" ;;
+  esac
   printf '%s\n' "$groups"
 }
 
@@ -506,12 +444,11 @@ plan_gate_kept() {
 # phase_keys_of <plan> <phases> -> the JSON array of those phases' keys, in that order; nothing when a
 # number names no line, or two.
 phase_keys_of() {
-  plan_phase_list "$1" | jq -c --arg ph "$2" "$PHASE_KEY_JQ"' . as $l | [$ph | split(" ")[] | select(. != "") as $n
-    | $l | map(select((.n | tostring) == $n)) | if length == 1 then .[0].name | phase_key else error("ambiguous") end]' 2>/dev/null
+  plan_phase_list "$1" | aq_store plan-keys --phases "$2"
 }
 
 # phases_resolve <file> [keep-after] -- an item add --plan filed follows its plan's lines as they read now:
-# phase_keys: finds each line again by its words (phase_key: no wait markers, no PR ticks), else by its P<N>
+# phase_keys: finds each line again by its words (its key, plan.rs phase_key: no wait markers, no PR ticks), else by its P<N>
 # label when exactly one line carries it. phases: takes the numbers those lines sit at, phase_keys: their words
 # now, and a queued item's after: the wait its first line's marker gives (phase_after), unless keep-after (a
 # start, which judged the hold already). A line gone from the plan, or written twice, leaves the item as it is
@@ -524,12 +461,7 @@ phases_resolve() {
   [ -n "$keys" ] && [ -f "$plan" ] || return 0
   cur="$(fm_get "$f" phases)" slug="$(fm_get "$f" slug)"
   # bounded: a number, flag or timestamp
-  now="$(plan_phase_list "$plan" | jq -r --argjson k "$keys" "$PHASE_KEY_JQ"' . as $l
-    | [$k[] | phase_key as $w | ($w | phase_label) as $lab
-       | [$l[] | select((.name | phase_key) == $w)]
-       | if length == 0 and $lab != null then [$l[] | select((.name | phase_label) == $lab)] else . end
-       | if length == 1 then .[0] else null end]
-    | if any(.[]; . == null) then "?" else "\(map(.n | tostring) | join(" "))\t\(map(.name | phase_key) | tojson)" end' 2>/dev/null)" || return 0
+  now="$(plan_phase_list "$plan" | aq_store plan-resolve --keys "$keys" 2>/dev/null)" || return 0
   if [ "$now" = "?" ]; then
     [ -z "${AQ_RESOLVE_QUIET-}" ] || return 0
     echo "agent-queue: $slug: a phase line it was filed for is gone from $plan, or written twice, so phases: $cur is kept (agent-queue set $slug phases=<N>)" >&2
@@ -588,7 +520,7 @@ phase_after() {
     [ -n "${AQ_RESOLVE_QUIET-}" ] || echo "agent-queue: $slug: after: $cur is kept, as $plan here $why" >&2
     return 1
   fi
-  labelled=" $(plan_phase_list "$plan" | jq -r "$PHASE_KEY_JQ"'[.[] | select((.name | phase_label) == (.n | tostring)) | .n] | join(" ")') "
+  labelled=" $(plan_phase_list "$plan" | aq_store plan-labelled) "
   sib=''
   for n in $want; do
     if [[ "$labelled" != *" $n "* ]] || [ -z "$(find_item "$prefix-p$n" any)" ]; then
@@ -638,17 +570,7 @@ cmd_phases_resolve() {
 # plan_item_rows <prefix> <plan> < groups -> one TSV row per queue item of add_plan's phase groups:
 # slug, dep, phases, brief, phase name (the title is plan_phase_title's), names, at: tag (empty when the phase has no `(at ...)` marker).
 plan_item_rows() {
-  jq -r --arg pre "$1" --arg plan "$2" '.[]
-    | (.phases | length > 1) as $many
-    | [($pre + "-p\(.phases[0])"), (.dep | tostring), (.phases | join(" ")),
-       ("\(if $many then "Phases \(.phases | join(" and "))" else "Phase \(.phases[0])" end) of the plan \($plan): \(.titles | join("; ")). "
-        + "Read the plan whole, then do ONLY \(if $many then "these phases, on one branch" else "this phase" end), to merged. "
-        + "When it lands, tick its box\(if $many then "es" else "" end) in the plan'"'"'s Phases checklist with the PR number and add a Results line. "
-        + "If other work already landed the phase, tick its box with the PR that landed it, ending the line `(<owner>/<repo>#N)`, and stop: the queue closes the item. "
-        + "A phase that by its design opens no PR (board rows, a data pass, a decision) ticks its box ending `(no PR: <what it did>)` before its item closes, so the close reads as a check and not a missed PR. "
-        + "If something it waits on (a named PR, an earlier phase, a deploy) is not in place, stop and say what is missing instead of working around it."),
-       .full, (.names | join(" | ")), .at]
-    | @tsv'
+  aq_store plan-item-rows --prefix "$1" --plan "$2"
 }
 
 # phase_why <phase priority> <plan priority> <plan --why> -> the #why/ reason a phase's row is filed with, so rank

@@ -207,6 +207,43 @@ plan_canon() {
   printf '%s\n' "${canon:-$1}"
 }
 
+# _md_path <text> <ERE> -> the shortest start of <text> that ends in ".md" with <ERE> matching right after it; rc 1
+# with none. Shortest, so a directory with a space in it still reads and a later ".md" in the line is never taken.
+_md_path() {
+  local s=$1 i=0 pre
+  while [[ "${s:i}" == *.md* ]]; do
+    pre=${s:i}; pre=${pre%%.md*}; i=$((i + ${#pre} + 3))
+    [[ "${s:i}" =~ ^($2) ]] && { printf '%s\n' "${s:0:i}"; return 0; }
+  done
+  return 1
+}
+
+# task_plan_phases <text> -> "<plan path> TAB <N>[ <M>...]" for the plan phases a task or row brief says it runs, one
+# plan a line: a first line opening "P6 of <plan>" or "Phase 6 of the plan <plan>", or carrying "Plan: <plan> phase P3";
+# else each line opening "Phase 6 of the plan <plan>" or "Phases 6 and 7 of the plan <plan>" (add_plan's brief, and the
+# line add --plan writes on a phase's board row). A follow-up that cites a phase inside a line is not that phase. The
+# one parse of that brief: plan_landed and agent-land's landed_phases read it; fleet's owners.rs task_plan_phase is
+# its Rust twin. A path is as written (a leading ~ unexpanded).
+task_plan_phases() {
+  local first=${1%%$'\n'*} line p n end='[.,;:) ]|$'
+  if [[ "$first" =~ ^(Phase |P)([0-9]+)\ of\ (the\ plan\ )?(.*)$ ]]; then
+    n=${BASH_REMATCH[2]}
+    p=$(_md_path "${BASH_REMATCH[4]}" "$end") && { printf '%s\t%s\n' "$p" "$((10#$n))"; return 0; }
+  fi
+  if [[ "$first" == *"Plan: "* ]]; then
+    line=${first#*Plan: }
+    if p=$(_md_path "$line" ' phase P?[0-9]+') && [[ "${line:${#p}}" =~ ^\ phase\ P?([0-9]+) ]]; then
+      printf '%s\t%s\n' "$p" "$((10#${BASH_REMATCH[1]}))"; return 0
+    fi
+  fi
+  while IFS= read -r line; do
+    [[ "$line" =~ ^Phases?\ ([0-9]+(\ and\ [0-9]+)*)\ of\ the\ plan\ (.*)$ ]] || continue
+    n=${BASH_REMATCH[1]// and / }
+    p=$(_md_path "${BASH_REMATCH[3]}" "$end") && printf '%s\t%s\n' "$p" "$n"
+  done <<<"$1"
+  return 0   # a brief line with no .md path is no phase, never a failed parse (set -e callers)
+}
+
 # plan_session_phases <plan file> -> plan_phase_list of the phases the session on this plan works: the
 # file's own, or for a pointer stub only the canonical plan's phase N (the stub owns no checklist).
 plan_session_phases() {

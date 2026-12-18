@@ -567,8 +567,11 @@ land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == "$PARTIAL_LAND_TI
 # -> "<project>/<area>" alone, for every active queue item that names an area; area_holders fails on an unread
 # queue, so runnable never reads a failed read as no area held. An item holds
 # its area from start until reap closes it, so a session that ended unreaped still holds it. A queued
-# item with no work in flight (no branch:, pr: or open_pr:; one requeued with a PR still holds) holds none:
-# hc-1865, queued on a codex provider hold, kept its sibling hc-1864 off for 11h (ar-8361). Nor does a red item reap holds in review for its watch (watch_wait: reap read its
+# item with no work in flight (no branch:, pr: or open_pr:) holds none: hc-1865, queued on a codex provider hold,
+# kept its sibling hc-1864 off for 11h (ar-8361). One requeued with a PR holds only while nothing holds it (its
+# hold: empty): one parked on an ask, an at:, an after: or a takes: gate holds none, PR or not, and when it resumes
+# its landing rebases onto what its area merged meanwhile. Why: ar-10103, parked on ask YAqQBN with #6074 open,
+# held agent-runtime/dispatch from 2026-12-17 02:33 and 11 queued items and about 72 rows waited behind it. Nor does a red item reap holds in review for its watch (watch_wait: reap read its
 # session gone, its PR merged, and the close waits on the watch reading OK): one in review whose every pr: has its merged: commit, no
 # partial landing left, whose marker was written since its started:, so a --repeat rerun's live session
 # is not read by an old run's marker. It works no area. Why: ar-3447 and ar-4665 held agent-runtime/watch
@@ -646,7 +649,7 @@ area_holders() {
   jq -r --slurpfile closed <(printf '%s\n' "$closed") "$PARTIAL_REST_JQ$(area_jq)$m"'
     def landed: (.pr | words | length) as $n | $n > 0 and (.merged | words | length) >= $n;
     def rest_settled: any(.pr, .open_pr; words | length > 0) and (partial_rest | map(ascii_downcase | IN($closed[0][]) | not) | any | not);
-    select((area_keys | length > 0) and (.state != "queued" or in_flight))
+    select((area_keys | length > 0) and (.state != "queued" or (in_flight and .hold == null)))
     | select((parked_partial and rest_settled) or (.state == "review" and (partial | not) and landed and marked("watch")) | not)
     | "\(.slug)\t\(area_keys[])"' --args ${gone[@]+"${gone[@]}"} <<<"$q" 2>/dev/null || return 1
 }

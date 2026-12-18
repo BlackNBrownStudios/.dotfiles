@@ -278,21 +278,75 @@ stamp_item() {
 # dropped rows with no row, and `hub releases check` named each (ar-5591). An id that is no row
 # (mistyped, a text key) links nothing and says so. An item already done (done_as more or again)
 # links nothing: its board step leaves the row to its closing PR.
+# The stranded-PR sweep's item (adopt-prs, from: auto:adopt, with an outbox row of its own or none) never
+# links an open row whose last item was returned unfinished: the PR it lands is only part of that goal, so the
+# row goes back to open with the PR noted once it merges (part_row, reopen_part_row), not closed nor left
+# started (ar-10399). Any other item lands its Task: row as above: its session chose to finish that goal.
 link_task_row() {
-  local task_id feed hit prof proj lane out
-  [ -z "$row" ] && [ -z "$done_as" ] || return 0
+  local task_id feed hit prof proj lane noted back='' out sweep=''
+  [ -z "$done_as" ] || return 0
+  [ "$(jq -r '.from // ""' <<<"$it")" != auto:adopt ] || sweep=1
+  [ -z "$row" ] || [ -n "$sweep" ] || return 0
   task_id=$(tr -d '\r' <<<"$body" | sed -n '/^[[:space:]]*Task:/{s/^[[:space:]]*Task:[[:space:]]*\([^[:space:]]*\).*/\1/p;q;}')
   [ -n "$task_id" ] || return 0
-  feed=$(notes board --json 2>/dev/null) || { echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
-  hit=$(jq -r --arg id "$task_id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
-  [ -n "$hit" ] || { record_closed_row "$task_id"; return 0; }
-  IFS=$'\x1f' read -r prof proj lane <<<"$hit"
+  [ "$task_id" != "$(jq -r '.row // "" | sub("^[^:]*:"; "")' <<<"$it")" ] || return 0
+  feed=$(notes board --json 2>/dev/null) || { [ -n "$row" ] || echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
+  hit=$(jq -r --arg id "$task_id" --arg n "$(part_note)" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // "", (if any(.details[]?; . == $n) then "1" else "" end)] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
+  if [ -z "$hit" ]; then [ -n "$row" ] || record_closed_row "$task_id"; return 0; fi
+  IFS=$'\x1f' read -r prof proj lane noted <<<"$hit"
+  [ -z "$sweep" ] || back=$(returned_last "$proj:$task_id")
+  if [ -n "$back" ]; then
+    part_row=$(printf '%s\x1f' "$prof" "$proj" "$lane" "$task_id" "$back" "$noted")
+    echo "item-row: Task: $task_id is the row of $back, returned unfinished, so it is not linked: once #$pr merges it goes back to open with \"$(part_note)\""
+    return 0
+  fi
+  [ -z "$row" ] || return 0
   # link, not set row=: it marks the row taken now, so a landing that stops short (a conflict) leaves no open row
   # for a promote to queue a second item on (ar-6521).
   out=$(aq_retry link "$item" "$proj:$task_id" ${lane:+"owner=$lane"} ${prof:+"profile=$prof"} 2>&1) || fail item "linking row $proj:$task_id: $(lastline "$out")"
   it=$(land_item_json) || exit 1
   set_row
   echo "item-row: linked $proj:$task_id from the body's Task: line"
+}
+
+# part_note: the detail a returned row gets when this PR lands part of its goal (reopen_part_row).
+part_note() { echo "PR $pr_ref landed part of this; check the goal"; }
+
+# returned_last <board>:<id> -> the slug of the newest done item of the last RETURNED_DAYS naming that row
+# when it was returned unfinished (agent-queue return: cancelled, end_reason returned) and is not this item,
+# else nothing. A read that fails is nothing: the row is linked as before.
+returned_last() {
+  aq_retry list --json --keys slug,row,status,end_reason,finished --state done --since "${RETURNED_DAYS}d" 2>/dev/null |
+    jq -rs --arg r "${1,,}" --arg s "$item" '[.[] | select((.row // "" | ascii_downcase) == $r)] | sort_by(.finished // "") | last
+      | select(. != null and .slug != $s and .status == "cancelled" and .end_reason == "returned") | .slug' 2>/dev/null || true
+}
+
+# reopen_part_row: the post-merge half of link_task_row's returned case. The row is un-started ([/] -> [ ];
+# notes leaves an open row as it is) unless another open item works it now (row_worker), and gets the
+# part_note detail once, so dispatch takes it again for the rest of its goal and keeps its id (ar-10399).
+# The PR is merged, so a step that fails is a line with the command, never a failed landing.
+reopen_part_row() {
+  [ -n "$part_row" ] || return 0
+  local prof proj lane id back noted w out other
+  IFS=$'\x1f' read -r prof proj lane id back noted <<<"$part_row"
+  w=(); [ -z "$prof" ] || w=(--profile "$prof")
+  w+=(ptask "$proj"); [ "$lane" != agent ] || w+=(--owner agent)
+  if ! read_open; then
+    echo "board: agent-queue list failed, so \"$id\" is not known free of another open item; reopen by hand: notes ${w[*]} unstart $id"
+  elif other=$(row_worker "$proj:$id") && [ -n "$other" ]; then
+    echo "board: \"$id\" left as is, $other works it now"
+  elif out=$(notes "${w[@]}" unstart "$id" 2>&1); then
+    echo "board: \"$id\" back to open, its item $back was returned unfinished"
+  else
+    echo "board: \"$id\" not un-started ($(lastline "$out")); by hand: notes ${w[*]} unstart $id"
+  fi
+  if [ -n "$noted" ]; then
+    echo "board: \"$id\" already notes #$pr"
+  elif out=$(notes "${w[@]}" edit "$id" --detail "$(part_note)" 2>&1); then
+    echo "board: \"$id\" noted \"$(part_note)\""
+  else
+    echo "board: \"$id\" not noted ($(lastline "$out")); by hand: notes ${w[*]} edit $id --detail \"$(part_note)\""
+  fi
 }
 
 # record_closed_row <id>: link_task_row's closed case, a done or dropped row; a dup-closed one is a row nobody
@@ -584,7 +638,7 @@ row_closed() {
 
 # close_rows <id>...: each row still open on a board closes with this PR as proof, as the item's own row
 # does, unless another open item works it. A row notes refuses for open children is un-started, as the
-# item's own row is (row_parent_unstart). The PR is merged by now, so a row it cannot close is a line
+# item's own row is (`agent-queue store row-parent-unstart`). The PR is merged by now, so a row it cannot close is a line
 # with the command, never a failed landing.
 close_rows() {
   local ids feed id hit prof proj lane out flag other
@@ -604,7 +658,7 @@ close_rows() {
     fi
     if out=$(notes --profile "$prof" ptask "$proj" "${flag[@]}" done "$id" --proof "pr:${pr_ref:-$pr}${merged:+ commit:${merged:0:12}}" 2>&1); then
       echo "rows: closed $id on $proj"
-    elif row_parent_unstart "${item:-rows}" "$id" "$out" --profile "$prof" ptask "$proj" "${flag[@]}"; then
+    elif agent-queue store row-parent-unstart --slug "${item:-rows}" --key "$id" --error "$out" -- --profile "$prof" ptask "$proj" "${flag[@]}"; then
       :   # refused for open children: un-started, it closes with the last of them (ar-8343, as the board step since ar-7955)
     else
       echo "rows: $id not closed ($(lastline "$out")): notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"
@@ -638,6 +692,70 @@ hand_plan() {
   [ -n "$open" ] && [ "$(grep -c . <<<"$open")" = 1 ] || return 0
   plan=$f phase=$open
   echo "plan: no plan named, $f is the approved plan for ${key:-$item}; its one open phase is ticked"
+}
+
+# landed_phases: land_phases <- "<plan> TAB <N>" for each plan phase this landing finishes, one a line, whether or not the
+# call names it: the item's plan: and phases:, else the phases its task names (task_plan_phases), and each phase its row
+# or a row it takes names in that row's brief (a "close out ar-N" item of one plan runs another plan's phase through
+# the row). Read before the merge, while the rows are open. Why: a phase item filed with no plan: (48 of the Rust port's,
+# refiled 2026-12-08) or run from its row merged with its box open, as the tick waited on a --plan the session had
+# to pass by hand, while plan_landed read it landed (2026-12-17, ar-10389).
+land_phases=''
+landed_phases() {
+  local p ph ids feed d n canon_p stub_n
+  [ -n "$it" ] && [ "$partial" -eq 0 ] && [ "$failing" -eq 0 ] || return 0
+  p=$(jq -r '.plan // ""' <<<"$it") ph=$(jq -r '.phases // ""' <<<"$it")
+  ids=$( { jq -r '.row // "" | split(":")[1:] | join(":")' <<<"$it"; jq -r '(.takes // "") | split(" ")[] | sub("^[^:]*:"; "")' <<<"$it"; } |
+    { grep -xE '[A-Za-z][A-Za-z0-9_-]*-[0-9]+' || true; } | sort -u)
+  feed=''
+  # shellcheck disable=SC2046,SC2086  # one --id per row id
+  [ -z "$ids" ] || feed=$(notes board --json $(printf -- '--id %s ' $ids) 2>/dev/null) || feed=''
+  land_phases=$(
+    { if [ -n "$p" ] && [ -n "$ph" ]; then printf '%s\t%s\n' "$p" "$ph"
+      else task_plan_phases "$(jq -r '.task // ""' <<<"$it")"; fi
+      [ -z "$feed" ] || while IFS= read -r -d '' d; do task_plan_phases "$d"; done < <(jq -j '.rows[]?
+        | ((.details // []) | if type == "array" then join("\n") else tostring end) + "\u0000"' <<<"$feed" 2>/dev/null)
+    } | while IFS=$'\t' read -r p ph; do
+      # A pointer stub is one phase of its canonical plan: that plan and the stub's N, whatever number named the stub.
+      p=$(realpath -m -- "${p/#\~/$HOME}") stub_n=''
+      IFS=$'\t' read -r canon_p stub_n < <(plan_pointer "$p") && p=$canon_p ph=$stub_n
+      for n in ${ph//,/ }; do printf '%s\t%s\n' "$p" "$n"; done
+    done | awk '!seen[$0]++') || land_phases=''
+}
+
+# plan_tick <plan> <phase text> [<tmp>]: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan
+# file, the one plan_phase_append takes: a phase fleet-dispatch appends between the read and the write would be lost (ar-9122).
+plan_tick() {
+  local t
+  t=$(scratch_mktemp) || return 1
+  ( flock -w 10 9 || exit 1
+    P="- [ ] $2" PR="$pr" awk '
+      index($0, ENVIRON["P"]) == 1 { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")" }
+      { print }' "$1" >"$t" && cat "$t" >"$1" ) 9<"$1"
+  local rc=$?
+  rm -f "$t"
+  return "$rc"
+}
+
+# tick_landed_phases: each phase landed_phases found still open is ticked with this PR, and its plan's rows close when
+# that was its last phase (close_plan_rows). The PR is merged by now, so a phase it cannot find or tick is a line,
+# never a failed landing; one ticked already (by --plan, or by hand) is left.
+tick_landed_phases() {
+  local plan f n hit st name
+  [ -n "$land_phases" ] || return 0
+  while IFS=$'\t' read -r f n; do
+    [ -f "$f" ] || { echo "plan: $f, which the item names for phase $n, is gone"; continue; }
+    hit=$(plan_phase_list "$f" | jq -r --arg n "$n" '[.[] | select((.n | tostring) == $n)] | if length == 1 then .[0] | .state + "\t" + .name else "?" end' 2>/dev/null) || hit='?'
+    if [ "$hit" = '?' ]; then echo "plan: phase $n of $f is not one line there, left as is"; continue; fi
+    IFS=$'\t' read -r st name <<<"$hit"
+    [ "$st" = open ] || continue
+    if plan_tick "$f" "$name"; then
+      echo "plan: ticked phase $n of $f"
+      plan=$f close_plan_rows
+    else
+      echo "plan: could not tick phase $n of $f: agent-land $pr --plan $f --phase \"${name%% *}\""
+    fi
+  done <<<"$land_phases"
 }
 
 # phase_line <plan> <phase>: the whole unchecked line a --phase names (the tick matches it by prefix).

@@ -117,12 +117,13 @@
 #                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
 #                                paged stalls not counted), naming each, 2 on a stale sampler or no bound
 #                                (the fleet-bottleneck watch)
-#   fleet-bench pipeline [--json | --check age|mix|held|owner|chain-lag]
+#   fleet-bench pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag]
 #                                where every item sits, inbox to done: WIP and age per step, in and out,
 #                                dwell, the bottleneck step and the record's drift from the queue folders,
 #                                and each class of service against its share;
 #                                --check exits 1 on queued age p90 past its
-#                                bound, a starved class while the mix is on, an item no session owns or an urgent or
+#                                bound, a starved class while the mix is on, an item no session owns, a queued item
+#                                a pending ask names with no ask:<id> hold tag (ask-hold), or an urgent or
 #                                high chain whose handoff p90 over 24h (agent-queue stats chain.h24, ready to
 #                                started) is past chain_handoff_p90_max, 2 when its source cannot be read (one
 #                                Sentinel watch each)

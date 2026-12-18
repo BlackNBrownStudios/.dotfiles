@@ -193,6 +193,21 @@ if . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/row-tags.
   done <<<"$open_phases"
 fi
 
+# The doc's Chain: rule on waits. An open phase with no marker waits on the one above it (plan_groups dep
+# "chain"), so a long plan left unmarked runs as one serial line nobody chose: ar-8003's 29 rows idled
+# behind one head row for a week (plan swift-panda P4). Past CHAIN_UNMARKED_MAX open phases every one
+# declares its wait: (independent), (after N; needs <result>), or (with N), which joins phase N's item and
+# takes its wait. This reads only that a marker is there; whether it parses is marker_error's, below.
+CHAIN_UNMARKED_MAX=3 # open phases: the human's bound in that plan; up to 3 a serial default stays short
+if [ "$open" -gt "$CHAIN_UNMARKED_MAX" ]; then
+  unmarked=$(grep -vE '\((independent([;,][^)]*)?|after [Pp]?[0-9][^)]*|with [0-9]+([;,][^)]*)?)\)' <<<"$open_phases")
+  if [ -n "$unmarked" ]; then
+    um=$(grep -c . <<<"$unmarked")
+    first=$(head -n3 <<<"$unmarked" | cut -c1-60 | sed 's/.*/"&"/' | paste -sd, | sed 's/,/, /g')
+    gaps+=("$um of $open open phases declare no wait ($first$([ "$um" -le 3 ] || echo ", ...")): a chain over $CHAIN_UNMARKED_MAX open phases marks every one (independent), (after N; needs <result>) or (with N), so a serial line is chosen, never the default")
+  fi
+fi
+
 # The phase markers, by the one parser that files phases (marker_error, above).
 if [ -n "$phased" ] && tmpd=$(mktemp -d); then
   trap 'rm -rf "$tmpd"' EXIT
