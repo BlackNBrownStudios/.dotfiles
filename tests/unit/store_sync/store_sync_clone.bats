@@ -1297,6 +1297,26 @@ SH
   assert_equal "$(on_snap "$BACKUP" queue/b.md)" b
 }
 
+@test "a sync whose origin refused HEAD starts no backup failure streak, as backup follows origin (after-deploy 6045)" {
+  peer a
+  local fails="$SANDBOX/a/.sync/backup-failures"
+  printf '#!/bin/sh\nexit 1\n' > "$ORIGIN/hooks/pre-receive"
+  printf '#!/bin/sh\nexit 1\n' > "$BACKUP/hooks/pre-receive"
+  chmod +x "$ORIGIN/hooks/pre-receive" "$BACKUP/hooks/pre-receive"
+  echo 'state: open' > "$SANDBOX/a/queue/one.md"
+  run on a
+  assert_failure
+  assert_output --partial "ERROR: origin did not take"
+  assert_output --partial "backup failed"
+  [ ! -e "$fails" ]
+  # Negative control: once origin takes HEAD, a backup that still refuses it starts the streak.
+  rm "$ORIGIN/hooks/pre-receive"
+  run on a
+  assert_success
+  assert_output --partial "backup failed"
+  [ -s "$fails" ]
+}
+
 @test "a --now sync with a backup retry due leaves it to the timer's bulk pass, so the write is not held behind it (hc-2065)" {
   peer a
   local tried="$SANDBOX/a/.sync/backup-tried"
