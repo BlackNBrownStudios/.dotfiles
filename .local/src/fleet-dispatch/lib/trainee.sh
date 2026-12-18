@@ -166,10 +166,8 @@ trainee_file_ok() {
     *.sh | *.bash | *.zsh | *.bats) return 0 ;;
     *.*) return 1 ;;
   esac
-  # read, not $(head -n 1): a binary's first line holds NUL bytes, which read drops and a command substitution warns on
-  local first=""
-  IFS= read -r first 2>/dev/null <"$1/$2"
-  grep -qE '^#!.*[/ ](ba|z)?sh([[:space:]]|$)' <<<"$first"
+  # tr reads to EOF, and drops the NUL bytes of a binary's first line that a command substitution warns on
+  grep -qE '^#!.*[/ ](ba|z)?sh([[:space:]]|$)' <<<"$(head -n 1 "$1/$2" 2>/dev/null | tr -d '\0')"
 }
 
 # trainee_brief <item json> -- a trainee's run: the task, done in its worktree and left there. The
