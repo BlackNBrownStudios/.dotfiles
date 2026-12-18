@@ -634,8 +634,11 @@ cmd_log() {
   git init -q --bare "$tmp" || die "cannot make a scratch repo"
   for r in origin backup; do
     u=$(url_of "$r") || continue
-    # bounded: LOG_DAYS of writes; the fleet branch's 14,696 commits came in 12 s, 5 MB (2026-12-18)
-    net "$r" -C "$tmp" fetch -q --no-write-fetch-head --shallow-since="$LOG_DAYS days ago" "$u" "+$REF:refs/log" 2>/dev/null && break
+    # bounded: LOG_DAYS of writes; the fleet branch's 14,696 commits came in 12 s, 5 MB (2026-12-18). A branch with
+    # no write in the window fails the windowed fetch ("error processing shallow info"), so the tip alone then
+    # says who wrote it last and when.
+    { net "$r" -C "$tmp" fetch -q --no-write-fetch-head --shallow-since="$LOG_DAYS days ago" "$u" "+$REF:refs/log" ||
+      net "$r" -C "$tmp" fetch -q --no-write-fetch-head --depth=1 "$u" "+$REF:refs/log"; } 2>/dev/null && break
   done
   git -C "$tmp" rev-parse -q --verify refs/log >/dev/null ||
     die "could not fetch the $NAME lease branch from origin or backup: fleet-lease status --lease $NAME"

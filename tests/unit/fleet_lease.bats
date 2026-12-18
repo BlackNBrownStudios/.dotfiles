@@ -258,6 +258,16 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   assert_output --partial "could not fetch the tools lease branch"
 }
 
+@test "log on a lease with no write in the window prints its last write, not a fetch failure" {
+  export GIT_COMMITTER_DATE="2020-01-01T00:00:00Z"
+  on a renew >/dev/null
+  unset GIT_COMMITTER_DATE
+  run on a log
+  assert_success
+  assert_line --index 0 --regexp '^(2019-12-31|2020-01-01) [0-9:]+ a holds fleet until [0-9:]+ \(written on a\)$'
+  assert_equal "${#lines[@]}" 1
+}
+
 @test "an agent session is refused pin, and the lease stays where it is" {
   on a fleet-dispatch 2>/dev/null
   run -1 agent CLAUDECODE=1 b pin b
