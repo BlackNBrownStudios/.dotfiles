@@ -43,8 +43,8 @@
 #       it waits in the outbox while inbox-triage reads it, so the item is queued with no row. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
 #   add --plan <plan.md> [--dry-run | --check] [--phase P<n>[,P<m>]] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--keep N] [--repeat]
-#       one oneshot item per unchecked `## Phases` line, each after the one before, unless its line says
-#       `(independent)` (after --after alone) or `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused; `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
+#       one oneshot item per unchecked `## Phases` line, each after --after alone (no marker, or
+#       `(independent)`), unless its line says `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused; `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
 #       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
 #   list [--json [--points | --brief | --keys K,K...]] [--cached] [--state queued|running|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
@@ -682,7 +682,7 @@ OUTCOME_JQ='def outcome($exits; $unrated):
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss plan-drift drop-evidence credit-of overlaps owner-check grant-names ask-holds human-work glue"
+AQ_READ_VERBS="list next show stats mix gate admission plan-drift drop-evidence credit-of overlaps owner-check grant-names human-work glue"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -705,16 +705,14 @@ case "${1:-}" in
   # add is the native verb (fleet src/queue/add.rs), which execs this entry only for add --plan.
   add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add_plan "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | drop | return | reclose | bump | place | retask | comment | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | claim | cancel | drop | return | reclose | bump | place | retask | comment | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence) shift; cmd_drop_evidence "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
-  lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;
   overlaps) shift; cmd_overlaps "$@" ;;
   owner-check) shift; cmd_owner_check "$@" ;;
   grant-names) shift; cmd_grant_names "$@" ;;
   glue) shift; cmd_glue "$@" ;;
-  ask-holds) shift; cmd_ask_holds "$@" ;;
   human-work) shift; cmd_human_work "$@" ;;
   outbox-filed) shift; cmd_outbox_filed "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;
