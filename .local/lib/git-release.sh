@@ -356,7 +356,7 @@ git_prev_tag() {
   [ -n "$g" ] || return 0
   _gr_pats "$g"
   all=$(_gr_tags "$repo" --merged "${tag}^" --sort=-v:refname) || return 0
-  if ! printf '%s\n' "$tag" | grep -qE -- "$_GR_PRERELEASE"; then
+  if ! grep -qE -- "$_GR_PRERELEASE" <<<"$tag"; then
     all=$(printf '%s\n' "$all" | grep -vE -- "$_GR_PRERELEASE" || true)
   fi
   printf '%s' "${all%%$'\n'*}"

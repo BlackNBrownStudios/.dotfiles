@@ -253,7 +253,7 @@ add_plan_load() {
 }
 
 # add_plan's second step: the phases an earlier add left on a board row or in the queue, checked against the chain, and --after
-# read as add reads it (add_gates: an item slug, a finished item or an open board row id; a subshell, as it sets globals add_plan has no use for).
+# read as add reads it (add_gates: an item slug, a finished item or an open board row id).
 add_plan_scan() {
   # A phase an earlier add filed on its board row behind a gate (plan_gated_rows) waits there: a second add keeps
   # it on that row (rowof: its slug -> row id) and files only the phases on no row and in no item, so a line

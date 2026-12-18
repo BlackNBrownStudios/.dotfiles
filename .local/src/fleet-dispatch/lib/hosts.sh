@@ -1060,3 +1060,31 @@ lost_why() {
     printf '%s\t%s\t%s\n' "oom-killed on $1" "oom-killed on $1" "oom-killed on $1: an OOM kill ended its agent scope"
   fi
 }
+
+# peer_lost <host> -- exit 0 when a second lease home (fleet-lease homes, this machine and <host> skipped) answers
+# that it cannot reach that fleet worker either (its own fleet-host-run there exits 255): only then does host_lost
+# read the worker as lost. The first home that answers decides. One that reaches the worker means the fault is this
+# machine's own link to it, so its live items stay: ctl-hel1 holding the lease could not resolve the workstation's
+# house-only .lan name, and its reap would have re-queued every live workstation item to run twice (2026-12-17,
+# ar-10186). A home whose own miss is a fault on its side (fleet_ssh_why rc 0: it does not resolve the worker's house-only
+# name either, as a second cloud home would not) or whose roster lacks the worker is no witness. With no witness,
+# nothing is re-queued: an item held running until one answers costs less than a live one run twice.
+peer_lost() {
+  local p out
+  for p in $(fleet-lease homes 2>/dev/null); do
+    [ "$p" != "$FLEET_HOST" ] && [ "$p" != "$1" ] || continue
+    # shellcheck disable=SC2016 # $1 is the peer's shell's; its ssh's stderr comes back for fleet_ssh_why
+    out=$(fleet_host_run "$p" bash -c 'fleet-host-run "$1" true 2>&1 >/dev/null; echo "reach $?"' peer-reach "$1" 2>/dev/null) || :
+    case ${out##*$'\n'} in
+      'reach 255')
+        if fleet_ssh_why "$1" "$out" >/dev/null || [[ $out == *"is not in "* ]]; then continue; fi
+        logline "reap: fleet worker $1 does not answer $p either"; return 0 ;;
+      'reach 12'[67]) ;;   # no fleet-host-run there: no witness
+      'reach '[0-9]*)
+        logline "reap: fleet worker $1 has not answered here for ${DISPATCH_HOST_DEAD}s but answers $p, so this machine's link to it is the fault (fleet-node ready names it): its items stay"
+        return 1 ;;
+    esac
+  done
+  logline "reap: fleet worker $1 has not answered for ${DISPATCH_HOST_DEAD}s, and no other lease home answered to confirm it is down: its items stay"
+  return 1
+}

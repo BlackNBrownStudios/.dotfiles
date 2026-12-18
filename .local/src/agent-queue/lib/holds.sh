@@ -1,18 +1,17 @@
 # shellcheck shell=bash
-# agent-queue lib/holds.sh: the one-line wrappers of the Rust hold, gate, gate-writer and admission ops (src/queue/hold.rs, gate.rs, writers.rs, admit.rs: start_gate, pending_gates, add_gates, cmd_gate, check_tags, pull_ok, add_board_hold, row_door ...), and the ask and PR reads the verbs share.
+# agent-queue lib/holds.sh: the one-line wrappers of the Rust hold, gate, gate-writer and admission ops (src/queue/hold.rs, gate.rs, writers.rs, admit.rs: start_gate, pending_gates, add_gates, cmd_gate, check_tags, pull_ok, row_door ...), and the ask and PR reads the verbs share.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # hold_run <op> <arg>... -- a hold or gate op of the store core with the world it reads: the programs and
 # settings the entry names (AQ_HOLD, AQ_PRESENCE, AQ_SCHEDULES, the PR cache, the desk's start window,
-# the priority words, AGENT_QUEUE_NOW) and the add under way (AQ_ADD_STACKS, AQ_ADD_PROJECT). Its glue is
+# the priority words, AGENT_QUEUE_NOW); add-run sets the add under way itself (hold.rs World add_stacks, add_project). Its glue is
 # this entry (cmd_glue). Fd 8 is closed: a probe it runs must not keep the queue lock held. The exit is the
 # op's: hold_store and gate_store read it.
 hold_run() {
   local op="$1"; shift
   aq_store "$op" "$@" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" --hold-bin "$AQ_HOLD" --presence "$AQ_PRESENCE" \
     --schedules "$AQ_SCHEDULES" --pr-cache "$AQ_PR_CACHE" --pr-ttl "$AQ_PR_TTL" --desk-start-min "$AQ_DESK_START_MIN" \
-    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --add-project "${AQ_ADD_PROJECT-}" --map "$AQ_MAP" \
-    ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} ${AQ_ADD_STACKS:+--add-stacks} 8>&-
+    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --map "$AQ_MAP" ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} 8>&-
 }
 
 # hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
@@ -39,13 +38,6 @@ gate_store() {
 after_status() {
   AST=""
   [ -n "$(find_item "$1")" ] || AST="$(done_status "$1")"
-}
-
-# add_stacks <text> <tags> <type> -- prints 1 when the add under way may stack on its after: item's open PR
-# (the evaluator's stack check for an add, AQ_ADD_STACKS): a --plan phase (AQ_ITEM_PLAN) or phase brief whose
-# row type is no check. A validate item never does: it stacks only on the PR it reviews (hold.rs review_stack).
-add_stacks() {
-  if [ "$3" != check ] && { [ -n "${AQ_ITEM_PLAN:-}" ] || plan_phase_task "$1"; }; then echo 1; fi
 }
 
 # holds_load <key>... -- one hold-for record a key on stdin (<after>\x1f<tags>\x1f<file>\x1f<item file>), and
@@ -177,17 +169,11 @@ pending_gates() {
   gate_store pending-gates "$1" "$2" "$3" "$4" "$5" --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}"
 }
 
-# add_gates <slug> <after> <tags> -> sets AFTER_ROWS to each
-# <after> word that is an open row's id and no item's slug and whose gate is still pending, or an
-# outbox/<slug> whose line still waits for triage (ar-9763), and ADD_HOLD to
-# what the item's own after: and tags hold it on now, empty when it can start. An add the queue
-# takes waits on ADD_HOLD in queued/ (add_hold); a wait on a board row has no form on an item, so that add
-# is filed as its row gated #after/<id> (add_board_hold, writers.rs board_gates). Dies on a hold that never releases.
-# AQ_ROWS_FILED: the rows add --plan just filed, open with no board read to say so.
+# add_gates <slug> <after> <tags> -- die on an after: or tag hold that never releases, as add's admit
+# does (writers.rs add_gates); add --plan checks its phases' after: with it. AQ_ROWS_FILED: the rows add
+# --plan just filed, open with no board read to say so.
 add_gates() {
-  local out
-  out="$(gate_store add-gates "$1" "$2" "$3" --rows-filed "${AQ_ROWS_FILED-}")" || exit 1
-  IFS=$'\x1f' read -r -d $'\x1e' _ AFTER_ROWS ADD_HOLD <<<"$out"
+  gate_store add-gates "$1" "$2" "$3" --rows-filed "${AQ_ROWS_FILED-}" >/dev/null || exit 1
 }
 
 # check_after <slugs> [<own slug>] -- die on an `after:` slug no item has, or one naming the item
@@ -247,13 +233,6 @@ admit_run() {
 # else queue.AQ_HELD_DAYS. The op checks it is a whole number above 0 (admit.rs held_days).
 held_days_setting() { printf '%s' "${AGENT_QUEUE_HELD_DAYS:-$(settings_get queue.AQ_HELD_DAYS)}"; }
 
-# admission_log <from> <project> <slug> <title> <why> -> one line in AQ_ADMISSION_LOG, which keeps the window
-# only; exit 1, the log left as it is, when the window cannot be read. Called under the lock.
-admission_log() {
-  admit_run admission-log --days "$(held_days_setting)" --log "$AQ_ADMISSION_LOG" \
-    --from "$1" --project "$2" --slug "$3" --title "$4" --why "$5"
-}
-
 # running_from -> the `from` of a --running record that names no --from or --want: a session's record of its own
 # work is the session's, item:<slug> in a queue item's session, and `from: human` stays for what the human typed
 # (a terminal add, --want, the hub's Add) (ar-4154).
@@ -290,36 +269,6 @@ pull_ok() {
   test -n "$sig" || return 1   # no signal holds: nothing to look up
   aq_store pull-ok --signals "${sig#,}" || store_rc $?
 }
-
-# overflow_row <project> <title> <priority> <epic> <want> <task> <gates> <name> [<tags>] -- an add the queue does
-# not take leaves its board row un-started, ranked as filed (`#requested` first) with the whole task under
-# it as its brief, carrying <gates> (board gate tags, no #) when it waits on any, and says so on stderr, and
-# prints `held <name> -> <board>:<id>` on stdout, the line every caller reads the row from (never stderr). A project
-# with no board to file on gets the command to run by hand and a non-zero return: the caller still holds
-# the task, and nothing was written. A board that refused the row exits AQ_EX_GATED (admit.rs overflow_said).
-overflow_row() {
-  local kept gates="${7:-}"
-  kept="$(file_story "$1" "$2" "$3" "$4" "$5" "$6" keep "$gates" "${9:-}")"
-  admit_run overflow-say --kept "$kept" --project "$1" --name "$8" --gates "$gates"
-}
-
-# add_board_hold -- cmd_add's add that is not the queue's to pull (pull_ok), or that waits on a board row
-# (AFTER_ROWS), under the lock: logged, the lock let go, and its board row filed, gated (GATES, set by add_admit) or left
-# where it is (admit.rs board_hold); then exits held. It runs inside cmd_add and reads its locals.
-add_board_hold() {
-  local bwhy=board-only rboard='' rlab=''
-  [ -z "$GATES" ] || bwhy=gated
-  admission_log "$from" "$project" "$slug" "$hold_title" "$bwhy"
-  unlock
-  [ -z "$row" ] || [ -z "$GATES" ] || IFS=$'\t' read -r rboard rlab _ < <(aq_project_board "$project")
-  admit_run board-hold --row "$row" --from "$from" --slug "$slug" --gates "$GATES" --board "$rboard" --lab "$rlab"
-  overflow_row "$project" "$hold_title" "$priority" "$epic" "${want:-$(requested_tag "$tags" && echo human)}" "$text" "$GATES" "$slug" "$tags" || exit $?
-  exit "$AQ_EX_HELD"
-}
-
-# story_refused <story> <slug>: an add whose own story row was refused queues nothing and exits
-# AQ_EX_GATED for a refusal by the board's intake (file_story's `gated`).
-story_refused() { [ "$1" != gated ] || admit_run story-refused --story "$1" --slug "$2"; }
 
 # job_check <run> <running> -- a --mode job add's command is one agentctl runner and its arguments; dies on one
 # a job item cannot run (admit.rs job_check, the runner confs in AGENTCTL_CONF_DIR). add and `set run=` check.
