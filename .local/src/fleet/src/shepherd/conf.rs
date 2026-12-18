@@ -8,7 +8,7 @@ use super::Ctx;
 use crate::acct::accounts::env_set;
 use std::path::PathBuf;
 
-const DEFAULTS: &str = include_str!("defaults.conf");
+const ENV_DEFAULTS: &str = include_str!("defaults.conf");
 
 /// The settings every verb reads (runner.shepherd.FLEET_SHEPHERD_<key>), in the order the loader
 /// prints them; STUCK_MIN is read by `stuck` itself, but a broken one stops every verb, as it did.
@@ -25,7 +25,7 @@ const SETTINGS: [&str; 8] = [
 
 /// defaults.conf's value of `key` with `{state}` filled in; None for a key it does not carry.
 fn default_of(key: &str) -> Option<String> {
-    DEFAULTS
+    ENV_DEFAULTS
         .lines()
         .filter(|l| !l.starts_with('#'))
         .find_map(|l| l.split_once('=').filter(|(k, _)| *k == key))
@@ -84,6 +84,23 @@ fn server(session: &str) -> String {
     })
 }
 
+/// session.FLEET_IDLE_CLOSE_MIN as whole minutes, else 1 having said why.
+fn idle_min(idle: &str) -> Result<i64, i32> {
+    idle.parse().ok().filter(|_| idle.bytes().all(|b| b.is_ascii_digit())).ok_or_else(|| {
+        eprintln!("fleet-shepherd: FLEET_IDLE_CLOSE_MIN is not a whole number (the session.FLEET_IDLE_CLOSE_MIN setting, else the env)");
+        1
+    })
+}
+
+/// The directory the pass pane starts in: FLEET_SHEPHERD_CWD, else the dotfiles checkout.
+fn pass_cwd() -> PathBuf {
+    PathBuf::from(
+        env_set("FLEET_SHEPHERD_CWD")
+            .or_else(|| env_set("DOTFILES"))
+            .unwrap_or_else(|| format!("{}/.dotfiles", env_set("HOME").unwrap_or_default())),
+    )
+}
+
 impl Ctx {
     /// The context, or the exit code once it has said why: 1 for a setting it cannot read (as the
     /// bash entry's settings_require), 2 for a number that is not one.
@@ -91,25 +108,24 @@ impl Ctx {
         let local = crate::front::local().map_err(|e| ledger::die(&e))?;
         let bin = local.join("bin");
         let (s, idle) = settings(&local.join("lib"))?;
-        if idle.is_empty() || !idle.bytes().all(|b| b.is_ascii_digit()) {
-            eprintln!("fleet-shepherd: FLEET_IDLE_CLOSE_MIN is not a whole number (the session.FLEET_IDLE_CLOSE_MIN setting, else the env)");
-            return Err(1);
-        }
+        let idle_close_min = idle_min(&idle)?;
         let set = |k: &str| s[SETTINGS.iter().position(|x| *x == k).unwrap_or(0)].clone();
         let mins = |k: &str| -> Result<i64, i32> {
             let v = set(k);
-            v.parse()
-                .map_err(|_| ledger::die(&format!("runner.shepherd.FLEET_SHEPHERD_{k} is {v:?}, not whole minutes")))
+            v.parse().map_err(|_| {
+                ledger::die(&format!(
+                    "runner.shepherd.FLEET_SHEPHERD_{k} is {v:?}, not whole minutes"
+                ))
+            })
         };
         let w = |k: &str| whole(k).map_err(|e| ledger::die(&e));
         let session = value("FLEET_SHEPHERD_SESSION");
-        let home = env_set("HOME").unwrap_or_default();
         Ok(Ctx {
             name: env_set("AGENTCTL_NAME").unwrap_or_else(|| "shepherd".into()),
             ledger: agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd"),
             state: agent_core::vocab::fleet_state_file(),
             lease_min: w("FLEET_SHEPHERD_LEASE_MIN")?,
-            idle_close_min: idle.parse().map_err(|_| 1)?,
+            idle_close_min,
             takeover_min: w("FLEET_SHEPHERD_TAKEOVER_MIN")?,
             takeover_tries: w("FLEET_SHEPHERD_TAKEOVER_TRIES")?,
             budget_s: set("BUDGET_S"),
@@ -138,11 +154,7 @@ impl Ctx {
             pass_max_min: w("FLEET_SHEPHERD_PASS_MAX_MIN")?,
             check_wait: w("FLEET_SHEPHERD_CHECK_WAIT")?,
             usage_wait: w("FLEET_SHEPHERD_USAGE_WAIT")?,
-            pass_cwd: PathBuf::from(
-                env_set("FLEET_SHEPHERD_CWD")
-                    .or_else(|| env_set("DOTFILES"))
-                    .unwrap_or_else(|| format!("{home}/.dotfiles")),
-            ),
+            pass_cwd: pass_cwd(),
             session,
             bin,
             hosts: Default::default(),
@@ -164,20 +176,28 @@ mod tests {
 
     #[test]
     fn every_default_parses_and_the_numbers_are_whole() {
-        let keys: Vec<&str> = DEFAULTS
+        let keys: Vec<&str> = ENV_DEFAULTS
             .lines()
             .filter(|l| !l.starts_with('#') && !l.is_empty())
             .map(|l| l.split_once('=').expect("KEY=value").0)
             .collect();
         assert!(keys.len() >= 18, "{keys:?}");
-        for k in keys.iter().filter(|k| k.ends_with("_MIN") || k.ends_with("_WAIT")) {
+        for k in keys
+            .iter()
+            .filter(|k| k.ends_with("_MIN") || k.ends_with("_WAIT"))
+        {
             assert!(default_of(k).unwrap().parse::<i64>().is_ok(), "{k}");
         }
         assert!(default_of("FLEET_SHEPHERD_QUARANTINE")
             .unwrap()
             .ends_with("/ci/quarantine.json"));
-        assert!(!default_of("FLEET_SHEPHERD_QUARANTINE").unwrap().contains('{'));
-        assert_eq!(default_of("FLEET_SHEPHERD_WINDOW").as_deref(), Some("shepherd"));
+        assert!(!default_of("FLEET_SHEPHERD_QUARANTINE")
+            .unwrap()
+            .contains('{'));
+        assert_eq!(
+            default_of("FLEET_SHEPHERD_WINDOW").as_deref(),
+            Some("shepherd")
+        );
         assert_eq!(default_of("NOPE"), None);
     }
 }

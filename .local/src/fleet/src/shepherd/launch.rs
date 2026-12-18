@@ -5,8 +5,9 @@
 use super::{ledger, routes, score, sys, Ctx};
 use crate::acct::accounts::{env_set, shell_quote, which};
 use crate::json::Value;
+use agent_core::session::home;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// The runner's environment a pass pane carries, since a tmux pane gets the server's, not the
@@ -34,10 +35,6 @@ fn tmux(ctx: &Ctx, args: &[&str]) -> Command {
     let mut c = sys::cmd(&["tmux", "-L", &ctx.server]);
     c.args(args);
     c
-}
-
-fn home() -> PathBuf {
-    PathBuf::from(env_set("HOME").unwrap_or_default())
 }
 
 /// The skill a pass runs: the one this runner's conf names, so a rename is one edit there.
@@ -84,7 +81,9 @@ fn pass_account(ctx: &Ctx) -> String {
         let err = err.unwrap_or_default();
         let last = err.trim_end_matches('\n').lines().last().unwrap_or("");
         let why = last.strip_prefix("claude-acct: ").unwrap_or(last);
-        let mut body = "Passes keep running on the closest account and dispatch starts nothing new.".to_string();
+        let mut body =
+            "Passes keep running on the closest account and dispatch starts nothing new."
+                .to_string();
         let mut ch = why.chars();
         if let Some(first) = ch.next() {
             body += &format!(" {}{}.", first.to_uppercase(), ch.as_str());
@@ -111,9 +110,8 @@ fn pass_model(ctx: &Ctx) -> String {
 }
 
 fn tool_list(v: &str) -> bool {
-    v.split(',').all(|t| {
-        !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    })
+    v.split(',')
+        .all(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
 }
 
 /// Every `.md` under `dir`, following links as `find -L` does, as `a/b` for `a/b.md`.
@@ -125,7 +123,11 @@ fn md_files(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
         let name = e.file_name().to_string_lossy().into_owned();
         let path = dir.join(&name);
         let is_dir = std::fs::metadata(&path).is_ok_and(|m| m.is_dir());
-        let at = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+        let at = if rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{rel}/{name}")
+        };
         if is_dir && depth < 16 {
             md_files(&path, &at, depth + 1, out);
         } else if let Some(stem) = at.strip_suffix(".md").filter(|_| !is_dir) {
@@ -138,7 +140,11 @@ fn md_files(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
 fn deployed() -> Vec<String> {
     let skills = home().join(".claude/skills");
     let mut names: Vec<String> = std::fs::read_dir(&skills)
-        .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
         .unwrap_or_default();
     names.retain(|n| !n.starts_with('.') && skills.join(n).join("SKILL.md").exists());
     names.sort_by(|a, b| crate::ere::collate(a, b));
@@ -160,7 +166,9 @@ fn lean_flags(ctx: &Ctx) -> String {
             f += &format!(" --tools {}", shell_quote(&t));
         } else {
             let n = &ctx.name;
-            eprintln!("{n}: PASS_TOOLS is not a comma list of tool names: {t}; the pass gets every tool");
+            eprintln!(
+                "{n}: PASS_TOOLS is not a comma list of tool names: {t}; the pass gets every tool"
+            );
         }
     }
     let table = sys::slurp(&ctx.functions);
@@ -194,7 +202,11 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
     );
     let lease = ctx.lease_min.to_string();
     for v in CARRIED {
-        let val = if v == "FLEET_SHEPHERD_LEASE_MIN" { Some(lease.clone()) } else { env_set(v) };
+        let val = if v == "FLEET_SHEPHERD_LEASE_MIN" {
+            Some(lease.clone())
+        } else {
+            env_set(v)
+        };
         if let Some(val) = val {
             s += &format!("export {v}={}\n", shell_quote(&val));
         }
@@ -247,7 +259,9 @@ fn ensure_session(ctx: &Ctx) -> bool {
         eprintln!("{n}: no user manager environment (systemctl --user show-environment); the {s} server is not started");
         return false;
     }
-    let tmx = which("tmx").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmx = which("tmx")
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let mut argv = vec!["systemd-run", "--user", "--scope", "--quiet", "env", "-i"];
     argv.extend(uenv);
     argv.push(&tmx);
@@ -262,7 +276,8 @@ fn ensure_session(ctx: &Ctx) -> bool {
 /// a pass while its start command is the launcher; only the launcher's name is matched, because
 /// tmux re-quotes the command and a ledger path with a space never matched whole.
 fn pass_panes(ctx: &Ctx) -> Vec<(String, String, String, bool)> {
-    let fmt = "#{pane_id}\t#{session_name}\t#{window_name}\t#{@shepherd_pass}\t#{pane_start_command}";
+    let fmt =
+        "#{pane_id}\t#{session_name}\t#{window_name}\t#{@shepherd_pass}\t#{pane_start_command}";
     let out = sys::run(tmux(ctx, &["list-panes", "-a", "-F", fmt])).out;
     out.lines()
         .filter_map(|l| {
@@ -290,7 +305,11 @@ fn one_pass(ctx: &Ctx, pane: &str) {
         };
         sys::quiet(c);
     }
-    let keep = sys::run(tmux(ctx, &["display-message", "-p", "-t", pane, "#{window_id}"])).out;
+    let keep = sys::run(tmux(
+        ctx,
+        &["display-message", "-p", "-t", pane, "#{window_id}"],
+    ))
+    .out;
     let at = format!("={}", ctx.session);
     let fmt = "#{window_id}\t#{window_name}";
     let windows = sys::run(tmux(ctx, &["list-windows", "-t", &at, "-F", fmt])).out;
@@ -327,37 +346,73 @@ fn open_pane(ctx: &Ctx, pane: &str, cmd: &str) -> String {
     }
     let at = format!("={}:", ctx.session);
     let fmt = "#{pane_id}";
-    let mut c = tmux(ctx, &["new-window", "-d", "-P", "-F", fmt, "-t", &at, "-n", &ctx.window, "-c", &cwd, cmd]);
+    let mut c = tmux(
+        ctx,
+        &[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            fmt,
+            "-t",
+            &at,
+            "-n",
+            &ctx.window,
+            "-c",
+            &cwd,
+            cmd,
+        ],
+    );
     match crate::output(c.stdin(Stdio::null()).stderr(Stdio::inherit())) {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string(),
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+            .trim_end_matches('\n')
+            .to_string(),
         _ => String::new(),
     }
 }
 
 /// Wait for claude's ready line in the pane once bypass is on (launch-ready.sh, claude-acct trust).
 fn wait_ready(ctx: &Ctx, pane: &str) {
-    let harnesses = env_set("DISPATCH_HARNESSES")
-        .unwrap_or_else(|| home().join(".config/agentctl/harnesses.json").to_string_lossy().into_owned());
+    let harnesses = env_set("DISPATCH_HARNESSES").unwrap_or_else(|| {
+        home()
+            .join(".config/agentctl/harnesses.json")
+            .to_string_lossy()
+            .into_owned()
+    });
     let lib = ctx.lib("launch-ready.sh");
     let args = [harnesses.as_str(), "claude", "bypassPermissions"];
     let ready = match crate::acct::park::sys::bridge_rc_out(&lib, "launch_ready", &args, &[]) {
         Some((0, text)) => text,
         r => {
             let text = r.map(|(_, t)| t).unwrap_or_default();
-            eprintln!("{}: the pass pane is not waited on, claude's ready is unknown: {text}", ctx.name);
+            eprintln!(
+                "{}: the pass pane is not waited on, claude's ready is unknown: {text}",
+                ctx.name
+            );
             return;
         }
     };
     let trust = ["claude-acct", "trust", &ctx.server, pane, &ready];
     if !ready.is_empty() && sys::quiet(sys::cmd(&trust)) != 0 {
-        eprintln!("{}: claude did not show \"{ready}\"; look at the pane: {}", ctx.name, ctx.attach());
+        eprintln!(
+            "{}: claude did not show \"{ready}\"; look at the pane: {}",
+            ctx.name,
+            ctx.attach()
+        );
     }
 }
 
 /// Write the pane's launcher and start it in `pane` (the last pass's, empty for none), then make it
 /// the only pass, give it the lease and the pane tag, and wait for claude's ready. False when no
 /// pane could be started.
-pub fn launch_pass(ctx: &Ctx, skill: &str, id: &str, due: &str, hand: Option<&Path>, pane: &str) -> bool {
+pub fn launch_pass(
+    ctx: &Ctx,
+    skill: &str,
+    id: &str,
+    due: &str,
+    hand: Option<&Path>,
+    pane: &str,
+) -> bool {
     let n = due.lines().filter(|l| !l.is_empty()).count();
     let acct = pass_account(ctx);
     let model = pass_model(ctx);
@@ -382,15 +437,26 @@ pub fn launch_pass(ctx: &Ctx, skill: &str, id: &str, due: &str, hand: Option<&Pa
     if !ensure_session(ctx) {
         return false;
     }
-    let pane = open_pane(ctx, pane, &format!("bash {}", shell_quote(&script.to_string_lossy())));
+    let pane = open_pane(
+        ctx,
+        pane,
+        &format!("bash {}", shell_quote(&script.to_string_lossy())),
+    );
     if pane.is_empty() {
         let _ = std::fs::remove_file(&proof_mark);
         return false;
     }
-    if sys::quiet(tmux(ctx, &["set-option", "-p", "-t", &pane, "@shepherd_pass", "1"])) != 0 {
+    if sys::quiet(tmux(
+        ctx,
+        &["set-option", "-p", "-t", &pane, "@shepherd_pass", "1"],
+    )) != 0
+    {
         eprintln!("{}: could not mark pane {pane} as the pass, so a run that loses .pass cannot find it: {}", ctx.name, ctx.attach());
     }
-    let _ = std::fs::write(ctx.ledger.join(".pass"), format!("{id}\t{}\t{n}\t{pane}\n", sys::now()));
+    let _ = std::fs::write(
+        ctx.ledger.join(".pass"),
+        format!("{id}\t{}\t{n}\t{pane}\n", sys::now()),
+    );
     // The pass is the shepherd: no pass moves it, and fleet-sessions counts it apart from the agent
     // sessions. fleet-sessions label needs a live session, and this one is still starting, so the
     // labels are written as fleet-sessions keeps them.

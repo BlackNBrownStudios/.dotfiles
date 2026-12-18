@@ -3,6 +3,7 @@
 //! human said to it, handed to the next pass.
 
 use super::receipts::Keyer;
+use super::rows::s;
 use super::{sys, Ctx};
 use crate::ere::Ere;
 use crate::json::Value;
@@ -37,10 +38,6 @@ fn entries(tp: &Path) -> Option<Vec<Value>> {
         .collect()
 }
 
-fn s(v: &Value) -> &str {
-    v.as_str().unwrap_or("")
-}
-
 /// An entry's text: its content when that is a string, else its text parts joined by newlines.
 fn said(e: &Value) -> String {
     let c = e.at("message").at("content");
@@ -70,10 +67,17 @@ pub fn conversation(id: &str, since: i64) -> String {
             let human = s(e.at("type")) == "user" && s(e.at("turnOrigin")) == "human";
             let text = said(e);
             let at = crate::clock::jq_epoch(s(e.at("timestamp"))).unwrap_or(0);
-            (human || (s(e.at("type")) == "assistant" && !text.is_empty())).then_some((human, text, at))
+            (human || (s(e.at("type")) == "assistant" && !text.is_empty()))
+                .then_some((human, text, at))
         })
         .collect();
-    let Some(second) = kept.iter().enumerate().filter(|(_, e)| e.0).nth(1).map(|(i, _)| i) else {
+    let Some(second) = kept
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.0)
+        .nth(1)
+        .map(|(i, _)| i)
+    else {
         return String::new();
     };
     let mut turns: Vec<(String, String)> = Vec::new();
@@ -141,7 +145,14 @@ fn verdict(ctx: &Ctx, id: &str, tp: Option<&Path>) -> String {
 /// score_pass: `(verdict, detail)` for the finished pass, recorded in passes.tsv with its lane's
 /// columns and its cost, its files gone. A pass given nothing has no move to log: NOOP. A `why` is a
 /// pass that never finished: STALLED. None without agent-proof, which scores.
-pub fn score_pass(ctx: &Ctx, id: &str, start: i64, n: usize, why: &str, due: &str) -> Option<(String, String)> {
+pub fn score_pass(
+    ctx: &Ctx,
+    id: &str,
+    start: i64,
+    n: usize,
+    why: &str,
+    due: &str,
+) -> Option<(String, String)> {
     if !proof_lib().is_file() {
         return None;
     }
@@ -151,8 +162,16 @@ pub fn score_pass(ctx: &Ctx, id: &str, start: i64, n: usize, why: &str, due: &st
         (true, 0) => "NOOP".to_string(),
         _ => verdict(ctx, id, tp.as_deref()),
     };
-    let why = if why.is_empty() { String::new() } else { format!(", {why}") };
-    let detail = format!("pass {}: {n} due, {}m{why}", short(id), (sys::now() - start) / 60);
+    let why = if why.is_empty() {
+        String::new()
+    } else {
+        format!(", {why}")
+    };
+    let detail = format!(
+        "pass {}: {n} due, {}m{why}",
+        short(id),
+        (sys::now() - start) / 60
+    );
     let stamp = crate::clock::utc_z(start)[..16].replacen('T', " ", 1);
     let cols = lane_cols(ctx, id, start, tp.as_deref(), due);
     let _ = sys::append(
@@ -160,7 +179,11 @@ pub fn score_pass(ctx: &Ctx, id: &str, start: i64, n: usize, why: &str, due: &st
         &format!("{stamp}\t{id}\t{verdict}\t{detail}\t{cols}\n"),
     );
     pass_cost(ctx, id, start, tp.as_deref());
-    for f in [format!(".proof-{id}"), format!(".handover-{id}"), format!("labels/{id}")] {
+    for f in [
+        format!(".proof-{id}"),
+        format!(".handover-{id}"),
+        format!("labels/{id}"),
+    ] {
         let _ = std::fs::remove_file(ctx.ledger.join(f));
     }
     Some((verdict, detail))
@@ -181,8 +204,19 @@ fn ended(tp: Option<&Path>) -> i64 {
 /// even for a hand run, which budget_check does not hold: the spend is real either way.
 fn pass_cost(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>) {
     let wait = ctx.usage_wait.to_string();
-    let usage = sys::run(sys::cmd(&["timeout", &wait, "agent-usage", "session", id, "--json"]));
-    let usage = if usage.rc == 0 { usage.out } else { String::new() };
+    let usage = sys::run(sys::cmd(&[
+        "timeout",
+        &wait,
+        "agent-usage",
+        "session",
+        id,
+        "--json",
+    ]));
+    let usage = if usage.rc == 0 {
+        usage.out
+    } else {
+        String::new()
+    };
     let v = crate::json::parse(&usage);
     let cost = v.as_ref().map_or(0.0, |v| match v.at("cost_usd") {
         Value::Num(n) => *n,
@@ -204,7 +238,8 @@ fn pass_cost(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>) {
     let ms = ((ended(tp) - start) * 1000).to_string();
     let lib = ctx.bin.join("../src/agent-run/lib/calls.sh");
     let mut c = sys::cmd(&["bash", "-c", ". \"$0\" && calls_session \"$@\""]);
-    c.arg(lib).args([&ctx.name, &start.to_string(), &ms, &usage]);
+    c.arg(lib)
+        .args([&ctx.name, &start.to_string(), &ms, &usage]);
     sys::run(c);
 }
 
@@ -215,7 +250,10 @@ fn kind(line: &str) -> Option<String> {
     let word = Ere::new("^unhandled: ([^ :]+)");
     [keyed, word].iter().find_map(|re| {
         let g = re.captures(line)?;
-        g.get(1).copied().flatten().map(|(a, b)| line[a..b].to_string())
+        g.get(1)
+            .copied()
+            .flatten()
+            .map(|(a, b)| line[a..b].to_string())
     })
 }
 
@@ -263,10 +301,14 @@ fn parks(ctx: &Ctx, start: i64, end: i64, clear: &[String]) -> (usize, usize) {
             continue;
         }
         parks += 1;
-        let target = sys::slurp(&p.path())
-            .lines()
-            .find_map(|l| l.strip_prefix("target=").and_then(|t| t.split_once('/')).map(|(_, r)| r.to_string()));
-        if !clear.is_empty() && (clear.contains(&name) || target.is_some_and(|t| clear.contains(&t))) {
+        let target = sys::slurp(&p.path()).lines().find_map(|l| {
+            l.strip_prefix("target=")
+                .and_then(|t| t.split_once('/'))
+                .map(|(_, r)| r.to_string())
+        });
+        if !clear.is_empty()
+            && (clear.contains(&name) || target.is_some_and(|t| clear.contains(&t)))
+        {
             wrong += 1;
         }
     }
@@ -286,10 +328,17 @@ pub fn lane_cols(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>, due: &str) 
     let _ = std::fs::remove_file(&lane_file);
     let model = lane.lines().next().filter(|m| !m.is_empty()).unwrap_or("-");
     let k = Keyer::new();
-    let now_keys: Vec<String> = due.lines().filter(|l| !l.is_empty()).map(|l| k.key(l)).collect();
+    let now_keys: Vec<String> = due
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| k.key(l))
+        .collect();
     let (mut nudges, mut survived) = (0, 0);
     for key in lane.lines().skip(1) {
-        let Some(t) = key.strip_prefix("nudge STALLED: ").and_then(|r| r.split(' ').next()) else {
+        let Some(t) = key
+            .strip_prefix("nudge STALLED: ")
+            .and_then(|r| r.split(' ').next())
+        else {
             continue;
         };
         if t.is_empty() || now_keys.iter().any(|n| n == key) {
@@ -305,7 +354,11 @@ pub fn lane_cols(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>, due: &str) 
     let missed = due.lines().filter(|l| l.starts_with("unhandled: ")).count();
     let (parks, wrong) = parks(ctx, start, ended(tp), &clear_targets(due));
     let kinds: Vec<String> = due.lines().filter_map(kind).collect();
-    let kinds = if kinds.is_empty() { "-".to_string() } else { kinds.join(",") };
+    let kinds = if kinds.is_empty() {
+        "-".to_string()
+    } else {
+        kinds.join(",")
+    };
     format!("{model}\t{nudges}\t{survived}\t{missed}\t{wrong}\t{parks}\t{kinds}")
 }
 
@@ -317,10 +370,22 @@ mod tests {
 
     #[test]
     fn a_missed_line_is_kinded_by_its_key_prefix_else_its_first_word() {
-        assert_eq!(kind("unhandled: nudge STALLED: a f").as_deref(), Some("nudge STALLED"));
-        assert_eq!(kind("unhandled: shared red: x").as_deref(), Some("shared red"));
-        assert_eq!(kind("unhandled: escalate NEEDS: b").as_deref(), Some("escalate NEEDS"));
-        assert_eq!(kind("unhandled: overdue lab/x:1").as_deref(), Some("overdue"));
+        assert_eq!(
+            kind("unhandled: nudge STALLED: a f").as_deref(),
+            Some("nudge STALLED")
+        );
+        assert_eq!(
+            kind("unhandled: shared red: x").as_deref(),
+            Some("shared red")
+        );
+        assert_eq!(
+            kind("unhandled: escalate NEEDS: b").as_deref(),
+            Some("escalate NEEDS")
+        );
+        assert_eq!(
+            kind("unhandled: overdue lab/x:1").as_deref(),
+            Some("overdue")
+        );
         assert_eq!(kind("watch: x"), None);
     }
 

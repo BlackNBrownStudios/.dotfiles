@@ -6,7 +6,7 @@
 use super::{check, due, ghost, infra, ledger, pass, routes, say, stats, Ctx};
 
 /// The help `fleet-shepherd --help` prints.
-const USAGE: &str = include_str!("usage.txt");
+const HELP: &str = include_str!("usage.txt");
 const VERBS: &str = "run|check|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs";
 
 pub fn main(args: &[String]) -> i32 {
@@ -14,7 +14,7 @@ pub fn main(args: &[String]) -> i32 {
     let words = args.get(1..).unwrap_or(&[]);
     match verb {
         "" | "-h" | "--help" => {
-            print!("{USAGE}");
+            print!("{HELP}");
             return 0;
         }
         "stats" => return stats::stats_verb(words),
@@ -118,7 +118,7 @@ pub(crate) mod tests {
     fn help_and_a_bad_read_verb_need_no_context() {
         assert_eq!(main_args(&["--help"]), 0);
         assert_eq!(main_args(&["passes", "ten"]), 2);
-        assert!(USAGE.starts_with("fleet-shepherd - the shepherd as a scheduled runner"));
+        assert!(HELP.starts_with("fleet-shepherd - the shepherd as a scheduled runner"));
     }
 
     #[test]
