@@ -11,6 +11,7 @@ use super::{budget, check, close, due, ghost, launch, ledger, sys, takeover, Ctx
 use crate::ere::Ere;
 use crate::queue::lock::{flock_within, Mode};
 use std::fs::{File, TryLockError};
+use std::path::PathBuf;
 
 /// The run's outcome, and the pass it started as the runner's item, so `agentctl status shepherd`
 /// names it (each run clears the item).
@@ -358,6 +359,40 @@ fn gate(ctx: &Ctx, r: &Reader, table: &Table) -> Result<Due, i32> {
     Ok((due, score_due, trouble))
 }
 
+/// The last pass scored and replaced in its own pane (replace_pass), and the handover file holding
+/// what the human said to it, when they said anything.
+fn hand_over(ctx: &Ctx, r: &Reader, new: &str, score_due: &str) -> (Replaced, Option<PathBuf>) {
+    let hand = ctx.ledger.join(format!(".handover-{new}"));
+    let pass = stats::read_pass(&ctx.ledger);
+    let mut rep = Replaced::default();
+    if !pass.id.is_empty() {
+        let turns = score::conversation(&pass.id, pass.start.parse().unwrap_or(0));
+        if !turns.is_empty() {
+            let _ = std::fs::write(&hand, format!("# Pass {}\n\n{turns}\n\n", short(&pass.id)));
+        }
+        rep = replace_pass(ctx, r, &pass, score_due);
+        let _ = std::fs::remove_file(ctx.ledger.join(".pass"));
+    }
+    let handed = std::fs::metadata(&hand).is_ok_and(|m| m.len() > 0);
+    (rep, handed.then_some(hand))
+}
+
+/// The run's published verdict: FAILED with the trouble's code when the document could not be
+/// read, else the replaced pass's verdict (exit 1) or WORKED.
+fn outcome(ctx: &Ctx, sv: &str, trouble: Option<(String, i32)>, detail: &str) -> i32 {
+    if let Some((trouble, rc)) = trouble {
+        publish(ctx, "FAILED", &format!("{trouble}; {detail}"));
+        return rc;
+    }
+    if sv.is_empty() {
+        publish(ctx, "WORKED", detail);
+        0
+    } else {
+        publish(ctx, sv, detail);
+        1
+    }
+}
+
 /// One scheduled run: ghost runs, then no new pass while one is mid-sweep or with the human, or
 /// nothing is due, or the debounce or the day cap holds it; else the last pass is scored and
 /// replaced in its own pane, what the human said to it handed over, and the next one started.
@@ -385,28 +420,11 @@ fn cmd_run(ctx: &Ctx, table: &Table) -> i32 {
         return 1;
     };
     let new = new.trim();
-    let hand = ctx.ledger.join(format!(".handover-{new}"));
-    // The last pass is replaced in its own pane, and what the human said to it goes to the new one.
-    let pass = stats::read_pass(&ctx.ledger);
-    let mut rep = Replaced::default();
-    if !pass.id.is_empty() {
-        let turns = score::conversation(&pass.id, pass.start.parse().unwrap_or(0));
-        if !turns.is_empty() {
-            let _ = std::fs::write(&hand, format!("# Pass {}\n\n{turns}\n\n", short(&pass.id)));
+    let (rep, hand) = hand_over(ctx, &r, new, &score_due);
+    if !launch::launch_pass(ctx, &skill, new, &due, hand.as_deref(), &rep.reuse) {
+        if let Some(hand) = &hand {
+            let _ = std::fs::remove_file(hand);
         }
-        rep = replace_pass(ctx, &r, &pass, &score_due);
-        let _ = std::fs::remove_file(ctx.ledger.join(".pass"));
-    }
-    let handed = std::fs::metadata(&hand).is_ok_and(|m| m.len() > 0);
-    if !launch::launch_pass(
-        ctx,
-        &skill,
-        new,
-        &due,
-        handed.then_some(hand.as_path()),
-        &rep.reuse,
-    ) {
-        let _ = std::fs::remove_file(&hand);
         let (s, w) = (&ctx.server, &ctx.session);
         publish(
             ctx,
@@ -427,15 +445,5 @@ fn cmd_run(ctx: &Ctx, table: &Table) -> i32 {
         joined(&rep.sd),
         short(new)
     );
-    if let Some((trouble, rc)) = trouble {
-        publish(ctx, "FAILED", &format!("{trouble}; {detail}"));
-        return rc;
-    }
-    if rep.sv.is_empty() {
-        publish(ctx, "WORKED", &detail);
-        0
-    } else {
-        publish(ctx, &rep.sv, &detail);
-        1
-    }
+    outcome(ctx, &rep.sv, trouble, &detail)
 }
