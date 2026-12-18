@@ -137,6 +137,12 @@ load 'common'
   refute grep -q '^parked_until:' "$(ask_file "$fresh")"
 }
 
+# row_map: a registry whose trackers give the row-id codes ar and hc.
+row_map() {
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  printf '%s\n' '{"trackers":{"agent-runtime":{"code":"ar"},"home-config":{"code":"hc"},"demo":{}}}' > "$PROJECT_MAP_FILE"
+}
+
 # rpost <project> [flags...] <question>: post with the question as its context, which names its row ids.
 rpost() { "$AGENT_ASK" post --project "$1" --context "About: ${*: -1}" "${@:2}"; }
 

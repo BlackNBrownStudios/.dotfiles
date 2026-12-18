@@ -58,12 +58,6 @@ STUB
   export AGENT_ASK_QUEUE_CMD="$BATS_TEST_TMPDIR/aq-stub"
 }
 
-# row_map: a registry whose trackers give the row-id codes ar and hc.
-row_map() {
-  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
-  printf '%s\n' '{"trackers":{"agent-runtime":{"code":"ar"},"home-config":{"code":"hc"},"demo":{}}}' > "$PROJECT_MAP_FILE"
-}
-
 ask_file() { find "$HOME/.agent/asks" -name "$1.md"; }
 
 # An attended session relays the human's answer with proof: its own transcript (agent-panel human,

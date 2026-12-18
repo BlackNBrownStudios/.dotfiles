@@ -348,10 +348,17 @@ load 'common'
   [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the release wrote no dispatch wake"
 }
 
+# reopen_codes: the registry names the row codes ar (agent-runtime) and hc (home-config). Kept in this
+# file, not common.bash, so the reopen cases run on a base without the fix (tests/fail-before.sh).
+reopen_codes() {
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  echo '{"trackers":{"agent-runtime":{"code":"ar"},"home-config":{"code":"hc"}}}' > "$PROJECT_MAP_FILE"
+}
+
 # ar-10562: ask stgtVE's option "reopen" meant "reopen ucp-4641 so an agent does P1"; the answer cleared
 # the asking row ucp-4642's ask gate, dispatch started ucp-4642 again, and ucp-4641 stayed dropped.
 @test "answer: reopen <row> in the picked option reopens that row and holds the asker on it, starting neither its resume nor its held item" {
-  queue_stub; row_map
+  queue_stub; reopen_codes
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   local id
   id="$("$AGENT_ASK" post --project agent-runtime --task ar-2 --resume 'carry on with P2' \
@@ -381,7 +388,7 @@ load 'common'
 }
 
 @test "answer: reopen <row> that cannot be reopened files a row saying so, and the asker still waits on it" {
-  queue_stub; row_map
+  queue_stub; reopen_codes
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   printf 'no closed task with id ar-1 on agent-runtime\n' > "$NOTES_FIXTURE/ptask.reopen.err"
   echo 1 > "$NOTES_FIXTURE/ptask.reopen.rc"
@@ -398,7 +405,7 @@ load 'common'
 }
 
 @test "answer: reopen <row> reopens it on its own board and gates the slug asker's row, and a reopen it does not lead does nothing" {
-  queue_stub; row_map
+  queue_stub; reopen_codes
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch" AQ_SHOW=running AQ_ROW=agent-runtime:ar-2
   local id
   id="$("$AGENT_ASK" post --project agent-runtime --task ar-2-run 'P1 is not done; what now?')"
