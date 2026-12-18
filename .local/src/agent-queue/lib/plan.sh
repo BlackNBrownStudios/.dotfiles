@@ -81,10 +81,10 @@ takes_suffix() { local t; t="$(takes_field "$1" "$2" 2)"; [ -z "$t" ] || printf 
 takes_raised() { awk -F'\t' -v p="$2" '$1 != "" && $3 != p { r = 1 } END { exit !r }' <<<"$1"; }
 
 # add_plan: add --plan (cmd_add_plan), reading its locals. One item per unchecked phase, in checklist
-# order, each `after:` the one before (the first after --after), carrying `plan:` and
+# order, each `after:` --after alone unless its line names a phase it needs, carrying `plan:` and
 # `phases:` (its checklist numbers). A phase line with `(with N)` joins phase N's item when
 # phase N is open too, for phases that share a branch; the item runs where its first phase is.
-# A phase line declares its own wait: `(independent)` waits on --after alone, `(after N; needs <result>)`
+# A phase line declares its own wait: no marker or `(independent)` waits on --after alone, `(after N; needs <result>)`
 # on the item carrying earlier phase N (`(after N, M; needs ...)` on several; on --after alone when all
 # landed; refused when one is deferred). The marker must name the result the phase consumes: one with no
 # `needs`, one whose reason is a shared file, and one that does not parse are refused. A `(with N)` line
@@ -141,16 +141,14 @@ plan_groups() {
             | .of[$p.n | tostring] = .of[$p.with | tostring]
             | .items[.of[$p.n | tostring]] += [$p]
           else
-            # dep: "chain" waits on the item before, "base" on --after alone (every named phase landed
-            # is no wait), else the comma list of the items it waits on, each by its first phase.
+            # dep: "base" waits on --after alone (no marker, (independent), or every named phase
+            # landed), else the comma list of the items it waits on, each by its first phase. A phase
+            # waits only on a result it names, never on the place of its line (ar-10422).
             . as $st
             | ([$p.after[] | . as $k | select(byn($k).state != "done") | $st.items[$st.of[$k | tostring]][0].n] | unique) as $deps
-            | (if $p.indep then "base"
-               elif ($p.after | length) == 0 then "chain"
-               elif ($deps | length) == 0 then "base"
-               else ($deps | map(tostring) | join(",")) end) as $dep
-            | .of[$p.n | tostring] = (.items | length) | .items += [[$p + {dep: $dep}]] end)
-    | .items | map({dep: .[0].dep, phases: map(.n), at: (.[0].at // ""),
+            | (if ($deps | length) == 0 then "base" else ($deps | map(tostring) | join(",")) end) as $dep
+            | .of[$p.n | tostring] = (.items | length) | .items += [[$p + {dep: $dep, marked: ($p.indep or ($p.after | length) > 0)}]] end)
+    | .items | map({dep: .[0].dep, marked: .[0].marked, phases: map(.n), at: (.[0].at // ""),
         names: map(.name | phase_unmarked | sub("^([0-9]+[.)]|[Pp][0-9]+[.:)]?) +"; ""))}
       | .titles = (.names | map(sub("[.:] .*$"; "") | sub("[.:]$"; "") | .[0:80]))
       | .full = (.names | map(sub("[.]$"; "")) | join("; ") | .[0:100]))' 2>&1)" ||
@@ -266,7 +264,7 @@ add_plan_scan() {
   # (p7r). A chain slug in the queue whose phases: name other phases than the plan gives it now refuses the add; one that claims no phase is the phase its slug stands for.
   # --phase (picked) queues only the named phases; one that waits on an open phase no item holds and
   # --phase does not name refuses it, as that wait would be on a slug with no item.
-  local p before='' deps
+  local p deps
   # The phases another item landed (plan_landed; phases_landed_by names that item): read here, as a picked
   # phase may wait on one.
   landed=()
@@ -276,7 +274,7 @@ add_plan_scan() {
   for p in $picked; do
     [[ "$openph" == *" $p "* ]] || die "--phase $p: $planf has no open phase $p (nothing was added)"
   done
-  prev="$after" fresh=()
+  fresh=()
   while IFS=$'\t' read -r s dep ph text _; do
     by="$(phases_holder "$ph")" || exit $?
     if [ -n "$by" ]; then holder[$s]="$by"
@@ -288,13 +286,12 @@ add_plan_scan() {
       holder[$s]="$s"
     elif phase_picked "$ph"; then
       fresh+=("$s")
-      case "$dep" in chain) deps="$before" ;; base) deps='' ;; *) deps=''; for d in ${dep//,/ }; do deps+=" $prefix-p$d"; done ;; esac
+      deps=''; [ "$dep" = base ] || for d in ${dep//,/ }; do deps+=" $prefix-p$d"; done
       for d in $deps; do
         [ -z "${unpicked[$d]:-}" ] || [ -n "$(finished_ok "$d")" ] || phases_landed_by "${unpicked[$d]}" >/dev/null ||
           die "phase $ph of $planf waits on $d, the item of an open phase no item holds and --phase does not name: name that phase too, or mark the line (independent) or (after N; needs <result>) (nothing was added)"
       done
     else unpicked[$s]="$ph"; fi
-    before="$s"
   done <<<"$rows"
   [ -z "$after" ] || (add_gates "${fresh[0]:-$prefix}" "$after" "") || exit 1
   # gate: none
@@ -375,14 +372,15 @@ add_plan_landed() {
 
 # add_plan's fourth step: each phase kept, skipped, shown or added through cmd_add_one, in checklist order.
 # A phase whose item, or another item that names it (plan_landed), already finished ok landed with its box left unticked: it is skipped, never run
-# twice, and the next phase still goes after it (an ok after: releases at once).
-# A phase waits on the one before it by item after: and sits held in queued/ until that lands (hold_for): a plan's
-# phases are the queue's to pull (pull_ok), so a chain needs no board row. Only a wait on a row id (a phase kept on
-# its row, or --after <row>) files the phase as its board row, gated #after/<row> (writers.rs board_gates), and each phase after
-# it waits on that row id in turn (key). Such a row the outbox takes (`inboxed`) has no id yet to chain on; once
-# triage gives the phases' rows ids, fleet-dispatch reap returns each held phase to its row gated #after/ (reap_held_rows).
+# twice, and a phase that names it still goes after it (an ok after: releases at once).
+# A phase that names another (after N; needs ...) waits on its item by after: and sits held in queued/ until that
+# lands (hold_for): a plan's phases are the queue's to pull (pull_ok), so a chain needs no board row. Only a wait on
+# a row id (a phase kept on its row, or --after <row>) files the phase as its board row, gated #after/<row>
+# (writers.rs board_gates), and each phase that names it waits on that row id in turn (key). Such a row the outbox
+# takes (`inboxed`) has no id yet to wait on; once triage gives the phases' rows ids, fleet-dispatch reap returns
+# each held phase to its row gated #after/ (reap_held_rows).
 add_plan_queue() {
-  n=0 skipped=0 added=() held=0 pend=()
+  n=0 skipped=0 added=() held=0 pend=() filed=()
   # landed_as: a phase another item landed stands for that item in a later phase's after: (an ok after:
   # releases at once), since its chain slug has no item to wait on.
   key=() landed_as=()
@@ -392,32 +390,36 @@ add_plan_queue() {
   while IFS=$'\t' read -r s dep ph text ttl _ at; do
     ptags="$tags"; for nt in $(takes_field "$ranked" "$s" 4); do [[ " $ptags " == *" $nt "* ]] || ptags="${ptags:+$ptags }$nt"; done
     IFS=$'\t' read -r pprio ptags < <(phase_hold "$(takes_field "$ranked" "$s" 3 "$priority")" "$ptags" "$at")
+    # pend: the phases this add filed that this one names, which a phase kept on a row or an item waits on too.
+    pend=()
     case "$dep" in
-      chain) wait="$prev" ;;
       base) wait="$after" ;;
-      *) wait=''; for d in ${dep//,/ }; do wait+="${wait:+,}${key[$prefix-p$d]:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"; done ;;
+      *) wait=''; for d in ${dep//,/ }; do
+           wait+="${wait:+,}${key[$prefix-p$d]:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"
+           [[ " ${filed[*]} " != *" $prefix-p$d "* ]] || pend+=("$prefix-p$d")
+         done ;;
     esac
     # A phase a live item holds is kept on it, ahead of a landed check: a phase queued again after a partial
-    # landing is still that item's work, and the phases after it wait on it.
-    if [ -n "${holder[$s]:-}" ]; then plan_kept_holder "$s" "${holder[$s]}" "$ph"; pend=(); n=$((n + 1)) prev="${holder[$s]}"; continue; fi
+    # landing is still that item's work, and a phase that names it waits on it.
+    if [ -n "${holder[$s]:-}" ]; then plan_kept_holder "$s" "${holder[$s]}" "$ph"; n=$((n + 1)); continue; fi
     why='' by=''
     [ -n "$repeat" ] || why="$(finished_ok "$s")"
     [ -n "$why$repeat" ] || ! by="$(phases_landed_by "$ph")" || { why="phase $ph of $(basename "$planf") already landed on item $by"; landed_as[$s]="$by"; }
     if [ -n "$why" ]; then
       echo "agent-queue: skipped $why; tick its box in $planf" >&2
-      skipped=$((skipped + 1)); prev="${by:-$s}"; continue
+      skipped=$((skipped + 1)); continue
     fi
     if [ -n "${rowof[$s]:-}" ]; then
       echo "agent-queue: kept $s on its board row ${rowof[$s]}, filed by an earlier add of $planf" >&2
       key[$s]="${rowof[$s]}"
-      plan_gate_kept "$s" "${rowof[$s]}" "${pend[@]}"; pend=()
-      n=$((n + 1)) prev="${rowof[$s]}"; continue
+      plan_gate_kept "$s" "${rowof[$s]}" "${pend[@]}"
+      n=$((n + 1)); continue
     fi
     # An open phase --phase does not name, which no item holds: not queued, and nothing picked waits on it (add_plan_scan).
-    if [ -n "${unpicked[$s]:-}" ]; then n=$((n + 1)) prev="$s"; continue; fi
+    if [ -n "${unpicked[$s]:-}" ]; then n=$((n + 1)); continue; fi
     if [ -n "$dry" ]; then
       printf 'would queue %s\tphases %s\tafter %s%s%s\n  %s\n' "$s" "$ph" "${wait:--}" "$(takes_suffix "$ranked" "$s")" "${at:+$'\t'$at $pprio}" "$text"
-      pend+=("$s")
+      filed+=("$s")
     else
       rc=0
       ttl="$(plan_phase_title "$planf" "$ph" "$ttl")"
@@ -426,15 +428,15 @@ add_plan_queue() {
         cmd_add_one ${project:+--project "$project"} ${keep:+$([[ " $ph " == *" $keep "* ]] && echo --running)} --priority "$pprio" ${pwhy:+--why "$pwhy"} ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
           --from "$from" --agent "$agent" --slug "$s" --title "$ttl" ${pepic:+--epic "$pepic"} ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
       [ -z "$out" ] || printf '%s\n' "$out"
-      if [ "$rc" = 0 ]; then [[ " $ph " == *" ${keep:-x} "* ]] || added+=("$s"); pend+=("$s")   # the kept phase runs already: start_at_add never starts it
+      if [ "$rc" = 0 ]; then [[ " $ph " == *" ${keep:-x} "* ]] || added+=("$s"); filed+=("$s")   # the kept phase runs already: start_at_add never starts it
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"held $s -> "[^:]+:([a-z0-9]+-[0-9]+) ]]; then
-        key[$s]="${BASH_REMATCH[2]}" held=$((held + 1)) pend+=("$s")
+        key[$s]="${BASH_REMATCH[2]}" held=$((held + 1)) filed+=("$s")
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"inboxed $s -> " ]]; then plan_inboxed_short "$n" "$total" "$planf" "$s"
       elif [ "$rc" = "$LOCK_BUSY" ] && [ "$held" = 0 ]; then plan_lock_short "$n" "$total" "$planf"
       else plan_add_short "$rc" "$n" "$total" "$planf" "$s" "$held"
       fi
     fi
-    n=$((n + 1)); prev="${key[$s]:-$s}"
+    n=$((n + 1))
   done <<<"$rows"
   [ "$skipped" -lt "$total" ] || exit "$AQ_EX_FINISHED"
 }
@@ -453,8 +455,8 @@ add_plan_start() {
 
 # add_plan: add --plan (cmd_add_plan), reading its locals (the markers: plan_groups, above).
 add_plan() {
-  local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait fresh ln lsl s0 ph0 open
-  local n total why by skipped added out rc held pend at ptags pprio pwhy f pepic
+  local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text wait fresh ln lsl s0 ph0 open
+  local n total why by skipped added out rc held pend filed at ptags pprio pwhy f pepic
   # each starts empty, not unset: `local -A x` leaves x unset, and bash 5.3 under set -u calls ${#x[@]} of it unbound (add_plan_scan's refusal reads ${#holder[@]})
   local -A rowof=() rowph=() landed=() key=() landed_as=() holder=() unpicked=()
   local kph kat
@@ -465,9 +467,9 @@ add_plan() {
   add_plan_start
 }
 
-# plan_gate_kept <slug> <row id> <slug>...: add_plan kept phase <slug> on its board row, below the phases
-# this add filed (the rest): a line's place in the checklist is its declaration, so the row waits on each
-# of them too, gated after/<its row> (a held phase's row id in key, a queued one's own row, item_row),
+# plan_gate_kept <slug> <row id> <slug>...: add_plan kept phase <slug> on its board row, and its line names
+# phases this add filed (the rest): the row waits on each of them too, gated after/<its row> (a held
+# phase's row id in key, a queued one's own row, item_row),
 # beside the gates it has. Reads add_plan's locals key, dry and board. A dry run prints the gate.
 plan_gate_kept() {
   local s=$1 id=$2 k r f tags=()
@@ -539,8 +541,10 @@ phases_resolve() {
 
 # phase_after <file> <plan> <first phase> -- a queued plan item's after: entries that name its plan's other
 # phases (<prefix>-p<N>, the slugs add_plan gave them) become the wait its line's marker gives now, read by
-# plan_groups as add_plan reads it: (independent) none, (after N; ...) phase N's item, no marker the open phase
-# before it. Entries outside the plan (--after, a board row) stay. A phase number names its slug only on a
+# plan_groups as add_plan reads it: (independent) none, (after N; ...) phase N's item. A line with no marker
+# leaves after: as it is: an item filed while an unmarked line waited on the phase before it keeps that wait,
+# so an open chain is not released by the change that made unmarked lines wait on --after alone (ar-10422).
+# Entries outside the plan (--after, a board row) stay. A phase number names its slug only on a
 # P<N>-labelled line, since an unlabelled line's number moves when lines go in above it; a named phase on an
 # unlabelled line, or with no item (kept on its row, landed by another item), leaves after: as it is, and so
 # does an after: set by hand (after_by_hand:, cmd_set), which the marker must not undo. A plan copy that is not
@@ -560,10 +564,9 @@ phase_after() {
   # bounded: a number, flag or timestamp
   want="$(jq -r --argjson n "$first" '. as $g
     | [range(length) | select(any($g[.].phases[]; . == $n))] | first
-    | if . == null then "?" else . as $i | $g[$i].dep
-        | if . == "base" then "" elif . == "chain" then (if $i == 0 then "" else "\($g[$i - 1].phases[0])" end)
-          else split(",") | join(" ") end end' <<<"$groups" 2>/dev/null)" || return 1
-  # "?": its first phase is in no open group (ticked or deferred), so there is no wait to follow.
+    | if . == null or ($g[.].marked | not) then "?" else $g[.].dep
+        | if . == "base" then "" else split(",") | join(" ") end end' <<<"$groups" 2>/dev/null)" || return 1
+  # "?": its first phase is in no open group (ticked or deferred), or its line has no marker, so there is no wait to follow.
   [ "$want" != "?" ] || return 1
   cur="$(fm_get "$f" after)"
   for s in $cur; do

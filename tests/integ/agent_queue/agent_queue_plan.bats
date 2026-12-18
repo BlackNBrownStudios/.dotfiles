@@ -64,7 +64,7 @@ load 'common'
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ]
 }
 
-@test "add --plan queues every phase, each later one held on the item before it, with no gate on its row; --dry-run writes nothing" {
+@test "add --plan queues every phase, each one a line names held on that item, with no gate on its row; --dry-run writes nothing" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
   "$AQ" add --project level --slug base "the work before the plan" >/dev/null
@@ -78,7 +78,7 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"   # the close's own pull-after is not the add's
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --after base --priority high --tags ui
   assert_success
-  # P2 can start; each phase after it is a queue item held on the item before it (after:), no row id between.
+  # P2 can start; each phase whose line names another is a queue item held on that item (after:), no row id between.
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 3 ]
   f="$(item queued my-plan-p2)"
   [ "$(field "$f" mode)" = oneshot ]
@@ -226,7 +226,7 @@ load 'common'
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 3 ]
 }
 
-@test "add --plan: (independent) waits on --after alone, (after N) on phase N's item, unmarked lines keep the chain" {
+@test "add --plan: an unmarked line and (independent) wait on --after alone, (after N) on phase N's item (ar-10422)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   cat > "$SANDBOX/marked.md" <<'EOF'
 ## Phases
@@ -246,19 +246,21 @@ EOF
   assert_line --index 0 --regexp '^would queue marked-p2	phases 2	after base$'
   assert_line --index 2 --regexp '^would queue marked-p3	phases 3	after base$'
   assert_line --index 4 --regexp '^would queue marked-p4	phases 4 5	after marked-p2$'
-  # NEGATIVE CONTROL: an unmarked line still waits on the item before it, here the independent one.
-  assert_line --index 6 --regexp '^would queue marked-p6	phases 6	after marked-p4$'
+  # An unmarked line waits on --after alone: its place below 4 and 5 is no wait (ar-10422).
+  assert_line --index 6 --regexp '^would queue marked-p6	phases 6	after base$'
   # (after 5) is phase 5's item, which is 4's; (after 1) names a landed phase, so --after alone.
   assert_line --index 8 --regexp '^would queue marked-p7	phases 7	after marked-p4$'
   assert_line --index 10 --regexp '^would queue marked-p8	phases 8	after base$'
-  # With no --after, 2, 3 and 8 can start; the rest are queued too, each held on the item it waits on.
+  # With no --after, 2, 3, 6 and 8 can start; the rest are queued too, each held on the item it waits on.
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/marked.md" --project level
   assert_success
   f="$(item queued marked-p3)"
   [ "$(field "$f" after)" = "" ]
   [ "$(field "$f" title)" = "Third thing: runs beside 2 (P3)" ]
   [ "$(field "$(item queued marked-p8)" after)" = "" ]
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | IN("marked-p4", "marked-p6", "marked-p7")) | "\(.slug)=\(.hold)") | join(" ")')" "marked-p4=after marked-p2 marked-p6=after marked-p4 marked-p7=after marked-p4"
+  [ "$(field "$(item queued marked-p6)" after)" = "" ]
+  # NEGATIVE CONTROL: a marked line still waits on the item it names.
+  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | IN("marked-p4", "marked-p7")) | "\(.slug)=\(.hold)") | join(" ")')" "marked-p4=after marked-p2 marked-p7=after marked-p4"
   assert_not_called '#after/'
   # A marker that cannot be honoured is refused whole, naming the line; nothing is queued.
   bad() {
