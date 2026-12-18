@@ -519,6 +519,12 @@ pub trait Runner {
         None
     }
 
+    /// The asks store a board reads in process (`boards::ask_list`). None for a runner that reads
+    /// no real store (a test's fake), so it reads no asks.
+    fn asks(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// This runner when it can run on two threads at once, so the queue memo reads its two lists
     /// side by side (`Memo::items`). None (a test fake on a `RefCell`): they run one after the other.
     fn shared(&self) -> Option<&(dyn Runner + Sync)> {
@@ -607,6 +613,10 @@ fn exec_capped(
 impl Runner for System {
     fn memo(&self) -> Option<&crate::queue::Memo> {
         Some(crate::queue::Memo::system())
+    }
+
+    fn asks(&self) -> Option<std::path::PathBuf> {
+        Some(crate::boards::asks_dir())
     }
 
     fn shared(&self) -> Option<&(dyn Runner + Sync)> {
@@ -711,6 +721,10 @@ impl Runner for Watched<'_> {
 
     fn memo(&self) -> Option<&crate::queue::Memo> {
         self.runner.memo()
+    }
+
+    fn asks(&self) -> Option<std::path::PathBuf> {
+        self.runner.asks()
     }
 }
 

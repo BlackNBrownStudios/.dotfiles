@@ -404,7 +404,7 @@ pub fn cli_as(env: &Env, c: &Caller, args: &[String]) -> i32 {
         return EX_BAD_CALL;
     }
     if by == "human" {
-        if let Err(why) = answer::setting(env, id, words) {
+        if let Err(why) = answer::setting(env, id, words, false) {
             eprintln!("{why}");
             return EX_MISSING;
         }

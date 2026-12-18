@@ -234,6 +234,7 @@ hops() { grep -c '' "$SANDBOX/hop.log" 2>/dev/null || echo 0; }
 @test "a holder that refuses ssh makes kpi unreadable with the reason, and no local read runs (ar-10106)" {
   echo holder > "$SANDBOX/holder"
   touch "$SANDBOX/refused"
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/ssh-add" && chmod +x "$SANDBOX/bin/ssh-add"
   run --separate-stderr "$SUBJECT" kpi
   assert_failure 2
   assert_output "unreadable: kpi answers on the fleet lease holder, and holder refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra) (rc 255)"
