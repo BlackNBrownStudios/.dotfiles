@@ -479,15 +479,14 @@ quarantine_gate() {
   local rows tmp out err hits
   rows=$(quarantine_rows)
   [ -n "$rows" ] || return 0
-  tmp=$(mktemp -d)
+  tmp=$(scratch_mktemp -d)
   mkdir "$tmp/head"
   { git -C "$(git rev-parse --show-toplevel)" archive HEAD "${QUARANTINE_READER%/*}" "${QUARANTINE_LIST%/*}" | tar -x -C "$tmp/head"; } 2>"$tmp/err" &&
     out=$(cd "$tmp/head" && python3 -E -s "$QUARANTINE_READER" report --json --file "$QUARANTINE_LIST" 2>"$tmp/err") &&
     jq -e '.tests | type == "array"' >/dev/null 2>&1 <<<"$out" || {
-    err=$(cat "$tmp/err"); rm -rf "$tmp"
+    err=$(cat "$tmp/err")
     fail quarantine "could not read $QUARANTINE_LIST at HEAD ($(lastline "${err:-the reader printed no report}")). Nothing merged: fix the list, push and re-run"
   }
-  rm -rf "$tmp"
   # shellcheck disable=SC2086  # one row a word
   out=$(jq -r '.tests[] | select(.row | ascii_downcase as $r | any($ARGS.positional[]; . == $r)) | "\(.row)\t\(.test)"' --args $rows <<<"$out")
   [ -n "$out" ] || return 0
@@ -554,9 +553,9 @@ dups_gate() {
     /^@@/ { split($3, a, ","); n = (a[2] == "" ? 1 : a[2]); for (i = 0; i < n; i++) print f ":" (substr(a[1], 2) + i) }')
   [ -n "$added" ] || { echo "dups: no doc line added"; return 0; }
   while IFS= read -r f; do files+=(--file "$f"); done < <(sed 's/:[0-9]*$//' <<<"$added" | sort -u)
-  errf=$(mktemp)
+  errf=$(scratch_mktemp)
   out=$("${SKILL_DRIFT:-$LAND_BIN/skill-drift}" --dups --json "${files[@]}" 2>"$errf") || rc=$?
-  f=$(lastline "$(cat "$errf")"); rm -f "$errf"
+  f=$(lastline "$(cat "$errf")")
   [ "$rc" -le 1 ] && jq -e .items >/dev/null 2>&1 <<<"$out" || fail dups "skill-drift --dups could not score the change (exit $rc): ${f:-$(lastline "$out")}. Nothing merged: land it from a machine with both dotfiles checkouts stowed"
   hits=$(jq -r --arg home "$HOME" --arg added "$added" '($added | split("\n")) as $new | .items[]
     | [.a, .b] | map(.at = "\(.file | sub("^~"; $home)):\(.line)") as $s
