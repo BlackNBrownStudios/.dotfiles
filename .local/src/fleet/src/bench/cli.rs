@@ -349,6 +349,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "loop-episodes" => op_loop(c)?,
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? => {}
+        op if super::rules_ops::owns(op) => return super::rules_ops::op(c),
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
@@ -416,7 +417,7 @@ pub(super) fn text_of(path: Option<&str>) -> Result<String, Fail> {
 }
 
 /// Every JSON value in the file a flag names.
-fn values_of(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
+pub(super) fn values_of(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> {
     board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
