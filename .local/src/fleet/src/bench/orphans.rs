@@ -1,7 +1,7 @@
 //! The chain event log's reopens (`row-last`) and board_orphan_started's first sightings
 //! (`orphan-held`), the readers chain.sh's row_last, orphan_firsts, orphan_sight, orphans_held and
 //! orphan_started_rows were. The jq that found the orphaned rows (row_owned) stays in chain.sh until
-//! its one home is out of fleet-dispatch's bash (P73); these take its rows as a JSON array. The
+//! its one home is out of fleet-dispatch's bash (P73); these take its rows as a JSON array (`--rows`) or the chain-links lines on stdin. The
 //! sightings code also keeps ready_unstarted_h's first sightings (ready.rs), under its own name.
 
 use crate::clock::epoch;
