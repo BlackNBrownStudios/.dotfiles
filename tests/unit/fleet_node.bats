@@ -365,6 +365,7 @@ homes_with_peer() {
 @test "a lease home that refuses this node's ssh login is named, and a worker that refuses is not" {
   lease_ready_all
   homes_with_peer 'kblack0610@host: Permission denied (publickey,password).'
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/ssh-add" && chmod +x "$SANDBOX/bin/ssh-add"
   run "$FLEET_NODE" ready
   assert_failure 1
   assert_output "node2 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra), so its sessions go uncounted here"

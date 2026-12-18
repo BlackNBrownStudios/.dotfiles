@@ -14,3 +14,13 @@ path=(${zsh_tool_path:|path} $path)
 if [ -z "${DIGITALOCEAN_ACCESS_TOKEN:-}" ] && [ -f "$HOME/.config/secrets/load-secrets.sh" ]; then
   . "$HOME/.config/secrets/load-secrets.sh"
 fi
+# One ssh-agent for every zsh and the systemd user services: the socket-activated ssh-agent.socket
+# (~/.config/environment.d/ssh-agent.conf). It is here, not in .zshrc, because `ssh <node> <command>`
+# reads only this file: without it that shell cannot sign with a passphrase-protected key, and each
+# refused try trips the far sshd's per-source penalty (ar-10105). A live forwarded agent still wins.
+_sys_agent="${XDG_RUNTIME_DIR:-/nonexistent}/ssh-agent.socket"
+if [[ -S "$_sys_agent" ]] && [[ -z "${SSH_CONNECTION:-}" || ! -S "${SSH_AUTH_SOCK:-}" ]]; then
+  export SSH_AUTH_SOCK="$_sys_agent"
+  unset SSH_AGENT_PID
+fi
+unset _sys_agent
