@@ -99,10 +99,6 @@ pub(crate) fn note(r: &Value) -> String {
     format!("5h {}, 7d {}", p("five_hour"), p("week_used"))
 }
 
-fn truthy(v: Option<&Value>) -> bool {
-    !matches!(v, None | Some(Value::Null) | Some(Value::Bool(false)))
-}
-
 /// `pick [name]`: the CLAUDE_CONFIG_DIR to use (empty: main), after `link`. Told, never refused: a
 /// human start goes ahead whatever the pace, and never moves to the paid Lazer reserve on its own;
 /// the hint names it, `cl --lazer` is the human's choice. The one automatic path onto Lazer is a
@@ -132,11 +128,7 @@ pub fn pick(c: &Ctx, name: &str) -> Result<String, i32> {
             "claude-acct: {name} would be refused an automatic start, {why}; this start goes ahead"
         );
     }
-    if !rows.is_empty()
-        && rows
-            .iter()
-            .all(|r| truthy(r.get("room").and_then(|m| m.get("capped"))))
-    {
+    if !rows.is_empty() && rows.iter().all(|r| r.at("room").at("capped").truthy()) {
         eprintln!(
             "claude-acct: every account is spent; cl --lazer runs Sonnet on the Lazer reserve, where dispatch passes already route Sonnet-lane items"
         );

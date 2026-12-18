@@ -545,7 +545,7 @@ struct FeedRow {
     /// None for a Focus row: the daily cockpit belongs to the profile, not a project.
     project: Option<String>,
     /// The sheet the row sits on, `human` or `agent`. Readers still write back through it
-    /// (`ptask --agent`, verdict keys), so it stays the file until the lane retires (ar-7683 P4).
+    /// (`ptask --owner`, verdict keys), so it stays the file until the lane retires (ar-7683 P4).
     lane: &'static str,
     /// The row's `#owner/<human|agent>` tag, `None` on a row with none, which its sheet owns:
     /// who does the row is `owner // lane` (README "The task row", owner).

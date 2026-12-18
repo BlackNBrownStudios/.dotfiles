@@ -28,7 +28,7 @@ upsert_why() {
 # no longer a prefix of, since board_upsert finds a row by its key.
 upsert_split() {
   local head=${2%%, *} title
-  title=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent propose -- "$head") && [ -n "$title" ] || return 1
+  title=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent propose -- "$head") && [ -n "$title" ] || return 1
   [[ "${title,,}" == "${1,,}"* ]] || return 1
   if [ "$title" = "$head" ]; then head=${2#"$head"}; printf '%s\t%s\n' "$title" "${head#, }"; else printf '%s\t%s\n' "$title" "$2"; fi
 }
@@ -103,7 +103,7 @@ board_upsert() {
       id=${twin%%$'\t'*}
       if [[ "$twin" == *$'\t'doing$'\t'* ]]; then
         say "$p: open twin $id of $hid left for triage"
-      elif $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent drop "$id" --dup "$hid" >/dev/null; then
+      elif $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent drop "$id" --dup "$hid" >/dev/null; then
         dropped=$((dropped + 1))
       else
         say "could not drop $id, a twin of $hid for $p"; failed+=("$p")
@@ -117,7 +117,7 @@ board_upsert() {
     id=; [ -n "$have" ] || id=$(awk -F'\t' -v c="$c" -v w="$TRIAGE_WRITER" '$2 == c && $3 == w { print $1; exit }' <<<"$closed")
     if [ -n "$id" ]; then
       if $BENCH_NOTES_CMD ptask "$KPI_BOARD" reopen "$id" --why "fleet-bench: $p red again" >/dev/null; then
-        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${detail[@]}" "${sym[@]}" >/dev/null; then
+        if $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent edit "$id" --text "$text$(upsert_reason "$p" "$id" "$bare")" "${detail[@]}" "${sym[@]}" >/dev/null; then
           reopened=$((reopened + 1))
         else
           say "edit failed for reopened $p ($id)"; failed+=("$p")
@@ -128,7 +128,7 @@ board_upsert() {
     fi
     if [ -z "$have" ]; then
       rc=0 why=$(upsert_why "$p" "$pri")
-      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p") || rc=$?
+      out=$(AGENTCTL_NAME="$TRIAGE_WRITER" $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$text $pri" "${detail[@]}" "${sym[@]}" ${why:+--why "$why"} --origin "$TRIAGE_WRITER" --cause "$c" --key "$p") || rc=$?
       case $rc in
         0) added=$((added + 1)) ;;
         3) if upsert_owned "$p" "$out"; then owned=$((owned + 1)); else failed+=("$p"); fi ;;
@@ -221,7 +221,7 @@ board_members() {
 # edit failed, said.
 upsert_edit() {
   local out
-  out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent edit "$1" "${@:3}") || { say "edit failed for $2"; return 1; }
+  out=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent edit "$1" "${@:3}") || { say "edit failed for $2"; return 1; }
   [[ "$out" != 'already detailed'* ]] || return 2
 }
 
@@ -387,7 +387,7 @@ triage_twins() {
     sheet=${route#human:}
     have=$(board_key_rows "$sheet" --sheet 2>/dev/null </dev/null) || continue
     key_row_id "$have" "$key" >/dev/null && id=$(key_row_id "$agent" "$key") || continue
-    $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent drop "$id" --why "moved to the $sheet sheet" >/dev/null 2>&1 </dev/null \
+    $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent drop "$id" --why "moved to the $sheet sheet" >/dev/null 2>&1 </dev/null \
       || say "twin: could not drop the agent row for $key"
   done <<<"$1"
   [ -n "$2" ] || return 0
@@ -745,7 +745,7 @@ triage_backfill() {
   local dry=$1 line scope title raw cause key c id lane marker_id='<!-- id:([^ ]+)'
   while IFS= read -r line; do
     IFS=$'\t' read -r scope _ _ title raw cause _ <<<"$line"
-    lane=(); [ "$scope" = - ] || lane=("$scope")
+    lane=(); [ "$scope" = - ] || lane=(--owner "$scope")
     if [ -z "$cause" ] && [[ $title =~ $BOARD_KEY_ERE ]]; then
       # a runner's key carries the space after `is` (fix(runner): gc is ): cut it, so the
       # cause matches board_upsert's pass key (fix.runner:gc+is, never fix.runner:gc+is+)
@@ -769,7 +769,7 @@ triage_backfill() {
 # triage_snap <dry> <causes> -> one pass. It reads each source once into its own locals (ar-7459:
 # reading them twice cost about 12s a pass), which triage_hold_rows, triage_retire and log_lines read
 # through bash's dynamic scope while triage_act runs: TRIAGE_BOARD (the agent board rows prefixed
-# "--agent", each with its cause and origin columns, triage_backfill's stamps among them, then the sheet's
+# "agent" (the owner), each with its cause and origin columns, triage_backfill's stamps among them, then the sheet's
 # prefixed "-"; TRIAGE_BOARD_READ 0 when the board is unreadable), TRIAGE_MEMBERS (board_members of those rows,
 # which key_rows and group_live read; TRIAGE_MEMBERS_READ 0 when the feed is unreadable),
 # TRIAGE_T, TRIAGE_ITEMS (TRIAGE_ITEMS_READ 0 when the queue is unreadable), TRIAGE_HOLDS
@@ -785,7 +785,7 @@ triage_snap() {
   TRIAGE_GONE=$(triage_reset_gone "$1")
   if [ -z "$2" ] && [ -d "$TRIAGE_WATCH_STATE" ] && TRIAGE_BOARD=$(board_key_rows "$KPI_BOARD"); then
     TRIAGE_BOARD_READ=1
-    TRIAGE_BOARD=$(sed 's/^/--agent\t/' <<<"$TRIAGE_BOARD")
+    TRIAGE_BOARD=$(sed 's/^/agent\t/' <<<"$TRIAGE_BOARD")
     # The human sheet too: a row an earlier triage wrote there (a spent cause, a tripped watch) is closed
     # the same way once its red is gone. An unreadable sheet is skipped, never a reason to keep the agent rows.
     sheet=$(board_key_rows "$KPI_BOARD" --sheet 2>/dev/null </dev/null) && TRIAGE_BOARD+=$'\n'$(sed 's/^/-\t/' <<<"$sheet")
@@ -942,7 +942,7 @@ triage_retire() {
       fi
     fi
     if [ "$dry" = 1 ]; then echo "retire: $key"; TRIAGE_RETIRED=$((TRIAGE_RETIRED + 1)); continue; fi
-    if $BENCH_NOTES_CMD ptask "$KPI_BOARD" $scope done "$row" --proof "run:fleet-bench-triage-$(date -d "@$t" +%F)" >/dev/null; then
+    if $BENCH_NOTES_CMD ptask "$KPI_BOARD" ${scope:+--owner "$scope"} done "$row" --proof "run:fleet-bench-triage-$(date -d "@$t" +%F)" >/dev/null; then
       TRIAGE_RETIRED=$((TRIAGE_RETIRED + 1))
     else
       say "retire: could not close $key"

@@ -185,7 +185,7 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
   run cmd_reap
   assert_success
   refute_output --partial 'closed game'
-  run grep -c 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # NEGATIVE CONTROL: released, the same item's row closes on its merge proof.
   stub agent-hold 'exit 0'

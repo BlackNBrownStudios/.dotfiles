@@ -132,7 +132,7 @@ fn a_hand_sessions_want_and_plan_phase_take_the_one_path() {
             &h,
             "agent-queue",
             &env,
-            &["--agent"],
+            &["--owner", "agent"],
             &["--origin", "plan"],
             text,
         )

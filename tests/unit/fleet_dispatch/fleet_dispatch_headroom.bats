@@ -76,7 +76,7 @@ load 'main'
   assert_output --partial 'trainee pool dry since '
   assert_equal "${lines[-1]}" '  gm-3 (game, waits): #after/2026-11-23 never clears: after 2026-11-23: no board row has that id; a date is an at gate: #at/2026-11-23/HHMM'
   # Negative control: with the gate gone (and the next pass's record), the dry pool alone trips nothing.
-  notes ptask game --agent tag --remove after/2026-11-23 gm-3
+  notes ptask game --owner agent tag --remove after/2026-11-23 gm-3
   run row_state_write; assert_success
   run cmd_starved
   assert_success
@@ -507,7 +507,7 @@ load 'main'
   row unity-core-playground agent pg-1 '- [ ] fix(ci): the probe first <!-- id:pg-1 -->'
   row unity-core-playground agent pg-2 '- [ ] feat(tools): then its retry #after/pg-1 <!-- id:pg-2 -->'
   row unity-core-playground agent pg-3 '- [ ] feat(tools): then its timeout #tier/3 #after/pg-1 <!-- id:pg-3 -->'
-  notes ptask unity-core-playground --agent done pg-1
+  notes ptask unity-core-playground --owner agent done pg-1
 
   run t3_rows ''
   assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pg-3 true,skill null'

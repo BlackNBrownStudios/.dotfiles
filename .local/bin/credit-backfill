@@ -273,16 +273,17 @@ propose_criteria() {
 
 # --- apply ---
 
-# ptask <project> [--agent] <args>... -> notes ptask on the project's lab profile.
+# ptask <project> [--owner agent] <args>... -> notes ptask on the project's lab profile.
 ptask() { local p="$1"; shift; notes --profile "$(project_field "$p" lab)" ptask "$p" "$@"; }
 
-# add_row <project> <lane> <text> -> the new row's id (an open twin's id when one exists), or fail.
+# add_row <project> <human|agent|""> <text> -> the new row's id (an open twin's id when one exists), or fail.
 add_row() {
-  local p="$1" lane="$2" text="$3" detail=() out rc=0 id
+  local p="$1" lane="$2" text="$3" detail=() on=() out rc=0 id
+  [ "$lane" != agent ] || on=(--owner agent)
   if [ "${#text}" -gt 80 ]; then
     detail=(--detail "$text"); text="${text:0:80}"; [[ "$text" != *' '* ]] || text="${text% *}"
   fi
-  out="$(ptask "$p" $lane add --origin credit-backfill "${detail[@]}" -- "$text${4:+ $4}" 2>&1)" || rc=$?
+  out="$(ptask "$p" "${on[@]}" add --origin credit-backfill "${detail[@]}" -- "$text${4:+ $4}" 2>&1)" || rc=$?
   # The id token of the row's trailing marker, read whole as notes' marker_token does.
   id="$(sed -nE '/.*<!--(.*[[:space:]])?id:([^[:space:]]+).*/{s//\2/p;q;}' <<<"$out")"
   [ "$rc" != 4 ] || { echo "credit-backfill: in the outbox, so the line stays pending until inbox-triage files it: $text" >&2; return 1; }
@@ -324,10 +325,10 @@ close_row() {
   if [ -z "$on" ] && [[ "$4:$5" == *:pr:* ]]; then echo "credit-backfill: $id (${5%% *}): no merge day in the PR store, closed today" >&2; fi
   case "$4:$5" in
     open:*) return 0 ;;
-    deferred:why:*) ptask "$p" --agent drop "$id" --why "${5#why:}" ;;
-    *:unverified:*) ptask "$p" --agent done "$id" --unverified "${5#unverified:}" ;;
-    *:pr:*) ptask "$p" --agent done "$id" --proof "$5" ${on:+--on "$on"} ;;
-    *) ptask "$p" --agent done "$id" --unverified "backfilled by credit-backfill with no proof" ;;
+    deferred:why:*) ptask "$p" --owner agent drop "$id" --why "${5#why:}" ;;
+    *:unverified:*) ptask "$p" --owner agent done "$id" --unverified "${5#unverified:}" ;;
+    *:pr:*) ptask "$p" --owner agent done "$id" --proof "$5" ${on:+--on "$on"} ;;
+    *) ptask "$p" --owner agent done "$id" --unverified "backfilled by credit-backfill with no proof" ;;
   esac >/dev/null
 }
 
@@ -363,12 +364,12 @@ cmd_apply() {
         else
           area="$sys"; [ "$area" != - ] || area="${epic_sys[$key]:-$prj}"
           text="$(typed "$text" "$area" "$( [[ "$key" == std:* ]] && echo chore || echo feat)")" || exit 1
-          id="$(add_row "$prj" --agent "$text" "#size/$size${eid:+ #of/$eid}")" || id=""
+          id="$(add_row "$prj" agent "$text" "#size/$size${eid:+ #of/$eid}")" || id=""
         fi
         if [ -n "$id" ]; then
           # An open story an item works on is started, so dispatch does not start it a second time.
           if [ "$st" != open ]; then close_row "$slug" "$prj" "$id" "$st" "$proof"
-          elif [ "$item" != - ]; then ptask "$prj" --agent start "$id" >/dev/null 2>&1; fi
+          elif [ "$item" != - ]; then ptask "$prj" --owner agent start "$id" >/dev/null 2>&1; fi
           [ "$item" = - ] || agent-queue set "$item" row="$prj:$id" project="$prj" >/dev/null
         fi ;;
     esac
@@ -415,7 +416,7 @@ redate_day() {
 
 # redate_ptask <project> <proof> <args>... -- the writer on the board a line lives on: a story is on the
 # agent board, an epic (its proof is plan:<name>) on the project's own sheet.
-redate_ptask() { local p="$1" lane=--agent; [[ "$2" != plan:* ]] || lane=""; shift 2; ptask "$p" $lane "$@"; }
+redate_ptask() { local p="$1"; local -a lane=(--owner agent); [[ "$2" != plan:* ]] || lane=(); shift 2; ptask "$p" "${lane[@]}" "$@"; }
 
 # redate propose: one line per applied closed row whose `done:` day is not its PR's merge day.
 # The old day is read through the writer's own --dry-run, so a row that is not on the sheet

@@ -769,7 +769,7 @@ fn a_why_drop_names_each_waiter_with_its_lanes_command() {
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(
         notes[0].starts_with("sc-2 waits on sc-1")
-            && notes[0].contains("notes ptask scratch --agent tag --remove after/sc-1 sc-2"),
+            && notes[0].contains("notes ptask scratch --owner agent tag --remove after/sc-1 sc-2"),
         "{}",
         notes[0]
     );

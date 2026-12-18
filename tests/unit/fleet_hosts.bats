@@ -827,6 +827,17 @@ YAML
 }
 
 @test "fleet_ssh_why names a refused login, an unknown host key or an unresolved address with rc 0, and a host down, slow or off the roster with rc 1" {
+  # A refused login with no ssh-agent (ssh-add -l rc 2) or an empty one (rc 1) names the agent first, which a
+  # passphrase-protected key needs (ar-10105); with a key in the agent (rc 0) it says to authorize the key.
+  stub ssh-add 'exit 2'
+  run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
+  assert_success
+  assert_output "hp-victus refuses this machine's ssh login, and this shell reaches no ssh-agent (SSH_AUTH_SOCK), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
+  stub ssh-add 'exit 1'
+  run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
+  assert_success
+  assert_output "hp-victus refuses this machine's ssh login, and this shell's ssh-agent holds no key (ssh-add), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
+  stub ssh-add 'exit 0'
   run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
