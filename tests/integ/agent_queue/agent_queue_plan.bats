@@ -178,6 +178,21 @@ load 'common'
   [ "$(field "$(item queued kb-p3)" after)" = kb-p2 ]
 }
 
+@test "add --plan queues afresh a phase whose started row's item closed not ok, warning how to return the row (ar-10444)" {
+  story_notes; echo 20 > "$NOTES_FIXTURE/story.seq"
+  P="$SANDBOX/kb.md"
+  printf '# K\n\nepic: lv-1\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two (after 1; needs one)\n' > "$P"
+  jq -n '{rows: [{project: "level", profile: "bnb", owner: "agent", id: "lv-7", state: "doing", tags: ["of/lv-1"],
+    text: "feat(x): the first thing, reworded (P1, K)", details: []}], done: []}' > "$NOTES_FIXTURE/board.json"
+  # The row's item is here and was cancelled: the row is stale, not on its way from another host.
+  mix_done 2026-12-17 lv-7 board:level:lv-7 "feat(x): the first thing, reworded (P1, K)"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_success
+  assert_output --partial "its item lv-7 closed not ok: queued the phase afresh (notes ptask level unstart lv-7 returns the row)"
+  [ -n "$(item queued kb-p1)" ]
+  [ "$(field "$(item queued kb-p2)" after)" = kb-p1 ]
+}
+
 @test "add --plan --phase on a phase whose gated row holds it and no item does refuses naming the row, with no shell error" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
