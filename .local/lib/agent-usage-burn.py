@@ -1237,7 +1237,7 @@ def first_turn_summary(fc, first_by_origin):
     return {"sessions": len(fc), "p10": q(0.1),
             "median": int(statistics.median(fc)) if fc else None, "p90": q(0.9),
             "by_origin": {k: {"sessions": len(v), "median": int(statistics.median(v))}
-                          for k, v in sorted(first_by_origin.items(), key=lambda x: -len(x[1]))}}
+                          for k, v in sorted(first_by_origin.items(), key=lambda x: (-len(x[1]), x[0]))}}
 
 
 def burn_report_tail(start, end, acc, d, roll, ctx_all, env, home):
