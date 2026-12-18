@@ -59,8 +59,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/state.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/facts.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/collect.sh"
@@ -77,8 +75,8 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 
 # sess_store <op> [flag value | word]... -> `fleet-sessions store <op>`, the Rust core (the fleet crate's src/sessions/):
 # the git and forge helpers (repo_slug, forge_of, default_base, fetch_once), the PR-queue reads (train_of, queued_in,
-# landing_of, queue_place, merge_queued, pr_item, refused_wait), the PR store and its fills, the PRs a session or its items hold and the handed-on reads (lib/facts.sh pass_store: repo_prs, prs_fill, session_prs, sibling_pr, handed_item, handed_on and the rest), PR proof (landed_named, phases_name), the landing reads of an open PR (lib/facts.sh train_lapse, critical_of, pr_owner, pr_wait, pr_not_here), the run ledger reads (lib/facts.sh pass_store: runs_all, branch_runs, gate_ci, open_pr_ci), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/facts.sh: the asks, heavy,
-# restored and parked panes, store_tops), the bucket classifier (lib/facts.sh session_bucket), the gate, wait, wake and handoff reads (lib/facts.sh live_wait and the wrappers below it) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
+# landing_of, queue_place, merge_queued, pr_item, refused_wait), the PR store and its fills, the PRs a session or its items hold and the handed-on reads (lib/core.sh pass_store: repo_prs, prs_fill, session_prs, sibling_pr, handed_item, handed_on and the rest), PR proof (landed_named, phases_name), the landing reads of an open PR (lib/core.sh train_lapse, critical_of, pr_owner, pr_wait, pr_not_here), the run ledger reads (lib/core.sh pass_store: runs_all, branch_runs, gate_ci, open_pr_ci), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/core.sh: the asks, heavy,
+# restored and parked panes, main health, activity_line, phases_word; collect.sh store_tops), the bucket classifier (lib/core.sh session_bucket), the gate, wait, wake and handoff reads (lib/core.sh live_wait and the wrappers below it) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
 # skew; its failure is the caller's (the unbuilt front: cargo build --release --locked --manifest-path
 # .local/src/fleet/Cargo.toml). The pass cache dirs and the settings are shell variables, so each call carries them as flags.
 sess_store() { "$SESSIONS_BIN/fleet-sessions" store "$@"; }
@@ -309,7 +307,7 @@ NUDGES="$LEDGER/nudges.jsonl"
 # and @fleet_labels, so the window-status format (.tmux.conf) and agent-panel show them. It is a
 # projection, never read back as a fact. Targets are <server>/<session>:<window>.
 
-# STORE_TOPS: the stores' roots, read once per process by store_tops (lib/facts.sh), as store_landed runs per
+# STORE_TOPS: the stores' roots, read once per process by store_tops (lib/core.sh), as store_landed runs per
 # session and per edited repo.
 STORE_TOPS=""
 

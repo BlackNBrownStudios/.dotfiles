@@ -1,9 +1,9 @@
-//! The git facts a session's row reads (lib/facts.sh `git_facts` and what it calls): HEAD's PR out
+//! The git facts a session's row reads (once lib/facts.sh `git_facts` and what it calls): HEAD's PR out
 //! of the pass's PR store (`pr_of_head`, `pr_for_head`, `pr_holding_head`), how far the branch is
 //! behind its base (`sync_facts`), the dirty names a reason lists (`dirty_names`), whether a HEAD
 //! past its merged PR is nothing new (`merged_inpr`), a worker's checkout read from the row it
 //! pushed (`worker_git_facts`, `worker_clone`), and the dotfiles checkouts off their default branch
-//! (`off_default_checkouts`). lib/facts.sh keeps one-line wrappers under the old names.
+//! (`off_default_checkouts`). lib/core.sh keeps one-line wrappers under the old names.
 //!
 //! The dirty paths and the unlanded-file count stay in `fleet-worker-panel.sh` (`dirty_paths`,
 //! `unlanded_files`): that text is also run on each fleet worker, so it cannot become Rust-only
@@ -25,7 +25,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// `${s#*/}`: `s` without its first path part, as a default base `origin/main` is read as `main`.
-fn after_slash(s: &str) -> &str {
+pub(super) fn after_slash(s: &str) -> &str {
     s.split_once('/').map_or(s, |(_, rest)| rest)
 }
 
@@ -33,7 +33,7 @@ fn git_out(dir: &str, args: &[&str]) -> Option<String> {
     stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
 }
 
-/// `dir` has the commit `sha` (facts.sh has_commit), without a lazy fetch of a missing one.
+/// `dir` has the commit `sha` (once facts.sh has_commit), without a lazy fetch of a missing one.
 pub fn has_commit(dir: &str, sha: &str) -> bool {
     git::git_ok_env(
         dir,
