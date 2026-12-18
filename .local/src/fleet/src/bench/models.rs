@@ -626,9 +626,9 @@ fn pair_set(ctx: &Ctx, items: &[&It], rs: &[Run]) -> BTreeSet<Pair> {
     pairs
 }
 
-/// A model ran the item: a start stamped its model, or a session worked it.
+/// A model ran the item: a start stamped its model, a session worked it, or the gateway metered it.
 fn ran_on_a_model(v: &Value) -> bool {
-    v.at("model").as_str().is_some_and(|m| !m.is_empty()) || !sids(v).is_empty()
+    v.at("model").as_str().is_some_and(|m| !m.is_empty()) || !sids(v).is_empty() || metered(v)
 }
 
 pub fn models_json(i: &Inputs) -> Result<Value, String> {
@@ -1409,6 +1409,7 @@ mod tests {
             r#"{"slug":"c","outcome":"unrated","finished":"2026-12-01T00:00:00Z"}"#,
             r#"{"slug":"d","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s2"}"#,
             r#"{"slug":"e","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s3"}"#,
+            r#"{"slug":"f","outcome":"no-pr","finished":"2026-12-01T00:00:00Z","gateway_cost_usd":"0.2"}"#,
         ]
         .iter()
         .map(|s| v(s))
@@ -1422,10 +1423,10 @@ mod tests {
             .iter()
             .map(|r| format!("{}:{}", r.at("model").text(), r.at("done").text()))
             .collect();
-        assert_eq!(rows, ["opus:1", "sonnet:1", "unrecorded:1"]);
+        assert_eq!(rows, ["opus:1", "sonnet:1", "unrecorded:2"]);
         assert_eq!(
             unrecorded_share(&j).to_json(),
-            r#"{"unrecorded_model_share":{"7d":0.333,"28d":null,"n":3}}"#
+            r#"{"unrecorded_model_share":{"7d":0.5,"28d":null,"n":4}}"#
         );
         assert_eq!(unrecorded_share(&v(r#"{"models":[]}"#)).to_json(), "{}");
     }
