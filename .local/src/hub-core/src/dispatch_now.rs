@@ -75,16 +75,16 @@ fn num(v: &Value) -> String {
     }
 }
 
-/// Which limit held the pass, from the words `fleet-dispatch headroom` gives `held` and its
-/// `held_kind`: `pace`, `units`, `load`, or `gate` for any other hold (an account, fleet-assess,
-/// an unreadable fleet state). None when nothing held it.
+/// Which limit held the pass, from `fleet-dispatch headroom`'s `held` and its `held_kind`, a
+/// gates.tsv id: `pace`, `units`, the machine gate when it held on load, or `gate` for any other
+/// hold (an account, fleet-assess, an unreadable fleet state). None when nothing held it.
 fn binding_of(h: &Value) -> Option<&'static str> {
     let held = h["held"].as_str().filter(|s| !s.is_empty())?;
     match h["held_kind"].as_str() {
         None => None,
-        Some("slots") if held.starts_with("pace target") => Some("pace"),
-        Some("slots") => Some("units"),
-        Some("load") => Some("load"),
+        Some("pace") => Some("pace"),
+        Some("units") => Some("units"),
+        Some("machine") if held.starts_with("load ") => Some("load"),
         Some(_) => Some("gate"),
     }
 }
@@ -255,7 +255,7 @@ mod tests {
     fn the_run_units_bind_when_the_pass_says_every_one_is_used() {
         let l = limits(&headroom(
             json!("run units: every one of the 6 is used"),
-            json!("slots"),
+            json!("units"),
         ));
         let bound: Vec<_> = l
             .iter()
@@ -278,7 +278,7 @@ mod tests {
     fn the_pace_target_and_the_load_bind_apart() {
         let pace = limits(&headroom(
             json!("pace target: 50 live sessions, the pace target is 50"),
-            json!("slots"),
+            json!("pace"),
         ));
         assert_eq!(
             pace.iter()
@@ -289,7 +289,7 @@ mod tests {
         );
         let load = limits(&headroom(
             json!("load 19.4 over the 12.6 cap"),
-            json!("load"),
+            json!("machine"),
         ));
         assert_eq!(
             load.iter()
@@ -305,7 +305,7 @@ mod tests {
     fn a_hold_that_is_no_limit_is_a_gate_row_and_nothing_held_binds_none() {
         let gate = limits(&headroom(
             json!("account claude: weekly pace"),
-            json!("account"),
+            json!("room"),
         ));
         let g = gate.iter().find(|l| l.binding).unwrap();
         assert_eq!(

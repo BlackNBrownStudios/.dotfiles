@@ -368,20 +368,18 @@ fn history_reads_days_in_order_and_skips_bad_files() {
     assert_eq!(missing, None);
 }
 
-/// A runner that answers every command the same, and records it.
-struct Fixed(Result<String, String>);
+/// A runner whose asks are the store at its path (none for None), and runs nothing else.
+struct Fixed(Option<PathBuf>);
 impl Runner for Fixed {
     fn run(&self, argv: &[String]) -> Result<String, String> {
         // The janitor's topic: quiet, so these tests read asks alone.
         if argv[0] == "curl" {
             return Ok(String::new());
         }
-        match argv.join(" ").as_str() {
-            "agent-ask list --all --open" => self.0.clone(),
-            // The answered read: the same failure, else none answered.
-            "agent-ask list --all --answered --since 14d" => self.0.clone().map(|_| String::new()),
-            other => panic!("unexpected command: {other}"),
-        }
+        panic!("unexpected command: {}", argv.join(" "))
+    }
+    fn asks(&self) -> Option<PathBuf> {
+        self.0.clone()
     }
 }
 
@@ -404,14 +402,15 @@ fn a_needs_session_takes_its_transcripts_open_dialog() {
 }
 
 #[test]
-fn state_reads_asks_live_and_names_a_failed_read() {
+fn state_reads_asks_live_and_drops_the_snapshots_unreadable_flag() {
     let dir = std::env::temp_dir().join(format!("hub-core-state-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let f = dir.join("state.json");
-    // The snapshot holds an ask already answered and lacks one filed since.
+    // The snapshot holds an ask already answered and lacks one filed since; the flag its own
+    // asks read left is moot, as the asks are read live.
     std::fs::write(
         &f,
-        r#"{"asks":[{"id":"old"}],"unreadable":[],"sessions":[]}"#,
+        r#"{"asks":[{"id":"old"}],"unreadable":["agent-ask","agent-queue"],"sessions":[]}"#,
     )
     .unwrap();
     let tsv = "new\tdotfiles\t\tpending\tquestion\tWhich one?\ta|b\t\t\t\ta\t\
@@ -425,7 +424,8 @@ fn state_reads_asks_live_and_names_a_failed_read() {
         janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let state = |f: &Path, r: &Fixed| state_with(f, r, &signals, 0, (vec![], vec![]));
-    let s = state(&f, &Fixed(Ok(tsv.into())));
+    let store = TestAsks::new("state", tsv);
+    let s = state(&f, &Fixed(Some(store.0.clone())));
     assert_eq!(s["asks"].as_array().unwrap().len(), 1);
     assert_eq!(s["asks"][0]["id"], "new");
     assert_eq!(s["asks"][0]["question"]["text"], "Which one?");
@@ -436,22 +436,18 @@ fn state_reads_asks_live_and_names_a_failed_read() {
     assert_eq!(s["asks"][0]["judge"], "take-recommend");
     assert_eq!(s["answered_asks"], json!([]));
     assert_eq!(s["parked"], json!([]));
-    let s = state(&f, &Fixed(Err("agent-ask: not found".into())));
+    assert_eq!(s["unreadable"], json!(["agent-queue"]));
+    let s = state(&f, &Fixed(None));
     assert_eq!(s["asks"], json!([]));
     assert_eq!(s["answered_asks"], json!([]));
     assert_eq!(s["parked"], json!([]));
-    assert_eq!(
-        s["unreadable"],
-        json!(["agent-ask"]),
-        "named once for both reads"
-    );
     std::fs::write(
         &f,
         r#"{"sessions":[{"target":"hub/a:1","bucket":"NEEDS"}]}"#,
     )
     .unwrap();
     let answered = (vec![live("hub/a:1", '~', None)], vec![]);
-    let s = state_with(&f, &Fixed(Ok(tsv.into())), &signals, 0, answered);
+    let s = state_with(&f, &Fixed(Some(store.0.clone())), &signals, 0, answered);
     assert_eq!(s["sessions"][0]["bucket"], "WORKING");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -470,12 +466,19 @@ fn state_splits_one_open_read_into_pending_and_parked() {
         janitor_topic: Some("http://ntfy.test/janitor/json".into()),
     };
     let ruled = "R1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\t\thuman\tjudge\t\t\t\ttaste\tonly you know\tin session: b\t\t";
-    // R2 is parked, R1 is not (parked_until is empty on an ask that is not parked).
+    // R2 is parked, R1 is not.
     let tsv = format!(
-        "{ruled}\n{}\t2026-12-18T02:00:00Z\n",
+        "{ruled}\n{}\t2099-01-01T00:00:00Z\n",
         ruled.replacen("R1", "R2", 1)
     );
-    let s = state_with(&f, &Fixed(Ok(tsv)), &signals, 0, (vec![], vec![]));
+    let store = TestAsks::new("split", &tsv);
+    let s = state_with(
+        &f,
+        &Fixed(Some(store.0.clone())),
+        &signals,
+        0,
+        (vec![], vec![]),
+    );
     let ids = |k: &str| -> Vec<String> {
         s[k].as_array()
             .unwrap()
@@ -632,7 +635,7 @@ fn watch_survives_missing_files() {
     let w = watch(
         Path::new("/nonexistent/state.json"),
         Path::new("/nonexistent/log"),
-        &Fixed(Err("not run".into())),
+        &Fixed(None),
     );
     assert_eq!(w.state, Value::Null);
     assert!(w.transitions.is_empty());
@@ -834,50 +837,70 @@ fn an_ask_says_what_the_judge_did_or_would_do() {
 }
 
 #[test]
-fn a_read_asks_for_the_set_it_wants_and_a_failed_read_is_an_error() {
-    struct Seen(std::cell::RefCell<Vec<String>>);
-    impl Runner for Seen {
-        fn run(&self, argv: &[String]) -> Result<String, String> {
-            self.0.borrow_mut().push(argv.join(" "));
-            Err("agent-ask: not found".into())
-        }
-    }
-    let r = Seen(Default::default());
-    for set in [
-        AskSet::Pending,
-        AskSet::Parked,
-        AskSet::All,
-        AskSet::Answered,
-    ] {
-        assert!(ask_list(&r, set).is_err());
-    }
+fn a_read_takes_the_set_it_wants_from_the_store_and_none_without_one() {
+    let now = chrono::Local::now()
+        .format("%Y-%m-%dT%H:%M:%S%z")
+        .to_string();
+    let row = |id: &str, status: &str, answered: &str, parked: &str| {
+        let mut c = vec![""; fleet_tools::ask::list::COLUMNS.len()];
+        let (i, p) = (
+            |k: &str| {
+                fleet_tools::ask::list::COLUMNS
+                    .iter()
+                    .position(|c| *c == k)
+                    .unwrap()
+            },
+            "bnb",
+        );
+        c[i("id")] = id;
+        c[i("project")] = p;
+        c[i("status")] = status;
+        c[i("question")] = "Which?";
+        c[i("answered_at")] = answered;
+        c[i("parked_until")] = parked;
+        c.join("\t")
+    };
+    let tsv = [
+        row("A", "pending", "", ""),
+        row("B", "pending", "", "2099-01-01T00:00:00Z"),
+        row("C", "answered", &now, ""),
+        row("D", "answered", "2020-01-01T00:00:00-0800", ""),
+        row("E", "cancelled", "", ""),
+    ]
+    .join("\n");
+    let store = TestAsks::new("sets", &tsv);
+    let r = Fixed(Some(store.0.clone()));
+    let ids = |set| {
+        let mut v: Vec<String> = ask_list(&r, set).into_iter().map(|a| a.id).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(ids(AskSet::Pending), ["A"]);
+    assert_eq!(ids(AskSet::Open), ["A", "B"]);
+    assert_eq!(ids(AskSet::Parked), ["B"]);
     assert_eq!(
-        *r.0.borrow(),
-        [
-            "agent-ask list --all --pending",
-            "agent-ask list --all --parked",
-            "agent-ask list --all",
-            "agent-ask list --all --answered --since 14d"
-        ]
+        ids(AskSet::Answered),
+        ["C"],
+        "an answer older than the window is cut"
     );
+    assert_eq!(ids(AskSet::All), ["A", "B", "C", "D", "E"]);
+    let parked = ask_list(&r, AskSet::Open)
+        .into_iter()
+        .find(|a| a.id == "B")
+        .unwrap();
+    assert_eq!(parked.parked_until, "2099-01-01T00:00:00Z");
+    assert!(ask_list(&Fixed(None), AskSet::All).is_empty());
 }
 
 #[test]
 fn a_trace_is_worded_in_rows_and_a_missing_call_says_none() {
-    struct Json(&'static str);
-    impl Runner for Json {
-        fn run(&self, argv: &[String]) -> Result<String, String> {
-            assert_eq!(argv.join(" "), "agent-ask trace A1 --json");
-            Ok(self.0.into())
-        }
-    }
-    let bare = ask_trace(&Json(r#"{"events":[{"at":"2026-11-05T14:00:07-0800","event":"filed","detail":"d"}],"call":null}"#), "A1").unwrap();
+    let bare = trace_of(r#"{"events":[{"at":"2026-11-05T14:00:07-0800","event":"filed","detail":"d"}],"call":null}"#).unwrap();
     assert_eq!(
         bare.timeline,
         [("11-05 14:00:07 filed".to_string(), "d".to_string())]
     );
     assert!(bare.call.is_none() && bare.langfuse.is_none());
-    let full = ask_trace(&Json(r#"{"events":[],"langfuse":"https://lf/x","call":{"id":"c1","gen_ai.request.model":"m","duration_ms":1500,"cost_usd":0.034,"gen_ai.usage.input_tokens":10,"gen_ai.usage.output_tokens":2,"prompt":"judge","prompt_sha":"abcdef0123","exit":0,"raw":"ok"}}"#), "A1").unwrap();
+    let full = trace_of(r#"{"events":[],"langfuse":"https://lf/x","call":{"id":"c1","gen_ai.request.model":"m","duration_ms":1500,"cost_usd":0.034,"gen_ai.usage.input_tokens":10,"gen_ai.usage.output_tokens":2,"prompt":"judge","prompt_sha":"abcdef0123","exit":0,"raw":"ok"}}"#).unwrap();
     let call: Vec<String> = full
         .call
         .unwrap()
@@ -900,16 +923,13 @@ fn a_trace_is_worded_in_rows_and_a_missing_call_says_none() {
         (full.langfuse.as_deref(), full.call_json.as_str()),
         (Some("https://lf/x"), "ok")
     );
-    let javascript = ask_trace(
-        &Json(r#"{"events":[],"langfuse":"javascript:alert(1)","call":null}"#),
-        "A1",
-    )
-    .unwrap();
+    let javascript =
+        trace_of(r#"{"events":[],"langfuse":"javascript:alert(1)","call":null}"#).unwrap();
     assert!(
         javascript.langfuse.is_none(),
         "only an http link is offered"
     );
-    assert!(ask_trace(&Json("not json"), "A1").is_err());
+    assert!(trace_of("not json").is_err());
 }
 
 #[test]

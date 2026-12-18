@@ -22,7 +22,7 @@
 //! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
 //! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
 //! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
-//! - `health-rows --parts FILE --tags FILE`: each part joined to the watches that probe it.
+//! - `health-rows` and `health-coverage`: fleet-bench health's join, reds_ops.rs.
 //! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
 //!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
 //!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
@@ -345,7 +345,6 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "finding-blind" => op_blind(c)?,
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
-        "health-rows" => op_health(c)?,
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
@@ -496,13 +495,6 @@ fn op_loop(c: &Call) -> Result<(), Fail> {
     let (f, r) = (values_of(c, "--findings")?, values_of(c, "--responses")?);
     let eps = findings::loop_episodes(&f, &r, t, since, &limits_of(c)?).map_err(Fail::Read)?;
     print_lines(&eps)
-}
-
-fn op_health(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--parts", "--tags"])?;
-    let (parts, tags) = (need(c, "--parts")?, need(c, "--tags")?);
-    let (parts, tags) = (text_of(Some(parts))?, text_of(Some(tags))?);
-    print(&findings::health_rows(&parts, &tags))
 }
 
 /// sample.sh's readers; false for an op that is not one.

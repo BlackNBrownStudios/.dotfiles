@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # lessons - hand a session the lessons that fit its work, and archive the ones nothing uses.
 #
-#   lessons pick [-n N] [--matched] FILE [TEXT...]
+#   lessons pick [-n N] [--matched] [--min-terms K] FILE [TEXT...]
 #       N lessons (default 5) from FILE: the ones sharing the most distinctive words with TEXT
 #       first, then the newest, each cut to 200 chars (at a sentence end when one falls past 100). --matched: no newest, nothing if none match.
+#       A match shares two of TEXT's distinct terms (one for a one-term TEXT; a term is a word of
+#       4+ chars, not a stopword); --min-terms K raises that to K for a TEXT of more than K terms.
 #       A lesson a supersedes marker names (see chains) is never handed out.
 #   lessons dup MEMORY_FILE FILE
 #       "<cosine> <line> <first line>" of the bullet or heading in FILE the memory file restates most
@@ -185,9 +187,11 @@ END {
     sc[r] = 0; norm = 1.2 * (0.25 + 0.75 * len[r] / avg)
     for (j = 1; j <= m; j++) if ((r, j) in hit) sc[r] += idf[j] * hit[r, j] * 2.2 / (hit[r, j] + norm)
   }
-  # A match shares two of the query words (one, for a one-word query) and scores at least
-  # half the best: one shared word is as often chance as topic.
-  for (r = 1; r <= n; r++) { nh = 0; for (j = 1; j <= m; j++) if ((r, j) in hit) nh++; if (nh < (m > 1 ? 2 : 1)) sc[r] = 0 }
+  # A match shares two of the query terms (one, for a one-term query; mint, for a query of more
+  # than mint terms) and scores at least half the best: one shared term is as often chance as
+  # topic, and so are two in a long prompt.
+  need = (m < 2 ? m : (m > mint ? mint : 2))
+  for (r = 1; r <= n; r++) { nh = 0; for (j = 1; j <= m; j++) if ((r, j) in hit) nh++; if (nh < need) sc[r] = 0 }
   best = 0; for (r = 1; r <= n; r++) if (sc[r] > best) best = sc[r]
   got = 0
   while (got < want) {
@@ -526,11 +530,14 @@ cmd_fat() {
 }
 
 cmd_pick() {
-  local want=5 only=0 file
+  local want=5 only=0 mint=2 file
   while [ $# -gt 0 ]; do
     case "$1" in
       -n) want="$2"; shift 2 ;;
       --matched) only=1; shift ;;
+      --min-terms)
+        case "${2:-}" in ''|*[!0-9]*|0*) echo "lessons pick: --min-terms takes a number above 0" >&2; return 2 ;; esac
+        mint="$2"; shift 2 ;;
       -h|--help) usage ;;
       *) break ;;
     esac
@@ -538,7 +545,7 @@ cmd_pick() {
   file="${1:-}"; [ -n "$file" ] || usage 2
   shift
   [ -r "$file" ] || return 0
-  LC_ALL=C awk -v want="$want" -v only="$only" -v query="$*" "$TOK$PARSE$PICK" "$file"
+  LC_ALL=C awk -v want="$want" -v only="$only" -v mint="$mint" -v query="$*" "$TOK$PARSE$PICK" "$file"
 }
 
 # Appends one delivery line; the month file is append-only, so concurrent preflights are safe.

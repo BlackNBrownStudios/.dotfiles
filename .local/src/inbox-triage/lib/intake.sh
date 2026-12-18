@@ -86,7 +86,7 @@ intake_keep() {
 file_typed() {
   local to
   [ "$DRY" = 0 ] || printf '%s\x1f%s\x1f%s\x1f%s\0' "$1" "$2" "$3" '{"action":"typed"}' | intake_put
-  if is_session "$3"; then to=(--lane agent); else to=(--want "$(want_channel "$1")"); fi
+  if is_session "$3"; then to=(--owner agent); else to=(--want "$(want_channel "$1")"); fi
   file_line "$1" "$2" "$3" "${to[@]}" --why typed
   case $? in
     "$GATE_RC") say "$1: left in place, the board's intake refused it: $2" ;;

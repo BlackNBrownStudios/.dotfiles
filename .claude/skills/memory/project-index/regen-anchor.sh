@@ -114,7 +114,7 @@ if command -v jq >/dev/null 2>&1 && [ -f "$MAP_FILE" ]; then
 fi
 case "$TRACKER" in
   none) TRACKER="" ;;
-  board) TRACKER="board - \`notes ptask $PROJECT --agent list\`" ;;
+  board) TRACKER="board - \`notes ptask $PROJECT --owner agent list\`" ;;
 esac
 # newest outcomes month (agentctl-session-outcomes, nightly). Names sort by date.
 LATEST_OUTCOMES=$(ls "$OUTCOMES_DIR" 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}\.jsonl$' | tail -1 || true)

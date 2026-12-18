@@ -503,7 +503,7 @@ pub fn move_line(
     raw: &str,
 ) -> Result<i32> {
     // The project sheet is a ptask sheet, so its write holds the ptask lock too, taken before the
-    // outbox's as every ptask verb takes them (`ptask --agent add` appends here under its ptask
+    // outbox's as every ptask verb takes them (`ptask --owner agent add` appends here under its ptask
     // lock). Taken the other way round, a triage move and an agent add deadlock.
     let _sheet = p.lock(project_tasks::LOCK)?;
     let _lock = lock(p)?;

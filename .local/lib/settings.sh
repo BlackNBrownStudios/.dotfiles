@@ -346,6 +346,14 @@ _settings_scan() {
         elif ((f <= now && now < u)); then win[$k]="$v"$'\twindow '"$u"
         fi
     done < "$SETTINGS_OVERRIDES"
+    # one key reads its own row, not a walk of every registry key: `settings --json` scans twice a key,
+    # so the walk made it quadratic (ar-10212)
+    if [[ "$1" != *. ]]; then
+        if [[ -v win[$1] ]]; then printf '%s\t%s\n' "$1" "${win[$1]}"
+        elif [[ -v std[$1] ]]; then printf '%s\t%s\toverride\n' "$1" "${std[$1]}"
+        fi
+        return 0
+    fi
     for k in "${_ST_KEYS[@]}"; do
         if [[ -v win[$k] ]]; then printf '%s\t%s\n' "$k" "${win[$k]}"
         elif [[ -v std[$k] ]]; then printf '%s\t%s\toverride\n' "$k" "${std[$k]}"

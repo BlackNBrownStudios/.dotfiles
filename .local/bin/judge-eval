@@ -861,6 +861,19 @@ main() {
 # JE_TMP: the run's one scratch dir, which eval_json and kpi_json collect under; the EXIT trap removes it however
 # the run ends (bash runs it on a fatal TERM, INT or HUP too). Per-call dirs a killed run never reached the rm of
 # stayed in /tmp (9 on hp-victus, ar-10138). No signal trap: one holds the signal until the foreground jq ends.
-JE_TMP="$(mktemp -d)" || exit 1
+# A KILL runs no trap (notes-cli's 20s bound on inbox-triage, the OOM killer), and its 24 MB stayed in tmpfs, one a
+# minute, until the slice's shmem tripped fleet-homes-ready (ar-10035). So the dir is named for the run's pid, and
+# a run starts by removing the dirs of pids no longer running.
+je_reclaim() {
+  local d pid
+  for d in "${TMPDIR:-/tmp}"/judge-eval.*.*; do
+    [ -d "$d" ] || continue
+    pid="${d##*/judge-eval.}"; pid="${pid%%.*}"
+    case "$pid" in '' | *[!0-9]*) continue ;; esac
+    ps -p "$pid" >/dev/null 2>&1 || rm -rf -- "$d"
+  done
+}
+je_reclaim
+JE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/judge-eval.$$.XXXXXX")" || exit 1
 trap 'rm -rf -- "$JE_TMP"' EXIT
 main "$@"

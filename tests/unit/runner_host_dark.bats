@@ -19,7 +19,7 @@ setup() {
 for a in "$@"; do
   case $a in query=*) q=${a#query=}; printf '%s\n' "$q" >> "$FIX/queries" ;; start=*) s=${a#start=} ;; end=*) e=${a#end=} ;; step=*) st=${a#step=} ;; esac
 done
-inst() { jq -Rn '{status:"success",data:{resultType:"vector",result:[inputs | select(length > 0) | split(" ") | {metric:{host:.[0]},value:[0,.[1]]}]}}' < "$FIX/$1" 2>/dev/null; }
+inst() { jq -Rn '{status:"success",data:{resultType:"vector",result:[inputs | select(length > 0) | split(" ") | {metric:{host:.[0]},value:[0,.[1]]}]}}' 2>/dev/null < "$FIX/$1"; }
 case ${s:-} in
   ?*)
     awk -v s="$s" -v e="$e" -v st="$st" 'FILENAME == ARGV[1] { gap[$1] = 1; next }

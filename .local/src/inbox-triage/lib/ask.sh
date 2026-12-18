@@ -22,7 +22,7 @@ ask() {
     proof_why "$3: its prompt did not render"
     return 1
   fi
-  wd="$(mktemp -d)"; err="$(mktemp)"
+  wd="$(scratch_mktemp -d)"; err="$(scratch_mktemp)"
   # shellcheck disable=SC2086 # a word list by design, overridable in tests
   OUT="$(cd "$wd" && $cmd --rendered-prompt "$1" -p <<<"$prompt" 2>"$err")"; rc=$?
   [ -s "$err" ] && head -n 20 "$err" >&2
@@ -130,7 +130,7 @@ ask_project() {
   if [ "$DRY" = 1 ]; then printf 'would ask [%s] %s\n' "$*" "$q"; ASKED=$((ASKED + 1)); return 0; fi
   # Not this runner's session or pane: the ask is the line's, and the triage runner must not read
   # as blocked on it.
-  errf="$(mktemp)"
+  errf="$(scratch_mktemp)"
   if id="$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind approval --project "$1" \
       --options "$opts" --recommend "$1" --why "${why:-the likeliest of the projects it could be}" --context "$context" \
       --resume 'run:agentctl-inbox-triage --answer' -- "$q" 2>"$errf" | tail -n 1)" && [ -n "$id" ]; then
@@ -164,7 +164,7 @@ file_line() {
   if [ "$DRY" = 1 ]; then
     printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1)); return 0
   fi
-  errf="$(mktemp)"
+  errf="$(scratch_mktemp)"
   if out="$(notes ptask "$p" --exact file "$@" -- "$raw" 2>"$errf")"; then
     rm -f -- "$errf"
     printf '%s\n' "$out"
@@ -205,12 +205,12 @@ link_item() {
   [ -n "$slug" ] && [ -n "$id" ] || return 0
   had="$(agent-queue show "$slug" --json 2>/dev/null </dev/null | jq -r '.row // empty' 2>/dev/null)" || had=''
   if [ -n "$had" ] && [ "$had" != "$p:$id" ]; then
-    if out="$(notes ptask "$p" --agent drop --why "a second story row of item $slug, which works $had" -- "$id" 2>&1 </dev/null)"; then
+    if out="$(notes ptask "$p" --owner agent drop --why "a second story row of item $slug, which works $had" -- "$id" 2>&1 </dev/null)"; then
       say "$p: $id dropped, a second story row of item $slug, which works $had"
       FILED_ROWS=0 FILED_ID=''
       [ "${had%%:*}" != "$p" ] || FILED_ID="${had#*:}"
     else
-      say "$p: $id is a second story row of item $slug, which works $had, and was not dropped ($(tail -n 1 <<<"$out")): notes ptask $p --agent drop --why \"a second story row of item $slug\" -- $id"
+      say "$p: $id is a second story row of item $slug, which works $had, and was not dropped ($(tail -n 1 <<<"$out")): notes ptask $p --owner agent drop --why \"a second story row of item $slug\" -- $id"
     fi
     return 0
   fi
@@ -264,7 +264,7 @@ move_out() {
   local p="$1" raw="$2" text="$3" why="$4" tagged="${5:-}" out err rc errf
   MOVED_RAW="$raw"
   if [ "$DRY" = 1 ]; then printf 'would move [outbox -> %s] %s\n' "$p" "$raw"; ROUTED=$((ROUTED + 1)); return 0; fi
-  errf="$(mktemp)"
+  errf="$(scratch_mktemp)"
   if out="$(notes outbox move --project "$p" --why "$why" -- "$raw" 2>"$errf")"; then
     rm -f -- "$errf"
     printf '%s\n' "$out"
@@ -296,7 +296,7 @@ is_proposal() { is_session "$1" && [[ "$(untagged "$1")" == epic\(* ]]; }
 apply_proposal() {
   local action="$1" id="$2" dest="$3" rows="$4" why="$5" how="$6" epics="$7" board="$8"
   local p r epic eid rc src="$from" idf
-  local -a args=(--lane human) rowv
+  local -a args=(--owner human) rowv
   PROPOSAL_DEST=""
   case "$action" in
     file|dup) ;;
@@ -326,7 +326,7 @@ apply_proposal() {
     IFS=$'\x1e' read -r -a rowv <<<"$rows"
     epic=""
     for r in "${rowv[@]}"; do [[ "$(untagged "$r")" == epic\(* ]] && { epic="$r"; break; }; done
-    idf="$(mktemp)"
+    idf="$(scratch_mktemp)"
     # In this shell, not `$(...)`, so EPIC_TWIN and EPIC_WHY reach here.
     epic_new "$p" "$(clean 150 <<<"${epic:-$text}")" >"$idf"; rc=$?
     eid="$(<"$idf")"; rm -f -- "$idf"
@@ -357,7 +357,7 @@ similar_rows() {
   local n="$1" p="$2" text="$3" out="" got lane
   local -a on
   for lane in human agent; do
-    on=(); [ "$lane" = agent ] && on=(--agent)
+    on=(); [ "$lane" = agent ] && on=(--owner agent)
     got="$(notes ptask "$p" "${on[@]}" similar --top "$INBOX_SIMILAR_TOP" -- "$text" 2>&1)" || {
       say "$p: notes ptask similar failed (an old notes? notes-bootstrap --build-only): $(tail -n 1 <<<"$got")"
       return 1
@@ -476,7 +476,7 @@ answer() {
   IFS=$'\x1f' read -r p lane ty <<<"$row"
   move_out "$p" "$raw" "$text" "$how" || return 1
   raw="$MOVED_RAW"
-  file_line "$p" "$raw" "$text" --dup "$id" --lane "$lane" --why "$how" || return 1
+  file_line "$p" "$raw" "$text" --dup "$id" --owner "$lane" --why "$how" || return 1
   [ "$ty" = decide ] || return 0
   pt "$p" "$lane" done "$id" --proof "ingest:$(date +%F)"
 }

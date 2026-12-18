@@ -71,7 +71,8 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
   assert_line --index 0 --profile
   assert_line --index 1 bnb
   assert_line --index 3 unity-core-playground
-  assert_line --index 4 --agent
+  assert_line --index 4 -- --owner
+  assert_line --index 5 agent
   assert_line --partial 'quarantine ends 2026-11-24: 3 entries of this row stop being quarantined then and count as red'
   assert_line -- '- [ ] fix(tests): BossPlayTests fails #of/ucp-9 <!-- id:ucp-1 -->'
   refute_output --partial 'id:ucp-10'
@@ -134,7 +135,7 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
   run cat "$SANDBOX/notes.log"
   assert_line --partial 'quarantine ends 2026-11-24: 2 entries of this row and of the rows closed into it or sent to it from the agent board (ucp-60) stop'
   assert_line -- '- [ ] fix(tests): a (agent row ucp-60) <!-- id:ucp-61 -->'
-  refute_line --partial -- '--agent'
+  refute_line --partial -- '--owner'
 }
 
 @test "an owner dropped naming the rows its work moved to hands its entries to the first open one" {

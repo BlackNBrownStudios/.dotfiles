@@ -363,7 +363,7 @@ take_epic() {
     | [.id, (.type // "-"), ((.size // "-") | ascii_downcase)] | @tsv' <<<"$leaves")
   if [ -n "$repeat" ]; then
     for k in "${taggable[@]}"; do
-      np "$prof" ptask "$project" --agent tag --add requested "$k" >/dev/null 2>&1 || say "epic $id: could not tag $k #requested"
+      np "$prof" ptask "$project" --owner agent tag --add requested "$k" >/dev/null 2>&1 || say "epic $id: could not tag $k #requested"
     done
     [ "${#taggable[@]}" = 0 ] || logline "took epic $id on $project on the board: ${taggable[*]} tagged #requested"
   fi
@@ -504,7 +504,7 @@ stranded_merged() {
   elif ! r=$(merge_proof_branch "$dir"); then out="no $MERGE_PROOF_REMOTE branch to prove on in $dir"
   elif ! out=$(merge_proof "$dir" "${ref##*#}" "$r" "$oid" 2>&1); then :
   else
-    [ "$lane" = agent ] && flag=(--agent)
+    [ "$lane" = agent ] && flag=(--owner agent)
     out=$(np "$prof" ptask "$project" "${flag[@]}" done "$key" --proof "pr:$ref commit:${oid:0:12}" 2>&1) && {
       candidates_drop "$project" "$lane" "$key"
       logline "closed $project $lane row, its stranded PR already merged: $key ($ref)"
@@ -554,7 +554,7 @@ promote_wait() {
   bake=$(bake_wait "$(promote_feed 2>/dev/null | jq -r --arg p "$project" --arg k "$key" \
     'first(.rows[]? | select(.project == $p and .id == $k) | .details // [] | join("\n")) // empty' 2>/dev/null)" "${afters[@]}")
   [ -n "$bake" ] || return 0
-  # shellcheck disable=SC2086 # $flag is promote's lane flag: one word (--agent) or none
+  # shellcheck disable=SC2086 # $flag is promote's lane flag: two words (--owner agent) or none
   np "$prof" ptask "$project" $flag tag --add "$bake" "${brm[@]}" "$key" >/dev/null 2>&1 ||
     { say "skip $project: $key waits until #$bake (its needs: line), but that tag could not go on its row"; return 1; }
   say "skip $project: $key waits until #$bake: its needs: line asks that long after ${afters[*]#after/} merged"
@@ -579,7 +579,7 @@ promote() {
   local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=() passed=() restart='' closed=''
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .lane <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
-  ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--agent)
+  ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--owner agent)
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [ -n "$line" ] || { say "skip $project: $key is not on the $lane board"; return 1; }
   # A hand start (cmd_start, PROMOTE_RESTART) of a row left started after its item closed cancelled or

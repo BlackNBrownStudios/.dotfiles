@@ -507,9 +507,9 @@ load 'common'
   printf '%s\n' '{"trackers":{"dotfiles":{"owner":"agent-runtime"},"agent-runtime":{"repo":"dotfiles","lab":"x"}}}' > "$PROJECT_MAP_FILE"
   local id; id="$("$AGENT_ASK" post --project dotfiles --options 'go=run it|later=wait' 'free?')"
   "$AGENT_ASK" answer "$id" later 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
-  assert_called 'notes ptask agent-runtime --agent add'
+  assert_called 'notes ptask agent-runtime --owner agent add'
   assert_called "chore(ask): free? -> answered: later (ask $id)"
-  refute grep -q 'ptask dotfiles --agent add' "$NOTES_FIXTURE/calls.log"
+  refute grep -q 'ptask dotfiles --owner agent add' "$NOTES_FIXTURE/calls.log"
 }
 
 @test "answer: the judge's answer to an ask queue items hold releases them like the human's" {

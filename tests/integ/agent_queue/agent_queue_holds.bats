@@ -1158,7 +1158,7 @@ nrun() {
   run "$AQ" outbox-filed mine level:lv-50 blocker=yes
   assert_success
   assert_output "level:$row after/lv-50"
-  assert_called "ptask level --agent tag --add after/lv-50 --remove outbox/mine $row"
+  assert_called "ptask level --owner agent tag --add after/lv-50 --remove outbox/mine $row"
   # Then the row reads as any #after/ wait: pending while lv-50 is open.
   printf '{"rows":[{"project":"level","lane":"agent","id":"lv-50","state":"open","tags_cased":[]}]}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" gate --json after/lv-50

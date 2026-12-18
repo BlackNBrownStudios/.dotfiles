@@ -542,7 +542,7 @@ fn a_text_edit_keeps_the_rows_reason_unless_it_types_a_reason_or_a_priority() {
 #[test]
 fn a_text_edit_keeps_the_rows_owner_unless_it_types_one() {
     // ar-10181: on a one-sheet board the #owner/ tag is the row's lane, and fleet-triage's
-    // `--agent edit --text` of a red's row dropped it, so the row read as the human lane:
+    // `--owner agent edit --text` of a red's row dropped it, so the row read as the human lane:
     // reds_unfixed lost its owner row and triage's next agent-lane edit failed.
     let old = "check(watch): x tripped #size/s #owner/agent <!-- id:ar-1 -->";
     assert_eq!(
