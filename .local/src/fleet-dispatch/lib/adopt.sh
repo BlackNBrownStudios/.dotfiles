@@ -214,20 +214,27 @@ human_merges_pr() {
     { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
 }
 
+# live_after <item json> -> the first slug of its after: that is live (queued, running, review); rc 1 when none is.
+live_after() {
+  local a
+  for a in $(jq -r '.after // ""' <<<"$1"); do
+    [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { echo "$a"; return 0; }
+  done
+  return 1
+}
+
 # stack_held <slug> <item json> <color> <cause> -- own_parked_pr's owner waits: the item is after: a live item
-# (queued, running, review). A lander (cause land or conflict) waits on that alone: agent-land's stack_gate
+# (live_after). A green PR's lander (cause land) waits on that alone: agent-land's stack_gate
 # exits 4 until that item closes ok, so a lander now spends a try for nothing. Its session wound down on that
-# exit 4; the first pass after the after: item closes ok starts the lander. A fix-ci try (cause fix-ci) waits
+# exit 4; the first pass after the after: item closes ok starts the lander (headless first). A conflicting PR
+# is not held here: its lander is requeued at once and waits queued on the same after: (own_parked_pr). A fix-ci try (cause fix-ci) waits
 # only while the PR is red on nothing but checks red on its base too (base_red_only): that red is the base's,
 # which the after: item is fixing, and a try each pass found nothing of the branch's to fix, spent its
 # DISPATCH_FIX_TRIES and asked the human (ar-10115). A red of its own still gets fix-ci, so it is green when
 # that item lands. Says it once on the item's note. Fails when no after: item is live.
 stack_held() {
-  local a on='' pr note base
-  for a in $(jq -r '.after // ""' <<<"$2"); do
-    [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { on=$a; break; }
-  done
-  [ -n "$on" ] || return 1
+  local on pr note base
+  on=$(live_after "$2") || return 1
   pr=$(jq -r '.pr // ""' <<<"$2")
   note="PR $pr $3, stacked: its lander starts once $on closes ok"
   if [ "$4" = fix-ci ]; then
@@ -387,13 +394,17 @@ pr_snap_live() {
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
-# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
-# conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
+# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green PR
+# whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
+# A conflicting one is requeued at once, its note naming that item: the queue's after: hold (hold.rs after_hold,
+# ar-10426) keeps its lander from starting until that item closes ok, and the review -> queued move is the one event
+# a coordinator on any machine reads (the chain record and store-sync's pull feed), where a note in review woke none
+# while the item sat 1h with a dead session and a conflicted PR (ar-9876).
 # A red one gets no fix-ci try then either while its every red check is red on its base too (stack_held, ar-10115).
 # The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 kind=gate owner verb color cause tries human howners esc open pr project note where why='' clear=()
+  local slug=$1 it=$3 head=$4 kind=gate owner verb color cause tries human howners esc open pr project note where held why='' clear=()
   # INFRA (PR_STATE_JQ, or a FAIL of jobs that ran no step or stopped at the image pull, unstarted_cut):
   # the runners' red, where fix-ci finds nothing to fix (2026-11-25: #3516, #3538 and #3576 spent two
   # tries each, every job cancelled at ~617s). Its failed jobs are rerun once per head (infra_rerun); a
@@ -416,11 +427,9 @@ own_parked_pr() {
   ! human_merges_pr "$it" "$owner" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
-  [ -n "$head" ] && [ "$2" != unrecorded ] && { { [ "$owner" != land ] && [ "$cause" != fix-ci ]; } || ! stack_held "$slug" "$it" "$color" "$cause"; } || return 0
+  [ -n "$head" ] && [ "$2" != unrecorded ] && { { [ "$cause" != land ] && [ "$cause" != fix-ci ]; } || ! stack_held "$slug" "$it" "$color" "$cause"; } || return 0
   case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
-  IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
-  tries=${tries%% *}
-  [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
+  IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[(.[$f] // "" | split(" ")[0] // "" | if test("^[0-9]+$") then . else "0" end), .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while its ask is open (or unread), or recorded none (a row's stamp); one answered whose retry left this head asks again, as an approval.
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
@@ -436,11 +445,12 @@ own_parked_pr() {
     [ "$color" != green ] || ! headless_land "$slug" "$it" "$pr" "$head" || return 0
     # A tier-3 lander runs on claude: agent-land's Review line comes from /code-review high, which a headless harness cannot run.
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || clear+=(agent=claude); stamp_workflow_scope "$it" "$pr" clear
+    held=$(live_after "$it") && held="; it starts once $held closes ok"
     agent-queue set "$slug" "${owner}_tries=$((tries + 1)) $head$why" "pr_owner=$owner" mode=oneshot "${clear[@]}" \
-      "note=PR $pr $color at ${head:0:12}; $verb try $((tries + 1)) of $DISPATCH_FIX_TRIES" >/dev/null || return 0
+      "note=PR $pr $color at ${head:0:12}; $verb try $((tries + 1)) of $DISPATCH_FIX_TRIES$held" >/dev/null || return 0
     agent-queue move "$slug" queued --cause "$cause" --if review >/dev/null || return 0
-    logline "reaped $2: queue item $slug requeued for $verb, PR $pr $color at ${head:0:12} (try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
-    dispatch_event requeued "$project" "PR $color with nobody on it: $verb try $((tries + 1))" --item "$slug" --pr "$pr" --sha "$head"
+    logline "reaped $2: queue item $slug requeued for $verb, PR $pr $color at ${head:0:12} (try $((tries + 1)) of $DISPATCH_FIX_TRIES)$held"
+    dispatch_event requeued "$project" "PR $color with nobody on it: $verb try $((tries + 1))$held" --item "$slug" --pr "$pr" --sha "$head"
     echo "$verb queue item $slug (PR $pr $color at ${head:0:12}, try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
     return 0
   fi
