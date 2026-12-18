@@ -588,7 +588,7 @@ pub(crate) fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
     }
     // A park hides the ask from Needs you, so an ask work waits on is never parked: it is answered
     // or cancelled (plan swift-panda P3). A board that cannot be read parks nothing.
-    if let Some(why) = park_refusal(env, &ask) {
+    if let Some(why) = board::park_refusal(env, &ask) {
         say(format!("agent-ask park: {why}"));
         return 1;
     }
@@ -609,23 +609,6 @@ pub(crate) fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
         date_local(&at, "+%a %b %-d %H:%M")
     ));
     0
-}
-
-/// Why ask `a` must not be parked: the work that waits on it, or a board that could not be read;
-/// None when nothing waits on it.
-fn park_refusal(env: &Env, a: &Ask) -> Option<String> {
-    let id = a.get("id");
-    match env.blocked_by(a) {
-        None => Some(format!(
-            "the board could not be read, so {id} stays unparked: no park hides work that waits on it"
-        )),
-        Some(w) if w.is_empty() => None,
-        Some(w) => Some(format!(
-            "{id} blocks {} ({}); a park would hide it from Needs you, so answer or cancel it",
-            w.len(),
-            ask_blocks::named(&w, 5)
-        )),
-    }
 }
 
 pub fn park(env: &Env, words: &[String]) -> Out {
@@ -1040,7 +1023,7 @@ impl Expiry {
             .entry(row.clone())
             .or_insert_with(|| board::row_dropped(notes, codes, &row))
             .clone()?;
-        (!blocks_any(env, ask)?).then_some((row, why))
+        (!board::blocks_any(env, ask)?).then_some((row, why))
     }
 
     /// Unparks a parked ask that work now waits on, with its line in `out`: the work waits on an
@@ -1098,7 +1081,7 @@ impl Expiry {
         }
         // Work waiting on it waits on the answer: a park would hide its blocker and a cancel leave
         // it waiting on nothing. A board that cannot be read parks and closes nothing.
-        if blocks_any(env, ask) != Some(false) {
+        if board::blocks_any(env, ask) != Some(false) {
             return None;
         }
         Some(if ask.get("parked_by") == "idle" {
@@ -1116,11 +1099,6 @@ impl Expiry {
             )
         })
     }
-}
-
-/// Whether any work waits on the ask (`Env::blocked_by`); None when the board could not be read.
-fn blocks_any(env: &Env, ask: &Ask) -> Option<bool> {
-    Some(!env.blocked_by(ask)?.is_empty())
 }
 
 /// Why an ask is moot, when the sheet row or the landed work it asked about already settled it.
@@ -1196,7 +1174,7 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
 /// Append one line to a pending ask's context, " - <text>", under the ask's lock, so a later item
 /// joins an open ask; `--options` adds that line's answers in the same write (ar-10079). Exit 1,
 /// nothing written, when the ask is gone or not pending, or is a decision sheet a line of which
-/// other work waits behind (`sheet_shut`); 2 on a bad call; 3 when the write failed or the board
+/// other work waits behind (`board::sheet_shut`); 2 on a bad call; 3 when the write failed or the board
 /// could not be read for a sheet.
 pub fn line(env: &Env, words: &[String]) -> Out {
     let (spec, id, text) = match options::line_args(words) {
@@ -1210,7 +1188,7 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
     };
-    if let Some(rc) = sheet_shut(env, &env.ask(&f)) {
+    if let Some(rc) = board::sheet_shut(env, &env.ask(&f)) {
         return (String::new(), rc);
     }
     let rc = set::locked(&f, false, || {
@@ -1234,34 +1212,6 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         _ => eprintln!("agent-ask: {id} is not pending; nothing added"),
     }
     (String::new(), rc)
-}
-
-/// The exit `line` gives a decision sheet that takes no line: 1 when other work waits behind a row
-/// on it (`Blocks::behind`), 3 when the board could not be read; None for an ask that is no sheet,
-/// or a sheet no work waits behind. Such a row keeps a sheet to itself, so its ask stays one decision
-/// that names what waits on it and sorts first in Needs you, never one line among many (ar-8625 sat
-/// on a shared sheet with 29 rows behind it; plan swift-panda P3). fleet-dispatch's `sheet_put`
-/// gates the row before it adds the line, so the row's own wait counts, and on 1 it tries the next
-/// sheet or opens one.
-fn sheet_shut(env: &Env, a: &Ask) -> Option<i32> {
-    // A closed sheet is refused under the lock; it needs no board read.
-    if !a.get("question").starts_with(SHEET_Q) || a.get("status") != "pending" {
-        return None;
-    }
-    let id = a.get("id");
-    let Some(b) = env.blocks() else {
-        eprintln!("agent-ask line: the board could not be read, so nothing added to sheet {id}");
-        return Some(3);
-    };
-    let w = b.behind(id);
-    if w.is_empty() {
-        return None;
-    }
-    eprintln!(
-        "agent-ask line: other work waits behind a row on sheet {id} ({}), so it takes no other line",
-        ask_blocks::named(&w, 5)
-    );
-    Some(1)
 }
 
 /// The ids in the batch file's second column.
@@ -1384,7 +1334,7 @@ fn batch_park_left(env: &Env, file: &str) {
             continue;
         }
         // The board is read once, and only when some ask is left to park.
-        match blocks_any(env, &a) {
+        match board::blocks_any(env, &a) {
             None => {
                 eprintln!("agent-ask batch: the board could not be read; parked nothing, so no ask work waits on is hidden");
                 return;

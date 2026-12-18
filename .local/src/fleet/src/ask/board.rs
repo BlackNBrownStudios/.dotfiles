@@ -1,12 +1,13 @@
 //! What the board says of an ask's task row, for `expire` (due.rs): the row the task works, whether
 //! it was dropped with its work handed to no other row, and what each ask blocks (`read_blocks`).
 
-use super::due::{queue_item, row_named, rows_named};
+use super::due::{queue_item, row_named, rows_named, SHEET_Q};
 use super::reply::oneline;
 use super::sys::{self, Env, Opt};
 use crate::json;
 use crate::queue::store;
-use agent_core::ask_blocks::Blocks;
+use agent_core::ask_blocks::{self, Blocks};
+use agent_core::asks::Ask;
 
 /// The board row an ask's task works: the task itself when it is a row id, else its queue item's
 /// `row:` (`<project>:<id>`). None for no task, or an item the queue does not show.
@@ -125,6 +126,56 @@ fn blocks_of(feed: &str) -> Option<Blocks> {
         );
     }
     Some(b)
+}
+
+/// Why ask `a` must not be parked: the work that waits on it, or a board that could not be read;
+/// None when nothing waits on it.
+pub(super) fn park_refusal(env: &Env, a: &Ask) -> Option<String> {
+    let id = a.get("id");
+    match env.blocked_by(a) {
+        None => Some(format!(
+            "the board could not be read, so {id} stays unparked: no park hides work that waits on it"
+        )),
+        Some(w) if w.is_empty() => None,
+        Some(w) => Some(format!(
+            "{id} blocks {} ({}); a park would hide it from Needs you, so answer or cancel it",
+            w.len(),
+            ask_blocks::named(&w, 5)
+        )),
+    }
+}
+
+/// Whether any work waits on the ask (`Env::blocked_by`); None when the board could not be read.
+pub(super) fn blocks_any(env: &Env, ask: &Ask) -> Option<bool> {
+    Some(!env.blocked_by(ask)?.is_empty())
+}
+
+/// The exit `line` gives a decision sheet that takes no line: 1 when other work waits behind a row
+/// on it (`Blocks::behind`), 3 when the board could not be read; None for an ask that is no sheet,
+/// or a sheet no work waits behind. Such a row keeps a sheet to itself, so its ask stays one decision
+/// that names what waits on it and sorts first in Needs you, never one line among many (ar-8625 sat
+/// on a shared sheet with 29 rows behind it; plan swift-panda P3). fleet-dispatch's `sheet_put`
+/// gates the row before it adds the line, so the row's own wait counts, and on 1 it tries the next
+/// sheet or opens one.
+pub(super) fn sheet_shut(env: &Env, a: &Ask) -> Option<i32> {
+    // A closed sheet is refused under the lock; it needs no board read.
+    if !a.get("question").starts_with(SHEET_Q) || a.get("status") != "pending" {
+        return None;
+    }
+    let id = a.get("id");
+    let Some(b) = env.blocks() else {
+        eprintln!("agent-ask line: the board could not be read, so nothing added to sheet {id}");
+        return Some(3);
+    };
+    let w = b.behind(id);
+    if w.is_empty() {
+        return None;
+    }
+    eprintln!(
+        "agent-ask line: other work waits behind a row on sheet {id} ({}), so it takes no other line",
+        ask_blocks::named(&w, 5)
+    );
+    Some(1)
 }
 
 #[cfg(test)]

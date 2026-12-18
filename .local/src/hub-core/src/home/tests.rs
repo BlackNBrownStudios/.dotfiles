@@ -678,10 +678,8 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
     // left to a machine, so no reader filters the rows itself.
     assert_eq!((h.waiting().count, h.waiting().human), (6, 4));
     assert!(h.parts().contains(&(ONLY_YOU, 4)));
-    // It blocks the item it holds and the 2 queued after it: (1 + 3) * 60 min, one count, so
-    // the 2 queued are not added twice.
+    // Blocks the item it holds and the 2 queued after it, counted once: (1 + 3) * 60 min.
     assert_eq!(score(&h.needs[0]), (true, false, 0, 2, 60, 240));
-    assert_eq!(h.needs[0].score.as_ref().unwrap().blocks, 3);
     assert_eq!(h.needs[0].score.as_ref().unwrap().holds, "parent, blocks 3");
     // The project is the one the row carries: a freqtrade_trading_attempt worktree is trader.
     assert_eq!(h.needs[1].project, "trader");

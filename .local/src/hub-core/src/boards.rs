@@ -373,8 +373,6 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
                 choices: list(f[6]),
                 queue_item: col(7),
                 recommended: col(10),
-                // A re-ask after a cancel carries the first ask's time (`first_asked`), so its
-                // age is the whole wait.
                 created: crate::fleet::ts(if at(34).is_empty() { at(11) } else { at(34) }),
                 answered_at: crate::fleet::ts(at(8)),
                 delivery: col(27),
