@@ -697,40 +697,6 @@ cmd_reopen() {
   echo "$slug: board row ${row#*:} started again"
 }
 
-# migrate-waiting -> the slug of each item it moved, one a line. waiting/ is no state any more (ar-10133): a wait on
-# the human is an ask, and the item it stopped waits in queued/ held on its ask:<id> tag. Each item still in the
-# retired waiting/ goes to queued/ as a move back to the queue does (its session and run fields go), its
-# `requeued:` the time it began to wait, so an ask answered since reads undelivered (fleet-dispatch
-# ask_answered_requeue). A slug live in another state is a stale copy: it closes cancelled. fleet-dispatch's reap
-# runs it each pass and parks each slug it prints on its ask (reap_migrate_waiting); waiting/ goes once empty.
-cmd_migrate_waiting() {
-  local f slug st dest rows=()
-  [ -d "$AQ_DIR/waiting" ] || return 0
-  lock
-  for f in "$AQ_DIR"/waiting/*.md; do
-    [ -f "$f" ] || continue
-    slug="$(fm_get "$f" slug)"; [ -n "$slug" ] || slug="$(basename "$f" .md | sed 's/^[0-9]\{8\}-[0-9]\{6\}-//')"
-    if [ -n "$(find_item "$slug")" ]; then
-      fm_set "$f" status cancelled; fm_set "$f" finished "$(now_utc)"
-      fm_set "$f" note "a stale copy in the retired waiting/ of an item live elsewhere (ar-10133)"
-      dest="$(move_to "$f" done)" || die "could not move $f"
-      item_event item-moved "$dest" --to done --why "waiting -> done (cancelled): stale copy of a live item (ar-10133)"
-      continue
-    fi
-    st="$(fm_get "$f" started)"
-    fm_set "$f" requeued "$(fm_get "$f" waiting)"
-    [ -n "$(fm_get "$f" requeued)" ] || fm_set "$f" requeued "$(now_utc)"
-    [ -z "$st" ] || [ -n "$(fm_get "$f" first_started)" ] || fm_set "$f" first_started "$st"
-    header_del "$f" session window started waiting review origin lane_run host desk_start share_door compact_window pos
-    dest="$(move_to "$f" queued)" || die "could not move $f"
-    item_event item-moved "$dest" --to queued --why "waiting -> queued: on ask (the retired waiting/, ar-10133)"
-    rows+=("$dest"); echo "$slug"
-  done
-  rmdir "$AQ_DIR/waiting" 2>/dev/null || true
-  unlock
-  for f in ${rows[@]+"${rows[@]}"}; do mark_row "$f" start; done
-}
-
 # unland_pr <slug> <done file> <owner>/<repo>#<N> <status> -- a false ok close (agent-land took a side PR
 # from another repo, 2026-11-07): that PR comes off the item, its merge commit with it, so the item's own
 # PR lands on it as its first.
