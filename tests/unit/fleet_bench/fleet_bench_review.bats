@@ -694,15 +694,21 @@ prs_fixture() {
   iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
   jq -cn --arg c "$(iso 10)" --arg u "$(iso 5)" \
     '{ref: "o/r#13", title: "t o/r#13", draft: false, created: $c, updated: $u, mergeable: "UNKNOWN", checks: "SUCCESS"}' >> "$SANDBOX/prs.jsonl"
+  # a known red stays red: o/r#4 conflicts, so the pass exits 1 and names the unread PR
+  run "$SUBJECT" prs --check blocked
+  assert_failure 1
+  assert_line 'RED o/r#4 idle 5h, no item, conflicts: t o/r#4'
+  assert_line 'GitHub has not computed whether o/r#13 conflict with the base yet'
+  # with no RED line, the unread PR makes the pass unreadable, never clear
+  grep -F '"o/r#13"' "$SANDBOX/prs.jsonl" > "$SANDBOX/only13" && mv "$SANDBOX/only13" "$SANDBOX/prs.jsonl"
   run "$SUBJECT" prs --check blocked
   assert_failure 2
-  assert_line 'RED o/r#4 idle 5h, no item, conflicts: t o/r#4'
   assert_line --partial 'unreadable: GitHub has not computed whether o/r#13 conflict'
   # NEGATIVE CONTROL: once GitHub reads it MERGEABLE, the check is the plain blocked one
   sed -i 's/"mergeable":"UNKNOWN","checks":"SUCCESS"}$/"mergeable":"MERGEABLE","checks":"SUCCESS"}/' "$SANDBOX/prs.jsonl"
   run "$SUBJECT" prs --check blocked
-  assert_failure 1
-  refute_output --partial 'unreadable:'
+  assert_success
+  assert_output ''
 }
 
 @test "prs: a Forgejo PR and its GitHub mirror's PR of one owner/repo#N are two refs; the item's bare ref owns only the Forgejo one, and the mirror's is class mirror (ar-9023)" {

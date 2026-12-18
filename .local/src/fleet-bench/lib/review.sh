@@ -336,7 +336,7 @@ prs_json() {
 # each one, not only the last line (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any is (stranded and
 # blocked are Sentinel watches, pr-stranded and pr-blocked, so one that stays red masks no other); 2 when
 # GitHub, Forgejo or the queue cannot be read, or (blocked) GitHub has not yet computed whether a PR that would
-# be blocked on a conflict conflicts (mergeable UNKNOWN after a push to its base: review.rs mergeable_unread).
+# be blocked on a conflict conflicts (mergeable UNKNOWN after a push to its base: review.rs mergeable_unread) and no PR is RED.
 cmd_prs() {
   local json out unread usage="usage: fleet-bench prs [--json | --check stranded|blocked|aged|branches]"
   case "${1:-}" in
@@ -356,8 +356,9 @@ cmd_prs() {
       if [ "$2" = blocked ]; then
         unread=$(jq -r '[.prs[] | select(.mergeable_unread) | .ref] | join(", ")' <<<"$json") \
           || { echo "unreadable: fleet-bench prs could not class the PRs"; return 2; }
+        # A known red stays red (exit 1): only a pass with no RED line reads unreadable.
         if [ -n "$unread" ]; then
-          [ -z "$out" ] || printf '%s\n' "$out"
+          [ -z "$out" ] || { printf '%s\nGitHub has not computed whether %s conflict with the base yet\n' "$out" "$unread"; return 1; }
           echo "unreadable: GitHub has not computed whether $unread conflict with the base yet (it recomputes after each push to the base); the next read has it"
           return 2
         fi
