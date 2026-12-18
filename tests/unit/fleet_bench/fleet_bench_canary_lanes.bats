@@ -808,11 +808,11 @@ echo "$2: room"; exit 0
   run "$SUBJECT_TRIAGE" canary queue --max 2
   assert_success
   assert_line "fleet-bench: canary: 1 queued for $week"
-  assert_line "fleet-bench: canary: 1 queued for $week (claude#full)"
+  assert_line "fleet-bench: canary: 1 queued for $week (ablation)"
   assert_equal "$(jq -c '[.context, .priority]' "$CQ/canary-greet-$week-claude-ful.json")" '["full","low"]'
   run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
-  assert_line "fleet-bench: canary: 1 queued for $week (claude#minimal~2)"
+  assert_line "fleet-bench: canary: 5 queued for $week (ablation)"
   assert_equal "$(ls "$CQ"/*.json | wc -l)" 7
   assert_equal "$(jq -c '.context' "$CQ/canary-greet-$week-claude-dom.json")" '"domain"'
   assert_equal "$(jq -c '.context' "$CQ/canary-greet-$week-claude-min-r2.json")" '"minimal"'

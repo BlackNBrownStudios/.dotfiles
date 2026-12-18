@@ -254,7 +254,7 @@ canary_ablation_take() {
 # repeated slug is said and skipped. fleet-dispatch calls it (canary_top_up) to keep DISPATCH_CANARY_KEEP canaries queued; the
 # weekly retro queues none. The context ablation's due cells (canary_ablation_due) are one lane of it, right after the baseline
 # since its report has a date, taking one cell a round so the other lanes keep their share; only dispatch's pull may add a
-# canary (QUEUE.md "Admission"), so this top-up is the ablation's one door. Says one line a lane or cell that queued, and returns 1
+# canary (QUEUE.md "Admission"), so this top-up is the ablation's one door. Says one line a lane that queued (the ablation as one), and returns 1
 # when a lane could not be queued; an ablation set or cell that cannot be queued is said but fails nothing, since a failed top-up
 # is asked again every pass (fleet-dispatch canary_idle) and one bad registered set would hold that for the whole experiment.
 canary_queue_top_up() {
