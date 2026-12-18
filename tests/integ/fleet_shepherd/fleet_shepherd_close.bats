@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-shepherd close (lib/samples.sh): close_sample, say and takeover: typing /wind-down, closing a window, and the rows a pass leaves alone.
+# fleet-shepherd close (src/shepherd/close.rs, say.rs, takeover.rs): close_sample, say and takeover: typing /wind-down, closing a window, and the rows a pass leaves alone.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
 # shard-seconds: 38 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
