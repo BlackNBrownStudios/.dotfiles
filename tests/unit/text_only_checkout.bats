@@ -38,3 +38,34 @@ excludes() {
   run excludes "$BATS_TEST_TMPDIR/wf.yml"
   assert_output $'!*.ttf\n!*.png'
 }
+
+# checkouts FILE -> one "<first|retry>" line per text-only checkout in FILE: "first" when the step has
+# id: checkout, timeout-minutes and continue-on-error: true, "retry" when it is the `if:` run after it.
+checkouts() {
+  awk '
+    /^ +- / { id = ""; to = 0; coe = 0; cond = 0 }
+    /^ +- id: checkout$/ { id = 1 }
+    /^ +timeout-minutes: [0-9]+$/ { to = 1 }
+    /^ +continue-on-error: true$/ { coe = 1 }
+    /^ +if: steps\.checkout\.outcome != .success.$/ { cond = 1 }
+    /^ +with: [&*]text-only$/ {
+      if (id && to && coe) print "first"; else if (cond && to) print "retry"; else print "bare"
+    }
+  ' "$1"
+}
+
+@test "every text-only checkout in tests.yml is capped and retried once (ar-9857)" {
+  # A checkout stalled 10 minutes in run 49654230471 until the job cap cancelled it: each attempt is
+  # capped, and a second one runs only when the first failed.
+  run checkouts "$WF/tests.yml"
+  assert_success
+  refute_output --partial bare
+  assert_equal "$(grep -c '^first$' <<<"$output")" "$(grep -c '^retry$' <<<"$output")"
+  ((${#lines[@]} >= 6)) || fail "found ${#lines[@]} text-only checkouts, expected the weights, picks and fast-shard pairs"
+}
+
+@test "checkouts flags an uncapped text-only checkout as bare" {
+  printf '      - uses: actions/checkout@v4\n        with: *text-only\n' > "$BATS_TEST_TMPDIR/wf.yml"
+  run checkouts "$BATS_TEST_TMPDIR/wf.yml"
+  assert_output bare
+}
