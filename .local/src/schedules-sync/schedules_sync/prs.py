@@ -433,6 +433,19 @@ def store_miss(arg, want, names):
         return f"{arg} is ambiguous in the PR store: {', '.join(sorted(names))}"
 
 
+def read_store(name, entry, t, stale_ok):
+    """-> ({key: last row} or None, [why it is unread], [how old it is]) for one stored repo: one past STALE is unread,
+    unless stale_ok, which reads it and says its age (prs --stale-ok)."""
+    at = when(entry.get("synced_at"))
+    fresh = bool(at and at >= t - STALE)
+    if not (fresh or stale_ok):
+        return None, [stale_why(f"{name}: PRs", entry)], []
+    last, _, _ = read_ledger(path=pr_file(name), key=pr_key, stale=[])
+    if last is None:
+        return None, [f"{name}: no PR store at {pr_file(name)}"], []
+    return last, [], [] if fresh else [stale_why(f"{name}: PRs", entry) + ", read as last synced (--stale-ok)"]
+
+
 def prs(argv, t):
     """`prs <repo|all> [--state S] [--since T] [--branch B] [--checks] [--by-repo] [--stale-ok]` -> (exit code, JSON, reason).
     With all, a stale repo is named in the reason (exit 1) and the rest still print, so one broken repo never
@@ -469,16 +482,12 @@ def prs(argv, t):
         return 3, "", miss
     out, stale, aged, groups = [], [], [], []
     for name in names:
-        entry, at = synced[name], when(synced[name].get("synced_at"))
-        fresh, last = bool(at and at >= t - STALE), None
-        if fresh or stale_ok:
-            last, _, _ = read_ledger(path=pr_file(name), key=pr_key, stale=[])
+        entry = synced[name]
+        last, why, age = read_store(name, entry, t, stale_ok)
+        stale += why
+        aged += age
         if last is None:
-            stale.append(f"{name}: no PR store at {pr_file(name)}" if fresh or stale_ok
-                         else stale_why(f"{name}: PRs", entry))
             continue
-        if not fresh:
-            aged.append(stale_why(f"{name}: PRs", entry) + ", read as last synced (--stale-ok)")
         rows = [r for r in last.values()
                 if (state == "all" or r.get("state") == state.upper())
                 and ("--branch" not in opts or r.get("branch") == opts["--branch"])
