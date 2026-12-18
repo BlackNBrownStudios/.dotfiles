@@ -435,34 +435,34 @@ deploy_step_is_cmd() {
 # after_merge_steps: the steps a repo leaves for every merge that changes some of its paths, read from
 # AFTER_MERGE_FILE on the base: one "<path>[,<path>...] <step>" a line, a path ending in / a directory,
 # a # line a comment. Each step whose paths the merged PR changed is added as an item on the repo's
-# project. A step with an item still queued and never started is not added again: that item reads the
-# base when it starts, so it carries this merge too. One running, or queued again after a start
-# (requeued), may have read an older base, so a new one is added.
-# Why requeued: after-merge-...-1923 sat requeued on an ask, having applied, when home-config#1944 merged;
-# no item was added, and #1944 reached its hosts only because -1929 read master mid-run (hc-1875). A
-# fresh restart then files one extra apply, which reads changed=0.
+# project, one item each merge (its slug carries the PR), even with one from an earlier merge still queued:
+# the <project>/after-merge lock (fleet-dispatch merge_keys) runs them one at a time, so a later one that
+# finds its merge already live reads no change. Why: home-config#2535's helm upgrade was skipped because
+# #2527's was queued and never started; that session upgraded to #2527's merge alone, the tip being held on
+# an ask, closed ok, and #2535's values never went live until a hand upgrade (ar-10388).
 # Why: home-config merged 23 ansible role changes on 2026-11-25 and 11-26 that reached no
 # host until ConvergenceDrift fired on five, after #1447's README rule that the merging session applies
 # them was never followed (ar-5861, ask GxMF2a). Added as agent-land's pull (kind land), as
 # deploy_steps is: 17 adds without it went board-only to the outbox from 2026-11-26, no apply ran, and
 # ConvergenceDrift fired on 8 hosts (ar-5865). Never fails the landing.
 # A step with {role} names what to apply (after_merge_roles): the item's task carries a "Roles:" line,
-# and a queued item carries this merge only when its Roles cover every role it changed; otherwise a
+# and a queued item that never started carries this merge only when its Roles cover every role it changed
+# (one queued again after a start may have read an older base, hc-1875); otherwise a
 # new item names the roles not yet covered. Why: an item naming no role left its session to work out
 # which hosts a merge reaches, and a queued one for role A swallowed a later merge of role B (ar-5918).
 # Each role not covered gets its own item, carrying the command role_targets gives it, so each apply
 # names its hosts and tags and closes on its own (hc-1185); "all" stays one item.
 after_merge_steps() {
-  local text files line paths step p f hit slug project queued repo=${pr_ref%#*} sha ps=() roles left q have r task by words=() ph='{role}' targets='' kind cmd
+  local text files line paths step p f hit project queued repo=${pr_ref%#*} sha ps=() roles left q have r task by words=() ph='{role}' targets='' kind cmd
   text=$(git show "$remote/$base:$AFTER_MERGE_FILE" 2>/dev/null) || return 0
   [ -n "$text" ] || return 0
   files=${PR_FILES-$(pr_files 2>&1)} || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
   project=$(project_canonical "${repo##*/}")
-  # this project's never-started queued items only (another repo's, or a requeued one, carries no merge: see above).
+  # a {role} step's cover: this project's never-started queued items only (another repo's, or a requeued one, carries no merge).
   # One "<slug><TAB><its Roles: line>" a line; an item with no Roles line covers no role: it was filed by hand.
   queued=$(aq_retry list --json --state queued 2>/dev/null | jq -r --arg p "$project" \
     'select(.project == $p and (.slug // "") != "" and (.requeued // .first_started // "") == "") | "\(.slug)\t\((.task // "") | [splits("\n") | select(startswith("Roles: "))][0] // "" | ltrimstr("Roles: "))"' 2>/dev/null) \
-    || echo "after-merge: could not read the queue, so a step still queued may be added again" >&2
+    || echo "after-merge: could not read the queue, so a {role} step still queued may be added again" >&2
   while IFS= read -r line; do
     line=${line%$'\r'}
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
@@ -491,9 +491,6 @@ after_merge_steps() {
       read -ra words <<<"$left"; left=${words[*]}
       [ -n "$left" ] || { echo "after-merge: ${by# } still queued, applying $roles, so it carries #$pr too: ${step//"$ph"/"$roles"}"; continue; }
       roles=$left
-    else
-      # the repo last: agent-queue cuts a slug at 40 characters
-      slug=$(cut -f1 <<<"$queued" | grep -m1 -E "^after-merge-$sha-[0-9]+-") && { echo "after-merge: $slug is still queued and carries #$pr too: $step"; continue; }
     fi
     task="$pr_ref (merge ${merged:0:12}) changed $hit, and ${repo##*/}'s $AFTER_MERGE_FILE leaves this step for every merge that changes $paths:"
     if [ -z "$roles" ] || [ "$roles" = all ]; then
