@@ -74,8 +74,6 @@ LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 # shellcheck source=../../lib/scratch.sh
 . "$LAND_BIN/../lib/scratch.sh"   # SCRATCH: the run's temp files, gone however it ends (lint.sh rule 10)
 scratch_open agent-land || { echo "agent-land: no scratch dir in ${TMPDIR:-/tmp}, so nothing was landed" >&2; exit 1; }
-# shellcheck source=../agent-queue/lib/row-parent.sh
-. "$SPLIT_DIR/../agent-queue/lib/row-parent.sh"   # row_parent_unstart: a parent waits on its children (agent-queue's, outside the block: not this tool's lib)
 
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$LAND_BIN/../lib/chain-event.sh}"
@@ -708,7 +706,7 @@ elif [ "${#b[@]}" -gt 0 ]; then
       else
         echo "board: \"${b[-3]}\" is neither open nor done on $row_board ($(lastline "$out")), left as is"
       fi
-    elif row_parent_unstart "$item" "${b[-3]}" "$out" "${b[@]:0:${#b[@]}-4}"; then
+    elif agent-queue store row-parent-unstart --slug "$item" --key "${b[-3]}" --error "$out" -- "${b[@]:0:${#b[@]}-4}"; then
       :   # refused for open children: un-started, it closes with the last of them (ar-7955)
     else
       fail board "$(lastline "$out")"
