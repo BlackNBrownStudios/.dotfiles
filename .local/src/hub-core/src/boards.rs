@@ -271,7 +271,7 @@ pub struct Ask {
     pub answer_note: Shown,
     /// When the judge's answer goes out unless the human replies; empty on an ask not armed.
     pub assume_at: String,
-    /// Until when the human parked it (`agent-ask park`, UTC); empty on an ask not parked.
+    /// Until when the human parked it (agent-web's Park button, UTC); empty on an ask not parked.
     pub parked_until: String,
     /// The file names of its preview images (`--preview`), served by `/api/asks/{id}/preview/{n}`.
     pub previews: Vec<String>,

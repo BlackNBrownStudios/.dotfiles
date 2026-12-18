@@ -598,7 +598,7 @@ pub struct Home {
     /// batch lists them, and Needs you, its count and the pager never do (ar-4072).
     #[serde(serialize_with = "need_rows")]
     pub decisions: Vec<Need>,
-    /// The asks the human parked until a date (`agent-ask park`), soonest back first: Needs you's
+    /// The asks the human parked until a date (agent-web's Park button), soonest back first: Needs you's
     /// Parked part counts them, and none is a row of `needs` or `decisions`. One that came back
     /// is a pending ask again and is counted there, never here.
     pub parked: Vec<Parked>,

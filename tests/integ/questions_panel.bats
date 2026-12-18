@@ -23,6 +23,8 @@ setup() {
 
 ask() { "$AGENT_ASK" post --project "$1" --session "$2" --options "$3" "$4"; }
 ask_file() { find "$HOME/.agent/asks" -name "$1.md"; }
+# park_ask <id> <date offset>: parked until then, as agent-web's Park button leaves it (no agent-ask verb).
+park_ask() { printf 'parked_until: %s\n' "$(date -u -d "$2" +%Y-%m-%dT%H:%M:%SZ)" >> "$(ask_file "$1")"; }
 created() { sed -i "s/^created: .*/created: $2/" "$(ask_file "$1")"; }
 status_of() { sed -n 's/^status: //p' "$(ask_file "$1")"; }
 # rows [VAR=value...]: the panel's rows, one per line with ~ for the break between a row's two
@@ -693,7 +695,7 @@ transcript() {
   live="$(ask demo agent-1 'a=the first|b=the second' 'live?')"
   parked="$(ask demo agent-2 'a=the first|b=the second' 'wear the headset?')"
   created "$parked" 2026-11-01T10:00:00-0800
-  "$AGENT_ASK" park "$parked" --until '+3 days +5 minutes' 2>/dev/null
+  park_ask "$parked" '+3 days +5 minutes'
   run rows
   assert_success
   assert_equal "$(cut -f1 <<<"$output" | tr '\n' ' ')" "$live $parked "
@@ -715,7 +717,7 @@ transcript() {
   local live parked
   live="$(ask demo agent-1 'a=the first|b=the second' 'live?')"
   parked="$(ask demo agent-2 'a=the first|b=the second' 'wear the headset?')"
-  "$AGENT_ASK" park "$parked" --until '+3 days' 2>/dev/null
+  park_ask "$parked" '+3 days'
   export QUESTIONS_PARKED="$BATS_TEST_TMPDIR/parked"
   : >"$QUESTIONS_PARKED"
   run rows

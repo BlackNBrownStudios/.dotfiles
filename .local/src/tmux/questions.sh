@@ -65,7 +65,7 @@ QUESTIONS_KEYS='1-9 pick . enter send . t type . g go . d drop . p park . P park
 # the panel). LIVE is a running session waiting (agent-ask live-sessions, or an open dialog), dead an
 # ask whose session has ended, none an ask no session filed (intake, headless), as its card says
 # "no session is waiting" (human, 2026-11-10). none sorts with LIVE, since its answer still acts.
-# park is an ask parked until a revisit date (agent-ask park), shown last with that date in the
+# park is an ask parked until a revisit date (agent-web's Park button), shown last with that date in the
 # age column, so it is in reach but not in the count. sending is an answer agent-ask deliver has
 # not sent yet and failed one it could not, its why under the question; both sort after the open
 # questions and stay out of the count. Where an answer goes is on the card
