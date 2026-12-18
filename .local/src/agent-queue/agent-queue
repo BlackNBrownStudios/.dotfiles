@@ -38,7 +38,7 @@
 #       writes the promote ledger's step `promoted` with why door=self (src/queue/addrun.rs write). With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
 #       A story row notes reports overlaps a live item's row (`overlaps <slug>`, its overlaps verb) records overlaps: <slug>, a fact, never a hold:
-#       fleet-dispatch skips the item while that one is running or in review; a --running add marks that item likewise, or tells its session (addrun.rs overlap_said, overlap_settle; ar-7421).
+#       fleet-dispatch starts the item as any other (files it shares wait on the file lock); a --running add marks that item likewise, or tells its session (addrun.rs overlap_said, overlap_settle; ar-7421).
 #       Any other item not from the board files its own story row: see src/queue/storyfile.rs file_story; the row names agent-queue as its origin when the item continues work already on the ledger (addrun.rs story_owed), and a refusal by the board's intake queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
 #       it waits in the outbox while inbox-triage reads it, so the item is queued with no row. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
@@ -534,7 +534,7 @@ ORDER=${ORDER//__PRIO_RANK__/$PRIO_RANK_JSON}   # the words' ranks are prioritie
 # places ahead. Shares are weights: the bound divides by their sum. No lag_places is no bound. A class with a `min_live`
 # (a whole number, ar-3943) that has fewer live items (running, plus the places this order already
 # gave it) goes first among the classes with a startable head item in its bucket, ahead of the shares,
-# and that item carries `short: true` for fleet-dispatch (pick_item keeps run units for it). It ranks and
+# and that item carries `short: true` for fleet-dispatch (pass_order puts it ahead of the rest, and short_floor_start lets it past the weekly pace). It ranks and
 # starts nothing past the pace target. An AQ_CLASSES not
 # `on: true`, or unreadable, is no mix.
 AQ_CLASSES="${AGENT_QUEUE_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"

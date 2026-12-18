@@ -125,15 +125,27 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-@test "min_live: a short class's heavy item that waits on run units keeps them from a light item of the other class" {
+# P3 of plan i-want-he-final-soft-dragonfly (ar-10416): no hold keeps queued work waiting while run units are free.
+@test "min_live: a short class's heavy item waiting on run units keeps none of them: a light item of the other class starts on the free unit" {
   five_of_six_units
   min_live_classes 1
   agent-queue add --project game --slug big-game --priority high --tags gamework --weight heavy "big game"
   agent-queue add --project game --slug small-rest --priority high --weight light "small rest"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'wait for big-game, its class under min_live'
-  assert_not_called 'wt new'
-  [ -n "$(qitem queued small-rest)" ] || fail "the light item took the units the short class's item waits for"
-  [ -n "$(qitem queued big-game)" ] || fail "the heavy item left the queue"
+  refute_output --partial 'its class under min_live'
+  assert_output --regexp 'started [^ ]+: game: small-rest'
+  [ -n "$(qitem queued big-game)" ] || fail "the heavy item left the queue with one unit free"
+}
+
+@test "overlaps: an item whose row is like a running item's starts while that item runs, as no file of either is held" {
+  project game beta "$SANDBOX/repos/game"
+  started_item live lab:game-agent-l1
+  printf 'game-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  agent-queue add --project game --slug later --priority high "the menu again" >/dev/null
+  agent-queue set later overlaps=live >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  refute_output --partial 'overlaps'
+  assert_output --regexp 'started [^ ]+: game: later'
 }

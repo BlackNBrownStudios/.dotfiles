@@ -118,7 +118,7 @@ room_record() {
 # room_flush [rc] -- write the pending room line (room_record), its room capped at the items the read's picks readied
 # (room_picks, round_picks: start_item_prep's rc 0, a launch that then failed included). room_fits counts the units
 # free, not pick_item's and start_item_prep's holds (core-only, a red cluster, no checkout here, the run-units
-# reserve, overlap, the gate, no account room), so a read whose every runnable item was held owed no start: from
+# reserve, the gate, no account room), so a read whose every runnable item was held owed no start: from
 # 2026-12-11 to 12-15 the kick log named such a hold on 470 reads, and their room lines read room 2 to 79 while
 # nothing could start, about half of close_to_start_p90_s's 1556 s (ar-9861). A read stopped by a fault or a yield
 # (a nonzero rc: usage unreadable, a run of failed launches, a kick yielding to a pass, a stopped pass) owed what fit.

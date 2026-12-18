@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue and the filer's overlap report (ar-7421): `overlaps` names the live item that works a row, and an add
 # whose row notes reports as like one (`overlaps <slug>`) records `overlaps: <slug>`, a fact and never an after: hold;
-# a --running one also marks or tells the other. fleet-dispatch's skip on it is fleet_dispatch_overlap.bats. How notes scores two rows is its own unit test (notes-cli project_tasks/overlap.rs); here the notes stub
+# a --running one also marks or tells the other. fleet-dispatch holds no start on it (fleet_dispatch_run_holds_part5.bats "overlaps:"). How notes scores two rows is its own unit test (notes-cli project_tasks/overlap.rs); here the notes stub
 # reports an overlap from a fixture. Everything lives in the sandbox HOME; the setup is in common.bash beside it.
 # shard-seconds: 11 (measured locally, 5 cases)
 
