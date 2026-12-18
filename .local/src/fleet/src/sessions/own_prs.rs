@@ -311,7 +311,7 @@ pub fn item_open_prs(p: &Pass, q: &str, own: &str, now: i64) -> String {
             let touched = r
                 .at("updated_at")
                 .as_str()
-                .and_then(crate::bench::live::epoch)
+                .and_then(crate::clock::epoch)
                 .unwrap_or(now);
             let carried = r.at("state").as_str() == Some("OPEN")
                 && ci != "FAIL"
@@ -439,7 +439,7 @@ mod tests {
         let p = pass(&c, &ss);
         let q = r#"{"slug":"a","state":"running","pr":"o/r#1 o/r#2 o/r#3 o/r#4 o/r#5"}
 {"slug":"b","state":"running","pr":"o/r#1","pr_owner":"land"}"#;
-        let now = crate::bench::live::epoch("2026-12-18T01:00:00Z").unwrap();
+        let now = crate::clock::epoch("2026-12-18T01:00:00Z").unwrap();
         assert_eq!(item_open_prs(&p, q, "a", now), "o/r#1,o/r#3");
         assert_eq!(
             item_open_prs(&p, q, "b", now),

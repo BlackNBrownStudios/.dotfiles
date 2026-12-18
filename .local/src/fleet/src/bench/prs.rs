@@ -7,6 +7,7 @@ use super::review::{epoch, number, split};
 use super::vals::{n, str_or_empty};
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
+use crate::queue::store::headline;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -158,21 +159,6 @@ fn owners(
         }
     }
     Ok(own)
-}
-
-/// An item's headline as fleet-dispatch item_headline reads it: its title, else the first
-/// non-blank line of its task (`agent-queue add "<task>"` stores no title).
-pub(crate) fn headline(i: &Value) -> String {
-    let title = str_or_empty(i, "title");
-    if !title.trim().is_empty() {
-        return title.to_owned();
-    }
-    str_or_empty(i, "task")
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("")
-        .trim_start()
-        .to_owned()
 }
 
 /// The `after:` item a review item waits behind, as fleet-dispatch `stack_held` holds its lander

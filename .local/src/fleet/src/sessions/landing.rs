@@ -8,9 +8,9 @@
 use super::git::{self, Base};
 use super::proof::{self, Claim, Head};
 use super::prs;
-use crate::bench::prs::headline;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
+use crate::queue::store::headline;
 use agent_core::forge::remote;
 use std::path::Path;
 
@@ -210,7 +210,7 @@ fn owns(item: &Value, a: &Ask) -> Result<bool, ()> {
     let state = or_text(item.at("state"));
     let kept = match a.keep {
         Keep::NotDone => state != "done",
-        Keep::Live => matches!(state.as_str(), "queued" | "running" | "waiting" | "review"),
+        Keep::Live => crate::queue::store::ACTIVE.contains(&state.as_str()),
     };
     if !kept {
         return Ok(false);

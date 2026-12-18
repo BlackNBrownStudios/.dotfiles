@@ -772,7 +772,7 @@ prs_key() {
 
 # repo_prs <store key> -> the store's PR list of that repo with checks, read once a pass; its exit code is the store's
 # (3 for a repo it does not list). The read: fills.rs repo_prs.
-repo_prs() { pass_store repo-prs -- "$1"; }
+repo_prs() { pass_store repo-prs "$1"; }
 
 # prs_prefetch: every repo's PR list in one store read, so a pass makes one call, not one per repo (fills.rs).
 prs_prefetch() { pass_store prs-prefetch; }
@@ -781,7 +781,7 @@ prs_prefetch() { pass_store prs-prefetch; }
 # read blinds the row (fills.rs prs_fill). A filled key skips the call.
 prs_fill() {
   if [ -e "$2" ] && [ ! -e "$2.failed" ]; then return 0; fi
-  pass_store prs-fill -- "$1" "$2"
+  pass_store prs-fill "$1" "$2"
 }
 
 # prs_for <dir> -> the PR store rows of <dir>'s repo (the rows prs_fill writes to its key), or nothing.
@@ -828,7 +828,7 @@ merge_queued() {
 
 # landing_of <dir> <repo|-> -> "<depth>\t<slot>" of the landing line a gate waits in, each "-" when the store cannot say;
 # <repo> when the gate lands in a repo other than the checkout's (ar-10111). The read: fills.rs landing_of.
-landing_of() { pass_store landing-of -- "$1" "${2:--}"; }
+landing_of() { pass_store landing-of "$1" "${2:--}"; }
 
 # queue_place <dir> <pr> -> where PR #<pr> stands for the landing slot. The read: prs.rs queue_place.
 queue_place() {
@@ -842,7 +842,7 @@ board_feed() { pass_store board-feed; }
 
 # gated_row_owner <project:id> <owner/repo, lowercased> <pr> -> row:<id> when that board row is open, waits on a gate
 # (BOARD_GATED_RE) and names the PR, else nothing (ar-8167). The read: handed.rs gated_row_owner.
-gated_row_owner() { pass_store gated-row-owner -- "${1:-}" "${2:-}" "${3:-}"; }
+gated_row_owner() { pass_store gated-row-owner "${1:-}" "${2:-}" "${3:-}"; }
 
 # pr_item <dir> <pr> -> the slug on the first `Item:` line of PR #<pr>'s body, as the PR store reads it, or "-" (ar-8844).
 pr_item() {
@@ -886,11 +886,11 @@ landed_named() { sess_store landed-named -- "$@"; }
 
 # sibling_pr <dir> <session_prs JSON> -> "repo \t number \t ci \t head_oid" for the last OPEN PR this session opened in
 # a repo other than <dir>'s, or nothing (ar-349). The read: own_prs.rs sibling_pr.
-sibling_pr() { pass_store sibling-pr -- "$1" "$2"; }
+sibling_pr() { pass_store sibling-pr "$1" "$2"; }
 
 # pr_states <owner/repo or host/owner/repo> -> the repo's PRs as a JSON array of {number, state, mergedAt}; rc 1 for a
 # repo the store cannot answer for. The read: own_prs.rs pr_states.
-pr_states() { pass_store pr-states -- "$1"; }
+pr_states() { pass_store pr-states "$1"; }
 
 # inflight_done: the done items of this pass whose recorded PRs include one still OPEN, one JSON line each, read once
 # a run (ar-1429). The read: own_prs.rs inflight_done.
@@ -942,7 +942,7 @@ pr_wait() {
 # handed:row:<id> pr <n> when an open item or the item's gated board row owns the open PR, else the answer
 # (ar-5184, ar-9523, ar-8167). The read: handed.rs handed_item.
 handed_item() {
-  pass_store handed-item -- "$1" "$2" "$3" "${5:-}" "${6:-}" "${7:-}" "${8:-}" "${9:-}" "${10:-}" "${11:-}" "${12:-}" \
+  pass_store handed-item "$1" "$2" "$3" "${5:-}" "${6:-}" "${7:-}" "${8:-}" "${9:-}" "${10:-}" "${11:-}" "${12:-}" \
     "${13:--}" <<<"$4"
 }
 
@@ -953,16 +953,16 @@ pr_owner() { sess_store pr-owner --fields "${7-pr}" -- "${2:--}" "${3:--}" "${4:
 
 # superseded_here <queue lines: q_row> <slug> <clone> <ahead paths> <head epoch> -> exit 0 when the item that moved on
 # from this session landed the work this branch only drafts (ar-5157). The read: handed.rs superseded_here.
-superseded_here() { pass_store superseded-here -- "$2" "$3" "$4" "${5:-}" <<<"$1"; }
+superseded_here() { pass_store superseded-here "$2" "$3" "$4" "${5:-}" <<<"$1"; }
 
 # handed_on <host|-> <queue lines: q_row> <slug> <cwd> <clone|-> <worker row> -> exit 0 when a clean, PR-less branch
 # whose item moved on holds nothing to land (ar-2777, ar-5157). The read: handed.rs handed_on.
-handed_on() { pass_store handed-on -- "$1" "$3" "$4" "$5" "$6" <<<"$2"; }
+handed_on() { pass_store handed-on "$1" "$3" "$4" "$5" "$6" <<<"$2"; }
 
 # item_open_prs <queue lines: q_row> <own item slugs, comma list> -> the comma list of "<repo>#<n>" of the open PRs,
 # CI not red, recorded on those running items, or - (ar-3580, ar-9777). The read: own_prs.rs item_open_prs.
-item_open_prs() { pass_store item-open-prs -- "$2" <<<"$1"; }
+item_open_prs() { pass_store item-open-prs "$2" <<<"$1"; }
 
 # session_carried <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> <own item slugs> -> what
 # carries the session's own running items (carried_by, item_open_prs), one comma list, or -. The read: own_prs.rs.
-session_carried() { pass_store session-carried -- "$2" "$3" "$4" "$5" <<<"$1"; }
+session_carried() { pass_store session-carried "$2" "$3" "$4" "$5" <<<"$1"; }
