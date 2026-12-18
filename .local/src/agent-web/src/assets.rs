@@ -850,7 +850,10 @@ mod tests {
             !page.contains("id=\"tab-agents\"") && !page.contains("id=\"tab-ops\""),
             "the retired roots have no button"
         );
-        assert_eq!(hub_core::layout::site_tabs("agents").next().map(|t| t.id), Some("flow"));
+        assert_eq!(
+            hub_core::layout::site_tabs("agents").next().map(|t| t.id),
+            Some("flow")
+        );
         for t in hub_core::layout::site_tabs("agents") {
             if t.group != group {
                 group = t.group;

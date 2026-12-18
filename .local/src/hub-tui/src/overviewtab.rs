@@ -314,7 +314,10 @@ mod tests {
             .map(plain)
             .collect::<Vec<_>>()
             .join("\n");
-        let (a, o) = (text.find("\nAGENTS\n").unwrap(), text.find("\nOPS\n").unwrap());
+        let (a, o) = (
+            text.find("\nAGENTS\n").unwrap(),
+            text.find("\nOPS\n").unwrap(),
+        );
         let graph = text
             .find("  graph   https://grafana.example/d/kb-agents-overview")
             .expect(&text);

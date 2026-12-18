@@ -375,7 +375,11 @@ fn a_retired_name_that_became_a_section_opens_that_section() {
         Some("board"),
         "the old Board tab is Projects' Board"
     );
-    assert_eq!(section("agents"), Some("agents"), "the Agents root is its section");
+    assert_eq!(
+        section("agents"),
+        Some("agents"),
+        "the Agents root is its section"
+    );
     assert_eq!(section("ops"), Some("ops"), "the Ops root is its section");
     assert_eq!(section("focus"), None, "Daily has no focus section");
     assert_eq!(section("infra"), None, "a live tab is not a section");

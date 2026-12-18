@@ -218,9 +218,7 @@ impl Tab {
         match self {
             Tab::Home => Some("kb-command-center"),
             Tab::Infra => Some("kb-ci-runners"),
-            Tab::Overview | Tab::Flow | Tab::Costs => {
-                Some(hub_core::costs::DASHBOARD)
-            }
+            Tab::Overview | Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
             Tab::Daily
             | Tab::Reports
             | Tab::Projects
