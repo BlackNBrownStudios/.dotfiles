@@ -264,10 +264,12 @@ stock_remote() {
   assert_success
   run cat "$AGENTCTL_INBOX"/*/stock.err
   assert_output --partial 'fetch of gone'
+  assert [ -s "$HOME/.agent/bench/stock.last" ]
   cmp "$BATS_TEST_TMPDIR/published" "$HOME/.agent/bench/stock.last"
   # so does a scan that exits 2 after the fetch
   printf 'alpha file://%s/remotes/alpha.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
   STOCK_OUT='alpha_sites=1' STOCK_RC=2 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
   assert_success
+  assert [ -s "$HOME/.agent/bench/stock.last" ]
   cmp "$BATS_TEST_TMPDIR/published" "$HOME/.agent/bench/stock.last"
 }
