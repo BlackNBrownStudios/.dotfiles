@@ -23,6 +23,7 @@
 # validate: critical work (judge.sh judge_work_level), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE merge only on a second agent's success `review` status on this head (validate_gate); that agent posts it with --verdict from its validate item's session (review_verdict). When that pass fails to merge while the author item is held on an ask, it queues land-<item>-<head8> to re-land the PR (merge_failed).
 # red-main: on a queue base, a test red on the merge_group runs of two PRs built on one base sha, with no later pass, holds the enqueue unless the PR changes that test's file or subject, its own run passed the test since, or it is already queued: a ledger read per QUEUE_POLL up to RED_MAIN_WAIT, then exit 75 naming the test (red_main_gate, lib/redmain.sh).
 # merge: --squash, or --merge-commit for a train or a head that merges foreign history (foreign_merge); --match-head-commit HEAD, then gh pr view must say MERGED. --admin skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks, save a required check no recent PR reported (dead_required).
+# fresh code: when this tool's own code changed on disk while the PR waited (dotfiles-autopull pulled), a fresh run of the merged path does the steps below, so the record never runs old libs against a rebuilt notes (rerun_if_moved).
 # proof: the merge commit is on origin/<base> (agent-merge-proof.sh).
 # live: dotfiles-autopull --now --bg fast-forwards the stowed checkout (~/.dotfiles or ~/.dotfiles-private), links what was added, rebuilds the Rust tools, and restarts agent-web and a persistent agentctl runner on a new binary or script; its result goes to autopull.log, never a landing failure.
 # mirror: a GitHub repo whose project map tracker names a forgejo_mirror gets a mirror-sync POST on that Forgejo pull mirror, then a bounded wait until the mirror has the merge commit (mirror_sync), so a job that reads the mirror sees the merge at once; a refusal or a slow pull is a line, never a landing failure.
@@ -200,8 +201,8 @@ case $HUNK_NEAR in '' | *[!0-9]*) HUNK_NEAR=5 ;; esac
 CATCHUP_WAITS=1 CATCHUP_OVERLAP_WAITS=3 before_waits=0 FJ_CATCHUP_MAX=${AGENT_LAND_FJ_CATCHUP_MAX:-3}
 LANDING_TRAILER='Landing: agent-land'
 
-LAND_ARGV=("$@") LAND_T0=$SECONDS
-stub='' canon='' pr='' sup='' sup_ref='' repo='' repo_from='' merged='' plan='' phase='' item="${AGENT_QUEUE_ITEM:-}" dry=0 partial=0 method=--squash admin=() outage=0 ran_checks='' verdict='' vnote=''
+LAND_ARGV=("$@") LAND_T0=$SECONDS LAND_SRC=$(land_src_sum)
+stub='' canon='' pr='' sup='' sup_ref='' repo='' repo_from='' merged='' plan='' phase='' item="${AGENT_QUEUE_ITEM:-}" prior_open=${AGENT_LAND_PRIOR_OPEN:-} dry=0 partial=0 method=--squash admin=() outage=0 ran_checks='' verdict='' vnote=''
 implied=${item:+'$AGENT_QUEUE_ITEM'}
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -567,6 +568,7 @@ else
   [ "$state" = MERGED ] || merge_failed "#$pr reads $state, not MERGED"
   pr_landed=1
   echo "merge: #$pr MERGED at ${head:0:8}"
+  rerun_if_moved
 fi
 
 score_body
