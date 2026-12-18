@@ -118,6 +118,10 @@ origin_store_name() {
 # and says so (fleet-node ready names it too). A caller that branches on a rule's exit code treats a code
 # the rule does not name (127 unbuilt, 64 usage) as a failure, never as its "no": read as "not Forgejo",
 # an unbuilt client sent home-config's work to its GitHub mirror (wt_trunk_remote, ar-3218).
+# Each process reads its own token: one from the environment never skips so_forgejo_auth's host check. It
+# starts empty here, in the file that reads it, so a lib loaded on first call (agent-queue's lazy_lib)
+# cannot read it before forge-pr.sh loads (ar-10310).
+SO_FORGEJO_TOKEN=""
 fleet_forge() (
   bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-forge"
   [ -x "$bin" ] || { echo "fleet-forge is not built at $bin: cargo build --release --manifest-path ${bin%/bin/fleet-forge}/src/fleet/Cargo.toml (dotfiles-autopull builds it)" >&2; exit 127; }

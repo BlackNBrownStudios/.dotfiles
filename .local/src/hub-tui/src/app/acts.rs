@@ -82,7 +82,7 @@ impl App {
     /// board write, or a project switch. Each is audited as the web audits it.
     pub(super) fn run_menu(&mut self, label: String, run: crate::actmenu::Run) {
         use crate::actmenu::Run;
-        let gather = self.gather;
+        let gather = self.seams.gather;
         match run {
             Run::Table { name, args } => {
                 let def = action_table::find(name);

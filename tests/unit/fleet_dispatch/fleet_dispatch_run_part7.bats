@@ -135,3 +135,36 @@ load 'run'
   # The finished pass carries its last passes.jsonl outcome and gate, and its starts; the stopped one settled none (ar-10155).
   assert_equal "$(jq -r '[.outcome, (.gate // ""), .started] | @tsv' "$log")" "$settled"$'\t1\n\t\t0'
 }
+
+
+# ctl-hel1, 2026-12-17: passes stopped at the unit's deadline for hours with 205 items queued, and only the hub's red line said so.
+@test "a second pass in a row stopped having started nothing pages the human high once, naming the holder, its slowest step and the pin back; a third pages no more (ar-10187)" {
+  game_ready
+  export FLEET_LEASE_STUB_HOMES="$FLEET_HOST ctl-hel1"
+  stub agent-notify 'printf "agent-notify %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; while getopts "p:t:d:" o; do [ "$o" != t ] || printf "%s\n" "$OPTARG" > "$NOTES_FIXTURE/page.title"; done; shift $((OPTIND - 1)); printf "%s\n" "$*" > "$NOTES_FIXTURE/page.msg"'
+  # The stub TERMs the pass's main shell inside its starts, as systemd does at RuntimeMaxSec (the ar-8757 case above).
+  stub wt 'p=$PPID; top=; while [ "$p" -gt 1 ] && ! tr "\0" " " < /proc/$p/cmdline | grep -q bats-exec; do tr "\0" " " < /proc/$p/cmdline | grep -q "fleet-dispatch run" && top=$p; p=$(awk "{print \$4}" /proc/$p/stat); done; kill -TERM "${top:?no pass found}"; echo game-agent-2'
+  log="$FLEET_DISPATCH_DIR/pass-steps.jsonl"; mkdir -p "$FLEET_DISPATCH_DIR"
+  # NEGATIVE CONTROL: the first stopped pass of a streak pages nothing.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_failure 143
+  assert_equal "$(jq -r '[.stopped, .started] | @tsv' "$log")" $'true\t0'
+  assert_not_called 'agent-notify'
+  # The second in a row pages once, high, under one key.
+  agent-queue add --project game --slug second "fix the second crash" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_failure 143
+  assert_equal "$(grep -c '^agent-notify -p high -d dispatch-passes-cut ' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(cat "$NOTES_FIXTURE/page.title")" "Dispatch is stuck on $FLEET_HOST: 2 passes in a row stopped"
+  run cat "$NOTES_FIXTURE/page.msg"
+  assert_output --regexp '^Nothing has started since [0-9]{2}:[0-9]{2}: each pass hit its deadline\. This one ran [0-9]+s, slowest step .+ [0-9]+s\. Move the lease: fleet-lease pin ctl-hel1$'
+  # The page passes the page channel's lint (comms-standard rule 12).
+  export COMMS_CHANNELS="$REPO_ROOT/.config/comms-lint/channels.toml"
+  run "$REPO_ROOT/.local/bin/comms-lint" --channel page --priority high --title "$(cat "$NOTES_FIXTURE/page.title")" "$NOTES_FIXTURE/page.msg"
+  assert_success
+  # A third stopped pass in the same streak pages no more.
+  agent-queue add --project game --slug third "fix the third crash" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_failure 143
+  assert_equal "$(grep -c '^agent-notify' "$NOTES_FIXTURE/calls.log")" 1
+}

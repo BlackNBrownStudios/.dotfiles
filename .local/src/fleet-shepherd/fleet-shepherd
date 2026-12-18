@@ -170,8 +170,6 @@ unset _k _v
 . "$SHEPHERD_BIN/../lib/exit-codes.sh"   # EX_TEMPFAIL: a held run lock, a refused budget
 # shellcheck source=../lib/board-keys.sh
 . "$SHEPHERD_BIN/../lib/board-keys.sh"   # key_watch: the watch a red item's title names
-# shellcheck source=../lib/live-sessions.sh
-. "$SHEPHERD_BIN/../lib/live-sessions.sh" || exit 1   # live_session_rows: pass_entry's running pass
 # shellcheck source=../lib/fleet-state-doc.sh
 . "$SHEPHERD_BIN/../lib/fleet-state-doc.sh" || exit 1   # state_refresh: the document, refreshed by its one writer
 # agentctl-run's lib, beside this script: calls.sh writes each pass's cost line (pass_cost) and
@@ -222,16 +220,11 @@ ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
 # runs read one minute short), so the run DEBOUNCE_MIN later would read DEBOUNCE_MIN-1 and wait one more
 # tick. The age counts this much extra, so the debounce lands on the tick it names (ar-1082).
 : "${FLEET_SHEPHERD_TICK_SLACK_MIN:=1}"
-# Urgent lines start a pass on the next run: a red (nightly, shared, infra, a tripped watch), a
-# STALLED row (past fleet-sessions' stall threshold already) and a usage-limit stop. A line the last
-# pass left unhandled is as urgent as the line itself: on 2026-11-09 any leftover skipped the debounce,
-# which started 59 passes a day. An answered ask has no line: ask-resume hands the answer to its session.
-# A critical: line is urgent too: its #high row has already waited FLEET_SHEPHERD_CRITICAL_MIN (ar-3761).
-# A pace: machine reads HOLD line is urgent too: an overloaded machine (fleet-assess HOLD) with no hold set
-# should not wait the debounce for a pass to set one (ar-3285).
-: "${FLEET_SHEPHERD_URGENT_RE:=^(unhandled: )?(nightly red|shared red|infra:|watch:|limit:|nudge STALLED|critical:|pace: machine reads HOLD)}"
-# An urgent line starts a pass within a run or two, so 60 is a fault; only a line the debounce can
-# hold gets DEBOUNCE_MIN on top (stuck_min).
+# The due lines that start a pass on the next run, past the debounce: URGENT_RE in the fleet crate's
+# shepherd/stats.rs, its one home (why each pattern is there), unless set.
+# An empty one would match every line, so a failed read stops the entry.
+[ -n "${FLEET_SHEPHERD_URGENT_RE:-}" ] || FLEET_SHEPHERD_URGENT_RE=$("$SHEPHERD_BIN/fleet-shepherd" store urgent-re) && [ -n "$FLEET_SHEPHERD_URGENT_RE" ] \
+  || die "could not read the urgent-line pattern (fleet-shepherd store urgent-re)"
 : "${FLEET_SHEPHERD_BUDGET_EXTEND:=3}" # a session still WORKING is parked only at this many budgets
 # A STALLED row nudged and still unmoved this long, quiet since, has its window closed so a fresh agent
 # takes its step over (takeover_sample); a branch taken over this many times that stalls again pages the
@@ -342,8 +335,8 @@ FUNCTIONS="${FLEET_LEAD_FUNCTIONS:-$SHEPHERD_BIN/../../.config/fleet-lead/functi
 JQ_TURNS='def said: (.message.content? // "") | if type == "string" then . else (map(select(.type == "text") | .text) | join("\n")) end;
   def human: .type == "user" and .turnOrigin == "human";'
 
-# The lease, the log, say, budget and the samples are the Rust store's (.local/src/fleet/src/shepherd/);
-# each wrapper hands it this run's settings, so the store reads no conf of its own.
+# The lease, the log, say, the samples and a pass's status and place are the Rust store's
+# (.local/src/fleet/src/shepherd/); each wrapper hands it this run's settings, so the store reads no conf.
 shep_store() {
   local op="$1"; shift
   "$SHEPHERD_BIN/fleet-shepherd" store "$op" --ledger "$LEDGER" --state "$STATE_FILE" --bin "$SHEPHERD_BIN" \
@@ -358,7 +351,6 @@ cmd_holds() { shep_store holds; }
 cmd_lease() { shep_store lease; }
 cmd_log() { shep_store log -- "$@"; }
 cmd_say() { shep_store say -- "$@"; }
-cmd_budget() { shep_store budget -- "$@"; }
 write_lease() { shep_store write-lease -- "$@"; }
 tag_pane() { shep_store tag-pane -- "$@"; }
 budget_sample() { shep_store budget-sample; }
@@ -366,15 +358,15 @@ pr_park_sample() { shep_store pr-park-sample; }
 takeover_sample() { shep_store takeover-sample; }
 close_sample() { shep_store close-sample; }
 shared_sample() { shep_store shared-sample; }
+# pass_status <id> -> idle, busy, shell, waiting or gone. pass_place <id> [recorded pane] ->
+# "<pane>\t<session>\t<window index>\t<window name>\t<dead 0|1>" on $SERVER, exit 1 with no pane.
+pass_status() { shep_store pass-status -- "$1"; }
+pass_place() { shep_store pass-place -- "$1" ${2:+"$2"}; }
 shepherd_settle() { shep_store settle; }
 
 scratch_open fleet-shepherd || exit 1
 case "${1:-}" in
   run)   run_locked run ;;
-  stats) shepherd_stats ;;
-  budget) shift; cmd_budget "$@" ;;
-  stuck) cmd_stuck ;;
-  passes) shift; cmd_passes "$@" ;;
   check) run_locked check ;;
   route) shift; line_route "${1:-}" ;;
   due)   cmd_due ;;
@@ -388,5 +380,5 @@ case "${1:-}" in
   ghost-runs) cmd_holds || exit; cmd_ghost_runs ;;
   say)   cmd_holds || exit; shift; cmd_say "$@" ;;
   -h|--help|"") sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) die "unknown verb: $1 (run|passes|stats|budget|stuck|check|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs)" ;;
+  *) die "unknown verb: $1 (run|check|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs)" ;;
 esac
