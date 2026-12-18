@@ -786,3 +786,23 @@ homes() { printf '%s\n' '# first choice first' "$@" > "$FLEET_LEASE_HOMES_FILE";
   assert_equal "$(holder "$ORIGIN")" b
   assert_equal "$(cat "$SANDBOX/b/.sync/since-fleet")" $((T0 + 800))
 }
+
+@test "singletons lists units, each oneshot singleton lane and each unit gated on a singleton lane of the lease, once each" {
+  export FLEET_LEASE_UNIT_DIR="$SANDBOX/units"
+  mkdir -p "$FLEET_LEASE_UNIT_DIR"
+  printf 'KIND=oneshot\nSCOPE=singleton\nLEASE=tools\n' > "$AGENTCTL_CONF_DIR/fleet-shepherd.conf"
+  printf 'ExecCondition=%%h/.local/bin/fleet-lease fleet-dispatch\n' > "$FLEET_LEASE_UNIT_DIR/fleet-dispatch-kick.service"
+  printf 'ExecStart=/bin/sh -c "fleet-lease sentinel && exec x"\n' > "$FLEET_LEASE_UNIT_DIR/schedules-sync.service"
+  printf 'ExecCondition=%%h/.local/bin/fleet-lease fleet-dispatch\n' > "$FLEET_LEASE_UNIT_DIR/agent-web.service"
+  # Gated on an every-node lane, on the other lease's lane, on a verb, or not at all: none of them is a singleton.
+  printf 'ExecCondition=%%h/.local/bin/fleet-lease tmp-gc\n' > "$FLEET_LEASE_UNIT_DIR/tmp-gc-kick.service"
+  printf 'ExecCondition=%%h/.local/bin/fleet-lease fleet-shepherd\n' > "$FLEET_LEASE_UNIT_DIR/shepherd-kick.service"
+  printf 'ExecStart=%%h/.local/bin/fleet-lease renew\n' > "$FLEET_LEASE_UNIT_DIR/fleet-lease-renew.service"
+  printf 'ExecStart=/bin/true\n' > "$FLEET_LEASE_UNIT_DIR/plain.service"
+  run on a singletons
+  assert_success
+  assert_output $'agent-web.service\nagentctl@sentinel.service\nagentctl@fleet-dispatch.service\nfleet-dispatch-kick.service\nschedules-sync.service'
+  run on a singletons --lease tools
+  assert_success
+  assert_output $'agentctl@fleet-shepherd.service\nshepherd-kick.service'
+}
