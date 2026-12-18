@@ -932,8 +932,12 @@ jobs:
           [ "$cut" = 0 ] || note+="; stopped at the deadline with $cut files unfinished"
           echo "- $(sed -n 's/^shard.sh: //p' "$RUNNER_TEMP/split" | tail -1); image ${{ matrix.kind }}; actual ${actual}s of test time in $((SECONDS - start))s wall$note" >>"$GITHUB_STEP_SUMMARY"
           exit $rc
+      # The tier's uploads are diagnostics: the shard's result is its tests, so an artifact service
+      # timeout must not red a green shard (ar-8383). The gate's draw already treats a missing JUnit
+      # as a gap; tests/unit/ci_tier_uploads.bats names a tier upload without continue-on-error.
       - name: Upload JUnit
         if: ${{ !cancelled() }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: junit-${{ matrix.tier }}-${{ strategy.job-index }}
@@ -942,6 +946,7 @@ jobs:
           retention-days: 14
       - name: Upload the function trace
         if: ${{ !cancelled() && needs.image.outputs.sweep == 'true' }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}
@@ -1003,6 +1008,7 @@ jobs:
         run: tests/docker.sh test-ui-inner
       - name: Upload JUnit
         if: ${{ !cancelled() }}
+        continue-on-error: true  # a diagnostic, as in the fast job (ar-8383)
         uses: actions/upload-artifact@v4
         with:
           name: junit-ui-tmux-${{ matrix.tmux }}
@@ -1011,6 +1017,7 @@ jobs:
           retention-days: 14
       - name: Upload failure screens
         if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: screens-tmux-${{ matrix.tmux }}
