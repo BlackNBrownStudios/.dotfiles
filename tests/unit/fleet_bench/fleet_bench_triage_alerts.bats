@@ -89,6 +89,31 @@ alert_setup() {
   grep -q 'HomelabCronJobFailed' "$PLOG"
 }
 
+# 2026-12-18 (ar-10125): other cronjobs' closes made each new HomelabCronJobFailed a loop, spent behind an ask.
+@test "triage: closes of an alert's other labels that are not firing now do not make its red a loop" {
+  alert_setup
+  local older old
+  older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ); old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ)
+  # item <slug> <queued> <label> [extra tags]: a HomelabCronJobFailed item of that cronjob, closed ok as it cleared
+  item() { jq -cn --arg slug "$1" --arg q "$2" --arg t "check(alert): HomelabCronJobFailed $3 firing" --arg tags "red alert${4:+ $4}" \
+    '{slug: $slug, title: $t, tags: $tags, state: "done", status: "ok", queued: $q, finished: $q}' >> "$ITEMS"; }
+  # two other cronjobs closed and held, and the owner of their loop closed too
+  item ar-1 "$older" nas/immich-scenery; item ar-2 "$old" nas/convergence-check; item ar-3 "$old" nas/immich-scenery cause
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  # bark-archive gets its own first item: not a loop, not spent
+  run grep 'HomelabCronJobFailed' "$PLOG"
+  assert_success
+  refute_output --partial ' cause retry:'
+  run "$SUBJECT_TRIAGE" triage --backs x $((T0 - 25200)) 'check(alert): HomelabCronJobFailed nas/bark-archive firing'
+  assert_output ''
+  # NEGATIVE CONTROL: two closes of bark-archive itself are a loop, and it gets an owner of its own
+  : > "$PLOG"; item ar-4 "$older" nas/bark-archive; item ar-5 "$old" nas/bark-archive
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  grep -q -- 'cause retry:ar-4,ar-5 --raw ' "$PLOG"
+}
+
 @test "triage: a loop whose first host cannot be queued gets its owner on the next host, not none" {
   alert_setup
   local older old
