@@ -1273,8 +1273,9 @@ hold() {
   [ ! -e "$feed_b" ] || fail "the clone that wrote the ledger line fed its own write: $(cat "$feed_b")"
   run on a
   assert_success
-  run jq -c '[.action, .id, .by, .why]' "$feed_a"
-  assert_output "[\"filed\",\"ar-10172\",\"inbox-triage\",\"model: plan phase row; pulled by store-sync from razer-laptop, stamped $stamp\"]"
+  # A pull that feeds nothing writes no feed file, which is the bug: read it as empty.
+  local fed; fed=$(jq -c '[.action, .id, .by, .why]' "$feed_a" 2>/dev/null || :)
+  assert_equal "$fed" "[\"filed\",\"ar-10172\",\"inbox-triage\",\"model: plan phase row; pulled by store-sync from razer-laptop, stamped $stamp\"]"
   local pulled; pulled=$(jq -r .ts "$feed_a")
   [[ "$pulled" > "$stamp" ]] || fail "the line kept its own stamp, which a watch armed after it drops: $pulled"
   # coord-watch, armed after the filing's stamp and before the pull, as the kblab coordinator was.
