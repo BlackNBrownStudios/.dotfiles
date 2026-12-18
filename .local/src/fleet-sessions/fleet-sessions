@@ -81,7 +81,8 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 
 # sess_store <op> [flag value | word]... -> `fleet-sessions store <op>`, the Rust core (the fleet crate's src/sessions/):
 # the git and forge helpers (repo_slug, forge_of, default_base, fetch_once), the PR-queue reads (train_of, queued_in,
-# landing_of, queue_place, re_quote), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
+# landing_of, queue_place, re_quote), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/facts.sh: the asks, heavy,
+# restored and parked panes, store_tops) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
 # skew; its failure is the caller's (the unbuilt front: cargo build --release --locked --manifest-path
 # .local/src/fleet/Cargo.toml). The pass cache dirs and the settings are shell variables, so each call carries them as flags.
 sess_store() { "$SESSIONS_BIN/fleet-sessions" store "$@"; }
@@ -319,21 +320,9 @@ NUDGES="$LEDGER/nudges.jsonl"
 # and @fleet_labels, so the window-status format (.tmux.conf) and agent-panel show them. It is a
 # projection, never read back as a fact. Targets are <server>/<session>:<window>.
 
-# store_landed <toplevel> -> exit 0 when <toplevel> is the agent store (AGENT_STORE) or the notes vault
-# (NOTES_STORE). store-sync commits and pushes both on its own and many writers share them, so nothing in
-# either is a session's to land by PR: as a repo it edited (#2719) or as its own cwd (ar-3883). A store
-# is only a repo root: one inside a bigger checkout must not make that whole checkout unlandable. Their
-# roots are read once per process (STORE_TOPS), as this runs per session and per edited repo.
+# STORE_TOPS: the stores' roots, read once per process by store_tops (lib/facts.sh), as store_landed runs per
+# session and per edited repo.
 STORE_TOPS=""
-
-# park_pane_gone <ledger> -> 0 when the ledger's tmux server answers and its pane is gone, or sits in a
-# session created after the park. A park keeps its pane (held dead, or a shell), so neither can be the
-# parked pane: the server restarted, and pane ids restart with it, so the same id may be a live claude's
-# window, the row would read PARKED and the pace line would send an unpark into it. Not the session's
-# name: a renamed session keeps its pane. A server that cannot be read, or a ledger with no pane, decides
-# nothing (a running server lists a pane, so an empty answer is no answer): the ledger stays. The server's
-# panes are read once per pass, in PARK_PANES.
-declare -A PARK_PANES=()
 
 # remote_panel_lines -> each fleet worker's agent-panel lines (fleet-hosts.sh, the home-config
 # roster), each with the worker in `host` and its target as <host>@<server>/<session>:<window>. That

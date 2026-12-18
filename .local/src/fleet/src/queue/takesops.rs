@@ -84,10 +84,10 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     })
 }
 
-/// slugify: the slug of the text on stdin, cut to `--max` (default 40).
+/// slugify: the slug of the text on stdin, cut to `--max` (default SLUG_TEXT_MAX).
 fn slugify(c: &Call) -> Result<i32, String> {
     let max = match v(c, "--max") {
-        "" => 40,
+        "" => takes::SLUG_TEXT_MAX,
         m => m
             .parse::<usize>()
             .ok()
