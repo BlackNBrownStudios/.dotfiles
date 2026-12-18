@@ -175,7 +175,7 @@ SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$ACCOUNTS_FILE")/sources}"
 # published verdict (room.reasons), never by moving the slack.
 # shellcheck source=../lib/settings.sh
 . "$ACCT_BIN/../lib/settings.sh"
-# The pace numbers and the live source.* overrides (laid over the sources file's caps by sources()),
+# The pace numbers and the live source.* overrides (laid over the sources file's caps by the usage store ops, src/acct/sources.rs),
 # or exit 1 naming the registry. help skips this; the verbs a host without
 # the private registry needs (link, plans-store, token, like the fleet-agent image at build) are the
 # binary's own and never reach this entry.
@@ -196,7 +196,7 @@ case "${1:-}" in
     BURN_OVER_SRC="$(settings_source pace.BURN_OVER_PCT)"
     [[ -n "$PACE_SLACK_PCT" && -n "$RESERVE_PCT" && -n "$SESSION_RATE" && -n "$CLAUDE_SESSION_RATE" && -n "$MODEL_WEIGHT_SONNET" && -n "$MODEL_WEIGHT_HAIKU" && -n "$ACTIVE_MIN" && -n "$CLAUDE_ACCT_BURN_OVER_PCT" ]] || exit 1
     SOURCE_OVERRIDES="$(settings_overrides source)" || exit 1
-    SOURCE_OVERRIDES="${SOURCE_OVERRIDES//$'\t'/=}"   # key=value words, as sources() reads them
+    SOURCE_OVERRIDES="${SOURCE_OVERRIDES//$'\t'/=}"   # key=value words, as --overrides takes them
     # The sources `check pace` calls over pace; unreadable (settings_get names why on stderr), none does, and
     # room and dispatch never read it.
     SOURCE_ALERT="$(settings_get source.ALERT)"

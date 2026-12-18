@@ -212,7 +212,7 @@ fn calc_of(i: &Inputs, max_live: &Value) -> Calc {
     }
 }
 
-/// One row, keys in the order the bash `usage_json` printed them.
+/// One row, keys in the order the readers of the usage rows have always had them.
 pub fn row(i: &Inputs) -> Value {
     let max_live = text_num(&i.max_live);
     let r = calc_of(i, &max_live);
