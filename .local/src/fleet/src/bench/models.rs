@@ -626,9 +626,14 @@ fn pair_set(ctx: &Ctx, items: &[&It], rs: &[Run]) -> BTreeSet<Pair> {
     pairs
 }
 
-/// A model ran the item: a start stamped its model, a session worked it, or the gateway metered it.
-fn ran_on_a_model(v: &Value) -> bool {
-    v.at("model").as_str().is_some_and(|m| !m.is_empty()) || !sids(v).is_empty() || metered(v)
+/// The items a model ran: a start stamped its model, a session worked it, or the gateway metered
+/// it. One none of these marks (returned before it started, dropped as done by another PR, worked
+/// by a script such as a merge train) ran on no model, so it is in no pairing, where `unrecorded`
+/// would read it as a model the record lost.
+fn ran(items: &[Value]) -> impl Iterator<Item = &Value> {
+    items.iter().filter(|v| {
+        v.at("model").as_str().is_some_and(|m| !m.is_empty()) || !sids(v).is_empty() || metered(v)
+    })
 }
 
 pub fn models_json(i: &Inputs) -> Result<Value, String> {
@@ -647,15 +652,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         ln: bys.contains(&"lane"),
         rl: bys.contains(&"role"),
     };
-    // An item no session ran and no start stamped (returned before it started, dropped as done by
-    // another PR, worked by a script such as a merge train) ran on no model: it is in no pairing,
-    // where `unrecorded` would read it as a model the record lost.
-    let every: Vec<It> = i
-        .items
-        .iter()
-        .filter(|v| ran_on_a_model(v))
-        .map(|v| ctx.annotate(v))
-        .collect();
+    let every: Vec<It> = ran(i.items).map(|v| ctx.annotate(v)).collect();
     let all: Vec<&It> = every
         .iter()
         .filter(|x| finished_since(x.v, i.qday))

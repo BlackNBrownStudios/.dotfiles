@@ -176,7 +176,7 @@ kpi_json() {
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   kpi_store kpi-json --at "$1" \
     --counts <(kv_json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
-    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_MODELS $KPI_CHURN" --owner-keys "$KPI_OWNERS"
+    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE unrecorded_model_share $KPI_CHURN" --owner-keys "$KPI_OWNERS"
 }
 
 # kpi_trend <now> <days> -> one object a day, oldest first: {date, <kpi>: its 7d value as of that

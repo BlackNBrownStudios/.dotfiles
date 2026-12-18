@@ -224,6 +224,29 @@ pub(super) fn model(agent: &str, sid: &str) -> String {
         .unwrap_or_default()
 }
 
+/// `own-stamps FILE SID`: what an own claim stamps on item FILE, as `key value` words for fm_set:
+/// the caller's account and session SID's model, each only where the header has none. An item
+/// another harness worked (agent codex, claude-cloud) gets neither: a Claude session landing it
+/// did not do its work.
+pub(super) fn own_stamps(file: &Path, sid: &str) -> Vec<String> {
+    let h = |k| super::store::header(file, k).unwrap_or_default();
+    if !matches!(h("agent").as_str(), "" | "claude") {
+        return Vec::new();
+    }
+    let account = || account("", sid);
+    let model = || model("", sid);
+    [
+        ("account", &account as &dyn Fn() -> String),
+        ("model", &model),
+    ]
+    .into_iter()
+    .filter(|(k, _)| h(k).is_empty())
+    .map(|(k, f)| (k, f()))
+    .filter(|(_, v)| !v.is_empty())
+    .flat_map(|(k, v)| [k.to_string(), v])
+    .collect()
+}
+
 /// `add-item` with its task text in hand.
 fn add_item(c: &Call, text: &str) -> Result<i32, String> {
     let dir = Path::new(c.need("--dir")?);
@@ -383,6 +406,16 @@ mod tests {
         let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         v.extend(["--dir".into(), dir.display().to_string()]);
         run(&v)
+    }
+
+    #[test]
+    fn an_own_claim_stamps_nothing_on_another_harness_or_a_header_that_has_both() {
+        let s = Scratch::new("own-stamps");
+        let f = s.0.join("running/1-a.md");
+        write(&f, "slug: a\nagent: codex\n---\nx\n");
+        assert!(super::own_stamps(&f, "sid").is_empty());
+        write(&f, "slug: a\naccount: main\nmodel: opus\n---\nx\n");
+        assert!(super::own_stamps(&f, "sid").is_empty());
     }
 
     #[test]
