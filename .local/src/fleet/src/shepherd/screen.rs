@@ -80,7 +80,10 @@ mod tests {
             "❯\u{a0}Once fixed, send a message",
             "  ⏵⏵ bypass permissions on (shift+tab to cycle)   auto-compact next"
         )));
-        assert!(!idle_prompt(&screen("❯ Once fixed, send a message to me", "")));
+        assert!(!idle_prompt(&screen(
+            "❯ Once fixed, send a message to me",
+            ""
+        )));
     }
 
     #[test]
