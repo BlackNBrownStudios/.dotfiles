@@ -161,8 +161,9 @@ prs_stub() {
   stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done; exec "$@"'
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"; prs_stub
+  : > "$NOTES_FIXTURE/watch.calls"
   cmd_adopt_prs >/dev/null
-  assert [ ! -e "$NOTES_FIXTURE/watch.calls" ]
+  assert [ ! -s "$NOTES_FIXTURE/watch.calls" ]
   stranded o/game#41 SUCCESS MERGEABLE
   run cmd_adopt_prs
   assert_success
