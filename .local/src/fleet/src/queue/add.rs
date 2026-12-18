@@ -12,7 +12,7 @@
 //! The tmux and host probes of a --running add and the PR check of --pr are still bash, run as
 //! `agent-queue glue hand-session` and `glue pr-known` (lib/glue.sh).
 
-use super::addrun::{self, End, Record};
+use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, COMMON, HOLD_WORLD, SWITCHES};
 use super::{addcheck, additem, addops, addsteps, admission, admit, admitops, gate, store, story};
 use super::{takes, writers};
@@ -27,8 +27,6 @@ use std::process::{Command, Stdio};
 
 /// A refusal: the add printed why and wrote nothing.
 const EX_NO: i32 = 1; // mechanism: the exit contract agent-queue add's callers read
-/// AQ_EX_FINISHED: the slug's work already finished ok.
-const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
 /// The lock-wait default, seconds (the bash entry's LOCK_WAIT).
 const LOCK_WAIT_S: &str = "10"; // mechanism: the bash entry's default, AGENT_QUEUE_LOCK_WAIT overrides it
 /// The PR cache's freshness default, seconds (the bash entry's AQ_PR_TTL).
@@ -179,76 +177,82 @@ fn parse(args: &[String], caller: &Caller, entry: &Path) -> Result<Args, String>
     };
     let mut it = args.iter();
     while let Some(f) = it.next() {
-        let mut val = || {
-            it.next()
-                .filter(|v| !v.is_empty())
-                .cloned()
-                .ok_or_else(|| format!("{f}: parameter null or not set"))
-        };
         match f.as_str() {
-            "--project" => a.project = val()?,
-            "--mode" => a.mode = val()?,
-            "--run" => a.run = crate::ask::reply::oneline(&val()?),
-            "--priority" => {
-                a.priority = val()?;
-                a.priority_given = true;
-            }
-            "--weight" => a.weight = val()?,
-            "--tags" => a.tags = takes::word_list(&val()?).join(" "),
-            "--after" => a.after = format!("{} {}", a.after, val()?),
-            "--from" => {
-                a.from = val()?;
-                a.from_given = true;
-            }
-            "--agent" => a.agent = val()?,
-            "--slug" => a.slug = val()?,
-            "--title" => a.title = crate::ask::reply::oneline(&val()?),
-            "--epic" => a.epic = val()?,
-            "--want" => {
-                a.want = val()?;
-                if caller.headless {
-                    return Err("--want names a human's channel; a headless Claude run has no human at hand, so its add carries none".into());
-                }
-            }
-            "--row" => a.row = val()?,
-            "--why" => a.why = val()?,
-            "--takes" => a.takes = format!("{} {}", a.takes, val()?),
-            "--pr" => {
-                let given = val()?;
-                a.pr = admit::pr_list(&given).join(" ");
-                if !pr_shaped(&a.pr) {
-                    return Err(format!(
-                        "--pr is <owner>/<repo>#<N> or its PR URL, not {given}"
-                    ));
-                }
-                if probe(entry, &["glue", "pr-known", &a.pr]).0 != 0 {
-                    return Err(String::new());
-                }
-            }
             "--running" => a.running = true,
-            "--session" => a.session = val()?,
-            "--phase" => {
-                val()?;
-                a.phase = true;
-            }
-            "--keep" => {
-                let k = val()?;
-                if cli::whole(&k).is_none() {
-                    return Err(format!("--keep is a phase number, not {k}"));
-                }
-                a.keep = true;
-            }
             "--dry-run" | "--check" => a.dry = true,
             "--repeat" => a.repeat = true,
             "--" => {
                 a.task.extend(it.by_ref().cloned());
                 break;
             }
-            o if o.starts_with('-') => return Err(format!("unknown option: {o}")),
+            o if o.starts_with('-') => set(&mut a, o, &mut it, caller, entry)?,
             w => a.task.push(w.to_string()),
         }
     }
     Ok(a)
+}
+
+/// One option that takes a value, the value read from `it`; an unknown option is refused unread.
+fn set(
+    a: &mut Args,
+    f: &str,
+    it: &mut std::slice::Iter<String>,
+    caller: &Caller,
+    entry: &Path,
+) -> Result<(), String> {
+    let mut val = || {
+        it.next()
+            .filter(|v| !v.is_empty())
+            .cloned()
+            .ok_or_else(|| format!("{f}: parameter null or not set"))
+    };
+    match f {
+        "--project" => a.project = val()?,
+        "--mode" => a.mode = val()?,
+        "--run" => a.run = crate::ask::reply::oneline(&val()?),
+        "--priority" => (a.priority, a.priority_given) = (val()?, true),
+        "--weight" => a.weight = val()?,
+        "--tags" => a.tags = takes::word_list(&val()?).join(" "),
+        "--after" => a.after = format!("{} {}", a.after, val()?),
+        "--from" => (a.from, a.from_given) = (val()?, true),
+        "--agent" => a.agent = val()?,
+        "--slug" => a.slug = val()?,
+        "--title" => a.title = crate::ask::reply::oneline(&val()?),
+        "--epic" => a.epic = val()?,
+        "--want" if caller.headless => {
+            val()?;
+            return Err("--want names a human's channel; a headless Claude run has no human at hand, so its add carries none".into());
+        }
+        "--want" => a.want = val()?,
+        "--row" => a.row = val()?,
+        "--why" => a.why = val()?,
+        "--takes" => a.takes = format!("{} {}", a.takes, val()?),
+        "--pr" => a.pr = pr_arg(&val()?, entry)?,
+        "--session" => a.session = val()?,
+        "--phase" => (_, a.phase) = (val()?, true),
+        "--keep" => {
+            let k = val()?;
+            cli::whole(&k).ok_or_else(|| format!("--keep is a phase number, not {k}"))?;
+            a.keep = true;
+        }
+        o => return Err(format!("unknown option: {o}")),
+    }
+    Ok(())
+}
+
+/// A --pr value as its refs, each shaped and known to the PR store (`glue pr-known`, which says
+/// why it refuses: Err is then empty).
+fn pr_arg(given: &str, entry: &Path) -> Result<String, String> {
+    let pr = admit::pr_list(given).join(" ");
+    if !pr_shaped(&pr) {
+        return Err(format!(
+            "--pr is <owner>/<repo>#<N> or its PR URL, not {given}"
+        ));
+    }
+    if probe(entry, &["glue", "pr-known", &pr]).0 != 0 {
+        return Err(String::new());
+    }
+    Ok(pr)
 }
 
 /// One PR ref, `<owner>/<repo>#<N>`, as `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$` reads one.
@@ -446,6 +450,13 @@ pub fn verb(args: &[String]) -> i32 {
     rc
 }
 
+/// The days the admission log keeps, as set: AGENT_QUEUE_HELD_DAYS (a test's), else
+/// queue.AQ_HELD_DAYS (the op checks it is a whole number above 0).
+fn held_days(s: &Setting) -> String {
+    env("AGENT_QUEUE_HELD_DAYS")
+        .unwrap_or_else(|| probe(&s.bin.join("settings"), &["get", "queue.AQ_HELD_DAYS"]).1)
+}
+
 /// store-sync after a write to a synced store, as the bash entry's store_hook does on exit.
 fn store_hook(dir: &Path) {
     if env("AGENT_STORE_HOOK").is_some() || !dir.starts_with(agent_core::store::root()) {
@@ -475,39 +486,8 @@ fn add(args: &[String], s: &Setting) -> i32 {
         Err(e) if e.is_empty() => return EX_NO,
         Err(e) => return die(e),
     };
-    a.after = takes::word_list(&a.after).join(" ");
-    let named = a.priority_given || a.running || !a.want.is_empty() || a.dry;
-    let ask = additem::Ask {
-        given: &a.priority,
-        named,
-        plan: false,
-        tags: &a.tags,
-        from: &a.from,
-        in_session: caller.in_session(),
-    };
-    match additem::priority(&ask) {
-        Ok((p, warn)) => {
-            if let Some(w) = warn {
-                eprintln!("agent-queue: {w}");
-            }
-            a.priority = p;
-        }
-        Err(e) => return die(e),
-    }
-    // A session's --running add with no priority files its new story at normal (ar-4374).
-    if a.running && !a.priority_given && caller.in_session() {
-        a.priority = "normal".into();
-    }
-    if !a.why.is_empty() {
-        match addops::why_reasons()
-            .and_then(|tsv| additem::why_priority(&tsv, &a.why, &a.priority, a.priority_given))
-        {
-            Ok(p) => a.priority = p,
-            Err(e) => return die(e),
-        }
-    }
-    if a.keep {
-        return die("--keep goes with --plan");
+    if let Err(e) = settle_priority(&mut a, &caller) {
+        return die(e);
     }
     let world = world_args(s);
     let text = match check(&mut a, &caller, reg.as_ref(), &world) {
@@ -522,14 +502,12 @@ fn add(args: &[String], s: &Setting) -> i32 {
         Ok(p) => p,
         Err(e) => return die(e),
     };
-    let held_days = env("AGENT_QUEUE_HELD_DAYS")
-        .unwrap_or_else(|| probe(&s.bin.join("settings"), &["get", "queue.AQ_HELD_DAYS"]).1);
     let ctx = Ctx {
         window,
         host,
         pull_ok,
         aq_by,
-        held_days,
+        held_days: held_days(s),
     };
     let more = run_flags(&a, &caller, &phase, &ctx, s);
     let c = match call("add-run", &world, more) {
@@ -538,33 +516,67 @@ fn add(args: &[String], s: &Setting) -> i32 {
     };
     let rec = match addrun::run(&c, text, &story::Real) {
         Ok(r) => r,
-        Err(End::Exit(rc)) => {
-            return match rc {
-                EX_FINISHED
-                | admit::EX_HELD
-                | admit::EX_GATED
-                | addcheck::EX_OWNED
-                | EX_TEMPFAIL => rc,
-                _ => EX_NO,
-            }
-        }
+        Err(End::Exit(rc)) => return kept_exit(rc),
         Err(End::Fail(e)) => return die(e),
     };
     overlap_settle(&rec, &a, s);
-    let start = a.mode == "plan"
-        || (caller.at_hand(&rec.from)
-            && (rec.priority == "urgent" || !a.want.is_empty() || caller.human_session()));
-    if !a.running
-        && env("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
-        && phase.plan.is_empty()
-        && start
-    {
+    if starts_at_add(&a, &caller, &phase, &rec) {
         match cli::hold_world(&c) {
             Ok(w) => writers::start_at_add(&w, &rec.path, &rec.slug, &rec.priority),
             Err(e) => return die(e),
         }
     }
     0
+}
+
+/// The add's priority as given, defaulted (additem::priority), a --running one's from a session at
+/// normal, and held to its --why's (additem::why_priority); --after made one word list.
+fn settle_priority(a: &mut Args, caller: &Caller) -> Result<(), String> {
+    a.after = takes::word_list(&a.after).join(" ");
+    let ask = additem::Ask {
+        given: &a.priority,
+        named: a.priority_given || a.running || !a.want.is_empty() || a.dry,
+        plan: false,
+        tags: &a.tags,
+        from: &a.from,
+        in_session: caller.in_session(),
+    };
+    let (p, warn) = additem::priority(&ask)?;
+    if let Some(w) = warn {
+        eprintln!("agent-queue: {w}");
+    }
+    a.priority = p;
+    // A session's --running add with no priority files its new story at normal (ar-4374).
+    if a.running && !a.priority_given && caller.in_session() {
+        a.priority = "normal".into();
+    }
+    if !a.why.is_empty() {
+        let tsv = addops::why_reasons()?;
+        a.priority = additem::why_priority(&tsv, &a.why, &a.priority, a.priority_given)?;
+    }
+    Ok(())
+}
+
+/// The exit of an add the queue did not take: finished, held, gated, owned and a busy lock keep
+/// theirs, any other is a refusal.
+fn kept_exit(rc: i32) -> i32 {
+    match rc {
+        EX_FINISHED | admit::EX_HELD | admit::EX_GATED | addcheck::EX_OWNED | EX_TEMPFAIL => rc,
+        _ => EX_NO,
+    }
+}
+
+/// The add starts its item now: not a --running record, AGENT_QUEUE_START not 0, no plan phase (the
+/// plan starts its own), and a plan-mode item or the human's at hand that is urgent, a want, or typed
+/// in their session.
+fn starts_at_add(a: &Args, caller: &Caller, phase: &Phase, rec: &Record) -> bool {
+    let start = a.mode == "plan"
+        || (caller.at_hand(&rec.from)
+            && (rec.priority == "urgent" || !a.want.is_empty() || caller.human_session()));
+    !a.running
+        && env("AGENT_QUEUE_START").unwrap_or_else(|| "1".into()) == "1"
+        && phase.plan.is_empty()
+        && start
 }
 
 /// The task text and every flag checked, before anything is looked up or written (add_check_args).
@@ -576,49 +588,16 @@ fn check(
     world: &[String],
 ) -> Result<String, i32> {
     let no = |why: String| Err(die(why));
+    if a.keep {
+        return no("--keep goes with --plan".into());
+    }
     if a.dry {
         return no("--dry-run and --check go with --plan".into());
     }
     if a.phase {
         return no("--phase goes with --plan".into());
     }
-    let mut text = if !a.task.is_empty() {
-        a.task.join(" ")
-    } else if a.run.is_empty() && !std::io::stdin().is_terminal() {
-        let mut t = String::new();
-        if let Err(e) = std::io::stdin().read_to_string(&mut t) {
-            return no(format!("the task text on stdin: {e}"));
-        }
-        t.trim_end_matches('\n').to_string()
-    } else {
-        String::new()
-    };
-    // A row's `item: <slug>` detail is for triage: only a promote's brief (--from board:) drops it.
-    if a.from.starts_with("board:") {
-        text = text
-            .split('\n')
-            .filter(|l| !item_line(l))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .trim_end_matches('\n')
-            .to_string();
-    }
-    if !(matches!(a.mode.as_str(), "oneshot" | "plan") && a.run.is_empty()) {
-        match admit::job_admit(
-            &a.mode,
-            &a.run,
-            &flag(a.running),
-            &text,
-            &admitops::conf_dir(),
-        ) {
-            Ok(Some(t)) => text = t.trim_end_matches('\n').to_string(),
-            Ok(None) => {}
-            Err(e) => return no(e),
-        }
-    }
-    if text.trim().is_empty() {
-        return no("no task: pass it as arguments or on stdin".into());
-    }
+    let text = task_text(a).or_else(no)?;
     if agent_core::priority::rank(&a.priority).is_none() {
         return no(format!("--priority is {}, not {}", prio_list(), a.priority));
     }
@@ -655,6 +634,42 @@ fn check(
             Ok(()) => {}
             Err(e) => return no(e),
         }
+    }
+    Ok(text)
+}
+
+/// The task: the words given, else stdin's, a promote's `item:` lines cut, a job's own command when
+/// it has none (admit::job_admit). Err is the refusal.
+fn task_text(a: &Args) -> Result<String, String> {
+    let mut text = if !a.task.is_empty() {
+        a.task.join(" ")
+    } else if a.run.is_empty() && !std::io::stdin().is_terminal() {
+        let mut t = String::new();
+        std::io::stdin()
+            .read_to_string(&mut t)
+            .map_err(|e| format!("the task text on stdin: {e}"))?;
+        t.trim_end_matches('\n').to_string()
+    } else {
+        String::new()
+    };
+    // A row's `item: <slug>` detail is for triage: only a promote's brief (--from board:) drops it.
+    if a.from.starts_with("board:") {
+        text = text
+            .split('\n')
+            .filter(|l| !item_line(l))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim_end_matches('\n')
+            .to_string();
+    }
+    if !(matches!(a.mode.as_str(), "oneshot" | "plan") && a.run.is_empty()) {
+        let conf = admitops::conf_dir();
+        if let Some(t) = admit::job_admit(&a.mode, &a.run, &flag(a.running), &text, &conf)? {
+            text = t.trim_end_matches('\n').to_string();
+        }
+    }
+    if text.trim().is_empty() {
+        return Err("no task: pass it as arguments or on stdin".into());
     }
     Ok(text)
 }
