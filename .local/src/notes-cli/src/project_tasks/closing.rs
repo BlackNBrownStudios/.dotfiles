@@ -468,12 +468,12 @@ pub fn step(
     writer: &Writer,
 ) -> Result<i32> {
     let dir_word = if dir < 0 { "promote" } else { "demote" };
-    let dir_proj = projects::project_dir(p, name)?;
-    let Some(path) = task_sheet(&dir_proj) else {
+    let proj = projects::project_dir(p, name)?;
+    let Some(path) = task_sheet(&proj) else {
         bail!("'{name}' has no task sheet yet - add one with `notes ptask {name} add \"...\"`");
     };
     let content = fs::read_to_string(&path)?;
-    let cur = version_in(&dir_proj, &content)
+    let cur = version_in(&proj, &content)
         .ok_or_else(|| anyhow::anyhow!("{name}'s sheet has no `Version:` line"))?;
     let Some(line) = find_open(&content, pick) else {
         eprintln!("no open task matches '{pick}' in {name}");
@@ -491,15 +491,9 @@ pub fn step(
         return Ok(1);
     };
     if to != cur {
-        crate::window::refuse_held(
-            &dir_proj,
-            Some(cur),
-            &line,
-            writer,
-            &format!("{dir_word} of"),
-        )?;
+        crate::window::refuse_held(&proj, Some(cur), &line, writer, &format!("{dir_word} of"))?;
     }
-    crate::window::refuse_queued(&dir_proj, &line, writer, &format!("{dir_word} of"))?;
+    crate::window::refuse_queued(&proj, &line, writer, &format!("{dir_word} of"))?;
 
     let (retagged, note) = project_sweep::retag(&line, to, to == cur);
     let Some((new, _)) =

@@ -22,10 +22,7 @@ fn the_default_scope_is_the_whole_vault() {
             "knowledge/home/router.md",
             "# Router\nopenwrt on the edge box\n",
         ),
-        (
-            "lab/demo/agent/versions/v0.1.0.md",
-            "- [x] kt gift agent row\n",
-        ),
+        ("lab/demo/agent/versions/v1.md", "- [x] kt gift row\n"),
     ] {
         let p = vault.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();

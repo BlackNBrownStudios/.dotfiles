@@ -574,6 +574,32 @@ fn board_scratch(tag: &str) -> PathBuf {
     dir
 }
 
+/// A profile at `root` with one current project `demo` whose sheet is `sheet` plus `agent`'s
+/// rows tagged `#owner/agent`: the profile, the project dir and a log.
+fn demo_with_agent_rows(
+    root: &Path,
+    sheet: &str,
+    agent: &str,
+) -> (crate::config::Profile, PathBuf, Logger) {
+    let mut p = crate::config::test_profile(&root.to_string_lossy());
+    let projects = root.join("lab/projects/current");
+    let dir = projects.join("demo");
+    fs::create_dir_all(&dir).unwrap();
+    let index = root.join("lab/projects/index.md");
+    fs::write(
+        &index,
+        "## Current\n- [[lab/projects/current/demo/summary|demo]]\n",
+    )
+    .unwrap();
+    fs::write(dir.join("summary.md"), "# demo\n").unwrap();
+    fs::write(dir.join("README.md"), sheet).unwrap();
+    crate::agent_sheet::fixture::add_agent_rows(&dir, agent);
+    p.projects = Some(projects);
+    p.project_index = Some(index);
+    let log = Logger::new(root.join(".state/log"), false);
+    (p, dir, log)
+}
+
 /// One note per tag, named from the tag (`--release --tag`, what wave-roll passes for a
 /// project its tag owns): the open version's rows freeze under the tag that shipped them,
 /// and a tag below the open version gets a note with no planned rows.
@@ -872,33 +898,15 @@ fn a_tag_sorts_the_rows_already_in_the_versions_agent_note() {
 #[test]
 fn a_release_note_lists_the_prs_of_both_owners_closed_rows() {
     let root = board_scratch("release-prs");
-    let mut p = crate::config::test_profile(&root.to_string_lossy());
-    let projects = root.join("lab/projects/current");
-    let dir = projects.join("demo");
-    fs::create_dir_all(&dir).unwrap();
-    let index = root.join("lab/projects/index.md");
-    fs::write(
-        &index,
-        "## Current\n- [[lab/projects/current/demo/summary|demo]]\n",
-    )
-    .unwrap();
-    fs::write(dir.join("summary.md"), "# demo\n").unwrap();
-    fs::write(
-        dir.join("README.md"),
+    let (p, dir, log) = demo_with_agent_rows(
+        &root,
         "# demo\nVersion: v1.13.0 #beta\n\n## Tasks\n\
              - [x] feat(a): shipped <!-- pr:11 -->\n\
              - [x] chore(b): stale <!-- dropped: superseded pr:99 -->\n\
              - [x] feat(c): early #v1.14.0 <!-- pr:12 -->\n",
-    )
-    .unwrap();
-    crate::agent_sheet::fixture::add_agent_rows(
-        &dir,
         "- [x] fix(d): agent shipped <!-- pr:home-config#5 pr:11 -->\n\
              - [x] fix(e): agent early #v1.14.0 <!-- pr:13 -->\n",
     );
-    p.projects = Some(projects);
-    p.project_index = Some(index);
-    let log = Logger::new(root.join(".state/log"), false);
 
     release(
         &p,
@@ -924,10 +932,9 @@ fn a_release_note_lists_the_prs_of_both_owners_closed_rows() {
     let prs = &note[note.find("## PRs").unwrap()..];
     assert!(!prs.contains("pr:99"), "{note}");
     assert!(!note.contains("pr:12") && !note.contains("pr:13"), "{note}");
-    let board = fs::read_to_string(dir.join("README.md")).unwrap();
-    assert!(board.contains("fix(e): agent early"), "{board}");
-    assert!(!board.contains("fix(d)"), "{board}");
     let sheet = fs::read_to_string(dir.join("README.md")).unwrap();
+    assert!(sheet.contains("fix(e): agent early"), "{sheet}");
+    assert!(!sheet.contains("fix(d)"), "{sheet}");
     assert!(sheet.contains("feat(c): early"), "{sheet}");
     let _ = fs::remove_dir_all(&root);
 }
@@ -937,33 +944,15 @@ fn a_release_note_lists_the_prs_of_both_owners_closed_rows() {
 #[test]
 fn a_carry_release_carries_the_agents_tagged_open_rows() {
     let root = board_scratch("release-carry-board");
-    let mut p = crate::config::test_profile(&root.to_string_lossy());
-    let projects = root.join("lab/projects/current");
-    let dir = projects.join("demo");
-    fs::create_dir_all(&dir).unwrap();
-    let index = root.join("lab/projects/index.md");
-    fs::write(
-        &index,
-        "## Current\n- [[lab/projects/current/demo/summary|demo]]\n",
-    )
-    .unwrap();
-    fs::write(dir.join("summary.md"), "# demo\n").unwrap();
-    fs::write(
-        dir.join("README.md"),
+    let (p, dir, log) = demo_with_agent_rows(
+        &root,
         "# demo\nVersion: v1.13.0\n\n## Tasks\n- [ ] feat(a): sheet open\n",
-    )
-    .unwrap();
-    crate::agent_sheet::fixture::add_agent_rows(
-        &dir,
         "- [ ] fix(b): board open #v1.13.0 <!-- id:d-1 -->\n\
              - [/] fix(c): stranded earlier #v1.12.0 <!-- id:d-2 carried:2 -->\n\
              - [ ] fix(d): untagged follows\n\
              - [ ] fix(e): aimed later #v1.15.0\n\
              - [x] fix(f): closed #v1.13.0 <!-- pr:4 -->\n",
     );
-    p.projects = Some(projects);
-    p.project_index = Some(index);
-    let log = Logger::new(root.join(".state/log"), false);
 
     release(
         &p,

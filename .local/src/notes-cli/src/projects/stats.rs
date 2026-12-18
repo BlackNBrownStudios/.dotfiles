@@ -959,6 +959,17 @@ pub(super) fn status_date_of(dir: &Path) -> String {
     split_status_date(&summary_status(dir).headline).0
 }
 
+/// The open rows of the sheet `content` the agent owns, aimed at the open version `cur`.
+fn agent_open(content: &str, cur: Option<V>) -> usize {
+    sheet::open_rows(content)
+        .into_iter()
+        .filter(|(_, l)| {
+            crate::agent_sheet::owner(l) == crate::agent_sheet::Lane::Agent
+                && !sheet::is_later(l, cur)
+        })
+        .count()
+}
+
 pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectStats {
     let sheet = project_tasks::task_sheet(dir);
     let content = read_or_empty(sheet.clone());
@@ -997,13 +1008,7 @@ pub(super) fn project_stats(profile: &str, name: &str, dir: &Path) -> ProjectSta
         normal: c.normal,
         low: c.low,
         planned: c.planned,
-        agent: sheet::open_rows(&content)
-            .into_iter()
-            .filter(|(_, l)| {
-                crate::agent_sheet::owner(l) == crate::agent_sheet::Lane::Agent
-                    && !sheet::is_later(l, cur)
-            })
-            .count(),
+        agent: agent_open(&content, cur),
         goal: goal_line(&content),
         target_version: target.map(|(v, _)| fmt_version(v)),
         target_on: target.map(|(_, on)| on.to_string()),
