@@ -51,7 +51,7 @@ ci_keep_newest() { bench_store review-keep-newest --ci "$CI" --moved "$1"; }
 # removes SCRATCH (scratch.sh), where pr_ci holds the ledger's stderr per PR until it decides to print it. <moved> is
 # expanded into the trap now, since the trap runs after cmd_review's locals are gone.
 review_guard() {
-  exit_trap_add "ci_keep_newest $(printf %q "$1")"; trap 'exit 143' TERM INT HUP
+  exit_trap_add "ci_keep_newest $(printf %q "$1")"
 }
 
 # pr_ci <repo> <number> <session> <cfg> <scratch dir> -> its size and the CI runs on its branch from its first

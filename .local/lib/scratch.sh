@@ -2,20 +2,43 @@
 # scratch.sh: one scratch dir per process for the temp files a fleet tool makes, removed however the process ends.
 # A temp that only a trailing rm removes leaks when a timeout, a systemd stop or oomd's TERM ends the process first,
 # and where /tmp is tmpfs that leak is RAM the user slice cannot get back: razer's /tmp held 11 GiB and its slice took
-# 21 OOM kills (2026-12-11 to 12-17, ar-10135). bash runs the EXIT trap on TERM, INT and HUP too; only SIGKILL skips
-# it. Not a RETURN trap: a traced test run owns that one (tests/lint.sh rule 8). tests/lint.sh rule 10 holds every
-# mktemp to an owner: this dir, a trap, or a move into place.
+# 21 OOM kills (2026-12-11 to 12-17, ar-10135). Only SIGKILL skips the cleanup. Not a RETURN trap: a traced test run
+# owns that one (tests/lint.sh rule 8). tests/lint.sh rule 10 holds every mktemp to an owner: this dir, a trap, or a
+# move into place.
+# Left to their default, TERM, INT and HUP run the EXIT trap for one signal only: a second one (coreutils timeout sends
+# TERM to the child and then to its group) or a HUP often ended bash with no EXIT trap run, and killed listings left
+# 9 of 15 agent-queue scratch dirs full (ar-10335). So exit_trap_add traps each one to an exit (signal_exit): a
+# trapped signal only marks a trap pending, never ends bash at once, and the EXIT trap ignores all three before it
+# runs, so neither a later signal nor a group kill of its rm cuts the cleanup short.
+
+# signal_exit [sig...] -- trap each of HUP, INT and TERM (all three by default) to `exit 128+n`, which runs the EXIT
+# trap. A tool that traps one of them for a while puts it back with this, never `trap - <sig>`, which brings back the
+# default and with it the second signal that skips the EXIT trap. A trapped signal waits for a foreground child to
+# end; a group kill (timeout, a systemd stop) ends that child too.
+signal_exit() {
+  local sig
+  [ "$#" -gt 0 ] || set -- HUP INT TERM
+  for sig in "$@"; do
+    case "$sig" in
+      HUP) trap 'exit 129' HUP ;;
+      INT) trap 'exit 130' INT ;;
+      TERM) trap 'exit 143' TERM ;;
+    esac
+  done
+}
 
 # exit_trap_add <cmd> -- run <cmd> on exit, then the EXIT trap already set: a second `trap ... EXIT` replaces the first.
-# In a subshell it keeps none: there `trap -p` prints the parent's trap, which would run the parent's cleanup (its
+# In the entry shell it also traps HUP, INT and TERM to an exit (signal_exit), each one that has no trap yet. In a
+# subshell it keeps none: there `trap -p` prints the parent's trap, which would run the parent's cleanup (its
 # SCRATCH removed) when the subshell ends.
 exit_trap_add() {
-  local was=''
+  local was='' sig
   # shellcheck disable=SC2064 # the command is fixed now
   [ "$BASHPID" = "$$" ] || { trap "$1" EXIT; return; }
   was=$(trap -p EXIT); was=${was#"trap -- "}; was=${was%" EXIT"}
   # shellcheck disable=SC2064 # the command and the kept trap are fixed now
-  trap "$1${was:+; eval $was}" EXIT
+  trap "trap '' TERM INT HUP; $1${was:+; eval $was}" EXIT
+  for sig in HUP INT TERM; do [ -n "$(trap -p "$sig")" ] || signal_exit "$sig"; done
 }
 
 # scratch_open <tool> -- make SCRATCH, this process's scratch dir, removed on exit (exit_trap_add). The entry point
