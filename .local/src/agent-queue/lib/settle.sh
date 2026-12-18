@@ -125,16 +125,14 @@ cmd_drop_evidence() {
 # when it owns one, then status, cancelled_by:, cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:.
 # The caller holds the lock and has checked <why>.
 cancel_close() {
-  local f="$1" why="$2" by="$3" cause="$4" end="$5" as="${6:-}" slug session server window host dest was origin trainee
+  local f="$1" why="$2" by="$3" cause="$4" end="$5" as="${6:-}" slug session server window host dest was origin
   slug="$(fm_get "$f" slug)"
   # `session:` is <server>:<tmux session>; a value with no server names nothing to kill.
   session="$(fm_get "$f" session)"; server="${session%%:*}"; window="$(fm_get "$f" window)"
   case "$session" in *:*) session="${session#*:}" ;; *) session='' ;; esac
   # A session on a fleet worker is closed there: here the same name is some other session.
   host="$(fm_get "$f" host)"
-  was="$(state_of "$f")" origin="$(fm_get "$f" origin)" trainee="$(fm_get "$f" trainee)"
-  # trainee: outlives a reject (ladder_back sets agent=claude and keeps it), so it names a trainee run only while agent: is not claude.
-  [ "$(fm_get "$f" agent)" != claude ] || trainee=
+  was="$(state_of "$f")" origin="$(fm_get "$f" origin)"
   fm_set "$f" status cancelled
   fm_set "$f" finished "$(now_utc)"
   header_del "$f" end_reason
@@ -150,16 +148,15 @@ cancel_close() {
   # the record (ar-4902: four cancels that killed their caller left no item-cancelled line). Its window
   # when it recorded one (a hand start), its session only when fleet-dispatch made it (`origin:`), else
   # nothing. tmux-close spares world sessions.
-  if [ -n "$session" ] && [ "$was" != queued ]; then
+  # Nothing of a trainee row in review: its run ended when it left its diff, so the session: it recorded is a past run's name, and the batch
+  # review that lands or rejects the row may be running in it (2026-12-15: dropping ar-9372 killed dotfiles-agent-69, the review, ar-9820).
+  # trainee: outlives a reject, which sets agent=claude (ladder_back), so a claude run on such a row still owns its session.
+  if [ -n "$session" ] && [ "$was" != queued ] && ! { [ "$was" = review ] && [ -n "$(fm_get "$dest" trainee)" ] && [ "$(fm_get "$dest" agent)" != claude ]; }; then
     # Never the caller's own: a session returning or cancelling its own item died mid-command, before what it
     # chained after (2026-11-24 22:45Z: dotfiles-agent-22 died in `return`, its `add --after` never ran, and
     # ar-5199 sat with no item for 2h, ar-5293). It winds itself down.
     if { [ -z "$host" ] || [ "$host" = "$(this_host)" ]; } && [ "$(own_session)" = "$server:$session" ]; then
       echo "agent-queue: left $server:$session open: it is the caller's own session, which winds itself down" >&2
-    elif [ -n "$trainee" ] && [ "$was" = review ]; then
-      # A trainee's run ended when it left its diff; the session: it recorded is a past run's name, and the batch review
-      # that lands or rejects the row may now be running in it (2026-12-15: dropping ar-9372 killed dotfiles-agent-69, the review).
-      echo "agent-queue: left $server:$session open: the trainee run that recorded it ended, so the name may be a reviewer's" >&2
     elif [ -n "$window" ]; then
       close_on "$host" -L "$server" window "$window" 2>/dev/null && echo "closed window $window of $session" ||
         echo "agent-queue: window $window was not open on $server" >&2

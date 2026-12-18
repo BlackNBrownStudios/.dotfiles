@@ -1009,7 +1009,6 @@ EOF
   "$AQ" move tr review
   run "$AQ" drop tr --done-by Org/game#8 --why "landed another way"
   assert_success
-  assert_output --partial "left lab:game-agent-6 open"
   run grep -c kill-session "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # a rejected trainee row went back to claude (trainee: stays): its claude run in review owns its session
