@@ -104,20 +104,26 @@ prs_for_fill() {
 # prs_store_fill <store key> <key> [<dir>]: prs_for_fill's rows and files for the repo the store lists as <store key>.
 # <dir> is a checkout of it, which may say a repo the store does not list is no fault.
 prs_store_fill() {
-  local repo="$1" key="$2" dir="${3:-}" out rc=0
+  local repo="$1" key="$2" dir="${3:-}" out rc=0 what="PR store ($1)"
   out="$(repo_prs "$repo")" || rc=$?
   # `store prs-files` (src/sessions/prs_store.rs) prints the rows and writes the files beside <key>: the open trains
   # (train_of), the PRs waiting their landing turn in gate-line.py's order as near as the store says (queued_in), the
   # slot holders (queue_place), GitHub's merge queue (merge_queued) and each open PR's first `Item:` slug (pr_item).
   # A file it could not read is written empty and named in $CACHE/unreadable (unreadable's line).
-  if [ "$rc" = 0 ] && sess_store prs-files --key "$key" --train-branch "$FLEET_TRAIN_BRANCH" \
-       --queue-label "$FLEET_QUEUE_LABEL" --urgent-label "$FLEET_URGENT_LABEL" --slot-label "$FLEET_SLOT_LABEL" \
-       --repo "$repo" --unreadable "$CACHE/unreadable" <<<"$out"; then :
+  # Its exit 1 is a list that is not the store's; any other (64: an op or flag this build lacks) is the build's fault,
+  # and is named as that, not as the store.
+  if [ "$rc" = 0 ]; then
+    sess_store prs-files --key "$key" --train-branch "$FLEET_TRAIN_BRANCH" --queue-label "$FLEET_QUEUE_LABEL" \
+      --urgent-label "$FLEET_URGENT_LABEL" --slot-label "$FLEET_SLOT_LABEL" --repo "$repo" \
+      --unreadable "$CACHE/unreadable" <<<"$out" && return 0
+    rc=$?; [ "$rc" = 1 ] || what="fleet-sessions store prs-files exit $rc ($repo): rebuild the fleet crate"
+    rc=1
+  fi
   # With no <dir> (landing_of) a failed read leaves the counts unknown and names nothing unreadable: they only
   # describe a wait, and an unreadable PR store blocks a held session's close (held_pr_now_read).
-  elif [ -z "$dir" ]; then :
+  if [ -z "$dir" ]; then :
   elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then :
-  else : > "$key.failed"; unreadable "PR store ($repo)"; fi
+  else : > "$key.failed"; unreadable "$what"; fi
 }
 
 # train_of <dir> <pr> <head oid> -> the number of the open landing train (FLEET_TRAIN_BRANCH) that names PR
