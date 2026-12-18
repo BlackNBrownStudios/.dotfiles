@@ -236,7 +236,7 @@ critical_of() {
   { [ -z "$1" ] || [ "$2" = - ]; } && { printf -- '-\t-\n'; return 0; }
   local key=""
   pass_fill "$CACHE/board.json" board_read
-  key="$(prs_key "$3")" && prs_fill "$3" "$key"
+  key="$(prs_key "$3")" || key=""   # a set land_wait means pr_wait filled this store this pass
   sess_store critical-of --cache "$CACHE" --key "$key" -- "$1" "$2" "$4"
 }
 
