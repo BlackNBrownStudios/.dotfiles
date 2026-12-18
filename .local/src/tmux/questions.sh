@@ -2,10 +2,10 @@
 # questions.sh - every question an agent is waiting on you for, answered from one screen
 # (Prefix y): the list, the selected card beside it (ctrl-/ hides it, then moves it under),
 # and the answer right there: a number then enter sends that option, t types an answer,
-# d then enter drops it, p then enter parks it until its revisit date (or puts a parked one back),
+# d then enter drops it, p then enter puts a parked one back (parking is agent-web's Park button),
 # g goes to the asking session (reopening it when it has ended), P shows or hides the parked
 # asks (hidden when the panel opens: the human does not want them in view). Data and delivery are
-# agent-ask's (list, card, answer, cancel, park, target). An answer is recorded at once and goes
+# agent-ask's (list, card, answer, cancel, unpark, target). An answer is recorded at once and goes
 # out in the background (agent-ask deliver): its row stays, tagged sending, until it went, and a
 # delivery that failed stays tagged failed with why until d then enter clears it. Nothing locks:
 # the next question is answered while the last one sends, and closing the panel stops no send.
@@ -56,7 +56,7 @@ QUESTIONS_STATE="${QUESTIONS_STATE:-}"
 # The panel's parked toggle: a file reading "show" once P shows the parked asks. Unset (outside the
 # panel) rows lists them all; the picker makes it empty, so they start hidden.
 QUESTIONS_PARKED="${QUESTIONS_PARKED:-}"
-QUESTIONS_KEYS='1-9 pick . enter send . t type . g go . d drop . p park . P parked . C-d/C-u pgup/pgdn scroll card . C-/ layout . esc close'
+QUESTIONS_KEYS='1-9 pick . enter send . t type . g go . d drop . p unpark . P parked . C-d/C-u pgup/pgdn scroll card . C-/ layout . esc close'
 
 # A row is "LIVE|none|dead <slug>:<agent number>  <age>  <question>" and, under the question, the judge
 # when it would answer rather than defer ("judge leans answer", "judge answers at HH:MM", "judge error";
@@ -515,8 +515,7 @@ cmd_key() {
         st_write unpark - "$id"
         footer "put $id back on the list now? enter unparks . esc cancels"
       else
-        st_write park - "$id"
-        footer "park $id until its revisit date (by its item's priority)? enter parks . esc cancels"
+        footer "$id is not parked . park it with the Park button on agent-web's Waiting page"
       fi
       ;;
     *)
@@ -611,9 +610,9 @@ key_enter() {
     if err="$("$QUESTIONS_ASK" cancel "$sid" dropped by the human 2>&1 >/dev/null)"; then after "dropped $sid"
     else st_write ""; footer "not dropped: ${err:-agent-ask cancel failed}"; fi
     ;;
-  park | unpark)
-    if err="$("$QUESTIONS_ASK" "$mode" "$sid" 2>&1)"; then after "${err:-${mode}ed $sid}"
-    else st_write ""; footer "not ${mode}ed: ${err:-agent-ask $mode failed}"; fi
+  unpark)
+    if err="$("$QUESTIONS_ASK" unpark "$sid" 2>&1)"; then after "${err:-unparked $sid}"
+    else st_write ""; footer "not unparked: ${err:-agent-ask unpark failed}"; fi
     ;;
   *) footer "press a number, t, d or p first . $QUESTIONS_KEYS" ;;
   esac

@@ -747,24 +747,20 @@ transcript() {
   assert_output 'put(P)'
 }
 
-@test "p then enter parks the question until its revisit date; p on a parked one then enter puts it back" {
+@test "p on a parked one then enter puts it back; p on an unparked one parks nothing and says where to park" {
   local id; id="$(ask demo agent-1 'go=run it now|later=run it later' 'fly the drone?')"
   run "$Q" key p "$id"
-  assert_output --partial "park $id until its revisit date"
-  "$Q" key esc "$id" >/dev/null
+  assert_output --partial "$id is not parked . park it with the Park button"
+  run "$Q" key enter "$id"
   run grep -c '^parked_until:' "$(ask_file "$id")"
   assert_output 0
-  "$Q" key p "$id" >/dev/null
-  run "$Q" key enter "$id"
-  assert_success
-  assert_equal "$(status_of "$id")" pending
-  run grep -c '^parked_until:' "$(ask_file "$id")"
-  assert_output 1
+  park_ask "$id" '+3 days'
   run "$Q" key p "$id"
   assert_output --partial "put $id back on the list now?"
   "$Q" key enter "$id" >/dev/null
   run grep -c '^parked_until:' "$(ask_file "$id")"
   assert_output 0
+  assert_equal "$(status_of "$id")" pending
 }
 
 @test "a ~ in what the footer shows never reaches fzf as a delimiter" {
