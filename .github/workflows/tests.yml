@@ -1699,6 +1699,7 @@ jobs:
         env:
           LINT_GUARD: 900         # the job's timeout-minutes, in seconds
           LINT_STOP_MARGIN: 120   # the stop's report and the steps after it
+          LINT_PR_TITLE: ${{ github.event.pull_request.title }}   # rule 15's lines rule (tests/lint.sh); empty off a PR, which skips it
         run: |
           now=$(date +%s)
           began=${LINT_START_S:?the clock step did not run}

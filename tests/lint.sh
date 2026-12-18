@@ -447,6 +447,23 @@ else
   skipped+=("waiting-state")
 fi
 
+# RULE 15: the Rust port adds no bridge and no store-op call, and a non-fix change grows no ported tool's bash.
+# tests/lint-port-ratchet.py holds the counts and rules, tests/port-ratchet.baseline the sites left and the
+# phase that retires each; it only shrinks. Its --self-test is the negative control. The lines rule reads the PR
+# title (LINT_PR_TITLE, which CI sets) against rule 5's base; with no title it is skipped and says so.
+if command -v python3 >/dev/null 2>&1; then
+  if ! tests/lint-port-ratchet.py --self-test; then
+    echo "house-rules: FAILED - the port ratchet's controls (tests/lint-port-ratchet.py is broken)" >&2
+    rc=1
+  elif ! tests/lint-port-ratchet.py ${pd_base:+--base "$pd_base"} ${LINT_PR_TITLE:+--title "$LINT_PR_TITLE"}; then
+    rc=1
+  fi
+  ran+=("port-ratchet")
+else
+  echo "port-ratchet: python3 NOT INSTALLED (skipped)"
+  skipped+=("port-ratchet")
+fi
+
 # lint_stopped <files done>: the shellcheck pass ran into LINT_DEADLINE. It says how far it got and what CPU this
 # container had: cpu.weight 37 is the job pod's 950m share, 1 a request of 0 (a resize that never applied), and
 # cpu.stat's usage_usec against the wall says whether the pass was starved or busy. The pass needs about 250 CPU-s.
