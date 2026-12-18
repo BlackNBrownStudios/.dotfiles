@@ -102,7 +102,7 @@ judge_work() {
 # JUDGE_WHY to why and returns the call's code (EX_BUDGET for a budget stop). JUDGE_REPLY is the
 # reply's head, for the log line of a reply with no verdicts.
 judge_ask() {
-  local rows n prompt wd out rc err schema=()
+  local rows n prompt wd out rc err why="" schema=()
   JUDGE_VERDICTS='' JUDGE_REPLY=''
   # Rows are numbered and counted: on 2026-11-07 two 40-row passes came back with 39 verdicts,
   # each dropping one row whole (hc-122, ar-269), and a dropped row is asked for again.
@@ -121,14 +121,14 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   # The call runs in an empty directory: from inside a repo, that repo's Stop hook runs its
   # tests after the answer, and the model's last message becomes a reply to the hook instead
   # of the verdicts (2026-10-27, run from ~/.dotfiles: every pass failed on one row).
-  wd=$(scratch_mktemp -d) || { JUDGE_WHY="no scratch dir to run the call in"; return 1; }
+  wd=$(scratch_mktemp -d) || why="no scratch dir to run the call in"
   # Claude Code checks the reply against this schema and hands a short one back to the model in
   # the same call, so a dropped row is usually answered there; judge asks once more for the rest.
-  if [ -n "$DISPATCH_SCHEMA" ]; then
-    judge_schema "$n" "$3" "$4" > "$wd/schema.json" ||
-      { rm -rf -- "$wd"; JUDGE_WHY="could not read the schema at $DISPATCH_SCHEMA"; return 1; }
+  if [ -z "$why" ] && [ -n "$DISPATCH_SCHEMA" ]; then
+    judge_schema "$n" "$3" "$4" > "$wd/schema.json" || { rm -rf -- "$wd"; why="could not read the schema at $DISPATCH_SCHEMA"; }
     schema=(--schema "$wd/schema.json")
   fi
+  [ -z "$why" ] || { JUDGE_WHY=$why; return 1; }
   # shellcheck disable=SC2086 # the command is a word list by design (overridable in tests)
   out=$(cd "$wd" && AGENTCTL_CALL_ID="$2" $DISPATCH_JUDGE_CMD ${schema[@]+"${schema[@]}"} -p "$prompt" 2>"$wd/err")
   rc=$?
