@@ -333,21 +333,16 @@ load_extras() {
 load_sprints() {
   local p i st
   [ -n "$1" ] || return 0   # an empty read (exit 0, no output) is a failed one: sync_sprint_tags must not strip on it
-  SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_SLOTS=() SPRINT_LOADED=1
+  SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_LOADED=1
   while IFS=$'\t' read -r p i st; do
     [ -n "$p" ] || continue
-    if [ "$st" = slots ]; then SPRINT_SLOTS["$p"]=$i; continue; fi
     if [ "$st" != uncommitted ]; then SPRINT_ROW["$p"$'\t'"$i"]=1
     elif [ -z "${SPRINT_ROW["$p"$'\t'"$i"]:-}" ]; then SPRINT_ROW["$p"$'\t'"$i"]=2
     fi
     [ "$st" = doing ] || SPRINT_PROJECT["$p"]=1
   done < <(jq -r '.sprints[]? | select(.queued != true) | .project as $p
     | ((.tasks[]? | select((.state == "open" or .state == "doing") and .id != null) | "\($p)\t\(.id)\t\(.state)"),
-       (.uncommitted[]? | "\($p)\t\(.)\tuncommitted"),
-       (.slots | select(type == "number" and . >= 1) | "\($p)\t\(.)\tslots"))' <<<"$1" 2>/dev/null)
-  # A share read before the sprints were takes their slots now (share_slotted).
-  # bounded: the sprint slot names, a handful
-  [ -z "${SHARE_STATE:-}" ] || share_set "$(jq -c --argjson sl "$(slotted_json)" '.slotted = $sl' <<<"$SHARE_STATE")"
+       (.uncommitted[]? | "\($p)\t\(.)\tuncommitted"))' <<<"$1" 2>/dev/null)
 }
 
 # promote_feed -> `notes board --json`, the copy a promote reads kept DISPATCH_FEED_TTL seconds. One promote
@@ -537,7 +532,7 @@ held_load() {
 # filed and none of those: a session's or queue item's `--want human` (its follow-up: wind-down files
 # leftovers that way), one filed from the outbox, or the machine channels notes names (outbox, ask). A row
 # the record does not reach is in neither, so its #requested keeps its word. Unreadable, the map is empty.
-# Call it in the pass's own shell, as share_state.
+# Call it in the pass's own shell, not a $( ): a subshell's read is lost.
 asker_map() {
   [ -z "${ASKER_MAP:-}" ] || return 0
   ASKER_MAP='{}'

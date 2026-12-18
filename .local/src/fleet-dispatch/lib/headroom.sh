@@ -44,14 +44,14 @@ headroom_now() {
   why=$(gate)
   local held_rec; held_rec=$(pass_held_now "$items")
   [ -n "$why" ] || could=$(could_start "$slots" "$runnable" "$held_rec")
-  local focus_runnable=0; load_focus; share_state
+  local focus_runnable=0; load_focus
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
   # bounded: every --argjson here is one count, flag or number
   jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" --arg room_why "${room#* }" --argjson hosts "$(host_sizes)" \
     --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" \
     --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
     --arg load "${load:-}" --arg load1 "${load1#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" --arg gid "$([ -z "$why" ] || gate_id "$why")" \
-    --arg focus "$FOCUS_PROJECTS" --argjson focus_runnable "${focus_runnable:-0}" --argjson share "$SHARE_STATE" --argjson share_h "$DISPATCH_PROJECT_SHARE_H" \
+    --arg focus "$FOCUS_PROJECTS" --argjson focus_runnable "${focus_runnable:-0}" \
     --argjson starved_min "$DISPATCH_STARVED_MIN" '
     def num: if . == "" then null else tonumber end;
     {could_start: $could, level: $level,
@@ -60,8 +60,6 @@ headroom_now() {
      load: ($load | num), load1: ($load1 | num), cpu_busy: ($busy | num), starting: $starts, load_pending: $pend, load_cap: (($max_load | tonumber) * $cores * 100 | round / 100),
      load_room: (if $load == "" or $pend == null then null else ((($max_load | tonumber) * $cores) - ($load | tonumber) - $pend) * 100 | round / 100 end),
      focus: ($focus | split(" ") | map(select(. != ""))), focus_runnable: $focus_runnable,
-     project_share: ($share | .hours = $share_h | .total as $t
-       | .projects |= map_values(.pct = (if $t > 0 then .n * 100 / $t | round else null end))),
      # The minutes after which `stopped` calls a standing hold stopped: the dispatch step'"'"'s bound in
      # the pipeline snapshot. The hold'"'"'s start is not here: this is written before the pass'"'"'s outcome clears it.
      starved_min: $starved_min,
@@ -114,20 +112,12 @@ headroom_text() {
         "  pace:      \(.total_live // "?") of \(.target) live Claude sessions (\(.needs // "?") more wait on the human, not counted), the pace target (the live ones plus the Opus sessions the Claude spend has spare at pace); hand starts count toward it and are never refused",
         "  run units: \(.live_runs)/\(.units_max) used\(if .units_max < .max_live then " (this machine'"'"'s memory: \(if .room_why == "" then "unread" else .room_why end))" else "" end), \(.slots_free) free (heavy 2, light 1), \(.workers_free) more free on the workers, \(.live_hand) more started by hand",
         "  load:      \(.load // "?")\(if .cpu_busy != null then " (1-min load \(.load1), \(.cpu_busy) cores busy; the pace reads the lower)" else "" end)\(if .starting > 0 then " plus \(.load_pending) for \(.starting) started in the last '"$WAKE_SETTLE_MIN"' min" else "" end) of a \(.load_cap) cap, \(.load_room // "?") room",
-        (def line: to_entries | map("\(.key) \(.value)") | join(", ") | if . == "" then "none" else . end;
-          .project_share as $s | $s.projects | to_entries[] | (.value.doors // {}) as $d
-          | "  project share: \(.key) \(.value.n) of \($s.total) items started in \($s.hours)h, \(.value.pct // 0)% against a \(.value.cap)% cap\(if .value.full then ": full, so only the doors that pass it start its items until nothing else can" else "" end)",
-          "    through the cap: \($d.through // {} | line); passed it: \($d.passed // {} | line)\(if $d.unstamped then "; unstamped \($d.unstamped | add) (started before share_door was recorded)" else "" end)",
-          "    outside a pass: \($d.outside // {} | line)"),
         (if (.focus | length) > 0 then "  focus:     \(.focus | join(" ")), whose release windows run as sprints; \(.focus_runnable) runnable item(s) of it" else empty end)'
 }
 
-# queue_depth -> the queued items no hold stops: what the low water mark measures. An item the fleet
-# share cap holds (share_held) is not counted, so the board tops up other projects' work first.
+# queue_depth -> the queued items no hold stops: what the low water mark measures.
 queue_depth() {
-  share_state
-  # bounded: one row per project, the share table
-  runnable 2>/dev/null | jq -c --argjson s "$SHARE_STATE" "$SHARE_JQ"'select(share_held($s) | not)' | grep -c . || true
+  runnable 2>/dev/null | grep -c . || true
 }
 
 # last_run_start -> the epoch of the last queue item a run pass started: the newest dispatch `started` event of the

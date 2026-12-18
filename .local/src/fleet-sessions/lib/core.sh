@@ -376,7 +376,7 @@ carried_by() { sess_store carried-by -- "$2" "$3" "$4" <<<"$1"; }
 item_landers() { sess_store item-landers -- "$2" <<<"$1"; }
 
 # The PR facts per session. The reads are the Rust core's (src/sessions/: fills.rs the PR store and its fills,
-# own_prs.rs the PRs a session or its items hold, handed.rs the handed-on reads, runs.rs the run ledger, landing.rs
+# own_prs.rs the PRs a session or its items hold, handed.rs the handed-on reads, plan_items.rs the plan phases items hold, runs.rs the run ledger, landing.rs
 # and prs.rs the landing reads), each with its whys there; these wrappers keep the names collect and the tests call.
 
 # pass_store <op> [--<flag> <value>...] <args...>: a pass read with the pass's caches and settings

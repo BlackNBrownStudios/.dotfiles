@@ -581,9 +581,7 @@ EOF
   assert_success
   assert_output --partial "kept by-hand, which holds phase 2"
   refute_output --partial "would queue my-plan-p2"
-  # holds_plan (fleet-sessions) reads the same: a canary's replay holds no phase, a hand item and a plan: field do
-  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
-  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ"' [{from:"canary",task:"Phase 1 of /a/my-plan.md"}, {from:"session",task:"Phase 1 of /a/my-plan.md"}, {from:"canary",plan:"/a/my-plan.md"}] | map(holds_plan("/b/my-plan.md"))')" '[false,true,true]'
+  # fleet-sessions reads the same (Item::holds_plan in src/queue/owners.rs, its canary case tested there)
 }
 
 @test "add --plan resumes a chain an earlier add left part way, and still refuses a chain already whole" {
