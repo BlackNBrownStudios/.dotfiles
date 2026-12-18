@@ -788,18 +788,20 @@ follow_renumbered() {
 
 # follow_plan_epics <project> <old> <new> <merge> <slug>...: each plan whose `#plan/<slug>` tag the renumbered
 # epic row carries names the new id on its `epic:` line (plan_epic_follow), so it does not point at the other
-# host's row on the old id (ar-10171). rc 1 when a rewrite failed; a plan already rewritten is not rewritten again.
+# host's row on the old id (ar-10171). rc 1 when a rewrite failed, so the merge is read again (a plan already
+# rewritten is not rewritten twice); a host with no plan store logs it and moves on, as one with no agent-queue does.
 follow_plan_epics() {
   local p="$1" x="$2" y="$3" m="$4" s out rc=0
   shift 4
   for s; do
     # a subshell: the plan reader's load stays out of this shell
-    if out=$(. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh" && plan_epic_follow "$x" "$y" "$s" 2>&1); then
-      if [ -n "$out" ]; then log "renumber: plan $s follows its epic $p:$x to $y (merge $(g rev-parse --short "$m"))"
-      else log "renumber: $p:$x is now $y, and no plan $s.md names epic: $x; a plan that serves it needs epic: $y"; fi
-    else
-      log "renumber: plan $s names epic $p:$x, now $y, and the rewrite failed${out:+ ($out)}; set its epic: line to $y"; rc=1
-    fi
+    out=$(. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh" && plan_epic_follow "$x" "$y" "$s" 2>&1)
+    case $? in
+      0) if [ -n "$out" ]; then log "renumber: plan $s follows its epic $p:$x to $y (merge $(g rev-parse --short "$m"))"
+         else log "renumber: $p:$x is now $y, and no plan $s.md names epic: $x; a plan that serves it needs epic: $y"; fi ;;
+      2) log "renumber: $p:$x is now $y, and this host has no plan store to read; plan $s.md needs epic: $y" ;;
+      *) log "renumber: plan $s names epic $p:$x, now $y, and the rewrite failed${out:+ ($out)}; set its epic: line to $y"; rc=1 ;;
+    esac
   done
   return "$rc"
 }
