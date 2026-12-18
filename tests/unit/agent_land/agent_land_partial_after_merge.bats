@@ -303,7 +303,7 @@ step_cmds() {
   # NEGATIVE CONTROL: the whole remote command quoted (with an option before the host), a quote only in a local pipe and a step with no ssh draw none
   assert_equal "$(grep -c '^deploy: warning:' <<<"$output")" 1
   # the step's item carries it too, so whoever runs or retries the step reads the safe form
-  run awk '/It passes a quoted arg after ssh/ { print n } /^---$/ { n++ }' "$SANDBOX/aq.task"
+  run awk '/It passes a quoted arg after ssh/ { print n + 0 } /^---$/ { n++ }' "$SANDBOX/aq.task"
   assert_output 0
 }
 
