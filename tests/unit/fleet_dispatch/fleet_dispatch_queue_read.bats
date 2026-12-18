@@ -3,7 +3,7 @@
 # only once a start or a promote changed it, and a read that fails is said by every reader, never taken for an empty queue.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 16 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 18 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 bats_require_minimum_version 1.5.0
@@ -76,6 +76,14 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_failure
   assert_output --partial "trainee pool: the queue's runnable items could not be read"
+}
+
+@test "head_skip: a hold stamp it cannot write is no failed queue read" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu" >/dev/null
+  item_skip() { return 1; }
+  run head_skip units
+  assert_success
 }
 
 @test "a pass whose queue read fails ends FAILED and starts nothing; with the read back, it starts the item" {

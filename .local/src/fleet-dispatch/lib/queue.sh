@@ -857,7 +857,7 @@ unpark_preempted() {
   ledgers=$(parked_by preempt)
   [ -n "$ledgers" ] || return 0
   ! stage_held dispatch >/dev/null || return 0
-  { pass_queue && urgent=$(preempt_items); } || { say "unpark: the queue's runnable items could not be read, so no preempted session resumes this pass"; return 0; }
+  urgent=$(preempt_items) || { say "unpark: the queue's runnable items could not be read, so no preempted session resumes this pass"; return 0; }
   if [ -n "$urgent" ]; then
     first=$(head -n 1 <<<"$urgent")
     # Hosts are probed later (pass_room), so gate cannot drop this machine's pace for an open worker;

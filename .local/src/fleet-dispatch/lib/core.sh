@@ -216,6 +216,7 @@ head_skip() {
   local q=${2:-}
   [ -n "$q" ] || { pass_queue && q=$NEXT_QUEUED; } || { echo "head_skip: the queue's runnable items could not be read, so no item is marked held on $1" >&2; return 1; }
   [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
+  return 0   # rc 1 is the unreadable queue alone: a stamp item_skip could not write fails no pass, as before ar-10502
 }
 # full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
 full_skip() { head_skip "$([ "$2" -gt 0 ] && echo units || echo pace)" "${1:-}"; }
@@ -566,7 +567,7 @@ item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
 # pass_queue -- the pass's one checked read of the runnable queue (next_items --points) into NEXT_QUEUED, read again only
-# once the queue changed under it: a start, a top-up or a promote each unsets NEXT_QUEUED. rc 1 on a failed read,
+# once the queue changed under it: a start, a top-up, a promote or a filed trainee batch each unsets NEXT_QUEUED. rc 1 on a failed read,
 # runnable's error on stderr and NEXT_QUEUED unset, so no caller reads a failed read as an empty queue.
 pass_queue() {
   [ -z "${NEXT_QUEUED+x}" ] || return 0
