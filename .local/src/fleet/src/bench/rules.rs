@@ -5,6 +5,7 @@
 //! is not text, a row with no facts) fails the call, as it failed the jq.
 
 use super::R;
+use crate::ere::word_char;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 
@@ -80,10 +81,6 @@ fn ends_md(s: &str) -> bool {
     s.ends_with(".md")
 }
 
-fn word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
 /// `\bWORD\b` somewhere in `s`.
 fn has_word(s: &str, word: &str) -> bool {
     s.match_indices(word).any(|(i, _)| {
@@ -99,14 +96,6 @@ fn counts_itself(measure: &str) -> bool {
         || measure.contains("grep -c")
         || has_word(measure, "stat")
         || has_word(measure, "find")
-}
-
-/// jq's `unique | length` of an array.
-fn distinct(items: &[Value]) -> usize {
-    let mut v: Vec<&Value> = items.iter().collect();
-    v.sort_by(|a, b| json::cmp(a, b));
-    v.dedup_by(|a, b| json::cmp(a, b) == Ordering::Equal);
-    v.len()
 }
 
 /// What rules_states read of one row (a line of its stdin, fields split at U+001F).
@@ -140,7 +129,7 @@ fn layer(r: &Value, src: &str, gl: &[String], ganchors: &[String]) -> R<String> 
         return Ok(match applies {
             Value::Str(s) if s == "all" => String::new(),
             Value::Arr(a) => {
-                let n = distinct(a);
+                let n = json::distinct(a);
                 let strings = a
                     .iter()
                     .all(|v| matches!(v, Value::Str(s) if !s.is_empty()));

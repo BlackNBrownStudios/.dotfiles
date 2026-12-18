@@ -8,6 +8,7 @@
 //! holds it to a time. A phase's key is its words without those markers and the PR ticks a landing
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
+use crate::ere::word_char;
 use crate::json::{self, Value};
 
 /// One checklist line as plan_phase_list gives it.
@@ -284,10 +285,6 @@ fn needs_tail(b: &[u8]) -> bool {
     }
     let j = skip_spaces(b, i + 5);
     j > i + 5 && j < b.len()
-}
-
-fn word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }
 
 /// `\b(<one of words>)\b` in `s`, case-insensitive: a word that stands alone.

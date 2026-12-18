@@ -16,13 +16,8 @@ use super::rules;
 use crate::call::Call;
 use crate::json;
 
-/// Whether op is one of the ops here.
-pub(super) fn owns(op: &str) -> bool {
-    op.starts_with("rules-") || op.starts_with("ledger-")
-}
-
-/// Runs a rules-* or ledger-* op, giving its exit code.
-pub(super) fn op(c: &Call) -> Result<i32, Fail> {
+/// Runs a rules-* or ledger-* op; false when c names none of them.
+pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "ledger-json" => {
             flags_only(c, &[])?;
@@ -61,8 +56,10 @@ pub(super) fn op(c: &Call) -> Result<i32, Fail> {
             flags_only(c, &[])?;
             let (out, ok) = rules::scenarios(&stdin_states()?);
             print(&lines(&out))?;
-            // exit 1 with nothing to say: the op's answer, as a `grep -q` or a test gives it
-            return Ok(if ok { 0 } else { 1 });
+            // exit 1 with nothing more to say: the op's answer, as a `grep -q` or a test gives it
+            if !ok {
+                return Err(Fail::No);
+            }
         }
         "rules-prose-problems" => {
             flags_only(c, &["--baseline"])?;
@@ -76,9 +73,9 @@ pub(super) fn op(c: &Call) -> Result<i32, Fail> {
                 &line.map_err(Fail::Read)?.into_iter().collect::<Vec<_>>(),
             ))?;
         }
-        op => return Err(Fail::Usage(format!("no op {op}"))),
+        _ => return Ok(false),
     }
-    Ok(0)
+    Ok(true)
 }
 
 /// The rows rules-states printed, read from stdin.

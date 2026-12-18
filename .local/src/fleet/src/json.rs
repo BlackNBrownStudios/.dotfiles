@@ -278,6 +278,14 @@ pub fn cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
     }
 }
 
+/// jq's `unique | length`: how many distinct values, as `cmp` tells them apart.
+pub fn distinct<'a>(items: impl IntoIterator<Item = &'a Value>) -> usize {
+    let mut v: Vec<&Value> = items.into_iter().collect();
+    v.sort_by(|a, b| cmp(a, b));
+    v.dedup_by(|a, b| cmp(a, b) == std::cmp::Ordering::Equal);
+    v.len()
+}
+
 /// The first `n` codepoints of `s` (jq's `.[0:n]` on a string).
 pub fn head(s: &str, n: usize) -> &str {
     s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
