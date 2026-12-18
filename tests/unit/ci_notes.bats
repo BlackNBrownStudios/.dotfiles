@@ -54,7 +54,7 @@ for s in steps:
         print(f"{name(s)}: gated on a pick step the job no longer has")
     if s.get("uses") in ("./.github/actions/cargo-cache", "./.github/actions/notes-bin") or "cargo build" in s.get("run", ""):
         print(f"{name(s)}: a part builds notes, which the notes-bin job does once")
-if not any(s.get("uses", "").startswith("actions/download-artifact@") and s.get("with", {}).get("name") == "notes-bin" for s in steps):
+if not any(s.get("uses") == "./.github/actions/artifact-download" and s.get("with", {}).get("name") == "notes-bin" for s in steps):
     print("notes: does not download the notes-bin artifact")
 for s in act:
     what = "the cargo restore" if s.get("uses") == "./.github/actions/cargo-cache" else "the build" if "cargo build" in s.get("run", "") else None
