@@ -19,8 +19,7 @@ use std::path::{Path, PathBuf};
 /// no line: ask-resume hands the answer to its session. A critical: line is urgent too: its #high
 /// row has already waited FLEET_SHEPHERD_CRITICAL_MIN (ar-3761). A pace: machine reads HOLD line is
 /// urgent too: an overloaded machine (fleet-assess HOLD) with no hold set should not wait the
-/// debounce for a pass to set one (ar-3285). FLEET_SHEPHERD_URGENT_RE overrides it; the bash entry
-/// reads this default through `store urgent-re`.
+/// debounce for a pass to set one (ar-3285). FLEET_SHEPHERD_URGENT_RE overrides it.
 pub const URGENT_RE: &str = "^(unhandled: )?(nightly red|shared red|infra:|watch:|limit:|nudge STALLED|critical:|pace: machine reads HOLD)";
 
 /// FLEET_SHEPHERD_URGENT_RE when set, else [`URGENT_RE`].
@@ -38,8 +37,8 @@ pub struct Reader {
 pub(super) struct Pass {
     pub(super) id: String,
     pub(super) start: String,
-    due: String,
-    pane: String,
+    pub(super) due: String,
+    pub(super) pane: String,
 }
 
 /// The ledger's `.pass`, its fields empty when it has none.

@@ -1,0 +1,108 @@
+fleet-shepherd - the shepherd as a scheduled runner, over the fleet state document.
+
+  fleet-shepherd run     one scheduled pass (agentctl runner `shepherd`): refresh the state
+                         document, score the last pass and start a fresh `/<skill> pass` (the conf's SKILL=, fleet-lead) in
+                         its place, in the same pane of window hub:shepherd on the hub
+                         server of the lease holder (Prefix P, its `shepherd` row). A run starts nothing while the
+                         lease holder is mid-sweep and nobody is talking to it, or while the
+                         human is talking to the pass and it is answering or under
+                         FLEET_SHEPHERD_PASS_MAX_MIN old. With nothing due it starts none, and
+                         with only lines FLEET_SHEPHERD_URGENT_RE does not match it waits until
+                         FLEET_SHEPHERD_DEBOUNCE_MIN after the last pass started (the check costs
+                         no model; a fresh pass does). The pass starts lean (PASS_TOOLS, skills
+                         outside the routing table by name only) and every CANARY_EVERY-th one
+                         runs on CANARY_MODEL: `fleet-bench canary shepherd` compares the lanes
+  fleet-shepherd passes [n]
+                         the pass running now and the last n scored, newest first
+  fleet-shepherd stats   one JSON object of shepherd numbers for the feed (agent-mqtt-publish
+                         `summary shepherd`, agent-web's Shepherd tab): open, unhandled,
+                         skipped and paged due lines, 24h nudges, escalations and skips from
+                         log.md, passes, the pass running now (id, status, age, attach line),
+                         the last scored one (id, verdict) and why the shepherd is stuck, if it is
+  fleet-shepherd budget <task text>
+                         an item's `<size> <usd>` budget, by its task's #size/ tag, which hub_core::session_page shows
+  fleet-shepherd stuck   exit 1 naming why when the shepherd has stopped passing: lines due and
+                         no pass started in FLEET_SHEPHERD_STUCK_MIN, or an unhandled line at
+                         two checks in a row that would start a pass; exit 0 otherwise. Sentinel's watch shepherd-stuck
+  fleet-shepherd check   refresh the state document and samples as `run` does, take each queue
+                         session's budget checkpoint (budget_sample: carry on, or park and
+                         page), close the window of a STALLED row still unmoved past its nudge, or of a quiet gateway run no nudge reaches (takeover_sample),
+                         type /wind-down into each session whose close verdict is now, and close the window
+                         of one still closable an hour after its close was typed, its own asks set
+                         to reopen it on the answer (close_sample),
+                         then print what is due; exit 0 if anything, 1 if nothing (paging "settled"
+                         once, when nothing is working), 2 if it could not refresh, 75 if a run held the run lock
+                         past FLEET_SHEPHERD_CHECK_WAIT seconds (a check and a run never sample at once). Each due line is followed by
+                         the skill and section that answer it (the routing table). A fleet-lead pass runs it first
+                         and ends the turn on 1, so a quiet pass costs one call
+  fleet-shepherd route "<due line>"
+                         the skill and section that answer the line, tab separated, from the routing
+                         table .config/fleet-lead/functions.tsv
+  fleet-shepherd due     print what a pass would move, one line each; exit 0 if anything,
+                         1 if nothing. Reads the document and the blocked sample as they
+                         are, writes nothing. A session's nudge line waits while the human
+                         typed into it in the last LEASE_MIN or it was nudged in the last NUDGE_GAP_MIN
+  fleet-shepherd say <host>@<server>/%<pane>|<target> [--fact <fact>] "<text>"
+                         type a nudge into a session's pane, a fleet worker's over the one ssh path
+                         (pane_run, agent-panel send), and only once it was sent claim it
+                         (fleet-sessions mark <sid> <fact>, the row's own fact unless --fact names one).
+                         A worker row's nudge line ends in this call, since ListAgents does not list
+                         a worker's sessions. Exit 0 sent and marked, 1 already nudged or the send
+                         failed, 3 typed but its Enter not taken (the text waits in its box, unmarked),
+                         4 sent but the mark not recorded, 75 nothing sent and nothing marked,
+                         so a later pass sends it: `unreachable: <host>` (ssh's 255), or its prompt
+                         takes no keys, or another send holds the pane
+  fleet-shepherd skip "<due line>" "<why>"
+                         answer a due line by leaving it: it stays out of check while it is
+                         due. check leads with `unhandled: <line>` for any line the last pass
+                         was given (.handed) and neither moved nor skipped. A line that is not
+                         due now is refused (exit 2) naming the nearest due lines, so a
+                         shortened line never lands in .skipped; copy it as check printed it
+  fleet-shepherd infra   print what is wrong with the cluster right now, live: a red k3s node or other non-watch component,
+                         or Prometheus not answering; exit 0 if anything, 1 if not. Read by
+                         fleet-dispatch's gate
+  fleet-shepherd sweep-cancel '<starved pool:<p> @<episode>>'
+                         clear a pool held by a failing sweep: when one workflow_dispatch run on a
+                         sweep/* branch holds more than half the pool's busy runners and more than
+                         half its finished jobs failed, cancel it, record it against the finding
+                         (fleet-bench respond ... cancelled) and print who to tell; exit 0 when it
+                         cancelled, 1 naming why it left the pool alone
+  fleet-shepherd ghost-runs
+                         judge each GitHub run the runner exporter lists as stuck (queued, no jobs)
+                         for FLEET_SHEPHERD_GHOST_AGE_H or more, as GitHub reads it now: still
+                         queued, made that long ago and with no job is a ghost. Each verdict is a
+                         line of $LEDGER/ghost-runs.tsv. Only with runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL at 1 a
+                         ghost is cancelled, force-cancelled when cancel answers HTTP 409, and
+                         deleted when force-cancel answers 409 too and GitHub still reads it as a
+                         ghost; a delete GitHub answers 403 "Could not delete the workflow run" is undeletable, asked again
+                         only after GHOST_AGE_H; else it is logged as would-cancel (dry run).
+                         Every run calls it first; exit 1 when the exporter is unreadable
+  fleet-shepherd lease   record that this session is the shepherd pass running now and tag its
+                         tmux pane @shepherd; every pass calls it first (fleet-lead, pass step 0)
+  fleet-shepherd holds   exit 0 when this session may act for the shepherd, 3 naming the pass
+                         that holds the lease when another live one does. lease, skip, log and
+                         fleet-sessions mark and escalate refuse the same way
+  fleet-shepherd log [--heading] <text>
+                         append to the rundown ($LEDGER/log.md) stamped with the clock's
+                         time: a `## <date time> <text>` heading, or a `- <time>: <text>` line
+  fleet-shepherd log - < lines
+                         one `- <time>: <line>` per stdin line, so a pass logs its moves
+                         in one call
+  fleet-shepherd log --rundown <title> < body
+                         keep a rundown or a chat answer as its own record,
+                         $LEDGER/rundowns/<date>T<hhmm>Z.md, and point at it from log.md.
+                         What the human asked for in chat survives compaction and restarts,
+                         and agent-web's Shepherd tab lists these records. Each one leads with
+                         `fleet-bench requests`, written here so no answer can leave it out
+
+A pass starts with a fresh context (about 60k), where one long /loop chat re-read 100k+ on every
+tick and compacted 12 times on 2026-11-03. There is one pass window, and each pass replaces the
+last in the same pane (respawn-pane). On 2026-11-05 a replaced pass kept a window of its own and
+read as a second shepherd, so one run at a time holds a lock, and each closes every other pane a
+pass ran in on the pass server and renames any other window called shepherd.
+A pass's fresh start is most of its cost, so a run with nothing due starts none and a non-urgent
+line waits for the debounce (the setting runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN; shepherd.conf has the numbers).
+Talking holds a run only while the pass is answering or young: on 2026-11-04 the human talked
+to a pass for 70 minutes and no sweep ran. What they said goes to the next pass as a handover.
+Lease, orders and routing: the fleet-lead skill, "Verb: pass".
+

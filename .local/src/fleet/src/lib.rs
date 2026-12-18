@@ -77,7 +77,6 @@ pub mod front {
             "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
-            "fleet-shepherd" => Some(env!("FLEET_BASH_HASH_FLEET_SHEPHERD")),
             _ => None,
         }
     }
@@ -474,12 +473,6 @@ mod tests {
     }
 
     #[test]
-    fn skew_is_none_for_the_fleet_shepherd_it_was_built_against() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-shepherd");
-        assert_eq!(front::skew(&here).unwrap(), None);
-    }
-
-    #[test]
     fn version_line_names_both_hashes() {
         let v = front::version_line("agent-queue");
         assert!(v.starts_with("agent-queue "), "{v}");
@@ -488,12 +481,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in [
-            "claude-acct",
-            "fleet-bench",
-            "fleet-sessions",
-            "fleet-shepherd",
-        ] {
+        for other in ["claude-acct", "fleet-bench", "fleet-sessions"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("agent-land"), None);
@@ -501,5 +489,6 @@ mod tests {
             front::version_line("agent-ask").ends_with(" bash none"),
             "agent-ask is all Rust: no bash to be stale against"
         );
+        assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
     }
 }

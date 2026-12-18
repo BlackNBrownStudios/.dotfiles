@@ -787,7 +787,7 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
   STUB_ACCTS="$(accts true 40 40)" run "$SH" due
   assert_success
   assert_output 'limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move hub/dotfiles:2 --to alt'
-  run grep -nE 'week_used // 0\) >= 100|five_hour // 0\) >= 100' "$(tool_file fleet-shepherd)"
+  run grep -rnE 'week_used // 0\) >= 100|five_hour // 0\) >= 100' "$REPO_ROOT/.local/src/fleet/src/shepherd"
   assert_failure
 }
 
