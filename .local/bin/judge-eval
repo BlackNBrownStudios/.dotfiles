@@ -7,6 +7,9 @@
 #       kappa, p95 and cost per verdict, and which rules are live. Each reviewer in the findings
 #       record (review-findings lanes) is a review-fixed lane too, with no conf.
 #       --any-prompt counts verdicts under every prompt; --days keeps the last N days.
+#       Every scoring verb: a lane whose calls one machine makes (a singleton, or a call lane whose CALLER is one) has
+#       them in that lease holder's calls.jsonl: off the holder they are read there over ssh, and a
+#       holder that does not answer is a refusal naming it (exit 1), never 0 calls.
 #   judge-eval prompts [lane|--all]
 #       what each lane is told and held to, in full: for every runner conf with a SCORE= or PROMPT=
 #       (the default is all of them), the conf's header comment, model, scoring truth, each PROMPT
@@ -17,6 +20,8 @@
 #       A PROMPT file that cannot be read, or a lane with no PROMPT, is an error (exit 1), never a skipped lane.
 #   judge-eval kpi [--json]
 #       fleet-bench's judge KPIs over 7 and 28 days, every prompt, both windows scored from one read of the sources.
+#   judge-eval calls <lane>...
+#       this machine's calls of those lanes, as one JSON array: what a run off the holder reads.
 #   SENTINEL_SINCE (an epoch, set by a Sentinel probe) starts every window no earlier than a watch's fix.
 #   judge-eval log [answered|would-answer|passed|wrong] [--level L] [--human-only] [--days N] [--limit N] [--json]
 #       the answer judge's verdicts, newest first and under any prompt: what it said, why, the
@@ -130,16 +135,72 @@ SCORES="$({ "$JUDGE_EVAL_REVIEW_CMD" lanes 2>/dev/null | awk 'length { print $0 
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}')"
 AGENTS="$(jq -r 'keys | join(" ")' <<<"$SCORES")"
 
+# Seconds a read of a lease holder's calls waits over ssh before the run refuses, naming the holder.
+# measured: 0.9s for a hop to razer-laptop and its judge-eval start (2026-12-18); agentctl list waits 20s on the same hop.
+JUDGE_EVAL_HOLDER_READ_S=20
+
+# calls_json <lanes>: this machine's calls of <lanes> (space-separated) as one JSON array, each call
+# with only the fields the scoring reads: its prompt and raw text are most of the file.
+calls_json() {
+  zcat -f -- "$AGENTCTL_CALLS"* 2>/dev/null | jq -sc --arg a "$1" '[.[] | objects | select(.agent as $x | $a | split(" ") | index($x))
+    | {id, agent, at, prompt_sha, duration_ms, cost_usd, exit, is_error}]'
+}
+
+# lane_lease <lane> -> the lease its calls are made under, nothing when every machine makes its own. A
+# KIND=call lane runs inline wherever its CALLER runs (QUEUE.md, "Scope is content"), so the caller's
+# conf decides, and a caller with no conf (agent-ask, a script on every machine) makes it every-node;
+# any other lane is its own SCOPE, singleton when unset as agentctl reads it, under LEASE (fleet).
+lane_lease() {
+  local conf="$AGENTCTL_CONF_DIR/$1.conf" kind caller
+  [ -f "$conf" ] || return 0
+  { read -r kind; read -r caller; } < <( . "$conf" 2>/dev/null; printf '%s\n%s\n' "${KIND:-}" "${CALLER:-}")
+  if [ "$kind" = call ]; then
+    [ -n "$caller" ] && [ -f "$AGENTCTL_CONF_DIR/$caller.conf" ] || return 0
+    conf="$AGENTCTL_CONF_DIR/$caller.conf"
+  fi
+  ( . "$conf" 2>/dev/null; [ "${SCOPE:-singleton}" != singleton ] || printf '%s\n' "${LEASE:-fleet}" )
+}
+
+# calls_where <lanes> -> "<holder>\t<lease>\t<lane> <lane>..." for each lease of <lanes> another machine
+# holds: those lanes' calls are in its calls.jsonl, one per machine, and this machine's copy is its own
+# last tenure's, or none. Read from the lease record this machine last saw (fleet-lease held, no network).
+# A lease no machine is known to hold, or a holder named for this machine (its own lapsed record), reads
+# here, and says so.
+calls_where() {
+  local a l rc holder
+  declare -A by=()
+  for a in $1; do l="$(lane_lease "$a")"; [ -z "$l" ] || by[$l]+=" $a"; done
+  for l in "${!by[@]}"; do
+    rc=0; fleet-lease held --lease "$l" >/dev/null 2>&1 || rc=$?
+    [ "$rc" != 0 ] || continue
+    holder=''
+    [ "$rc" != 1 ] || holder="$(fleet-lease holder --lease "$l" 2>/dev/null)" || holder=''
+    if [ -z "$holder" ] || [ "$holder" = "${FLEET_HOST:-${HOSTNAME%%.*}}" ]; then
+      say "no machine is known to hold the $l lease (fleet-lease status --lease $l), so the calls of${by[$l]} are this machine's own"
+      continue
+    fi
+    printf '%s\t%s\t%s\n' "$holder" "$l" "${by[$l]# }"
+  done
+}
+
 # eval_collect <dir> <agents>: every source the scoring reads, one file each in <dir>, read once per run
 # however many windows it scores. The reads are independent, so they run side by side. <agents> are the
 # lanes the run scores: the review rows (git and PR store reads, up to 30s) are read only when one of
 # them is review-fixed.
 eval_collect() {
-  local d="$1" want="$2" f
+  local d="$1" want="$2" f h l lanes where here="" n=0
+  local -a files
   judge_ask_docs "$ASKS_ROOT" | jq -sc 'map(select((.judge // "") != ""))' > "$d/asks" &
-  # A call keeps only the fields the scoring reads: its prompt and raw text are most of the file.
-  zcat -f -- "$AGENTCTL_CALLS"* 2>/dev/null | jq -sc --arg a "$AGENTS" '[.[] | objects | select(.agent as $x | $a | split(" ") | index($x))
-    | {id, agent, at, prompt_sha, duration_ms, cost_usd, exit, is_error}]' > "$d/calls" 2>/dev/null &
+  # The lanes another machine makes the calls of are read there, each holder once; the rest here.
+  where="$(calls_where "$want")"
+  for f in $AGENTS; do [[ " $(cut -f3 <<<"$where" | tr '\n' ' ') " == *" $f "* ]] || here+=" $f"; done
+  calls_json "${here# }" > "$d/calls.here" 2>/dev/null &
+  while IFS=$'\t' read -r h l lanes; do
+    [ -n "$h" ] || continue
+    n=$((n + 1))
+    # shellcheck disable=SC2086 # the lanes are one word each
+    timeout -k 2 "$JUDGE_EVAL_HOLDER_READ_S" fleet-host-run "$h" judge-eval calls $lanes > "$d/calls.held.$n" 2> "$d/calls.held.$n.err" &
+  done <<<"$where"
   jq -sc '[.[] | objects]' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$d/verdicts" 2>/dev/null &
   $JUDGE_EVAL_QUEUE_CMD 2>/dev/null | jq -sc '[.[] | objects | select(((.from // "") | startswith("board:")) or .row != null)]' > "$d/queue" 2>/dev/null &
   $JUDGE_EVAL_INGEST_CMD 2>/dev/null | jq -sc --arg sweepre "$SWEEP_ROW_RE" '[.[] | objects | select(.id != null) | select((.action | IN("filed", "planned", "edited",
@@ -158,6 +219,19 @@ eval_collect() {
   wait
   # An unread prompt set would score every lane as running none, quietly wrong: fail instead.
   [ -s "$d/shas" ] || { say "could not read the lane prompts"; return 1; }
+  # A holder whose calls did not come back is a refusal naming it, never 0 calls: the lanes' verdicts
+  # would read as out of scope (dispatch-judge off the holder, ar-10405).
+  n=0; files=("$d/calls.here")
+  while IFS=$'\t' read -r h l lanes; do
+    [ -n "$h" ] || continue
+    n=$((n + 1)); files+=("$d/calls.held.$n")
+    if ! jq -e 'type == "array"' "$d/calls.held.$n" >/dev/null 2>&1; then
+      say "the calls of $lanes are on $h, which holds the $l lease, and could not be read there ($(head -n 1 "$d/calls.held.$n.err" 2>/dev/null || true)): run judge-eval on $h"
+      return 1
+    fi
+    say "the calls of $lanes are read on $h, which holds the $l lease"
+  done <<<"$where"
+  jq -sc 'add // []' "${files[@]}" > "$d/calls" 2>/dev/null
   for f in asks calls verdicts queue ingest reviews; do [ -s "$d/$f" ] || echo '[]' > "$d/$f"; done
   answer_picks "$(jq -c '.[]' "$d/asks")" > "$d/picks"
 }
@@ -833,6 +907,8 @@ prompts() {
 main() {
   local want="" any=0 days="" json=0 a
   if [ "${1:-}" = log ]; then shift; log "$@"; return; fi
+  # calls: what a run off the lease holder reads of this machine's calls (calls_where); never hops itself.
+  if [ "${1:-}" = calls ]; then shift; [ $# -gt 0 ] || { say "usage: judge-eval calls <lane>..."; return 2; }; calls_json "$*"; return; fi
   if [ "${1:-}" = cells ]; then shift; cells "$@"; return; fi
   if [ "${1:-}" = promote ]; then shift; promote "$@"; return; fi
   if [ "${1:-}" = prompts ]; then shift; prompts "$@"; return; fi
