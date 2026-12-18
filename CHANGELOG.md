@@ -34,6 +34,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Fixed
 
+- `claude-recall` session kinds: a fleet `task` line of `typed-prefixes.conf` counts only at column 0 of the first prompt, so a hand session whose pasted terminal dump or plan wraps an indented `/wind-down` or brief line no longer reads dispatched (11 of 1497 sessions #6069 moved, after-deploy-6069-92bd518-dotfiles).
 - `claude-recall` session kinds: a session whose first prompt holds a fleet task line of `typed-prefixes.conf` (a fleet-dispatch brief, now also a canary's `Canary eval`) reads dispatched, not hand, so `agent-usage burn`'s hand_to_compact, `tool-output --kind hand` and the session cards count only sessions a person started (ar-10017).
 - `fleet-bench canary start` moves the files HEAD ignored inside a directory the pinned base removes (built Cargo output whose `.gitignore` the base lacks, `.local/src/fleet/target/`) into the worktree's git dir, and the put-back (`canary score`, or a refused start) moves them back, so such a worktree pins instead of refusing; a git repo there, or a submodule's copy, still refuses and moves nothing (ar-9660).
 - `fleet-node install` puts Firefox on every fleet node (Arch `firefox`, Debian `firefox-esr`), and `agent-web-shot` and `binks-demo check` start `FIREFOX_BIN`, `firefox` or `firefox-esr`, so they run on the agent-web lease holder (razer-laptop raised FileNotFoundError) and say what to install when none is there (ar-7862).

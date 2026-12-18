@@ -26,11 +26,12 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 4] = [
+const TOOLS: [&str; 5] = [
     "agent-queue",
     "claude-acct",
     "fleet-bench",
     "fleet-sessions",
+    "fleet-shepherd",
 ];
 
 /// FLEET_WATCH_KEY_ERE and FLEET_WATCH_ROW_RESERVED_ERE: board-keys.sh's two EREs as bash expands
