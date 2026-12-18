@@ -159,7 +159,7 @@ pub struct Chain {
     pub reached: Vec<Shown>,
     /// Where a part could not be read.
     pub notes: Vec<Shown>,
-    /// Its place on Releases > Flow.
+    /// Its place on Releases > Timeline.
     pub flow: Hop,
 }
 

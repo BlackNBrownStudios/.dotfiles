@@ -1,7 +1,7 @@
 //! Projects' Ladder inner tab (stages.md at a glance), built by `hub_core::stages` with the same
 //! rows and words as agent-web's: the Gate, Filer and Kinds lines, Projects by stage (each staged
-//! project against its target stage, failing first) and the Requirements of every stage. `t` moves
-//! the keys between the two tables, which take the shared table keys; Enter on a project opens
+//! project against its target stage, failing first) and the Requirements of every stage, then
+//! Coverage (coveragetab.rs) under them. `t` moves the keys from table to table, which take the shared table keys; Enter on a project opens
 //! its Stage page, Esc clears the view and then goes back to the list. This file reads nothing.
 
 use hub_core::reading::NOT_READ;
@@ -25,7 +25,7 @@ const PHEADER: [&str; 7] = [
 ];
 const RHEADER: [&str; 5] = ["STAGE", "APPLIES", "REQUIREMENT", "CHECK", "BY"];
 
-/// The keys of the Ladder: `t` moves them between the tables, the shared table keys and moves
+/// The keys of the Ladder: `t` moves them to the next table (Coverage's are `ckey`), the shared table keys and moves
 /// go to the one that has them, Enter opens a project's Stage page, Esc clears the view and then
 /// goes back to the list. False for a key it does not take.
 impl ProjView {
@@ -53,7 +53,8 @@ impl ProjView {
             &mut self.lv
         };
         match k.code {
-            KeyCode::Char('t') => self.lreqs = !self.lreqs,
+            // Requirements hands the keys on to Coverage, which hands them back (`ckey`).
+            KeyCode::Char('t') => (self.lreqs, self.cfocus) = (!self.lreqs, self.lreqs),
             KeyCode::Enter if !self.lreqs => {
                 let shown = self.lv.view.apply(&l.projects);
                 if let Some(r) = shown.get(self.lv.sel.min(shown.len().saturating_sub(1))) {
@@ -95,11 +96,13 @@ pub fn page(
                 "  reading the nightly stage pass",
                 p,
                 w,
-            )],
+            ), Line::raw("")],
             None,
         );
     };
     let hint = if pv.lreqs {
+        "  t coverage"
+    } else if pv.cfocus {
         "  t projects"
     } else {
         "  Enter opens its Stage page, t requirements"
@@ -155,7 +158,7 @@ pub fn page(
         rows,
         t,
         &none,
-        !pv.lreqs,
+        !pv.lreqs && !pv.cfocus,
         p,
         w,
     );
@@ -430,7 +433,10 @@ mod tests {
             !pv.lkey(&mut tv, KeyEvent::from(KeyCode::Enter), &cards, &l, 10),
             "Enter on a requirement opens nothing"
         );
+        // From Requirements `t` hands the keys to Coverage, whose `t` (`ckey`) hands them back.
         assert!(pv.lkey(&mut tv, KeyEvent::from(KeyCode::Char('t')), &cards, &l, 10));
+        assert!(pv.cfocus && !pv.lreqs, "Requirements hands the keys to Coverage");
+        pv.cfocus = false;
         assert!(pv.lkey(&mut tv, KeyEvent::from(KeyCode::Enter), &cards, &l, 10));
         assert!(!pv.lfocus, "Enter leaves the Ladder for the project");
         assert_eq!(tv.project, Some(("bnb".into(), "busy".into())));

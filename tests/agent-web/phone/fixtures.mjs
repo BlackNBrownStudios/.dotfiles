@@ -700,7 +700,7 @@ const builds = {
   more: 0, summary: "6 builds, 1 red", at: NOW, stale_after: 3600, errors: [],
   counts: { total: 6, running: 2, queued: 0, red: 2, recent_red: 2 }, look: true,
 };
-// Releases > Flow: hub_core::lanes::Flow over a 7d window; `keys` and `windows` copy lanes.rs KEYS
+// Releases > Timeline: hub_core::lanes::Flow over a 7d window; `keys` and `windows` copy lanes.rs KEYS
 // and WINDOWS, which a change there must follow.
 const LANE_KEYS = ["green", "red", "running", "queued", "other"];
 const seg = (i, key, a, b) => ({ a, b, key, title: shown("note", `${key} ${TEXT[i % TEXT.length].slice(0, 40)}`), link: "#infra/runs", n: 1 + (i % 3) });

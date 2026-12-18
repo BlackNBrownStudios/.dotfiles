@@ -1,4 +1,4 @@
-// Log's inner tabs (Day, Work, Actions, Intake), Daily's note and Projects' Sprints and Coverage
+// Log's inner tabs (Day, Work, Actions, Intake), Daily's note and Projects' Sprints and Ladder
 // on query.js, run by `node --test` from tests/unit/agent_web_queue.bats: each draws what this
 // browser kept at once, reads each of its paths once on a show, and (but Daily) a show again
 // within the stale time reads nothing. The page is tabkit.mjs's.
@@ -82,11 +82,17 @@ test("Projects' Sprints draws the kept windows at once and reads them once a sho
   assert.deepEqual(p.reads(from).filter((x) => x.startsWith("/api/sprints")), ["/api/sprints"], "one read of the windows");
 });
 
-test("Projects' Coverage draws the kept grid at once and reads once", async () => {
+test("Projects' Ladder draws the kept Coverage grid at once and reads its three tables once", async () => {
   const cov = {
     rows: [{ key: "bnb/keptcov", profile: "bnb", name: "keptcov", type: "game", stage: "beta", cells: { legal: "red" }, tones: { legal: "bad" } }],
     head: "1 red cell", says: [], red: 1, amber: 0, off: 0, failing: 1, departments: [["legal", "Legal"]],
     table: table(["project", "type", "stage", "legal"], { links: [{}] }),
   };
-  await keptAndOnce({ tab: "projects", arg: "coverage", shows: "p-cov", want: "keptcov", kept: { "/api/coverage": cov }, reads: ["/api/coverage"], fresh: { "/api/coverage": cov } });
+  // hub_core::stages' two tables with no rows, as /api/stages and /api/stages/requirements send them.
+  const note = (text) => ({ role: "note", text });
+  const none = (keys) => table(keys, { total: 0, shown: 0, states: [{ name: "all", n: 0 }] });
+  const stages = { rows: [], says: note(""), gate_says: note(""), gate_level: "", filer_says: note(""), filer_level: "", kinds_says: note(""), kinds_level: "", failing: 0, doc: "stages.md", filer_href: "", table: none(["project", "type", "stage", "next", "met", "failing", "filed"]) };
+  const reqs = { rows: [], says: note(""), table: none(["stage", "applies", "requirement", "check", "by"]) };
+  const fresh = { "/api/coverage": cov, "/api/stages/requirements": reqs, "/api/stages": stages };
+  await keptAndOnce({ tab: "projects", arg: "ladder", shows: "p-cov", want: "keptcov", kept: { "/api/coverage": cov }, reads: ["/api/coverage", "/api/stages", "/api/stages/requirements"], fresh });
 });

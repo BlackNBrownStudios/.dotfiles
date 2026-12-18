@@ -1,17 +1,16 @@
 "use strict";
-// Projects > Coverage (/api/coverage: every typed project's department cells, worst first) and an
+// Coverage, under Projects > Ladder's tables (/api/coverage: every typed project's department cells, worst first) and an
 // opened product's department tabs (/api/projects/{name}/departments), both from
 // hub_core::departments, the cells and words the hub TUI draws. Coverage keeps c-prefixed view
 // keys because the list keeps the plain ones; a row opens its product, a cell that department.
 
 const C_COLS = { project: ["project"], type: ["type"], stage: ["stage", "", true], product: ["product"], engineering: ["engineering"], ops: ["ops"], design: ["design"], analytics: ["analytics"], marketing: ["marketing"], legal: ["legal", "", true], support: ["support"], money: ["money", "", true] };
-const cShown = () => st.tab === "projects" && !pst.open && pTab() === "coverage";
+const cShown = () => st.tab === "projects" && !pst.open && pTab() === "ladder";
 
 const covst = tblTab({
   tab: "projects", id: "p-cv", el: "p-cov", pre: "c", api: "/api/coverage", hint: "search, or type:game stage:beta",
   shown: cShown, wait: "Reading every product's departments (it probes their URLs)...",
-  got: (t) => pCountSet("coverage", t.data?.failing),
-  head: (t) => pageHead("coverage", "Coverage", t.data.head, null, t.data.red ? "bad" : null) +
+  head: (t) => secHead("coverage", "Coverage", t.data.head, t.data.red ? "bad" : "") +
     errPanels((t.data.says || []).map(shownFull)),
   body: (t) => cBody(t.data),
 });

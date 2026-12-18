@@ -101,6 +101,18 @@ impl App {
                 }
                 return true;
             }
+            // The Ladder's Coverage table (`t` moved the keys there) before its read says it is
+            // reading; Esc goes back.
+            if self.pv.lfocus && self.pv.cfocus {
+                if let Some(c) = &self.coverage {
+                    return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);
+                }
+                if k.code == KeyCode::Esc {
+                    (self.pv.lfocus, self.pv.cfocus) = (false, false);
+                    return true;
+                }
+                return false;
+            }
             // The Ladder before its read says it is reading; Esc goes back.
             if self.pv.lfocus {
                 if let Some(l) = &self.ladder {
@@ -108,17 +120,6 @@ impl App {
                 }
                 if k.code == KeyCode::Esc {
                     self.pv.lfocus = false;
-                    return true;
-                }
-                return false;
-            }
-            // Coverage before its read says it is reading; Esc goes back.
-            if self.pv.cfocus {
-                if let Some(c) = &self.coverage {
-                    return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);
-                }
-                if k.code == KeyCode::Esc {
-                    self.pv.cfocus = false;
                     return true;
                 }
                 return false;
@@ -1286,7 +1287,7 @@ impl App {
         true
     }
 
-    /// Releases > Flow's keys: `[` `]` the project before or after, `w` the next window, j/k
+    /// Releases > Timeline's keys: `[` `]` the project before or after, `w` the next window, j/k
     /// and PgUp/PgDn scroll. The rest are the hub's (`r` refresh, `q` quit).
     pub(super) fn flow_key(&mut self, k: KeyEvent) -> bool {
         let rv = &mut self.rv;

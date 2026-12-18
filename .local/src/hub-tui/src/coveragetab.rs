@@ -1,8 +1,9 @@
-//! Projects' Coverage inner tab and a project page's department tabs, both drawn from one
+//! Coverage, under Projects' Ladder, and a project page's department tabs, both drawn from one
 //! `hub_core::departments` read with the same rows and words as agent-web's. Coverage: the head
 //! (`Coverage::head`), why a store was not read, then one row per typed project with each department's
-//! cell toned by its level, and the legend; the shared table keys work, Enter opens the
-//! product's page, Esc clears the view and then goes back to the list. A department tab: what
+//! cell toned by its level, and the legend; once the Ladder's `t` gives it the keys, the shared
+//! table keys work, Enter opens the product's page, `t` hands the keys back to Projects by stage,
+//! Esc clears the view and then goes back to the list. A department tab: what
 //! needs the human (worst first), Marketing's outbound items, Legal's checklist, the numbers and
 //! the pipelines feeding it.
 //! This file reads nothing.
@@ -38,8 +39,9 @@ const HEADER: [&str; 12] = [
 ];
 
 impl ProjView {
-    /// Coverage's keys: the shared table keys and moves, Enter opens the product's page, Esc
-    /// clears the view and then goes back to the list. False for a key it does not take.
+    /// Coverage's keys on the Ladder: the shared table keys and moves, Enter opens the product's
+    /// page, `t` hands the keys back to Projects by stage, Esc clears the view and then goes back
+    /// to the list. False for a key it does not take.
     pub fn ckey(
         &mut self,
         tv: &mut TaskView,
@@ -57,12 +59,13 @@ impl ProjView {
                 let shown = self.cv.view.apply(&c.products);
                 if let Some(r) = shown.get(self.cv.sel.min(shown.len().saturating_sub(1))) {
                     let key = r.key();
-                    self.cfocus = false;
+                    (self.lfocus, self.cfocus) = (false, false);
                     self.go(tv, cards, &key);
                 }
             }
+            KeyCode::Char('t') => self.cfocus = false,
             KeyCode::Esc if !self.cv.is_default() => self.cv.clear(),
-            KeyCode::Esc => self.cfocus = false,
+            KeyCode::Esc => (self.lfocus, self.cfocus) = (false, false),
             _ => return false,
         }
         true
@@ -144,7 +147,7 @@ pub fn page(
         rows,
         t,
         none,
-        true,
+        pv.cfocus,
         p,
         w,
     );
@@ -602,6 +605,7 @@ pub(crate) mod tests {
     #[test]
     fn enter_opens_the_products_page_and_esc_goes_back() {
         let mut pv = ProjView {
+            lfocus: true,
             cfocus: true,
             ..Default::default()
         };
@@ -615,19 +619,24 @@ pub(crate) mod tests {
         }];
         assert!(pv.ckey(&mut tv, KeyEvent::from(KeyCode::Char('j')), &cards, &c, 10));
         assert!(pv.ckey(&mut tv, KeyEvent::from(KeyCode::Enter), &cards, &c, 10));
-        assert!(!pv.cfocus, "Enter leaves Coverage for the product");
+        assert!(!pv.cfocus && !pv.lfocus, "Enter leaves the Ladder for the product");
         assert_eq!(tv.project, Some(("bnb".into(), "demo".into())));
         assert_eq!(
             (pv.inner, pv.tabs.clone()),
             ("overview", vec!["analytics", "legal"])
         );
         let mut pv = ProjView {
+            lfocus: true,
             cfocus: true,
             ..Default::default()
         };
         assert!(!pv.ckey(&mut tv, KeyEvent::from(KeyCode::Char('z')), &cards, &c, 10));
+        // `t` hands the keys back to Projects by stage, still on the Ladder.
+        assert!(pv.ckey(&mut tv, KeyEvent::from(KeyCode::Char('t')), &cards, &c, 10));
+        assert!(pv.lfocus && !pv.cfocus && !pv.lreqs);
+        pv.cfocus = true;
         assert!(pv.ckey(&mut tv, KeyEvent::from(KeyCode::Esc), &cards, &c, 10));
-        assert!(!pv.cfocus);
+        assert!(!pv.cfocus && !pv.lfocus);
     }
 
     #[test]

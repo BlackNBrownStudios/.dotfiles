@@ -148,9 +148,9 @@ pub const TABS: [Tab; 18] = [
             "board",
             "sprints",
             "deliverables",
-            "coverage",
             "stages",
             "requirements",
+            "coverage",
         ],
         // The project list, every project's rows on one board (the Board tab until 2026-11-12),
         // every project's open and queued sprints with its last score (once Board's table,
@@ -178,15 +178,12 @@ pub const TABS: [Tab; 18] = [
                 title: "Deliverables",
                 sections: &["deliverables"],
             },
-            Inner {
-                id: "coverage",
-                title: "Coverage",
-                sections: &["coverage"],
-            },
+            // The stage ladder, then Coverage: every product's departments against what its stage
+            // requires (Coverage's own inner tab until 2026-12-18).
             Inner {
                 id: "ladder",
                 title: "Ladder",
-                sections: &["stages", "requirements"],
+                sections: &["stages", "requirements", "coverage"],
             },
         ],
     },
@@ -232,7 +229,7 @@ pub const TABS: [Tab; 18] = [
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
     // work on their own (agentctl's lanes and budgets, each with its page), and the shepherd's
     // pass. Runners keeps the `fleet` section id (Fleet was its own tab until 2026-11-12), so
-    // `#fleet` and `hub --tab fleet` land on it, as `ci` does on Infra's Runners.
+    // `#fleet` and `hub --tab fleet` land on it, as `ci` does on Infra's CI runners.
     Tab {
         id: "sessions",
         site: "agents",
@@ -473,7 +470,7 @@ pub const TABS: [Tab; 18] = [
             },
             Inner {
                 id: "runners",
-                title: "Runners",
+                title: "CI runners",
                 sections: &["ci", "waiting", "local"],
             },
             Inner {
@@ -545,7 +542,7 @@ pub const TABS: [Tab; 18] = [
         sections: &[],
         inner: &[],
     },
-    // The channels (`hub_core::releases`) and each opened row, then Flow: one project's CI and
+    // The channels (`hub_core::releases`) and each opened row, then Timeline: one project's CI and
     // release runs as swimlanes over a window (`hub_core::lanes`). Every CI run, the ones tied to a
     // release included, is Infra's Runs (`release:*`); the Apps page ends in a linked count of them.
     Tab {
@@ -565,7 +562,7 @@ pub const TABS: [Tab; 18] = [
             },
             Inner {
                 id: "flow",
-                title: "Flow",
+                title: "Timeline",
                 sections: &["swimlanes"],
             },
             // home-config's app flags (`hub_core::app_flags`): what each app's flag file says on
@@ -1103,7 +1100,7 @@ pub fn resolve(name: &str) -> Option<&'static Tab> {
 }
 
 /// The section a retired name opens on its new tab, when that name is one of the tab's
-/// sections (`ci` -> Infra's Runners head) or its `MOVED` row names one (`today` -> Log's
+/// sections (`ci` -> Infra's CI runners head) or its `MOVED` row names one (`today` -> Log's
 /// Day), so an old link lands where its content went.
 pub fn section(name: &str) -> Option<&'static str> {
     let n = name.trim().to_ascii_lowercase();

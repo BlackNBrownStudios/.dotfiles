@@ -503,7 +503,7 @@ impl Registry {
     }
 
     /// `ciStages` on the tracker `name`: the project's CI workflows by run name (`Checks`,
-    /// `Tests (affected)`), in pipeline order, the order Releases > Flow draws its CI lanes in.
+    /// `Tests (affected)`), in pipeline order, the order Releases > Timeline draws its CI lanes in.
     /// Empty when the tracker declares none.
     pub fn ci_stages(&self, name: &str) -> Vec<String> {
         self.tracker(name)
