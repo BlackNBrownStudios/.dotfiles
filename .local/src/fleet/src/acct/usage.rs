@@ -1,8 +1,8 @@
-//! The usage row model: what `usage_json` of the bash lib worked out of one account's or source's
-//! reading (sustain, on_pace, run_out, rank, room and its why), the parent fold `all_json` laid over
+//! The usage row model: what the usage pass (fetch.rs) works out of one account's or source's
+//! reading (sustain, on_pace, run_out, rank, room and its why), the parent fold laid over
 //! the rows, and the Claude fleet sum the fleet line, `room --json`, `check pace` and the textfile
 //! read. The readers that fill an `Inputs` (the usage endpoint, Codex, agy, the gateway, Prometheus)
-//! are still bash (lib/usage.sh); this is the one place the row's numbers and its verdict are written.
+//! are fetch.rs's; this is the one place the row's numbers and its verdict are written.
 //!
 //! Byte parity with the jq it replaced: keys in its order, `week_gone` and the clamp as awk's `%.6g`
 //! printed them, `five_hour_resets` as fmt.sh's `JQ_EPOCH` read it, jq's `//` (null and false are
@@ -212,7 +212,7 @@ fn calc_of(i: &Inputs, max_live: &Value) -> Calc {
     }
 }
 
-/// One row, keys in the order `usage_json` printed them.
+/// One row, keys in the order the bash `usage_json` printed them.
 pub fn row(i: &Inputs) -> Value {
     let max_live = text_num(&i.max_live);
     let r = calc_of(i, &max_live);
@@ -494,7 +494,7 @@ fn set_why(row: &mut Value, why: String) {
     }
 }
 
-/// `all_json`'s fold: a source whose parent pool is spent, unread or inside its reserve is refused
+/// The parent fold: a source whose parent pool is spent, unread or inside its reserve is refused
 /// for `parent`, so one key of a pool has room only when the pool does. A parent that is no row is
 /// named.
 pub fn fold(rows: Vec<Value>) -> Vec<Value> {

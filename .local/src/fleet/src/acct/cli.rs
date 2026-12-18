@@ -1,27 +1,28 @@
 //! `claude-acct store <op> ...`: the core the bash libs call (the entry's `acct_store`) until the
 //! verbs that call it are ported. Not a user verb. Every op prints and exits 0, as the bash
-//! function it replaced did when it found nothing, but `read-remote` and `gateway-get`, which exit
-//! 1 when they read nothing, as theirs did; EX_USAGE is a call the op does not know.
+//! function it replaced did when it found nothing, but `gateway-get`, which exits 1 when it reads
+//! nothing, as its did; EX_USAGE is a call the op does not know.
 //!
 //! The entry's `acct_store` passes `--proc` (the proc dir) and `--home` to every op, whichever it
 //! reads of them; the main account's dir is `--home`'s `.claude`:
-//! - `live`: a `pid TAB config-dir` line per claude that spends an account.
 //! - `config-dir PID`, `gateway PID`: one process's value, empty for none.
 //! - `norm-dir DIR`: DIR as `accounts` spells it.
 //! - `email [DIR]`: the address DIR (else home) is logged in as.
 //! - `accounts`: `name US dir` a line per account in the accounts file (agent-core's account.rs, the
 //!   one reader), dir empty for the main one and `~` made `--home`.
 //! - `accounts-file`: that file's path.
-//! - `usage-row`, `fold`, `fleet`: the usage row model (usage.rs). `usage-row` takes one reading on
-//!   stdin and the strings and settings bash owns as flags, and prints the row; `fold` takes rows
-//!   (a stream or an array) and prints them with the parent pool folded in; `fleet --now N` prints
-//!   the Claude fleet sum of rows.
+//! - `fleet --now N`: the Claude fleet sum of the usage rows on stdin (usage.rs).
 //! - The gateway and route probes (route.rs), each told where to read and write by the entry's
 //!   `acct_route` flags (`ROUTE_FLAGS`): `source-host NAME` (the host that reads a source, none
-//!   for this one), `read-remote HOST NAME` (that host's usage JSON), `gateway-get KEYFILE PATH`,
-//!   `gateway-refused KEYFILE MODEL KIND` (the spend a budget refuses at), `route-refused KEYFILE
-//!   MODEL`, `route-paced KEYFILE MODEL SOURCE RUN_USD` (why a route takes no start, empty while it
-//!   does) and `route-rpd MODEL RPD` (today's requests on it).
+//!   for this one), `gateway-get KEYFILE PATH`, `route-refused KEYFILE MODEL`, `route-paced KEYFILE
+//!   MODEL SOURCE RUN_USD` (why a route takes no start, empty while it does) and `route-rpd MODEL
+//!   RPD` (today's requests on it).
+//! - The usage readers (fetch.rs), told the route flags and the settings the entry read by its
+//!   `acct_usage` (`USAGE_FLAGS`): `usage [--nospend] [--all] [--only NAMES]` (a usage row per
+//!   account, and under `--all` per source, folded onto their parents), `sources` (the sources
+//!   file's rows, 11 US-separated fields a line), `alert-ready` (exit 1 when source.ALERT was not
+//!   read), `fetch-source NAME` (one source's usage JSON; exit 3 for no such source, 1 unread) and
+//!   `session-rate [--nospend] [--source NAME]`.
 //! - The report ops (report.rs), each over the usage rows on stdin (a stream or an array) and
 //!   `--now N`, and each printing what the bash verb printed: `status`, `fleet-line` and `allowance`
 //!   (`--allow TEXT`, or `--src` and `--pct`), `textfile`, `room [--json]` (the pick's dir on stdout,
@@ -31,18 +32,14 @@
 //!   stdin; exit 2 when it is not one), `model-ids` (a gateway's /v1/models on stdin; exit 1 when it
 //!   is not one) and `gateway-snapshot` (teams, keys, sources and routing as four documents on
 //!   stdin, `--url --conf --at`; exit 3 for a second page of keys, 1 for an answer not JSON).
-//! - The source readers (read.rs), each printing one source's usage JSON and exiting 1 when it
-//!   reads none: `ratelimit-usage` (a Claude response's headers on stdin), `budget-usage [REFUSED]`
-//!   (a LiteLLM key or team info object on stdin, REFUSED the spend the gateway refuses at) and
-//!   `read-codex DIR` (`--now --week`; a Codex sessions dir), plus `codex-refused-since DIR CACHE`
-//!   (exit 0 when a refusal since the cache makes it stale, 1 when it does not).
 
 use super::core;
-use super::read;
+use super::fetch::Reader;
+use super::lives::Weights;
 use super::report::{self, Refused};
 use super::route::{self, Probe};
 use super::textfile;
-use super::usage::{self, Inputs};
+use super::usage;
 use crate::call::{emit, front, Call};
 use crate::json::{self, Value};
 use std::io::{Read, Write};
@@ -84,33 +81,6 @@ fn pid_word(c: &Call) -> Result<&str, String> {
     Ok(p)
 }
 
-/// The flags `usage-row` reads, each a string bash built (the sources-file fields, the lives awk's
-/// counts, the settings it owns); absent reads empty.
-const ROW_FLAGS: [&str; 22] = [
-    "--name",
-    "--kind",
-    "--dir",
-    "--email",
-    "--state",
-    "--parent",
-    "--max-live",
-    "--alert",
-    "--basis",
-    "--run-usd",
-    "--rpd",
-    "--read-at",
-    "--live",
-    "--working",
-    "--cost",
-    "--spend",
-    "--now",
-    "--reserve",
-    "--rate",
-    "--slack",
-    "--room-reserve",
-    "--week",
-];
-
 impl Call {
     /// Flags beyond `COMMON` this op reads; any other is a refused call.
     fn flags_in(&self, own: &[&str]) -> Result<(), String> {
@@ -148,46 +118,6 @@ fn stdin_rows() -> Result<Vec<Value>, String> {
     Ok(rows)
 }
 
-fn row_inputs(c: &Call) -> Result<Inputs, String> {
-    c.flags_in(&ROW_FLAGS)?;
-    let text = stdin_text();
-    let usage = match json::parse(&text) {
-        Some(v @ Value::Obj(_)) => Some(v),
-        _ if text.trim().is_empty() => None,
-        _ => return Err("usage-row: stdin is not a JSON object".into()),
-    };
-    let spend = match c.flag("--spend") {
-        None | Some("") => Value::Null,
-        Some(s) => json::parse(s).ok_or("usage-row: --spend is not JSON")?,
-    };
-    Ok(Inputs {
-        name: c.text("--name"),
-        kind: c.text("--kind"),
-        dir: c.text("--dir"),
-        email: c.text("--email"),
-        state: c.text("--state"),
-        parent: c.text("--parent"),
-        max_live: c.text("--max-live"),
-        alert: c.text("--alert"),
-        basis: c.text("--basis"),
-        run_usd: c.text("--run-usd"),
-        rpd: c.text("--rpd"),
-        read_at: c.text("--read-at"),
-        live: c.number("--live")?,
-        working: c.number("--working")?,
-        cost: c.number("--cost")?,
-        spend,
-        now: c.number("--now")? as i64,
-        reserve: c.number("--reserve")?,
-        rate: c.number("--rate")?,
-        slack: c.number("--slack")?,
-        room_reserve: c.number("--room-reserve")?,
-        week: c.number("--week")? as i64,
-        over: usage::over_factor()?,
-        usage: usage.unwrap_or(Value::Obj(Vec::new())),
-    })
-}
-
 /// The flags the route ops read, any of them on any op: the verdict cache dir, its TTL,
 /// harnesses.json, the bash lib dir, the sources file, this host's name, and the clock.
 const ROUTE_FLAGS: [&str; 7] = [
@@ -221,7 +151,7 @@ impl Call {
     }
 }
 
-/// A route op: its exit code, 1 when `read-remote` or `gateway-get` read nothing.
+/// A route op: its exit code, 1 when `gateway-get` read nothing.
 fn route_op(c: &Call) -> Result<i32, String> {
     c.flags_in(&ROUTE_FLAGS)?;
     let out = |s: &str| print!("{s}");
@@ -234,24 +164,12 @@ fn route_op(c: &Call) -> Result<i32, String> {
                 emit(h.as_bytes());
             }
         }
-        "read-remote" => {
-            let w = c.words_of(&["a host", "a source name"])?;
-            let (p, sources) = (c.probe()?, c.need("--sources")?);
-            match p.read_remote(w[0], w[1], sources) {
-                Some(json) => emit(json.as_bytes()),
-                None => return Ok(1),
-            }
-        }
         "gateway-get" => {
             let w = c.words_of(&["a key file", "a path"])?;
             match c.probe()?.gateway_get(w[0], w[1]) {
                 Some(body) => out(&body),
                 None => return Ok(1),
             }
-        }
-        "gateway-refused" => {
-            let w = c.words_of(&["a key file", "a model", "a budget kind"])?;
-            out(&c.probe()?.gateway_refused(w[0], w[1], w[2]));
         }
         "route-refused" => {
             let w = c.words_of(&["a key file", "a model"])?;
@@ -322,63 +240,104 @@ fn report_op(c: &Call) -> Result<i32, String> {
         "room" | "room-source" => return room_op(c),
         "check-usage" | "check-pace" | "check-underuse" => return check_op(c),
         "cost" | "model-ids" | "gateway-snapshot" => return read_op(c),
-        "ratelimit-usage" | "budget-usage" | "read-codex" | "codex-refused-since" => {
-            return source_op(c)
+        "usage" | "sources" | "alert-ready" | "fetch-source" | "session-rate" => {
+            return usage_op(c)
         }
         _ => return route_op(c),
     }
     Ok(0)
 }
 
-/// The source readers (read.rs): what one kind of source answered, in the usage shape. Each exits
-/// 1 when it reads nothing, as the bash function it replaced did.
-fn source_op(c: &Call) -> Result<i32, String> {
-    let line = |v: Value| emit(v.to_json().as_bytes());
+/// The flags the usage readers read beyond `ROUTE_FLAGS`: the settings the entry read from
+/// pace.conf and the live overrides (its `acct_usage`), then the ops' own.
+const USAGE_FLAGS: [&str; 14] = [
+    "--slack",
+    "--reserve",
+    "--session-rate",
+    "--claude-rate",
+    "--weight-sonnet",
+    "--weight-haiku",
+    "--active-min",
+    "--overrides",
+    "--alert",
+    "--rate-ttl",
+    "--only",
+    "--source",
+    "--nospend",
+    "--all",
+];
+
+/// The usage readers (fetch.rs): the rows, the sources file, one source's reading, the session rate.
+fn usage_op(c: &Call) -> Result<i32, String> {
+    c.refuse_unless(|k| {
+        COMMON.contains(&k) || ROUTE_FLAGS.contains(&k) || USAGE_FLAGS.contains(&k)
+    })?;
+    let probe = c.probe()?;
+    let r = Reader {
+        probe: &probe,
+        sources: c.need("--sources")?.into(),
+        me: c.need("--me")?.into(),
+        proc: c.need("--proc")?.into(),
+        home: c.need("--home")?.into(),
+        slack: c.need("--slack")?.into(),
+        reserve: c.need("--reserve")?.into(),
+        session_rate: c.need("--session-rate")?.into(),
+        claude_rate: c.need("--claude-rate")?.into(),
+        weights: Weights {
+            sonnet: c.number("--weight-sonnet")?,
+            haiku: c.number("--weight-haiku")?,
+            active_min: c.number("--active-min")? as i64,
+        },
+        overrides: c.text("--overrides"),
+        alert: c.text("--alert"),
+        rate_ttl: c.number("--rate-ttl")? as i64,
+    };
+    let on = |s: &str| c.flag(s).is_some();
+    let mut out = std::io::stdout().lock();
     match c.op.as_str() {
-        "ratelimit-usage" => {
+        "usage" => {
             c.words_at_most(0)?;
-            c.flags_in(&[])?;
-            let Some(v) = read::ratelimit(&stdin_text()) else {
-                return Ok(1);
-            };
-            line(v);
+            for row in r.usage(on("--nospend"), on("--all"), &c.text("--only"))? {
+                let _ = writeln!(out, "{}", row.to_json());
+            }
         }
-        "budget-usage" => {
-            c.words_at_most(1)?;
-            c.flags_in(&[])?;
-            let refused = match c.words.first().map(|w| w.trim()).filter(|w| !w.is_empty()) {
-                None => Value::Null,
-                Some(w) => {
-                    json::parse(w).ok_or_else(|| format!("budget-usage: {w} is not JSON"))?
-                }
-            };
-            let docs = stdin_docs().unwrap_or_default();
-            let [info] = docs.as_slice() else {
-                return Ok(1);
-            };
-            let Some(v) = read::budget(info, &refused) else {
-                return Ok(1);
-            };
-            line(v);
+        "sources" => {
+            c.words_at_most(0)?;
+            let (rows, warn) = r.source_rows();
+            warn.iter().for_each(|w| eprintln!("{w}"));
+            for s in rows {
+                let _ = writeln!(out, "{}", s.line());
+            }
         }
-        "read-codex" => {
-            let w = c.words_of(&["a sessions dir"])?;
-            c.flags_in(&["--now", "--week"])?;
-            match read::codex(w[0], c.number("--now")?, c.number("--week")?) {
-                Ok(v) => line(v),
-                Err(e) => {
-                    eprintln!("claude-acct: codex: {e}");
+        "alert-ready" => {
+            c.words_at_most(0)?;
+            let (rows, _) = r.source_rows();
+            match super::sources::alert_ready(&r.alert, &r.sources, &rows) {
+                Ok(warn) => warn.iter().for_each(|w| eprintln!("{w}")),
+                Err(why) => {
+                    eprintln!("{why}");
                     return Ok(1);
                 }
             }
         }
-        "codex-refused-since" => {
-            let w = c.words_of(&["a sessions dir", "a cache file"])?;
-            c.flags_in(&[])?;
-            return Ok(i32::from(!read::refused_since(
-                Path::new(w[0]),
-                Path::new(w[1]),
-            )));
+        "fetch-source" => {
+            let w = c.words_of(&["a source name"])?;
+            let (rows, _) = r.source_rows();
+            let Some(s) = rows.iter().find(|s| s.name == w[0]) else {
+                eprintln!("claude-acct: no source '{}' in {}", w[0], r.sources);
+                return Ok(3);
+            };
+            match r.fetch_source(s) {
+                Some(t) => {
+                    let _ = write!(out, "{t}");
+                }
+                None => return Ok(1),
+            }
+        }
+        "session-rate" => {
+            c.words_at_most(0)?;
+            let rate = r.session_rate(on("--nospend"), c.flag("--source"));
+            let _ = writeln!(out, "{rate}");
         }
         op => return Err(format!("no op {op}")),
     }
@@ -524,14 +483,6 @@ fn read_op(c: &Call) -> Result<i32, String> {
 
 fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "live" => {
-            c.words_at_most(0)?;
-            let (proc, home) = (c.take("--proc")?, c.take("--home")?);
-            let mut out = std::io::stdout().lock();
-            for (pid, dir) in core::live(Path::new(proc), Path::new(home)) {
-                let _ = writeln!(out, "{pid}\t{dir}");
-            }
-        }
         "config-dir" => {
             let (proc, home) = (c.take("--proc")?, c.take("--home")?);
             emit(core::config_dir_of(Path::new(proc), Path::new(home), pid_word(c)?).as_bytes());
@@ -572,28 +523,10 @@ fn dispatch(c: &Call) -> Result<i32, String> {
                     .as_encoded_bytes(),
             );
         }
-        "usage-row" => usage_row(c)?,
-        "fold" => fold(c)?,
         "fleet" => fleet(c)?,
         _ => return report_op(c),
     }
     Ok(0)
-}
-
-fn usage_row(c: &Call) -> Result<(), String> {
-    c.words_at_most(0)?;
-    emit(usage::row(&row_inputs(c)?).to_json().as_bytes());
-    Ok(())
-}
-
-fn fold(c: &Call) -> Result<(), String> {
-    c.words_at_most(0)?;
-    c.flags_in(&[])?;
-    let mut out = std::io::stdout().lock();
-    for r in usage::fold(stdin_rows()?) {
-        let _ = writeln!(out, "{}", r.to_json());
-    }
-    Ok(())
 }
 
 fn fleet(c: &Call) -> Result<(), String> {
@@ -606,7 +539,12 @@ fn fleet(c: &Call) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    front("claude-acct", args, &["--json"], dispatch)
+    front(
+        "claude-acct",
+        args,
+        &["--json", "--nospend", "--all"],
+        dispatch,
+    )
 }
 
 #[cfg(test)]
@@ -635,10 +573,6 @@ mod tests {
             run_args(&["gateway", "--proc"]),
             EX_USAGE,
             "a flag without its value"
-        );
-        assert_eq!(
-            run_args(&["live", "1", "--proc", "/p", "--home", "/h"]),
-            EX_USAGE
         );
         assert_eq!(run_args(&["norm-dir", "a", "b", "--home", "/h"]), EX_USAGE);
         assert_eq!(run_args(&["accounts"]), EX_USAGE, "needs --home");
@@ -698,8 +632,6 @@ mod tests {
         };
         assert_eq!(call(&["source-host", "go"]), 0);
         assert_eq!(call(&["gateway-get", "/no/key", "/key/info"]), 1);
-        assert_eq!(call(&["read-remote", "far", "agy"]), 1);
-        assert_eq!(call(&["gateway-refused", "/no/key", "", "team"]), 0);
         assert_eq!(call(&["route-rpd", "a\"b", "100"]), 0);
         assert_eq!(call(&["route-paced", "/no/key", "go", "go", "1"]), 0);
     }
@@ -711,7 +643,6 @@ mod tests {
             run_args(&["config-dir", "12", "--proc", "/no/such", "--home", "/h"]),
             0
         );
-        assert_eq!(run_args(&["live", "--proc", "/no/such", "--home", "/h"]), 0);
         assert_eq!(run_args(&["norm-dir", "/h/.claude/", "--home", "/h"]), 0);
         assert_eq!(run_args(&["norm-dir", "", "--home", "/h"]), 0);
         assert_eq!(run_args(&["email", "--home", "/no/such"]), 0);
@@ -721,23 +652,6 @@ mod tests {
         );
         assert_eq!(run_args(&["accounts", "--home", "/no/such"]), 0);
         assert_eq!(run_args(&["accounts-file", "--proc", "/p"]), 0);
-    }
-
-    #[test]
-    fn a_codex_source_that_cannot_be_read_is_unread_and_its_cache_stale() {
-        let codex = [
-            "read-codex",
-            "/no/such/sessions",
-            "--now",
-            "1",
-            "--week",
-            "1",
-        ];
-        assert_eq!(run_args(&codex), 1);
-        assert_eq!(
-            run_args(&["codex-refused-since", "/no/such", "/no/such.json"]),
-            0
-        );
     }
 
     #[test]
@@ -759,24 +673,12 @@ mod tests {
             &["gateway-snapshot", "x"],
             &["gateway-snapshot", "--bogus", "1"],
             &["allowance", "x"],
-            &["ratelimit-usage", "x"],
-            &["ratelimit-usage", "--now", "1"],
-            &["budget-usage", "1", "2"],
-            &["budget-usage", "{", "--now", "1"],
-            &["read-codex", "--now", "1", "--week", "1"],
-            &[
-                "read-codex",
-                "d",
-                "--bogus",
-                "1",
-                "--now",
-                "1",
-                "--week",
-                "1",
-            ],
-            &["read-codex", "d", "--now", "x", "--week", "1"],
-            &["codex-refused-since", "d"],
-            &["codex-refused-since", "d", "c", "--now", "1"],
+            &["usage", "x"],
+            &["usage", "--bogus", "1"],
+            &["usage", "--nospend"],
+            &["sources", "x"],
+            &["fetch-source"],
+            &["session-rate", "--source"],
         ] {
             assert_eq!(run_args(call), EX_USAGE, "{call:?}");
         }
