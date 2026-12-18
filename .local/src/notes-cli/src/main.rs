@@ -560,7 +560,7 @@ struct ProjectsArgs {
     /// Every profile's indexed projects with their open work, for the projects popup
     /// (TSV: `profile<TAB>name<TAB>stage<TAB>version<TAB>open<TAB>urgent<TAB>high<TAB>
     /// low<TAB>planned<TAB>agent<TAB>sheet`; the counts are the open version's, planned
-    /// is the rows aimed at a later release, agent the open version's `#owner/agent` rows)
+    /// is the rows aimed at a later release, agent the part of open tagged `#owner/agent`)
     #[arg(long)]
     stats: bool,
     /// With --stats, --roadmap or --sprints: one JSON array instead; with a project NAME alone: its page, one object (README "The project page"). For --stats it adds each project's dir, done count, progress, epics, size weights, STATUS line and date, and summary path

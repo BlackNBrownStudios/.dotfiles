@@ -283,6 +283,7 @@ pub(super) struct ProjectStats {
     /// The project whose open version this is, for a game with no number of its own
     /// ([`version_parent_dir`]); null otherwise. JSON only: `project_version_owner` reads it.
     pub(super) version_parent: Option<String>,
+    /// The open version's open rows of both owners; `agent` is the part the agent owns.
     pub(super) open: usize,
     pub(super) done: usize,
     pub(super) urgent: usize,
@@ -291,6 +292,7 @@ pub(super) struct ProjectStats {
     pub(super) normal: usize,
     pub(super) low: usize,
     pub(super) planned: usize,
+    /// Of `open`, the rows tagged `#owner/agent`: a share, never a second count to add.
     pub(super) agent: usize,
     /// The sheet's `Goal:` head line (under `Version:`): what the open version is for.
     pub(super) goal: String,
