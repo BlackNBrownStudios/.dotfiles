@@ -663,9 +663,11 @@ cmd_tokens() {
 # until 04:16, and at 04:21 the hourly check read $282 for an hour that cost $21.77; a series
 # that died before such a gap has old samples but is not in the window, so it is no baseline
 # either. So the guard asks _spent's own baseline: when cost series ran in the window and not
-# one has a sample in the day before it, the read exits 2. Sessions run for hours, so a real
-# window always carries some that started before it (2026-11-12, a fresh TSDB after a node
-# move: $448 read for $123). A window with no series at all is $0, a full spin-down.
+# one has a sample in the day before it, the read exits 2 (2026-11-12, a fresh TSDB after a
+# node move, read $448 for $123). A baseline needs one claude alive at the window's start, not
+# across the window: each exports every interval, idle or not (130 to 220 series a night). So
+# it trips without a gap only after a full spin-down, for one window, held as UNKNOWN; a window
+# with no series at all is $0. A window past Prometheus's retention (about 52h) always trips.
 cmd_spend() {
   local verb="${1:-}" win="${2:-}" max="${3:-}" v base
   if [ "$verb" != check ] || ! [[ "$max" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! [[ "$win" =~ ^[0-9]+[smhdw]$ ]]; then
