@@ -220,7 +220,7 @@ merged_not_checked_out() {
 }
 
 @test "BEHIND: a checkout below origin/main is reported" {
-  merged_not_checked_out 1800
+  merged_not_checked_out 3600
 
   run "$DRIFT"
   assert_failure
@@ -238,11 +238,19 @@ merged_not_checked_out() {
   assert_success
 }
 
-@test "BEHIND: the grace is dotfiles-autopull's lock wait, read from autopull" {
+@test "BEHIND: the grace is dotfiles-autopull's lock wait plus its build budget, read from autopull" {
   merged_not_checked_out 300
-  DOTFILES_AUTOPULL_LOCK_SECS=60 run "$DRIFT"
+  DOTFILES_AUTOPULL_LOCK_SECS=60 DOTFILES_AUTOPULL_BUILD_SECS=60 run "$DRIFT"
   assert_failure
   assert_output --partial 'BEHIND'
+}
+
+@test "BEHIND: a merge past the lock wait that a pass is still building is a pull in flight" {
+  # 2026-12-18, ctl-hel1: agent-web spent the 900s build budget each pass, so a merge reached the
+  # checkout up to 1889s after it was fetched, past the 1500s lock wait, and fleet-homes-ready tripped.
+  merged_not_checked_out 300
+  DOTFILES_AUTOPULL_LOCK_SECS=60 DOTFILES_AUTOPULL_BUILD_SECS=600 run "$DRIFT" --quiet
+  assert_success
 }
 
 @test "BEHIND: a merge-queue squash dated hours before it reached main is a pull in flight" {
@@ -255,7 +263,7 @@ merged_not_checked_out() {
 }
 
 @test "BEHIND: the committer date does not matter, a commit dated in the future still counts" {
-  merged_not_checked_out 1800 -86400
+  merged_not_checked_out 3600 -86400
 
   run "$DRIFT"
   assert_failure
@@ -305,7 +313,7 @@ merged_not_checked_out() {
   # check_behind carried the same guard. A worktree left behind origin/main is the single
   # most likely thing to be behind, since that is what a worktree is for.
   remake_as_worktree "$PUB"
-  merged_not_checked_out 1800
+  merged_not_checked_out 3600
 
   run "$DRIFT"
   assert_failure
