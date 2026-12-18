@@ -262,3 +262,19 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   [ "$(stat -c %Y "$cache")" = "$stamp" ]
   [ "$(ls "$CLAUDE_RECALL_CACHE" | wc -l)" -eq 1 ]
 }
+
+@test "warm.sh, the recall-warm runner: warms the cache and declares WORKED; a failed warm is FAILED with its reason (ar-10360)" {
+  local warm="$REPO_ROOT/.local/src/claude-recall/warm.sh" state="$AGENTCTL_STATE_DIR/recall-warm/last-outcome"
+  AGENTCTL_NAME=recall-warm run "$warm"
+  assert_success
+  [ -s "$CLAUDE_RECALL_CACHE"/stats-*.json ]
+  run cat "$state"
+  assert_output --partial WORKED
+  rm "$CLAUDE_RECALL_CACHE"/stats-*.json && chmod 500 "$CLAUDE_RECALL_CACHE"
+  AGENTCTL_NAME=recall-warm run "$warm"
+  chmod 700 "$CLAUDE_RECALL_CACHE"
+  assert_failure 1
+  run cat "$state"
+  assert_output --partial FAILED
+  assert_output --partial 'cache not written'
+}
