@@ -160,89 +160,6 @@ show_print() {
   cat -- "$f"
 }
 
-# The item this session is working, so agent-land can close it with no slug: exit 1 when none,
-# 2 when more than one (pass the slug). The Claude session id decides first: an item lists every
-# session that worked it (`sessions:`), whatever window it ran in. Without one, the tmux session,
-# and only a running item: a hub session hosts many conversations, and a review item of an
-# earlier one is not this one's (2026-11-05 a land closed c1103's parked item that way).
-# --sid asks of that Claude session alone, with no tmux fallback.
-cmd_mine() {
-  local session='' sid only=0 newest=0 slugs files last
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --session) session="${2:?--session needs a value}"; shift 2 ;;
-      --sid) sid="${2:?--sid needs a value}" only=1; shift 2 ;;
-      --newest) newest=1; shift ;;
-      *) die "usage: agent-queue mine [--session s | --sid id] [--newest]" ;;
-    esac
-  done
-  [ "$only" -eq 1 ] || sid="$(claude_sid)" || sid=""
-  # One read answers both asks, so they see the queue at one moment; none when neither is asked.
-  local items=""
-  if [ -z "$session" ] && [ -n "$sid" ]; then
-    items="$(collect running review)" || die "could not read the queue"
-    slugs="$(jq -r --arg s "$sid" '.[] | select((.sessions // "") | split(" ") | index($s)) | .slug' <<<"$items")" ||
-      die "could not read the queue"
-  fi
-  [ "$only" -eq 0 ] || [ -n "${slugs:-}" ] || return 1
-  if [ -z "${slugs:-}" ]; then
-    [ -n "$session" ] || session="$(own_session)" || { [ -n "$sid" ] && return 1; die "not in tmux: pass --session <server>:<session>"; }
-    [ -n "$items" ] || items="$(collect running review)" || die "could not read the queue"
-    slugs="$(jq -r --arg s "$session" '.[] | select(.state == "running" and .session == $s) | .slug' <<<"$items")" || die "could not read the queue"
-  fi
-  [ -n "$slugs" ] || return 1
-  if [ "$(wc -l <<<"$slugs")" -gt 1 ]; then
-    if [ "$newest" -eq 0 ]; then
-      echo "agent-queue: more than one item is this session's: $(tr '\n' ' ' <<<"$slugs")" >&2
-      return 2
-    fi
-    # --newest (a resume): a running item before a review one, whose header a PR poller
-    # may rewrite; among those, the one updated last, since every header write rewrites its file.
-    files="$(jq -r --arg l "$slugs" '[.[] | select(.slug as $x | $l | split("\n") | index([$x]))] |
-      (map(select(.state == "running")) | select(length > 0)) // . | .[].file' <<<"$items")" ||
-      die "could not read the queue"
-    last="$(xargs -rd '\n' sh -c 'find "$@" -maxdepth 0 -printf "%T@\t%p\n"' find <<<"$files" | LC_ALL=C sort -n | tail -n 1 | cut -f2-)"
-    slugs="$(jq -r --arg f "$last" 'first(.[] | select(.file == $f) | .slug) // empty' <<<"$items")"
-    [ -n "$slugs" ] || die "could not read the queue"
-  fi
-  printf '%s\n' "$slugs"
-}
-
-# ask-holds [<id>] -- each active item held on an ask, `<slug><TAB><ask id><TAB><options>` (options
-# `+`-joined as the tag has them, empty for any answer), from the header's slug and tags lines alone.
-# Why: agent-ask asks this on every card and answer, and `list --json` builds every item's whole
-# record for it, 1.7 s against a few ms (2026-11-13). A board row gated #ask/<id>[/<option>...] is held
-# on it the same way, `<row id><TAB><ask id><TAB><options>`: the work waits there, not in the queue
-# (the add), and agent-ask's guards (no closer cancels it, an answer starts a dispatch pass) read
-# both. A board that cannot be read lists the items alone.
-cmd_ask_holds() {
-  local id="${1:-}" FILES=()
-  if command -v notes >/dev/null; then
-    notes board --json 2>/dev/null | jq -r --arg id "$id" "$ROW_TAGS_JQ"'.rows[]? | select(.state == "open" or .state == "doing") | .id as $r
-      | row_tags[] | select(startswith("ask/")) | .[4:] | split("/") | select($id == "" or .[0] == $id)
-      | [$r, .[0], (.[1:] | join("+"))] | @tsv' 2>/dev/null
-  fi
-  lock_read
-  list_files review running queued
-  ((${#FILES[@]})) || return 0
-  awk -v id="$id" -v OFS='\t' '
-    function flush(  n, i, t, a) {
-      if (slug == "") return
-      n = split(tags, t, " ")
-      for (i = 1; i <= n; i++) {
-        if (substr(t[i], 1, 4) != "ask:") continue
-        split(substr(t[i], 5), a, "=")
-        if (id == "" || a[1] == id) print slug, a[1], a[2]
-      }
-    }
-    FNR == 1 { flush(); slug = ""; tags = ""; head = 1 }
-    !head { next }
-    $0 == "---" { head = 0; next }
-    /^slug: / { slug = substr($0, 7) }
-    /^tags: / { tags = substr($0, 7) }
-    END { flush() }' "${FILES[@]}"
-}
-
 # resume_takes <command line> [inner] -> "<verb><TAB><slug><TAB><flag>" for each agent-queue cancel, return
 # or move the line runs, flag `drop` for a return --drop and `cancelled` for a move --status cancelled; the
 # slug is the first word after the verb that is not a flag. Its words are read as a shell reads them
@@ -450,12 +367,6 @@ cmd_stats() {
     "source:  \(.by_source | to_entries | map("\(.key) \(.value.done) (\(.value.prs) PR)") | join(", "))",
     (if .by_end == {} then empty else "ends:    \(.by_end | pairs)" end)' <<<"$stats"
 }
-
-# lock-miss [--hours H] [--max N] -> one line: the lock timeouts in the miss log in the last H hours
-# (1) against the bound N (3), with the latest one's command and caller, and the pid and command
-# holding .lock when the kernel named one (ar-5560); exit 1 when over the bound, 2 when the log cannot
-# be read. The report and its defaults are the store core's (queue/miss.rs, queue/cli.rs).
-cmd_lock_miss() { aq_store lock-miss --log "$AQ_LOCK_MISS_LOG" "$@"; }
 
 # header_rows < "<mtime>\t<file>" lines -> one line per file, fields split by \x1f: the file, its
 # mtime, then the first slug, finished, status, after, tags, project, mode, phases, weight and

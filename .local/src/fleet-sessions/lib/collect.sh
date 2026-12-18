@@ -271,69 +271,22 @@ collect_plan() {
     < <(sess_store plan-facts --store "$PLANS_STORE" --cache "$CACHE" -- "$host" "$islugs" "$started" "$planf" "$inplan")
 }
 
-# collect_plan_items: which open phases the queue's items hold (the pq, prun and pwq the row shows) and the landed list a phase names.
+# collect_plan_items: which open phases the queue's items hold (the pq, prun and pwq the row shows; plan_items.rs,
+# where the rule and its whys live) and the landed list a phase names.
 collect_plan_items() {
-  # The plan's unchecked phases are queue items of their own: its next phase is not this session's.
-  # An item that records `phases:` holds only those checklist numbers, so later phases queued
-  # while this session works the next one do not make it queued (ar-267: agent-2 read DONE
-  # mid-phase 3 because phases 4 and on were items); one with no `phases:` whose task names one
-  # ("Phase 2 of", "Phase Tailnet of": a number or the phase name's first word) holds that one,
-  # and one that names none holds all (ar-2368: forgejo-hetzner-tailnet's "Phase Tailnet of"
-  # held all six open phases, and two shepherds told its plan's session to close).
-  # An item whose task names this session (its id's first 8 characters or its target, as a whole
-  # token) is a report about it, not a holder of its phases (ar-2452: the bug-report item ar-2449
-  # quoted the plan's path, held P3, and close --self read "plan finished"). A misfire fails safe:
-  # the phase reads as next, never as queued.
-  # The plan is queued only when every open phase is held; else its first free one is next.
-  # A read that fails is named unreadable, and tick logs no blink for the row (blind_row) (ar-2905).
   dsp="$(dispatch_tag "$items" "$irel" "$islugs")"
   pq="$pnext"
+  [[ "$phases" == */* ]] && [ "$pdone" -lt "$ptotal" ] || return 0
   # With a phase open, a merged PR is a landed phase only when the plan names it: a side item's PR
   # (2026-11-16 the chore #2118 of hub/dotfiles:1's own done item, named by no phase of its plan) is not
   # the plan's, so the row never claims it (landed_named). A closed PR keeps its list: the PR that replaced
   # it (a landing train's) is the one that closed it (ar-1324).
-  if [[ "$phases" == */* ]] && [ "$pdone" -lt "$ptotal" ] && [ "$landed" != - ] && [ "$state" != CLOSED ]; then
+  if [ "$landed" != - ] && [ "$state" != CLOSED ]; then
     landed="$(landed_named "$landed" "$planf" "$plist" "$(plan_pointer "$planf" | cut -f1)")"
   fi
-  if [[ "$phases" == */* ]] && [ "$pdone" -lt "$ptotal" ]; then
-    local qd
-    # Items match by file name: a plan symlinked to its canonical name (plan mode wrote one, the
-    # phases were queued under the other) matches either.
-    # A pointer stub ("Phase N of <plan>.md") reads through to that plan: its open phases are the
-    # canonical plan's phase N on, and the items name the canonical file (2026-11-14).
-    # A phase add --plan filed on its board row behind a gate holds it as an item does (plan_gated_rows), and a whole
-    # plan filed as one row holds all its phases (plan_whole_rows, ar-5445); plan_holders_fill reads them once a run.
-    pass_fill "$CACHE/plan_holders" plan_holders_fill
-    local canon ptgt pbase=1 pn
-    canon="$(realpath -q -- "$plist" 2>/dev/null)" || canon="$plist"
-    IFS=$'\t' read -r ptgt pn < <(plan_pointer "$plist")
-    [ -z "${ptgt:-}" ] || { canon="$ptgt"; pbase="$pn"; }
-    qd="$(jq -rs --arg p "$planf" --arg q "${canon:-$plist}" --arg own "${dsp#*: }" --arg mine "$mine" --arg sid "${sid:0:8}" --arg tgt "$target" \
-            --slurpfile open <(printf '%s\n' "$(jq -c --slurpfile b <(printf '%s\n' "$pbase") '[.[] | select(.state == "open") | {n: ((if (.n | type) == "number" then .n + $b[0] - 1 else .n end) | tostring), name: .name}]' <<<"$plj")") \
-            "$PLAN_ITEMS_JQ"' def names_me: (.task // "") as $t
-              | any($sid, $tgt; . as $w | $w != "" and (($t | split($w)) as $p
-                  | any(range(1; $p | length); ($p[. - 1] | test("[0-9A-Za-z]$") | not) and ($p[.] | test("^[0-9A-Za-z]") | not))));
-            [.[] | select(.slug != $own and (.slug as $s | $mine | split(",") | all(. != $s)) and (holds_plan($p) or holds_plan($q)) and (names_me | not))
-               | {slug, st: (.state // "queued"), ph: (.phases // "" | tostring | split(" ") | map(select(. != ""))),
-                  ses: (if ((.session // "") | contains(":")) then (.session | sub(":"; "/")) else null end),
-                  tp: ((.task // "") | (capture("(?i)\\bphase (?<t>[^\\s:,]+) of ") | .t | ascii_downcase) // null)}] as $it
-            | def holds($o): .tp as $t
-                | if (.ph | length) > 0 then (.ph | index($o.n)) != null
-                  elif $t == null then true
-                  elif ($t | test("^[0-9]+$")) then ($t | tonumber | tostring) == $o.n
-                  else ($o.name | ascii_downcase | sub("^(phase +)?[0-9]+[.:)]? *"; "")
-                        | startswith($t) and (.[($t | length):] | test("^([^a-z0-9]|$)"))) end;
-            [$it[] | select(. as $i | any($open[0][]; . as $o | $i | holds($o)))] as $holders
-            | [$open[0][] | select(. as $o | any($it[]; holds($o)) | not)] as $free
-            | [$holders[] | select(holds($open[0][0]))] as $first
-            | ([$first[] | select(.ses != null) | .ses][0] // "-") as $run
-            | (if ($first | length) > 0 and all($first[]; .st == "queued") then "1" else "-" end) as $wq
-            | if ($holders | length) == 0 then empty
-              elif ($free | length) == 0 then "queued:" + ($holders | map(.slug) | join(",")) + "\t" + $run + "\t" + $wq
-              else $free[0].name + "\t" + $run + "\t" + $wq end' "$CACHE/plan_holders" 2>/dev/null)" ||
-      { unreadable "plan phases of $plist"; blind_row; }
-    [ -z "$qd" ] || IFS=$'\t' read -r pq prun pwq <<<"$qd"
-  fi
+  local qd
+  qd="$(pass_store plan-items "$planf" "$plist" "${dsp#*: }" "$mine" "${sid:0:8}" "$target" <<<"$plj")"
+  [ -z "$qd" ] || IFS=$'\t' read -r pq prun pwq <<<"$qd"
 }
 
 # collect_main: the repo's main health, and its owner row when the session's merged PR left main red.
@@ -512,18 +465,6 @@ collect_emit() {
     "$(labels_of "$sid")" "${status:--}" "$age" "$asks" "$fact" "${blk:--}" \
     "$prs" "$(prs_cell <<<"$prs")" "$work" "$jobs" "$human" "$parked" "$compactions" "$topic" "$doing" "$said" "$gate" "$test" "$mh" \
     "$plj" "${acct:--}" "$islugs" "$irel" "$irow" "$iby" "$(resolve_project_name "$cwd")" "$host" "${act:--}" "$ownask" "$inplan" "$cwin" "${ojob:--}" "$qwait" "$qdepth" "$prun" "$pwq" "$wake" "$crit" "${shown:-0}" "${mman:-0}" "$(quiet_before "$restored" "$host" "${target%%/*}/$pane" "$since")" "$qrepo" "$qpr" "${mdl:--}" "${harn:--}" "${parkn:-0}" "${icanary:--}" "$pit" "$(wait_project "$qdir" "$cwd" "$qrepo")" "$cpri" "${qslot:--}"
-}
-
-# plan_gated_fill: the board's gated phases and whole-plan rows (plan_gated_rows, plan_whole_rows), for plan_holders_fill.
-plan_gated_fill() { local bf; bf="$(board_feed)"; plan_gated_rows "$bf"; plan_whole_rows "$bf"; }
-
-# plan_holders_fill: the live items ($qjson), gated board rows (plan_gated_fill) and in-flight done items
-# (inflight_done) that can hold a phase of any plan (holds_any_plan), under pass_fill, so each row's phase read
-# scans about a third of the queue (ar-8333). A line jq cannot read leaves one no row's read parses: each row is
-# named unreadable and blind, as when every row read the whole queue.
-plan_holders_fill() {
-  { printf '%s\n' "$qjson"; plan_gated_fill; inflight_done; } \
-    | jq -c "$PLAN_ITEMS_JQ"' select(holds_any_plan)' 2>/dev/null || echo unreadable
 }
 
 # collect_shards: build the rows of the numbered lines on stdin ("<n>\t<agent-panel line>") in FLEET_ROW_SHARDS

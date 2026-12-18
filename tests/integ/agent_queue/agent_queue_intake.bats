@@ -160,7 +160,7 @@ STUB
   "$AQ" add --project level --slug full "feat(menu): one already queued" >/dev/null
   unset AGENT_CALLER_FAKE
   echo 20 > "$NOTES_FIXTURE/story.seq"
-  printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/orphan.md"
+  printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two (after 1; needs one)\n' > "$SANDBOX/orphan.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
   assert_success
   refute_output --partial "only the board fills the queue"
@@ -237,7 +237,7 @@ STUB
 # board: on a --plan was refused as no filer, and promote queued the row as one item for every phase.
 @test "dispatch's --plan --from board: queues the chain from auto:plan-row and puts the row on the plan's rows: line" {
   story_notes
-  printf '# pp\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$SANDBOX/pp.md"
+  printf '# pp\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two (after 1; needs one)\n' > "$SANDBOX/pp.md"
   cp "$SANDBOX/pp.md" "$SANDBOX/pp.orig"
   # Without dispatch's pull the row stays where it is and nothing is written.
   run env -u AGENT_CALLER_FAKE "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --from board:level:lv-5

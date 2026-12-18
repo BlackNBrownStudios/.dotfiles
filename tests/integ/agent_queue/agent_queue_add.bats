@@ -386,8 +386,8 @@ load 'common'
 
 @test "add --plan skips a phase whose slug finished ok and queues the rest after it; all landed is refused" {
   story_notes
-  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' > "$SANDBOX/rq.md"
-  # P2 waits in the queue on P1 by item after:, never as a gate on P1's board row.
+  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (after 1; needs one)' > "$SANDBOX/rq.md"
+  # P2 names P1, so it waits in the queue on P1 by item after:, never as a gate on P1's board row.
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
   [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not wait on p1"
@@ -415,7 +415,7 @@ load 'common'
 
 @test "add --plan skips a phase another item landed under its own slug, named in its task or its plan: field (ar-1613)" {
   story_notes
-  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' '- [ ] P3 three' > "$SANDBOX/lp.md"
+  printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' '- [ ] P3 three (after 2; needs two)' > "$SANDBOX/lp.md"
   local d="$AGENT_QUEUE_DIR/done/2026-11-06"
   mkdir -p "$d"
   # P1 was queued by hand (no --plan) and P2 by another plan add: each closed ok with a PR and its box unticked.
