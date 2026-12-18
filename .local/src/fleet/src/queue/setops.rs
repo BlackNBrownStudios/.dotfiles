@@ -428,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn fields_pass_and_fail_as_cmd_set_said() {
+    fn fields_pass_as_cmd_set_said() {
         for (k, v) in [
             ("phases", ""),
             ("phases", "3 4"),
@@ -457,6 +457,10 @@ mod tests {
         ] {
             assert_eq!(check_field(k, v), None, "{k}={v}");
         }
+    }
+
+    #[test]
+    fn fields_fail_with_the_words_cmd_set_said() {
         for (k, v, why) in [
             (
                 "phases",
