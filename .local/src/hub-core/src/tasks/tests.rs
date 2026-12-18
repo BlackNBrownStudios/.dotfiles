@@ -1412,7 +1412,7 @@ fn tree_feed() -> Feed {
                 {"project":"ar","owner":"agent","id":"ar-5","section":"next","rank":2,"text":"feat(x): subtask","parent":"ar-3"},
                 {"project":"ar","owner":"human","id":"ar-1","type":"epic","section":"epics","rank":5,"text":"epic(x): one"},
                 {"project":"ar","owner":"human","id":"ar-2","type":"epic","section":"epics","rank":3,"text":"epic(y): two"},
-                {"project":"ar","owner":"agent","id":"ar-3","section":"now","rank":9,"text":"feat(x): story","parent":"ar-1","owner":"agent"},
+                {"project":"ar","owner":"agent","id":"ar-3","section":"now","rank":9,"text":"feat(x): story","parent":"ar-1"},
                 {"project":"ar","owner":"human","id":"ar-4","section":"next","rank":1,"text":"feat(x): second story","parent":"ar-1"},
                 {"project":"ar","owner":"agent","id":"ar-6","section":"next","rank":4,"text":"feat(y): under two","parent":"ar-2"},
                 {"project":"ar","owner":"agent","id":"ar-8","section":"next","rank":3,"text":"feat(x): elsewhere","parent":"zz-1"},
