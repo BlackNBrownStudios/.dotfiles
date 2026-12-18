@@ -401,26 +401,26 @@ build_at() {
 # (notes_live). pull runs it right after the fast-forward, so the checkout's bash and its binaries
 # move together.
 install_built() {
-  local target crate bin built dest tmp
+  local target crate bin built into tmp
   while IFS= read -r target; do
     crate=${target%/target/release/*}
     bin=${target##*/}
     grep -qxF "$crate" <<<"$BUILT" || continue
     built="$BUILD_DIR/target/${crate#"${REPOS[0]}"/}/release/$bin"
     [ -f "$built" ] && [ -d "$crate" ] || continue
-    dest=$target
-    [ "$target" != "$NOTES_TARGET" ] || dest=$(notes_live) || dest=$target
-    ! cmp -s "$built" "$dest" || continue
-    tmp="$dest.new.$$"
+    into=$target
+    [ "$target" != "$NOTES_TARGET" ] || into=$(notes_live) || into=$target
+    ! cmp -s "$built" "$into" || continue
+    tmp="$into.new.$$"
     # The tag keeps a target/ this makes a cache to dotfiles-deploy's unfold (is_cache), as cargo's own is.
-    [ "$dest" != "$target" ] || [ -f "$crate/target/CACHEDIR.TAG" ] || { mkdir -p "$crate/target" &&
+    [ "$into" != "$target" ] || [ -f "$crate/target/CACHEDIR.TAG" ] || { mkdir -p "$crate/target" &&
       printf 'Signature: 8a477f597d28d172789f06886806bc55\n# dotfiles-autopull installs its builds here\n' >"$crate/target/CACHEDIR.TAG"; }
-    if mkdir -p "${dest%/*}" && cp "$built" "$tmp" && mv -f "$tmp" "$dest"; then
+    if mkdir -p "${into%/*}" && cp "$built" "$tmp" && mv -f "$tmp" "$into"; then
       REBUILT=1
       announce "~: rebuilt $bin (cargo build --release)"
     else
       rm -f "$tmp"
-      announce "~: the new $bin could not be put in ${dest/#"$HOME"/\~}, the binary on disk stays"
+      announce "~: the new $bin could not be put in ${into/#"$HOME"/\~}, the binary on disk stays"
     fi
   done < <(rust_targets "$1")
 }
