@@ -139,14 +139,14 @@ requirements() {
   exit 0
 }
 
-# sheet_rows: one line per task row on both lanes' sheets and their frozen version notes, its
-# fields tab-separated: state, title, lane, id, mark, close, kids, prio, from, was. State is `open`,
-# or `closed` for a ticked row, done or dropped; the title is from `notes row parse` (the
-# grammar's home, so it reads as `projects::row_title` does: marker, stamps, `#` words and the
-# `type(area): ` prefix dropped, spaces collapsed); the lane is `agent` for the agent sheet and
-# its notes, else `human`, and on one sheet (no agent sheet: the agent lane of `notes ptask`
-# resolves to the project's own) a row's owner (`row_owner_set`), as `notes board --json` reads
-# it, so `ptask --owner agent` finds every row read as the agent's. Mark is `todo`, `doing` (`[/]`) or
+# sheet_rows: one line per task row on the project's sheet and its frozen version notes (`versions/`
+# and `agent/versions/`), its fields tab-separated: state, title, lane, id, mark, close, kids, prio,
+# from, was. State is `open`, or `closed` for a ticked row, done or dropped; the title is from
+# `notes row parse` (the grammar's home, so it reads as `projects::row_title` does: marker, stamps,
+# `#` words and the `type(area): ` prefix dropped, spaces collapsed); the lane is the row's owner
+# (`row_owner_set`), as `notes board --json` reads it, so `ptask --owner agent` finds every row read
+# as the agent's: its `#owner/` tag, else `agent` for an untagged row in `agent/versions/` (rolled off
+# the agent board the sheet replaced), else `human`. Mark is `todo`, `doing` (`[/]`) or
 # `done`; close says how a ticked row closed: `dup:<id>`, `dropped`, `met` (closed with this check's own PASS proof) or `done`. Kids
 # is 1 for a row with child rows (indented under it, or naming it in `#of/`), prio its `#urgent`,
 # `#high`, `#normal` or `#low`, and from the rest of its `from project-stage-check <name> --file` detail
@@ -157,7 +157,7 @@ requirements() {
 # when the verb does or answers short.
 sheet_rows() {
   local f files=() rows titles was
-  for f in "$FILE_LAB/README.md" "$FILE_LAB/agent/README.md" "$FILE_LAB"/versions/*.md "$FILE_LAB"/agent/versions/*.md; do
+  for f in "$FILE_LAB/README.md" "$FILE_LAB"/versions/*.md "$FILE_LAB"/agent/versions/*.md; do
     [ -f "$f" ] && files+=("$f")
   done
   [ "${#files[@]}" -gt 0 ] || return 0
@@ -196,8 +196,8 @@ sheet_rows() {
   [ -n "$rows" ] || return 0
   # Every field before the text is never empty (`-` when unset), so the split holds; the text, a
   # tab in it or not, is all of the last one.
-  [ -f "$FILE_LAB/agent/README.md" ] || rows="$(while IFS=$'\t' read -r st ln f3 f4 f5 f6 f7 f8 f9 txt; do
-    [ "$ln" = agent ] || { row_owner_set "$txt" "$ln"; ln=$OWNER; }
+  rows="$(while IFS=$'\t' read -r st ln f3 f4 f5 f6 f7 f8 f9 txt; do
+    row_owner_set "$txt" "$ln"; ln=$OWNER
     printf '%s\t' "$st" "$ln" "$f3" "$f4" "$f5" "$f6" "$f7" "$f8" "$f9"; printf '%s\n' "$txt"
   done <<<"$rows")"
   # Each `was:` line on a line of its own, after its row's number; it is row words without the
@@ -235,17 +235,14 @@ twins() {
     }' <<<"$have"
 }
 
-# brief_of <id>: the detail lines under the row with this id on either sheet (an agent row sits
-# on the human sheet in one-sheet mode), their indent and trailing blanks dropped, up to its first
-# child row.
+# brief_of <id>: the detail lines under the row with this id on the project's sheet, their indent
+# and trailing blanks dropped, up to its first child row.
 brief_of() {
-  local f files=()
-  for f in "$FILE_LAB/agent/README.md" "$FILE_LAB/README.md"; do [ -f "$f" ] && files+=("$f"); done
-  [ "${#files[@]}" -gt 0 ] || return 0
+  [ -f "$FILE_LAB/README.md" ] || return 0
   awk -v id="$1" '
     on && (/^[ \t]*- \[.\] / || /^[^ \t]/) { exit }
     on && /[^ \t]/ { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; next }
-    /^[ \t]*- \[.\] / && match($0, "id:" id "([^0-9]|$)") { on = 1 }' "${files[@]}"
+    /^[ \t]*- \[.\] / && match($0, "id:" id "([^0-9]|$)") { on = 1 }' "$FILE_LAB/README.md"
 }
 
 # title_of <text>: the title as the sheet stores it (`projects::row_title`): words that start
@@ -629,7 +626,7 @@ DOC="$STAGES_DOC"; [ -z "$SYSTEMS$LIST" ] || DOC="$SYSTEMS_DOC"
 # shellcheck source=../lib/origin-repo.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh"   # so_forge_remote
 # shellcheck source=../lib/row-tags.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/row-tags.sh"   # row_owner_set: a row's owner on one sheet
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/row-tags.sh"   # row_owner_set: a row's owner
 # lab_roots lives in the private overlay; without it there is no lab dir and no declared stage.
 # shellcheck source=/dev/null
 [ -r "${LAB_ROOTS_LIB:-$HOME/.config/shared-hooks/lab-roots.sh}" ] && . "${LAB_ROOTS_LIB:-$HOME/.config/shared-hooks/lab-roots.sh}"

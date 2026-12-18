@@ -24,7 +24,7 @@ There is no `llm.env` and no fallback model any more: the route decides where th
 
 ## What is next
 
-A project has no generated "Next up" block: `summary.md` keeps only STATUS (lab-status) and the AUTO feed (lab-sync). What is next is the sheet's `## Tasks`, and the lab feed shows its first open row. Wants go on the BOARD (`notes ptask <project> add "..."`); the agents' own working board is `<project>/agent/README.md` (`notes ptask <project> --owner agent ...`).
+A project has no generated "Next up" block: `summary.md` keeps only STATUS (lab-status) and the AUTO feed (lab-sync). What is next is the sheet's `## Tasks`, and the lab feed shows its first open row. Wants go on the BOARD (`notes ptask <project> add "..."`); the agents' own work is the same sheet's `#owner/agent` rows (`notes ptask <project> --owner agent ...`).
 
 ## The roadmap
 

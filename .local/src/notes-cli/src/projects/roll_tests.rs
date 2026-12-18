@@ -272,8 +272,7 @@ fn scratch(tag: &str) -> PathBuf {
 
 #[test]
 fn an_agent_note_lands_under_agent_versions_not_flat() {
-    // The shape the live agent sheet moves in beside: `agent/README.md` next to
-    // `agent/versions/`. A flat `agent/<ver>.md` would put them in one dir.
+    // The agent notes keep their own dir, `agent/versions/`, beside the sheet's `versions/`.
     let dir = Path::new("/p");
     assert_eq!(
         agent_note_path(dir, "v1.13.0"),
@@ -366,6 +365,7 @@ fn the_browser_reaches_a_frozen_agent_note_two_levels_down() {
     let dir = scratch("browse");
     fs::write(dir.join("README.md"), "# demo\n").unwrap();
     fs::create_dir_all(dir.join("agent/versions")).unwrap();
+    // A leftover second sheet from before the one sheet is no note of the project's.
     fs::write(dir.join("agent/README.md"), "# demo - agent board\n").unwrap();
     fs::write(dir.join("agent/versions/v1.0.0.md"), "# frozen\n").unwrap();
 
@@ -373,7 +373,7 @@ fn the_browser_reaches_a_frozen_agent_note_two_levels_down() {
     collect_project_files(&dir, &mut out);
     let labels: Vec<&str> = out.iter().map(|(_, l)| l.as_str()).collect();
     assert!(labels.contains(&"README"), "{labels:?}");
-    assert!(labels.contains(&"agent/README"), "{labels:?}");
+    assert!(!labels.contains(&"agent/README"), "{labels:?}");
     assert!(labels.contains(&"agent/versions/v1.0.0"), "{labels:?}");
     let _ = fs::remove_dir_all(&dir);
 }
@@ -412,27 +412,25 @@ fn the_next_version_must_sit_above_the_tag_that_closes_the_open_one() {
 }
 
 #[test]
-fn a_frozen_note_takes_the_tag_head_the_rolled_rows_and_prs_of_both_lanes() {
-    let body = "# demo\nVersion: v1.2.0\n\n## Tasks\n- [x] sheet row <!-- pr:11 -->\n- [ ] open row <!-- pr:99 -->\n";
+fn a_frozen_note_takes_the_tag_head_the_rolled_rows_and_prs_of_both_owners() {
+    let body = "# demo\nVersion: v1.2.0\n\n## Tasks\n- [x] sheet row <!-- pr:11 -->\n\
+                - [x] agent row #owner/agent <!-- pr:11 -->\n\
+                - [x] agent other #owner/agent <!-- pr:13 -->\n- [ ] open row <!-- pr:99 -->\n";
     let rolled = vec!["- [x] rolled row <!-- pr:12 -->".to_string()];
-    let agent = vec![
-        "- [x] agent row <!-- pr:11 -->".to_string(),
-        "- [x] agent other <!-- pr:13 -->".to_string(),
-    ];
     let carried = vec![("- [ ] carried row".to_string(), 1)];
     let parts = |shipped, rolled: &[String]| {
         frozen_parts(
             body.to_string(),
             (shipped, (1, 2, 0), (1, 3, 0)),
             rolled,
-            &agent,
             &carried,
         )
     };
 
     let (out, prs) = parts((1, 2, 1), &rolled);
-    // Open rows name no shipped PR; a PR named on both lanes is listed once.
-    assert_eq!(prs, "\n## PRs\n- pr:11\n- pr:12\n- pr:13\n");
+    // Open rows name no shipped PR; a PR named on two rows is listed once, in the order the
+    // note lists its rows (the sheet's, then the rolled).
+    assert_eq!(prs, "\n## PRs\n- pr:11\n- pr:13\n- pr:12\n");
     assert!(
         out.starts_with("# demo\nVersion: v1.2.1\nPlanned as: v1.2.0\n"),
         "{out}"

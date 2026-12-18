@@ -48,7 +48,7 @@ mod tests {
     #[test]
     fn on_agent_board_matches_the_shared_agent_board_fixture() {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
-        let sheet = std::path::Path::new("agent/README.md");
+        let sheet = std::path::Path::new("README.md");
         let mut n = 0;
         let rows = include_str!("../../../../../tests/fixtures/agent-board.tsv")
             .lines()
@@ -108,8 +108,7 @@ mod tests {
         );
         write_agent_sheet(
             &dir,
-            "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [ ] fix(ui): an agent row #at/2026-11-20/0900 <!-- id:dm-3 -->\n\
+            "- [ ] fix(ui): an agent row #at/2026-11-20/0900 <!-- id:dm-3 -->\n\
              - [/] fix(ui): started early #at/2026-11-20/0900 <!-- id:dm-4 -->\n\
              - [ ] fix(ui): an agent row ready <!-- id:dm-5 -->\n",
         );
