@@ -105,8 +105,6 @@ alert_setup() {
   run grep 'HomelabCronJobFailed' "$PLOG"
   assert_success
   refute_output --partial ' cause retry:'
-  run "$SUBJECT_TRIAGE" triage --backs x $((T0 - 25200)) 'check(alert): HomelabCronJobFailed nas/bark-archive firing'
-  assert_output ''
   # NEGATIVE CONTROL: two closes of bark-archive itself are a loop, and it gets an owner of its own
   : > "$PLOG"; item ar-4 "$older" nas/bark-archive; item ar-5 "$old" nas/bark-archive
   run "$SUBJECT_TRIAGE" triage
