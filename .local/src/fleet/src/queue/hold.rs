@@ -37,8 +37,6 @@ pub struct World {
     pub now: Option<String>,
     /// The bash entry, whose `glue` verb reads a PR's state and rbw.
     pub glue: String,
-    /// The project map (AQ_MAP): which checkout a PR's repo and an item's project map to.
-    pub map: PathBuf,
 }
 
 /// hold_for's answer: why the item waits (empty: it may start), whether that wait can never
@@ -265,11 +263,6 @@ fn desk_class(tags: &str) -> &str {
         .unwrap_or("other")
 }
 
-/// `*/*#*`: a PR ref's shape as an item's open_pr: or pr: holds one.
-fn pr_ref(r: &str) -> bool {
-    r.find('/').is_some_and(|i| r[i + 1..].contains('#'))
-}
-
 /// `pr:?*/?*#[0-9]*`: a pr: tag's ref.
 fn pr_tag(tag: &str) -> Option<&str> {
     let r = tag.strip_prefix("pr:")?;
@@ -478,34 +471,6 @@ impl<'a> Eval<'a> {
 
     fn pr_open(&mut self, r: &str) -> bool {
         self.memo(&format!("pr:{r}"), |e| e.pr_state(r)) == "OPEN"
-    }
-
-    /// stack_pr: the open PR of the live item `slug` (running or review): one it recorded
-    /// while open (open_pr:, else a --pr-only run's pr:) that its forge still reads OPEN. Asked
-    /// once a slug per evaluation.
-    pub fn stack_pr(&mut self, slug: &str) -> String {
-        self.memo(&format!("stack:{slug}"), |e| e.stack_pr_read(slug))
-    }
-
-    fn stack_pr_read(&mut self, slug: &str) -> String {
-        let copies = self.active_of(slug);
-        let [f] = copies.as_slice() else {
-            return String::new();
-        };
-        let fs_ = f.display().to_string();
-        if !matches!(
-            store::state_of(&self.w.dir, &fs_).as_str(),
-            "running" | "review"
-        ) {
-            return String::new();
-        }
-        let refs = format!("{} {}", head(&fs_, "open_pr"), head(&fs_, "pr"));
-        for r in refs.split_whitespace().filter(|r| pr_ref(r)) {
-            if self.pr_open(r) {
-                return r.to_string();
-            }
-        }
-        String::new()
     }
 
     /// review_stack: `<author>=<PR>` when a validate item's review_pr: is open and its one after:
@@ -964,7 +929,6 @@ mod tests {
             prio_words: ["urgent", "high", "normal", "low"].map(String::from).to_vec(),
             now: Some("2026-12-08T12:00".into()),
             glue: script(&d.join("bin/glue"), "case $2 in pr-state) echo OPEN;; rbw-listing) printf 'listed\\nf\\tk\\n';; *) exit 0;; esac"),
-            map: d.join("map.json"),
         }
     }
 

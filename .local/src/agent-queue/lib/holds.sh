@@ -11,11 +11,11 @@ hold_run() {
   local op="$1"; shift
   aq_store "$op" "$@" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" --hold-bin "$AQ_HOLD" --presence "$AQ_PRESENCE" \
     --schedules "$AQ_SCHEDULES" --pr-cache "$AQ_PR_CACHE" --pr-ttl "$AQ_PR_TTL" --desk-start-min "$AQ_DESK_START_MIN" \
-    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --map "$AQ_MAP" ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} 8>&-
+    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} 8>&-
 }
 
 # hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
-# pr-state-now, hold-pending, stack-pr). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
+# pr-state-now, hold-pending). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
 # read as no hold.
 hold_store() {
   hold_run "$@" || { local rc=$?; store_rc "$((rc == 1 ? 2 : rc))"; }
@@ -65,7 +65,7 @@ holds_apply() {
 # start_gate <slug> <after> <tags> <verb> <fix> [<item file>] -- a start by hand (add --running, move
 # running of a queued item) waits on what holds the item, as the queue does: a live or dead after: or a
 # tag gate that is not clear refuses it, naming <fix> (ar-3260). <item file>: the queued item, for
-# the stack check; none for an add. The rules, each with its why, are src/queue/hold.rs (Eval::hold).
+# a validate item's stack check; none for an add. The rules, each with its why, are src/queue/hold.rs (Eval::hold).
 # gate: aq-hold-for
 start_gate() { gate_store start-gate "$1" "$2" "$3" "$4" "$5" "${6-}"; }
 
@@ -92,7 +92,7 @@ gate_board_tag() {
 # folded into. outbox/<slug> is pending while a follow-up from that item waits in the outbox or an inbox.
 # One `notes board --json --id` read and one rbw list serve every tag; --all also reads the open board for
 # its tags. --all answers every gate tag on the board's open rows, and only those: fleet-dispatch's one call
-# a pass (a board it cannot read fails it). --json: one {tag, state, why, queue, stack} line per tag, queue
+# a pass (a board it cannot read fails it). --json: one {tag, state, why, queue} line per tag, queue
 # the hold tags it means, which fleet-dispatch promote puts on the row's item. With --all, a held hold/ tag
 # also gets a clear line with `row` for each open row carrying it that the hold grants. Exit 0 when every
 # gate is clear, else 3.

@@ -37,7 +37,7 @@
 # --outage: break-glass for a GitHub Actions outage, from a session the human opened only. It merges with --admin once outage_gate holds (an open incident, a bypassable ruleset, no check and no run on a head on the remote OUTAGE_QUIET s, unit and integ picks only); outage_run runs lint, the secret scan and the picks on a fleet worker over ssh instead of the checks step; outage_note adds "Outage-land: <incident>, <worker>, <n> tests" to the body; outage_record queues tests.yml on <base> for when Actions is back (lib/outage.sh).
 #
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
-# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts, or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: resolve and re-run; 4 stacked on an item that has not closed ok (stack_gate); 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto; 75 (EX_TEMPFAIL) main stayed red past RED_MAIN_WAIT on a test this PR does not fix (red_main_gate): nothing merged, re-run once the fix lands.
+# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts, or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: resolve and re-run; 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto; 75 (EX_TEMPFAIL) main stayed red past RED_MAIN_WAIT on a test this PR does not fix (red_main_gate): nothing merged, re-run once the fix lands.
 
 # Where the two dotfiles repos are ($PUB, $PRIV): the one owner, sourced before the libs, whose top-level
 # defaults read it (lib/overlay.sh).
@@ -515,7 +515,7 @@ if [ "$state" = MERGED ]; then
 else
   # Before the checks too: a PR that conflicts with its base gets no pull_request run at all
   # (GitHub cannot build its merge ref), so its last, stale Checks red would read as a failure.
-  stack_gate
+  record_open
   review_gate
   hold_gate
   loose_gate
@@ -627,11 +627,10 @@ case "$done_as" in
   # and the lists stay in step, so merged: waits empty: the final landing takes each from gh.
   open=()
   for i in "${!refs[@]}"; do [ -n "${oids[i]:-}" ] || open+=("${refs[i]}"); done
-  # A full landing ends the item's open PR. A partial one merged the PR stack_gate put in open_pr:, so it hands
+  # A full landing ends the item's open PR. A partial one merged the PR record_open put in open_pr:, so it hands
   # open_pr: on to the PR that held it before (prior_open) while its forge reads it OPEN, or one pr: lists still open,
   # else clears it: an open_pr: on a merged PR parks the item in review on it (ar-9167). One another run set during
-  # the checks stays. A re-run after a first attempt failed past stack_gate has no prior_open to hand back.
-  # agent-queue's stack_pr (src/queue/hold.rs) reads it.
+  # the checks stays. A re-run after a first attempt failed past record_open has no prior_open to hand back.
   clear_open=open_pr=
   if [ "$partial" -eq 1 ]; then
     cur=$(jq -r '.open_pr // ""' <<<"$it")

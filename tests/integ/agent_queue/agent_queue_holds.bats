@@ -1267,7 +1267,7 @@ nrun() {
 }
 
 # validate-ar-7557-ff81bbf1 reviewed unity-core-playground#3750 after ar-7557 had closed on home-config#2045, so
-# stack_pr read no open PR and dispatch cut its worktree in dotfiles, the item's project repo.
+# the evaluator read no open PR and dispatch cut its worktree in dotfiles, the item's project repo.
 @test "a validate item stacks on the PR it reviews (add --pr, its review_pr:), whether its author is live or closed ok (ar-7583)" {
   story_notes; stack_gh
   echo OPEN > "$SANDBOX/pr-8"
@@ -1291,8 +1291,8 @@ nrun() {
   assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
 }
 
-# ar-7583 left a fallback: a validate item whose review PR did not read OPEN stacked on its author's other open PR
-# (stack_pr). ar-6675 had .dotfiles#4130 under review and .dotfiles-private#33 open, so its review was cut in
+# ar-7583 left a fallback: a validate item whose review PR did not read OPEN stacked on its author's other open PR.
+# ar-6675 had .dotfiles#4130 under review and .dotfiles-private#33 open, so its review was cut in
 # .dotfiles-private; 14 reviews went to the other repo, and two of those trees became 160 MB bundles (2026-12-08).
 @test "a validate item whose review PR is unread or merged waits on its live author, never on the author's other open PR" {
   story_notes; stack_gh

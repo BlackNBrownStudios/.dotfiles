@@ -214,21 +214,6 @@ human_merges_pr() {
     { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
 }
 
-# stack_held <slug> <item json> <color> -- own_parked_pr's lander waits: the item is after: a live item
-# (queued, running, review), and agent-land's stack_gate exits 4 until that item closes ok, so a
-# lander now spends a try for nothing. Its session wound down on that exit 4; the first pass after the
-# after: item closes ok starts the lander. Says it once on the item's note. Fails when no after: item is live.
-stack_held() {
-  local a on='' note
-  for a in $(jq -r '.after // ""' <<<"$2"); do
-    [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { on=$a; break; }
-  done
-  [ -n "$on" ] || return 1
-  note="PR $(jq -r '.pr // ""' <<<"$2") $3, stacked: its lander starts once $on closes ok"
-  [ "$(jq -r '.note // ""' <<<"$2")" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; }
-  return 0
-}
-
 # stamp_workflow_scope <item json> <pr> <array name> -- appends tags=<the item's tags and needs:workflow-scope> to that array, when its GitHub PR changes
 # .github/workflows and the tag is not there yet (workflow_scope_item places it on a host whose gh token holds
 # the scope); nothing otherwise. <pr> is "<owner>/<repo>#<n>" or a number of the item's own project repo. The list is
@@ -351,9 +336,7 @@ pr_snap_live() {
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
-# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
-# conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
-# stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
+# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner.
 # The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 kind=gate owner verb color cause tries human howners esc open pr project note where why='' clear=()
@@ -379,7 +362,7 @@ own_parked_pr() {
   ! human_merges_pr "$it" "$owner" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
-  [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
+  [ -n "$head" ] && [ "$2" != unrecorded ] || return 0
   case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}

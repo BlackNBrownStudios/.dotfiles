@@ -39,9 +39,6 @@ pub struct Line {
     pub why: String,
     /// The queue hold tags the gate means, which promote puts on the row's item.
     pub queue: String,
-    /// Always empty: no after/<row> gate clears stacked on an open PR (ar-10426); the field stays
-    /// until its readers go (the plan's P3).
-    pub stack: String,
     /// The row a grant is for.
     pub row: Option<String>,
 }
@@ -53,7 +50,6 @@ impl Line {
             state,
             why,
             queue: String::new(),
-            stack: String::new(),
             row: None,
         }
     }
@@ -72,19 +68,18 @@ impl Line {
         format!("{:<8} {}{row}{why}", self.state.word(), self.tag)
     }
 
-    /// The `{tag, state, why, queue, stack[, row]}` line `jq -c` printed.
+    /// The `{tag, state, why, queue[, row]}` line `jq -c` printed.
     pub fn json(&self) -> String {
         let row = self
             .row
             .as_ref()
             .map_or(String::new(), |r| format!(",\"row\":{}", quote(r)));
         format!(
-            "{{\"tag\":{},\"state\":{},\"why\":{},\"queue\":{},\"stack\":{}{row}}}",
+            "{{\"tag\":{},\"state\":{},\"why\":{},\"queue\":{}{row}}}",
             quote(&self.tag),
             quote(self.state.word()),
             quote(&self.why),
-            quote(&self.queue),
-            quote(&self.stack)
+            quote(&self.queue)
         )
     }
 }
@@ -675,13 +670,13 @@ mod tests {
         assert_eq!(l.text(), "pending  after/ar-1: after ar-1 (open)");
         assert_eq!(
             l.json(),
-            r#"{"tag":"after/ar-1","state":"pending","why":"after ar-1 (open)","queue":"","stack":""}"#
+            r#"{"tag":"after/ar-1","state":"pending","why":"after ar-1 (open)","queue":""}"#
         );
         l = Line::new("hold/x", State::Clear, String::new());
         l.row = Some("r-2".into());
         l.queue = "hold:x".into();
         assert_eq!(l.text(), "clear    hold/x (row r-2)");
-        assert!(l.json().ends_with(r#""stack":"","row":"r-2"}"#));
+        assert!(l.json().ends_with(r#""queue":"hold:x","row":"r-2"}"#));
         assert_eq!(
             Line::new("zz", State::None, String::new()).text(),
             "none     zz"
@@ -707,12 +702,9 @@ mod tests {
         }
         let line = |g: &mut Engine, t: &str| {
             let l = g.line(t).unwrap();
-            (l.state.word(), l.why, l.stack)
+            (l.state.word(), l.why)
         };
-        assert_eq!(
-            line(&mut g, "after/a"),
-            ("clear", String::new(), String::new())
-        );
+        assert_eq!(line(&mut g, "after/a"), ("clear", String::new()));
         assert_eq!(line(&mut g, "#after/d").0, "clear");
         assert_eq!(line(&mut g, "after/d").1, "");
         assert_eq!(
@@ -721,7 +713,7 @@ mod tests {
         );
         assert_eq!(
             line(&mut g, "after/c"),
-            ("pending", "after c (open)".into(), String::new())
+            ("pending", "after c (open)".into())
         );
         let e = line(&mut g, "after/e");
         assert_eq!(e.0, "dead");
@@ -733,15 +725,11 @@ mod tests {
         g.unread = true;
         assert_eq!(
             line(&mut g, "after/zz"),
-            (
-                "pending",
-                "after zz (notes board --json failed)".into(),
-                String::new()
-            )
+            ("pending", "after zz (notes board --json failed)".into())
         );
         // An open row whose item is live with an open PR stays pending for every asker, a plan
         // phase's --all pass too: it waits for the row to close done (ar-10426).
-        let open = ("pending", "after ar-4 (open)".to_string(), String::new());
+        let open = ("pending", "after ar-4 (open)".to_string());
         assert_eq!(line(&mut g, "after/ar-4"), open);
         assert_eq!(g.line("outbox/").unwrap().state.word(), "none");
         g.all = true;

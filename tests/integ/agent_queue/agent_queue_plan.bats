@@ -860,20 +860,20 @@ EOF
   "$AQ" add --project game --slug base --running "a"
   "$AQ" set base row=level:ar-2
   "$AQ" set base open_pr=Org/game#7
-  st() { jq -r 'select(.tag == "after/ar-2") | "\(.state)|\(.why)|\(.stack)"' <<<"$output"; }
+  st() { jq -r 'select(.tag == "after/ar-2") | "\(.state)|\(.why)"' <<<"$output"; }
   jq -n --arg d "Phase 2 of the plan $SANDBOX/p.md: b" '{rows: [{id: "ar-1", state: "open", tags: ["after/ar-2"], details: [$d]},
     {id: "ar-2", state: "doing", tags: []}], done: []}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" gate --json --all
   assert_failure 3
-  assert_equal "$(st)" "pending|after ar-2 (open)|"
+  assert_equal "$(st)" "pending|after ar-2 (open)"
   run "$AQ" gate --json after/ar-2
   assert_failure 3
-  assert_equal "$(st)" "pending|after ar-2 (open)|"
+  assert_equal "$(st)" "pending|after ar-2 (open)"
   # NEGATIVE CONTROL: the row closed done clears the gate.
   jq '.rows[1].state = "done"' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json" && mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
   run "$AQ" gate --json after/ar-2
   assert_success
-  assert_equal "$(st)" "clear||"
+  assert_equal "$(st)" "clear|"
 }
 
 @test "an after: on two items that each have an open PR stays held: one worktree has one base (ar-3852)" {
