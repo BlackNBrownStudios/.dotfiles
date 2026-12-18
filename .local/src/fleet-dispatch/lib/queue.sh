@@ -823,13 +823,15 @@ preempt_pick() {
 
 # preempt_items -> with preempt on, the runnable urgent items and fresh asks (runs_now) the pace target's run units
 # can fit, in queue order: what a pass at full run units goes on to pick (preempt_pick) instead of
-# stopping there.
+# stopping there. rc 1, said on stderr, when the queue cannot be read.
 preempt_items() {
   [ "$DISPATCH_PREEMPT" = 1 ] || return 0
+  local q; q=$(queued_items) || { echo "preempt_items: the queue's runnable items could not be read" >&2; return 1; }
+  [ -n "$q" ] || return 0
   # bounded: max, now and h are each one integer
-  next_items --points | jq -c --argjson max "$TARGET" \
+  jq -c --argjson max "$TARGET" \
     --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-    select(runs_now($now; $h) and (if (.weight // "light") == "heavy" then 2 else 1 end) <= $max)' 2>/dev/null
+    select(runs_now($now; $h) and (if (.weight // "light") == "heavy" then 2 else 1 end) <= $max)' 2>/dev/null <<<"$q"
   return 0
 }
 
@@ -856,7 +858,7 @@ unpark_preempted() {
   ledgers=$(parked_by preempt)
   [ -n "$ledgers" ] || return 0
   ! stage_held dispatch >/dev/null || return 0
-  urgent=$(preempt_items) || return 0
+  urgent=$(preempt_items) || { say "unpark: the queue's runnable items could not be read, so no preempted session resumes this pass"; return 0; }
   if [ -n "$urgent" ]; then
     first=$(head -n 1 <<<"$urgent")
     # Hosts are probed later (pass_room), so gate cannot drop this machine's pace for an open worker;

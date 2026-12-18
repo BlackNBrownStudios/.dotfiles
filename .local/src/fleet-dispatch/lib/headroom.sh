@@ -39,7 +39,7 @@ headroom_now() {
   [ "$load1" != - ] || load=''
   # Starts it cannot count are null, never 0 (pending_load); the gate's load hold says why.
   read -r starts pend < <(pending_load "$cores" 2>/dev/null) || starts=null pend=null
-  local items; items=$(next_items)
+  local items; items=$(queued_items) || { echo "headroom: the queue's runnable items could not be read" >&2; return 1; }
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
   local held_rec; held_rec=$(pass_held_now "$items")
@@ -115,9 +115,11 @@ headroom_text() {
         (if (.focus | length) > 0 then "  focus:     \(.focus | join(" ")), whose release windows run as sprints; \(.focus_runnable) runnable item(s) of it" else empty end)'
 }
 
-# queue_depth -> the queued items no hold stops: what the low water mark measures.
+# queue_depth -> the queued items no hold stops: what the low water mark measures. rc 1, said on stderr, when
+# the queue cannot be read: a failed read is no empty queue.
 queue_depth() {
-  runnable 2>/dev/null | grep -c . || true
+  local q; q=$(queued_items) || { echo "queue_depth: the queue's runnable items could not be read" >&2; return 1; }
+  grep -c . <<<"$q" || true
 }
 
 # last_run_start -> the epoch of the last queue item a run pass started: the newest dispatch `started` event of the

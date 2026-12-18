@@ -210,9 +210,11 @@ item_skip() {
 pass_held() {
   mkdir -p "${PASS_HELD%/*}" 2>/dev/null && printf '%s\t%s\t%s\n' "$1" "$2" "${3//$'\t'/ }" >> "$PASS_HELD" || true
 }
-# head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>.
+# head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>. rc 1, said on stderr,
+# when the queue cannot be read: no head is marked, and the caller says the pass failed.
 head_skip() {
-  local q=${2:-${NEXT_QUEUED-$(next_items --points)}}
+  local q=${2:-}
+  [ -n "$q" ] || q=$(queued_items) || { echo "head_skip: the queue's runnable items could not be read, so no item is marked held on $1" >&2; return 1; }
   [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
 }
 # full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
@@ -563,6 +565,18 @@ item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1
 # that feeds a start passes it, and a count does not, so it pays no board read.
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
+# pass_queue -- the pass's one checked read of the runnable queue (next_items --points) into NEXT_QUEUED, read again only
+# once the queue changed under it: a start (STARTED moved) or a top-up or promote (each unsets NEXT_QUEUED). rc 1 on a
+# failed read, runnable's error on stderr and NEXT_QUEUED unset, so no caller reads a failed read as an empty queue.
+# Why: each caller read the queue again unchecked, so one failed read held nothing and started nothing in silence (ar-10502).
+pass_queue() {
+  local n=${STARTED:-0} q  # mechanism: the pass's start count, unset before its first start
+  [ -n "${NEXT_QUEUED+x}" ] && [ "${NEXT_QUEUED_AT:-}" = "$n" ] && return 0
+  q=$(next_items --points) || { unset NEXT_QUEUED; return 1; }
+  NEXT_QUEUED=$q NEXT_QUEUED_AT=$n
+}
+# queued_items -> the pass's runnable queue (pass_queue), one JSON object a line; rc 1 when it cannot be read.
+queued_items() { pass_queue || return 1; [ -z "$NEXT_QUEUED" ] || printf '%s\n' "$NEXT_QUEUED"; }
 
 # lease_guard <verb> -- rc 0 on the machine that holds the fleet lease. A run pass or a kick goes through the
 # gate every singleton unit has (fleet-lease fleet-dispatch), which takes the lease when it is free;
