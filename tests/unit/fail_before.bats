@@ -462,7 +462,7 @@ for j in ("fail-before", "notes", "notes-bin", "rust"):
   assert_output 'tests/unit/guard.bats'
   run fail_before --still-pass
   assert_success
-  assert_output --partial 'still-pass: ok, 1 of 1 tagged tests'
+  assert_output --partial 'still-pass: ok, 2 of 2 tagged tests'
   # An unknown flag is a usage error.
   run fail_before --still-pass --bogus
   assert_failure 2
