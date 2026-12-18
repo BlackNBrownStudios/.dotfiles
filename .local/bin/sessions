@@ -553,7 +553,10 @@ cmd_plans() {
   # Each title a `## ` lesson for the scorer, tagged with its cache line; the number is no word to it.
   awk -F'\t' -v s="$since" '$1 >= s { printf "## %s [%d]\n\n", substr($3, 1, 160), NR }' \
     "$PLANS_CACHE" > "$doc"
-  picks="$("$(dirname "$SELF")/lessons" pick -n "$n" --matched "$doc" "$q" 2>/dev/null \
+  # Three shared words for a topic of more than three: the preflight passes the whole first
+  # prompt, and two words a long prompt shares with a title by chance ("agent" of agent-land,
+  # "another") injected three unrelated plans (2026-12-16).
+  picks="$("$(dirname "$SELF")/lessons" pick -n "$n" --matched --min-terms 3 "$doc" "$q" 2>/dev/null \
     | sed -n 's/^- .*\[\([0-9][0-9]*\)\]$/\1/p')"
   rm -f "$doc"
   if [ -z "$picks" ]; then
