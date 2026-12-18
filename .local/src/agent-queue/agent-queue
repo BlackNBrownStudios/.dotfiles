@@ -84,7 +84,7 @@
 #   settle-after <slug> [<ask id>] | --all   the queued items after: an item that closed failed (move done --status failed runs it):
 #       returned to their rows as above, cancel_cause: naming the failed item and each row gated after/<its row>, when that row has
 #       tries left (fleet-dispatch row-tries), every item has a row and none is the human's work; else one ask for the chain
-#       (return or keep, drop), its id stamped as dead_ask: so no second one is filed, acted on once answered (its resume runs this
+#       (return or release, drop), its id stamped as dead_ask: so no second one is filed, acted on once answered (its resume runs this
 #       with the id). --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it), then each queued item
 #       held on a closed ask (cancelled, missing, answered with another option: ask_dead), returned with the items after it to
 #       its row carrying that #ask/ gate, which the board settles; a chain item with no row asks once instead (release, drop)
