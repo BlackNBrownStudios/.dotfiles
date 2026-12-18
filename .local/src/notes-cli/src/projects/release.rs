@@ -145,19 +145,6 @@ pub(super) fn carry_open(
     carry_rows(content, &rows, next)
 }
 
-/// The agent board's side of [`carry_open`]: every open board row tagged for `cur` or an earlier
-/// release, aimed at `next` the same way. An untagged board row follows the sheet's version by
-/// staying where it is, so only a tag strands a row; `<= cur` also carries a row an earlier cut
-/// left on its closed version, so the next cut clears what was stranded before this fix (ar-5321).
-pub(super) fn carry_board(content: &str, cur: V, next: V) -> (String, Vec<(String, u32)>) {
-    let rows: Vec<usize> = sheet::open_rows(content)
-        .into_iter()
-        .filter(|(_, l)| sheet::target(l).is_some_and(|t| t <= cur))
-        .map(|(n, _)| n - 1)
-        .collect();
-    carry_rows(content, &rows, next)
-}
-
 /// `content` with each of `rows` (0-based) retagged `#<next>` and its carry counter bumped.
 pub(super) fn carry_rows(content: &str, rows: &[usize], next: V) -> (String, Vec<(String, u32)>) {
     if rows.is_empty() {
@@ -219,35 +206,8 @@ pub(super) fn ship_earlier(
     Ok(())
 }
 
-/// The agent board's closed rows of `cur`, sorted as the sheet's are for the tag closing it
-/// (`(tag, next)`), before [`release_agent_board`] archives the rest under the tag.
-pub(super) fn sort_agent_board(
-    dir: &Path,
-    name: &str,
-    cur: V,
-    (tag, next): (V, V),
-    family: &crate::shipped::Family,
-) -> Result<()> {
-    let board = crate::agent_sheet::sheet_path(dir);
-    let Ok(content) = fs::read_to_string(&board) else {
-        return Ok(());
-    };
-    let rows = project_tasks::done_rows_of(&content, Some(cur));
-    let s = sort_by_tag(dir, &content, &rows, (tag, next), family, "agent board");
-    if s.content == content {
-        return Ok(());
-    }
-    ship_earlier(
-        dir,
-        name,
-        &s.earlier,
-        project_tasks::archive_section(crate::agent_sheet::Lane::Agent),
-    )?;
-    md::write_atomic(&board, &s.content)
-}
-
-/// The closed rows already in the open version's agent note `path`, both lanes' sections, sorted
-/// for the tag closing it as the board's are: a row closes into the note as it lands, before any
+/// The closed rows already in the open version's agent note `path`, both of its sections, sorted
+/// for the tag closing it as the sheet's are: a row closes into the note as it lands, before any
 /// tag, so one a later tag or none holds moves to the note of `next`, and one an earlier tag
 /// shipped to that tag's. A dropped row shipped nothing and stays. The rows' new notes are
 /// written first: a failure leaves a row in both, and a re-run writes a row with an id once
@@ -497,117 +457,6 @@ pub(super) fn take_section(content: &str, heading: &str) -> (Vec<String>, String
     (rows, format!("{}\n", rest.join("\n")))
 }
 
-/// The closed rows of the version `cur` on a project's agent board: what
-/// [`release_agent_board`] moves, read before it moves them so the frozen note can list their PRs.
-pub(super) fn agent_closed_rows(dir: &Path, cur: V) -> Vec<String> {
-    let Ok(content) = fs::read_to_string(crate::agent_sheet::sheet_path(dir)) else {
-        return Vec::new();
-    };
-    let lines: Vec<&str> = content.lines().collect();
-    project_tasks::done_rows_of(&content, Some(cur))
-        .into_iter()
-        .map(|r| lines[r.start].to_string())
-        .collect()
-}
-
-/// [`carry_board`] on the project's agent board, written when it moved a row. Nothing when there
-/// is no board.
-pub(super) fn carry_agent_board(dir: &Path, cur: V, next: V) -> Result<Vec<(String, u32)>> {
-    let board = crate::agent_sheet::sheet_path(dir);
-    let Ok(content) = fs::read_to_string(&board) else {
-        return Ok(Vec::new());
-    };
-    let (out, moved) = carry_board(&content, cur, next);
-    if !moved.is_empty() {
-        md::write_atomic(&board, &out)?;
-    }
-    Ok(moved)
-}
-
-/// The agent board's half of a release, once the sheet's earlier tags shipped: the board and the
-/// version's agent note are sorted by tag ([`sort_agent_board`], [`sort_agent_note`]), then on a
-/// carry the board's open rows tagged for this version go forward with the sheet's, so the frozen
-/// note lists them and the next window commits them. Both are written before the freeze: a
-/// failure after them leaves rows aimed where they go. Returns the rows it carried.
-pub(super) fn forward_agent_board(
-    dir: &Path,
-    name: &str,
-    (cur, next): (V, V),
-    family: Option<(&crate::shipped::Family, V)>,
-    carry: bool,
-) -> Result<Vec<(String, u32)>> {
-    if let Some((f, t)) = family {
-        sort_agent_board(dir, name, cur, (t, next), f)?;
-        let note = agent_note_path(dir, &fmt_version(cur));
-        sort_agent_note(dir, name, &note, (t, next), f)?;
-    }
-    if !carry {
-        return Ok(Vec::new());
-    }
-    carry_agent_board(dir, cur, next)
-}
-
-/// Close a version on a project's agent board: done rows go to `agent/versions/<cur>.md`.
-/// Returns how many, or `None` when there is no board.
-///
-/// No gate: board rows are the agents' subtasks under the human queue, and the sheet's gate
-/// already decided the version is closed. The board carries no `Version:` line, so its untagged
-/// open rows move on with the sheet by staying where they are; a carry already aimed its tagged
-/// ones at the next version ([`carry_agent_board`]).
-pub(super) fn release_agent_board(dir: &Path, name: &str, cur: V) -> Result<Option<usize>> {
-    let board = crate::agent_sheet::sheet_path(dir);
-    let Ok(content) = fs::read_to_string(&board) else {
-        return Ok(None);
-    };
-    if !sheet::has_tasks(&content) {
-        return Ok(None);
-    }
-    // Notes first, board last: a failure in between leaves rows in both, never neither.
-    let (rest, archived) = project_tasks::archive_done_rows(dir, name, Some(cur), &content)?;
-    md::write_atomic(&board, &drop_head_version(&rest))?;
-    Ok(Some(archived))
-}
-
-/// `content` without the `Version:` line in its head (above the first `##`). An agent board
-/// follows its sheet's version, so it carries none of its own.
-///
-/// A head of `title, Version:, blank, link` loses the blank that separated the version from
-/// the link too, so a board's head reads `title, link, blank`.
-pub(crate) fn drop_head_version(content: &str) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    let first_section = lines
-        .iter()
-        .position(|l| l.trim_start().starts_with("## "))
-        .unwrap_or(lines.len());
-    let mut kept: Vec<&str> = Vec::with_capacity(lines.len());
-    let mut i = 0;
-    while i < lines.len() {
-        if i < first_section && lines[i].trim_start().starts_with("Version:") {
-            let blank_then_head = i + 2 < first_section && lines[i + 1].trim().is_empty();
-            i += if blank_then_head { 2 } else { 1 };
-            continue;
-        }
-        kept.push(lines[i]);
-        i += 1;
-    }
-    format!("{}\n", kept.join("\n"))
-}
-
-/// Drop a retired `Version:` line from an agent board: `--migrate`'s step for boards that
-/// predate following the sheet. Returns what it did, or `None` when already aligned.
-pub(super) fn align_agent_board(dir: &Path) -> Result<Option<String>> {
-    let board = crate::agent_sheet::sheet_path(dir);
-    let Ok(content) = fs::read_to_string(&board) else {
-        return Ok(None);
-    };
-    let dropped = drop_head_version(&content);
-    if dropped != content {
-        md::write_atomic(&board, &dropped)?;
-        return Ok(Some("agent board: dropped its Version line".to_string()));
-    }
-    Ok(None)
-}
-
 /// `notes projects --release <name> [--patch|--minor|--major] [--force]` - close the current
 /// version and open the next on the working sheet. With no level the version is numbered by
 /// what it holds ([`cut_version`]: the minor above the last frozen one when a feature closed in
@@ -692,21 +541,17 @@ pub fn release(
     // Rows an earlier tag shipped go to that tag's version, notes first: a failure before the
     // sheet is written leaves them in both, and a re-run writes each id once.
     ship_earlier(&dir, name, &earlier, project_tasks::SHEET_DONE_ROWS)?;
-    let forwarded = forward_agent_board(&dir, name, (cur, next), family, carry)?;
-    let carried = [carried, forwarded].concat();
-    let (frozen_body, new_sheet) = rebuild_sheet(&content, cur, next);
     // The sheet's rows that already rolled off its Done window wait in the agent note; the
-    // version they belong to is this one, so they freeze with the sheet's own.
+    // version they belong to is this one, so they are sorted for the tag as the sheet's are,
+    // then freeze with the sheet's own.
     let agent_note = agent_note_path(&dir, &fmt_version(cur));
+    if let Some((f, t)) = family {
+        sort_agent_note(&dir, name, &agent_note, (t, next), f)?;
+    }
+    let (frozen_body, new_sheet) = rebuild_sheet(&content, cur, next);
     let note = fs::read_to_string(&agent_note).unwrap_or_default();
     let (rolled, note_rest) = take_section(&note, project_tasks::SHEET_DONE_ROWS);
-    let (frozen_body, prs) = frozen_parts(
-        frozen_body,
-        (shipped, cur, next),
-        &rolled,
-        &agent_closed_rows(&dir, cur),
-        &carried,
-    );
+    let (frozen_body, prs) = frozen_parts(frozen_body, (shipped, cur, next), &rolled, &carried);
     let frozen_body = crate::window::freeze(&dir, cur, &frozen_body, &prs, score.as_deref())?;
     write_frozen(&frozen, append, &frozen_body)?;
 
@@ -715,13 +560,10 @@ pub fn release(
         md::write_atomic(&agent_note, &note_rest)?;
     }
 
-    // the agent board follows: its done rows go to the version's note
-    let agent = release_agent_board(&dir, name, cur)?;
-
     // 3. open the next
     md::write_atomic(&sheet, &new_sheet)?;
 
-    report_release(log, name, (cur, next), &frozen, agent);
+    report_release(log, name, (cur, next), &frozen);
     open_next_window(&dir, name, (cur, next), today, score.as_deref(), log);
     report_carried(log, name, next, &carried);
     Ok(())
@@ -810,12 +652,11 @@ fn frozen_note_path(dir: &Path, shipped: V, carry: bool) -> Result<(PathBuf, boo
 
 /// The frozen note's body ahead of its window block, and its `## PRs` list. `body` is
 /// [`rebuild_sheet`]'s frozen half; `rolled` are the sheet's closed rows already moved to the
-/// agent note, `agent_rows` the agent board's closed rows, `carried` the open rows aimed at `next`.
+/// agent note, `carried` the open rows aimed at `next`.
 pub(super) fn frozen_parts(
     body: String,
     (shipped, cur, next): (V, V, V),
     rolled: &[String],
-    agent_rows: &[String],
     carried: &[(String, u32)],
 ) -> (String, String) {
     // A note named from its tag says so in its head too: anything scanning a frozen note for
@@ -833,8 +674,7 @@ pub(super) fn frozen_parts(
     };
     let prs = prs_section(
         body.lines()
-            .filter(|l| l.starts_with("- [") && md::is_checked(l))
-            .chain(agent_rows.iter().map(String::as_str)),
+            .filter(|l| l.starts_with("- [") && md::is_checked(l)),
     );
     (with_carried(body, carried, next), prs)
 }
@@ -864,14 +704,8 @@ fn write_frozen(frozen: &Path, append: bool, body: &str) -> Result<()> {
     md::write_atomic(frozen, &text)
 }
 
-/// Log and print the cut of `cur` to `next`, and the agent board's archived done rows.
-fn report_release(
-    log: &Logger,
-    name: &str,
-    (cur, next): (V, V),
-    frozen: &Path,
-    agent: Option<usize>,
-) {
+/// Log and print the cut of `cur` to `next`.
+fn report_release(log: &Logger, name: &str, (cur, next): (V, V), frozen: &Path) {
     let next_s = fmt_version(next);
     log.info(
         "projects",
@@ -886,9 +720,6 @@ fn report_release(
         fmt_version(cur),
         frozen.display()
     );
-    if let Some(archived) = agent {
-        println!("agent board: {archived} done row(s) archived");
-    }
 }
 
 /// Log and print the open rows carried to `next`, naming each carried [`STALE_CARRIES`] times or more.
@@ -909,7 +740,7 @@ fn report_carried(log: &Logger, name: &str, next: V, carried: &[(String, u32)]) 
 
 /// After a cut of `cur`: print its window score, then open `next`'s window, due a cadence from
 /// `today`. The cut is already written, so a snapshot that fails warns instead of failing the
-/// release, and a project with no agent board gets none made for it (`--commit` opens one).
+/// release.
 pub(super) fn open_next_window(
     dir: &Path,
     name: &str,
@@ -920,9 +751,6 @@ pub(super) fn open_next_window(
 ) {
     if let Some(l) = score {
         println!("window {}: {l}", fmt_version(cur));
-    }
-    if !agent_dir(dir).is_dir() {
-        return;
     }
     let next_s = fmt_version(next);
     let due = today + chrono::Duration::days(cadence_of(dir));

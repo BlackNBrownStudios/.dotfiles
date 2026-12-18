@@ -217,7 +217,6 @@ pub fn migrate(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     let (folded, left) = fold_loose_versions(&dir)?;
     moved += folded;
 
-    let board = align_agent_board(&dir)?;
     let windows = crate::window::migrate_sprints(&dir)?;
 
     log.info(
@@ -228,12 +227,8 @@ pub fn migrate(p: &Profile, log: &Logger, name: &str) -> Result<()> {
             windows.committed, windows.scores
         ),
     );
-    if let Some(b) = &board {
-        log.info("projects", &format!("migrated {name}: {b}"));
-        println!("{name}: {b}");
-    }
     let nothing_moved = windows.committed == 0 && windows.scores == 0;
-    if relocated == 0 && moved == 0 && board.is_none() && nothing_moved {
+    if relocated == 0 && moved == 0 && nothing_moved {
         if left.is_empty() {
             println!("{name}: already consolidated - nothing to do");
         } else {
@@ -263,7 +258,7 @@ pub(super) fn relocate_ai_dir(dir: &Path) -> Result<usize> {
     if !legacy.is_dir() {
         return Ok(0);
     }
-    let dest_dir = agent_dir(dir).join("versions");
+    let dest_dir = agent_versions_dir(dir);
     let mut srcs: Vec<PathBuf> = fs::read_dir(&legacy)?
         .flatten()
         .map(|e| e.path())
@@ -435,7 +430,7 @@ pub fn pairing_findings(p: &Profile) -> Vec<String> {
         };
         let open = open_version(dir).map(fmt_version);
 
-        if let Ok(entries) = fs::read_dir(agent_dir(dir).join("versions")) {
+        if let Ok(entries) = fs::read_dir(agent_versions_dir(dir)) {
             for e in entries.flatten() {
                 let path = e.path();
                 let Some(ver) = path.file_stem().and_then(|s| s.to_str()) else {

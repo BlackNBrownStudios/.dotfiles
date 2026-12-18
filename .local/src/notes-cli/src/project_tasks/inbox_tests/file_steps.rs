@@ -79,12 +79,12 @@ fn dup_target_takes_a_dup_id_or_a_model_rows_twin() {
 }
 
 #[test]
-fn a_want_stamps_only_open_rows_on_the_agent_board() {
+fn a_want_stamps_only_open_agent_rows() {
     let block = vec!["- [ ] fix(ci): x #high".to_string(), "  was: x".to_string()];
     let stamped = stamp_wants(block.clone(), true, Lane::Agent);
     assert!(stamped[0].contains(WANT_TAG), "{stamped:?}");
     assert_eq!(stamped[1], block[1]);
-    // NEGATIVE CONTROLS: no want, or the human board, leaves the block as it is.
+    // NEGATIVE CONTROLS: no want, or a human row, leaves the block as it is.
     assert_eq!(stamp_wants(block.clone(), false, Lane::Agent), block);
     assert_eq!(stamp_wants(block.clone(), true, Lane::Human), block);
 }

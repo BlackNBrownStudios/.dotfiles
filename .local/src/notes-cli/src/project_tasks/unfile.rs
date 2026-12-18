@@ -28,7 +28,7 @@ pub fn unfile(
     if why.contains(['\n', '\r']) || why.contains("-->") {
         bail!("unfile's --why goes in the row's marker: one line, no `-->`");
     }
-    let Some((_, content)) = sheet_and_content(p, name, lane)? else {
+    let Some((_, content)) = sheet_and_content(p, name)? else {
         eprintln!("'{name}' has no {} sheet", lane.name());
         return Ok(1);
     };

@@ -160,6 +160,9 @@ land_stub_tools() {
 printf 'git %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 dir=''
 [ "$1" != -C ] || { dir=$2; shift 2; }
+# key: the checkout a call reads, by basename (-C <dir>, else the cwd); a fixture <name>.of.<key> answers for
+# that checkout alone (toplevel, remotes, <remote>.url, head), so a landing that leaves its cwd sees another repo
+key=$(basename "$(if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else echo "$PWD"; fi)")
 case "$1" in
 rev-list)
   # merges: the head's first-parent merges off the base (rev-list --first-parent --merges; none when absent)
@@ -173,8 +176,9 @@ rev-list)
 # toplevel: this checkout's root (/nowhere when absent); a -C <dir> other than . names a checkout root
 # (so_pr_dir's project checkout), which is its own toplevel, as real git answers
 # (agent-land's own clone, under a clones/ dir, is a checkout)
-rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || [[ $PWD == */clones/* ]] || { echo 'fatal: not a git repository' >&2; exit 128; }
-  if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
+rev-parse) case "$2" in --show-toplevel) [ ! -f "$NOTES_FIXTURE/no.checkout" ] || [[ $PWD == */clones/* ]] || [ -f "$NOTES_FIXTURE/toplevel.of.$key" ] || { echo 'fatal: not a git repository' >&2; exit 128; }
+  if [ -n "$dir" ] && [ "$dir" != . ]; then echo "$dir"; else cat "$NOTES_FIXTURE/toplevel.of.$key" 2>/dev/null || cat "$NOTES_FIXTURE/toplevel" 2>/dev/null || echo /nowhere; fi ;;
+  HEAD) cat "$NOTES_FIXTURE/head.of.$key" 2>/dev/null || echo 0123456789abcdef ;;
   # head.single: the head is no merge commit (rev-parse -q --verify HEAD^2 fails)
   -q) [ ! -f "$NOTES_FIXTURE/head.single" ] || exit 1; echo 0123456789abcdef ;; *) echo 0123456789abcdef ;; esac ;;
 # origin.of.<dir's basename>: `git -C <dir> config --get remote.origin.url` (nothing when absent)
@@ -184,8 +188,8 @@ clone) [ ! -f "$NOTES_FIXTURE/clone.fail" ] || { echo 'fatal: repository not fou
 # remotes: what `git remote` lists (origin by default); <name>.url: that remote's URL, and
 # origin.url this checkout's origin (o/r over ssh by default)
 remote) case "$2" in
-  '') cat "$NOTES_FIXTURE/remotes" 2>/dev/null || echo origin ;;
-  *) cat "$NOTES_FIXTURE/${*: -1}.url" 2>/dev/null || cat "$NOTES_FIXTURE/origin.url" 2>/dev/null || echo git@github.com:o/r.git ;;
+  '') cat "$NOTES_FIXTURE/remotes.of.$key" 2>/dev/null || cat "$NOTES_FIXTURE/remotes" 2>/dev/null || echo origin ;;
+  *) cat "$NOTES_FIXTURE/${*: -1}.url.of.$key" 2>/dev/null || cat "$NOTES_FIXTURE/${*: -1}.url" 2>/dev/null || cat "$NOTES_FIXTURE/origin.url" 2>/dev/null || echo git@github.com:o/r.git ;;
   esac ;;
 # remote.tip: origin's tip of the asked branch, as `git ls-remote` prints it (nothing when absent)
 # remote.fail: the call fails (no network); a decoy ref that only tail-matches comes first

@@ -60,7 +60,7 @@ fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to
         .unwrap()
     };
     let board =
-        || fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap_or_default();
+        || fs::read_to_string(v.root.join("projects/scratch/README.md")).unwrap_or_default();
     assert_eq!(
         add(
             &runner().triage(Triage::On),
@@ -123,7 +123,7 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
         crate::outbox::file_lines(&v.p, &v.log, false, None).unwrap(),
         0
     );
-    let board = fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap();
+    let board = fs::read_to_string(v.root.join("projects/scratch/README.md")).unwrap();
     assert_eq!(
         board
             .matches("- [ ] fix(cli): a waiting row #size/s #why/red-main")
@@ -187,13 +187,12 @@ fn outbox_file_sends_a_line_that_is_not_ready_to_its_projects_inbox() {
         crate::outbox::file_lines(&v.p, &v.log, false, None).unwrap(),
         0
     );
-    let board = fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap();
-    assert!(
-        !board.contains("a bare row") && board.contains("a briefed row"),
-        "{board}"
-    );
     let sheet = v.read();
-    let inbox = sheet.split("## Tasks").next().unwrap();
+    let (inbox, tasks) = sheet.split_once("## Tasks").unwrap();
+    assert!(
+        !tasks.contains("a bare row") && tasks.contains("a briefed row"),
+        "{sheet}"
+    );
     assert!(
         inbox.contains("fix(cli): a bare row #size/s #agent"),
         "{sheet}"
@@ -220,19 +219,18 @@ fn with_triage_off_an_agent_lane_epic_goes_to_the_human_sheet_as_triage_would_fi
         &w,
         None,
     );
-    let board =
-        fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap_or_default();
+    let sheet = v.read();
     assert!(
-        !board.contains("epic(cli)"),
-        "an epic is never on the agent board: {board}"
+        !sheet.contains("epic(cli)"),
+        "an epic is never an agent row: {sheet}"
     );
-    // Past the board's epic refusal: the scratch vault has no tracker code, which only the human
+    // Past the agent row's epic refusal: the scratch vault has no tracker code, which only the human
     // sheet's epic filing asks for.
     let e = rc
         .expect_err("scratch has no tracker code for an epic id")
         .to_string();
     assert!(e.contains("no `code`"), "{e}");
-    // NEGATIVE CONTROL: the person files directly, so their agent-lane epic is still refused.
+    // NEGATIVE CONTROL: the person files directly, so their agent-owned epic is still refused.
     let person = Writer::of(None, None, None, None, &[], false).triage(Triage::Off);
     let rc = intake::file(
         &v.p,
@@ -247,7 +245,7 @@ fn with_triage_off_an_agent_lane_epic_goes_to_the_human_sheet_as_triage_would_fi
         None,
     );
     let e = rc.expect_err("the person's board epic").to_string();
-    assert!(e.contains("belongs on the human sheet"), "{e}");
+    assert!(e.contains("an epic belongs to the human"), "{e}");
 }
 
 #[test]

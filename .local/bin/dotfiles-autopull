@@ -27,10 +27,9 @@
 # which links a crate link the pull added (the deploy keeps a home link into one that dangles until
 # its crate is built, so a failed build loses no command), and restarts a running unit named after
 # one whose binary is newer than the unit (agent-web), then runs the crate's deploy-check when it
-# ships one (deploy_check: agent-web times every tab); notes, a published copy, is rebuilt in the
-# checkout and republished through notes-bootstrap --build-only. A
-# persistent agentctl runner is one long-lived process that keeps the code it parsed at start, so
-# every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
+# ships one (deploy_check: agent-web times every tab); notes, a published copy, builds the same way
+# and goes over that copy (notes_live). A persistent agentctl runner is one long-lived process that
+# keeps the code it parsed at start, so every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
 # scheduled runner fires only once `agentctl reload` writes its timer, so every pass runs one when a
 # timer lags its conf (missing, older, or left with no scheduled conf).
 # `git merge --ff-only` refuses rather than overwrite a dirty or untracked file, so local work is
@@ -335,7 +334,7 @@ deploy_check() {
 # rust_targets <rev> -> the built binary path of each Rust tool at <rev>, once: each crate link <rev>
 # tracks (agent-queue) first, since it dangles until its crate is built and the build budget is
 # shared, then a link in ~/.local/bin into <public checkout>/.local/src/<crate>/target/release/<bin>
-# (build_local_rust_tools writes them).
+# (build_local_rust_tools writes them), then notes when notes_live finds its published copy.
 rust_targets() {
   local link target
   {
@@ -345,7 +344,25 @@ rust_targets() {
       target=$(readlink "$link")
       case $target in "${REPOS[0]}"/.local/src/*/target/release/*) printf '%s\n' "$target" ;; esac
     done
+    ! notes_live >/dev/null || printf '%s\n' "$NOTES_TARGET"
   } | awk '!seen[$0]++'
+}
+
+# notes_live -> the published copy ~/.local/bin/notes links (~/.local/lib/notes/notes, notes-bootstrap's
+# install), so a branch build in the checkout never redeploys it. No link into target/release marks it,
+# so rust_targets lists notes by this, and install_built copies the build over this copy. notes is
+# staged like every other tool: built at the incoming head and put in place right after the
+# fast-forward. Built in the checkout after it, #6158's flag rename (`ptask --agent` to `--owner agent`)
+# reached agent-land's bash minutes before the notes it calls, and its board and prs steps died on a
+# clap error (ar-10323).
+NOTES_TARGET="${REPOS[0]}/.local/src/notes-cli/target/release/notes"
+notes_live() {
+  local live
+  [ -L "$BIN_DIR/notes" ] && live=$(readlink -f "$BIN_DIR/notes") && [ -n "$live" ] || return 1
+  # readlink -f is physical: an older install links into the checkout's target/release, a link
+  # rust_targets already lists, so it is no published copy
+  case $live in "$(phys "${REPOS[0]}")"/.local/src/*/target/release/*) return 1 ;; esac
+  printf '%s\n' "$live"
 }
 
 # rust_crates <rev> -> "<crate dir in the checkout><TAB><its binaries, space-separated>" per crate of
@@ -418,27 +435,30 @@ build_at() {
 # build_at just built, each binary that differs from the checkout's copy (cmp: a build that wrote the
 # same bytes changes nothing) is copied in beside it and renamed over it, so a running process keeps
 # its old file and a reader never sees half a binary. A copy, never a link: a fleet front finds its
-# bash from its own canonical path, the checkout's. pull runs it right after the fast-forward, so the
-# checkout's bash and its binaries move together.
+# bash from its own canonical path, the checkout's. notes goes over its published copy instead
+# (notes_live). pull runs it right after the fast-forward, so the checkout's bash and its binaries
+# move together.
 install_built() {
-  local target crate bin built tmp
+  local target crate bin built into tmp
   while IFS= read -r target; do
     crate=${target%/target/release/*}
     bin=${target##*/}
     grep -qxF "$crate" <<<"$BUILT" || continue
     built="$BUILD_DIR/target/${crate#"${REPOS[0]}"/}/release/$bin"
     [ -f "$built" ] && [ -d "$crate" ] || continue
-    ! cmp -s "$built" "$target" || continue
-    tmp="$target.new.$$"
+    into=$target
+    [ "$target" != "$NOTES_TARGET" ] || into=$(notes_live) || into=$target
+    ! cmp -s "$built" "$into" || continue
+    tmp="$into.new.$$"
     # The tag keeps a target/ this makes a cache to dotfiles-deploy's unfold (is_cache), as cargo's own is.
-    [ -f "$crate/target/CACHEDIR.TAG" ] || { mkdir -p "$crate/target" &&
+    [ "$into" != "$target" ] || [ -f "$crate/target/CACHEDIR.TAG" ] || { mkdir -p "$crate/target" &&
       printf 'Signature: 8a477f597d28d172789f06886806bc55\n# dotfiles-autopull installs its builds here\n' >"$crate/target/CACHEDIR.TAG"; }
-    if mkdir -p "${target%/*}" && cp "$built" "$tmp" && mv -f "$tmp" "$target"; then
+    if mkdir -p "${into%/*}" && cp "$built" "$tmp" && mv -f "$tmp" "$into"; then
       REBUILT=1
       announce "~: rebuilt $bin (cargo build --release)"
     else
       rm -f "$tmp"
-      announce "~: the new $bin could not be put in ${target/#"$HOME"/\~}, the binary on disk stays"
+      announce "~: the new $bin could not be put in ${into/#"$HOME"/\~}, the binary on disk stays"
     fi
   done < <(rust_targets "$1")
 }
@@ -467,47 +487,6 @@ attach_rust() {
       BUILD_DEADLINE=$((BUILD_DEADLINE + $(date +%s) - at))
     fi
   done < <(rust_targets HEAD)
-  attach_notes "$BUILD_DEADLINE"
-}
-
-# attach_notes <deadline> -> one line when it published a new notes binary or could not. notes is the
-# one Rust tool installed as a copy (~/.local/lib/notes/notes, so a branch build never redeploys it),
-# so no link into target/release marks it and attach_rust's loop never sees it: #2740 went live for
-# hub and agent-web and not for notes, and window.locked stayed off the bar until notes-bootstrap
-# ran by hand (ar-3815). It is a notes install when ~/.local/bin links notes and notes-bootstrap,
-# which owns the publish step, is there. cargo is a no-op when nothing changed.
-attach_notes() {
-  local crate="${REPOS[0]}/.local/src/notes-cli" live out rc left
-  [ -f "$crate/Cargo.toml" ] && [ -L "$BIN_DIR/notes" ] && [ -x "$BIN_DIR/notes-bootstrap" ] || return 0
-  if ! command -v cargo >/dev/null 2>&1; then
-    announce "~: cargo not found, notes not rebuilt"
-    return 0
-  fi
-  left=$(($1 - $(date +%s)))
-  if [ "$left" -le 0 ]; then
-    announce "~: build budget of ${BUILD_SECS}s spent, notes not rebuilt"
-    return 0
-  fi
-  out=$(cd "$crate" && building "$left" cargo build --release --quiet 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    log_report "cargo build --release (notes)" "$rc" "$out"
-    announce "~: cargo build of notes failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
-    return 0
-  fi
-  live=$(readlink -f "$BIN_DIR/notes")
-  cmp -s "$crate/target/release/notes" "$live" && return 0
-  left=$(($1 - $(date +%s)))
-  [ "$left" -gt 0 ] || left=1
-  out=$(building "$left" "$BIN_DIR/notes-bootstrap" --build-only 2>&1)
-  rc=$?
-  if [ "$rc" -ne 0 ]; then log_report "notes-bootstrap --build-only" "$rc" "$out"; fi
-  if cmp -s "$crate/target/release/notes" "$live"; then
-    announce "~: rebuilt notes (cargo build --release, notes-bootstrap --build-only)"
-  else
-    [ "$rc" -ne 0 ] || log_report "notes-bootstrap --build-only" "$rc" "$out"
-    announce "~: notes was built but not published (notes-bootstrap --build-only exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
-  fi
 }
 
 # attach_runners -> one line per persistent agentctl runner it restarted. A KIND=persistent conf's
