@@ -169,7 +169,6 @@ main() {
   done
 }
 
-# --- facts ------------------------------------------------------------------------------
 # The per-session fact reads are store ops (the fleet crate's src/sessions/: facts.rs, gitfacts.rs, health.rs and the
 # PR reads, where each rule and its why live), one-line wrappers here under the names collect, the other tools and the
 # tests call. The reads that run outside programs or hold per-pass state stay in collect.sh until it is ported.
