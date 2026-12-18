@@ -810,25 +810,30 @@ XML
 }
 
 
-@test "the fast step's SHARD_GUARD is the fast job's timeout-minutes in seconds, so the deadline stops bats inside the guard" {
+# The tests' guard is the shard step's, so the pod's container start and stop never cut a green shard:
+# unit 1/3 of run 50199565869 passed its bats in 172 s and was cut at 601 s by the job's guard (ar-10263).
+@test "the fast step's SHARD_GUARD is its own timeout-minutes in seconds, under the job's, so the deadline stops bats inside the guard" {
   run python3 -I - "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" <<'PY'
 import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
-env = next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["env"]
-print(int(env["SHARD_GUARD"]) == 60 * int(job["timeout-minutes"]), 0 < int(env["SHARD_STOP_MARGIN"]) < int(env["SHARD_GUARD"]))
+step = next(s for s in job["steps"] if s.get("name") == "Fast tier shard")
+env = step["env"]
+print(int(env["SHARD_GUARD"]) == 60 * int(step["timeout-minutes"]), 0 < int(env["SHARD_STOP_MARGIN"]) < int(env["SHARD_GUARD"]),
+      int(job["timeout-minutes"]) > int(step["timeout-minutes"]))
 PY
   assert_success
-  assert_output "True True"
+  assert_output "True True True"
 }
 
-# The deadline counts from the clock step; the event file's mtime read the shard step's own start (ar-9045).
-@test "the fast job starts its clock right after the queue check, before the checkout and image steps" {
+# The deadline counts from the clock step, right before the shard step's own guard starts, so setup spends
+# none of it (ar-10263); the event file's mtime read the shard step's own start (ar-9045).
+@test "the fast job starts its clock in the step right before the shard step" {
   run python3 -I - "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" <<'PY'
 import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]["steps"]
 names = [s.get("name") or s.get("uses") for s in steps]
-clock = names.index("Start the job's clock")
-print(clock, "SHARD_START_S=" in steps[clock]["run"], "if" in steps[clock], "SHARD_START_S" in steps[names.index("Fast tier shard")]["run"])
+clock = names.index("Start the shard's clock")
+print(names.index("Fast tier shard") - clock, "SHARD_START_S=" in steps[clock]["run"], "if" in steps[clock], "SHARD_START_S" in steps[names.index("Fast tier shard")]["run"])
 PY
   assert_success
   assert_output "1 True False True"

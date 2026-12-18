@@ -18,8 +18,8 @@ function flowHref(to) {
 }
 
 // A sub line under a state's count: `past bound, +752 in 24h`, `23 ready`, `7 waiting`. One with a
-// place of its own (`to`: `7 waiting`, running's waiting part) links there from the state's panel,
-// since the point is a button.
+// place of its own (`to`: `7 waiting`, running's waiting part; `href`: on a PR's oldest PR) links
+// there from the state's panel, since the point is a button.
 const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(shownFull(s.text))}</span>`;
 
 // A rail entry's tone: a stopped state or a held link is bad, a hot one or a link a gate paused
@@ -179,7 +179,7 @@ function railPanel(e, isLink, open, acts = "", snap = "") {
   const off = e.table && !(e.table.tab === "flow" && e.table.section);
   const until = isLink && e.switch === "hold"
     ? `<button class="btn sm" data-switch="${esc(e.key)}" data-until="${RAIL_UNTIL}"${railPend(e.key, ":until")}>Hold until released</button>` : "";
-  const subs = isLink ? [] : e.subs.filter((s) => s.to).map((s) => `<a class="glink" href="${esc(flowHref(s.to))}">${esc(shownFull(s.text))}</a>`);
+  const subs = isLink ? [] : e.subs.filter((s) => s.to || s.href).map((s) => `<a class="glink" href="${esc(s.href || flowHref(s.to))}">${esc(shownFull(s.text))}</a>`);
   const bar = [until, acts, ...subs, off ? `<a class="glink" href="${esc(flowHref(e.table))}">open</a>` : ""].filter(Boolean);
   const head = `<div class="fhead rhead"><div class="ftitle">${secHead("", shownFull(e.label), e.count ?? "-", railTone(e), "h3")}${railPill(e, isLink)}</div>` +
     (e.question ? `<div class="muted fq">${esc(shownFull(e.question))}</div>` : "") +
@@ -218,29 +218,18 @@ function railWalk(r) {
 // The flow verdict's lines (hub-core `queue_verdict`), each under the rail in its tone's hue and
 // named by the entry it is about, with the page that shows its cause. A line whose Do is a runner's
 // pass carries that runner (`run`): its Run now sits on the line. The ones that name no entry (the
-// verdict could not be read) come first. The line the rail's head already says (`Rail::head`
-// built from it) is said once, as the head, with its links: `railHeadLine`.
-const saidRow = (who, l, text) => `<div class="cline qverdict ${toneClass(l.tone)}">${who ? `<b>${esc(who)}</b> ` : ""}${esc(text ?? shownFull(l.line))}` +
+// verdict could not be read) come first. A verdict line is never the head (hub-core `worst`).
+const saidRow = (who, l) => `<div class="cline qverdict ${toneClass(l.tone)}">${who ? `<b>${esc(who)}</b> ` : ""}${esc(shownFull(l.line))}` +
   `${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
   `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`;
-// The verdict line the head was built from (hub-core `said_ranks`: `Bottleneck: <label>, <line>`).
-function railHeadSaid(r, walk) {
-  const h = r?.head;
-  if (h?.said == null) return null;
-  const e = walk.map(([x]) => x).find((x) => x.key === h.key);
-  return e?.said?.[h.said] || null;
-}
-// The rail's one worst thing, in its tone, with the links of the line it came from.
+// The rail's head (hub-core `worst`): where work stops or piles up, in its tone.
 function railHeadLine(r) {
   const h = r?.head;
-  if (!h) return "";
-  const l = railHeadSaid(r, railWalk(r));
-  return l ? saidRow("", { ...l, tone: h.tone }, shownFull(h.text)) : `<div class="cline ${toneClass(h.tone)}">${esc(shownFull(h.text))}</div>`;
+  return h ? `<div class="cline ${toneClass(h.tone)}">${esc(shownFull(h.text))}</div>` : "";
 }
 function railSaid(r, walk) {
-  const dup = railHeadSaid(r, walk);
   return (r.unplaced || []).map((l) => saidRow("", l)).join("") +
-    walk.flatMap(([e]) => (e.said || []).filter((l) => l !== dup).map((l) => saidRow(shownFull(e.label), l))).join("");
+    walk.flatMap(([e]) => (e.said || []).map((l) => saidRow(shownFull(e.label), l))).join("");
 }
 
 // `picked` is the entry whose panel is open under the rail, "" for none.

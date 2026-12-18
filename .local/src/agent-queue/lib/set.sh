@@ -427,7 +427,7 @@ cmd_rehome() {
 # "Change no code" on it (ar-8899).
 unstart_row() {
   local row=$1 prof=$2 flag=() verb=unstart why=()
-  case "$3" in '' | agent) flag=(--agent) ;; esac
+  case "$3" in '' | agent) flag=(--owner agent) ;; esac
   [ -z "${4-}" ] || { verb=drop why=(--why "$4"); }
   UNSTART_HINT="notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} $verb ${row#*:}${4:+ --why <why>}"
   [ "$row" != "${AQ_SHAPED_ROW:-}" ] || clear_shaping_row "$row" "$prof" "$3" || return 1
@@ -454,7 +454,7 @@ unstart_takes() {
     [ -n "$hit" ] || continue
     IFS=$'\x1f' read -r prof lane <<<"$hit"
     flag=()
-    [ "$lane" != agent ] || flag=(--agent)
+    [ "$lane" != agent ] || flag=(--owner agent)
     notes ${prof:+--profile "$prof"} ptask "${t%%:*}" "${flag[@]}" unstart "${t#*:}" >/dev/null 2>&1 ||
       { echo "agent-queue: taken row ${t#*:} on ${t%%:*} not un-started: notes ${prof:+--profile $prof }ptask ${t%%:*} ${flag[*]} unstart ${t#*:}" >&2; rc=1; }
   done
@@ -480,7 +480,7 @@ cmd_retask() {
   row="$(item_row "$f")"
   if [ -n "$row" ]; then
     prof="$(fm_get "$f" profile)"
-    case "$(fm_get "$f" lane)" in '' | agent) flag=(--agent) ;; esac
+    case "$(fm_get "$f" lane)" in '' | agent) flag=(--owner agent) ;; esac
     # notes writes the row and may call agent-queue: the lock goes first, as in cmd_move (ar-3025).
     unlock
     command -v notes >/dev/null || die "$slug: no notes on PATH to rewrite its board row ${row#*:}"

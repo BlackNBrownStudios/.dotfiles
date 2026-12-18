@@ -64,10 +64,10 @@ fn a_gated_board_takes_a_hand_sessions_row_only_as_a_fault_or_the_persons_ask() 
         );
     }
     assert_eq!(
-        ids(&h.board()).len(),
+        ids(&h.sheet()).len(),
         1,
         "nothing more filed: {}",
-        h.board()
+        h.sheet()
     );
     ok(&add_as(
         &h,
@@ -95,7 +95,7 @@ fn a_gated_board_takes_a_hand_sessions_row_only_as_a_fault_or_the_persons_ask() 
         &[],
         "docs(readme): typed by a person #size/s",
     ));
-    assert_eq!(ids(&h.board()).len(), 5, "{}", h.board());
+    assert_eq!(ids(&h.sheet()).len(), 5, "{}", h.sheet());
 }
 
 /// Ten distinct rows from the intake runner `inbox-triage`, so none twins another or needs a shortlist.
@@ -153,7 +153,7 @@ fn a_gated_board_takes_an_eleventh_agent_row_a_day() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(6), "{err}");
     assert!(err.contains("evidenced fault"), "{err}");
-    assert_eq!(ids(&h.board()).len(), 12, "{}", h.board());
+    assert_eq!(ids(&h.sheet()).len(), 12, "{}", h.sheet());
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line
     .unwrap();
     let file = |pick: &str, row: &str, want: bool| {
         let mut args = vec![
-            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row, "--detail", GOAL,
+            "ptask", "demo", "file", pick, "--owner", "agent", "--as", row, "--detail", GOAL,
             "--detail", CHECK,
         ];
         if want {
@@ -206,7 +206,7 @@ fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line
         "feat(ui): a pause chip #normal #size/s",
         true,
     ));
-    let board = h.board();
+    let board = h.sheet();
     assert!(!board.contains("fades in"), "{board}");
     assert!(
         board.contains("drops input on resume") && board.contains("a pause chip"),
@@ -231,7 +231,7 @@ fn a_health_line_filed_as_one_row_passes_the_gate_though_its_row_dropped_the_num
     .unwrap();
     let file = |pick: &str, row: &str| {
         h.run(&[
-            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row, "--detail", GOAL,
+            "ptask", "demo", "file", pick, "--owner", "agent", "--as", row, "--detail", GOAL,
             "--detail", CHECK,
         ])
     };
@@ -250,7 +250,7 @@ fn a_health_line_filed_as_one_row_passes_the_gate_though_its_row_dropped_the_num
         "{}",
         String::from_utf8_lossy(&o.stderr)
     );
-    let board = h.board();
+    let board = h.sheet();
     assert!(
         board.contains("resumes every time") && !board.contains("fades in"),
         "{board}"
@@ -273,7 +273,7 @@ fn a_health_line_split_into_rows_files_every_row_judged_on_the_line() {
     .unwrap();
     let file = |pick: &str, a: &str, b: &str| {
         h.run(&[
-            "ptask", "demo", "file", pick, "--lane", "agent", "--as", a, "--as", b, "--detail",
+            "ptask", "demo", "file", pick, "--owner", "agent", "--as", a, "--as", b, "--detail",
             GOAL, "--detail", CHECK,
         ])
     };
@@ -294,7 +294,7 @@ fn a_health_line_split_into_rows_files_every_row_judged_on_the_line() {
         "{}",
         String::from_utf8_lossy(&o.stderr)
     );
-    let board = h.board();
+    let board = h.sheet();
     assert!(
         board.contains("resumes every time")
             && board.contains("the menu fades in")
@@ -315,14 +315,14 @@ fn with_triage_off_a_verify_pass_files_its_own_gap_under_its_epic_and_the_gate_h
     ]));
     h.verify_item();
     let add = |item: &str, row: &str| {
-        let mut c = h.cmd(&["ptask", "demo", "--agent", "add", row]);
+        let mut c = h.cmd(&["ptask", "demo", "--owner", "agent", "add", row]);
         as_writer(&mut c, &[("AGENT_QUEUE_ITEM", item), TRIAGE_OFF]);
         c.output().unwrap()
     };
     // The verify pass's gap under its epic passes the gate, as it does when triage files it (ar-6520).
     let gap = "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1";
     ok(&add("verify-dm-1-1", gap));
-    assert!(h.board().contains("drops its focus ring"), "{}", h.board());
+    assert!(h.sheet().contains("drops its focus ring"), "{}", h.sheet());
     // NEGATIVE CONTROLS: the same pass's row not under its epic, and another item's row under it.
     for (item, row) in [
         (
@@ -339,7 +339,7 @@ fn with_triage_off_a_verify_pass_files_its_own_gap_under_its_epic_and_the_gate_h
         assert_eq!(o.status.code(), Some(6), "{row}: {err}");
         assert!(err.contains("evidenced fault"), "{err}");
     }
-    let board = h.board();
+    let board = h.sheet();
     assert!(
         !board.contains("logs twice") && !board.contains("drops input"),
         "{board}"
@@ -360,7 +360,7 @@ fn with_triage_off_fleet_dispatch_files_a_landed_epics_verify_row_and_the_gate_h
     let dispatch = [("AGENTCTL_NAME", "fleet-dispatch"), TRIAGE_OFF];
     // reconcile_epics' story row passes the gate (ar-7586): refused, no gated epic got a verify.
     ok(&add_as(&h, &dispatch, &[], verify));
-    assert!(h.board().contains("verify dm-1"), "{}", h.board());
+    assert!(h.sheet().contains("verify dm-1"), "{}", h.sheet());
     // NEGATIVE CONTROLS: the same row from a session and from another runner, and dispatch's
     // verify row of one epic under another.
     for (env, row) in [
@@ -382,7 +382,7 @@ fn with_triage_off_fleet_dispatch_files_a_landed_epics_verify_row_and_the_gate_h
         assert_eq!(o.status.code(), Some(6), "{row}: {err}");
         assert!(err.contains("evidenced fault"), "{err}");
     }
-    let board = h.board();
+    let board = h.sheet();
     assert!(
         !board.contains("opens fast")
             && !board.contains("closes fast")

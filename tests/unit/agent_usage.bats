@@ -501,17 +501,21 @@ hand_compact() { echo '{"type":"system","subtype":"compact_boundary","timestamp"
     hand_rec user 'go on'; hand_rec assistant e1; hand_rec assistant e2; hand_compact; } > "$d/dE.jsonl"
   { hand_rec user 'Canary eval c-1: a fixed task from o/r#2, run each week to score the fleet.'
     hand_rec user 'go on'; hand_rec assistant f1; hand_compact; } > "$d/dF.jsonl"
+  # hG: a pasted terminal dump whose wrapped lines start, indented, with task lines stays hand.
+  { hand_rec user $'see this:\n  This is agent-queue item x, and that item is its record.\n    /wind-down auto, then held the window.'
+    hand_rec assistant g1; } > "$d/hG.jsonl"
   out=$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json)
   # s1 (the fixture's worktree session) is hand too: 1 prompt, 3 responses; its peer message is no
-  # prompt. hA is the 3 prompts and 3 responses; hB, hC, dD, dE and dF add no list entry.
+  # prompt. hA is the 3 prompts and 3 responses; hB, hC, dD, dE, dF and hG add no list entry, and hG,
+  # a hand session that never compacted, is the 4th session.
   assert_equal "$(jq -c '.hand_to_compact' <<<"$out")" \
-    '{"sessions":3,"compacted":2,"continued":1,"prompts_median":2.0,"responses_median":3.0,"prompts":[1,3],"responses":[3,3]}'
-  # The session card (claude-recall cards, kind column) reads the same kind; hC, which opens on a typed prompt, stays hand.
-  assert_equal "$(CLAUDE_TRANSCRIPTS="$d" "$REPO_ROOT/.local/bin/claude-recall" cards | cut -f1,13 | grep -E '^(hC|dD|dE|dF)'$'\t' | sort | tr '\t\n' ': ')" \
-    'dD:dispatched dE:dispatched dF:dispatched hC:hand '
+    '{"sessions":4,"compacted":2,"continued":1,"prompts_median":2.0,"responses_median":3.0,"prompts":[1,3],"responses":[3,3]}'
+  # The session card (claude-recall cards, kind column) reads the same kind; hC, which opens on a typed prompt, and hG stay hand.
+  assert_equal "$(CLAUDE_TRANSCRIPTS="$d" "$REPO_ROOT/.local/bin/claude-recall" cards | cut -f1,13 | grep -E '^(hC|dD|dE|dF|hG)'$'\t' | sort | tr '\t\n' ': ')" \
+    'dD:dispatched dE:dispatched dF:dispatched hC:hand hG:hand '
   # Negative control: with hA's first boundary before the window, its first compaction is not in it.
   sed -i 's/"2026-01-01T06:00:00.000Z"/"2025-12-30T06:00:00.000Z"/' "$d/hA.jsonl"
-  assert_equal "$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '.hand_to_compact | [.sessions, .compacted, .prompts]')" '[3,1,[1]]'
+  assert_equal "$(TZ=UTC "$AU" burn --days 2 --before 2026-01-02T00:00:00+00:00 --json | jq -c '.hand_to_compact | [.sessions, .compacted, .prompts]')" '[4,1,[1]]'
 }
 
 @test "burn: origin joins a session to the queue item that ran in its worktree, with model and size" {
@@ -657,13 +661,14 @@ EOF
 
 # -- spend check: the one check behind claude-spend-hourly and claude-spend-daily --
 
-# spend_curl <body> [<history age seconds, default 10 days>]: a curl that logs each call to
-# $SANDBOX/q, answers the history-age query with the age and every other query with <body>.
+# spend_curl <body> [<baseline body>]: a curl that logs each call to $SANDBOX/q, answers the
+# cost baseline query (cost series in the window, unless one has _spent's baseline) with
+# <baseline body>, default empty (a baseline exists), and every other query with <body>.
 spend_curl() {
-  local hist
-  hist=$(printf '{"status":"success","data":{"result":[{"metric":{},"value":[0,"%s"]}]}}' "${2:-864000}")
-  printf '#!/usr/bin/env bash\necho "$*" >> %q\ncase "$*" in *prometheus_tsdb_lowest_timestamp_seconds*) echo %q ;; *) echo %q ;; esac\n' \
-    "$SANDBOX/q" "$hist" "$1" > "$SANDBOX/bin/curl"
+  local base='{"status":"success","data":{"result":[]}}'
+  [ $# -lt 2 ] || base=$2
+  printf '#!/usr/bin/env bash\necho "$*" >> %q\ncase "$*" in *") unless count("*) echo %q ;; *) echo %q ;; esac\n' \
+    "$SANDBOX/q" "$base" "$1" > "$SANDBOX/bin/curl"
   chmod +x "$SANDBOX/bin/curl"
 }
 
@@ -687,7 +692,7 @@ spend_curl() {
   assert_success
   assert_output 'last 24h: $0.0 (alert at $900)'
   run grep -c 'max_over_time(claude_code_cost_usage_USD_total\[24h\])' "$SANDBOX/q"
-  assert_output 1
+  assert_output 2
 }
 
 @test "spend check: Prometheus unreadable exits 2 with an unreadable line, so the watch reads UNKNOWN, never over budget" {
@@ -732,17 +737,31 @@ spend_curl() {
   assert_output 0
 }
 
-@test "spend check: Prometheus history shorter than the window exits 2, never a lifetime total read as window spend" {
-  spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"448.8"]}]}}' 7200
+@test "spend check: the cost metric with no sample at now-<win> exits 2, never a lifetime total read as window spend" {
+  # 2026-12-18: the cost metric had no series from 23:00 to 04:16 while the TSDB held 3.5h of
+  # history, and at 04:21 the hourly check read $282 for an hour that cost $21.77.
+  spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"282.0"]}]}}' \
+    '{"status":"success","data":{"result":[{"metric":{},"value":[0,"187"]}]}}'
   run "$AU" spend check 1h 250
-  assert_failure 1
-  assert_output 'last 1h: $448.8 (alert at $250)'
+  assert_failure 2
+  assert_output 'unreadable: claude_code_cost_usage_USD_total ran in the last 1h but no series has a sample in the day before it, so no baseline for a 1h window (a Prometheus gap or a fresh TSDB)'
   run "$AU" spend check 24h 900
   assert_failure 2
-  assert_output --partial 'unreadable: Prometheus history starts 2h00m ago, too short for a 24h window'
-  spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"448.8"]}]}}' 3700
+  assert_output --partial 'no baseline for a 24h window'
+  run grep -c 'max_over_time' "$SANDBOX/q"
+  assert_output 2
+}
+
+@test "spend check: the guard asks for _spent's own baseline, so a series dead before the window is no baseline" {
+  spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"21.77"]}]}}'
   run "$AU" spend check 1h 250
-  assert_failure 2
+  assert_success
+  assert_output 'last 1h: $21.8 (alert at $250)'
+  local base='last_over_time(claude_code_cost_usage_USD_total[1d] offset 1h) and max_over_time(claude_code_cost_usage_USD_total[1h])'
+  run grep -cF "count(max_over_time(claude_code_cost_usage_USD_total[1h])) unless count($base)" "$SANDBOX/q"
+  assert_output 1
+  run grep -cF "sum(max_over_time(claude_code_cost_usage_USD_total[1h])) - (sum($base) or vector(0))" "$SANDBOX/q"
+  assert_output 1
 }
 
 @test "spend check: a zero-padded window is decimal, not an octal error" {
@@ -752,11 +771,13 @@ spend_curl() {
   assert_output 'last 08h: $88.4 (alert at $150)'
 }
 
-@test "spend check: a history age Prometheus cannot answer exits 2" {
-  spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"88.4"]}]}}' NaN
-  run "$AU" spend check 1h 150
-  assert_failure 2
-  assert_line 'unreadable: Prometheus history age'
+@test "spend check: a cost baseline Prometheus cannot answer exits 2" {
+  for base in '{}' '{"status":"success","data":{"result":"x"}}' 'not json'; do
+    spend_curl '{"status":"success","data":{"result":[{"metric":{},"value":[0,"88.4"]}]}}' "$base"
+    run "$AU" spend check 1h 150
+    assert_failure 2
+    assert_line 'unreadable: Prometheus cost baseline (no answer, or not a vector)'
+  done
 }
 
 @test "spend check: just over the ceiling prints a figure that shows it" {

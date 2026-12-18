@@ -626,7 +626,7 @@ prs_fixture() {
   pr() { jq -cn --arg r "$1" --argjson d "$2" --arg c "$(iso "$3")" --arg u "$(iso "$4")" --arg m "$5" --arg k "$6" \
     '{ref: $r, title: "t \($r)", draft: $d, created: $c, updated: $u, mergeable: $m, checks: $k}'; }
   {
-    pr o/r#1 false 100 30 UNKNOWN SUCCESS      # stranded: no item, idle 30h
+    pr o/r#1 false 100 30 MERGEABLE SUCCESS    # stranded: no item, idle 30h
     pr o/r#2 false 100 30 MERGEABLE FAILURE    # stranded too, its review item's session is gone
     pr o/r#3 false 100 30 MERGEABLE SUCCESS    # owned by a running item whose PR the human merges: never stranded or blocked
     pr o/r#4 false 10 5 CONFLICTING SUCCESS    # blocked: conflicts, idle 5h, no item
@@ -645,7 +645,16 @@ prs_fixture() {
     '{"slug":"c","state":"queued","pr":"o/r#5"}' '{"slug":"d","state":"running","pr":"o/r#6"}' '{"slug":"e","state":"queued"}' \
     '{"slug":"f","state":"running","pr":"o/p#1","open_pr":"o/r#10"}' '{"slug":"g","state":"running","pr":"o/r#11"}' \
     '{"slug":"h","state":"review","pr":"o/r#11"}' '{"slug":"i","state":"running","pr":"o/r#12"}'
-  export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0
+  # mergeable-stub <ref>: the REST read of one PR, logged; answers $SANDBOX/mergeable/<N> (true, false or
+  # null, as gh api --jq .mergeable prints), and fails with no file
+  mkdir -p "$SANDBOX/mergeable"
+  cat > "$SANDBOX/bin/mergeable-stub" <<STUB
+#!/usr/bin/env bash
+echo "\$1" >> "$SANDBOX/mergeable.log"
+cat "$SANDBOX/mergeable/\${1##*#}"
+STUB
+  chmod +x "$SANDBOX/bin/mergeable-stub"
+  export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=mergeable-stub
 }
 
 @test "prs --check: a PR no live item owns is stranded after a day idle, one that cannot land and nobody works, or green that its running item never lands, is blocked after 4h" {
@@ -687,6 +696,47 @@ prs_fixture() {
   run "$SUBJECT" prs --check stranded
   assert_failure 2
   assert_output --partial 'unreadable:'
+}
+
+@test "prs --check blocked: a GitHub PR nobody works whose search mergeable reads UNKNOWN is read on its own: a conflict is RED, one GitHub is still computing is unreadable, never clear (ar-9893)" {
+  prs_fixture
+  iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
+  jq -cn --arg c "$(iso 10)" --arg u "$(iso 5)" \
+    '{ref: "o/r#13", title: "t o/r#13", draft: false, created: $c, updated: $u, mergeable: "UNKNOWN", checks: "SUCCESS"}' >> "$SANDBOX/prs.jsonl"
+  # in GitHub's merge queue: worked, never read on its own, never unread
+  jq -cn --arg c "$(iso 10)" --arg u "$(iso 5)" \
+    '{ref: "o/r#14", title: "t o/r#14", draft: false, created: $c, updated: $u, mergeable: "UNKNOWN", merge_queue: true, checks: "SUCCESS"}' >> "$SANDBOX/prs.jsonl"
+  # the search's UNKNOWN that reads false (a conflict) on its own is blocked like any conflict
+  echo false > "$SANDBOX/mergeable/13"
+  run "$SUBJECT" prs --check blocked
+  assert_failure 1
+  assert_line 'RED o/r#4 idle 5h, no item, conflicts: t o/r#4'
+  assert_line 'RED o/r#13 idle 5h, no item, conflicts: t o/r#13'
+  refute_output --partial 'o/r#14'
+  refute_output --partial 'GitHub has not computed'
+  [ "$(cat "$SANDBOX/mergeable.log")" = 'o/r#13' ]
+  # with no RED line, one GitHub is still computing (null) makes the pass unreadable, never clear
+  grep -F -e '"o/r#13"' -e '"o/r#14"' "$SANDBOX/prs.jsonl" > "$SANDBOX/only13" && mv "$SANDBOX/only13" "$SANDBOX/prs.jsonl"
+  echo null > "$SANDBOX/mergeable/13"
+  run "$SUBJECT" prs --check blocked
+  assert_failure 2
+  assert_line --partial 'unreadable: GitHub has not computed whether o/r#13 conflict'
+  # a read that fails is unreadable too
+  rm "$SANDBOX/mergeable/13"
+  run "$SUBJECT" prs --check blocked
+  assert_failure 2
+  assert_output --partial 'unreadable:'
+  # past the read budget no read starts: the PR stays unread, so the pass is unreadable, never clear
+  echo true > "$SANDBOX/mergeable/13"
+  : > "$SANDBOX/mergeable.log"
+  BENCH_MERGEABLE_BUDGET_S=0 run "$SUBJECT" prs --check blocked
+  assert_failure 2
+  assert_line --partial 'unreadable: GitHub has not computed whether o/r#13 conflict'
+  [ ! -s "$SANDBOX/mergeable.log" ]
+  # NEGATIVE CONTROL: read mergeable (true) on its own, the check is clear
+  run "$SUBJECT" prs --check blocked
+  assert_success
+  assert_output ''
 }
 
 @test "prs: a Forgejo PR and its GitHub mirror's PR of one owner/repo#N are two refs; the item's bare ref owns only the Forgejo one, and the mirror's is class mirror (ar-9023)" {

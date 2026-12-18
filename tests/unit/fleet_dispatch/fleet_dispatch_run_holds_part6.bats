@@ -25,6 +25,8 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'no item waits on run units or machine pace'
   assert_equal "$(outcome)" BLOCKED
+  # the pass records the item it held by its gate id, which headroom counts as held_by (ar-10156)
+  assert_equal "$(cut -f1,2 "$HOME/.local/state/agentctl/dispatch/pass-held.tsv" | sort -u)" $'fix-game\tcluster'
 }
 
 

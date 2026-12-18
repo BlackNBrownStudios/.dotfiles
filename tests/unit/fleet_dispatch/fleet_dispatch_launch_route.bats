@@ -153,7 +153,7 @@ load 'main'
   run item_brief "$it"
   assert_line --index 0 'Verify epic gm-5 on game.'
   assert_output --partial 'a verify row: it ends on live proof, never a PR or agent-land'
-  assert_output --partial 'agent-queue set verify-gm-5-3 note="<proof>"; notes ptask game --agent done "gm-9" --proof "<proof>"; agent-queue move verify-gm-5-3 done --status ok'
+  assert_output --partial 'agent-queue set verify-gm-5-3 note="<proof>"; notes ptask game --owner agent done "gm-9" --proof "<proof>"; agent-queue move verify-gm-5-3 done --status ok'
   refute_output --partial '/one-shot'
   refute_output --partial 'red-fix gate'
   refute_output --partial 'already opened'

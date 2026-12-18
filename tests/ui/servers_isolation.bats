@@ -196,6 +196,23 @@ windows_of() { "${REAL_TMUX}" -L "$1" list-windows -t "=$2" -F '#{window_name}' 
   assert_equal "$(sessions_of "$SRV_A" | tr '\n' ' ')" 'main '
 }
 
+@test "ensure does not build a ?session:window line; naming the window builds it" {
+  # hub.conf's `?hub:board`. Booted with the world, the board app ran unwatched on ctl-hel1,
+  # where fleet-shepherd's `tmx ensure hub hub` boots hub for its pass window (ar-10215).
+  manifest "$SRV_A" "main $MDIR" "?main:board $MDIR"
+  run "$TMX" ensure "$SRV_A" main
+  assert_success
+  assert_output --partial '1 on demand'
+  assert_equal "$(windows_of "$SRV_A" main | grep -cx board)" 0
+  run "$TMX" ensure "$SRV_A" main:board
+  assert_success
+  assert_output --partial '1 created'
+  assert_equal "$(windows_of "$SRV_A" main | grep -cx board)" 1
+  run "$TMX" ensure "$SRV_A"
+  assert_output --partial '0 created'
+  assert_equal "$(windows_of "$SRV_A" main | grep -cx board)" 1
+}
+
 @test "land <server> <name> creates an on-demand session before attaching" {
   # The goto / Prefix+f path. Without it, landing on a closed ?name fell back to resume.
   manifest "$SRV_A" "main $MDIR" "?lazy $MDIR"

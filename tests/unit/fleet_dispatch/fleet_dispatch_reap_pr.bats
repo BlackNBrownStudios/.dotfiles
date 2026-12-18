@@ -8,7 +8,7 @@
 load 'fleet_dispatch_reap_pr'
 
 
-@test "reap: a waiting item with no ask, PR or report goes back to queued once; one with an ask waits behind it, one in review stays parked (ar-5661)" {
+@test "reap: a waiting item with no ask, PR or report goes back to queued once; one with an ask waits queued on it, one in review stays parked (ar-5661, ar-10131)" {
   project game beta "$SANDBOX/repos/game"
   started_item idle lab:game-agent-2 run '' auto:epics waiting
   started_item blocked lab:game-agent-1 run '' human waiting
@@ -24,17 +24,18 @@ load 'fleet_dispatch_reap_pr'
   [ -n "$(qitem queued idle)" ] || fail "a waiting item with no ask was not requeued"
   assert_equal "$(qfield "$(qitem queued idle)" note)" 'session game-agent-2 ended: waiting with no ask, PR or report; requeued'
   grep -q 'reaped game-agent-2: session gone, queue item idle requeued: waiting with no ask, PR or report' "$FLEET_DISPATCH_JOURNAL"
-  # A pending ask on an item with no row leaves it in waiting/, where the answer moves it, never queued/
-  # (ar-7309); a review item with no PR stays in review.
-  refute_output --partial 'queue item blocked'
-  assert_equal "$(agent-queue show blocked --json | jq -r .state)" waiting
+  # A pending ask on an item with no row holds it in queued/ on that ask, which dispatch starts nothing on
+  # until the answer (ar-10131); a review item with no PR stays in review.
+  assert_output --partial "queue item blocked queued on ask $id (game-agent-1 ended)"
+  assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join("|")')" "queued|ask:$id=a+b"
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
   assert_equal "$(qfield "$(qitem review parked)" note)" 'session game-agent-3 ended; review without a PR'
-  assert_not_called 'model-lane'
-  mtime=$(stat -c %y "$(qitem waiting blocked)")
+  # The hold is no redo of the model's: its run files unrated, cause blocked (ar-7309).
+  assert_equal "$(grep '^model-lane ' "$NOTES_FIXTURE/calls.log")" 'model-lane outcome trial-1 unrated --cause blocked'
+  mtime=$(stat -c %y "$(qitem queued blocked)")
   dispatch_event() { echo "$*" >> "$NOTES_FIXTURE/events.log"; }
 
-  # Its requeued run ends waiting again: it stays parked on one ask (ar-9811: no row), and is not requeued a second time.
+  # Its requeued run ends waiting again: it is held queued on one ask (ar-9811: no row; ar-10131), and is not requeued a second time.
   agent-queue move idle running >/dev/null
   agent-queue move idle waiting >/dev/null
   # The requeue dropped its session: (cmd_move), and its next run records it again.
@@ -44,11 +45,13 @@ load 'fleet_dispatch_reap_pr'
   assert_success
   run cmd_reap
   assert_success
-  assert_equal "$(agent-queue show idle --json | jq -r .state)" waiting
   assert_equal "$(grep -rl 'twice ended waiting with no ask, PR or report' "$HOME/.agent/asks" | wc -l)" 1
-  assert_not_called 'ptask game --agent add'
+  id=$(agent-queue show idle --json | jq -r '.ask // ""')
+  [ -n "$id" ] || fail "the item records no ask"
+  assert_equal "$(agent-queue show idle --json | jq -r '[.state, (.tags | contains("ask:" + $id))] | join("|")' --arg id "$id")" "queued|true"
+  assert_not_called 'ptask game --owner agent add'
   assert [ ! -e "$NOTES_FIXTURE/events.log" ]
-  assert_equal "$(stat -c %y "$(qitem waiting blocked)")" "$mtime"
+  assert_equal "$(stat -c %y "$(qitem queued blocked)")" "$mtime"
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
 }
 
@@ -75,8 +78,8 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status) $(qfield "$f" merged)" "ok $OID"
-  run grep -F 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes --profile bnb ptask game --agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
+  run grep -F 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  assert_output "notes --profile bnb ptask game --owner agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
   # The reap and the settle are on the chain log, as the runner's own writes.
   # The settle goes under the land stage, where the registry (flow.json) folds it.
   run grep -o 'stage [a-z]* --action [a-z]* --from game --item fix-crash.* -- .*' "$NOTES_FIXTURE/calls.log"
@@ -95,7 +98,7 @@ OUT
   assert_success
   refute_output --partial 'closed game'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
-  run grep -c 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # A --repeat rerun on the row keeps the slug, and is still another item: told apart by its file.
   local done_it; done_it=$(agent-queue show fix-crash --json)
@@ -125,7 +128,7 @@ OUT
   run close_row fix-crash
   run close_row fix-crash
   assert_equal "$(grep -c 'row left started, no merge proof' "$FLEET_DISPATCH_JOURNAL")" 1
-  assert_not_called 'notes --profile bnb ptask game --agent add'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add'
 }
 
 
@@ -141,7 +144,7 @@ OUT
   run close_row fix-crash
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
-  assert_not_called 'notes --profile bnb ptask game --agent add'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add'
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "row moved"
   # The error changing is the same fact: no new line.
   echo 'error: fix crash: the agent sheet is locked by a sync' > "$NOTES_FIXTURE/ptask.done.fail"
@@ -154,7 +157,7 @@ OUT
   run close_row fix-crash
   refute_output --partial 'queue item fix-crash (ask '
   assert_equal "$(grep -rl 'dispatch cannot close game row fix crash' "$HOME/.agent/asks" | wc -l)" 1
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   # Once notes accepts the close, the row closes and the stuck marker goes.
   assert [ -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
   rm "$NOTES_FIXTURE/ptask.done.fail"
@@ -182,7 +185,7 @@ OUT
   run close_row fix-crash
   assert_success
   refute_output --partial 'un-started'
-  assert_not_called 'notes --profile bnb ptask game --agent add'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add'
   # land_row's `open` reaches the open parent: notes' unstart would be a no-op there, so it is no un-start,
   # but the refusal it logs once, as before.
   run close_row fix-crash open "$(agent-queue show fix-crash --json)"

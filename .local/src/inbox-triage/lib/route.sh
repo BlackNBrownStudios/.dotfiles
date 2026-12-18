@@ -19,7 +19,7 @@ file_routed() {
   # Only when a row would go under it (a split's rows all carry their own parent).
   if [ -n "$epic" ] && unparented "${rows[@]}"; then
     # In this shell, not `$(...)`, so EPIC_TWIN reaches here.
-    idf="$(mktemp)"
+    idf="$(scratch_mktemp)" || { say "$p: not filed, left in the inbox: no scratch file for its epic's id: $raw"; FAILED=$((FAILED + 1)); return 1; }
     epic_new "$p" "$(clean 150 <<<"$epic")" >"$idf" && { eid="$(<"$idf")"; [ -n "$EPIC_TWIN" ] || made="$eid"; }
     rm -f -- "$idf"
   fi
@@ -143,7 +143,7 @@ leave_for_plan() {
 # routed_args: onto route's args for a file line, from route's scope: the lane, and the model's
 # brief (goal and check) as detail lines, which the agent board's door asks for.
 routed_args() {
-  [ "$lane" != agent ] || args+=(--lane agent)
+  [ "$lane" != agent ] || args+=(--owner agent)
   [ -z "$goal" ] || [ -z "$check" ] || args+=(--detail "goal: $(clean 200 <<<"$goal")" --detail "check: $(clean 200 <<<"$check")")
 }
 
@@ -342,14 +342,14 @@ route() {
           else
             [ -n "$filed_board" ] || filed_board="$(notes board --json 2>/dev/null | managed_board)" || filed_board='{"rows": []}'
             dest="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .project) // ""' <<<"$filed_board")"
-            args=(--dup "$id" --lane "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .lane) // "human"' <<<"$filed_board")")
+            args=(--dup "$id" --owner "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .lane) // "human"' <<<"$filed_board")")
           fi
         elif [ "$action" = dup ]; then
           id="$(clean 40 <<<"$id")"
           [ -n "$id" ] || { leave "dup of no row"; continue; }
           # A dup's project and lane are the open row's, never the model's word for them.
           dest="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .project) // ""' <<<"$board")"
-          args=(--dup "$id" --lane "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .lane) // "human"' <<<"$board")")
+          args=(--dup "$id" --owner "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .lane) // "human"' <<<"$board")")
         else
           # Work that needs a plan is planned before it reaches a board (QUEUE.md "Board contract"):
           # the model said so, wrote #plan into a row, or the person typed #plan. The line stays in

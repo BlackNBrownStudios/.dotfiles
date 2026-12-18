@@ -110,16 +110,16 @@ echo "$HOME|${AGENT_QUEUE_ITEM:-}|$*" >> "$QB_LOG"
 exit 0
 F
   printf '#!/usr/bin/env bash\necho "$*" >> "$QB_LOG.reads"\nexit 0\n' > "$SANDBOX/bin/ok"
-  # notes: a project is a dir under $HOME/fake-notes, its rows the task lines of its agent/README.md.
+  # notes: a project is a dir under $HOME/fake-notes, its rows the task lines of its README.md.
   cat > "$SANDBOX/bin/fake-notes" <<'F'
 #!/usr/bin/env bash
 d="$HOME/fake-notes"; mkdir -p "$d"
 case "$1 $2" in
   "projects --stats") for p in "$d"/*/; do [ -d "$p" ] || continue
-      n=$(grep -c '^- \[' "$p/agent/README.md"); jq -n --arg n "$(basename "$p")" --arg d "${p%/}" --argjson r "$n" \
+      n=$(grep -c '^- \[' "$p/README.md"); jq -n --arg n "$(basename "$p")" --arg d "${p%/}" --argjson r "$n" \
         '{name:$n, dir:$d, open:0, done:0, progress:{open:$r, done:0}}'
     done | jq -s . ;;
-  "projects --new") mkdir -p "$d/$3/agent"; printf '# board\n### Done\n' > "$d/$3/agent/README.md" ;;
+  "projects --new") mkdir -p "$d/$3"; printf '# board\n### Done\n' > "$d/$3/README.md" ;;
   *) exit 7 ;;
 esac
 F
@@ -153,15 +153,15 @@ F
   mkdir -p "$SANDBOX/live/.notes/lab/x" "$SANDBOX/live/.agent/plans/p" "$SANDBOX/live/.agent/queue"
   echo live > "$SANDBOX/live/.notes/lab/x/README.md"
   touch "$SANDBOX/live/.agent/plans/p/a.md"
-  mkdir -p "$SANDBOX/load/fake-notes/big/agent"
-  printf '# board\n- [ ] a\n- [ ] b\n### Done\n- [x] old\n' > "$SANDBOX/load/fake-notes/big/agent/README.md"
+  mkdir -p "$SANDBOX/load/fake-notes/big"
+  printf '# board\n- [ ] a\n- [ ] b\n### Done\n- [x] old\n' > "$SANDBOX/load/fake-notes/big/README.md"
   run "$QB" load --home "$SANDBOX/load" --projects 3 --rows 5 --plans 4 --runs 2 --writers 2 --json
   assert_success
   jq -e '.reached | .projects == 3 and .biggest == "big" and .biggest_rows == 5 and .plans == 4' <<<"$output"
   jq -e '.before.projects == 1 and .target.rows == 5 and .project == "big" and .held == true' <<<"$output"
   jq -e '.ops["queue add + close x2 writers"].failed == 0' <<<"$output"
   # the synthetic rows go above the Done section, so they read as open board rows
-  [ "$(sed -n '/^### Done/,$p' "$SANDBOX/load/fake-notes/big/agent/README.md" | grep -c '^- \[')" = 1 ]
+  [ "$(sed -n '/^### Done/,$p' "$SANDBOX/load/fake-notes/big/README.md" | grep -c '^- \[')" = 1 ]
   [ "$(cat "$SANDBOX/load/.notes/lab/x/README.md")" = live ]
   refute grep -q "^$SANDBOX/live|" "$QB_LOG"
 }

@@ -42,8 +42,7 @@ ask_stub() {
 
 @test "outbox: an <id>: line answers its open row with no model, closing a decide row; an id with no open row is left" {
   sheet '' '- [ ] decide(squad): followers that fight with you #low <!-- id:sc-1 -->\n- [ ] feat(ui): a colour for the squad <!-- id:sc-2 -->\n'
-  mkdir -p "$PROJ/scratch/agent"
-  printf '# scratch agent\n\n## Tasks\n- [ ] decide(lanes): which lane a game takes <!-- id:sc-3 -->\n' >"$PROJ/scratch/agent/README.md"
+  agent_board '- [ ] decide(lanes): which lane a game takes <!-- id:sc-3 -->\n'
   outbox '- [ ] sc-1: yes, build it after the bully fix\n- [ ] sc-2: the blue one #p:scrach\n- [ ] sc-3: the agent lane\n- [ ] zz-9: yes\n- [ ] stays for the model\n'
   answer '{"n": 1, "action": "skip", "why": "no project named"}'
   run "$TRIAGE"
@@ -58,7 +57,7 @@ ask_stub() {
   assert_output --partial 'sc-1: yes, build it after the bully fix'
   assert_output --regexp '\[ \] feat\(ui\): a colour for the squad'
   assert_output --partial 'sc-2: the blue one'
-  run cat "$PROJ/scratch/agent/README.md"
+  run cat "$(agent_rows)"
   assert_output --regexp '\[x\] decide\(lanes\): which lane a game takes .*ingest:'
   assert_output --partial 'sc-3: the agent lane'
   run cat "$HOME/.notes/outbox.md"
@@ -210,9 +209,9 @@ ask_stub() {
   run "$TRIAGE"
   assert_success
   assert_output --partial 'moved 2 from the outbox, filed 2, left 0, refused 0'
-  grep -qx '  was: scratch build still broken' "$PROJ/scratch/agent/README.md" || fail "$(cat "$PROJ/scratch/agent/README.md")"
-  run grep -c 'was:' "$SHEET"
-  assert_output 0
+  grep -qx '  was: scratch build still broken' "$(agent_rows)" || fail "$(cat "$(agent_rows)")"
+  # Every was: line on the sheet sits under the agent's row, none under the human's.
+  [ "$(grep -c 'was:' "$SHEET")" = "$(grep -c 'was:' "$(agent_rows)")" ] || fail "$(cat "$SHEET")"
 }
 
 @test "outbox: a repeat of a line that filed no row is left, saying so (negative control)" {

@@ -191,8 +191,8 @@ load 'common'
   # nothing is left queued behind a closed item, and the unrelated item is untouched
   run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
   assert_output "rz "
-  assert_called "ptask game --agent unstart gm-1"
-  assert_called "ptask game --agent unstart gm-2"
+  assert_called "ptask game --owner agent unstart gm-1"
+  assert_called "ptask game --owner agent unstart gm-2"
   assert_called "--action item-cancelled"
   assert_called "--by sess-9 --why returned: out of focus"
 }
@@ -204,7 +204,7 @@ load 'common'
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" return ua --why "back"
   assert_failure
-  assert_output --partial "ua is returned, but its board row gm-5 on game was not un-started: notes ptask game --agent unstart gm-5"
+  assert_output --partial "ua is returned, but its board row gm-5 on game was not un-started: notes ptask game --owner agent unstart gm-5"
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-ua.md)" end_reason)" = returned ]
 }
 
@@ -247,7 +247,7 @@ load 'common'
   assert_success
   [ -z "$(item queued ga)" ] && [ -z "$(item queued gb)" ]
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gb.md)" end_reason)" = returned ]
-  assert_called "ptask game --agent unstart gm-7"
+  assert_called "ptask game --owner agent unstart gm-7"
 }
 
 @test "a session drops the human's work only on an answered ask that names the whole chain, and closes nothing otherwise" {
@@ -268,7 +268,7 @@ load 'common'
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" return ga --why "out of focus" --ask h2 --drop
   assert_success
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-gb.md)" cancel_why)" = "out of focus (ask h2)" ]
-  assert_called "ptask game --agent drop gm-8"
+  assert_called "ptask game --owner agent drop gm-8"
 }
 
 @test "return follows only the items that wait on it, and an item that waits on two returns with either" {
@@ -312,10 +312,10 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
     [ "$(field "$f" cancel_cause)" = "returned with fa, which closed failed (end timeout)" ]
   done
   # Each row waits again on the row before it, the failed one included, and goes back un-started.
-  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --agent tag --add after/gm-2 gm-3"
-  assert_called "ptask game --agent unstart gm-2"
-  assert_called "ptask game --agent unstart gm-3"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --owner agent tag --add after/gm-2 gm-3"
+  assert_called "ptask game --owner agent unstart gm-2"
+  assert_called "ptask game --owner agent unstart gm-3"
   assert_called "--by reaper --why returned: fa failed"
   [ -z "$(asks)" ]
   run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
@@ -343,7 +343,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   assert_called "--stage queue --action item-set --from game --item fb"
   assert_called "after=ft: fa failed, ft took over its PR"
   [ -z "$(asks)" ]
-  run grep -c "ptask game --agent unstart" "$NOTES_FIXTURE/calls.log"
+  run grep -c "ptask game --owner agent unstart" "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # It is held on ft now, and the hold clears when ft lands.
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"fb\") | .hold // \"\"'"
@@ -482,8 +482,8 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   assert_success
   [ "$(field "$(done_item hb)" end_reason)" = returned ]
   [ "$(field "$(done_item hb)" cancel_why)" = "ha failed (ask $id)" ]
-  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --agent unstart gm-2"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --owner agent unstart gm-2"
 }
 
 @test "a failed phase whose row has no tries left, or that has no row, asks instead of returning (ar-6144)" {
@@ -523,7 +523,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   run "$AQ" settle-after --all
   assert_success
   [ "$(field "$(done_item db)" end_reason)" = returned ]
-  assert_called "ptask game --agent unstart gm-2"
+  assert_called "ptask game --owner agent unstart gm-2"
   # NEGATIVE CONTROL: the item after an ok close is released and left alone.
   [ -n "$(item queued ob)" ]
   [ -z "$("$AQ" show ob --json | jq -r '.hold // ""')" ]
@@ -574,12 +574,12 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   for s in dc dd dm dj; do [ "$(field "$(done_item $s)" end_reason)" = returned ]; done
   [ "$(field "$(done_item dd)" cancel_cause)" = "returned with dc" ]
   # Each row takes the closed ask's gate, for the board to settle, and the row after it waits on it.
-  assert_called "ptask game --agent tag --add ask/c1/go gm-1"
-  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --agent tag --add ask/o1/go gm-4"
+  assert_called "ptask game --owner agent tag --add ask/c1/go gm-1"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --owner agent tag --add ask/o1/go gm-4"
   # A gate on an ask that does not exist goes nowhere: the row goes back with no gate.
   assert_not_called "ask/m1"
-  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --agent unstart $r"; done
+  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --owner agent unstart $r"; done
   assert_called "--why returned: its ask:c1=go hold never releases"
   [ -n "$(item queued dp)" ]
   assert_not_called "gm-5"
@@ -922,9 +922,9 @@ already"
   "$AQ" set hd row=game:gm-4
   : > "$NOTES_FIXTURE/calls.log"
   for s in ha hb gm-3 hd; do "$AQ" return "$s" --why "back" >/dev/null; done
-  run grep -cE ' ptask game --agent (edit|tag) ' "$NOTES_FIXTURE/calls.log"
+  run grep -cE ' ptask game --owner agent (edit|tag) ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --agent unstart $r"; done
+  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --owner agent unstart $r"; done
 }
 
 @test "a partial merge cannot close ok or release after items" {

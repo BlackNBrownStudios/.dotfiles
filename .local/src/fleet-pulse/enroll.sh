@@ -159,7 +159,7 @@ else
     ok "updated GATUS_BASE=$GATUS (other settings preserved)"
 fi
 
-if [ ! -e "$CFG_DIR/token" ] || [ "$(tr -d '[:space:]' < "$CFG_DIR/token" 2>/dev/null)" != "$TOKEN" ]; then
+if [ ! -e "$CFG_DIR/token" ] || [ "$(tr -d '[:space:]' 2>/dev/null < "$CFG_DIR/token")" != "$TOKEN" ]; then
     printf '%s' "$TOKEN" > "$CFG_DIR/token"
     chmod 600 "$CFG_DIR/token"
     ok "token written (mode 600)"

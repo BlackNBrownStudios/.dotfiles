@@ -133,7 +133,7 @@ kpi_setup() {
   cat >> "$SANDBOX/bin/notes" <<'NS'
 echo "$*" >> "$L"
 [ "$1 $2" != "row parse" ] || exec bash "$S" row parse   # the shared stub's row.parse lookup table (parses)
-if [ "$1" = ptask ] && [ "$3" != --agent ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
+if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config's in $B.home, another's in $B.<project>
   H="$B.home"; [ "$2" = home-config ] || H="$B.$2"
   # an add with --cause writes its marker as the agent lane's does; drop, done and edit name a row by id or title prefix
   case "$3" in list) cat "$H" 2>/dev/null ;;
@@ -150,7 +150,8 @@ if [ "$1" = ptask ] && [ "$3" != --agent ]; then   # a human sheet: home-config'
 fi
 # `notes board --json --id ...`: the rows of $B.feed, the closes the feed holds (improve_closes)
 if [ "$1 $2" = "board --json" ]; then cat "$B.feed" 2>/dev/null || echo '{"rows":[]}'; exit 0; fi
-[ "$1 $2 $3" = "ptask agent-runtime --agent" ] || exit 9
+[ "$1 $2 $3 $4" = "ptask agent-runtime --owner agent" ] || exit 9
+set -- "$1" "$2" "$3" "${@:5}"   # the owner as one word, so the verb stays $4
 case "$4" in
   # rows aimed at a later release ($B.later, with the fifth version column) list only with --all, as notes does
   list) cat "$B"; [ "$5" != --all ] || cat "$B.later" 2>/dev/null || : ;;
@@ -524,7 +525,7 @@ caused() {
   )
 }
 
-# board_row <state> <text>: an open row on the agent board, as `notes ptask --agent list` prints it, with
+# board_row <state> <text>: an open row on the agent board, as `notes ptask --owner agent list` prints it, with
 # the marker fleet-bench files it with (caused; its id given as `<!-- id:X -->` in the text, else ar-5<line>)
 board_row() {
   local t=${2%% <!-- *} id

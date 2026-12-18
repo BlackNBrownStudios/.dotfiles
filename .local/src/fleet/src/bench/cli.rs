@@ -22,7 +22,7 @@
 //! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
 //! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
 //! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
-//! - `health-rows --parts FILE --tags FILE`: each part joined to the watches that probe it.
+//! - `health-rows` and `health-coverage`: fleet-bench health's join, reds_ops.rs.
 //! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
 //!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
 //!   --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --progress F --estimates F
@@ -42,8 +42,9 @@
 //! - `review-sections --dir DIR --ci FILE --now EPOCH --days N`: the sections report; on stdin,
 //!   `review-sections-table --top N` renders it.
 //! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
-//!   --items FILE --branches FILE --lim JSON --off FILE --forgejo FILE` classes them and the idle
-//!   branches (`--forgejo`: the Forgejo repos as host/owner/repo, one a line).
+//!   --items FILE --branches FILE --lim JSON --off FILE --forgejo FILE [--mergeable FILE]` classes
+//!   them and the idle branches (`--forgejo`: the Forgejo repos as host/owner/repo, one a line;
+//!   `--mergeable`: `ref verdict` lines, each unread PR's own REST read of mergeable).
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
@@ -112,8 +113,8 @@
 mod eta;
 
 use super::{
-    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests,
-    review, routes, sample, startup,
+    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue,
+    requests, review, routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -345,7 +346,6 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         "finding-blind" => op_blind(c)?,
         "findings-open" => op_open(c)?,
         "loop-episodes" => op_loop(c)?,
-        "health-rows" => op_health(c)?,
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
@@ -496,13 +496,6 @@ fn op_loop(c: &Call) -> Result<(), Fail> {
     let (f, r) = (values_of(c, "--findings")?, values_of(c, "--responses")?);
     let eps = findings::loop_episodes(&f, &r, t, since, &limits_of(c)?).map_err(Fail::Read)?;
     print_lines(&eps)
-}
-
-fn op_health(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--parts", "--tags"])?;
-    let (parts, tags) = (need(c, "--parts")?, need(c, "--tags")?);
-    let (parts, tags) = (text_of(Some(parts))?, text_of(Some(tags))?);
-    print(&findings::health_rows(&parts, &tags))
 }
 
 /// sample.sh's readers; false for an op that is not one.
@@ -672,6 +665,7 @@ fn review_prs(c: &Call) -> Result<String, Fail> {
             "--lim",
             "--off",
             "--forgejo",
+            "--mergeable",
         ],
     )?;
     let t = whole::<i64>(c, "--now")?;
@@ -683,15 +677,19 @@ fn review_prs(c: &Call) -> Result<String, Fail> {
             .collect()
     };
     let forgejo = text_of(Some(need(c, "--forgejo")?))?;
-    let r = review::PrsIn {
+    let r = prs::PrsIn {
         prs: values_of(c, "--prs")?,
         items: values_of(c, "--items")?,
         branches: values_of(c, "--branches")?,
         lim: json_flag(c, "--lim")?,
         off: lines(&off),
         forgejo: lines(&forgejo),
+        mergeable: match c.flag("--mergeable") {
+            Some(f) => lines(&text_of(Some(f))?),
+            None => Vec::new(),
+        },
     };
-    Ok(review::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
+    Ok(prs::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
 }
 
 /// The review ops: lib/review.sh's jq, its gh, Forgejo and ledger reads left to it.
@@ -725,7 +723,7 @@ fn review_op(c: &Call) -> Result<(), Fail> {
         }
         "review-pr-repos" => {
             flags_only(c, &[])?;
-            let names = review::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
+            let names = prs::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
             names.iter().map(|n| format!("{n}\n")).collect()
         }
         "review-prs" => review_prs(c)?,

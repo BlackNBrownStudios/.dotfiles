@@ -88,7 +88,7 @@ fn cut_items(c: &Call) -> Result<Vec<Value>, Fail> {
 /// read a line at a time and a row no item names is dropped as it is parsed, as the jq read them
 /// with `inputs`, so memory follows the window and not the store (ar-9434).
 fn named_outcomes(c: &Call, items: &[Value]) -> Result<Value, Fail> {
-    let named: HashSet<&str> = items.iter().flat_map(models::sids).collect();
+    let named: HashSet<&str> = items.iter().flat_map(crate::bench::items::sids).collect();
     let f = need(c, "--outcomes")?;
     let file = std::fs::File::open(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
     let mut kept = Vec::new();

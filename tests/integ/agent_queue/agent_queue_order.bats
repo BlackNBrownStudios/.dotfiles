@@ -710,11 +710,11 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" bump rowed urgent
   assert_success
-  run grep -c -- '--profile bnb ptask level --agent tag --add urgent lv-1' "$NOTES_FIXTURE/calls.log"
+  run grep -c -- '--profile bnb ptask level --owner agent tag --add urgent lv-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   run "$AQ" set rowed priority=low
   assert_success
-  grep -q -- 'ptask level --agent tag --add low lv-1' "$NOTES_FIXTURE/calls.log"
+  grep -q -- 'ptask level --owner agent tag --add low lv-1' "$NOTES_FIXTURE/calls.log"
   [ "$(field "$(item queued rowed)" priority)" = low ]
   run "$AQ" set rowed priority=soon
   assert_failure
@@ -730,7 +730,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   story_notes
   run "$AQ" add --running --project level --row lv-7 --priority urgent --slug linked "work lv-7"
   assert_success
-  grep -q -- 'ptask level --agent tag --add urgent lv-7' "$NOTES_FIXTURE/calls.log"
+  grep -q -- 'ptask level --owner agent tag --add urgent lv-7' "$NOTES_FIXTURE/calls.log"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --row lv-8 --running --slug mine "work lv-8"
   assert_success

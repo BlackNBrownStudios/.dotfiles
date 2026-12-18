@@ -145,8 +145,9 @@ backup_verdict() {
     if at_head backup; then
       track_backup 0; echo "backup at $1"
     else
-      # With origin down too this machine is offline, which says nothing about backup.
-      [ -n "${down[origin]:-}" ] || track_backup 1
+      # Backup follows origin, so a sync whose origin did not take HEAD (offline, or refused while peers push) says
+      # nothing about backup. On 2026-12-17 one contended sync's deferred snapshot started the half-hour pacing.
+      if [ -z "${down[origin]:-}" ] && { ! has_remote origin || at_head origin; }; then track_backup 1; fi
       echo "backup failed: ${why[backup]:-behind}"
     fi
   elif [ "$SYNC_NO_BACKUP" = 1 ] && has_remote backup; then echo "backup left to the timer"

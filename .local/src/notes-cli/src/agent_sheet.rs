@@ -1,43 +1,19 @@
-//! `<project>/agent/README.md` - the agents' own task sheet, and the link that reaches it.
+//! Who does a row, and the head a project's sheet carries.
 //!
-//! A WORKING BOARD, NOT A SECOND QUEUE. The project's own `README.md` is the queue - every
-//! open item, whoever does it, and where done-ness is recorded. This is what the agents
-//! write underneath it: the subtasks and in-flight state below a queue row, so work
-//! interrupted halfway can be picked up by a session that was not there for the first half.
+//! A project has one task sheet, its `README.md`: every row, whoever does it. A row's owner is
+//! its `#owner/<human|agent>` tag, else the human ([`owner`]); `notes ptask --owner agent` acts
+//! on the agent's rows of that sheet (plan ar-7683). Closed rows still roll into
+//! `agent/versions/<vX.Y.Z>.md` ([`crate::projects::agent_versions_dir`]).
 //!
-//! Nothing is handed over and nothing is filtered. A row is not routed here; it is either
-//! work the human wants (the queue) or an agent's own breakdown of it (this). That is why
-//! there is no tag: the file a row lives in IS what it is, so there is nothing to classify
-//! and nothing that can disagree.
-//!
-//! It also settles WRITES, which a marker on one sheet could not: every agent `ptask` used
-//! to rewrite the human's `README.md`, so the file the human keeps open was the file the
-//! agents edited all day.
-//!
-//! STATIC, for every project, agent-touched or not. Created lazily, the cost was lost
-//! evidence: work finished with no note to record the proof in, so the proof is gone.
+//! The head is code-owned: [`link_all`] writes each sheet's `Docs:` list under its `Version:`.
 
 use crate::md;
-use crate::projects;
 use agent_core::cli::Logger;
 use anyhow::Result;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The agents' sheet for a project: `<project>/agent/README.md`.
-///
-/// `README.md` and not `board.md` so the agents' half is the same shape as the human's half
-/// one level down - a sheet beside its `versions/`. One pattern, learned once.
-pub fn sheet_path(dir: &Path) -> PathBuf {
-    projects::agent_dir(dir).join("README.md")
-}
-
-/// Which sheet a reader or writer is acting on: a directory, never a predicate. A row
-/// belongs to whichever file it is written in, so there is nothing to classify.
-///
-/// The two are not symmetric. `Human` is the QUEUE - every open item, whoever does it, and
-/// where done-ness is recorded. `Agent` is the WORKING board - subtasks and state under a
-/// queue row, so interrupted work can be resumed. Neither is a filtered view of the other.
+/// Who does a row: the human, or an agent. The value of its `#owner/` tag ([`owner`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Lane {
     Human,
@@ -45,39 +21,15 @@ pub(crate) enum Lane {
 }
 
 impl Lane {
-    /// The directory whose task sheet this lane reads and writes.
-    ///
-    /// One parser, two paths: `project_tasks::task_sheet` resolves any dir carrying a
-    /// `## Tasks`, and the agent scaffold carries one deliberately for this reason. A
-    /// [`one_sheet`] project has one path: both lanes are its own sheet, and a row's `#owner/`
-    /// (else human, the file it sits in) tells them apart.
-    pub(crate) fn dir(self, project: &Path) -> PathBuf {
+    /// The words a printed `notes ptask` command needs for this lane: none for the human's, the default.
+    pub(crate) fn flag(self) -> &'static str {
         match self {
-            Lane::Agent if !one_sheet(project) => projects::agent_dir(project),
-            _ => project.to_path_buf(),
+            Lane::Agent => " --owner agent",
+            Lane::Human => "",
         }
     }
 
-    /// The lane that is not this one.
-    pub(crate) fn other(self) -> Lane {
-        match self {
-            Lane::Human => Lane::Agent,
-            Lane::Agent => Lane::Human,
-        }
-    }
-
-    /// The lanes a reader of both sheets walks for `project`: both, or the human sheet alone in a
-    /// [`one_sheet`] project, so its one file is read once. Such a reader takes each row's lane
-    /// from [`row_lane`].
-    pub(crate) fn sheets(project: &Path) -> &'static [Lane] {
-        if one_sheet(project) {
-            &[Lane::Human]
-        } else {
-            &[Lane::Human, Lane::Agent]
-        }
-    }
-
-    /// `human` or `agent`, the word `--lane` takes and the chain event log writes.
+    /// `human` or `agent`, the word `--owner` takes and the chain event log writes.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Lane::Human => "human",
@@ -100,9 +52,8 @@ impl Lane {
     }
 }
 
-/// The namespace of the row's owner tag, `#owner/human` or `#owner/agent`: who does the row,
-/// whichever sheet it sits on (plan ar-7683). Until every row carries one, a row with none is
-/// owned by its file's lane ([`owner_or`]).
+/// The namespace of the row's owner tag, `#owner/human` or `#owner/agent`: who does the row
+/// (plan ar-7683). A row with none is the human's ([`owner`]).
 pub(crate) const OWNER: &str = "owner/";
 
 /// The values of every `#owner/` tag before the row's marker, lower-cased, valid or not: a tag
@@ -115,6 +66,13 @@ pub(crate) fn owner_words(line: &str) -> Vec<String> {
         .collect()
 }
 
+/// `text` with its `#owner/` tags off, for a view that shows the owner its own way or not at all.
+pub(crate) fn without_owner(text: &str) -> String {
+    owner_words(text).iter().fold(text.to_string(), |t, w| {
+        md::drop_tag(&t, &format!("#{OWNER}{w}"))
+    })
+}
+
 /// The owner a row's `#owner/` tag names, or None when it has none or its value is no lane
 /// (`notes doctor --projects` lists that one). The first tag wins, as the shell reader
 /// `row_owner_set` (`.local/lib/row-tags.sh`) reads it.
@@ -123,8 +81,8 @@ pub(crate) fn owner_of(line: &str) -> Option<Lane> {
 }
 
 /// `out`, the retext of `old` to `new`, plus `old`'s owner tag when `new` types none and `old`'s
-/// names a lane (a malformed one is left for the retext to clear). On a one-sheet board the tag
-/// is the row's lane ([`row_lane`]), routing and not words: fleet-triage's `--text` retext of a
+/// names a lane (a malformed one is left for the retext to clear). The tag is the row's owner
+/// ([`owner`]), routing and not words: fleet-triage's `--text` retext of a
 /// red's row dropped it, moving the row off the agent lane its KPI and dispatch read (ar-10181).
 pub(crate) fn carry_owner(old: &str, new: &str, out: String) -> String {
     match owner_of(old) {
@@ -133,55 +91,15 @@ pub(crate) fn carry_owner(old: &str, new: &str, out: String) -> String {
     }
 }
 
-/// Who does the row: its `#owner/` tag, else the lane of the sheet `file` it sits on.
-pub(crate) fn owner_or(line: &str, file: Lane) -> Lane {
-    owner_of(line).unwrap_or(file)
+/// Who does the row: its `#owner/` tag, else the human.
+pub(crate) fn owner(line: &str) -> Lane {
+    owner_of(line).unwrap_or(Lane::Human)
 }
 
-/// The lane of a row read from sheet `sheet`: that sheet, or on one sheet (`one`, the project's
-/// [`one_sheet`] read once by the caller) the row's owner, since there both lanes are one file.
-pub(crate) fn row_lane(line: &str, sheet: Lane, one: bool) -> Lane {
-    if one {
-        owner_or(line, sheet)
-    } else {
-        sheet
-    }
-}
-
-/// [`row_lane`] for a row of `project`'s sheet `sheet`, for a caller that has not read
-/// [`one_sheet`] already.
-pub(crate) fn lane_at(line: &str, sheet: Lane, project: &Path) -> Lane {
-    row_lane(line, sheet, one_sheet(project))
-}
-
-/// The head line that puts a project in one-sheet mode (plan ar-7683-p4): its own sheet holds
-/// every row, each carrying its `#owner/`, and it has no `agent/README.md`. Written by
-/// `notes ptask <p> one-sheet --apply`.
-pub(crate) const ONE_SHEET: &str = "Sheet: one";
-
-/// Does a sheet's head (the lines above its first `## `) carry the [`ONE_SHEET`] line?
-pub(crate) fn is_marked(content: &str) -> bool {
-    content
-        .lines()
-        .take_while(|l| !l.starts_with("## "))
-        .any(|l| l.trim() == ONE_SHEET)
-}
-
-/// Is `project` on one sheet: its task sheet (the file every verb writes) carries [`ONE_SHEET`]
-/// and it has no agent sheet. Both, so an agent sheet written after the move is read, never
-/// lost. The stat comes first: every project still on two sheets answers without a read.
-pub(crate) fn one_sheet(project: &Path) -> bool {
-    !sheet_path(project).exists()
-        && crate::project_tasks::task_sheet(project)
-            .and_then(|s| fs::read_to_string(s).ok())
-            .is_some_and(|c| is_marked(&c))
-}
-
-/// `block` with each open row owned by `lane` when the add lands on a [`one_sheet`] project's
-/// agent lane: there the file no longer says who does a row, so the tag must. A row whose own
-/// tag names an owner keeps it.
-pub(crate) fn stamp_lane(block: Vec<String>, lane: Lane, project: &Path) -> Vec<String> {
-    if lane != Lane::Agent || !one_sheet(project) {
+/// `block` with each open row owned by `lane` when it is the agent: a row with no tag is the
+/// human's, so an agent row must say so. A row whose own tag names an owner keeps it.
+pub(crate) fn stamp_owner(block: Vec<String>, lane: Lane) -> Vec<String> {
+    if lane != Lane::Agent {
         return block;
     }
     block
@@ -196,14 +114,23 @@ pub(crate) fn stamp_lane(block: Vec<String>, lane: Lane, project: &Path) -> Vec<
         .collect()
 }
 
-/// `text` owned by `who`: its `#owner/` tag added when it has none. Refuses a text whose own tag
-/// names another owner, so `ptask add --owner` never writes two.
+/// `text` owned by `who`: its `#owner/` tag added to its row line (the first) when it has none.
+/// Refuses a text whose own tag names another owner, so `ptask add --owner` never writes two.
 pub(crate) fn with_owner(text: &str, who: Option<Lane>) -> Result<String> {
     let Some(who) = who else {
         return Ok(text.to_string());
     };
-    match owner_words(text).first() {
-        None => Ok(md::add_tag(text, &who.owner_tag())),
+    let (head, rest) = text
+        .split_once('\n')
+        .map_or((text, None), |(h, r)| (h, Some(r)));
+    match owner_words(head).first() {
+        None => {
+            let head = md::add_tag(head, &who.owner_tag());
+            Ok(match rest {
+                Some(r) => format!("{head}\n{r}"),
+                None => head,
+            })
+        }
         Some(w) if Lane::parse(w) == Some(who) => Ok(text.to_string()),
         Some(w) => anyhow::bail!(
             "the text says #{OWNER}{w} and --owner says {}: give one owner, so nothing was added",
@@ -212,61 +139,10 @@ pub(crate) fn with_owner(text: &str, who: Option<Lane>) -> Result<String> {
     }
 }
 
-/// The body a fresh agent sheet starts with: title, a link home, and the empty sections. No
-/// `Version:` line: the board follows its sheet, whose `Version:` an untagged row belongs to.
-///
-/// Deliberately the skeleton `projects::sheet_body` writes for the human, less its typing slot,
-/// because every reader downstream (`sheet::open_rows`, `current_rows_for_dir`, the board, `ptask`) is the
-/// human sheet's reader. A different skeleton here would mean a second parser, and a second
-/// parser is a second set of bugs.
-fn body(project: &str, home: &str) -> String {
-    let link = if home.is_empty() {
-        String::new()
-    } else {
-        format!("Human sheet: [[{home}|{project}]]\n")
-    };
-    format!(
-        "# {project} - agent board\n{link}\n{}",
-        crate::sheet::board_skeleton()
-    )
-}
-
-/// Create `<project>/agent/README.md` if it is absent. Returns true when one was written.
-///
-/// Never touches an existing sheet: this runs from `notes board` and `notes today`, so it
-/// fires several times a day against every project. Anything it rewrote, it would rewrite
-/// under the agents mid-task.
-pub fn ensure(dir: &Path, project: &str, home: &str) -> Result<bool> {
-    let path = sheet_path(dir);
-    if path.exists() || one_sheet(dir) {
-        return Ok(false);
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    md::write_atomic(&path, &body(project, home))?;
-    Ok(true)
-}
-
-/// The `Agents:` line a human sheet carries, pointing at that project's agent board and at
-/// the cross-project one.
-///
-/// Emitted by code and not hand-added: `notes board` writes it where it is missing.
-pub fn link_line(agent_home: &str) -> String {
-    if agent_home.is_empty() {
-        return String::new();
-    }
-    format!("Agents: [[{agent_home}|agent board]] - [[lab/projects/agent-board|all projects]]")
-}
-
-/// The head lines code owns on a human sheet, in the order they sit under `Version:`.
-const HEAD_KEYS: [&str; 2] = ["Agents: ", "Docs:"];
-
-/// A head line [`with_head`] owns: `Agents: ...` anywhere, and in the head `Docs:` alone or
-/// `Docs: ...` (the one-line form it replaced).
-fn owned_key(t: &str, in_head: bool) -> (bool, bool) {
-    let docs = in_head && (t == HEAD_KEYS[1] || t.starts_with("Docs: "));
-    (t.starts_with(HEAD_KEYS[0]) || docs, docs)
+/// The head line [`with_head`] owns: in the head, `Docs:` alone or `Docs: ...` (the one-line
+/// form it replaced).
+fn owned_key(t: &str, in_head: bool) -> bool {
+    in_head && (t == "Docs:" || t.starts_with("Docs: "))
 }
 
 /// An item [`docs_list`] writes: one link and nothing else, or a slot's `<slot>: none yet`,
@@ -287,7 +163,7 @@ fn is_doc_item(t: &str) -> bool {
     wiki || md || filler
 }
 
-/// Put `lines` directly under the sheet's `Version:` line, replacing any [`HEAD_KEYS`] line
+/// Put `lines` directly under the sheet's `Version:` line, replacing any `Docs:` line
 /// already in the head (above the first `## `), and the link items right under `Docs:`.
 /// Empty lines are skipped.
 ///
@@ -303,13 +179,14 @@ pub fn with_head(content: &str, lines: &[String]) -> Option<String> {
         if l.starts_with("## ") {
             in_head = false;
         }
-        // An `Agents:` line anywhere is a stray from before the head was code-owned; a
-        // `Docs:` word below the head is the human's.
+        // A `Docs:` word below the head is the human's.
         let t = l.trim_start();
         in_docs = in_docs && is_doc_item(t);
-        let (owned, docs) = owned_key(t, in_head);
-        if owned || in_docs {
-            in_docs |= docs;
+        if owned_key(t, in_head) {
+            in_docs = true;
+            continue;
+        }
+        if in_docs {
             continue;
         }
         out.push(l.to_string());
@@ -694,36 +571,18 @@ fn is_report(stem: &str) -> bool {
     pass || dated(2) || dated(3)
 }
 
-/// Ensure both halves of the link for one project: the agent sheet exists, and the human's
-/// sheet points at it and at its docs (`docs`, from [`docs_list`]).
+/// Write a project's docs list (`docs`, from [`docs_list`]) into its sheet's head.
 ///
 /// Best-effort per project. A project whose sheet cannot be read is skipped rather than
 /// fatal - this runs from `notes today`, and one unreadable sheet must not stop the note.
-pub fn ensure_pair(
-    log: &Logger,
-    dir: &Path,
-    project: &str,
-    human_home: &str,
-    agent_home: &str,
-    docs: &str,
-) -> Result<()> {
-    if ensure(dir, project, human_home)? {
-        log.info("agent", &format!("created {}", sheet_path(dir).display()));
-    }
+pub fn link_docs(log: &Logger, dir: &Path, docs: &str) -> Result<()> {
     let Some(sheet) = crate::project_tasks::task_sheet(dir) else {
         return Ok(());
     };
     let Ok(content) = fs::read_to_string(&sheet) else {
         return Ok(());
     };
-    // A one-sheet project has no agent board to link: `with_head` drops the line.
-    let one = one_sheet(dir);
-    let mut head = vec![if one {
-        String::new()
-    } else {
-        link_line(agent_home)
-    }];
-    head.extend(docs.lines().map(str::to_string));
+    let head: Vec<String> = docs.lines().map(str::to_string).collect();
     if let Some(out) = with_head(&content, &head) {
         md::write_atomic(&sheet, &out)?;
         log.info("agent", &format!("linked {}", sheet.display()));
@@ -743,32 +602,15 @@ fn vault_rel(vault: &Path, file: &Path) -> String {
     t
 }
 
-/// One project's agent sheet, created if absent, with the home link `ensure_all` would give
-/// it; a [`one_sheet`] project's own sheet.
-///
-/// The on-demand path for `ptask --agent`, and it goes through `ensure` rather than
-/// `project_tasks::ensure_task_sheet`: that one scaffolds a bare sheet with no link home.
-pub fn ensure_for(p: &crate::config::Profile, dir: &Path, project: &str) -> Result<PathBuf> {
-    if one_sheet(dir) {
-        return crate::project_tasks::ensure_task_sheet(dir, project);
-    }
-    let home = crate::project_tasks::task_sheet(dir)
-        .map(|s| vault_rel(&p.vault, &s))
-        .unwrap_or_default();
-    ensure(dir, project, &home)?;
-    Ok(sheet_path(dir))
-}
-
-/// Give every project in every profile its agent sheet, and its human sheet the link.
+/// Give every project's sheet in every profile its docs list.
 ///
 /// Runs from `notes board` (so also from every `notes today`) rather than a one-off
-/// migration, because "static" has to mean a project created tomorrow has one too. Both
-/// halves are no-ops once satisfied, so the steady-state cost per project is a read of its
-/// sheet and `docs/`, and a few stats.
+/// migration, so a project created tomorrow is linked too. A no-op once satisfied, so the
+/// steady-state cost per project is a read of its sheet and `docs/`, and a few stats.
 ///
 /// A profile that fails to resolve is skipped rather than fatal - the rule `write` already
 /// follows, because one broken org must not stop the daily note being written.
-pub fn ensure_all(log: &Logger) -> Result<usize> {
+pub fn link_all(log: &Logger) -> Result<usize> {
     let mut n = 0usize;
     let reg = project_map::cached();
     for name in crate::config::all_profile_names()? {
@@ -776,20 +618,16 @@ pub fn ensure_all(log: &Logger) -> Result<usize> {
             continue;
         };
         for (proj, summary) in crate::daily::discover_project_dirs(&p) {
-            let Some(dir) = summary.parent() else {
+            // No task sheet means nothing to link from: a prose brief is not a started project.
+            let Some(dir) = summary
+                .parent()
+                .filter(|d| crate::project_tasks::task_sheet(d).is_some())
+            else {
                 continue;
             };
-            // No task sheet means nothing to link from. A prose
-            // brief is not a project that has started; scaffolding into it would put an
-            // agent board on something with no task section to put work in.
-            let Some(human) = crate::project_tasks::task_sheet(dir) else {
-                continue;
-            };
-            let human_home = vault_rel(&p.vault, &human);
-            let agent_home = vault_rel(&p.vault, &sheet_path(dir));
             let repo = reg.as_deref().and_then(|r| repo_docs(r, &proj, &p.vault));
             let docs = docs_list(&p.vault, dir, repo.as_ref());
-            if ensure_pair(log, dir, &proj, &human_home, &agent_home, &docs).is_ok() {
+            if link_docs(log, dir, &docs).is_ok() {
                 n += 1;
             }
         }
@@ -801,33 +639,78 @@ pub fn ensure_all(log: &Logger) -> Result<usize> {
     Ok(n)
 }
 
+/// Test fixtures: a project's agent-owned rows, which sit on its one sheet tagged
+/// `#owner/agent`.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use super::Lane;
+    use crate::md;
+    use std::path::Path;
+
+    /// `rows` with every top-level task line tagged `#owner/agent`; any other line as it is.
+    pub(crate) fn agent_rows(rows: &str) -> String {
+        rows.lines()
+            .map(|l| {
+                if md::is_task(l) && !l.starts_with(' ') && super::owner_of(l).is_none() {
+                    md::add_tag(l, &Lane::Agent.owner_tag())
+                } else {
+                    l.to_string()
+                }
+            })
+            .map(|l| l + "\n")
+            .collect()
+    }
+
+    /// The rows under `board`'s `## Tasks` (or all of `board` when it has none) added to the
+    /// sheet `dir/README.md` as agent-owned rows: above its `---` when its Tasks has one, else
+    /// at the section's end.
+    pub(crate) fn add_agent_rows(dir: &Path, board: &str) {
+        let b: Vec<&str> = board.lines().collect();
+        let rows = match md::section_span(&b, crate::sheet::TASKS) {
+            Some(span) => b[span].join("\n"),
+            None => board.to_string(),
+        };
+        let rows = agent_rows(&rows);
+        let path = dir.join("README.md");
+        let sheet = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = sheet.lines().collect();
+        let span = md::section_span(&lines, crate::sheet::TASKS)
+            .unwrap_or_else(|| panic!("no ## Tasks in {}", path.display()));
+        let mut at = span
+            .clone()
+            .find(|&i| lines[i].trim_end() == "---")
+            .unwrap_or(span.end);
+        while at > span.start && lines[at - 1].trim().is_empty() {
+            at -= 1;
+        }
+        let mut out: Vec<String> = lines[..at].iter().map(|l| l.to_string()).collect();
+        out.extend(
+            rows.lines()
+                .filter(|l| !l.trim().is_empty())
+                .map(str::to_string),
+        );
+        out.extend(lines[at..].iter().map(|l| l.to_string()));
+        std::fs::write(&path, out.join("\n") + "\n").unwrap();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_lane_resolves_to_a_directory_one_level_apart() {
-        let p = Path::new("/v/projects/current/demo");
-        assert_eq!(Lane::Human.dir(p), p);
-        assert_eq!(Lane::Agent.dir(p), p.join("agent"));
-        // The agent sheet sits where `sheet_path` puts it, so the board and `ptask --agent`
-        // cannot disagree about which file the lane is.
-        assert_eq!(Lane::Agent.dir(p).join("README.md"), sheet_path(p));
-    }
-
-    #[test]
-    fn a_rows_owner_is_its_owner_tag_else_its_files_lane() {
+    fn a_rows_owner_is_its_owner_tag_else_the_human() {
         let tagged = "- [ ] fix(x): y #high #owner/Agent <!-- id:dm-1 -->";
         assert_eq!(owner_of(tagged), Some(Lane::Agent));
-        assert_eq!(owner_or(tagged, Lane::Human), Lane::Agent);
-        // NEGATIVE CONTROL: no tag, a tag in the proof stamp, or a value that is no lane: the file.
+        assert_eq!(owner(tagged), Lane::Agent);
+        // NEGATIVE CONTROL: no tag, a tag in the proof stamp, or a value that is no lane: the human.
         for line in [
             "- [ ] fix(x): y #high <!-- id:dm-1 -->",
             "- [x] fix(x): y #high <!-- id:dm-1 moved from #owner/agent -->",
             "- [ ] fix(x): y #owner/bob <!-- id:dm-1 -->",
         ] {
             assert_eq!(owner_of(line), None, "{line}");
-            assert_eq!(owner_or(line, Lane::Human), Lane::Human, "{line}");
+            assert_eq!(owner(line), Lane::Human, "{line}");
         }
         assert_eq!(
             owner_words("- [ ] a #owner/bob #owner/human"),
@@ -852,85 +735,33 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_board_is_the_human_skeleton_less_its_slot() {
-        let b = body("notes-cockpit", "lab/projects/current/notes-cockpit/README");
-        assert!(
-            b.starts_with("# notes-cockpit - agent board\nHuman sheet: "),
-            "{b}"
+    fn with_owner_tags_the_row_line_of_a_multi_line_text_never_its_detail() {
+        assert_eq!(
+            with_owner("fix(x): y\n  detail", Some(Lane::Agent)).unwrap(),
+            "fix(x): y #owner/agent\n  detail"
         );
-        assert!(
-            !b.contains("Version:"),
-            "the board follows its sheet's version:\n{b}"
-        );
-        assert!(b.ends_with(&crate::sheet::board_skeleton()), "{b}");
-        assert!(
-            !b.lines().any(crate::md::is_empty_unchecked),
-            "no slot on a board:\n{b}"
-        );
-        // The human's reader must find the section, or nothing downstream sees this file.
-        assert!(crate::sheet::has_tasks(&b), "{b}");
     }
 
     #[test]
-    fn a_sheet_outside_the_vault_gets_no_dangling_link() {
-        // Same rule `board::link_for` follows: an unlinked heading is a cosmetic loss, a
-        // dangling wikilink is a broken promise.
-        let b = body("stray", "");
-        assert!(!b.contains("Human sheet:"), "{b}");
-        assert!(crate::sheet::has_tasks(&b), "{b}");
-    }
-
-    #[test]
-    fn the_link_lands_directly_under_the_version_line() {
+    fn the_docs_list_lands_directly_under_the_version_line() {
         let sheet = "# demo\nVersion: v0.0.2\n\n## Tasks\n- [ ] a\n";
-        let out = with_head(sheet, &[link_line("lab/p/demo/agent/README")]).unwrap();
-        let lines: Vec<&str> = out.lines().collect();
-        assert_eq!(lines[0], "# demo");
-        assert_eq!(lines[1], "Version: v0.0.2");
-        assert!(
-            lines[2].starts_with("Agents: [[lab/p/demo/agent/README|agent board]]"),
-            "{out}"
+        let head = ["Docs:".to_string(), "- [[x|new]]".to_string()];
+        let out = with_head(sheet, &head).unwrap();
+        assert_eq!(
+            out,
+            "# demo\nVersion: v0.0.2\nDocs:\n- [[x|new]]\n\n## Tasks\n- [ ] a\n"
         );
-        assert!(
-            lines[2].contains("[[lab/projects/agent-board|all projects]]"),
-            "{out}"
-        );
-        // and the section is untouched below it
-        assert!(out.contains("## Tasks\n- [ ] a\n"), "{out}");
-    }
-
-    #[test]
-    fn re_linking_replaces_rather_than_stacks() {
         // This runs on every `notes today`. An append would grow the head without bound.
-        let sheet = "# demo\nVersion: v0.0.2\n\n## Tasks\n";
-        let once = with_head(sheet, &[link_line("lab/p/demo/agent/README")]).unwrap();
-        assert!(
-            with_head(&once, &[link_line("lab/p/demo/agent/README")]).is_none(),
-            "no rewrite"
-        );
-        assert_eq!(once.matches("Agents: ").count(), 1, "{once}");
-    }
-
-    #[test]
-    fn a_moved_board_moves_the_link_with_it() {
-        // The old line is replaced, never left pointing at a board that is gone.
-        let rolled = "# demo\nVersion: v0.0.3\nAgents: [[lab/p/demo/agent/README|agent board]] - [[lab/projects/agent-board|all projects]]\n\n## Tasks\n";
-        let out = with_head(rolled, &[link_line("lab/p/demo/agent/README")]);
-        assert!(out.is_none(), "same target, so no write: {out:?}");
-
-        let moved = with_head(rolled, &[link_line("lab/other/demo/agent/README")]).unwrap();
-        assert_eq!(moved.matches("Agents: ").count(), 1, "{moved}");
-        assert!(moved.contains("lab/other/demo/agent/README"), "{moved}");
-        assert!(!moved.contains("lab/p/demo/agent/README"), "{moved}");
+        assert!(with_head(&out, &head).is_none(), "no rewrite");
     }
 
     // THE NEGATIVE CONTROL. A prose brief with no `Version:` line is NOT a task sheet
-    // (`sheet_path` accepts a README only when it declares one), and stamping a link onto
+    // (`task_sheet` accepts a README only when it declares one), and stamping a link onto
     // one would write into a file this feature has no business touching.
     #[test]
     fn a_sheet_with_no_version_line_is_never_stamped() {
         let prose = "# gsuite-comms\n\nMake GSuite manageable across 6+ accounts.\n";
-        assert!(with_head(prose, &[link_line("lab/p/x/agent/README")]).is_none());
+        assert!(with_head(prose, &["Docs:".to_string(), "- [[x|new]]".to_string()]).is_none());
     }
 
     /// A fresh dir under the temp dir, unique per test thread, with `files` written empty.
@@ -1055,15 +886,10 @@ mod tests {
     }
 
     #[test]
-    fn the_docs_list_sits_under_agents_and_rewrites_in_place() {
-        let head: Vec<String> = [
-            link_line("lab/p/demo/agent/README").as_str(),
-            "Docs:",
-            "- [[x|new]]",
-            "- [two](https://x/two.md)",
-        ]
-        .map(str::to_string)
-        .into();
+    fn the_docs_list_rewrites_in_place() {
+        let head: Vec<String> = ["Docs:", "- [[x|new]]", "- [two](https://x/two.md)"]
+            .map(str::to_string)
+            .into();
         // From the old one-line form, and from a longer list: the old items all go, and the
         // body below (its blank line, its task rows) stays.
         for sheet in [
@@ -1073,8 +899,7 @@ mod tests {
             let out = with_head(sheet, &head).unwrap();
             assert_eq!(
                 out,
-                "# demo\nVersion: v0.0.2\nAgents: [[lab/p/demo/agent/README|agent board]] - \
-                 [[lab/projects/agent-board|all projects]]\nDocs:\n- [[x|new]]\n\
+                "# demo\nVersion: v0.0.2\nDocs:\n- [[x|new]]\n\
                  - [two](https://x/two.md)\n\n## Tasks\n- [ ] a\n"
             );
             assert!(with_head(&out, &head).is_none(), "idempotent");
@@ -1100,15 +925,12 @@ mod tests {
     #[test]
     fn a_docs_word_below_the_head_is_not_the_head_line() {
         // Only the head is code-owned; a row or note further down is the human's.
-        // A stray `Agents:` line below it is still cleaned, as with_link did.
-        let sheet =
-            "# demo\nVersion: v0.0.2\n\n## Notes\nDocs: keep me\n- mine too\nAgents: stray\n";
+        let sheet = "# demo\nVersion: v0.0.2\n\n## Notes\nDocs: keep me\n- mine too\n";
         let out = with_head(sheet, &["Docs:\n- [[x|new]]".to_string()]).unwrap();
         assert!(
             out.contains("## Notes\nDocs: keep me\n- mine too\n"),
             "{out}"
         );
-        assert!(!out.contains("Agents: stray"), "{out}");
     }
 
     #[test]
@@ -1369,33 +1191,5 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&checkout);
         let _ = fs::remove_dir_all(&vault);
-    }
-
-    #[test]
-    fn ensure_creates_once_and_then_leaves_it_alone() {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-sheet-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-
-        assert!(ensure(&dir, "demo", "lab/p/demo/README").unwrap());
-        let path = sheet_path(&dir);
-        // Whatever the agents put here must survive every later `notes board`.
-        fs::write(
-            &path,
-            "# demo - agent board\n\n## Tasks\n- [ ] work in flight\n",
-        )
-        .unwrap();
-        assert!(!ensure(&dir, "demo", "lab/p/demo/README").unwrap());
-        assert!(
-            fs::read_to_string(&path)
-                .unwrap()
-                .contains("work in flight"),
-            "an existing sheet is never rewritten"
-        );
-        let _ = fs::remove_dir_all(&dir);
     }
 }

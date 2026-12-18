@@ -67,19 +67,18 @@ fn target_repo(line: &str) -> Option<String> {
     })
 }
 
-/// The open rows (on any of `lanes`) with an id that `text` overlaps, best first, each with its
+/// The open rows of the sheet `content` with an id that `text` overlaps, best first, each with its
 /// [`share`]: at or above [`OVERLAP_MIN`], [`OVERLAP_WORDS`] title words in common, no names
 /// that differ (both rows naming units, ids or dates, neither set within the other, are two rows of
 /// one template, as [`near_twin`] reads them; a rewrite that names one more is the same work), and
 /// no two target repos ([`target_repo`]): the same words filed against another repo are other work.
-pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, String)> {
+pub(super) fn candidates(content: &str, text: &str) -> Vec<(usize, String)> {
     let line = format!("- [ ] {text}");
     let (_, want) = title_words(&line);
     let own = bare_names(&line);
     let own_repo = target_repo(&line);
-    let mut hits: Vec<(usize, String)> = lanes
-        .iter()
-        .flat_map(|(_, content)| sheet::open_rows(content))
+    let mut hits: Vec<(usize, String)> = sheet::open_rows(content)
+        .into_iter()
         .filter_map(|(_, l)| {
             let id = md::row_id(l)?;
             let (_, have) = title_words(l);
@@ -142,8 +141,8 @@ pub(super) fn holders(
 /// cannot be asked is warned about and the row files without the check.
 pub(super) fn overlap(p: &Profile, name: &str, text: &str, writer: &Writer) -> Option<String> {
     let bin = writer.queue.as_deref()?;
-    let hits = match both_lanes(p, name) {
-        Ok(lanes) => candidates(&lanes, text),
+    let hits = match sheet_text(p, name) {
+        Ok(content) => candidates(&content, text),
         Err(e) => {
             eprintln!("could not read {name}'s rows for overlapping live work: {e}");
             return None;
@@ -171,9 +170,9 @@ pub(super) fn overlap(p: &Profile, name: &str, text: &str, writer: &Writer) -> O
 mod tests {
     use super::*;
 
-    fn board(rows: &[&str]) -> Vec<(Lane, String)> {
+    fn board(rows: &[&str]) -> String {
         let body: String = rows.iter().map(|r| format!("{r}\n")).collect();
-        vec![(Lane::Agent, format!("# B\n\n## Tasks\n\n{body}"))]
+        format!("# B\n\n## Tasks\n\n{body}")
     }
 
     const PHASES: [&str; 3] = [

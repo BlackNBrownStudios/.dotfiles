@@ -217,7 +217,7 @@ class Record:
             row = row or i.get("row")
         if row:
             board, _, rid = row.partition(":")
-            steps.append((f"drop row {row}", ["notes", "ptask", board, "--agent", "drop", rid, "--why", WALK_WHY]))
+            steps.append((f"drop row {row}", ["notes", "ptask", board, "--owner", "agent", "drop", rid, "--why", WALK_WHY]))
         for what, argv in steps:
             rc, out, err = self.run(argv)
             if rc != 0:

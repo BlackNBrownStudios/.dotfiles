@@ -7,8 +7,9 @@
 # health: the fleet's parts joined to the watches that probe them. The parts list and each watch's
 # `flows:` names come from sentinel-manifest, a watch's reading from Sentinel's own <watch>.state
 # (the files triage reads), so this runs no probe and asks no model. A watch with no reading yet
-# (state "new") is not a live probe: it shows beside its part but does not make it covered.
-# Rows: "<part> TAB <OK|TRIP/Q|TRIP|ERROR|UNCOVERED> TAB <watch=STATE, ...>", then "! TAB <watch> TAB <name>"
+# (state "new") is not a live probe: it shows beside its part but does not make it covered, and is
+# PENDING while Sentinel's state is too young to have read it (findings.rs pending_tags).
+# Rows: "<part> TAB <OK|TRIP/Q|TRIP|ERROR|PENDING|UNCOVERED> TAB <watch=STATE, ...>", then "! TAB <watch> TAB <name>"
 # for a `flows:` name that is no part (a renamed Flows row, or a part left out of the list).
 health_rows() {
   local parts tags w p s lastrun err rc
@@ -36,7 +37,7 @@ health_rows() {
     printf '%s\t%s\t%s\n' "$w" "$p" "${s:-new}"
   done <<<"$tags")
   # The join and each part's worst reading: bench_store health-rows (src/bench/findings.rs).
-  bench_store health-rows --parts <(printf '%s\n' "$parts") --tags <(printf '%s' "$tags")
+  bench_store health-rows --parts <(printf '%s\n' "$parts") --tags <(printf '%s' "$tags") --watches "$TRIAGE_WATCHES" --state "$TRIAGE_WATCH_STATE" ${BENCH_NOW:+--now "$BENCH_NOW"}
 }
 
 cmd_health() {
@@ -48,9 +49,9 @@ cmd_health() {
     esac
     shift
   done
-  rows=$(health_rows) || return 1
+  rows=$(health_rows) || { [ "$cov" = 0 ] || echo "unreadable: fleet-bench health could not join the parts to their watches"; return 1; }
   if [ "$cov" = 1 ]; then
-    rows=$(awk -F'\t' '$1 == "!" { print "stale flows name: " $2 " names " $3; next } $2 == "UNCOVERED" { print $1 }' <<<"$rows")
+    rows=$(bench_store health-coverage --rows <(printf '%s\n' "$rows")) || { echo "unreadable: fleet-bench store health-coverage failed"; return 1; }
     [ -z "$rows" ] || { echo "$rows"; return 1; }
     return 0
   fi
@@ -59,9 +60,9 @@ cmd_health() {
     { n++; c[$2]++; if ($2 == "TRIP" || $2 == "ERROR") bad = bad (bad == "" ? "" : ", ") $1
       if ($2 == "TRIP/Q") q = q (q == "" ? "" : ", ") $1 }
     END {
-      v = (c["TRIP"] + c["ERROR"] > 0) ? "RED" : (c["UNCOVERED"] + c["TRIP/Q"] + stale > 0) ? "GAPS" : "GREEN"
+      v = (c["TRIP"] + c["ERROR"] > 0) ? "RED" : (c["UNCOVERED"] + c["TRIP/Q"] + c["PENDING"] + stale > 0) ? "GAPS" : "GREEN"
       printf "fleet health %s: %d parts, %d OK, %d TRIP, %d ERROR, %d UNCOVERED", v, n, c["OK"], c["TRIP"], c["ERROR"], c["UNCOVERED"]
-      if (c["TRIP/Q"] > 0) printf ", %d TRIP/Q", c["TRIP/Q"]
+      if (c["TRIP/Q"] > 0) printf ", %d TRIP/Q", c["TRIP/Q"]; if (c["PENDING"] > 0) printf ", %d PENDING", c["PENDING"]
       if (bad != "") printf " (down: %s)", bad
       if (q != "") printf " (quarantined: %s)", q
       if (stale > 0) printf ", %d stale flows names", stale

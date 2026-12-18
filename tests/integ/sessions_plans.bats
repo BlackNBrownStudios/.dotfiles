@@ -111,3 +111,11 @@ MD
   run "$SUBJECT" plans board -n 0
   assert_failure 2
 }
+
+@test "a topic of more than three terms needs three shared with a title, so a long prompt's chance pair matches nothing" {
+  run "$SUBJECT" plans --brief agent-runtime runner another pool
+  assert_success
+  assert_output ""
+  run "$SUBJECT" plans --brief runner queueing pool another
+  assert_output --partial "dotfiles PRs land in minutes again"
+}

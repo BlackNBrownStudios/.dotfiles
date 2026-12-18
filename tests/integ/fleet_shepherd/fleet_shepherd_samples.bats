@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-shepherd samples (lib/samples.sh): the acting samples besides close: the shared-red owner item, budget, PR park, pace lines, sweep-cancel and ghost-runs.
+# fleet-shepherd samples (src/shepherd/, lib/check.sh): the acting samples besides close: the shared-red owner item, budget, PR park, pace lines, sweep-cancel and ghost-runs.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
 # shard-seconds: 59 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
@@ -254,7 +254,7 @@ esac'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
   run cat "$HOME/notes.calls"
-  assert_output --partial '--profile bnb ptask unity-core-playground --agent edit ucp-71 --detail Also red on several branches at once'
+  assert_output --partial '--profile bnb ptask unity-core-playground --owner agent edit ucp-71 --detail Also red on several branches at once'
   assert_output --partial 'P.Tests.FooTests.Qux red on 3 branches in 2h: a, b, c'
   grep -q 'appended to board row ucp-71 on unity-core-playground, which owns a red in FooTests' "$FLEET_SHEPHERD_DIR/log.md"
   # the next check keeps both episodes on that row: nothing filed, nothing appended twice
@@ -296,7 +296,7 @@ esac'
   assert_line --partial 'is owned by queue item fix-foo'
   refute grep -q '^retask' "$HOME/aq.calls"
   run cat "$HOME/notes.calls"
-  assert_output --partial '--agent edit ucp-5 --detail Also red on several branches at once'
+  assert_output --partial '--owner agent edit ucp-5 --detail Also red on several branches at once'
   # an open fix row no live item works owns it as a row
   class_round '{"project":"unity-core-playground","slug":"other","task":"x"}'
   assert_line --partial 'is owned by board row ucp-5 on unity-core-playground'

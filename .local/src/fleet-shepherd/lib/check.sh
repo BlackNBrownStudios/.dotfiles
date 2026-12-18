@@ -275,11 +275,9 @@ limit_due() {
   while IFS=$'\t' read -r target pane move account; do
     re="$LIMIT_RE"
     [ "$account" = gateway ] && re="$re|$GATEWAY_LIMIT_RE"
-    # A worker's pane is read on the worker (pane_run, the ssh path say uses): its target's
+    # A worker's pane is read on the worker (the ssh path say uses): its target's
     # <host>@<server> names no tmux server here, so the read failed and the row got no line (ar-8762).
-    host="$(pane_host "$target")"; server="$(pane_server "$target")"
-    [ "$host" = - ] || pane_lib || continue
-    grep -qiE "$re" <<<"$(pane_run "$host" tmux ${server:+-L "$server"} capture-pane -p -t "$pane" 2>/dev/null \
+    grep -qiE "$re" <<<"$(shep_store pane-capture --target "$target" --pane "$pane" 2>/dev/null \
       | grep -v '^[[:space:]]*$' | tail -n 6)" || continue
     if [ "$account" = gateway ] && [ -n "$room_name" ]; then
       echo "limit: $target [$pane] stopped on its gateway budget; then: $move --to $room_name"

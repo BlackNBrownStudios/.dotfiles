@@ -6,7 +6,7 @@
 # row FAILS the fast tier, rather than being silently uncovered.
 #
 # Why a manifest at all, when .tmux.conf already lists the binds? Because .tmux.conf cannot
-# say what a panel IS. `kind` is the case in point: bind S points at $HOME/.local/bin/
+# say what a panel IS. `kind` is the case in point: bind g points at $HOME/.local/bin/
 # agent-panel, a cargo-installed Rust binary that is not a tracked file, so a naive
 # "$HOME/ -> repo root, then stat it" check fails on it and on nothing else.
 #
@@ -18,7 +18,7 @@
 #   kind      script      a tracked, executable file in this repo
 #             bin-symlink a .local/bin symlink into .local/src (dispatch alias)
 #             rust-bin    a cargo-installed binary; only its crate is in the repo
-#   geometry  the TARGET class: FULL | WIDE | SMALL | SIDE (panel_geometry_class)
+#   geometry  the TARGET class: FULL | WIDE | SMALL (panel_geometry_class)
 #             Several panels do not sit at their target yet; the geometry ratchet counts
 #             them down. .tmux.conf is normalised to %hidden constants in one late pass,
 #             deliberately AFTER every script draws its own --border, so adding -B can
@@ -30,7 +30,7 @@
 root    f     script       WIDE     .local/src/tmux/sessionizer.sh        -
 root    P     bin-symlink  WIDE     .local/src/tmux/servers.sh            pick
 root    A     script       FULL     .local/src/tmux/scratch.sh            open #{q:pane_current_path}
-root    S     rust-bin     SIDE     .local/src/agent-panel                -
+root    g     rust-bin     FULL     .local/src/agent-panel                -
 root    C-g   script       FULL     .local/src/tmux/fleet.sh              -
 root    p     script       FULL     .local/src/tmux/projects.sh           -
 root    y     script       FULL     .local/src/tmux/questions.sh          -
