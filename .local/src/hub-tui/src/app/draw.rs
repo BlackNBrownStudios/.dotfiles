@@ -467,10 +467,7 @@ impl App {
         let now = self.now();
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
-            (Tab::Overview, _, i) => (
-                crate::overviewtab::page(i.as_ref(), self.widget_cards(), self.p, w),
-                vec![],
-            ),
+            (Tab::Overview, _, i) => self.root_page(i.as_ref(), w),
             (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
             (Tab::Projects, ..) if !self.pv.open => self.projects_page(w),
             // One project's card stays on top of its rows; Board has the tab's strip. Only
@@ -528,6 +525,16 @@ impl App {
             vec![Line::styled(format!("Reading {what}..."), self.p.dim())],
             vec![],
         )
+    }
+
+    /// The Overview: every site's headline cards, the vitals and the Directory (`overviewtab::page`).
+    fn root_page(
+        &self,
+        i: Option<&Infra>,
+        w: usize,
+    ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+        let cards = self.widget_cards();
+        (crate::overviewtab::page(i, cards, self.p, w), vec![])
     }
 
     /// Home: the cards, the night shift and the open proposals on one page.
