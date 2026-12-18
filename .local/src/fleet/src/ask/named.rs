@@ -6,77 +6,106 @@
 
 use super::board::task_row;
 use super::deliver::answer_row;
-use super::due::rows_named;
+use super::due::{project_codes, rows_named};
 use super::route::board_of;
 use super::sys::{self, Env, Opt};
 use agent_core::asks::Ask;
 
-/// The word that names rows to reopen; the rows follow it, joined by commas or "and".
+/// The word that names rows to reopen when it leads the text; the rows follow it, joined by commas
+/// or "and".
 const VERB: &str = "reopen";
 
-/// Every row `text` names right after the word "reopen" (`rows_named`'s ids for the tracker
-/// `codes`), each once, in order, but `own`: reopening the asking row is the plain answer.
+/// Every row `text` names right after a leading "reopen" (`rows_named`'s ids for the tracker
+/// `codes`), each once, in order, but `own`: reopening the asking row is the plain answer. None when
+/// "reopen" does not lead: "do not reopen ar-1" and "never reopen ar-1" name nothing to reopen.
 fn rows_after_verb(codes: &[String], text: &str, own: &str) -> Vec<String> {
+    let mut words = text.split_whitespace();
+    let bare = |w: &str| {
+        w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-')
+            .to_string()
+    };
+    let Some(first) = words.next() else {
+        return Vec::new();
+    };
     let mut out: Vec<String> = Vec::new();
-    let mut after = false;
-    for word in text.split_whitespace() {
-        let bare = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '-');
-        if bare.eq_ignore_ascii_case(VERB) {
-            after = true;
-        } else if after {
-            let rows = rows_named(codes, bare);
-            if let [r] = rows.as_slice() {
-                if r != own && !out.contains(r) {
-                    out.push(r.clone());
-                }
-            } else if !bare.eq_ignore_ascii_case("and") && !bare.is_empty() {
-                after = false;
-            }
+    // A sentence ends the list: "reopen. ucp-4641 waits" names nothing to reopen.
+    let ends = |w: &str| w.ends_with(['.', ';', ':', '!', '?']);
+    if !bare(first).eq_ignore_ascii_case(VERB) || ends(first) {
+        return out;
+    }
+    for word in words {
+        let b = bare(word);
+        match rows_named(codes, &b).as_slice() {
+            [r] if r != own && !out.contains(r) => out.push(r.clone()),
+            [_] => {}
+            _ if b.eq_ignore_ascii_case("and") => {}
+            _ => break,
         }
-        // A sentence ends the list: "reopen. ucp-4641 waits" names nothing to reopen.
-        if word.ends_with(['.', ';', ':', '!', '?']) {
-            after = false;
+        if ends(word) {
+            break;
         }
     }
     out
 }
 
-/// The board rows an answer tells delivery to reopen: those named after "reopen" in the answer
-/// or in the note of the option it picks, not the asking row. None, at no cost, when neither says
-/// "reopen".
-pub(super) fn rows_to_reopen(ask: &Ask, answer: &str) -> (Vec<String>, Vec<String>) {
+/// What an answer that names rows to reopen asks of delivery: the rows, and the asking row (the
+/// ask's task, its queue item's row for a slug) that waits on them.
+#[derive(Default)]
+pub(super) struct Named {
+    pub rows: Vec<String>,
+    own: Option<String>,
+}
+
+/// The board rows an answer tells delivery to reopen: those named after a leading "reopen" in the
+/// answer or in the note of the option it picks, not the asking row. None, at no cost, when neither
+/// says "reopen".
+pub(super) fn rows_to_reopen(env: &Env, ask: &Ask, answer: &str) -> Named {
     let note = ask.picked_note(answer);
     if !format!("{answer} {note}").to_lowercase().contains(VERB) {
-        return (Vec::new(), Vec::new());
+        return Named::default();
     }
-    let codes: Vec<String> = sys::bash(&["project-name.sh"], "project_codes", &[], &Opt::quiet())
-        .out
-        .trim()
-        .split('|')
-        .filter(|c| !c.is_empty())
-        .map(str::to_string)
-        .collect();
+    let codes = project_codes();
     let task = ask.get("task");
-    let mut rows = rows_after_verb(&codes, answer, task);
-    for r in rows_after_verb(&codes, note, task) {
+    let own = task_row(env, &codes, task);
+    let skip = own.as_deref().unwrap_or(task);
+    let mut rows = rows_after_verb(&codes, answer, skip);
+    for r in rows_after_verb(&codes, note, skip) {
         if !rows.contains(&r) {
             rows.push(r);
         }
     }
-    (rows, codes)
+    Named { rows, own }
 }
 
-/// `notes [--profile p] ptask <board> --owner agent <more...>` on the ask's board.
-fn ptask<'a>(ask: &'a Ask, board: &'a str, more: &[&'a str]) -> sys::Ran {
+/// The notes board `row` lives on: its code's project's board (project-name.sh `project_of_code`,
+/// then `project_board`, else that project), else the ask's own board for a code the map lacks.
+fn board_of_row(ask: &Ask, row: &str) -> String {
+    let code = row.rsplit_once('-').map_or("", |(c, _)| c);
+    let script = r#"p=$(project_of_code "$1"); [ -n "$p" ] || exit 0; b=$(project_board "$p"); printf '%s' "${b:-$p}""#;
+    let r = sys::bash(&["project-name.sh"], script, &[code], &Opt::quiet());
+    Some(r.out.trim().to_string())
+        .filter(|b| r.ok() && !b.is_empty())
+        .unwrap_or_else(|| board_of(ask))
+}
+
+/// `notes [--profile p] ptask <row's board> --owner agent <more...> <row>`.
+fn ptask(ask: &Ask, more: &[&str], row: &str) -> sys::Ran {
+    let board = board_of_row(ask, row);
     let mut w = vec!["notes"];
     let profile = ask.get("profile");
     if !profile.is_empty() {
         w.extend(["--profile", profile]);
     }
-    w.extend(["ptask", board, "--owner", "agent"]);
+    w.extend(["ptask", board.as_str(), "--owner", "agent"]);
     w.extend_from_slice(more);
+    w.push(row);
+    quiet_run(&w)
+}
+
+/// Run `w`, its output and stderr captured, printing nothing.
+fn quiet_run(w: &[&str]) -> sys::Ran {
     sys::run(
-        &w,
+        w,
         &Opt {
             quiet: true,
             capture_err: true,
@@ -101,68 +130,88 @@ pub(super) struct Reopened {
     pub note: Vec<String>,
 }
 
-/// Reopen each named row on the ask's board, or file a row saying it could not; hold the asking
-/// row (the ask's task) with `#after/<row>` for each, which reads pending while the row is open and
-/// dead when it could not be reopened, so dispatch promotes the asker in neither case; and return
-/// each queue item the answer would have released (`held`) to its row behind the rows reopened.
+/// Reopen each named row on its board, holding the asking row on them and returning the items the
+/// answer would have released (`held`) behind them: reopen_each, gate_asker, return_held.
 pub(super) fn reopen_rows(
     env: &Env,
     ask: &Ask,
     answer: &str,
     by: &str,
-    rows: &[String],
-    codes: &[String],
+    named: &Named,
     held: &[String],
 ) -> Reopened {
     let mut r = Reopened::default();
-    let board = board_of(ask);
-    let id = ask.get("id");
-    let why = format!("ask {id} answered {}", first_words(answer));
+    let open = reopen_each(ask, answer, by, &named.rows, &mut r);
+    if let Some(own) = &named.own {
+        gate_asker(ask, own, &named.rows, &mut r);
+    }
+    return_held(env, ask, answer, held, &open, &mut r);
+    r
+}
+
+/// Reopen each row, or file a row saying it could not: the rows reopened.
+fn reopen_each<'a>(
+    ask: &Ask,
+    answer: &str,
+    by: &str,
+    rows: &'a [String],
+    r: &mut Reopened,
+) -> Vec<&'a str> {
+    let why = format!("ask {} answered {}", ask.get("id"), first_words(answer));
     let mut open = Vec::new();
     for row in rows {
-        let ran = ptask(ask, &board, &["reopen", "--why", &why, row]);
+        let ran = ptask(ask, &["reopen", "--why", &why], row);
         if ran.ok() {
             r.went.push(format!("reopened {row}"));
             open.push(row.as_str());
+            continue;
+        }
+        let cannot = format!("could not reopen {row}: {}", why_not(&ran));
+        match answer_row(ask, answer, by, &cannot) {
+            Ok(()) => r.went.push(format!("a board row says it {cannot}")),
+            Err(e) => r.note.push(format!("{cannot}, and {e}")),
+        }
+    }
+    open
+}
+
+/// Tag the asking row `own` `#after/<row>` for each row: pending while the row is open, dead when
+/// it could not be reopened, so dispatch promotes the asker in neither case.
+fn gate_asker(ask: &Ask, own: &str, rows: &[String], r: &mut Reopened) {
+    for row in rows {
+        let tag = format!("after/{row}");
+        let ran = ptask(ask, &["tag", "--add", &tag], own);
+        if ran.ok() {
+            r.went.push(format!("{own} waits on #{tag}"));
         } else {
-            let cannot = format!("could not reopen {row}: {}", why_not(&ran));
-            match answer_row(ask, answer, by, &cannot) {
-                Ok(()) => r.went.push(format!("a board row says it {cannot}")),
-                Err(e) => r.note.push(format!("{cannot}, and {e}")),
-            }
+            r.note
+                .push(format!("{own} was not gated #{tag}: {}", why_not(&ran)));
         }
     }
-    if let Some(own) = task_row(env, codes, ask.get("task")) {
-        for row in rows {
-            let tag = format!("after/{row}");
-            let ran = ptask(ask, &board, &["tag", "--add", &tag, &own]);
-            if ran.ok() {
-                r.went.push(format!("{own} waits on #{tag}"));
-            } else {
-                r.note
-                    .push(format!("{own} was not gated #{tag}: {}", why_not(&ran)));
-            }
-        }
-    }
-    let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
+}
+
+/// Return each held queue item to its row (`<queue> return`), gated on the rows reopened, so it
+/// starts after them and not now.
+fn return_held(
+    env: &Env,
+    ask: &Ask,
+    answer: &str,
+    held: &[String],
+    open: &[&str],
+    r: &mut Reopened,
+) {
+    let back = format!(
+        "ask {} answered {}, which reopened another row",
+        ask.get("id"),
+        first_words(answer)
+    );
+    let gates: Vec<String> = open.iter().map(|o| format!("after/{o}")).collect();
     for slug in held {
-        let back = format!(
-            "ask {id} answered {}, which reopened another row",
-            first_words(answer)
-        );
         let mut more = vec!["return", slug.as_str(), "--why", &back];
-        let gates: Vec<String> = open.iter().map(|o| format!("after/{o}")).collect();
         for g in &gates {
             more.extend(["--gate", g.as_str()]);
         }
-        let ran = sys::run(
-            &sys::with(q, &more),
-            &Opt {
-                quiet: true,
-                capture_err: true,
-                ..Opt::default()
-            },
-        );
+        let ran = quiet_run(&sys::with(env.ctx.s("AGENT_ASK_QUEUE_CMD"), &more));
         if ran.ok() {
             r.went.push(format!("returned {slug} to its row"));
         } else {
@@ -170,7 +219,6 @@ pub(super) fn reopen_rows(
                 .push(format!("{slug} was not returned: {}", why_not(&ran)));
         }
     }
-    r
 }
 
 /// The answer's first 80 characters, one line, for a `--why`.
@@ -188,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rows_after_reopen_are_named_not_the_asker_nor_rows_elsewhere() {
+    fn the_rows_after_a_leading_reopen_are_named_not_the_asker_nor_rows_elsewhere() {
         let rows = |t: &str| rows_after_verb(&codes(), t, "ucp-4642");
         assert_eq!(
             rows("reopen ucp-4641 so an agent does P1 before ucp-4643"),
@@ -203,5 +251,9 @@ mod tests {
         assert_eq!(rows("ship ucp-4641"), Vec::<String>::new());
         assert_eq!(rows("reopen. ucp-4641 waits"), Vec::<String>::new());
         assert_eq!(rows("reopen zz-1"), Vec::<String>::new());
+        // Only a leading "reopen" asks for it: prose that mentions one is no instruction.
+        assert_eq!(rows("do not reopen ucp-4641"), Vec::<String>::new());
+        assert_eq!(rows("never reopen ucp-4641, skip it"), Vec::<String>::new());
+        assert_eq!(rows("skip; reopen ucp-4641 later"), Vec::<String>::new());
     }
 }

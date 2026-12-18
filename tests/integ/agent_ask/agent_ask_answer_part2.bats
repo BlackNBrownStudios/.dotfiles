@@ -397,6 +397,24 @@ load 'common'
   [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "the answer woke dispatch to start the asker's held item"
 }
 
+@test "answer: reopen <row> reopens it on its own board and gates the slug asker's row, and a reopen it does not lead does nothing" {
+  queue_stub; row_map
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch" AQ_SHOW=running AQ_ROW=agent-runtime:ar-2
+  local id
+  id="$("$AGENT_ASK" post --project agent-runtime --task ar-2-run 'P1 is not done; what now?')"
+  "$AGENT_ASK" answer "$id" 'reopen hc-5 and ar-2' 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "notes ptask home-config --owner agent reopen --why ask $id answered \"reopen hc-5 and ar-2\" hc-5"
+  assert_called 'notes ptask agent-runtime --owner agent tag --add after/hc-5 ar-2'
+  assert_not_called 'reopen --why ask '"$id"' answered "reopen hc-5 and ar-2" ar-2'
+  assert_not_called 'after/ar-2'
+  # A reopen the answer does not lead with is prose, not an instruction.
+  : > "$NOTES_FIXTURE/calls.log"
+  id="$("$AGENT_ASK" post --project agent-runtime --task ar-2-run 'P1 again?')"
+  "$AGENT_ASK" answer "$id" 'do not reopen hc-5, go on' 2>/dev/null; "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_not_called 'reopen --why'
+  assert_not_called 'tag --add after/'
+}
+
 @test "decision: the human's answer with its meaning, and nothing before that or from the judge" {
   local id
   id="$("$AGENT_ASK" post --project demo --options 'a=take it|b=leave it' 'which one?')"

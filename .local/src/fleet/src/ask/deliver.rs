@@ -341,8 +341,31 @@ impl Run<'_> {
 }
 
 impl Run<'_> {
-    /// An answer that reopened other rows runs no resume: the resume carries on the asker's work,
-    /// which now waits on those rows. It is marked spent, so the `resumable` queue never runs it.
+    /// Start what the answer starts: the resume and the held items, or, when it names other rows to
+    /// reopen (named.rs), those rows in their place. Then the asking row waits on them, its held
+    /// items go back behind them, and its resume is spent unrun: running it now, `run:` steps
+    /// included (REOPEN_RESUME reopens the asking session), would be the asker's restart the answer
+    /// did not ask for; the asker's row carries its work on once the rows close.
+    fn start(
+        &mut self,
+        file: &Path,
+        (resume, runs, took): (&str, &str, &str),
+        held: &[String],
+        named: &named::Named,
+    ) {
+        if named.rows.is_empty() {
+            self.resume(resume, runs, took);
+            self.released(held);
+            return;
+        }
+        let r = named::reopen_rows(self.env, &self.ask, &self.answer, &self.by, named, held);
+        self.went.extend(r.went);
+        self.note.extend(r.note);
+        self.spend_resume(file, resume, &named.rows);
+    }
+
+    /// The resume of an answer that reopened other rows, marked spent so the `resumable` queue never
+    /// runs it.
     fn spend_resume(&mut self, file: &Path, resume: &str, rows: &[String]) {
         if resume.is_empty() {
             return;
@@ -378,8 +401,7 @@ pub enum Delivery {
 }
 
 /// Claim the ask's delivery in `file` and run it: typed into its live sessions, else a board row
-/// when no resume or queue item takes it, then its resume and the held items' start, or, for an
-/// answer that names other rows to reopen, those rows' reopening in their place (named.rs). Nothing, doing
+/// when no resume or queue item takes it, then what the answer starts (`Run::start`). Nothing, doing
 /// nothing, when there is no delivery to claim (a queued one, or a claim older than
 /// AGENT_ASK_DELIVERY_STALE, a dead run's).
 pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
@@ -419,28 +441,10 @@ pub fn deliver_one(env: &Env, file: &Path) -> Delivery {
     } else {
         runs
     };
-    // An answer that names another row to reopen is that row's start, not the asker's (named.rs):
-    // the rows reopen, the asking row waits on them, and neither its resume nor its held items start.
-    let (named_rows, codes) = named::rows_to_reopen(&run.ask, &run.answer);
-    let nothing_takes = takes.is_empty() && held.is_empty() && named_rows.is_empty();
+    let named = named::rows_to_reopen(env, &run.ask, &run.answer);
+    let nothing_takes = takes.is_empty() && held.is_empty() && named.rows.is_empty();
     run.rows_or_row(&rows, unsent, nothing_takes);
-    if named_rows.is_empty() {
-        run.resume(&resume, runs, took);
-        run.released(&held);
-    } else {
-        let r = named::reopen_rows(
-            env,
-            &run.ask,
-            &run.answer,
-            &run.by,
-            &named_rows,
-            &codes,
-            &held,
-        );
-        run.went.extend(r.went);
-        run.note.extend(r.note);
-        run.spend_resume(file, &resume, &named_rows);
-    }
+    run.start(file, (&resume, runs, took), &held, &named);
     finish(file, &stamp, &run);
     Delivery::Ran
 }
