@@ -177,6 +177,31 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
   refute_output --partial success
 }
 
+# The same run read by its own id: Forgejo's by-id endpoint answers one run, not a list.
+fj_id_json() { printf '{"id":26766,"index_in_repo":389,"status":"%s","html_url":"https://git.example/o/r/actions/runs/389"}' "$1"; }
+
+@test "a Forgejo run named by its own id, not its page number, is read by id and pinned there (ar-9859)" {
+  replies '{"workflow_runs":[],"total_count":0}' "$(fj_id_json running)" "$(fj_id_json failure)"
+  GH_REPO=git.example/o/r run "$WAIT" 26766
+  assert_failure 1
+  assert_output --partial 'run 26766 failure https://git.example/o/r/actions/runs/389'
+  # One list read found nothing; after that the wait stays on the by-id endpoint.
+  assert_equal "$(grep -c 'runs?run_number=26766' "$BATS_TEST_TMPDIR/curl.log")" 1
+  assert_equal "$(grep -c 'runs/26766$' "$BATS_TEST_TMPDIR/curl.log")" 2
+  assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
+}
+
+@test "a by-id reply for another run is a failed read, and a page number wins over an id" {
+  replies '{"workflow_runs":[],"total_count":0}' "$(fj_id_json success | sed 's/"id":26766/"id":26767/')"
+  GH_REPO=git.example/o/r run "$WAIT" 26766
+  assert_failure 3
+  refute_output --partial success
+  replies "$(printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"success","html_url":"https://git.example/o/r/actions/runs/42"}]}')"
+  GH_REPO=git.example/o/r run "$WAIT" 42
+  assert_success
+  assert [ "$(grep -c 'runs/42$' "$BATS_TEST_TMPDIR/curl.log")" = 0 ]
+}
+
 @test "a HOST/OWNER/REPO on a host SO_FORGEJO_HOSTS does not list is gh's, and no Forgejo token goes there" {
   replies '{"status":"completed","conclusion":"success","url":"https://github.com/o/r/actions/runs/7"}'
   GH_REPO=github.com/o/r run "$WAIT" 7

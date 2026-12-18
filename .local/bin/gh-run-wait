@@ -6,8 +6,9 @@
 #
 # The forge is the one the repo lands on, as agent-land picks it (so_forgejo_repo): a checkout that lands on
 # Forgejo, or GH_REPO in gh's HOST/OWNER/REPO form, is read from Forgejo's API, where <run-id> is the
-# number in the run's page URL (.../actions/runs/<N>); else gh reads GitHub. gh sees only a Forgejo repo's
-# GitHub mirror, which runs nothing, so every read there failed (forgejo plan P5, ar-1815).
+# number in the run's page URL (.../actions/runs/<N>) or the run's own id from the API; else gh reads
+# GitHub. gh sees only a Forgejo repo's GitHub mirror, which runs nothing, so every read there failed
+# (forgejo plan P5, ar-1815). A bare OWNER/REPO in GH_REPO is GitHub's by gh's own form: for Forgejo give HOST/OWNER/REPO.
 #
 # A run expected under 10 minutes: run it in the foreground with `timeout: 600000` (past it the harness
 # backgrounds the call, still running). Longer or unknown: start it with run_in_background and act on its completion notice. agent-panel's time-use.conf
@@ -54,25 +55,41 @@ if [ -n "$FJ_REPO" ]; then
   so_forgejo_auth "$FJ_REPO" || { echo "gh-run-wait: $SO_FORGEJO_ERR" >&2; exit 3; }
 fi
 
-# run_read -> "<status> <url> <conclusion>" as gh prints it: a Forgejo run's own status is its result once
-# it is done (success, failure, cancelled, skipped), so it reads as completed with that conclusion. A run
-# Forgejo does not list yet is a failed read, as a GitHub 404 is; so is a reply for another run, since
-# the run_number filter is the server's and the read checks it (index_in_repo is the number in the URL).
+# run_read sets out="<status> <url> <conclusion>" as gh prints it: a Forgejo run's own status is its result
+# once it is done (success, failure, cancelled, skipped), so it reads as completed with that conclusion. A
+# run Forgejo does not list yet is a failed read, as a GitHub 404 is. A Forgejo <run-id> is the number in the
+# run's page URL (index_in_repo), else the run's own id, the "id" its API prints (and `gh`-style tools hand
+# back; bd-102 passed 26766, page 389). The URL number wins when both name a run; FJ_MODE pins whichever
+# answered first, so a repo that grows to that number later cannot move the wait to another run. It is set
+# here, not in a $(...) subshell, so it holds from one poll to the next.
+FJ_MODE='' out=''
+fj_run_fmt='if (.status | IN("success", "failure", "cancelled", "skipped")) then "completed \(.html_url) \(.status)"
+  else "\(.status) \(.html_url) " end'
 run_read() {
+  out=
   if [ -z "$FJ_REPO" ]; then
-    gh run view "$id" --json status,conclusion,url --jq '"\(.status) \(.url) \(.conclusion)"'
+    out=$(gh run view "$id" --json status,conclusion,url --jq '"\(.status) \(.url) \(.conclusion)"')
     return
   fi
-  # bounded: a number, flag or timestamp
-  so_forgejo_get "$FJ_REPO" "actions/runs?run_number=$id&limit=1" | jq -re --argjson n "$id" '.workflow_runs[0] // empty | select(.index_in_repo == $n)
-    | if (.status | IN("success", "failure", "cancelled", "skipped")) then "completed \(.html_url) \(.status)"
-      else "\(.status) \(.html_url) " end'
+  # The reply must be for the run asked: the run_number filter is the server's, so index_in_repo (the
+  # number in the URL) is checked, and so is the id of a by-id reply.
+  if [ "$FJ_MODE" != id ]; then
+    # bounded: $id is digits only
+    out=$(so_forgejo_get "$FJ_REPO" "actions/runs?run_number=$id&limit=1" | jq -re --argjson n "$id" \
+      ".workflow_runs[0] // empty | select(.index_in_repo == \$n) | $fj_run_fmt") && { FJ_MODE=index; return 0; }
+  fi
+  [ "$FJ_MODE" != index ] || return 1
+  # bounded: $id is digits only
+  out=$(so_forgejo_get "$FJ_REPO" "actions/runs/$id" | jq -re --argjson n "$id" \
+    "select(.id == \$n) | $fj_run_fmt") && { FJ_MODE=id; return 0; }
+  out=
+  return 1
 }
 
 echo "$label: waiting on run $id$([ "$STARTED" = 0 ] || echo ' to start'), one read every ${POLL_SECS}s"
 errors=0 status=unread read_ok=
 while :; do
-  if out="$(run_read)"; then
+  if run_read; then
     errors=0 read_ok=1
     read -r status url conclusion <<<"$out"   # an open run's conclusion is "", so it goes last
     # Still queued: GitHub's queued, waiting, pending and requested, Forgejo's waiting and blocked. Any
