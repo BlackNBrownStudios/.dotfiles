@@ -248,11 +248,14 @@ fn ready_cmd(c: &Call) -> Result<(), Fail> {
         ],
     )?;
     let at = |f: &str| c.flag(f).map(Path::new);
+    let (now, gap) = (whole(c, "--now")?, whole(c, "--gap")?);
     let i = ready::Inputs {
         dir: Path::new(need(c, "--dir")?),
-        now: whole(c, "--now")?,
-        gap: whole(c, "--gap")?,
-        state: at("--state").and_then(|p| board::first(p).ok()),
+        now,
+        gap,
+        state: at("--state")
+            .filter(|p| ready::written_within(p, now, gap))
+            .and_then(|p| board::first(p).ok()),
         room: at("--room").and_then(ready::last_line),
         candidates: at("--candidates")
             .and_then(|p| board::values(p).ok())

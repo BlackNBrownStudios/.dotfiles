@@ -30,6 +30,16 @@ pub fn last_line(p: &Path) -> Option<Value> {
     json::parse(line).filter(|v| matches!(v, Value::Obj(_)))
 }
 
+/// Whether the file at `p` was last written less than `gap` seconds before `now`. Row-state
+/// carries no time of its own, and a dispatch that stopped passing leaves its last rows standing.
+pub fn written_within(p: &Path, now: i64, gap: i64) -> bool {
+    let at = fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    at.is_some_and(|d| now - (d.as_secs() as i64) < gap)
+}
+
 /// `(live, target)` of a room line written inside the gap.
 fn room(i: &Inputs) -> Option<(f64, f64)> {
     let r = i.room.as_ref()?;
@@ -210,5 +220,19 @@ mod tests {
         write(&f, "{\"live\":1}\nnot json\n");
         assert!(last_line(&f).is_none());
         assert!(last_line(&s.0.join("none")).is_none());
+    }
+
+    #[test]
+    fn written_within_reads_the_file_time_against_now() {
+        let s = Scratch::new("ready-written");
+        let f = s.0.join("row-state.json");
+        write(&f, "{}");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert!(written_within(&f, now, 6600));
+        assert!(!written_within(&f, now + 6600, 6600));
+        assert!(!written_within(&s.0.join("none"), now, 6600));
     }
 }

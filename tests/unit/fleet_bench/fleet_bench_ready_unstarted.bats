@@ -7,7 +7,7 @@ load 'common'
 bats_require_minimum_version 1.5.0
 
 # ready_fixture: the ar-9862 wait of 2026-12-18 as one project. Rows g-7 and g-8 are ready and g-9 runs; the last dispatch
-# pass (5 minutes before T0) had 3 live sessions against a target of 10, skipped g-7 for its triage and ranked g-8 out.
+# pass (5 minutes before T0, the row-state's file time) had 3 live sessions against a target of 10, skipped g-7 for its triage and ranked g-8 out.
 # The sightings file, written 10 minutes before T0, first saw g-7 ready 30 hours before T0 and g-8 2 hours before.
 ready_fixture() {
   kpi_setup
@@ -16,6 +16,7 @@ ready_fixture() {
   printf 'ready_unstarted_h_max=24\n' >> "$KPI_THRESHOLDS"
   jq -cn '{rows: [{project: "game", key: "g-7", state: "ready"}, {project: "game", key: "g-8", state: "ready"},
     {project: "game", key: "g-9", state: "running"}]}' > "$FLEET_DISPATCH_STATE/row-state.json"
+  touch -d "@$((T0 - 300))" "$FLEET_DISPATCH_STATE/row-state.json"
   { jq -cn '{project: "game", key: "g-7", blocked: ["fleet-bench triage queues it"]}'
     jq -cn '{project: "game", key: "g-8", blocked: []}'; } > "$FLEET_DISPATCH_STATE/candidates.jsonl"
   room 3 10
@@ -56,9 +57,16 @@ room() {
   assert_line 'RED ready game:g-8: ready under the target, dispatch: eligible but ranked out (area, rank or share)'
 }
 
-@test "chain: ready_unstarted_h reads ? when the row-state or a fresh room line cannot be read, and --check says it is unreadable" {
+@test "chain: ready_unstarted_h reads ? when a fresh row-state or room line cannot be read, and --check says it is unreadable" {
   ready_fixture
   rm -f "$FLEET_DISPATCH_STATE/row-state.json"
+  run "$SUBJECT" chain --check --kpi ready_unstarted_h
+  assert_failure 2
+  assert_output --partial 'unreadable: ready_unstarted_h'
+  # a row-state no pass rewrote within the orphan gap is a stopped dispatch's last word, not the rows now
+  ready_fixture
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  touch -d "@$((T0 - 7200))" "$FLEET_DISPATCH_STATE/row-state.json"
   run "$SUBJECT" chain --check --kpi ready_unstarted_h
   assert_failure 2
   assert_output --partial 'unreadable: ready_unstarted_h'
