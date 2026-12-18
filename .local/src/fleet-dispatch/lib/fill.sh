@@ -30,8 +30,7 @@ picks() {
 }
 
 # picks_ranked <candidates> -> one JSON array: every row picks may take, its area set, in RANK_JQ order, before
-# its one-row-an-area cut, so the first of an area is the one picks takes. row_state_facts reads it to name
-# the row ahead of each other one in its area (ar-8230).
+# its one-row-an-area cut, so the first of an area is the one picks takes; day_ranked adds the tier-3 rows to it.
 picks_ranked() {
   # bounded: each project's game names, the policy's rule names, one integer and the active items' areas
   jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(game_areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
@@ -96,14 +95,23 @@ judge_once() {
   [ "$JUDGE_RC" = "$EX_BUDGET" ] || return "$JUDGE_RC"
 }
 
-# day_picks <room> -> the rows a session may take: picks over every open row, judged ones
-# included (a row judged on an earlier pass can be picked now), and the tier-3 rows (t3_picks, which
-# merge behind the red-fix gate), in RANK_JQ order, one row an area, up to <room>. Both read the held areas
-# from one queue read (ACTIVE_SNAP, active_items): picking moves no item.
+# day_ranked <candidates> -> one JSON array: every row picks may take (picks_ranked) and the tier-3 rows (t3_picks,
+# which merge behind the red-fix gate), in RANK_JQ order, before day_picks' one-row-an-area cut, so the first of an
+# area is the one day_picks starts. row_state_facts reads it to name the row ahead of each other one (ar-10337).
+# Status 1 when a read failed, with the rows the other reads gave still printed.
+day_ranked() {
+  local day t3 rc=0
+  day=$(picks_ranked "$1") || { day='[]'; rc=1; }
+  t3=$(t3_rows '') && t3=$(t3_picks "$t3") || rc=1
+  { printf '%s\n' "$day"; jq -sc . <<<"$t3"; } | jq -sc "$RANK_JQ"'add | rank' && return "$rc"
+}
+
+# day_picks <room> -> the rows a session may take: day_ranked over every open row, judged ones included (a row
+# judged on an earlier pass can be picked now), one row an area, up to <room>. Both its reads take the held areas
+# from one queue read (ACTIVE_SNAP, active_items): picking moves no item. A failed read drops only its own rows.
 day_picks() {
   local ACTIVE_SNAP; ACTIVE_SNAP=$(active_items) || unset ACTIVE_SNAP
-  { picks "$(all_open)" 999; t3_picks "$(t3_rows '')"; } |
-    jq -sc --slurpfile room <(printf '%s\n' "$1") "$RANK_JQ"'rank | unique_by([.project, area_key]) | rank | .[:$room[0]] | .[]'
+  day_ranked "$(all_open)" | jq -c --slurpfile room <(printf '%s\n' "$1") "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[:$room[0]] | .[]'
 }
 
 # row_task <candidate row> -> the task promote gives its item: the row's own words, its checkbox and its leading
