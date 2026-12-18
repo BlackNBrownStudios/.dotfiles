@@ -18,13 +18,12 @@ setup() {
 
 # The literal text each writer types, up to its first expansion: one line per text.
 writer_texts() {
-  local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib" shep fd
-  shep="$(tool_file fleet-shepherd)" # split tools: the whole text
+  local b="$REPO_ROOT/.local/bin" l="$REPO_ROOT/.local/lib" shep="$REPO_ROOT/.local/src/fleet/src/shepherd" fd
   fd="$(tool_file fleet-dispatch)"; cat "$REPO_ROOT/.local/src/fleet-dispatch/validate.sh" >> "$fd"   # the entry, its libs and validate.sh: the whole text
   sed -n 's/^: "${RESTORE_PROMPT:=\([^$%]*\).*/\1/p' "$fd"
   sed -n 's/.*\(This is agent-queue item \)\$.*/\1/p' "$fd" | sort -u
-  sed -n 's/.*cmd="\(\/wind-down[^"]*\)".*/\1/p' "$shep"
-  sed -n 's/.*"\(Shepherd nudge:\) \$text".*/\1/p' "$shep"
+  sed -n 's/^const CLOSE_[A-Z]*: &str = "\(\/wind-down[^"]*\)";/\1/p' "$shep/close.rs"   # fleet-shepherd's close, in Rust
+  sed -n 's/^const NUDGE: &str = "\(Shepherd nudge:\) ";/\1/p' "$shep/say.rs"   # and its say
   sed -n 's/.*"\(Canary eval\) \\(\.id).*/\1/p' "$(tool_file fleet-triage)" | sort -u   # fleet-triage canary_brief, both forms
   sed -n 's/.*format!("\(Answer to ask \){.*/\1/p' "$REPO_ROOT/.local/src/fleet/src/ask/deliver.rs" "$REPO_ROOT/.local/src/fleet/src/ask/reopen.rs" | sort -u   # agent-ask's deliver and reopen, in Rust
   sed -n 's/.*format!("\(This session was [a-z]*\) .*/\1/p' "$REPO_ROOT/.local/src/fleet/src/acct/park/text.rs"   # claude-acct's park and move text, in Rust
@@ -108,7 +107,7 @@ shepherd_modes_in_skill() {
   while IFS= read -r t; do
     n=$((n + 1))
     grep -qF "\`$t\`" "$skill" || { echo "wind-down skill names no mode for: $t"; return 1; }
-  done < <(grep -oh 'cmd="/wind-down[^"]*"' "$REPO_ROOT"/.local/src/fleet-shepherd/lib/*.sh | sed 's/^cmd="//; s/"$//' | sort -u)
+  done < <(sed -n 's/^const CLOSE_[A-Z]*: &str = "\(\/wind-down[^"]*\)";/\1/p' "$REPO_ROOT/.local/src/fleet/src/shepherd/close.rs" | sort -u)
   [ "$n" -ge 2 ] || { echo "found $n typed wind-down forms, want 2"; return 1; }
 }
 

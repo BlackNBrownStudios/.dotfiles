@@ -34,5 +34,9 @@ name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
 
 [[bin]]
+name = "fleet-shepherd"
+path = "src/bin/fleet-shepherd.rs"
+
+[[bin]]
 name = "fleet-forge"
 path = "src/bin/fleet-forge.rs"

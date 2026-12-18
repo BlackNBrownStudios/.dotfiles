@@ -83,7 +83,7 @@ owners_all() {
     chmod +x "$HOME/.local/bin/$name"
   done
   # The tracked links into the fleet crate's build: fronts whose --version passes.
-  for name in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge; do
+  for name in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
@@ -636,7 +636,7 @@ stub_store_sync() {
   peer_record hp false false 100 'notes is not installed'
   run "$FLEET_NODE" peers --homes
   assert_success
-  assert_output $'node1: lease-ready\nrazer: lease-ready'
+  assert_output $'OK  node1: lease-ready\nOK  razer: lease-ready'
 }
 
 @test "peers --homes trips on a home that lacks a need, naming every one, or that never published (the negative control)" {
@@ -644,8 +644,8 @@ stub_store_sync() {
   peer_record razer true false 100 '/k/litellm.key is missing or empty: model-lane' 'forgejo-token finds no Forgejo token'
   run "$FLEET_NODE" peers --homes
   assert_failure 1
-  assert_line 'node1: has published no lease readiness (fleet-node publish there)'
-  assert_line 'razer: not ready: /k/litellm.key is missing or empty: model-lane (+1 more)'
+  assert_line 'RED node1: has published no lease readiness (fleet-node publish there)'
+  assert_line 'RED razer: not ready: /k/litellm.key is missing or empty: model-lane (+1 more)'
   assert_line '  forgejo-token finds no Forgejo token'
   run "$FLEET_NODE" peers --homes --names
   assert_failure 2
@@ -676,18 +676,18 @@ oom_record() {
   # razer on 2026-12-17: one kill, then the leak's fix merged; resolve set the watermark after the kill.
   SENTINEL_SINCE=$((kill + 60)) run "$FLEET_NODE" peers --homes
   assert_success
-  assert_output $'node1: lease-ready\nrazer: lease-ready'
+  assert_output $'OK  node1: lease-ready\nOK  razer: lease-ready'
   # The negative control: no watermark, one that is no epoch, or a kill after the fix still trips.
   for since in '' 0 yesterday $((kill - 60)); do
     SENTINEL_SINCE=$since run "$FLEET_NODE" peers --homes
     assert_failure 1
-    assert_line "razer: not ready: $oom"
+    assert_line "RED razer: not ready: $oom"
   done
   # Only the OOM need goes: another need of the same home still trips, and is the one shown.
   oom_record razer "$kill" "$oom" 'forgejo-token finds no Forgejo token'
   SENTINEL_SINCE=$((kill + 60)) run "$FLEET_NODE" peers --homes
   assert_failure 1
-  assert_line 'razer: not ready: forgejo-token finds no Forgejo token'
+  assert_line 'RED razer: not ready: forgejo-token finds no Forgejo token'
   refute_output --partial 'OOM-killed'
   # A record from before oom_at existed keeps every need.
   peer_record razer true false 100 "$oom"
