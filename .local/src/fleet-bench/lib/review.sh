@@ -336,9 +336,9 @@ prs_json() {
 # each one, not only the last line (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any is (stranded and
 # blocked are Sentinel watches, pr-stranded and pr-blocked, so one that stays red masks no other); 2 when
 # GitHub, Forgejo or the queue cannot be read, or (blocked) GitHub has not yet computed whether a PR that would
-# be blocked on a conflict conflicts (mergeable UNKNOWN after a push to its base: review.rs mergeable_unread) and no PR is RED.
+# be blocked on a conflict conflicts (mergeable UNKNOWN after a push to its base: review.rs unread_conflict) and no PR is RED; with a RED it names them.
 cmd_prs() {
-  local json out unread usage="usage: fleet-bench prs [--json | --check stranded|blocked|aged|branches]"
+  local json out usage="usage: fleet-bench prs [--json | --check stranded|blocked|aged|branches]"
   case "${1:-}" in
     ""|--json) ;;
     --check) case "${2:-}" in stranded|blocked|aged|branches) ;; *) say "$usage"; return 2 ;; esac ;;
@@ -351,19 +351,9 @@ cmd_prs() {
         (if $c == "branches" then .branches | sort_by(-.idle_h)
            | if length == 0 then empty else "\(length) unowned branch\(if length > 1 then "es" else "" end)", (.[] | "RED \(branch_line)") end
          else [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
-           | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | "RED \(line)") end end)' <<<"$json") \
+           | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | "RED \(line)") end end), (.unread | select(length > 0 and $c == "blocked") | "GitHub has not computed whether \(join(", ")) conflict with the base yet (it recomputes after each push to the base)")' <<<"$json") \
         || { echo "unreadable: fleet-bench prs could not class the PRs"; return 2; }
-      if [ "$2" = blocked ]; then
-        unread=$(jq -r '[.prs[] | select(.mergeable_unread) | .ref] | join(", ")' <<<"$json") \
-          || { echo "unreadable: fleet-bench prs could not class the PRs"; return 2; }
-        # A known red stays red (exit 1): only a pass with no RED line reads unreadable.
-        if [ -n "$unread" ]; then
-          [ -z "$out" ] || { printf '%s\nGitHub has not computed whether %s conflict with the base yet\n' "$out" "$unread"; return 1; }
-          echo "unreadable: GitHub has not computed whether $unread conflict with the base yet (it recomputes after each push to the base); the next read has it"
-          return 2
-        fi
-      fi
-      [ -z "$out" ] || { printf '%s\n' "$out"; return 1; } ;;
+      [ -z "$out" ] || { [[ "$out" == *"RED "* ]] || { echo "unreadable: $out"; return 2; }; printf '%s\n' "$out"; return 1; } ;;
     *) jq -r "$PRS_LINE"'"open PRs: \(.prs | length), stranded after \(.bounds.idle_h)h with no live item, blocked after \(.bounds.blocked_h)h idle, aged past \(.bounds.window_d)d or a draft, off when its project is off (#dispatch/off) or a client project hidden here, mirror when it is a GitHub mirror PR of a Forgejo repo; idle counts from the last commit",
         (["stranded", "blocked", "aged", "off", "mirror"][] as $c | [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
           | "", "\($c): \(length)", (.[] | "  " + line)),

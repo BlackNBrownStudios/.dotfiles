@@ -698,7 +698,8 @@ prs_fixture() {
   run "$SUBJECT" prs --check blocked
   assert_failure 1
   assert_line 'RED o/r#4 idle 5h, no item, conflicts: t o/r#4'
-  assert_line 'GitHub has not computed whether o/r#13 conflict with the base yet'
+  assert_line --partial 'GitHub has not computed whether o/r#13 conflict with the base yet'
+  refute_output --partial 'unreadable:'
   # with no RED line, the unread PR makes the pass unreadable, never clear
   grep -F '"o/r#13"' "$SANDBOX/prs.jsonl" > "$SANDBOX/only13" && mv "$SANDBOX/only13" "$SANDBOX/prs.jsonl"
   run "$SUBJECT" prs --check blocked
