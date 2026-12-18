@@ -1,6 +1,6 @@
-//! The state document's session rows as the samples read them: the shepherd's predicates over a
-//! row (kept, finished, close_nudge, takeover_row ...), one home each with its jq form in the entry
-//! for the bash that still reads them (check.sh, pass.sh), and the field forms a ledger line keeps.
+//! The state document's session rows as the shepherd reads them: its predicates over a row (kept,
+//! finished, close_nudge, needs_nudge, takeover_row ...), one home each, and the field forms a due
+//! line and a ledger line print.
 
 use crate::json::{num, Value};
 
@@ -27,7 +27,7 @@ impl Doc {
         self.doc.at("sessions").items()
     }
 
-    fn finished(&self, r: &Value) -> bool {
+    pub fn finished(&self, r: &Value) -> bool {
         let b = r.at("bucket");
         self.fin
             .iter()
@@ -53,6 +53,33 @@ impl Doc {
         }
     }
 
+    /// `held`: a DONE or LANDED row the close flow keeps for work left here (`close.left`, set by
+    /// fleet-sessions' unlanded, only-item and held steps), so it is nudged though its bucket reason
+    /// names the plan, not the item that keeps it open (2026-11-19: agent-29 sat LANDED on its
+    /// running item, never nudged).
+    pub fn held(&self, r: &Value) -> bool {
+        self.finished(r) && r.at("close").at("left").truthy()
+    }
+
+    /// `needs_nudge`: a NEEDS row not yet nudged for its fact, not the human's and not the close
+    /// flow's, holding an ask its session filed, the session idle `needs_min` or more (idle time,
+    /// not the ask's age). A dialog or plan approval holds no ask of its own; one carrying on past
+    /// its ask is overdue's, which keys the same fact slot. A row whose every ask the human parked
+    /// (parked_asks, ar-7872) waits on the human's later step: no nudge.
+    pub fn needs_nudge(&self, r: &Value, needs_min: i64) -> bool {
+        let parked = n(r.at("parked_asks"));
+        s(r.at("bucket")) == "NEEDS"
+            && !r.at("nudged").truthy()
+            && !r.at("close_sent").truthy()
+            && !kept(r)
+            && self.close_nudge(r).is_none()
+            && !s(r.at("reason")).ends_with("carrying on")
+            && !(parked > 0.0 && parked >= n(r.at("asks")))
+            && n(r.at("own_asks")) > 0.0
+            && s(r.at("activity")) == "idle"
+            && n(r.at("idle_min")) >= needs_min as f64
+    }
+
     /// `takeover_row`: a STALLED row the takeover step reads, nudged or a headless run, kept by
     /// nothing and due no close.
     pub fn takeover_row(&self, r: &Value) -> bool {
@@ -73,7 +100,7 @@ pub fn s(v: &Value) -> &str {
 }
 
 /// `.x // 0` as a number.
-fn n(v: &Value) -> f64 {
+pub fn n(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
@@ -96,6 +123,66 @@ pub fn close_refused(r: &Value) -> bool {
 /// `gateway_run`: a headless opencode eval, which no nudge reaches.
 pub fn gateway_run(r: &Value) -> bool {
     s(r.at("harness")) == "opencode" && s(r.at("session_id")).starts_with("ses_eval")
+}
+
+/// `ask_wait`: a NEEDS row waiting on its own pending ask (fleet-sessions' reason `N pending
+/// ask(s)`), keyed on the reason, not own_asks: a session held in a dialog can hold an ask too, and
+/// the dialog is still the human's to hear about. The ask is the human's on the asks board, so the
+/// shepherd escalates no such row and probes none for a limit (ar-2763).
+pub fn ask_wait(r: &Value) -> bool {
+    s(r.at("bucket")) == "NEEDS" && s(r.at("reason")).contains("pending ask")
+}
+
+/// `.x // ""` printed: empty for a missing, null or false value, else jq's `tostring`.
+pub fn or_empty(v: &Value) -> String {
+    match v {
+        Value::Null | Value::Bool(false) => String::new(),
+        v => tostring(v),
+    }
+}
+
+/// `ptag`: a row's tmux pane id as " [%37]" beside its target. The window index renumbers when an
+/// earlier window closes, the pane id stays (2026-11-12), so a due line's key holds the pane.
+pub fn ptag(r: &Value) -> String {
+    match or_empty(r.at("pane")) {
+        p if p.is_empty() => String::new(),
+        p => format!(" [{p}]"),
+    }
+}
+
+/// The pane form of a row's ref: `<target's head>/<pane>`, else its target.
+pub fn say_ref(r: &Value) -> String {
+    match or_empty(r.at("pane")) {
+        p if p.is_empty() => s(r.at("target")).to_string(),
+        p => format!("{}/{p}", s(r.at("target")).split('/').next().unwrap_or("")),
+    }
+}
+
+/// `say_tail`: `; then: fleet-shepherd say <ref> ...` for a fleet worker's row (`host` set), ""
+/// for this machine's: ListAgents lists no worker session, so a pass's SendMessage to one reached
+/// nothing while its mark claimed the nudge (ar-3987).
+pub fn say_tail(r: &Value) -> String {
+    if or_empty(r.at("host")).is_empty() {
+        String::new()
+    } else {
+        format!("; then: fleet-shepherd say {} \"<the nudge>\"", say_ref(r))
+    }
+}
+
+/// `move_cmd`: the claude-acct move a limit line prints, without its --to. A worker's row moves
+/// on the worker over fleet-host-run, aimed at <server>/<session>: its <host>@ target names no
+/// tmux server here (ar-8762).
+pub fn move_cmd(r: &Value) -> String {
+    let t = s(r.at("target"));
+    let host = or_empty(r.at("host"));
+    if host.is_empty() {
+        return format!("claude-acct move {t}");
+    }
+    let bare = match t.find('@') {
+        Some(i) if !t[..i].contains('/') => &t[i + 1..],
+        _ => t,
+    };
+    format!("fleet-host-run {host} claude-acct move {bare}")
 }
 
 /// A field a ledger line keys on: a non-empty string with no tab or newline.
@@ -229,137 +316,49 @@ mod tests {
         assert!(!d.takeover_row(&row(r#"{"bucket":"WORKING","nudged":true}"#)));
     }
 
-    // The fixture's axes: every bucket, close, sent and asks value crossed, and a keep and a run
-    // value turned through by row number.
-    const BUCKETS: [&str; 8] = [
-        "",
-        r#","bucket":null"#,
-        r#","bucket":"DONE""#,
-        r#","bucket":"LANDED""#,
-        r#","bucket":"STALLED""#,
-        r#","bucket":"CHAT""#,
-        r#","bucket":"PARKED""#,
-        r#","bucket":"WORKING""#,
-    ];
-    const CLOSES: [&str; 4] = [
-        "",
-        r#","close":{"verdict":"now"}"#,
-        r#","close":{"verdict":"keep"}"#,
-        r#","close":{}"#,
-    ];
-    const SENTS: [&str; 4] = [
-        "",
-        r#","close_sent":true"#,
-        r#","close_sent":false"#,
-        r#","close_sent":null"#,
-    ];
-    const ASKS: [&str; 4] = [
-        "",
-        r#","own_asks":0"#,
-        r#","own_asks":2"#,
-        r#","own_asks":null"#,
-    ];
-    const KEEPS: [&str; 7] = [
-        "",
-        r#","in_manual_mode":true"#,
-        r#","in_manual_mode":"yes""#,
-        r#","labels":["stay"]"#,
-        r#","labels":["x","manual"]"#,
-        r#","labels":["other"]"#,
-        r#","labels":null"#,
-    ];
-    const RUNS: [&str; 5] = [
-        "",
-        r#","harness":"opencode","session_id":"ses_eval9""#,
-        r#","harness":"opencode","session_id":"ses_other""#,
-        r#","harness":"claude","session_id":"ses_eval9""#,
-        r#","harness":"opencode""#,
-    ];
-
-    fn fixture_rows() -> Vec<String> {
-        let mut rows = Vec::new();
-        for b in BUCKETS {
-            for c in CLOSES {
-                for t in SENTS {
-                    for a in ASKS {
-                        let i = rows.len();
-                        let (k, g) = (KEEPS[i % KEEPS.len()], RUNS[i % RUNS.len()]);
-                        rows.push(format!(r#"{{"i":{i}{b}{c}{t}{a}{k}{g}}}"#));
-                    }
-                }
-            }
-        }
-        rows
-    }
-
-    /// The jq the bash reads: the entry's FIN_JQ, CLOSE_NUDGE_JQ and GATEWAY_RUN_JQ, and kept.jq.
-    fn bash_predicates() -> String {
-        let entry = include_str!("../../../fleet-shepherd/fleet-shepherd");
-        // A single-quoted bash value runs to the next quote: jq text with none in it.
-        let var = |name: &str| {
-            let head = format!("\n{name}='");
-            let at = entry
-                .find(&head)
-                .unwrap_or_else(|| panic!("{name} left the entry"))
-                + head.len();
-            let len = entry[at..].find('\'').unwrap();
-            entry[at..at + len].to_string()
-        };
-        let kept_jq: Vec<&str> = include_str!("../../../../lib/kept.jq")
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .collect();
-        format!(
-            "{} {} {} {}",
-            var("FIN_JQ"),
-            var("CLOSE_NUDGE_JQ"),
-            kept_jq.join("\n"),
-            var("GATEWAY_RUN_JQ")
-        )
-    }
-
-    /// Each row's `[finished, close_nudge, kept, gateway_run]` as the bash's jq reads it.
-    fn jq_answers(rows: &[String]) -> Vec<String> {
-        use std::io::Write;
-        let text = format!(
-            r#"{{"vocab":{{"finished":["DONE","LANDED"]}},"sessions":[{}]}}"#,
-            rows.join(",")
-        );
-        let prog = format!(
-            "{} .sessions[] | [finished, close_nudge, kept, gateway_run] | @json",
-            bash_predicates()
-        );
-        let mut jq = std::process::Command::new("jq")
-            .args(["-r", &prog])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("jq runs");
-        jq.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
-        let out = jq.wait_with_output().unwrap();
-        assert!(out.status.success(), "jq failed on the fixture");
-        String::from_utf8(out.stdout)
-            .unwrap()
-            .lines()
-            .map(String::from)
-            .collect()
-    }
-
-    /// finished, close_nudge, kept and gateway_run keep a jq form that check.sh and pass.sh read
-    /// until P22 moves those libs here and deletes it. Every fixture row must read the same from both.
     #[test]
-    fn the_predicates_agree_with_the_jq_the_bash_still_reads() {
-        let rows = fixture_rows();
-        let want = jq_answers(&rows);
-        let d = doc(&rows.join(","));
-        assert_eq!(want.len(), d.sessions().len());
-        for (r, want) in d.sessions().iter().zip(want) {
-            let nudge = d
-                .close_nudge(r)
-                .map_or("null".to_string(), |n| format!("\"{n}\""));
-            let got = format!("[{},{nudge},{},{}]", d.finished(r), kept(r), gateway_run(r));
-            assert_eq!(got, want, "row {}", r.to_json());
+    fn the_due_line_forms_read_pane_host_and_target() {
+        let w = row(r#"{"target":"razer@hub/lab-a:1","pane":"%7","host":"razer"}"#);
+        assert_eq!(ptag(&w), " [%7]");
+        assert_eq!(
+            say_tail(&w),
+            "; then: fleet-shepherd say razer@hub/%7 \"<the nudge>\""
+        );
+        assert_eq!(
+            move_cmd(&w),
+            "fleet-host-run razer claude-acct move hub/lab-a:1"
+        );
+        let h = row(r#"{"target":"hub/x:2","pane":""}"#);
+        assert_eq!((ptag(&h), say_tail(&h)), (String::new(), String::new()));
+        assert_eq!(move_cmd(&h), "claude-acct move hub/x:2");
+        assert_eq!(say_ref(&h), "hub/x:2");
+    }
+
+    #[test]
+    fn needs_nudge_wants_an_idle_unnudged_row_on_its_own_ask() {
+        let d = doc("");
+        let base = r#""bucket":"NEEDS","own_asks":1,"activity":"idle","idle_min":130"#;
+        assert!(d.needs_nudge(&row(&format!("{{{base}}}")), 120));
+        assert!(
+            !d.needs_nudge(&row(&format!("{{{base}}}")), 140),
+            "not idle long enough"
+        );
+        for extra in [
+            r#""nudged":true"#,
+            r#""reason":"1 pending ask, carrying on""#,
+            r#""parked_asks":2,"asks":2"#,
+            r#""labels":["stay"]"#,
+        ] {
+            assert!(
+                !d.needs_nudge(&row(&format!("{{{base},{extra}}}")), 120),
+                "{extra}"
+            );
         }
+        assert!(ask_wait(&row(
+            r#"{"bucket":"NEEDS","reason":"2 pending asks"}"#
+        )));
+        assert!(d.held(&row(r#"{"bucket":"DONE","close":{"left":"item"}}"#)));
+        assert!(!d.held(&row(r#"{"bucket":"WORKING","close":{"left":"item"}}"#)));
     }
 
     #[test]

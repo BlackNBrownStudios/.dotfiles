@@ -22,41 +22,9 @@ talking() {
 }
 
 # last_human_epoch <id> <first entry to count> -> the epoch of the human's last turn in the session's
-# transcript, exit 1 with none. A pass skips entry 1 (its own prompt); a hand-started session counts it.
-last_human_epoch() {
-  local tp at
-  tp="$(session_transcript "$1")"
-  [ -n "$tp" ] || return 1
-  at="$(jq -r "$JQ_TURNS"' select(human) | .timestamp' "$tp" 2>/dev/null | tail -n +"$2" | grep . | tail -n 1)"
-  # Checked first: `date -d ""` is midnight today, which read as talking for a lease after it.
-  [ -n "$at" ] && date -d "$at" +%s 2>/dev/null
-}
-
-# nudge_held_off -> the JSON array of session ids a nudge line waits on (ar-1576, 2026-11-10: three
-# passes sent one hand-started session the plan-finished nudge in minutes, the human still in it):
-# the human typed into the session in the last FLEET_SHEPHERD_LEASE_MIN, or it was sent any nudge in
-# the last FLEET_SHEPHERD_NUDGE_GAP_MIN. Only a row a nudge line could name is read; a remote
-# session has no local transcript, so only the gap holds it.
-nudge_held_off() {
-  local sid at t now held=""
-  now="$(date +%s)"
-  while read -r sid; do
-    [ -n "$sid" ] || continue
-    at="$(last_human_epoch "$sid" 1)" && [ $((now - at)) -lt $((FLEET_SHEPHERD_LEASE_MIN * 60)) ] && { held+="$sid"$'\n'; continue; }
-    # The newest claim, not the last line: store-sync merges two machines' lines as a union, so order is not time.
-    at=0
-    while read -r t; do
-      t="$(date -d "$t" +%s 2>/dev/null)" && [ "$t" -gt "$at" ] && at="$t"
-    done < <([ -r "$LEDGER/nudges.jsonl" ] && jq -R --arg s "$sid" 'fromjson? | select(.kind == "nudge" and .sid == $s) | .at' -r "$LEDGER/nudges.jsonl" 2>/dev/null)
-    [ "$at" -gt 0 ] && [ $((now - at)) -lt $((FLEET_SHEPHERD_NUDGE_GAP_MIN * 60)) ] && held+="$sid"$'\n'
-  # bounded: a numeric setting
-  done < <(jq -r --argjson needs_min "$FLEET_SHEPHERD_NEEDS_NUDGE_MIN" "$FIN_JQ$KEPT_JQ$CLOSE_NUDGE_JQ$HELD_JQ$NEEDS_NUDGE_JQ"'(.sessions // [])[]
-    | select(kept | not) | select(close_nudge | not)
-    | select(needs_nudge or ((finished or (.bucket | IN("STALLED","CHAT"))) and (.nudged | not)
-        and (.own_asks // 0) == 0 and ((.bucket == "STALLED" and sighted) or held)))
-    | .session_id' "$STATE_FILE" 2>/dev/null)
-printf '%s' "$held" | jq -Rsc 'split("\n") | map(select(. != ""))'
-}
+# transcript, exit 1 with none. A pass skips entry 1 (its own prompt). The Rust store's (shepherd/due.rs),
+# which the due lines' nudge hold-off reads too.
+last_human_epoch() { shep_store last-human-epoch -- "$1" "$2"; }
 
 # conversation <id> <since epoch> -> what the human said to the pass after <since> and what it
 # answered, oldest first, the answer being the last thing it wrote before their next turn. It

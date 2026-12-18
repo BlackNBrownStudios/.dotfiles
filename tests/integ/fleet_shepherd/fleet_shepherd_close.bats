@@ -35,7 +35,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
 @test "check types /wind-down auto into a DONE or CLOSE session on a close-now verdict, /wind-down quiet into a CHAT one, then refreshes the document" {
   doc "[$(crow 1 DONE now), $(crow 2 CHAT now), $(crow 3 NEEDS now '{"own_asks":1}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  # Typed, it refreshes the document again, so cmd_due reads those rows as close_sent.
+  # Typed, it refreshes the document again, so the due lines (shepherd/due.rs) read those rows as close_sent.
   [ "$(wc -l < "$HOME/refresh.calls")" = 2 ]
   run typed
   assert_line 'send --wait 0 --pane lab/%1 /wind-down auto'

@@ -17,14 +17,14 @@
 //!
 //! Exit codes are the bash functions' own; EX_USAGE is a call the op does not know.
 
-use super::{budget, close, ledger, say, shared, stats, sys, takeover, Ctx};
+use super::{budget, close, due, ghost, infra, ledger, say, shared, stats, sys, takeover, Ctx};
 use crate::call::Call;
 use std::io::Write;
 use std::path::PathBuf;
 
 pub use crate::call::EX_USAGE;
 
-const SHARED: [&str; 17] = [
+const SHARED: [&str; 24] = [
     "--ledger",
     "--state",
     "--bin",
@@ -42,6 +42,13 @@ const SHARED: [&str; 17] = [
     "--server",
     "--session",
     "--window",
+    "--needs-nudge-min",
+    "--nudge-gap-min",
+    "--limit-idle",
+    "--landing-wait-min",
+    "--critical-min",
+    "--ghost-age-h",
+    "--parked-dir",
 ];
 
 fn whole(c: &Call, name: &str, default: i64) -> Result<i64, String> {
@@ -82,6 +89,13 @@ fn ctx(c: &Call) -> Result<Ctx, String> {
         server: text(c, "--server", ""),
         session: text(c, "--session", "hub"),
         window: text(c, "--window", "shepherd"),
+        needs_nudge_min: whole(c, "--needs-nudge-min", 120)?,
+        nudge_gap_min: whole(c, "--nudge-gap-min", 60)?,
+        limit_idle: whole(c, "--limit-idle", 5)?,
+        landing_wait_min: whole(c, "--landing-wait-min", 120)?,
+        critical_min: whole(c, "--critical-min", 60)?,
+        ghost_age_h: whole(c, "--ghost-age-h", 24)?,
+        parked_dir: path(c, "--parked-dir"),
         hosts: Default::default(),
     })
 }
@@ -155,12 +169,37 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             let pane = need(c, "--pane")?;
             pane_capture(&ctx, target, pane)
         }
+        _ => check_op(c, &ctx)?,
+    })
+}
+
+/// The ops the check stage runs: the due lines, infra, ghost runs, sweep-cancel, the operator
+/// clock, then the state samples. Each takes no word but sweep-cancel's fact and the clock's two.
+fn check_op(c: &Call, ctx: &Ctx) -> Result<i32, String> {
+    let words = &c.words;
+    match c.op.as_str() {
+        "last-human-epoch" => exactly(c, 2, 2)?,
+        "sweep-cancel" => exactly(c, 1, 1)?,
+        _ => exactly(c, 0, 0)?,
+    }
+    if c.op != "infra" && c.op != "last-human-epoch" {
+        need(c, "--ledger")?;
+    }
+    Ok(match c.op.as_str() {
+        "last-human-epoch" => due::last_human_op(words),
+        "infra" => infra::infra_op(),
+        "infra-sample" => infra::infra_sample(ctx),
+        "blocked-sample" => infra::blocked_sample(ctx),
+        "ghost-runs" => ghost::ghost_runs(ctx),
+        "sweep-cancel" => ghost::sweep_cancel(ctx, &words[0]),
+        "due" => {
+            need(c, "--state")?;
+            due::due(ctx)
+        }
         op => {
             let sample = sample(op).ok_or_else(|| format!("no op {op}"))?;
-            none(c)?;
-            ledger_set()?;
-            state_set()?;
-            sample(&ctx)
+            need(c, "--state")?;
+            sample(ctx)
         }
     })
 }
@@ -261,6 +300,13 @@ pub(crate) mod tests {
             server: "hub".into(),
             session: "hub".into(),
             window: "shepherd".into(),
+            needs_nudge_min: 120,
+            nudge_gap_min: 60,
+            limit_idle: 5,
+            landing_wait_min: 120,
+            critical_min: 60,
+            ghost_age_h: 24,
+            parked_dir: dir.join("parked"),
             hosts: Default::default(),
         }
     }

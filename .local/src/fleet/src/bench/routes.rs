@@ -176,6 +176,19 @@ pub const SETTINGS: [(&str, &str); 6] = [
 pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");
 pub const WATCH_ROW_RESERVED_ERE: &str = env!("FLEET_WATCH_ROW_RESERVED_ERE");
 
+/// key_watch by `ere` (the routes' WATCH_KEY_ERE), for a caller with no Routes: group 2, else 3.
+pub fn key_watch(ere: &Ere, key: &str) -> Option<String> {
+    let g = ere.captures(key)?;
+    let at = |i: usize| {
+        g.get(i)
+            .copied()
+            .flatten()
+            .and_then(|(a, b)| key.get(a..b))
+            .unwrap_or_default()
+    };
+    Some(if at(2).is_empty() { at(3) } else { at(2) }.to_string())
+}
+
 /// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.
 pub fn settings_sh() -> String {
     SETTINGS
@@ -304,15 +317,7 @@ impl Ctx {
 
     /// key_watch: the watch a row key or title names (WATCH_KEY_ERE group 2, else 3).
     pub fn key_watch(&self, key: &str) -> Option<String> {
-        let g = self.key_ere.captures(key)?;
-        let at = |i: usize| {
-            g.get(i)
-                .copied()
-                .flatten()
-                .and_then(|(a, b)| key.get(a..b))
-                .unwrap_or_default()
-        };
-        Some(if at(2).is_empty() { at(3) } else { at(2) }.to_string())
+        key_watch(&self.key_ere, key)
     }
 
     fn manifest(&self, watch: &str) -> String {
