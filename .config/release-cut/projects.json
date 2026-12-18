@@ -33,5 +33,10 @@
     "tag_prefix": "portfolio-",
     "cut_hour": "22:00",
     "tests": { "workflow": "ci.yml", "tested": "head" }
+  },
+  "trader": {
+    "cut_workflow": "cut.yml",
+    "cut_hour": "22:00",
+    "tests": { "workflow": "image.yml", "tested": "head" }
   }
 }

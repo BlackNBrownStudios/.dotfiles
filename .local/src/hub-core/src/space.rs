@@ -2,10 +2,10 @@
 //! the hub TUI. `notes projects <name> --json` owns the files and the sheet's numbers (the lab
 //! dir's docs, the repo's docs, ADRs and CHANGELOG head, the agent runtime's plans, lessons,
 //! sessions and outcomes, the knowledge notes that name the project, the stage, the waves, the
-//! cadence); this module adds what `notes` does not own, the project's open asks
-//! (`agent-ask`) and live queue items (`agent-queue`), and says the words. A source that fails
-//! is named in `errors` and the rest of the space still shows. Field list: notes-cli README,
-//! "The project page".
+//! cadence); this module adds what `notes` does not own, the project's open asks (agent-ask's
+//! store, read in process) and live queue items (`agent-queue`), and says the words. A source
+//! that fails is named in `errors` and the rest of the space still shows. Field list: notes-cli
+//! README, "The project page".
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -181,7 +181,7 @@ pub struct Space {
     pub repo: Option<Repo>,
     pub agent: Agent,
     pub knowledge: Vec<Note>,
-    /// The project's open asks (`agent-ask list --pending`).
+    /// The project's open asks, not parked (`boards::ask_list`, `AskSet::Pending`).
     #[serde(skip_deserializing)]
     pub asks: Vec<Ask>,
     /// The project's live queue items (`agent-queue list --state active`).
@@ -243,10 +243,7 @@ pub fn read(runner: &dyn Runner, name: &str) -> Result<Space, String> {
     let mut s: Space =
         serde_json::from_str(&out).map_err(|e| format!("notes projects {name} --json: {e}"))?;
     let mine = |p: &str| p.eq_ignore_ascii_case(&s.project);
-    match asks {
-        Ok(asks) => s.asks = asks.into_iter().filter(|a| mine(&a.project)).collect(),
-        Err(e) => s.errors.note(format!("agent-ask list: {e}")),
-    }
+    s.asks = asks.into_iter().filter(|a| mine(&a.project)).collect();
     match queue {
         Ok(items) => s.queue = items.into_iter().filter(|i| mine(&i.project)).collect(),
         Err(e) => s.errors.note(format!("agent-queue list: {e}")),
@@ -258,7 +255,11 @@ pub fn read(runner: &dyn Runner, name: &str) -> Result<Space, String> {
 mod tests {
     use super::*;
 
-    struct Fake(Vec<(&'static str, Result<String, String>)>);
+    /// Answers by argv head; its asks are the store at `.1` (none for None).
+    struct Fake(
+        Vec<(&'static str, Result<String, String>)>,
+        Option<std::path::PathBuf>,
+    );
     impl Runner for Fake {
         fn run(&self, argv: &[String]) -> Result<String, String> {
             let head = argv.first().map(String::as_str).unwrap_or("");
@@ -267,6 +268,9 @@ mod tests {
                 .find(|(k, _)| *k == head)
                 .map(|(_, v)| v.clone())
                 .unwrap_or_else(|| Err(format!("no answer for {head}")))
+        }
+        fn asks(&self) -> Option<std::path::PathBuf> {
+            self.1.clone()
         }
     }
 
@@ -286,11 +290,17 @@ mod tests {
     fn the_page_joins_only_this_projects_asks_and_queue_items() {
         let queue = r#"{"slug":"a-1","state":"running","project":"garden"}
 {"slug":"a-2","state":"queued","project":"other"}"#;
-        let r = Fake(vec![
-            ("notes", Ok(PAGE.into())),
-            ("agent-ask", Ok(String::new())),
-            ("agent-queue", Ok(queue.into())),
-        ]);
+        let store = crate::boards::TestAsks::new(
+            "space",
+            "G1\tgarden\t\tpending\tquestion\tDig?\nO1\tother\t\tpending\tquestion\tSow?",
+        );
+        let r = Fake(
+            vec![
+                ("notes", Ok(PAGE.into())),
+                ("agent-queue", Ok(queue.into())),
+            ],
+            Some(store.0.clone()),
+        );
         let s = read(&r, "garden").unwrap();
         assert_eq!(s.stage, "dev");
         assert_eq!(
@@ -302,6 +312,10 @@ mod tests {
         assert_eq!(
             s.queue.iter().map(|i| i.slug.as_str()).collect::<Vec<_>>(),
             ["a-1"]
+        );
+        assert_eq!(
+            s.asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["G1"]
         );
         assert!(s.errors.is_empty(), "{:?}", s.errors);
     }
@@ -321,29 +335,33 @@ mod tests {
     fn the_side_by_side_read_joins_the_same_asks_and_queue_items_and_names_the_same_errors() {
         let queue = r#"{"slug":"a-1","state":"running","project":"garden"}
 {"slug":"a-2","state":"queued","project":"other"}"#;
-        let r = Shared(Fake(vec![
-            ("notes", Ok(PAGE.into())),
-            ("agent-ask", Ok(String::new())),
-            ("agent-queue", Ok(queue.into())),
-        ]));
+        let r = Shared(Fake(
+            vec![
+                ("notes", Ok(PAGE.into())),
+                ("agent-queue", Ok(queue.into())),
+            ],
+            None,
+        ));
         let s = read(&r, "garden").unwrap();
         assert_eq!(
             s.queue.iter().map(|i| i.slug.as_str()).collect::<Vec<_>>(),
             ["a-1"]
         );
         assert!(s.errors.is_empty(), "{:?}", s.errors);
-        let r = Shared(Fake(vec![
-            ("notes", Ok(PAGE.into())),
-            ("agent-ask", Err("down".into())),
-            ("agent-queue", Err("down".into())),
-        ]));
+        let r = Shared(Fake(
+            vec![
+                ("notes", Ok(PAGE.into())),
+                ("agent-queue", Err("down".into())),
+            ],
+            None,
+        ));
         let s = read(&r, "garden").unwrap();
-        assert_eq!(s.errors.len(), 2);
-        assert!(s.errors[0].full().starts_with("agent-ask list"));
-        let r = Shared(Fake(vec![(
-            "notes",
-            Err("no current project named 'x'".into()),
-        )]));
+        assert_eq!(s.errors.len(), 1);
+        assert!(s.errors[0].full().starts_with("agent-queue list"));
+        let r = Shared(Fake(
+            vec![("notes", Err("no current project named 'x'".into()))],
+            None,
+        ));
         assert!(
             read(&r, "x").is_err(),
             "the page read's error wins over the side reads'"
@@ -351,21 +369,26 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_ask_or_queue_read_is_named_and_the_page_still_shows() {
-        let r = Fake(vec![
-            ("notes", Ok(PAGE.into())),
-            ("agent-ask", Err("down".into())),
-            ("agent-queue", Err("down".into())),
-        ]);
+    fn a_failed_queue_read_is_named_and_the_page_still_shows() {
+        let r = Fake(
+            vec![
+                ("notes", Ok(PAGE.into())),
+                ("agent-queue", Err("down".into())),
+            ],
+            None,
+        );
         let s = read(&r, "garden").unwrap();
         assert_eq!(s.project, "garden");
-        assert_eq!(s.errors.len(), 2);
-        assert!(s.errors[0].full().starts_with("agent-ask list"));
+        assert_eq!(s.errors.len(), 1);
+        assert!(s.errors[0].full().starts_with("agent-queue list"));
     }
 
     #[test]
     fn a_name_notes_does_not_know_is_an_error_not_an_empty_page() {
-        let r = Fake(vec![("notes", Err("no current project named 'x'".into()))]);
+        let r = Fake(
+            vec![("notes", Err("no current project named 'x'".into()))],
+            None,
+        );
         assert!(read(&r, "x").is_err());
         assert!(read(&r, "../etc").is_err());
     }

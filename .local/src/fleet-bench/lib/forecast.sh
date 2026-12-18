@@ -159,7 +159,7 @@ progress_pace() {
       sz=$(stat -c %s -- "$f")
       c=$cache/${f##*/}.$sz
       if [ -n "$cache" ] && [ -e "$c" ]; then cat -- "$c"
-      elif [ -n "$cache" ] && pace_compact <"$f" >"$c.$BASHPID" 2>/dev/null && mv -f -- "$c.$BASHPID" "$c" 2>/dev/null; then cat -- "$c"
+      elif [ -n "$cache" ] && pace_compact 2>/dev/null <"$f" >"$c.$BASHPID" && mv -f -- "$c.$BASHPID" "$c" 2>/dev/null; then cat -- "$c"
       else rm -f -- "${c:+$c.$BASHPID}"; pace_compact <"$f"; fi
     done
     [ ! -f "$PROGRESS" ] || cat -- "$PROGRESS"

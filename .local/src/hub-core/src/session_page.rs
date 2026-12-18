@@ -1,7 +1,7 @@
 //! One session's page on both surfaces: everything joined to it, each part read from the store
 //! that owns it, as label and text so a surface only draws. The session comes from a
 //! `session_table` row; on top of that the queue item (`agent-queue show`), its board row (`notes
-//! board`), its budget (`fleet-shepherd budget`), the asks its session filed (`agent-ask list`,
+//! board`), its budget (`fleet-shepherd budget`), the asks its session filed (agent-ask's store,
 //! by `claude_session`), the shepherd's ledger file for it and, once it has ended, its outcome
 //! card. The transcript is not part of the read (dashboards rule 10): it loads when it is opened,
 //! and only its model and skill counts are taken here, for the Model and Skills parts.
@@ -210,8 +210,6 @@ pub fn read(
         Some(vec![])
     } else {
         asks(runner, &row.session_id)
-            .map_err(|e| fail("agent-ask", e))
-            .ok()
     };
     let uses = uses_of(registry, &row.session_id);
     let parts = vec![
@@ -554,10 +552,12 @@ fn uses_part(
 }
 
 /// The asks `session` filed, as `boards::ask_list` reads them.
-fn asks(runner: &dyn Runner, session: &str) -> Result<Vec<boards::Ask>, String> {
-    let mut all = boards::ask_list(runner, boards::AskSet::All)?;
+/// None for a runner with no store (`Runner::asks`), so the page says they could not be read.
+fn asks(runner: &dyn Runner, session: &str) -> Option<Vec<boards::Ask>> {
+    runner.asks()?;
+    let mut all = boards::ask_list(runner, boards::AskSet::All);
     all.retain(|a| a.claude_session == session);
-    Ok(all)
+    Some(all)
 }
 
 fn asks_part(asks: Option<&[boards::Ask]>) -> Part {
@@ -646,8 +646,17 @@ mod tests {
         p.errors.iter().any(|e| e.full().starts_with(prefix))
     }
 
-    /// Answers by the argv's first words; anything else fails, as a missing tool does.
-    struct Fake(Vec<(&'static str, Result<String, String>)>);
+    /// Answers by the argv's first words; anything else fails, as a missing tool does. Its asks
+    /// are the store at `.1`; None reads as a store that could not be read.
+    struct Fake(
+        Vec<(&'static str, Result<String, String>)>,
+        Option<crate::boards::TestAsks>,
+    );
+
+    /// A store with no asks in it.
+    fn no_asks() -> Option<crate::boards::TestAsks> {
+        Some(crate::boards::TestAsks::new("page", ""))
+    }
 
     impl Runner for Fake {
         fn run(&self, argv: &[String]) -> Result<String, String> {
@@ -656,6 +665,9 @@ mod tests {
                 .iter()
                 .find(|(k, _)| line.starts_with(k))
                 .map_or_else(|| Err(format!("{line}: not found")), |(_, r)| r.clone())
+        }
+        fn asks(&self) -> Option<std::path::PathBuf> {
+            self.1.as_ref().map(|s| s.0.clone())
         }
     }
 
@@ -679,16 +691,18 @@ mod tests {
             + &tsv("Cc", "pending", "someone else's", "other");
         let item = json!({"slug": "the-item", "state": "running", "priority": "high",
             "project": "agent-runtime", "row": "agent-runtime:ar-455", "task": "do it", "plan": "/p/from-item.md"});
-        Fake(vec![
-            ("agent-queue show the-item --json", Ok(item.to_string())),
-            ("fleet-shepherd budget do it", Ok("m 25\n".into())),
-            ("notes board --json", Ok(board.to_string())),
-            ("agent-ask list --all", Ok(asks)),
-            (
-                "agentctl-session-outcomes card",
-                Ok("Its title (6f296b73)\n  Time  1h".into()),
-            ),
-        ])
+        Fake(
+            vec![
+                ("agent-queue show the-item --json", Ok(item.to_string())),
+                ("fleet-shepherd budget do it", Ok("m 25\n".into())),
+                ("notes board --json", Ok(board.to_string())),
+                (
+                    "agentctl-session-outcomes card",
+                    Ok("Its title (6f296b73)\n  Time  1h".into()),
+                ),
+            ],
+            Some(crate::boards::TestAsks::new("page", &asks)),
+        )
     }
 
     fn live_row() -> SessionRow {
@@ -929,7 +943,7 @@ mod tests {
             ..live_row()
         };
         let s = json!({"target": row.target, "session_id": SID, "cwd": "/w/x"});
-        let only_asks = Fake(vec![("agent-ask list --all", Ok(String::new()))]);
+        let only_asks = Fake(vec![], no_asks());
         let d = no_ledger();
         let p = read(&only_asks, &d, SID, &[row], &[s], &no_registry()).unwrap();
         assert_eq!(text(&p, "Queue item"), "no queue item");
@@ -996,13 +1010,13 @@ mod tests {
             slug: String::new(),
             ..live_row()
         };
-        let no_card = Fake(vec![
-            ("agent-ask list --all", Ok(String::new())),
-            (
+        let no_card = Fake(
+            vec![(
                 "agentctl-session-outcomes card",
                 Err(format!("session-outcomes card: {NO_ROW} for {SID}")),
-            ),
-        ]);
+            )],
+            no_asks(),
+        );
         let d = no_ledger();
         let p = read(&no_card, &d, SID, &[row], &[], &no_registry()).unwrap();
         assert_eq!(p.card_md, NO_CARD);
@@ -1014,10 +1028,13 @@ mod tests {
             source: Source::Queue,
             ..live_row()
         };
-        let t = Fake(vec![(
-            "agentctl-session-outcomes card",
-            Err("agentctl-session-outcomes: not found".into()),
-        )]);
+        let t = Fake(
+            vec![(
+                "agentctl-session-outcomes card",
+                Err("agentctl-session-outcomes: not found".into()),
+            )],
+            None,
+        );
         let p = read(&t, &no_ledger(), SID, &[row], &[], &no_registry()).unwrap();
         assert_eq!(p.card_md, "could not be read");
         assert!(said(&p, "outcome card: "));
@@ -1025,7 +1042,7 @@ mod tests {
 
     #[test]
     fn an_item_that_cannot_be_read_does_not_claim_it_has_no_board_row() {
-        let t = Fake(vec![("agent-ask list --all", Ok(String::new()))]);
+        let t = Fake(vec![], no_asks());
         let p = read(&t, &no_ledger(), SID, &[live_row()], &[], &no_registry()).unwrap();
         let board = p.parts.iter().find(|x| x.label == "Board row").unwrap();
         assert_eq!(board.text, "could not be read");
@@ -1099,13 +1116,13 @@ mod tests {
                 "{nobody}"
             );
         }
-        let no_card = Fake(vec![]);
+        let no_card = Fake(vec![], None);
         assert_eq!(read(&no_card, &d, SID, &[], &[], &no_registry()), None);
     }
 
     #[test]
     fn a_source_that_fails_says_so_and_the_rest_still_shows() {
-        let t = Fake(vec![("agent-ask list --all", Err("exit 1".into()))]);
+        let t = Fake(vec![], None);
         let d = no_ledger();
         let p = read(&t, &d, SID, &[live_row()], &[state()], &no_registry()).unwrap();
         assert_eq!(text(&p, "Queue item"), "the-item (could not be read)");
@@ -1114,14 +1131,9 @@ mod tests {
             text(&p, "Worktree"),
             "/w/dotfiles-agent-6  branch feat/x, 2 ahead"
         );
-        assert_eq!(p.errors.len(), 2, "{:?}", p.errors);
+        assert_eq!(p.errors.len(), 1, "{:?}", p.errors);
         assert!(
             p.errors[0].full().starts_with("agent-queue: "),
-            "{:?}",
-            p.errors
-        );
-        assert!(
-            p.errors[1].full().starts_with("agent-ask: "),
             "{:?}",
             p.errors
         );

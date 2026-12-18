@@ -5,7 +5,8 @@
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{
-    answer, board, check, delay, floor, judge, learn, list, options, relay, route, session, set,
+    answer, board, check, delay, err, floor, judge, learn, list, options, relay, route, session,
+    set, Say,
 };
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
@@ -16,13 +17,6 @@ use std::path::{Path, PathBuf};
 pub type Out = (String, i32);
 
 const DAY: i64 = 86_400; // mechanism: seconds
-
-/// Where an op's stderr lines go; `expire` and `batch` run the park with them dropped.
-type Say<'a> = &'a mut dyn FnMut(String);
-
-fn err(s: String) {
-    eprintln!("{s}");
-}
 
 /// The first non-empty line of `key`: what the awk readers took, which let a later line replace an
 /// empty first one.
@@ -571,7 +565,7 @@ fn park_end(env: &Env, ask: &Ask, until: Option<String>) -> Result<String, (Stri
 }
 
 /// Park the pending ask for its PARK_DAYS, or until a date; the exit.
-fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
+pub(crate) fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
     let (id, until) = match park_args(words) {
         Ok(a) => a,
         Err((m, rc)) => {
@@ -615,18 +609,23 @@ pub fn park(env: &Env, words: &[String]) -> Out {
 }
 
 pub fn unpark(env: &Env, words: &[String]) -> Out {
+    (String::new(), unpark_to(env, words, &mut err))
+}
+
+/// Unpark ask `words[0]`, each line said through `say`; the exit.
+pub(crate) fn unpark_to(env: &Env, words: &[String], say: Say) -> i32 {
     let Some(id) = words.first().filter(|s| !s.is_empty()) else {
-        eprintln!("usage: agent-ask unpark <id>");
-        return (String::new(), 2);
+        say("usage: agent-ask unpark <id>".into());
+        return 2;
     };
     let Some(f) = env.find(id) else {
-        eprintln!("agent-ask: no ask '{id}'");
-        return (String::new(), 1);
+        say(format!("agent-ask: no ask '{id}'"));
+        return 1;
     };
     fm_drop(&f, &["parked_until", "parked_at", "parked_by"]);
     env.changed();
-    eprintln!("unparked {id}");
-    (String::new(), 0)
+    say(format!("unparked {id}"));
+    0
 }
 
 /// The one board row `text` names, `<code>-<n>` with a tracker code, as a whole word. None for no

@@ -133,6 +133,22 @@ load 'main'
   assert_not_called 'wt new'
 }
 
+@test "headroom counts what the last pass held by its own gate id and cause, and could_start is what it would start (ar-10156)" {
+  two_items
+  export ACCT_FLEET_CAP=6
+  mkdir -p "$HOME/.local/state/agentctl/dispatch"
+  # the pass held fix-game on memory, a kick later on core-only (the last record wins); a gone item counts for nothing
+  printf 'fix-game\tunits\tmemory on razer-laptop\nfix-game\tcore-only\t\ngone-item\tunits\trun units\n' > "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_success
+  assert_equal "$(jq -r '[.could_start, .runnable] | @tsv' <<<"$output")" $'1\t2'
+  assert_equal "$(jq -c .held_by <<<"$output")" '[{"kind":"core-only","cause":"core-only","n":1}]'
+  # NEGATIVE CONTROL: no record, nothing held by cause, both could start
+  rm "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  assert_equal "$(jq -c '[.could_start, .held_by]' <<<"$output")" '[2,[]]'
+}
+
 @test "this machine's own run units are what its measured memory holds under the pace target, less room for the lease singletons to double (ar-7433)" {
   two_items
   started_item run-one lab:lab-run-1 run
@@ -161,7 +177,7 @@ load 'main'
   # No room: the held reason names the memory.
   printf 'MemTotal: 10485760 kB\nMemAvailable: 2621440 kB\n' > "$DISPATCH_MEMINFO"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .held_kind] | @tsv' <<<"$output")" $'0\tslots'
+  assert_equal "$(jq -r '[.could_start, .held_kind] | @tsv' <<<"$output")" $'0\tunits'
   assert_equal "$(jq -r .held <<<"$output")" "run units: every one of the 1 is used (this machine's memory: 2.5 GiB available less the 20% floor (2.0), 1.0 kept for the lease singletons: 0.0 GiB, 0 sessions of 1024 MiB), and no worker has one free"
   # A placed worker with room is room the pass starts into (pass_room): no hold, and could_start counts it.
   WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50' true
@@ -278,19 +294,20 @@ load 'main'
   printf 'lab-run-1\nlab-hand-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   export ACCT_FLEET_CAP=1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.live_runs, .live_hand, .held_kind] | @tsv' <<<"$output")" $'1\t1\tslots'
+  # held_kind is the gates.tsv id of the held words: pace for the pace target, units for the run units
+  assert_equal "$(jq -r '[.live_runs, .live_hand, .held_kind == (.held | if startswith("pace target") then "pace" elif startswith("run units") then "units" else "-" end)] | @tsv' <<<"$output")" $'1\t1\ttrue'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial 'run units: 1/1 used, 0 free (heavy 2, light 1), 0 more free on the workers, 1 more started by hand'
   export ACCT_FLEET_CAP=6
   echo '99.0 99.0 99.0 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r .held_kind <<<"$output")" load
+  assert_equal "$(jq -r .held_kind <<<"$output")" machine
   # the load the gate judged: the pace reading plus the recent starts, never the reading alone
   assert_equal "$(jq -r '[.load_at_hold == ((.load + .load_pending) * 100 | round / 100), .load_at_hold > .load_cap] | @tsv' <<<"$output")" $'true\ttrue'
   echo '0.1 0.1 0.1 1/1 1' > "$DISPATCH_LOADAVG"
   stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.held, .held_kind, .load_at_hold] | @tsv' <<<"$output")" $'fleet-assess says HOLD\tassess\t'
+  assert_equal "$(jq -r '[.held, .held_kind, .load_at_hold] | @tsv' <<<"$output")" $'fleet-assess says HOLD\tmachine\t'
 }
 
 @test "a run from a shell reads the DISPATCH_* tuning from the agentctl conf; the environment wins" {

@@ -31,6 +31,15 @@ pub struct Step {
     pub secs: u64,
 }
 
+/// Runnable work a pass held, counted by the gate id it waits on (gates.tsv) and its cause in
+/// words: `core-only 9`, `memory on razer-laptop 3` (headroom's `held_by`, on the steps line).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Held {
+    pub kind: String,
+    pub cause: Shown,
+    pub n: u64,
+}
+
 /// The holder's last pass.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Pass {
@@ -59,6 +68,9 @@ pub struct Pass {
     /// newer line followed it (the lease moved or the timer stopped), so it says nothing about a
     /// pass started now; it is amber history and a Run now stays.
     pub stale: bool,
+    /// What the newest pass that ended held, most first: a stopped pass counts none, so a run of
+    /// stops still shows the last count; empty when the newest ended line carries none.
+    pub held: Vec<Held>,
 }
 
 impl Pass {
@@ -116,6 +128,25 @@ fn slowest(v: &Value) -> Option<Step> {
     all.into_iter().rev().max_by_key(|s| s.secs)
 }
 
+/// The held counts of a steps line, None when it carries none (a stopped pass, an older line).
+fn held(v: &Value) -> Option<Vec<Held>> {
+    let all = v["held"].as_array()?;
+    Some(
+        all.iter()
+            .filter_map(|h| {
+                let kind = h["kind"].as_str()?.to_string();
+                let cause = h["cause"].as_str().unwrap_or(&kind).to_string();
+                let n = h["n"].as_u64().filter(|n| *n > 0)?;
+                Some(Held {
+                    cause: Shown::name(&cause),
+                    kind,
+                    n,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// The holder's last pass from the file's text: the newest line, and that host's lines before it
 /// for the stops in a row. None when no line parses.
 pub fn last(text: &str) -> Option<Pass> {
@@ -126,8 +157,10 @@ pub fn last(text: &str) -> Option<Pass> {
     let v = lines.next()?;
     let host = v["host"].as_str().unwrap_or_default().to_string();
     let stopped = v["stopped"] == true;
+    let older: Vec<Value> = lines.collect();
     let stops_in_row = if stopped {
-        let before = lines
+        let before = older
+            .iter()
             .filter(|l| l["host"].as_str() == Some(host.as_str()))
             .take_while(|l| l["stopped"] == true)
             .count();
@@ -135,6 +168,14 @@ pub fn last(text: &str) -> Option<Pass> {
     } else {
         0
     };
+    // The newest pass that ended says what is held now; a stopped one counted nothing, so it is
+    // passed over. An ended line with no count (headroom unread, an older line) holds none: an
+    // older pass's count is not today's.
+    let held = std::iter::once(&v)
+        .chain(&older)
+        .find(|l| l["stopped"] != true)
+        .and_then(held)
+        .unwrap_or_default();
     Some(Pass {
         epoch: v["ts"].as_str().and_then(crate::fleet::ts),
         secs: v["secs"].as_u64().unwrap_or(0),
@@ -146,6 +187,7 @@ pub fn last(text: &str) -> Option<Pass> {
         stops_in_row,
         red: stops_in_row >= STOPS_RED,
         stale: false,
+        held,
         host,
     })
 }
@@ -227,6 +269,45 @@ pub(crate) mod tests {
         r#"{"ts":"2026-12-17T12:56:26-08:00","host":"ctl-hel1","secs":1802,"stopped":true,"steps":"reap wait 7s, reap rows 51s, reap jobs 10s, reap settle-after 483s, reap ask-held 52s, reap landed 178s, reap sessions 774s, reap replays 2s, reap orphans 75s, reap held rows 29s, reap answered gates 63s, reap moved gates 48s","open":15}"#,
         "\n",
     );
+
+    /// 2026-12-17's facts (ar-10156): razer-laptop's pass ended starting nothing, holding 9 items
+    /// core-only and 3 on its memory, then ctl-hel1's four passes were stopped at 1800 s.
+    pub(crate) fn held_on_razer() -> String {
+        STOPPED_ON_HEL1.replacen(
+            r#""open":0}"#,
+            r#""open":0,"held":[{"kind":"core-only","cause":"core-only","n":9},{"kind":"units","cause":"memory on razer-laptop","n":3},{"kind":"pace","n":0}]}"#,
+            1,
+        )
+    }
+
+    #[test]
+    fn held_is_the_newest_ended_pass_count_by_cause_through_the_stops_after_it() {
+        let p = last(&held_on_razer()).unwrap();
+        assert_eq!((p.host.as_str(), p.stopped), ("ctl-hel1", true));
+        let held: Vec<_> = p
+            .held
+            .iter()
+            .map(|h| (h.kind.as_str(), h.cause.full(), h.n))
+            .collect();
+        // A cause of no items is no hold; a cause the pass left out is its kind.
+        assert_eq!(
+            held,
+            [
+                ("core-only", "core-only", 9),
+                ("units", "memory on razer-laptop", 3)
+            ]
+        );
+        // NEGATIVE CONTROL: passes that never carried a count hold nothing.
+        assert!(last(STOPPED_ON_HEL1).unwrap().held.is_empty());
+        // NEGATIVE CONTROL: a newer pass that ended with no count (its headroom unread) holds
+        // none, never the older pass's 9 and 3.
+        let unread = format!(
+            "{}{}\n",
+            held_on_razer(),
+            r#"{"ts":"2026-12-17T13:30:00-08:00","host":"ctl-hel1","secs":40,"stopped":false,"steps":"reap wait 7s","open":0,"held":null}"#
+        );
+        assert!(last(&unread).unwrap().held.is_empty());
+    }
 
     #[test]
     fn a_step_ends_at_its_seconds_so_a_comma_in_its_name_stays() {

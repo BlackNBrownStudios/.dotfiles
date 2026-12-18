@@ -903,14 +903,14 @@ load 'common'
   gate() {
     (exec setsid bash "$SANDBOX/gate-and-land.sh" "$1") >/dev/null 2>&1 3>&- &
     LIVE_PIDS="${LIVE_PIDS:-} -$!"
-    until tr "\0" " " < "/proc/$!/cmdline" 2>/dev/null | grep -q "gate-and-land.sh $1"; do kill -0 "$!" 2>/dev/null || fail "gate $1 exited"; done
+    until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q "gate-and-land.sh $1"; do kill -0 "$!" 2>/dev/null || fail "gate $1 exited"; done
   }
   # negative controls: a gate of another PR (the loop's pattern names 7431211), and a claude whose dispatch prompt names agent-land
   gate 7431999
   printf '#!/usr/bin/env bash\nsleep 300\n' > "$SANDBOX/stub.sh"
   (exec setsid bash -c 'exec -a claude bash "$@"' x "$SANDBOX/stub.sh" 'dispatch prompt' zz-land-2121 7431211) >/dev/null 2>&1 3>&- &
   LIVE_PIDS="${LIVE_PIDS:-} -$!"
-  until tr "\0" " " < "/proc/$!/cmdline" 2>/dev/null | grep -q zz-land-2121; do kill -0 "$!" 2>/dev/null || fail "claude stub exited"; done
+  until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q zz-land-2121; do kill -0 "$!" 2>/dev/null || fail "claude stub exited"; done
   run watched_gate "$SANDBOX/t.jsonl"
   assert_output 'ended'
   jq -cn --arg c "until ! pgrep -f zz-land-2121; do sleep 20; done" \
@@ -922,7 +922,7 @@ load 'common'
   # the same text on a process that is not a claude is a gate
   (exec setsid bash "$SANDBOX/stub.sh" zz-land-2121 1) >/dev/null 2>&1 3>&- &
   LIVE_PIDS="${LIVE_PIDS:-} -$!"
-  until tr "\0" " " < "/proc/$!/cmdline" 2>/dev/null | grep -q "stub.sh zz-land-2121 1"; do kill -0 "$!" 2>/dev/null || fail "stub exited"; done
+  until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q "stub.sh zz-land-2121 1"; do kill -0 "$!" 2>/dev/null || fail "stub exited"; done
   run watched_gate "$SANDBOX/t2.jsonl"
   assert_output 'queue'
   export FLEET_QUEUE_GATES='gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land'
@@ -963,7 +963,7 @@ load 'common'
   gate_in() {
     (cd "$1" && exec setsid bash "$SANDBOX/zz-gl-5157.sh" "$2") >/dev/null 2>&1 3>&- &
     LIVE_PIDS="${LIVE_PIDS:-} -$!"
-    until tr "\0" " " < "/proc/$!/cmdline" 2>/dev/null | grep -q "zz-gl-5157.sh $2"; do kill -0 "$!" 2>/dev/null || fail "gate $2 exited"; done
+    until tr "\0" " " 2>/dev/null < "/proc/$!/cmdline" | grep -q "zz-gl-5157.sh $2"; do kill -0 "$!" 2>/dev/null || fail "gate $2 exited"; done
   }
   run watched_gate "$SANDBOX/t.jsonl" "$SANDBOX/wt"
   assert_output 'ended'

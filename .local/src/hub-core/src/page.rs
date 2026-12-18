@@ -931,7 +931,6 @@ mod tests {
                     0,
                     r#"{"project":"game","stage":"alpha","lab":{"core":[{"path":"README.md","title":"Game"}]}}"#.into(),
                 ),
-                ("agent-ask list", 0, String::new()),
                 ("agent-queue list", 0, String::new()),
                 (
                     "notes projects --sprints game",
