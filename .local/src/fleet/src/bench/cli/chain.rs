@@ -261,8 +261,8 @@ fn ready_cmd(c: &Call) -> Result<(), Fail> {
     let out = match c.flag("--reds") {
         Some(b) => {
             let bound = b
-                .parse::<f64>()
-                .map_err(|_| format!("ready-unstarted: --reds {b}"))?;
+                .parse()
+                .map_err(|_| Fail::Usage("ready-unstarted: --reds is a number".into()))?;
             ready::reds(&i, bound)
         }
         None if c.flag("--count").is_some() => ready::chain_line(&i, whole(c, "--wait")?),

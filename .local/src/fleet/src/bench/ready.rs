@@ -48,18 +48,22 @@ fn ready_rows(i: &Inputs) -> Option<Vec<String>> {
         .items()
         .iter()
         .filter(|r| r.at("state").as_str() == Some("ready"));
-    Some(
-        ready
-            .map(|r| format!("{}:{}", r.at("project").text(), r.at("key").text()))
-            .collect(),
-    )
+    Some(ready.map(row_key).collect())
+}
+
+/// A board row's `project:key`, as row-state and candidates both name it.
+fn row_key(r: &Value) -> String {
+    format!("{}:{}", r.at("project").text(), r.at("key").text())
 }
 
 /// Each ready row with the hours it has been ready under the target, oldest first; with `keep`
 /// the sightings are rewritten (the count), else only read (the reds). A row not under the target
 /// is held by nothing the KPI counts, so the sightings start over once live reaches it.
 fn aged(i: &Inputs, keep: Option<u64>) -> Result<Option<Vec<(String, f64)>>, String> {
-    let (Some(rows), Some((live, target))) = (ready_rows(i), room(i)) else {
+    let Some((live, target)) = room(i) else {
+        return Ok(None);
+    };
+    let Some(rows) = ready_rows(i) else {
         return Ok(None);
     };
     let rows = if live < target { rows } else { Vec::new() };
@@ -92,10 +96,7 @@ pub fn chain_line(i: &Inputs, wait: u64) -> Result<String, String> {
 
 /// The reason the last pass gave for skipping the row: its first `blocked` reason in candidates.
 fn reason(i: &Inputs, row: &str) -> String {
-    let c = i
-        .candidates
-        .iter()
-        .find(|c| format!("{}:{}", c.at("project").text(), c.at("key").text()) == row);
+    let c = i.candidates.iter().find(|c| row_key(c) == row);
     match c.map(|c| c.at("blocked").items().first().map(Value::text)) {
         None => "not in the last pass's candidates".into(),
         Some(None) => "eligible but ranked out (area, rank or share)".into(),
