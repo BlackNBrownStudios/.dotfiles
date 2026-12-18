@@ -370,6 +370,17 @@ add_plan_landed() {
   fi
 }
 
+# plan_dep_wait <dep>: sets wait, what a phase of dep (plan_groups: base, or the phases its line names) waits on,
+# and pend, the named phases this add filed, which a phase kept on a row or an item waits on too.
+plan_dep_wait() {
+  pend=() wait=''
+  [ "$1" != base ] || { wait="$after"; return 0; }
+  for d in ${1//,/ }; do
+    wait+="${wait:+,}${key[$prefix-p$d]:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"
+    [[ " ${filed[*]} " != *" $prefix-p$d "* ]] || pend+=("$prefix-p$d")
+  done
+}
+
 # add_plan's fourth step: each phase kept, skipped, shown or added through cmd_add_one, in checklist order.
 # A phase whose item, or another item that names it (plan_landed), already finished ok landed with its box left unticked: it is skipped, never run
 # twice, and a phase that names it still goes after it (an ok after: releases at once).
@@ -390,15 +401,7 @@ add_plan_queue() {
   while IFS=$'\t' read -r s dep ph text ttl _ at; do
     ptags="$tags"; for nt in $(takes_field "$ranked" "$s" 4); do [[ " $ptags " == *" $nt "* ]] || ptags="${ptags:+$ptags }$nt"; done
     IFS=$'\t' read -r pprio ptags < <(phase_hold "$(takes_field "$ranked" "$s" 3 "$priority")" "$ptags" "$at")
-    # pend: the phases this add filed that this one names, which a phase kept on a row or an item waits on too.
-    pend=()
-    case "$dep" in
-      base) wait="$after" ;;
-      *) wait=''; for d in ${dep//,/ }; do
-           wait+="${wait:+,}${key[$prefix-p$d]:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"
-           [[ " ${filed[*]} " != *" $prefix-p$d "* ]] || pend+=("$prefix-p$d")
-         done ;;
-    esac
+    plan_dep_wait "$dep"
     # A phase a live item holds is kept on it, ahead of a landed check: a phase queued again after a partial
     # landing is still that item's work, and a phase that names it waits on it.
     if [ -n "${holder[$s]:-}" ]; then plan_kept_holder "$s" "${holder[$s]}" "$ph"; n=$((n + 1)); continue; fi
