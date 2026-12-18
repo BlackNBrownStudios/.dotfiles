@@ -3,7 +3,7 @@
 # ar-7261): the one list of the work flow's states, arrows, loops and exits, the private overlay's
 # ~/.config/agentctl/flow.json. Code reads it; CI reads this public fixture, tests/fixtures/flow/flow.json, as
 # its copy. This file pins:
-#   (a) the table is well formed: version, the seven states in order with a label, a chip, a store and a bound; an arrow's
+#   (a) the table is well formed: version, the six states in order with a label, a chip, a store and a bound; an arrow's
 #       fields, hold and ledger names; each loop and exit over states that exist, counted by a ledger stage and
 #       action the registry takes; one id across arrows, loops and exits;
 #   (b) planted errors are each reported (negative controls): an extra arrow with no owner over an unknown state
@@ -181,16 +181,16 @@ check_schema() {
     ([(.arrows[]?.ledger, .ledger_other[]?) | .stage as $st | .actions[]? | "\($st) \(.)"] | group_by(.)[] | select(length > 1) | "ledger action \(.[0]) is listed twice")' "$1"
 }
 
-@test "the fixture is well formed: seven states in order, each arrow with its fields, one hold an arrow, loops and exits counted" {
+@test "the fixture is well formed: six states in order, each arrow with its fields, one hold an arrow, loops and exits counted" {
   run check_schema "$FIXTURE"
   assert_output ''
 }
 
-@test "the fixture names the four arrows, seven loops and six exits of the work flow, in order" {
+@test "the fixture names the four arrows, six loops and six exits of the work flow, in order" {
   run jq -r '[.arrows[].id] | join(" ")' "$FIXTURE"
   assert_output 'intake promote dispatch land'
   run jq -r '[.loops[].id] | join(" ")' "$FIXTURE"
-  assert_output 'requeue back-to-queue ask resume reopen follow-up return'
+  assert_output 'requeue back-to-queue ask reopen follow-up return'
   run jq -r '[.exits[].id] | join(" ")' "$FIXTURE"
   assert_output 'dropped dup refused capped to-sheet cancelled'
 }
